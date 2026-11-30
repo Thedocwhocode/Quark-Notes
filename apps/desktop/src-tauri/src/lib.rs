@@ -15,8 +15,8 @@ use qn_core::{Contact, KdfParams, NoteContent, NoteSummary, SearchHit, TextEdit}
 use qn_engine_client::{EngineClient, FunctionInfo, Rendered};
 use semantic::SemanticStatus;
 use sync::{IncomingShareDto, MemberDto, SyncInfo};
-use voice::VoiceStatus;
 use tauri::{Emitter, Manager, State};
+use voice::VoiceStatus;
 
 type B<'a> = State<'a, Arc<Backend>>;
 

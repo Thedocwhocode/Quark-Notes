@@ -39,6 +39,7 @@ import {
   toggleWrap,
 } from "./commands";
 import { ShareButton } from "../components/ShareButton";
+import { VoiceButtons } from "../components/VoiceButtons";
 import { FunctionBar, type ViewMode } from "../components/FunctionBar";
 import { FloatingMenu } from "../components/FloatingMenu";
 import { Preview } from "../preview/Preview";
@@ -64,6 +65,8 @@ export interface DocEditorProps {
   readOnly?: boolean;
   /** Opens the share dialog; no button without it. */
   onShare?: () => void;
+  /** Opens the "Voz" dialog; no voice buttons without it. */
+  onVoiceSetup?: () => void;
 }
 
 const lockable = (ro: boolean) => [
@@ -79,6 +82,7 @@ export function DocEditor({
   remoteVersion = 0,
   readOnly = false,
   onShare,
+  onVoiceSetup,
 }: DocEditorProps) {
   const api = useApi();
   const host = useRef<HTMLDivElement>(null);
@@ -352,7 +356,18 @@ export function DocEditor({
         getView={() => viewRef.current}
         mode={mode}
         onMode={setMode}
-        trailing={onShare && <ShareButton onClick={onShare} />}
+        trailing={
+          <>
+            {onVoiceSetup && (
+              <VoiceButtons
+                getView={() => viewRef.current}
+                disabled={readOnly || mode === "preview"}
+                onSetup={onVoiceSetup}
+              />
+            )}
+            {onShare && <ShareButton onClick={onShare} />}
+          </>
+        }
         readOnly={readOnly}
       />
       <Box

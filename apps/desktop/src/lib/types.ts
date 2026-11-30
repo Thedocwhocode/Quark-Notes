@@ -55,6 +55,37 @@ export interface SemanticStatus {
   error: string | null;
 }
 
+export interface VoiceModel {
+  id: string;
+  label: string;
+  note: string;
+  bytes: number;
+  installed: boolean;
+}
+
+export type VoiceLanguage = "pt" | "en" | "es" | "zh" | "auto";
+
+export interface VoiceStatus {
+  models: VoiceModel[];
+  /** The model in use, when one is chosen. */
+  chosen: string | null;
+  language: VoiceLanguage;
+  /** A model is loaded and answering. */
+  ready: boolean;
+  loading: boolean;
+  /** [model, bytes done, bytes total] while downloading. */
+  downloading: [string, number, number] | null;
+  recording: boolean;
+  /** This build can use a microphone. */
+  microphone: boolean;
+  error: string | null;
+}
+
+/** Pushed from Rust while dictating. */
+export type VoiceEvent =
+  | { kind: "text"; text: string }
+  | { kind: "error"; message: string };
+
 /** Offsets are UTF-16 (converted from the engine's bytes on the Rust side). */
 export interface Diagnostic {
   severity: "error" | "warning";

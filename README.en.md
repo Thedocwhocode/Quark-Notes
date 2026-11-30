@@ -120,6 +120,7 @@ device, in Rust**. The React interface only draws; the core decides.
 | `qn-crypto` | Key hierarchy: Argon2id, HKDF, XChaCha20-Poly1305, X25519 and Ed25519. |
 | `qn-store` | Local persistence in SQLCipher, with versioned migrations. |
 | `qn-semantic` | Search by meaning: passages, vectors from the local model (candle), ranking and fusion with word search. |
+| `qn-voice` | Local voice: resampling to 16 kHz, cuts at pauses, Whisper with voice detection, audio file decoding and removal of made-up phrases. |
 | `qn-canvas` | Infinite canvas in Rust, compiled to WebAssembly. |
 | `qn-sync-proto` / `qn-sync-client` | Message format and WebSocket client with reconnection. |
 | `qn-sync-server` | axum relay that orders and relays encrypted blobs, on top of Postgres or pgrust. |
@@ -210,10 +211,15 @@ A short record of what was fixed or adjusted after each version, for
 anyone who needs to know what changed without reading the pull requests. Every fix has a
 test that fails without it.
 
-### Next version
+### v0.3.1: local voice
 
 **Adjustments**
 
+- Phase 3 of the plan: dictation and transcription with Whisper running on this computer. The microphone button in the note's toolbar records while you speak, and the text of each sentence lands at the cursor as soon as you pause. The button next to it transcribes an audio file (WAV, MP3, M4A, AAC, OGG or FLAC, up to an hour) and puts the text in the note with the time of each passage, such as `[01:24] we agreed on the delivery`.
+- The **Voz** (Voice) dialog, in the sidebar, offers three models (Light, Balanced and Accurate, from about 60 MB to 570 MB) and the spoken language. Each model is downloaded once and checked against the SHA-256 pinned in the code, and a voice detector (Silero) keeps Whisper from inventing sentences in silence. Phrases Whisper tends to make up, such as "Thanks for watching", are dropped when they are all it heard.
+- Sound never touches the disk: the microphone and the file are read in memory, converted to 16 kHz and wiped (`zeroize`) as soon as they become text. Keeping the audio itself inside the note waits for encrypted attachments.
+- On macOS, the system asks for microphone permission with a message explaining this use.
+- Phase 11 joined the [maturity plan](docs/PLANO-DE-MATURIDADE.md#fase-11--modelos-tipos-de-nota-e-agentes-de-ia) (in Portuguese): page templates (planner, storyboard, Cornell, kanban and more), new note types (code, table, Mermaid, mind map, dashboard), AI in writing and an MCP server with a CLI for agents such as Cursor, Claude Code and Codex.
 - Design guide for people working on the app: the [Material 3 Expressive](.claude/skills/material-expressive-skill/SKILL.md) skill (MIT license) lives in `.claude/skills/`. Claude Code loads it on its own when the work touches the interface, and it guides color, typography, shape, motion, states and accessibility. Since the app uses MUI 9, it comes in through the theme, without switching libraries ([source and usage](.claude/skills/material-expressive-skill/ORIGEM.md), in Portuguese).
 
 ### v0.3.0: search by meaning
@@ -409,7 +415,7 @@ Quarto (reference for programmable documents, no sync): [repository](https://git
 ## Next steps
 
 The full path until the app is mature enough to be opened up is in the
-[maturity plan](docs/PLANO-DE-MATURIDADE.md), in nine phases that each
+[maturity plan](docs/PLANO-DE-MATURIDADE.md), in eleven phases that each
 deliver something that works on its own. After it comes the **Scientific** tab: an
 article library where the local AI fills in the metadata and a structured summary
 (PICOT or another suitable framework), with folders customized by icons and colors
@@ -435,6 +441,8 @@ syncs encrypted like any other edit.
 - Noted caution: Rig is still pre-1.0 and breaks its API between versions, so it sits behind a trait of our own.
 
 ### 2. Smart writing by voice
+
+Local dictation and audio transcription have been in the app since v0.3.1. What is left is connecting voice to the questions of phase 4 and to the polishing step.
 
 - Local transcription with **[`whisper-rs`](https://github.com/tazz4843/whisper-rs)** (whisper.cpp). The `small` model takes about 466 MiB and covers Brazilian Portuguese well.
 - A lighter alternative with **Parakeet TDT 0.6B v3** via `parakeet-rs` or `transcribe-rs`. Caveat: it was trained on European Portuguese, so the Brazilian accent needs to be measured before it becomes the default.

@@ -109,6 +109,7 @@ _本文译自 v0.3.0 版葡萄牙语 README。如有出入，以葡萄牙语版�
 | `qn-crypto` | 密钥层级：Argon2id、HKDF、XChaCha20-Poly1305、X25519 和 Ed25519。 |
 | `qn-store` | 基于 SQLCipher 的本地持久化，带版本化迁移。 |
 | `qn-semantic` | 按语义搜索：文本片段、本地模型（candle）生成的向量、相似度排序，以及与字词搜索的融合。 |
+| `qn-voice` | 本地语音：重采样到 16 kHz、在停顿处切分、带语音检测的 Whisper、音频文件解码，以及清除凭空生成的句子。 |
 | `qn-canvas` | 用 Rust 编写、编译为 WebAssembly 的无限画板。 |
 | `qn-sync-proto` / `qn-sync-client` | 消息格式，以及支持断线重连的 WebSocket 客户端。 |
 | `qn-sync-server` | 基于 axum 的中继，对加密数据块排序并转发，底层使用 Postgres 或 pgrust。 |
@@ -187,10 +188,15 @@ v0.1 留下了一份坦诚的“以后再做”清单。这个版本几乎全部
 
 这是一份简短的记录，列出每个版本发布后修复或调整的内容，方便想了解变化又不想翻阅 pull request 的人。每项修复都配有一个测试，没有这项修复时该测试就会失败。
 
-### 下一个版本
+### v0.3.1 本地语音
 
 **调整**
 
+- 计划的第 3 阶段：在本机运行的 Whisper 完成口述和转写。笔记工具栏上的麦克风按钮会在你说话时录音，每说完一句、稍一停顿，文字就会出现在光标处。旁边的按钮可以转写一个音频文件（WAV、MP3、M4A、AAC、OGG 或 FLAC，最长一小时），并把文字连同每段的时间写进笔记，例如 `[01:24] 我们商定了交付时间`。
+- 侧边栏里的 **Voz**（语音）窗口提供三种模型（轻量、均衡和精准，约 60 MB 到 570 MB）以及说话语言的选择。每个模型只下载一次，并用代码中固定的 SHA-256 校验；语音检测器（Silero）防止 Whisper 在静音中编造句子。像 “Thanks for watching” 这类 Whisper 常凭空生成的句子，如果是它听到的全部内容，就会被丢弃。
+- 声音从不写入磁盘：麦克风和文件都只在内存中读取，转换为 16 kHz，一变成文字就被清除（`zeroize`）。把音频本身保存在笔记里，要等应用有了加密附件之后再做。
+- 在 macOS 上，系统会请求麦克风权限，并附上说明这一用途的提示。
+- 第 11 阶段已加入[成熟度计划](docs/PLANO-DE-MATURIDADE.md#fase-11--modelos-tipos-de-nota-e-agentes-de-ia)（葡萄牙语）：页面模板（计划本、故事板、康奈尔笔记、看板等）、新的笔记类型（代码、表格、Mermaid、思维导图、仪表板）、写作中的 AI，以及供 Cursor、Claude Code 和 Codex 等智能体使用的 MCP 服务器和命令行工具。
 - 给参与开发的人准备的设计指南：[Material 3 Expressive](.claude/skills/material-expressive-skill/SKILL.md) skill（MIT 许可证）放在 `.claude/skills/` 中。当工作涉及界面时，Claude Code 会自动加载它，它为颜色、字体、形状、动效、状态和无障碍提供指导。由于本应用使用 MUI 9，它通过主题来落实，不更换组件库（[来源与用法](.claude/skills/material-expressive-skill/ORIGEM.md)，葡萄牙语）。
 
 ### v0.3.0 按语义搜索
@@ -379,7 +385,7 @@ Quarto（可编程文档的参考，没有同步）：[仓库](https://github.co
 
 ## 下一步计划
 
-应用走向成熟、直到可以对外开放的完整路线，写在[成熟度计划](docs/PLANO-DE-MATURIDADE.md)里，共分九个阶段，每个阶段都会交付一样能独立运行的东西。计划之后是 **科学** 标签页：一个文献库，由本地 AI 填写元数据和结构化摘要（PICOT 或其他合适的框架），文件夹可用图标和颜色个性化，封面用 Quarkdown 制作。
+应用走向成熟、直到可以对外开放的完整路线，写在[成熟度计划](docs/PLANO-DE-MATURIDADE.md)里，共分十一个阶段，每个阶段都会交付一样能独立运行的东西。计划之后是 **科学** 标签页：一个文献库，由本地 AI 填写元数据和结构化摘要（PICOT 或其他合适的框架），文件夹可用图标和颜色个性化，封面用 Quarkdown 制作。
 
 ![成熟度计划的各个阶段](docs/diagrams/plano-maturidade.png)
 
@@ -397,6 +403,8 @@ Quarto（可编程文档的参考，没有同步）：[仓库](https://github.co
 - 已记录的注意事项：Rig 仍处于 1.0 之前的阶段，版本之间会破坏 API，因此它被放在我们自己的一个 trait 后面。
 
 ### 2. 智能语音写作
+
+本地口述和音频转写从 v0.3.1 起已经在应用中。剩下的是把语音接到第 4 阶段的提问和润色步骤上。
 
 - 使用 **[`whisper-rs`](https://github.com/tazz4843/whisper-rs)**（whisper.cpp）进行本地转写。`small` 模型约占 466 MiB，对巴西葡萄牙语的覆盖效果很好。
 - 更轻量的替代方案是通过 `parakeet-rs` 或 `transcribe-rs` 使用 **Parakeet TDT 0.6B v3**。注意：它是用欧洲葡萄牙语训练的，所以在设为默认之前，需要先测一测它对巴西口音的表现。

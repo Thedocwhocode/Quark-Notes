@@ -77,7 +77,9 @@ fn start(belt: Sender<Vec<f32>>) -> Result<(cpal::Stream, u32), String> {
         SampleFormat::U16 => build::<u16>(&device, &config, belt),
         SampleFormat::I8 => build::<i8>(&device, &config, belt),
         SampleFormat::U8 => build::<u8>(&device, &config, belt),
-        other => Err(format!("formato de áudio do microfone não suportado: {other}")),
+        other => Err(format!(
+            "formato de áudio do microfone não suportado: {other}"
+        )),
     }?;
     stream.play().map_err(|e| e.to_string())?;
     Ok((stream, rate))

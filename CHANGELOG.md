@@ -7,11 +7,18 @@ Este arquivo é o índice. O detalhe de cada correção, em linguagem simples e 
 motivo, fica na seção [Bugs e ajustes das versões](README.md#bugs-e-ajustes-das-versões)
 do README.
 
-## [Não lançado]
+## [v0.3.1] - 2026-11-30
 
 ### Adicionado
 
+- Voz local (fase 3 do plano): crate `qn-voice` com whisper-rs 0.16 e detecção de voz Silero; ditado pelo microfone (cpal) com o texto entrando no cursor a cada pausa; transcrição de arquivo de áudio em memória (symphonia) com marcas de tempo; três modelos baixados sob demanda e conferidos por SHA-256; janela **Voz** e botões na barra da nota.
+- Job de CI `voz`, que transcreve uma amostra de domínio público com o modelo de verdade e imprime os checksums fixados no código.
+- Fase 11 no plano de maturidade: modelos de página, novos tipos de nota, IA na escrita, servidor MCP e CLI para agentes.
 - Skill Material 3 Expressive em `.claude/skills/material-expressive-skill/` (MIT, cópia do commit ed134a1 de asimawdah/material-expressive-skill), como guia de design da interface.
+
+### Mudado
+
+- O plano previa transcrever áudios anexados à nota; como o app ainda não tem anexos, a transcrição lê um arquivo escolhido pelo usuário e guarda só o texto.
 
 ## [v0.3.0] - 2026-11-30
 

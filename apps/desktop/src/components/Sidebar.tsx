@@ -28,6 +28,7 @@ import CloudOffOutlined from "@mui/icons-material/CloudOffOutlined";
 import CloudSyncOutlined from "@mui/icons-material/CloudSyncOutlined";
 import CloudDoneOutlined from "@mui/icons-material/CloudDoneOutlined";
 import InboxOutlined from "@mui/icons-material/InboxOutlined";
+import RecordVoiceOverOutlined from "@mui/icons-material/RecordVoiceOverOutlined";
 import ManageSearchOutlined from "@mui/icons-material/ManageSearchOutlined";
 import type { Folder, SyncInfo } from "../lib/types";
 import { syncLabel } from "./SyncDialog";
@@ -65,6 +66,8 @@ export interface SidebarProps {
   onLock: () => void;
   onChangePassword?: () => void;
   onSemantic?: () => void;
+  /** Opens the "Voz" dialog (Whisper model and language). */
+  onVoice?: () => void;
   sync?: SyncInfo | null;
   inboxCount?: number;
   onSync?: () => void;
@@ -79,7 +82,7 @@ function SyncIcon({ info }: { info: SyncInfo | null | undefined }) {
   return <CloudOffOutlined sx={sx} color="warning" />;
 }
 
-export function Sidebar({ folders, place, onPlace, onNewFolder, onRenameFolder, onDeleteFolder, onLock, onChangePassword, onSemantic, sync, inboxCount = 0, onSync, onInbox }: SidebarProps) {
+export function Sidebar({ folders, place, onPlace, onNewFolder, onRenameFolder, onDeleteFolder, onLock, onChangePassword, onSemantic, onVoice, sync, inboxCount = 0, onSync, onInbox }: SidebarProps) {
   const tree = useMemo(() => buildTree(folders), [folders]);
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [menu, setMenu] = useState<{ el: HTMLElement; folder: Folder } | null>(null);
@@ -138,6 +141,13 @@ export function Sidebar({ folders, place, onPlace, onNewFolder, onRenameFolder, 
           <Tooltip title="Busca por sentido">
             <IconButton size="small" onClick={onSemantic} aria-label="Busca por sentido">
               <ManageSearchOutlined fontSize="small" />
+            </IconButton>
+          </Tooltip>
+        )}
+        {onVoice && (
+          <Tooltip title="Voz">
+            <IconButton size="small" onClick={onVoice} aria-label="Voz">
+              <RecordVoiceOverOutlined fontSize="small" />
             </IconButton>
           </Tooltip>
         )}

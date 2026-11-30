@@ -199,11 +199,7 @@ impl Backend {
     /// Publishes a finished load, unless the model changed or was removed
     /// while it was loading: then the result is dropped.
     #[doc(hidden)]
-    pub fn finish_voice_load(
-        &self,
-        generation: u64,
-        loaded: Result<Arc<dyn Transcriber>, String>,
-    ) {
+    pub fn finish_voice_load(&self, generation: u64, loaded: Result<Arc<dyn Transcriber>, String>) {
         let mut st = self.voice_state();
         if st.generation != generation {
             return;
@@ -409,7 +405,9 @@ fn dictate(
     let transcribe = |pcm: &[f32], said: &mut String| -> Result<String, String> {
         let tail: String = {
             let chars: Vec<char> = said.chars().collect();
-            chars[chars.len().saturating_sub(PROMPT_CHARS)..].iter().collect()
+            chars[chars.len().saturating_sub(PROMPT_CHARS)..]
+                .iter()
+                .collect()
         };
         let segments = t
             .transcribe(pcm, &Backend::options(language, Some(tail)))

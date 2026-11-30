@@ -108,6 +108,36 @@ export function insertTemplate(view: EditorView, template: string, block = false
   view.focus();
 }
 
+/**
+ * Puts dictated text at the cursor as plain text (no snippet fields), with a
+ * space before it when it would otherwise stick to the previous word. With
+ * `block`, it goes in a paragraph of its own instead.
+ */
+export function insertDictation(view: EditorView, text: string, block = false): void {
+  const clean = text.trim();
+  if (!clean) return;
+  const sel = view.state.selection.main;
+  let from = sel.from;
+  let to = sel.to;
+  let insert = clean;
+  if (block) {
+    const line = view.state.doc.lineAt(from);
+    if (line.text.trim() !== "") {
+      from = to = line.to;
+      insert = "\n\n" + insert;
+    }
+  } else {
+    const before = view.state.sliceDoc(Math.max(0, from - 1), from);
+    if (before && !/\s/.test(before)) insert = " " + insert;
+  }
+  view.dispatch({
+    changes: { from, to, insert },
+    selection: { anchor: from + insert.length },
+    scrollIntoView: true,
+    userEvent: "input.dictation",
+  });
+}
+
 export const TEMPLATES = {
   link: "[${1:$SEL}](${2:https://})",
   math: "$ ${1:x^2} $",

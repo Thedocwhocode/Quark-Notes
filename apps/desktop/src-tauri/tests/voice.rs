@@ -98,9 +98,21 @@ fn without_a_model_every_action_says_what_to_do() {
     assert!(err.contains("Baixe um modelo"), "{err}");
     let err = b.voice_transcribe(wav(&tone(1.0, 16_000), 16_000), Some("wav"));
     assert!(err.unwrap_err().contains("Baixe um modelo"));
-    assert!(b.voice_choose("small-q5_1").unwrap_err().contains("ainda não foi baixado"));
-    assert!(b.voice_choose("gigante").unwrap_err().contains("desconhecido"));
-    assert_eq!(b.dictation_stop().unwrap(), "", "stopping when idle is harmless");
+    assert!(
+        b.voice_choose("small-q5_1")
+            .unwrap_err()
+            .contains("ainda não foi baixado")
+    );
+    assert!(
+        b.voice_choose("gigante")
+            .unwrap_err()
+            .contains("desconhecido")
+    );
+    assert_eq!(
+        b.dictation_stop().unwrap(),
+        "",
+        "stopping when idle is harmless"
+    );
 }
 
 #[test]
@@ -124,14 +136,18 @@ fn an_audio_file_becomes_text_with_times_and_silence_is_refused() {
 
     let mut speech = tone(2.0, 44_100);
     speech.extend(silence(1.0, 44_100));
-    let text = b.voice_transcribe(wav(&speech, 44_100), Some("wav")).unwrap();
+    let text = b
+        .voice_transcribe(wav(&speech, 44_100), Some("wav"))
+        .unwrap();
     assert_eq!(text, "[00:00] palavra1\n[00:01] palavra2");
 
     let err = b
         .voice_transcribe(wav(&silence(2.0, 16_000), 16_000), Some("wav"))
         .unwrap_err();
     assert!(err.contains("Não ouvi fala"), "{err}");
-    let err = b.voice_transcribe(b"isto nao e audio".to_vec(), None).unwrap_err();
+    let err = b
+        .voice_transcribe(b"isto nao e audio".to_vec(), None)
+        .unwrap_err();
     assert!(err.contains("Não consegui ler o áudio"), "{err}");
 }
 
@@ -154,7 +170,11 @@ fn dictation_sends_each_phrase_as_it_ends_and_stop_returns_the_last() {
     b.dictation_start().unwrap();
     b.dictation_start().unwrap();
     assert!(b.voice_status().unwrap().recording);
-    assert!(b.voice_remove("small-q5_1").unwrap_err().contains("Pare o ditado"));
+    assert!(
+        b.voice_remove("small-q5_1")
+            .unwrap_err()
+            .contains("Pare o ditado")
+    );
 
     let deadline = Instant::now() + Duration::from_secs(10);
     while heard.lock().unwrap().is_empty() {
@@ -172,7 +192,11 @@ fn dictation_sends_each_phrase_as_it_ends_and_stop_returns_the_last() {
     let last = b.dictation_stop().unwrap();
     assert!(last.starts_with("palavra1 palavra2"), "{last}");
     assert!(!b.voice_status().unwrap().recording);
-    assert_eq!(heard.lock().unwrap().len(), 1, "the last piece is returned, not sent");
+    assert_eq!(
+        heard.lock().unwrap().len(),
+        1,
+        "the last piece is returned, not sent"
+    );
 }
 
 #[test]
@@ -180,7 +204,11 @@ fn a_missing_microphone_is_reported_and_nothing_is_left_recording() {
     let tmp = tempfile::tempdir().unwrap();
     let b = backend(tmp.path());
     b.use_transcriber(Arc::new(CountingTranscriber));
-    assert!(b.dictation_start().unwrap_err().contains("não tem acesso ao microfone"));
+    assert!(
+        b.dictation_start()
+            .unwrap_err()
+            .contains("não tem acesso ao microfone")
+    );
 
     b.set_microphone(Arc::new(BrokenMic));
     let err = b.dictation_start().unwrap_err();
@@ -226,5 +254,11 @@ fn a_load_that_finishes_after_the_model_was_removed_is_dropped() {
     assert!(vad.exists());
     b.voice_remove("base-q5_1").unwrap();
     assert!(!vad.exists());
-    assert!(b.voice_status().unwrap().models.iter().all(|m| !m.installed));
+    assert!(
+        b.voice_status()
+            .unwrap()
+            .models
+            .iter()
+            .all(|m| !m.installed)
+    );
 }

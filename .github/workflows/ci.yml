@@ -20,7 +20,7 @@ jobs:
       - name: System libraries for Tauri (WebKitGTK)
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev libasound2-dev
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -80,6 +80,50 @@ jobs:
           echo "QN_MODELO_DIR=$dir" >> "$GITHUB_ENV"
       - name: Checksums and synonyms with the real model
         run: cargo test --locked --release -p qn-semantic --features modelo --test modelo_real -- --ignored --nocapture
+
+  # Local voice: the real Whisper model transcribes a public-domain sample
+  # (JFK, 1961) faster than it was spoken, and silence gives no text. The
+  # step before it prints the commit, size and SHA-256 of every file, which
+  # is where the values pinned in crates/qn-voice/src/model.rs come from.
+  voz:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Pinned revisions
+        id: rev
+        run: |
+          whisper=$(grep -oP 'const WHISPER_REV: &str = "\K[^"]*' crates/qn-voice/src/model.rs || true)
+          vad=$(grep -A3 'pub const VAD' crates/qn-voice/src/model.rs | grep -oP 'revision: "\K[^"]*' || true)
+          echo "whisper=${whisper:-main}" >> "$GITHUB_OUTPUT"
+          echo "vad=${vad:-main}" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/qn-voz
+          key: qn-voz-${{ steps.rev.outputs.whisper }}-${{ steps.rev.outputs.vad }}
+      - name: Model files
+        env:
+          WREV: ${{ steps.rev.outputs.whisper }}
+          VREV: ${{ steps.rev.outputs.vad }}
+        run: |
+          dir="$HOME/.cache/qn-voz/$WREV-$VREV"
+          mkdir -p "$dir"
+          w="https://huggingface.co/ggerganov/whisper.cpp/resolve/$WREV"
+          v="https://huggingface.co/ggml-org/whisper-vad/resolve/$VREV"
+          for url in "$w/ggml-base-q5_1.bin" "$w/ggml-small-q5_1.bin" "$w/ggml-large-v3-turbo-q5_0.bin" "$v/ggml-silero-v5.1.2.bin"; do
+            echo "== $url"
+            curl -fsSI --retry 3 "$url" | grep -iE '^(x-repo-commit|x-linked-etag|x-linked-size):' || true
+          done
+          [ -s "$dir/ggml-small-q5_1.bin" ] || curl -fsSL --retry 3 -o "$dir/ggml-small-q5_1.bin" "$w/ggml-small-q5_1.bin"
+          [ -s "$dir/ggml-silero-v5.1.2.bin" ] || curl -fsSL --retry 3 -o "$dir/ggml-silero-v5.1.2.bin" "$v/ggml-silero-v5.1.2.bin"
+          curl -fsSL --retry 3 -o "$dir/jfk.wav" \
+            https://raw.githubusercontent.com/ggml-org/whisper.cpp/b028db2ee0a4cba654c1699b0f5400d515227365/samples/jfk.wav
+          echo "59dfb9a4acb36fe2a2affc14bacbee2920ff435cb13cc314a08c13f66ba7860e  $dir/jfk.wav" | sha256sum -c
+          (cd "$dir" && sha256sum *.bin && wc -c *.bin)
+          echo "QN_VOZ_DIR=$dir" >> "$GITHUB_ENV"
+      - name: Transcription with the real model
+        run: cargo test --locked --release -p qn-voice --features whisper,arquivos --test whisper_real -- --ignored --nocapture
 
   # The sync server's storage, tested against a real database: stock
   # Postgres 18 and pgrust (a Postgres 18 rewrite in Rust, still in beta).

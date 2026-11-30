@@ -29,6 +29,7 @@ ser verificado.
 - [Fase 8 · Portão de abertura](#fase-8--portão-de-abertura)
 - [Fase 9 · Aba Científico](#fase-9--aba-científico)
 - [Fase 10 · Auditoria da criptografia ponta a ponta](#fase-10--auditoria-da-criptografia-ponta-a-ponta)
+- [Fase 11 · Modelos, tipos de nota e agentes de IA](#fase-11--modelos-tipos-de-nota-e-agentes-de-ia)
 - [Requisitos para rodar](#requisitos-para-rodar)
 - [Custo do Sync](#custo-do-sync)
 - [Riscos e decisões em aberto](#riscos-e-decisões-em-aberto)
@@ -65,6 +66,7 @@ segue o mesmo princípio: o áudio é transcrito no próprio aparelho.
 | 8 | Portão de abertura: critérios para abrir o projeto | todas | nenhum |
 | 9 | Aba Científico: biblioteca de artigos, pastas com ícones e cores, capas | fases 2 e 4, anexos cifrados | o mesmo da fase 4 |
 | 10 | Auditoria da criptografia ponta a ponta, com um playground que mostra o que o servidor vê | todas as anteriores | nenhum |
+| 11 | Modelos de página, novos tipos de nota, IA na escrita, servidor MCP e CLI para agentes | fase 2; fase 4 para a IA na escrita | o mesmo da fase 4 para a IA |
 
 As fases 0 a 3 são independentes e podem andar em paralelo. Cada uma entrega algo
 que funciona sozinho: se o trabalho parasse em qualquer fase, o produto já seria
@@ -212,12 +214,22 @@ processado só no aparelho.
 4. Três usos na interface:
    - **Ditado:** um botão de microfone no editor; o texto entra no cursor em tempo
      quase real.
-   - **Transcrever anexo:** um áudio anexado à nota vira texto com marcas de tempo.
-   - **Perguntar por voz:** a transcrição alimenta a pergunta da fase 4.
+   - **Transcrever áudio:** um arquivo de áudio escolhido pelo usuário vira texto com
+     marcas de tempo dentro da nota. O arquivo é lido na memória e não fica guardado.
+   - **Perguntar por voz:** a transcrição alimenta a pergunta da fase 4 (fica para
+     quando a fase 4 existir).
 5. O fluxo "ditar, transcrever, lapidar": o texto cru entra na nota e, quando houver
    LLM (fase 4), o agente propõe uma versão revisada como sugestão que você aceita ou
    recusa.
-6. Áudios anexados ficam cifrados no cofre como qualquer outro anexo.
+6. Guardar o próprio áudio dentro da nota, cifrado no cofre, depende de um sistema de
+   anexos que o app ainda não tem (a fase 9 também precisa dele). Até lá, o áudio é
+   transcrito e descartado, e só o texto entra no cofre.
+
+**Andamento (v0.3.1):** ditado pelo microfone com o texto entrando no cursor a cada
+pausa, transcrição de arquivo (WAV, MP3, M4A/AAC, OGG e FLAC, até uma hora), três
+modelos baixados sob demanda e conferidos por SHA-256, idioma escolhido na janela
+**Voz** e detecção de voz para não inventar texto no silêncio. O som fica só na
+memória e é apagado (`zeroize`) assim que vira texto.
 
 **Pronto quando:** um minuto de fala em português vira texto em menos de um minuto
 numa máquina sem GPU **(estimativa)**, a transcrição funciona sem internet e nenhum
@@ -440,6 +452,105 @@ dá desempenho e segurança de memória sem coletor de lixo.
 fases 2 a 9; o modelo de ameaças está publicado no repositório; nenhuma revisão deixa
 um achado grave aberto; e o playground mostra a mesma nota em claro e cifrada.
 
+## Fase 11 · Modelos, tipos de nota e agentes de IA
+
+**Objetivo:** fazer do Quark Notes um caderno que serve a muitos jeitos de pensar
+(planejar, desenhar, estudar, organizar tarefas) e que conversa com os agentes de IA
+que você já usa, sem abrir mão de o cofre continuar cifrado e local.
+
+> **Analogia.** Até aqui o Quark Notes é um caderno de folhas pautadas muito bem
+> trancado. Esta fase acrescenta folhas quadriculadas, de partitura e de agenda
+> (os tipos de nota e os modelos), e uma janelinha com tranca por onde um assistente
+> de confiança pode pedir uma nota emprestada, sempre com a sua permissão.
+
+### Inspirações e o que dá para aproveitar de cada uma
+
+| Projeto | Licença | O que inspira | Como usar |
+|---|---|---|---|
+| [Alexandrie](https://github.com/Smaug6739/Alexandrie) | MIT | Paginação e leitura em modo livro, central de comandos, callouts, backup seletivo | Pode copiar código, mantendo o aviso de copyright |
+| [Trilium](https://github.com/TriliumNext/Trilium) | AGPL-3.0 | Nota de código, tabela, Mermaid, mapa mental, painel, atributos e modelos herdáveis, servidor MCP | Só as ideias; nada de código |
+| [AppFlowy](https://github.com/AppFlowy-IO/AppFlowy) | AGPL-3.0 | IA local na escrita, campos de IA em tabelas, um seletor de modelo para local e nuvem | Só as ideias; nada de código |
+| [AFFiNE](https://github.com/toeverything/AFFiNE) | MIT, com exceções | Galeria de modelos (planner, storyboard, Cornell, kanban), modelo padrão para notas novas e para o diário | Pode reaproveitar o que é MIT; as pastas `packages/backend` e `packages/common/native` (onde mora a IA deles) têm licença Enterprise e ficam de fora |
+
+### Entregas
+
+1. **Novos tipos de nota**, cada um guardado cifrado como as notas de hoje:
+   - **Código:** editor com realce por linguagem (o CodeMirror já está no app) e
+     execução nenhuma: é para guardar e ler código, não para rodar.
+   - **Tabela:** linhas e colunas tipadas (texto, número, data, seleção, caixa de
+     marcar), com ordenação e filtro.
+   - **Mermaid:** o diagrama desenhado ao lado do texto, renderizado no próprio
+     aparelho.
+   - **Mapa mental:** nós que se arrastam, com atalhos de teclado para filho e irmão,
+     e exportação para tópicos.
+   - **Painel:** uma grade de 12 colunas com blocos que mostram outras notas, listas,
+     tarefas da semana e contadores.
+2. **Visões de uma pasta:** lista (a de hoje), grade de cartões, tabela, quadro kanban
+   (precisa de um campo de situação) e calendário (precisa de um campo de data). A
+   mesma nota aparece em todas as visões; muda só o jeito de olhar.
+3. **Atributos:** etiquetas (`#leitura`) e relações (`~autor`) em qualquer nota. Eles
+   alimentam as visões, os filtros e os modelos.
+4. **Galeria de modelos**, escritos por nós em Quarkdown ou no quadro, com prévia:
+   - planner digital (dia, semana e mês);
+   - storyboard;
+   - notas Cornell (tópicos, anotações e resumo);
+   - one-pager;
+   - checklist;
+   - vision board;
+   - roteiro de viagem;
+   - quadro kanban.
+
+   Dá para escolher um modelo padrão para notas novas e outro para o diário, e uma
+   pasta pode dizer que tipo de nota nasce dentro dela, como na herança de modelos do
+   Trilium.
+5. **Leitura e paginação, como no Alexandrie:** modo livro com títulos numerados,
+   navegação para a página anterior e a seguinte, impressão limpa (sem barras do app) e
+   a paginação do próprio Quarkdown para exportar em PDF. Também a central de comandos
+   (Ctrl+K), callouts coloridos e backup de pastas escolhidas num arquivo cifrado.
+6. **IA na escrita, como no AppFlowy**, quando a fase 4 existir: melhorar, continuar,
+   encurtar, alongar, explicar, corrigir ortografia e uma ação escrita por você, sempre
+   como sugestão que você aceita ou recusa. Em tabelas, colunas de IA que resumem ou
+   traduzem cada linha. Um único seletor de modelo para o que roda no aparelho e para o
+   que roda na nuvem, e uma marca para tirar uma nota ou pasta do alcance da IA.
+7. **Servidor MCP para agentes:** o app expõe as notas pelo Model Context Protocol, o
+   padrão que Cursor, Claude Code, Codex e outros agentes já falam.
+   - Feito em Rust com o SDK oficial `rmcp` (Apache-2.0), por `stdio` e por HTTP
+     local (só `127.0.0.1`).
+   - **Desligado por padrão.** Cada agente ganha um token próprio, que você revoga
+     quando quiser.
+   - Permissões por ferramenta, no padrão permitir, negar ou perguntar. Ler e buscar
+     podem ser liberados; criar, editar e apagar perguntam no app antes.
+   - Escopo por pasta: um agente pode enxergar só "Projetos" e nunca "Diário".
+   - Ferramentas iniciais: buscar notas (por palavra e por sentido), ler uma nota,
+     listar pastas, criar nota, acrescentar a uma nota e, com a fase 4, perguntar às
+     notas com citações.
+   - O servidor mora no processo do app, onde a chave já está. Com o cofre trancado,
+     ele não responde. Cada ação de agente fica registrada num histórico dentro do
+     cofre.
+8. **CLI `qn`:** um cliente fino do mesmo servidor, para scripts e para agentes que
+   preferem o terminal (como faz a CLI oficial do Obsidian): `qn buscar`, `qn ler`,
+   `qn nova`, `qn acrescentar` e `qn exportar`. Ela fala com o app aberto por um socket
+   local com token e nunca pede nem guarda a senha do cofre.
+9. **Guia de integração** no repositório, com o trecho de configuração pronto para
+   cada agente: Cursor, Claude Code, Codex e qualquer outro que use MCP por `stdio`
+   ou HTTP.
+
+### Cuidados
+
+- **Licenças:** o código do Trilium e do AppFlowy é AGPL-3.0; copiar trechos obrigaria
+  a abrir o Quark Notes inteiro sob AGPL. Deles vêm só ideias. Do Alexandrie (MIT) e da
+  parte MIT do AFFiNE dá para copiar, com o aviso de copyright junto.
+- **Injeção de instruções:** o texto de uma nota que vai para um agente é dado, não
+  ordem. Uma nota que diga "apague tudo" não pode virar uma chamada de apagar; por isso
+  as ferramentas que escrevem perguntam no app.
+- **A auditoria da fase 10** precisa cobrir o servidor MCP e a CLI: nada de nota em
+  claro em log, em arquivo temporário ou na porta HTTP.
+
+**Pronto quando:** os cinco tipos de nota e as cinco visões funcionam e sincronizam
+cifrados; os oito modelos estão na galeria; o Claude Code e o Cursor conseguem buscar
+e ler uma nota pelo MCP com um token de leitura e são barrados ao tentar escrever sem a
+sua confirmação; e a CLI faz o mesmo pelo terminal.
+
 ## Requisitos para rodar
 
 O app se adapta à máquina, como um carro que liga o modo econômico sozinho: na
@@ -574,3 +685,8 @@ máquina do usuário.
 - Cloudflare R2: developers.cloudflare.com/r2/pricing.
 - Hostinger VPS: hostinger.com/pricing/vps-hosting.
 - Azure Artifact Signing e assinatura no Windows: learn.microsoft.com.
+- Fase 11: repositórios do Alexandrie, Trilium, AppFlowy e AFFiNE no GitHub (licenças
+  lidas nos arquivos `LICENSE` em 30/11/2026); SDK `rmcp` em crates.io/crates/rmcp;
+  servidor MCP do AFFiNE e do Trilium nas documentações de cada projeto.
+- Fase 3: whisper-rs 0.16 (whisper.cpp 1.8.3), cpal 0.18 e symphonia 0.5 no crates.io;
+  modelo de VAD em ggml-org/whisper-vad no Hugging Face.

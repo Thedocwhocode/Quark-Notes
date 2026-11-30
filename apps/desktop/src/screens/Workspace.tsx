@@ -35,6 +35,7 @@ import { InboxDialog } from "../components/InboxDialog";
 import { TrustDialog } from "../components/TrustDialog";
 import { ChangePasswordDialog } from "../components/ChangePasswordDialog";
 import { SemanticDialog } from "../components/SemanticDialog";
+import { VoiceDialog } from "../components/VoiceDialog";
 
 const CanvasEditor = lazy(() =>
   import("../canvas/CanvasEditor").then((m) => ({ default: m.CanvasEditor })),
@@ -66,6 +67,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
   const [trustOpen, setTrustOpen] = useState(false);
   const [passwordOpen, setPasswordOpen] = useState(false);
   const [semanticOpen, setSemanticOpen] = useState(false);
+  const [voiceOpen, setVoiceOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [devices, setDevices] = useState<DeviceView[] | null>(null);
   // Notes this vault may only read (shared as reader, or access removed).
@@ -253,6 +255,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         remoteVersion={remote[n.id] ?? 0}
         readOnly={!!readOnly[n.id]}
         onShare={canShare(n) ? () => setSharing(n) : undefined}
+        onVoiceSetup={() => setVoiceOpen(true)}
       />
     );
 
@@ -278,6 +281,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         onLock={lock}
         onChangePassword={() => setPasswordOpen(true)}
         onSemantic={() => setSemanticOpen(true)}
+        onVoice={() => setVoiceOpen(true)}
         sync={sync}
         inboxCount={shares.length}
         onSync={() => setSyncOpen(true)}
@@ -456,6 +460,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         }}
       />
       <SemanticDialog open={semanticOpen} onClose={() => setSemanticOpen(false)} />
+      <VoiceDialog open={voiceOpen} onClose={() => setVoiceOpen(false)} />
       <ChangePasswordDialog
         open={passwordOpen}
         onClose={() => setPasswordOpen(false)}
