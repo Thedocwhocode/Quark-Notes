@@ -4,7 +4,7 @@
 
 **[Português](README.md) · English · [Español](README.es.md) · [简体中文](README.zh-CN.md)**
 
-_Translated from the Portuguese README at v0.2.9. If the two differ, the Portuguese version is the reference._
+_Translated from the Portuguese README at v0.3.0. If the two differ, the Portuguese version is the reference._
 
 **Typographic notes, an infinite canvas and collaboration, with zero knowledge.**
 
@@ -13,7 +13,7 @@ with anyone you like, without the server being able to read a single line.
 
 [![ci](https://github.com/Thedocwhocode/Quark-Notes/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Thedocwhocode/Quark-Notes/actions/workflows/ci.yml)
 [![security](https://github.com/Thedocwhocode/Quark-Notes/actions/workflows/seguranca.yml/badge.svg?branch=main)](https://github.com/Thedocwhocode/Quark-Notes/actions/workflows/seguranca.yml)
-[![version](https://img.shields.io/badge/version-v0.2.9-3949ab?style=flat-square)](#bugs-and-adjustments-by-version)
+[![version](https://img.shields.io/badge/version-v0.3.0-3949ab?style=flat-square)](#bugs-and-adjustments-by-version)
 [![license](https://img.shields.io/badge/license-proprietary-555555?style=flat-square)](#licenses)
 [![engine](https://img.shields.io/badge/engine-GPL--3.0-2e7d32?style=flat-square)](engine/LICENSE)
 [![zero knowledge](https://img.shields.io/badge/zero-knowledge-c62828?style=flat-square&logo=letsencrypt&logoColor=white)](#security-model)
@@ -119,6 +119,7 @@ device, in Rust**. The React interface only draws; the core decides.
 | `qn-core` | Notes as Loro documents (CRDT), vault, contacts, roles and the I/O-free sync state machine. |
 | `qn-crypto` | Key hierarchy: Argon2id, HKDF, XChaCha20-Poly1305, X25519 and Ed25519. |
 | `qn-store` | Local persistence in SQLCipher, with versioned migrations. |
+| `qn-semantic` | Search by meaning: passages, vectors from the local model (candle), ranking and fusion with word search. |
 | `qn-canvas` | Infinite canvas in Rust, compiled to WebAssembly. |
 | `qn-sync-proto` / `qn-sync-client` | Message format and WebSocket client with reconnection. |
 | `qn-sync-server` | axum relay that orders and relays encrypted blobs, on top of Postgres or pgrust. |
@@ -208,6 +209,17 @@ Left for a future version, on purpose:
 A short record of what was fixed or adjusted after each version, for
 anyone who needs to know what changed without reading the pull requests. Every fix has a
 test that fails without it.
+
+### v0.3.0: search by meaning
+
+**Adjustments**
+
+- Plan phase 2: search finds notes by meaning, not only by words. "Hypertension" finds the note that says "high blood pressure". The **Busca por sentido** (search by meaning) button at the top of the sidebar downloads the model once (multilingual-e5-small, MIT license, about 490 MB), checks each file against the SHA-256 pinned in the code, and turns the search on. Results found only by meaning carry a "por sentido" label.
+- The model runs on this computer, in pure Rust (candle). Passages and vectors live inside the SQLCipher vault, encrypted like the notes; a test checks that neither the text nor the numbers are readable in the file.
+- Notes are indexed in the background, in batches, only the ones that changed. The vault is held for tens of milliseconds at most each time (53 ms in the 10,000-note test), so the interface does not freeze. A note edited while it was being indexed never gets stale vectors: it goes back in the queue.
+- The search bar merges the word list and the meaning list with reciprocal rank fusion: a note at the top of both comes first, and one found only by meaning still shows.
+- Change from the plan: instead of fastembed with ONNX and sqlite-vec, the model runs on candle and vectors sit in an ordinary table, compared one by one in Rust. The project forbids `unsafe` code and C extensions loaded into SQLite; comparing one by one is exact and takes a few milliseconds at the size of a personal vault. The Rig adapter moves to phase 4.
+- New CI: a job downloads the model at the pinned revision, checks the hashes and tests synonym search with the real model.
 
 ### v0.2.9: test environment and README in four languages
 

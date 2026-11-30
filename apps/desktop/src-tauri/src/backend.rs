@@ -6,8 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use qn_core::{
-    CoreError, KdfParams, NoteContent, NoteKind, NoteSummary, SearchHit, TextEdit, WeakPassword,
-    Workspace,
+    CoreError, KdfParams, NoteContent, NoteKind, NoteSummary, TextEdit, WeakPassword, Workspace,
 };
 use qn_engine_client::{
     EngineClient, EngineError, FunctionInfo, RenderRequest, Rendered, byte_to_utf16,
@@ -144,6 +143,7 @@ pub struct Backend {
     ws: Mutex<Option<Workspace>>,
     engine: EngineClient,
     pub(crate) sync: Mutex<crate::sync::SyncState>,
+    pub(crate) semantic: Mutex<crate::semantic::SemanticState>,
 }
 
 impl Backend {
@@ -154,6 +154,7 @@ impl Backend {
             ws: Mutex::new(None),
             engine,
             sync: Mutex::new(Default::default()),
+            semantic: Mutex::new(Default::default()),
         }
     }
 
@@ -311,10 +312,6 @@ impl Backend {
 
     pub fn purge_note(&self, id: &str) -> CmdResult<()> {
         self.change(|ws| ws.purge_note(id))
-    }
-
-    pub fn search(&self, query: &str) -> CmdResult<Vec<SearchHit>> {
-        self.with(|ws| ws.search(query))
     }
 
     pub fn canvas_elements(&self, id: &str) -> CmdResult<Vec<CanvasElement>> {

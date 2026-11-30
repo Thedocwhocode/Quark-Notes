@@ -177,6 +177,15 @@ CI funciona.
 **Pronto quando:** a busca acha uma nota por sinônimo, o arquivo do cofre continua sem
 texto legível, e indexar 10 mil notas não trava a interface.
 
+**Como ficou (v0.3.0).** Os itens 1 e 2 mudaram de ferramenta, não de objetivo. O modelo
+é o mesmo multilingual-e5-small, mas roda no [candle](https://github.com/huggingface/candle)
+(Rust puro) em vez do fastembed com ONNX, e os vetores ficam numa tabela comum do SQLCipher,
+comparados um a um em Rust, em vez do sqlite-vec. O motivo: o workspace proíbe `unsafe`, e
+registrar uma extensão em C no SQLite exige isso; a comparação um a um é exata e, num cofre
+pessoal, leva poucos milissegundos. O item 3 usa uma impressão digital do texto em vez do
+histórico do Loro, o que também cobre notas vindas da sincronização. O item 5 (Rig) fica
+para a fase 4, sobre a mesma tabela.
+
 ## Fase 3 · Voz local com Whisper
 
 **Objetivo:** ditar notas, transcrever áudios e perguntar por voz, com o áudio

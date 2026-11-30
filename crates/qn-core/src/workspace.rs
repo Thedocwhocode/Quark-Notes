@@ -61,6 +61,8 @@ pub struct NoteContent {
 pub struct SearchHit {
     pub note: NoteSummary,
     pub snippet: String,
+    /// Found by meaning only: none of the typed words is in the note.
+    pub meaning: bool,
 }
 
 /// An unlocked vault. Dropping it wipes the keys from memory.
@@ -73,6 +75,8 @@ pub struct Workspace {
     peer: u64,
     docs: HashMap<String, NoteDoc>,
     pub(crate) manifest: Manifest,
+    /// Passage vectors kept in memory after the first semantic search.
+    pub(crate) vectors: Option<crate::semantic::VectorCache>,
 }
 
 impl std::fmt::Debug for Workspace {
@@ -210,6 +214,7 @@ impl Workspace {
             peer,
             docs: HashMap::new(),
             manifest,
+            vectors: None,
         };
         if ws.store.meta("manifest_backfilled")?.is_none() {
             // Vaults from before sync: list what is already here, once.
@@ -224,6 +229,7 @@ impl Workspace {
             })?;
             ws.store.set_meta("manifest_backfilled", b"1")?;
         }
+        ws.backfill_text_hashes()?;
         Ok(ws)
     }
 
@@ -615,6 +621,7 @@ impl Workspace {
                 out.push(SearchHit {
                     note: row.into(),
                     snippet,
+                    meaning: false,
                 });
             }
         }
@@ -739,6 +746,8 @@ impl Workspace {
         row.updated_at = now_ms();
         self.store.put_note(&row)?;
         self.store.index_text(id, &row.title, &index_body)?;
+        self.store
+            .set_text_hash(id, &qn_semantic::chunk::text_hash(&row.title, &index_body))?;
         Ok(row.into())
     }
 

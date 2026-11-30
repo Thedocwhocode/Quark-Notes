@@ -1,0 +1,32 @@
+[package]
+name = "qn-semantic"
+description = "Quark Notes semantic search: chunking, embeddings, vector ranking and fusion with the full-text search"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+default = []
+# The real multilingual-e5-small model, run in pure Rust with candle.
+modelo = ["dep:candle-core", "dep:candle-nn", "dep:candle-transformers", "dep:tokenizers", "dep:serde_json"]
+# Downloading the model files on demand, checked against pinned SHA-256s.
+baixar = ["dep:ureq"]
+
+[dependencies]
+sha2.workspace = true
+thiserror.workspace = true
+serde.workspace = true
+unicode-normalization.workspace = true
+candle-core = { version = "0.11.1", optional = true }
+candle-nn = { version = "0.11.1", optional = true }
+candle-transformers = { version = "0.11.1", optional = true }
+tokenizers = { version = "0.23.2", default-features = false, features = ["fancy-regex"], optional = true }
+serde_json = { workspace = true, optional = true }
+ureq = { version = "3.5.0", optional = true }
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

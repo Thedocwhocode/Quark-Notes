@@ -17,6 +17,7 @@ import type {
   Rendered,
   Role,
   SearchHit,
+  SemanticStatus,
   SyncEvent,
   SyncInfo,
   PasswordCheck,
@@ -67,6 +68,10 @@ export const api = {
   restoreNote: (id: string) => invoke<NoteSummary>("note_restore", { id }),
   purgeNote: (id: string) => invoke<void>("note_purge", { id }),
   search: (query: string) => invoke<SearchHit[]>("search", { query }),
+  semanticStatus: () => invoke<SemanticStatus>("semantic_status"),
+  semanticDownload: () => invoke<void>("semantic_download"),
+  semanticEnable: (on: boolean) => invoke<void>("semantic_enable", { on }),
+  semanticRemove: () => invoke<void>("semantic_remove"),
 
   canvasElements: (id: string) =>
     invoke<CanvasElement[]>("canvas_elements", { id }),

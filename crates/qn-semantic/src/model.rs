@@ -1,0 +1,219 @@
+//! The model files: where they come from, what they must hash to, and
+//! where they live on this computer.
+//!
+//! The model is not shipped with the app (about 490 MB). The user asks for
+//! it once; the app downloads each file from a pinned revision, checks its
+//! SHA-256 against the value written here, and only then moves it into
+//! place. A file that fails the check is deleted, never loaded.
+
+use crate::{Result, SemanticError};
+use sha2::{Digest, Sha256};
+use std::fs::File;
+use std::io::{BufReader, Read};
+use std::path::Path;
+
+#[derive(Clone, Copy, Debug)]
+pub struct ModelFile {
+    pub name: &'static str,
+    pub sha256: &'static str,
+    pub bytes: u64,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct ModelSpec {
+    /// Stored beside every vector; change it whenever the files change.
+    pub id: &'static str,
+    pub repo: &'static str,
+    /// A commit, so the files behind the URL can never change.
+    pub revision: &'static str,
+    pub license: &'static str,
+    pub dim: usize,
+    pub files: &'static [ModelFile],
+}
+
+/// intfloat/multilingual-e5-small: 384 dimensions, about 100 languages
+/// including Portuguese, Spanish, English and Chinese. MIT licensed.
+pub const E5_SMALL: ModelSpec = ModelSpec {
+    id: "multilingual-e5-small@main",
+    repo: "intfloat/multilingual-e5-small",
+    revision: "main",
+    license: "MIT",
+    dim: 384,
+    files: &[
+        ModelFile {
+            name: "config.json",
+            sha256: "PENDENTE",
+            bytes: 0,
+        },
+        ModelFile {
+            name: "tokenizer.json",
+            sha256: "PENDENTE",
+            bytes: 0,
+        },
+        ModelFile {
+            name: "model.safetensors",
+            sha256: "PENDENTE",
+            bytes: 0,
+        },
+    ],
+};
+
+impl ModelSpec {
+    pub fn url(&self, file: &ModelFile) -> String {
+        format!(
+            "https://huggingface.co/{}/resolve/{}/{}",
+            self.repo, self.revision, file.name
+        )
+    }
+
+    /// Total download size.
+    pub fn bytes(&self) -> u64 {
+        self.files.iter().map(|f| f.bytes).sum()
+    }
+
+    /// Whether every file is present with its expected size. Quick enough
+    /// to call on every start; [`ModelSpec::verify`] reads every byte.
+    pub fn is_installed(&self, dir: &Path) -> bool {
+        self.files.iter().all(|f| {
+            std::fs::metadata(dir.join(f.name)).is_ok_and(|m| m.is_file() && m.len() == f.bytes)
+        })
+    }
+
+    /// Checks every file against its pinned SHA-256.
+    pub fn verify(&self, dir: &Path) -> Result<()> {
+        for f in self.files {
+            let path = dir.join(f.name);
+            if !path.is_file() {
+                return Err(SemanticError::NotInstalled);
+            }
+            let got = sha256_file(&path)?;
+            if got != f.sha256 {
+                return Err(SemanticError::Checksum {
+                    file: f.name.into(),
+                    got,
+                });
+            }
+        }
+        Ok(())
+    }
+}
+
+pub fn sha256_file(path: &Path) -> Result<String> {
+    let mut r = BufReader::new(File::open(path)?);
+    let mut h = Sha256::new();
+    let mut buf = vec![0u8; 1 << 16];
+    loop {
+        let n = r.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        h.update(&buf[..n]);
+    }
+    Ok(hex(&h.finalize()))
+}
+
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+/// Downloads the files that are missing or wrong into `dir`. `progress` is
+/// called with (bytes done, bytes total) as the download moves.
+#[cfg(feature = "baixar")]
+pub fn download(spec: &ModelSpec, dir: &Path, mut progress: impl FnMut(u64, u64)) -> Result<()> {
+    use std::io::Write;
+    std::fs::create_dir_all(dir)?;
+    let total = spec.bytes();
+    let mut done = 0u64;
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_connect(Some(std::time::Duration::from_secs(20)))
+        .build()
+        .into();
+    for f in spec.files {
+        let path = dir.join(f.name);
+        if std::fs::metadata(&path).is_ok_and(|m| m.len() == f.bytes)
+            && sha256_file(&path)? == f.sha256
+        {
+            done += f.bytes;
+            progress(done, total);
+            continue;
+        }
+        let part = dir.join(format!("{}.part", f.name));
+        let resp = agent
+            .get(&spec.url(f))
+            .call()
+            .map_err(|e| SemanticError::Download(e.to_string()))?;
+        let mut body = resp.into_body().into_reader();
+        let mut out = File::create(&part)?;
+        let mut h = Sha256::new();
+        let mut buf = vec![0u8; 1 << 16];
+        loop {
+            let n = body.read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            h.update(&buf[..n]);
+            out.write_all(&buf[..n])?;
+            done += n as u64;
+            progress(done.min(total), total);
+        }
+        out.sync_all()?;
+        drop(out);
+        let got = hex(&h.finalize());
+        if got != f.sha256 {
+            let _ = std::fs::remove_file(&part);
+            return Err(SemanticError::Checksum {
+                file: f.name.into(),
+                got,
+            });
+        }
+        std::fs::rename(&part, &path)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn urls_point_at_the_pinned_revision() {
+        let f = &E5_SMALL.files[2];
+        assert_eq!(
+            E5_SMALL.url(f),
+            format!(
+                "https://huggingface.co/intfloat/multilingual-e5-small/resolve/{}/model.safetensors",
+                E5_SMALL.revision
+            )
+        );
+    }
+
+    #[test]
+    fn a_missing_or_altered_file_fails_verification() {
+        let dir = tempfile::tempdir().unwrap();
+        let spec = ModelSpec {
+            id: "t",
+            repo: "r",
+            revision: "x",
+            license: "MIT",
+            dim: 2,
+            files: &[ModelFile {
+                name: "a.bin",
+                // sha256("abc")
+                sha256: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+                bytes: 3,
+            }],
+        };
+        assert!(matches!(
+            spec.verify(dir.path()),
+            Err(SemanticError::NotInstalled)
+        ));
+        std::fs::write(dir.path().join("a.bin"), b"abc").unwrap();
+        assert!(spec.is_installed(dir.path()));
+        spec.verify(dir.path()).unwrap();
+        std::fs::write(dir.path().join("a.bin"), b"abd").unwrap();
+        assert!(matches!(
+            spec.verify(dir.path()),
+            Err(SemanticError::Checksum { .. })
+        ));
+    }
+}

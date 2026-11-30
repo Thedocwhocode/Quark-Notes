@@ -4,7 +4,7 @@
 
 **[Português](README.md) · [English](README.en.md) · Español · [简体中文](README.zh-CN.md)**
 
-_Traducido del README en portugués en la versión v0.2.9. Si difieren, la versión en portugués es la referencia._
+_Traducido del README en portugués en la versión v0.3.0. Si difieren, la versión en portugués es la referencia._
 
 **Notas tipográficas, pizarra infinita y colaboración, con conocimiento cero.**
 
@@ -13,7 +13,7 @@ con quien quieras, sin que el servidor pueda leer una sola línea.
 
 [![ci](https://github.com/Thedocwhocode/Quark-Notes/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Thedocwhocode/Quark-Notes/actions/workflows/ci.yml)
 [![seguridad](https://github.com/Thedocwhocode/Quark-Notes/actions/workflows/seguranca.yml/badge.svg?branch=main)](https://github.com/Thedocwhocode/Quark-Notes/actions/workflows/seguranca.yml)
-[![versión](https://img.shields.io/badge/versi%C3%B3n-v0.2.9-3949ab?style=flat-square)](#errores-y-ajustes-de-las-versiones)
+[![versión](https://img.shields.io/badge/versi%C3%B3n-v0.3.0-3949ab?style=flat-square)](#errores-y-ajustes-de-las-versiones)
 [![licencia](https://img.shields.io/badge/licencia-propietaria-555555?style=flat-square)](#licencias)
 [![motor](https://img.shields.io/badge/motor-GPL--3.0-2e7d32?style=flat-square)](engine/LICENSE)
 [![conocimiento cero](https://img.shields.io/badge/conocimiento-cero-c62828?style=flat-square&logo=letsencrypt&logoColor=white)](#modelo-de-seguridad)
@@ -119,6 +119,7 @@ dispositivo, en Rust**. La interfaz React solo dibuja; el núcleo decide.
 | `qn-core` | Notas como documentos Loro (CRDT), bóveda, contactos, roles y la máquina de sincronización sin I/O. |
 | `qn-crypto` | Jerarquía de claves: Argon2id, HKDF, XChaCha20-Poly1305, X25519 y Ed25519. |
 | `qn-store` | Persistencia local en SQLCipher, con migraciones versionadas. |
+| `qn-semantic` | Búsqueda por sentido: fragmentos, vectores del modelo local (candle), comparación y fusión con la búsqueda por palabras. |
 | `qn-canvas` | Pizarra infinita en Rust, compilada a WebAssembly. |
 | `qn-sync-proto` / `qn-sync-client` | Formato de los mensajes y cliente WebSocket con reconexión. |
 | `qn-sync-server` | Relay axum que ordena y reenvía blobs cifrados, sobre Postgres o pgrust. |
@@ -208,6 +209,17 @@ Quedaron para una próxima versión, a propósito:
 Un registro breve de lo que se corrigió o ajustó después de cada versión, para
 quien necesita saber qué cambió sin leer los pull requests. Cada corrección tiene una
 prueba que falla sin ella.
+
+### v0.3.0: búsqueda por sentido
+
+**Ajustes**
+
+- Fase 2 del plan: la búsqueda encuentra notas por su sentido, no solo por las palabras. "Hipertensión" encuentra la nota que habla de "presión alta". El botón **Busca por sentido**, arriba en la barra lateral, descarga el modelo una vez (multilingual-e5-small, licencia MIT, unos 490 MB), comprueba cada archivo con el SHA-256 fijado en el código y activa la búsqueda. Los resultados hallados solo por sentido llevan la etiqueta "por sentido".
+- El modelo se ejecuta en este ordenador, en Rust puro (candle). Los fragmentos y los vectores quedan dentro del baúl SQLCipher, cifrados como las notas; una prueba comprueba que ni el texto ni los números aparecen legibles en el archivo.
+- Las notas se indexan en segundo plano, por lotes, solo las que cambiaron. El baúl queda ocupado como mucho decenas de milisegundos cada vez (53 ms en la prueba con 10 000 notas), así que la interfaz no se congela. Una nota editada mientras se indexaba nunca recibe vectores viejos: vuelve a la cola.
+- La barra de búsqueda une la lista por palabras y la lista por sentido con *reciprocal rank fusion*: una nota arriba en ambas sale primero, y una hallada solo por sentido también aparece.
+- Cambio respecto al plan: en lugar de fastembed con ONNX y sqlite-vec, el modelo corre en candle y los vectores van en una tabla común, comparados uno a uno en Rust. El proyecto prohíbe código `unsafe` y extensiones en C cargadas en SQLite; comparar uno a uno es exacto y tarda pocos milisegundos al tamaño de un baúl personal. El adaptador de Rig pasa a la fase 4.
+- CI nueva: un job descarga el modelo en la revisión fijada, comprueba los hashes y prueba la búsqueda por sinónimo con el modelo real.
 
 ### v0.2.9: entorno de prueba y README en cuatro idiomas
 

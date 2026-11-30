@@ -34,6 +34,7 @@ import { ShareDialog } from "../components/ShareDialog";
 import { InboxDialog } from "../components/InboxDialog";
 import { TrustDialog } from "../components/TrustDialog";
 import { ChangePasswordDialog } from "../components/ChangePasswordDialog";
+import { SemanticDialog } from "../components/SemanticDialog";
 
 const CanvasEditor = lazy(() =>
   import("../canvas/CanvasEditor").then((m) => ({ default: m.CanvasEditor })),
@@ -53,6 +54,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
   const [place, setPlace] = useState<Place>({ kind: "all" });
   const [notes, setNotes] = useState<NoteSummary[]>([]);
   const [snippets, setSnippets] = useState<Record<string, string>>({});
+  const [byMeaning, setByMeaning] = useState<Record<string, boolean>>({});
   const [selected, setSelected] = useState<string | null>(null);
   const [dialog, setDialog] = useState<Dialog>(null);
   const [error, setError] = useState<string | null>(null);
@@ -63,6 +65,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
   const [sharing, setSharing] = useState<NoteSummary | null>(null);
   const [trustOpen, setTrustOpen] = useState(false);
   const [passwordOpen, setPasswordOpen] = useState(false);
+  const [semanticOpen, setSemanticOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [devices, setDevices] = useState<DeviceView[] | null>(null);
   // Notes this vault may only read (shared as reader, or access removed).
@@ -85,9 +88,13 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         setSnippets(
           Object.fromEntries(hits.map((h) => [h.note.id, h.snippet])),
         );
+        setByMeaning(
+          Object.fromEntries(hits.map((h) => [h.note.id, h.meaning])),
+        );
         return;
       }
       setSnippets({});
+      setByMeaning({});
       if (place.kind === "trash") setNotes(await api.trashed());
       else if (place.kind === "folder") setNotes(await api.notes(place.id));
       else if (place.kind === "root") setNotes(await api.notes(""));
@@ -270,6 +277,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         }
         onLock={lock}
         onChangePassword={() => setPasswordOpen(true)}
+        onSemantic={() => setSemanticOpen(true)}
         sync={sync}
         inboxCount={shares.length}
         onSync={() => setSyncOpen(true)}
@@ -279,6 +287,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         title={title}
         notes={notes}
         snippets={snippets}
+        byMeaning={byMeaning}
         selectedId={selected}
         folders={folders}
         inTrash={place.kind === "trash"}
@@ -446,6 +455,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
           }
         }}
       />
+      <SemanticDialog open={semanticOpen} onClose={() => setSemanticOpen(false)} />
       <ChangePasswordDialog
         open={passwordOpen}
         onClose={() => setPasswordOpen(false)}

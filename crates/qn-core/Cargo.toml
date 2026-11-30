@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 qn-crypto.workspace = true
 qn-store = { path = "../qn-store" }
+qn-semantic = { path = "../qn-semantic" }
 qn-sync-proto = { path = "../qn-sync-proto" }
 serde_bytes = "0.11.19"
 base64.workspace = true
@@ -22,6 +23,7 @@ zeroize.workspace = true
 zxcvbn = "=3.1.1"
 
 [dev-dependencies]
+qn-semantic = { path = "../qn-semantic" }
 qn-crypto = { workspace = true, features = ["insecure-test-params"] }
 tempfile.workspace = true
 

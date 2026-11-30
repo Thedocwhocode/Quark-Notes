@@ -93,6 +93,23 @@ const MIGRATIONS: &[&str] = &[
     );",
     // 4: a name the user gives a contact, kept only in this vault.
     "ALTER TABLE contacts ADD COLUMN name TEXT NOT NULL DEFAULT ''",
+    // 5: semantic search. A note's current text fingerprint, which model
+    // and text its vectors were made from, and the passages with their
+    // vectors (little-endian f32). All inside the encrypted file.
+    "CREATE TABLE note_semantic (
+        note_id TEXT PRIMARY KEY REFERENCES notes(id) ON DELETE CASCADE,
+        text_hash TEXT NOT NULL,
+        model TEXT,
+        indexed_hash TEXT
+    );
+    CREATE TABLE note_chunks (
+        note_id TEXT NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
+        seq INTEGER NOT NULL,
+        model TEXT NOT NULL,
+        text TEXT NOT NULL,
+        vec BLOB NOT NULL,
+        PRIMARY KEY (note_id, seq)
+    );",
 ];
 
 pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {

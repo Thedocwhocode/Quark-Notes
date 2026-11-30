@@ -4,7 +4,7 @@
 
 **[Português](README.md) · [English](README.en.md) · [Español](README.es.md) · 简体中文**
 
-_本文译自 v0.2.9 版葡萄牙语 README。如有出入，以葡萄牙语版本为准。_
+_本文译自 v0.3.0 版葡萄牙语 README。如有出入，以葡萄牙语版本为准。_
 
 **排版精美的笔记、无限画板与协作，全程零知识。**
 
@@ -12,7 +12,7 @@ _本文译自 v0.2.9 版葡萄牙语 README。如有出入，以葡萄牙语版�
 
 [![ci](https://github.com/Thedocwhocode/Quark-Notes/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Thedocwhocode/Quark-Notes/actions/workflows/ci.yml)
 [![安全](https://github.com/Thedocwhocode/Quark-Notes/actions/workflows/seguranca.yml/badge.svg?branch=main)](https://github.com/Thedocwhocode/Quark-Notes/actions/workflows/seguranca.yml)
-[![版本](https://img.shields.io/badge/%E7%89%88%E6%9C%AC-v0.2.9-3949ab?style=flat-square)](#各版本的缺陷修复与调整)
+[![版本](https://img.shields.io/badge/%E7%89%88%E6%9C%AC-v0.3.0-3949ab?style=flat-square)](#各版本的缺陷修复与调整)
 [![许可证](https://img.shields.io/badge/%E8%AE%B8%E5%8F%AF%E8%AF%81-%E4%B8%93%E6%9C%89-555555?style=flat-square)](#许可证)
 [![引擎](https://img.shields.io/badge/%E5%BC%95%E6%93%8E-GPL--3.0-2e7d32?style=flat-square)](engine/LICENSE)
 [![零知识](https://img.shields.io/badge/%E9%9B%B6%E7%9F%A5%E8%AF%86-c62828?style=flat-square&logo=letsencrypt&logoColor=white)](#安全模型)
@@ -108,6 +108,7 @@ _本文译自 v0.2.9 版葡萄牙语 README。如有出入，以葡萄牙语版�
 | `qn-core` | 以 Loro 文档（CRDT）表示的笔记、保险库、联系人、角色，以及不含 I/O 的同步状态机。 |
 | `qn-crypto` | 密钥层级：Argon2id、HKDF、XChaCha20-Poly1305、X25519 和 Ed25519。 |
 | `qn-store` | 基于 SQLCipher 的本地持久化，带版本化迁移。 |
+| `qn-semantic` | 按语义搜索：文本片段、本地模型（candle）生成的向量、相似度排序，以及与字词搜索的融合。 |
 | `qn-canvas` | 用 Rust 编写、编译为 WebAssembly 的无限画板。 |
 | `qn-sync-proto` / `qn-sync-client` | 消息格式，以及支持断线重连的 WebSocket 客户端。 |
 | `qn-sync-server` | 基于 axum 的中继，对加密数据块排序并转发，底层使用 Postgres 或 pgrust。 |
@@ -185,6 +186,17 @@ v0.1 留下了一份坦诚的“以后再做”清单。这个版本几乎全部
 ## 各版本的缺陷修复与调整
 
 这是一份简短的记录，列出每个版本发布后修复或调整的内容，方便想了解变化又不想翻阅 pull request 的人。每项修复都配有一个测试，没有这项修复时该测试就会失败。
+
+### v0.3.0 按语义搜索
+
+**调整**
+
+- 计划第 2 阶段：搜索可以按意思找到笔记，而不只是按字词。搜索"高血压"能找到写着"血压偏高"的笔记。侧边栏顶部的 **Busca por sentido**（按语义搜索）按钮会下载一次模型（multilingual-e5-small，MIT 许可，约 490 MB），按代码中固定的 SHA-256 逐个校验文件，然后启用搜索。只靠语义找到的结果会带有"por sentido"标记。
+- 模型在本机运行，使用纯 Rust（candle）。文本片段和向量保存在 SQLCipher 保险库中，与笔记一样加密；有测试确认文件中既看不到文字，也看不到数字。
+- 笔记在后台分批索引，只处理有改动的笔记。每次占用保险库最多几十毫秒（1 万条笔记的测试中为 53 毫秒），界面不会卡住。索引过程中被编辑的笔记不会得到过时的向量，而是重新排队。
+- 搜索栏用 reciprocal rank fusion 合并按字词和按语义的两份结果：两份都排在前面的笔记最先出现，只靠语义找到的笔记也会显示。
+- 与计划的不同：没有使用 fastembed 的 ONNX 版本和 sqlite-vec，而是用 candle 运行模型，向量存在普通表中，在 Rust 中逐一比较。原因是本项目禁止 `unsafe` 代码，也不在 SQLite 中加载 C 扩展；逐一比较结果精确，在个人保险库的规模下只需几毫秒。Rig 适配器移到第 4 阶段。
+- 新的 CI：一个任务按固定版本下载模型，校验哈希，并用真实模型测试同义词搜索。
 
 ### v0.2.9 测试环境与四种语言的 README
 

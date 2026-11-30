@@ -37,6 +37,22 @@ export interface Edited {
 export interface SearchHit {
   note: NoteSummary;
   snippet: string;
+  /** Found by meaning only: none of the typed words is in the note. */
+  meaning: boolean;
+}
+
+/** The "Busca por sentido" settings, as Rust reports them. */
+export interface SemanticStatus {
+  installed: boolean;
+  enabled: boolean;
+  ready: boolean;
+  loading: boolean;
+  /** [bytes done, bytes total] while downloading. */
+  downloading: [number, number] | null;
+  indexed: number;
+  total: number;
+  download_bytes: number;
+  error: string | null;
 }
 
 /** Offsets are UTF-16 (converted from the engine's bytes on the Rust side). */
