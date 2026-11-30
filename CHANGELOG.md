@@ -7,6 +7,15 @@ Este arquivo é o índice. O detalhe de cada correção, em linguagem simples e 
 motivo, fica na seção [Bugs e ajustes das versões](README.md#bugs-e-ajustes-das-versões)
 do README.
 
+## [v0.2.9] - 2026-11-30
+
+### Adicionado
+
+- Ambiente de teste do servidor de sincronização em `deploy/`: Dockerfile, compose com Postgres e guia para o Dokploy (fase 0 do plano).
+- README em inglês, espanhol e chinês, com barra de idiomas (fase 1 do plano).
+- Fase 9 no plano de maturidade: aba Científico, com ficha e resumo estruturado de artigos pela IA local, ícones abertos e cores nas pastas e capas em Quarkdown.
+- CI que monta a imagem do servidor e sobe o compose, e aviso de tradução atrasada quando o README em português muda.
+
 ## [v0.2.8] - 2026-11-30
 
 ### Adicionado
@@ -80,7 +89,8 @@ do README.
 
 - Cofre cifrado, motor Quarkdown em Rust, quadro infinito e sincronização com conhecimento zero. ([#1](https://github.com/Thedocwhocode/Quark-Notes/pull/1))
 
-[v0.2.8]: https://github.com/Thedocwhocode/Quark-Notes/compare/5963743...main
+[v0.2.9]: https://github.com/Thedocwhocode/Quark-Notes/compare/30cb4ac...main
+[v0.2.8]: https://github.com/Thedocwhocode/Quark-Notes/compare/5963743...30cb4ac
 [v0.2.7]: https://github.com/Thedocwhocode/Quark-Notes/compare/d9d03cb...5963743
 [v0.2.6]: https://github.com/Thedocwhocode/Quark-Notes/pull/9
 [v0.2.5]: https://github.com/Thedocwhocode/Quark-Notes/pull/8

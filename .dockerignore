@@ -1,0 +1,20 @@
+# Só o que o build do servidor precisa entra no contexto do Docker.
+target/
+**/target/
+node_modules/
+**/node_modules/
+dist/
+apps/desktop/src/
+apps/desktop/src-tauri/binaries/
+apps/desktop/src-tauri/gen/
+engine/
+docs/
+fuzz/
+coverage/
+relatorios/
+.git/
+.env
+.env.*
+!deploy/sync.env.example
+*.db
+*.sqlite

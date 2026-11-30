@@ -27,6 +27,7 @@ ser verificado.
 - [Fase 6 · App em quatro idiomas e tradução de notas](#fase-6--app-em-quatro-idiomas-e-tradução-de-notas)
 - [Fase 7 · Ferramentas do agente](#fase-7--ferramentas-do-agente)
 - [Fase 8 · Portão de abertura](#fase-8--portão-de-abertura)
+- [Fase 9 · Aba Científico](#fase-9--aba-científico)
 - [Requisitos para rodar](#requisitos-para-rodar)
 - [Custo do Sync](#custo-do-sync)
 - [Riscos e decisões em aberto](#riscos-e-decisões-em-aberto)
@@ -61,10 +62,12 @@ segue o mesmo princípio: o áudio é transcrito no próprio aparelho.
 | 6 | App em quatro idiomas e tradução local de notas | fase 4 para a tradução | o mesmo da fase 4 |
 | 7 | Ferramentas do agente: resumo, quadro, diagramas | fases 4 e 5 | 8B recomendado |
 | 8 | Portão de abertura: critérios para abrir o projeto | todas | nenhum |
+| 9 | Aba Científico: biblioteca de artigos, pastas com ícones e cores, capas | fases 2 e 4, anexos cifrados | o mesmo da fase 4 |
 
 As fases 0 a 3 são independentes e podem andar em paralelo. Cada uma entrega algo
 que funciona sozinho: se o trabalho parasse em qualquer fase, o produto já seria
-melhor do que hoje.
+melhor do que hoje. A fase 9 vem depois do plano de IA e não faz parte do portão de
+abertura.
 
 ## Arquitetura da IA e da voz locais
 
@@ -316,6 +319,67 @@ projeto para outras pessoas.
 - [ ] Modelos e dependências com licenças revisadas e listadas.
 - [ ] Decisão sobre a licença do app (hoje proprietária; o motor `engine/` já é GPL-3.0).
 
+## Fase 9 · Aba Científico
+
+**Objetivo:** uma biblioteca de artigos científicos dentro do cofre, no espírito do
+Zotero, em que a IA local preenche a ficha de cada artigo. Vem depois das fases de IA,
+porque usa a busca da fase 2 e o modelo da fase 4.
+
+1. **Guardar o arquivo.** O PDF entra como anexo cifrado, com chave própria, como as
+   notas. O app reconhece o mesmo artigo pelo DOI ou pelo hash do arquivo e não guarda
+   duas vezes.
+2. **Metadados em camadas, do mais barato ao mais caro:**
+   - o DOI e os metadados que já vêm dentro do PDF;
+   - o modelo local lê as primeiras páginas e devolve título, autores, revista, ano,
+     DOI e tipo de estudo num formato fixo (JSON validado pelo núcleo), em vez de texto
+     livre;
+   - o GROBID (Apache-2.0), feito para ler artigos, entra como opção para quem quiser
+     mais precisão nas referências;
+   - consultar o DOI no Crossref ou no OpenAlex só com permissão explícita, porque a
+     consulta revela o que a pessoa está lendo.
+   A ficha fica guardada em CSL-JSON, o formato que os gerenciadores de referência já
+   entendem.
+3. **Resumo estruturado com o modelo certo para cada estudo.** O modelo primeiro
+   classifica o desenho do estudo e depois escolhe o roteiro:
+   - ensaio de intervenção: PICOT (população, intervenção, comparação, desfecho, tempo);
+   - estudo observacional de exposição: PECO;
+   - acurácia diagnóstica: PIRD (população, teste índice, padrão de referência,
+     diagnóstico);
+   - estudo qualitativo: SPIDER;
+   - revisão de escopo: PCC (população, conceito, contexto);
+   - fora da saúde: objetivo, método, resultados e conclusão.
+   Cada campo aponta a página e o trecho de onde veio, como as citações da fase 4. O que
+   o modelo não achar fica marcado como "não encontrado", nunca inventado, e a pessoa
+   pode corrigir qualquer campo.
+4. **Organização.** As pastas e subpastas já existem no cofre; a aba Científico é uma
+   vista de biblioteca sobre elas, com colunas (autor, ano, revista, tipo de estudo),
+   filtros e busca semântica dentro dos artigos.
+5. **Entrada e saída.** Importar uma biblioteca do Zotero pelos formatos de exportação
+   dele (BibTeX, RIS ou CSL-JSON) e exportar as referências nos mesmos formatos, com o
+   citation-js (MIT). O código do Zotero é AGPL e não entra no app; só os formatos
+   abertos.
+6. **Capas em Quarkdown.** Uma capa é um modelo do motor que recebe os dados da nota.
+   A capa científica mostra título, autores, revista, ano, tipo de estudo, ícone e cor
+   da pasta; a capa de nota comum mostra título, subtítulo, data e uma imagem. A capa
+   aparece como miniatura na lista e como primeira página no PDF exportado. O app traz
+   uma galeria de modelos, e qualquer um pode criar o seu.
+7. **Ícones e cores nas pastas.** Ícones em SVG, embutidos no app e usados sem
+   internet, de conjuntos abertos com licença conferida no npm em 30/11/2026:
+   - Tabler Icons (MIT) e Phosphor (MIT): os conjuntos gerais, com temas de várias
+     profissões (direito, engenharia, educação, artes, finanças, tecnologia);
+   - Lucide (ISC, uma licença equivalente à MIT);
+   - Healthicons (CC0, domínio público): o conjunto da área da saúde, feito para saúde
+     pública. Não é MIT, mas é ainda mais livre: não exige nem atribuição.
+   A escolha tem busca por nome e por tema. As cores vêm de uma paleta fixa, conferida
+   em contraste nos temas claro e escuro, mais uma cor livre. Ícone e cor ficam
+   guardados cifrados junto com a pasta e sincronizam como o resto. Os créditos dos
+   conjuntos ficam num arquivo de avisos de terceiros.
+
+**Pronto quando:** em 9 de cada 10 artigos de um conjunto de teste, título, autores,
+ano e DOI saem certos sem ajuste manual; cada campo do resumo aponta a página de onde
+veio; uma biblioteca exportada em BibTeX abre no Zotero; e o ícone e a cor de uma pasta
+aparecem iguais em dois aparelhos.
+
 ## Requisitos para rodar
 
 O app se adapta à máquina, como um carro que liga o modo econômico sozinho: na
@@ -429,6 +493,9 @@ máquina do usuário.
   alguns GB de RAM. Se a VPS ficar apertada, ele roda só quando houver tradução a fazer.
 - **Pico de custo:** o maior risco do Sync não é o servidor, é alguém guardando 100 GB
   de vídeo. Um limite por plano resolve.
+- **Ficha do artigo pela IA:** metadados e resumo errados enganam mais que nenhum.
+  Por isso cada campo mostra a fonte, e o conjunto de teste da fase 9 precisa de artigos
+  de várias áreas e idiomas antes de virar padrão.
 - **Licença:** abrir o projeto exige decidir a licença do app. Até lá, ele continua
   proprietário e só o motor `engine/` é GPL-3.0.
 

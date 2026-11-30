@@ -1,0 +1,56 @@
+# Ambiente de teste do Sync na VPS (fase 0 do plano de maturidade).
+# No Dokploy: crie um serviço do tipo "Compose" apontando para este arquivo.
+# As variáveis vêm do painel (ou de um .env ao lado, copiado de sync.env.example e nunca versionado).
+
+services:
+  sync:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    restart: unless-stopped
+    environment:
+      QN_BIND: 0.0.0.0:8787
+      QN_SERVER_NAME: ${QN_SERVER_NAME:-quark-notes-teste}
+      QN_DATABASE_URL: postgres://quark:${POSTGRES_PASSWORD:?defina POSTGRES_PASSWORD}@db:5432/quark
+      # O Traefik do Dokploy repassa o endereço real neste cabeçalho.
+      QN_CLIENT_IP_HEADER: ${QN_CLIENT_IP_HEADER:-X-Forwarded-For}
+      RUST_LOG: ${RUST_LOG:-info}
+    depends_on:
+      db:
+        condition: service_healthy
+    expose:
+      - "8787"
+    networks:
+      - interna
+      - dokploy-network
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+
+  db:
+    image: postgres:17-bookworm
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: quark
+      POSTGRES_DB: quark
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?defina POSTGRES_PASSWORD}
+    volumes:
+      - quark-pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U quark -d quark"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    # Só a rede interna: o banco nunca fica exposto à internet.
+    networks:
+      - interna
+
+volumes:
+  quark-pg:
+
+networks:
+  interna:
+  # Rede criada pelo Dokploy, onde o Traefik enxerga os serviços.
+  dokploy-network:
+    external: true
