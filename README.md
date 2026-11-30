@@ -59,7 +59,7 @@ e sincronizados por um servidor local.
 | | |
 |:---:|:---:|
 | ![Desbloqueio do cofre](docs/screenshots/01-desbloqueio.png) | ![Prévia tipográfica](docs/screenshots/03-previa.png) |
-| **Desbloqueio.** A senha deriva a chave do cofre com Argon2id; nada fica em claro no disco. | **Prévia.** O motor Quarkdown renderiza caixas, colunas, tabela, fórmula e laço. |
+| **Desbloqueio.** A senha deriva a chave do cofre com Argon2id; nada fica em claro no disco. O olho mostra a senha digitada. | **Prévia.** O motor Quarkdown renderiza caixas, colunas, tabela, fórmula e laço. |
 | ![Quadro infinito](docs/screenshots/04-quadro-branco.png) | ![Compartilhar uma nota](docs/screenshots/05-compartilhar.png) |
 | **Quadro infinito.** Formas, setas e texto, com desfazer e refazer. | **Compartilhar.** Cada pessoa recebe um papel (leitor ou editor) e um nome que só você vê. |
 | ![Sincronização](docs/screenshots/06-sincronizacao.png) | ![Contatos verificados](docs/screenshots/07-contatos.png) |
@@ -134,6 +134,13 @@ nunca vê: títulos, textos, desenhos, nomes de contatos ou chaves.
   logins com assinatura falsa, contas novas e buscas de vínculo. Atrás de um proxy,
   `QN_CLIENT_IP_HEADER` diz de qual cabeçalho ler o endereço real.
 
+| | |
+|:---:|:---:|
+| ![Senha fraca recusada](docs/screenshots/11-senha-fraca.png) | ![Senha boa aceita](docs/screenshots/12-senha-boa.png) |
+| **Senha fraca.** O medidor fica vermelho e a tela explica por quê; o botão não libera. | **Senha boa.** Uma frase de palavras ao acaso passa, e o botão libera. |
+| ![Trocar a senha](docs/screenshots/13-trocar-senha.png) | ![Espera depois de erros](docs/screenshots/14-espera-apos-erros.png) |
+| **Trocar a senha.** Pede a senha atual; as 24 palavras continuam as mesmas. | **Erros seguidos.** Depois de cinco, o cofre pede uma espera antes da próxima tentativa. |
+
 ## Sincronização e compartilhamento
 
 ![Sincronização](docs/diagrams/sincronizacao.png)
@@ -180,6 +187,18 @@ Ficaram para uma próxima versão, de propósito:
 Um registro curto do que foi corrigido ou ajustado depois de cada versão, para
 quem precisa saber o que mudou sem ler os pull requests. Cada correção tem um
 teste que falha sem ela.
+
+### v0.2.3: plugin de segurança e capturas da entrada
+
+**Ajustes**
+
+- Três verificações de segurança como ganchos do git, cada uma num contêiner com versão fixa: TruffleHog procura segredos no commit, Semgrep procura código perigoso e Trivy procura dependências com falha conhecida no push. Detalhes em [Verificação de segurança](#verificação-de-segurança).
+- README com capturas reais das telas novas de entrada: senha fraca, senha boa, troca de senha e espera depois de erros.
+
+**Bugs**
+
+- O medidor de força da senha subia por cima da dica quando ela ocupava três linhas. Agora fica logo abaixo da dica.
+- O login da v0.2.2 tinha sido mesclado na branch das correções, e não na `main`. Este PR o leva para a `main`.
 
 ### v0.2.2: entrada robusta no cofre
 
