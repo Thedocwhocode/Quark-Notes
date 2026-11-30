@@ -9,43 +9,46 @@
 use std::str::FromStr;
 
 use deadpool_postgres::{Manager, ManagerConfig, Pool, RecyclingMethod};
-use qn_sync_proto::{AccountId, DocId, Fixed, UpdateId};
+use qn_sync_proto::{AccountId, DeviceInfo, DocId, Fixed, ItemKind, Role, UpdateId};
 use tokio_postgres::NoTls;
 
-use crate::repo::{Access, Appended, DeviceId, Repo, RepoError, RepoResult, StoredEnvelope};
+use crate::repo::{
+    Access, Appended, DeviceId, Repo, RepoError, RepoResult, StoredEnvelope, StoredItem,
+};
 
 /// Ordered migrations. Never edit one that shipped; append a new one.
-const MIGRATIONS: &[&[&str]] = &[&[
-    "CREATE TABLE IF NOT EXISTS qn_accounts (
+const MIGRATIONS: &[&[&str]] = &[
+    &[
+        "CREATE TABLE IF NOT EXISTS qn_accounts (
         id BYTEA PRIMARY KEY,
         identity BYTEA NOT NULL,
         created_at BIGINT NOT NULL
     )",
-    "CREATE TABLE IF NOT EXISTS qn_devices (
+        "CREATE TABLE IF NOT EXISTS qn_devices (
         id BYTEA PRIMARY KEY,
         account BYTEA NOT NULL REFERENCES qn_accounts(id),
         cert BYTEA NOT NULL,
         revoked BOOLEAN NOT NULL DEFAULT FALSE,
         created_at BIGINT NOT NULL
     )",
-    "CREATE TABLE IF NOT EXISTS qn_headers (
+        "CREATE TABLE IF NOT EXISTS qn_headers (
         lookup BYTEA PRIMARY KEY,
         account BYTEA NOT NULL REFERENCES qn_accounts(id),
         blob BYTEA NOT NULL,
         updated_at BIGINT NOT NULL
     )",
-    "CREATE TABLE IF NOT EXISTS qn_docs (
+        "CREATE TABLE IF NOT EXISTS qn_docs (
         id BYTEA PRIMARY KEY,
         owner BYTEA NOT NULL REFERENCES qn_accounts(id),
         head BIGINT NOT NULL DEFAULT 0,
         created_at BIGINT NOT NULL
     )",
-    "CREATE TABLE IF NOT EXISTS qn_members (
+        "CREATE TABLE IF NOT EXISTS qn_members (
         doc BYTEA NOT NULL REFERENCES qn_docs(id),
         account BYTEA NOT NULL,
         PRIMARY KEY (doc, account)
     )",
-    "CREATE TABLE IF NOT EXISTS qn_updates (
+        "CREATE TABLE IF NOT EXISTS qn_updates (
         doc BYTEA NOT NULL REFERENCES qn_docs(id),
         seq BIGINT NOT NULL,
         device BYTEA NOT NULL,
@@ -55,16 +58,26 @@ const MIGRATIONS: &[&[&str]] = &[&[
         PRIMARY KEY (doc, seq),
         UNIQUE (doc, device, update_id)
     )",
-    "CREATE TABLE IF NOT EXISTS qn_envelopes (
+        "CREATE TABLE IF NOT EXISTS qn_envelopes (
         id BIGINT PRIMARY KEY,
         recipient BYTEA NOT NULL,
         sender BYTEA NOT NULL,
         payload BYTEA NOT NULL,
         created_at BIGINT NOT NULL
     )",
-    "CREATE INDEX IF NOT EXISTS qn_envelopes_by_recipient ON qn_envelopes (recipient, id)",
-    "CREATE TABLE IF NOT EXISTS qn_counters (name TEXT PRIMARY KEY, value BIGINT NOT NULL)",
-]];
+        "CREATE INDEX IF NOT EXISTS qn_envelopes_by_recipient ON qn_envelopes (recipient, id)",
+        "CREATE TABLE IF NOT EXISTS qn_counters (name TEXT PRIMARY KEY, value BIGINT NOT NULL)",
+    ],
+    &[
+        // Protocol 2: member roles, typed log items, device revocation by the
+        // account itself, and header generations against rollback.
+        "ALTER TABLE qn_members ADD COLUMN role SMALLINT NOT NULL DEFAULT 1",
+        "ALTER TABLE qn_updates ADD COLUMN kind SMALLINT NOT NULL DEFAULT 0",
+        "ALTER TABLE qn_devices ADD COLUMN revoke_sig BYTEA",
+        "ALTER TABLE qn_devices ADD COLUMN last_seen BIGINT NOT NULL DEFAULT 0",
+        "ALTER TABLE qn_headers ADD COLUMN generation BIGINT NOT NULL DEFAULT 0",
+    ],
+];
 
 const TABLES: &[&str] = &[
     "qn_envelopes",
@@ -164,8 +177,9 @@ impl PgRepo {
         self.migrate().await
     }
 
-    /// Marks a device as revoked; its next login is refused.
-    pub async fn revoke_device(&self, device: DeviceId) -> RepoResult<()> {
+    /// Marks a device as revoked without a signature (operators); its next
+    /// login is refused.
+    pub async fn force_revoke(&self, device: DeviceId) -> RepoResult<()> {
         let c = self.pool.get().await.map_err(db)?;
         c.execute(
             "UPDATE qn_devices SET revoked = TRUE WHERE id = $1",
@@ -254,11 +268,20 @@ impl Repo for PgRepo {
                 if r.get::<_, Vec<u8>>(0) != acc {
                     return Err(RepoError::Conflict("device belongs to another account"));
                 }
-                !r.get::<_, bool>(1)
+                let ok = !r.get::<_, bool>(1);
+                if ok {
+                    t.execute(
+                        "UPDATE qn_devices SET last_seen = $2 WHERE id = $1",
+                        &[&dev, &now()],
+                    )
+                    .await
+                    .map_err(db)?;
+                }
+                ok
             }
             None => {
                 t.execute(
-                    "INSERT INTO qn_devices (id, account, cert, revoked, created_at) VALUES ($1, $2, $3, FALSE, $4)",
+                    "INSERT INTO qn_devices (id, account, cert, revoked, created_at, last_seen) VALUES ($1, $2, $3, FALSE, $4, $4)",
                     &[&dev, &acc, &cert.as_slice(), &now()],
                 )
                 .await
@@ -281,11 +304,66 @@ impl Repo for PgRepo {
         .is_some())
     }
 
+    async fn identity(&self, account: AccountId) -> RepoResult<Option<[u8; 64]>> {
+        let c = self.pool.get().await.map_err(db)?;
+        let Some(r) = c
+            .query_opt(
+                "SELECT identity FROM qn_accounts WHERE id = $1",
+                &[&account.0.as_slice()],
+            )
+            .await
+            .map_err(db)?
+        else {
+            return Ok(None);
+        };
+        let v: Vec<u8> = r.get(0);
+        Ok(v.as_slice().try_into().ok())
+    }
+
+    async fn devices(&self, account: AccountId) -> RepoResult<Vec<DeviceInfo>> {
+        let c = self.pool.get().await.map_err(db)?;
+        let rows = c
+            .query(
+                "SELECT id, created_at, last_seen, revoked FROM qn_devices WHERE account = $1 ORDER BY created_at, id",
+                &[&account.0.as_slice()],
+            )
+            .await
+            .map_err(db)?;
+        rows.into_iter()
+            .map(|r| {
+                Ok(DeviceInfo {
+                    device: fixed(r.get(0))?,
+                    created_at: r.get(1),
+                    last_seen: r.get(2),
+                    revoked: r.get(3),
+                })
+            })
+            .collect()
+    }
+
+    async fn revoke_device(
+        &self,
+        account: AccountId,
+        device: DeviceId,
+        signature: [u8; 64],
+    ) -> RepoResult<bool> {
+        let c = self.pool.get().await.map_err(db)?;
+        let n = c
+            .execute(
+                "UPDATE qn_devices SET revoked = TRUE, revoke_sig = $3 WHERE id = $1 AND account = $2",
+                &[&device.0.as_slice(), &account.0.as_slice(), &signature.as_slice()],
+            )
+            .await
+            .map_err(db)?;
+        Ok(n > 0)
+    }
+
     async fn put_header(
         &self,
         account: AccountId,
         lookup: Fixed<32>,
         blob: Vec<u8>,
+        generation: u64,
     ) -> RepoResult<()> {
         let _g = self.counters.lock().await;
         let mut c = self.pool.get().await.map_err(db)?;
@@ -300,12 +378,23 @@ impl Repo for PgRepo {
         {
             return Err(RepoError::Conflict("lookup taken"));
         }
+        let generation = generation as i64;
+        if t.query_opt(
+            "SELECT 1 FROM qn_headers WHERE account = $1 AND generation > $2",
+            &[&acc, &generation],
+        )
+        .await
+        .map_err(db)?
+        .is_some()
+        {
+            return Err(RepoError::Conflict("older than the stored header"));
+        }
         t.execute("DELETE FROM qn_headers WHERE account = $1", &[&acc])
             .await
             .map_err(db)?;
         t.execute(
-            "INSERT INTO qn_headers (lookup, account, blob, updated_at) VALUES ($1, $2, $3, $4)",
-            &[&lk, &acc, &blob, &now()],
+            "INSERT INTO qn_headers (lookup, account, blob, updated_at, generation) VALUES ($1, $2, $3, $4, $5)",
+            &[&lk, &acc, &blob, &now(), &generation],
         )
         .await
         .map_err(db)?;
@@ -368,15 +457,17 @@ impl Repo for PgRepo {
         }
         let member = c
             .query_opt(
-                "SELECT 1 FROM qn_members WHERE doc = $1 AND account = $2",
+                "SELECT role FROM qn_members WHERE doc = $1 AND account = $2",
                 &[&doc.0.as_slice(), &account.0.as_slice()],
             )
             .await
             .map_err(db)?;
-        Ok(if member.is_some() {
-            Access::Member
-        } else {
-            Access::Denied
+        Ok(match member {
+            Some(r) => match Role::from_code(r.get::<_, i16>(0)) {
+                Role::Reader => Access::Reader,
+                Role::Editor => Access::Editor,
+            },
+            None => Access::Denied,
         })
     }
 
@@ -398,6 +489,7 @@ impl Repo for PgRepo {
         device: DeviceId,
         update: UpdateId,
         data: Vec<u8>,
+        kind: ItemKind,
     ) -> RepoResult<Appended> {
         let mut c = self.pool.get().await.map_err(db)?;
         let t = c.transaction().await.map_err(db)?;
@@ -426,8 +518,8 @@ impl Repo for PgRepo {
             .await
             .map_err(db)?;
         t.execute(
-            "INSERT INTO qn_updates (doc, seq, device, update_id, data, created_at) VALUES ($1, $2, $3, $4, $5, $6)",
-            &[&d, &seq, &device.0.as_slice(), &update.0.as_slice(), &data, &now()],
+            "INSERT INTO qn_updates (doc, seq, device, update_id, data, created_at, kind) VALUES ($1, $2, $3, $4, $5, $6, $7)",
+            &[&d, &seq, &device.0.as_slice(), &update.0.as_slice(), &data, &now(), &kind.code()],
         )
         .await
         .map_err(db)?;
@@ -444,11 +536,11 @@ impl Repo for PgRepo {
         since: u64,
         exclude: DeviceId,
         limit: u32,
-    ) -> RepoResult<Vec<(u64, Vec<u8>)>> {
+    ) -> RepoResult<Vec<StoredItem>> {
         let c = self.pool.get().await.map_err(db)?;
         let rows = c
             .query(
-                "SELECT seq, data FROM qn_updates WHERE doc = $1 AND seq > $2 AND device <> $3 ORDER BY seq LIMIT $4",
+                "SELECT seq, data, kind FROM qn_updates WHERE doc = $1 AND seq > $2 AND device <> $3 ORDER BY seq LIMIT $4",
                 &[
                     &doc.0.as_slice(),
                     &(since as i64),
@@ -460,11 +552,62 @@ impl Repo for PgRepo {
             .map_err(db)?;
         Ok(rows
             .into_iter()
-            .map(|r| (r.get::<_, i64>(0) as u64, r.get(1)))
+            .map(|r| {
+                let kind = ItemKind::from_code(r.get::<_, i16>(2));
+                (r.get::<_, i64>(0) as u64, r.get(1), kind)
+            })
             .collect())
     }
 
-    async fn set_member(&self, doc: DocId, member: AccountId, present: bool) -> RepoResult<()> {
+    async fn compact(
+        &self,
+        doc: DocId,
+        covers: u64,
+        device: DeviceId,
+        update: UpdateId,
+        data: Vec<u8>,
+    ) -> RepoResult<u64> {
+        let mut c = self.pool.get().await.map_err(db)?;
+        let t = c.transaction().await.map_err(db)?;
+        let d = doc.0.as_slice();
+        let head: i64 = t
+            .query_opt("SELECT head FROM qn_docs WHERE id = $1", &[&d])
+            .await
+            .map_err(db)?
+            .ok_or(RepoError::Conflict("no such doc"))?
+            .get(0);
+        let covers = covers as i64;
+        if covers > head {
+            return Err(RepoError::Conflict("covers more than the log holds"));
+        }
+        let seq = head + 1;
+        t.execute("UPDATE qn_docs SET head = $2 WHERE id = $1", &[&d, &seq])
+            .await
+            .map_err(db)?;
+        t.execute(
+            "INSERT INTO qn_updates (doc, seq, device, update_id, data, created_at, kind) VALUES ($1, $2, $3, $4, $5, $6, $7)",
+            &[&d, &seq, &device.0.as_slice(), &update.0.as_slice(), &data, &now(), &ItemKind::Base.code()],
+        )
+        .await
+        .map_err(db)?;
+        // Key epochs stay: a member who comes back after the compaction still
+        // needs the chain of keys to open the base.
+        t.execute(
+            "DELETE FROM qn_updates WHERE doc = $1 AND seq <= $2 AND kind <> $3",
+            &[&d, &covers, &ItemKind::KeyEpoch.code()],
+        )
+        .await
+        .map_err(db)?;
+        t.commit().await.map_err(db)?;
+        Ok(seq as u64)
+    }
+
+    async fn set_member(
+        &self,
+        doc: DocId,
+        member: AccountId,
+        role: Option<Role>,
+    ) -> RepoResult<()> {
         let _g = self.counters.lock().await;
         let c = self.pool.get().await.map_err(db)?;
         let d = doc.0.as_slice();
@@ -477,14 +620,23 @@ impl Repo for PgRepo {
             .await
             .map_err(db)?
             .is_some();
-        if present && !exists {
-            c.execute(
-                "INSERT INTO qn_members (doc, account) VALUES ($1, $2)",
-                &[&d, &m],
-            )
-            .await
-            .map_err(db)?;
-        } else if !present && exists {
+        if let Some(role) = role {
+            if exists {
+                c.execute(
+                    "UPDATE qn_members SET role = $3 WHERE doc = $1 AND account = $2",
+                    &[&d, &m, &role.code()],
+                )
+                .await
+                .map_err(db)?;
+            } else {
+                c.execute(
+                    "INSERT INTO qn_members (doc, account, role) VALUES ($1, $2, $3)",
+                    &[&d, &m, &role.code()],
+                )
+                .await
+                .map_err(db)?;
+            }
+        } else if exists {
             c.execute(
                 "DELETE FROM qn_members WHERE doc = $1 AND account = $2",
                 &[&d, &m],
@@ -530,6 +682,18 @@ impl Repo for PgRepo {
                 })
             })
             .collect()
+    }
+
+    async fn envelope_count(&self, to: AccountId) -> RepoResult<usize> {
+        let c = self.pool.get().await.map_err(db)?;
+        let r = c
+            .query_one(
+                "SELECT COUNT(*) FROM qn_envelopes WHERE recipient = $1",
+                &[&to.0.as_slice()],
+            )
+            .await
+            .map_err(db)?;
+        Ok(r.get::<_, i64>(0) as usize)
     }
 
     async fn drop_envelope(&self, to: AccountId, id: u64) -> RepoResult<()> {

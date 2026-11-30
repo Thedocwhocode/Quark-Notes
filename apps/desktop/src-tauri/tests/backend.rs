@@ -35,8 +35,11 @@ fn vault_lifecycle_and_user_facing_errors() {
     b.unlock("senha bem longa").unwrap();
 
     b.lock();
+    // Swap the first word with a different one (a phrase can repeat a
+    // word, and swapping equal words would give the right phrase back).
     let mut wrong = words.clone();
-    wrong.swap(0, 1);
+    let other = (1..wrong.len()).find(|&i| wrong[i] != wrong[0]).unwrap();
+    wrong.swap(0, other);
     assert!(
         b.recover(&wrong.join(" "), "outra senha boa")
             .unwrap_err()
@@ -139,4 +142,11 @@ fn an_edit_made_on_an_older_text_lands_where_the_user_typed_it() {
     let err = b.edit_note_at(&n.id, "não-é-versão", &[ins(0, "!")]);
     assert!(err.is_err());
     assert_eq!(b.read_note(&n.id).unwrap().body, "Xabc YZdef");
+}
+
+#[test]
+fn secrets_from_the_window_arrive_as_plain_strings() {
+    let s: quark_notes_desktop::backend::Secret =
+        serde_json::from_str("\"senha bem longa\"").unwrap();
+    assert_eq!(s.expose(), "senha bem longa");
 }

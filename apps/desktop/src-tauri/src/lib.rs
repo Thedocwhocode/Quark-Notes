@@ -6,8 +6,8 @@ pub mod sync;
 
 use std::sync::Arc;
 
-use backend::{Backend, CanvasElement, CmdResult, FolderDto};
-use qn_core::{KdfParams, NoteContent, NoteSummary, SearchHit, TextEdit};
+use backend::{Backend, CanvasElement, CmdResult, FolderDto, Secret};
+use qn_core::{Contact, KdfParams, NoteContent, NoteSummary, SearchHit, TextEdit};
 use qn_engine_client::{EngineClient, FunctionInfo, Rendered};
 use sync::{IncomingShareDto, MemberDto, SyncInfo};
 use tauri::{Emitter, Manager, State};
@@ -30,16 +30,19 @@ async fn vault_status(b: B<'_>) -> CmdResult<&'static str> {
     blocking(&b, |b| Ok(b.status())).await
 }
 #[tauri::command]
-async fn vault_create(b: B<'_>, password: String) -> CmdResult<Vec<String>> {
-    blocking(&b, move |b| b.create(&password)).await
+async fn vault_create(b: B<'_>, password: Secret) -> CmdResult<Vec<String>> {
+    blocking(&b, move |b| b.create(password.expose())).await
 }
 #[tauri::command]
-async fn vault_unlock(b: B<'_>, password: String) -> CmdResult<()> {
-    blocking(&b, move |b| b.unlock(&password)).await
+async fn vault_unlock(b: B<'_>, password: Secret) -> CmdResult<()> {
+    blocking(&b, move |b| b.unlock(password.expose())).await
 }
 #[tauri::command]
-async fn vault_recover(b: B<'_>, phrase: String, new_password: String) -> CmdResult<()> {
-    blocking(&b, move |b| b.recover(&phrase, &new_password)).await
+async fn vault_recover(b: B<'_>, phrase: Secret, new_password: Secret) -> CmdResult<()> {
+    blocking(&b, move |b| {
+        b.recover(phrase.expose(), new_password.expose())
+    })
+    .await
 }
 #[tauri::command]
 async fn vault_lock(b: B<'_>) -> CmdResult<()> {
@@ -50,8 +53,8 @@ async fn vault_lock(b: B<'_>) -> CmdResult<()> {
     .await
 }
 #[tauri::command]
-async fn change_password(b: B<'_>, new_password: String) -> CmdResult<()> {
-    blocking(&b, move |b| b.change_password(&new_password)).await
+async fn change_password(b: B<'_>, new_password: Secret) -> CmdResult<()> {
+    blocking(&b, move |b| b.change_password(new_password.expose())).await
 }
 #[tauri::command]
 async fn identity_fingerprint(b: B<'_>) -> CmdResult<String> {
@@ -169,8 +172,51 @@ async fn sync_disable(b: B<'_>) -> CmdResult<SyncInfo> {
     blocking(&b, |b| b.sync_disable()).await
 }
 #[tauri::command]
-async fn note_share(b: B<'_>, id: String, code: String) -> CmdResult<Vec<MemberDto>> {
-    b.share_note(&id, &code).await
+async fn note_share(
+    b: B<'_>,
+    id: String,
+    code: String,
+    role: Option<String>,
+) -> CmdResult<Vec<MemberDto>> {
+    b.share_note(&id, &code, role.as_deref().unwrap_or("editor"))
+        .await
+}
+#[tauri::command]
+async fn note_set_role(
+    b: B<'_>,
+    id: String,
+    code: String,
+    role: String,
+) -> CmdResult<Vec<MemberDto>> {
+    b.set_member_role(&id, &code, &role).await
+}
+#[tauri::command]
+async fn note_writable(b: B<'_>, id: String) -> CmdResult<bool> {
+    blocking(&b, move |b| b.note_writable(&id)).await
+}
+#[tauri::command]
+async fn note_compact(b: B<'_>, id: String) -> CmdResult<()> {
+    b.compact_note(&id).await
+}
+#[tauri::command]
+async fn contacts_list(b: B<'_>) -> CmdResult<Vec<Contact>> {
+    blocking(&b, |b| b.contacts()).await
+}
+#[tauri::command]
+async fn contact_verify(b: B<'_>, code: String, verified: bool) -> CmdResult<Vec<Contact>> {
+    blocking(&b, move |b| b.verify_contact(&code, verified)).await
+}
+#[tauri::command]
+async fn contact_name(b: B<'_>, code: String, name: String) -> CmdResult<Vec<Contact>> {
+    blocking(&b, move |b| b.name_contact(&code, &name)).await
+}
+#[tauri::command]
+async fn devices_list(b: B<'_>) -> CmdResult<()> {
+    b.list_devices().await
+}
+#[tauri::command]
+async fn device_revoke(b: B<'_>, device: String) -> CmdResult<()> {
+    b.revoke_device(&device).await
 }
 #[tauri::command]
 async fn note_unshare(b: B<'_>, id: String, code: String) -> CmdResult<Vec<MemberDto>> {
@@ -193,9 +239,11 @@ async fn share_decline(b: B<'_>, id: u64) -> CmdResult<()> {
     blocking(&b, move |b| b.decline_share(id)).await
 }
 #[tauri::command]
-async fn vault_link(b: B<'_>, server: String, phrase: String, password: String) -> CmdResult<()> {
+async fn vault_link(b: B<'_>, server: String, phrase: Secret, password: Secret) -> CmdResult<()> {
     let backend = Arc::clone(b.inner());
-    backend.link_device(&server, &phrase, &password).await
+    backend
+        .link_device(&server, phrase.expose(), password.expose())
+        .await
 }
 #[tauri::command]
 async fn engine_functions(b: B<'_>) -> CmdResult<Vec<FunctionInfo>> {
@@ -261,6 +309,14 @@ pub fn run() {
             note_share,
             note_unshare,
             note_members,
+            note_set_role,
+            note_writable,
+            note_compact,
+            contacts_list,
+            contact_verify,
+            contact_name,
+            devices_list,
+            device_revoke,
             shares_incoming,
             share_accept,
             share_decline,

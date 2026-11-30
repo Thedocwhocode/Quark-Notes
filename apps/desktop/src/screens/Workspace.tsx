@@ -1,9 +1,30 @@
-import { useCallback, useEffect, useMemo, useRef, useState, lazy, Suspense } from "react";
-import { Alert, Box, CircularProgress, Snackbar, Typography } from "@mui/material";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  lazy,
+  Suspense,
+} from "react";
+import {
+  Alert,
+  Box,
+  CircularProgress,
+  Snackbar,
+  Typography,
+} from "@mui/material";
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
 import { buildCatalog, type CatalogEntry } from "../lib/catalog";
-import type { Folder, IncomingShare, NoteKind, NoteSummary, SyncInfo } from "../lib/types";
+import type {
+  DeviceView,
+  Folder,
+  IncomingShare,
+  NoteKind,
+  NoteSummary,
+  SyncInfo,
+} from "../lib/types";
 import { Sidebar, type Place } from "../components/Sidebar";
 import { NoteList } from "../components/NoteList";
 import { NameDialog, ConfirmDialog } from "../components/NameDialog";
@@ -11,8 +32,11 @@ import { DocEditor } from "../editor/DocEditor";
 import { SyncDialog } from "../components/SyncDialog";
 import { ShareDialog } from "../components/ShareDialog";
 import { InboxDialog } from "../components/InboxDialog";
+import { TrustDialog } from "../components/TrustDialog";
 
-const CanvasEditor = lazy(() => import("../canvas/CanvasEditor").then((m) => ({ default: m.CanvasEditor })));
+const CanvasEditor = lazy(() =>
+  import("../canvas/CanvasEditor").then((m) => ({ default: m.CanvasEditor })),
+);
 
 type Dialog =
   | { kind: "new-folder"; parentId: string | null }
@@ -36,6 +60,10 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
   const [shares, setShares] = useState<IncomingShare[]>([]);
   const [inboxOpen, setInboxOpen] = useState(false);
   const [sharing, setSharing] = useState<NoteSummary | null>(null);
+  const [trustOpen, setTrustOpen] = useState(false);
+  const [devices, setDevices] = useState<DeviceView[] | null>(null);
+  // Notes this vault may only read (shared as reader, or access removed).
+  const [readOnly, setReadOnly] = useState<Record<string, boolean>>({});
   // Bumped when another device changed a note, so its open editor reloads it.
   const [remote, setRemote] = useState<Record<string, number>>({});
 
@@ -51,7 +79,9 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
       if (place.kind === "search") {
         const hits = await api.search(place.query);
         setNotes(hits.map((h) => h.note));
-        setSnippets(Object.fromEntries(hits.map((h) => [h.note.id, h.snippet])));
+        setSnippets(
+          Object.fromEntries(hits.map((h) => [h.note.id, h.snippet])),
+        );
         return;
       }
       setSnippets({});
@@ -74,8 +104,14 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
   useEffect(() => {
     let off: (() => void) | null = null;
     let alive = true;
-    api.syncInfo().then((i) => alive && setSync(i), () => undefined);
-    api.sharesIncoming().then((s) => alive && setShares(s), () => undefined);
+    api.syncInfo().then(
+      (i) => alive && setSync(i),
+      () => undefined,
+    );
+    api.sharesIncoming().then(
+      (s) => alive && setShares(s),
+      () => undefined,
+    );
     void api
       .onSync((e) => {
         if (e.kind === "status") {
@@ -83,7 +119,11 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
           setSync(info);
           return;
         }
-        if (e.tree) api.folders().then(setFolders, () => undefined);
+        if (e.devices) setDevices(e.devices);
+        if (e.tree) {
+          api.folders().then(setFolders, () => undefined);
+          setReadOnly({});
+        }
         if (e.tree || e.notes.length > 0) void loadNotesRef.current();
         if (e.shares) api.sharesIncoming().then(setShares, () => undefined);
         if (e.notes.length > 0)
@@ -92,23 +132,40 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
             for (const id of e.notes) n[id] = (n[id] ?? 0) + 1;
             return n;
           });
-        if (e.errors.length > 0) setError(`Algumas alterações de outro aparelho não puderam ser lidas: ${e.errors[0]}`);
+        if (e.errors.length > 0)
+          setError(
+            `Algumas alterações de outro aparelho não puderam ser lidas: ${e.errors[0]}`,
+          );
       })
-      .then((u) => {
-        if (alive) off = u;
-        else u();
-      }, () => undefined);
+      .then(
+        (u) => {
+          if (alive) off = u;
+          else u();
+        },
+        () => undefined,
+      );
     return () => {
       alive = false;
       off?.();
     };
   }, [api]);
 
-  const selectedNote = useMemo(() => notes.find((n) => n.id === selected) ?? null, [notes, selected]);
+  const selectedNote = useMemo(
+    () => notes.find((n) => n.id === selected) ?? null,
+    [notes, selected],
+  );
   const [openNote, setOpenNote] = useState<NoteSummary | null>(null);
   useEffect(() => {
     if (selectedNote) setOpenNote(selectedNote);
   }, [selectedNote]);
+  const openId = openNote?.id;
+  useEffect(() => {
+    if (!openId || openId in readOnly) return;
+    api.noteWritable(openId).then(
+      (w) => setReadOnly((r) => ({ ...r, [openId]: !w })),
+      () => undefined,
+    );
+  }, [api, openId, readOnly]);
 
   // Keep the list in step with edits (title, excerpt, order) without reloading it.
   const onSummary = useCallback((n: NoteSummary) => {
@@ -150,24 +207,64 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
     }
   };
 
-  const editorFor = (n: NoteSummary) =>
+  const editorFor = (n: NoteSummary) => (
+    <>
+      {readOnly[n.id] && (
+        <Alert severity="info" sx={{ borderRadius: 0 }}>
+          Somente leitura: esta nota foi compartilhada com você como leitor, ou
+          o dono tirou seu acesso. Você vê a versão que tem, mas não pode
+          alterá-la.
+        </Alert>
+      )}
+      {editorBody(n)}
+    </>
+  );
+
+  // Sharing needs sync; a note you may only read is not yours to share.
+  const canShare = (n: NoteSummary) => !!sync?.enabled && !readOnly[n.id];
+
+  const editorBody = (n: NoteSummary) =>
     n.kind === "canvas" ? (
       <Suspense fallback={<CircularProgress size={24} sx={{ m: "auto" }} />}>
-        <CanvasEditor key={n.id} noteId={n.id} onSummary={onSummary} remoteVersion={remote[n.id] ?? 0} />
+        <CanvasEditor
+          key={n.id}
+          noteId={n.id}
+          onSummary={onSummary}
+          remoteVersion={remote[n.id] ?? 0}
+          onShare={canShare(n) ? () => setSharing(n) : undefined}
+        />
       </Suspense>
     ) : (
-      <DocEditor key={n.id} noteId={n.id} catalog={catalog} onSummary={onSummary} remoteVersion={remote[n.id] ?? 0} />
+      <DocEditor
+        key={n.id}
+        noteId={n.id}
+        catalog={catalog}
+        onSummary={onSummary}
+        remoteVersion={remote[n.id] ?? 0}
+        readOnly={!!readOnly[n.id]}
+        onShare={canShare(n) ? () => setSharing(n) : undefined}
+      />
     );
 
   return (
-    <Box sx={{ height: "100%", display: "grid", gridTemplateColumns: "240px 300px minmax(0, 1fr)" }}>
+    <Box
+      sx={{
+        height: "100%",
+        display: "grid",
+        gridTemplateColumns: "240px 300px minmax(0, 1fr)",
+      }}
+    >
       <Sidebar
         folders={folders}
         place={place}
         onPlace={(p) => setPlace(p)}
         onNewFolder={(parentId) => setDialog({ kind: "new-folder", parentId })}
-        onRenameFolder={(folder) => setDialog({ kind: "rename-folder", folder })}
-        onDeleteFolder={(folder) => setDialog({ kind: "delete-folder", folder })}
+        onRenameFolder={(folder) =>
+          setDialog({ kind: "rename-folder", folder })
+        }
+        onDeleteFolder={(folder) =>
+          setDialog({ kind: "delete-folder", folder })
+        }
         onLock={lock}
         sync={sync}
         inboxCount={shares.length}
@@ -184,9 +281,13 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         canCreate={place.kind !== "trash" && place.kind !== "search"}
         onSelect={setSelected}
         onCreate={create}
-        onPin={(n) => api.pinNote(n.id, !n.pinned).then(() => loadNotes(), fail)}
+        onPin={(n) =>
+          api.pinNote(n.id, !n.pinned).then(() => loadNotes(), fail)
+        }
         onShare={setSharing}
-        onMove={(n, folderId) => api.moveNote(n.id, folderId).then(() => loadNotes(), fail)}
+        onMove={(n, folderId) =>
+          api.moveNote(n.id, folderId).then(() => loadNotes(), fail)
+        }
         onTrash={(n) =>
           api.trashNote(n.id).then(() => {
             if (selected === n.id) {
@@ -199,14 +300,35 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         onRestore={(n) => api.restoreNote(n.id).then(() => loadNotes(), fail)}
         onPurge={(note) => setDialog({ kind: "purge", note })}
       />
-      <Box sx={{ minWidth: 0, height: "100%", display: "flex", flexDirection: "column", bgcolor: "background.paper" }}>
+      <Box
+        sx={{
+          minWidth: 0,
+          height: "100%",
+          display: "flex",
+          flexDirection: "column",
+          bgcolor: "background.paper",
+        }}
+      >
         {openNote && place.kind !== "trash" ? (
           editorFor(openNote)
         ) : (
-          <Box sx={{ m: "auto", textAlign: "center", color: "text.secondary", px: 4 }}>
-            <Typography sx={{ fontWeight: 650, mb: 0.5 }}>{place.kind === "trash" ? "Notas na lixeira não podem ser editadas" : "Nenhuma nota aberta"}</Typography>
+          <Box
+            sx={{
+              m: "auto",
+              textAlign: "center",
+              color: "text.secondary",
+              px: 4,
+            }}
+          >
+            <Typography sx={{ fontWeight: 650, mb: 0.5 }}>
+              {place.kind === "trash"
+                ? "Notas na lixeira não podem ser editadas"
+                : "Nenhuma nota aberta"}
+            </Typography>
             <Typography sx={{ fontSize: 14 }}>
-              {place.kind === "trash" ? "Restaure a nota para voltar a editá-la." : "Escolha uma nota ou crie uma nova. Suas notas ficam cifradas neste computador."}
+              {place.kind === "trash"
+                ? "Restaure a nota para voltar a editá-la."
+                : "Escolha uma nota ou crie uma nova. Suas notas ficam cifradas neste computador."}
             </Typography>
           </Box>
         )}
@@ -256,7 +378,8 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
           try {
             await api.deleteFolder(dialog.folder.id);
             setFolders(await api.folders());
-            if (place.kind === "folder" && place.id === dialog.folder.id) setPlace({ kind: "all" });
+            if (place.kind === "folder" && place.id === dialog.folder.id)
+              setPlace({ kind: "all" });
             else await loadNotes();
           } catch (e) {
             fail(e);
@@ -281,14 +404,37 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
           setDialog(null);
         }}
       />
-      <SyncDialog open={syncOpen} info={sync} onClose={() => setSyncOpen(false)} onChange={setSync} />
-      <ShareDialog note={sharing} online={sync?.state === "online"} onClose={() => setSharing(null)} />
+      <SyncDialog
+        open={syncOpen}
+        info={sync}
+        onClose={() => setSyncOpen(false)}
+        onChange={setSync}
+        onTrust={() => {
+          setSyncOpen(false);
+          setTrustOpen(true);
+        }}
+      />
+      <TrustDialog
+        open={trustOpen}
+        online={sync?.state === "online"}
+        devices={devices}
+        onClose={() => setTrustOpen(false)}
+      />
+      <ShareDialog
+        note={sharing}
+        online={sync?.state === "online"}
+        onClose={() => setSharing(null)}
+      />
       <InboxDialog
         open={inboxOpen}
         shares={shares}
         onClose={() => setInboxOpen(false)}
         onAnswered={(accepted) => {
-          api.sharesIncoming().then(setShares, fail);
+          api.sharesIncoming().then((left) => {
+            setShares(left);
+            // Nothing else waiting: back to the note just accepted.
+            if (left.length === 0) setInboxOpen(false);
+          }, fail);
           if (accepted) {
             setPlace({ kind: "all" });
             setSelected(accepted);
@@ -296,7 +442,11 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
           }
         }}
       />
-      <Snackbar open={!!error} autoHideDuration={6000} onClose={() => setError(null)}>
+      <Snackbar
+        open={!!error}
+        autoHideDuration={6000}
+        onClose={() => setError(null)}
+      >
         <Alert severity="error" variant="filled" onClose={() => setError(null)}>
           {error}
         </Alert>

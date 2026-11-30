@@ -18,6 +18,11 @@ pub struct ShareEnvelope {
     pub ephemeral: [u8; 32],
     #[serde(with = "crate::b64")]
     pub sealed: Vec<u8>,
+    /// Signed context chosen by the sender (role, envelope id, time, hash of
+    /// the sealed title). The server can neither read it apart from the
+    /// envelope nor change it without breaking the signature.
+    #[serde(default, with = "crate::b64")]
+    pub context: Vec<u8>,
     #[serde(with = "crate::b64")]
     pub signature: Vec<u8>,
 }
@@ -34,6 +39,7 @@ impl ShareEnvelope {
                 &self.recipient_x25519,
                 &self.ephemeral,
                 &self.sealed,
+                &self.context,
             ],
         )
     }
@@ -70,6 +76,7 @@ pub fn seal_share(
     recipient: &PublicIdentity,
     note_id: &str,
     key: &NoteKey,
+    context: &[u8],
 ) -> Result<ShareEnvelope, CryptoError> {
     let eph = StaticSecret::from(random_bytes::<32>()?);
     let eph_pub = PublicKey::from(&eph).to_bytes();
@@ -86,6 +93,7 @@ pub fn seal_share(
         recipient_x25519: recipient.x25519,
         ephemeral: eph_pub,
         sealed: Vec::new(),
+        context: context.to_vec(),
         signature: Vec::new(),
     };
     let kek = kdf(eph_dh.as_bytes(), auth_dh.as_bytes(), &env);

@@ -104,9 +104,33 @@ export interface SyncChanges {
   tree: boolean;
   shares: boolean;
   errors: string[];
+  /** This account's devices, when the server just listed them. */
+  devices?: DeviceView[] | null;
 }
 
-export type SyncEvent = ({ kind: "status" } & SyncInfo) | ({ kind: "changes" } & SyncChanges);
+export type Role = "editor" | "reader";
+
+/** Someone we shared with or got a share from (trust on first use). */
+export interface Contact {
+  code: string;
+  fingerprint: string;
+  first_seen: number;
+  verified: boolean;
+  /** Given by the user, kept only in this vault; empty if none. */
+  name: string;
+}
+
+export interface DeviceView {
+  id: string;
+  created_at: number;
+  last_seen: number;
+  revoked: boolean;
+  this_device: boolean;
+}
+
+export type SyncEvent =
+  | ({ kind: "status" } & SyncInfo)
+  | ({ kind: "changes" } & SyncChanges);
 
 export interface IncomingShare {
   id: number;
@@ -114,9 +138,19 @@ export interface IncomingShare {
   kind: string;
   from_code: string;
   from_fingerprint: string;
+  role: Role;
+  /** We have dealt with this person before. */
+  known_sender: boolean;
+  /** Fingerprint compared and marked verified. */
+  verified_sender: boolean;
+  /** The name the user gave the sender; empty if none. */
+  from_name: string;
 }
 
 export interface Member {
   code: string;
   fingerprint: string;
+  role: Role;
+  /** The name the user gave this person; empty if none. */
+  name: string;
 }

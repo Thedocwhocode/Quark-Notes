@@ -24,6 +24,7 @@ qn-engine-client = { path = "../../../crates/qn-engine-client" }
 qn-sync-client = { path = "../../../crates/qn-sync-client" }
 tokio = { version = "1.54.1", features = ["rt"] }
 serde.workspace = true
+zeroize.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]

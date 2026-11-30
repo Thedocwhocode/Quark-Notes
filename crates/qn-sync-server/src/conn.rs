@@ -13,9 +13,9 @@ use axum::extract::ws::{Message, WebSocket};
 use ed25519_dalek::{Signature, VerifyingKey};
 use futures_util::{SinkExt, StreamExt};
 use qn_sync_proto::{
-    AccountId, Auth, ClientMsg, DocId, ErrorCode, Fixed, Item, MAX_SMALL_BLOB, MAX_UPDATE,
-    PROTOCOL_VERSION, ServerMsg, Sub, account_id, auth_transcript, decode, device_cert_bytes,
-    doc_id, encode,
+    AccountId, Auth, ClientMsg, DocId, ErrorCode, Fixed, Item, ItemKind, MAX_SMALL_BLOB,
+    MAX_UPDATE, PROTOCOL_VERSION, Role, ServerMsg, Sub, account_id, auth_transcript, decode,
+    device_cert_bytes, device_revoke_bytes, doc_id, encode,
 };
 use serde_bytes::ByteBuf;
 use tokio::sync::{broadcast, mpsc};
@@ -32,6 +32,16 @@ const MAX_SUBSCRIPTIONS: usize = 10_000;
 const MAX_HEADER_FETCHES: u32 = 3;
 const MAX_PENDING_ENVELOPES: usize = 1_000;
 const MAX_STRIKES: u32 = 5;
+/// A base snapshot holds the whole note, so it may be larger than one edit.
+const MAX_BASE: usize = 4 * MAX_UPDATE;
+
+/// What a request needs on a document.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Need {
+    Read,
+    Write,
+    Owner,
+}
 
 enum Out {
     Msg(ServerMsg),
@@ -263,9 +273,28 @@ impl<R: Repo> Conn<R> {
             .await?;
         }
         let tx = self.tx.clone();
+        let mut revoked = self.shared.hub.account(account).subscribe();
+        let me = a.device;
         self.inbox = Some(tokio::spawn(async move {
             loop {
-                match rx.recv().await {
+                let got = tokio::select! {
+                    got = rx.recv() => got,
+                    dev = revoked.recv() => {
+                        if matches!(dev, Ok(d) if d == me) {
+                            let _ = tx
+                                .send(Out::Msg(ServerMsg::Error {
+                                    code: ErrorCode::AuthFailed,
+                                    message: "this device was revoked".into(),
+                                    doc: None,
+                                }))
+                                .await;
+                            let _ = tx.send(Out::Close).await;
+                            break;
+                        }
+                        continue;
+                    }
+                };
+                match got {
                     Ok(e) => {
                         let m = ServerMsg::Envelope {
                             id: e.id,
@@ -294,7 +323,11 @@ impl<R: Repo> Conn<R> {
         msg: ClientMsg,
     ) -> Result<(), Fatal> {
         match msg {
-            ClientMsg::PutHeader { lookup, blob } => {
+            ClientMsg::PutHeader {
+                lookup,
+                blob,
+                generation,
+            } => {
                 if blob.len() > MAX_SMALL_BLOB {
                     self.error(ErrorCode::TooLarge, "header too large", None)
                         .await;
@@ -303,7 +336,7 @@ impl<R: Repo> Conn<R> {
                 match self
                     .shared
                     .repo
-                    .put_header(account, lookup, blob.into_vec())
+                    .put_header(account, lookup, blob.into_vec(), generation)
                     .await
                 {
                     Ok(()) => Ok(()),
@@ -325,13 +358,27 @@ impl<R: Repo> Conn<R> {
                 }
                 Ok(())
             }
-            ClientMsg::Push { doc, update, data } => {
+            ClientMsg::Push {
+                doc,
+                update,
+                data,
+                kind,
+            } => {
                 if data.len() > MAX_UPDATE {
                     self.error(ErrorCode::TooLarge, "update too large", Some(doc))
                         .await;
                     return Ok(());
                 }
-                if !self.check_access(doc, account, false).await? {
+                let need = match kind {
+                    ItemKind::Data => Need::Write,
+                    ItemKind::KeyEpoch => Need::Owner,
+                    ItemKind::Base => {
+                        self.error(ErrorCode::BadRequest, "bases come from Compact", Some(doc))
+                            .await;
+                        return Ok(());
+                    }
+                };
+                if !self.check_access(doc, account, need).await? {
                     return Ok(());
                 }
                 let hub = self.shared.hub.doc(doc);
@@ -341,13 +388,14 @@ impl<R: Repo> Conn<R> {
                     let a = self
                         .shared
                         .repo
-                        .append(doc, device, update, data.clone())
+                        .append(doc, device, update, data.clone(), kind)
                         .await?;
                     if !a.duplicate {
                         let _ = hub.tx.send(Live::Update {
                             seq: a.seq,
                             device,
                             data: Arc::new(data),
+                            kind,
                         });
                     }
                     a
@@ -360,7 +408,7 @@ impl<R: Repo> Conn<R> {
                 })
                 .await
             }
-            ClientMsg::Grant { doc, member } | ClientMsg::Revoke { doc, member }
+            ClientMsg::Grant { doc, member, .. } | ClientMsg::Revoke { doc, member }
                 if member == account =>
             {
                 self.error(
@@ -371,8 +419,8 @@ impl<R: Repo> Conn<R> {
                 .await;
                 Ok(())
             }
-            ClientMsg::Grant { doc, member } => {
-                if !self.check_access(doc, account, true).await? {
+            ClientMsg::Grant { doc, member, role } => {
+                if !self.check_access(doc, account, Need::Owner).await? {
                     return Ok(());
                 }
                 if !self.shared.repo.account_exists(member).await? {
@@ -380,14 +428,19 @@ impl<R: Repo> Conn<R> {
                         .await;
                     return Ok(());
                 }
-                self.shared.repo.set_member(doc, member, true).await?;
-                self.send(ServerMsg::Granted { doc, member }).await
+                self.shared.repo.set_member(doc, member, Some(role)).await?;
+                // A member already subscribed learns the new role at once.
+                let _ = self.shared.hub.doc(doc).tx.send(Live::Access {
+                    member,
+                    writable: role == Role::Editor,
+                });
+                self.send(ServerMsg::Granted { doc, member, role }).await
             }
             ClientMsg::Revoke { doc, member } => {
-                if !self.check_access(doc, account, true).await? {
+                if !self.check_access(doc, account, Need::Owner).await? {
                     return Ok(());
                 }
-                self.shared.repo.set_member(doc, member, false).await?;
+                self.shared.repo.set_member(doc, member, None).await?;
                 let _ = self.shared.hub.doc(doc).tx.send(Live::Revoked(member));
                 self.send(ServerMsg::Revoked { doc, member }).await
             }
@@ -402,7 +455,7 @@ impl<R: Repo> Conn<R> {
                         .await;
                     return Ok(());
                 }
-                if self.shared.repo.envelopes(to).await?.len() >= MAX_PENDING_ENVELOPES {
+                if self.shared.repo.envelope_count(to).await? >= MAX_PENDING_ENVELOPES {
                     self.error(ErrorCode::TooLarge, "the recipient's inbox is full", None)
                         .await;
                     return Ok(());
@@ -424,25 +477,123 @@ impl<R: Repo> Conn<R> {
                 self.shared.repo.drop_envelope(account, id).await?;
                 Ok(())
             }
+            ClientMsg::ListDevices => {
+                let items = self.shared.repo.devices(account).await?;
+                self.send(ServerMsg::Devices { items }).await
+            }
+            ClientMsg::RevokeDevice {
+                device: target,
+                signature,
+            } => {
+                if target == device {
+                    self.error(
+                        ErrorCode::BadRequest,
+                        "revoke this device from another one",
+                        None,
+                    )
+                    .await;
+                    return Ok(());
+                }
+                let Some(identity) = self.shared.repo.identity(account).await? else {
+                    return Err(Fatal);
+                };
+                let mut ed = [0u8; 32];
+                ed.copy_from_slice(&identity[32..]);
+                let signed = VerifyingKey::from_bytes(&ed).ok().and_then(|k| {
+                    k.verify_strict(
+                        &device_revoke_bytes(&account, &target.0),
+                        &Signature::from_bytes(&signature.0),
+                    )
+                    .ok()
+                });
+                if signed.is_none() {
+                    self.error(ErrorCode::AuthFailed, "revocation not signed", None)
+                        .await;
+                    return Ok(());
+                }
+                if !self
+                    .shared
+                    .repo
+                    .revoke_device(account, target, signature.0)
+                    .await?
+                {
+                    self.error(ErrorCode::NotFound, "no such device", None)
+                        .await;
+                    return Ok(());
+                }
+                let _ = self.shared.hub.account(account).send(target);
+                self.send(ServerMsg::DeviceRevoked { device: target }).await
+            }
+            ClientMsg::Compact {
+                doc,
+                covers,
+                update,
+                data,
+            } => {
+                if data.len() > MAX_BASE {
+                    self.error(ErrorCode::TooLarge, "base too large", Some(doc))
+                        .await;
+                    return Ok(());
+                }
+                if !self.check_access(doc, account, Need::Owner).await? {
+                    return Ok(());
+                }
+                let hub = self.shared.hub.doc(doc);
+                let seq = {
+                    let _turn = hub.lock.lock().await;
+                    let data = data.into_vec();
+                    let seq = match self
+                        .shared
+                        .repo
+                        .compact(doc, covers, device, update, data.clone())
+                        .await
+                    {
+                        Ok(seq) => seq,
+                        Err(RepoError::Conflict(why)) => {
+                            drop(_turn);
+                            self.error(ErrorCode::BadRequest, why, Some(doc)).await;
+                            return Ok(());
+                        }
+                        Err(e) => return Err(e.into()),
+                    };
+                    let _ = hub.tx.send(Live::Update {
+                        seq,
+                        device,
+                        data: Arc::new(data),
+                        kind: ItemKind::Base,
+                    });
+                    seq
+                };
+                self.send(ServerMsg::Compacted { doc, seq }).await
+            }
             ClientMsg::Ping | ClientMsg::FetchHeader { .. } | ClientMsg::Auth(_) => {
                 unreachable!("handled before login check")
             }
         }
     }
 
-    /// True if `account` may write `doc` (or own it, with `owner_only`).
-    /// Otherwise reports why and returns false.
+    /// True if `account` has what `need` asks on `doc`. Otherwise reports
+    /// why and returns false.
     async fn check_access(
         &mut self,
         doc: DocId,
         account: AccountId,
-        owner_only: bool,
+        need: Need,
     ) -> Result<bool, Fatal> {
+        Ok(self.access_for(doc, account, need).await?.is_some())
+    }
+
+    async fn access_for(
+        &mut self,
+        doc: DocId,
+        account: AccountId,
+        need: Need,
+    ) -> Result<Option<Access>, Fatal> {
         let access = self.shared.repo.access(doc, account).await?;
-        let ok = if owner_only {
-            access == Access::Owner
-        } else {
-            access.can_write()
+        let ok = match need {
+            Need::Read => access.can_read(),
+            Need::Write => access.can_write(),
+            Need::Owner => access == Access::Owner,
         };
         if !ok {
             let (code, why) = match access {
@@ -451,7 +602,7 @@ impl<R: Repo> Conn<R> {
             };
             self.error(code, why, Some(doc)).await;
         }
-        Ok(ok)
+        Ok(ok.then_some(access))
     }
 
     async fn subscribe(
@@ -480,9 +631,9 @@ impl<R: Repo> Conn<R> {
                 Err(e) => return Err(e.into()),
             }
         }
-        if !self.check_access(doc, account, false).await? {
+        let Some(access) = self.access_for(doc, account, Need::Read).await? else {
             return Ok(());
-        }
+        };
         if let Some(old) = self.forwarders.remove(&doc) {
             old.abort();
         }
@@ -496,13 +647,14 @@ impl<R: Repo> Conn<R> {
                 .updates_since(doc, cursor, device, PAGE)
                 .await?;
             let full = page.len() as u32 == PAGE;
-            if let Some((last, _)) = page.last() {
+            if let Some((last, _, _)) = page.last() {
                 cursor = *last;
                 let items = page
                     .into_iter()
-                    .map(|(seq, data)| Item {
+                    .map(|(seq, data, kind)| Item {
                         seq,
                         data: ByteBuf::from(data),
+                        kind,
                     })
                     .collect();
                 self.send(ServerMsg::Updates {
@@ -517,7 +669,12 @@ impl<R: Repo> Conn<R> {
             }
         }
         let head = self.shared.repo.head(doc).await?;
-        self.send(ServerMsg::Subscribed { doc, head }).await?;
+        self.send(ServerMsg::Subscribed {
+            doc,
+            head,
+            writable: access.can_write(),
+        })
+        .await?;
         let tx = self.tx.clone();
         let handle = tokio::spawn(async move {
             loop {
@@ -526,7 +683,9 @@ impl<R: Repo> Conn<R> {
                         seq,
                         device: from,
                         data,
+                        kind,
                     }) => {
+                        // The writer already has what it wrote.
                         if from == device {
                             continue;
                         }
@@ -535,6 +694,7 @@ impl<R: Repo> Conn<R> {
                             items: vec![Item {
                                 seq,
                                 data: ByteBuf::from(data.as_ref().clone()),
+                                kind,
                             }],
                             live: true,
                         };
@@ -547,6 +707,13 @@ impl<R: Repo> Conn<R> {
                         break;
                     }
                     Ok(Live::Revoked(_)) => {}
+                    Ok(Live::Access { member, writable }) if member == account => {
+                        let m = ServerMsg::Access { doc, writable };
+                        if tx.send(Out::Msg(m)).await.is_err() {
+                            break;
+                        }
+                    }
+                    Ok(Live::Access { .. }) => {}
                     // Fell behind: drop the connection; the client
                     // reconnects and catches up from its cursor.
                     Err(broadcast::error::RecvError::Lagged(_)) => {

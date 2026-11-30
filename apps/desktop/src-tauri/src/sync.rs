@@ -4,7 +4,8 @@
 
 use std::sync::Arc;
 
-use qn_core::{SyncChanges, Workspace, check_server_url};
+use qn_core::proto::Role;
+use qn_core::{Contact, SyncChanges, Workspace, check_server_url};
 use qn_sync_client::{ClientError, Event, Host, Status, SyncClient, SyncHandle, fetch_header};
 use serde::Serialize;
 
@@ -38,12 +39,31 @@ pub struct IncomingShareDto {
     pub kind: String,
     pub from_code: String,
     pub from_fingerprint: String,
+    /// `editor` or `reader`.
+    pub role: String,
+    /// We have dealt with this person before.
+    pub known_sender: bool,
+    /// We compared fingerprints with them and marked them verified.
+    pub verified_sender: bool,
+    /// The name the user gave the sender, or empty.
+    pub from_name: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct MemberDto {
     pub code: String,
     pub fingerprint: String,
+    pub role: String,
+    /// The name the user gave this person, or empty.
+    pub name: String,
+}
+
+fn parse_role(role: &str) -> CmdResult<Role> {
+    match role {
+        "editor" => Ok(Role::Editor),
+        "reader" => Ok(Role::Reader),
+        _ => Err("Papel desconhecido: use leitor ou editor.".into()),
+    }
 }
 
 pub(crate) type Notifier = Arc<dyn Fn(UiEvent) + Send + Sync>;
@@ -275,10 +295,65 @@ impl Backend {
         Ok(info)
     }
 
-    pub async fn share_note(&self, id: &str, code: &str) -> CmdResult<Vec<MemberDto>> {
+    pub async fn share_note(&self, id: &str, code: &str, role: &str) -> CmdResult<Vec<MemberDto>> {
+        let role = parse_role(role)?;
         let h = self.handle().ok_or_else(|| NOT_SYNCING.to_string())?;
-        h.share(id, code.trim()).await.map_err(client_error)?;
+        h.share_as(id, code.trim(), role)
+            .await
+            .map_err(client_error)?;
         self.members(id)
+    }
+
+    pub async fn set_member_role(
+        &self,
+        id: &str,
+        code: &str,
+        role: &str,
+    ) -> CmdResult<Vec<MemberDto>> {
+        let role = parse_role(role)?;
+        let h = self.handle().ok_or_else(|| NOT_SYNCING.to_string())?;
+        h.set_role(id, code, role).await.map_err(client_error)?;
+        self.members(id)
+    }
+
+    /// Asks the server for this account's devices; the list arrives as a
+    /// `changes` event with `devices`.
+    pub async fn list_devices(&self) -> CmdResult<()> {
+        let h = self.handle().ok_or_else(|| NOT_SYNCING.to_string())?;
+        h.list_devices().await.map_err(client_error)
+    }
+
+    pub async fn revoke_device(&self, device: &str) -> CmdResult<()> {
+        let h = self.handle().ok_or_else(|| NOT_SYNCING.to_string())?;
+        h.revoke_device(device).await.map_err(client_error)
+    }
+
+    /// Folds the server's history of one of this vault's notes.
+    pub async fn compact_note(&self, id: &str) -> CmdResult<()> {
+        let h = self.handle().ok_or_else(|| NOT_SYNCING.to_string())?;
+        h.compact(id).await.map_err(client_error)
+    }
+
+    pub fn contacts(&self) -> CmdResult<Vec<Contact>> {
+        self.with(|ws| ws.contacts())
+    }
+
+    pub fn name_contact(&self, code: &str, name: &str) -> CmdResult<Vec<Contact>> {
+        self.with(|ws| {
+            ws.name_contact(code, name)?;
+            ws.contacts()
+        })
+    }
+
+    pub fn verify_contact(&self, code: &str, verified: bool) -> CmdResult<Vec<Contact>> {
+        self.with(|ws| {
+            ws.verify_contact(code, verified)?;
+            ws.contacts()
+        })
+    }
+
+    pub fn note_writable(&self, id: &str) -> CmdResult<bool> {
+        self.with(|ws| ws.is_writable(id))
     }
 
     pub async fn unshare_note(&self, id: &str, code: &str) -> CmdResult<Vec<MemberDto>> {
@@ -295,6 +370,8 @@ impl Backend {
                 .map(|m| MemberDto {
                     code: m.code,
                     fingerprint: m.fingerprint,
+                    role: m.role,
+                    name: m.name,
                 })
                 .collect())
         })
@@ -311,6 +388,10 @@ impl Backend {
                     kind: s.kind,
                     from_code: s.from_code,
                     from_fingerprint: s.from_fingerprint,
+                    role: s.role,
+                    known_sender: s.known_sender,
+                    verified_sender: s.verified_sender,
+                    from_name: s.from_name,
                 })
                 .collect())
         })
@@ -351,7 +432,11 @@ impl Backend {
         let header = Workspace::open_linked_header(phrase, &blob).map_err(user_error)?;
         self.stop_client();
         let me = Arc::clone(self);
-        let (phrase, password, srv) = (phrase.to_owned(), password.to_owned(), server);
+        let (phrase, password, srv) = (
+            zeroize::Zeroizing::new(phrase.to_owned()),
+            zeroize::Zeroizing::new(password.to_owned()),
+            server,
+        );
         tokio::task::spawn_blocking(move || -> CmdResult<()> {
             std::fs::create_dir_all(me.dir()).map_err(|e| user_error(e.into()))?;
             let mut ws = Workspace::link(me.dir(), header, &phrase, &password, me.kdf())

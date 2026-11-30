@@ -20,13 +20,21 @@ import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
 import type { SyncInfo } from "../lib/types";
 
-export function syncLabel(info: SyncInfo | null): { text: string; color: "default" | "success" | "warning" | "info" } {
+export function syncLabel(info: SyncInfo | null): {
+  text: string;
+  color: "default" | "success" | "warning" | "info";
+} {
   if (!info || !info.enabled) return { text: "Desligada", color: "default" };
   switch (info.state) {
     case "online":
       return { text: "Sincronizado", color: "success" };
     case "offline":
-      return { text: info.retry_in_secs ? `Sem conexão (nova tentativa em ${info.retry_in_secs} s)` : "Sem conexão", color: "warning" };
+      return {
+        text: info.retry_in_secs
+          ? `Sem conexão (nova tentativa em ${info.retry_in_secs} s)`
+          : "Sem conexão",
+        color: "warning",
+      };
     default:
       return { text: "Conectando…", color: "info" };
   }
@@ -38,9 +46,17 @@ export interface SyncDialogProps {
   onClose: () => void;
   /** The new state after turning sync on or off. */
   onChange?: (info: SyncInfo) => void;
+  /** Opens contacts and devices. */
+  onTrust?: () => void;
 }
 
-export function SyncDialog({ open, info, onClose, onChange }: SyncDialogProps) {
+export function SyncDialog({
+  open,
+  info,
+  onClose,
+  onChange,
+  onTrust,
+}: SyncDialogProps) {
   const api = useApi();
   const [server, setServer] = useState("");
   const [busy, setBusy] = useState(false);
@@ -87,10 +103,13 @@ export function SyncDialog({ open, info, onClose, onChange }: SyncDialogProps) {
           <Typography sx={{ fontSize: 14 }}>Estado:</Typography>
           <Chip size="small" color={label.color} label={label.text} />
         </Box>
-        {info?.state === "offline" && info.error && <Alert severity="warning">{info.error}</Alert>}
+        {info?.state === "offline" && info.error && (
+          <Alert severity="warning">{info.error}</Alert>
+        )}
         <Typography sx={{ fontSize: 14, color: "text.secondary" }}>
-          O servidor só recebe pacotes que já saem cifrados deste computador: ele não lê suas notas nem os títulos.
-          Sem servidor, tudo continua funcionando offline.
+          O servidor só recebe pacotes que já saem cifrados deste computador:
+          ele não lê suas notas nem os títulos. Sem servidor, tudo continua
+          funcionando offline.
         </Typography>
         <TextField
           label="Endereço do servidor"
@@ -102,16 +121,26 @@ export function SyncDialog({ open, info, onClose, onChange }: SyncDialogProps) {
           disabled={busy}
         />
         <Box>
-          <Typography sx={{ fontWeight: 650, fontSize: 14, mb: 0.5 }}>Meu código de compartilhamento</Typography>
+          <Typography sx={{ fontWeight: 650, fontSize: 14, mb: 0.5 }}>
+            Meu código de compartilhamento
+          </Typography>
           <Typography sx={{ fontSize: 13, color: "text.secondary", mb: 1 }}>
-            Envie este código a quem vai compartilhar uma nota com você. Confira a impressão digital por um canal confiável
-            (em pessoa ou por telefone).
+            Envie este código a quem vai compartilhar uma nota com você. Confira
+            a impressão digital por um canal confiável (em pessoa ou por
+            telefone).
           </Typography>
           <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
             <Box
               component="code"
               data-testid="share-code"
-              sx={{ flex: 1, fontSize: 12, p: 1, borderRadius: 1, bgcolor: "action.hover", overflowWrap: "anywhere" }}
+              sx={{
+                flex: 1,
+                fontSize: 12,
+                p: 1,
+                borderRadius: 1,
+                bgcolor: "action.hover",
+                overflowWrap: "anywhere",
+              }}
             >
               {info?.share_code ?? "…"}
             </Box>
@@ -129,15 +158,28 @@ export function SyncDialog({ open, info, onClose, onChange }: SyncDialogProps) {
       </DialogContent>
       <DialogActions>
         {info?.enabled && (
-          <Button color="inherit" disabled={busy} onClick={() => run(() => api.syncDisable())}>
+          <Button
+            color="inherit"
+            disabled={busy}
+            onClick={() => run(() => api.syncDisable())}
+          >
             Desligar
+          </Button>
+        )}
+        {onTrust && (
+          <Button color="inherit" onClick={onTrust}>
+            Contatos e aparelhos
           </Button>
         )}
         <Box sx={{ flex: 1 }} />
         <Button onClick={onClose}>Fechar</Button>
         <Button
           variant="contained"
-          disabled={busy || !server.trim() || (info?.enabled && server.trim() === info.server)}
+          disabled={
+            busy ||
+            !server.trim() ||
+            (info?.enabled && server.trim() === info.server)
+          }
           onClick={() => run(() => api.syncEnable(server.trim()))}
         >
           {info?.enabled ? "Trocar servidor" : "Ligar sincronização"}

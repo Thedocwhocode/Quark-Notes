@@ -100,7 +100,8 @@ fn script(dir: &tempfile::TempDir, name: &str, body: &str) -> PathBuf {
 fn a_crashing_engine_reports_gone_instead_of_hanging() {
     let dir = tempfile::tempdir().unwrap();
     let e = EngineClient::new(script(&dir, "crash", "exit 1")).with_timeout(Duration::from_secs(3));
-    assert!(matches!(e.ping(), Err(EngineError::Gone)));
+    let r = e.ping();
+    assert!(matches!(r, Err(EngineError::Gone)), "{r:?}");
 }
 
 #[test]

@@ -33,6 +33,9 @@ pub struct ManifestNote {
     pub key: String,
     /// The owning account (hex) for notes shared with us; `None` for ours.
     pub owner: Option<String>,
+    /// Earlier versions of the key (wrapped JSON, oldest first), so a new
+    /// device can still open edits made before a rotation.
+    pub old_keys: Vec<String>,
 }
 
 pub struct Manifest {
@@ -172,6 +175,10 @@ impl Manifest {
         set(&m, "trashed", opt_i64(n.trashed))?;
         set(&m, "created", LoroValue::from(n.created))?;
         set(&m, "key", LoroValue::from(n.key.as_str()))?;
+        if !n.old_keys.is_empty() {
+            let old = serde_json::to_string(&n.old_keys)?;
+            set(&m, "old_keys", LoroValue::from(old.as_str()))?;
+        }
         set(&m, "owner", opt_str(&n.owner))
     }
 
@@ -216,6 +223,9 @@ impl Manifest {
                     created: field_i64(&f, "created").unwrap_or(0),
                     key: field_str(&f, "key")?,
                     owner: field_str(&f, "owner"),
+                    old_keys: field_str(&f, "old_keys")
+                        .and_then(|j| serde_json::from_str(&j).ok())
+                        .unwrap_or_default(),
                     id,
                 })
             })
@@ -310,6 +320,7 @@ mod tests {
             created: 1,
             key: "{}".into(),
             owner: None,
+            old_keys: vec![],
         }
     }
 

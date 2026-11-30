@@ -9,7 +9,9 @@
 //! neither move an update to another note nor pass it off under another id.
 
 use ed25519_dalek::{Signer, SigningKey};
-use qn_sync_proto::{AccountId, UpdateId, account_id, auth_transcript, device_cert_bytes};
+use qn_sync_proto::{
+    AccountId, UpdateId, account_id, auth_transcript, device_cert_bytes, device_revoke_bytes,
+};
 
 use crate::{CryptoError, Identity, Key32, MasterKey, NoteKey, PublicIdentity, aad, open, seal};
 
@@ -29,6 +31,11 @@ impl Identity {
     /// Signs a device key into this account (the "visa").
     pub fn certify_device(&self, device: &[u8; 32]) -> [u8; 64] {
         self.sign(&device_cert_bytes(&self.account_id(), device))
+    }
+
+    /// Signs the revocation of one of this account's devices.
+    pub fn sign_device_revoke(&self, device: &[u8; 32]) -> [u8; 64] {
+        self.sign(&device_revoke_bytes(&self.account_id(), device))
     }
 }
 

@@ -15,6 +15,7 @@
 
 mod aead;
 mod b64;
+mod epoch;
 mod error;
 mod identity;
 mod keys;
@@ -24,6 +25,7 @@ mod sync;
 mod vault;
 
 pub use aead::{NONCE_LEN, TAG_LEN, open, seal};
+pub use epoch::KeyEpoch;
 pub use error::CryptoError;
 pub use identity::{Identity, PublicIdentity};
 pub use keys::{Key32, MasterKey, random_bytes};

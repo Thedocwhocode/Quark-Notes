@@ -70,6 +70,29 @@ const MIGRATIONS: &[&str] = &[
         received_at INTEGER NOT NULL,
         answer TEXT
     );",
+    // 3: protocol 2. Roles on both sides of a share, a note's access as the
+    // server last stated it, known people (trust on first use), shares
+    // already answered (so a replayed invite is ignored), and an outbox
+    // for typed items such as key epochs, pushed before the note's edits.
+    "ALTER TABLE shared_notes ADD COLUMN role TEXT NOT NULL DEFAULT 'editor';
+    ALTER TABLE shared_notes ADD COLUMN revoked INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE note_members ADD COLUMN role TEXT NOT NULL DEFAULT 'editor';
+    CREATE TABLE contacts (
+        account BLOB PRIMARY KEY,
+        code TEXT NOT NULL,
+        first_seen INTEGER NOT NULL,
+        verified INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE share_seen (envelope_id BLOB PRIMARY KEY, seen_at INTEGER NOT NULL);
+    CREATE TABLE outbox (
+        id BLOB PRIMARY KEY,
+        note_id TEXT NOT NULL,
+        kind INTEGER NOT NULL,
+        data BLOB NOT NULL,
+        created_at INTEGER NOT NULL
+    );",
+    // 4: a name the user gives a contact, kept only in this vault.
+    "ALTER TABLE contacts ADD COLUMN name TEXT NOT NULL DEFAULT ''",
 ];
 
 pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {

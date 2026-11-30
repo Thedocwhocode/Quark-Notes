@@ -1,6 +1,6 @@
 // The top bar: common formatting as icons, then every Quarkdown function
 // behind one "Funções" panel with search and category tabs.
-import { useState, type ReactElement } from "react";
+import { useState, type ReactElement, type ReactNode } from "react";
 import {
   Box,
   Button,
@@ -72,13 +72,18 @@ export interface FunctionBarProps {
   getView: () => EditorView | null;
   mode: ViewMode;
   onMode: (m: ViewMode) => void;
+  /** Shown at the right end, after the view modes (the share button). */
+  trailing?: ReactNode;
+  /** A note you may only read: nothing to format or insert. */
+  readOnly?: boolean;
 }
 
 function normalize(s: string) {
   return s.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
 }
 
-export function FunctionBar({ catalog, getView, mode, onMode }: FunctionBarProps) {
+export function FunctionBar({ catalog, getView, mode, onMode, trailing, readOnly = false }: FunctionBarProps) {
+  const locked = mode === "preview" || readOnly;
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const [filter, setFilter] = useState("");
   const [category, setCategory] = useState<string>("all");
@@ -103,17 +108,20 @@ export function FunctionBar({ catalog, getView, mode, onMode }: FunctionBarProps
 
   return (
     <Box
-      sx={{ display: "flex", alignItems: "center", gap: 0.25, px: 1, py: 0.5, borderBottom: 1, borderColor: "divider", minHeight: 44, overflowX: "auto", overflowY: "hidden", scrollbarWidth: "none", "&::-webkit-scrollbar": { display: "none" } }}
+      sx={{ display: "flex", alignItems: "center", gap: 0.5, px: 1, py: 0.5, borderBottom: 1, borderColor: "divider", minHeight: 44 }}
       role="toolbar"
       aria-label="Formatação e funções"
     >
+      {/* Only the formatting scrolls when the pane is narrow; the view
+          modes and the share button stay in reach at the right. */}
+      <Box sx={{ display: "flex", alignItems: "center", gap: 0.25, flex: 1, minWidth: 0, overflowX: "auto", overflowY: "hidden", scrollbarWidth: "none", "&::-webkit-scrollbar": { display: "none" } }}>
       {QUICK.map((q, i) =>
         q === "sep" ? (
           <Divider key={i} orientation="vertical" flexItem sx={{ mx: 0.5, my: 1 }} />
         ) : (
           <Tooltip key={q.label} title={q.label}>
             <span>
-              <IconButton size="small" onMouseDown={(e) => e.preventDefault()} onClick={() => run(q.run)} aria-label={q.label} disabled={mode === "preview"}>
+              <IconButton size="small" onMouseDown={(e) => e.preventDefault()} onClick={() => run(q.run)} aria-label={q.label} disabled={locked}>
                 {q.icon}
               </IconButton>
             </span>
@@ -129,12 +137,12 @@ export function FunctionBar({ catalog, getView, mode, onMode }: FunctionBarProps
         endIcon={<ExpandMore sx={{ fontSize: "16px !important" }} />}
         onMouseDown={(e) => e.preventDefault()}
         onClick={(e) => open(e.currentTarget)}
-        disabled={mode === "preview"}
+        disabled={locked}
         sx={{ fontSize: 13, px: 1.25, minWidth: 0, flexShrink: 0, borderColor: "divider", whiteSpace: "nowrap" }}
       >
         Funções
       </Button>
-      <Box sx={{ flex: 1, minWidth: 8 }} />
+      </Box>
       <ToggleButtonGroup size="small" exclusive value={mode} onChange={(_, m) => m && onMode(m)} aria-label="Modo de visualização" sx={{ flexShrink: 0 }}>
         <ToggleButton value="edit" aria-label="Editar">
           <Tooltip title="Só o editor">
@@ -152,6 +160,7 @@ export function FunctionBar({ catalog, getView, mode, onMode }: FunctionBarProps
           </Tooltip>
         </ToggleButton>
       </ToggleButtonGroup>
+      {trailing}
       <Popover
         anchorEl={anchor}
         open={!!anchor}

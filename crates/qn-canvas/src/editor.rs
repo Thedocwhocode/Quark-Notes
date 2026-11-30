@@ -348,14 +348,34 @@ impl Editor {
 
     /// Takes the scene the vault holds after a sync. The vault has already
     /// merged every device's edits, so it wins over the copy in memory, even
-    /// where a version number says otherwise. The view, the history and the
-    /// part of the selection that still exists are kept. While the user is
+    /// where a version number says otherwise. The view, the history of
+    /// elements nobody else touched and the part of the selection that still
+    /// exists are kept. While the user is
     /// busy nothing changes and this returns false, to be tried again.
     pub fn reload_stored(&mut self, mut elements: Vec<Element>) -> bool {
         if self.busy() {
             return false;
         }
         elements.retain(|e| !e.is_deleted);
+        // Undo steps that touch an element someone else changed would put
+        // back a copy from before the merge. Drop those parts of the history
+        // and keep the rest: undo stays useful without undoing a colleague.
+        let old: HashMap<&str, &Element> = self.els.iter().map(|e| (e.id.as_str(), e)).collect();
+        let new: HashMap<&str, &Element> = elements.iter().map(|e| (e.id.as_str(), e)).collect();
+        let changed: HashSet<String> = old
+            .keys()
+            .chain(new.keys())
+            .filter(|id| old.get(*id) != new.get(*id))
+            .map(|id| id.to_string())
+            .collect();
+        if !changed.is_empty() {
+            for stack in [&mut self.undo, &mut self.redo] {
+                for entry in stack.iter_mut() {
+                    entry.items.retain(|(id, _, _)| !changed.contains(id));
+                }
+                stack.retain(|entry| !entry.items.is_empty());
+            }
+        }
         self.els = elements;
         self.order_keys();
         let ids: HashSet<&str> = self.els.iter().map(|e| e.id.as_str()).collect();
@@ -2345,6 +2365,30 @@ mod tests {
         assert!(ed.get(&b).is_none());
         assert_eq!(ed.selection, vec![a]);
         assert!(ed.take_changes().is_empty());
+    }
+
+    #[test]
+    fn undo_after_a_reload_never_brings_back_a_copy_from_before_the_merge() {
+        let mut ed = Editor::new(21);
+        let a = rect(&mut ed, (0.0, 0.0), (50.0, 50.0));
+        let b = rect(&mut ed, (100.0, 0.0), (150.0, 50.0));
+        ed.take_changes();
+        // Another device moved `a`; `b` is untouched.
+        let mut moved = ed.get(&a).unwrap().clone();
+        moved.version += 3;
+        moved.x = 300.0;
+        let same_b = ed.get(&b).unwrap().clone();
+        assert!(ed.reload_stored(vec![moved, same_b]));
+        // The only step left is creating `b`; undoing it leaves `a` where
+        // the other device put it.
+        assert!(ed.can_undo());
+        ed.undo();
+        assert!(ed.get(&b).is_none());
+        assert_eq!(ed.get(&a).unwrap().x, 300.0);
+        assert!(!ed.can_undo());
+        ed.redo();
+        assert!(ed.get(&b).is_some());
+        assert_eq!(ed.get(&a).unwrap().x, 300.0);
     }
 
     #[test]

@@ -22,6 +22,7 @@ import AddOutlined from "@mui/icons-material/AddOutlined";
 import RemoveOutlined from "@mui/icons-material/RemoveOutlined";
 import FitScreenOutlined from "@mui/icons-material/FitScreenOutlined";
 import { useApi } from "../lib/context";
+import { ShareButton } from "../components/ShareButton";
 import { errorText } from "../lib/api";
 import type { NoteSummary } from "../lib/types";
 import { Persister } from "./persist";
@@ -52,7 +53,7 @@ function inEditable(t: EventTarget | null) {
 
 const REMOTE_RETRY = 400;
 
-export function CanvasEditor({ noteId, onSummary, remoteVersion = 0 }: { noteId: string; onSummary: (n: NoteSummary) => void; remoteVersion?: number }) {
+export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, onShare }: { noteId: string; onSummary: (n: NoteSummary) => void; remoteVersion?: number; onShare?: () => void }) {
   const api = useApi();
   const theme = useTheme();
   const dark = theme.palette.mode === "dark";
@@ -351,6 +352,11 @@ export function CanvasEditor({ noteId, onSummary, remoteVersion = 0 }: { noteId:
 
   return (
     <Box sx={{ position: "relative", flex: 1, minHeight: 0, overflow: "hidden", userSelect: "none", WebkitUserSelect: "none", bgcolor: dark ? "#121212" : "#fff" }}>
+      {onShare && (
+        <Paper variant="outlined" sx={{ position: "absolute", top: 12, right: 12, zIndex: 3, borderRadius: 2 }}>
+          <ShareButton onClick={onShare} />
+        </Paper>
+      )}
       <Box
         ref={wrapRef}
         tabIndex={0}

@@ -11,8 +11,8 @@ use std::time::Duration;
 use futures_util::{SinkExt, StreamExt};
 use qn_crypto::{DeviceKey, Identity, MasterKey};
 use qn_sync_proto::{
-    AccountId, Auth, ClientMsg, DocId, ErrorCode, Fixed, MANIFEST_SALT, ServerMsg, Sub, UpdateId,
-    decode, doc_id, doc_salt, encode,
+    AccountId, Auth, ClientMsg, DocId, ErrorCode, Fixed, ItemKind, MANIFEST_SALT, Role, ServerMsg,
+    Sub, UpdateId, decode, doc_id, doc_salt, encode,
 };
 use qn_sync_server::{MemRepo, PgRepo, Repo, app};
 use serde_bytes::ByteBuf;
@@ -168,6 +168,7 @@ impl Client {
             doc,
             update: Fixed([n; 16]),
             data: ByteBuf::from(data.to_vec()),
+            kind: ItemKind::Data,
         })
         .await;
         self.recv().await
@@ -187,10 +188,44 @@ impl Client {
                 } if d == doc => {
                     items.extend(page.into_iter().map(|i| (i.seq, i.data.into_vec())));
                 }
-                ServerMsg::Subscribed { doc: d, head } if d == doc => return (items, head),
+                ServerMsg::Subscribed { doc: d, head, .. } if d == doc => return (items, head),
                 other => panic!("unexpected during subscribe: {other:?}"),
             }
         }
+    }
+
+    /// Subscribes and returns the catch-up items with their kinds, the head
+    /// and whether the document is writable.
+    async fn subscribe_full(&mut self, sub: Sub) -> (Vec<(u64, ItemKind)>, u64, bool) {
+        let doc = sub.doc;
+        self.send(ClientMsg::Subscribe { docs: vec![sub] }).await;
+        let mut items = Vec::new();
+        loop {
+            match self.recv().await {
+                ServerMsg::Updates {
+                    doc: d,
+                    items: page,
+                    live: false,
+                } if d == doc => items.extend(page.into_iter().map(|i| (i.seq, i.kind))),
+                ServerMsg::Subscribed {
+                    doc: d,
+                    head,
+                    writable,
+                } if d == doc => return (items, head, writable),
+                other => panic!("unexpected during subscribe: {other:?}"),
+            }
+        }
+    }
+
+    async fn push_kind(&mut self, doc: DocId, n: u8, kind: ItemKind) -> ServerMsg {
+        self.send(ClientMsg::Push {
+            doc,
+            update: Fixed([n; 16]),
+            data: ByteBuf::from(vec![n]),
+            kind,
+        })
+        .await;
+        self.recv().await
     }
 
     async fn expect_error(&mut self, code: ErrorCode) {
@@ -317,6 +352,7 @@ async fn squatting_and_access(addr: SocketAddr) {
         doc,
         update: Fixed([9; 16]),
         data: ByteBuf::from(b"x".to_vec()),
+        kind: ItemKind::Data,
     })
     .await;
     m.expect_error(ErrorCode::Forbidden).await;
@@ -326,6 +362,7 @@ async fn squatting_and_access(addr: SocketAddr) {
     m.send(ClientMsg::Grant {
         doc: ghost,
         member: alice.account(),
+        role: Role::Editor,
     })
     .await;
     m.expect_error(ErrorCode::NotFound).await;
@@ -357,13 +394,15 @@ async fn sharing_grant_and_revoke(addr: SocketAddr) {
     a.send(ClientMsg::Grant {
         doc,
         member: bob.account(),
+        role: Role::Editor,
     })
     .await;
     assert_eq!(
         a.recv().await,
         ServerMsg::Granted {
             doc,
-            member: bob.account()
+            member: bob.account(),
+            role: Role::Editor,
         }
     );
 
@@ -386,6 +425,7 @@ async fn sharing_grant_and_revoke(addr: SocketAddr) {
     b.send(ClientMsg::Grant {
         doc,
         member: alice.account(),
+        role: Role::Editor,
     })
     .await;
     b.expect_error(ErrorCode::Forbidden).await;
@@ -404,6 +444,7 @@ async fn sharing_grant_and_revoke(addr: SocketAddr) {
         doc,
         update: Fixed([3; 16]),
         data: ByteBuf::from(b"x".to_vec()),
+        kind: ItemKind::Data,
     })
     .await;
     b.expect_error(ErrorCode::Forbidden).await;
@@ -474,6 +515,7 @@ async fn headers(addr: SocketAddr) {
     a.send(ClientMsg::PutHeader {
         lookup,
         blob: ByteBuf::from(b"sealed-header".to_vec()),
+        generation: 1,
     })
     .await;
     a.send(ClientMsg::Ping).await;
@@ -484,6 +526,7 @@ async fn headers(addr: SocketAddr) {
     m.send(ClientMsg::PutHeader {
         lookup,
         blob: ByteBuf::from(b"evil".to_vec()),
+        generation: 1,
     })
     .await;
     m.expect_error(ErrorCode::Forbidden).await;
@@ -526,6 +569,7 @@ async fn concurrent_writers_keep_one_order(addr: SocketAddr) {
                     doc,
                     update: Fixed([w * 16 + i; 16]),
                     data: ByteBuf::from(vec![w, i]),
+                    kind: ItemKind::Data,
                 })
                 .await;
                 // Live updates from the others may arrive between acks.
@@ -582,9 +626,262 @@ async fn too_large(addr: SocketAddr) {
         doc,
         update: UpdateId::from([1; 16]),
         data: ByteBuf::from(vec![0; qn_sync_proto::MAX_UPDATE + 1]),
+        kind: ItemKind::Data,
     })
     .await;
     a.expect_error(ErrorCode::TooLarge).await;
+}
+
+async fn reader_role(addr: SocketAddr) {
+    let alice = User::new();
+    let bob = User::new();
+    let (doc, sub) = alice.doc("read-only");
+    let mut a = Client::login(addr, &alice, &alice.device()).await;
+    let mut b = Client::login(addr, &bob, &bob.device()).await;
+    a.subscribe(sub).await;
+    a.push(doc, 1, b"hello").await;
+    a.send(ClientMsg::Grant {
+        doc,
+        member: bob.account(),
+        role: Role::Reader,
+    })
+    .await;
+    assert!(matches!(
+        a.recv().await,
+        ServerMsg::Granted {
+            role: Role::Reader,
+            ..
+        }
+    ));
+
+    // A reader catches up and is told it cannot write.
+    let member = Sub {
+        doc,
+        salt: None,
+        since: 0,
+    };
+    let (items, head, writable) = b.subscribe_full(member).await;
+    assert_eq!((items.len(), head, writable), (1, 1, false));
+    match b.push(doc, 1, b"nope").await {
+        ServerMsg::Error { code, .. } => assert_eq!(code, ErrorCode::Forbidden),
+        other => panic!("a reader's push must be refused, got {other:?}"),
+    }
+    a.push(doc, 2, b"still mine").await;
+    match b.recv().await {
+        ServerMsg::Updates { items, .. } => assert_eq!(items[0].seq, 2),
+        other => panic!("a reader still reads live, got {other:?}"),
+    }
+
+    // Promoted to editor: told at once, and the next push lands.
+    a.send(ClientMsg::Grant {
+        doc,
+        member: bob.account(),
+        role: Role::Editor,
+    })
+    .await;
+    a.recv().await;
+    assert_eq!(
+        b.recv().await,
+        ServerMsg::Access {
+            doc,
+            writable: true
+        }
+    );
+    assert_eq!(ack_seq(b.push(doc, 3, b"now I can").await), (3, false));
+}
+
+async fn reader_push_is_refused(addr: SocketAddr) {
+    let alice = User::new();
+    let bob = User::new();
+    let (doc, sub) = alice.doc("read-only-2");
+    let mut a = Client::login(addr, &alice, &alice.device()).await;
+    let mut b = Client::login(addr, &bob, &bob.device()).await;
+    a.subscribe(sub).await;
+    a.send(ClientMsg::Grant {
+        doc,
+        member: bob.account(),
+        role: Role::Reader,
+    })
+    .await;
+    a.recv().await;
+    match b.push(doc, 1, b"x").await {
+        ServerMsg::Error { code, .. } => assert_eq!(code, ErrorCode::Forbidden),
+        other => panic!("a reader's push must be refused, got {other:?}"),
+    }
+}
+
+async fn key_epochs_and_compaction(addr: SocketAddr) {
+    let alice = User::new();
+    let bob = User::new();
+    let (doc, sub) = alice.doc("rotated");
+    let mut a = Client::login(addr, &alice, &alice.device()).await;
+    let mut b = Client::login(addr, &bob, &bob.device()).await;
+    a.subscribe(sub.clone()).await;
+    for n in 1..=3 {
+        a.push(doc, n, b"edit").await;
+    }
+    a.send(ClientMsg::Grant {
+        doc,
+        member: bob.account(),
+        role: Role::Editor,
+    })
+    .await;
+    a.recv().await;
+
+    // Only the owner publishes key epochs or bases.
+    match b.push_kind(doc, 9, ItemKind::KeyEpoch).await {
+        ServerMsg::Error { code, .. } => assert_eq!(code, ErrorCode::Forbidden),
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+    match a.push_kind(doc, 8, ItemKind::Base).await {
+        ServerMsg::Error { code, .. } => assert_eq!(code, ErrorCode::BadRequest),
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+    assert_eq!(
+        ack_seq(a.push_kind(doc, 4, ItemKind::KeyEpoch).await),
+        (4, false)
+    );
+    a.push(doc, 5, b"edit under the new key").await;
+
+    // Compaction cannot reach past the head, and only the owner compacts.
+    a.send(ClientMsg::Compact {
+        doc,
+        covers: 99,
+        update: Fixed([6; 16]),
+        data: ByteBuf::from(b"base".to_vec()),
+    })
+    .await;
+    a.expect_error(ErrorCode::BadRequest).await;
+    b.send(ClientMsg::Compact {
+        doc,
+        covers: 5,
+        update: Fixed([6; 16]),
+        data: ByteBuf::from(b"base".to_vec()),
+    })
+    .await;
+    b.expect_error(ErrorCode::Forbidden).await;
+    a.send(ClientMsg::Compact {
+        doc,
+        covers: 5,
+        update: Fixed([6; 16]),
+        data: ByteBuf::from(b"base".to_vec()),
+    })
+    .await;
+    assert_eq!(a.recv().await, ServerMsg::Compacted { doc, seq: 6 });
+
+    // A new device sees the key epoch (kept) and the base, not the edits.
+    let mut fresh = Client::login(addr, &alice, &alice.device()).await;
+    let (items, head, writable) = fresh.subscribe_full(sub).await;
+    assert_eq!(head, 6);
+    assert!(writable);
+    assert_eq!(items, vec![(4, ItemKind::KeyEpoch), (6, ItemKind::Base)]);
+    // Bob, subscribed or not, finds the same log.
+    let (items, _, _) = b
+        .subscribe_full(Sub {
+            doc,
+            salt: None,
+            since: 0,
+        })
+        .await;
+    assert_eq!(items, vec![(4, ItemKind::KeyEpoch), (6, ItemKind::Base)]);
+}
+
+async fn device_revocation(addr: SocketAddr) {
+    let alice = User::new();
+    let mallory = User::new();
+    let laptop = alice.device();
+    let phone = alice.device();
+    let mut l = Client::login(addr, &alice, &laptop).await;
+    let mut p = Client::login(addr, &alice, &phone).await;
+    let m_dev = mallory.device();
+    let _m = Client::login(addr, &mallory, &m_dev).await;
+
+    l.send(ClientMsg::ListDevices).await;
+    match l.recv().await {
+        ServerMsg::Devices { items } => {
+            assert_eq!(items.len(), 2);
+            assert!(items.iter().all(|d| !d.revoked));
+        }
+        other => panic!("expected the device list, got {other:?}"),
+    }
+
+    let target = phone.key.public();
+    // A signature that is not the account's identity is refused.
+    l.send(ClientMsg::RevokeDevice {
+        device: Fixed(target),
+        signature: Fixed(mallory.id.sign_device_revoke(&target)),
+    })
+    .await;
+    l.expect_error(ErrorCode::AuthFailed).await;
+    // A device does not revoke itself.
+    let me = laptop.key.public();
+    l.send(ClientMsg::RevokeDevice {
+        device: Fixed(me),
+        signature: Fixed(alice.id.sign_device_revoke(&me)),
+    })
+    .await;
+    l.expect_error(ErrorCode::BadRequest).await;
+    // Someone else's device is not found, even with a valid signature.
+    let theirs = m_dev.key.public();
+    l.send(ClientMsg::RevokeDevice {
+        device: Fixed(theirs),
+        signature: Fixed(alice.id.sign_device_revoke(&theirs)),
+    })
+    .await;
+    l.expect_error(ErrorCode::NotFound).await;
+
+    l.send(ClientMsg::RevokeDevice {
+        device: Fixed(target),
+        signature: Fixed(alice.id.sign_device_revoke(&target)),
+    })
+    .await;
+    assert_eq!(
+        l.recv().await,
+        ServerMsg::DeviceRevoked {
+            device: Fixed(target)
+        }
+    );
+    // The phone's live session ends at once, and it cannot log in again.
+    p.expect_error(ErrorCode::AuthFailed).await;
+    assert!(p.closed().await);
+    let (mut again, nonce) = Client::connect(addr).await;
+    again.send_auth(&alice, &phone, &nonce, None).await;
+    again.expect_error(ErrorCode::AuthFailed).await;
+
+    l.send(ClientMsg::ListDevices).await;
+    match l.recv().await {
+        ServerMsg::Devices { items } => {
+            let phone = items.iter().find(|d| d.device.0 == target).unwrap();
+            assert!(phone.revoked);
+        }
+        other => panic!("expected the device list, got {other:?}"),
+    }
+}
+
+async fn header_generations(addr: SocketAddr) {
+    let alice = User::new();
+    let mut a = Client::login(addr, &alice, &alice.device()).await;
+    let put = |lookup: u8, generation: u64| ClientMsg::PutHeader {
+        lookup: Fixed([lookup; 32]),
+        blob: ByteBuf::from(vec![lookup]),
+        generation,
+    };
+    a.send(put(1, 2)).await;
+    // An older header cannot replace a newer one (rollback).
+    a.send(put(2, 1)).await;
+    a.expect_error(ErrorCode::Forbidden).await;
+    a.send(put(3, 3)).await;
+    a.send(ClientMsg::Ping).await;
+    assert_eq!(a.recv().await, ServerMsg::Pong);
+    let (mut c, _) = Client::connect(addr).await;
+    c.send(ClientMsg::FetchHeader {
+        lookup: Fixed([3; 32]),
+    })
+    .await;
+    assert!(matches!(
+        c.recv().await,
+        ServerMsg::Header { blob: Some(_) }
+    ));
 }
 
 // ------------------------------------------------------------------ runners
@@ -611,6 +908,11 @@ mod mem {
         headers,
         concurrent_writers_keep_one_order,
         too_large,
+        reader_role,
+        reader_push_is_refused,
+        key_epochs_and_compaction,
+        device_revocation,
+        header_generations,
     );
 }
 
@@ -647,4 +949,9 @@ async fn database() {
     on_db(&url, headers).await;
     on_db(&url, concurrent_writers_keep_one_order).await;
     on_db(&url, too_large).await;
+    on_db(&url, reader_role).await;
+    on_db(&url, reader_push_is_refused).await;
+    on_db(&url, key_epochs_and_compaction).await;
+    on_db(&url, device_revocation).await;
+    on_db(&url, header_generations).await;
 }

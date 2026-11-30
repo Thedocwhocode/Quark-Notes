@@ -5,11 +5,11 @@
 //! pgrust. The server process serialises writes per document itself, so a
 //! repo never has to resolve races between two appends to the same doc.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
 use std::sync::Mutex;
 
-use qn_sync_proto::{AccountId, DocId, Fixed, UpdateId};
+use qn_sync_proto::{AccountId, DeviceInfo, DocId, Fixed, ItemKind, Role, UpdateId};
 
 #[derive(Debug, thiserror::Error)]
 pub enum RepoError {
@@ -28,14 +28,29 @@ pub enum Access {
     NoDoc,
     Denied,
     Owner,
-    Member,
+    Editor,
+    Reader,
 }
 
 impl Access {
+    pub fn can_read(self) -> bool {
+        matches!(self, Self::Owner | Self::Editor | Self::Reader)
+    }
+
     pub fn can_write(self) -> bool {
-        matches!(self, Self::Owner | Self::Member)
+        matches!(self, Self::Owner | Self::Editor)
+    }
+
+    fn of_member(role: Role) -> Self {
+        match role {
+            Role::Editor => Self::Editor,
+            Role::Reader => Self::Reader,
+        }
     }
 }
+
+/// One stored log item: its sequence number, ciphertext and kind.
+pub type StoredItem = (u64, Vec<u8>, ItemKind);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StoredEnvelope {
@@ -53,8 +68,8 @@ pub struct Appended {
 }
 
 pub trait Repo: Send + Sync + 'static {
-    /// Records an account (its public identity keys) and one of its devices.
-    /// Returns false if the device was revoked.
+    /// Records an account (its public identity keys) and one of its devices,
+    /// and when it was last seen. Returns false if the device was revoked.
     fn register_device(
         &self,
         account: AccountId,
@@ -65,11 +80,33 @@ pub trait Repo: Send + Sync + 'static {
 
     fn account_exists(&self, account: AccountId) -> impl Future<Output = RepoResult<bool>> + Send;
 
+    /// The account's public identity keys (X25519 ‖ Ed25519).
+    fn identity(
+        &self,
+        account: AccountId,
+    ) -> impl Future<Output = RepoResult<Option<[u8; 64]>>> + Send;
+
+    fn devices(
+        &self,
+        account: AccountId,
+    ) -> impl Future<Output = RepoResult<Vec<DeviceInfo>>> + Send;
+
+    /// Revokes one of the account's devices. False if it is not theirs.
+    fn revoke_device(
+        &self,
+        account: AccountId,
+        device: DeviceId,
+        signature: [u8; 64],
+    ) -> impl Future<Output = RepoResult<bool>> + Send;
+
+    /// Stores the header; refuses (Conflict) one whose generation is lower
+    /// than the account's current header.
     fn put_header(
         &self,
         account: AccountId,
         lookup: Fixed<32>,
         blob: Vec<u8>,
+        generation: u64,
     ) -> impl Future<Output = RepoResult<()>> + Send;
 
     fn header(&self, lookup: Fixed<32>)
@@ -96,23 +133,38 @@ pub trait Repo: Send + Sync + 'static {
         device: DeviceId,
         update: UpdateId,
         data: Vec<u8>,
+        kind: ItemKind,
     ) -> impl Future<Output = RepoResult<Appended>> + Send;
 
-    /// Updates after `since`, oldest first, skipping those `exclude` wrote.
+    /// Items after `since`, oldest first, skipping those `exclude` wrote.
     fn updates_since(
         &self,
         doc: DocId,
         since: u64,
         exclude: DeviceId,
         limit: u32,
-    ) -> impl Future<Output = RepoResult<Vec<(u64, Vec<u8>)>>> + Send;
+    ) -> impl Future<Output = RepoResult<Vec<StoredItem>>> + Send;
 
+    /// Appends `data` as a base item and deletes the edits up to `covers`,
+    /// in one step. Returns the base's sequence number.
+    fn compact(
+        &self,
+        doc: DocId,
+        covers: u64,
+        device: DeviceId,
+        update: UpdateId,
+        data: Vec<u8>,
+    ) -> impl Future<Output = RepoResult<u64>> + Send;
+
+    /// Adds or changes a member (`Some(role)`) or removes one (`None`).
     fn set_member(
         &self,
         doc: DocId,
         member: AccountId,
-        present: bool,
+        role: Option<Role>,
     ) -> impl Future<Output = RepoResult<()>> + Send;
+
+    fn envelope_count(&self, to: AccountId) -> impl Future<Output = RepoResult<usize>> + Send;
 
     fn push_envelope(
         &self,
@@ -133,16 +185,31 @@ pub trait Repo: Send + Sync + 'static {
 
 struct Doc {
     owner: AccountId,
-    members: HashSet<AccountId>,
-    updates: BTreeMap<u64, (DeviceId, UpdateId, Vec<u8>)>,
+    members: HashMap<AccountId, Role>,
+    updates: BTreeMap<u64, (DeviceId, UpdateId, Vec<u8>, ItemKind)>,
     seen: HashMap<(DeviceId, UpdateId), u64>,
+    head: u64,
+}
+
+struct Device {
+    account: AccountId,
+    revoked: bool,
+    created_at: i64,
+    last_seen: i64,
+}
+
+fn now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
 }
 
 #[derive(Default)]
 struct Mem {
     accounts: HashMap<AccountId, [u8; 64]>,
-    devices: HashMap<DeviceId, (AccountId, bool)>,
-    headers: HashMap<Fixed<32>, (AccountId, Vec<u8>)>,
+    devices: HashMap<DeviceId, Device>,
+    headers: HashMap<Fixed<32>, (AccountId, Vec<u8>, u64)>,
     docs: HashMap<DocId, Doc>,
     envelopes: BTreeMap<u64, (AccountId, AccountId, Vec<u8>)>,
     next_envelope: u64,
@@ -165,12 +232,12 @@ impl MemRepo {
         f(&mut g)
     }
 
-    /// Revokes a device (tests; an admin API comes later).
-    pub fn revoke_device(&self, device: DeviceId) {
+    /// Revokes a device without a signature (tests and admins).
+    pub fn force_revoke(&self, device: DeviceId) {
         if let Ok(mut g) = self.0.lock()
             && let Some(d) = g.devices.get_mut(&device)
         {
-            d.1 = true;
+            d.revoked = true;
         }
     }
 }
@@ -193,13 +260,26 @@ impl Repo for MemRepo {
                     m.accounts.insert(account, identity);
                 }
             }
-            match m.devices.get(&device) {
-                Some((owner, _)) if owner != &account => {
+            match m.devices.get_mut(&device) {
+                Some(d) if d.account != account => {
                     Err(RepoError::Conflict("device belongs to another account"))
                 }
-                Some((_, revoked)) => Ok(!revoked),
+                Some(d) => {
+                    if !d.revoked {
+                        d.last_seen = now();
+                    }
+                    Ok(!d.revoked)
+                }
                 None => {
-                    m.devices.insert(device, (account, false));
+                    m.devices.insert(
+                        device,
+                        Device {
+                            account,
+                            revoked: false,
+                            created_at: now(),
+                            last_seen: now(),
+                        },
+                    );
                     Ok(true)
                 }
             }
@@ -210,27 +290,71 @@ impl Repo for MemRepo {
         self.with(|m| Ok(m.accounts.contains_key(&account)))
     }
 
+    async fn identity(&self, account: AccountId) -> RepoResult<Option<[u8; 64]>> {
+        self.with(|m| Ok(m.accounts.get(&account).copied()))
+    }
+
+    async fn devices(&self, account: AccountId) -> RepoResult<Vec<DeviceInfo>> {
+        self.with(|m| {
+            let mut out: Vec<DeviceInfo> = m
+                .devices
+                .iter()
+                .filter(|(_, d)| d.account == account)
+                .map(|(id, d)| DeviceInfo {
+                    device: *id,
+                    created_at: d.created_at,
+                    last_seen: d.last_seen,
+                    revoked: d.revoked,
+                })
+                .collect();
+            out.sort_by_key(|d| (d.created_at, d.device.0));
+            Ok(out)
+        })
+    }
+
+    async fn revoke_device(
+        &self,
+        account: AccountId,
+        device: DeviceId,
+        _signature: [u8; 64],
+    ) -> RepoResult<bool> {
+        self.with(|m| match m.devices.get_mut(&device) {
+            Some(d) if d.account == account => {
+                d.revoked = true;
+                Ok(true)
+            }
+            _ => Ok(false),
+        })
+    }
+
     async fn put_header(
         &self,
         account: AccountId,
         lookup: Fixed<32>,
         blob: Vec<u8>,
+        generation: u64,
     ) -> RepoResult<()> {
         self.with(|m| {
-            if let Some((owner, _)) = m.headers.get(&lookup)
+            if let Some((owner, _, _)) = m.headers.get(&lookup)
                 && owner != &account
             {
                 return Err(RepoError::Conflict("lookup taken"));
             }
+            if m.headers
+                .values()
+                .any(|(owner, _, g)| owner == &account && *g > generation)
+            {
+                return Err(RepoError::Conflict("older than the stored header"));
+            }
             // One header per account: drop the old location on rotation.
-            m.headers.retain(|_, (owner, _)| owner != &account);
-            m.headers.insert(lookup, (account, blob));
+            m.headers.retain(|_, (owner, _, _)| owner != &account);
+            m.headers.insert(lookup, (account, blob, generation));
             Ok(())
         })
     }
 
     async fn header(&self, lookup: Fixed<32>) -> RepoResult<Option<Vec<u8>>> {
-        self.with(|m| Ok(m.headers.get(&lookup).map(|(_, b)| b.clone())))
+        self.with(|m| Ok(m.headers.get(&lookup).map(|(_, b, _)| b.clone())))
     }
 
     async fn create_doc(&self, doc: DocId, owner: AccountId) -> RepoResult<()> {
@@ -242,9 +366,10 @@ impl Repo for MemRepo {
                     doc,
                     Doc {
                         owner,
-                        members: HashSet::new(),
+                        members: HashMap::new(),
                         updates: BTreeMap::new(),
                         seen: HashMap::new(),
+                        head: 0,
                     },
                 );
                 Ok(())
@@ -257,19 +382,16 @@ impl Repo for MemRepo {
             Ok(match m.docs.get(&doc) {
                 None => Access::NoDoc,
                 Some(d) if d.owner == account => Access::Owner,
-                Some(d) if d.members.contains(&account) => Access::Member,
-                Some(_) => Access::Denied,
+                Some(d) => match d.members.get(&account) {
+                    Some(role) => Access::of_member(*role),
+                    None => Access::Denied,
+                },
             })
         })
     }
 
     async fn head(&self, doc: DocId) -> RepoResult<u64> {
-        self.with(|m| {
-            Ok(m.docs
-                .get(&doc)
-                .and_then(|d| d.updates.keys().next_back().copied())
-                .unwrap_or(0))
-        })
+        self.with(|m| Ok(m.docs.get(&doc).map(|d| d.head).unwrap_or(0)))
     }
 
     async fn append(
@@ -278,6 +400,7 @@ impl Repo for MemRepo {
         device: DeviceId,
         update: UpdateId,
         data: Vec<u8>,
+        kind: ItemKind,
     ) -> RepoResult<Appended> {
         self.with(|m| {
             let d = m
@@ -290,8 +413,9 @@ impl Repo for MemRepo {
                     duplicate: true,
                 });
             }
-            let seq = d.updates.keys().next_back().copied().unwrap_or(0) + 1;
-            d.updates.insert(seq, (device, update, data));
+            d.head += 1;
+            let seq = d.head;
+            d.updates.insert(seq, (device, update, data, kind));
             d.seen.insert((device, update), seq);
             Ok(Appended {
                 seq,
@@ -306,33 +430,72 @@ impl Repo for MemRepo {
         since: u64,
         exclude: DeviceId,
         limit: u32,
-    ) -> RepoResult<Vec<(u64, Vec<u8>)>> {
+    ) -> RepoResult<Vec<StoredItem>> {
         self.with(|m| {
             let Some(d) = m.docs.get(&doc) else {
                 return Ok(Vec::new());
             };
             Ok(d.updates
                 .range(since + 1..)
-                .filter(|(_, (dev, _, _))| dev != &exclude)
+                .filter(|(_, (dev, _, _, _))| dev != &exclude)
                 .take(limit as usize)
-                .map(|(s, (_, _, data))| (*s, data.clone()))
+                .map(|(s, (_, _, data, kind))| (*s, data.clone(), *kind))
                 .collect())
         })
     }
 
-    async fn set_member(&self, doc: DocId, member: AccountId, present: bool) -> RepoResult<()> {
+    async fn compact(
+        &self,
+        doc: DocId,
+        covers: u64,
+        device: DeviceId,
+        update: UpdateId,
+        data: Vec<u8>,
+    ) -> RepoResult<u64> {
         self.with(|m| {
             let d = m
                 .docs
                 .get_mut(&doc)
                 .ok_or(RepoError::Conflict("no such doc"))?;
-            if present {
-                d.members.insert(member);
-            } else {
-                d.members.remove(&member);
+            if covers > d.head {
+                return Err(RepoError::Conflict("covers more than the log holds"));
+            }
+            d.head += 1;
+            let seq = d.head;
+            d.updates
+                .insert(seq, (device, update, data, ItemKind::Base));
+            d.seen.insert((device, update), seq);
+            d.updates
+                .retain(|s, (_, _, _, kind)| *s > covers || *kind == ItemKind::KeyEpoch);
+            Ok(seq)
+        })
+    }
+
+    async fn set_member(
+        &self,
+        doc: DocId,
+        member: AccountId,
+        role: Option<Role>,
+    ) -> RepoResult<()> {
+        self.with(|m| {
+            let d = m
+                .docs
+                .get_mut(&doc)
+                .ok_or(RepoError::Conflict("no such doc"))?;
+            match role {
+                Some(r) => {
+                    d.members.insert(member, r);
+                }
+                None => {
+                    d.members.remove(&member);
+                }
             }
             Ok(())
         })
+    }
+
+    async fn envelope_count(&self, to: AccountId) -> RepoResult<usize> {
+        self.with(|m| Ok(m.envelopes.values().filter(|(t, _, _)| t == &to).count()))
     }
 
     async fn push_envelope(

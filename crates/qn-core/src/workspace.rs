@@ -397,6 +397,7 @@ impl Workspace {
     /// Applies editor edits, persists the CRDT update and refreshes the
     /// title, excerpt and search index. Returns the new summary.
     pub fn edit_note(&mut self, id: &str, edits: &[TextEdit]) -> Result<NoteSummary> {
+        self.ensure_writable(id)?;
         let update = self.doc(id)?.apply_edits(edits)?;
         self.after_change(id, update)
     }
@@ -411,12 +412,14 @@ impl Workspace {
         base: &str,
         edits: &[TextEdit],
     ) -> Result<(NoteSummary, String)> {
+        self.ensure_writable(id)?;
         let (update, seen) = self.doc(id)?.apply_edits_at(base, edits)?;
         Ok((self.after_change(id, update)?, seen))
     }
 
     /// Replaces the whole body (paste, import). Only the diff is stored.
     pub fn set_note_text(&mut self, id: &str, text: &str) -> Result<NoteSummary> {
+        self.ensure_writable(id)?;
         let update = self.doc(id)?.set_text(text)?;
         self.after_change(id, update)
     }
@@ -426,12 +429,14 @@ impl Workspace {
     }
 
     pub fn canvas_put(&mut self, id: &str, element_id: &str, json: &str) -> Result<NoteSummary> {
+        self.ensure_writable(id)?;
         serde_json::from_str::<serde_json::Value>(json)?;
         let update = self.doc(id)?.canvas_put(element_id, json)?;
         self.after_change(id, update)
     }
 
     pub fn canvas_remove(&mut self, id: &str, element_id: &str) -> Result<NoteSummary> {
+        self.ensure_writable(id)?;
         let update = self.doc(id)?.canvas_remove(element_id)?;
         self.after_change(id, update)
     }
@@ -442,6 +447,7 @@ impl Workspace {
         puts: &[(String, String)],
         removes: &[String],
     ) -> Result<NoteSummary> {
+        self.ensure_writable(id)?;
         for (_, json) in puts {
             serde_json::from_str::<serde_json::Value>(json)?;
         }
@@ -539,6 +545,41 @@ impl Workspace {
             }
         }
         Ok(out)
+    }
+
+    /// Whether this device may change the note: false for a note shared
+    /// with us as a reader, or one whose owner removed us.
+    pub fn is_writable(&self, id: &str) -> Result<bool> {
+        Ok(match self.store.shared_access(id)? {
+            Some((role, revoked)) => !revoked && role != "reader",
+            None => true,
+        })
+    }
+
+    pub(crate) fn ensure_writable(&self, id: &str) -> Result<()> {
+        match self.store.shared_access(id)? {
+            Some((_, true)) => Err(CoreError::ReadOnly(
+                "the owner stopped sharing it with you".into(),
+            )),
+            Some((role, _)) if role == "reader" => Err(CoreError::ReadOnly(
+                "it was shared with you to read only".into(),
+            )),
+            _ => Ok(()),
+        }
+    }
+
+    /// Stores a newer key for a note (after a rotation) and records it in
+    /// the manifest, so this account's other devices get it too.
+    pub(crate) fn store_note_key(&mut self, id: &str, key: &NoteKey) -> Result<()> {
+        let wrapped = key.wrap(&self.mk, id)?;
+        self.store
+            .put_note_key(id, wrapped.version, &serde_json::to_vec(&wrapped)?)?;
+        let mut row = self.store.note(id)?;
+        if wrapped.version > row.key_version {
+            row.key_version = wrapped.version;
+            self.store.put_note(&row)?;
+        }
+        self.mirror_note(id)
     }
 
     /// The note's current key, for sync and sharing.
@@ -676,11 +717,14 @@ impl Workspace {
 
     pub(crate) fn manifest_note(&self, id: &str) -> Result<ManifestNote> {
         let row = self.store.note(id)?;
-        let (_, key) = self
-            .store
-            .note_keys(id)?
+        let mut keys = self.store.note_keys(id)?;
+        let (_, key) = keys
             .pop()
             .ok_or_else(|| CoreError::NotFound(format!("key for note {id}")))?;
+        let old_keys = keys
+            .into_iter()
+            .filter_map(|(_, k)| String::from_utf8(k).ok())
+            .collect();
         Ok(ManifestNote {
             id: row.id,
             kind: match row.kind {
@@ -697,10 +741,11 @@ impl Workspace {
                 .store
                 .note_owner(id)?
                 .map(|o| qn_sync_proto::Fixed(o).to_hex()),
+            old_keys,
         })
     }
 
-    fn mirror_note(&mut self, id: &str) -> Result<()> {
+    pub(crate) fn mirror_note(&mut self, id: &str) -> Result<()> {
         let n = self.manifest_note(id)?;
         self.write_manifest(|_, m| m.put_note(&n))
     }
@@ -777,8 +822,15 @@ impl Workspace {
                         key_version: wrapped.version,
                     },
                 };
+                let mut row = row;
+                row.key_version = row.key_version.max(wrapped.version);
                 st.put_note(&row)?;
                 st.put_note_key(&n.id, wrapped.version, n.key.as_bytes())?;
+                for old in &n.old_keys {
+                    if let Ok(w) = serde_json::from_str::<WrappedNoteKey>(old) {
+                        st.put_note_key(&n.id, w.version, old.as_bytes())?;
+                    }
+                }
                 if let Some(owner) = n
                     .owner
                     .as_deref()
@@ -866,7 +918,9 @@ fn clean_name(name: &str) -> Result<String> {
 }
 
 /// Title = first non-empty line without Markdown heading marks; excerpt =
-/// the following text, flattened, up to [`EXCERPT_CHARS`].
+/// the readable text that follows, flattened, up to [`EXCERPT_CHARS`].
+/// Markup a reader wouldn't see in the preview (list marks, emphasis,
+/// fences, table rules, block-call lines) stays out of the excerpt.
 fn title_and_excerpt(body: &str) -> (String, String) {
     let mut lines = body.lines().map(str::trim).filter(|l| !l.is_empty());
     let title = lines
@@ -879,9 +933,65 @@ fn title_and_excerpt(body: &str) -> (String, String) {
         })
         .unwrap_or_default();
     let title: String = title.chars().take(120).collect();
-    let rest: Vec<&str> = lines.take(8).collect();
-    let excerpt: String = rest.join(" ").chars().take(EXCERPT_CHARS).collect();
+    let mut words = Vec::new();
+    let mut in_fence = false;
+    for line in lines {
+        if line.starts_with("```") || line.starts_with("~~~") || line == "$$" {
+            in_fence = !in_fence;
+            continue;
+        }
+        if in_fence || is_block_call(line) || is_table_rule(line) {
+            continue;
+        }
+        let text = plain_line(line);
+        if !text.is_empty() {
+            words.push(text);
+        }
+        if words.iter().map(String::len).sum::<usize>() > EXCERPT_CHARS * 2 {
+            break;
+        }
+    }
+    let excerpt: String = words.join(" ").chars().take(EXCERPT_CHARS).collect();
     (title, excerpt)
+}
+
+/// `.box {Hipótese}`, `.var {x} {1}`: a call that opens a line.
+fn is_block_call(line: &str) -> bool {
+    let mut chars = line.chars();
+    chars.next() == Some('.') && chars.next().is_some_and(char::is_alphabetic)
+}
+
+fn is_table_rule(line: &str) -> bool {
+    line.starts_with('|') && line.chars().all(|c| "|-: ".contains(c))
+}
+
+/// One line without its block marks and inline emphasis.
+fn plain_line(line: &str) -> String {
+    let mut l = line
+        .trim_start_matches('#')
+        .trim_start_matches('>')
+        .trim_start();
+    for mark in [
+        "- [ ] ", "- [x] ", "- [X] ", "* [ ] ", "* [x] ", "- ", "* ", "+ ",
+    ] {
+        if let Some(rest) = l.strip_prefix(mark) {
+            l = rest;
+            break;
+        }
+    }
+    let digits = l.chars().take_while(char::is_ascii_digit).count();
+    if digits > 0 && l[digits..].starts_with(". ") {
+        l = &l[digits + 2..];
+    }
+    let cleaned: String = l
+        .chars()
+        .filter(|c| !matches!(c, '*' | '`' | '|'))
+        .collect();
+    cleaned
+        .split_whitespace()
+        .map(|w| if is_block_call(w) { &w[1..] } else { w })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn read_header(dir: &Path) -> Result<VaultHeader> {
@@ -911,5 +1021,18 @@ mod tests {
         assert_eq!(t, "Plano");
         assert_eq!(e, "primeiro segundo");
         assert_eq!(title_and_excerpt("").0, "");
+    }
+
+    #[test]
+    fn excerpts_skip_markup_the_reader_does_not_see() {
+        let body = "# Aula\n\n.box {Objetivo} type:{tip}\n    Reconhecer **perfis**.\n\n\
+                    1. Quente .var e seco\n- [x] frutas\n> nota `x`\n\n```py\ncode()\n```\n\n\
+                    | a | b |\n|:--|--:|\n| 1 | 2 |";
+        let (t, e) = title_and_excerpt(body);
+        assert_eq!(t, "Aula");
+        assert_eq!(
+            e,
+            "Reconhecer perfis. Quente var e seco frutas nota x a b 1 2"
+        );
     }
 }

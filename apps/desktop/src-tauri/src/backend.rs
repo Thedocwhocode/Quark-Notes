@@ -41,6 +41,18 @@ pub struct CanvasElement {
 }
 
 /// Turns core errors into sentences for the person using the app.
+/// A password or recovery phrase from the window. Wiped from memory when
+/// dropped, so it does not linger in freed heap after the command returns.
+#[derive(serde::Deserialize, zeroize::Zeroize, zeroize::ZeroizeOnDrop)]
+#[serde(transparent)]
+pub struct Secret(String);
+
+impl Secret {
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
 pub fn user_error(e: CoreError) -> String {
     match e {
         CoreError::WrongPassword => "Senha incorreta.".into(),
@@ -52,6 +64,9 @@ pub fn user_error(e: CoreError) -> String {
         }
         CoreError::NotFound(what) => format!("Não encontrado: {what}"),
         CoreError::Invalid(why) => format!("Entrada inválida: {why}"),
+        CoreError::ReadOnly(_) => {
+            "Esta nota é somente leitura para você: o dono deu acesso de leitor, ou tirou seu acesso.".into()
+        }
         other => format!("Erro interno: {other}"),
     }
 }

@@ -5,6 +5,7 @@ use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use qn_core::proto::Role;
 use qn_core::{KdfParams, NoteKind, Workspace};
 use qn_sync_client::{Event, Host, Status, SyncClient, fetch_header};
 use qn_sync_server::{MemRepo, app};
@@ -366,4 +367,189 @@ async fn linking_with_an_unknown_phrase_finds_nothing() {
     let (_, phrase) = Dev::create();
     let lookup = Workspace::link_lookup(&phrase).unwrap();
     assert_eq!(fetch_header(&url(addr), lookup).await.unwrap(), None);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn readers_cannot_write_and_a_removed_member_loses_new_edits() {
+    let addr = serve().await;
+    let (mut ana, _) = Dev::create();
+    let (mut bia, _) = Dev::create();
+    let (mut caio, _) = Dev::create();
+    ana.start(addr).await;
+    bia.start(addr).await;
+    caio.start(addr).await;
+
+    let note = ana.with(|w| {
+        let n = w.create_note(None, NoteKind::Doc).unwrap();
+        w.set_note_text(&n.id, "Plano\nv1").unwrap();
+        n.id
+    });
+    ana.poke();
+    ana.until("the note on the server", |d| {
+        d.with(|w| w.store().unsynced(10).unwrap().is_empty())
+    })
+    .await;
+    let bia_code = bia.with(|w| w.my_share_code());
+    let caio_code = caio.with(|w| w.my_share_code());
+    let ana_client = ana.client.as_ref().unwrap();
+    ana_client.share(&note, &bia_code).await.unwrap();
+    ana_client
+        .share_as(&note, &caio_code, Role::Reader)
+        .await
+        .unwrap();
+    let roles: Vec<String> = ana.with(|w| {
+        let mut m: Vec<_> = w.members(&note).unwrap();
+        m.sort_by(|a, b| a.code.cmp(&b.code));
+        m.into_iter().map(|m| m.role).collect()
+    });
+    assert!(roles.contains(&"reader".to_string()) && roles.contains(&"editor".to_string()));
+
+    for d in [&bia, &caio] {
+        d.until("the invite", |d| {
+            d.with(|w| w.incoming_shares().unwrap().len()) == 1
+        })
+        .await;
+    }
+    let invite = caio.with(|w| w.incoming_shares().unwrap().remove(0));
+    assert_eq!(invite.role, "reader");
+    assert!(!invite.known_sender, "first contact is shown as new");
+    caio.with(|w| w.accept_share(invite.id).unwrap());
+    let invite = bia.with(|w| w.incoming_shares().unwrap().remove(0));
+    assert_eq!(invite.role, "editor");
+    bia.with(|w| w.accept_share(invite.id).unwrap());
+    // Both now know Ana.
+    assert!(caio.with(|w| w.contacts().unwrap()).len() == 1);
+    bia.poke();
+    caio.poke();
+    for d in [&bia, &caio] {
+        d.until("the note", |d| {
+            d.body(&note).as_deref() == Some("Plano\nv1")
+        })
+        .await;
+    }
+
+    // The reader's vault refuses edits before anything reaches the server.
+    assert!(!caio.with(|w| w.is_writable(&note).unwrap()));
+    let err = caio.with(|w| w.set_note_text(&note, "invasão").unwrap_err());
+    assert!(err.to_string().contains("read-only"), "{err}");
+    assert!(bia.with(|w| w.is_writable(&note).unwrap()));
+
+    // Ana removes Bia: the note gets a new key that only Caio receives.
+    ana.client
+        .as_ref()
+        .unwrap()
+        .unshare(&note, &bia_code)
+        .await
+        .unwrap();
+    bia.until("bia sees the removal", |d| {
+        !d.with(|w| w.is_writable(&note).unwrap())
+    })
+    .await;
+    ana.until("the key change reached the server", |d| {
+        d.with(|w| w.store().outbox().unwrap().is_empty())
+    })
+    .await;
+    ana.with(|w| w.set_note_text(&note, "Plano\nv2 secreto").unwrap());
+    ana.poke();
+    caio.until("caio reads the edit under the new key", |d| {
+        d.body(&note).as_deref() == Some("Plano\nv2 secreto")
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(bia.body(&note).as_deref(), Some("Plano\nv1"));
+
+    // Ana makes Caio an editor; Caio's vault follows the server.
+    ana.client
+        .as_ref()
+        .unwrap()
+        .set_role(&note, &caio_code, Role::Editor)
+        .await
+        .unwrap();
+    caio.until("caio may edit", |d| {
+        d.with(|w| w.is_writable(&note).unwrap())
+    })
+    .await;
+    caio.with(|w| w.set_note_text(&note, "Plano\nv3 do caio").unwrap());
+    caio.poke();
+    ana.until("caio's edit", |d| {
+        d.body(&note).as_deref() == Some("Plano\nv3 do caio")
+    })
+    .await;
+
+    // Folding the history keeps everyone in step.
+    ana.client.as_ref().unwrap().compact(&note).await.unwrap();
+    ana.with(|w| w.set_note_text(&note, "Plano\nv4").unwrap());
+    ana.poke();
+    caio.until("an edit after the fold", |d| {
+        d.body(&note).as_deref() == Some("Plano\nv4")
+    })
+    .await;
+
+    ana.stop().await;
+    bia.stop().await;
+    caio.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_lost_device_can_be_revoked_from_another() {
+    let addr = serve().await;
+    let (mut desk, phrase) = Dev::create();
+    desk.start(addr).await;
+    let mut laptop = Dev::link(addr, &phrase).await;
+    laptop.start(addr).await;
+
+    let devices = |d: &Dev| {
+        d.host
+            .events
+            .lock()
+            .unwrap()
+            .iter()
+            .rev()
+            .find_map(|e| match e {
+                Event::Changes(c) => c.devices.clone(),
+                _ => None,
+            })
+    };
+    desk.client.as_ref().unwrap().list_devices().await.unwrap();
+    desk.until("the device list", |d| {
+        devices(d).is_some_and(|v| v.len() == 2)
+    })
+    .await;
+    let list = devices(&desk).unwrap();
+    assert_eq!(list.iter().filter(|d| d.this_device).count(), 1);
+    let lost = list.iter().find(|d| !d.this_device).unwrap().id.clone();
+
+    // Revoking this device itself is refused; the other one goes.
+    let me = list.iter().find(|d| d.this_device).unwrap().id.clone();
+    assert!(
+        desk.client
+            .as_ref()
+            .unwrap()
+            .revoke_device(&me)
+            .await
+            .is_err()
+    );
+    desk.client
+        .as_ref()
+        .unwrap()
+        .revoke_device(&lost)
+        .await
+        .unwrap();
+    laptop
+        .until("the laptop is cut off", |d| {
+            d.host
+                .events
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|e| matches!(e, Event::Status(Status::Offline { .. })))
+        })
+        .await;
+    desk.until("the list shows it revoked", |d| {
+        devices(d).is_some_and(|v| v.iter().any(|x| x.id == lost && x.revoked))
+    })
+    .await;
+
+    desk.stop().await;
+    laptop.stop().await;
 }

@@ -87,7 +87,10 @@ async fn sync_starts_off_and_sharing_needs_it() {
     assert!(!info.fingerprint.is_empty());
 
     let n = a.b.create_note(None, "doc").unwrap();
-    let err = a.b.share_note(&n.id, &info.share_code).await.unwrap_err();
+    let err =
+        a.b.share_note(&n.id, &info.share_code, "editor")
+            .await
+            .unwrap_err();
     assert!(err.contains("Ative a sincronização"), "{err}");
     assert!(a.b.incoming_shares().unwrap().is_empty());
     assert!(a.b.members(&n.id).unwrap().is_empty());
@@ -167,7 +170,7 @@ async fn sharing_a_note_between_two_people() {
     let n = ana.b.create_note(None, "doc").unwrap();
     ana.b.set_note_text(&n.id, "# Pauta\n\nitem 1").unwrap();
     let code = bia.b.sync_info().unwrap().share_code;
-    let members = ana.b.share_note(&n.id, &code).await.unwrap();
+    let members = ana.b.share_note(&n.id, &code, "editor").await.unwrap();
     assert_eq!(members.len(), 1);
     assert_eq!(members[0].code, code);
 
@@ -273,4 +276,72 @@ async fn switching_servers_and_refusing_open_addresses() {
             .await
             .unwrap_err();
     assert!(err.contains("já tem um cofre"), "{err}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_reader_sees_but_cannot_edit_and_contacts_can_be_verified() {
+    let url = serve().await;
+    let (ana, bia) = (pc(), pc());
+    ana.b.create("senha bem longa").unwrap();
+    bia.b.create("outra senha boa").unwrap();
+    ana.b.sync_enable(&url).unwrap();
+    bia.b.sync_enable(&url).unwrap();
+    until("both online", || {
+        ana.state() == "online" && bia.state() == "online"
+    })
+    .await;
+
+    let n = ana.b.create_note(None, "doc").unwrap();
+    ana.b.set_note_text(&n.id, "# Ata\n\nsó leitura").unwrap();
+    let code = bia.b.sync_info().unwrap().share_code;
+    assert!(ana.b.share_note(&n.id, &code, "dono").await.is_err());
+    let members = ana.b.share_note(&n.id, &code, "reader").await.unwrap();
+    assert_eq!(members[0].role, "reader");
+
+    until("the invite", || {
+        bia.b
+            .incoming_shares()
+            .map(|s| s.len() == 1)
+            .unwrap_or(false)
+    })
+    .await;
+    let invite = bia.b.incoming_shares().unwrap().remove(0);
+    assert_eq!(invite.role, "reader");
+    assert!(!invite.known_sender && !invite.verified_sender);
+    let note = bia.b.accept_share(invite.id).unwrap();
+    until("the text at Bia", || {
+        bia.b
+            .read_note(&note)
+            .map(|c| c.body.contains("só leitura"))
+            .unwrap_or(false)
+    })
+    .await;
+    assert!(!bia.b.note_writable(&note).unwrap());
+    let err = bia.b.set_note_text(&note, "mudei").unwrap_err();
+    assert!(err.contains("somente leitura"), "{err}");
+
+    let contacts = bia.b.contacts().unwrap();
+    assert_eq!(contacts.len(), 1);
+    assert!(!contacts[0].verified);
+    let ana_code = ana.b.sync_info().unwrap().share_code;
+    let contacts = bia.b.verify_contact(&ana_code, true).unwrap();
+    assert!(contacts[0].verified);
+
+    // Names are the user's own, kept in this vault only.
+    let contacts = bia
+        .b
+        .name_contact(&ana_code, "  Ana   do produto ")
+        .unwrap();
+    assert_eq!(contacts[0].name, "Ana do produto");
+    assert!(bia.b.name_contact(&ana_code, &"x".repeat(61)).is_err());
+    ana.b.name_contact(&code, "Bia").unwrap();
+    assert_eq!(ana.b.members(&n.id).unwrap()[0].name, "Bia");
+
+    // Promoted to editor, Bia can write.
+    ana.b.set_member_role(&n.id, &code, "editor").await.unwrap();
+    until("Bia may edit", || {
+        bia.b.note_writable(&note).unwrap_or(false)
+    })
+    .await;
+    bia.b.set_note_text(&note, "# Ata\n\nagora edito").unwrap();
 }

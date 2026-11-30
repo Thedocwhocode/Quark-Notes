@@ -16,12 +16,14 @@ mod msg;
 pub use bytes::Fixed;
 pub use ids::{
     AccountId, DocId, MANIFEST_SALT, Salt, UpdateId, account_id, auth_transcript,
-    device_cert_bytes, doc_id, doc_salt,
+    device_cert_bytes, device_revoke_bytes, doc_id, doc_salt,
 };
-pub use msg::{Auth, ClientMsg, ErrorCode, Item, ServerMsg, Sub};
+pub use msg::{Auth, ClientMsg, DeviceInfo, ErrorCode, Item, ItemKind, Role, ServerMsg, Sub};
 
 /// Bumped on any incompatible change to the messages.
-pub const PROTOCOL_VERSION: u16 = 1;
+/// Version 2 (Quark Notes v0.2): typed log items (key epochs, bases),
+/// reader role, device list and revocation, server-side compaction.
+pub const PROTOCOL_VERSION: u16 = 2;
 /// Largest frame either side accepts (a big note's first full state fits).
 pub const MAX_FRAME: usize = 16 * 1024 * 1024;
 /// Largest single update a client may push.
