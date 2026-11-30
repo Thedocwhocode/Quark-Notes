@@ -1,0 +1,84 @@
+# Changelog
+
+Todas as mudanças relevantes do Quark Notes ficam registradas aqui, da mais nova
+para a mais antiga. O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/).
+
+Este arquivo é o índice. O detalhe de cada correção, em linguagem simples e com o
+motivo, fica na seção [Bugs e ajustes das versões](README.md#bugs-e-ajustes-das-versões)
+do README.
+
+## [v0.2.7] - 2026-11-30
+
+### Adicionado
+
+- Documentos padrão do repositório: `CONTRIBUTING.md`, `SECURITY.md`, `SUPPORT.md`, `CODE_OF_CONDUCT.md` e este `CHANGELOG.md`.
+- Modelos de issue (bug e melhoria), modelo de pull request e `CODEOWNERS`.
+- Badges no topo do README e seções de contribuição, segurança e suporte.
+
+## [v0.2.6] - 2026-11-30
+
+### Corrigido
+
+- Gerar uma frase de recuperação nova não faz mais a senha parar de abrir o cofre. ([#9](https://github.com/Thedocwhocode/Quark-Notes/pull/9))
+
+## [v0.2.5] - 2026-11-30
+
+### Corrigido
+
+- O build de produção só usa o motor do Quarkdown instalado ao lado do app.
+- Atrás de um proxy, o servidor lê só o último campo do cabeçalho de endereço.
+- Uma janela aberta antes não aceita mais a senha antiga depois de uma troca de senha.
+- O portão local cai quando o `cargo tree` falha. ([#8](https://github.com/Thedocwhocode/Quark-Notes/pull/8))
+
+## [v0.2.4] - 2026-11-30
+
+### Adicionado
+
+- Teste de penetração local da criptografia e do servidor: 32 ataques, todos barrados.
+- TruffleHog, Semgrep e Trivy rodando no GitHub em todo pull request. ([#7](https://github.com/Thedocwhocode/Quark-Notes/pull/7))
+
+## [v0.2.3] - 2026-11-30
+
+### Adicionado
+
+- Plugin de segurança com TruffleHog, Semgrep e Trivy em contêineres de versão fixa. ([#5](https://github.com/Thedocwhocode/Quark-Notes/pull/5))
+- Capturas reais das telas de entrada no README. ([#6](https://github.com/Thedocwhocode/Quark-Notes/pull/6))
+
+### Corrigido
+
+- Senha fraca com letras de largura total, tentativas simultâneas e relógio que volta durante a espera. ([#6](https://github.com/Thedocwhocode/Quark-Notes/pull/6))
+
+## [v0.2.2] - 2026-11-30
+
+### Adicionado
+
+- Senha nova com força mínima, espera crescente depois de erros e troca de senha. ([#4](https://github.com/Thedocwhocode/Quark-Notes/pull/4))
+- Limites por endereço no servidor de sincronização.
+
+## [v0.2.1] - 2026-11-30
+
+### Corrigido
+
+- Correções da revisão automática do PR #2, no aparelho e no servidor. ([#3](https://github.com/Thedocwhocode/Quark-Notes/pull/3))
+
+## [v0.2] - 2026-11-30
+
+### Adicionado
+
+- Protocolo 2: troca de chave ao descompartilhar, papéis de leitor e editor, revogação de aparelhos e nomes de contatos. ([#2](https://github.com/Thedocwhocode/Quark-Notes/pull/2))
+
+## [v0.1] - 2026-11-30
+
+### Adicionado
+
+- Cofre cifrado, motor Quarkdown em Rust, quadro infinito e sincronização com conhecimento zero. ([#1](https://github.com/Thedocwhocode/Quark-Notes/pull/1))
+
+[v0.2.7]: https://github.com/Thedocwhocode/Quark-Notes/compare/d9d03cb...main
+[v0.2.6]: https://github.com/Thedocwhocode/Quark-Notes/pull/9
+[v0.2.5]: https://github.com/Thedocwhocode/Quark-Notes/pull/8
+[v0.2.4]: https://github.com/Thedocwhocode/Quark-Notes/pull/7
+[v0.2.3]: https://github.com/Thedocwhocode/Quark-Notes/pull/6
+[v0.2.2]: https://github.com/Thedocwhocode/Quark-Notes/pull/4
+[v0.2.1]: https://github.com/Thedocwhocode/Quark-Notes/pull/3
+[v0.2]: https://github.com/Thedocwhocode/Quark-Notes/pull/2
+[v0.1]: https://github.com/Thedocwhocode/Quark-Notes/pull/1

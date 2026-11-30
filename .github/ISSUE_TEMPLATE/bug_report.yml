@@ -1,0 +1,59 @@
+name: Relatar um bug
+description: Algo no Quark Notes não funciona como deveria.
+title: "[bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Obrigado por relatar. **Falha de segurança não entra aqui**: use o relato privado descrito no [SECURITY.md](https://github.com/Thedocwhocode/Quark-Notes/blob/main/SECURITY.md).
+        Nunca cole senhas, as 24 palavras de recuperação, chaves ou o conteúdo de notas privadas.
+  - type: textarea
+    id: o-que-aconteceu
+    attributes:
+      label: O que aconteceu
+      description: Descreva o problema em poucas frases.
+    validations:
+      required: true
+  - type: textarea
+    id: como-reproduzir
+    attributes:
+      label: Como reproduzir
+      description: Os passos, do app recém-aberto até o erro.
+      placeholder: |
+        1. Abrir o cofre
+        2. Criar uma nota
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: esperado
+    attributes:
+      label: O que você esperava
+    validations:
+      required: true
+  - type: input
+    id: versao
+    attributes:
+      label: Versão
+      description: A última entrada de "Bugs e ajustes das versões" no README, ou o commit.
+      placeholder: v0.2.7
+    validations:
+      required: true
+  - type: dropdown
+    id: sistema
+    attributes:
+      label: Sistema
+      options:
+        - Linux
+        - macOS
+        - Windows
+        - Servidor de sincronização
+    validations:
+      required: true
+  - type: textarea
+    id: registros
+    attributes:
+      label: Registros ou capturas
+      description: Mensagens de erro e capturas de tela. Confira antes que não mostram conteúdo privado.
+      render: text

@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Relatar uma falha de segurança
+    url: https://github.com/Thedocwhocode/Quark-Notes/security/advisories/new
+    about: Relato privado. Nunca abra uma issue pública para falhas de segurança.
+  - name: Dúvidas e suporte
+    url: https://github.com/Thedocwhocode/Quark-Notes/blob/main/SUPPORT.md
+    about: Onde procurar ajuda antes de abrir uma issue.
