@@ -41,6 +41,9 @@ export function DocEditor({ noteId, catalog, onSummary, initialMode = "split", r
   const area = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const queueRef = useRef<EditQueue | null>(null);
+  // The version of the text the editor shows; every edit is sent with it,
+  // so changes from other devices merged meanwhile never shift it.
+  const baseRef = useRef("");
   const catalogRef = useRef(catalog);
   catalogRef.current = catalog;
   const summaryRef = useRef(onSummary);
@@ -86,14 +89,20 @@ export function DocEditor({ noteId, catalog, onSummary, initialMode = "split", r
       const content = await api.readNote(noteId);
       const view = viewRef.current;
       if (!view || cancelled) return;
+      baseRef.current = content.version;
       view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: content.body }, annotations: fromStore.of(true) });
     };
 
     api.readNote(noteId).then(
       (content) => {
         if (cancelled || !host.current) return;
+        baseRef.current = content.version;
         queue = new EditQueue(
-          async (edits) => summaryRef.current(await api.editNote(noteId, edits)),
+          async (edits) => {
+            const r = await api.editNote(noteId, baseRef.current, edits);
+            baseRef.current = r.version;
+            summaryRef.current(r.note);
+          },
           (e) => {
             setError(`Não consegui salvar a última alteração (${errorText(e)}). A nota foi recarregada.`);
             void reload();
@@ -182,12 +191,18 @@ export function DocEditor({ noteId, catalog, onSummary, initialMode = "split", r
     if (remoteVersion === 0) return;
     let cancelled = false;
     let timer: number | undefined;
+    let tries = 0;
+    const later = () => {
+      // Give up after about a minute; the next remote change tries again.
+      if (++tries < 150) timer = window.setTimeout(() => void attempt(), REMOTE_RETRY);
+    };
     const attempt = async () => {
+      if (cancelled) return;
       const view = viewRef.current;
       const queue = queueRef.current;
-      if (cancelled || !view || !queue) return;
-      if (!queue.idle) {
-        timer = window.setTimeout(() => void attempt(), REMOTE_RETRY);
+      // Still opening, typing, or composing an accented letter: wait.
+      if (!view || !queue || !queue.idle || view.composing) {
+        later();
         return;
       }
       const before = view.state.doc.toString();
@@ -195,10 +210,11 @@ export function DocEditor({ noteId, catalog, onSummary, initialMode = "split", r
         const content = await api.readNote(noteId);
         const now = viewRef.current;
         if (cancelled || !now) return;
-        if (!queue.idle || now.state.doc.toString() !== before) {
-          timer = window.setTimeout(() => void attempt(), REMOTE_RETRY);
+        if (!queue.idle || now.composing || now.state.doc.toString() !== before) {
+          later();
           return;
         }
+        baseRef.current = content.version;
         const change = minimalChange(before, content.body);
         if (change) {
           now.dispatch({

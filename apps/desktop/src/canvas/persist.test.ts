@@ -60,4 +60,14 @@ describe("canvas persistence", () => {
     expect(err).toHaveBeenCalledTimes(1);
     expect(n).toBe(2);
   });
+
+  it("counts pushes so a reader can tell its read went stale", async () => {
+    const p = new Persister(async () => summary, () => {}, () => {});
+    const v0 = p.version;
+    p.push([]);
+    expect(p.version).toBe(v0);
+    p.push([{ op: "put", id: "a", element: {} }]);
+    await p.flush();
+    expect(p.version).toBe(v0 + 1);
+  });
 });

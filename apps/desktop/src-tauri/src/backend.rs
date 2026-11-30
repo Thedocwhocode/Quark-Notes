@@ -62,6 +62,14 @@ fn engine_error(e: EngineError) -> String {
 
 const LOCKED: &str = "O cofre está trancado.";
 
+/// What an edit returns: the note's summary and the version of the text
+/// the editor now shows.
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct Edited {
+    pub note: NoteSummary,
+    pub version: String,
+}
+
 pub struct Backend {
     dir: PathBuf,
     kdf: KdfParams,
@@ -205,6 +213,12 @@ impl Backend {
 
     pub fn edit_note(&self, id: &str, edits: &[TextEdit]) -> CmdResult<NoteSummary> {
         self.change(|ws| ws.edit_note(id, edits))
+    }
+
+    /// Edits made on the text at version `base` (see `NoteContent::version`).
+    pub fn edit_note_at(&self, id: &str, base: &str, edits: &[TextEdit]) -> CmdResult<Edited> {
+        self.change(|ws| ws.edit_note_at(id, base, edits))
+            .map(|(note, version)| Edited { note, version })
     }
 
     pub fn set_note_text(&self, id: &str, text: &str) -> CmdResult<NoteSummary> {

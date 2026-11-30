@@ -24,6 +24,14 @@ export interface NoteSummary {
 export interface NoteContent {
   note: NoteSummary;
   body: string;
+  /** The version of `body`; edits made on it are sent with it. */
+  version: string;
+}
+
+/** An edit's answer: the summary and the version of what the editor shows. */
+export interface Edited {
+  note: NoteSummary;
+  version: string;
 }
 
 export interface SearchHit {

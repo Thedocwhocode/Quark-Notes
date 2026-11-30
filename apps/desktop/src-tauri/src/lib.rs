@@ -94,8 +94,13 @@ async fn note_read(b: B<'_>, id: String) -> CmdResult<NoteContent> {
     blocking(&b, move |b| b.read_note(&id)).await
 }
 #[tauri::command]
-async fn note_edit(b: B<'_>, id: String, edits: Vec<TextEdit>) -> CmdResult<NoteSummary> {
-    blocking(&b, move |b| b.edit_note(&id, &edits)).await
+async fn note_edit(
+    b: B<'_>,
+    id: String,
+    base: String,
+    edits: Vec<TextEdit>,
+) -> CmdResult<backend::Edited> {
+    blocking(&b, move |b| b.edit_note_at(&id, &base, &edits)).await
 }
 #[tauri::command]
 async fn note_set_text(b: B<'_>, id: String, text: String) -> CmdResult<NoteSummary> {

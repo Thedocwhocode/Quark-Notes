@@ -206,12 +206,8 @@ impl Workspace {
     /// Turns sync on with a server URL (`wss://…/v1/sync`). Creates this
     /// device's key the first time.
     pub fn enable_sync(&mut self, server: &str) -> Result<()> {
-        let server = server.trim();
-        if !(server.starts_with("wss://") || server.starts_with("ws://")) {
-            return Err(CoreError::Invalid(
-                "the server address must start with wss:// (or ws:// on a private network)".into(),
-            ));
-        }
+        let server = check_server_url(server)?;
+        let server = server.as_str();
         if self.store.meta("device_key")?.is_none() {
             let key = DeviceKey::generate()?;
             self.store
@@ -690,5 +686,91 @@ impl Workspace {
             .link_secret()?
             .open_header(blob)
             .map_err(|_| CoreError::WrongRecoveryPhrase)
+    }
+}
+
+/// Checks a sync server address. `wss://` is required, except on this
+/// computer or a private network, where plain `ws://` is allowed: there the
+/// lookup and the traffic's metadata do not cross the internet in clear.
+/// (The content is always end-to-end encrypted either way.)
+pub fn check_server_url(url: &str) -> Result<String> {
+    let url = url.trim();
+    let bad = || {
+        CoreError::Invalid(
+            "the server address must start with wss:// (ws:// only on this computer or a private network)"
+                .into(),
+        )
+    };
+    let (secure, rest) = if let Some(r) = url.strip_prefix("wss://") {
+        (true, r)
+    } else if let Some(r) = url.strip_prefix("ws://") {
+        (false, r)
+    } else {
+        return Err(bad());
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.is_empty() || authority.contains('@') || url.chars().any(char::is_whitespace) {
+        return Err(bad());
+    }
+    let host = if let Some(v6) = authority.strip_prefix('[') {
+        v6.split(']').next().unwrap_or("")
+    } else {
+        authority.rsplit_once(':').map_or(authority, |(h, _)| h)
+    };
+    if host.is_empty() {
+        return Err(bad());
+    }
+    if !secure && !is_private_host(host) {
+        return Err(bad());
+    }
+    Ok(url.to_owned())
+}
+
+fn is_private_host(host: &str) -> bool {
+    let host = host.to_ascii_lowercase();
+    if host == "localhost" || host.ends_with(".localhost") || host.ends_with(".local") {
+        return true;
+    }
+    match host.parse::<std::net::IpAddr>() {
+        Ok(std::net::IpAddr::V4(ip)) => ip.is_loopback() || ip.is_private() || ip.is_link_local(),
+        Ok(std::net::IpAddr::V6(ip)) => {
+            ip.is_loopback()
+                || (ip.segments()[0] & 0xfe00) == 0xfc00
+                || (ip.segments()[0] & 0xffc0) == 0xfe80
+        }
+        Err(_) => false,
+    }
+}
+
+#[cfg(test)]
+mod url_tests {
+    use super::check_server_url;
+
+    #[test]
+    fn plain_ws_only_stays_on_private_networks() {
+        for ok in [
+            "wss://sync.exemplo.com/v1/sync",
+            "wss://sync.exemplo.com:8443/v1/sync",
+            "ws://127.0.0.1:8080/v1/sync",
+            "ws://localhost/v1/sync",
+            "ws://192.168.0.10/v1/sync",
+            "ws://10.1.2.3:9000/v1/sync",
+            "ws://[::1]:8080/v1/sync",
+            "ws://nas.local/v1/sync",
+            "  wss://a.b/v1/sync ",
+        ] {
+            assert!(check_server_url(ok).is_ok(), "{ok}");
+        }
+        for bad in [
+            "ws://sync.exemplo.com/v1/sync",
+            "ws://8.8.8.8/v1/sync",
+            "http://exemplo.com",
+            "wss://",
+            "wss://user@host/v1/sync",
+            "ws://127.0.0.1.exemplo.com/v1/sync",
+            "",
+        ] {
+            assert!(check_server_url(bad).is_err(), "{bad}");
+        }
     }
 }

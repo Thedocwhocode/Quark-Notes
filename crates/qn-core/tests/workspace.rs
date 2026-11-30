@@ -230,6 +230,37 @@ fn two_devices_editing_offline_converge() {
 }
 
 #[test]
+fn edits_made_on_text_the_editor_saw_land_where_the_user_meant() {
+    // The editor shows "linha 1\nlinha 2"; meanwhile another device puts a
+    // title at the top. Offsets the user typed against the old text must
+    // not be applied to the new one as they are.
+    let a = NoteDoc::new(1).unwrap();
+    a.set_text("linha 1\nlinha 2").unwrap();
+    let seen = a.version_token();
+    let b = NoteDoc::load(2, Some(&a.snapshot().unwrap()), &[]).unwrap();
+    a.import(&b.apply_edits(&[edit(0, 0, "# Título\n")]).unwrap().unwrap())
+        .unwrap();
+
+    // Backspace over the "2" (offset 14..15 in what the user sees).
+    let (up, seen) = a.apply_edits_at(&seen, &[edit(14, 15, "")]).unwrap();
+    assert!(up.is_some());
+    assert_eq!(a.text(), "# Título\nlinha 1\nlinha ");
+    // The next keystroke builds on what the editor shows, still without
+    // the title it has not been given yet.
+    let (_, seen) = a.apply_edits_at(&seen, &[edit(14, 14, "dois")]).unwrap();
+    assert_eq!(a.text(), "# Título\nlinha 1\nlinha dois");
+    // Once it reloads, its base is current and edits apply directly.
+    let now = a.version_token();
+    assert_ne!(seen, now);
+    a.apply_edits_at(&now, &[edit(0, 1, "##")]).unwrap();
+    assert_eq!(a.text(), "## Título\nlinha 1\nlinha dois");
+    // A shortened text no longer makes old offsets fail.
+    let (_, _) = a.apply_edits_at(&seen, &[edit(18, 18, "!")]).unwrap();
+    assert!(a.text().ends_with("linha dois!"));
+    assert!(a.apply_edits_at("lixo", &[edit(0, 0, "x")]).is_err());
+}
+
+#[test]
 fn imported_updates_are_persisted() {
     let (_d, mut ws) = fresh();
     let id = ws.create_note(None, NoteKind::Doc).unwrap().id;

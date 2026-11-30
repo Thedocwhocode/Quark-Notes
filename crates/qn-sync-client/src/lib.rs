@@ -155,8 +155,14 @@ impl SyncClient {
 }
 
 impl Drop for SyncClient {
+    /// Stops the loop at once: a dropped client never touches the vault
+    /// again. Aborting is safe because the loop only uses the vault inside
+    /// synchronous calls, never across an `.await`.
     fn drop(&mut self) {
         let _ = self.handle.tx.send(Cmd::Stop);
+        if let Some(task) = self.task.take() {
+            task.abort();
+        }
     }
 }
 

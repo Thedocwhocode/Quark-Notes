@@ -6,6 +6,7 @@ import { listen } from "@tauri-apps/api/event";
 import type {
   CanvasElement,
   Folder,
+  Edited,
   FunctionInfo,
   IncomingShare,
   Member,
@@ -43,7 +44,8 @@ export const api = {
   createNote: (folderId: string | null, kind: NoteKind) =>
     invoke<NoteSummary>("note_create", { folderId, kind }),
   readNote: (id: string) => invoke<NoteContent>("note_read", { id }),
-  editNote: (id: string, edits: TextEdit[]) => invoke<NoteSummary>("note_edit", { id, edits }),
+  /** `base` is the version of the text the edits were made on. */
+  editNote: (id: string, base: string, edits: TextEdit[]) => invoke<Edited>("note_edit", { id, base, edits }),
   setNoteText: (id: string, text: string) => invoke<NoteSummary>("note_set_text", { id, text }),
   moveNote: (id: string, folderId: string | null) =>
     invoke<NoteSummary>("note_move", { id, folderId }),

@@ -170,6 +170,7 @@ export function CanvasEditor({ noteId, onSummary, remoteVersion = 0 }: { noteId:
       }
       try {
         await persister.flush();
+        const before = persister.version;
         const stored = await api.canvasElements(noteId);
         const now = appRef.current;
         if (cancelled || !now) return;
@@ -181,7 +182,9 @@ export function CanvasEditor({ noteId, onSummary, remoteVersion = 0 }: { noteId:
             // Skip an unreadable element instead of losing the whole board.
           }
         }
-        if (persister.pending || !now.reload_stored(JSON.stringify(elements))) {
+        // A change made while the vault was being read may be missing from
+        // what came back: read again rather than show an older scene.
+        if (persister.pending || persister.version !== before || !now.reload_stored(JSON.stringify(elements))) {
           timer = window.setTimeout(() => void attempt(), REMOTE_RETRY);
           return;
         }

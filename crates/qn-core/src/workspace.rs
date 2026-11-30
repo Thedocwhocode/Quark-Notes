@@ -53,6 +53,8 @@ impl From<NoteRow> for NoteSummary {
 pub struct NoteContent {
     pub note: NoteSummary,
     pub body: String,
+    /// The version of `body`, handed back with edits made on it.
+    pub version: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -383,10 +385,12 @@ impl Workspace {
 
     pub fn read_note(&mut self, id: &str) -> Result<NoteContent> {
         let row = self.store.note(id)?;
-        let body = self.doc(id)?.text();
+        let doc = self.doc(id)?;
+        let (body, version) = (doc.text(), doc.version_token());
         Ok(NoteContent {
             note: row.into(),
             body,
+            version,
         })
     }
 
@@ -395,6 +399,20 @@ impl Workspace {
     pub fn edit_note(&mut self, id: &str, edits: &[TextEdit]) -> Result<NoteSummary> {
         let update = self.doc(id)?.apply_edits(edits)?;
         self.after_change(id, update)
+    }
+
+    /// Edits made while the editor showed the text at `base` (from
+    /// [`NoteContent::version`] or a previous call). Other devices' changes
+    /// since then are merged around them. Returns the summary and the
+    /// version of the text the editor now shows.
+    pub fn edit_note_at(
+        &mut self,
+        id: &str,
+        base: &str,
+        edits: &[TextEdit],
+    ) -> Result<(NoteSummary, String)> {
+        let (update, seen) = self.doc(id)?.apply_edits_at(base, edits)?;
+        Ok((self.after_change(id, update)?, seen))
     }
 
     /// Replaces the whole body (paste, import). Only the diff is stored.

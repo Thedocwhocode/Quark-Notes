@@ -29,6 +29,7 @@ type Apply = (puts: CanvasElement[], removes: string[]) => Promise<NoteSummary>;
 export class Persister {
   private queued: CanvasChange[] = [];
   private running: Promise<void> | null = null;
+  private pushes = 0;
 
   constructor(
     private readonly apply: Apply,
@@ -38,6 +39,7 @@ export class Persister {
 
   push(changes: CanvasChange[]) {
     if (changes.length === 0) return;
+    this.pushes++;
     this.queued.push(...changes);
     this.running ??= this.drain();
   }
@@ -49,6 +51,12 @@ export class Persister {
 
   get pending(): boolean {
     return this.running !== null;
+  }
+
+  /** Changes every time something is pushed, so a reader can tell whether
+   * what it read from the vault might already be out of date. */
+  get version(): number {
+    return this.pushes;
   }
 
   private async drain() {

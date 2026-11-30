@@ -107,3 +107,36 @@ fn canvas_elements_round_trip() {
     b.canvas_remove(&n.id, "e1").unwrap();
     assert!(b.canvas_elements(&n.id).unwrap().is_empty());
 }
+
+#[test]
+fn an_edit_made_on_an_older_text_lands_where_the_user_typed_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    b.create("senha bem longa").unwrap();
+    let n = b.create_note(None, "doc").unwrap();
+    b.set_note_text(&n.id, "abc def").unwrap();
+    let seen = b.read_note(&n.id).unwrap().version;
+
+    // Something else (another device, via sync) changed the note first.
+    let ins = |at: usize, s: &str| TextEdit {
+        from: at,
+        to: at,
+        insert: s.into(),
+    };
+    let first = b.edit_note_at(&n.id, &seen, &[ins(0, "X")]).unwrap();
+    assert_eq!(b.read_note(&n.id).unwrap().body, "Xabc def");
+
+    // The editor still shows "abc def" and types before "def" (offset 4).
+    let late = b.edit_note_at(&n.id, &seen, &[ins(4, "Y")]).unwrap();
+    assert_eq!(b.read_note(&n.id).unwrap().body, "Xabc Ydef");
+    assert_ne!(late.version, first.version);
+
+    // The version it got back describes the text it now holds.
+    b.edit_note_at(&n.id, &late.version, &[ins(5, "Z")])
+        .unwrap();
+    assert_eq!(b.read_note(&n.id).unwrap().body, "Xabc YZdef");
+
+    let err = b.edit_note_at(&n.id, "não-é-versão", &[ins(0, "!")]);
+    assert!(err.is_err());
+    assert_eq!(b.read_note(&n.id).unwrap().body, "Xabc YZdef");
+}

@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use qn_core::{CoreError, SyncChanges, Workspace};
+use qn_core::{SyncChanges, Workspace, check_server_url};
 use qn_sync_client::{ClientError, Event, Host, Status, SyncClient, SyncHandle, fetch_header};
 use serde::Serialize;
 
@@ -46,15 +46,25 @@ pub struct MemberDto {
     pub fingerprint: String,
 }
 
-pub(crate) type Notifier = Box<dyn Fn(UiEvent) + Send + Sync>;
+pub(crate) type Notifier = Arc<dyn Fn(UiEvent) + Send + Sync>;
+
+/// The parts of [`SyncInfo`] that live in the vault. Kept here so a status
+/// change from the client never has to wait for the vault lock.
+#[derive(Clone, Debug)]
+struct BaseInfo {
+    server: Option<String>,
+    share_code: String,
+    fingerprint: String,
+}
 
 /// The client and the last status it reported.
 pub(crate) struct SyncState {
     client: Option<SyncClient>,
-    /// Bumped for every client started, so a stopped client's last words
-    /// never overwrite the status of the one that replaced it.
+    /// Bumped for every client started or stopped, so a stopped client's
+    /// last words never reach the vault or the window.
     generation: u64,
     status: Status,
+    base: Option<BaseInfo>,
     notifier: Option<Notifier>,
 }
 
@@ -64,8 +74,33 @@ impl Default for SyncState {
             client: None,
             generation: 0,
             status: Status::Stopped,
+            base: None,
             notifier: None,
         }
+    }
+}
+
+fn build_info(base: &BaseInfo, status: &Status) -> SyncInfo {
+    let enabled = base.server.is_some();
+    let (state, error, retry) = match (status, enabled) {
+        (_, false) => ("off", None, None),
+        (Status::Connecting, _) => ("connecting", None, None),
+        (Status::Online, _) => ("online", None, None),
+        (Status::Offline { error, retry_in }, _) => (
+            "offline",
+            Some(error.clone()),
+            Some(retry_in.as_secs().max(1)),
+        ),
+        (Status::Stopped, _) => ("offline", Some(STOPPED.to_string()), None),
+    };
+    SyncInfo {
+        enabled,
+        server: base.server.clone(),
+        state,
+        error,
+        retry_in_secs: retry,
+        share_code: base.share_code.clone(),
+        fingerprint: base.fingerprint.clone(),
     }
 }
 
@@ -90,9 +125,21 @@ pub fn client_error(e: ClientError) -> String {
 }
 
 const NOT_SYNCING: &str = "Ative a sincronização e conecte-se ao servidor para compartilhar.";
+const STOPPED: &str = "A sincronização está parada.";
+
+impl ClientHost {
+    fn current(&self) -> bool {
+        self.backend.sync_state().generation == self.generation
+    }
+}
 
 impl Host for ClientHost {
     fn with_workspace<R>(&self, f: impl FnOnce(&mut Workspace) -> R) -> Option<R> {
+        // A replaced client must not touch the vault (it may belong to
+        // another server by now).
+        if !self.current() {
+            return None;
+        }
         self.backend.lock_ws().as_mut().map(f)
     }
 
@@ -100,18 +147,23 @@ impl Host for ClientHost {
         let b = &self.backend;
         match event {
             Event::Status(s) => {
-                {
+                let info = {
                     let mut st = b.sync_state();
                     if st.generation != self.generation {
                         return;
                     }
                     st.status = s;
-                }
-                if let Ok(info) = b.sync_info() {
+                    st.base.as_ref().map(|base| build_info(base, &st.status))
+                };
+                if let Some(info) = info {
                     b.notify(UiEvent::Status(info));
                 }
             }
-            Event::Changes(c) => b.notify(UiEvent::Changes(c)),
+            Event::Changes(c) => {
+                if self.current() {
+                    b.notify(UiEvent::Changes(c));
+                }
+            }
         }
     }
 }
@@ -123,11 +175,14 @@ impl Backend {
 
     /// Where sync events go (the window). Set once at start.
     pub fn set_notifier(&self, f: impl Fn(UiEvent) + Send + Sync + 'static) {
-        self.sync_state().notifier = Some(Box::new(f));
+        self.sync_state().notifier = Some(Arc::new(f));
     }
 
+    /// Calls the notifier outside the sync lock, so a slow window never
+    /// holds up the client.
     fn notify(&self, e: UiEvent) {
-        if let Some(n) = &self.sync_state().notifier {
+        let n = self.sync_state().notifier.clone();
+        if let Some(n) = n {
             n(e);
         }
     }
@@ -144,30 +199,17 @@ impl Backend {
     }
 
     pub fn sync_info(&self) -> CmdResult<SyncInfo> {
-        let (config, share_code, fingerprint) =
-            self.with(|ws| Ok((ws.sync_config()?, ws.my_share_code(), ws.my_fingerprint())))?;
-        let status = self.sync_state().status.clone();
-        let enabled = config.is_some();
-        let (state, error, retry) = match (&status, enabled) {
-            (_, false) => ("off", None, None),
-            (Status::Connecting, _) => ("connecting", None, None),
-            (Status::Online, _) => ("online", None, None),
-            (Status::Offline { error, retry_in }, _) => (
-                "offline",
-                Some(error.clone()),
-                Some(retry_in.as_secs().max(1)),
-            ),
-            (Status::Stopped, _) => ("connecting", None, None),
-        };
-        Ok(SyncInfo {
-            enabled,
-            server: config.map(|c| c.server),
-            state,
-            error,
-            retry_in_secs: retry,
-            share_code,
-            fingerprint,
-        })
+        let base = self.with(|ws| {
+            Ok(BaseInfo {
+                server: ws.sync_config()?.map(|c| c.server),
+                share_code: ws.my_share_code(),
+                fingerprint: ws.my_fingerprint(),
+            })
+        })?;
+        let mut st = self.sync_state();
+        let info = build_info(&base, &st.status);
+        st.base = Some(base);
+        Ok(info)
     }
 
     /// Starts the client if this vault has sync turned on. Called after
@@ -177,11 +219,16 @@ impl Backend {
             Ok(Some(c)) => c.server,
             _ => return,
         };
+        // Fill the cached screen info first, so the client's first status
+        // reaches the window.
+        let _ = self.sync_info();
         self.start_client(server);
     }
 
     fn start_client(self: &Arc<Self>, server: String) {
         let Ok(rt) = tokio::runtime::Handle::try_current() else {
+            // No runtime to run on: the screen says sync is stopped.
+            self.stop_client();
             return;
         };
         let _guard = rt.enter();
@@ -207,9 +254,15 @@ impl Backend {
     }
 
     pub fn sync_enable(self: &Arc<Self>, server: &str) -> CmdResult<SyncInfo> {
-        let server = server.trim().to_owned();
-        self.with(|ws| ws.enable_sync(&server))?;
+        let server = check_server_url(server).map_err(user_error)?;
+        // The old client stops before the vault points elsewhere, so it can
+        // never push to or pull from the wrong server.
         self.stop_client();
+        if let Err(e) = self.with(|ws| ws.enable_sync(&server)) {
+            self.start_sync_if_enabled();
+            return Err(e);
+        }
+        let _ = self.sync_info();
         self.start_client(server);
         self.sync_info()
     }
@@ -284,12 +337,10 @@ impl Backend {
         phrase: &str,
         password: &str,
     ) -> CmdResult<()> {
-        let server = server.trim().to_owned();
-        if !(server.starts_with("wss://") || server.starts_with("ws://")) {
-            return Err(user_error(CoreError::Invalid(
-                "o endereço do servidor começa com wss:// (ou ws:// numa rede privada)".into(),
-            )));
+        if self.status() != "none" {
+            return Err("Este computador já tem um cofre.".into());
         }
+        let server = check_server_url(server).map_err(user_error)?;
         let lookup = Workspace::link_lookup(phrase).map_err(user_error)?;
         let blob = fetch_header(&server, lookup)
             .await
@@ -298,19 +349,22 @@ impl Backend {
                 "O servidor não conhece essas palavras. Abra o Quark Notes no outro aparelho com a sincronização ligada e tente de novo.".to_string()
             })?;
         let header = Workspace::open_linked_header(phrase, &blob).map_err(user_error)?;
+        self.stop_client();
         let me = Arc::clone(self);
-        let (phrase, password, srv) = (phrase.to_owned(), password.to_owned(), server.clone());
+        let (phrase, password, srv) = (phrase.to_owned(), password.to_owned(), server);
         tokio::task::spawn_blocking(move || -> CmdResult<()> {
             std::fs::create_dir_all(me.dir()).map_err(|e| user_error(e.into()))?;
             let mut ws = Workspace::link(me.dir(), header, &phrase, &password, me.kdf())
                 .map_err(user_error)?;
-            ws.enable_sync(&srv).map_err(user_error)?;
+            // The vault is already here; a sync setting that fails to save
+            // leaves sync off rather than losing the new vault.
+            let _ = ws.enable_sync(&srv);
             *me.lock_ws() = Some(ws);
             Ok(())
         })
         .await
         .map_err(|e| e.to_string())??;
-        self.start_client(server);
+        self.start_sync_if_enabled();
         Ok(())
     }
 }

@@ -231,3 +231,46 @@ async fn linking_explains_what_went_wrong() {
     assert!(err.contains("não conhece"), "{err}");
     assert_eq!(b.b.status(), "none");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn switching_servers_and_refusing_open_addresses() {
+    let (one, two) = (serve().await, serve().await);
+    let a = pc();
+    let words = a.b.create("senha bem longa").unwrap().join(" ");
+
+    // Plain ws:// to a public host would send the vault's traffic unprotected.
+    let err = a.b.sync_enable("ws://exemplo.com/v1/sync").unwrap_err();
+    assert!(err.contains("wss://"), "{err}");
+    assert_eq!(a.state(), "off");
+
+    a.b.sync_enable(&one).unwrap();
+    until("online on the first server", || a.state() == "online").await;
+    // A bad address while syncing keeps the server it had.
+    assert!(a.b.sync_enable("http://exemplo.com").is_err());
+    let info = a.b.sync_info().unwrap();
+    assert_eq!(info.server.as_deref(), Some(one.as_str()));
+
+    let info = a.b.sync_enable(&two).unwrap();
+    assert_eq!(info.server.as_deref(), Some(two.as_str()));
+    until("online on the second server", || a.state() == "online").await;
+    let n = a.b.create_note(None, "doc").unwrap();
+    a.b.set_note_text(&n.id, "# Mudou de casa").unwrap();
+
+    // The second server now has the whole vault: a new device links there.
+    let b = pc();
+    b.b.link_device(&two, &words, "outra senha boa")
+        .await
+        .unwrap();
+    until("the note on the new device", || {
+        b.b.read_note(&n.id)
+            .map(|c| c.body.contains("Mudou de casa"))
+            .unwrap_or(false)
+    })
+    .await;
+    // And a computer that already has a vault cannot link over it.
+    let err =
+        b.b.link_device(&two, &words, "outra senha boa")
+            .await
+            .unwrap_err();
+    assert!(err.contains("já tem um cofre"), "{err}");
+}

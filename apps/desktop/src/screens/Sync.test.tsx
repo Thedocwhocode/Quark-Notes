@@ -90,7 +90,7 @@ describe("sync in the window", () => {
     const { api } = unlocked({
       sharesIncoming: () => Promise.resolve(pending),
       shareAccept,
-      readNote: () => Promise.resolve({ id: "n1", body: "# Pauta\n\nitem 1" } as never),
+      readNote: () => Promise.resolve({ note, body: "# Pauta\n\nitem 1", version: "v0" }),
       render: () => Promise.resolve({ html: "", diagnostics: [] } as never),
     });
     render(<App api={api} />);

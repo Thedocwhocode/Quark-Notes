@@ -2,7 +2,9 @@
 //! text container; canvas notes keep one JSON value per element in the
 //! `elements` map, so two people moving different shapes never conflict.
 
-use loro::{ExportMode, LoroDoc, LoroValue, UpdateOptions, VersionVector};
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use loro::{ExportMode, Frontiers, LoroDoc, LoroText, LoroValue, UpdateOptions, VersionVector};
 use serde::Deserialize;
 
 use crate::{CoreError, Result};
@@ -22,6 +24,26 @@ pub struct NoteDoc {
 
 fn crdt(e: impl std::fmt::Display) -> CoreError {
     CoreError::Crdt(e.to_string())
+}
+
+/// Applies sequential editor edits to a text container, checking bounds.
+fn apply_to(text: &LoroText, edits: &[TextEdit]) -> Result<()> {
+    for e in edits {
+        let len = text.len_utf16();
+        if e.from > e.to || e.to > len {
+            return Err(CoreError::Invalid(format!(
+                "edit {}..{} outside text of length {len}",
+                e.from, e.to
+            )));
+        }
+        if e.to > e.from {
+            text.delete_utf16(e.from, e.to - e.from).map_err(crdt)?;
+        }
+        if !e.insert.is_empty() {
+            text.insert_utf16(e.from, &e.insert).map_err(crdt)?;
+        }
+    }
+    Ok(())
 }
 
 impl NoteDoc {
@@ -57,23 +79,51 @@ impl NoteDoc {
     /// change sets.
     pub fn apply_edits(&self, edits: &[TextEdit]) -> Result<Option<Vec<u8>>> {
         let before = self.version();
-        let text = self.doc.get_text("body");
-        for e in edits {
-            let len = text.len_utf16();
-            if e.from > e.to || e.to > len {
-                return Err(CoreError::Invalid(format!(
-                    "edit {}..{} outside text of length {len}",
-                    e.from, e.to
-                )));
-            }
-            if e.to > e.from {
-                text.delete_utf16(e.from, e.to - e.from).map_err(crdt)?;
-            }
-            if !e.insert.is_empty() {
-                text.insert_utf16(e.from, &e.insert).map_err(crdt)?;
-            }
-        }
+        apply_to(&self.doc.get_text("body"), edits)?;
         self.finish(&before)
+    }
+
+    /// Which text the editor is looking at: an opaque token for the current
+    /// version, handed back with the next edits.
+    pub fn version_token(&self) -> String {
+        URL_SAFE_NO_PAD.encode(self.doc.oplog_frontiers().encode())
+    }
+
+    /// Applies edits the editor made while showing the text at `base` (a
+    /// [`version_token`](Self::version_token)). If other devices changed
+    /// the note since, the edits are made on a copy at `base` and merged,
+    /// so the CRDT moves them to where the user meant them instead of
+    /// applying stale offsets to newer text. Returns the update and the
+    /// token for the text the editor now shows (its base plus these edits,
+    /// without the remote changes it has not seen yet).
+    pub fn apply_edits_at(
+        &self,
+        base: &str,
+        edits: &[TextEdit],
+    ) -> Result<(Option<Vec<u8>>, String)> {
+        let frontiers = URL_SAFE_NO_PAD
+            .decode(base)
+            .ok()
+            .and_then(|b| Frontiers::decode(&b).ok())
+            .ok_or_else(|| CoreError::Invalid("unknown note version".into()))?;
+        if frontiers == self.doc.oplog_frontiers() {
+            let update = self.apply_edits(edits)?;
+            return Ok((update, self.version_token()));
+        }
+        let fork = self.doc.fork_at(&frontiers).map_err(crdt)?;
+        let fork_before = fork.oplog_vv();
+        apply_to(&fork.get_text("body"), edits)?;
+        fork.commit();
+        let seen = URL_SAFE_NO_PAD.encode(fork.oplog_frontiers().encode());
+        if fork.oplog_vv() == fork_before {
+            return Ok((None, seen));
+        }
+        let ops = fork
+            .export(ExportMode::updates(&fork_before))
+            .map_err(crdt)?;
+        let before = self.version();
+        self.doc.import(&ops).map_err(crdt)?;
+        Ok((self.finish(&before)?, seen))
     }
 
     /// Replaces the whole body with `new_text`, recording only the diff.
