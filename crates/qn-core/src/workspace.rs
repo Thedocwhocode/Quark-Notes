@@ -611,6 +611,7 @@ impl Workspace {
         }
         self.docs.remove(id);
         self.store.purge_note(id)?;
+        self.forget_vectors(id);
         self.write_manifest(|_, m| m.remove_note(id))
     }
 
@@ -932,6 +933,7 @@ impl Workspace {
         for id in local_notes {
             if !manifest_notes.contains(id.as_str()) {
                 self.docs.remove(&id);
+                self.forget_vectors(&id);
             }
         }
         Ok(())

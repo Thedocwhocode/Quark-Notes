@@ -184,3 +184,27 @@ fn ten_thousand_notes_index_without_holding_the_vault() {
     eprintln!("first search {first:?}, next {:?}", t.elapsed());
     assert!(t.elapsed() < Duration::from_millis(500));
 }
+
+#[test]
+fn long_trashed_notes_never_push_a_live_note_out_of_the_meaning_list() {
+    let (_d, mut ws) = fresh();
+    let e = HashEmbedder::default();
+    // Two trashed notes of about 300 passages each that match the query
+    // better than the live note: 600 passages, more than any cap on
+    // passages taken before the trash is left out.
+    // They are indexed first and trashed after, as happens in real use.
+    let filler = "cardiologia ".repeat(27_000);
+    let long: Vec<String> = (0..2)
+        .map(|_| write(&mut ws, &format!("Cardiologia\n{filler}")))
+        .collect();
+    let live = write(&mut ws, "Consulta\nVoltar ao cardiologista em março");
+    index_all(&mut ws, &e);
+    for id in &long {
+        ws.trash_note(id).unwrap();
+    }
+
+    let hits = search(&mut ws, &e, "cardiologia");
+    assert_eq!(hits.len(), 1, "only the live note: {hits:?}");
+    assert_eq!(hits[0].note.id, live);
+    assert!(hits[0].meaning);
+}

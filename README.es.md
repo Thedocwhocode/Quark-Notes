@@ -221,6 +221,7 @@ prueba que falla sin ella.
 - Cambio respecto al plan: en lugar de fastembed con ONNX y sqlite-vec, el modelo corre en candle y los vectores van en una tabla común, comparados uno a uno en Rust. El proyecto prohíbe código `unsafe` y extensiones en C cargadas en SQLite; comparar uno a uno es exacto y tarda pocos milisegundos al tamaño de un baúl personal. El adaptador de Rig pasa a la fase 4.
 - CI nueva: un job descarga el modelo en la revisión fijada, comprueba los hashes y prueba la búsqueda por sinónimo con el modelo real.
 - Plan: se suma la fase 10, una auditoría del cifrado de extremo a extremo después de la pestaña Científico, con una prueba que busca texto en claro en todo lo que sale del equipo y una pantalla que muestra lo que recibe el servidor.
+- Correcciones de la revisión: la lista por sentido deja fuera las notas de la papelera antes de ordenar, así que una nota larga borrada ya no empuja fuera a una nota viva; borrar una nota para siempre también quita sus vectores de la memoria; un modelo que termina de cargar después de borrarse se descarta; si la preferencia no se puede guardar, la app lo avisa en lugar de decir que salió bien; y un error de descarga desaparece de la ventana cuando el nuevo intento funciona.
 
 ### v0.2.9: entorno de prueba y README en cuatro idiomas
 

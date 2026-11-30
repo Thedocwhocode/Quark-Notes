@@ -15,10 +15,19 @@ export function megabytes(bytes: number): string {
 export function SemanticDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const api = useApi();
   const [status, setStatus] = useState<SemanticStatus | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  // A failed button press stays until a later press works; a failed status
+  // read clears as soon as one works.
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [statusError, setStatusError] = useState<string | null>(null);
 
   const refresh = useCallback(() => {
-    api.semanticStatus().then(setStatus, (e) => setError(errorText(e)));
+    api.semanticStatus().then(
+      (st) => {
+        setStatus(st);
+        setStatusError(null);
+      },
+      (e) => setStatusError(errorText(e)),
+    );
   }, [api]);
 
   useEffect(() => {
@@ -29,7 +38,13 @@ export function SemanticDialog({ open, onClose }: { open: boolean; onClose: () =
   }, [open, refresh]);
 
   const act = (p: Promise<void>) =>
-    p.then(refresh, (e) => setError(errorText(e)));
+    p.then(
+      () => {
+        setActionError(null);
+        refresh();
+      },
+      (e) => setActionError(errorText(e)),
+    );
 
   const s = status;
   const downloading = s?.downloading;
@@ -75,7 +90,9 @@ export function SemanticDialog({ open, onClose }: { open: boolean; onClose: () =
             </Stack>
           )}
           {s?.ready && !indexing && <Typography sx={{ fontSize: 14 }}>Pronto: {s.indexed} notas preparadas.</Typography>}
-          {(error || s?.error) && <Alert severity="error">{error ?? s?.error}</Alert>}
+          {(actionError ?? statusError ?? s?.error) && (
+            <Alert severity="error">{actionError ?? statusError ?? s?.error}</Alert>
+          )}
         </Stack>
       </DialogContent>
       <DialogActions>

@@ -15,6 +15,15 @@ do README.
 - Job de CI que testa a busca por sinônimo com o modelo de verdade, na revisão fixada do modelo (commit 614241f no Hugging Face).
 - Fase 10 no plano de maturidade: auditoria da criptografia ponta a ponta depois da aba Científico.
 
+### Corrigido
+
+- Lista por sentido: notas na lixeira saem antes da ordenação, e cada nota entra com o seu melhor trecho, sem teto de trechos que expulse notas vivas.
+- Apagar uma nota de vez (ou pelo manifesto do Sync) tira os vetores dela do cache em memória.
+- Um carregamento do modelo que termina depois de "Apagar o modelo" é descartado.
+- Falha ao gravar a preferência da busca por sentido é informada ao usuário.
+- A janela da busca por sentido limpa o erro de uma ação quando a tentativa seguinte funciona.
+- Clippy do Rust 1.100: `as_chunks` no lugar de `chunks_exact`.
+
 ### Mudado
 
 - O plano previa fastembed com ONNX e sqlite-vec; a implementação usa candle e uma tabela comum com comparação exata em Rust, porque o projeto proíbe `unsafe` e extensões em C no SQLite.

@@ -221,6 +221,7 @@ test that fails without it.
 - Change from the plan: instead of fastembed with ONNX and sqlite-vec, the model runs on candle and vectors sit in an ordinary table, compared one by one in Rust. The project forbids `unsafe` code and C extensions loaded into SQLite; comparing one by one is exact and takes a few milliseconds at the size of a personal vault. The Rig adapter moves to phase 4.
 - New CI: a job downloads the model at the pinned revision, checks the hashes and tests synonym search with the real model.
 - Plan: phase 10 is added, an audit of the end-to-end encryption after the Científico tab, with a test that looks for plain text in everything that leaves the device and a screen that shows what the server receives.
+- Review fixes: the meaning list leaves out trashed notes before ranking, so a long deleted note no longer pushes a live note out; deleting a note for good also drops its vectors from memory; a model that finishes loading after it was deleted is discarded; if the preference cannot be saved, the app says so instead of reporting success; and a download error leaves the dialog once a retry works.
 
 ### v0.2.9: test environment and README in four languages
 

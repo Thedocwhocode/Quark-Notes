@@ -135,6 +135,13 @@ impl Workspace {
         Ok(())
     }
 
+    /// Drops a note's vectors from the in-memory cache (after a purge).
+    pub(crate) fn forget_vectors(&mut self, note_id: &str) {
+        if let Some(cache) = self.vectors.as_mut() {
+            cache.by_note.remove(note_id);
+        }
+    }
+
     /// Search by words and, when `meaning` gives a model and the query's
     /// vector, by meaning too; the two rankings are fused. Without it this
     /// is the plain word search.
@@ -155,37 +162,30 @@ impl Workspace {
         self.load_vectors(model)?;
         let cache = self.vectors.as_ref().expect("loaded above");
 
-        let flat: Vec<(&str, u32, &[f32])> = cache
+        // Best passage per note, trash left out before ranking, so a
+        // trashed note or a long note never pushes another note out.
+        let trashed: std::collections::HashSet<String> =
+            self.store.trashed()?.into_iter().map(|r| r.id).collect();
+        let mut per_note: Vec<(&str, u32, f32)> = cache
             .by_note
             .iter()
-            .flat_map(|(id, v)| {
-                v.iter()
-                    .map(move |(seq, vec)| (id.as_str(), *seq, vec.as_slice()))
+            .filter(|(id, _)| !trashed.contains(id.as_str()))
+            .filter_map(|(id, passages)| {
+                passages
+                    .iter()
+                    .map(|(seq, v)| (*seq, knn::dot(qv, v)))
+                    .max_by(|a, b| a.1.total_cmp(&b.1))
+                    .map(|(seq, score)| (id.as_str(), seq, score))
             })
             .collect();
-        // Best passage per note, best notes first, trash left out.
-        let mut best: Vec<(String, u32, f32)> = Vec::new();
-        for (i, score) in knn::top_k(qv, flat.iter().map(|f| f.2), 400) {
-            let (id, seq, _) = flat[i];
-            if best.iter().any(|b| b.0 == id) {
-                continue;
-            }
-            if !self.store.note(id).is_ok_and(|r| r.trashed_at.is_none()) {
-                continue;
-            }
-            if let Some(top) = best.first()
-                && score < top.2 - window
-            {
-                break;
-            }
-            if score <= 0.0 {
-                break;
-            }
-            best.push((id.to_owned(), seq, score));
-            if best.len() == MEANING_HITS {
-                break;
-            }
-        }
+        per_note.sort_by(|a, b| b.2.total_cmp(&a.2).then_with(|| a.0.cmp(b.0)));
+        let top = per_note.first().map_or(0.0, |b| b.2);
+        let best: Vec<(String, u32, f32)> = per_note
+            .into_iter()
+            .take_while(|b| b.2 > 0.0 && b.2 >= top - window)
+            .take(MEANING_HITS)
+            .map(|(id, seq, score)| (id.to_owned(), seq, score))
+            .collect();
 
         let word_ids: Vec<String> = words.iter().map(|w| w.0.clone()).collect();
         let meaning_ids: Vec<String> = best.iter().map(|b| b.0.clone()).collect();
@@ -236,4 +236,48 @@ fn excerpt(passage: &str) -> String {
         out.push('…');
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{KdfParams, NoteKind, TextEdit, Workspace};
+    use qn_semantic::{Embedder, HashEmbedder};
+
+    #[test]
+    fn purging_a_note_drops_its_cached_vectors() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut ws, _) = Workspace::create(
+            dir.path(),
+            "senha de teste longa",
+            KdfParams::insecure_fast(),
+        )
+        .unwrap();
+        let e = HashEmbedder::default();
+        let n = ws.create_note(None, NoteKind::Doc).unwrap();
+        ws.edit_note(
+            &n.id,
+            &[TextEdit {
+                from: 0,
+                to: 0,
+                insert: "Viagem\nPassagens para Lisboa".into(),
+            }],
+        )
+        .unwrap();
+        for job in ws.semantic_jobs(e.model_id(), 8).unwrap() {
+            let v = e.embed_passages(&job.chunks).unwrap();
+            ws.semantic_save(e.model_id(), &job, v).unwrap();
+        }
+        let q = e.embed_query("lisboa").unwrap();
+        let qv = super::QueryVector {
+            model: e.model_id(),
+            vector: &q,
+            window: e.score_window(),
+        };
+        ws.search_hybrid("lisboa", Some(qv)).unwrap();
+        assert!(ws.vectors.as_ref().unwrap().by_note.contains_key(&n.id));
+
+        ws.trash_note(&n.id).unwrap();
+        ws.purge_note(&n.id).unwrap();
+        assert!(!ws.vectors.as_ref().unwrap().by_note.contains_key(&n.id));
+    }
 }

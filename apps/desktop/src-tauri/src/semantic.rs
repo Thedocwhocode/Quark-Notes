@@ -32,6 +32,9 @@ pub struct SemanticState {
     downloading: Option<(u64, u64)>,
     error: Option<String>,
     worker: bool,
+    /// Bumped when the model is removed, so a load that finishes after
+    /// the removal is thrown away instead of bringing the model back.
+    generation: u64,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -77,13 +80,12 @@ impl Backend {
         self.models_root().join(MODEL.repo.replace('/', "--"))
     }
 
-    fn save_settings(&self, enabled: bool) {
+    fn save_settings(&self, enabled: bool) -> CmdResult<()> {
         let root = self.models_root();
-        let _ = std::fs::create_dir_all(&root);
-        let _ = std::fs::write(
-            root.join(SETTINGS_FILE),
-            serde_json::to_vec(&Settings { enabled }).unwrap_or_default(),
-        );
+        let bytes = serde_json::to_vec(&Settings { enabled }).map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(&root)
+            .and_then(|()| std::fs::write(root.join(SETTINGS_FILE), bytes))
+            .map_err(|e| format!("Não consegui guardar a preferência da busca por sentido: {e}"))
     }
 
     fn read_settings(root: &Path) -> Settings {
@@ -143,24 +145,43 @@ impl Backend {
     }
 
     fn load_model(self: &Arc<Self>) {
-        {
+        let generation = {
             let mut st = self.semantic_state();
             if st.loading || st.embedder.is_some() {
                 return;
             }
             st.loading = true;
             st.error = None;
-        }
+            st.generation
+        };
         let b = Arc::clone(self);
         std::thread::spawn(move || {
-            let loaded = E5Embedder::load(&MODEL, &b.model_dir());
-            let mut st = b.semantic_state();
-            st.loading = false;
-            match loaded {
-                Ok(e) => st.embedder = Some(Arc::new(e)),
-                Err(e) => st.error = Some(format!("Não consegui carregar o modelo: {e}")),
-            }
+            let loaded = E5Embedder::load(&MODEL, &b.model_dir())
+                .map(|e| Arc::new(e) as Arc<dyn Embedder>)
+                .map_err(|e| format!("Não consegui carregar o modelo: {e}"));
+            b.finish_load(generation, loaded);
         });
+    }
+
+    /// Which removal the current load belongs to (see `finish_load`).
+    #[doc(hidden)]
+    pub fn load_generation(&self) -> u64 {
+        self.semantic_state().generation
+    }
+
+    /// Publishes a finished load, unless the model was removed while it
+    /// was loading: then the result is dropped.
+    #[doc(hidden)]
+    pub fn finish_load(&self, generation: u64, loaded: Result<Arc<dyn Embedder>, String>) {
+        let mut st = self.semantic_state();
+        st.loading = false;
+        if st.generation != generation {
+            return;
+        }
+        match loaded {
+            Ok(e) => st.embedder = Some(e),
+            Err(e) => st.error = Some(e),
+        }
     }
 
     /// Indexes one batch of notes. Returns how many it looked at; 0 means
@@ -267,7 +288,9 @@ impl Backend {
                 }
             };
             if ok {
-                b.save_settings(true);
+                if let Err(e) = b.save_settings(true) {
+                    b.semantic_state().error = Some(e);
+                }
                 b.load_model();
                 b.start_worker();
             }
@@ -276,13 +299,15 @@ impl Backend {
     }
 
     pub fn semantic_enable(self: &Arc<Self>, on: bool) -> CmdResult<()> {
+        // The switch works for this session even if the preference
+        // cannot be written; the error says it will not survive a restart.
         self.semantic_state().enabled = on;
-        self.save_settings(on);
+        let saved = self.save_settings(on);
         if on && MODEL.is_installed(&self.model_dir()) {
             self.load_model();
             self.start_worker();
         }
-        Ok(())
+        saved
     }
 
     /// Turns semantic search off and deletes the model files. The vectors
@@ -293,11 +318,12 @@ impl Backend {
             let mut st = self.semantic_state();
             st.enabled = false;
             st.embedder = None;
+            st.generation += 1;
         }
-        self.save_settings(false);
+        let saved = self.save_settings(false);
         match std::fs::remove_dir_all(self.model_dir()) {
-            Ok(()) => Ok(()),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Ok(()) => saved,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => saved,
             Err(e) => Err(format!("Não consegui apagar o modelo: {e}")),
         }
     }

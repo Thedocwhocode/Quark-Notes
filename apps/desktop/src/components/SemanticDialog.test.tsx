@@ -48,6 +48,20 @@ describe("semantic search dialog", () => {
     await waitFor(() => expect(semanticEnable).toHaveBeenCalledWith(false));
   });
 
+  it("clears a failed download once a retry works", async () => {
+    const semanticDownload = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("rede caiu"))
+      .mockResolvedValueOnce(undefined);
+    show(base, { semanticDownload });
+    const button = await screen.findByRole("button", { name: "Baixar modelo" });
+    fireEvent.click(button);
+    await screen.findByText(/rede caiu/);
+    fireEvent.click(button);
+    await waitFor(() => expect(semanticDownload).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.queryByText(/rede caiu/)).toBeNull());
+  });
+
   it("formats sizes in megabytes", () => {
     expect(megabytes(1_500_000)).toBe("2 MB");
   });
