@@ -7,12 +7,18 @@
 
 mod doc;
 mod error;
+mod guard;
 mod manifest;
+mod password;
 mod sync;
 mod workspace;
 
 pub use doc::{NoteDoc, TextEdit};
 pub use error::{CoreError, Result};
+pub use guard::{FREE_ATTEMPTS, wait_after};
+pub use password::{
+    MAX_PASSWORD_BYTES, MIN_PASSWORD_CHARS, MIN_SCORE, PasswordCheck, WeakPassword, check_password,
+};
 pub use qn_crypto::{KdfParams, PublicIdentity, RecoveryPhrase};
 pub use qn_store::{Folder, NoteKind};
 pub use qn_sync_proto as proto;

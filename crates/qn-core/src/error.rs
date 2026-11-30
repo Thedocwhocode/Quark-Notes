@@ -4,6 +4,10 @@ use thiserror::Error;
 pub enum CoreError {
     #[error("wrong password")]
     WrongPassword,
+    #[error("too many wrong tries; wait {seconds} s")]
+    TooManyAttempts { seconds: u64 },
+    #[error("{0}")]
+    WeakPassword(crate::password::WeakPassword),
     #[error("the recovery phrase does not open this vault")]
     WrongRecoveryPhrase,
     #[error("there is no vault here yet")]

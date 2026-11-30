@@ -154,3 +154,13 @@ export interface Member {
   /** The name the user gave this person; empty if none. */
   name: string;
 }
+
+/** How a candidate vault password fares against the rule Rust enforces. */
+export interface PasswordCheck {
+  /** 0 (trivial) to 4 (very strong). */
+  score: number;
+  /** True when the password may be used for a vault. */
+  ok: boolean;
+  /** Why it is refused, in Portuguese, or null when it is fine. */
+  message: string | null;
+}

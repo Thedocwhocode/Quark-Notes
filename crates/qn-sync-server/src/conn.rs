@@ -6,6 +6,7 @@
 //! was granted, push updates, manage members and pass share envelopes.
 
 use std::collections::HashMap;
+use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -23,6 +24,7 @@ use tokio::task::JoinHandle;
 
 use crate::Shared;
 use crate::hub::Live;
+use crate::limits::Scope;
 use crate::repo::{Access, DeviceId, Repo, RepoError};
 
 /// A client that says nothing for this long is gone (clients ping every 30 s).
@@ -72,6 +74,7 @@ impl From<RepoError> for Fatal {
 
 struct Conn<R: Repo> {
     shared: Arc<Shared<R>>,
+    ip: IpAddr,
     tx: Tx,
     phase: Phase,
     forwarders: HashMap<DocId, JoinHandle<()>>,
@@ -80,7 +83,7 @@ struct Conn<R: Repo> {
     strikes: u32,
 }
 
-pub(crate) async fn run<R: Repo>(socket: WebSocket, shared: Arc<Shared<R>>) {
+pub(crate) async fn run<R: Repo>(socket: WebSocket, shared: Arc<Shared<R>>, ip: IpAddr) {
     let (mut sink, mut stream) = socket.split();
     let (tx, mut rx) = mpsc::channel::<Out>(1024);
 
@@ -105,6 +108,7 @@ pub(crate) async fn run<R: Repo>(socket: WebSocket, shared: Arc<Shared<R>>) {
     }
     let mut conn = Conn {
         shared: shared.clone(),
+        ip,
         tx: tx.clone(),
         phase: Phase::Fresh { nonce },
         forwarders: HashMap::new(),
@@ -180,7 +184,9 @@ impl<R: Repo> Conn<R> {
             ClientMsg::Ping => self.send(ServerMsg::Pong).await,
             ClientMsg::FetchHeader { lookup } => {
                 self.header_fetches += 1;
-                if self.header_fetches > MAX_HEADER_FETCHES {
+                if self.header_fetches > MAX_HEADER_FETCHES
+                    || !self.shared.limiter.hit(Scope::HeaderFetch, self.ip)
+                {
                     self.error(ErrorCode::Forbidden, "too many header requests", None)
                         .await;
                     return Err(Fatal);
@@ -231,8 +237,24 @@ impl<R: Repo> Conn<R> {
                 .ok()
         })();
         if verified.is_none() {
+            self.shared.limiter.hit(Scope::FailedLogin, self.ip);
+            tracing::warn!(ip = %self.ip, "login failed the signature check");
             self.error(ErrorCode::AuthFailed, "signature check failed", None)
                 .await;
+            return Err(Fatal);
+        }
+        // A new account is state that someone else pays to keep: cap how
+        // many one address can mint.
+        if !self.shared.repo.account_exists(account).await?
+            && !self.shared.limiter.hit(Scope::NewAccount, self.ip)
+        {
+            tracing::warn!(ip = %self.ip, "new account refused by rate limit");
+            self.error(
+                ErrorCode::Forbidden,
+                "too many new accounts from this address, try again later",
+                None,
+            )
+            .await;
             return Err(Fatal);
         }
         // Listen for revocations of this account's devices before checking

@@ -7,7 +7,6 @@ import {
   Button,
   Checkbox,
   FormControlLabel,
-  LinearProgress,
   Link,
   Paper,
   Stack,
@@ -17,8 +16,7 @@ import {
 import LockOutlined from "@mui/icons-material/LockOutlined";
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
-
-const MIN_PASSWORD = 8;
+import { NewPasswordField, PasswordField, usePasswordCheck } from "../components/PasswordFields";
 
 function Shell({ title, subtitle, children }: { title: string; subtitle: string; children: ReactNode }) {
   return (
@@ -42,14 +40,6 @@ function Shell({ title, subtitle, children }: { title: string; subtitle: string;
   );
 }
 
-/** Rough strength meter: length and variety. Only a hint; the KDF does the real work. */
-export function passwordStrength(pw: string): number {
-  let s = Math.min(pw.length, 20) / 20;
-  const kinds = [/[a-z]/, /[A-Z]/, /\d/, /[^\w\s]/, /\s/].filter((r) => r.test(pw)).length;
-  s = s * 0.7 + (kinds / 5) * 0.3;
-  return Math.round(s * 100);
-}
-
 export function CreateVault({ onDone, onLink }: { onDone: () => void; onLink?: () => void }) {
   const api = useApi();
   const [pw, setPw] = useState("");
@@ -59,8 +49,9 @@ export function CreateVault({ onDone, onLink }: { onDone: () => void; onLink?: (
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const check = usePasswordCheck(pw);
   const mismatch = pw2.length > 0 && pw !== pw2;
-  const valid = pw.length >= MIN_PASSWORD && pw === pw2;
+  const valid = !!check?.ok && pw === pw2;
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -116,14 +107,12 @@ export function CreateVault({ onDone, onLink }: { onDone: () => void; onLink?: (
     );
   }
 
-  const strength = passwordStrength(pw);
   return (
     <Shell title="Crie seu cofre" subtitle="Suas notas são cifradas neste computador com uma chave derivada desta senha.">
       <form onSubmit={submit}>
         <Stack spacing={2}>
-          <TextField label="Senha" type="password" autoFocus value={pw} onChange={(e) => setPw(e.target.value)} helperText={`Pelo menos ${MIN_PASSWORD} caracteres. Uma frase longa é melhor.`} />
-          {pw && <LinearProgress variant="determinate" value={strength} color={strength > 66 ? "success" : strength > 40 ? "warning" : "error"} sx={{ borderRadius: 1, mt: "-8px !important" }} />}
-          <TextField label="Repita a senha" type="password" value={pw2} onChange={(e) => setPw2(e.target.value)} error={mismatch} helperText={mismatch ? "As senhas não são iguais." : " "} />
+          <NewPasswordField autoFocus value={pw} onChange={setPw} check={check} />
+          <PasswordField label="Repita a senha" autoComplete="new-password" value={pw2} onChange={(e) => setPw2(e.target.value)} error={mismatch} helperText={mismatch ? "As senhas não são iguais." : " "} />
           {error && <Alert severity="error">{error}</Alert>}
           <Button type="submit" variant="contained" size="large" disabled={!valid || busy}>
             {busy ? "Gerando chaves…" : "Criar cofre"}
@@ -164,7 +153,7 @@ export function Unlock({ onDone, onRecover }: { onDone: () => void; onRecover: (
     <Shell title="Bem-vindo de volta" subtitle="Digite a senha para abrir o cofre.">
       <form onSubmit={submit}>
         <Stack spacing={2}>
-          <TextField label="Senha" type="password" autoFocus value={pw} onChange={(e) => setPw(e.target.value)} />
+          <PasswordField label="Senha" autoComplete="current-password" autoFocus value={pw} onChange={(e) => setPw(e.target.value)} />
           {error && <Alert severity="error">{error}</Alert>}
           <Button type="submit" variant="contained" size="large" disabled={!pw || busy}>
             {busy ? "Abrindo…" : "Abrir"}
@@ -185,6 +174,7 @@ export function Recover({ onDone, onCancel }: { onDone: () => void; onCancel: ()
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const count = phrase.trim().split(/\s+/).filter(Boolean).length;
+  const check = usePasswordCheck(pw);
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -206,10 +196,10 @@ export function Recover({ onDone, onCancel }: { onDone: () => void; onCancel: ()
     <Shell title="Recuperar o cofre" subtitle="Digite as 24 palavras na ordem e escolha uma nova senha.">
       <form onSubmit={submit}>
         <Stack spacing={2}>
-          <TextField label="24 palavras" multiline minRows={3} autoFocus value={phrase} onChange={(e) => setPhrase(e.target.value)} helperText={`${count} de 24`} slotProps={{ htmlInput: { className: "qn-words", spellCheck: false } }} />
-          <TextField label="Nova senha" type="password" value={pw} onChange={(e) => setPw(e.target.value)} helperText={`Pelo menos ${MIN_PASSWORD} caracteres.`} />
+          <TextField label="24 palavras" multiline minRows={3} autoFocus value={phrase} onChange={(e) => setPhrase(e.target.value)} helperText={`${count} de 24`} slotProps={{ htmlInput: { className: "qn-words", spellCheck: false, autoComplete: "off" } }} />
+          <NewPasswordField label="Nova senha" value={pw} onChange={setPw} check={check} />
           {error && <Alert severity="error">{error}</Alert>}
-          <Button type="submit" variant="contained" size="large" disabled={count !== 24 || pw.length < MIN_PASSWORD || busy}>
+          <Button type="submit" variant="contained" size="large" disabled={count !== 24 || !check?.ok || busy}>
             {busy ? "Recuperando…" : "Recuperar"}
           </Button>
           <Button onClick={onCancel}>Voltar</Button>
@@ -228,6 +218,7 @@ export function LinkDevice({ onDone, onCancel }: { onDone: () => void; onCancel:
   const [error, setError] = useState<string | null>(null);
   const count = phrase.trim().split(/\s+/).filter(Boolean).length;
   const serverOk = /^wss?:\/\/\S+$/.test(server.trim());
+  const check = usePasswordCheck(pw);
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -266,17 +257,17 @@ export function LinkDevice({ onDone, onCancel }: { onDone: () => void; onCancel:
             value={phrase}
             onChange={(e) => setPhrase(e.target.value)}
             helperText={`${count} de 24`}
-            slotProps={{ htmlInput: { className: "qn-words", spellCheck: false } }}
+            slotProps={{ htmlInput: { className: "qn-words", spellCheck: false, autoComplete: "off" } }}
           />
-          <TextField
+          <NewPasswordField
             label="Senha para este aparelho"
-            type="password"
             value={pw}
-            onChange={(e) => setPw(e.target.value)}
-            helperText={`Pelo menos ${MIN_PASSWORD} caracteres. Pode ser diferente da do outro aparelho.`}
+            onChange={setPw}
+            check={check}
+            help="Pelo menos 12 caracteres. Pode ser diferente da do outro aparelho."
           />
           {error && <Alert severity="error">{error}</Alert>}
-          <Button type="submit" variant="contained" size="large" disabled={!serverOk || count !== 24 || pw.length < MIN_PASSWORD || busy}>
+          <Button type="submit" variant="contained" size="large" disabled={!serverOk || count !== 24 || !check?.ok || busy}>
             {busy ? "Buscando o cofre…" : "Vincular este aparelho"}
           </Button>
           <Button onClick={onCancel}>Voltar</Button>
