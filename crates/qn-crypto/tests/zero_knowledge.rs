@@ -245,3 +245,50 @@ fn hostile_kdf_params_are_capped() {
         Err(CryptoError::Kdf(_))
     ));
 }
+
+#[test]
+fn a_new_device_finds_and_opens_the_header_with_only_the_phrase() {
+    let (header, mk, phrase) = Vault::create("senha-forte", KdfParams::insecure_fast()).unwrap();
+    // Device 1 (unlocked) publishes the header sealed under the link secret.
+    let link = Vault::link_secret(&header, &mk)
+        .unwrap()
+        .expect("new vaults have one");
+    let blob = link.seal_header(&header).unwrap();
+    // The blob holds no readable part of the header.
+    let json = serde_json::to_string(&header).unwrap();
+    assert!(!String::from_utf8_lossy(&blob).contains(&json[..20]));
+    // Device 2 knows only the phrase: same lookup, opens the header.
+    let link2 = RecoveryPhrase::parse(phrase.expose())
+        .unwrap()
+        .link_secret()
+        .unwrap();
+    assert_eq!(link2.lookup(), link.lookup());
+    let got = link2.open_header(&blob).unwrap();
+    assert_eq!(got, header);
+    assert_eq!(Vault::recover(&got, &phrase, 0).unwrap(), mk);
+    // Rotating the phrase changes where the header lives.
+    let (next, phrase2) = Vault::rotate_recovery(&header, &mk).unwrap();
+    let link3 = Vault::link_secret(&next, &mk).unwrap().unwrap();
+    assert_ne!(link3.lookup(), link.lookup());
+    assert_eq!(link3.lookup(), phrase2.link_secret().unwrap().lookup());
+    assert!(link3.open_header(&blob).is_err());
+}
+
+#[test]
+fn headers_without_a_link_still_unlock() {
+    let (mut header, mk, _) = Vault::create("senha-forte", KdfParams::insecure_fast()).unwrap();
+    // Mimic a header from before device linking: no link field, MAC
+    // computed without it (changing the password re-seals the MAC).
+    header.link_wrap.clear();
+    let v: serde_json::Value = serde_json::to_value(&header).unwrap();
+    assert!(v.get("link_wrap").is_none());
+    let old =
+        Vault::change_password(&header, &mk, "outra-senha", KdfParams::insecure_fast()).unwrap();
+    assert!(Vault::unlock(&old, "outra-senha", 0).is_ok());
+    assert!(Vault::link_secret(&old, &mk).unwrap().is_none());
+    // Tampering with the link wrap is caught by the MAC.
+    let (mut h2, mk2, _) = Vault::create("senha-forte", KdfParams::insecure_fast()).unwrap();
+    h2.link_wrap[30] ^= 1;
+    assert!(Vault::unlock(&h2, "senha-forte", 0).is_err());
+    assert!(Vault::link_secret(&h2, &mk2).is_err());
+}

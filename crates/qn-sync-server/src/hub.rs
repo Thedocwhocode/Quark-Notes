@@ -1,0 +1,96 @@
+//! Live fan-out inside one server process.
+//!
+//! Each document gets a lock and a broadcast channel. Analogy: a meeting
+//! room with one microphone. Whoever holds the lock appends their update
+//! and announces it while still holding it, so everybody hears updates in
+//! sequence order; a forwarder that registered before reading the backlog
+//! can never miss one in between.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+use qn_sync_proto::{AccountId, DocId};
+use tokio::sync::broadcast;
+
+use crate::repo::{DeviceId, StoredEnvelope};
+
+const DOC_CHANNEL: usize = 512;
+const INBOX_CHANNEL: usize = 64;
+
+#[derive(Clone, Debug)]
+pub(crate) enum Live {
+    Update {
+        seq: u64,
+        device: DeviceId,
+        data: Arc<Vec<u8>>,
+    },
+    Revoked(AccountId),
+}
+
+pub(crate) struct DocHub {
+    pub lock: tokio::sync::Mutex<()>,
+    pub tx: broadcast::Sender<Live>,
+}
+
+#[derive(Default)]
+pub(crate) struct Hub {
+    docs: Mutex<HashMap<DocId, Arc<DocHub>>>,
+    inboxes: Mutex<HashMap<AccountId, broadcast::Sender<StoredEnvelope>>>,
+}
+
+impl Hub {
+    pub fn doc(&self, doc: DocId) -> Arc<DocHub> {
+        let mut docs = self.docs.lock().unwrap_or_else(|e| e.into_inner());
+        docs.entry(doc)
+            .or_insert_with(|| {
+                Arc::new(DocHub {
+                    lock: tokio::sync::Mutex::new(()),
+                    tx: broadcast::channel(DOC_CHANNEL).0,
+                })
+            })
+            .clone()
+    }
+
+    pub fn inbox(&self, account: AccountId) -> broadcast::Sender<StoredEnvelope> {
+        let mut map = self.inboxes.lock().unwrap_or_else(|e| e.into_inner());
+        map.entry(account)
+            .or_insert_with(|| broadcast::channel(INBOX_CHANNEL).0)
+            .clone()
+    }
+
+    /// Forgets channels nobody listens to, so memory follows live use.
+    pub fn sweep(&self) {
+        let mut docs = self.docs.lock().unwrap_or_else(|e| e.into_inner());
+        docs.retain(|_, h| Arc::strong_count(h) > 1 || h.tx.receiver_count() > 0);
+        drop(docs);
+        let mut map = self.inboxes.lock().unwrap_or_else(|e| e.into_inner());
+        map.retain(|_, tx| tx.receiver_count() > 0);
+    }
+
+    #[cfg(test)]
+    pub fn sizes(&self) -> (usize, usize) {
+        (
+            self.docs.lock().unwrap().len(),
+            self.inboxes.lock().unwrap().len(),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use qn_sync_proto::Fixed;
+
+    #[test]
+    fn sweep_drops_idle_channels_only() {
+        let hub = Hub::default();
+        let busy = hub.doc(Fixed([1; 16]));
+        let _rx = busy.tx.subscribe();
+        drop(busy);
+        hub.doc(Fixed([2; 16]));
+        let _inbox = hub.inbox(Fixed([3; 16])).subscribe();
+        hub.inbox(Fixed([4; 16]));
+        hub.sweep();
+        assert_eq!(hub.sizes(), (1, 1));
+    }
+}

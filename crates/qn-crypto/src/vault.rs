@@ -152,6 +152,11 @@ impl RecoveryPhrase {
         &self.0
     }
 
+    /// The device-link secret this phrase opens.
+    pub fn link_secret(&self) -> Result<LinkSecret, CryptoError> {
+        Ok(link_from_recovery(&self.key()?))
+    }
+
     fn key(&self) -> Result<Key32, CryptoError> {
         let m = bip39::Mnemonic::parse_normalized(&self.0)
             .map_err(|_| CryptoError::InvalidRecoveryPhrase)?;
@@ -188,6 +193,11 @@ pub struct VaultHeader {
     pub recovery_wrap: Vec<u8>,
     #[serde(with = "crate::b64")]
     pub mac: Vec<u8>,
+    /// The device-link secret (derived from the recovery phrase) wrapped
+    /// under the Master Key, so an unlocked device can publish the header
+    /// for a new device without keeping the phrase. Empty on old vaults.
+    #[serde(with = "crate::b64", default, skip_serializing_if = "Vec::is_empty")]
+    pub link_wrap: Vec<u8>,
 }
 
 impl VaultHeader {
@@ -208,22 +218,32 @@ impl VaultHeader {
         aad("vault/mk/recovery", &[&[self.version], &self.vault_id])
     }
 
+    fn link_aad(&self) -> Vec<u8> {
+        aad("vault/link", &[&[self.version], &self.vault_id])
+    }
+
     fn compute_mac(&self, mk: &MasterKey) -> Vec<u8> {
         let key = mk.derive("vault/header-mac");
         let mut m =
             hmac::Hmac::<sha2::Sha256>::new_from_slice(key.expose()).expect("any key length");
-        m.update(&aad(
-            "vault/header",
-            &[
-                &[self.version],
-                &self.vault_id,
-                &self.generation.to_be_bytes(),
-                &self.kdf.bytes(),
-                &self.salt,
-                &self.password_wrap,
-                &self.recovery_wrap,
-            ],
-        ));
+        let version = [self.version];
+        let generation = self.generation.to_be_bytes();
+        let kdf = self.kdf.bytes();
+        let mut fields: Vec<&[u8]> = vec![
+            &version,
+            &self.vault_id,
+            &generation,
+            &kdf,
+            &self.salt,
+            &self.password_wrap,
+            &self.recovery_wrap,
+        ];
+        // Appended only when present, so headers made before the field
+        // existed keep their MAC.
+        if !self.link_wrap.is_empty() {
+            fields.push(&self.link_wrap);
+        }
+        m.update(&aad("vault/header", &fields));
         m.finalize().into_bytes().to_vec()
     }
 
@@ -264,10 +284,12 @@ impl Vault {
             password_wrap: Vec::new(),
             recovery_wrap: Vec::new(),
             mac: Vec::new(),
+            link_wrap: Vec::new(),
         };
         let kek = kdf.derive(password, &header.salt)?;
         header.password_wrap = seal(&kek, &header.password_aad(), mk.key().expose())?;
         header.recovery_wrap = seal(&rk, &header.recovery_aad(), mk.key().expose())?;
+        header.set_link(&mk, &rk)?;
         header.seal_mac(&mk);
         Ok((header, mk, phrase))
     }
@@ -330,8 +352,84 @@ impl Vault {
         let mut next = header.clone();
         next.generation = bump(header.generation)?;
         next.recovery_wrap = seal(&rk, &next.recovery_aad(), mk.key().expose())?;
+        next.set_link(mk, &rk)?;
         next.seal_mac(mk);
         Ok((next, phrase))
+    }
+
+    /// The device-link secret, if this vault has one (vaults made before
+    /// device linking get it on their next recovery-phrase rotation).
+    pub fn link_secret(
+        header: &VaultHeader,
+        mk: &MasterKey,
+    ) -> Result<Option<LinkSecret>, CryptoError> {
+        if header.link_wrap.is_empty() {
+            return Ok(None);
+        }
+        header.verify_mac(mk)?;
+        let raw = zeroize::Zeroizing::new(open(
+            &mk.derive("vault/link-wrap"),
+            &header.link_aad(),
+            &header.link_wrap,
+        )?);
+        let arr: [u8; 32] = raw
+            .as_slice()
+            .try_into()
+            .map_err(|_| CryptoError::Format("link secret length"))?;
+        Ok(Some(LinkSecret(Key32::from_bytes(arr))))
+    }
+}
+
+impl VaultHeader {
+    fn set_link(&mut self, mk: &MasterKey, rk: &Key32) -> Result<(), CryptoError> {
+        let link = link_from_recovery(rk);
+        self.link_wrap = seal(
+            &mk.derive("vault/link-wrap"),
+            &self.link_aad(),
+            link.0.expose(),
+        )?;
+        Ok(())
+    }
+}
+
+fn link_from_recovery(rk: &Key32) -> LinkSecret {
+    LinkSecret(rk.derive("sync/link"))
+}
+
+/// Lets a new device find and open the vault header on the server using
+/// only the recovery phrase. The server stores the header sealed under a key
+/// from this secret, so it can neither read it nor brute-force the password
+/// wrap inside it.
+pub struct LinkSecret(Key32);
+
+impl LinkSecret {
+    /// Where the sealed header lives on the server. Reveals nothing.
+    pub fn lookup(&self) -> [u8; 32] {
+        *self.0.derive("sync/link/lookup").expose()
+    }
+
+    pub fn seal_header(&self, header: &VaultHeader) -> Result<Vec<u8>, CryptoError> {
+        let json = serde_json::to_vec(header).map_err(|_| CryptoError::Format("header json"))?;
+        seal(
+            &self.0.derive("sync/link/header"),
+            &aad("sync/link/header", &[]),
+            &json,
+        )
+    }
+
+    pub fn open_header(&self, blob: &[u8]) -> Result<VaultHeader, CryptoError> {
+        let json = open(
+            &self.0.derive("sync/link/header"),
+            &aad("sync/link/header", &[]),
+            blob,
+        )?;
+        serde_json::from_slice(&json).map_err(|_| CryptoError::Format("header json"))
+    }
+}
+
+impl std::fmt::Debug for LinkSecret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("LinkSecret(<redacted>)")
     }
 }
 

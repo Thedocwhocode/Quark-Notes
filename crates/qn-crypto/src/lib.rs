@@ -20,6 +20,7 @@ mod identity;
 mod keys;
 mod note;
 mod share;
+mod sync;
 mod vault;
 
 pub use aead::{NONCE_LEN, TAG_LEN, open, seal};
@@ -28,7 +29,8 @@ pub use identity::{Identity, PublicIdentity};
 pub use keys::{Key32, MasterKey, random_bytes};
 pub use note::{ContentKind, NoteKey, WrappedNoteKey};
 pub use share::{ShareEnvelope, open_share, seal_share};
-pub use vault::{KdfParams, RecoveryPhrase, Vault, VaultHeader};
+pub use sync::{DeviceKey, ManifestKey, split_update};
+pub use vault::{KdfParams, LinkSecret, RecoveryPhrase, Vault, VaultHeader};
 
 /// Builds an unambiguous associated-data string: a domain tag followed by
 /// length-prefixed fields, so `("ab","c")` and `("a","bc")` never collide.

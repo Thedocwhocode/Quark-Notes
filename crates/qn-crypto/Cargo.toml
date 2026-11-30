@@ -22,6 +22,8 @@ getrandom.workspace = true
 thiserror.workspace = true
 serde.workspace = true
 base64.workspace = true
+serde_json.workspace = true
+qn-sync-proto = { path = "../qn-sync-proto" }
 
 [features]
 # Allows Argon2 settings below the production floor. Tests only.
@@ -29,7 +31,6 @@ insecure-test-params = []
 
 [dev-dependencies]
 qn-crypto = { path = ".", features = ["insecure-test-params"] }
-serde_json.workspace = true
 
 [lints]
 workspace = true

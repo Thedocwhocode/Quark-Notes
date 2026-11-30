@@ -1,0 +1,58 @@
+//! The Quark Notes sync protocol.
+//!
+//! Think of the server as a post office that only handles sealed envelopes:
+//! it knows *which mailbox* (document) a letter goes to and in *what order*
+//! letters arrived (sequence numbers), but never what is written inside.
+//! Every `data` and `payload` field here is ciphertext produced on a device.
+//!
+//! Messages travel as CBOR in binary WebSocket frames. This crate holds only
+//! types and pure functions (ids, signed transcripts), so the client, the
+//! server and the tests all agree on the same bytes.
+
+mod bytes;
+mod ids;
+mod msg;
+
+pub use bytes::Fixed;
+pub use ids::{
+    AccountId, DocId, MANIFEST_SALT, Salt, UpdateId, account_id, auth_transcript,
+    device_cert_bytes, doc_id, doc_salt,
+};
+pub use msg::{Auth, ClientMsg, ErrorCode, Item, ServerMsg, Sub};
+
+/// Bumped on any incompatible change to the messages.
+pub const PROTOCOL_VERSION: u16 = 1;
+/// Largest frame either side accepts (a big note's first full state fits).
+pub const MAX_FRAME: usize = 16 * 1024 * 1024;
+/// Largest single update a client may push.
+pub const MAX_UPDATE: usize = 8 * 1024 * 1024;
+/// Largest share envelope or vault header.
+pub const MAX_SMALL_BLOB: usize = 64 * 1024;
+
+#[derive(Debug, thiserror::Error)]
+pub enum ProtoError {
+    #[error("could not encode message: {0}")]
+    Encode(String),
+    #[error("could not decode message: {0}")]
+    Decode(String),
+    #[error("message too large")]
+    TooLarge,
+}
+
+/// Encodes any protocol message as CBOR.
+pub fn encode<T: serde::Serialize>(msg: &T) -> Result<Vec<u8>, ProtoError> {
+    let mut out = Vec::new();
+    ciborium::into_writer(msg, &mut out).map_err(|e| ProtoError::Encode(e.to_string()))?;
+    if out.len() > MAX_FRAME {
+        return Err(ProtoError::TooLarge);
+    }
+    Ok(out)
+}
+
+/// Decodes a CBOR frame, refusing oversized input before parsing it.
+pub fn decode<T: serde::de::DeserializeOwned>(frame: &[u8]) -> Result<T, ProtoError> {
+    if frame.len() > MAX_FRAME {
+        return Err(ProtoError::TooLarge);
+    }
+    ciborium::from_reader(frame).map_err(|e| ProtoError::Decode(e.to_string()))
+}
