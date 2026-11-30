@@ -27,6 +27,7 @@ jobs:
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
         with:
+          key: ggml-portable
           workspaces: |
             engine
             .
@@ -91,6 +92,11 @@ jobs:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        with:
+          # Bumped when whisper.cpp's build flags change (.cargo/config.toml):
+          # its build script does not rerun on them, so an old cache would
+          # keep the old objects.
+          key: ggml-portable
       - name: Pinned revisions
         id: rev
         run: |

@@ -25,6 +25,7 @@ do README.
 
 - O Whisper escrevia notas de som como "[Som de fundo]" quando só ouvia ruído; agora esses tokens são suprimidos e uma nota de som sozinha é descartada.
 - Correções da revisão do PR 15: ditado no fim de um bloco vira parágrafo próprio; nota só de leitura não recebe o texto e o app avisa; fechar a nota para o ditado; falha no último trecho não descarta o que já foi transcrito; a troca rápida de modelo não deixa um carregamento velho vencer; download interrompido apaga o arquivo `.part`; "música" e "risos" sem colchetes ficam no texto; áudio sem nenhum trecho acima do limiar de silêncio não chega ao Whisper, que inventava "E aí" num zumbido.
+- O whisper.cpp era compilado com `-march=native`, e um binário feito numa máquina com AVX-512/AMX morria com SIGILL em outra (aconteceu na CI, com o cache de outro runner); `.cargo/config.toml` agora define `GGML_NATIVE=OFF` (base AVX2), e a chave do cache da CI mudou para descartar os objetos antigos.
 
 ## [v0.3.0] - 2026-11-30
 
