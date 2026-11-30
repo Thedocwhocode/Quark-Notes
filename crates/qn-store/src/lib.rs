@@ -354,10 +354,17 @@ impl Store {
 
     /// Updates not yet pushed to the server, across all notes, oldest first.
     pub fn unsynced(&self, limit: u32) -> Result<Vec<(String, UpdateRow)>> {
+        self.unsynced_after(0, limit)
+    }
+
+    /// Like [`Store::unsynced`], starting after update `after_seq`, so a
+    /// caller can page past rows it cannot use yet.
+    pub fn unsynced_after(&self, after_seq: i64, limit: u32) -> Result<Vec<(String, UpdateRow)>> {
         let mut st = self.conn.prepare(
-            "SELECT note_id, seq, data, update_id FROM note_updates WHERE synced = 0 ORDER BY seq LIMIT ?1",
+            "SELECT note_id, seq, data, update_id FROM note_updates
+             WHERE synced = 0 AND seq > ?1 ORDER BY seq LIMIT ?2",
         )?;
-        let rows = st.query_map([limit], |r| {
+        let rows = st.query_map(params![after_seq, limit], |r| {
             Ok((
                 r.get(0)?,
                 UpdateRow {

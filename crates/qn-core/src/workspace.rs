@@ -457,6 +457,7 @@ impl Workspace {
 
     /// Merges an update that arrived outside sync (an import).
     pub fn import_update(&mut self, id: &str, update: &[u8]) -> Result<NoteSummary> {
+        self.ensure_writable(id)?;
         self.doc(id)?.import(update)?;
         self.store.append_update(id, update, false, None)?;
         self.refresh_summary(id)
@@ -865,7 +866,8 @@ impl Workspace {
     ) -> Result<()> {
         let now = now_ms();
         let wrapped = key.wrap(&self.mk, id)?;
-        self.store.put_note(&NoteRow {
+        let wrapped_json = serde_json::to_vec(&wrapped)?;
+        let row = NoteRow {
             id: id.to_owned(),
             folder_id: None,
             kind,
@@ -876,10 +878,14 @@ impl Workspace {
             updated_at: now,
             trashed_at: None,
             key_version: wrapped.version,
+        };
+        // All or nothing: a note row without its owner would read as one of
+        // our own notes, and a retry would find the row and skip this.
+        self.store.transaction(|st| {
+            st.put_note(&row)?;
+            st.put_note_key(id, wrapped.version, &wrapped_json)?;
+            st.set_note_owner(id, owner)
         })?;
-        self.store
-            .put_note_key(id, wrapped.version, &serde_json::to_vec(&wrapped)?)?;
-        self.store.set_note_owner(id, owner)?;
         self.mirror_note(id)
     }
 

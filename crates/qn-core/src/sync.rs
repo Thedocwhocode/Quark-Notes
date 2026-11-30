@@ -28,6 +28,8 @@ use crate::{CoreError, Result, Workspace, now_ms};
 
 /// How many updates one poll pushes at most; the rest go on the next poll.
 const PUSH_BATCH: u32 = 256;
+/// How many pages of edits one poll looks through at most.
+const MAX_PUSH_PAGES: u32 = 64;
 
 const SHARE_CODE_PREFIX: &str = "qn1:";
 
@@ -215,6 +217,24 @@ impl Default for SyncSession {
 }
 
 impl SyncSession {
+    /// Undoes what [`Workspace::sync_poll`] claimed for messages that will
+    /// not be sent after all, so the next poll offers them again.
+    pub fn release(&mut self, msgs: &[ClientMsg]) {
+        for m in msgs {
+            match m {
+                ClientMsg::Push { update, .. } => {
+                    self.in_flight.remove(&update.0);
+                }
+                ClientMsg::Subscribe { docs } => {
+                    for sub in docs {
+                        self.targets.remove(&sub.doc);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
     pub fn new() -> Self {
         Self {
             phase: Phase::AwaitChallenge,
@@ -439,8 +459,18 @@ impl Workspace {
             }
             ServerMsg::Revoked { doc, member } if member == self.account() => {
                 // We lost access to a shared note. Keep our copy, read-only;
-                // stop following it for this session.
-                if let Some(Target::Note(id)) = s.targets.remove(&doc) {
+                // stop following it for this session. A parked note (waiting
+                // for a key) is no longer in the targets, so look it up.
+                let target = match s.targets.remove(&doc) {
+                    Some(t) => Some(t),
+                    None => self
+                        .all_targets()?
+                        .into_iter()
+                        .find(|(d, _, _)| *d == doc)
+                        .map(|(_, t, _)| t),
+                };
+                if let Some(Target::Note(id)) = target {
+                    s.parked.remove(&doc);
                     self.store.set_shared_revoked(&id, true)?;
                 }
                 s.changes.tree = true;
@@ -537,34 +567,63 @@ impl Workspace {
                 kind: ItemKind::from_code(kind as i16),
             });
         }
+        // Edits, oldest first, in pages. Rows that cannot go now (a note we
+        // may only read, one held behind a key epoch, one not followed) do
+        // not use up the batch, so they never block other notes' edits.
+        // Edits already on their way do count: the batch is also the most
+        // we keep in flight.
         let mut keys: HashMap<String, NoteKey> = HashMap::new();
-        for (note_id, u) in self.store.unsynced(PUSH_BATCH)? {
-            if held.contains(&note_id) || !self.is_writable(&note_id)? {
-                continue;
+        let mut writable: HashMap<String, bool> = HashMap::new();
+        let mut budget = PUSH_BATCH;
+        let mut after = 0i64;
+        'pages: for _ in 0..MAX_PUSH_PAGES {
+            let page = self.store.unsynced_after(after, PUSH_BATCH)?;
+            let full = page.len() as u32 == PUSH_BATCH;
+            for (note_id, u) in page {
+                after = u.seq;
+                if held.contains(&note_id) {
+                    continue;
+                }
+                let can = match writable.get(&note_id) {
+                    Some(&c) => c,
+                    None => {
+                        let c = self.is_writable(&note_id)?;
+                        writable.insert(note_id.clone(), c);
+                        c
+                    }
+                };
+                if !can {
+                    continue;
+                }
+                let (doc, _) = self.note_doc(&note_id)?;
+                if !s.targets.contains_key(&doc) {
+                    // Lost access to it (or not followed yet): keep it local.
+                    continue;
+                }
+                let id = match u.update_id {
+                    Some(id) => id,
+                    None => self.store.ensure_update_id(u.seq)?,
+                };
+                budget -= 1;
+                if s.in_flight.insert(id) {
+                    if !keys.contains_key(&note_id) {
+                        keys.insert(note_id.clone(), self.note_key(&note_id)?);
+                    }
+                    let key = &keys[&note_id];
+                    out.push(ClientMsg::Push {
+                        doc,
+                        update: Fixed(id),
+                        data: ByteBuf::from(key.seal_update(&note_id, &Fixed(id), &u.data)?),
+                        kind: ItemKind::Data,
+                    });
+                }
+                if budget == 0 {
+                    break 'pages;
+                }
             }
-            let id = match u.update_id {
-                Some(id) => id,
-                None => self.store.ensure_update_id(u.seq)?,
-            };
-            if s.in_flight.contains(&id) {
-                continue;
+            if !full {
+                break;
             }
-            let (doc, _) = self.note_doc(&note_id)?;
-            if !s.targets.contains_key(&doc) {
-                // Lost access to it (or not followed yet): keep it local.
-                continue;
-            }
-            if !keys.contains_key(&note_id) {
-                keys.insert(note_id.clone(), self.note_key(&note_id)?);
-            }
-            let key = &keys[&note_id];
-            s.in_flight.insert(id);
-            out.push(ClientMsg::Push {
-                doc,
-                update: Fixed(id),
-                data: ByteBuf::from(key.seal_update(&note_id, &Fixed(id), &u.data)?),
-                kind: ItemKind::Data,
-            });
         }
         Ok(out)
     }
@@ -815,33 +874,57 @@ impl Workspace {
                 "only the owner can change who has this note".into(),
             ));
         }
-        self.store.remove_member(note_id, &member.0)?;
-        self.rotate_note_key(note_id)?;
+        self.remove_and_rotate(note_id, &member.0)?;
         Ok(vec![ClientMsg::Revoke { doc, member }])
     }
 
-    /// Gives one of our notes a new key and queues the signed key epoch
-    /// that hands it to us and to every remaining member.
-    fn rotate_note_key(&mut self, note_id: &str) -> Result<()> {
+    /// Takes `removed` off one of our notes, gives the note a new key and
+    /// queues the signed key epoch that hands it to us and to every
+    /// remaining member. The removal, the new key and the queued epoch are
+    /// written in one transaction: if any part fails, the old key stays in
+    /// use and the owner can simply try again.
+    fn remove_and_rotate(&mut self, note_id: &str, removed: &[u8; 16]) -> Result<()> {
         let old = self.note_key(note_id)?;
         let new = old.rotate()?;
         let mut recipients = vec![self.identity.public()];
-        for (_, code) in self.store.members(note_id)? {
+        for (account, code) in self.store.members(note_id)? {
+            if &account == removed {
+                continue;
+            }
             if let Ok(p) = parse_share_code(&code) {
                 recipients.push(p);
             }
         }
-        let epoch = KeyEpoch::create(&self.identity, note_id, &old, &new, &recipients)?;
-        self.store_note_key(note_id, &new)?;
-        let id: [u8; 16] = qn_crypto::random_bytes()?;
-        self.store.put_outbox(
-            &id,
+        let epoch = serde_json::to_vec(&KeyEpoch::create(
+            &self.identity,
             note_id,
-            ItemKind::KeyEpoch.code() as i64,
-            &serde_json::to_vec(&epoch)?,
-            now_ms(),
-        )?;
-        Ok(())
+            &old,
+            &new,
+            &recipients,
+        )?)?;
+        let wrapped = new.wrap(&self.mk, note_id)?;
+        let wrapped_bytes = serde_json::to_vec(&wrapped)?;
+        let mut row = self.store.note(note_id)?;
+        let id: [u8; 16] = qn_crypto::random_bytes()?;
+        self.store.transaction(|st| {
+            st.remove_member(note_id, removed)?;
+            st.put_outbox(
+                &id,
+                note_id,
+                ItemKind::KeyEpoch.code() as i64,
+                &epoch,
+                now_ms(),
+            )?;
+            st.put_note_key(note_id, wrapped.version, &wrapped_bytes)?;
+            if wrapped.version > row.key_version {
+                row.key_version = wrapped.version;
+                st.put_note(&row)?;
+            }
+            Ok(())
+        })?;
+        // The manifest copy is for this account's other devices; they also
+        // get the key from the epoch, which names us as a recipient.
+        self.mirror_note(note_id)
     }
 
     // ---------------------------------------------------------------- history
@@ -855,6 +938,7 @@ impl Workspace {
                 "connect to the sync server to fold the history".into(),
             ));
         }
+        self.store.note(note_id)?;
         let (doc, ours) = self.note_doc(note_id)?;
         if !ours {
             return Err(CoreError::Invalid(
@@ -1084,11 +1168,9 @@ impl Workspace {
             .find(|r| r.id == id && r.answer.is_none())
             .ok_or_else(|| CoreError::NotFound(format!("share {id}")))?;
         let (p, key, meta, ctx) = self.open_payload(&row.sender, &row.payload)?;
-        if !ctx.envelope_id.is_empty()
-            && !self
-                .store
-                .mark_share_seen(ctx.envelope_id.as_bytes(), now_ms())?
-        {
+        // Only look here; the invite is marked answered at the end, so a
+        // write that fails halfway leaves it open to try again.
+        if !ctx.envelope_id.is_empty() && self.store.share_seen(ctx.envelope_id.as_bytes())? {
             self.store.answer_incoming_share(id, "decline")?;
             return Err(CoreError::Invalid(
                 "this invite was already answered".into(),
@@ -1105,13 +1187,23 @@ impl Workspace {
         } else if key.version > self.newest_key_version(&note_id)? {
             // Invited again (after a removal): a newer key.
             self.store_note_key(&note_id, &key)?;
+        } else {
+            // A retry after a failure past the note's rows: the manifest
+            // entry may be the part that never got written.
+            self.mirror_note(&note_id)?;
         }
         self.store
             .set_shared_role(&note_id, role_name(role_of(&ctx.role)))?;
         self.store.set_shared_revoked(&note_id, false)?;
         self.store
             .remember_contact(&row.sender, &share_code(&p.envelope.sender), now_ms())?;
-        self.store.answer_incoming_share(id, "accept")?;
+        let envelope_id = ctx.envelope_id.clone();
+        self.store.transaction(|st| {
+            if !envelope_id.is_empty() {
+                st.mark_share_seen(envelope_id.as_bytes(), now_ms())?;
+            }
+            st.answer_incoming_share(id, "accept")
+        })?;
         Ok(note_id)
     }
 

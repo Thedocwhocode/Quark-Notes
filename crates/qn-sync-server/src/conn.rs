@@ -235,6 +235,10 @@ impl<R: Repo> Conn<R> {
                 .await;
             return Err(Fatal);
         }
+        // Listen for revocations of this account's devices before checking
+        // ours: one that commits before the check shows in its answer, one
+        // that commits after it reaches this receiver.
+        let mut revoked = self.shared.hub.subscribe_account(account);
         let mut identity = [0u8; 64];
         identity[..32].copy_from_slice(&a.identity_x25519.0);
         identity[32..].copy_from_slice(&a.identity_ed25519.0);
@@ -263,7 +267,7 @@ impl<R: Repo> Conn<R> {
         self.send(ServerMsg::Welcome { account }).await?;
         // Inbox: subscribe first, then send what is stored, so nothing
         // that arrives in between is lost (duplicates are harmless).
-        let mut rx = self.shared.hub.inbox(account).subscribe();
+        let mut rx = self.shared.hub.subscribe_inbox(account);
         for e in self.shared.repo.envelopes(account).await? {
             self.send(ServerMsg::Envelope {
                 id: e.id,
@@ -273,14 +277,19 @@ impl<R: Repo> Conn<R> {
             .await?;
         }
         let tx = self.tx.clone();
-        let mut revoked = self.shared.hub.account(account).subscribe();
         let me = a.device;
         self.inbox = Some(tokio::spawn(async move {
             loop {
                 let got = tokio::select! {
                     got = rx.recv() => got,
                     dev = revoked.recv() => {
-                        if matches!(dev, Ok(d) if d == me) {
+                        // Ours, or possibly ours: a lagged receiver may have
+                        // missed it, and a closed one can no longer tell.
+                        let ours = match dev {
+                            Ok(d) => d == me,
+                            Err(_) => true,
+                        };
+                        if ours {
                             let _ = tx
                                 .send(Out::Msg(ServerMsg::Error {
                                     code: ErrorCode::AuthFailed,
@@ -378,12 +387,19 @@ impl<R: Repo> Conn<R> {
                         return Ok(());
                     }
                 };
-                if !self.check_access(doc, account, need).await? {
-                    return Ok(());
-                }
+                // The access check and the append share the document's
+                // turn with Grant and Revoke, so a role change cannot land
+                // between them.
                 let hub = self.shared.hub.doc(doc);
                 let appended = {
                     let _turn = hub.lock.lock().await;
+                    if let Err((code, why)) = self.access_verdict(doc, account, need).await? {
+                        // Release the turn first: the denial reply waits on a
+                        // slow client, and Grant/Revoke must not wait with it.
+                        drop(_turn);
+                        self.error(code, why, Some(doc)).await;
+                        return Ok(());
+                    }
                     let data = data.into_vec();
                     let a = self
                         .shared
@@ -428,20 +444,28 @@ impl<R: Repo> Conn<R> {
                         .await;
                     return Ok(());
                 }
-                self.shared.repo.set_member(doc, member, Some(role)).await?;
-                // A member already subscribed learns the new role at once.
-                let _ = self.shared.hub.doc(doc).tx.send(Live::Access {
-                    member,
-                    writable: role == Role::Editor,
-                });
+                {
+                    let hub = self.shared.hub.doc(doc);
+                    let _turn = hub.lock.lock().await;
+                    self.shared.repo.set_member(doc, member, Some(role)).await?;
+                    // A member already subscribed learns the new role at once.
+                    let _ = hub.tx.send(Live::Access {
+                        member,
+                        writable: role == Role::Editor,
+                    });
+                }
                 self.send(ServerMsg::Granted { doc, member, role }).await
             }
             ClientMsg::Revoke { doc, member } => {
                 if !self.check_access(doc, account, Need::Owner).await? {
                     return Ok(());
                 }
-                self.shared.repo.set_member(doc, member, None).await?;
-                let _ = self.shared.hub.doc(doc).tx.send(Live::Revoked(member));
+                {
+                    let hub = self.shared.hub.doc(doc);
+                    let _turn = hub.lock.lock().await;
+                    self.shared.repo.set_member(doc, member, None).await?;
+                    let _ = hub.tx.send(Live::Revoked(member));
+                }
                 self.send(ServerMsg::Revoked { doc, member }).await
             }
             ClientMsg::SendEnvelope { to, payload } => {
@@ -589,20 +613,37 @@ impl<R: Repo> Conn<R> {
         account: AccountId,
         need: Need,
     ) -> Result<Option<Access>, Fatal> {
+        match self.access_verdict(doc, account, need).await? {
+            Ok(access) => Ok(Some(access)),
+            Err((code, why)) => {
+                self.error(code, why, Some(doc)).await;
+                Ok(None)
+            }
+        }
+    }
+
+    /// The access check without the reply, for callers that must release
+    /// a lock before they answer.
+    async fn access_verdict(
+        &self,
+        doc: DocId,
+        account: AccountId,
+        need: Need,
+    ) -> Result<Result<Access, (ErrorCode, &'static str)>, Fatal> {
         let access = self.shared.repo.access(doc, account).await?;
         let ok = match need {
             Need::Read => access.can_read(),
             Need::Write => access.can_write(),
             Need::Owner => access == Access::Owner,
         };
-        if !ok {
-            let (code, why) = match access {
+        Ok(if ok {
+            Ok(access)
+        } else {
+            Err(match access {
                 Access::NoDoc => (ErrorCode::NotFound, "no such document"),
                 _ => (ErrorCode::Forbidden, "not allowed on this document"),
-            };
-            self.error(code, why, Some(doc)).await;
-        }
-        Ok(ok.then_some(access))
+            })
+        })
     }
 
     async fn subscribe(
@@ -631,14 +672,26 @@ impl<R: Repo> Conn<R> {
                 Err(e) => return Err(e.into()),
             }
         }
-        let Some(access) = self.access_for(doc, account, Need::Read).await? else {
-            return Ok(());
+        // Register for live updates and read access inside the document's
+        // turn, which Grant and Revoke also take: every role change is then
+        // either in the snapshot or queued after it, never both. The turn is
+        // released before any reply, since a reply can wait on the client.
+        let hub = self.shared.hub.doc(doc);
+        let (mut rx, verdict) = {
+            let _turn = hub.lock.lock().await;
+            let rx = hub.tx.subscribe();
+            (rx, self.access_verdict(doc, account, Need::Read).await?)
+        };
+        let access = match verdict {
+            Ok(access) => access,
+            Err((code, why)) => {
+                self.error(code, why, Some(doc)).await;
+                return Ok(());
+            }
         };
         if let Some(old) = self.forwarders.remove(&doc) {
             old.abort();
         }
-        // Register for live updates *before* reading the backlog.
-        let mut rx = self.shared.hub.doc(doc).tx.subscribe();
         let mut cursor = since;
         loop {
             let page = self

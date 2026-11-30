@@ -432,6 +432,9 @@ async fn readers_cannot_write_and_a_removed_member_loses_new_edits() {
     assert!(!caio.with(|w| w.is_writable(&note).unwrap()));
     let err = caio.with(|w| w.set_note_text(&note, "invasão").unwrap_err());
     assert!(err.to_string().contains("read-only"), "{err}");
+    // An import is an edit too.
+    let err = caio.with(|w| w.import_update(&note, b"anything").unwrap_err());
+    assert!(err.to_string().contains("read-only"), "{err}");
     assert!(bia.with(|w| w.is_writable(&note).unwrap()));
 
     // Ana removes Bia: the note gets a new key that only Caio receives.
@@ -552,4 +555,42 @@ async fn a_lost_device_can_be_revoked_from_another() {
 
     desk.stop().await;
     laptop.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failed_share_or_fold_does_not_hold_back_edits() {
+    let addr = serve().await;
+    let (mut ana, _) = Dev::create();
+    ana.start(addr).await;
+    let note = ana.with(|w| w.create_note(None, NoteKind::Doc).unwrap().id);
+    ana.poke();
+    ana.until("the note on the server", |d| {
+        d.with(|w| w.store().unsynced(10).unwrap().is_empty())
+    })
+    .await;
+    let client = ana.client.as_ref().unwrap();
+
+    // An edit waits; a share with a mistyped code fails on the same line.
+    ana.with(|w| w.set_note_text(&note, "um").unwrap());
+    assert!(
+        client
+            .share_as(&note, "not-a-code", Role::Reader)
+            .await
+            .is_err()
+    );
+    ana.poke();
+    ana.until("the edit goes out after the failed share", |d| {
+        d.with(|w| w.store().unsynced(10).unwrap().is_empty())
+    })
+    .await;
+
+    // Same for a fold of a note that does not exist.
+    ana.with(|w| w.set_note_text(&note, "dois").unwrap());
+    assert!(client.compact("no-such-note").await.is_err());
+    ana.poke();
+    ana.until("the edit goes out after the failed fold", |d| {
+        d.with(|w| w.store().unsynced(10).unwrap().is_empty())
+    })
+    .await;
+    ana.stop().await;
 }
