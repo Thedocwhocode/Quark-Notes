@@ -188,6 +188,12 @@ Um registro curto do que foi corrigido ou ajustado depois de cada versão, para
 quem precisa saber o que mudou sem ler os pull requests. Cada correção tem um
 teste que falha sem ela.
 
+### v0.2.6: a senha continua valendo depois de uma frase nova
+
+**Bugs**
+
+- Gerar uma frase de recuperação nova fazia a senha parar de abrir o cofre: a senha fica presa à versão do cabeçalho, e a frase nova subia a versão sem prender a senha de novo. Agora gerar a frase pede a senha atual e a prende à versão nova. Uma senha errada é recusada antes de gravar qualquer coisa e conta para a mesma espera da porta de entrada. Nenhum botão do app usava essa função ainda, então nenhum cofre foi afetado.
+
 ### v0.2.5: achados antigos do Semgrep e da revisão automática
 
 A primeira varredura completa no GitHub achou dois pontos que já estavam na `main` antes do plugin de segurança, e a revisão automática deste PR achou mais quatro no código da v0.2.3 e da v0.2.4.

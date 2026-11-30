@@ -282,10 +282,23 @@ impl Workspace {
     }
 
     /// Issues a new recovery phrase; the old one stops opening this vault.
-    pub fn rotate_recovery(&mut self) -> Result<RecoveryPhrase> {
+    /// Asks for the current password, which has to be sealed again for the
+    /// new header; wrong answers count toward the same wait as at the door.
+    pub fn rotate_recovery(&mut self, current_password: &str) -> Result<RecoveryPhrase> {
         let _turn = crate::guard::turn();
+        crate::guard::check(&self.dir)?;
         let base = self.current_header()?;
-        let (next, phrase) = Vault::rotate_recovery(&base, &self.mk)?;
+        let (next, phrase) = match Vault::rotate_recovery(&base, &self.mk, current_password) {
+            Ok(rotated) => {
+                crate::guard::succeeded(&self.dir);
+                rotated
+            }
+            Err(CryptoError::Decrypt) => {
+                crate::guard::failed(&self.dir);
+                return Err(CoreError::WrongPassword);
+            }
+            Err(other) => return Err(other.into()),
+        };
         write_header(&self.dir, &next)?;
         self.store
             .set_meta("seen_generation", &next.generation.to_be_bytes())?;

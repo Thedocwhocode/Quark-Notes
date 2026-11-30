@@ -51,9 +51,30 @@ fn changing_password_keeps_master_key() {
 }
 
 #[test]
+fn rotating_recovery_keeps_the_password() {
+    let (header, mk, _) = Vault::create("pw", FAST).unwrap();
+    let (next, _) = Vault::rotate_recovery(&header, &mk, "pw").unwrap();
+    assert_eq!(Vault::unlock(&next, "pw", next.generation).unwrap(), mk);
+    // And it keeps working through a second rotation and a password change.
+    let (next, _) = Vault::rotate_recovery(&next, &mk, "pw").unwrap();
+    let next = Vault::change_password(&next, &mk, "nova", FAST).unwrap();
+    let (next, _) = Vault::rotate_recovery(&next, &mk, "nova").unwrap();
+    assert_eq!(Vault::unlock(&next, "nova", 0).unwrap(), mk);
+}
+
+#[test]
+fn rotating_recovery_refuses_a_wrong_password() {
+    let (header, mk, _) = Vault::create("pw", FAST).unwrap();
+    assert!(matches!(
+        Vault::rotate_recovery(&header, &mk, "outra"),
+        Err(CryptoError::Decrypt)
+    ));
+}
+
+#[test]
 fn rotating_recovery_revokes_the_old_phrase() {
     let (header, mk, old) = Vault::create("pw", FAST).unwrap();
-    let (next, new) = Vault::rotate_recovery(&header, &mk).unwrap();
+    let (next, new) = Vault::rotate_recovery(&header, &mk, "pw").unwrap();
     assert_eq!(Vault::recover(&next, &new, 0).unwrap(), mk);
     assert!(Vault::recover(&next, &old, 0).is_err());
 }
@@ -273,7 +294,7 @@ fn a_new_device_finds_and_opens_the_header_with_only_the_phrase() {
     assert_eq!(got, header);
     assert_eq!(Vault::recover(&got, &phrase, 0).unwrap(), mk);
     // Rotating the phrase changes where the header lives.
-    let (next, phrase2) = Vault::rotate_recovery(&header, &mk).unwrap();
+    let (next, phrase2) = Vault::rotate_recovery(&header, &mk, "senha-forte").unwrap();
     let link3 = Vault::link_secret(&next, &mk).unwrap().unwrap();
     assert_ne!(link3.lookup(), link.lookup());
     assert_eq!(link3.lookup(), phrase2.link_secret().unwrap().lookup());
