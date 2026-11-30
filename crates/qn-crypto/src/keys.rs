@@ -12,8 +12,18 @@ pub fn random_bytes<const N: usize>() -> Result<[u8; N], CryptoError> {
 }
 
 /// A 256-bit secret that is wiped from memory when dropped and never printed.
-#[derive(Clone, Zeroize, ZeroizeOnDrop, PartialEq, Eq)]
+#[derive(Clone, Zeroize, ZeroizeOnDrop)]
 pub struct Key32([u8; 32]);
+
+impl PartialEq for Key32 {
+    /// Constant-time, so comparing keys never leaks timing.
+    fn eq(&self, other: &Self) -> bool {
+        use subtle::ConstantTimeEq;
+        self.0.ct_eq(&other.0).into()
+    }
+}
+
+impl Eq for Key32 {}
 
 impl Key32 {
     pub fn from_bytes(bytes: [u8; 32]) -> Self {
@@ -70,6 +80,12 @@ impl MasterKey {
 
     pub(crate) fn key(&self) -> &Key32 {
         &self.0
+    }
+
+    /// Dedicated sub-key for wrapping note keys, so the Master Key itself is
+    /// only ever used as HKDF input.
+    pub(crate) fn note_wrap_key(&self) -> Key32 {
+        self.0.derive("wrap/notes")
     }
 }
 

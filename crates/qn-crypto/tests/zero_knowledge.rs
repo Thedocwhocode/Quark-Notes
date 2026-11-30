@@ -8,9 +8,9 @@ const FAST: KdfParams = KdfParams::insecure_fast();
 #[test]
 fn password_unlocks_and_wrong_password_does_not() {
     let (header, mk, _phrase) = Vault::create("correct horse", FAST).unwrap();
-    assert_eq!(Vault::unlock(&header, "correct horse").unwrap(), mk);
+    assert_eq!(Vault::unlock(&header, "correct horse", 0).unwrap(), mk);
     assert_eq!(
-        Vault::unlock(&header, "wrong horse"),
+        Vault::unlock(&header, "wrong horse", 0),
         Err(CryptoError::Decrypt)
     );
 }
@@ -22,7 +22,7 @@ fn recovery_phrase_restores_the_same_keys() {
     // The user types it back with odd spacing and capitals.
     let typed = format!("  {}  ", phrase.expose().to_uppercase().replace(' ', "   "));
     let parsed = RecoveryPhrase::parse(&typed).unwrap();
-    assert_eq!(Vault::recover(&header, &parsed).unwrap(), mk);
+    assert_eq!(Vault::recover(&header, &parsed, 0).unwrap(), mk);
 }
 
 #[test]
@@ -37,7 +37,7 @@ fn invalid_recovery_phrase_is_rejected() {
     // A swap almost always breaks the checksum; if not, it must not unlock.
     if let Ok(p) = RecoveryPhrase::parse(&words.join(" ")) {
         let (header, _, _) = Vault::create("pw", FAST).unwrap();
-        assert!(Vault::recover(&header, &p).is_err());
+        assert!(Vault::recover(&header, &p, 0).is_err());
     }
 }
 
@@ -45,24 +45,24 @@ fn invalid_recovery_phrase_is_rejected() {
 fn changing_password_keeps_master_key() {
     let (header, mk, phrase) = Vault::create("old", FAST).unwrap();
     let next = Vault::change_password(&header, &mk, "new", FAST).unwrap();
-    assert_eq!(Vault::unlock(&next, "new").unwrap(), mk);
-    assert!(Vault::unlock(&next, "old").is_err());
-    assert_eq!(Vault::recover(&next, &phrase).unwrap(), mk);
+    assert_eq!(Vault::unlock(&next, "new", 0).unwrap(), mk);
+    assert!(Vault::unlock(&next, "old", 0).is_err());
+    assert_eq!(Vault::recover(&next, &phrase, 0).unwrap(), mk);
 }
 
 #[test]
 fn rotating_recovery_revokes_the_old_phrase() {
     let (header, mk, old) = Vault::create("pw", FAST).unwrap();
     let (next, new) = Vault::rotate_recovery(&header, &mk).unwrap();
-    assert_eq!(Vault::recover(&next, &new).unwrap(), mk);
-    assert!(Vault::recover(&next, &old).is_err());
+    assert_eq!(Vault::recover(&next, &new, 0).unwrap(), mk);
+    assert!(Vault::recover(&next, &old, 0).is_err());
 }
 
 #[test]
 fn weakening_kdf_params_in_the_header_breaks_unlock() {
     let (mut header, _, _) = Vault::create("pw", FAST).unwrap();
     header.kdf.t += 1;
-    assert_eq!(Vault::unlock(&header, "pw"), Err(CryptoError::Decrypt));
+    assert_eq!(Vault::unlock(&header, "pw", 0), Err(CryptoError::Decrypt));
 }
 
 #[test]
@@ -71,7 +71,7 @@ fn header_survives_json_and_holds_no_secret() {
     let json = serde_json::to_string(&header).unwrap();
     let back: VaultHeader = serde_json::from_str(&json).unwrap();
     assert_eq!(back, header);
-    assert_eq!(Vault::unlock(&back, "pw").unwrap(), mk);
+    assert_eq!(Vault::unlock(&back, "pw", 0).unwrap(), mk);
     assert!(!json.contains(phrase.expose()));
 }
 
@@ -88,8 +88,8 @@ fn identity_is_recoverable_and_distinct_per_user() {
         Identity::from_master(&other).public()
     );
     let fp = Identity::from_master(&mk).public().fingerprint();
-    assert_eq!(fp.len(), 23);
-    assert_eq!(fp.split(' ').count(), 4);
+    assert_eq!(fp.len(), 35);
+    assert_eq!(fp.split(' ').count(), 6);
 }
 
 #[test]
@@ -129,11 +129,11 @@ fn sharing_delivers_the_key_only_to_the_recipient() {
     let (alice, bob, eve) = (user(), user(), user());
     let k = NoteKey::generate().unwrap();
     let env = seal_share(&alice, &bob.public(), "n1", &k).unwrap();
-    assert_eq!(open_share(&bob, &env, Some(&alice.public())).unwrap(), k);
-    assert!(open_share(&eve, &env, None).is_err());
+    assert_eq!(open_share(&bob, &env, &alice.public()).unwrap(), k);
+    assert!(open_share(&eve, &env, &alice.public()).is_err());
     let json = serde_json::to_string(&env).unwrap();
     let back: ShareEnvelope = serde_json::from_str(&json).unwrap();
-    assert_eq!(open_share(&bob, &back, None).unwrap(), k);
+    assert_eq!(open_share(&bob, &back, &alice.public()).unwrap(), k);
 }
 
 #[test]
@@ -145,7 +145,7 @@ fn a_server_cannot_forge_or_swap_a_share() {
     // Mallory re-signs Alice's envelope as herself.
     let forged = seal_share(&mallory, &bob.public(), "n1", &k).unwrap();
     assert_eq!(
-        open_share(&bob, &forged, Some(&alice.public())),
+        open_share(&bob, &forged, &alice.public()),
         Err(CryptoError::Signature)
     );
 
@@ -153,19 +153,22 @@ fn a_server_cannot_forge_or_swap_a_share() {
     let mut swapped = forged.clone();
     swapped.sender = alice.public();
     assert_eq!(
-        open_share(&bob, &swapped, None),
+        open_share(&bob, &swapped, &alice.public()),
         Err(CryptoError::Signature)
     );
 
     // Moves Alice's key to another note.
     let mut moved = env.clone();
     moved.note_id = "n2".into();
-    assert_eq!(open_share(&bob, &moved, None), Err(CryptoError::Signature));
+    assert_eq!(
+        open_share(&bob, &moved, &alice.public()),
+        Err(CryptoError::Signature)
+    );
 
     // Flips a ciphertext byte.
     let mut flipped = env.clone();
     flipped.sealed[30] ^= 1;
-    assert!(open_share(&bob, &flipped, None).is_err());
+    assert!(open_share(&bob, &flipped, &alice.public()).is_err());
 }
 
 #[test]
@@ -182,4 +185,63 @@ fn low_order_recipient_key_is_refused() {
 fn default_kdf_is_strong() {
     let d = KdfParams::default();
     assert!(d.m_kib >= 64 * 1024 && d.t >= 3);
+}
+
+#[test]
+fn re_signing_someone_elses_envelope_does_not_open() {
+    // Mallory takes Alice's envelope to Bob, claims it and re-signs it.
+    let (alice, bob, mallory) = (user(), user(), user());
+    let k = NoteKey::generate().unwrap();
+    let env = seal_share(&alice, &bob.public(), "n1", &k).unwrap();
+    let mallory_env =
+        seal_share(&mallory, &bob.public(), "n1", &NoteKey::generate().unwrap()).unwrap();
+    let mut stolen = env.clone();
+    stolen.sender = mallory.public();
+    stolen.signature = mallory_env.signature.clone();
+    assert!(open_share(&bob, &stolen, &mallory.public()).is_err());
+    // Even a valid signature over the stolen envelope would not help: the KEK
+    // depends on Alice's static key.
+    stolen.signature = Vec::new();
+    assert!(open_share(&bob, &stolen, &mallory.public()).is_err());
+}
+
+#[test]
+fn old_header_is_refused_after_password_change() {
+    let (header, mk, _) = Vault::create("old", FAST).unwrap();
+    let next = Vault::change_password(&header, &mk, "new", FAST).unwrap();
+    assert_eq!(next.generation, header.generation + 1);
+    // A server replays the old header; the old password still opens it,
+    // but this device has already seen generation 2.
+    assert!(Vault::unlock(&header, "old", next.generation).is_err());
+    assert_eq!(Vault::unlock(&next, "new", next.generation).unwrap(), mk);
+}
+
+#[test]
+fn mixing_wraps_between_headers_is_detected() {
+    let (a, _, phrase_a) = Vault::create("pw", FAST).unwrap();
+    let (b, _, _) = Vault::create("pw", FAST).unwrap();
+    let mut mixed = b.clone();
+    mixed.recovery_wrap = a.recovery_wrap.clone();
+    assert!(Vault::recover(&mixed, &phrase_a, 0).is_err());
+    let mut bumped = a.clone();
+    bumped.generation += 5;
+    assert!(Vault::unlock(&bumped, "pw", 0).is_err());
+}
+
+#[test]
+fn password_unicode_form_does_not_matter() {
+    let nfc = "caf\u{e9}";
+    let nfd = "cafe\u{301}";
+    let (header, mk, _) = Vault::create(nfc, FAST).unwrap();
+    assert_eq!(Vault::unlock(&header, nfd, 0).unwrap(), mk);
+}
+
+#[test]
+fn hostile_kdf_params_are_capped() {
+    let (mut header, _, _) = Vault::create("pw", FAST).unwrap();
+    header.kdf.m_kib = 64 * 1024 * 1024;
+    assert!(matches!(
+        Vault::unlock(&header, "pw", 0),
+        Err(CryptoError::Kdf(_))
+    ));
 }

@@ -52,14 +52,14 @@ pub struct PublicIdentity {
 
 impl PublicIdentity {
     /// Short code two people compare out of band ("safety number") to make
-    /// sure the server did not swap keys. 20 hex digits in groups of five.
+    /// sure the server did not swap keys. 120 bits: 30 hex digits in six groups.
     pub fn fingerprint(&self) -> String {
         let mut h = Sha256::new();
         h.update(b"qn/v1/fingerprint");
         h.update(self.x25519);
         h.update(self.ed25519);
         let digest = h.finalize();
-        let hex: String = digest[..10].iter().map(|b| format!("{b:02x}")).collect();
+        let hex: String = digest[..15].iter().map(|b| format!("{b:02x}")).collect();
         hex.as_bytes()
             .chunks(5)
             .map(|c| std::str::from_utf8(c).expect("hex is ascii"))

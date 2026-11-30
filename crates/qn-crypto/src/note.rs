@@ -45,9 +45,13 @@ impl NoteKey {
 
     /// A fresh key for the next version, used after revoking someone.
     pub fn rotate(&self) -> Result<Self, CryptoError> {
+        let version = self
+            .version
+            .checked_add(1)
+            .ok_or(CryptoError::Format("note key version overflow"))?;
         Ok(Self {
             key: Key32::random()?,
-            version: self.version + 1,
+            version,
         })
     }
 
@@ -79,7 +83,7 @@ impl NoteKey {
     /// Wraps this key under the owner's Master Key for storage and sync.
     pub fn wrap(&self, mk: &MasterKey, note_id: &str) -> Result<WrappedNoteKey, CryptoError> {
         let sealed = seal(
-            mk.key(),
+            &mk.note_wrap_key(),
             &wrap_aad(note_id, self.version),
             self.key.expose(),
         )?;
@@ -116,7 +120,7 @@ pub struct WrappedNoteKey {
 impl WrappedNoteKey {
     pub fn unwrap(&self, mk: &MasterKey) -> Result<NoteKey, CryptoError> {
         let raw = zeroize::Zeroizing::new(open(
-            mk.key(),
+            &mk.note_wrap_key(),
             &wrap_aad(&self.note_id, self.version),
             &self.sealed,
         )?);
