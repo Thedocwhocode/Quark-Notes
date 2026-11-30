@@ -218,6 +218,7 @@ teste que falha sem ela.
 - A barra de busca junta as duas listas, por palavra e por sentido, com *reciprocal rank fusion*: uma nota no topo das duas vem primeiro, e uma achada só pelo sentido ainda aparece.
 - Mudança em relação ao plano: em vez do fastembed com ONNX e do sqlite-vec, o modelo roda no candle e os vetores ficam numa tabela comum, comparados um a um em Rust. O motivo é que o projeto proíbe código `unsafe` e extensões em C carregadas no SQLite; a comparação um a um é exata e leva poucos milissegundos no tamanho de um cofre pessoal. O adaptador do Rig fica para a fase 4.
 - CI nova: um job baixa o modelo na revisão fixada, confere os hashes e testa a busca por sinônimo com o modelo de verdade.
+- Plano: entra a fase 10, uma auditoria da criptografia ponta a ponta depois da aba Científico, com um teste que procura texto em claro em tudo o que sai do aparelho e uma tela que mostra o que o servidor recebe.
 
 ### v0.2.9: ambiente de teste e README em quatro idiomas
 

@@ -34,26 +34,26 @@ pub struct ModelSpec {
 /// intfloat/multilingual-e5-small: 384 dimensions, about 100 languages
 /// including Portuguese, Spanish, English and Chinese. MIT licensed.
 pub const E5_SMALL: ModelSpec = ModelSpec {
-    id: "multilingual-e5-small@main",
+    id: "multilingual-e5-small@614241f622f5",
     repo: "intfloat/multilingual-e5-small",
-    revision: "main",
+    revision: "614241f622f53c4eeff9890bdc4f31cfecc418b3",
     license: "MIT",
     dim: 384,
     files: &[
         ModelFile {
             name: "config.json",
-            sha256: "PENDENTE",
-            bytes: 0,
+            sha256: "69137736cab8b8903a07fe8afaafdda25aac55415a12a55d1bffa9f581abf959",
+            bytes: 655,
         },
         ModelFile {
             name: "tokenizer.json",
-            sha256: "PENDENTE",
-            bytes: 0,
+            sha256: "0b44a9d7b51c3c62626640cda0e2c2f70fdacdc25bbbd68038369d14ebdf4c39",
+            bytes: 17082730,
         },
         ModelFile {
             name: "model.safetensors",
-            sha256: "PENDENTE",
-            bytes: 0,
+            sha256: "1a55775f53449dac10a2bcbc312469fac40b96d53198c407081a831f81c98477",
+            bytes: 470641600,
         },
     ],
 };

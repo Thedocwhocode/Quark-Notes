@@ -220,6 +220,7 @@ prueba que falla sin ella.
 - La barra de búsqueda une la lista por palabras y la lista por sentido con *reciprocal rank fusion*: una nota arriba en ambas sale primero, y una hallada solo por sentido también aparece.
 - Cambio respecto al plan: en lugar de fastembed con ONNX y sqlite-vec, el modelo corre en candle y los vectores van en una tabla común, comparados uno a uno en Rust. El proyecto prohíbe código `unsafe` y extensiones en C cargadas en SQLite; comparar uno a uno es exacto y tarda pocos milisegundos al tamaño de un baúl personal. El adaptador de Rig pasa a la fase 4.
 - CI nueva: un job descarga el modelo en la revisión fijada, comprueba los hashes y prueba la búsqueda por sinónimo con el modelo real.
+- Plan: se suma la fase 10, una auditoría del cifrado de extremo a extremo después de la pestaña Científico, con una prueba que busca texto en claro en todo lo que sale del equipo y una pantalla que muestra lo que recibe el servidor.
 
 ### v0.2.9: entorno de prueba y README en cuatro idiomas
 

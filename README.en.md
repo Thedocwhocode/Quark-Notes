@@ -220,6 +220,7 @@ test that fails without it.
 - The search bar merges the word list and the meaning list with reciprocal rank fusion: a note at the top of both comes first, and one found only by meaning still shows.
 - Change from the plan: instead of fastembed with ONNX and sqlite-vec, the model runs on candle and vectors sit in an ordinary table, compared one by one in Rust. The project forbids `unsafe` code and C extensions loaded into SQLite; comparing one by one is exact and takes a few milliseconds at the size of a personal vault. The Rig adapter moves to phase 4.
 - New CI: a job downloads the model at the pinned revision, checks the hashes and tests synonym search with the real model.
+- Plan: phase 10 is added, an audit of the end-to-end encryption after the Científico tab, with a test that looks for plain text in everything that leaves the device and a screen that shows what the server receives.
 
 ### v0.2.9: test environment and README in four languages
 

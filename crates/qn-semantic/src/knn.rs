@@ -47,9 +47,8 @@ pub fn to_bytes(v: &[f32]) -> Vec<u8> {
 }
 
 pub fn from_bytes(b: &[u8]) -> Vec<f32> {
-    b.chunks_exact(4)
-        .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
-        .collect()
+    let (whole, _rest) = b.as_chunks::<4>();
+    whole.iter().map(|c| f32::from_le_bytes(*c)).collect()
 }
 
 #[cfg(test)]

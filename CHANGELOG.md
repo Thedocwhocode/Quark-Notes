@@ -12,7 +12,8 @@ do README.
 ### Adicionado
 
 - Busca por sentido (fase 2 do plano): modelo multilingual-e5-small baixado sob demanda, conferido por SHA-256 e rodado em Rust puro; trechos e vetores guardados cifrados no cofre (migração 5); indexação em segundo plano só do que mudou; busca híbrida por palavra e por sentido com reciprocal rank fusion; botão "Busca por sentido" e selo "por sentido" nos resultados.
-- Job de CI que testa a busca por sinônimo com o modelo de verdade.
+- Job de CI que testa a busca por sinônimo com o modelo de verdade, na revisão fixada do modelo (commit 614241f no Hugging Face).
+- Fase 10 no plano de maturidade: auditoria da criptografia ponta a ponta depois da aba Científico.
 
 ### Mudado
 
