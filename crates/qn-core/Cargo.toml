@@ -17,6 +17,7 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 uuid.workspace = true
+zxcvbn = "=3.1.1"
 
 [dev-dependencies]
 qn-crypto = { workspace = true, features = ["insecure-test-params"] }

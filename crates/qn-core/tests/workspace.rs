@@ -1,7 +1,8 @@
 use qn_core::*;
 
 const FAST: KdfParams = KdfParams::insecure_fast();
-const PW: &str = "senha-forte-123";
+const PW: &str = "pão de queijo às três da tarde";
+const PW2: &str = "cavalo correto bateria grampo";
 
 fn fresh() -> (tempfile::TempDir, Workspace) {
     let dir = tempfile::tempdir().unwrap();
@@ -27,7 +28,7 @@ fn create_lock_unlock_and_wrong_password() {
     ));
     assert!(matches!(
         Workspace::create(dir.path(), "curta", FAST),
-        Err(CoreError::Invalid(_))
+        Err(CoreError::WeakPassword(WeakPassword::TooShort))
     ));
     let (ws, _) = Workspace::create(dir.path(), PW, FAST).unwrap();
     let id = ws.public_identity();
@@ -186,14 +187,14 @@ fn recovery_resets_the_password() {
     let words = phrase.expose().to_owned();
     drop(ws);
     assert!(matches!(
-        Workspace::recover(dir.path(), "palavras erradas", "nova-senha-1", FAST),
+        Workspace::recover(dir.path(), "palavras erradas", PW2, FAST),
         Err(CoreError::WrongRecoveryPhrase)
     ));
-    let mut ws = Workspace::recover(dir.path(), &words, "nova-senha-1", FAST).unwrap();
+    let mut ws = Workspace::recover(dir.path(), &words, PW2, FAST).unwrap();
     assert_eq!(ws.read_note(&id).unwrap().body, "guardado");
     drop(ws);
     assert!(Workspace::unlock(dir.path(), PW).is_err());
-    assert!(Workspace::unlock(dir.path(), "nova-senha-1").is_ok());
+    assert!(Workspace::unlock(dir.path(), PW2).is_ok());
 }
 
 #[test]
@@ -201,7 +202,7 @@ fn restoring_an_old_header_is_refused() {
     let dir = tempfile::tempdir().unwrap();
     let (mut ws, _) = Workspace::create(dir.path(), PW, FAST).unwrap();
     let old = std::fs::read(dir.path().join("vault.json")).unwrap();
-    ws.change_password("outra-senha-9", FAST).unwrap();
+    ws.change_password(PW, PW2, FAST).unwrap();
     drop(ws);
     std::fs::write(dir.path().join("vault.json"), old).unwrap();
     assert!(matches!(
@@ -269,4 +270,83 @@ fn imported_updates_are_persisted() {
     let s = ws.import_update(&id, &up).unwrap();
     assert_eq!(s.title, "vindo de outro aparelho");
     assert!(ws.note_key(&id).is_ok());
+}
+
+#[test]
+fn new_passwords_must_be_strong_everywhere() {
+    let dir = tempfile::tempdir().unwrap();
+    for weak in ["123456789012", "password1234", "curta"] {
+        assert!(matches!(
+            Workspace::create(dir.path(), weak, FAST),
+            Err(CoreError::WeakPassword(_))
+        ));
+    }
+    assert!(
+        !Workspace::exists(dir.path()),
+        "a refused password leaves no vault"
+    );
+    let (mut ws, phrase) = Workspace::create(dir.path(), PW, FAST).unwrap();
+    assert!(matches!(
+        ws.change_password(PW, "qwertyuiop12", FAST),
+        Err(CoreError::WeakPassword(WeakPassword::Guessable))
+    ));
+    let words = phrase.expose().to_owned();
+    drop(ws);
+    assert!(matches!(
+        Workspace::recover(dir.path(), &words, "aaaaaaaaaaaa", FAST),
+        Err(CoreError::WeakPassword(_))
+    ));
+    assert!(Workspace::unlock(dir.path(), PW).is_ok(), "nothing changed");
+}
+
+#[test]
+fn changing_the_password_asks_for_the_current_one() {
+    let (dir, mut ws) = fresh();
+    assert!(matches!(
+        ws.change_password("não é esta a senha", PW2, FAST),
+        Err(CoreError::WrongPassword)
+    ));
+    ws.change_password(PW, PW2, FAST).unwrap();
+    drop(ws);
+    assert!(Workspace::unlock(dir.path(), PW).is_err());
+    assert!(Workspace::unlock(dir.path(), PW2).is_ok());
+}
+
+#[test]
+fn wrong_passwords_make_the_next_try_wait() {
+    let (dir, ws) = fresh();
+    drop(ws);
+    for _ in 0..FREE_ATTEMPTS {
+        assert!(matches!(
+            Workspace::unlock(dir.path(), "errada errada errada"),
+            Err(CoreError::WrongPassword)
+        ));
+    }
+    // Even the right password waits now: the check comes before the key.
+    match Workspace::unlock(dir.path(), PW) {
+        Err(CoreError::TooManyAttempts { seconds }) => assert!(seconds <= 30 && seconds > 0),
+        other => panic!("expected a wait, got {other:?}"),
+    }
+    // Wrong recovery phrases count toward the same wait.
+    assert!(matches!(
+        Workspace::recover(dir.path(), "abandon ".repeat(23).trim(), PW2, FAST),
+        Err(CoreError::WrongRecoveryPhrase | CoreError::TooManyAttempts { .. })
+    ));
+}
+
+#[test]
+fn a_right_password_clears_the_count() {
+    let (dir, ws) = fresh();
+    drop(ws);
+    for _ in 0..FREE_ATTEMPTS - 1 {
+        assert!(Workspace::unlock(dir.path(), "errada errada errada").is_err());
+    }
+    drop(Workspace::unlock(dir.path(), PW).unwrap());
+    for _ in 0..FREE_ATTEMPTS - 1 {
+        assert!(matches!(
+            Workspace::unlock(dir.path(), "errada errada errada"),
+            Err(CoreError::WrongPassword)
+        ));
+    }
+    assert!(Workspace::unlock(dir.path(), PW).is_ok());
 }

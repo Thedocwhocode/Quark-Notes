@@ -26,7 +26,12 @@ async fn serve<R: Repo>(repo: R) -> SocketAddr {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move {
-        axum::serve(listener, app(repo, NAME)).await.unwrap();
+        axum::serve(
+            listener,
+            app(repo, NAME).into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        )
+        .await
+        .unwrap();
     });
     addr
 }
@@ -954,4 +959,146 @@ async fn database() {
     on_db(&url, key_epochs_and_compaction).await;
     on_db(&url, device_revocation).await;
     on_db(&url, header_generations).await;
+}
+
+// ------------------------------------------------------------ rate limits
+
+async fn serve_with(options: qn_sync_server::Options) -> SocketAddr {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let router = qn_sync_server::app_with(MemRepo::default(), NAME, options);
+        axum::serve(
+            listener,
+            router.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await
+        .unwrap();
+    });
+    addr
+}
+
+fn limits(f: impl FnOnce(&mut qn_sync_server::Limits)) -> qn_sync_server::Options {
+    let mut l = qn_sync_server::Limits::default();
+    f(&mut l);
+    qn_sync_server::Options {
+        limits: l,
+        ..Default::default()
+    }
+}
+
+/// HTTP status of a handshake that the server refused, or None if it opened.
+async fn refused(addr: SocketAddr) -> Option<u16> {
+    match tokio_tungstenite::connect_async(format!("ws://{addr}/v1/sync")).await {
+        Ok(_) => None,
+        Err(tokio_tungstenite::tungstenite::Error::Http(r)) => Some(r.status().as_u16()),
+        Err(e) => panic!("unexpected error: {e}"),
+    }
+}
+
+#[tokio::test]
+async fn forged_logins_lock_the_address_out() {
+    let addr = serve_with(limits(|l| {
+        l.failed_logins = qn_sync_server::Rate::per_minute(2);
+    }))
+    .await;
+    let user = User::new();
+    let dev = user.device();
+    for _ in 0..2 {
+        let (mut c, nonce) = Client::connect(addr).await;
+        c.send_auth(&user, &dev, &nonce, Some([9u8; 64])).await;
+        assert!(matches!(
+            c.recv().await,
+            ServerMsg::Error {
+                code: ErrorCode::AuthFailed,
+                ..
+            }
+        ));
+        assert!(c.closed().await);
+    }
+    // Locked out: not even the right signature gets a connection now.
+    assert_eq!(refused(addr).await, Some(429));
+}
+
+#[tokio::test]
+async fn connections_per_address_are_capped() {
+    let addr = serve_with(limits(|l| {
+        l.connections = qn_sync_server::Rate::per_minute(2);
+    }))
+    .await;
+    let _a = Client::connect(addr).await;
+    let _b = Client::connect(addr).await;
+    assert_eq!(refused(addr).await, Some(429));
+}
+
+#[tokio::test]
+async fn new_accounts_per_address_are_capped_but_old_ones_still_log_in() {
+    let addr = serve_with(limits(|l| {
+        l.new_accounts = qn_sync_server::Rate::per_minute(1);
+    }))
+    .await;
+    let first = User::new();
+    let dev = first.device();
+    drop(Client::login(addr, &first, &dev).await);
+
+    let second = User::new();
+    let (mut c, nonce) = Client::connect(addr).await;
+    c.send_auth(&second, &second.device(), &nonce, None).await;
+    match c.recv().await {
+        ServerMsg::Error {
+            code: ErrorCode::Forbidden,
+            message,
+            ..
+        } => assert!(message.contains("too many new accounts"), "{message}"),
+        other => panic!("expected the limit, got {other:?}"),
+    }
+    // The account that already exists is not affected.
+    drop(Client::login(addr, &first, &dev).await);
+}
+
+#[tokio::test]
+async fn header_lookups_are_capped_across_connections() {
+    let addr = serve_with(limits(|l| {
+        l.header_fetches = qn_sync_server::Rate::per_minute(2);
+    }))
+    .await;
+    for _ in 0..2 {
+        let (mut c, _) = Client::connect(addr).await;
+        c.send(ClientMsg::FetchHeader {
+            lookup: Fixed([1; 32]),
+        })
+        .await;
+        assert_eq!(c.recv().await, ServerMsg::Header { blob: None });
+    }
+    let (mut c, _) = Client::connect(addr).await;
+    c.send(ClientMsg::FetchHeader {
+        lookup: Fixed([1; 32]),
+    })
+    .await;
+    assert!(matches!(
+        c.recv().await,
+        ServerMsg::Error {
+            code: ErrorCode::Forbidden,
+            ..
+        }
+    ));
+}
+
+#[tokio::test]
+async fn a_configured_address_header_must_be_present() {
+    let addr = serve_with(qn_sync_server::Options {
+        client_ip_header: Some("X-Real-IP".into()),
+        ..Default::default()
+    })
+    .await;
+    assert_eq!(refused(addr).await, Some(403));
+
+    // With the header, the address it names is the one that counts.
+    let mut req = tokio_tungstenite::tungstenite::client::IntoClientRequest::into_client_request(
+        format!("ws://{addr}/v1/sync"),
+    )
+    .unwrap();
+    req.headers_mut()
+        .insert("x-real-ip", "203.0.113.7".parse().unwrap());
+    assert!(tokio_tungstenite::connect_async(req).await.is_ok());
 }

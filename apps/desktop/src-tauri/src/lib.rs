@@ -53,8 +53,22 @@ async fn vault_lock(b: B<'_>) -> CmdResult<()> {
     .await
 }
 #[tauri::command]
-async fn change_password(b: B<'_>, new_password: Secret) -> CmdResult<()> {
-    blocking(&b, move |b| b.change_password(new_password.expose())).await
+async fn change_password(
+    b: B<'_>,
+    current_password: Secret,
+    new_password: Secret,
+) -> CmdResult<()> {
+    blocking(&b, move |b| {
+        b.change_password(current_password.expose(), new_password.expose())
+    })
+    .await
+}
+/// Grades a candidate password for the strength meter. Runs here, not in
+/// the window, so the meter and the rule that refuses a password are the
+/// same code.
+#[tauri::command]
+async fn password_check(password: Secret) -> CmdResult<backend::PasswordCheckDto> {
+    Ok(backend::password_check(password.expose()))
 }
 #[tauri::command]
 async fn identity_fingerprint(b: B<'_>) -> CmdResult<String> {
@@ -279,6 +293,7 @@ pub fn run() {
             vault_recover,
             vault_lock,
             change_password,
+            password_check,
             identity_fingerprint,
             folders_list,
             folder_create,
