@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# Segredos no que vai ser commitado. Ativado por scripts/seguranca/ativar.sh.
+exec "$(git rev-parse --show-toplevel)/scripts/seguranca/segredos.sh"

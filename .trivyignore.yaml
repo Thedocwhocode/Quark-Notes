@@ -1,0 +1,11 @@
+# Exceções do Trivy. Toda exceção diz por quê e vence: depois de
+# expired_at ela para de valer e o achado volta a travar o push.
+# Formato: https://trivy.dev/latest/docs/configuration/filtering/
+#
+# vulnerabilities:
+#   - id: CVE-0000-00000
+#     paths: ["Cargo.lock"]
+#     statement: "Só afeta o modo X, que não usamos. Revisar na próxima versão."
+#     expired_at: 2027-03-01
+vulnerabilities: []
+misconfigurations: []
