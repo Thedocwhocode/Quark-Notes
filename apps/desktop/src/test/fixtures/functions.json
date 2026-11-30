@@ -1,0 +1,706 @@
+[
+ {
+  "block": true,
+  "category": "document",
+  "name": "docname",
+  "signature": ".docname {name}",
+  "snippet": ".docname {${1:My document}}",
+  "summary": "Sets (or reads) the document title."
+ },
+ {
+  "block": true,
+  "category": "document",
+  "name": "docauthor",
+  "signature": ".docauthor {name}",
+  "snippet": ".docauthor {${1:Name}}",
+  "summary": "Sets (or reads) the author."
+ },
+ {
+  "block": true,
+  "category": "document",
+  "name": "docauthors",
+  "signature": ".docauthors <list>",
+  "snippet": ".docauthors\n    - ${1:Name}\n    - ${2:Name}",
+  "summary": "Sets several authors."
+ },
+ {
+  "block": true,
+  "category": "document",
+  "name": "doclang",
+  "signature": ".doclang {code}",
+  "snippet": ".doclang {${1:pt}}",
+  "summary": "Sets the document language (en, pt, ...)."
+ },
+ {
+  "block": true,
+  "category": "document",
+  "name": "doctype",
+  "signature": ".doctype {plain|paged|slides|docs}",
+  "snippet": ".doctype {${1:paged}}",
+  "summary": "Chooses the kind of document."
+ },
+ {
+  "block": true,
+  "category": "document",
+  "name": "theme",
+  "signature": ".theme {color} layout:{layout}",
+  "snippet": ".theme {${1:paperwhite}} layout:{${2:latex}}",
+  "summary": "Chooses the visual theme."
+ },
+ {
+  "block": true,
+  "category": "document",
+  "name": "pageformat",
+  "signature": ".pageformat {A4|A5|letter|...} orientation:{portrait|landscape} margin:{} width:{} height:{}",
+  "snippet": ".pageformat {${1:A4}} margin:{${2:2cm}}",
+  "summary": "Page size and margins (paged documents)."
+ },
+ {
+  "block": true,
+  "category": "document",
+  "name": "pagemargin",
+  "signature": ".pagemargin {topcenter|bottomcenter|...} <body>",
+  "snippet": ".pagemargin {${1:bottomcenter}}\n    .currentpage",
+  "summary": "Content repeated in a page margin."
+ },
+ {
+  "block": true,
+  "category": "document",
+  "name": "footer",
+  "signature": ".footer <body>",
+  "snippet": ".footer\n    ${1:.currentpage}",
+  "summary": "Content repeated at the bottom of every page."
+ },
+ {
+  "block": false,
+  "category": "document",
+  "name": "currentpage",
+  "signature": ".currentpage",
+  "snippet": ".currentpage",
+  "summary": "Number of the current page."
+ },
+ {
+  "block": false,
+  "category": "document",
+  "name": "totalpages",
+  "signature": ".totalpages",
+  "snippet": ".totalpages",
+  "summary": "Total number of pages."
+ },
+ {
+  "block": true,
+  "category": "document",
+  "name": "pagebreak",
+  "signature": ".pagebreak",
+  "snippet": ".pagebreak",
+  "summary": "Starts a new page."
+ },
+ {
+  "block": true,
+  "category": "document",
+  "name": "autopagebreak",
+  "signature": ".autopagebreak {depth}",
+  "snippet": ".autopagebreak {${1:1}}",
+  "summary": "New page before headings up to a depth."
+ },
+ {
+  "block": true,
+  "category": "document",
+  "name": "noautopagebreak",
+  "signature": ".noautopagebreak",
+  "snippet": ".noautopagebreak",
+  "summary": "Turns automatic page breaks off."
+ },
+ {
+  "block": true,
+  "category": "document",
+  "name": "numbering",
+  "signature": ".numbering <- headings: 1.1 - figures: 1.1 - tables: 1.1 - equations: (1) - code: 1>",
+  "snippet": ".numbering\n    - headings: ${1:1.1.1}\n    - figures: ${2:1.1}\n    - equations: ${3:(1)}",
+  "summary": "Chooses how headings, figures, tables and equations are numbered."
+ },
+ {
+  "block": true,
+  "category": "document",
+  "name": "nonumbering",
+  "signature": ".nonumbering",
+  "snippet": ".nonumbering",
+  "summary": "Turns all numbering off."
+ },
+ {
+  "block": true,
+  "category": "layout",
+  "name": "container",
+  "signature": ".container width:{} height:{} fullwidth:{} foreground:{} background:{} border:{} borderwidth:{} borderstyle:{} radius:{} padding:{} margin:{} alignment:{} textalignment:{} <body>",
+  "snippet": ".container padding:{${1:1cm}} background:{${2:#f2f2f2}}\n    ${3:Content}",
+  "summary": "Generic box with size, colors, borders and spacing."
+ },
+ {
+  "block": true,
+  "category": "layout",
+  "name": "align",
+  "signature": ".align {left|center|right|justify} <body>",
+  "snippet": ".align {${1:center}}\n    ${2:Content}",
+  "summary": "Aligns its content."
+ },
+ {
+  "block": true,
+  "category": "layout",
+  "name": "center",
+  "signature": ".center <body>",
+  "snippet": ".center\n    ${1:Content}",
+  "summary": "Centers its content."
+ },
+ {
+  "block": true,
+  "category": "layout",
+  "name": "row",
+  "signature": ".row alignment:{start|center|end|spacebetween|spacearound|spaceevenly} cross:{start|center|end|stretch} gap:{} <body>",
+  "snippet": ".row alignment:{${1:center}} gap:{${2:1cm}}\n    ${3:Left}\n\n    ${4:Right}",
+  "summary": "Places blocks side by side."
+ },
+ {
+  "block": true,
+  "category": "layout",
+  "name": "column",
+  "signature": ".column alignment:{} cross:{} gap:{} <body>",
+  "snippet": ".column gap:{${1:1em}}\n    ${2:Top}\n\n    ${3:Bottom}",
+  "summary": "Stacks blocks vertically."
+ },
+ {
+  "block": true,
+  "category": "layout",
+  "name": "grid",
+  "signature": ".grid columns:{2} gap:{} <body>",
+  "snippet": ".grid columns:{${1:2}}\n    ${2:A}\n\n    ${3:B}",
+  "summary": "Places blocks in a grid."
+ },
+ {
+  "block": true,
+  "category": "layout",
+  "name": "box",
+  "signature": ".box {title?} type:{callout|tip|note|warning|error} <body>",
+  "snippet": ".box {${1:Note}} type:{${2:tip}}\n    ${3:Content}",
+  "summary": "Highlighted box with an optional title."
+ },
+ {
+  "block": true,
+  "category": "layout",
+  "name": "collapse",
+  "signature": ".collapse {title} open:{false} <body>",
+  "snippet": ".collapse {${1:Details}}\n    ${2:Hidden content}",
+  "summary": "Section that opens on click."
+ },
+ {
+  "block": true,
+  "category": "layout",
+  "name": "clip",
+  "signature": ".clip {circle} <body>",
+  "snippet": ".clip {${1:circle}}\n    ${2:![Photo](photo.png)}",
+  "summary": "Clips its content to a shape."
+ },
+ {
+  "block": true,
+  "category": "layout",
+  "name": "float",
+  "signature": ".float {left|right} <body>",
+  "snippet": ".float {${1:right}}\n    ${2:Content}",
+  "summary": "Floats content so text wraps around it."
+ },
+ {
+  "block": true,
+  "category": "layout",
+  "name": "figure",
+  "signature": ".figure caption:{} <body>",
+  "snippet": ".figure caption:{${1:Caption}}\n    ${2:Content}",
+  "summary": "Numbered figure with a caption."
+ },
+ {
+  "block": false,
+  "category": "layout",
+  "name": "image",
+  "signature": ".image {source} width:{} height:{} alt:{} caption:{}",
+  "snippet": ".image {${1:image.png}} width:{${2:50%}}",
+  "summary": "Image with an optional size and caption."
+ },
+ {
+  "block": false,
+  "category": "layout",
+  "name": "whitespace",
+  "signature": ".whitespace width:{} height:{}",
+  "snippet": ".whitespace height:{${1:1cm}}",
+  "summary": "Empty space."
+ },
+ {
+  "block": true,
+  "category": "slides",
+  "name": "fragment",
+  "signature": ".fragment behavior:{show|hide|semihide} <body>",
+  "snippet": ".fragment\n    ${1:Revealed later}",
+  "summary": "Slide content revealed step by step."
+ },
+ {
+  "block": true,
+  "category": "slides",
+  "name": "speakernote",
+  "signature": ".speakernote <body>",
+  "snippet": ".speakernote\n    ${1:Remember to...}",
+  "summary": "Notes visible only to the presenter."
+ },
+ {
+  "block": false,
+  "category": "text",
+  "name": "text",
+  "signature": ".text {content} size:{} weight:{} style:{} decoration:{} case:{} variant:{} color:{}",
+  "snippet": ".text {${1:text}} size:{${2:large}}",
+  "summary": "Styles a piece of text."
+ },
+ {
+  "block": false,
+  "category": "text",
+  "name": "uppercase",
+  "signature": ".uppercase {text}",
+  "snippet": ".uppercase {${1:text}}",
+  "summary": "Converts text to UPPERCASE."
+ },
+ {
+  "block": false,
+  "category": "text",
+  "name": "lowercase",
+  "signature": ".lowercase {text}",
+  "snippet": ".lowercase {${1:TEXT}}",
+  "summary": "Converts text to lowercase."
+ },
+ {
+  "block": false,
+  "category": "text",
+  "name": "capitalize",
+  "signature": ".capitalize {text}",
+  "snippet": ".capitalize {${1:text}}",
+  "summary": "Capitalizes the first letter."
+ },
+ {
+  "block": false,
+  "category": "text",
+  "name": "concatenate",
+  "signature": ".concatenate {a} {b} separator:{}",
+  "snippet": ".concatenate {${1:a}} {${2:b}}",
+  "summary": "Joins pieces of text."
+ },
+ {
+  "block": false,
+  "category": "text",
+  "name": "highlight",
+  "signature": ".highlight {text} color:{}",
+  "snippet": ".highlight {${1:text}}",
+  "summary": "Highlights text like a marker pen."
+ },
+ {
+  "block": false,
+  "category": "text",
+  "name": "sup",
+  "signature": ".sup {text}",
+  "snippet": ".sup {${1:2}}",
+  "summary": "Superscript."
+ },
+ {
+  "block": false,
+  "category": "text",
+  "name": "sub",
+  "signature": ".sub {text}",
+  "snippet": ".sub {${1:2}}",
+  "summary": "Subscript."
+ },
+ {
+  "block": false,
+  "category": "text",
+  "name": "kbd",
+  "signature": ".kbd {keys}",
+  "snippet": ".kbd {${1:Ctrl+S}}",
+  "summary": "Keyboard key."
+ },
+ {
+  "block": true,
+  "category": "text",
+  "name": "code",
+  "signature": ".code {language} <body>",
+  "snippet": ".code {${1:rust}}\n    ${2:fn main() {}}",
+  "summary": "Code block taken verbatim from the body."
+ },
+ {
+  "block": true,
+  "category": "text",
+  "name": "mermaid",
+  "signature": ".mermaid <body>",
+  "snippet": ".mermaid\n    ${1:graph TD\n    A --> B}",
+  "summary": "Mermaid diagram."
+ },
+ {
+  "block": true,
+  "category": "text",
+  "name": "loremipsum",
+  "signature": ".loremipsum",
+  "snippet": ".loremipsum",
+  "summary": "Placeholder paragraph."
+ },
+ {
+  "block": false,
+  "category": "references",
+  "name": "ref",
+  "signature": ".ref {id}",
+  "snippet": ".ref {${1:id}}",
+  "summary": "Number (or title) of a labeled heading, figure, table or equation."
+ },
+ {
+  "block": true,
+  "category": "references",
+  "name": "tableofcontents",
+  "signature": ".tableofcontents title:{} maxdepth:{3}",
+  "snippet": ".tableofcontents",
+  "summary": "Table of contents."
+ },
+ {
+  "block": true,
+  "category": "references",
+  "name": "bibliography",
+  "signature": ".bibliography {file.bib} style:{numeric|authoryear} title:{}",
+  "snippet": ".bibliography {${1:references.bib}}",
+  "summary": "Bibliography from a BibTeX/BibLaTeX file."
+ },
+ {
+  "block": false,
+  "category": "references",
+  "name": "cite",
+  "signature": ".cite {key}",
+  "snippet": ".cite {${1:key}}",
+  "summary": "Citation of a bibliography entry."
+ },
+ {
+  "block": true,
+  "category": "logic",
+  "name": "var",
+  "signature": ".var {name} {value}",
+  "snippet": ".var {${1:name}} {${2:value}}",
+  "summary": "Defines a variable, read later with .name."
+ },
+ {
+  "block": true,
+  "category": "logic",
+  "name": "function",
+  "signature": ".function {name} <params: body>",
+  "snippet": ".function {${1:greet}}\n    ${2:to}:\n    Hello, .${2:to}!",
+  "summary": "Defines a reusable function."
+ },
+ {
+  "block": true,
+  "category": "logic",
+  "name": "let",
+  "signature": ".let {value} <name: body>",
+  "snippet": ".let {${1:value}}\n    ${2:x}:\n    .${2:x}",
+  "summary": "Binds a value to a name inside the body."
+ },
+ {
+  "block": true,
+  "category": "logic",
+  "name": "if",
+  "signature": ".if {condition} <body>",
+  "snippet": ".if {${1:true}}\n    ${2:Content}",
+  "summary": "Shows the body only when the condition is true."
+ },
+ {
+  "block": true,
+  "category": "logic",
+  "name": "ifnot",
+  "signature": ".ifnot {condition} <body>",
+  "snippet": ".ifnot {${1:false}}\n    ${2:Content}",
+  "summary": "Shows the body only when the condition is false."
+ },
+ {
+  "block": true,
+  "category": "logic",
+  "name": "foreach",
+  "signature": ".foreach {iterable} <item: body>",
+  "snippet": ".foreach {.range {1} {3}}\n    ${1:n}:\n    Item .${1:n}",
+  "summary": "Repeats the body for each item."
+ },
+ {
+  "block": true,
+  "category": "logic",
+  "name": "repeat",
+  "signature": ".repeat {times} <index: body>",
+  "snippet": ".repeat {${1:3}}\n    ${2:i}:\n    Line .${2:i}",
+  "summary": "Repeats the body a number of times."
+ },
+ {
+  "block": false,
+  "category": "logic",
+  "name": "range",
+  "signature": ".range {start} {end} step:{1}",
+  "snippet": ".range {${1:1}} {${2:5}}",
+  "summary": "List of numbers from start to end, inclusive."
+ },
+ {
+  "block": true,
+  "category": "logic",
+  "name": "include",
+  "signature": ".include {file}",
+  "snippet": ".include {${1:file.qd}}",
+  "summary": "Inserts another note or file of this document."
+ },
+ {
+  "block": false,
+  "category": "logic",
+  "name": "read",
+  "signature": ".read {file}",
+  "snippet": ".read {${1:file.txt}}",
+  "summary": "Reads a file of this document as plain text."
+ },
+ {
+  "block": false,
+  "category": "logic",
+  "name": "string",
+  "signature": ".string {value}",
+  "snippet": ".string {${1:value}}",
+  "summary": "Converts a value to plain text."
+ },
+ {
+  "block": false,
+  "category": "logic",
+  "name": "number",
+  "signature": ".number {value}",
+  "snippet": ".number {${1:42}}",
+  "summary": "Converts a value to a number."
+ },
+ {
+  "block": false,
+  "category": "logic",
+  "name": "isnone",
+  "signature": ".isnone {value}",
+  "snippet": ".isnone {.${1:x}}",
+  "summary": "Whether an optional argument was left out."
+ },
+ {
+  "block": false,
+  "category": "math",
+  "name": "sum",
+  "signature": ".sum {a} {b} ...",
+  "snippet": ".sum {${1:1}} {${2:2}}",
+  "summary": "Adds numbers."
+ },
+ {
+  "block": false,
+  "category": "math",
+  "name": "subtract",
+  "signature": ".subtract {a} {b}",
+  "snippet": ".subtract {${1:5}} {${2:2}}",
+  "summary": "Subtracts b from a."
+ },
+ {
+  "block": false,
+  "category": "math",
+  "name": "multiply",
+  "signature": ".multiply {a} {b} ...",
+  "snippet": ".multiply {${1:3}} {${2:4}}",
+  "summary": "Multiplies numbers."
+ },
+ {
+  "block": false,
+  "category": "math",
+  "name": "divide",
+  "signature": ".divide {a} {b}",
+  "snippet": ".divide {${1:10}} {${2:4}}",
+  "summary": "Divides a by b."
+ },
+ {
+  "block": false,
+  "category": "math",
+  "name": "rem",
+  "signature": ".rem {a} {b}",
+  "snippet": ".rem {${1:10}} {${2:3}}",
+  "summary": "Remainder of a divided by b."
+ },
+ {
+  "block": false,
+  "category": "math",
+  "name": "pow",
+  "signature": ".pow {base} {exponent}",
+  "snippet": ".pow {${1:2}} {${2:8}}",
+  "summary": "Raises base to a power."
+ },
+ {
+  "block": false,
+  "category": "math",
+  "name": "sqrt",
+  "signature": ".sqrt {x}",
+  "snippet": ".sqrt {${1:16}}",
+  "summary": "Square root."
+ },
+ {
+  "block": false,
+  "category": "math",
+  "name": "abs",
+  "signature": ".abs {x}",
+  "snippet": ".abs {${1:-3}}",
+  "summary": "Absolute value."
+ },
+ {
+  "block": false,
+  "category": "math",
+  "name": "round",
+  "signature": ".round {x}",
+  "snippet": ".round {${1:2.5}}",
+  "summary": "Rounds to the nearest integer."
+ },
+ {
+  "block": false,
+  "category": "math",
+  "name": "floor",
+  "signature": ".floor {x}",
+  "snippet": ".floor {${1:2.7}}",
+  "summary": "Rounds down."
+ },
+ {
+  "block": false,
+  "category": "math",
+  "name": "ceil",
+  "signature": ".ceil {x}",
+  "snippet": ".ceil {${1:2.1}}",
+  "summary": "Rounds up."
+ },
+ {
+  "block": false,
+  "category": "math",
+  "name": "truncate",
+  "signature": ".truncate {x} {decimals}",
+  "snippet": ".truncate {${1:3.14159}} {${2:2}}",
+  "summary": "Keeps a number of decimal places."
+ },
+ {
+  "block": false,
+  "category": "math",
+  "name": "pi",
+  "signature": ".pi",
+  "snippet": ".pi",
+  "summary": "The constant π."
+ },
+ {
+  "block": false,
+  "category": "math",
+  "name": "sin",
+  "signature": ".sin {radians}",
+  "snippet": ".sin {${1:0}}",
+  "summary": "Sine."
+ },
+ {
+  "block": false,
+  "category": "math",
+  "name": "cos",
+  "signature": ".cos {radians}",
+  "snippet": ".cos {${1:0}}",
+  "summary": "Cosine."
+ },
+ {
+  "block": false,
+  "category": "math",
+  "name": "tan",
+  "signature": ".tan {radians}",
+  "snippet": ".tan {${1:0}}",
+  "summary": "Tangent."
+ },
+ {
+  "block": false,
+  "category": "math",
+  "name": "logn",
+  "signature": ".logn {x}",
+  "snippet": ".logn {${1:10}}",
+  "summary": "Natural logarithm."
+ },
+ {
+  "block": false,
+  "category": "math",
+  "name": "log",
+  "signature": ".log {x} base:{10}",
+  "snippet": ".log {${1:100}}",
+  "summary": "Logarithm in a base (10 by default)."
+ },
+ {
+  "block": false,
+  "category": "math",
+  "name": "min",
+  "signature": ".min {a} {b} ...",
+  "snippet": ".min {${1:1}} {${2:2}}",
+  "summary": "Smallest number."
+ },
+ {
+  "block": false,
+  "category": "math",
+  "name": "max",
+  "signature": ".max {a} {b} ...",
+  "snippet": ".max {${1:1}} {${2:2}}",
+  "summary": "Largest number."
+ },
+ {
+  "block": false,
+  "category": "math",
+  "name": "iseven",
+  "signature": ".iseven {x}",
+  "snippet": ".iseven {${1:4}}",
+  "summary": "Whether a number is even."
+ },
+ {
+  "block": false,
+  "category": "math",
+  "name": "isodd",
+  "signature": ".isodd {x}",
+  "snippet": ".isodd {${1:3}}",
+  "summary": "Whether a number is odd."
+ },
+ {
+  "block": false,
+  "category": "math",
+  "name": "equals",
+  "signature": ".equals {a} {b}",
+  "snippet": ".equals {${1:a}} {${2:b}}",
+  "summary": "Whether two values are equal."
+ },
+ {
+  "block": false,
+  "category": "math",
+  "name": "isgreater",
+  "signature": ".isgreater {a} {b}",
+  "snippet": ".isgreater {${1:2}} {${2:1}}",
+  "summary": "Whether a > b."
+ },
+ {
+  "block": false,
+  "category": "math",
+  "name": "islower",
+  "signature": ".islower {a} {b}",
+  "snippet": ".islower {${1:1}} {${2:2}}",
+  "summary": "Whether a < b."
+ },
+ {
+  "block": false,
+  "category": "math",
+  "name": "not",
+  "signature": ".not {condition}",
+  "snippet": ".not {${1:true}}",
+  "summary": "Negates a condition."
+ },
+ {
+  "block": false,
+  "category": "math",
+  "name": "and",
+  "signature": ".and {a} {b}",
+  "snippet": ".and {${1:true}} {${2:false}}",
+  "summary": "True when both are true."
+ },
+ {
+  "block": false,
+  "category": "math",
+  "name": "or",
+  "signature": ".or {a} {b}",
+  "snippet": ".or {${1:true}} {${2:false}}",
+  "summary": "True when either is true."
+ }
+]

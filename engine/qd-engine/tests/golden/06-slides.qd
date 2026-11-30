@@ -1,0 +1,17 @@
+.doctype {slides}
+
+# Title slide
+
+Welcome.
+
+## Second
+
+.fragment
+    Appears later.
+
+.speakernote
+    Say hello.
+
+## Third
+
+.include {chapter.qd}

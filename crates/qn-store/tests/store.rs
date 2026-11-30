@@ -1,0 +1,266 @@
+use qn_crypto::Key32;
+use qn_store::*;
+
+fn note(id: &str, folder: Option<&str>, updated: i64) -> NoteRow {
+    NoteRow {
+        id: id.into(),
+        folder_id: folder.map(Into::into),
+        kind: NoteKind::Doc,
+        title: format!("title {id}"),
+        excerpt: String::new(),
+        pinned: false,
+        created_at: 1,
+        updated_at: updated,
+        trashed_at: None,
+        key_version: 1,
+    }
+}
+
+fn mem() -> Store {
+    Store::open_in_memory(&Key32::random().unwrap()).unwrap()
+}
+
+#[test]
+fn file_on_disk_is_encrypted_and_needs_the_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("vault.db");
+    let key = Key32::random().unwrap();
+    {
+        let s = Store::open(&path, &key).unwrap();
+        s.put_note(&note("n1", None, 1)).unwrap();
+        s.index_text("n1", "Segredo", "PALAVRA-UNICA-QUE-NAO-PODE-VAZAR")
+            .unwrap();
+    }
+    let raw = std::fs::read(&path).unwrap();
+    let needle = b"PALAVRA-UNICA";
+    assert!(!raw.windows(needle.len()).any(|w| w == needle));
+    assert!(!raw.starts_with(b"SQLite format 3"));
+
+    assert!(matches!(
+        Store::open(&path, &Key32::random().unwrap()),
+        Err(StoreError::WrongKey)
+    ));
+    let s = Store::open(&path, &key).unwrap();
+    assert_eq!(s.note("n1").unwrap().title, "title n1");
+}
+
+#[test]
+fn listing_orders_pinned_then_recent_and_hides_trash() {
+    let s = mem();
+    s.put_note(&note("old", None, 1)).unwrap();
+    s.put_note(&note("new", None, 5)).unwrap();
+    let mut pinned = note("pin", None, 0);
+    pinned.pinned = true;
+    s.put_note(&pinned).unwrap();
+    let mut gone = note("gone", None, 9);
+    gone.trashed_at = Some(10);
+    s.put_note(&gone).unwrap();
+    let ids: Vec<_> = s.notes(None).unwrap().into_iter().map(|n| n.id).collect();
+    assert_eq!(ids, ["pin", "new", "old"]);
+    assert_eq!(s.trashed().unwrap()[0].id, "gone");
+    s.purge_note("gone").unwrap();
+    assert!(s.trashed().unwrap().is_empty());
+}
+
+#[test]
+fn deleting_a_folder_never_loses_notes() {
+    let s = mem();
+    let f = |id: &str, parent: Option<&str>| Folder {
+        id: id.into(),
+        parent_id: parent.map(Into::into),
+        name: id.into(),
+        sort: 0,
+    };
+    s.put_folder(&f("work", None)).unwrap();
+    s.put_folder(&f("proj", Some("work"))).unwrap();
+    s.put_note(&note("n1", Some("work"), 1)).unwrap();
+    s.put_note(&note("n2", Some("proj"), 1)).unwrap();
+    s.delete_folder("work").unwrap();
+    assert_eq!(s.note("n1").unwrap().folder_id, None);
+    assert_eq!(s.note("n2").unwrap().folder_id.as_deref(), Some("proj"));
+    let proj = s
+        .folders()
+        .unwrap()
+        .into_iter()
+        .find(|x| x.id == "proj")
+        .unwrap();
+    assert_eq!(proj.parent_id, None);
+    assert_eq!(s.notes(Some("")).unwrap().len(), 1);
+    assert!(matches!(
+        s.delete_folder("nope"),
+        Err(StoreError::NotFound(_))
+    ));
+}
+
+#[test]
+fn compaction_keeps_unsynced_updates() {
+    let s = mem();
+    s.put_note(&note("n", None, 1)).unwrap();
+    let a = s.append_update("n", b"a", false, None).unwrap().unwrap();
+    let b = s.append_update("n", b"b", false, None).unwrap().unwrap();
+    s.mark_synced(&[a]).unwrap();
+    s.compact("n", b"snap", b).unwrap();
+    assert_eq!(s.snapshot("n").unwrap().as_deref(), Some(&b"snap"[..]));
+    let left: Vec<_> = s
+        .updates("n")
+        .unwrap()
+        .into_iter()
+        .map(|u| u.data)
+        .collect();
+    assert_eq!(left, [b"b".to_vec()]);
+    assert_eq!(s.unsynced(100).unwrap().len(), 1);
+}
+
+#[test]
+fn received_updates_are_stored_once_and_pushes_are_marked_by_id() {
+    let s = mem();
+    s.put_note(&note("n", None, 1)).unwrap();
+    let id = [9u8; 16];
+    assert!(
+        s.append_update("n", b"x", true, Some(id))
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        s.append_update("n", b"x", true, Some(id))
+            .unwrap()
+            .is_none()
+    );
+    s.append_update("n", b"local", false, None).unwrap();
+    let pending = s.unsynced(100).unwrap();
+    assert_eq!(pending.len(), 1);
+    let local_id = pending[0].1.update_id.unwrap();
+    s.mark_pushed(&local_id).unwrap();
+    assert!(s.unsynced(100).unwrap().is_empty());
+
+    assert!(s.append_manifest_update(b"m1", false, &[1; 16]).unwrap());
+    assert!(!s.append_manifest_update(b"m1", false, &[1; 16]).unwrap());
+    assert_eq!(s.unsynced_manifest(10).unwrap().len(), 1);
+    s.mark_pushed(&[1; 16]).unwrap();
+    assert!(s.unsynced_manifest(10).unwrap().is_empty());
+    s.compact_manifest(b"snap", 99).unwrap();
+    assert!(s.manifest_updates().unwrap().is_empty());
+    assert_eq!(
+        s.meta("manifest_snapshot").unwrap().as_deref(),
+        Some(&b"snap"[..])
+    );
+}
+
+#[test]
+fn cursors_only_move_forward() {
+    let s = mem();
+    let doc = [3u8; 16];
+    assert_eq!(s.cursor(&doc).unwrap(), 0);
+    s.advance_cursor(&doc, 5).unwrap();
+    s.advance_cursor(&doc, 2).unwrap();
+    assert_eq!(s.cursor(&doc).unwrap(), 5);
+}
+
+#[test]
+fn shares_members_and_inbox() {
+    let s = mem();
+    s.put_note(&note("n", None, 1)).unwrap();
+    s.set_note_owner("n", &[4; 16]).unwrap();
+    assert_eq!(s.note_owner("n").unwrap(), Some([4; 16]));
+    assert_eq!(
+        s.shared_notes().unwrap(),
+        vec![("n".to_string(), [4u8; 16])]
+    );
+    s.add_member("n", &[5; 16], "qn1:abc").unwrap();
+    assert_eq!(
+        s.members("n").unwrap(),
+        vec![([5u8; 16], "qn1:abc".to_string())]
+    );
+    s.remove_member("n", &[5; 16]).unwrap();
+    assert!(s.members("n").unwrap().is_empty());
+
+    assert!(s.put_incoming_share(7, &[6; 16], b"sealed", 10).unwrap());
+    assert!(!s.put_incoming_share(7, &[6; 16], b"sealed", 11).unwrap());
+    s.answer_incoming_share(7, "accept").unwrap();
+    let inbox = s.incoming_shares().unwrap();
+    assert_eq!(inbox.len(), 1);
+    assert_eq!(inbox[0].answer.as_deref(), Some("accept"));
+    s.drop_incoming_share(7).unwrap();
+    assert!(s.incoming_shares().unwrap().is_empty());
+    assert!(s.answer_incoming_share(7, "decline").is_err());
+
+    // Purging a note drops what hangs off it.
+    s.purge_note("n").unwrap();
+    assert!(s.shared_notes().unwrap().is_empty());
+}
+
+#[test]
+fn version_one_databases_migrate() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("v1.db");
+    let key = Key32::random().unwrap();
+    {
+        // Build a v1 database by hand: schema 1 only, one old update.
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        let hex: String = key.expose().iter().map(|b| format!("{b:02x}")).collect();
+        conn.execute_batch(&format!("PRAGMA key = \"x'{hex}'\";"))
+            .unwrap();
+        conn.execute_batch(
+            "CREATE TABLE notes (id TEXT PRIMARY KEY, folder_id TEXT, kind TEXT NOT NULL DEFAULT 'doc', title TEXT NOT NULL DEFAULT '', excerpt TEXT NOT NULL DEFAULT '', pinned INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, trashed_at INTEGER, key_version INTEGER NOT NULL DEFAULT 1);
+             CREATE TABLE note_updates (seq INTEGER PRIMARY KEY AUTOINCREMENT, note_id TEXT NOT NULL, data BLOB NOT NULL, synced INTEGER NOT NULL DEFAULT 0);
+             INSERT INTO notes (id, created_at, updated_at) VALUES ('n', 1, 1);
+             INSERT INTO note_updates (note_id, data) VALUES ('n', x'01');
+             PRAGMA user_version = 1;",
+        )
+        .unwrap();
+    }
+    let s = Store::open(&path, &key).unwrap();
+    let pending = s.unsynced(10).unwrap();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].1.update_id, None);
+    let id = s.ensure_update_id(pending[0].1.seq).unwrap();
+    assert_eq!(s.ensure_update_id(pending[0].1.seq).unwrap(), id);
+}
+
+#[test]
+fn search_finds_prefixes_and_ignores_accents_and_trash() {
+    let s = mem();
+    s.put_note(&note("a", None, 1)).unwrap();
+    s.put_note(&note("b", None, 1)).unwrap();
+    s.index_text("a", "Reunião", "Pauta da reunião sobre o Quark")
+        .unwrap();
+    s.index_text("b", "Lista", "pão, café").unwrap();
+    assert_eq!(s.search("quar", 10).unwrap()[0].0, "a");
+    assert_eq!(s.search("reuniao", 10).unwrap()[0].0, "a");
+    assert_eq!(s.search("cafe", 10).unwrap()[0].0, "b");
+    assert!(
+        s.search("\"); DROP TABLE notes; --", 10)
+            .unwrap()
+            .is_empty()
+    );
+    let mut trashed = note("b", None, 1);
+    trashed.trashed_at = Some(2);
+    s.put_note(&trashed).unwrap();
+    assert!(s.search("cafe", 10).unwrap().is_empty());
+}
+
+#[test]
+fn transaction_rolls_back_on_error() {
+    let mut s = mem();
+    let r: Result<()> = s.transaction(|s| {
+        s.put_note(&note("n", None, 1))?;
+        Err(StoreError::NotFound("boom".into()))
+    });
+    assert!(r.is_err());
+    assert!(s.notes(None).unwrap().is_empty());
+}
+
+#[test]
+fn note_keys_and_meta_roundtrip() {
+    let s = mem();
+    s.put_note(&note("n", None, 1)).unwrap();
+    s.put_note_key("n", 1, b"w1").unwrap();
+    s.put_note_key("n", 2, b"w2").unwrap();
+    assert_eq!(
+        s.note_keys("n").unwrap(),
+        vec![(1, b"w1".to_vec()), (2, b"w2".to_vec())]
+    );
+    s.set_meta("k", b"v").unwrap();
+    assert_eq!(s.meta("k").unwrap().as_deref(), Some(&b"v"[..]));
+    assert_eq!(s.meta("missing").unwrap(), None);
+}

@@ -1,0 +1,27 @@
+[package]
+name = "qn-sync-client"
+description = "Quark Notes sync client: keeps a vault in step with a sync server over WebSocket"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+qn-core.workspace = true
+tokio = { version = "1.54.1", features = ["rt", "macros", "net", "sync", "time"] }
+tokio-tungstenite = { version = "0.30.0", features = ["rustls-tls-webpki-roots"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
+getrandom.workspace = true
+thiserror.workspace = true
+tracing = "0.1"
+
+[dev-dependencies]
+qn-sync-server = { path = "../qn-sync-server" }
+qn-crypto = { workspace = true, features = ["insecure-test-params"] }
+axum = "0.8.9"
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "sync", "time"] }
+tempfile.workspace = true
+
+[lints]
+workspace = true

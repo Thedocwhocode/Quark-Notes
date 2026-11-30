@@ -1,0 +1,271 @@
+//! Tauri shell: wires the window's `invoke` calls to [`backend::Backend`].
+//! Blocking work (key derivation, SQLite, the engine) runs off the UI thread.
+
+pub mod backend;
+pub mod sync;
+
+use std::sync::Arc;
+
+use backend::{Backend, CanvasElement, CmdResult, FolderDto};
+use qn_core::{KdfParams, NoteContent, NoteSummary, SearchHit, TextEdit};
+use qn_engine_client::{EngineClient, FunctionInfo, Rendered};
+use sync::{IncomingShareDto, MemberDto, SyncInfo};
+use tauri::{Emitter, Manager, State};
+
+type B<'a> = State<'a, Arc<Backend>>;
+
+/// Runs `f` on the blocking pool with a clone of the backend.
+async fn blocking<T: Send + 'static>(
+    b: &B<'_>,
+    f: impl FnOnce(&Arc<Backend>) -> CmdResult<T> + Send + 'static,
+) -> CmdResult<T> {
+    let backend = Arc::clone(b.inner());
+    tauri::async_runtime::spawn_blocking(move || f(&backend))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn vault_status(b: B<'_>) -> CmdResult<&'static str> {
+    blocking(&b, |b| Ok(b.status())).await
+}
+#[tauri::command]
+async fn vault_create(b: B<'_>, password: String) -> CmdResult<Vec<String>> {
+    blocking(&b, move |b| b.create(&password)).await
+}
+#[tauri::command]
+async fn vault_unlock(b: B<'_>, password: String) -> CmdResult<()> {
+    blocking(&b, move |b| b.unlock(&password)).await
+}
+#[tauri::command]
+async fn vault_recover(b: B<'_>, phrase: String, new_password: String) -> CmdResult<()> {
+    blocking(&b, move |b| b.recover(&phrase, &new_password)).await
+}
+#[tauri::command]
+async fn vault_lock(b: B<'_>) -> CmdResult<()> {
+    blocking(&b, |b| {
+        b.lock();
+        Ok(())
+    })
+    .await
+}
+#[tauri::command]
+async fn change_password(b: B<'_>, new_password: String) -> CmdResult<()> {
+    blocking(&b, move |b| b.change_password(&new_password)).await
+}
+#[tauri::command]
+async fn identity_fingerprint(b: B<'_>) -> CmdResult<String> {
+    blocking(&b, |b| b.fingerprint()).await
+}
+#[tauri::command]
+async fn folders_list(b: B<'_>) -> CmdResult<Vec<FolderDto>> {
+    blocking(&b, |b| b.folders()).await
+}
+#[tauri::command]
+async fn folder_create(b: B<'_>, name: String, parent_id: Option<String>) -> CmdResult<FolderDto> {
+    blocking(&b, move |b| b.create_folder(&name, parent_id.as_deref())).await
+}
+#[tauri::command]
+async fn folder_rename(b: B<'_>, id: String, name: String) -> CmdResult<FolderDto> {
+    blocking(&b, move |b| b.rename_folder(&id, &name)).await
+}
+#[tauri::command]
+async fn folder_move(b: B<'_>, id: String, parent_id: Option<String>) -> CmdResult<FolderDto> {
+    blocking(&b, move |b| b.move_folder(&id, parent_id.as_deref())).await
+}
+#[tauri::command]
+async fn folder_delete(b: B<'_>, id: String) -> CmdResult<()> {
+    blocking(&b, move |b| b.delete_folder(&id)).await
+}
+#[tauri::command]
+async fn notes_list(b: B<'_>, folder: Option<String>) -> CmdResult<Vec<NoteSummary>> {
+    blocking(&b, move |b| b.notes(folder.as_deref())).await
+}
+#[tauri::command]
+async fn notes_trashed(b: B<'_>) -> CmdResult<Vec<NoteSummary>> {
+    blocking(&b, |b| b.trashed()).await
+}
+#[tauri::command]
+async fn note_create(b: B<'_>, folder_id: Option<String>, kind: String) -> CmdResult<NoteSummary> {
+    blocking(&b, move |b| b.create_note(folder_id.as_deref(), &kind)).await
+}
+#[tauri::command]
+async fn note_read(b: B<'_>, id: String) -> CmdResult<NoteContent> {
+    blocking(&b, move |b| b.read_note(&id)).await
+}
+#[tauri::command]
+async fn note_edit(
+    b: B<'_>,
+    id: String,
+    base: String,
+    edits: Vec<TextEdit>,
+) -> CmdResult<backend::Edited> {
+    blocking(&b, move |b| b.edit_note_at(&id, &base, &edits)).await
+}
+#[tauri::command]
+async fn note_set_text(b: B<'_>, id: String, text: String) -> CmdResult<NoteSummary> {
+    blocking(&b, move |b| b.set_note_text(&id, &text)).await
+}
+#[tauri::command]
+async fn note_move(b: B<'_>, id: String, folder_id: Option<String>) -> CmdResult<NoteSummary> {
+    blocking(&b, move |b| b.move_note(&id, folder_id.as_deref())).await
+}
+#[tauri::command]
+async fn note_pin(b: B<'_>, id: String, pinned: bool) -> CmdResult<NoteSummary> {
+    blocking(&b, move |b| b.pin_note(&id, pinned)).await
+}
+#[tauri::command]
+async fn note_trash(b: B<'_>, id: String) -> CmdResult<NoteSummary> {
+    blocking(&b, move |b| b.trash_note(&id)).await
+}
+#[tauri::command]
+async fn note_restore(b: B<'_>, id: String) -> CmdResult<NoteSummary> {
+    blocking(&b, move |b| b.restore_note(&id)).await
+}
+#[tauri::command]
+async fn note_purge(b: B<'_>, id: String) -> CmdResult<()> {
+    blocking(&b, move |b| b.purge_note(&id)).await
+}
+#[tauri::command]
+async fn search(b: B<'_>, query: String) -> CmdResult<Vec<SearchHit>> {
+    blocking(&b, move |b| b.search(&query)).await
+}
+#[tauri::command]
+async fn canvas_elements(b: B<'_>, id: String) -> CmdResult<Vec<CanvasElement>> {
+    blocking(&b, move |b| b.canvas_elements(&id)).await
+}
+#[tauri::command]
+async fn canvas_put(
+    b: B<'_>,
+    id: String,
+    element_id: String,
+    json: String,
+) -> CmdResult<NoteSummary> {
+    blocking(&b, move |b| b.canvas_put(&id, &element_id, &json)).await
+}
+#[tauri::command]
+async fn canvas_remove(b: B<'_>, id: String, element_id: String) -> CmdResult<NoteSummary> {
+    blocking(&b, move |b| b.canvas_remove(&id, &element_id)).await
+}
+#[tauri::command]
+async fn canvas_apply(
+    b: B<'_>,
+    id: String,
+    puts: Vec<CanvasElement>,
+    removes: Vec<String>,
+) -> CmdResult<NoteSummary> {
+    blocking(&b, move |b| b.canvas_apply(&id, puts, removes)).await
+}
+#[tauri::command]
+async fn sync_info(b: B<'_>) -> CmdResult<SyncInfo> {
+    blocking(&b, |b| b.sync_info()).await
+}
+#[tauri::command]
+async fn sync_enable(b: B<'_>, server: String) -> CmdResult<SyncInfo> {
+    blocking(&b, move |b| b.sync_enable(&server)).await
+}
+#[tauri::command]
+async fn sync_disable(b: B<'_>) -> CmdResult<SyncInfo> {
+    blocking(&b, |b| b.sync_disable()).await
+}
+#[tauri::command]
+async fn note_share(b: B<'_>, id: String, code: String) -> CmdResult<Vec<MemberDto>> {
+    b.share_note(&id, &code).await
+}
+#[tauri::command]
+async fn note_unshare(b: B<'_>, id: String, code: String) -> CmdResult<Vec<MemberDto>> {
+    b.unshare_note(&id, &code).await
+}
+#[tauri::command]
+async fn note_members(b: B<'_>, id: String) -> CmdResult<Vec<MemberDto>> {
+    blocking(&b, move |b| b.members(&id)).await
+}
+#[tauri::command]
+async fn shares_incoming(b: B<'_>) -> CmdResult<Vec<IncomingShareDto>> {
+    blocking(&b, |b| b.incoming_shares()).await
+}
+#[tauri::command]
+async fn share_accept(b: B<'_>, id: u64) -> CmdResult<String> {
+    blocking(&b, move |b| b.accept_share(id)).await
+}
+#[tauri::command]
+async fn share_decline(b: B<'_>, id: u64) -> CmdResult<()> {
+    blocking(&b, move |b| b.decline_share(id)).await
+}
+#[tauri::command]
+async fn vault_link(b: B<'_>, server: String, phrase: String, password: String) -> CmdResult<()> {
+    let backend = Arc::clone(b.inner());
+    backend.link_device(&server, &phrase, &password).await
+}
+#[tauri::command]
+async fn engine_functions(b: B<'_>) -> CmdResult<Vec<FunctionInfo>> {
+    blocking(&b, |b| b.functions()).await
+}
+#[tauri::command]
+async fn engine_render(b: B<'_>, source: String, doctype: Option<String>) -> CmdResult<Rendered> {
+    blocking(&b, move |b| b.render(source, doctype)).await
+}
+
+/// Starts the app. The vault lives in the OS data folder unless
+/// `QUARK_NOTES_DIR` points elsewhere (useful for development).
+pub fn run() {
+    tauri::Builder::default()
+        .setup(|app| {
+            let dir = match std::env::var_os("QUARK_NOTES_DIR") {
+                Some(d) => d.into(),
+                None => app.path().app_data_dir()?.join("vault"),
+            };
+            let engine = EngineClient::new(backend::engine_path());
+            let backend = Arc::new(Backend::new(dir, engine, KdfParams::default()));
+            let handle = app.handle().clone();
+            backend.set_notifier(move |e| {
+                let _ = handle.emit("sync", e);
+            });
+            app.manage(backend);
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            vault_status,
+            vault_create,
+            vault_unlock,
+            vault_recover,
+            vault_lock,
+            change_password,
+            identity_fingerprint,
+            folders_list,
+            folder_create,
+            folder_rename,
+            folder_move,
+            folder_delete,
+            notes_list,
+            notes_trashed,
+            note_create,
+            note_read,
+            note_edit,
+            note_set_text,
+            note_move,
+            note_pin,
+            note_trash,
+            note_restore,
+            note_purge,
+            search,
+            canvas_elements,
+            canvas_put,
+            canvas_remove,
+            canvas_apply,
+            engine_functions,
+            engine_render,
+            sync_info,
+            sync_enable,
+            sync_disable,
+            note_share,
+            note_unshare,
+            note_members,
+            shares_incoming,
+            share_accept,
+            share_decline,
+            vault_link,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running Quark Notes");
+}

@@ -1,0 +1,53 @@
+<article class="qd-doc qd-doctype-plain">
+<p data-src="0-58">&lt;script&gt;alert(1)&lt;/script&gt; and &lt;img src=x onerror=alert(1)&gt;</p>
+<p data-src="60-142">
+<a class="qd-unsafe-link">click</a> <a href="https://example.com">ok</a> <a class="qd-unsafe-link">data</a>
+</p>
+<p data-src="144-207">
+<span class="qd-unsafe-image">bad</span> <img src="data:image/png;base64,AAAA" alt="tiny" loading="lazy">
+</p>
+<div class="qd-container" data-src="209-282">
+<p>Styles are filtered.</p>
+</div>
+<p data-src="284-328">
+<span class="qd-text">x</span>
+</p>
+<p data-src="330-348">
+<span class="qd-error">.theme: &#39;../../etc&#39; is not a theme name</span>
+</p>
+<pre class="qd-code" data-lang="jsscript" data-src="350-407">
+<code class="language-jsscript">&lt;/code&gt;&lt;script&gt;alert(3)&lt;/script&gt;</code>
+</pre>
+<p data-src="409-431">
+<span class="qd-error">.include: file &#39;/etc/passwd&#39; is not part of this document</span>
+</p>
+<p data-src="433-455">
+<span class="qd-error">.repeat: times must be between 0 and 10000</span>
+</p>
+<p data-src="457-499">Math with tags <span class="qd-math" data-tex="&lt;b&gt;x&lt;/b&gt;">&lt;b&gt;x&lt;/b&gt;</span> stays escaped.</p>
+</article>
+/* css */
+
+/* outline */
+[]
+/* diagnostics */
+[
+  {
+    "severity": "error",
+    "message": ".theme: '../../etc' is not a theme name",
+    "start": 330,
+    "end": 348
+  },
+  {
+    "severity": "error",
+    "message": ".include: file '/etc/passwd' is not part of this document",
+    "start": 409,
+    "end": 431
+  },
+  {
+    "severity": "error",
+    "message": ".repeat: times must be between 0 and 10000",
+    "start": 433,
+    "end": 455
+  }
+]

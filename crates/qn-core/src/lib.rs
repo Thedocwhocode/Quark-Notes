@@ -1,0 +1,34 @@
+//! Quark Notes domain logic.
+//!
+//! A [`Workspace`] is one unlocked vault on this device: the key tree, the
+//! encrypted database and the notes as Loro CRDT documents. Every edit is
+//! stored as a small CRDT update, so two devices (or two people) can edit
+//! the same note offline and merge later without conflicts.
+
+mod doc;
+mod error;
+mod manifest;
+mod sync;
+mod workspace;
+
+pub use doc::{NoteDoc, TextEdit};
+pub use error::{CoreError, Result};
+pub use qn_crypto::{KdfParams, PublicIdentity, RecoveryPhrase};
+pub use qn_store::{Folder, NoteKind};
+pub use qn_sync_proto as proto;
+pub use sync::{
+    IncomingShare, Member, SyncChanges, SyncConfig, SyncSession, check_server_url,
+    parse_share_code, share_code,
+};
+pub use workspace::{NoteContent, NoteSummary, SearchHit, Workspace};
+
+pub(crate) fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+pub(crate) fn new_id() -> String {
+    uuid::Uuid::now_v7().to_string()
+}

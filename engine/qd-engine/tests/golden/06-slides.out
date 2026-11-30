@@ -1,0 +1,53 @@
+<article class="qd-doc qd-doctype-slides">
+<section class="qd-slide">
+<h1 id="title-slide" data-src="19-32">Title slide</h1>
+<p data-src="34-42">Welcome.</p>
+</section>
+<section class="qd-slide">
+<h2 id="second" data-src="44-53">Second</h2>
+<div class="qd-fragment qd-fragment-show" data-src="55-83">
+<p>Appears later.</p>
+</div>
+<aside class="qd-speaker-notes" data-src="85-112">
+<p>Say hello.</p>
+</aside>
+</section>
+<section class="qd-slide">
+<h2 id="third" data-src="114-122">Third</h2>
+</section>
+<section class="qd-slide">
+<h2 id="included-chapter">Included chapter</h2>
+<p>Text from another file with 2.</p>
+</section>
+</article>
+/* css */
+
+/* outline */
+[
+  {
+    "level": 1,
+    "number": null,
+    "text": "Title slide",
+    "id": "title-slide",
+    "start": 19,
+    "end": 32
+  },
+  {
+    "level": 2,
+    "number": null,
+    "text": "Second",
+    "id": "second",
+    "start": 44,
+    "end": 53
+  },
+  {
+    "level": 2,
+    "number": null,
+    "text": "Third",
+    "id": "third",
+    "start": 114,
+    "end": 122
+  }
+]
+/* diagnostics */
+[]

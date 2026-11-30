@@ -1,0 +1,26 @@
+<article class="qd-doc qd-doctype-plain">
+<p data-src="0-79">As shown by <a class="qd-cite" href="#bib-knuth84">[1]</a> and <a class="qd-cite" href="#bib-lamport94">[2, 1]</a>, also <a class="qd-cite" href="#bib-ghost">[?]</a>.</p>
+<section class="qd-bibliography">
+<div class="qd-bib-title">Works cited</div>
+<ol class="qd-bib-list">
+<li class="qd-bib-entry" id="bib-knuth84">
+<span class="qd-bib-label">[1]</span> Donald E. Knuth. <em>Literate Programming</em>. The Computer Journal, 1984. <a href="https://doi.org/10.1093/comjnl/27.2.97">doi:10.1093/comjnl/27.2.97</a>
+</li>
+<li class="qd-bib-entry" id="bib-lamport94">
+<span class="qd-bib-label">[2]</span> Leslie Lamport. <em>LaTeX: A Document Preparation System</em>. Addison-Wesley, 1994. </li>
+</ol>
+</section>
+</article>
+/* css */
+
+/* outline */
+[]
+/* diagnostics */
+[
+  {
+    "severity": "warning",
+    "message": "citation of unknown key 'ghost'",
+    "start": 0,
+    "end": 0
+  }
+]

@@ -1,0 +1,563 @@
+//! One WebSocket connection, from challenge to close.
+//!
+//! The flow is a doorman followed by a mail room: before login the
+//! connection may only fetch a header (to link a device), answer the
+//! challenge, or ping. After login it can subscribe to documents it owns or
+//! was granted, push updates, manage members and pass share envelopes.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::extract::ws::{Message, WebSocket};
+use ed25519_dalek::{Signature, VerifyingKey};
+use futures_util::{SinkExt, StreamExt};
+use qn_sync_proto::{
+    AccountId, Auth, ClientMsg, DocId, ErrorCode, Fixed, Item, MAX_SMALL_BLOB, MAX_UPDATE,
+    PROTOCOL_VERSION, ServerMsg, Sub, account_id, auth_transcript, decode, device_cert_bytes,
+    doc_id, encode,
+};
+use serde_bytes::ByteBuf;
+use tokio::sync::{broadcast, mpsc};
+use tokio::task::JoinHandle;
+
+use crate::Shared;
+use crate::hub::Live;
+use crate::repo::{Access, DeviceId, Repo, RepoError};
+
+/// A client that says nothing for this long is gone (clients ping every 30 s).
+const IDLE: Duration = Duration::from_secs(90);
+const PAGE: u32 = 500;
+const MAX_SUBSCRIPTIONS: usize = 10_000;
+const MAX_HEADER_FETCHES: u32 = 3;
+const MAX_PENDING_ENVELOPES: usize = 1_000;
+const MAX_STRIKES: u32 = 5;
+
+enum Out {
+    Msg(ServerMsg),
+    Close,
+}
+
+type Tx = mpsc::Sender<Out>;
+
+enum Phase {
+    Fresh {
+        nonce: [u8; 32],
+    },
+    Ready {
+        account: AccountId,
+        device: DeviceId,
+    },
+}
+
+/// Ends the connection (the client reconnects and catches up).
+struct Fatal;
+
+impl From<RepoError> for Fatal {
+    fn from(e: RepoError) -> Self {
+        tracing::error!("repository error: {e}");
+        Fatal
+    }
+}
+
+struct Conn<R: Repo> {
+    shared: Arc<Shared<R>>,
+    tx: Tx,
+    phase: Phase,
+    forwarders: HashMap<DocId, JoinHandle<()>>,
+    inbox: Option<JoinHandle<()>>,
+    header_fetches: u32,
+    strikes: u32,
+}
+
+pub(crate) async fn run<R: Repo>(socket: WebSocket, shared: Arc<Shared<R>>) {
+    let (mut sink, mut stream) = socket.split();
+    let (tx, mut rx) = mpsc::channel::<Out>(1024);
+
+    let writer = tokio::spawn(async move {
+        while let Some(out) = rx.recv().await {
+            match out {
+                Out::Msg(m) => {
+                    let Ok(bytes) = encode(&m) else { break };
+                    if sink.send(Message::Binary(bytes.into())).await.is_err() {
+                        break;
+                    }
+                }
+                Out::Close => break,
+            }
+        }
+        let _ = sink.close().await;
+    });
+
+    let mut nonce = [0u8; 32];
+    if getrandom::fill(&mut nonce).is_err() {
+        return;
+    }
+    let mut conn = Conn {
+        shared: shared.clone(),
+        tx: tx.clone(),
+        phase: Phase::Fresh { nonce },
+        forwarders: HashMap::new(),
+        inbox: None,
+        header_fetches: 0,
+        strikes: 0,
+    };
+    let hello = ServerMsg::Challenge {
+        protocol: PROTOCOL_VERSION,
+        server_name: shared.name.clone(),
+        nonce: Fixed(nonce),
+    };
+    if tx.send(Out::Msg(hello)).await.is_ok() {
+        loop {
+            let frame = match tokio::time::timeout(IDLE, stream.next()).await {
+                Ok(Some(Ok(f))) => f,
+                _ => break,
+            };
+            let bytes = match frame {
+                Message::Binary(b) => b,
+                Message::Close(_) => break,
+                Message::Ping(_) | Message::Pong(_) => continue,
+                Message::Text(_) => {
+                    conn.error(ErrorCode::BadRequest, "binary frames only", None)
+                        .await;
+                    break;
+                }
+            };
+            let msg = match decode::<ClientMsg>(&bytes) {
+                Ok(m) => m,
+                Err(e) => {
+                    conn.error(ErrorCode::BadRequest, &e.to_string(), None)
+                        .await;
+                    break;
+                }
+            };
+            if conn.handle(msg).await.is_err() || conn.strikes >= MAX_STRIKES {
+                break;
+            }
+        }
+    }
+    for (_, h) in conn.forwarders.drain() {
+        h.abort();
+    }
+    if let Some(h) = conn.inbox.take() {
+        h.abort();
+    }
+    let _ = tx.send(Out::Close).await;
+    drop(tx);
+    drop(conn);
+    let _ = writer.await;
+    shared.hub.sweep();
+}
+
+impl<R: Repo> Conn<R> {
+    async fn send(&self, m: ServerMsg) -> Result<(), Fatal> {
+        self.tx.send(Out::Msg(m)).await.map_err(|_| Fatal)
+    }
+
+    async fn error(&mut self, code: ErrorCode, message: &str, doc: Option<DocId>) {
+        self.strikes += 1;
+        let _ = self
+            .send(ServerMsg::Error {
+                code,
+                message: message.into(),
+                doc,
+            })
+            .await;
+    }
+
+    async fn handle(&mut self, msg: ClientMsg) -> Result<(), Fatal> {
+        match msg {
+            ClientMsg::Ping => self.send(ServerMsg::Pong).await,
+            ClientMsg::FetchHeader { lookup } => {
+                self.header_fetches += 1;
+                if self.header_fetches > MAX_HEADER_FETCHES {
+                    self.error(ErrorCode::Forbidden, "too many header requests", None)
+                        .await;
+                    return Err(Fatal);
+                }
+                let blob = self.shared.repo.header(lookup).await?;
+                self.send(ServerMsg::Header {
+                    blob: blob.map(ByteBuf::from),
+                })
+                .await
+            }
+            ClientMsg::Auth(auth) => self.auth(auth).await,
+            other => {
+                let Phase::Ready { account, device } = self.phase else {
+                    self.error(ErrorCode::Unauthenticated, "log in first", None)
+                        .await;
+                    return Ok(());
+                };
+                self.authed(account, device, other).await
+            }
+        }
+    }
+
+    async fn auth(&mut self, a: Auth) -> Result<(), Fatal> {
+        let Phase::Fresh { nonce } = self.phase else {
+            self.error(ErrorCode::BadRequest, "already logged in", None)
+                .await;
+            return Ok(());
+        };
+        let account = account_id(&a.identity_x25519.0, &a.identity_ed25519.0);
+        let verified = (|| {
+            let id_key = VerifyingKey::from_bytes(&a.identity_ed25519.0).ok()?;
+            id_key
+                .verify_strict(
+                    &device_cert_bytes(&account, &a.device.0),
+                    &Signature::from_bytes(&a.cert.0),
+                )
+                .ok()?;
+            let dev_key = VerifyingKey::from_bytes(&a.device.0).ok()?;
+            let transcript = auth_transcript(
+                &self.shared.name,
+                &nonce,
+                &a.client_nonce.0,
+                &account,
+                &a.device.0,
+            );
+            dev_key
+                .verify_strict(&transcript, &Signature::from_bytes(&a.signature.0))
+                .ok()
+        })();
+        if verified.is_none() {
+            self.error(ErrorCode::AuthFailed, "signature check failed", None)
+                .await;
+            return Err(Fatal);
+        }
+        let mut identity = [0u8; 64];
+        identity[..32].copy_from_slice(&a.identity_x25519.0);
+        identity[32..].copy_from_slice(&a.identity_ed25519.0);
+        let allowed = match self
+            .shared
+            .repo
+            .register_device(account, identity, a.device, a.cert.0)
+            .await
+        {
+            Ok(ok) => ok,
+            Err(RepoError::Conflict(why)) => {
+                self.error(ErrorCode::AuthFailed, why, None).await;
+                return Err(Fatal);
+            }
+            Err(e) => return Err(e.into()),
+        };
+        if !allowed {
+            self.error(ErrorCode::AuthFailed, "this device was revoked", None)
+                .await;
+            return Err(Fatal);
+        }
+        self.phase = Phase::Ready {
+            account,
+            device: a.device,
+        };
+        self.send(ServerMsg::Welcome { account }).await?;
+        // Inbox: subscribe first, then send what is stored, so nothing
+        // that arrives in between is lost (duplicates are harmless).
+        let mut rx = self.shared.hub.inbox(account).subscribe();
+        for e in self.shared.repo.envelopes(account).await? {
+            self.send(ServerMsg::Envelope {
+                id: e.id,
+                from: e.from,
+                payload: ByteBuf::from(e.payload),
+            })
+            .await?;
+        }
+        let tx = self.tx.clone();
+        self.inbox = Some(tokio::spawn(async move {
+            loop {
+                match rx.recv().await {
+                    Ok(e) => {
+                        let m = ServerMsg::Envelope {
+                            id: e.id,
+                            from: e.from,
+                            payload: ByteBuf::from(e.payload),
+                        };
+                        if tx.send(Out::Msg(m)).await.is_err() {
+                            break;
+                        }
+                    }
+                    Err(broadcast::error::RecvError::Lagged(_)) => {
+                        let _ = tx.send(Out::Close).await;
+                        break;
+                    }
+                    Err(broadcast::error::RecvError::Closed) => break,
+                }
+            }
+        }));
+        Ok(())
+    }
+
+    async fn authed(
+        &mut self,
+        account: AccountId,
+        device: DeviceId,
+        msg: ClientMsg,
+    ) -> Result<(), Fatal> {
+        match msg {
+            ClientMsg::PutHeader { lookup, blob } => {
+                if blob.len() > MAX_SMALL_BLOB {
+                    self.error(ErrorCode::TooLarge, "header too large", None)
+                        .await;
+                    return Ok(());
+                }
+                match self
+                    .shared
+                    .repo
+                    .put_header(account, lookup, blob.into_vec())
+                    .await
+                {
+                    Ok(()) => Ok(()),
+                    Err(RepoError::Conflict(why)) => {
+                        self.error(ErrorCode::Forbidden, why, None).await;
+                        Ok(())
+                    }
+                    Err(e) => Err(e.into()),
+                }
+            }
+            ClientMsg::Subscribe { docs } => {
+                if self.forwarders.len() + docs.len() > MAX_SUBSCRIPTIONS {
+                    self.error(ErrorCode::TooLarge, "too many subscriptions", None)
+                        .await;
+                    return Ok(());
+                }
+                for sub in docs {
+                    self.subscribe(account, device, sub).await?;
+                }
+                Ok(())
+            }
+            ClientMsg::Push { doc, update, data } => {
+                if data.len() > MAX_UPDATE {
+                    self.error(ErrorCode::TooLarge, "update too large", Some(doc))
+                        .await;
+                    return Ok(());
+                }
+                if !self.check_access(doc, account, false).await? {
+                    return Ok(());
+                }
+                let hub = self.shared.hub.doc(doc);
+                let appended = {
+                    let _turn = hub.lock.lock().await;
+                    let data = data.into_vec();
+                    let a = self
+                        .shared
+                        .repo
+                        .append(doc, device, update, data.clone())
+                        .await?;
+                    if !a.duplicate {
+                        let _ = hub.tx.send(Live::Update {
+                            seq: a.seq,
+                            device,
+                            data: Arc::new(data),
+                        });
+                    }
+                    a
+                };
+                self.send(ServerMsg::Ack {
+                    doc,
+                    update,
+                    seq: appended.seq,
+                    duplicate: appended.duplicate,
+                })
+                .await
+            }
+            ClientMsg::Grant { doc, member } | ClientMsg::Revoke { doc, member }
+                if member == account =>
+            {
+                self.error(
+                    ErrorCode::BadRequest,
+                    "owners are always members",
+                    Some(doc),
+                )
+                .await;
+                Ok(())
+            }
+            ClientMsg::Grant { doc, member } => {
+                if !self.check_access(doc, account, true).await? {
+                    return Ok(());
+                }
+                if !self.shared.repo.account_exists(member).await? {
+                    self.error(ErrorCode::NotFound, "no such account", Some(doc))
+                        .await;
+                    return Ok(());
+                }
+                self.shared.repo.set_member(doc, member, true).await?;
+                self.send(ServerMsg::Granted { doc, member }).await
+            }
+            ClientMsg::Revoke { doc, member } => {
+                if !self.check_access(doc, account, true).await? {
+                    return Ok(());
+                }
+                self.shared.repo.set_member(doc, member, false).await?;
+                let _ = self.shared.hub.doc(doc).tx.send(Live::Revoked(member));
+                self.send(ServerMsg::Revoked { doc, member }).await
+            }
+            ClientMsg::SendEnvelope { to, payload } => {
+                if payload.len() > MAX_SMALL_BLOB {
+                    self.error(ErrorCode::TooLarge, "envelope too large", None)
+                        .await;
+                    return Ok(());
+                }
+                if !self.shared.repo.account_exists(to).await? {
+                    self.error(ErrorCode::NotFound, "no such account", None)
+                        .await;
+                    return Ok(());
+                }
+                if self.shared.repo.envelopes(to).await?.len() >= MAX_PENDING_ENVELOPES {
+                    self.error(ErrorCode::TooLarge, "the recipient's inbox is full", None)
+                        .await;
+                    return Ok(());
+                }
+                let payload = payload.into_vec();
+                let id = self
+                    .shared
+                    .repo
+                    .push_envelope(to, account, payload.clone())
+                    .await?;
+                let _ = self.shared.hub.inbox(to).send(crate::repo::StoredEnvelope {
+                    id,
+                    from: account,
+                    payload,
+                });
+                self.send(ServerMsg::Sent { to }).await
+            }
+            ClientMsg::AckEnvelope { id } => {
+                self.shared.repo.drop_envelope(account, id).await?;
+                Ok(())
+            }
+            ClientMsg::Ping | ClientMsg::FetchHeader { .. } | ClientMsg::Auth(_) => {
+                unreachable!("handled before login check")
+            }
+        }
+    }
+
+    /// True if `account` may write `doc` (or own it, with `owner_only`).
+    /// Otherwise reports why and returns false.
+    async fn check_access(
+        &mut self,
+        doc: DocId,
+        account: AccountId,
+        owner_only: bool,
+    ) -> Result<bool, Fatal> {
+        let access = self.shared.repo.access(doc, account).await?;
+        let ok = if owner_only {
+            access == Access::Owner
+        } else {
+            access.can_write()
+        };
+        if !ok {
+            let (code, why) = match access {
+                Access::NoDoc => (ErrorCode::NotFound, "no such document"),
+                _ => (ErrorCode::Forbidden, "not allowed on this document"),
+            };
+            self.error(code, why, Some(doc)).await;
+        }
+        Ok(ok)
+    }
+
+    async fn subscribe(
+        &mut self,
+        account: AccountId,
+        device: DeviceId,
+        sub: Sub,
+    ) -> Result<(), Fatal> {
+        let Sub { doc, salt, since } = sub;
+        if let Some(salt) = salt {
+            if doc_id(&account, &salt) != doc {
+                self.error(
+                    ErrorCode::Forbidden,
+                    "document id does not match its owner",
+                    Some(doc),
+                )
+                .await;
+                return Ok(());
+            }
+            match self.shared.repo.create_doc(doc, account).await {
+                Ok(()) => {}
+                Err(RepoError::Conflict(why)) => {
+                    self.error(ErrorCode::Forbidden, why, Some(doc)).await;
+                    return Ok(());
+                }
+                Err(e) => return Err(e.into()),
+            }
+        }
+        if !self.check_access(doc, account, false).await? {
+            return Ok(());
+        }
+        if let Some(old) = self.forwarders.remove(&doc) {
+            old.abort();
+        }
+        // Register for live updates *before* reading the backlog.
+        let mut rx = self.shared.hub.doc(doc).tx.subscribe();
+        let mut cursor = since;
+        loop {
+            let page = self
+                .shared
+                .repo
+                .updates_since(doc, cursor, device, PAGE)
+                .await?;
+            let full = page.len() as u32 == PAGE;
+            if let Some((last, _)) = page.last() {
+                cursor = *last;
+                let items = page
+                    .into_iter()
+                    .map(|(seq, data)| Item {
+                        seq,
+                        data: ByteBuf::from(data),
+                    })
+                    .collect();
+                self.send(ServerMsg::Updates {
+                    doc,
+                    items,
+                    live: false,
+                })
+                .await?;
+            }
+            if !full {
+                break;
+            }
+        }
+        let head = self.shared.repo.head(doc).await?;
+        self.send(ServerMsg::Subscribed { doc, head }).await?;
+        let tx = self.tx.clone();
+        let handle = tokio::spawn(async move {
+            loop {
+                match rx.recv().await {
+                    Ok(Live::Update {
+                        seq,
+                        device: from,
+                        data,
+                    }) => {
+                        if from == device {
+                            continue;
+                        }
+                        let m = ServerMsg::Updates {
+                            doc,
+                            items: vec![Item {
+                                seq,
+                                data: ByteBuf::from(data.as_ref().clone()),
+                            }],
+                            live: true,
+                        };
+                        if tx.send(Out::Msg(m)).await.is_err() {
+                            break;
+                        }
+                    }
+                    Ok(Live::Revoked(member)) if member == account => {
+                        let _ = tx.send(Out::Msg(ServerMsg::Revoked { doc, member })).await;
+                        break;
+                    }
+                    Ok(Live::Revoked(_)) => {}
+                    // Fell behind: drop the connection; the client
+                    // reconnects and catches up from its cursor.
+                    Err(broadcast::error::RecvError::Lagged(_)) => {
+                        let _ = tx.send(Out::Close).await;
+                        break;
+                    }
+                    Err(broadcast::error::RecvError::Closed) => break,
+                }
+            }
+        });
+        self.forwarders.insert(doc, handle);
+        Ok(())
+    }
+}

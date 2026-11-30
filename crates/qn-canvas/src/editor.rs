@@ -1,0 +1,2385 @@
+//! The interactive editor: tools, selection, gestures, undo and the list of
+//! changes the host must persist. Coordinates coming in are screen pixels
+//! (CSS px relative to the canvas); the scene lives in world units.
+
+use std::collections::{HashMap, HashSet};
+
+use serde::Serialize;
+
+use crate::geom::{Pt, Rect, dist_to_polyline, ellipse_hit, point_in_polygon, pt, snap_angle};
+use crate::model::{Element, Kind, LINE_HEIGHT, Style, TextAlign, font_css};
+use crate::render::{parse_color, text_size};
+use crate::zindex::{key_between, spread};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Tool {
+    Select,
+    Hand,
+    Rectangle,
+    Diamond,
+    Ellipse,
+    Arrow,
+    Line,
+    Freedraw,
+    Text,
+    Eraser,
+}
+
+impl Tool {
+    pub fn parse(s: &str) -> Option<Tool> {
+        Some(match s {
+            "select" => Tool::Select,
+            "hand" => Tool::Hand,
+            "rectangle" => Tool::Rectangle,
+            "diamond" => Tool::Diamond,
+            "ellipse" => Tool::Ellipse,
+            "arrow" => Tool::Arrow,
+            "line" => Tool::Line,
+            "freedraw" => Tool::Freedraw,
+            "text" => Tool::Text,
+            "eraser" => Tool::Eraser,
+            _ => return None,
+        })
+    }
+
+    fn shape(self) -> Option<Kind> {
+        Some(match self {
+            Tool::Rectangle => Kind::Rectangle,
+            Tool::Diamond => Kind::Diamond,
+            Tool::Ellipse => Kind::Ellipse,
+            Tool::Arrow => Kind::Arrow,
+            Tool::Line => Kind::Line,
+            _ => return None,
+        })
+    }
+}
+
+/// What the host must write to storage (or send to collaborators).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Change {
+    Put(String),
+    Remove(String),
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Mods {
+    pub shift: bool,
+    pub alt: bool,
+    pub ctrl: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum Handle {
+    N,
+    S,
+    E,
+    W,
+    NE,
+    NW,
+    SE,
+    SW,
+    Rotate,
+    Point(usize),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Viewport {
+    /// World coordinate shown at the canvas' top-left corner.
+    pub scroll: Pt,
+    pub zoom: f64,
+    pub size: Pt,
+}
+
+impl Viewport {
+    pub fn to_world(&self, s: Pt) -> Pt {
+        s * (1.0 / self.zoom) + self.scroll
+    }
+
+    pub fn to_screen(&self, w: Pt) -> Pt {
+        (w - self.scroll) * self.zoom
+    }
+
+    pub fn world_rect(&self) -> Rect {
+        Rect::from_points(self.scroll, self.to_world(self.size))
+    }
+}
+
+pub const MIN_ZOOM: f64 = 0.1;
+pub const MAX_ZOOM: f64 = 30.0;
+const HANDLE_HIT: f64 = 9.0;
+const ROTATE_OFFSET: f64 = 26.0;
+const SEL_PAD: f64 = 6.0;
+
+/// The host overlays a text box here while the user types.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TextEdit {
+    pub id: String,
+    pub text: String,
+    /// Screen position of the element's centre, plus its size on screen.
+    pub center_x: f64,
+    pub center_y: f64,
+    pub width: f64,
+    pub height: f64,
+    pub angle: f64,
+    pub font_family: String,
+    pub font_size: f64,
+    pub line_height: f64,
+    pub color: String,
+    pub align: TextAlign,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SelectionBox {
+    /// Screen-space corners, clockwise from top-left.
+    pub corners: [Pt; 4],
+    pub handles: Vec<(Handle, Pt)>,
+    pub dashed: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Overlay {
+    pub boxes: Vec<SelectionBox>,
+    pub marquee: Option<[Pt; 2]>,
+}
+
+#[derive(Clone, Debug)]
+enum Gesture {
+    None,
+    Pan {
+        last: Pt,
+    },
+    Create {
+        id: String,
+        start: Pt,
+    },
+    Freedraw {
+        id: String,
+    },
+    Move {
+        start: Pt,
+        originals: Vec<Element>,
+    },
+    Resize {
+        handle: Handle,
+        originals: Vec<Element>,
+        group: Rect,
+        offset: Pt,
+    },
+    Rotate {
+        start: Pt,
+        center: Pt,
+        originals: Vec<Element>,
+    },
+    MovePoint {
+        id: String,
+        index: usize,
+        original: Box<Element>,
+    },
+    Marquee {
+        start: Pt,
+        current: Pt,
+        base: Vec<String>,
+    },
+    Erase {
+        hits: HashSet<String>,
+    },
+}
+
+type Measure = Box<dyn Fn(&str, &str) -> f64>;
+
+#[derive(Clone, Debug, Default)]
+struct HistoryEntry {
+    items: Vec<(String, Option<Element>, Option<Element>)>,
+    selection_before: Vec<String>,
+    selection_after: Vec<String>,
+}
+
+pub struct Editor {
+    els: Vec<Element>,
+    pub selection: Vec<String>,
+    pub tool: Tool,
+    pub tool_locked: bool,
+    pub style: Style,
+    pub view: Viewport,
+    gesture: Gesture,
+    undo: Vec<HistoryEntry>,
+    redo: Vec<HistoryEntry>,
+    pending: HashMap<String, Option<Element>>,
+    pending_order: Vec<String>,
+    pending_selection: Option<Vec<String>>,
+    changes: Vec<Change>,
+    rng: u64,
+    editing: Option<String>,
+    text_request: Option<TextEdit>,
+    measure: Measure,
+    space: bool,
+    last_pointer: Pt,
+    pub dirty: bool,
+}
+
+fn approx_measure(font: &str, line: &str) -> f64 {
+    let size: f64 = font
+        .split("px")
+        .next()
+        .and_then(|s| s.trim().parse().ok())
+        .unwrap_or(20.0);
+    line.chars().count() as f64 * size * 0.55
+}
+
+impl Editor {
+    pub fn new(seed: u64) -> Editor {
+        Editor {
+            els: Vec::new(),
+            selection: Vec::new(),
+            tool: Tool::Select,
+            tool_locked: false,
+            style: Style::default(),
+            view: Viewport {
+                scroll: pt(0.0, 0.0),
+                zoom: 1.0,
+                size: pt(800.0, 600.0),
+            },
+            gesture: Gesture::None,
+            undo: Vec::new(),
+            redo: Vec::new(),
+            pending: HashMap::new(),
+            pending_order: Vec::new(),
+            pending_selection: None,
+            changes: Vec::new(),
+            rng: seed | 1,
+            editing: None,
+            text_request: None,
+            measure: Box::new(approx_measure),
+            space: false,
+            last_pointer: pt(0.0, 0.0),
+            dirty: true,
+        }
+    }
+
+    pub fn set_measure(&mut self, m: impl Fn(&str, &str) -> f64 + 'static) {
+        self.measure = Box::new(m);
+    }
+
+    // ---- randomness and ids ----
+
+    fn next(&mut self) -> u64 {
+        // xorshift64*
+        let mut x = self.rng;
+        x ^= x >> 12;
+        x ^= x << 25;
+        x ^= x >> 27;
+        self.rng = x;
+        x.wrapping_mul(0x2545_F491_4F6C_DD1D)
+    }
+
+    fn new_id(&mut self) -> String {
+        const A: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+        let mut s = String::with_capacity(20);
+        let (mut a, mut b) = (self.next(), self.next());
+        for i in 0..20 {
+            let v = if i < 10 { &mut a } else { &mut b };
+            s.push(A[(*v % 62) as usize] as char);
+            *v /= 62;
+        }
+        s
+    }
+
+    // ---- scene access ----
+
+    pub fn elements(&self) -> &[Element] {
+        &self.els
+    }
+
+    pub fn get(&self, id: &str) -> Option<&Element> {
+        self.els.iter().find(|e| e.id == id)
+    }
+
+    fn index_of(&self, id: &str) -> Option<usize> {
+        self.els.iter().position(|e| e.id == id)
+    }
+
+    fn sort(&mut self) {
+        self.els
+            .sort_by(|a, b| a.z.cmp(&b.z).then_with(|| a.id.cmp(&b.id)));
+    }
+
+    /// Replaces the whole scene (opening a drawing). Clears history.
+    pub fn load(&mut self, mut elements: Vec<Element>) {
+        elements.retain(|e| !e.is_deleted);
+        self.els = elements;
+        self.order_keys();
+        self.selection.clear();
+        self.undo.clear();
+        self.redo.clear();
+        self.pending.clear();
+        self.pending_order.clear();
+        self.changes.clear();
+        self.gesture = Gesture::None;
+        self.editing = None;
+        self.text_request = None;
+        self.dirty = true;
+    }
+
+    /// Sorts the scene and gives elements without an order key one, in
+    /// memory; they are written back the next time each element changes.
+    fn order_keys(&mut self) {
+        self.sort();
+        if self.els.iter().any(|e| e.z.is_none()) {
+            let keys = spread(self.els.len());
+            for (e, k) in self.els.iter_mut().zip(keys) {
+                if e.z.is_none() {
+                    e.z = Some(k);
+                }
+            }
+            self.sort();
+        }
+    }
+
+    /// Whether the user is in the middle of something (a drag, typing, a
+    /// change not yet taken) that reloading the scene would cut short.
+    pub fn busy(&self) -> bool {
+        !matches!(self.gesture, Gesture::None)
+            || self.editing.is_some()
+            || !self.pending.is_empty()
+            || !self.changes.is_empty()
+    }
+
+    /// Takes the scene the vault holds after a sync. The vault has already
+    /// merged every device's edits, so it wins over the copy in memory, even
+    /// where a version number says otherwise. The view, the history and the
+    /// part of the selection that still exists are kept. While the user is
+    /// busy nothing changes and this returns false, to be tried again.
+    pub fn reload_stored(&mut self, mut elements: Vec<Element>) -> bool {
+        if self.busy() {
+            return false;
+        }
+        elements.retain(|e| !e.is_deleted);
+        self.els = elements;
+        self.order_keys();
+        let ids: HashSet<&str> = self.els.iter().map(|e| e.id.as_str()).collect();
+        self.selection.retain(|s| ids.contains(s.as_str()));
+        self.dirty = true;
+        true
+    }
+
+    /// An element changed elsewhere (another window or a collaborator).
+    pub fn apply_remote_put(&mut self, e: Element) {
+        if e.is_deleted {
+            self.apply_remote_remove(&e.id);
+            return;
+        }
+        match self.index_of(&e.id) {
+            Some(i) if self.els[i].version > e.version => return,
+            Some(i) => self.els[i] = e,
+            None => self.els.push(e),
+        }
+        self.sort();
+        self.dirty = true;
+    }
+
+    pub fn apply_remote_remove(&mut self, id: &str) {
+        self.els.retain(|e| e.id != id);
+        self.selection.retain(|s| s != id);
+        self.dirty = true;
+    }
+
+    // ---- change tracking ----
+
+    fn touch(&mut self, id: &str) {
+        if !self.pending.contains_key(id) {
+            let before = self.get(id).cloned();
+            self.pending.insert(id.to_owned(), before);
+            self.pending_order.push(id.to_owned());
+        }
+        if self.pending_selection.is_none() {
+            self.pending_selection = Some(self.selection.clone());
+        }
+    }
+
+    fn bump(&mut self, e: &mut Element) {
+        e.version += 1;
+        e.version_nonce = self.next() >> 11;
+    }
+
+    /// Inserts or replaces an element, recording it for undo.
+    fn put(&mut self, mut e: Element) {
+        self.touch(&e.id);
+        self.bump(&mut e);
+        match self.index_of(&e.id) {
+            Some(i) => {
+                let z_changed = self.els[i].z != e.z;
+                self.els[i] = e;
+                if z_changed {
+                    self.sort();
+                }
+            }
+            None => {
+                if e.z.is_none() {
+                    e.z = key_between(self.els.last().and_then(|l| l.z.as_deref()), None);
+                }
+                self.els.push(e);
+                self.sort();
+            }
+        }
+        self.dirty = true;
+    }
+
+    fn remove(&mut self, id: &str) {
+        if self.get(id).is_none() {
+            return;
+        }
+        self.touch(id);
+        self.els.retain(|e| e.id != id);
+        self.selection.retain(|s| s != id);
+        self.dirty = true;
+    }
+
+    /// Closes the current operation into one undo step and queues changes.
+    fn commit(&mut self) {
+        let order = std::mem::take(&mut self.pending_order);
+        let mut pending = std::mem::take(&mut self.pending);
+        let mut entry = HistoryEntry {
+            selection_before: self.pending_selection.take().unwrap_or_default(),
+            selection_after: self.selection.clone(),
+            ..Default::default()
+        };
+        for id in order {
+            let before = pending.remove(&id).flatten();
+            let after = self.get(&id).cloned();
+            if before == after {
+                continue;
+            }
+            match &after {
+                Some(_) => self.changes.push(Change::Put(id.clone())),
+                None if before.is_some() => self.changes.push(Change::Remove(id.clone())),
+                None => continue,
+            }
+            entry.items.push((id, before, after));
+        }
+        if !entry.items.is_empty() {
+            self.undo.push(entry);
+            self.redo.clear();
+            if self.undo.len() > 500 {
+                self.undo.remove(0);
+            }
+        }
+    }
+
+    pub fn take_changes(&mut self) -> Vec<Change> {
+        // Collapse repeated writes to the same id, keeping the last.
+        let mut seen = HashSet::new();
+        let mut out: Vec<Change> = std::mem::take(&mut self.changes)
+            .into_iter()
+            .rev()
+            .filter(|c| match c {
+                Change::Put(id) | Change::Remove(id) => seen.insert(id.clone()),
+            })
+            .collect();
+        out.reverse();
+        out
+    }
+
+    fn restore(&mut self, items: Vec<(String, Option<Element>)>, selection: Vec<String>) {
+        for (id, state) in items {
+            match state {
+                Some(mut e) => {
+                    let cur_version = self.get(&id).map(|c| c.version).unwrap_or(e.version);
+                    e.version = cur_version.max(e.version);
+                    self.bump(&mut e);
+                    match self.index_of(&id) {
+                        Some(i) => self.els[i] = e,
+                        None => self.els.push(e),
+                    }
+                    self.changes.push(Change::Put(id));
+                }
+                None => {
+                    if self.index_of(&id).is_some() {
+                        self.els.retain(|e| e.id != id);
+                        self.changes.push(Change::Remove(id));
+                    }
+                }
+            }
+        }
+        self.sort();
+        self.selection = selection
+            .into_iter()
+            .filter(|s| self.get(s).is_some())
+            .collect();
+        self.dirty = true;
+    }
+
+    pub fn can_undo(&self) -> bool {
+        !self.undo.is_empty()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        !self.redo.is_empty()
+    }
+
+    pub fn undo(&mut self) {
+        if !matches!(self.gesture, Gesture::None) || self.editing.is_some() {
+            return;
+        }
+        if let Some(entry) = self.undo.pop() {
+            let items = entry
+                .items
+                .iter()
+                .rev()
+                .map(|(id, before, _)| (id.clone(), before.clone()))
+                .collect();
+            self.restore(items, entry.selection_before.clone());
+            self.redo.push(entry);
+        }
+    }
+
+    pub fn redo(&mut self) {
+        if !matches!(self.gesture, Gesture::None) || self.editing.is_some() {
+            return;
+        }
+        if let Some(entry) = self.redo.pop() {
+            let items = entry
+                .items
+                .iter()
+                .map(|(id, _, after)| (id.clone(), after.clone()))
+                .collect();
+            self.restore(items, entry.selection_after.clone());
+            self.undo.push(entry);
+        }
+    }
+
+    // ---- hit testing ----
+
+    fn tolerance(&self) -> f64 {
+        8.0 / self.view.zoom
+    }
+
+    pub fn hit(e: &Element, p: Pt, tol: f64) -> bool {
+        if e.is_deleted {
+            return false;
+        }
+        let q = e.to_local(p);
+        let sw = e.stroke_width / 2.0;
+        let filled = parse_color(&e.background_color).is_some();
+        match e.kind {
+            Kind::Rectangle | Kind::Diamond => {
+                let (w, h) = (e.width, e.height);
+                let poly: Vec<Pt> = if e.kind == Kind::Rectangle {
+                    vec![pt(0.0, 0.0), pt(w, 0.0), pt(w, h), pt(0.0, h)]
+                } else {
+                    vec![
+                        pt(w / 2.0, 0.0),
+                        pt(w, h / 2.0),
+                        pt(w / 2.0, h),
+                        pt(0.0, h / 2.0),
+                    ]
+                };
+                dist_to_polyline(q, &poly, true) <= tol + sw
+                    || (filled && point_in_polygon(q, &poly))
+            }
+            Kind::Ellipse => {
+                let (d, inside) = ellipse_hit(q, e.width, e.height);
+                d <= tol + sw || (filled && inside)
+            }
+            Kind::Text => e.local_bounds().inflate(tol).contains(q),
+            Kind::Line | Kind::Arrow | Kind::Freedraw => {
+                dist_to_polyline(q, &e.local_points(), false) <= tol + sw * 1.5
+            }
+        }
+    }
+
+    /// Topmost element under a world point.
+    pub fn element_at(&self, p: Pt) -> Option<String> {
+        let tol = self.tolerance();
+        self.els
+            .iter()
+            .rev()
+            .find(|e| !e.locked && Self::hit(e, p, tol))
+            .map(|e| e.id.clone())
+    }
+
+    fn selected(&self) -> Vec<Element> {
+        self.els
+            .iter()
+            .filter(|e| self.selection.contains(&e.id))
+            .cloned()
+            .collect()
+    }
+
+    fn selection_bounds(&self) -> Option<Rect> {
+        self.selected()
+            .iter()
+            .map(Element::world_bounds)
+            .reduce(Rect::union)
+    }
+
+    fn uses_point_handles(e: &Element) -> bool {
+        matches!(e.kind, Kind::Line | Kind::Arrow)
+    }
+
+    /// Handles of the current selection in screen space.
+    fn handles(&self) -> Vec<(Handle, Pt)> {
+        let sel = self.selected();
+        let z = self.view.zoom;
+        match sel.as_slice() {
+            [] => vec![],
+            [e] if Self::uses_point_handles(e) => e
+                .world_points()
+                .into_iter()
+                .enumerate()
+                .map(|(i, p)| (Handle::Point(i), self.view.to_screen(p)))
+                .collect(),
+            [e] => {
+                let b = e.local_bounds().inflate(SEL_PAD / z);
+                let (l, t, r, bt) = (b.min.x, b.min.y, b.max.x, b.max.y);
+                let (cx, cy) = (b.center().x, b.center().y);
+                let mut hs = vec![
+                    (Handle::NW, pt(l, t)),
+                    (Handle::NE, pt(r, t)),
+                    (Handle::SE, pt(r, bt)),
+                    (Handle::SW, pt(l, bt)),
+                ];
+                let big = b.width() * z > 40.0 && b.height() * z > 40.0;
+                if e.kind != Kind::Text && big {
+                    hs.extend([
+                        (Handle::N, pt(cx, t)),
+                        (Handle::S, pt(cx, bt)),
+                        (Handle::E, pt(r, cy)),
+                        (Handle::W, pt(l, cy)),
+                    ]);
+                }
+                hs.push((Handle::Rotate, pt(cx, t - ROTATE_OFFSET / z)));
+                hs.into_iter()
+                    .map(|(h, p)| (h, self.view.to_screen(e.to_world(p))))
+                    .collect()
+            }
+            _ => {
+                let b = self
+                    .selection_bounds()
+                    .expect("non-empty")
+                    .inflate(SEL_PAD / z);
+                let mut hs = vec![
+                    (Handle::NW, b.min),
+                    (Handle::NE, pt(b.max.x, b.min.y)),
+                    (Handle::SE, b.max),
+                    (Handle::SW, pt(b.min.x, b.max.y)),
+                ];
+                hs.push((
+                    Handle::Rotate,
+                    pt(b.center().x, b.min.y - ROTATE_OFFSET / z),
+                ));
+                hs.into_iter()
+                    .map(|(h, p)| (h, self.view.to_screen(p)))
+                    .collect()
+            }
+        }
+    }
+
+    fn handle_at(&self, s: Pt) -> Option<Handle> {
+        if self.tool != Tool::Select || self.selected().iter().any(|e| e.locked) {
+            return None;
+        }
+        self.handles()
+            .into_iter()
+            .find(|(_, p)| p.dist(s) <= HANDLE_HIT)
+            .map(|(h, _)| h)
+    }
+
+    // ---- pointer input ----
+
+    pub fn set_space(&mut self, down: bool) {
+        self.space = down;
+    }
+
+    pub fn pointer_down(&mut self, s: Pt, button: i16, m: Mods) {
+        self.last_pointer = s;
+        if self.editing.is_some() {
+            return;
+        }
+        let p = self.view.to_world(s);
+        if button == 1 || button == 2 || self.space || self.tool == Tool::Hand {
+            self.gesture = Gesture::Pan { last: s };
+            return;
+        }
+        if button != 0 {
+            return;
+        }
+        match self.tool {
+            Tool::Select => self.select_down(s, p, m),
+            Tool::Eraser => {
+                let mut hits = HashSet::new();
+                if let Some(id) = self.element_at(p) {
+                    hits.insert(id);
+                }
+                self.gesture = Gesture::Erase { hits };
+                self.dirty = true;
+            }
+            Tool::Text => {
+                self.start_text_at(p, None);
+            }
+            Tool::Freedraw => {
+                let id = self.new_id();
+                let seed = self.next() >> 33;
+                let e = Element::new(id.clone(), Kind::Freedraw, p, &self.style, seed);
+                self.selection.clear();
+                self.put(e);
+                self.gesture = Gesture::Freedraw { id };
+            }
+            tool => {
+                let kind = tool.shape().expect("shape tool");
+                let id = self.new_id();
+                let seed = self.next() >> 33;
+                let mut e = Element::new(id.clone(), kind, p, &self.style, seed);
+                if kind.is_linear() {
+                    e.points = vec![[0.0, 0.0], [0.0, 0.0]];
+                }
+                self.selection.clear();
+                self.put(e);
+                self.gesture = Gesture::Create { id, start: p };
+            }
+        }
+    }
+
+    fn select_down(&mut self, s: Pt, p: Pt, m: Mods) {
+        if let Some(h) = self.handle_at(s) {
+            let originals = self.selected();
+            self.touch_all(&originals);
+            match h {
+                Handle::Rotate => {
+                    let center = self.selection_bounds().map(|b| b.center()).unwrap_or(p);
+                    let center = if originals.len() == 1 {
+                        originals[0].center()
+                    } else {
+                        center
+                    };
+                    self.gesture = Gesture::Rotate {
+                        start: p,
+                        center,
+                        originals,
+                    };
+                }
+                Handle::Point(index) => {
+                    let original = Box::new(originals[0].clone());
+                    self.gesture = Gesture::MovePoint {
+                        id: original.id.clone(),
+                        index,
+                        original,
+                    };
+                }
+                handle => {
+                    let group = self.selection_bounds().unwrap_or(Rect { min: p, max: p });
+                    // Handles sit a little outside the shape; remember how far,
+                    // so the edge follows the pointer instead of jumping to it.
+                    let grabbed = if originals.len() == 1 {
+                        let e = &originals[0];
+                        e.to_world(handle_anchor(e.local_bounds(), handle))
+                    } else {
+                        handle_anchor(group, handle)
+                    };
+                    self.gesture = Gesture::Resize {
+                        handle,
+                        originals,
+                        group,
+                        offset: p - grabbed,
+                    };
+                }
+            }
+            return;
+        }
+        let hit = self.element_at(p);
+        // Clicking inside the current selection's box drags it, even between strokes.
+        let in_selection =
+            self.selection.len() > 1 && self.selection_bounds().is_some_and(|b| b.contains(p));
+        match hit {
+            Some(id) if m.shift => {
+                if let Some(i) = self.selection.iter().position(|s| *s == id) {
+                    self.selection.remove(i);
+                } else {
+                    self.selection.push(id);
+                }
+                self.dirty = true;
+                if self.selection.is_empty() {
+                    return;
+                }
+            }
+            Some(id) => {
+                if !self.selection.contains(&id) {
+                    self.selection = self.expand_groups(vec![id]);
+                }
+            }
+            None if in_selection => {}
+            None => {
+                self.gesture = Gesture::Marquee {
+                    start: p,
+                    current: p,
+                    base: if m.shift {
+                        self.selection.clone()
+                    } else {
+                        vec![]
+                    },
+                };
+                if !m.shift {
+                    self.selection.clear();
+                }
+                self.dirty = true;
+                return;
+            }
+        }
+        if m.alt {
+            self.duplicate_selection(0.0);
+        }
+        let originals = self.selected();
+        self.touch_all(&originals);
+        self.gesture = Gesture::Move {
+            start: p,
+            originals,
+        };
+        self.dirty = true;
+    }
+
+    fn touch_all(&mut self, els: &[Element]) {
+        for e in els {
+            self.touch(&e.id);
+        }
+    }
+
+    fn expand_groups(&self, ids: Vec<String>) -> Vec<String> {
+        let groups: HashSet<&String> = ids
+            .iter()
+            .filter_map(|id| self.get(id))
+            .filter_map(|e| e.group_ids.last())
+            .collect();
+        if groups.is_empty() {
+            return ids;
+        }
+        let mut out = ids.clone();
+        for e in &self.els {
+            if e.group_ids.last().is_some_and(|g| groups.contains(g)) && !out.contains(&e.id) {
+                out.push(e.id.clone());
+            }
+        }
+        out
+    }
+
+    pub fn pointer_move(&mut self, s: Pt, m: Mods) {
+        let prev = self.last_pointer;
+        self.last_pointer = s;
+        let p = self.view.to_world(s);
+        let gesture = std::mem::replace(&mut self.gesture, Gesture::None);
+        let gesture = match gesture {
+            Gesture::None => Gesture::None,
+            Gesture::Pan { last } => {
+                self.view.scroll = self.view.scroll - (s - last) * (1.0 / self.view.zoom);
+                self.dirty = true;
+                Gesture::Pan { last: s }
+            }
+            Gesture::Create { id, start } => {
+                self.drag_create(&id, start, p, m);
+                Gesture::Create { id, start }
+            }
+            Gesture::Freedraw { id } => {
+                if let Some(mut e) = self.get(&id).cloned() {
+                    let local = p - e.origin();
+                    let last = e.points.last().map(|l| pt(l[0], l[1])).unwrap_or(local);
+                    if last.dist(local) * self.view.zoom >= 1.5 {
+                        e.points.push([local.x, local.y]);
+                        let b = e.local_bounds();
+                        e.width = b.width();
+                        e.height = b.height();
+                        self.put(e);
+                    }
+                }
+                Gesture::Freedraw { id }
+            }
+            Gesture::Move { start, originals } => {
+                let mut d = p - start;
+                if m.shift {
+                    if d.x.abs() > d.y.abs() {
+                        d.y = 0.0
+                    } else {
+                        d.x = 0.0
+                    }
+                }
+                for o in &originals {
+                    let mut e = o.clone();
+                    e.version = self.get(&o.id).map(|c| c.version).unwrap_or(o.version);
+                    e.x += d.x;
+                    e.y += d.y;
+                    self.put(e);
+                }
+                Gesture::Move { start, originals }
+            }
+            Gesture::Resize {
+                handle,
+                originals,
+                group,
+                offset,
+            } => {
+                let p = p - offset;
+                if originals.len() == 1 {
+                    let e = resize_single(&originals[0], handle, p, m, &*self.measure);
+                    self.put_versioned(e);
+                } else {
+                    for e in resize_group(&originals, group, handle, p) {
+                        self.put_versioned(e);
+                    }
+                }
+                Gesture::Resize {
+                    handle,
+                    originals,
+                    group,
+                    offset,
+                }
+            }
+            Gesture::Rotate {
+                start,
+                center,
+                originals,
+            } => {
+                let a0 = (start.y - center.y).atan2(start.x - center.x);
+                let a1 = (p.y - center.y).atan2(p.x - center.x);
+                let mut delta = a1 - a0;
+                if m.shift && originals.len() == 1 {
+                    delta = snap_angle(originals[0].angle + delta, true) - originals[0].angle;
+                } else if m.shift {
+                    delta = snap_angle(delta, true);
+                }
+                for o in &originals {
+                    self.put_versioned(rotate_about(o, center, delta));
+                }
+                Gesture::Rotate {
+                    start,
+                    center,
+                    originals,
+                }
+            }
+            Gesture::MovePoint {
+                id,
+                index,
+                original,
+            } => {
+                let mut world = original.world_points();
+                if index < world.len() {
+                    let mut target = p;
+                    if m.shift && world.len() > 1 {
+                        let anchor = if index == 0 {
+                            world[1]
+                        } else {
+                            world[index - 1]
+                        };
+                        target = snap_to_angle(anchor, p);
+                    }
+                    world[index] = target;
+                    let mut e = (*original).clone();
+                    e.set_world_points(&world);
+                    self.put_versioned(e);
+                }
+                Gesture::MovePoint {
+                    id,
+                    index,
+                    original,
+                }
+            }
+            Gesture::Marquee { start, base, .. } => {
+                let r = Rect::from_points(start, p);
+                let mut sel = base.clone();
+                for e in &self.els {
+                    if !e.locked && r.contains_rect(e.world_bounds()) && !sel.contains(&e.id) {
+                        sel.push(e.id.clone());
+                    }
+                }
+                self.selection = self.expand_groups(sel);
+                self.dirty = true;
+                Gesture::Marquee {
+                    start,
+                    current: p,
+                    base,
+                }
+            }
+            Gesture::Erase { mut hits } => {
+                // Sample along the drag so fast strokes don't skip elements.
+                let a = self.view.to_world(prev);
+                let steps = ((p.dist(a) * self.view.zoom) / 4.0).ceil().max(1.0) as usize;
+                for i in 0..=steps {
+                    let q = a + (p - a) * (i as f64 / steps as f64);
+                    if let Some(id) = self.element_at(q) {
+                        hits.insert(id);
+                    }
+                }
+                self.dirty = true;
+                Gesture::Erase { hits }
+            }
+        };
+        self.gesture = gesture;
+    }
+
+    fn put_versioned(&mut self, mut e: Element) {
+        e.version = self.get(&e.id).map(|c| c.version).unwrap_or(e.version);
+        self.put(e);
+    }
+
+    fn drag_create(&mut self, id: &str, start: Pt, p: Pt, m: Mods) {
+        let Some(mut e) = self.get(id).cloned() else {
+            return;
+        };
+        if e.kind.is_linear() {
+            let end = if m.shift { snap_to_angle(start, p) } else { p };
+            e.x = start.x;
+            e.y = start.y;
+            e.points = vec![[0.0, 0.0], [end.x - start.x, end.y - start.y]];
+            let b = e.local_bounds();
+            e.width = b.width();
+            e.height = b.height();
+        } else {
+            let mut d = p - start;
+            if m.shift {
+                let side = d.x.abs().max(d.y.abs());
+                d = pt(side * d.x.signum(), side * d.y.signum());
+            }
+            let (a, b) = if m.alt {
+                (start - d, start + d)
+            } else {
+                (start, start + d)
+            };
+            let r = Rect::from_points(a, b);
+            e.x = r.min.x;
+            e.y = r.min.y;
+            e.width = r.width();
+            e.height = r.height();
+        }
+        self.put(e);
+    }
+
+    pub fn pointer_up(&mut self, s: Pt, m: Mods) {
+        self.pointer_move(s, m);
+        let gesture = std::mem::replace(&mut self.gesture, Gesture::None);
+        match gesture {
+            Gesture::Create { id, .. } => {
+                let tiny = self.get(&id).is_none_or(|e| {
+                    let b = e.local_bounds();
+                    b.width() * self.view.zoom < 3.0 && b.height() * self.view.zoom < 3.0
+                });
+                if tiny {
+                    self.remove(&id);
+                } else {
+                    self.selection = vec![id];
+                }
+                if !self.tool_locked {
+                    self.tool = Tool::Select;
+                }
+                self.commit();
+            }
+            Gesture::Freedraw { .. } => self.commit(),
+            Gesture::Erase { hits } => {
+                for id in hits {
+                    self.remove(&id);
+                }
+                self.commit();
+            }
+            Gesture::Marquee { .. } => {
+                self.pending_selection = None;
+            }
+            Gesture::Pan { .. } | Gesture::None => {}
+            _ => self.commit(),
+        }
+        self.dirty = true;
+    }
+
+    pub fn double_click(&mut self, s: Pt) {
+        if self.editing.is_some() || self.tool != Tool::Select {
+            return;
+        }
+        let p = self.view.to_world(s);
+        match self.element_at(p).and_then(|id| self.get(&id).cloned()) {
+            Some(e) if e.kind == Kind::Text => self.begin_text_edit(&e.id),
+            Some(e) if e.kind.has_fill() => self.start_text_at(e.center(), Some(TextAlign::Center)),
+            _ => self.start_text_at(p, None),
+        }
+    }
+
+    pub fn wheel(&mut self, s: Pt, dx: f64, dy: f64, m: Mods) {
+        if m.ctrl {
+            let factor = (-dy * 0.01).clamp(-0.5, 0.5).exp();
+            self.zoom_at(s, self.view.zoom * factor);
+        } else {
+            let (dx, dy) = if m.shift && dx == 0.0 {
+                (dy, 0.0)
+            } else {
+                (dx, dy)
+            };
+            self.view.scroll = self.view.scroll + pt(dx, dy) * (1.0 / self.view.zoom);
+        }
+        self.dirty = true;
+    }
+
+    pub fn zoom_at(&mut self, s: Pt, zoom: f64) {
+        let before = self.view.to_world(s);
+        self.view.zoom = zoom.clamp(MIN_ZOOM, MAX_ZOOM);
+        self.view.scroll = before - s * (1.0 / self.view.zoom);
+        self.dirty = true;
+    }
+
+    pub fn zoom_step(&mut self, up: bool) {
+        let center = self.view.size * 0.5;
+        let z = self.view.zoom;
+        let steps = [
+            0.1, 0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0, 16.0, 24.0, 30.0,
+        ];
+        let next = if up {
+            steps
+                .iter()
+                .copied()
+                .find(|s| *s > z + 1e-9)
+                .unwrap_or(MAX_ZOOM)
+        } else {
+            steps
+                .iter()
+                .rev()
+                .copied()
+                .find(|s| *s < z - 1e-9)
+                .unwrap_or(MIN_ZOOM)
+        };
+        self.zoom_at(center, next);
+    }
+
+    pub fn reset_zoom(&mut self) {
+        self.zoom_at(self.view.size * 0.5, 1.0);
+    }
+
+    /// Fits all content (or the selection) on screen, never zooming past 100%.
+    pub fn zoom_to_fit(&mut self, selection_only: bool) {
+        let b = if selection_only && !self.selection.is_empty() {
+            self.selection_bounds()
+        } else {
+            self.els
+                .iter()
+                .map(Element::world_bounds)
+                .reduce(Rect::union)
+        };
+        let Some(b) = b else {
+            self.view.scroll = pt(0.0, 0.0) - self.view.size * 0.5;
+            self.view.zoom = 1.0;
+            self.dirty = true;
+            return;
+        };
+        let b = b.inflate(40.0);
+        let zx = self.view.size.x / b.width().max(1.0);
+        let zy = self.view.size.y / b.height().max(1.0);
+        self.view.zoom = zx.min(zy).min(1.0).clamp(MIN_ZOOM, MAX_ZOOM);
+        self.view.scroll = b.center() - self.view.size * (0.5 / self.view.zoom);
+        self.dirty = true;
+    }
+
+    pub fn resize_view(&mut self, w: f64, h: f64) {
+        self.view.size = pt(w, h);
+        self.dirty = true;
+    }
+
+    // ---- text ----
+
+    fn start_text_at(&mut self, p: Pt, align: Option<TextAlign>) {
+        let id = self.new_id();
+        let seed = self.next() >> 33;
+        let mut style = self.style.clone();
+        if let Some(a) = align {
+            style.text_align = a;
+        }
+        let size = style.font_size;
+        let mut e = Element::new(id.clone(), Kind::Text, p, &style, seed);
+        e.height = size * LINE_HEIGHT;
+        e.width = size * 0.5;
+        e.y -= e.height / 2.0;
+        if align == Some(TextAlign::Center) {
+            e.x -= e.width / 2.0;
+        }
+        self.selection.clear();
+        self.put(e);
+        if !self.tool_locked {
+            self.tool = Tool::Select;
+        }
+        self.begin_text_edit(&id);
+    }
+
+    pub fn begin_text_edit(&mut self, id: &str) {
+        self.editing = Some(id.to_owned());
+        self.touch(id);
+        self.selection = vec![id.to_owned()];
+        self.text_request = self.text_edit_info(id);
+        self.dirty = true;
+    }
+
+    pub fn editing(&self) -> Option<&str> {
+        self.editing.as_deref()
+    }
+
+    /// The host polls this after input to know when to show its text box.
+    pub fn take_text_request(&mut self) -> Option<TextEdit> {
+        self.text_request.take()
+    }
+
+    pub fn text_edit_info(&self, id: &str) -> Option<TextEdit> {
+        let e = self.get(id)?;
+        let z = self.view.zoom;
+        let c = self.view.to_screen(e.center());
+        Some(TextEdit {
+            id: id.to_owned(),
+            text: e.text.clone().unwrap_or_default(),
+            center_x: c.x,
+            center_y: c.y,
+            width: e.width * z,
+            height: e.height * z,
+            angle: e.angle,
+            font_family: font_css(e.font_family.unwrap_or(1)).to_owned(),
+            font_size: e.font_size() * z,
+            line_height: LINE_HEIGHT,
+            color: e.stroke_color.clone(),
+            align: e.text_align.unwrap_or_default(),
+        })
+    }
+
+    /// Live update while typing, so the box grows with the text.
+    pub fn update_text(&mut self, id: &str, text: &str) {
+        if let Some(mut e) = self.get(id).cloned() {
+            self.fit_text(&mut e, text);
+            self.put(e);
+        }
+    }
+
+    fn fit_text(&self, e: &mut Element, text: &str) {
+        let font = e.font();
+        let (w, h) = text_size(text, e.font_size(), &|l| (self.measure)(&font, l));
+        // Keep the anchor implied by the alignment where the user clicked.
+        let center = e.center();
+        let old_w = e.width;
+        e.text = Some(text.to_owned());
+        e.width = w;
+        e.height = h;
+        match e.text_align.unwrap_or_default() {
+            TextAlign::Left => {}
+            TextAlign::Center => e.x = center.x - w / 2.0,
+            TextAlign::Right => e.x += old_w - w,
+        }
+    }
+
+    pub fn commit_text(&mut self, id: &str, text: &str) {
+        if self.editing.as_deref() != Some(id) {
+            return;
+        }
+        self.editing = None;
+        if text.trim().is_empty() {
+            self.remove(id);
+        } else if let Some(mut e) = self.get(id).cloned() {
+            self.fit_text(&mut e, text);
+            self.put(e);
+        }
+        self.commit();
+        self.dirty = true;
+    }
+
+    // ---- commands ----
+
+    pub fn set_tool(&mut self, t: Tool) {
+        self.tool = t;
+        if t != Tool::Select {
+            self.selection.clear();
+        }
+        self.gesture = Gesture::None;
+        self.dirty = true;
+    }
+
+    pub fn select_all(&mut self) {
+        self.selection = self
+            .els
+            .iter()
+            .filter(|e| !e.locked)
+            .map(|e| e.id.clone())
+            .collect();
+        self.tool = Tool::Select;
+        self.dirty = true;
+    }
+
+    pub fn clear_selection(&mut self) {
+        self.selection.clear();
+        self.dirty = true;
+    }
+
+    pub fn delete_selection(&mut self) {
+        for id in self.selection.clone() {
+            self.remove(&id);
+        }
+        self.commit();
+    }
+
+    pub fn nudge(&mut self, dx: f64, dy: f64) {
+        for mut e in self.selected() {
+            e.x += dx;
+            e.y += dy;
+            self.put(e);
+        }
+        self.commit();
+    }
+
+    fn duplicate_selection(&mut self, offset: f64) {
+        let mut new_sel = Vec::new();
+        let mut group_map: HashMap<String, String> = HashMap::new();
+        for mut e in self.selected() {
+            e.id = self.new_id();
+            e.seed = self.next() >> 33;
+            e.x += offset;
+            e.y += offset;
+            e.z = None;
+            e.version = 0;
+            e.group_ids = e
+                .group_ids
+                .iter()
+                .map(|g| {
+                    if let Some(n) = group_map.get(g) {
+                        return n.clone();
+                    }
+                    let n = self.new_id();
+                    group_map.insert(g.clone(), n.clone());
+                    n
+                })
+                .collect();
+            new_sel.push(e.id.clone());
+            self.put(e);
+        }
+        self.selection = new_sel;
+    }
+
+    pub fn duplicate(&mut self) {
+        self.duplicate_selection(10.0);
+        self.commit();
+    }
+
+    /// Selection as Excalidraw clipboard JSON.
+    pub fn copy(&self) -> Option<String> {
+        let sel = self.selected();
+        if sel.is_empty() {
+            return None;
+        }
+        serde_json::to_string(
+            &serde_json::json!({ "type": "excalidraw/clipboard", "elements": sel }),
+        )
+        .ok()
+    }
+
+    pub fn cut(&mut self) -> Option<String> {
+        let out = self.copy();
+        self.delete_selection();
+        out
+    }
+
+    /// Pastes clipboard JSON (ours or Excalidraw's) centred on the pointer.
+    /// Plain text becomes a text element. Returns whether anything was added.
+    pub fn paste(&mut self, data: &str) -> bool {
+        let parsed: Option<Vec<Element>> = serde_json::from_str::<serde_json::Value>(data)
+            .ok()
+            .and_then(|v| {
+                let arr = if v.is_array() {
+                    v
+                } else {
+                    v.get("elements")?.clone()
+                };
+                serde_json::from_value(arr).ok()
+            });
+        let at = self.view.to_world(self.last_pointer);
+        match parsed {
+            Some(els) if !els.is_empty() => {
+                let b = els
+                    .iter()
+                    .map(Element::world_bounds)
+                    .reduce(Rect::union)
+                    .expect("non-empty");
+                let d = at - b.center();
+                let mut ids = Vec::new();
+                let mut group_map: HashMap<String, String> = HashMap::new();
+                for mut e in els.into_iter().filter(|e| !e.is_deleted) {
+                    e.id = self.new_id();
+                    e.x += d.x;
+                    e.y += d.y;
+                    e.z = None;
+                    e.version = 0;
+                    e.group_ids = e
+                        .group_ids
+                        .iter()
+                        .map(|g| {
+                            group_map
+                                .entry(g.clone())
+                                .or_insert_with(|| g.clone() + "-p")
+                                .clone()
+                        })
+                        .collect();
+                    ids.push(e.id.clone());
+                    self.put(e);
+                }
+                self.selection = ids;
+                self.tool = Tool::Select;
+                self.commit();
+                true
+            }
+            _ if !data.trim().is_empty() && data.len() < 20_000 => {
+                let id = self.new_id();
+                let seed = self.next() >> 33;
+                let mut e = Element::new(id.clone(), Kind::Text, at, &self.style, seed);
+                self.fit_text(&mut e, data.trim_end());
+                self.put(e);
+                self.selection = vec![id];
+                self.commit();
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Applies the style panel to the selection (or to new elements only).
+    pub fn set_style(&mut self, style: Style) {
+        // Only the fields the user changed spread to the selection, so a
+        // mixed selection keeps its other differences.
+        let old = self.current_style();
+        self.style = style.clone();
+        let sel = self.selected();
+        if sel.is_empty() {
+            return;
+        }
+        for mut e in sel {
+            let mut own = e.style();
+            macro_rules! take {
+                ($($f:ident),*) => { $( if style.$f != old.$f { own.$f = style.$f.clone(); } )* };
+            }
+            take!(
+                stroke_color,
+                background_color,
+                fill_style,
+                stroke_width,
+                stroke_style,
+                roughness,
+                opacity,
+                font_size,
+                font_family,
+                text_align,
+                end_arrowhead,
+                start_arrowhead
+            );
+            e.apply_style(&own);
+            if e.kind == Kind::Text {
+                let text = e.text.clone().unwrap_or_default();
+                self.fit_text(&mut e, &text);
+            }
+            self.put(e);
+        }
+        self.commit();
+    }
+
+    /// Style shown in the panel: the first selected element's, else the
+    /// style for new elements.
+    pub fn current_style(&self) -> Style {
+        self.selected()
+            .first()
+            .map(Element::style)
+            .unwrap_or_else(|| self.style.clone())
+    }
+
+    pub fn selected_kinds(&self) -> Vec<Kind> {
+        let mut out: Vec<Kind> = Vec::new();
+        for e in self.selected() {
+            if !out.contains(&e.kind) {
+                out.push(e.kind);
+            }
+        }
+        out
+    }
+
+    /// Moves the selection in the stacking order. `to_end` jumps all the way.
+    pub fn reorder(&mut self, forward: bool, to_end: bool) {
+        if self.selection.is_empty() {
+            return;
+        }
+        let sel: HashSet<String> = self.selection.iter().cloned().collect();
+        let mut order: Vec<Element> = self.els.clone();
+        let (mut moving, rest): (Vec<Element>, Vec<Element>) =
+            order.drain(..).partition(|e| sel.contains(&e.id));
+        let mut rest = rest;
+        let insert_at = if to_end {
+            if forward { rest.len() } else { 0 }
+        } else {
+            // Step past the nearest overlapping non-selected element.
+            let first = self
+                .els
+                .iter()
+                .position(|e| sel.contains(&e.id))
+                .unwrap_or(0);
+            let last = self
+                .els
+                .iter()
+                .rposition(|e| sel.contains(&e.id))
+                .unwrap_or(0);
+            let before_last = self.els[..=last]
+                .iter()
+                .filter(|e| !sel.contains(&e.id))
+                .count();
+            let before_first = self.els[..first]
+                .iter()
+                .filter(|e| !sel.contains(&e.id))
+                .count();
+            if forward {
+                (before_last + 1).min(rest.len())
+            } else {
+                before_first.saturating_sub(1)
+            }
+        };
+        let tail = rest.split_off(insert_at);
+        let lo = rest.last().and_then(|e| e.z.clone());
+        let hi = tail.first().and_then(|e| e.z.clone());
+        let mut prev = lo;
+        let mut ok = true;
+        for e in moving.iter_mut() {
+            match key_between(prev.as_deref(), hi.as_deref()) {
+                Some(k) => {
+                    e.z = Some(k.clone());
+                    prev = Some(k);
+                }
+                None => ok = false,
+            }
+        }
+        if ok {
+            for e in moving {
+                self.put_versioned(e);
+            }
+        } else {
+            // No room between neighbours: renumber the whole scene.
+            let mut all = rest;
+            all.extend(moving);
+            all.extend(tail);
+            for (e, k) in all.iter_mut().zip(spread(self.els.len())) {
+                e.z = Some(k);
+            }
+            for e in all {
+                self.put_versioned(e);
+            }
+        }
+        self.commit();
+    }
+
+    pub fn group(&mut self) {
+        if self.selection.len() < 2 {
+            return;
+        }
+        let g = self.new_id();
+        for mut e in self.selected() {
+            e.group_ids.push(g.clone());
+            self.put(e);
+        }
+        self.commit();
+    }
+
+    pub fn ungroup(&mut self) {
+        for mut e in self.selected() {
+            if e.group_ids.pop().is_some() {
+                self.put(e);
+            }
+        }
+        self.commit();
+    }
+
+    pub fn toggle_lock(&mut self) {
+        let lock = !self.selected().iter().all(|e| e.locked);
+        for mut e in self.selected() {
+            e.locked = lock;
+            self.put(e);
+        }
+        if lock {
+            self.selection.clear();
+        }
+        self.commit();
+    }
+
+    /// Keyboard shortcuts. Returns whether the key was used.
+    pub fn key_down(&mut self, key: &str, m: Mods) -> bool {
+        if self.editing.is_some() {
+            return false;
+        }
+        let k = key.to_lowercase();
+        if m.ctrl {
+            match k.as_str() {
+                "z" if m.shift => self.redo(),
+                "z" => self.undo(),
+                "y" => self.redo(),
+                "a" => self.select_all(),
+                "d" => self.duplicate(),
+                "g" if m.shift => self.ungroup(),
+                "g" => self.group(),
+                "]" | "}" => self.reorder(true, m.shift),
+                "[" | "{" => self.reorder(false, m.shift),
+                "=" | "+" => self.zoom_step(true),
+                "-" => self.zoom_step(false),
+                "0" => self.reset_zoom(),
+                "l" if m.shift => self.toggle_lock(),
+                _ => return false,
+            }
+            return true;
+        }
+        let step = if m.shift { 10.0 } else { 1.0 };
+        match k.as_str() {
+            "delete" | "backspace" => self.delete_selection(),
+            "arrowleft" => self.nudge(-step, 0.0),
+            "arrowright" => self.nudge(step, 0.0),
+            "arrowup" => self.nudge(0.0, -step),
+            "arrowdown" => self.nudge(0.0, step),
+            "escape" => {
+                self.selection.clear();
+                self.tool = Tool::Select;
+                self.gesture = Gesture::None;
+            }
+            "enter" => {
+                let sel = self.selected();
+                match sel.as_slice() {
+                    [e] if e.kind == Kind::Text => {
+                        let id = e.id.clone();
+                        self.begin_text_edit(&id);
+                    }
+                    _ => return false,
+                }
+            }
+            "!" if m.shift => self.zoom_to_fit(false),
+            "@" if m.shift => self.zoom_to_fit(true),
+            "q" => self.tool_locked = !self.tool_locked,
+            _ => {
+                let tool = match k.as_str() {
+                    "v" | "1" => Tool::Select,
+                    "h" => Tool::Hand,
+                    "r" | "2" => Tool::Rectangle,
+                    "d" | "3" => Tool::Diamond,
+                    "o" | "4" => Tool::Ellipse,
+                    "a" | "5" => Tool::Arrow,
+                    "l" | "6" => Tool::Line,
+                    "p" | "x" | "7" => Tool::Freedraw,
+                    "t" | "8" => Tool::Text,
+                    "e" | "0" => Tool::Eraser,
+                    _ => return false,
+                };
+                self.set_tool(tool);
+            }
+        }
+        self.dirty = true;
+        true
+    }
+
+    // ---- view state for drawing ----
+
+    pub fn erasing(&self) -> HashSet<String> {
+        match &self.gesture {
+            Gesture::Erase { hits } => hits.clone(),
+            _ => HashSet::new(),
+        }
+    }
+
+    pub fn overlay(&self) -> Overlay {
+        let mut o = Overlay::default();
+        if let Gesture::Marquee { start, current, .. } = &self.gesture {
+            o.marquee = Some([self.view.to_screen(*start), self.view.to_screen(*current)]);
+        }
+        let creating = matches!(
+            self.gesture,
+            Gesture::Create { .. } | Gesture::Freedraw { .. }
+        );
+        if creating || self.tool != Tool::Select {
+            return o;
+        }
+        let sel = self.selected();
+        let z = self.view.zoom;
+        let outline = |e: &Element| {
+            let b = e.local_bounds().inflate(SEL_PAD / z);
+            b.corners().map(|p| self.view.to_screen(e.to_world(p)))
+        };
+        if sel.len() == 1 {
+            let e = &sel[0];
+            let corners = outline(e);
+            let editing = self.editing.as_deref() == Some(e.id.as_str());
+            o.boxes.push(SelectionBox {
+                corners,
+                handles: if editing || e.locked {
+                    vec![]
+                } else {
+                    self.handles()
+                },
+                dashed: false,
+            });
+        } else if sel.len() > 1 {
+            for e in &sel {
+                o.boxes.push(SelectionBox {
+                    corners: outline(e),
+                    handles: vec![],
+                    dashed: true,
+                });
+            }
+            let b = self
+                .selection_bounds()
+                .expect("non-empty")
+                .inflate(SEL_PAD / z);
+            o.boxes.push(SelectionBox {
+                corners: b.corners().map(|p| self.view.to_screen(p)),
+                handles: self.handles(),
+                dashed: false,
+            });
+        }
+        o
+    }
+
+    pub fn cursor(&self, s: Pt) -> &'static str {
+        if matches!(self.gesture, Gesture::Pan { .. }) {
+            return "grabbing";
+        }
+        if self.space || self.tool == Tool::Hand {
+            return "grab";
+        }
+        match self.tool {
+            Tool::Select => {
+                if let Some(h) = self.handle_at(s) {
+                    let angle = self
+                        .selected()
+                        .first()
+                        .filter(|_| self.selection.len() == 1)
+                        .map(|e| e.angle)
+                        .unwrap_or(0.0);
+                    return handle_cursor(h, angle);
+                }
+                if self.element_at(self.view.to_world(s)).is_some() {
+                    "move"
+                } else {
+                    "default"
+                }
+            }
+            Tool::Text => "text",
+            Tool::Eraser => "cell",
+            _ => "crosshair",
+        }
+    }
+}
+
+/// The point on an unpadded box that a handle stands for.
+fn handle_anchor(b: Rect, h: Handle) -> Pt {
+    let c = b.center();
+    match h {
+        Handle::N => pt(c.x, b.min.y),
+        Handle::S => pt(c.x, b.max.y),
+        Handle::E => pt(b.max.x, c.y),
+        Handle::W => pt(b.min.x, c.y),
+        Handle::NE => pt(b.max.x, b.min.y),
+        Handle::NW => b.min,
+        Handle::SE => b.max,
+        Handle::SW => pt(b.min.x, b.max.y),
+        Handle::Rotate | Handle::Point(_) => c,
+    }
+}
+
+fn handle_cursor(h: Handle, angle: f64) -> &'static str {
+    let base = match h {
+        Handle::Rotate => return "grab",
+        Handle::Point(_) => return "pointer",
+        Handle::N | Handle::S => 90.0,
+        Handle::E | Handle::W => 0.0,
+        Handle::NE | Handle::SW => 135.0,
+        Handle::NW | Handle::SE => 45.0,
+    };
+    let deg = (base + angle.to_degrees()).rem_euclid(180.0);
+    match ((deg + 22.5) / 45.0) as i32 % 4 {
+        0 => "ew-resize",
+        1 => "nwse-resize",
+        2 => "ns-resize",
+        _ => "nesw-resize",
+    }
+}
+
+fn snap_to_angle(anchor: Pt, p: Pt) -> Pt {
+    let d = p - anchor;
+    let a = snap_angle(d.y.atan2(d.x), true);
+    let len = d.len();
+    anchor + pt(a.cos() * len, a.sin() * len)
+}
+
+/// Rotates an element by `delta` around a world point.
+pub fn rotate_about(o: &Element, center: Pt, delta: f64) -> Element {
+    let mut e = o.clone();
+    if o.kind.is_linear() {
+        let world: Vec<Pt> = o
+            .world_points()
+            .into_iter()
+            .map(|p| p.rotate_around(center, delta))
+            .collect();
+        e.angle = o.angle + delta;
+        e.set_world_points(&world);
+    } else {
+        let c = o.center().rotate_around(center, delta);
+        e.angle = o.angle + delta;
+        let lc = e.local_center();
+        e.x = c.x - lc.x;
+        e.y = c.y - lc.y;
+    }
+    e.angle = crate::geom::norm_angle(e.angle);
+    e
+}
+
+/// Resizes one element by dragging `handle` to world point `p`.
+pub fn resize_single(
+    o: &Element,
+    handle: Handle,
+    p: Pt,
+    m: Mods,
+    measure: &dyn Fn(&str, &str) -> f64,
+) -> Element {
+    let b = o.local_bounds();
+    let q = o.to_local(p);
+    let (l0, t0, r0, b0) = (b.min.x, b.min.y, b.max.x, b.max.y);
+    let (mut l, mut t, mut r, mut bt) = (l0, t0, r0, b0);
+    let pad = 0.0;
+    match handle {
+        Handle::N => t = q.y + pad,
+        Handle::S => bt = q.y - pad,
+        Handle::E => r = q.x - pad,
+        Handle::W => l = q.x + pad,
+        Handle::NE => (t, r) = (q.y, q.x),
+        Handle::NW => (t, l) = (q.y, q.x),
+        Handle::SE => (bt, r) = (q.y, q.x),
+        Handle::SW => (bt, l) = (q.y, q.x),
+        Handle::Rotate | Handle::Point(_) => return o.clone(),
+    }
+    let corner = matches!(handle, Handle::NE | Handle::NW | Handle::SE | Handle::SW);
+    let keep_ratio = corner && (m.shift || o.kind == Kind::Text);
+    let (w0, h0) = ((r0 - l0).max(1e-9), (b0 - t0).max(1e-9));
+    if keep_ratio {
+        let s = ((r - l) / w0).abs().max(((bt - t) / h0).abs());
+        let sx = if (r - l) < 0.0 { -s } else { s };
+        let sy = if (bt - t) < 0.0 { -s } else { s };
+        match handle {
+            Handle::SE => (r, bt) = (l + w0 * sx, t + h0 * sy),
+            Handle::NE => (r, t) = (l + w0 * sx, bt - h0 * sy),
+            Handle::SW => (l, bt) = (r - w0 * sx, t + h0 * sy),
+            Handle::NW => (l, t) = (r - w0 * sx, bt - h0 * sy),
+            _ => {}
+        }
+    }
+    if m.alt {
+        let c = b.center();
+        if l != l0 {
+            r = 2.0 * c.x - l;
+        }
+        if r != r0 {
+            l = 2.0 * c.x - r;
+        }
+        if t != t0 {
+            bt = 2.0 * c.y - t;
+        }
+        if bt != b0 {
+            t = 2.0 * c.y - bt;
+        }
+    }
+    let mut e = o.clone();
+    if o.kind.is_linear() {
+        let map = |p: Pt| {
+            pt(
+                l + (p.x - l0) / w0 * (r - l),
+                t + (p.y - t0) / h0 * (bt - t),
+            )
+        };
+        let world: Vec<Pt> = o
+            .local_points()
+            .into_iter()
+            .map(|p| o.to_world(map(p)))
+            .collect();
+        e.set_world_points(&world);
+        return e;
+    }
+    let nb = Rect::from_points(pt(l, t), pt(r, bt));
+    let (w, h) = (nb.width().max(1.0), nb.height().max(1.0));
+    if o.kind == Kind::Text {
+        let scale = h / h0;
+        let size = (o.font_size() * scale).clamp(4.0, 800.0);
+        e.font_size = Some(size);
+        let font = e.font();
+        let (tw, th) = text_size(e.text.as_deref().unwrap_or(""), size, &|line| {
+            measure(&font, line)
+        });
+        e.width = tw;
+        e.height = th;
+    } else {
+        e.width = w;
+        e.height = h;
+    }
+    let center_world = o.to_world(nb.center());
+    e.x = center_world.x - e.width / 2.0;
+    e.y = center_world.y - e.height / 2.0;
+    e
+}
+
+/// Uniformly scales several elements by dragging a corner of their box.
+pub fn resize_group(originals: &[Element], g: Rect, handle: Handle, p: Pt) -> Vec<Element> {
+    let anchor = match handle {
+        Handle::SE => g.min,
+        Handle::NW => g.max,
+        Handle::NE => pt(g.min.x, g.max.y),
+        Handle::SW => pt(g.max.x, g.min.y),
+        _ => return originals.to_vec(),
+    };
+    let corner = match handle {
+        Handle::SE => g.max,
+        Handle::NW => g.min,
+        Handle::NE => pt(g.max.x, g.min.y),
+        _ => pt(g.min.x, g.max.y),
+    };
+    let d0 = corner - anchor;
+    let d1 = p - anchor;
+    let s = ((d1.x * d0.x + d1.y * d0.y) / (d0.x * d0.x + d0.y * d0.y).max(1e-9)).max(0.05);
+    originals
+        .iter()
+        .map(|o| {
+            let mut e = o.clone();
+            if o.kind.is_linear() {
+                let world: Vec<Pt> = o
+                    .world_points()
+                    .into_iter()
+                    .map(|q| anchor + (q - anchor) * s)
+                    .collect();
+                e.stroke_width = o.stroke_width;
+                e.set_world_points(&world);
+            } else {
+                let c = anchor + (o.center() - anchor) * s;
+                e.width = o.width * s;
+                e.height = o.height * s;
+                if o.kind == Kind::Text {
+                    e.font_size = Some((o.font_size() * s).clamp(4.0, 800.0));
+                }
+                e.x = c.x - e.width / 2.0;
+                e.y = c.y - e.height / 2.0;
+            }
+            e
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NO: Mods = Mods {
+        shift: false,
+        alt: false,
+        ctrl: false,
+    };
+    const SHIFT: Mods = Mods {
+        shift: true,
+        alt: false,
+        ctrl: false,
+    };
+
+    fn drag(ed: &mut Editor, a: (f64, f64), b: (f64, f64), m: Mods) {
+        ed.pointer_down(pt(a.0, a.1), 0, m);
+        let steps = 5;
+        for i in 1..=steps {
+            let t = i as f64 / steps as f64;
+            ed.pointer_move(pt(a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t), m);
+        }
+        ed.pointer_up(pt(b.0, b.1), m);
+    }
+
+    fn rect(ed: &mut Editor, a: (f64, f64), b: (f64, f64)) -> String {
+        ed.set_tool(Tool::Rectangle);
+        drag(ed, a, b, NO);
+        ed.selection[0].clone()
+    }
+
+    #[test]
+    fn draws_a_rectangle_and_returns_to_select() {
+        let mut ed = Editor::new(7);
+        let id = rect(&mut ed, (100.0, 100.0), (300.0, 200.0));
+        let e = ed.get(&id).unwrap();
+        assert_eq!((e.x, e.y, e.width, e.height), (100.0, 100.0, 200.0, 100.0));
+        assert_eq!(ed.tool, Tool::Select);
+        assert_eq!(ed.take_changes(), vec![Change::Put(id)]);
+        assert!(ed.take_changes().is_empty());
+    }
+
+    #[test]
+    fn a_click_with_a_shape_tool_adds_nothing() {
+        let mut ed = Editor::new(1);
+        ed.set_tool(Tool::Ellipse);
+        drag(&mut ed, (50.0, 50.0), (51.0, 51.0), NO);
+        assert!(ed.elements().is_empty());
+        assert!(ed.take_changes().is_empty());
+        assert!(!ed.can_undo());
+    }
+
+    #[test]
+    fn shift_makes_a_square_and_locked_tool_stays() {
+        let mut ed = Editor::new(1);
+        ed.tool_locked = true;
+        ed.set_tool(Tool::Rectangle);
+        drag(&mut ed, (0.0, 0.0), (100.0, 40.0), SHIFT);
+        let e = &ed.elements()[0];
+        assert_eq!((e.width, e.height), (100.0, 100.0));
+        assert_eq!(ed.tool, Tool::Rectangle);
+    }
+
+    #[test]
+    fn undo_and_redo_restore_the_scene() {
+        let mut ed = Editor::new(3);
+        let id = rect(&mut ed, (0.0, 0.0), (100.0, 100.0));
+        drag(&mut ed, (0.0, 30.0), (100.0, 80.0), NO);
+        assert_eq!(ed.get(&id).unwrap().x, 100.0);
+        ed.take_changes();
+        ed.undo();
+        assert_eq!(ed.get(&id).unwrap().x, 0.0);
+        assert_eq!(ed.take_changes(), vec![Change::Put(id.clone())]);
+        ed.undo();
+        assert!(ed.get(&id).is_none());
+        assert_eq!(ed.take_changes(), vec![Change::Remove(id.clone())]);
+        ed.redo();
+        ed.redo();
+        assert_eq!(ed.get(&id).unwrap().x, 100.0);
+        assert!(!ed.can_redo());
+        // Versions only ever grow, so collaborators accept the restored state.
+        let v = ed.get(&id).unwrap().version;
+        ed.undo();
+        assert!(ed.get(&id).unwrap().version > v);
+    }
+
+    #[test]
+    fn moving_with_shift_keeps_one_axis() {
+        let mut ed = Editor::new(3);
+        let id = rect(&mut ed, (0.0, 0.0), (100.0, 100.0));
+        // Shift held only while dragging (a shift-click would toggle selection).
+        ed.pointer_down(pt(0.0, 30.0), 0, NO);
+        ed.pointer_move(pt(40.0, 40.0), SHIFT);
+        ed.pointer_up(pt(80.0, 50.0), SHIFT);
+        let e = ed.get(&id).unwrap();
+        assert_eq!((e.x, e.y), (80.0, 0.0));
+    }
+
+    #[test]
+    fn resize_from_a_corner_keeps_the_opposite_corner_on_rotated_shapes() {
+        let mut ed = Editor::new(3);
+        let id = rect(&mut ed, (0.0, 0.0), (100.0, 50.0));
+        let mut e = ed.get(&id).unwrap().clone();
+        e.angle = 0.6;
+        let anchor = e.to_world(pt(0.0, 0.0));
+        let corner = e.to_world(pt(100.0, 50.0));
+        let target = corner + (corner - anchor) * 0.5;
+        let r = resize_single(&e, Handle::SE, target, NO, &approx_measure);
+        assert!((r.width - 150.0).abs() < 1e-6 && (r.height - 75.0).abs() < 1e-6);
+        assert!(r.to_world(pt(0.0, 0.0)).dist(anchor) < 1e-6);
+        // Dragging past the anchor flips instead of collapsing.
+        let flipped = resize_single(
+            &e,
+            Handle::E,
+            e.to_world(pt(-40.0, 25.0)),
+            NO,
+            &approx_measure,
+        );
+        assert!((flipped.width - 40.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn handles_drive_resize_and_rotation() {
+        let mut ed = Editor::new(5);
+        let id = rect(&mut ed, (100.0, 100.0), (200.0, 200.0));
+        let hs = ed.handles();
+        let se = hs.iter().find(|(h, _)| *h == Handle::SE).unwrap().1;
+        drag(&mut ed, (se.x, se.y), (se.x + 50.0, se.y + 50.0), NO);
+        let e = ed.get(&id).unwrap();
+        assert!((e.width - 150.0).abs() < 1e-6, "{}", e.width);
+        let rot = ed
+            .handles()
+            .into_iter()
+            .find(|(h, _)| *h == Handle::Rotate)
+            .unwrap()
+            .1;
+        let c = ed.get(&id).unwrap().center();
+        // Drag the rotate handle a quarter turn clockwise around the centre.
+        let r = rot.dist(c);
+        drag(&mut ed, (rot.x, rot.y), (c.x + r, c.y), SHIFT);
+        let a = ed.get(&id).unwrap().angle;
+        assert!((a - std::f64::consts::FRAC_PI_2).abs() < 1e-6, "{a}");
+        assert!(ed.get(&id).unwrap().center().dist(c) < 1e-6);
+    }
+
+    #[test]
+    fn marquee_selects_whole_shapes_and_groups_travel_together() {
+        let mut ed = Editor::new(9);
+        let a = rect(&mut ed, (0.0, 0.0), (50.0, 50.0));
+        let b = rect(&mut ed, (100.0, 0.0), (150.0, 50.0));
+        let c = rect(&mut ed, (300.0, 0.0), (350.0, 50.0));
+        drag(&mut ed, (-10.0, -10.0), (200.0, 80.0), NO);
+        assert_eq!(ed.selection, vec![a.clone(), b.clone()]);
+        ed.group();
+        ed.clear_selection();
+        drag(&mut ed, (0.0, 25.0), (0.0, 125.0), NO);
+        assert_eq!(ed.get(&b).unwrap().y, 100.0, "grouped element moved too");
+        assert_eq!(ed.get(&c).unwrap().y, 0.0);
+    }
+
+    #[test]
+    fn hit_testing_follows_fill_and_stroke() {
+        let mut ed = Editor::new(2);
+        let id = rect(&mut ed, (0.0, 0.0), (100.0, 100.0));
+        assert_eq!(ed.element_at(pt(1.0, 50.0)), Some(id.clone()));
+        assert_eq!(ed.element_at(pt(50.0, 50.0)), None, "transparent inside");
+        let mut st = ed.style.clone();
+        st.background_color = "#ffc9c9".into();
+        ed.selection = vec![id.clone()];
+        ed.set_style(st);
+        assert_eq!(ed.element_at(pt(50.0, 50.0)), Some(id));
+    }
+
+    #[test]
+    fn style_changes_touch_only_the_changed_field() {
+        let mut ed = Editor::new(2);
+        let a = rect(&mut ed, (0.0, 0.0), (50.0, 50.0));
+        let mut st = ed.current_style();
+        st.stroke_width = 4.0;
+        ed.set_style(st);
+        let b = rect(&mut ed, (100.0, 0.0), (150.0, 50.0));
+        let mut st = ed.style.clone();
+        st.stroke_width = 1.0;
+        ed.selection = vec![b.clone()];
+        ed.set_style(st);
+        ed.selection = vec![a.clone(), b.clone()];
+        let mut st = ed.current_style();
+        st.stroke_color = "#e03131".into();
+        ed.set_style(st);
+        let (ea, eb) = (ed.get(&a).unwrap(), ed.get(&b).unwrap());
+        assert_eq!((ea.stroke_width, eb.stroke_width), (4.0, 1.0));
+        assert!(ea.stroke_color == "#e03131" && eb.stroke_color == "#e03131");
+    }
+
+    #[test]
+    fn arrow_points_edit_and_snap() {
+        let mut ed = Editor::new(4);
+        ed.set_tool(Tool::Arrow);
+        drag(&mut ed, (0.0, 0.0), (100.0, 8.0), SHIFT);
+        let id = ed.selection[0].clone();
+        let pts = ed.get(&id).unwrap().world_points();
+        assert!((pts[1].y).abs() < 1e-6, "snapped to horizontal");
+        let end = ed
+            .handles()
+            .into_iter()
+            .find(|(h, _)| *h == Handle::Point(1))
+            .unwrap()
+            .1;
+        drag(&mut ed, (end.x, end.y), (50.0, 200.0), NO);
+        let pts = ed.get(&id).unwrap().world_points();
+        assert!(pts[1].dist(pt(50.0, 200.0)) < 1e-6);
+        assert!(pts[0].dist(pt(0.0, 0.0)) < 1e-6);
+    }
+
+    #[test]
+    fn eraser_removes_what_it_touches() {
+        let mut ed = Editor::new(4);
+        let a = rect(&mut ed, (0.0, 0.0), (50.0, 50.0));
+        let b = rect(&mut ed, (100.0, 0.0), (150.0, 50.0));
+        ed.take_changes();
+        ed.set_tool(Tool::Eraser);
+        drag(&mut ed, (-20.0, 25.0), (60.0, 25.0), NO);
+        assert!(ed.get(&a).is_none() && ed.get(&b).is_some());
+        assert_eq!(ed.take_changes(), vec![Change::Remove(a)]);
+    }
+
+    #[test]
+    fn freedraw_records_points() {
+        let mut ed = Editor::new(4);
+        ed.set_tool(Tool::Freedraw);
+        drag(&mut ed, (0.0, 0.0), (100.0, 50.0), NO);
+        let e = &ed.elements()[0];
+        assert_eq!(e.kind, Kind::Freedraw);
+        assert!(e.points.len() >= 5);
+        assert_eq!(ed.take_changes().len(), 1);
+        ed.undo();
+        assert!(ed.elements().is_empty());
+    }
+
+    #[test]
+    fn text_is_created_edited_and_empty_text_vanishes() {
+        let mut ed = Editor::new(6);
+        ed.set_tool(Tool::Text);
+        ed.pointer_down(pt(100.0, 100.0), 0, NO);
+        ed.pointer_up(pt(100.0, 100.0), NO);
+        let req = ed.take_text_request().expect("text box requested");
+        ed.update_text(&req.id, "Olá");
+        ed.commit_text(&req.id, "Olá\nmundo");
+        let e = ed.get(&req.id).unwrap();
+        assert_eq!(e.text.as_deref(), Some("Olá\nmundo"));
+        assert!((e.height - 2.0 * 20.0 * LINE_HEIGHT).abs() < 1e-6);
+        assert!(ed.take_changes().contains(&Change::Put(req.id.clone())));
+        ed.undo();
+        assert!(ed.get(&req.id).is_none(), "one undo removes the new text");
+
+        ed.set_tool(Tool::Text);
+        ed.pointer_down(pt(0.0, 0.0), 0, NO);
+        let req = ed.take_text_request().unwrap();
+        ed.commit_text(&req.id, "   ");
+        assert!(ed.get(&req.id).is_none());
+        assert!(
+            ed.take_changes()
+                .iter()
+                .all(|c| !matches!(c, Change::Put(id) if *id == req.id))
+        );
+    }
+
+    #[test]
+    fn double_click_on_a_shape_adds_a_centred_label() {
+        let mut ed = Editor::new(6);
+        rect(&mut ed, (0.0, 0.0), (200.0, 100.0));
+        ed.double_click(pt(1.0, 50.0));
+        let req = ed.take_text_request().unwrap();
+        ed.commit_text(&req.id, "Ideia");
+        let t = ed.get(&req.id).unwrap();
+        assert!(t.center().dist(pt(100.0, 50.0)) < 1e-6);
+    }
+
+    #[test]
+    fn zoom_keeps_the_point_under_the_cursor() {
+        let mut ed = Editor::new(1);
+        let s = pt(300.0, 200.0);
+        let before = ed.view.to_world(s);
+        ed.wheel(s, 0.0, -120.0, Mods { ctrl: true, ..NO });
+        assert!(ed.view.zoom > 1.0);
+        assert!(ed.view.to_world(s).dist(before) < 1e-9);
+        ed.zoom_at(s, 1000.0);
+        assert_eq!(ed.view.zoom, MAX_ZOOM);
+    }
+
+    #[test]
+    fn copy_paste_round_trips_excalidraw_json() {
+        let mut ed = Editor::new(8);
+        let id = rect(&mut ed, (0.0, 0.0), (100.0, 100.0));
+        let data = ed.copy().unwrap();
+        assert!(data.contains("excalidraw/clipboard"));
+        ed.pointer_move(pt(500.0, 500.0), NO);
+        assert!(ed.paste(&data));
+        let new = ed.selection[0].clone();
+        assert_ne!(new, id);
+        assert!(ed.get(&new).unwrap().center().dist(pt(500.0, 500.0)) < 1e-6);
+        assert!(ed.paste("só texto"));
+        assert_eq!(ed.get(&ed.selection[0]).unwrap().kind, Kind::Text);
+    }
+
+    #[test]
+    fn reorder_moves_selection_through_the_stack() {
+        let mut ed = Editor::new(8);
+        let a = rect(&mut ed, (0.0, 0.0), (100.0, 100.0));
+        let b = rect(&mut ed, (10.0, 10.0), (110.0, 110.0));
+        let c = rect(&mut ed, (20.0, 20.0), (120.0, 120.0));
+        let order = |ed: &Editor| {
+            ed.elements()
+                .iter()
+                .map(|e| e.id.clone())
+                .collect::<Vec<_>>()
+        };
+        ed.selection = vec![a.clone()];
+        ed.reorder(true, false);
+        assert_eq!(order(&ed), vec![b.clone(), a.clone(), c.clone()]);
+        ed.reorder(true, true);
+        assert_eq!(order(&ed), vec![b.clone(), c.clone(), a.clone()]);
+        ed.selection = vec![a.clone()];
+        ed.reorder(false, true);
+        assert_eq!(order(&ed), vec![a, b, c]);
+    }
+
+    #[test]
+    fn shortcuts_switch_tools_and_delete() {
+        let mut ed = Editor::new(8);
+        assert!(ed.key_down("r", NO));
+        assert_eq!(ed.tool, Tool::Rectangle);
+        assert!(ed.key_down("5", NO));
+        assert_eq!(ed.tool, Tool::Arrow);
+        let id = rect(&mut ed, (0.0, 0.0), (50.0, 50.0));
+        ed.key_down("ArrowRight", SHIFT);
+        assert_eq!(ed.get(&id).unwrap().x, 10.0);
+        ed.key_down("Delete", NO);
+        assert!(ed.elements().is_empty());
+        ed.key_down("z", Mods { ctrl: true, ..NO });
+        assert_eq!(ed.elements().len(), 1);
+        assert!(!ed.key_down("k", NO));
+    }
+
+    #[test]
+    fn remote_updates_respect_versions() {
+        let mut ed = Editor::new(8);
+        let id = rect(&mut ed, (0.0, 0.0), (50.0, 50.0));
+        let mut stale = ed.get(&id).unwrap().clone();
+        stale.version = 0;
+        stale.x = 999.0;
+        ed.apply_remote_put(stale);
+        assert_eq!(ed.get(&id).unwrap().x, 0.0);
+        let mut newer = ed.get(&id).unwrap().clone();
+        newer.version += 5;
+        newer.x = 7.0;
+        ed.apply_remote_put(newer);
+        assert_eq!(ed.get(&id).unwrap().x, 7.0);
+        ed.apply_remote_remove(&id);
+        assert!(ed.elements().is_empty() && ed.selection.is_empty());
+    }
+
+    #[test]
+    fn reloading_from_the_vault_wins_but_waits_for_the_user() {
+        let mut ed = Editor::new(9);
+        let a = rect(&mut ed, (0.0, 0.0), (50.0, 50.0));
+        let b = rect(&mut ed, (100.0, 0.0), (150.0, 50.0));
+        ed.take_changes();
+        // The vault kept another device's older-numbered copy of `a` and
+        // dropped `b`.
+        let mut merged = ed.get(&a).unwrap().clone();
+        merged.version = 0;
+        merged.x = 42.0;
+        ed.selection = vec![a.clone(), b.clone()];
+        // Mid-drag, nothing changes.
+        ed.pointer_down(pt(200.0, 200.0), 0, NO);
+        assert!(ed.busy());
+        assert!(!ed.reload_stored(vec![merged.clone()]));
+        assert!(ed.get(&b).is_some());
+        ed.pointer_up(pt(200.0, 200.0), NO);
+        ed.take_changes();
+        ed.selection = vec![a.clone(), b.clone()];
+        assert!(ed.reload_stored(vec![merged]));
+        assert_eq!(ed.get(&a).unwrap().x, 42.0);
+        assert!(ed.get(&b).is_none());
+        assert_eq!(ed.selection, vec![a]);
+        assert!(ed.take_changes().is_empty());
+    }
+
+    #[test]
+    fn load_assigns_order_keys_and_ids_are_unique() {
+        let mut ed = Editor::new(11);
+        let mut els = Vec::new();
+        for i in 0..5 {
+            let mut e = Element::new(
+                format!("e{i}"),
+                Kind::Rectangle,
+                pt(i as f64, 0.0),
+                &Style::default(),
+                1,
+            );
+            e.width = 10.0;
+            e.height = 10.0;
+            els.push(e);
+        }
+        ed.load(els);
+        let keys: Vec<_> = ed.elements().iter().map(|e| e.z.clone().unwrap()).collect();
+        let mut sorted = keys.clone();
+        sorted.sort();
+        assert_eq!(keys, sorted);
+        let ids: HashSet<String> = (0..1000).map(|_| ed.new_id()).collect();
+        assert_eq!(ids.len(), 1000);
+    }
+
+    #[test]
+    fn overlay_shows_handles_only_for_select() {
+        let mut ed = Editor::new(2);
+        rect(&mut ed, (0.0, 0.0), (100.0, 100.0));
+        let o = ed.overlay();
+        assert_eq!(o.boxes.len(), 1);
+        assert_eq!(o.boxes[0].handles.len(), 9);
+        ed.set_tool(Tool::Rectangle);
+        assert!(ed.overlay().boxes.is_empty());
+    }
+}

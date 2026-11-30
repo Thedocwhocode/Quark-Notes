@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# Portão de não regressão do Quark Notes.
+# Roda tudo o que existe no repositório; cada parte só entra quando já existe.
+# Uso: ./scripts/check.sh
+set -euo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT"
+
+step() { printf '\n\033[1m== %s ==\033[0m\n' "$*"; }
+
+rust_gate() {
+  local dir="$1"
+  step "Rust: $dir"
+  (cd "$dir" && cargo fmt --all -- --check)
+  (cd "$dir" && cargo clippy --all-targets --locked -- -D warnings)
+  (cd "$dir" && cargo test --all-targets --locked)
+}
+
+# 1. Motor GPL (workspace próprio, isolado do app).
+rust_gate engine
+
+# 2. O app Tauri precisa do motor como sidecar para compilar.
+if [ -d apps/desktop/src-tauri ]; then
+  step "Sidecar do motor"
+  ./scripts/stage-engine.sh debug
+fi
+
+# 3. O catálogo de funções do frontend tem de bater com o do motor.
+FIXTURE=apps/desktop/src/test/fixtures/functions.json
+if [ -f "$FIXTURE" ]; then
+  step "Catálogo do motor x frontend"
+  echo '{"id":1,"op":"functions"}' | engine/target/debug/qd-engine | python3 -c '
+import json, sys
+live = json.loads(sys.stdin.readline())["functions"]
+saved = json.load(open(sys.argv[1]))
+if live != saved:
+    sys.exit("O catálogo do motor mudou. Atualize " + sys.argv[1] + " e as traduções em src/lib/catalog.ts.")
+print(len(live), "funções em sincronia")
+' "$FIXTURE"
+fi
+
+# 4. Workspace proprietário (crates/, server/, apps/desktop/src-tauri).
+if [ -f Cargo.toml ]; then
+  rust_gate .
+fi
+
+# 5. Canvas em WebAssembly, que o frontend empacota de src/canvas/pkg.
+if [ -d crates/qn-canvas ]; then
+  step "Canvas (WebAssembly)"
+  cargo clippy -p qn-canvas --target wasm32-unknown-unknown --locked -- -D warnings
+  ./scripts/build-canvas.sh release
+fi
+
+# 6. Frontend (pnpm workspace).
+if [ -f pnpm-workspace.yaml ]; then
+  step "Frontend"
+  pnpm install --frozen-lockfile
+  pnpm -r --if-present typecheck
+  pnpm -r --if-present lint
+  pnpm -r --if-present test
+  pnpm -r --if-present build
+fi
+
+step "Tudo verde"

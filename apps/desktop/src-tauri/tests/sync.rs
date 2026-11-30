@@ -1,0 +1,276 @@
+//! Sync as the window sees it: two backends (two computers) and a real
+//! sync server on a local port.
+
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use qn_core::KdfParams;
+use qn_engine_client::EngineClient;
+use qn_sync_server::{MemRepo, app};
+use quark_notes_desktop::backend::{Backend, engine_path};
+use quark_notes_desktop::sync::UiEvent;
+
+const WAIT: Duration = Duration::from_secs(15);
+
+async fn serve() -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, app(MemRepo::default(), "desktop"))
+            .await
+            .unwrap();
+    });
+    format!("ws://{addr}/v1/sync")
+}
+
+/// One computer: a vault folder, its backend and what it told the window.
+struct Pc {
+    _dir: tempfile::TempDir,
+    b: Arc<Backend>,
+    events: Arc<Mutex<Vec<UiEvent>>>,
+}
+
+fn pc() -> Pc {
+    let dir = tempfile::tempdir().unwrap();
+    let b = Arc::new(Backend::new(
+        dir.path().join("vault"),
+        EngineClient::new(engine_path()),
+        KdfParams::insecure_fast(),
+    ));
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&events);
+    b.set_notifier(move |e| sink.lock().unwrap().push(e));
+    Pc {
+        _dir: dir,
+        b,
+        events,
+    }
+}
+
+impl Pc {
+    fn state(&self) -> &'static str {
+        self.b.sync_info().map(|i| i.state).unwrap_or("locked")
+    }
+
+    fn saw_change_of(&self, note: &str) -> bool {
+        self.events.lock().unwrap().iter().any(|e| match e {
+            UiEvent::Changes(c) => c.notes.iter().any(|n| n == note),
+            UiEvent::Status(_) => false,
+        })
+    }
+
+    fn saw_status(&self, state: &str) -> bool {
+        self.events
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|e| matches!(e, UiEvent::Status(i) if i.state == state))
+    }
+}
+
+async fn until(what: &str, f: impl Fn() -> bool) {
+    let deadline = Instant::now() + WAIT;
+    while !f() {
+        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sync_starts_off_and_sharing_needs_it() {
+    let a = pc();
+    a.b.create("senha bem longa").unwrap();
+    let info = a.b.sync_info().unwrap();
+    assert!(!info.enabled);
+    assert_eq!(info.state, "off");
+    assert!(info.share_code.starts_with("qn1:"));
+    assert!(!info.fingerprint.is_empty());
+
+    let n = a.b.create_note(None, "doc").unwrap();
+    let err = a.b.share_note(&n.id, &info.share_code).await.unwrap_err();
+    assert!(err.contains("Ative a sincronização"), "{err}");
+    assert!(a.b.incoming_shares().unwrap().is_empty());
+    assert!(a.b.members(&n.id).unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_second_computer_links_and_follows_edits() {
+    let url = serve().await;
+    let a = pc();
+    let words = a.b.create("senha bem longa").unwrap();
+    let n = a.b.create_note(None, "doc").unwrap();
+    a.b.set_note_text(&n.id, "# Olá\n\nescrito no A").unwrap();
+
+    let info = a.b.sync_enable(&url).unwrap();
+    assert!(info.enabled);
+    assert_eq!(info.server.as_deref(), Some(url.as_str()));
+    until("A online", || a.state() == "online").await;
+    assert!(a.saw_status("online"));
+
+    // The second computer brings the vault in with the 24 words.
+    let b = pc();
+    b.b.link_device(&url, &words.join(" "), "outra senha boa")
+        .await
+        .unwrap();
+    assert_eq!(b.b.status(), "unlocked");
+    until("B online", || b.state() == "online").await;
+    until("the note on B", || {
+        b.b.read_note(&n.id)
+            .map(|c| c.body.contains("escrito no A"))
+            .unwrap_or(false)
+    })
+    .await;
+
+    // An edit on A shows up on B, and B's window is told which note.
+    a.b.set_note_text(&n.id, "# Olá\n\nmudou no A").unwrap();
+    until("B told about the edit", || b.saw_change_of(&n.id)).await;
+    until("the edit on B", || {
+        b.b.read_note(&n.id)
+            .map(|c| c.body.contains("mudou no A"))
+            .unwrap_or(false)
+    })
+    .await;
+
+    // And back: a folder made on B reaches A.
+    let f = b.b.create_folder("Do B", None).unwrap();
+    until("the folder on A", || {
+        a.b.folders()
+            .map(|l| l.iter().any(|x| x.id == f.id))
+            .unwrap_or(false)
+    })
+    .await;
+
+    // Locking stops sync; unlocking with B's own password starts it again.
+    b.b.lock();
+    assert!(b.b.sync_info().is_err());
+    b.b.unlock("outra senha boa").unwrap();
+    until("B online again", || b.state() == "online").await;
+
+    let off = a.b.sync_disable().unwrap();
+    assert!(!off.enabled);
+    assert_eq!(off.state, "off");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sharing_a_note_between_two_people() {
+    let url = serve().await;
+    let (ana, bia) = (pc(), pc());
+    ana.b.create("senha bem longa").unwrap();
+    bia.b.create("outra senha boa").unwrap();
+    ana.b.sync_enable(&url).unwrap();
+    bia.b.sync_enable(&url).unwrap();
+    until("both online", || {
+        ana.state() == "online" && bia.state() == "online"
+    })
+    .await;
+
+    let n = ana.b.create_note(None, "doc").unwrap();
+    ana.b.set_note_text(&n.id, "# Pauta\n\nitem 1").unwrap();
+    let code = bia.b.sync_info().unwrap().share_code;
+    let members = ana.b.share_note(&n.id, &code).await.unwrap();
+    assert_eq!(members.len(), 1);
+    assert_eq!(members[0].code, code);
+
+    until("the invite", || {
+        bia.b
+            .incoming_shares()
+            .map(|s| s.len() == 1)
+            .unwrap_or(false)
+    })
+    .await;
+    let invite = bia.b.incoming_shares().unwrap().remove(0);
+    assert_eq!(invite.title, "Pauta");
+    assert_eq!(
+        invite.from_fingerprint,
+        ana.b.sync_info().unwrap().fingerprint
+    );
+    let note = bia.b.accept_share(invite.id).unwrap();
+    assert_eq!(note, n.id);
+    // Accepting asks the server for the note; its text arrives with the
+    // next sync round.
+    until("the shared text at Bia", || {
+        bia.b
+            .read_note(&note)
+            .map(|c| c.body.contains("item 1"))
+            .unwrap_or(false)
+    })
+    .await;
+
+    bia.b
+        .set_note_text(&note, "# Pauta\n\nitem 1\nitem 2 da Bia")
+        .unwrap();
+    until("Bia's line at Ana", || {
+        ana.b
+            .read_note(&n.id)
+            .map(|c| c.body.contains("item 2 da Bia"))
+            .unwrap_or(false)
+    })
+    .await;
+
+    let left = ana.b.unshare_note(&n.id, &code).await.unwrap();
+    assert!(left.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn linking_explains_what_went_wrong() {
+    let url = serve().await;
+    let other = pc();
+    let words = other.b.create("senha bem longa").unwrap().join(" ");
+
+    let b = pc();
+    let err =
+        b.b.link_device("http://exemplo.com", &words, "outra senha boa")
+            .await
+            .unwrap_err();
+    assert!(err.contains("wss://"), "{err}");
+    // A vault that never synced is not on the server.
+    let err =
+        b.b.link_device(&url, &words, "outra senha boa")
+            .await
+            .unwrap_err();
+    assert!(err.contains("não conhece"), "{err}");
+    assert_eq!(b.b.status(), "none");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn switching_servers_and_refusing_open_addresses() {
+    let (one, two) = (serve().await, serve().await);
+    let a = pc();
+    let words = a.b.create("senha bem longa").unwrap().join(" ");
+
+    // Plain ws:// to a public host would send the vault's traffic unprotected.
+    let err = a.b.sync_enable("ws://exemplo.com/v1/sync").unwrap_err();
+    assert!(err.contains("wss://"), "{err}");
+    assert_eq!(a.state(), "off");
+
+    a.b.sync_enable(&one).unwrap();
+    until("online on the first server", || a.state() == "online").await;
+    // A bad address while syncing keeps the server it had.
+    assert!(a.b.sync_enable("http://exemplo.com").is_err());
+    let info = a.b.sync_info().unwrap();
+    assert_eq!(info.server.as_deref(), Some(one.as_str()));
+
+    let info = a.b.sync_enable(&two).unwrap();
+    assert_eq!(info.server.as_deref(), Some(two.as_str()));
+    until("online on the second server", || a.state() == "online").await;
+    let n = a.b.create_note(None, "doc").unwrap();
+    a.b.set_note_text(&n.id, "# Mudou de casa").unwrap();
+
+    // The second server now has the whole vault: a new device links there.
+    let b = pc();
+    b.b.link_device(&two, &words, "outra senha boa")
+        .await
+        .unwrap();
+    until("the note on the new device", || {
+        b.b.read_note(&n.id)
+            .map(|c| c.body.contains("Mudou de casa"))
+            .unwrap_or(false)
+    })
+    .await;
+    // And a computer that already has a vault cannot link over it.
+    let err =
+        b.b.link_device(&two, &words, "outra senha boa")
+            .await
+            .unwrap_err();
+    assert!(err.contains("já tem um cofre"), "{err}");
+}

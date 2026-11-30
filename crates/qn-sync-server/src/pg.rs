@@ -1,0 +1,545 @@
+//! Postgres (and pgrust) storage.
+//!
+//! The SQL sticks to the plain core every Postgres-compatible engine has:
+//! no ON CONFLICT, no RETURNING, no writable CTEs, no SKIP LOCKED. pgrust is
+//! young (v0.4-beta) and this keeps us on ground it is most likely to cover.
+//! Races are not resolved in SQL: the server already serialises appends per
+//! document, and the few global counters here are guarded by a mutex.
+
+use std::str::FromStr;
+
+use deadpool_postgres::{Manager, ManagerConfig, Pool, RecyclingMethod};
+use qn_sync_proto::{AccountId, DocId, Fixed, UpdateId};
+use tokio_postgres::NoTls;
+
+use crate::repo::{Access, Appended, DeviceId, Repo, RepoError, RepoResult, StoredEnvelope};
+
+/// Ordered migrations. Never edit one that shipped; append a new one.
+const MIGRATIONS: &[&[&str]] = &[&[
+    "CREATE TABLE IF NOT EXISTS qn_accounts (
+        id BYTEA PRIMARY KEY,
+        identity BYTEA NOT NULL,
+        created_at BIGINT NOT NULL
+    )",
+    "CREATE TABLE IF NOT EXISTS qn_devices (
+        id BYTEA PRIMARY KEY,
+        account BYTEA NOT NULL REFERENCES qn_accounts(id),
+        cert BYTEA NOT NULL,
+        revoked BOOLEAN NOT NULL DEFAULT FALSE,
+        created_at BIGINT NOT NULL
+    )",
+    "CREATE TABLE IF NOT EXISTS qn_headers (
+        lookup BYTEA PRIMARY KEY,
+        account BYTEA NOT NULL REFERENCES qn_accounts(id),
+        blob BYTEA NOT NULL,
+        updated_at BIGINT NOT NULL
+    )",
+    "CREATE TABLE IF NOT EXISTS qn_docs (
+        id BYTEA PRIMARY KEY,
+        owner BYTEA NOT NULL REFERENCES qn_accounts(id),
+        head BIGINT NOT NULL DEFAULT 0,
+        created_at BIGINT NOT NULL
+    )",
+    "CREATE TABLE IF NOT EXISTS qn_members (
+        doc BYTEA NOT NULL REFERENCES qn_docs(id),
+        account BYTEA NOT NULL,
+        PRIMARY KEY (doc, account)
+    )",
+    "CREATE TABLE IF NOT EXISTS qn_updates (
+        doc BYTEA NOT NULL REFERENCES qn_docs(id),
+        seq BIGINT NOT NULL,
+        device BYTEA NOT NULL,
+        update_id BYTEA NOT NULL,
+        data BYTEA NOT NULL,
+        created_at BIGINT NOT NULL,
+        PRIMARY KEY (doc, seq),
+        UNIQUE (doc, device, update_id)
+    )",
+    "CREATE TABLE IF NOT EXISTS qn_envelopes (
+        id BIGINT PRIMARY KEY,
+        recipient BYTEA NOT NULL,
+        sender BYTEA NOT NULL,
+        payload BYTEA NOT NULL,
+        created_at BIGINT NOT NULL
+    )",
+    "CREATE INDEX IF NOT EXISTS qn_envelopes_by_recipient ON qn_envelopes (recipient, id)",
+    "CREATE TABLE IF NOT EXISTS qn_counters (name TEXT PRIMARY KEY, value BIGINT NOT NULL)",
+]];
+
+const TABLES: &[&str] = &[
+    "qn_envelopes",
+    "qn_updates",
+    "qn_members",
+    "qn_docs",
+    "qn_headers",
+    "qn_devices",
+    "qn_accounts",
+    "qn_counters",
+    "qn_schema",
+];
+
+fn db(e: impl std::fmt::Display) -> RepoError {
+    RepoError::Db(e.to_string())
+}
+
+fn now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+fn fixed<const N: usize>(v: Vec<u8>) -> RepoResult<Fixed<N>> {
+    Fixed::try_from(v.as_slice()).map_err(|_| RepoError::Db("bad id length in database".into()))
+}
+
+pub struct PgRepo {
+    pool: Pool,
+    counters: tokio::sync::Mutex<()>,
+}
+
+impl PgRepo {
+    /// Connects with a `postgres://` URL (or key=value string) and runs the
+    /// migrations. TLS to the database is not configured: keep the database
+    /// on a private network or a Unix socket next to the server.
+    pub async fn connect(url: &str) -> RepoResult<Self> {
+        let cfg = tokio_postgres::Config::from_str(url).map_err(db)?;
+        let mgr = Manager::from_config(
+            cfg,
+            NoTls,
+            ManagerConfig {
+                recycling_method: RecyclingMethod::Fast,
+            },
+        );
+        let pool = Pool::builder(mgr).max_size(16).build().map_err(db)?;
+        let me = Self {
+            pool,
+            counters: tokio::sync::Mutex::new(()),
+        };
+        me.migrate().await?;
+        Ok(me)
+    }
+
+    async fn migrate(&self) -> RepoResult<()> {
+        let mut c = self.pool.get().await.map_err(db)?;
+        c.batch_execute("CREATE TABLE IF NOT EXISTS qn_schema (version BIGINT NOT NULL)")
+            .await
+            .map_err(db)?;
+        let rows = c
+            .query("SELECT version FROM qn_schema", &[])
+            .await
+            .map_err(db)?;
+        let current = match rows.first() {
+            Some(r) => r.get::<_, i64>(0) as usize,
+            None => {
+                c.execute("INSERT INTO qn_schema (version) VALUES (0)", &[])
+                    .await
+                    .map_err(db)?;
+                0
+            }
+        };
+        for (i, steps) in MIGRATIONS.iter().enumerate().skip(current) {
+            let t = c.transaction().await.map_err(db)?;
+            for sql in *steps {
+                t.batch_execute(sql).await.map_err(db)?;
+            }
+            t.execute("UPDATE qn_schema SET version = $1", &[&((i + 1) as i64)])
+                .await
+                .map_err(db)?;
+            t.commit().await.map_err(db)?;
+        }
+        Ok(())
+    }
+
+    /// Drops every table and migrates again. Tests only.
+    #[doc(hidden)]
+    pub async fn reset_for_tests(&self) -> RepoResult<()> {
+        let c = self.pool.get().await.map_err(db)?;
+        for t in TABLES {
+            c.batch_execute(&format!("DROP TABLE IF EXISTS {t}"))
+                .await
+                .map_err(db)?;
+        }
+        drop(c);
+        self.migrate().await
+    }
+
+    /// Marks a device as revoked; its next login is refused.
+    pub async fn revoke_device(&self, device: DeviceId) -> RepoResult<()> {
+        let c = self.pool.get().await.map_err(db)?;
+        c.execute(
+            "UPDATE qn_devices SET revoked = TRUE WHERE id = $1",
+            &[&device.0.as_slice()],
+        )
+        .await
+        .map_err(db)?;
+        Ok(())
+    }
+
+    async fn next_counter(&self, name: &str) -> RepoResult<i64> {
+        let _g = self.counters.lock().await;
+        let mut c = self.pool.get().await.map_err(db)?;
+        let t = c.transaction().await.map_err(db)?;
+        let row = t
+            .query_opt("SELECT value FROM qn_counters WHERE name = $1", &[&name])
+            .await
+            .map_err(db)?;
+        let next = match row {
+            Some(r) => {
+                let v = r.get::<_, i64>(0) + 1;
+                t.execute(
+                    "UPDATE qn_counters SET value = $2 WHERE name = $1",
+                    &[&name, &v],
+                )
+                .await
+                .map_err(db)?;
+                v
+            }
+            None => {
+                t.execute(
+                    "INSERT INTO qn_counters (name, value) VALUES ($1, 1)",
+                    &[&name],
+                )
+                .await
+                .map_err(db)?;
+                1
+            }
+        };
+        t.commit().await.map_err(db)?;
+        Ok(next)
+    }
+}
+
+impl Repo for PgRepo {
+    async fn register_device(
+        &self,
+        account: AccountId,
+        identity: [u8; 64],
+        device: DeviceId,
+        cert: [u8; 64],
+    ) -> RepoResult<bool> {
+        let _g = self.counters.lock().await;
+        let mut c = self.pool.get().await.map_err(db)?;
+        let t = c.transaction().await.map_err(db)?;
+        let acc = account.0.as_slice();
+        match t
+            .query_opt("SELECT identity FROM qn_accounts WHERE id = $1", &[&acc])
+            .await
+            .map_err(db)?
+        {
+            Some(r) => {
+                if r.get::<_, Vec<u8>>(0) != identity.as_slice() {
+                    return Err(RepoError::Conflict("account id clash"));
+                }
+            }
+            None => {
+                t.execute(
+                    "INSERT INTO qn_accounts (id, identity, created_at) VALUES ($1, $2, $3)",
+                    &[&acc, &identity.as_slice(), &now()],
+                )
+                .await
+                .map_err(db)?;
+            }
+        }
+        let dev = device.0.as_slice();
+        let allowed = match t
+            .query_opt(
+                "SELECT account, revoked FROM qn_devices WHERE id = $1",
+                &[&dev],
+            )
+            .await
+            .map_err(db)?
+        {
+            Some(r) => {
+                if r.get::<_, Vec<u8>>(0) != acc {
+                    return Err(RepoError::Conflict("device belongs to another account"));
+                }
+                !r.get::<_, bool>(1)
+            }
+            None => {
+                t.execute(
+                    "INSERT INTO qn_devices (id, account, cert, revoked, created_at) VALUES ($1, $2, $3, FALSE, $4)",
+                    &[&dev, &acc, &cert.as_slice(), &now()],
+                )
+                .await
+                .map_err(db)?;
+                true
+            }
+        };
+        t.commit().await.map_err(db)?;
+        Ok(allowed)
+    }
+
+    async fn account_exists(&self, account: AccountId) -> RepoResult<bool> {
+        let c = self.pool.get().await.map_err(db)?;
+        Ok(c.query_opt(
+            "SELECT 1 FROM qn_accounts WHERE id = $1",
+            &[&account.0.as_slice()],
+        )
+        .await
+        .map_err(db)?
+        .is_some())
+    }
+
+    async fn put_header(
+        &self,
+        account: AccountId,
+        lookup: Fixed<32>,
+        blob: Vec<u8>,
+    ) -> RepoResult<()> {
+        let _g = self.counters.lock().await;
+        let mut c = self.pool.get().await.map_err(db)?;
+        let t = c.transaction().await.map_err(db)?;
+        let acc = account.0.as_slice();
+        let lk = lookup.0.as_slice();
+        if let Some(r) = t
+            .query_opt("SELECT account FROM qn_headers WHERE lookup = $1", &[&lk])
+            .await
+            .map_err(db)?
+            && r.get::<_, Vec<u8>>(0) != acc
+        {
+            return Err(RepoError::Conflict("lookup taken"));
+        }
+        t.execute("DELETE FROM qn_headers WHERE account = $1", &[&acc])
+            .await
+            .map_err(db)?;
+        t.execute(
+            "INSERT INTO qn_headers (lookup, account, blob, updated_at) VALUES ($1, $2, $3, $4)",
+            &[&lk, &acc, &blob, &now()],
+        )
+        .await
+        .map_err(db)?;
+        t.commit().await.map_err(db)?;
+        Ok(())
+    }
+
+    async fn header(&self, lookup: Fixed<32>) -> RepoResult<Option<Vec<u8>>> {
+        let c = self.pool.get().await.map_err(db)?;
+        Ok(c.query_opt(
+            "SELECT blob FROM qn_headers WHERE lookup = $1",
+            &[&lookup.0.as_slice()],
+        )
+        .await
+        .map_err(db)?
+        .map(|r| r.get(0)))
+    }
+
+    async fn create_doc(&self, doc: DocId, owner: AccountId) -> RepoResult<()> {
+        let _g = self.counters.lock().await;
+        let c = self.pool.get().await.map_err(db)?;
+        match c
+            .query_opt(
+                "SELECT owner FROM qn_docs WHERE id = $1",
+                &[&doc.0.as_slice()],
+            )
+            .await
+            .map_err(db)?
+        {
+            Some(r) if r.get::<_, Vec<u8>>(0) != owner.0.as_slice() => {
+                Err(RepoError::Conflict("doc has another owner"))
+            }
+            Some(_) => Ok(()),
+            None => {
+                c.execute(
+                    "INSERT INTO qn_docs (id, owner, head, created_at) VALUES ($1, $2, 0, $3)",
+                    &[&doc.0.as_slice(), &owner.0.as_slice(), &now()],
+                )
+                .await
+                .map_err(db)?;
+                Ok(())
+            }
+        }
+    }
+
+    async fn access(&self, doc: DocId, account: AccountId) -> RepoResult<Access> {
+        let c = self.pool.get().await.map_err(db)?;
+        let Some(r) = c
+            .query_opt(
+                "SELECT owner FROM qn_docs WHERE id = $1",
+                &[&doc.0.as_slice()],
+            )
+            .await
+            .map_err(db)?
+        else {
+            return Ok(Access::NoDoc);
+        };
+        if r.get::<_, Vec<u8>>(0) == account.0.as_slice() {
+            return Ok(Access::Owner);
+        }
+        let member = c
+            .query_opt(
+                "SELECT 1 FROM qn_members WHERE doc = $1 AND account = $2",
+                &[&doc.0.as_slice(), &account.0.as_slice()],
+            )
+            .await
+            .map_err(db)?;
+        Ok(if member.is_some() {
+            Access::Member
+        } else {
+            Access::Denied
+        })
+    }
+
+    async fn head(&self, doc: DocId) -> RepoResult<u64> {
+        let c = self.pool.get().await.map_err(db)?;
+        Ok(c.query_opt(
+            "SELECT head FROM qn_docs WHERE id = $1",
+            &[&doc.0.as_slice()],
+        )
+        .await
+        .map_err(db)?
+        .map(|r| r.get::<_, i64>(0) as u64)
+        .unwrap_or(0))
+    }
+
+    async fn append(
+        &self,
+        doc: DocId,
+        device: DeviceId,
+        update: UpdateId,
+        data: Vec<u8>,
+    ) -> RepoResult<Appended> {
+        let mut c = self.pool.get().await.map_err(db)?;
+        let t = c.transaction().await.map_err(db)?;
+        let d = doc.0.as_slice();
+        if let Some(r) = t
+            .query_opt(
+                "SELECT seq FROM qn_updates WHERE doc = $1 AND device = $2 AND update_id = $3",
+                &[&d, &device.0.as_slice(), &update.0.as_slice()],
+            )
+            .await
+            .map_err(db)?
+        {
+            return Ok(Appended {
+                seq: r.get::<_, i64>(0) as u64,
+                duplicate: true,
+            });
+        }
+        let head: i64 = t
+            .query_opt("SELECT head FROM qn_docs WHERE id = $1", &[&d])
+            .await
+            .map_err(db)?
+            .ok_or(RepoError::Conflict("no such doc"))?
+            .get(0);
+        let seq = head + 1;
+        t.execute("UPDATE qn_docs SET head = $2 WHERE id = $1", &[&d, &seq])
+            .await
+            .map_err(db)?;
+        t.execute(
+            "INSERT INTO qn_updates (doc, seq, device, update_id, data, created_at) VALUES ($1, $2, $3, $4, $5, $6)",
+            &[&d, &seq, &device.0.as_slice(), &update.0.as_slice(), &data, &now()],
+        )
+        .await
+        .map_err(db)?;
+        t.commit().await.map_err(db)?;
+        Ok(Appended {
+            seq: seq as u64,
+            duplicate: false,
+        })
+    }
+
+    async fn updates_since(
+        &self,
+        doc: DocId,
+        since: u64,
+        exclude: DeviceId,
+        limit: u32,
+    ) -> RepoResult<Vec<(u64, Vec<u8>)>> {
+        let c = self.pool.get().await.map_err(db)?;
+        let rows = c
+            .query(
+                "SELECT seq, data FROM qn_updates WHERE doc = $1 AND seq > $2 AND device <> $3 ORDER BY seq LIMIT $4",
+                &[
+                    &doc.0.as_slice(),
+                    &(since as i64),
+                    &exclude.0.as_slice(),
+                    &(limit as i64),
+                ],
+            )
+            .await
+            .map_err(db)?;
+        Ok(rows
+            .into_iter()
+            .map(|r| (r.get::<_, i64>(0) as u64, r.get(1)))
+            .collect())
+    }
+
+    async fn set_member(&self, doc: DocId, member: AccountId, present: bool) -> RepoResult<()> {
+        let _g = self.counters.lock().await;
+        let c = self.pool.get().await.map_err(db)?;
+        let d = doc.0.as_slice();
+        let m = member.0.as_slice();
+        let exists = c
+            .query_opt(
+                "SELECT 1 FROM qn_members WHERE doc = $1 AND account = $2",
+                &[&d, &m],
+            )
+            .await
+            .map_err(db)?
+            .is_some();
+        if present && !exists {
+            c.execute(
+                "INSERT INTO qn_members (doc, account) VALUES ($1, $2)",
+                &[&d, &m],
+            )
+            .await
+            .map_err(db)?;
+        } else if !present && exists {
+            c.execute(
+                "DELETE FROM qn_members WHERE doc = $1 AND account = $2",
+                &[&d, &m],
+            )
+            .await
+            .map_err(db)?;
+        }
+        Ok(())
+    }
+
+    async fn push_envelope(
+        &self,
+        to: AccountId,
+        from: AccountId,
+        payload: Vec<u8>,
+    ) -> RepoResult<u64> {
+        let id = self.next_counter("envelope").await?;
+        let c = self.pool.get().await.map_err(db)?;
+        c.execute(
+            "INSERT INTO qn_envelopes (id, recipient, sender, payload, created_at) VALUES ($1, $2, $3, $4, $5)",
+            &[&id, &to.0.as_slice(), &from.0.as_slice(), &payload, &now()],
+        )
+        .await
+        .map_err(db)?;
+        Ok(id as u64)
+    }
+
+    async fn envelopes(&self, to: AccountId) -> RepoResult<Vec<StoredEnvelope>> {
+        let c = self.pool.get().await.map_err(db)?;
+        let rows = c
+            .query(
+                "SELECT id, sender, payload FROM qn_envelopes WHERE recipient = $1 ORDER BY id",
+                &[&to.0.as_slice()],
+            )
+            .await
+            .map_err(db)?;
+        rows.into_iter()
+            .map(|r| {
+                Ok(StoredEnvelope {
+                    id: r.get::<_, i64>(0) as u64,
+                    from: fixed(r.get(1))?,
+                    payload: r.get(2),
+                })
+            })
+            .collect()
+    }
+
+    async fn drop_envelope(&self, to: AccountId, id: u64) -> RepoResult<()> {
+        let c = self.pool.get().await.map_err(db)?;
+        c.execute(
+            "DELETE FROM qn_envelopes WHERE id = $1 AND recipient = $2",
+            &[&(id as i64), &to.0.as_slice()],
+        )
+        .await
+        .map_err(db)?;
+        Ok(())
+    }
+}

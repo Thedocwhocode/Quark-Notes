@@ -1,0 +1,3 @@
+As shown by .cite {knuth84} and .cite {lamport94, knuth84}, also .cite {ghost}.
+
+.bibliography {refs.bib} title:{Works cited}

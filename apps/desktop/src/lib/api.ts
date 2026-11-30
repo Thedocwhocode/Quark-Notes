@@ -1,0 +1,91 @@
+// Thin typed wrapper over the Tauri commands. Every call crosses into Rust,
+// where the vault, the database and the engine live; the web view never
+// holds keys.
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import type {
+  CanvasElement,
+  Folder,
+  Edited,
+  FunctionInfo,
+  IncomingShare,
+  Member,
+  NoteContent,
+  NoteKind,
+  NoteSummary,
+  Rendered,
+  SearchHit,
+  SyncEvent,
+  SyncInfo,
+  TextEdit,
+  VaultStatus,
+} from "./types";
+
+export const api = {
+  vaultStatus: () => invoke<VaultStatus>("vault_status"),
+  vaultCreate: (password: string) => invoke<string[]>("vault_create", { password }),
+  vaultUnlock: (password: string) => invoke<void>("vault_unlock", { password }),
+  vaultRecover: (phrase: string, newPassword: string) =>
+    invoke<void>("vault_recover", { phrase, newPassword }),
+  vaultLock: () => invoke<void>("vault_lock"),
+  changePassword: (newPassword: string) => invoke<void>("change_password", { newPassword }),
+  fingerprint: () => invoke<string>("identity_fingerprint"),
+
+  folders: () => invoke<Folder[]>("folders_list"),
+  createFolder: (name: string, parentId: string | null) =>
+    invoke<Folder>("folder_create", { name, parentId }),
+  renameFolder: (id: string, name: string) => invoke<Folder>("folder_rename", { id, name }),
+  moveFolder: (id: string, parentId: string | null) =>
+    invoke<Folder>("folder_move", { id, parentId }),
+  deleteFolder: (id: string) => invoke<void>("folder_delete", { id }),
+
+  notes: (folder: string | null) => invoke<NoteSummary[]>("notes_list", { folder }),
+  trashed: () => invoke<NoteSummary[]>("notes_trashed"),
+  createNote: (folderId: string | null, kind: NoteKind) =>
+    invoke<NoteSummary>("note_create", { folderId, kind }),
+  readNote: (id: string) => invoke<NoteContent>("note_read", { id }),
+  /** `base` is the version of the text the edits were made on. */
+  editNote: (id: string, base: string, edits: TextEdit[]) => invoke<Edited>("note_edit", { id, base, edits }),
+  setNoteText: (id: string, text: string) => invoke<NoteSummary>("note_set_text", { id, text }),
+  moveNote: (id: string, folderId: string | null) =>
+    invoke<NoteSummary>("note_move", { id, folderId }),
+  pinNote: (id: string, pinned: boolean) => invoke<NoteSummary>("note_pin", { id, pinned }),
+  trashNote: (id: string) => invoke<NoteSummary>("note_trash", { id }),
+  restoreNote: (id: string) => invoke<NoteSummary>("note_restore", { id }),
+  purgeNote: (id: string) => invoke<void>("note_purge", { id }),
+  search: (query: string) => invoke<SearchHit[]>("search", { query }),
+
+  canvasElements: (id: string) => invoke<CanvasElement[]>("canvas_elements", { id }),
+  canvasPut: (id: string, elementId: string, json: string) =>
+    invoke<NoteSummary>("canvas_put", { id, elementId, json }),
+  canvasRemove: (id: string, elementId: string) =>
+    invoke<NoteSummary>("canvas_remove", { id, elementId }),
+  canvasApply: (id: string, puts: CanvasElement[], removes: string[]) =>
+    invoke<NoteSummary>("canvas_apply", { id, puts, removes }),
+
+  functions: () => invoke<FunctionInfo[]>("engine_functions"),
+  render: (source: string, doctype?: string) => invoke<Rendered>("engine_render", { source, doctype }),
+
+  vaultLink: (server: string, phrase: string, password: string) =>
+    invoke<void>("vault_link", { server, phrase, password }),
+  syncInfo: () => invoke<SyncInfo>("sync_info"),
+  syncEnable: (server: string) => invoke<SyncInfo>("sync_enable", { server }),
+  syncDisable: () => invoke<SyncInfo>("sync_disable"),
+  noteShare: (id: string, code: string) => invoke<Member[]>("note_share", { id, code }),
+  noteUnshare: (id: string, code: string) => invoke<Member[]>("note_unshare", { id, code }),
+  noteMembers: (id: string) => invoke<Member[]>("note_members", { id }),
+  sharesIncoming: () => invoke<IncomingShare[]>("shares_incoming"),
+  shareAccept: (id: number) => invoke<string>("share_accept", { id }),
+  shareDecline: (id: number) => invoke<void>("share_decline", { id }),
+  /** Sync status and remote changes, pushed from Rust. Returns an unsubscribe function. */
+  onSync: async (cb: (e: SyncEvent) => void): Promise<() => void> => listen<SyncEvent>("sync", (e) => cb(e.payload)),
+};
+
+export type Api = typeof api;
+
+/** Rust errors arrive as strings; anything else is shown as-is. */
+export function errorText(e: unknown): string {
+  if (typeof e === "string") return e;
+  if (e instanceof Error) return e.message;
+  return String(e);
+}

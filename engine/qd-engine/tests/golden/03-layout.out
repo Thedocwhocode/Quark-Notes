@@ -1,0 +1,55 @@
+<article class="qd-doc qd-doctype-plain">
+<div class="qd-box qd-box-tip" data-src="0-45">
+<div class="qd-box-title">Tip</div>
+<div class="qd-box-body">
+<p>Inside a <em>tip</em> box.</p>
+</div>
+</div>
+<div class="qd-box qd-box-callout" data-src="47-70">
+<div class="qd-box-body">
+<p>Plain callout.</p>
+</div>
+</div>
+<div class="qd-row" style="justify-content: space-between; align-items: center; gap: 1cm;" data-src="72-146">
+<p>Left</p>
+<p>Right</p>
+</div>
+<div class="qd-grid" style="grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px;" data-src="148-195">
+<p>A</p>
+<p>B</p>
+<p>C</p>
+</div>
+<div class="qd-container" style="background: #eef; border: 1px solid teal; border-radius: 8px; padding: 1cm; text-align: center;" data-src="197-313">
+<p>Centered container.</p>
+</div>
+<details class="qd-collapse" open data-src="315-360">
+<summary class="qd-collapse-title">More</summary>
+<p>Hidden text.</p>
+</details>
+<div class="qd-align qd-align-right" style="text-align: right;" data-src="362-395">
+<p>Right aligned.</p>
+</div>
+<figure class="qd-figure" data-src="397-446">
+<p>Content of figure.</p>
+<figcaption>A figure</figcaption>
+</figure>
+<figure class="qd-figure" data-src="448-494">
+<img src="photo.png" alt="" style="width: 50%;" loading="lazy">
+<figcaption>Photo</figcaption>
+</figure>
+<p data-src="496-571">
+<span class="qd-text" style="font-size: 2em; font-weight: bold; color: red;">Big</span> and <mark class="qd-highlight">marked</mark>.</p>
+<pre class="qd-code" data-lang="rust" data-src="573-631">
+<code class="language-rust">fn main() {
+    println!(&quot;hi&quot;);
+}</code>
+</pre>
+<pre class="qd-mermaid" data-src="633-666">graph TD
+A --&gt; B</pre>
+</article>
+/* css */
+
+/* outline */
+[]
+/* diagnostics */
+[]

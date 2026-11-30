@@ -1,0 +1,78 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://quark-notes.local/engine/ipc.schema.json",
+  "title": "qd-engine IPC protocol v1",
+  "description": "One JSON object per line on stdin (request) and stdout (response). This schema is the only contract between the GPL engine and the app.",
+  "$defs": {
+    "request": {
+      "type": "object",
+      "required": ["id", "op"],
+      "properties": {
+        "id": { "description": "Echoed back in the response.", "type": ["integer", "string"] },
+        "v": { "const": 1 },
+        "op": { "enum": ["render", "functions", "ping", "version"] },
+        "source": { "type": "string", "description": "Document source (render only)." },
+        "doctype": { "enum": ["plain", "paged", "slides", "docs"], "description": "Default document type; .doctype in the source wins." },
+        "files": {
+          "type": "object",
+          "additionalProperties": { "type": "string" },
+          "description": "Other files of the document, by name, passed in memory. The engine never reads the file system."
+        }
+      }
+    },
+    "diagnostic": {
+      "type": "object",
+      "required": ["severity", "message", "start", "end"],
+      "properties": {
+        "severity": { "enum": ["error", "warning"] },
+        "message": { "type": "string" },
+        "start": { "type": "integer", "description": "Byte offset in source." },
+        "end": { "type": "integer" }
+      }
+    },
+    "outlineEntry": {
+      "type": "object",
+      "required": ["level", "text", "id", "start", "end"],
+      "properties": {
+        "level": { "type": "integer", "minimum": 1, "maximum": 6 },
+        "number": { "type": ["string", "null"] },
+        "text": { "type": "string" },
+        "id": { "type": "string" },
+        "start": { "type": "integer" },
+        "end": { "type": "integer" }
+      }
+    },
+    "functionInfo": {
+      "type": "object",
+      "required": ["name", "category", "signature", "summary", "snippet", "block"],
+      "properties": {
+        "name": { "type": "string" },
+        "category": { "type": "string" },
+        "signature": { "type": "string" },
+        "summary": { "type": "string" },
+        "snippet": { "type": "string", "description": "Template with ${n:placeholder} fields." },
+        "block": { "type": "boolean" }
+      }
+    },
+    "response": {
+      "type": "object",
+      "required": ["id", "ok"],
+      "properties": {
+        "id": { "type": ["integer", "string", "null"] },
+        "ok": { "type": "boolean" },
+        "error": { "type": "string" },
+        "pong": { "type": "boolean" },
+        "engine": { "type": "string" },
+        "protocol": { "type": "integer" },
+        "license": { "type": "string" },
+        "html": { "type": "string", "description": "<article class=\"qd-doc ...\">; blocks carry data-src=\"start-end\" byte offsets." },
+        "css": { "type": "string", "description": "@page rules for paged documents." },
+        "meta": { "type": "object" },
+        "outline": { "type": "array", "items": { "$ref": "#/$defs/outlineEntry" } },
+        "diagnostics": { "type": "array", "items": { "$ref": "#/$defs/diagnostic" } },
+        "functions": { "type": "array", "items": { "$ref": "#/$defs/functionInfo" } }
+      }
+    }
+  },
+  "oneOf": [{ "$ref": "#/$defs/request" }, { "$ref": "#/$defs/response" }]
+}

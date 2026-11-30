@@ -1,0 +1,45 @@
+<article class="qd-doc qd-doctype-plain">
+<p data-src="47-110">Hello, Ana! Count is 5 and doubled 10.</p>
+<p data-src="161-173">Hi <strong>Bia</strong>.</p>
+<p data-src="225-291">Double of 21 is 42. Chain: 25.</p>
+<p data-src="293-338">Count is five.</p>
+<p data-src="340-383">Count is odd.</p>
+<ul data-src="385-431">
+<li>Item 1</li>
+<li>Item 2</li>
+<li>Item 3</li>
+</ul>
+<p>Line 1.</p>
+<p>Line 2.</p>
+<p data-src="466-554">SHOUT <em>THIS</em> and Word and a-b.</p>
+<p data-src="556-626">Truncated π: 3.141. Unknown file .gitignore stays text.</p>
+<code class="qd-unknown" data-src="628-645">.unknownblock</code>
+<p data-src="647-662">
+<span class="qd-error">.divide: division by zero</span>
+</p>
+</article>
+/* css */
+
+/* outline */
+[]
+/* diagnostics */
+[
+  {
+    "severity": "warning",
+    "message": "unknown function .gitignore, shown as text",
+    "start": 604,
+    "end": 614
+  },
+  {
+    "severity": "error",
+    "message": "unknown function .unknownblock",
+    "start": 628,
+    "end": 645
+  },
+  {
+    "severity": "error",
+    "message": ".divide: division by zero",
+    "start": 647,
+    "end": 662
+  }
+]
