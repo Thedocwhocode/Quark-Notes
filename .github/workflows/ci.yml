@@ -44,12 +44,23 @@ jobs:
       - name: Non-regression gate
         run: ./scripts/check.sh
 
-  # The sync server's storage, tested against a real database.
+  # The sync server's storage, tested against a real database: stock
+  # Postgres 18 and pgrust (a Postgres 18 rewrite in Rust, still in beta).
   sync-db:
+    name: sync-db (${{ matrix.db }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        db: [postgres, pgrust]
+        include:
+          - db: postgres
+            image: postgres:18
+          - db: pgrust
+            image: malisper/pgrust:v0.4-beta
     services:
       postgres:
-        image: postgres:18
+        image: ${{ matrix.image }}
         env:
           POSTGRES_PASSWORD: postgres
         ports: ["5432:5432"]
@@ -63,5 +74,5 @@ jobs:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - name: Sync server against Postgres
+      - name: Sync server against ${{ matrix.db }}
         run: cargo test --locked -p qn-sync-server --test server database
