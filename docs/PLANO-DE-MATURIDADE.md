@@ -394,9 +394,9 @@ saída e com 10 GB grátis.
 |---|---|---|---|---|
 | 100 usuários | 1 VPS com app e Postgres | ~33 GB, US$ 0,35 | US$ 7,5 a 15 | US$ 0,08 a 0,15 |
 | 1.000 usuários | 1 VPS para app e banco + 1 de reserva | ~330 GB, US$ 4,80 | US$ 28 a 51 | US$ 0,03 a 0,05 |
-| 10.000 usuários | 2 VPS para o app + 1 para o banco | ~1,8 TB + operações, US$ 38 | US$ 105 a 156 | US$ 0,011 a 0,016 |
+| 10.000 usuários | 2 VPS para o app + 1 para o banco | ~3,3 TB + operações, US$ 60 | US$ 127 a 178 | US$ 0,013 a 0,018 |
 
-O piso usa a Hetzner; o teto usa a Hostinger já com preço de renovação. Na fase 0 o
+Todas as faixas usam as mesmas premissas: 150 MB guardados mais 7 cópias diárias de 30 MB do Postgres, cerca de 330 MB por usuário, sem compressão nem backup incremental. Na faixa de 10 mil, as operações além do plano grátis do R2 somam cerca de US$ 11. O piso usa a Hetzner; o teto usa a Hostinger já com preço de renovação. Na fase 0 o
 custo é perto de zero, porque o servidor divide a VPS que já existe.
 
 Com a infraestrutura custando de 1 a 15 centavos de dólar por usuário, o servidor deixa
