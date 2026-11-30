@@ -1,0 +1,56 @@
+name: seguranca
+
+# Os mesmos scanners dos ganchos do git (scripts/seguranca/), nas mesmas
+# versões fixas, agora também no GitHub: quem não ligou os ganchos, ou
+# pulou um com QN_SEGURANCA=pular, ainda passa por aqui. Todos são
+# estáticos e leem só este repositório; nenhum toca um endereço publicado.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  # Toda segunda: vulnerabilidades novas aparecem em dependências antigas.
+  schedule:
+    - cron: "0 9 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: seguranca-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  segredos:
+    name: segredos (TruffleHog, histórico inteiro)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - run: ./scripts/seguranca/segredos.sh --historico
+
+  codigo-e-dependencias:
+    name: código e dependências (Semgrep, Trivy)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      # No PR o Semgrep olha só o que o ramo trouxe (como no pre-push);
+      # na main e na rodada semanal, o repositório inteiro.
+      - name: Varredura
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            ./scripts/seguranca/rapido.sh
+          else
+            ./scripts/seguranca/rapido.sh --tudo
+          fi
+      - name: Relatórios
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: relatorios-seguranca
+          path: relatorios/seguranca/
+          if-no-files-found: ignore
