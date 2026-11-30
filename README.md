@@ -180,6 +180,20 @@ Um registro curto do que foi corrigido ou ajustado depois de cada versão, para
 quem precisa saber o que mudou sem ler os pull requests. Cada correção tem um
 teste que falha sem ela.
 
+### v0.2.2: entrada robusta no cofre
+
+**Ajustes**
+
+- Senha nova com pelo menos 12 caracteres e força mínima 3 de 4 (zxcvbn), com medidor na tela que usa a mesma regra do Rust.
+- Botão de mostrar e esconder a senha, e preenchimento automático correto (senha nova ou atual) para gerenciadores de senha.
+- Depois de 5 erros na senha ou nas 24 palavras, uma espera que dobra de 30 s até 15 min e sobrevive a reiniciar o app.
+- Trocar a senha pelo menu lateral, pedindo a atual; as 24 palavras continuam as mesmas.
+- No servidor, tetos por endereço para conexões, logins com assinatura falsa, contas novas e buscas de vínculo.
+
+**Bugs**
+
+- Um aviso do clippy em um teste do núcleo quebrava o portão local.
+
 ### v0.2.1: correções da revisão do PR #2
 
 **No aparelho**
