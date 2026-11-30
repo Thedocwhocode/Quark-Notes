@@ -38,4 +38,30 @@ describe("dictated text", () => {
     insertDictation(v, "[00:00] bom dia\n[00:04] vamos começar", true);
     expect(v.state.doc.toString()).toBe("Reunião de terça\n\n[00:00] bom dia\n[00:04] vamos começar");
   });
+
+  it("keeps a transcript apart from the paragraph below it", () => {
+    const v = makeView("Antes\nDepois", 2);
+    insertDictation(v, "[00:00] fala", true);
+    expect(v.state.doc.toString()).toBe("Antes\n\n[00:00] fala\n\nDepois");
+    expect(v.state.selection.main.head).toBe("Antes\n\n[00:00] fala".length);
+  });
+
+  it("on an empty line between paragraphs, separates the transcript from both", () => {
+    const v = makeView("Antes\n\nDepois", 6);
+    insertDictation(v, "[00:00] fala", true);
+    expect(v.state.doc.toString()).toBe("Antes\n\n[00:00] fala\n\nDepois");
+    const blank = makeView("Antes\n\n\nDepois", 7);
+    insertDictation(blank, "[00:00] fala", true);
+    expect(blank.state.doc.toString()).toBe("Antes\n\n[00:00] fala\n\nDepois");
+  });
+
+  it("changes nothing in a read-only note", () => {
+    const parent = document.createElement("div");
+    const v = new EditorView({
+      state: EditorState.create({ doc: "Fixo", extensions: [EditorState.readOnly.of(true)] }),
+      parent,
+    });
+    expect(insertDictation(v, "texto")).toBe(false);
+    expect(v.state.doc.toString()).toBe("Fixo");
+  });
 });

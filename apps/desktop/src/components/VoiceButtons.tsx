@@ -40,11 +40,19 @@ export function VoiceButtons({
   const file = useRef<HTMLInputElement>(null);
   const recordingRef = useRef(false);
   recordingRef.current = recording;
+  // Read when text arrives, not when dictation started: the note may have
+  // turned read-only or gone to preview since.
+  const disabledRef = useRef(disabled);
+  disabledRef.current = disabled;
+  const alive = useRef(false);
 
   const put = useCallback(
     (text: string, block = false) => {
+      if (!text.trim()) return;
       const view = getView();
-      if (view) insertDictation(view, text, block);
+      if (!view || disabledRef.current || !insertDictation(view, text, block)) {
+        setError("A nota não está aberta para edição, então o texto ditado não entrou.");
+      }
     },
     [getView],
   );
@@ -71,12 +79,13 @@ export function VoiceButtons({
   }, [api, put]);
 
   // Leaving the note stops the microphone; what was said last stays unsaid.
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
       if (recordingRef.current) void api.dictationStop().catch(() => {});
-    },
-    [api],
-  );
+    };
+  }, [api]);
 
   /** True when a model is loaded; otherwise opens the setup dialog. */
   const ready = async () => {
@@ -90,13 +99,21 @@ export function VoiceButtons({
     try {
       if (recording) {
         setBusy("stopping");
-        const last = await api.dictationStop();
-        setRecording(false);
-        put(last);
+        try {
+          put(await api.dictationStop());
+        } finally {
+          // The microphone is released even when the last piece fails.
+          setRecording(false);
+        }
       } else {
         setBusy("starting");
         if (!(await ready())) return;
         await api.dictationStart();
+        if (!alive.current) {
+          // The note closed while the microphone was opening.
+          void api.dictationStop().catch(() => {});
+          return;
+        }
         setRecording(true);
         getView()?.focus();
       }

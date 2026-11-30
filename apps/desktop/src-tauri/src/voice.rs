@@ -164,24 +164,33 @@ impl Backend {
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
-        let chosen = settings.model.clone();
-        self.voice_state().settings = settings;
-        if let Some(m) = chosen.as_deref().and_then(model::find)
-            && m.is_installed(&self.voice_dir())
-        {
-            self.load_voice(m);
+        let chosen = settings
+            .model
+            .as_deref()
+            .and_then(model::find)
+            .filter(|m| m.is_installed(&self.voice_dir()));
+        let generation = {
+            let mut st = self.voice_state();
+            st.settings = settings;
+            chosen.map(|_| Self::reserve_load(&mut st))
+        };
+        if let (Some(m), Some(generation)) = (chosen, generation) {
+            self.load_voice(m, generation);
         }
     }
 
-    fn load_voice(self: &Arc<Self>, m: &'static WhisperModel) {
-        let generation = {
-            let mut st = self.voice_state();
-            st.generation += 1;
-            st.transcriber = None;
-            st.loading = true;
-            st.error = None;
-            st.generation
-        };
+    /// Marks a new load as the current one. Called under the same lock
+    /// that changes the chosen model, so the newest load always matches
+    /// the choice the status reports.
+    fn reserve_load(st: &mut VoiceState) -> u64 {
+        st.generation += 1;
+        st.transcriber = None;
+        st.loading = true;
+        st.error = None;
+        st.generation
+    }
+
+    fn load_voice(self: &Arc<Self>, m: &'static WhisperModel, generation: u64) {
         let b = Arc::clone(self);
         std::thread::spawn(move || {
             let dir = b.voice_dir();
@@ -273,14 +282,16 @@ impl Backend {
         if !m.is_installed(&self.voice_dir()) {
             return Err("Esse modelo de voz ainda não foi baixado.".into());
         }
-        let settings = {
+        let (saved, generation) = {
             let mut st = self.voice_state();
             st.settings.model = Some(m.id.to_owned());
-            st.settings.clone()
+            // Written under the lock, so the file never ends up older
+            // than the choice. It holds for this session even if the
+            // write fails.
+            let saved = self.save_voice_settings(&st.settings);
+            (saved, Self::reserve_load(&mut st))
         };
-        // The choice holds for this session even if it cannot be written.
-        let saved = self.save_voice_settings(&settings);
-        self.load_voice(m);
+        self.load_voice(m, generation);
         saved
     }
 
@@ -288,12 +299,9 @@ impl Backend {
         if !LANGUAGES.contains(&language) {
             return Err(format!("Idioma não suportado: {language}"));
         }
-        let settings = {
-            let mut st = self.voice_state();
-            st.settings.language = Some(language.to_owned());
-            st.settings.clone()
-        };
-        self.save_voice_settings(&settings)
+        let mut st = self.voice_state();
+        st.settings.language = Some(language.to_owned());
+        self.save_voice_settings(&st.settings)
     }
 
     /// Deletes a model. The voice detector goes too when no model is left.
@@ -443,15 +451,27 @@ fn dictate(
     let tail = resampler.finish();
     let mut last = chunker.push(&tail);
     last.extend(chunker.finish());
+    // A piece that fails does not take the ones before it down with it.
     let mut out = Vec::new();
+    let mut failed = None;
     for piece in last {
-        let text = transcribe(&piece, &mut said)?;
-        if !text.is_empty() {
-            out.push(text);
+        match transcribe(&piece, &mut said) {
+            Ok(text) if !text.is_empty() => out.push(text),
+            Ok(_) => {}
+            Err(message) => failed = Some(message),
         }
     }
     said.zeroize();
-    Ok(out.join(" "))
+    match failed {
+        Some(message) if out.is_empty() => Err(message),
+        Some(message) => {
+            if let Some(n) = &notifier {
+                n(VoiceEvent::Error { message });
+            }
+            Ok(out.join(" "))
+        }
+        None => Ok(out.join(" ")),
+    }
 }
 
 fn remove_file(path: &std::path::Path) -> CmdResult<()> {

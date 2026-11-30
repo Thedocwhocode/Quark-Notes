@@ -78,4 +78,17 @@ describe("voice dialog", () => {
     fireEvent.click(within(row).getByRole("button", { name: "Baixar" }));
     await waitFor(() => expect(screen.queryByText("rede caiu")).toBeNull());
   });
+
+  it("offers to load the chosen model again after its load failed", async () => {
+    const voiceChoose = vi.fn().mockResolvedValue(undefined);
+    const installed = models.map((m) => ({ ...m, installed: m.id === "small-q5_1" }));
+    show(
+      { ...base, models: installed, chosen: "small-q5_1", ready: false, loading: false, error: "Falhou" },
+      { voiceChoose },
+    );
+    const row = await screen.findByRole("group", { name: "Equilibrado" });
+    fireEvent.click(within(row).getByRole("button", { name: "Usar" }));
+    await waitFor(() => expect(voiceChoose).toHaveBeenCalledWith("small-q5_1"));
+  });
 });
+

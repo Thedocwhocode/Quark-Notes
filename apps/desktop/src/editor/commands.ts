@@ -111,31 +111,47 @@ export function insertTemplate(view: EditorView, template: string, block = false
 /**
  * Puts dictated text at the cursor as plain text (no snippet fields), with a
  * space before it when it would otherwise stick to the previous word. With
- * `block`, it goes in a paragraph of its own instead.
+ * `block`, it goes in a paragraph of its own instead, with a blank line on
+ * each side that has text. Returns false, changing nothing, when the note
+ * cannot be edited right now.
  */
-export function insertDictation(view: EditorView, text: string, block = false): void {
+export function insertDictation(view: EditorView, text: string, block = false): boolean {
   const clean = text.trim();
-  if (!clean) return;
+  if (!clean) return true;
+  if (view.state.readOnly) return false;
+  const doc = view.state.doc;
   const sel = view.state.selection.main;
   let from = sel.from;
   let to = sel.to;
-  let insert = clean;
+  let before = "";
+  let after = "";
   if (block) {
-    const line = view.state.doc.lineAt(from);
+    const line = doc.lineAt(from);
+    const filled = (n: number) => n >= 1 && n <= doc.lines && doc.line(n).text.trim() !== "";
     if (line.text.trim() !== "") {
+      // After the current paragraph's line: a blank line before, and one
+      // after if text follows right below.
       from = to = line.to;
-      insert = "\n\n" + insert;
+      before = "\n\n";
+      if (filled(line.number + 1)) after = "\n";
+    } else {
+      // On an empty line: take it, and keep the text around apart.
+      from = line.from;
+      to = line.to;
+      if (filled(line.number - 1)) before = "\n";
+      if (filled(line.number + 1)) after = "\n";
     }
   } else {
-    const before = view.state.sliceDoc(Math.max(0, from - 1), from);
-    if (before && !/\s/.test(before)) insert = " " + insert;
+    const prev = view.state.sliceDoc(Math.max(0, from - 1), from);
+    if (prev && !/\s/.test(prev)) before = " ";
   }
   view.dispatch({
-    changes: { from, to, insert },
-    selection: { anchor: from + insert.length },
+    changes: { from, to, insert: before + clean + after },
+    selection: { anchor: from + before.length + clean.length },
     scrollIntoView: true,
     userEvent: "input.dictation",
   });
+  return true;
 }
 
 export const TEMPLATES = {

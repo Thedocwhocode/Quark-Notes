@@ -99,6 +99,9 @@ export function DocEditor({
   const lock = useRef(new Compartment());
   const readOnlyRef = useRef(readOnly);
   readOnlyRef.current = readOnly;
+  // Stable, so children that subscribe to events with it do not resubscribe
+  // (and miss events) on every keystroke.
+  const getView = useCallback(() => viewRef.current, []);
 
   const [loaded, setLoaded] = useState(false);
   const [mode, setMode] = useState<ViewMode>(initialMode);
@@ -353,14 +356,14 @@ export function DocEditor({
     >
       <FunctionBar
         catalog={catalog}
-        getView={() => viewRef.current}
+        getView={getView}
         mode={mode}
         onMode={setMode}
         trailing={
           <>
             {onVoiceSetup && (
               <VoiceButtons
-                getView={() => viewRef.current}
+                getView={getView}
                 disabled={readOnly || mode === "preview"}
                 onSetup={onVoiceSetup}
               />

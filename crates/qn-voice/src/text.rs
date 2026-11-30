@@ -17,9 +17,11 @@ pub struct Segment {
     pub text: String,
 }
 
-/// Lines Whisper is known to invent, compared without case, accents or
-/// punctuation.
-const INVENTED: &[&str] = &[
+/// Credit lines Whisper is known to invent, compared without case, accents
+/// or punctuation. Single words like "música" or "risos" are not here: said
+/// alone they can be real dictation, and wrapped as "[Música]" they are
+/// already caught as a sound note.
+const CREDITS: &[&str] = &[
     "legendas pela comunidade amaraorg",
     "legenda pela comunidade amaraorg",
     "legendas pela comunidade do amaraorg",
@@ -31,13 +33,6 @@ const INVENTED: &[&str] = &[
     "thank you for watching",
     "gracias por ver el video",
     "inscrevase no canal",
-    "musica",
-    "music",
-    "aplausos",
-    "applause",
-    "risos",
-    "silencio",
-    "silence",
 ];
 
 fn fold(s: &str) -> String {
@@ -82,7 +77,7 @@ fn sound_note(t: &str) -> bool {
 pub fn clean(text: &str) -> Option<String> {
     let t = text.split_whitespace().collect::<Vec<_>>().join(" ");
     let folded = fold(&t);
-    if folded.is_empty() || INVENTED.contains(&folded.as_str()) || sound_note(&t) {
+    if folded.is_empty() || CREDITS.contains(&folded.as_str()) || sound_note(&t) {
         return None;
     }
     Some(t)
@@ -147,6 +142,8 @@ mod tests {
         assert_eq!(clean("♪ la la ♪"), None);
         assert_eq!(clean("*tosse*"), None);
         assert_eq!(clean("♪"), None);
+        assert_eq!(clean("Música.").as_deref(), Some("Música."));
+        assert_eq!(clean("risos").as_deref(), Some("risos"));
         assert_eq!(
             clean("[nota 1] e [nota 2]").as_deref(),
             Some("[nota 1] e [nota 2]")

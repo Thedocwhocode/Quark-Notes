@@ -52,6 +52,12 @@ impl Transcriber for WhisperTranscriber {
     }
 
     fn transcribe(&self, pcm: &[f32], opts: &Options) -> Result<Vec<Segment>> {
+        // A hum or a quiet room: the voice detector sometimes lets it
+        // through and Whisper then invents a phrase ("E aí"). Dictation
+        // already drops such pieces; a whole file of it is refused here.
+        if !crate::chunker::audible(pcm) {
+            return Ok(Vec::new());
+        }
         let err = |e: whisper_rs::WhisperError| VoiceError::Model(e.to_string());
         let mut state = self.ctx.create_state().map_err(err)?;
         let mut p = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });

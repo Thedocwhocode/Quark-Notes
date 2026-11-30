@@ -15,7 +15,7 @@ function makeView(doc: string) {
   });
 }
 
-function setup(ready: boolean, extra: Partial<Api> = {}) {
+function setup(ready: boolean, extra: Partial<Api> = {}, disabled = false) {
   const view = makeView("Notas:");
   let push: (e: VoiceEvent) => void = () => {};
   const onSetup = vi.fn();
@@ -29,12 +29,20 @@ function setup(ready: boolean, extra: Partial<Api> = {}) {
     dictationStop: vi.fn().mockResolvedValue("e fim"),
     ...extra,
   } as unknown as Api;
-  render(
+  const ui = (d: boolean) => (
     <ApiContext.Provider value={api}>
-      <VoiceButtons getView={() => view} onSetup={onSetup} />
-    </ApiContext.Provider>,
+      <VoiceButtons getView={() => view} onSetup={onSetup} disabled={d} />
+    </ApiContext.Provider>
   );
-  return { view, api, onSetup, push: (e: VoiceEvent) => push(e) };
+  const { rerender, unmount } = render(ui(disabled));
+  return {
+    view,
+    api,
+    onSetup,
+    push: (e: VoiceEvent) => push(e),
+    lock: () => rerender(ui(true)),
+    unmount,
+  };
 }
 
 describe("voice buttons", () => {
@@ -92,4 +100,35 @@ describe("voice buttons", () => {
     await screen.findByText(/grande demais/);
     expect(voiceTranscribe).not.toHaveBeenCalled();
   });
+
+  it("leave recording even when the last piece fails", async () => {
+    const dictationStop = vi.fn().mockRejectedValue("A transcrição falhou: sem memória");
+    setup(true, { dictationStop });
+    fireEvent.click(screen.getByRole("button", { name: "Ditar com o microfone" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Parar o ditado" }));
+    await screen.findByText("A transcrição falhou: sem memória");
+    screen.getByRole("button", { name: "Ditar com o microfone" });
+  });
+
+  it("close the microphone when the note closes while it is opening", async () => {
+    let opened: () => void = () => {};
+    const dictationStart = vi.fn(() => new Promise<void>((r) => (opened = r)));
+    const { api, unmount } = setup(true, { dictationStart });
+    fireEvent.click(screen.getByRole("button", { name: "Ditar com o microfone" }));
+    await waitFor(() => expect(dictationStart).toHaveBeenCalled());
+    unmount();
+    await act(async () => opened());
+    expect(api.dictationStop).toHaveBeenCalled();
+  });
+
+  it("keep dictated text out of a note that turned read-only", async () => {
+    const { view, push, lock } = setup(true);
+    fireEvent.click(screen.getByRole("button", { name: "Ditar com o microfone" }));
+    await screen.findByRole("button", { name: "Parar o ditado" });
+    lock();
+    act(() => push({ kind: "text", text: "não entra" }));
+    expect(view.state.doc.toString()).toBe("Notas:");
+    await screen.findByText(/não está aberta para edição/);
+  });
 });
+

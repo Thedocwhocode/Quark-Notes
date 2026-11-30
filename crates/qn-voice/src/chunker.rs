@@ -15,6 +15,12 @@ pub const QUIET: f32 = 0.01;
 /// Frames of 20 ms, the unit loudness is measured in.
 const FRAME: usize = RATE as usize / 50;
 
+/// Whether any 20 ms of `pcm` is loud enough to hold speech. Below that,
+/// Whisper has nothing to hear and only makes words up.
+pub fn audible(pcm: &[f32]) -> bool {
+    pcm.chunks(FRAME).any(|f| rms(f) >= QUIET)
+}
+
 const fn ms(n: u64) -> usize {
     (n * RATE as u64 / 1000) as usize
 }
@@ -94,8 +100,7 @@ impl Chunker {
     fn take(&mut self, n: usize) -> Option<Pcm> {
         let rest = self.buf.split_off(n);
         let piece = std::mem::replace(&mut self.buf, rest);
-        let spoken = piece.chunks(FRAME).any(|f| rms(f) >= QUIET);
-        if spoken {
+        if audible(&piece) {
             Some(Pcm::new(piece))
         } else {
             let mut piece = piece;
@@ -114,6 +119,16 @@ impl Drop for Chunker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_faint_hum_is_not_audible_but_speech_is() {
+        let hum: Vec<f32> = (0..16_000)
+            .map(|i| 0.003 * (2.0 * std::f32::consts::PI * 50.0 * i as f32 / 16_000.0).sin())
+            .collect();
+        assert!(!audible(&hum));
+        assert!(!audible(&[]));
+        assert!(audible(&speech(300)));
+    }
 
     fn speech(ms_: u64) -> Vec<f32> {
         (0..ms(ms_))

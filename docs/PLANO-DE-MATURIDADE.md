@@ -447,10 +447,44 @@ dá desempenho e segurança de memória sem coletor de lixo.
    `cargo audit` e `cargo deny` na CI para dependências com falha conhecida.
 6. **Playground no app:** uma tela que mostra, lado a lado, a nota como você a vê e o
    que o servidor recebe, para qualquer pessoa conferir com os próprios olhos.
+7. **Preparação pós-quântica**, pelos princípios da [declaração 1 do CIRG](https://cirg.org/statements/1/)
+   (Cryptography Incident Review Group, 30/11/2026). A declaração avalia um ataque
+   quântico novo contra reticulados estruturados, conclui que ele fica muito longe de
+   quebrar o ML-KEM e o ML-DSA e recomenda seguir a migração com quatro cuidados, que
+   aqui viram tarefas:
+   - **Inventário do que um computador quântico ameaça.** A parte simétrica já aguenta:
+     XChaCha20-Poly1305 com chave de 256 bits, Argon2id e HKDF-SHA-256 perdem no máximo
+     metade dos bits contra o algoritmo de Grover e continuam com margem. O ponto fraco
+     é o assimétrico: X25519 nos envelopes de compartilhamento e Ed25519 nas assinaturas
+     das épocas. Como o servidor guarda os envelopes, quem os copiar hoje pode tentar
+     abri-los quando houver um computador quântico grande ("guardar agora, decifrar
+     depois"), e por isso os envelopes vêm primeiro.
+   - **Híbrido e no nível mais alto.** Cada envelope passa a usar X25519 junto com
+     ML-KEM-1024, e o segredo final sai do HKDF sobre os dois, então quem quiser abrir
+     precisa quebrar as duas famílias de matemática. As assinaturas seguem o mesmo
+     desenho, com Ed25519 junto com ML-DSA-87. A declaração pede o nível de segurança
+     mais alto que cada aplicação suporta; num caderno pessoal, o custo extra de alguns
+     kilobytes por envelope é pequeno.
+   - **Agilidade.** Todo texto cifrado, envelope e assinatura ganha um identificador de
+     conjunto de algoritmos, e a troca de esquema acontece por rotação de época, que o
+     `qn-crypto` já tem. Assim, se um esquema cair, ele é trocado sem reescrever o
+     formato do cofre.
+   - **Diversidade.** Os dois esquemas novos são de reticulado. Como reserva de outra
+     família, as assinaturas de época podem usar SLH-DSA (baseado só em hash), e um KEM
+     fora dos reticulados entra quando houver padrão do NIST e implementação madura em
+     Rust.
+   - **Relato do que foi tentado.** O relatório da auditoria registra os ataques
+     tentados, o que resistiu e quanto esforço cada um levou, como a declaração pede a
+     quem analisa sistemas de criptografia.
+   - **Escolha das bibliotecas:** só implementações em Rust puro e sem `unsafe`, como as
+     da RustCrypto (`ml-kem`, `ml-dsa`, `slh-dsa`), conferindo antes o estado de
+     auditoria e os vetores de teste oficiais do NIST.
 
 **Pronto quando:** o teste de "nada em claro" passa com todos os tipos de conteúdo das
 fases 2 a 9; o modelo de ameaças está publicado no repositório; nenhuma revisão deixa
-um achado grave aberto; e o playground mostra a mesma nota em claro e cifrada.
+um achado grave aberto; o playground mostra a mesma nota em claro e cifrada; e os
+envelopes de compartilhamento usam o par híbrido X25519 + ML-KEM-1024, com o
+identificador de algoritmo em cada formato.
 
 ## Fase 11 · Modelos, tipos de nota e agentes de IA
 

@@ -1,7 +1,7 @@
 // "Voz": where the Whisper model is chosen, downloaded and removed, and the
 // spoken language set. The model runs on this computer; each file is checked
 // against a pinned checksum before use, and no sound ever leaves the machine.
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Alert,
   Box,
@@ -79,7 +79,7 @@ function ModelRow({
             Baixar
           </Button>
         )}
-        {model.installed && !inUse && (
+        {model.installed && (!inUse || (!status.ready && !status.loading)) && (
           <Button size="small" variant="outlined" disabled={busy} onClick={() => onAct(api.voiceChoose(model.id))}>
             Usar
           </Button>
@@ -112,13 +112,20 @@ export function VoiceDialog({ open, onClose }: { open: boolean; onClose: () => v
   const [actionError, setActionError] = useState<string | null>(null);
   const [statusError, setStatusError] = useState<string | null>(null);
 
+  // Only the newest request may update the dialog; an older one that
+  // answers late would show a state that has already passed.
+  const latest = useRef(0);
   const refresh = useCallback(() => {
+    const request = ++latest.current;
     api.voiceStatus().then(
       (st) => {
+        if (request !== latest.current) return;
         setStatus(st);
         setStatusError(null);
       },
-      (e) => setStatusError(errorText(e)),
+      (e) => {
+        if (request === latest.current) setStatusError(errorText(e));
+      },
     );
   }, [api]);
 

@@ -183,6 +183,9 @@ pub fn download(
             continue;
         }
         let part = dir.join(format!("{}.part", f.name));
+        // Removes the half-written file on every early return (network cut,
+        // full disk, wrong checksum); disarmed only once it is renamed.
+        let guard = PartGuard(Some(part.clone()));
         let resp = agent
             .get(&f.url())
             .call()
@@ -205,20 +208,56 @@ pub fn download(
         drop(out);
         let got = hex(&h.finalize());
         if got != f.sha256 {
-            let _ = std::fs::remove_file(&part);
             return Err(VoiceError::Checksum {
                 file: f.name.into(),
                 got,
             });
         }
         std::fs::rename(&part, &path)?;
+        guard.disarm();
     }
     Ok(())
+}
+
+/// Deletes a temporary download file when dropped, unless disarmed.
+#[cfg(feature = "baixar")]
+struct PartGuard(Option<std::path::PathBuf>);
+
+#[cfg(feature = "baixar")]
+impl PartGuard {
+    fn disarm(mut self) {
+        self.0 = None;
+    }
+}
+
+#[cfg(feature = "baixar")]
+impl Drop for PartGuard {
+    fn drop(&mut self) {
+        if let Some(p) = self.0.take() {
+            let _ = std::fs::remove_file(p);
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "baixar")]
+    #[test]
+    fn part_guard_removes_the_file_unless_disarmed() {
+        let dir = std::env::temp_dir().join(format!("qn-part-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let dropped = dir.join("a.part");
+        std::fs::write(&dropped, b"x").unwrap();
+        drop(PartGuard(Some(dropped.clone())));
+        assert!(!dropped.exists());
+        let kept = dir.join("b.part");
+        std::fs::write(&kept, b"x").unwrap();
+        PartGuard(Some(kept.clone())).disarm();
+        assert!(kept.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     fn is_hex(s: &str, len: usize) -> bool {
         s.len() == len
