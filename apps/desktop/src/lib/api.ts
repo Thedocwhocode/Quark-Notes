@@ -92,6 +92,9 @@ export const api = {
   contacts: () => invoke<Contact[]>("contacts_list"),
   contactVerify: (code: string, verified: boolean) =>
     invoke<Contact[]>("contact_verify", { code, verified }),
+  /** A name for a person, kept only in this vault. Empty clears it. */
+  contactName: (code: string, name: string) =>
+    invoke<Contact[]>("contact_name", { code, name }),
   /** The list arrives as a `changes` sync event with `devices`. */
   devicesList: () => invoke<void>("devices_list"),
   deviceRevoke: (device: string) => invoke<void>("device_revoke", { device }),

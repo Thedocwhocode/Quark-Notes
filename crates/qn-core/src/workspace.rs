@@ -918,7 +918,9 @@ fn clean_name(name: &str) -> Result<String> {
 }
 
 /// Title = first non-empty line without Markdown heading marks; excerpt =
-/// the following text, flattened, up to [`EXCERPT_CHARS`].
+/// the readable text that follows, flattened, up to [`EXCERPT_CHARS`].
+/// Markup a reader wouldn't see in the preview (list marks, emphasis,
+/// fences, table rules, block-call lines) stays out of the excerpt.
 fn title_and_excerpt(body: &str) -> (String, String) {
     let mut lines = body.lines().map(str::trim).filter(|l| !l.is_empty());
     let title = lines
@@ -931,9 +933,65 @@ fn title_and_excerpt(body: &str) -> (String, String) {
         })
         .unwrap_or_default();
     let title: String = title.chars().take(120).collect();
-    let rest: Vec<&str> = lines.take(8).collect();
-    let excerpt: String = rest.join(" ").chars().take(EXCERPT_CHARS).collect();
+    let mut words = Vec::new();
+    let mut in_fence = false;
+    for line in lines {
+        if line.starts_with("```") || line.starts_with("~~~") || line == "$$" {
+            in_fence = !in_fence;
+            continue;
+        }
+        if in_fence || is_block_call(line) || is_table_rule(line) {
+            continue;
+        }
+        let text = plain_line(line);
+        if !text.is_empty() {
+            words.push(text);
+        }
+        if words.iter().map(String::len).sum::<usize>() > EXCERPT_CHARS * 2 {
+            break;
+        }
+    }
+    let excerpt: String = words.join(" ").chars().take(EXCERPT_CHARS).collect();
     (title, excerpt)
+}
+
+/// `.box {Hipótese}`, `.var {x} {1}`: a call that opens a line.
+fn is_block_call(line: &str) -> bool {
+    let mut chars = line.chars();
+    chars.next() == Some('.') && chars.next().is_some_and(char::is_alphabetic)
+}
+
+fn is_table_rule(line: &str) -> bool {
+    line.starts_with('|') && line.chars().all(|c| "|-: ".contains(c))
+}
+
+/// One line without its block marks and inline emphasis.
+fn plain_line(line: &str) -> String {
+    let mut l = line
+        .trim_start_matches('#')
+        .trim_start_matches('>')
+        .trim_start();
+    for mark in [
+        "- [ ] ", "- [x] ", "- [X] ", "* [ ] ", "* [x] ", "- ", "* ", "+ ",
+    ] {
+        if let Some(rest) = l.strip_prefix(mark) {
+            l = rest;
+            break;
+        }
+    }
+    let digits = l.chars().take_while(char::is_ascii_digit).count();
+    if digits > 0 && l[digits..].starts_with(". ") {
+        l = &l[digits + 2..];
+    }
+    let cleaned: String = l
+        .chars()
+        .filter(|c| !matches!(c, '*' | '`' | '|'))
+        .collect();
+    cleaned
+        .split_whitespace()
+        .map(|w| if is_block_call(w) { &w[1..] } else { w })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn read_header(dir: &Path) -> Result<VaultHeader> {
@@ -963,5 +1021,18 @@ mod tests {
         assert_eq!(t, "Plano");
         assert_eq!(e, "primeiro segundo");
         assert_eq!(title_and_excerpt("").0, "");
+    }
+
+    #[test]
+    fn excerpts_skip_markup_the_reader_does_not_see() {
+        let body = "# Aula\n\n.box {Objetivo} type:{tip}\n    Reconhecer **perfis**.\n\n\
+                    1. Quente .var e seco\n- [x] frutas\n> nota `x`\n\n```py\ncode()\n```\n\n\
+                    | a | b |\n|:--|--:|\n| 1 | 2 |";
+        let (t, e) = title_and_excerpt(body);
+        assert_eq!(t, "Aula");
+        assert_eq!(
+            e,
+            "Reconhecer perfis. Quente var e seco frutas nota x a b 1 2"
+        );
     }
 }

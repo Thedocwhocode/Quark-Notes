@@ -85,7 +85,10 @@ export function InboxDialog({
                         mt: 0.5,
                       }}
                     >
-                      <span>De: impressão digital {s.from_fingerprint}</span>
+                      <span>
+                        De: {s.from_name ? <b>{s.from_name}</b> : "pessoa sem nome"}
+                        {" · "}impressão digital {s.from_fingerprint}
+                      </span>
                       <Box
                         component="span"
                         sx={{ display: "flex", gap: 0.5, flexWrap: "wrap" }}

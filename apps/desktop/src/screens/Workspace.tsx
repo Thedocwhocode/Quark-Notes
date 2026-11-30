@@ -220,6 +220,9 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
     </>
   );
 
+  // Sharing needs sync; a note you may only read is not yours to share.
+  const canShare = (n: NoteSummary) => !!sync?.enabled && !readOnly[n.id];
+
   const editorBody = (n: NoteSummary) =>
     n.kind === "canvas" ? (
       <Suspense fallback={<CircularProgress size={24} sx={{ m: "auto" }} />}>
@@ -228,6 +231,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
           noteId={n.id}
           onSummary={onSummary}
           remoteVersion={remote[n.id] ?? 0}
+          onShare={canShare(n) ? () => setSharing(n) : undefined}
         />
       </Suspense>
     ) : (
@@ -238,6 +242,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         onSummary={onSummary}
         remoteVersion={remote[n.id] ?? 0}
         readOnly={!!readOnly[n.id]}
+        onShare={canShare(n) ? () => setSharing(n) : undefined}
       />
     );
 
@@ -425,7 +430,11 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         shares={shares}
         onClose={() => setInboxOpen(false)}
         onAnswered={(accepted) => {
-          api.sharesIncoming().then(setShares, fail);
+          api.sharesIncoming().then((left) => {
+            setShares(left);
+            // Nothing else waiting: back to the note just accepted.
+            if (left.length === 0) setInboxOpen(false);
+          }, fail);
           if (accepted) {
             setPlace({ kind: "all" });
             setSelected(accepted);

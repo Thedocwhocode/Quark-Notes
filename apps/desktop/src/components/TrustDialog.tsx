@@ -17,6 +17,7 @@ import {
   Switch,
   Tab,
   Tabs,
+  TextField,
   Typography,
 } from "@mui/material";
 import { useApi } from "../lib/context";
@@ -29,6 +30,44 @@ export interface TrustDialogProps {
   /** The latest device list the server sent (through a sync event). */
   devices: DeviceView[] | null;
   onClose: () => void;
+}
+
+/** Saves when the field loses focus or on Enter, only if it changed. */
+function ContactName({
+  contact,
+  disabled,
+  onSave,
+}: {
+  contact: Contact;
+  disabled: boolean;
+  onSave: (name: string) => void;
+}) {
+  const [value, setValue] = useState(contact.name);
+  useEffect(() => setValue(contact.name), [contact.name]);
+  const save = () => {
+    if (value.trim() !== contact.name) onSave(value);
+  };
+  return (
+    <TextField
+      variant="standard"
+      size="small"
+      placeholder="Dar um nome"
+      value={value}
+      disabled={disabled}
+      onChange={(e) => setValue(e.target.value)}
+      onBlur={save}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+      }}
+      slotProps={{
+        htmlInput: {
+          maxLength: 60,
+          "aria-label": `Nome de ${contact.fingerprint}`,
+        },
+      }}
+      sx={{ "& input": { fontWeight: 650, fontSize: 15 } }}
+    />
+  );
 }
 
 function when(ms: number): string {
@@ -129,12 +168,34 @@ export function TrustDialog({
                     }
                   >
                     <ListItemText
+                      sx={{ pr: 6 }}
+                      slotProps={{
+                        primary: { component: "div" },
+                        secondary: { component: "div" },
+                      }}
                       primary={
+                        <ContactName
+                          contact={c}
+                          disabled={busy}
+                          onSave={(name) =>
+                            act(async () =>
+                              setContacts(await api.contactName(c.code, name)),
+                            )
+                          }
+                        />
+                      }
+                      secondary={
                         <Box
                           component="span"
-                          sx={{ display: "flex", gap: 1, alignItems: "center" }}
+                          sx={{
+                            display: "flex",
+                            gap: 1,
+                            alignItems: "center",
+                            flexWrap: "wrap",
+                            mt: 0.5,
+                          }}
                         >
-                          <b>{c.fingerprint}</b>
+                          <span>{c.fingerprint}</span>
                           {c.verified ? (
                             <Chip
                               size="small"
@@ -144,9 +205,9 @@ export function TrustDialog({
                           ) : (
                             <Chip size="small" label="Não verificada" />
                           )}
+                          <span>desde {when(c.first_seen)}</span>
                         </Box>
                       }
-                      secondary={`Desde ${when(c.first_seen)}`}
                     />
                   </ListItem>
                 ))}

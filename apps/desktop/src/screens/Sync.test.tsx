@@ -131,6 +131,7 @@ describe("sync in the window", () => {
       role: "reader",
       known_sender: false,
       verified_sender: false,
+      from_name: "",
     };
     let pending = [invite];
     const shareAccept = vi.fn().mockImplementation(() => {
@@ -161,7 +162,7 @@ describe("sync in the window", () => {
     const noteShare = vi
       .fn()
       .mockResolvedValue([
-        { code: "qn1:bia", fingerprint: "1111 2222", role: "reader" },
+        { code: "qn1:bia", fingerprint: "1111 2222", role: "reader", name: "" },
       ]);
     const { api, push } = unlocked({
       noteShare,
@@ -193,15 +194,106 @@ describe("sync in the window", () => {
     await within(dialog).findByText(/1111 2222/);
   });
 
+  it("shares from the editor's button and names the person", async () => {
+    const noteShare = vi.fn().mockResolvedValue([]);
+    const contactName = vi.fn().mockResolvedValue([]);
+    const noteMembers = vi
+      .fn()
+      .mockResolvedValueOnce([])
+      .mockResolvedValue([
+        { code: "qn1:bia", fingerprint: "1111 2222", role: "editor", name: "Bia" },
+      ]);
+    const { api, push } = unlocked({
+      noteShare,
+      contactName,
+      noteMembers,
+      readNote: () => Promise.resolve({ note, body: "# Pauta", version: "v0" }),
+      render: () =>
+        Promise.resolve({ html: "", css: "", diagnostics: [] } as never),
+    });
+    render(<App api={api} />);
+    fireEvent.click(await screen.findByText("Pauta"));
+    await push({
+      kind: "status",
+      ...off,
+      enabled: true,
+      server: "wss://s",
+      state: "online",
+    });
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Compartilhar esta nota" }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText(/código/i), {
+      target: { value: "qn1:bia" },
+    });
+    fireEvent.change(within(dialog).getByLabelText(/Nome/), {
+      target: { value: "Bia" },
+    });
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Compartilhar" }),
+    );
+    await waitFor(() =>
+      expect(contactName).toHaveBeenCalledWith("qn1:bia", "Bia"),
+    );
+    expect(noteShare).toHaveBeenCalledWith("n1", "qn1:bia", "editor");
+    expect(await within(dialog).findByText("Bia")).toBeTruthy();
+  });
+
+  it("names a contact in the contacts screen", async () => {
+    const contactName = vi.fn().mockResolvedValue([
+      { code: "qn1:ana", fingerprint: "EF56 7890", first_seen: 1, verified: false, name: "Ana" },
+    ]);
+    const { api, push } = unlocked({
+      contactName,
+      devicesList: () => Promise.resolve(),
+      contacts: () =>
+        Promise.resolve([
+          { code: "qn1:ana", fingerprint: "EF56 7890", first_seen: 1, verified: false, name: "" },
+        ]),
+    });
+    render(<App api={api} />);
+    await screen.findByText("Pauta");
+    await push({
+      kind: "status",
+      ...off,
+      enabled: true,
+      server: "wss://s",
+      state: "online",
+    });
+    fireEvent.click(await screen.findByText("Sincronizado"));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Contatos e aparelhos" }),
+    );
+    const field = await screen.findByLabelText("Nome de EF56 7890");
+    fireEvent.change(field, { target: { value: "Ana" } });
+    fireEvent.blur(field);
+    await waitFor(() =>
+      expect(contactName).toHaveBeenCalledWith("qn1:ana", "Ana"),
+    );
+  });
+
   it("opens a read-only note with a banner", async () => {
-    const { api } = unlocked({
+    const { api, push } = unlocked({
       readNote: () => Promise.resolve({ note, body: "# Pauta", version: "v0" }),
       render: () => Promise.resolve({ html: "", diagnostics: [] } as never),
       noteWritable: () => Promise.resolve(false),
     });
     render(<App api={api} />);
     fireEvent.click(await screen.findByText("Pauta"));
+    await push({
+      kind: "status",
+      ...off,
+      enabled: true,
+      server: "wss://s",
+      state: "online",
+    });
     expect(await screen.findByText(/Somente leitura/)).toBeTruthy();
+    // A note you may only read is not yours to share or format.
+    expect(screen.queryByRole("button", { name: "Compartilhar esta nota" })).toBeNull();
+    expect(
+      (screen.getByRole("button", { name: "Negrito (Ctrl+B)" }) as HTMLButtonElement).disabled,
+    ).toBe(true);
   });
 
   it("lists devices and revokes a lost one", async () => {
@@ -217,6 +309,7 @@ describe("sync in the window", () => {
             fingerprint: "EF56 7890",
             first_seen: 1,
             verified: false,
+            name: "",
           },
         ]),
     });

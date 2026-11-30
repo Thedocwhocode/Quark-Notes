@@ -42,6 +42,7 @@ export function ShareDialog({
 }) {
   const api = useApi();
   const [code, setCode] = useState("");
+  const [name, setName] = useState("");
   const [role, setRole] = useState<Role>("editor");
   const [members, setMembers] = useState<Member[]>([]);
   const [busy, setBusy] = useState(false);
@@ -51,6 +52,7 @@ export function ShareDialog({
   useEffect(() => {
     if (!note) return;
     setCode("");
+    setName("");
     setRole("editor");
     setError(null);
     setNotice(null);
@@ -64,6 +66,7 @@ export function ShareDialog({
     try {
       setMembers(await f());
       setCode("");
+      setName("");
       if (after) setNotice(after);
     } catch (e) {
       setError(errorText(e));
@@ -106,8 +109,14 @@ export function ShareDialog({
           sx={{ display: "flex", flexDirection: "column", gap: 1 }}
           onSubmit={(e) => {
             e.preventDefault();
-            if (note && code.trim())
-              void run(() => api.noteShare(note.id, code.trim(), role));
+            if (!note || !code.trim()) return;
+            const c = code.trim();
+            void run(async () => {
+              const shared = await api.noteShare(note.id, c, role);
+              if (!name.trim()) return shared;
+              await api.contactName(c, name);
+              return api.noteMembers(note.id);
+            });
           }}
         >
           <Box sx={{ display: "flex", gap: 1 }}>
@@ -128,6 +137,17 @@ export function ShareDialog({
               Compartilhar
             </Button>
           </Box>
+          <Box sx={{ display: "flex", gap: 1, alignItems: "center" }}>
+          <TextField
+            label="Nome (só para você)"
+            placeholder="Bia"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            size="small"
+            sx={{ flex: 1 }}
+            slotProps={{ htmlInput: { maxLength: 60 } }}
+            disabled={busy || !online}
+          />
           <ToggleButtonGroup
             exclusive
             size="small"
@@ -139,6 +159,7 @@ export function ShareDialog({
             <ToggleButton value="editor">{ROLE_LABEL.editor}</ToggleButton>
             <ToggleButton value="reader">{ROLE_LABEL.reader}</ToggleButton>
           </ToggleButtonGroup>
+          </Box>
         </Box>
         <Box>
           <Typography sx={{ fontWeight: 650, fontSize: 14 }}>
@@ -162,7 +183,7 @@ export function ShareDialog({
                         value={m.role}
                         disabled={busy || !online}
                         inputProps={{
-                          "aria-label": `Papel de ${m.fingerprint}`,
+                          "aria-label": `Papel de ${m.name || m.fingerprint}`,
                         }}
                         onChange={(e) =>
                           note &&
@@ -201,8 +222,8 @@ export function ShareDialog({
                   }
                 >
                   <ListItemText
-                    primary={`Impressão digital ${m.fingerprint}`}
-                    secondary={m.code}
+                    primary={m.name || "Sem nome"}
+                    secondary={`Impressão digital ${m.fingerprint}`}
                     slotProps={{ secondary: { noWrap: true } }}
                     sx={{ pr: 22 }}
                   />

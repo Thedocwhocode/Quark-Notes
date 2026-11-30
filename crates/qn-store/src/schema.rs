@@ -91,6 +91,8 @@ const MIGRATIONS: &[&str] = &[
         data BLOB NOT NULL,
         created_at INTEGER NOT NULL
     );",
+    // 4: a name the user gives a contact, kept only in this vault.
+    "ALTER TABLE contacts ADD COLUMN name TEXT NOT NULL DEFAULT ''",
 ];
 
 pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {

@@ -57,6 +57,9 @@ pub fn parse_share_code(code: &str) -> Result<PublicIdentity> {
     Ok(id)
 }
 
+/// Longest name the user can give a contact, in characters.
+pub const MAX_CONTACT_NAME: usize = 60;
+
 fn account_of(id: &PublicIdentity) -> AccountId {
     account_id(&id.x25519, &id.ed25519)
 }
@@ -82,6 +85,8 @@ pub struct IncomingShare {
     pub known_sender: bool,
     /// We compared their fingerprint and marked them verified.
     pub verified_sender: bool,
+    /// The name the user gave this person, or empty.
+    pub from_name: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -89,6 +94,8 @@ pub struct Member {
     pub code: String,
     pub fingerprint: String,
     pub role: String,
+    /// The name the user gave this person, or empty.
+    pub name: String,
 }
 
 /// Someone we shared with or got a share from.
@@ -98,6 +105,8 @@ pub struct Contact {
     pub fingerprint: String,
     pub first_seen: i64,
     pub verified: bool,
+    /// Given by the user, kept only in this vault, never sent.
+    pub name: String,
 }
 
 /// One device of this account, as the server lists it.
@@ -929,15 +938,44 @@ impl Workspace {
             .store
             .contacts()?
             .into_iter()
-            .map(|(_, code, first_seen, verified)| Contact {
-                fingerprint: parse_share_code(&code)
+            .map(|c| Contact {
+                fingerprint: parse_share_code(&c.code)
                     .map(|p| p.fingerprint())
                     .unwrap_or_default(),
-                code,
-                first_seen,
-                verified,
+                code: c.code,
+                first_seen: c.first_seen,
+                verified: c.verified,
+                name: c.name,
             })
             .collect())
+    }
+
+    /// Gives a person a name of the user's choosing ("Bia", "Caio do
+    /// laboratório"). It stays in this vault and is never sent; an empty
+    /// name clears it. Remembers the person first if they are new.
+    pub fn name_contact(&mut self, code: &str, name: &str) -> Result<()> {
+        let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+        if name.chars().count() > MAX_CONTACT_NAME {
+            return Err(CoreError::Invalid(format!(
+                "a contact name has at most {MAX_CONTACT_NAME} characters"
+            )));
+        }
+        let p = parse_share_code(code)?;
+        let account = account_of(&p);
+        self.store
+            .remember_contact(&account.0, &share_code(&p), now_ms())?;
+        Ok(self.store.set_contact_name(&account.0, &name)?)
+    }
+
+    fn contact_name(&self, code: &str) -> Result<String> {
+        let Ok(p) = parse_share_code(code) else {
+            return Ok(String::new());
+        };
+        Ok(self
+            .store
+            .contact(&account_of(&p).0)?
+            .map(|c| c.name)
+            .unwrap_or_default())
     }
 
     /// Marks a person as verified, after comparing fingerprints with them
@@ -957,6 +995,7 @@ impl Workspace {
                 .map(|p| p.fingerprint())
                 .unwrap_or_default();
             out.push(Member {
+                name: self.contact_name(&code)?,
                 code,
                 fingerprint,
                 role,
@@ -1023,7 +1062,8 @@ impl Workspace {
                         from_fingerprint: p.envelope.sender.fingerprint(),
                         role: role_name(role_of(&ctx.role)).into(),
                         known_sender: contact.is_some(),
-                        verified_sender: contact.map(|c| c.2).unwrap_or(false),
+                        verified_sender: contact.as_ref().is_some_and(|c| c.verified),
+                        from_name: contact.map(|c| c.name).unwrap_or_default(),
                     })
                 }
                 Err(_) => {

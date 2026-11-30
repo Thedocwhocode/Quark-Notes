@@ -207,6 +207,10 @@ async fn contact_verify(b: B<'_>, code: String, verified: bool) -> CmdResult<Vec
     blocking(&b, move |b| b.verify_contact(&code, verified)).await
 }
 #[tauri::command]
+async fn contact_name(b: B<'_>, code: String, name: String) -> CmdResult<Vec<Contact>> {
+    blocking(&b, move |b| b.name_contact(&code, &name)).await
+}
+#[tauri::command]
 async fn devices_list(b: B<'_>) -> CmdResult<()> {
     b.list_devices().await
 }
@@ -310,6 +314,7 @@ pub fn run() {
             note_compact,
             contacts_list,
             contact_verify,
+            contact_name,
             devices_list,
             device_revoke,
             shares_incoming,

@@ -45,6 +45,8 @@ pub struct IncomingShareDto {
     pub known_sender: bool,
     /// We compared fingerprints with them and marked them verified.
     pub verified_sender: bool,
+    /// The name the user gave the sender, or empty.
+    pub from_name: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -52,6 +54,8 @@ pub struct MemberDto {
     pub code: String,
     pub fingerprint: String,
     pub role: String,
+    /// The name the user gave this person, or empty.
+    pub name: String,
 }
 
 fn parse_role(role: &str) -> CmdResult<Role> {
@@ -334,6 +338,13 @@ impl Backend {
         self.with(|ws| ws.contacts())
     }
 
+    pub fn name_contact(&self, code: &str, name: &str) -> CmdResult<Vec<Contact>> {
+        self.with(|ws| {
+            ws.name_contact(code, name)?;
+            ws.contacts()
+        })
+    }
+
     pub fn verify_contact(&self, code: &str, verified: bool) -> CmdResult<Vec<Contact>> {
         self.with(|ws| {
             ws.verify_contact(code, verified)?;
@@ -360,6 +371,7 @@ impl Backend {
                     code: m.code,
                     fingerprint: m.fingerprint,
                     role: m.role,
+                    name: m.name,
                 })
                 .collect())
         })
@@ -379,6 +391,7 @@ impl Backend {
                     role: s.role,
                     known_sender: s.known_sender,
                     verified_sender: s.verified_sender,
+                    from_name: s.from_name,
                 })
                 .collect())
         })

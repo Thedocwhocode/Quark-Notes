@@ -1,28 +1,333 @@
+<div align="center">
+
 # Quark Notes
 
-Editor de notas rico, offline-first e de conhecimento zero (zero knowledge),
-com documentos tipográficos no estilo Quarkdown, canvas infinito e colaboração
-em tempo real.
+**Notas tipográficas, quadro infinito e colaboração, com conhecimento zero.**
 
-## Estrutura
+Escreva em Quarkdown com prévia ao vivo, desenhe num quadro infinito e compartilhe
+com quem quiser, sem que o servidor consiga ler uma única linha.
 
-| Pasta | O que é | Licença |
+`Rust` · `Tauri 2` · `React 19` · `Material UI` · `CodeMirror 6` · `Loro CRDT` · `SQLCipher` · `WebAssembly`
+
+![Editor com prévia ao vivo](docs/screenshots/02-editor-e-previa.png)
+
+</div>
+
+---
+
+## Sumário
+
+- [Por que o Quark Notes existe](#por-que-o-quark-notes-existe)
+- [O app funcionando](#o-app-funcionando)
+- [Funcionalidades](#funcionalidades)
+- [Arquitetura](#arquitetura)
+- [Modelo de segurança](#modelo-de-segurança)
+- [Sincronização e compartilhamento](#sincronização-e-compartilhamento)
+- [O que mudou na v0.2](#o-que-mudou-na-v02)
+- [Quark Notes vs. outros apps](#quark-notes-vs-outros-apps)
+- [Próximos passos](#próximos-passos)
+- [Como rodar](#como-rodar)
+- [Estrutura do repositório](#estrutura-do-repositório)
+- [Licenças](#licenças)
+
+---
+
+## Por que o Quark Notes existe
+
+Os apps de notas costumam obrigar a escolher dois de três: **escrita bonita**
+(Notion, Bear), **privacidade de verdade** (Standard Notes, Notesnook) e
+**funcionar sem internet** (Obsidian, Logseq). O Quark Notes tenta ficar com os três.
+
+Pense num caderno com cadeado que você leva para todo lado. O caderno é seu e
+funciona sem sinal. Quando você quer que outra pessoa leia uma página, entrega
+a ela uma cópia da chave daquela página, e o carteiro que leva o caderno de um
+lado para o outro nunca vê o que está escrito. É isso que o app faz:
+
+- **Offline primeiro.** Tudo mora num cofre cifrado no seu aparelho. A nuvem é opcional.
+- **Conhecimento zero.** O servidor só guarda e repassa blobs cifrados; ele nunca tem uma chave.
+- **Documento, não só texto.** Quarkdown dá variáveis, caixas, colunas, laços, tabelas e fórmulas, com prévia tipográfica ao vivo.
+- **Quadro infinito.** Um quadro branco em Rust compilado para WebAssembly, sincronizado pelo mesmo CRDT das notas.
+
+## O app funcionando
+
+Todas as imagens abaixo são capturas do app real, rodando com cofres de
+demonstração gerados por [`demo_vault.rs`](apps/desktop/src-tauri/examples/demo_vault.rs)
+e sincronizados por um servidor local.
+
+| | |
+|:---:|:---:|
+| ![Desbloqueio do cofre](docs/screenshots/01-desbloqueio.png) | ![Prévia tipográfica](docs/screenshots/03-previa.png) |
+| **Desbloqueio.** A senha deriva a chave do cofre com Argon2id; nada fica em claro no disco. | **Prévia.** O motor Quarkdown renderiza caixas, colunas, tabela, fórmula e laço. |
+| ![Quadro infinito](docs/screenshots/04-quadro-branco.png) | ![Compartilhar uma nota](docs/screenshots/05-compartilhar.png) |
+| **Quadro infinito.** Formas, setas e texto, com desfazer e refazer. | **Compartilhar.** Cada pessoa recebe um papel (leitor ou editor) e um nome que só você vê. |
+| ![Sincronização](docs/screenshots/06-sincronizacao.png) | ![Contatos verificados](docs/screenshots/07-contatos.png) |
+| **Sincronização.** Liga e desliga quando quiser; o código de compartilhamento identifica a sua conta. | **Contatos.** Impressões digitais conferidas pessoalmente (confiança no primeiro uso, TOFU). |
+| ![Aparelhos vinculados](docs/screenshots/08-aparelhos.png) | ![Convite recebido](docs/screenshots/09-convite.png) |
+| **Aparelhos.** Lista dos aparelhos da conta, com revogação de um aparelho perdido. | **Convite.** Quem recebe vê de quem veio e se essa pessoa já é um contato conhecido. |
+
+![Nota em modo somente leitura](docs/screenshots/10-somente-leitura.png)
+
+**Somente leitura.** Para quem recebeu o papel de leitor, a barra de formatação
+fica travada e o botão de compartilhar some. O bloqueio não é só visual: o núcleo
+recusa a edição e o servidor recusa a escrita.
+
+## Funcionalidades
+
+![Mapa de funcionalidades](docs/diagrams/funcionalidades.png)
+
+| Área | O que já funciona |
+|---|---|
+| **Escrita** | Quarkdown com prévia ao vivo, editor por botões (sem decorar sintaxe), catálogo de 88 funções do motor, pastas, notas fixadas, busca, lixeira e resumo limpo de cada nota na lista. |
+| **Quadro infinito** | Formas, setas e texto em Rust/WASM; desfazer e refazer que respeitam mudanças vindas de outros aparelhos. |
+| **Segurança** | Cofre SQLCipher, hierarquia de chaves com Argon2id e HKDF, frase de recuperação BIP39, senhas apagadas da memória (`zeroize`). |
+| **Sincronização** | Opcional, por WebSocket, com aparelhos vinculados por frase, lista e revogação de aparelhos e poda do histórico. |
+| **Compartilhamento** | Por nota, com papéis (leitor e editor), contatos com nome e verificação de impressão digital, troca de chave ao remover alguém. |
+
+## Arquitetura
+
+![Arquitetura do Quark Notes](docs/diagrams/arquitetura.png)
+
+A arquitetura segue uma regra simples: **toda decisão sensível acontece no
+aparelho, em Rust**. A interface React só desenha; o núcleo decide.
+
+| Peça | Papel |
+|---|---|
+| `apps/desktop` | Shell Tauri 2 com a interface React 19, Material UI e CodeMirror 6. |
+| `qn-core` | Notas como documentos Loro (CRDT), cofre, contatos, papéis e a máquina de sincronização sem I/O. |
+| `qn-crypto` | Hierarquia de chaves: Argon2id, HKDF, XChaCha20-Poly1305, X25519 e Ed25519. |
+| `qn-store` | Persistência local em SQLCipher, com migrações versionadas. |
+| `qn-canvas` | Quadro infinito em Rust, compilado para WebAssembly. |
+| `qn-sync-proto` / `qn-sync-client` | Formato das mensagens e cliente WebSocket com reconexão. |
+| `qn-sync-server` | Relay axum que ordena e repassa blobs cifrados, sobre Postgres ou pgrust. |
+| `qn-engine-client` + `engine/` | O motor `qd-engine`, reescrita do Quarkdown em Rust, roda como **processo separado** e conversa por JSON em stdin/stdout. |
+
+Por que o motor fica num processo à parte? Porque ele é GPLv3. Conversar só por
+um protocolo de mensagens (`engine/protocol/ipc.schema.json`) mantém o motor
+aberto e o resto do app sob a licença do repositório, do mesmo jeito que um
+editor de texto pode chamar o `git` sem virar GPL.
+
+## Modelo de segurança
+
+![Hierarquia de chaves](docs/diagrams/chaves.png)
+
+A analogia é a de um prédio com chaveiro mestre:
+
+1. **A senha** abre o chaveiro, via Argon2id. Ela nunca sai do aparelho e é apagada da memória logo depois do uso.
+2. **A chave mestra** fica no chaveiro e deriva, com HKDF, as chaves de cada função (cofre local, identidade, sincronização).
+3. **Cada nota** tem a sua própria chave. Compartilhar uma nota é entregar uma cópia dessa chave, selada para a chave pública X25519 da outra pessoa.
+4. **Cada aparelho** tem uma identidade Ed25519 que assina a autenticação de cada conexão; o servidor confere a assinatura sem conseguir ler o conteúdo.
+
+O que o servidor vê: identificadores aleatórios, tamanhos e horários. O que ele
+nunca vê: títulos, textos, desenhos, nomes de contatos ou chaves.
+
+## Sincronização e compartilhamento
+
+![Sincronização](docs/diagrams/sincronizacao.png)
+
+![Compartilhamento](docs/diagrams/compartilhamento.png)
+
+O **protocolo 2** cuida de três situações que costumam ficar para depois:
+
+- **Remover alguém de verdade.** Ao descompartilhar, a nota ganha uma chave nova (uma nova "época", assinada pelo dono) e só quem fica recebe essa chave. Quem saiu continua com o que já tinha lido, mas não lê nada do que vier depois.
+- **Saber com quem você fala.** Na primeira vez que um contato aparece, o app guarda a impressão digital dele (TOFU). Você pode conferir pessoalmente, marcar como verificado e dar um nome ao contato.
+- **Papéis que valem no servidor.** O leitor não consegue escrever, nem trapaceando no cliente: o relay só aceita escrita de quem tem o papel de editor.
+
+## O que mudou na v0.2
+
+A v0.1 deixou uma lista honesta de pontos "para depois". Esta versão resolve
+quase todos:
+
+| Ponto da v0.1 | Como ficou na v0.2 |
+|---|---|
+| Quem era removido de uma nota continuava lendo o que vinha depois | Troca de chave ao descompartilhar, com épocas assinadas pelo dono |
+| Contatos eram só um código hexadecimal | Impressão digital, verificação TOFU e **nome escolhido por você** |
+| Um convite antigo podia ser reapresentado | Convites já vistos ficam registrados (anti-replay) e o cabeçalho tem geração anti-rollback |
+| Todo compartilhamento dava poder de edição | Papéis de leitor e editor, validados no núcleo e no servidor |
+| O histórico do CRDT só crescia | Compactação do histórico no servidor, a partir de uma base |
+| Aparelho perdido continuava com acesso | Lista de aparelhos e revogação assinada pela identidade da conta |
+| O servidor só era testado contra Postgres | A CI testa também contra o pgrust |
+| Senhas ficavam na memória | `zeroize` em senhas e chaves derivadas |
+| Desfazer no quadro quebrava após uma mudança remota | Pilha de desfazer que respeita mudanças de outros aparelhos |
+| O botão de compartilhar sumia em janelas estreitas | Botão fixo à direita da barra e no canto do quadro; a barra rola por dentro |
+| A lista de notas mostrava marcação crua (`.box`, linhas de tabela) | Resumo em texto limpo, sem código, fórmulas ou chamadas de bloco |
+| O editor pintava corpos de chamadas indentados como código | Regra de bloco indentado removida, como no motor |
+| O convite continuava aberto depois de respondido | A caixa de convites fecha sozinha quando não sobra nenhum |
+
+Ficaram para uma próxima versão, de propósito:
+
+- **OPAQUE.** Não se aplica aqui: o login entre aparelhos já usa identidades Ed25519 e nenhuma senha chega ao servidor.
+- **LISTEN/NOTIFY no relay.** Só faz falta com vários processos de servidor; hoje um hub em memória basta.
+- **Rotação da chave mestra.** Exige recifrar o cofre inteiro; entra junto com a troca de senha.
+- **Anexos cifrados.** Imagens e PDFs dentro das notas, com chave por arquivo.
+- **Nomes de aparelhos.** Hoje a lista mostra o identificador; um nome legível ("notebook do trabalho") é o próximo passo natural.
+
+## Quark Notes vs. outros apps
+
+Comparamos 15 apps em novembro de 2026, lendo as páginas oficiais, a documentação
+e os repositórios de cada um. "S" é sim, "P" é parcial, "N" é não e "?" é algo
+que não conseguimos confirmar.
+
+| App | Offline | E2EE | Compartilha com E2EE | Quadro | Documento programável | Sync próprio | Código aberto | IA | Voz |
+|---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| **Quark Notes** | **S** | **S (padrão)** | **S, por nota e com papéis** | **S** | **S (Quarkdown)** | **S** | P (motor GPLv3) | planejado | planejado |
+| Obsidian | S | Opcional (Sync pago) | ? | S (Canvas) | P (plugins) | N | N | só plugins | ? |
+| Notion | P | N | N | N | P (bancos de dados) | N | N | S | S (plano Business) |
+| Bear | S | Opcional, por nota | N | N | N | N | N | via MCP (Mac) | ? |
+| Logseq (DB) | S | Opcional | S (beta) | S | P (consultas) | S | S (AGPL-3.0) | ? | ? |
+| Anytype | S | S (padrão) | S, por espaço inteiro | ? | P (tipos e blocos) | S | P (fonte disponível) | ? | ? |
+| AFFiNE | S | N | N | S | P | S | P (editor MIT) | S (pago) | ? |
+| AppFlowy | S | N | N | N | P | S | P (clientes AGPL) | S (inclusive Ollama) | ? |
+| Standard Notes | S | S (padrão) | ? | N | N | S | S (AGPL-3.0) | N | ? |
+| Joplin | S | Opcional | S, sem tempo real | N | P (Markdown e matemática) | S | S | S (beta, com Ollama) | ? |
+| Notesnook | S | S (padrão) | N | N | N | S | S (GPLv3) | ? | ? |
+| SiYuan | S | S (nuvem oficial) | N | ? | P (SQL embutido) | P | S (AGPL-3.0) | S (chave própria) | ? |
+| Heptabase | P | N | N | S | N | N | N | S | S (via OpenAI) |
+| Craft | P | ? | ? | S | N | N | N | S | ? |
+| Typst (web) | N | N | N | N | S | P (on-premises pago) | P (compilador) | ? | ? |
+
+**O que a tabela mostra.** Só Anytype e Logseq juntam offline, E2EE que cobre o
+compartilhamento e sync próprio. Nenhum dos quinze junta isso a um documento
+programável e a um quadro nativo, e é aí que o Quark Notes se posiciona. Outro
+diferencial é a granularidade: o Anytype compartilha o espaço inteiro, enquanto
+aqui cada nota tem a sua chave, os seus membros e os seus papéis.
+
+**Onde os outros estão na frente,** e o que isso ensina para o roadmap:
+
+- **Backlinks e grafo** (Logseq, Heptabase, SiYuan) são a base de quem organiza conhecimento.
+- **Histórico de versões visível** (Obsidian Sync, AFFiNE, Heptabase). O Loro já guarda esse histórico; falta a tela.
+- **Apps mobile e web clipper** (quase todos) são a principal porta de entrada de conteúdo.
+- **Publicação na web** (Joplin, Logseq, Notesnook) para mostrar uma nota a quem não usa o app.
+- **IA e MCP** viraram padrão em 2026 (Notion, Joplin, Bear, Heptabase, Craft), quase sempre na nuvem e sem E2EE.
+
+<details>
+<summary>Fontes da comparação</summary>
+
+Obsidian: [sync](https://obsidian.md/sync), [licença](https://obsidian.md/license), [canvas](https://help.obsidian.md/plugins/canvas) ·
+Notion: [offline](https://www.notion.com/help/guides/working-offline-in-notion-everything-you-need-to-know), [preços](https://www.notion.com/pricing), [segurança](https://www.notion.com/security) ·
+Bear: [site](https://bear.app/), [fórum](https://community.bear.app/t/bear-web-is-almost-here-and-bear-pro-is-getting-a-new-price/20115) ·
+Logseq: [versão DB](https://raw.githubusercontent.com/logseq/docs/master/db-version.md), [changelog](https://discuss.logseq.com/t/logseq-db-changelog/30013/33), [repositório](https://github.com/logseq/logseq) ·
+Anytype: [colaboração](https://doc.anytype.io/anytype/collaborate/collaboration), [FAQ](https://anytype.io/faq/), [repositório](https://github.com/anyproto/anytype-ts/) ·
+AFFiNE: [preços](https://affine.pro/pricing), [repositório](https://github.com/toeverything/AFFiNE) ·
+AppFlowy: [repositório](https://github.com/AppFlowy-IO/AppFlowy), [IA local](https://appflowy.com/guide/appflowy-local-ai-ollama) ·
+Standard Notes: [planos](https://standardnotes.com/plans), [repositório](https://github.com/standardnotes/app) ·
+Joplin: [novidades da 3.7](https://discourse.joplinapp.org/t/whats-new-in-joplin-3-7/50794), [planos](https://joplinapp.org/plans/) ·
+Notesnook: [como o sync funciona](https://notesnook.com/help/sync/how-sync-works), [preços](https://notesnook.com/pricing) ·
+SiYuan: [repositório](https://github.com/siyuan-note/siyuan/) ·
+Heptabase: [planos](https://support.heptabase.com/en/articles/12990121-plans-and-pricing), [privacidade](https://heptabase.com/privacy_policy) ·
+Craft: [offline](https://support.craft.do/en/introduction/offline), [assistente](https://www.craft.do/assistant) ·
+Typst: [código aberto](https://typst.app/open-source/), [preços](https://typst.app/pricing/), [web app](https://typst.app/docs/web-app/) ·
+Quarto (referência de documento programável, sem sync): [repositório](https://github.com/quarto-dev/quarto-cli).
+
+</details>
+
+## Próximos passos
+
+A próxima fronteira é uma **camada de IA que respeita o conhecimento zero**: o
+padrão é rodar tudo no aparelho, e a nuvem só entra se você ligar.
+
+![Camada de IA planejada](docs/diagrams/camada-ia.png)
+
+A ideia central é tratar o agente como **mais um colaborador do CRDT**. Assim
+como a Bia e o Caio editam a mesma nota sem pisar um no outro, o agente escreve
+por meio do Loro: cada mudança entra no histórico, pode ser desfeita com Ctrl+Z e
+sincroniza cifrada como qualquer outra edição.
+
+### 1. Agentes com Rig
+
+- **[`rig`](https://github.com/0xPlaygrounds/rig) 0.47** como orquestrador: agentes com ferramentas tipadas, streaming e mais de 20 provedores, entre eles **Ollama** e **llama.cpp** para modelos locais e Anthropic para quem optar pela nuvem.
+- As ferramentas do agente são funções Rust do próprio núcleo (ler nota, inserir trecho, criar elemento no quadro, buscar), e não acesso livre ao disco.
+- Um servidor **MCP** (`rig-rmcp`, sobre o `rmcp`) para que agentes externos usem o cofre, sempre com a permissão de quem está com o cofre aberto.
+- Cuidado registrado: o Rig ainda é pré-1.0 e quebra API entre versões, então ele fica atrás de uma trait nossa.
+
+### 2. Escrita inteligente por voz
+
+- Transcrição local com **[`whisper-rs`](https://github.com/tazz4843/whisper-rs)** (whisper.cpp). O modelo `small` ocupa cerca de 466 MiB e cobre bem o português do Brasil.
+- Alternativa mais leve com **Parakeet TDT 0.6B v3** via `parakeet-rs` ou `transcribe-rs`. Ressalva: ele foi treinado em português europeu, então o sotaque brasileiro precisa ser medido antes de virar padrão.
+- O fluxo é "ditar, transcrever, lapidar": o texto cru entra na nota e o agente propõe a versão revisada como uma sugestão que você aceita ou recusa.
+
+### 3. Agente criador de gráficos no quadro
+
+- O modelo não desenha pixels nem HTML. Ele emite **ações tipadas** (criar forma, conectar, alinhar, agrupar) que o `qn-canvas` valida antes de aplicar, no mesmo espírito do agent starter kit do tldraw.
+- Para diagramas, o modelo pode emitir Mermaid, que é convertido em elementos editáveis, como no "texto para diagrama" do Excalidraw, com um laço de reparo quando a sintaxe falha.
+- Um retrato da área visível entra só como contexto, e a fonte da verdade é o JSON das formas.
+
+### 4. Busca semântica e citações
+
+- Embeddings locais com **[`fastembed`](https://github.com/Anush008/fastembed-rs) 7.8** e modelos multilíngues (multilingual-e5, bge-m3), com o índice guardado dentro do cofre cifrado.
+- Citações com **[`hayagriva`](https://github.com/typst/hayagriva)** (BibTeX, YAML e mais de 2.600 estilos CSL) e importação do Zotero pela API local ou pela Web API.
+
+### Outras funcionalidades que a pesquisa sugere
+
+| Funcionalidade | Por que importa | Encaixe na arquitetura |
 |---|---|---|
-| `apps/desktop` | App Tauri 2 + React 19 + Material UI + CodeMirror 6 | proprietária |
-| `crates/` | Núcleo em Rust: criptografia, cofre SQLCipher, CRDT (Loro), protocolo de sync, cliente do motor, canvas WASM | proprietária |
-| `server/` | Relay de sync (axum + pgrust/Postgres), só vê blobs cifrados | proprietária |
-| `engine/` | Motor `.qd` (reescrita em Rust inspirada no Quarkdown) | **GPL-3.0-only** |
+| Backlinks e grafo | Base de quem organiza conhecimento | Índice local derivado do CRDT |
+| Linha do tempo de versões | Recuperar o que se apagou | O Loro já guarda o histórico |
+| Comentários em fio | Revisão entre editor e leitor | Comentários como outro documento CRDT da nota |
+| Anexos cifrados e anotação de PDF | Leitura científica | Chave por arquivo, como as notas |
+| Flashcards com repetição espaçada | Estudo (por exemplo, medicina) | Cartões gerados a partir das notas |
+| Publicação na web | Mostrar uma nota a quem não usa o app | Exporta HTML do motor e publica por link |
+| App mobile e web clipper | Capturar no celular e no navegador | Tauri 2 já suporta mobile |
+| Espelho em Markdown e PDF paginado | Não prender ninguém num formato fechado | Exportação pelo motor |
 
-O app conversa com o motor apenas como **processo separado**, por JSON em
-stdin/stdout (`engine/protocol/ipc.schema.json`). Nenhum código é compartilhado
-entre `engine/` e o resto do repositório.
+## Como rodar
 
-## Portão de não regressão
+**Pré-requisitos:** Rust estável (com o alvo `wasm32-unknown-unknown` e o
+`wasm-bindgen-cli` da mesma versão do crate), Node 22+ com pnpm, e as bibliotecas
+do WebKitGTK para o Tauri no Linux.
 
-Antes de começar qualquer feature nova:
+```bash
+pnpm install
+./scripts/stage-engine.sh debug      # compila o motor e o coloca como sidecar
+./scripts/build-canvas.sh release    # compila o quadro para WebAssembly
+pnpm --filter @quark/desktop tauri dev
+```
+
+**Servidor de sincronização** (opcional, em memória para testes locais):
+
+```bash
+QN_BIND=127.0.0.1:8787 cargo run -p qn-sync-server
+```
+
+**Cofres de demonstração** (os mesmos das capturas, senha `quark-demo-2026`):
+
+```bash
+QN_BIND=127.0.0.1:8787 cargo run -p qn-sync-server &
+cargo run -p quark-notes-desktop --example demo_vault -- /tmp/qn-demo
+QUARK_NOTES_DIR=/tmp/qn-demo/ana pnpm --filter @quark/desktop tauri dev
+```
+
+O exemplo cria quatro cofres: `ana` (o das capturas), `ana-laptop` (um segundo
+aparelho da Ana), `bia` (com um convite ainda sem resposta) e `caio` (que aceitou
+o convite como editor).
+
+**Portão de não regressão**, obrigatório antes de começar qualquer feature nova:
 
 ```bash
 ./scripts/check.sh
 ```
 
-Ele roda os testes dos dois workspaces Rust, o lint de tipos e os testes do front.
+Ele roda formatação, clippy com `-D warnings` e testes dos dois workspaces Rust
+(cerca de 180 testes), confere o catálogo do motor contra o frontend, compila o
+quadro em WASM e roda typecheck, lint e os 144 testes do frontend. A CI roda o
+mesmo portão e testa o servidor contra Postgres e pgrust.
+
+## Estrutura do repositório
+
+| Pasta | O que é | Licença |
+|---|---|---|
+| `apps/desktop` | App Tauri 2 + React 19 + Material UI + CodeMirror 6 | proprietária |
+| `crates/` | Núcleo em Rust: criptografia, cofre SQLCipher, CRDT (Loro), protocolo e servidor de sync, cliente do motor, quadro WASM | proprietária |
+| `engine/` | Motor `qd-engine`, reescrita do Quarkdown em Rust | **GPL-3.0-only** |
+| `docs/diagrams` | Diagramas em HTML, SVG e PNG | proprietária |
+| `docs/screenshots` | Capturas do app real | proprietária |
+| `scripts/` | Portão de não regressão e scripts de build | proprietária |
+
+## Licenças
+
+Todo o repositório é proprietário, **exceto** a pasta `engine/`, que é um
+programa separado sob a GPL-3.0-only (veja [`engine/LICENSE`](engine/LICENSE)).
+O app usa o motor apenas como processo separado, e nenhum código é compartilhado
+entre `engine/` e o resto do repositório.
+
+O Quarkdown original é de [iamgio/quarkdown](https://github.com/iamgio/quarkdown);
+o `qd-engine` é uma reescrita independente em Rust, inspirada nele.

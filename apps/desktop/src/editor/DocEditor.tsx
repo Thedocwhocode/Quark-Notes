@@ -38,6 +38,7 @@ import {
   TEMPLATES,
   toggleWrap,
 } from "./commands";
+import { ShareButton } from "../components/ShareButton";
 import { FunctionBar, type ViewMode } from "../components/FunctionBar";
 import { FloatingMenu } from "../components/FloatingMenu";
 import { Preview } from "../preview/Preview";
@@ -61,6 +62,8 @@ export interface DocEditorProps {
   remoteVersion?: number;
   /** A shared note you may only read (reader role, or access removed). */
   readOnly?: boolean;
+  /** Opens the share dialog; no button without it. */
+  onShare?: () => void;
 }
 
 const lockable = (ro: boolean) => [
@@ -75,6 +78,7 @@ export function DocEditor({
   initialMode = "split",
   remoteVersion = 0,
   readOnly = false,
+  onShare,
 }: DocEditorProps) {
   const api = useApi();
   const host = useRef<HTMLDivElement>(null);
@@ -348,6 +352,8 @@ export function DocEditor({
         getView={() => viewRef.current}
         mode={mode}
         onMode={setMode}
+        trailing={onShare && <ShareButton onClick={onShare} />}
+        readOnly={readOnly}
       />
       <Box
         ref={area}

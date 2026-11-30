@@ -205,7 +205,9 @@ export const editorTheme = EditorView.theme({
 
 export function quarkdown(): Extension {
   return [
-    markdown({ base: markdownLanguage }),
+    // The engine has no indented code blocks: indentation is how a call's
+    // body is written. Without this, a `.box` body looks like code.
+    markdown({ base: markdownLanguage, extensions: [{ remove: ["IndentedCode"] }] }),
     syntaxHighlighting(highlight),
     matcherPlugin(fnMatcher),
     matcherPlugin(argMatcher),

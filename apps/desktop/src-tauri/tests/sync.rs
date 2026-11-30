@@ -327,6 +327,16 @@ async fn a_reader_sees_but_cannot_edit_and_contacts_can_be_verified() {
     let contacts = bia.b.verify_contact(&ana_code, true).unwrap();
     assert!(contacts[0].verified);
 
+    // Names are the user's own, kept in this vault only.
+    let contacts = bia
+        .b
+        .name_contact(&ana_code, "  Ana   do produto ")
+        .unwrap();
+    assert_eq!(contacts[0].name, "Ana do produto");
+    assert!(bia.b.name_contact(&ana_code, &"x".repeat(61)).is_err());
+    ana.b.name_contact(&code, "Bia").unwrap();
+    assert_eq!(ana.b.members(&n.id).unwrap()[0].name, "Bia");
+
     // Promoted to editor, Bia can write.
     ana.b.set_member_role(&n.id, &code, "editor").await.unwrap();
     until("Bia may edit", || {

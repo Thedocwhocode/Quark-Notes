@@ -116,6 +116,8 @@ export interface Contact {
   fingerprint: string;
   first_seen: number;
   verified: boolean;
+  /** Given by the user, kept only in this vault; empty if none. */
+  name: string;
 }
 
 export interface DeviceView {
@@ -141,10 +143,14 @@ export interface IncomingShare {
   known_sender: boolean;
   /** Fingerprint compared and marked verified. */
   verified_sender: boolean;
+  /** The name the user gave the sender; empty if none. */
+  from_name: string;
 }
 
 export interface Member {
   code: string;
   fingerprint: string;
   role: Role;
+  /** The name the user gave this person; empty if none. */
+  name: string;
 }

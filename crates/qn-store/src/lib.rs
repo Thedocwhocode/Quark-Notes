@@ -85,7 +85,16 @@ pub struct UpdateRow {
 }
 
 /// A contact: account id, share code, first seen (ms), verified.
-pub type ContactRow = ([u8; 16], String, i64, bool);
+/// A known person, as this vault remembers them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ContactRow {
+    pub account: [u8; 16],
+    pub code: String,
+    pub first_seen: i64,
+    pub verified: bool,
+    /// What the user calls them; empty until they give a name.
+    pub name: String,
+}
 /// A queued item: id, note id, item kind code, sealed data.
 pub type OutboxRow = ([u8; 16], String, i64, Vec<u8>);
 
@@ -609,22 +618,30 @@ impl Store {
         Ok(n == 1)
     }
 
-    /// `(code, first seen, verified)` for a known person.
-    pub fn contact(&self, account: &[u8; 16]) -> Result<Option<(String, i64, bool)>> {
+    /// A known person, if we have dealt with them before.
+    pub fn contact(&self, account: &[u8; 16]) -> Result<Option<ContactRow>> {
         Ok(self
             .conn
             .query_row(
-                "SELECT code, first_seen, verified FROM contacts WHERE account = ?1",
+                "SELECT code, first_seen, verified, name FROM contacts WHERE account = ?1",
                 [account.as_slice()],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                |r| {
+                    Ok(ContactRow {
+                        account: *account,
+                        code: r.get(0)?,
+                        first_seen: r.get(1)?,
+                        verified: r.get(2)?,
+                        name: r.get(3)?,
+                    })
+                },
             )
             .optional()?)
     }
 
-    /// Every known person: `(account, code, first seen, verified)`.
+    /// Every known person, oldest first.
     pub fn contacts(&self) -> Result<Vec<ContactRow>> {
         let mut st = self.conn.prepare(
-            "SELECT account, code, first_seen, verified FROM contacts ORDER BY first_seen",
+            "SELECT account, code, first_seen, verified, name FROM contacts ORDER BY first_seen",
         )?;
         let rows = st.query_map([], |r| {
             Ok((
@@ -632,16 +649,34 @@ impl Store {
                 r.get::<_, String>(1)?,
                 r.get::<_, i64>(2)?,
                 r.get::<_, bool>(3)?,
+                r.get::<_, String>(4)?,
             ))
         })?;
         let mut out = Vec::new();
         for row in rows {
-            let (a, c, f, v) = row?;
-            if let Some(a) = id16(Some(a)) {
-                out.push((a, c, f, v));
+            let (a, code, first_seen, verified, name) = row?;
+            if let Some(account) = id16(Some(a)) {
+                out.push(ContactRow {
+                    account,
+                    code,
+                    first_seen,
+                    verified,
+                    name,
+                });
             }
         }
         Ok(out)
+    }
+
+    pub fn set_contact_name(&self, account: &[u8; 16], name: &str) -> Result<()> {
+        let n = self.conn.execute(
+            "UPDATE contacts SET name = ?2 WHERE account = ?1",
+            params![account.as_slice(), name],
+        )?;
+        if n == 0 {
+            return Err(StoreError::NotFound("contact".into()));
+        }
+        Ok(())
     }
 
     pub fn set_contact_verified(&self, account: &[u8; 16], verified: bool) -> Result<()> {
