@@ -17,8 +17,8 @@ pub use qn_crypto::{KdfParams, PublicIdentity, RecoveryPhrase};
 pub use qn_store::{Folder, NoteKind};
 pub use qn_sync_proto as proto;
 pub use sync::{
-    IncomingShare, Member, SyncChanges, SyncConfig, SyncSession, check_server_url,
-    parse_share_code, share_code,
+    Contact, DeviceView, IncomingShare, Member, SyncChanges, SyncConfig, SyncSession,
+    check_server_url, parse_share_code, share_code,
 };
 pub use workspace::{NoteContent, NoteSummary, SearchHit, Workspace};
 

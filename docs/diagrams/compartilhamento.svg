@@ -1,0 +1,126 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg viewBox="0 0 960 824" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="compartilhamento-title compartilhamento-desc" id="compartilhamento-root">
+        <title id="compartilhamento-title">Compartilhar e revogar uma nota</title>
+        <desc id="compartilhamento-desc">Sequência de compartilhamento e revogação: a dona recebe o código qn1 do destinatário, fixa o contato, registra Grant com papel no servidor e deixa um envelope selado na caixa de entrada; o destinatário confere a impressão digital e aceita; ao revogar, a dona gira a chave da nota para a versão N+1 e publica uma época de chave assinada que só os membros restantes conseguem abrir.</desc>
+        <defs>
+      <style>@import url('https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&amp;family=Geist:wght@400;500;600&amp;family=Geist+Mono:wght@400;500;600&amp;family=Noto+Serif:ital@0;1&amp;family=Noto+Sans+KR:wght@400;500;600&amp;family=Noto+Serif+KR:wght@400&amp;family=Noto+Sans+TC:wght@400;500;600&amp;family=Noto+Serif+TC:wght@400&amp;display=swap');
+      #compartilhamento-root { --color-paper:   #f5f5f5;
+      --color-ink:     #2d3142;
+      --color-muted:   #4f5d75;
+      --color-accent:  #bf4520;
+      --font-sans:     'Geist', system-ui, sans-serif;
+      --font-serif:    'Instrument Serif', 'Noto Serif', serif;
+      --font-mono:     'Geist Mono', ui-monospace, monospace; }
+      #compartilhamento-root { font-family: var(--font-sans); color: var(--color-ink); }
+      #compartilhamento-root .diagram-container { width: 100%; overflow-x: auto; }
+      @media print {
+#compartilhamento-root .diagram-container { overflow-x: visible; }
+}</style>
+          <marker id="compartilhamento-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+          <marker id="compartilhamento-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#bf4520"/></marker>
+          <marker id="compartilhamento-arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#2e5aa8"/></marker>
+          <marker id="compartilhamento-arrow-open" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polyline points="0 0, 8 3, 0 6" fill="none" stroke="#4f5d75" stroke-width="1.2"/></marker>
+        </defs>
+        <rect width="100%" height="100%" fill="#f5f5f5"/>
+        <line x1="120" y1="104" x2="120" y2="736" stroke="#2d3142" stroke-width="1" stroke-dasharray="3,3" stroke-opacity="0.22"/>
+        <line x1="360" y1="104" x2="360" y2="736" stroke="#2d3142" stroke-width="1" stroke-dasharray="3,3" stroke-opacity="0.22"/>
+        <line x1="600" y1="104" x2="600" y2="736" stroke="#2d3142" stroke-width="1" stroke-dasharray="3,3" stroke-opacity="0.22"/>
+        <line x1="840" y1="104" x2="840" y2="736" stroke="#2d3142" stroke-width="1" stroke-dasharray="3,3" stroke-opacity="0.22"/>
+        <rect x="40" y="122" width="100" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="90" y="131" fill="#5a6580" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.14em">1 · COMPARTILHAR</text>
+        <line x1="40" y1="460" x2="920" y2="460" stroke="#2d3142" stroke-width="0.8" stroke-opacity="0.14"/>
+        <rect x="40" y="454" width="72" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="76" y="463" fill="#5a6580" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.14em">2 · REVOGAR</text>
+        <line x1="600" y1="172" x2="120" y2="172" stroke="#4f5d75" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#compartilhamento-arrow-open)"/>
+        <path d="M 120,192 H 152 V 216 H 124" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#compartilhamento-arrow)"/>
+        <line x1="120" y1="272" x2="360" y2="272" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#compartilhamento-arrow)"/>
+        <line x1="120" y1="324" x2="360" y2="324" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#compartilhamento-arrow)"/>
+        <line x1="360" y1="372" x2="600" y2="372" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#compartilhamento-arrow)"/>
+        <path d="M 600,392 H 632 V 416 H 604" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#compartilhamento-arrow)"/>
+        <line x1="120" y1="512" x2="360" y2="512" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#compartilhamento-arrow)"/>
+        <line x1="360" y1="560" x2="600" y2="560" stroke="#4f5d75" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#compartilhamento-arrow)"/>
+        <path d="M 120,580 H 152 V 604 H 124" fill="none" stroke="#bf4520" stroke-width="1.4" marker-end="url(#compartilhamento-arrow-accent)"/>
+        <line x1="120" y1="664" x2="360" y2="664" stroke="#bf4520" stroke-width="1.4" marker-end="url(#compartilhamento-arrow-accent)"/>
+        <line x1="360" y1="712" x2="840" y2="712" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#compartilhamento-arrow)"/>
+        <rect x="154" y="141" width="172" height="23" rx="2" fill="#f5f5f5"/>
+        <text x="240" y="150" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">CÓDIGO qn1:</text>
+        <text x="240" y="161" fill="#4f5d75" font-size="7.5" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">só chaves públicas · fora da banda</text>
+        <rect x="160" y="198" width="88" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="164" y="207" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.06em">FIXA O CONTATO</text>
+        <rect x="160" y="209" width="192" height="11" rx="2" fill="#f5f5f5"/>
+        <text x="164" y="218" fill="#4f5d75" font-size="7.5" font-family="'Geist Mono', ui-monospace, monospace">1º uso (TOFU) · papel: editor ou leitor</text>
+        <rect x="186" y="241" width="108" height="23" rx="2" fill="#f5f5f5"/>
+        <text x="240" y="250" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">GRANT</text>
+        <text x="240" y="261" fill="#4f5d75" font-size="7.5" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">doc · membro · papel</text>
+        <rect x="164" y="282" width="152" height="34" rx="2" fill="#f5f5f5"/>
+        <text x="240" y="291" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">SEND ENVELOPE</text>
+        <text x="240" y="302" fill="#4f5d75" font-size="7.5" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">chave da nota selada p/ X25519</text>
+        <text x="240" y="313" fill="#4f5d75" font-size="7.5" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">e assinada com Ed25519</text>
+        <rect x="410" y="341" width="140" height="23" rx="2" fill="#f5f5f5"/>
+        <text x="480" y="350" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">ENVELOPE</text>
+        <text x="480" y="361" fill="#4f5d75" font-size="7.5" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">vai para a caixa de entrada</text>
+        <rect x="640" y="398" width="96" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="644" y="407" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.06em">CONFERE E ACEITA</text>
+        <rect x="640" y="409" width="136" height="11" rx="2" fill="#f5f5f5"/>
+        <text x="644" y="418" fill="#4f5d75" font-size="7.5" font-family="'Geist Mono', ui-monospace, monospace">compara a impressão digital</text>
+        <rect x="640" y="420" width="148" height="11" rx="2" fill="#f5f5f5"/>
+        <text x="644" y="429" fill="#4f5d75" font-size="7.5" font-family="'Geist Mono', ui-monospace, monospace">remetente desconhecido: alerta</text>
+        <rect x="206" y="481" width="68" height="23" rx="2" fill="#f5f5f5"/>
+        <text x="240" y="490" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">REVOKE</text>
+        <text x="240" y="501" fill="#4f5d75" font-size="7.5" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">doc · membro</text>
+        <rect x="420" y="529" width="120" height="23" rx="2" fill="#f5f5f5"/>
+        <text x="480" y="538" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">REVOKED</text>
+        <text x="480" y="549" fill="#4f5d75" font-size="7.5" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">deixa de receber a nota</text>
+        <rect x="160" y="586" width="76" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="164" y="595" fill="#bf4520" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.06em">GIRA A CHAVE</text>
+        <rect x="160" y="597" width="76" height="11" rx="2" fill="#f5f5f5"/>
+        <text x="164" y="606" fill="#4f5d75" font-size="7.5" font-family="'Geist Mono', ui-monospace, monospace">versão N → N+1</text>
+        <rect x="160" y="622" width="160" height="34" rx="2" fill="#f5f5f5"/>
+        <text x="240" y="631" fill="#bf4520" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">PUSH · ÉPOCA</text>
+        <text x="240" y="642" fill="#4f5d75" font-size="7.5" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">item assinado no log da nota:</text>
+        <text x="240" y="653" fill="#4f5d75" font-size="7.5" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">chave N+1 selada p/ cada membro</text>
+        <rect x="650" y="681" width="140" height="23" rx="2" fill="#f5f5f5"/>
+        <text x="720" y="690" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">UPDATES</text>
+        <text x="720" y="701" fill="#4f5d75" font-size="7.5" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">abre a época com sua X25519</text>
+        <rect x="48" y="40" width="144" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="48" y="40" width="144" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="56" y="48" width="24" height="12" rx="2" fill="none" stroke="#2d3142" stroke-width="0.8" stroke-opacity="0.40"/>
+<text x="68" y="57" fill="#2d3142" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">APP</text>
+<text x="120" y="73" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Dona da nota</text>
+<text x="120" y="88" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">aparelho dela</text>
+        <rect x="288" y="40" width="144" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="288" y="40" width="144" height="64" rx="6" fill="#2d3142" stroke="#2d3142" stroke-width="1" fill-opacity="0.03" stroke-opacity="0.30"/>
+<rect x="296" y="48" width="36" height="12" rx="2" fill="none" stroke="#2d3142" stroke-width="0.8" stroke-opacity="0.22"/>
+<text x="314" y="57" fill="#5a6580" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">RELAY</text>
+<text x="360" y="73" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Servidor</text>
+<text x="360" y="88" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">qn-sync-server</text>
+        <rect x="528" y="40" width="144" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="528" y="40" width="144" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="536" y="48" width="24" height="12" rx="2" fill="none" stroke="#2d3142" stroke-width="0.8" stroke-opacity="0.40"/>
+<text x="548" y="57" fill="#2d3142" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">APP</text>
+<text x="600" y="73" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Destinatário</text>
+<text x="600" y="88" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">editor ou leitor</text>
+        <rect x="768" y="40" width="144" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="768" y="40" width="144" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="776" y="48" width="24" height="12" rx="2" fill="none" stroke="#2d3142" stroke-width="0.8" stroke-opacity="0.40"/>
+<text x="788" y="57" fill="#2d3142" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">APP</text>
+<text x="840" y="73" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Outro membro</text>
+<text x="840" y="88" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">continua na nota</text>
+        <text x="632" y="224" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Instrument Serif', 'Noto Serif', serif" text-anchor="start">Leitor recebe as edições,</text>
+        <text x="632" y="242" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Instrument Serif', 'Noto Serif', serif" text-anchor="start">mas não pode fazer Push.</text>
+        <text x="624" y="604" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Instrument Serif', 'Noto Serif', serif" text-anchor="start">Quem saiu fica sem a</text>
+        <text x="624" y="622" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Instrument Serif', 'Noto Serif', serif" text-anchor="start">chave N+1: não lê as</text>
+        <text x="624" y="640" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Instrument Serif', 'Noto Serif', serif" text-anchor="start">edições novas.</text>
+        <line x1="40" y1="760" x2="920" y2="760" stroke="#2d3142" stroke-width="0.8" stroke-opacity="0.10"/>
+<text x="40" y="776" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.18em">LEGENDA</text>
+<line x1="40" y1="797" x2="68" y2="797" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#compartilhamento-arrow)"/>
+<text x="76" y="800" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Mensagem</text>
+<line x1="140" y1="797" x2="168" y2="797" stroke="#4f5d75" stroke-width="1" stroke-dasharray="5,4" marker-end="url(#compartilhamento-arrow)"/>
+<text x="176" y="800" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Resposta / aviso</text>
+<line x1="276" y1="797" x2="304" y2="797" stroke="#4f5d75" stroke-width="1" stroke-dasharray="5,4" marker-end="url(#compartilhamento-arrow-open)"/>
+<text x="312" y="800" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Fora da banda</text>
+<path d="M 396 792 H 410 V 802 H 398" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#compartilhamento-arrow)"/>
+<text x="420" y="800" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Passo local</text>
+<line x1="500" y1="797" x2="528" y2="797" stroke="#bf4520" stroke-width="1.4" marker-end="url(#compartilhamento-arrow-accent)"/>
+<text x="536" y="800" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Rotação de chave</text>
+      </svg>

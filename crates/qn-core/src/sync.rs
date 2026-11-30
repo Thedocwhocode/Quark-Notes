@@ -14,12 +14,12 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use qn_crypto::{
-    ContentKind, DeviceKey, NoteKey, PublicIdentity, RecoveryPhrase, ShareEnvelope, Vault,
-    VaultHeader, WrappedNoteKey, open_share, seal_share, split_update,
+    ContentKind, DeviceKey, KeyEpoch, NoteKey, PublicIdentity, RecoveryPhrase, ShareEnvelope,
+    Vault, VaultHeader, WrappedNoteKey, open_share, seal_share, split_update,
 };
 use qn_sync_proto::{
-    AccountId, Auth, ClientMsg, DocId, ErrorCode, Fixed, Item, MANIFEST_SALT, PROTOCOL_VERSION,
-    ServerMsg, Sub, account_id, doc_id, doc_salt,
+    AccountId, Auth, ClientMsg, DeviceInfo, DocId, ErrorCode, Fixed, Item, ItemKind, MANIFEST_SALT,
+    PROTOCOL_VERSION, Role, ServerMsg, Sub, account_id, doc_id, doc_salt,
 };
 use serde::{Deserialize, Serialize};
 use serde_bytes::ByteBuf;
@@ -76,12 +76,63 @@ pub struct IncomingShare {
     pub from_code: String,
     /// Compare this with the sender out of band (a call, in person).
     pub from_fingerprint: String,
+    /// `"editor"` or `"reader"`, as the owner chose.
+    pub role: String,
+    /// We have dealt with this person before (trust on first use).
+    pub known_sender: bool,
+    /// We compared their fingerprint and marked them verified.
+    pub verified_sender: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Member {
     pub code: String,
     pub fingerprint: String,
+    pub role: String,
+}
+
+/// Someone we shared with or got a share from.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Contact {
+    pub code: String,
+    pub fingerprint: String,
+    pub first_seen: i64,
+    pub verified: bool,
+}
+
+/// One device of this account, as the server lists it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct DeviceView {
+    /// The device's public key, hex.
+    pub id: String,
+    pub created_at: i64,
+    pub last_seen: i64,
+    pub revoked: bool,
+    pub this_device: bool,
+}
+
+/// Signed inside the share envelope: what the owner grants, and an id so a
+/// replayed invite is recognised.
+#[derive(Serialize, Deserialize)]
+struct ShareContext {
+    role: String,
+    envelope_id: String,
+    issued_at: i64,
+}
+
+fn role_name(role: Role) -> &'static str {
+    match role {
+        Role::Editor => "editor",
+        Role::Reader => "reader",
+    }
+}
+
+fn role_of(name: &str) -> Role {
+    if name == "reader" {
+        Role::Reader
+    } else {
+        Role::Editor
+    }
 }
 
 /// What the envelope payload carries: the sealed key, plus the note's kind
@@ -123,11 +174,17 @@ pub struct SyncChanges {
     pub shares: bool,
     /// Errors the server reported, in plain words.
     pub errors: Vec<String>,
+    /// This account's devices, when the server just listed them.
+    pub devices: Option<Vec<DeviceView>>,
 }
 
 impl SyncChanges {
     pub fn is_empty(&self) -> bool {
-        self.notes.is_empty() && !self.tree && !self.shares && self.errors.is_empty()
+        self.notes.is_empty()
+            && !self.tree
+            && !self.shares
+            && self.errors.is_empty()
+            && self.devices.is_none()
     }
 }
 
@@ -136,6 +193,9 @@ pub struct SyncSession {
     phase: Phase,
     targets: HashMap<DocId, Target>,
     in_flight: HashSet<[u8; 16]>,
+    /// Documents waiting for a key this device does not have yet. They are
+    /// followed again once a key arrives (manifest or key epoch).
+    parked: HashSet<DocId>,
     changes: SyncChanges,
 }
 
@@ -151,6 +211,7 @@ impl SyncSession {
             phase: Phase::AwaitChallenge,
             targets: HashMap::new(),
             in_flight: HashSet::new(),
+            parked: HashSet::new(),
             changes: SyncChanges::default(),
         }
     }
@@ -162,6 +223,13 @@ impl SyncSession {
     /// Takes the changes collected so far.
     pub fn take_changes(&mut self) -> SyncChanges {
         std::mem::take(&mut self.changes)
+    }
+
+    /// Follows parked documents again from their cursor.
+    fn unpark(&mut self) {
+        for doc in self.parked.drain() {
+            self.targets.remove(&doc);
+        }
     }
 }
 
@@ -323,6 +391,7 @@ impl Workspace {
                         out.push(ClientMsg::PutHeader {
                             lookup: Fixed(link.lookup()),
                             blob: ByteBuf::from(link.seal_header(&self.header)?),
+                            generation: self.header.generation,
                         });
                         self.store.set_meta("header_uploaded", &gen_bytes)?;
                     }
@@ -332,7 +401,11 @@ impl Workspace {
             }
             ServerMsg::Ack { update, .. } => {
                 self.store.mark_pushed(&update.0)?;
-                s.in_flight.remove(&update.0);
+                self.store.drop_outbox(&update.0)?;
+                if s.in_flight.remove(&update.0) {
+                    // A key epoch going through frees the note's held edits.
+                    return self.sync_poll(s);
+                }
                 Ok(vec![])
             }
             ServerMsg::Updates { doc, items, .. } => {
@@ -356,12 +429,34 @@ impl Workspace {
                 Ok(vec![])
             }
             ServerMsg::Revoked { doc, member } if member == self.account() => {
-                // We lost access to a shared note. Keep our copy; stop
-                // following it for this session.
-                s.targets.remove(&doc);
+                // We lost access to a shared note. Keep our copy, read-only;
+                // stop following it for this session.
+                if let Some(Target::Note(id)) = s.targets.remove(&doc) {
+                    self.store.set_shared_revoked(&id, true)?;
+                }
                 s.changes.tree = true;
                 Ok(vec![])
             }
+            ServerMsg::Subscribed { doc, writable, .. } | ServerMsg::Access { doc, writable } => {
+                // The server is the judge of what we may do; mirror it so
+                // the editor knows before we try.
+                if let Some(Target::Note(id)) = s.targets.get(&doc).cloned()
+                    && let Some((role, _)) = self.store.shared_access(&id)?
+                {
+                    let now = if writable { "editor" } else { "reader" };
+                    if role != now {
+                        self.store.set_shared_role(&id, now)?;
+                        s.changes.tree = true;
+                    }
+                }
+                Ok(vec![])
+            }
+            ServerMsg::Devices { items } => {
+                let me = self.device_key()?.public();
+                s.changes.devices = Some(items.iter().map(|d| device_view(d, &me)).collect());
+                Ok(vec![])
+            }
+            ServerMsg::DeviceRevoked { .. } => Ok(vec![ClientMsg::ListDevices]),
             ServerMsg::Error { code, message, .. } => {
                 s.changes.errors.push(error_text(code, &message));
                 Ok(vec![])
@@ -369,7 +464,7 @@ impl Workspace {
             ServerMsg::Granted { .. }
             | ServerMsg::Revoked { .. }
             | ServerMsg::Sent { .. }
-            | ServerMsg::Subscribed { .. }
+            | ServerMsg::Compacted { .. }
             | ServerMsg::Header { .. }
             | ServerMsg::Pong => Ok(vec![]),
         }
@@ -384,7 +479,7 @@ impl Workspace {
         let mut out = Vec::new();
         let mut subs = Vec::new();
         for (doc, target, salt) in self.all_targets()? {
-            if s.targets.contains_key(&doc) {
+            if s.targets.contains_key(&doc) || s.parked.contains(&doc) {
                 continue;
             }
             subs.push(Sub {
@@ -414,10 +509,30 @@ impl Workspace {
                 doc: manifest_doc,
                 update: Fixed(id),
                 data: ByteBuf::from(mk.seal(&Fixed(id), &u.data)?),
+                kind: ItemKind::Data,
+            });
+        }
+        // Key epochs go first; a note with one still on its way holds its
+        // edits back, so nothing is sealed under a key members lack.
+        let mut held: HashSet<String> = HashSet::new();
+        for (id, note_id, kind, data) in self.store.outbox()? {
+            held.insert(note_id.clone());
+            let (doc, _) = self.note_doc(&note_id)?;
+            if !s.targets.contains_key(&doc) || !s.in_flight.insert(id) {
+                continue;
+            }
+            out.push(ClientMsg::Push {
+                doc,
+                update: Fixed(id),
+                data: ByteBuf::from(data),
+                kind: ItemKind::from_code(kind as i16),
             });
         }
         let mut keys: HashMap<String, NoteKey> = HashMap::new();
         for (note_id, u) in self.store.unsynced(PUSH_BATCH)? {
+            if held.contains(&note_id) || !self.is_writable(&note_id)? {
+                continue;
+            }
             let id = match u.update_id {
                 Some(id) => id,
                 None => self.store.ensure_update_id(u.seq)?,
@@ -439,6 +554,7 @@ impl Workspace {
                 doc,
                 update: Fixed(id),
                 data: ByteBuf::from(key.seal_update(&note_id, &Fixed(id), &u.data)?),
+                kind: ItemKind::Data,
             });
         }
         Ok(out)
@@ -457,13 +573,14 @@ impl Workspace {
             if item.seq <= cursor {
                 continue;
             }
-            cursor = item.seq;
-            match target {
-                Target::Manifest => {
+            match (target, item.kind) {
+                (Target::Manifest, ItemKind::KeyEpoch) => {}
+                (Target::Manifest, ItemKind::Data | ItemKind::Base) => {
                     let Ok(plain) = self.mk.manifest_key().open(&item.data) else {
                         s.changes.errors.push(
                             "a folder list update could not be opened and was skipped".into(),
                         );
+                        cursor = item.seq;
                         continue;
                     };
                     let (_, id, _) = split_update(&item.data)?;
@@ -472,7 +589,26 @@ impl Workspace {
                         manifest_changed = true;
                     }
                 }
-                Target::Note(note_id) => {
+                (Target::Note(note_id), ItemKind::KeyEpoch) => {
+                    if let Err(e) = self.accept_epoch(s, note_id, &item.data) {
+                        s.changes
+                            .errors
+                            .push(format!("a key change for a note was refused: {e}"));
+                    }
+                }
+                (Target::Note(note_id), ItemKind::Data | ItemKind::Base) => {
+                    let version = split_update(&item.data).ok().map(|(v, _, _)| v);
+                    let newest = self.newest_key_version(note_id)?;
+                    if let Some(v) = version
+                        && v > newest
+                    {
+                        // Sealed under a key we do not have yet (it travels
+                        // in the manifest or a key epoch): stop here, keep
+                        // the cursor, and come back when it arrives.
+                        s.parked.insert(doc);
+                        s.targets.remove(&doc);
+                        break;
+                    }
                     let opened = split_update(&item.data).ok().and_then(|(version, id, _)| {
                         let key = self.note_key_version(note_id, version).ok()?;
                         let plain = key.open_update(note_id, &item.data).ok()?;
@@ -482,6 +618,7 @@ impl Workspace {
                         s.changes
                             .errors
                             .push("an update to a note could not be opened and was skipped".into());
+                        cursor = item.seq;
                         continue;
                     };
                     if self.import_remote(note_id, &plain, id.0)? {
@@ -490,11 +627,53 @@ impl Workspace {
                     }
                 }
             }
+            cursor = item.seq;
         }
         self.store.advance_cursor(&doc.0, cursor)?;
         if manifest_changed {
             self.project_manifest()?;
             s.changes.tree = true;
+            // New keys may have come with it.
+            s.unpark();
+        }
+        Ok(())
+    }
+
+    fn newest_key_version(&self, note_id: &str) -> Result<u32> {
+        Ok(self
+            .store
+            .note_keys(note_id)?
+            .last()
+            .map(|(v, _)| *v)
+            .unwrap_or(0))
+    }
+
+    /// A signed key change from the note's owner: take our new key, or learn
+    /// that we were removed.
+    fn accept_epoch(&mut self, s: &mut SyncSession, note_id: &str, data: &[u8]) -> Result<()> {
+        let epoch: KeyEpoch = serde_json::from_slice(data)?;
+        if epoch.note_id != note_id {
+            return Err(CoreError::Invalid("it names another note".into()));
+        }
+        let owner = self.store.note_owner(note_id)?.unwrap_or(self.account().0);
+        if account_of(&epoch.owner).0 != owner {
+            return Err(CoreError::Invalid("it is not from the note's owner".into()));
+        }
+        epoch.verify(&epoch.owner)?;
+        if epoch.version <= self.newest_key_version(note_id)? {
+            return Ok(()); // Already have it (our own, or a replay).
+        }
+        match epoch.key_for(&self.identity)? {
+            Some(key) => {
+                self.store_note_key(note_id, &key)?;
+                s.unpark();
+            }
+            None => {
+                if self.store.note_owner(note_id)?.is_some() {
+                    self.store.set_shared_revoked(note_id, true)?;
+                    s.changes.tree = true;
+                }
+            }
         }
         Ok(())
     }
@@ -521,6 +700,7 @@ impl Workspace {
         s: &SyncSession,
         note_id: &str,
         code: &str,
+        role: Role,
     ) -> Result<Vec<ClientMsg>> {
         if !s.is_ready() {
             return Err(CoreError::Invalid(
@@ -539,7 +719,13 @@ impl Workspace {
         }
         let row = self.store.note(note_id)?;
         let key = self.note_key(note_id)?;
-        let envelope = seal_share(&self.identity, &recipient, note_id, &key)?;
+        let envelope_id: [u8; 16] = qn_crypto::random_bytes()?;
+        let context = serde_json::to_vec(&ShareContext {
+            role: role_name(role).into(),
+            envelope_id: Fixed(envelope_id).to_hex(),
+            issued_at: now_ms(),
+        })?;
+        let envelope = seal_share(&self.identity, &recipient, note_id, &key, &context)?;
         let meta = serde_json::to_vec(&ShareMeta {
             kind: match row.kind {
                 qn_store::NoteKind::Doc => "doc".into(),
@@ -552,10 +738,12 @@ impl Workspace {
             meta: key.encrypt(note_id, ContentKind::Meta, &meta)?,
         })?;
         let member = account_of(&recipient);
+        let code = share_code(&recipient);
         self.store
-            .add_member(note_id, &member.0, &share_code(&recipient))?;
+            .add_member_with_role(note_id, &member.0, &code, role_name(role))?;
+        self.store.remember_contact(&member.0, &code, now_ms())?;
         Ok(vec![
-            ClientMsg::Grant { doc, member },
+            ClientMsg::Grant { doc, member, role },
             ClientMsg::SendEnvelope {
                 to: member,
                 payload: ByteBuf::from(payload),
@@ -563,8 +751,43 @@ impl Workspace {
         ])
     }
 
-    /// Stops the server from serving this note to someone. They keep what
-    /// they already downloaded; changing the key for real is future work.
+    /// Changes what a member may do (reader or editor).
+    pub fn set_member_role(
+        &mut self,
+        s: &SyncSession,
+        note_id: &str,
+        code: &str,
+        role: Role,
+    ) -> Result<Vec<ClientMsg>> {
+        if !s.is_ready() {
+            return Err(CoreError::Invalid(
+                "connect to the sync server to change sharing".into(),
+            ));
+        }
+        let member = account_of(&parse_share_code(code)?);
+        let (doc, ours) = self.note_doc(note_id)?;
+        if !ours {
+            return Err(CoreError::Invalid(
+                "only the owner can change who has this note".into(),
+            ));
+        }
+        if !self
+            .store
+            .members(note_id)?
+            .iter()
+            .any(|(a, _)| *a == member.0)
+        {
+            return Err(CoreError::NotFound("that person is not a member".into()));
+        }
+        self.store
+            .add_member_with_role(note_id, &member.0, code.trim(), role_name(role))?;
+        Ok(vec![ClientMsg::Grant { doc, member, role }])
+    }
+
+    /// Removes someone from a note: the server stops serving it to them, and
+    /// the note gets a new key that only the remaining members receive (in a
+    /// key epoch signed by us). They keep what they already downloaded, but
+    /// cannot read anything written from now on.
     pub fn unshare_note(
         &mut self,
         s: &SyncSession,
@@ -584,16 +807,160 @@ impl Workspace {
             ));
         }
         self.store.remove_member(note_id, &member.0)?;
+        self.rotate_note_key(note_id)?;
         Ok(vec![ClientMsg::Revoke { doc, member }])
+    }
+
+    /// Gives one of our notes a new key and queues the signed key epoch
+    /// that hands it to us and to every remaining member.
+    fn rotate_note_key(&mut self, note_id: &str) -> Result<()> {
+        let old = self.note_key(note_id)?;
+        let new = old.rotate()?;
+        let mut recipients = vec![self.identity.public()];
+        for (_, code) in self.store.members(note_id)? {
+            if let Ok(p) = parse_share_code(&code) {
+                recipients.push(p);
+            }
+        }
+        let epoch = KeyEpoch::create(&self.identity, note_id, &old, &new, &recipients)?;
+        self.store_note_key(note_id, &new)?;
+        let id: [u8; 16] = qn_crypto::random_bytes()?;
+        self.store.put_outbox(
+            &id,
+            note_id,
+            ItemKind::KeyEpoch.code() as i64,
+            &serde_json::to_vec(&epoch)?,
+            now_ms(),
+        )?;
+        Ok(())
+    }
+
+    // ---------------------------------------------------------------- history
+
+    /// Replaces the server's copy of one of our notes' history with a single
+    /// sealed snapshot (the base). Edits after our cursor stay. Returns the
+    /// message to send; nothing if there is nothing to fold yet.
+    pub fn compact_note(&mut self, s: &SyncSession, note_id: &str) -> Result<Vec<ClientMsg>> {
+        if !s.is_ready() {
+            return Err(CoreError::Invalid(
+                "connect to the sync server to fold the history".into(),
+            ));
+        }
+        let (doc, ours) = self.note_doc(note_id)?;
+        if !ours {
+            return Err(CoreError::Invalid(
+                "only the owner can fold this note's history".into(),
+            ));
+        }
+        let covers = self.store.cursor(&doc.0)?;
+        if covers == 0 {
+            return Ok(vec![]);
+        }
+        let snapshot = self.note_snapshot(note_id)?;
+        let key = self.note_key(note_id)?;
+        let id: [u8; 16] = qn_crypto::random_bytes()?;
+        Ok(vec![ClientMsg::Compact {
+            doc,
+            covers,
+            update: Fixed(id),
+            data: ByteBuf::from(key.seal_update(note_id, &Fixed(id), &snapshot)?),
+        }])
+    }
+
+    /// The same for the manifest (the folder and note list).
+    pub fn compact_manifest_remote(&mut self, s: &SyncSession) -> Result<Vec<ClientMsg>> {
+        if !s.is_ready() {
+            return Err(CoreError::Invalid(
+                "connect to the sync server to fold the history".into(),
+            ));
+        }
+        let doc = self.manifest_doc();
+        let covers = self.store.cursor(&doc.0)?;
+        if covers == 0 {
+            return Ok(vec![]);
+        }
+        let all = self.manifest.export_all()?;
+        let id: [u8; 16] = qn_crypto::random_bytes()?;
+        Ok(vec![ClientMsg::Compact {
+            doc,
+            covers,
+            update: Fixed(id),
+            data: ByteBuf::from(self.mk.manifest_key().seal(&Fixed(id), &all)?),
+        }])
+    }
+
+    // ---------------------------------------------------------------- devices
+
+    pub fn list_devices(&self, s: &SyncSession) -> Result<Vec<ClientMsg>> {
+        if !s.is_ready() {
+            return Err(CoreError::Invalid(
+                "connect to the sync server to see your devices".into(),
+            ));
+        }
+        Ok(vec![ClientMsg::ListDevices])
+    }
+
+    /// Revokes another device of this account (a lost laptop). The request
+    /// is signed with the account's identity key; the server ends the
+    /// device's sessions and refuses its logins from now on.
+    pub fn revoke_device(&self, s: &SyncSession, device_hex: &str) -> Result<Vec<ClientMsg>> {
+        if !s.is_ready() {
+            return Err(CoreError::Invalid(
+                "connect to the sync server to revoke a device".into(),
+            ));
+        }
+        let device = Fixed::<32>::from_hex(device_hex.trim())
+            .ok_or_else(|| CoreError::Invalid("not a device id".into()))?;
+        if device.0 == self.device_key()?.public() {
+            return Err(CoreError::Invalid(
+                "revoke this device from another one".into(),
+            ));
+        }
+        Ok(vec![ClientMsg::RevokeDevice {
+            device,
+            signature: Fixed(self.identity.sign_device_revoke(&device.0)),
+        }])
+    }
+
+    // --------------------------------------------------------------- contacts
+
+    pub fn contacts(&self) -> Result<Vec<Contact>> {
+        Ok(self
+            .store
+            .contacts()?
+            .into_iter()
+            .map(|(_, code, first_seen, verified)| Contact {
+                fingerprint: parse_share_code(&code)
+                    .map(|p| p.fingerprint())
+                    .unwrap_or_default(),
+                code,
+                first_seen,
+                verified,
+            })
+            .collect())
+    }
+
+    /// Marks a person as verified, after comparing fingerprints with them
+    /// out of band. Remembers them first if they are new.
+    pub fn verify_contact(&mut self, code: &str, verified: bool) -> Result<()> {
+        let p = parse_share_code(code)?;
+        let account = account_of(&p);
+        self.store
+            .remember_contact(&account.0, &share_code(&p), now_ms())?;
+        Ok(self.store.set_contact_verified(&account.0, verified)?)
     }
 
     pub fn members(&self, note_id: &str) -> Result<Vec<Member>> {
         let mut out = Vec::new();
-        for (_, code) in self.store.members(note_id)? {
+        for (_, code, role) in self.store.members_with_roles(note_id)? {
             let fingerprint = parse_share_code(&code)
                 .map(|p| p.fingerprint())
                 .unwrap_or_default();
-            out.push(Member { code, fingerprint });
+            out.push(Member {
+                code,
+                fingerprint,
+                role,
+            });
         }
         Ok(out)
     }
@@ -602,7 +969,7 @@ impl Workspace {
         &self,
         sender: &[u8; 16],
         payload: &[u8],
-    ) -> Result<(SharePayload, NoteKey, ShareMeta)> {
+    ) -> Result<(SharePayload, NoteKey, ShareMeta, ShareContext)> {
         let p: SharePayload = serde_json::from_slice(payload)?;
         // The server says who sent it; the envelope must agree, and its
         // signature proves the sender holds that identity.
@@ -617,7 +984,18 @@ impl Workspace {
             ContentKind::Meta,
             &p.meta,
         )?)?;
-        Ok((p, key, meta))
+        // Signed with the envelope. An invite without one (an older app)
+        // grants editing, as before.
+        let context = if p.envelope.context.is_empty() {
+            ShareContext {
+                role: "editor".into(),
+                envelope_id: String::new(),
+                issued_at: 0,
+            }
+        } else {
+            serde_json::from_slice(&p.envelope.context)?
+        };
+        Ok((p, key, meta, context))
     }
 
     /// Shares waiting for an answer. Ones that cannot be opened are dropped.
@@ -628,13 +1006,26 @@ impl Workspace {
                 continue;
             }
             match self.open_payload(&row.sender, &row.payload) {
-                Ok((p, _, meta)) => out.push(IncomingShare {
-                    id: row.id,
-                    title: meta.title,
-                    kind: meta.kind,
-                    from_code: share_code(&p.envelope.sender),
-                    from_fingerprint: p.envelope.sender.fingerprint(),
-                }),
+                Ok((_, _, _, ctx))
+                    if !ctx.envelope_id.is_empty()
+                        && self.store.share_seen(ctx.envelope_id.as_bytes())? =>
+                {
+                    // Answered before: the same invite sent again.
+                    self.store.answer_incoming_share(row.id, "decline")?;
+                }
+                Ok((p, _, meta, ctx)) => {
+                    let contact = self.store.contact(&row.sender)?;
+                    out.push(IncomingShare {
+                        id: row.id,
+                        title: meta.title,
+                        kind: meta.kind,
+                        from_code: share_code(&p.envelope.sender),
+                        from_fingerprint: p.envelope.sender.fingerprint(),
+                        role: role_name(role_of(&ctx.role)).into(),
+                        known_sender: contact.is_some(),
+                        verified_sender: contact.map(|c| c.2).unwrap_or(false),
+                    })
+                }
                 Err(_) => {
                     self.store.answer_incoming_share(row.id, "decline")?;
                 }
@@ -652,7 +1043,17 @@ impl Workspace {
             .into_iter()
             .find(|r| r.id == id && r.answer.is_none())
             .ok_or_else(|| CoreError::NotFound(format!("share {id}")))?;
-        let (p, key, meta) = self.open_payload(&row.sender, &row.payload)?;
+        let (p, key, meta, ctx) = self.open_payload(&row.sender, &row.payload)?;
+        if !ctx.envelope_id.is_empty()
+            && !self
+                .store
+                .mark_share_seen(ctx.envelope_id.as_bytes(), now_ms())?
+        {
+            self.store.answer_incoming_share(id, "decline")?;
+            return Err(CoreError::Invalid(
+                "this invite was already answered".into(),
+            ));
+        }
         let note_id = p.envelope.note_id.clone();
         if self.store.note(&note_id).is_err() {
             let kind = if meta.kind == "canvas" {
@@ -661,12 +1062,31 @@ impl Workspace {
                 qn_store::NoteKind::Doc
             };
             self.add_shared_note(&note_id, kind, &key, &row.sender, &meta.title)?;
+        } else if key.version > self.newest_key_version(&note_id)? {
+            // Invited again (after a removal): a newer key.
+            self.store_note_key(&note_id, &key)?;
         }
+        self.store
+            .set_shared_role(&note_id, role_name(role_of(&ctx.role)))?;
+        self.store.set_shared_revoked(&note_id, false)?;
+        self.store
+            .remember_contact(&row.sender, &share_code(&p.envelope.sender), now_ms())?;
         self.store.answer_incoming_share(id, "accept")?;
         Ok(note_id)
     }
 
     pub fn decline_share(&mut self, id: u64) -> Result<()> {
+        if let Some(row) = self
+            .store
+            .incoming_shares()?
+            .into_iter()
+            .find(|r| r.id == id)
+            && let Ok((_, _, _, ctx)) = self.open_payload(&row.sender, &row.payload)
+            && !ctx.envelope_id.is_empty()
+        {
+            self.store
+                .mark_share_seen(ctx.envelope_id.as_bytes(), now_ms())?;
+        }
         Ok(self.store.answer_incoming_share(id, "decline")?)
     }
 
@@ -686,6 +1106,16 @@ impl Workspace {
             .link_secret()?
             .open_header(blob)
             .map_err(|_| CoreError::WrongRecoveryPhrase)
+    }
+}
+
+fn device_view(d: &DeviceInfo, me: &[u8; 32]) -> DeviceView {
+    DeviceView {
+        id: d.device.to_hex(),
+        created_at: d.created_at,
+        last_seen: d.last_seen,
+        revoked: d.revoked,
+        this_device: &d.device.0 == me,
     }
 }
 

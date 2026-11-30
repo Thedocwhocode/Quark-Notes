@@ -397,6 +397,7 @@ impl Workspace {
     /// Applies editor edits, persists the CRDT update and refreshes the
     /// title, excerpt and search index. Returns the new summary.
     pub fn edit_note(&mut self, id: &str, edits: &[TextEdit]) -> Result<NoteSummary> {
+        self.ensure_writable(id)?;
         let update = self.doc(id)?.apply_edits(edits)?;
         self.after_change(id, update)
     }
@@ -411,12 +412,14 @@ impl Workspace {
         base: &str,
         edits: &[TextEdit],
     ) -> Result<(NoteSummary, String)> {
+        self.ensure_writable(id)?;
         let (update, seen) = self.doc(id)?.apply_edits_at(base, edits)?;
         Ok((self.after_change(id, update)?, seen))
     }
 
     /// Replaces the whole body (paste, import). Only the diff is stored.
     pub fn set_note_text(&mut self, id: &str, text: &str) -> Result<NoteSummary> {
+        self.ensure_writable(id)?;
         let update = self.doc(id)?.set_text(text)?;
         self.after_change(id, update)
     }
@@ -426,12 +429,14 @@ impl Workspace {
     }
 
     pub fn canvas_put(&mut self, id: &str, element_id: &str, json: &str) -> Result<NoteSummary> {
+        self.ensure_writable(id)?;
         serde_json::from_str::<serde_json::Value>(json)?;
         let update = self.doc(id)?.canvas_put(element_id, json)?;
         self.after_change(id, update)
     }
 
     pub fn canvas_remove(&mut self, id: &str, element_id: &str) -> Result<NoteSummary> {
+        self.ensure_writable(id)?;
         let update = self.doc(id)?.canvas_remove(element_id)?;
         self.after_change(id, update)
     }
@@ -442,6 +447,7 @@ impl Workspace {
         puts: &[(String, String)],
         removes: &[String],
     ) -> Result<NoteSummary> {
+        self.ensure_writable(id)?;
         for (_, json) in puts {
             serde_json::from_str::<serde_json::Value>(json)?;
         }
@@ -539,6 +545,41 @@ impl Workspace {
             }
         }
         Ok(out)
+    }
+
+    /// Whether this device may change the note: false for a note shared
+    /// with us as a reader, or one whose owner removed us.
+    pub fn is_writable(&self, id: &str) -> Result<bool> {
+        Ok(match self.store.shared_access(id)? {
+            Some((role, revoked)) => !revoked && role != "reader",
+            None => true,
+        })
+    }
+
+    pub(crate) fn ensure_writable(&self, id: &str) -> Result<()> {
+        match self.store.shared_access(id)? {
+            Some((_, true)) => Err(CoreError::ReadOnly(
+                "the owner stopped sharing it with you".into(),
+            )),
+            Some((role, _)) if role == "reader" => Err(CoreError::ReadOnly(
+                "it was shared with you to read only".into(),
+            )),
+            _ => Ok(()),
+        }
+    }
+
+    /// Stores a newer key for a note (after a rotation) and records it in
+    /// the manifest, so this account's other devices get it too.
+    pub(crate) fn store_note_key(&mut self, id: &str, key: &NoteKey) -> Result<()> {
+        let wrapped = key.wrap(&self.mk, id)?;
+        self.store
+            .put_note_key(id, wrapped.version, &serde_json::to_vec(&wrapped)?)?;
+        let mut row = self.store.note(id)?;
+        if wrapped.version > row.key_version {
+            row.key_version = wrapped.version;
+            self.store.put_note(&row)?;
+        }
+        self.mirror_note(id)
     }
 
     /// The note's current key, for sync and sharing.
@@ -676,11 +717,14 @@ impl Workspace {
 
     pub(crate) fn manifest_note(&self, id: &str) -> Result<ManifestNote> {
         let row = self.store.note(id)?;
-        let (_, key) = self
-            .store
-            .note_keys(id)?
+        let mut keys = self.store.note_keys(id)?;
+        let (_, key) = keys
             .pop()
             .ok_or_else(|| CoreError::NotFound(format!("key for note {id}")))?;
+        let old_keys = keys
+            .into_iter()
+            .filter_map(|(_, k)| String::from_utf8(k).ok())
+            .collect();
         Ok(ManifestNote {
             id: row.id,
             kind: match row.kind {
@@ -697,10 +741,11 @@ impl Workspace {
                 .store
                 .note_owner(id)?
                 .map(|o| qn_sync_proto::Fixed(o).to_hex()),
+            old_keys,
         })
     }
 
-    fn mirror_note(&mut self, id: &str) -> Result<()> {
+    pub(crate) fn mirror_note(&mut self, id: &str) -> Result<()> {
         let n = self.manifest_note(id)?;
         self.write_manifest(|_, m| m.put_note(&n))
     }
@@ -777,8 +822,15 @@ impl Workspace {
                         key_version: wrapped.version,
                     },
                 };
+                let mut row = row;
+                row.key_version = row.key_version.max(wrapped.version);
                 st.put_note(&row)?;
                 st.put_note_key(&n.id, wrapped.version, n.key.as_bytes())?;
+                for old in &n.old_keys {
+                    if let Ok(w) = serde_json::from_str::<WrappedNoteKey>(old) {
+                        st.put_note_key(&n.id, w.version, old.as_bytes())?;
+                    }
+                }
                 if let Some(owner) = n
                     .owner
                     .as_deref()

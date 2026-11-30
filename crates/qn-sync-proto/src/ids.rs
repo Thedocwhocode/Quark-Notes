@@ -58,6 +58,11 @@ pub fn device_cert_bytes(account: &AccountId, device: &[u8; 32]) -> Vec<u8> {
     tagged("device-cert", &[&account.0, device]).to_vec()
 }
 
+/// What the identity key signs to revoke one of its devices.
+pub fn device_revoke_bytes(account: &AccountId, device: &[u8; 32]) -> Vec<u8> {
+    tagged("device-revoke", &[&account.0, device]).to_vec()
+}
+
 /// What the device key signs to log in: both nonces bind it to this
 /// connection, the server name stops relaying to another server.
 pub fn auth_transcript(

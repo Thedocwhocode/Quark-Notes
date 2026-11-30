@@ -64,6 +64,9 @@ pub fn user_error(e: CoreError) -> String {
         }
         CoreError::NotFound(what) => format!("Não encontrado: {what}"),
         CoreError::Invalid(why) => format!("Entrada inválida: {why}"),
+        CoreError::ReadOnly(_) => {
+            "Esta nota é somente leitura para você: o dono deu acesso de leitor, ou tirou seu acesso.".into()
+        }
         other => format!("Erro interno: {other}"),
     }
 }

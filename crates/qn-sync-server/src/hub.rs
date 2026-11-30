@@ -9,7 +9,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use qn_sync_proto::{AccountId, DocId};
+use qn_sync_proto::{AccountId, DocId, ItemKind};
 use tokio::sync::broadcast;
 
 use crate::repo::{DeviceId, StoredEnvelope};
@@ -23,8 +23,14 @@ pub(crate) enum Live {
         seq: u64,
         device: DeviceId,
         data: Arc<Vec<u8>>,
+        kind: ItemKind,
     },
     Revoked(AccountId),
+    /// A member's role changed.
+    Access {
+        member: AccountId,
+        writable: bool,
+    },
 }
 
 pub(crate) struct DocHub {
@@ -36,6 +42,8 @@ pub(crate) struct DocHub {
 pub(crate) struct Hub {
     docs: Mutex<HashMap<DocId, Arc<DocHub>>>,
     inboxes: Mutex<HashMap<AccountId, broadcast::Sender<StoredEnvelope>>>,
+    /// Per account: devices just revoked, so their live sessions end.
+    accounts: Mutex<HashMap<AccountId, broadcast::Sender<DeviceId>>>,
 }
 
 impl Hub {
@@ -58,12 +66,22 @@ impl Hub {
             .clone()
     }
 
+    pub fn account(&self, account: AccountId) -> broadcast::Sender<DeviceId> {
+        let mut map = self.accounts.lock().unwrap_or_else(|e| e.into_inner());
+        map.entry(account)
+            .or_insert_with(|| broadcast::channel(16).0)
+            .clone()
+    }
+
     /// Forgets channels nobody listens to, so memory follows live use.
     pub fn sweep(&self) {
         let mut docs = self.docs.lock().unwrap_or_else(|e| e.into_inner());
         docs.retain(|_, h| Arc::strong_count(h) > 1 || h.tx.receiver_count() > 0);
         drop(docs);
         let mut map = self.inboxes.lock().unwrap_or_else(|e| e.into_inner());
+        map.retain(|_, tx| tx.receiver_count() > 0);
+        drop(map);
+        let mut map = self.accounts.lock().unwrap_or_else(|e| e.into_inner());
         map.retain(|_, tx| tx.receiver_count() > 0);
     }
 

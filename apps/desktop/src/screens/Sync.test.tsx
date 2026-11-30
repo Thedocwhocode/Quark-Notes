@@ -1,12 +1,26 @@
 import { describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { App } from "../App";
 import type { Api } from "../lib/api";
-import type { IncomingShare, NoteSummary, SyncEvent, SyncInfo } from "../lib/types";
+import type {
+  IncomingShare,
+  NoteSummary,
+  SyncEvent,
+  SyncInfo,
+} from "../lib/types";
 
 function fakeApi(overrides: Partial<Api>): Api {
   const notImpl = () => Promise.reject(new Error("not used"));
-  return new Proxy(overrides as Api, { get: (t, k: string) => (k in t ? (t as never)[k] : notImpl) });
+  return new Proxy(overrides as Api, {
+    get: (t, k: string) => (k in t ? (t as never)[k] : notImpl),
+  });
 }
 
 const off: SyncInfo = {
@@ -54,18 +68,39 @@ function unlocked(extra: Partial<Api> = {}) {
 
 describe("sync in the window", () => {
   it("shows the status and turns sync on from the dialog", async () => {
-    const syncEnable = vi.fn().mockResolvedValue({ ...off, enabled: true, server: "wss://s/v1/sync", state: "connecting" });
+    const syncEnable = vi
+      .fn()
+      .mockResolvedValue({
+        ...off,
+        enabled: true,
+        server: "wss://s/v1/sync",
+        state: "connecting",
+      });
     const { api, push } = unlocked({ syncEnable });
     render(<App api={api} />);
     fireEvent.click(await screen.findByText("Desligada"));
     const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByTestId("share-code").textContent).toBe("qn1:abc");
-    fireEvent.change(within(dialog).getByLabelText("Endereço do servidor"), { target: { value: " wss://s/v1/sync " } });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Ligar sincronização" }));
-    await waitFor(() => expect(syncEnable).toHaveBeenCalledWith("wss://s/v1/sync"));
+    expect(within(dialog).getByTestId("share-code").textContent).toBe(
+      "qn1:abc",
+    );
+    fireEvent.change(within(dialog).getByLabelText("Endereço do servidor"), {
+      target: { value: " wss://s/v1/sync " },
+    });
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Ligar sincronização" }),
+    );
+    await waitFor(() =>
+      expect(syncEnable).toHaveBeenCalledWith("wss://s/v1/sync"),
+    );
     await within(dialog).findByText("Conectando…");
     fireEvent.click(within(dialog).getByRole("button", { name: "Fechar" }));
-    await push({ kind: "status", ...off, enabled: true, server: "wss://s/v1/sync", state: "online" });
+    await push({
+      kind: "status",
+      ...off,
+      enabled: true,
+      server: "wss://s/v1/sync",
+      state: "online",
+    });
     await screen.findByText("Sincronizado");
   });
 
@@ -75,13 +110,28 @@ describe("sync in the window", () => {
     await screen.findByText("Pauta");
     const n0 = notes.mock.calls.length;
     const f0 = folders.mock.calls.length;
-    await push({ kind: "changes", notes: ["n1"], tree: true, shares: false, errors: [] });
+    await push({
+      kind: "changes",
+      notes: ["n1"],
+      tree: true,
+      shares: false,
+      errors: [],
+    });
     await waitFor(() => expect(notes.mock.calls.length).toBeGreaterThan(n0));
     expect(folders.mock.calls.length).toBeGreaterThan(f0);
   });
 
   it("lists invitations and opens the note once accepted", async () => {
-    const invite: IncomingShare = { id: 7, title: "Pauta", kind: "doc", from_code: "qn1:ana", from_fingerprint: "EF56 7890" };
+    const invite: IncomingShare = {
+      id: 7,
+      title: "Pauta",
+      kind: "doc",
+      from_code: "qn1:ana",
+      from_fingerprint: "EF56 7890",
+      role: "reader",
+      known_sender: false,
+      verified_sender: false,
+    };
     let pending = [invite];
     const shareAccept = vi.fn().mockImplementation(() => {
       pending = [];
@@ -90,31 +140,129 @@ describe("sync in the window", () => {
     const { api } = unlocked({
       sharesIncoming: () => Promise.resolve(pending),
       shareAccept,
-      readNote: () => Promise.resolve({ note, body: "# Pauta\n\nitem 1", version: "v0" }),
+      readNote: () =>
+        Promise.resolve({ note, body: "# Pauta\n\nitem 1", version: "v0" }),
       render: () => Promise.resolve({ html: "", diagnostics: [] } as never),
     });
     render(<App api={api} />);
     fireEvent.click(await screen.findByText("Compartilhados comigo"));
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByText(/EF56 7890/)).toBeTruthy();
+    expect(within(dialog).getByText("Só leitura")).toBeTruthy();
+    expect(within(dialog).getByText(/Pessoa nova/)).toBeTruthy();
     fireEvent.click(within(dialog).getByRole("button", { name: "Aceitar" }));
     await waitFor(() => expect(shareAccept).toHaveBeenCalledWith(7));
-    await waitFor(() => expect(screen.queryByText("Compartilhados comigo")).toBeNull());
+    await waitFor(() =>
+      expect(screen.queryByText("Compartilhados comigo")).toBeNull(),
+    );
   });
 
   it("shares a note from its menu", async () => {
-    const noteShare = vi.fn().mockResolvedValue([{ code: "qn1:bia", fingerprint: "1111 2222" }]);
-    const { api, push } = unlocked({ noteShare, noteMembers: () => Promise.resolve([]) });
+    const noteShare = vi
+      .fn()
+      .mockResolvedValue([
+        { code: "qn1:bia", fingerprint: "1111 2222", role: "reader" },
+      ]);
+    const { api, push } = unlocked({
+      noteShare,
+      noteMembers: () => Promise.resolve([]),
+    });
     render(<App api={api} />);
     const item = await screen.findByText("Pauta");
-    await push({ kind: "status", ...off, enabled: true, server: "wss://s", state: "online" });
+    await push({
+      kind: "status",
+      ...off,
+      enabled: true,
+      server: "wss://s",
+      state: "online",
+    });
     await screen.findByText("Sincronizado");
     fireEvent.contextMenu(item);
     fireEvent.click(await screen.findByText("Compartilhar…"));
     const dialog = await screen.findByRole("dialog");
-    fireEvent.change(within(dialog).getByLabelText(/código/i), { target: { value: "qn1:bia" } });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Compartilhar" }));
-    await waitFor(() => expect(noteShare).toHaveBeenCalledWith("n1", "qn1:bia"));
+    fireEvent.change(within(dialog).getByLabelText(/código/i), {
+      target: { value: "qn1:bia" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Só leitura" }));
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Compartilhar" }),
+    );
+    await waitFor(() =>
+      expect(noteShare).toHaveBeenCalledWith("n1", "qn1:bia", "reader"),
+    );
     await within(dialog).findByText(/1111 2222/);
+  });
+
+  it("opens a read-only note with a banner", async () => {
+    const { api } = unlocked({
+      readNote: () => Promise.resolve({ note, body: "# Pauta", version: "v0" }),
+      render: () => Promise.resolve({ html: "", diagnostics: [] } as never),
+      noteWritable: () => Promise.resolve(false),
+    });
+    render(<App api={api} />);
+    fireEvent.click(await screen.findByText("Pauta"));
+    expect(await screen.findByText(/Somente leitura/)).toBeTruthy();
+  });
+
+  it("lists devices and revokes a lost one", async () => {
+    const deviceRevoke = vi.fn().mockResolvedValue(undefined);
+    const devicesList = vi.fn().mockResolvedValue(undefined);
+    const { api, push } = unlocked({
+      devicesList,
+      deviceRevoke,
+      contacts: () =>
+        Promise.resolve([
+          {
+            code: "qn1:ana",
+            fingerprint: "EF56 7890",
+            first_seen: 1,
+            verified: false,
+          },
+        ]),
+    });
+    render(<App api={api} />);
+    await screen.findByText("Pauta");
+    await push({
+      kind: "status",
+      ...off,
+      enabled: true,
+      server: "wss://s",
+      state: "online",
+    });
+    fireEvent.click(await screen.findByText("Sincronizado"));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Contatos e aparelhos" }),
+    );
+    await screen.findByText(/EF56 7890/);
+    fireEvent.click(screen.getByRole("tab", { name: "Aparelhos" }));
+    await waitFor(() => expect(devicesList).toHaveBeenCalled());
+    await push({
+      kind: "changes",
+      notes: [],
+      tree: false,
+      shares: false,
+      errors: [],
+      devices: [
+        {
+          id: "aa".repeat(32),
+          created_at: 1,
+          last_seen: 2,
+          revoked: false,
+          this_device: true,
+        },
+        {
+          id: "bb".repeat(32),
+          created_at: 1,
+          last_seen: 2,
+          revoked: false,
+          this_device: false,
+        },
+      ],
+    });
+    expect(await screen.findByText("Este computador")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Revogar" }));
+    await waitFor(() =>
+      expect(deviceRevoke).toHaveBeenCalledWith("bb".repeat(32)),
+    );
   });
 });

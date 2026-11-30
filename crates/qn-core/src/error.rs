@@ -16,6 +16,8 @@ pub enum CoreError {
     NotFound(String),
     #[error("invalid input: {0}")]
     Invalid(String),
+    #[error("this note is read-only: {0}")]
+    ReadOnly(String),
     #[error(transparent)]
     Crypto(#[from] qn_crypto::CryptoError),
     #[error(transparent)]

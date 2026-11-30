@@ -7,7 +7,7 @@ pub mod sync;
 use std::sync::Arc;
 
 use backend::{Backend, CanvasElement, CmdResult, FolderDto, Secret};
-use qn_core::{KdfParams, NoteContent, NoteSummary, SearchHit, TextEdit};
+use qn_core::{Contact, KdfParams, NoteContent, NoteSummary, SearchHit, TextEdit};
 use qn_engine_client::{EngineClient, FunctionInfo, Rendered};
 use sync::{IncomingShareDto, MemberDto, SyncInfo};
 use tauri::{Emitter, Manager, State};
@@ -172,8 +172,47 @@ async fn sync_disable(b: B<'_>) -> CmdResult<SyncInfo> {
     blocking(&b, |b| b.sync_disable()).await
 }
 #[tauri::command]
-async fn note_share(b: B<'_>, id: String, code: String) -> CmdResult<Vec<MemberDto>> {
-    b.share_note(&id, &code).await
+async fn note_share(
+    b: B<'_>,
+    id: String,
+    code: String,
+    role: Option<String>,
+) -> CmdResult<Vec<MemberDto>> {
+    b.share_note(&id, &code, role.as_deref().unwrap_or("editor"))
+        .await
+}
+#[tauri::command]
+async fn note_set_role(
+    b: B<'_>,
+    id: String,
+    code: String,
+    role: String,
+) -> CmdResult<Vec<MemberDto>> {
+    b.set_member_role(&id, &code, &role).await
+}
+#[tauri::command]
+async fn note_writable(b: B<'_>, id: String) -> CmdResult<bool> {
+    blocking(&b, move |b| b.note_writable(&id)).await
+}
+#[tauri::command]
+async fn note_compact(b: B<'_>, id: String) -> CmdResult<()> {
+    b.compact_note(&id).await
+}
+#[tauri::command]
+async fn contacts_list(b: B<'_>) -> CmdResult<Vec<Contact>> {
+    blocking(&b, |b| b.contacts()).await
+}
+#[tauri::command]
+async fn contact_verify(b: B<'_>, code: String, verified: bool) -> CmdResult<Vec<Contact>> {
+    blocking(&b, move |b| b.verify_contact(&code, verified)).await
+}
+#[tauri::command]
+async fn devices_list(b: B<'_>) -> CmdResult<()> {
+    b.list_devices().await
+}
+#[tauri::command]
+async fn device_revoke(b: B<'_>, device: String) -> CmdResult<()> {
+    b.revoke_device(&device).await
 }
 #[tauri::command]
 async fn note_unshare(b: B<'_>, id: String, code: String) -> CmdResult<Vec<MemberDto>> {
@@ -266,6 +305,13 @@ pub fn run() {
             note_share,
             note_unshare,
             note_members,
+            note_set_role,
+            note_writable,
+            note_compact,
+            contacts_list,
+            contact_verify,
+            devices_list,
+            device_revoke,
             shares_incoming,
             share_accept,
             share_decline,

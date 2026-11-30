@@ -14,7 +14,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
-use qn_core::proto::{ClientMsg, PROTOCOL_VERSION, ServerMsg, decode, encode};
+use qn_core::proto::{ClientMsg, PROTOCOL_VERSION, Role, ServerMsg, decode, encode};
 use qn_core::{CoreError, SyncChanges, SyncSession, Workspace};
 use tokio::net::TcpStream;
 use tokio::sync::{mpsc, oneshot};
@@ -87,18 +87,14 @@ pub enum ClientError {
 
 type Reply = oneshot::Sender<Result<(), ClientError>>;
 
+/// Something to do on the vault with the live session; its messages go out
+/// right after.
+type Action =
+    Box<dyn FnOnce(&mut Workspace, &mut SyncSession) -> Result<Vec<ClientMsg>, CoreError> + Send>;
+
 enum Cmd {
     Poke,
-    Share {
-        note: String,
-        code: String,
-        reply: Reply,
-    },
-    Unshare {
-        note: String,
-        code: String,
-        reply: Reply,
-    },
+    Act { f: Action, reply: Reply },
     Stop,
 }
 
@@ -131,26 +127,21 @@ impl SyncClient {
         self.handle.clone()
     }
 
-    /// Tells the client the vault changed locally, so it pushes now.
-    pub fn poke(&self) {
-        self.handle.poke();
-    }
-
-    /// Shares a note with the owner of `code`. Needs a live connection.
-    pub async fn share(&self, note: &str, code: &str) -> Result<(), ClientError> {
-        self.handle.share(note, code).await
-    }
-
-    pub async fn unshare(&self, note: &str, code: &str) -> Result<(), ClientError> {
-        self.handle.unshare(note, code).await
-    }
-
     /// Stops the loop and waits for it to close the connection.
     pub async fn stop(mut self) {
         let _ = self.handle.tx.send(Cmd::Stop);
         if let Some(task) = self.task.take() {
             let _ = task.await;
         }
+    }
+}
+
+/// The client answers everything its handle does (share, unshare, roles,
+/// devices, compaction).
+impl std::ops::Deref for SyncClient {
+    type Target = SyncHandle;
+    fn deref(&self) -> &SyncHandle {
+        &self.handle
     }
 }
 
@@ -172,25 +163,78 @@ impl SyncHandle {
         let _ = self.tx.send(Cmd::Poke);
     }
 
-    /// Shares a note with the owner of `code`. Needs a live connection.
+    /// Shares a note with the owner of `code`, as an editor. Needs a live
+    /// connection.
     pub async fn share(&self, note: &str, code: &str) -> Result<(), ClientError> {
-        let (reply, rx) = oneshot::channel();
-        self.tx
-            .send(Cmd::Share {
-                note: note.into(),
-                code: code.into(),
-                reply,
-            })
-            .map_err(|_| ClientError::Stopped)?;
-        rx.await.map_err(|_| ClientError::Stopped)?
+        self.share_as(note, code, Role::Editor).await
     }
 
+    /// Shares a note with the owner of `code`, as an editor or a reader.
+    pub async fn share_as(&self, note: &str, code: &str, role: Role) -> Result<(), ClientError> {
+        let (note, code) = (note.to_owned(), code.to_owned());
+        self.act(move |w, s| {
+            // Pending pushes go first, so the server knows the note before
+            // the grant names it.
+            let mut out = w.sync_poll(s)?;
+            out.extend(w.share_note(s, &note, &code, role)?);
+            Ok(out)
+        })
+        .await
+    }
+
+    /// Removes someone from a note and gives the note a new key that only
+    /// the remaining members get.
     pub async fn unshare(&self, note: &str, code: &str) -> Result<(), ClientError> {
+        let (note, code) = (note.to_owned(), code.to_owned());
+        self.act(move |w, s| {
+            let mut out = w.unshare_note(s, &note, &code)?;
+            // The key epoch waits in the outbox; send it now.
+            out.extend(w.sync_poll(s)?);
+            Ok(out)
+        })
+        .await
+    }
+
+    /// Makes a member a reader or an editor.
+    pub async fn set_role(&self, note: &str, code: &str, role: Role) -> Result<(), ClientError> {
+        let (note, code) = (note.to_owned(), code.to_owned());
+        self.act(move |w, s| w.set_member_role(s, &note, &code, role))
+            .await
+    }
+
+    /// Asks for this account's devices; they arrive as
+    /// [`SyncChanges::devices`].
+    pub async fn list_devices(&self) -> Result<(), ClientError> {
+        self.act(|w, s| w.list_devices(s)).await
+    }
+
+    /// Revokes another device of this account (hex id from the list).
+    pub async fn revoke_device(&self, device: &str) -> Result<(), ClientError> {
+        let device = device.to_owned();
+        self.act(move |w, s| w.revoke_device(s, &device)).await
+    }
+
+    /// Folds the server's history of one of our notes into one snapshot.
+    pub async fn compact(&self, note: &str) -> Result<(), ClientError> {
+        let note = note.to_owned();
+        self.act(move |w, s| {
+            let mut out = w.sync_poll(s)?;
+            out.extend(w.compact_note(s, &note)?);
+            Ok(out)
+        })
+        .await
+    }
+
+    async fn act(
+        &self,
+        f: impl FnOnce(&mut Workspace, &mut SyncSession) -> Result<Vec<ClientMsg>, CoreError>
+        + Send
+        + 'static,
+    ) -> Result<(), ClientError> {
         let (reply, rx) = oneshot::channel();
         self.tx
-            .send(Cmd::Unshare {
-                note: note.into(),
-                code: code.into(),
+            .send(Cmd::Act {
+                f: Box::new(f),
                 reply,
             })
             .map_err(|_| ClientError::Stopped)?;
@@ -324,9 +368,9 @@ async fn run<H: Host>(host: Arc<H>, url: String, mut rx: mpsc::UnboundedReceiver
                 cmd = rx.recv() => match cmd {
                     None | Some(Cmd::Stop) => break true,
                     Some(Cmd::Poke) => {}
-                    Some(Cmd::Share { reply, .. } | Cmd::Unshare { reply, .. }) => {
+                    Some(Cmd::Act { reply, .. }) => {
                         let _ = reply.send(Err(ClientError::Core(CoreError::Invalid(
-                            "connect to the sync server to change sharing".into(),
+                            "connect to the sync server first".into(),
                         ))));
                     }
                 }
@@ -399,21 +443,10 @@ async fn session<H: Host>(
                         soon.get_or_insert_with(|| Instant::now() + PUSH_DELAY);
                         continue;
                     }
-                    Some(Cmd::Share { note, code, reply }) => {
-                        // Pending pushes go first, so the server knows the
-                        // note before the grant names it.
-                        let r = host.with_workspace(|w| {
-                            let mut out = w.sync_poll(&mut s)?;
-                            out.extend(w.share_note(&s, &note, &code)?);
-                            Ok::<_, CoreError>(out)
-                        });
+                    Some(Cmd::Act { f, reply }) => {
+                        let r = host.with_workspace(|w| f(w, &mut s));
+                        emit_changes(host, &mut s);
                         match r {
-                            None => break Ok(Exit::Locked),
-                            Some(r) => (r, Some(reply)),
-                        }
-                    }
-                    Some(Cmd::Unshare { note, code, reply }) => {
-                        match host.with_workspace(|w| w.unshare_note(&s, &note, &code)) {
                             None => break Ok(Exit::Locked),
                             Some(r) => (r, Some(reply)),
                         }

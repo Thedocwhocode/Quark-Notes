@@ -95,15 +95,29 @@ struct Process {
 
 impl Process {
     fn spawn(path: &PathBuf) -> Result<Self> {
-        let mut child = Command::new(path)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|source| EngineError::Spawn {
-                path: path.clone(),
-                source,
-            })?;
+        // "Text file busy": the file was just written and another process,
+        // forked in that instant, still holds it open (an update replacing
+        // the engine, or parallel tests). It clears within milliseconds.
+        let mut attempt = 0u64;
+        let mut child = loop {
+            let started = Command::new(path)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn();
+            match started {
+                Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy && attempt < 10 => {
+                    attempt += 1;
+                    std::thread::sleep(std::time::Duration::from_millis(10 * attempt));
+                }
+                other => {
+                    break other.map_err(|source| EngineError::Spawn {
+                        path: path.clone(),
+                        source,
+                    })?;
+                }
+            }
+        };
         let stdin = child.stdin.take().expect("piped");
         let stdout = child.stdout.take().expect("piped");
         let pending: Pending = Arc::default();

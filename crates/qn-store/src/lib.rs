@@ -84,6 +84,11 @@ pub struct UpdateRow {
     pub update_id: Option<[u8; 16]>,
 }
 
+/// A contact: account id, share code, first seen (ms), verified.
+pub type ContactRow = ([u8; 16], String, i64, bool);
+/// A queued item: id, note id, item kind code, sealed data.
+pub type OutboxRow = ([u8; 16], String, i64, Vec<u8>);
+
 /// A share someone sent to this account, waiting for an answer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct IncomingShare {
@@ -514,18 +519,210 @@ impl Store {
     }
 
     pub fn set_note_owner(&self, note_id: &str, owner: &[u8; 16]) -> Result<()> {
+        // An upsert, so the role and revoked flag survive a manifest replay.
         self.conn.execute(
-            "INSERT OR REPLACE INTO shared_notes (note_id, owner) VALUES (?1, ?2)",
+            "INSERT INTO shared_notes (note_id, owner) VALUES (?1, ?2)
+             ON CONFLICT(note_id) DO UPDATE SET owner = excluded.owner",
             params![note_id, owner.as_slice()],
         )?;
         Ok(())
     }
 
-    pub fn add_member(&self, note_id: &str, account: &[u8; 16], code: &str) -> Result<()> {
+    /// Our role on a note someone shared with us (`"editor"` or `"reader"`),
+    /// and whether the owner removed us. `None` for our own notes.
+    pub fn shared_access(&self, note_id: &str) -> Result<Option<(String, bool)>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT role, revoked FROM shared_notes WHERE note_id = ?1",
+                [note_id],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?)),
+            )
+            .optional()?)
+    }
+
+    pub fn set_shared_role(&self, note_id: &str, role: &str) -> Result<()> {
         self.conn.execute(
-            "INSERT OR REPLACE INTO note_members (note_id, account, code) VALUES (?1, ?2, ?3)",
-            params![note_id, account.as_slice(), code],
+            "UPDATE shared_notes SET role = ?2 WHERE note_id = ?1",
+            params![note_id, role],
         )?;
+        Ok(())
+    }
+
+    pub fn set_shared_revoked(&self, note_id: &str, revoked: bool) -> Result<()> {
+        self.conn.execute(
+            "UPDATE shared_notes SET revoked = ?2 WHERE note_id = ?1",
+            params![note_id, revoked],
+        )?;
+        Ok(())
+    }
+
+    pub fn add_member(&self, note_id: &str, account: &[u8; 16], code: &str) -> Result<()> {
+        self.add_member_with_role(note_id, account, code, "editor")
+    }
+
+    pub fn add_member_with_role(
+        &self,
+        note_id: &str,
+        account: &[u8; 16],
+        code: &str,
+        role: &str,
+    ) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO note_members (note_id, account, code, role) VALUES (?1, ?2, ?3, ?4)",
+            params![note_id, account.as_slice(), code, role],
+        )?;
+        Ok(())
+    }
+
+    /// People this note is shared with: `(account, share code, role)`.
+    pub fn members_with_roles(&self, note_id: &str) -> Result<Vec<([u8; 16], String, String)>> {
+        let mut st = self.conn.prepare(
+            "SELECT account, code, role FROM note_members WHERE note_id = ?1 ORDER BY code",
+        )?;
+        let rows = st.query_map([note_id], |r| {
+            Ok((
+                r.get::<_, Vec<u8>>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (a, c, role) = row?;
+            if let Some(a) = id16(Some(a)) {
+                out.push((a, c, role));
+            }
+        }
+        Ok(out)
+    }
+
+    // ---------------------------------------------------------------- contacts
+
+    /// Remembers a person the first time we deal with them. Returns `true`
+    /// if they were new.
+    pub fn remember_contact(&self, account: &[u8; 16], code: &str, now: i64) -> Result<bool> {
+        let n = self.conn.execute(
+            "INSERT OR IGNORE INTO contacts (account, code, first_seen) VALUES (?1, ?2, ?3)",
+            params![account.as_slice(), code, now],
+        )?;
+        Ok(n == 1)
+    }
+
+    /// `(code, first seen, verified)` for a known person.
+    pub fn contact(&self, account: &[u8; 16]) -> Result<Option<(String, i64, bool)>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT code, first_seen, verified FROM contacts WHERE account = ?1",
+                [account.as_slice()],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?)
+    }
+
+    /// Every known person: `(account, code, first seen, verified)`.
+    pub fn contacts(&self) -> Result<Vec<ContactRow>> {
+        let mut st = self.conn.prepare(
+            "SELECT account, code, first_seen, verified FROM contacts ORDER BY first_seen",
+        )?;
+        let rows = st.query_map([], |r| {
+            Ok((
+                r.get::<_, Vec<u8>>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, i64>(2)?,
+                r.get::<_, bool>(3)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (a, c, f, v) = row?;
+            if let Some(a) = id16(Some(a)) {
+                out.push((a, c, f, v));
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn set_contact_verified(&self, account: &[u8; 16], verified: bool) -> Result<()> {
+        let n = self.conn.execute(
+            "UPDATE contacts SET verified = ?2 WHERE account = ?1",
+            params![account.as_slice(), verified],
+        )?;
+        if n == 0 {
+            return Err(StoreError::NotFound("contact".into()));
+        }
+        Ok(())
+    }
+
+    // ------------------------------------------------------------- share seen
+
+    /// Records that an invite was answered. Returns `false` if it was seen
+    /// before (a replay).
+    pub fn mark_share_seen(&self, envelope_id: &[u8], now: i64) -> Result<bool> {
+        let n = self.conn.execute(
+            "INSERT OR IGNORE INTO share_seen (envelope_id, seen_at) VALUES (?1, ?2)",
+            params![envelope_id, now],
+        )?;
+        Ok(n == 1)
+    }
+
+    pub fn share_seen(&self, envelope_id: &[u8]) -> Result<bool> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT 1 FROM share_seen WHERE envelope_id = ?1",
+                [envelope_id],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some())
+    }
+
+    // ------------------------------------------------------------------ outbox
+
+    /// Queues a typed item (a key epoch) to push before the note's edits.
+    pub fn put_outbox(
+        &self,
+        id: &[u8; 16],
+        note_id: &str,
+        kind: i64,
+        data: &[u8],
+        now: i64,
+    ) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO outbox (id, note_id, kind, data, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![id.as_slice(), note_id, kind, data, now],
+        )?;
+        Ok(())
+    }
+
+    /// Queued items, oldest first: `(id, note, kind, data)`.
+    pub fn outbox(&self) -> Result<Vec<OutboxRow>> {
+        let mut st = self
+            .conn
+            .prepare("SELECT id, note_id, kind, data FROM outbox ORDER BY created_at, rowid")?;
+        let rows = st.query_map([], |r| {
+            Ok((
+                r.get::<_, Vec<u8>>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, i64>(2)?,
+                r.get::<_, Vec<u8>>(3)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (id, note, kind, data) = row?;
+            if let Ok(id) = <[u8; 16]>::try_from(id.as_slice()) {
+                out.push((id, note, kind, data));
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn drop_outbox(&self, id: &[u8; 16]) -> Result<()> {
+        self.conn
+            .execute("DELETE FROM outbox WHERE id = ?1", [id.as_slice()])?;
         Ok(())
     }
 

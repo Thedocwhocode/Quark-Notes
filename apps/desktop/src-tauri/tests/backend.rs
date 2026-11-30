@@ -35,8 +35,11 @@ fn vault_lifecycle_and_user_facing_errors() {
     b.unlock("senha bem longa").unwrap();
 
     b.lock();
+    // Swap the first word with a different one (a phrase can repeat a
+    // word, and swapping equal words would give the right phrase back).
     let mut wrong = words.clone();
-    wrong.swap(0, 1);
+    let other = (1..wrong.len()).find(|&i| wrong[i] != wrong[0]).unwrap();
+    wrong.swap(0, other);
     assert!(
         b.recover(&wrong.join(" "), "outra senha boa")
             .unwrap_err()

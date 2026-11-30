@@ -5,6 +5,7 @@ import {
   Alert,
   Box,
   Button,
+  Chip,
   Dialog,
   DialogActions,
   DialogContent,
@@ -26,7 +27,12 @@ export interface InboxDialogProps {
   onAnswered: (acceptedNote: string | null) => void;
 }
 
-export function InboxDialog({ open, shares, onClose, onAnswered }: InboxDialogProps) {
+export function InboxDialog({
+  open,
+  shares,
+  onClose,
+  onAnswered,
+}: InboxDialogProps) {
   const api = useApi();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -52,23 +58,80 @@ export function InboxDialog({ open, shares, onClose, onAnswered }: InboxDialogPr
       <DialogTitle>Compartilhados com você</DialogTitle>
       <DialogContent>
         <Typography sx={{ fontSize: 14, color: "text.secondary", mb: 1 }}>
-          Antes de aceitar, confira com a pessoa se a impressão digital é a dela.
+          Antes de aceitar, confira com a pessoa se a impressão digital é a
+          dela.
         </Typography>
         {shares.length === 0 ? (
-          <Typography sx={{ fontSize: 14, py: 2 }}>Nenhum convite pendente.</Typography>
+          <Typography sx={{ fontSize: 14, py: 2 }}>
+            Nenhum convite pendente.
+          </Typography>
         ) : (
           <List>
             {shares.map((s) => (
-              <ListItem key={s.id} divider sx={{ gap: 1, alignItems: "flex-start" }}>
+              <ListItem
+                key={s.id}
+                divider
+                sx={{ gap: 1, alignItems: "flex-start" }}
+              >
                 <ListItemText
                   primary={`${s.title || "Sem título"}${s.kind === "canvas" ? " (quadro)" : ""}`}
-                  secondary={`De: impressão digital ${s.from_fingerprint}`}
+                  secondary={
+                    <Box
+                      component="span"
+                      sx={{
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: 0.5,
+                        mt: 0.5,
+                      }}
+                    >
+                      <span>De: impressão digital {s.from_fingerprint}</span>
+                      <Box
+                        component="span"
+                        sx={{ display: "flex", gap: 0.5, flexWrap: "wrap" }}
+                      >
+                        <Chip
+                          size="small"
+                          variant="outlined"
+                          label={
+                            s.role === "reader" ? "Só leitura" : "Pode editar"
+                          }
+                        />
+                        {s.verified_sender ? (
+                          <Chip
+                            size="small"
+                            color="success"
+                            label="Pessoa verificada"
+                          />
+                        ) : s.known_sender ? (
+                          <Chip size="small" label="Já conhecida" />
+                        ) : (
+                          <Chip
+                            size="small"
+                            color="warning"
+                            label="Pessoa nova: confira a impressão digital"
+                          />
+                        )}
+                      </Box>
+                    </Box>
+                  }
+                  slotProps={{ secondary: { component: "div" } }}
                 />
                 <Box sx={{ display: "flex", gap: 1, flexShrink: 0 }}>
-                  <Button size="small" color="inherit" disabled={busy} onClick={() => answer(s, false)}>
+                  <Button
+                    size="small"
+                    color="inherit"
+                    disabled={busy}
+                    onClick={() => answer(s, false)}
+                  >
                     Recusar
                   </Button>
-                  <Button size="small" variant="contained" disabled={busy} onClick={() => answer(s, true)}>
+                  <Button
+                    size="small"
+                    variant="contained"
+                    disabled={busy}
+                    onClick={() => answer(s, true)}
+                  >
                     Aceitar
                   </Button>
                 </Box>
