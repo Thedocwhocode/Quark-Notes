@@ -187,6 +187,12 @@ v0.1 留下了一份坦诚的“以后再做”清单。这个版本几乎全部
 
 这是一份简短的记录，列出每个版本发布后修复或调整的内容，方便想了解变化又不想翻阅 pull request 的人。每项修复都配有一个测试，没有这项修复时该测试就会失败。
 
+### 下一个版本
+
+**调整**
+
+- 给参与开发的人准备的设计指南：[Material 3 Expressive](.claude/skills/material-expressive-skill/SKILL.md) skill（MIT 许可证）放在 `.claude/skills/` 中。当工作涉及界面时，Claude Code 会自动加载它，它为颜色、字体、形状、动效、状态和无障碍提供指导。由于本应用使用 MUI 9，它通过主题来落实，不更换组件库（[来源与用法](.claude/skills/material-expressive-skill/ORIGEM.md)，葡萄牙语）。
+
 ### v0.3.0 按语义搜索
 
 **调整**
@@ -540,6 +546,7 @@ QUARK_NOTES_DIR=/tmp/qn-demo/ana pnpm --filter @quark/desktop tauri dev
 | [`SECURITY.md`](SECURITY.md)（葡萄牙语） | 如何私下报告安全漏洞，而不是公开提 issue |
 | [`SUPPORT.md`](SUPPORT.md)（葡萄牙语） | 去哪里寻求帮助，以及绝对不要发送什么（密码、恢复短语） |
 | [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md)（葡萄牙语） | 我们在 issue 和 pull request 中如何相处 |
+| [`.claude/skills/`](.claude/skills/) | 给 AI 智能体用的 skill，例如 Material 3 Expressive 设计指南 |
 | [`CHANGELOG.md`](CHANGELOG.md) | 版本索引；详情见[各版本的缺陷修复与调整](#各版本的缺陷修复与调整) |
 
 Issue 通过表单提交（缺陷或改进），每个 pull request 都附带一份检查清单，涵盖关卡、测试和 README 条目。

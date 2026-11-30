@@ -210,6 +210,12 @@ A short record of what was fixed or adjusted after each version, for
 anyone who needs to know what changed without reading the pull requests. Every fix has a
 test that fails without it.
 
+### Next version
+
+**Adjustments**
+
+- Design guide for people working on the app: the [Material 3 Expressive](.claude/skills/material-expressive-skill/SKILL.md) skill (MIT license) lives in `.claude/skills/`. Claude Code loads it on its own when the work touches the interface, and it guides color, typography, shape, motion, states and accessibility. Since the app uses MUI 9, it comes in through the theme, without switching libraries ([source and usage](.claude/skills/material-expressive-skill/ORIGEM.md), in Portuguese).
+
 ### v0.3.0: search by meaning
 
 **Adjustments**
@@ -605,6 +611,7 @@ GitHub shows the links in the issues tab and the security tab.
 | [`SECURITY.md`](SECURITY.md) (in Portuguese) | How to report a security flaw privately, without a public issue |
 | [`SUPPORT.md`](SUPPORT.md) (in Portuguese) | Where to ask for help and what never to send (password, recovery phrase) |
 | [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) (in Portuguese) | How we treat each other in issues and pull requests |
+| [`.claude/skills/`](.claude/skills/) | Skills for AI agents, such as the Material 3 Expressive design guide |
 | [`CHANGELOG.md`](CHANGELOG.md) | Index of versions; the details are in [Bugs and adjustments by version](#bugs-and-adjustments-by-version) |
 
 Issues are opened through forms (bug or improvement), and every pull request comes with a

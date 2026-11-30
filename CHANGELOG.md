@@ -7,6 +7,12 @@ Este arquivo é o índice. O detalhe de cada correção, em linguagem simples e 
 motivo, fica na seção [Bugs e ajustes das versões](README.md#bugs-e-ajustes-das-versões)
 do README.
 
+## [Não lançado]
+
+### Adicionado
+
+- Skill Material 3 Expressive em `.claude/skills/material-expressive-skill/` (MIT, cópia do commit ed134a1 de asimawdah/material-expressive-skill), como guia de design da interface.
+
 ## [v0.3.0] - 2026-11-30
 
 ### Adicionado
