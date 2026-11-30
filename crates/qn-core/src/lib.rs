@@ -7,12 +7,18 @@
 
 mod doc;
 mod error;
+mod manifest;
+mod sync;
 mod workspace;
 
 pub use doc::{NoteDoc, TextEdit};
 pub use error::{CoreError, Result};
 pub use qn_crypto::{KdfParams, PublicIdentity, RecoveryPhrase};
 pub use qn_store::{Folder, NoteKind};
+pub use qn_sync_proto as proto;
+pub use sync::{
+    IncomingShare, Member, SyncChanges, SyncConfig, SyncSession, parse_share_code, share_code,
+};
 pub use workspace::{NoteContent, NoteSummary, SearchHit, Workspace};
 
 pub(crate) fn now_ms() -> i64 {

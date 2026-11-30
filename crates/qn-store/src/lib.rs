@@ -23,6 +23,8 @@ pub enum StoreError {
     Sql(#[from] rusqlite::Error),
     #[error("not found: {0}")]
     NotFound(String),
+    #[error("no randomness available: {0}")]
+    Random(String),
 }
 
 pub type Result<T> = std::result::Result<T, StoreError>;
@@ -77,6 +79,25 @@ pub struct UpdateRow {
     pub seq: i64,
     pub data: Vec<u8>,
     pub synced: bool,
+    /// Random id used to recognise a retried push. Updates written before
+    /// sync existed have none until [`Store::ensure_update_id`] gives one.
+    pub update_id: Option<[u8; 16]>,
+}
+
+/// A share someone sent to this account, waiting for an answer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IncomingShare {
+    pub id: u64,
+    pub sender: [u8; 16],
+    pub payload: Vec<u8>,
+    pub received_at: i64,
+    /// `Some("accept")` or `Some("decline")` once answered; the row goes
+    /// away after the server has been told.
+    pub answer: Option<String>,
+}
+
+fn id16(v: Option<Vec<u8>>) -> Option<[u8; 16]> {
+    v.and_then(|v| v.try_into().ok())
 }
 
 pub struct Store {
@@ -278,45 +299,102 @@ impl Store {
 
     // ------------------------------------------------------- CRDT updates/snapshot
 
-    /// Appends a CRDT update and returns its sequence number.
-    pub fn append_update(&self, note_id: &str, data: &[u8], synced: bool) -> Result<i64> {
-        self.conn.execute(
-            "INSERT INTO note_updates (note_id, data, synced) VALUES (?1, ?2, ?3)",
-            params![note_id, data, synced],
+    /// Appends a CRDT update and returns its sequence number. A random
+    /// update id is generated unless one is given (a received update keeps
+    /// the id it travelled with). Returns `None` if an update with that id
+    /// is already stored.
+    pub fn append_update(
+        &self,
+        note_id: &str,
+        data: &[u8],
+        synced: bool,
+        update_id: Option<[u8; 16]>,
+    ) -> Result<Option<i64>> {
+        let id = match update_id {
+            Some(id) => id,
+            None => {
+                qn_crypto::random_bytes::<16>().map_err(|e| StoreError::Random(e.to_string()))?
+            }
+        };
+        let n = self.conn.execute(
+            "INSERT OR IGNORE INTO note_updates (note_id, data, synced, update_id) VALUES (?1, ?2, ?3, ?4)",
+            params![note_id, data, synced, id.as_slice()],
         )?;
-        Ok(self.conn.last_insert_rowid())
+        Ok((n == 1).then(|| self.conn.last_insert_rowid()))
     }
 
     pub fn updates(&self, note_id: &str) -> Result<Vec<UpdateRow>> {
         let mut st = self.conn.prepare(
-            "SELECT seq, data, synced FROM note_updates WHERE note_id = ?1 ORDER BY seq",
+            "SELECT seq, data, synced, update_id FROM note_updates WHERE note_id = ?1 ORDER BY seq",
         )?;
         let rows = st.query_map([note_id], |r| {
             Ok(UpdateRow {
                 seq: r.get(0)?,
                 data: r.get(1)?,
                 synced: r.get(2)?,
+                update_id: id16(r.get(3)?),
             })
         })?;
         Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
 
-    /// Updates not yet pushed to the server, across all notes.
-    pub fn unsynced(&self) -> Result<Vec<(String, UpdateRow)>> {
+    /// Updates not yet pushed to the server, across all notes, oldest first.
+    pub fn unsynced(&self, limit: u32) -> Result<Vec<(String, UpdateRow)>> {
         let mut st = self.conn.prepare(
-            "SELECT note_id, seq, data, synced FROM note_updates WHERE synced = 0 ORDER BY seq",
+            "SELECT note_id, seq, data, update_id FROM note_updates WHERE synced = 0 ORDER BY seq LIMIT ?1",
         )?;
-        let rows = st.query_map([], |r| {
+        let rows = st.query_map([limit], |r| {
             Ok((
                 r.get(0)?,
                 UpdateRow {
                     seq: r.get(1)?,
                     data: r.get(2)?,
                     synced: false,
+                    update_id: id16(r.get(3)?),
                 },
             ))
         })?;
         Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    /// Gives an old update (from before sync) its id, once.
+    pub fn ensure_update_id(&self, seq: i64) -> Result<[u8; 16]> {
+        let current: Option<Vec<u8>> = self.conn.query_row(
+            "SELECT update_id FROM note_updates WHERE seq = ?1",
+            [seq],
+            |r| r.get(0),
+        )?;
+        if let Some(id) = id16(current) {
+            return Ok(id);
+        }
+        let id = qn_crypto::random_bytes::<16>().map_err(|e| StoreError::Random(e.to_string()))?;
+        self.conn.execute(
+            "UPDATE note_updates SET update_id = ?2 WHERE seq = ?1",
+            params![seq, id.as_slice()],
+        )?;
+        Ok(id)
+    }
+
+    /// Marks the update with this id as on the server (note or manifest).
+    pub fn mark_pushed(&self, update_id: &[u8; 16]) -> Result<()> {
+        self.conn.execute(
+            "UPDATE note_updates SET synced = 1 WHERE update_id = ?1",
+            [update_id.as_slice()],
+        )?;
+        self.conn.execute(
+            "UPDATE manifest_updates SET synced = 1 WHERE update_id = ?1",
+            [update_id.as_slice()],
+        )?;
+        Ok(())
+    }
+
+    /// Marks every local change as synced (used when sync is off and the
+    /// log is folded into a snapshot).
+    pub fn mark_all_synced(&self) -> Result<()> {
+        self.conn.execute_batch(
+            "UPDATE note_updates SET synced = 1; UPDATE manifest_updates SET synced = 1;",
+        )?;
+        Ok(())
     }
 
     pub fn mark_synced(&self, seqs: &[i64]) -> Result<()> {
@@ -326,6 +404,216 @@ impl Store {
         for s in seqs {
             st.execute([s])?;
         }
+        Ok(())
+    }
+
+    // --------------------------------------------------------------- manifest
+
+    /// Appends a manifest update. Returns `false` if that id is stored already.
+    pub fn append_manifest_update(
+        &self,
+        data: &[u8],
+        synced: bool,
+        update_id: &[u8; 16],
+    ) -> Result<bool> {
+        let n = self.conn.execute(
+            "INSERT OR IGNORE INTO manifest_updates (data, synced, update_id) VALUES (?1, ?2, ?3)",
+            params![data, synced, update_id.as_slice()],
+        )?;
+        Ok(n == 1)
+    }
+
+    pub fn manifest_updates(&self) -> Result<Vec<UpdateRow>> {
+        let mut st = self
+            .conn
+            .prepare("SELECT seq, data, synced, update_id FROM manifest_updates ORDER BY seq")?;
+        let rows = st.query_map([], |r| {
+            Ok(UpdateRow {
+                seq: r.get(0)?,
+                data: r.get(1)?,
+                synced: r.get(2)?,
+                update_id: id16(r.get(3)?),
+            })
+        })?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    pub fn unsynced_manifest(&self, limit: u32) -> Result<Vec<UpdateRow>> {
+        Ok(self
+            .manifest_updates()?
+            .into_iter()
+            .filter(|u| !u.synced)
+            .take(limit as usize)
+            .collect())
+    }
+
+    /// Stores a manifest snapshot and drops the synced updates it covers.
+    pub fn compact_manifest(&self, snapshot: &[u8], up_to_seq: i64) -> Result<()> {
+        self.set_meta("manifest_snapshot", snapshot)?;
+        self.conn.execute(
+            "DELETE FROM manifest_updates WHERE seq <= ?1 AND synced = 1",
+            [up_to_seq],
+        )?;
+        Ok(())
+    }
+
+    // ------------------------------------------------------------ sync state
+
+    pub fn cursor(&self, doc: &[u8; 16]) -> Result<u64> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT cursor FROM sync_cursors WHERE doc = ?1",
+                [doc.as_slice()],
+                |r| r.get::<_, i64>(0),
+            )
+            .optional()?
+            .unwrap_or(0) as u64)
+    }
+
+    /// Raises the cursor (never lowers it).
+    pub fn advance_cursor(&self, doc: &[u8; 16], seq: u64) -> Result<()> {
+        if seq > self.cursor(doc)? {
+            self.conn.execute(
+                "INSERT INTO sync_cursors (doc, cursor) VALUES (?1, ?2)
+                 ON CONFLICT(doc) DO UPDATE SET cursor = ?2",
+                params![doc.as_slice(), seq as i64],
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Notes owned by another account, with that account's id.
+    pub fn shared_notes(&self) -> Result<Vec<(String, [u8; 16])>> {
+        let mut st = self
+            .conn
+            .prepare("SELECT note_id, owner FROM shared_notes")?;
+        let rows = st.query_map([], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (id, owner) = row?;
+            if let Some(o) = id16(Some(owner)) {
+                out.push((id, o));
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn note_owner(&self, note_id: &str) -> Result<Option<[u8; 16]>> {
+        Ok(id16(
+            self.conn
+                .query_row(
+                    "SELECT owner FROM shared_notes WHERE note_id = ?1",
+                    [note_id],
+                    |r| r.get(0),
+                )
+                .optional()?,
+        ))
+    }
+
+    pub fn set_note_owner(&self, note_id: &str, owner: &[u8; 16]) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO shared_notes (note_id, owner) VALUES (?1, ?2)",
+            params![note_id, owner.as_slice()],
+        )?;
+        Ok(())
+    }
+
+    pub fn add_member(&self, note_id: &str, account: &[u8; 16], code: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO note_members (note_id, account, code) VALUES (?1, ?2, ?3)",
+            params![note_id, account.as_slice(), code],
+        )?;
+        Ok(())
+    }
+
+    pub fn remove_member(&self, note_id: &str, account: &[u8; 16]) -> Result<()> {
+        self.conn.execute(
+            "DELETE FROM note_members WHERE note_id = ?1 AND account = ?2",
+            params![note_id, account.as_slice()],
+        )?;
+        Ok(())
+    }
+
+    /// People this note is shared with: `(account, share code)`.
+    pub fn members(&self, note_id: &str) -> Result<Vec<([u8; 16], String)>> {
+        let mut st = self
+            .conn
+            .prepare("SELECT account, code FROM note_members WHERE note_id = ?1 ORDER BY code")?;
+        let rows = st.query_map([note_id], |r| {
+            Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, String>(1)?))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (a, c) = row?;
+            if let Some(a) = id16(Some(a)) {
+                out.push((a, c));
+            }
+        }
+        Ok(out)
+    }
+
+    /// Stores a share from the server's inbox. Returns `false` if this id
+    /// is known already (the server re-sends until it gets an answer).
+    pub fn put_incoming_share(
+        &self,
+        id: u64,
+        sender: &[u8; 16],
+        payload: &[u8],
+        now: i64,
+    ) -> Result<bool> {
+        let n = self.conn.execute(
+            "INSERT OR IGNORE INTO incoming_shares (id, sender, payload, received_at) VALUES (?1, ?2, ?3, ?4)",
+            params![id as i64, sender.as_slice(), payload, now],
+        )?;
+        Ok(n == 1)
+    }
+
+    pub fn incoming_shares(&self) -> Result<Vec<IncomingShare>> {
+        let mut st = self.conn.prepare(
+            "SELECT id, sender, payload, received_at, answer FROM incoming_shares ORDER BY id",
+        )?;
+        let rows = st.query_map([], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, Vec<u8>>(1)?,
+                r.get::<_, Vec<u8>>(2)?,
+                r.get::<_, i64>(3)?,
+                r.get::<_, Option<String>>(4)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (id, sender, payload, received_at, answer) = row?;
+            if let Some(sender) = id16(Some(sender)) {
+                out.push(IncomingShare {
+                    id: id as u64,
+                    sender,
+                    payload,
+                    received_at,
+                    answer,
+                });
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn answer_incoming_share(&self, id: u64, answer: &str) -> Result<()> {
+        let n = self.conn.execute(
+            "UPDATE incoming_shares SET answer = ?2 WHERE id = ?1",
+            params![id as i64, answer],
+        )?;
+        if n == 0 {
+            return Err(StoreError::NotFound(format!("share {id}")));
+        }
+        Ok(())
+    }
+
+    pub fn drop_incoming_share(&self, id: u64) -> Result<()> {
+        self.conn
+            .execute("DELETE FROM incoming_shares WHERE id = ?1", [id as i64])?;
         Ok(())
     }
 
@@ -402,6 +690,29 @@ impl Store {
             params![key, value],
         )?;
         Ok(())
+    }
+
+    pub fn delete_meta(&self, key: &str) -> Result<()> {
+        self.conn
+            .execute("DELETE FROM meta WHERE key = ?1", [key])?;
+        Ok(())
+    }
+
+    /// Forgets everything tied to one sync server (cursors, its name, what
+    /// was uploaded), for when the vault moves to another server.
+    pub fn clear_sync_state(&self) -> Result<()> {
+        self.conn.execute_batch(
+            "DELETE FROM sync_cursors;
+             DELETE FROM meta WHERE key IN ('sync_server_name', 'header_uploaded');",
+        )?;
+        Ok(())
+    }
+
+    /// Every note id, trashed ones included.
+    pub fn all_note_ids(&self) -> Result<Vec<String>> {
+        let mut st = self.conn.prepare("SELECT id FROM notes ORDER BY id")?;
+        let rows = st.query_map([], |r| r.get(0))?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
 
     pub fn meta(&self, key: &str) -> Result<Option<Vec<u8>>> {

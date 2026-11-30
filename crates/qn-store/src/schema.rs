@@ -41,6 +41,35 @@ const MIGRATIONS: &[&str] = &[
     );
     CREATE VIRTUAL TABLE notes_fts USING fts5(note_id UNINDEXED, title, body, tokenize = 'unicode61 remove_diacritics 2');
     CREATE TABLE meta (key TEXT PRIMARY KEY, value BLOB NOT NULL);",
+    // 2: sync. Every stored CRDT update gets a random id so a retried push
+    // is recognised by the server; the manifest (the encrypted list of
+    // folders and notes) gets its own update log.
+    "ALTER TABLE note_updates ADD COLUMN update_id BLOB;
+    CREATE UNIQUE INDEX updates_by_id ON note_updates(update_id);
+    CREATE TABLE manifest_updates (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        data BLOB NOT NULL,
+        synced INTEGER NOT NULL DEFAULT 0,
+        update_id BLOB NOT NULL UNIQUE
+    );
+    CREATE TABLE sync_cursors (doc BLOB PRIMARY KEY, cursor INTEGER NOT NULL);
+    CREATE TABLE shared_notes (
+        note_id TEXT PRIMARY KEY REFERENCES notes(id) ON DELETE CASCADE,
+        owner BLOB NOT NULL
+    );
+    CREATE TABLE note_members (
+        note_id TEXT NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
+        account BLOB NOT NULL,
+        code TEXT NOT NULL,
+        PRIMARY KEY (note_id, account)
+    );
+    CREATE TABLE incoming_shares (
+        id INTEGER PRIMARY KEY,
+        sender BLOB NOT NULL,
+        payload BLOB NOT NULL,
+        received_at INTEGER NOT NULL,
+        answer TEXT
+    );",
 ];
 
 pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {

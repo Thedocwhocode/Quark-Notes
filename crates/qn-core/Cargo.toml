@@ -9,6 +9,9 @@ publish.workspace = true
 [dependencies]
 qn-crypto.workspace = true
 qn-store = { path = "../qn-store" }
+qn-sync-proto = { path = "../qn-sync-proto" }
+serde_bytes = "0.11.19"
+base64.workspace = true
 loro.workspace = true
 serde.workspace = true
 serde_json.workspace = true

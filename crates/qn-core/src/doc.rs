@@ -139,6 +139,11 @@ impl NoteDoc {
         Ok(())
     }
 
+    /// The whole history as one update (what a fresh server needs).
+    pub fn export_all(&self) -> Result<Vec<u8>> {
+        self.updates_since(&VersionVector::default())
+    }
+
     pub fn snapshot(&self) -> Result<Vec<u8>> {
         self.doc.export(ExportMode::Snapshot).map_err(crdt)
     }

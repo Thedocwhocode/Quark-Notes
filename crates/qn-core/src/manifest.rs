@@ -1,0 +1,425 @@
+//! The manifest: one encrypted Loro document per account that lists its
+//! folders and notes (with each note's wrapped key). It is the table of
+//! contents a new device downloads to rebuild the vault, and how folder
+//! moves, pins and trash travel between devices.
+//!
+//! Each folder and note is a nested map, one field per property, so two
+//! devices that change different properties of the same note at the same
+//! time (one pins it, the other moves it) both keep their change. Only
+//! edits to the same property resolve by last writer.
+
+use loro::{LoroDoc, LoroMap, LoroValue, ValueOrContainer, VersionVector};
+
+use crate::{CoreError, Result};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ManifestFolder {
+    pub id: String,
+    pub name: String,
+    pub parent: Option<String>,
+    pub sort: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ManifestNote {
+    pub id: String,
+    /// `"doc"` or `"canvas"`.
+    pub kind: String,
+    pub folder: Option<String>,
+    pub pinned: bool,
+    pub trashed: Option<i64>,
+    pub created: i64,
+    /// The note key wrapped under the Master Key (JSON), latest version.
+    pub key: String,
+    /// The owning account (hex) for notes shared with us; `None` for ours.
+    pub owner: Option<String>,
+}
+
+pub struct Manifest {
+    doc: LoroDoc,
+}
+
+fn crdt(e: impl std::fmt::Display) -> CoreError {
+    CoreError::Crdt(e.to_string())
+}
+
+fn opt_str(v: &Option<String>) -> LoroValue {
+    match v {
+        Some(s) => LoroValue::from(s.as_str()),
+        None => LoroValue::Null,
+    }
+}
+
+fn opt_i64(v: Option<i64>) -> LoroValue {
+    match v {
+        Some(n) => LoroValue::from(n),
+        None => LoroValue::Null,
+    }
+}
+
+/// Writes `value` under `key` only if it differs, so an unchanged field
+/// does not overwrite a concurrent change from another device. A missing
+/// field already reads as null, so null is never written to an empty slot.
+fn set(map: &LoroMap, key: &str, value: LoroValue) -> Result<()> {
+    let current = match map.get(key) {
+        Some(ValueOrContainer::Value(v)) => v,
+        _ => LoroValue::Null,
+    };
+    if current != value {
+        map.insert(key, value).map_err(crdt)?;
+    }
+    Ok(())
+}
+
+type Fields = std::collections::HashMap<String, LoroValue>;
+
+fn field_str(f: &Fields, k: &str) -> Option<String> {
+    match f.get(k) {
+        Some(LoroValue::String(s)) => Some(s.to_string()),
+        _ => None,
+    }
+}
+
+fn field_i64(f: &Fields, k: &str) -> Option<i64> {
+    match f.get(k) {
+        Some(LoroValue::I64(n)) => Some(*n),
+        Some(LoroValue::Double(d)) => Some(*d as i64),
+        _ => None,
+    }
+}
+
+fn field_bool(f: &Fields, k: &str) -> bool {
+    matches!(f.get(k), Some(LoroValue::Bool(true)))
+}
+
+/// The entries of a root map whose values are maps, as `(key, fields)`.
+fn entries(root: LoroValue) -> Vec<(String, Fields)> {
+    let mut out = Vec::new();
+    if let LoroValue::Map(m) = root {
+        for (k, v) in m.iter() {
+            if let LoroValue::Map(fields) = v {
+                let f: Fields = fields
+                    .iter()
+                    .map(|(k, v)| (k.to_string(), v.clone()))
+                    .collect();
+                out.push((k.to_string(), f));
+            }
+        }
+    }
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out
+}
+
+impl Manifest {
+    pub fn load(peer: u64, snapshot: Option<&[u8]>, updates: &[Vec<u8>]) -> Result<Self> {
+        let doc = LoroDoc::new();
+        doc.set_peer_id(peer).map_err(crdt)?;
+        if let Some(s) = snapshot {
+            doc.import(s).map_err(crdt)?;
+        }
+        if !updates.is_empty() {
+            doc.import_batch(updates).map_err(crdt)?;
+        }
+        Ok(Self { doc })
+    }
+
+    fn version(&self) -> VersionVector {
+        self.doc.oplog_vv()
+    }
+
+    /// Runs several writes as one change and returns the update they made.
+    pub fn change(&self, f: impl FnOnce(&Self) -> Result<()>) -> Result<Option<Vec<u8>>> {
+        let before = self.version();
+        f(self)?;
+        self.doc.commit();
+        if self.version() == before {
+            return Ok(None);
+        }
+        self.doc
+            .export(loro::ExportMode::updates(&before))
+            .map(Some)
+            .map_err(crdt)
+    }
+
+    pub fn put_folder(&self, f: &ManifestFolder) -> Result<()> {
+        let m = self
+            .doc
+            .get_map("folders")
+            .ensure_mergeable_map(&f.id)
+            .map_err(crdt)?;
+        set(&m, "name", LoroValue::from(f.name.as_str()))?;
+        set(&m, "parent", opt_str(&f.parent))?;
+        set(&m, "sort", LoroValue::from(f.sort))
+    }
+
+    pub fn remove_folder(&self, id: &str) -> Result<()> {
+        let folders = self.doc.get_map("folders");
+        if folders.get(id).is_some() {
+            folders.delete(id).map_err(crdt)?;
+        }
+        Ok(())
+    }
+
+    pub fn put_note(&self, n: &ManifestNote) -> Result<()> {
+        let m = self
+            .doc
+            .get_map("notes")
+            .ensure_mergeable_map(&n.id)
+            .map_err(crdt)?;
+        set(&m, "kind", LoroValue::from(n.kind.as_str()))?;
+        set(&m, "folder", opt_str(&n.folder))?;
+        set(&m, "pinned", LoroValue::from(n.pinned))?;
+        set(&m, "trashed", opt_i64(n.trashed))?;
+        set(&m, "created", LoroValue::from(n.created))?;
+        set(&m, "key", LoroValue::from(n.key.as_str()))?;
+        set(&m, "owner", opt_str(&n.owner))
+    }
+
+    pub fn remove_note(&self, id: &str) -> Result<()> {
+        let notes = self.doc.get_map("notes");
+        if notes.get(id).is_some() {
+            notes.delete(id).map_err(crdt)?;
+        }
+        Ok(())
+    }
+
+    #[cfg(test)]
+    pub fn has_note(&self, id: &str) -> bool {
+        self.doc.get_map("notes").get(id).is_some()
+    }
+
+    pub fn folders(&self) -> Vec<ManifestFolder> {
+        entries(self.doc.get_map("folders").get_deep_value())
+            .into_iter()
+            .filter_map(|(id, f)| {
+                Some(ManifestFolder {
+                    name: field_str(&f, "name")?,
+                    parent: field_str(&f, "parent"),
+                    sort: field_i64(&f, "sort").unwrap_or(0),
+                    id,
+                })
+            })
+            .collect()
+    }
+
+    /// Notes with every required field present. A half-written entry (a
+    /// concurrent delete raced a field edit) is skipped, never guessed at.
+    pub fn notes(&self) -> Vec<ManifestNote> {
+        entries(self.doc.get_map("notes").get_deep_value())
+            .into_iter()
+            .filter_map(|(id, f)| {
+                Some(ManifestNote {
+                    kind: field_str(&f, "kind")?,
+                    folder: field_str(&f, "folder"),
+                    pinned: field_bool(&f, "pinned"),
+                    trashed: field_i64(&f, "trashed"),
+                    created: field_i64(&f, "created").unwrap_or(0),
+                    key: field_str(&f, "key")?,
+                    owner: field_str(&f, "owner"),
+                    id,
+                })
+            })
+            .collect()
+    }
+
+    pub fn import(&self, update: &[u8]) -> Result<()> {
+        self.doc.import(update).map_err(crdt)?;
+        Ok(())
+    }
+
+    pub fn snapshot(&self) -> Result<Vec<u8>> {
+        self.doc.export(loro::ExportMode::Snapshot).map_err(crdt)
+    }
+
+    /// The whole history as one update (what a fresh server needs).
+    pub fn export_all(&self) -> Result<Vec<u8>> {
+        self.doc
+            .export(loro::ExportMode::updates(&VersionVector::default()))
+            .map_err(crdt)
+    }
+}
+
+/// Folder parents as the store can hold them: a parent that no longer
+/// exists becomes the root, and a cycle (two devices moved two folders into
+/// each other at the same time) is broken by sending the folder with the
+/// smallest id in the loop to the root. Every device reaches the same tree.
+pub(crate) fn sane_parents(folders: &[ManifestFolder]) -> Vec<(String, Option<String>)> {
+    use std::collections::{BTreeMap, BTreeSet};
+    let mut parent: BTreeMap<&str, Option<&str>> = folders
+        .iter()
+        .map(|f| (f.id.as_str(), f.parent.as_deref()))
+        .collect();
+    let ids: BTreeSet<&str> = parent.keys().copied().collect();
+    for p in parent.values_mut() {
+        if let Some(x) = p
+            && !ids.contains(x)
+        {
+            *p = None;
+        }
+    }
+    loop {
+        let mut broke = false;
+        for &start in &ids {
+            let mut path = vec![start];
+            let mut cur = parent[start];
+            while let Some(c) = cur {
+                if let Some(pos) = path.iter().position(|&x| x == c) {
+                    let cycle = &path[pos..];
+                    let smallest = *cycle.iter().min().expect("cycle is non-empty");
+                    parent.insert(smallest, None);
+                    broke = true;
+                    break;
+                }
+                path.push(c);
+                cur = parent[c];
+            }
+            if broke {
+                break;
+            }
+        }
+        if !broke {
+            break;
+        }
+    }
+    parent
+        .into_iter()
+        .map(|(k, v)| (k.to_owned(), v.map(str::to_owned)))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn folder(id: &str, parent: Option<&str>) -> ManifestFolder {
+        ManifestFolder {
+            id: id.into(),
+            name: id.to_uppercase(),
+            parent: parent.map(Into::into),
+            sort: 0,
+        }
+    }
+
+    fn note(id: &str) -> ManifestNote {
+        ManifestNote {
+            id: id.into(),
+            kind: "doc".into(),
+            folder: None,
+            pinned: false,
+            trashed: None,
+            created: 1,
+            key: "{}".into(),
+            owner: None,
+        }
+    }
+
+    #[test]
+    fn concurrent_edits_to_different_fields_both_survive() {
+        let a = Manifest::load(1, None, &[]).unwrap();
+        let base = a.change(|m| m.put_note(&note("n"))).unwrap().unwrap();
+        let b = Manifest::load(2, None, &[base]).unwrap();
+
+        let ua = a
+            .change(|m| {
+                m.put_note(&ManifestNote {
+                    pinned: true,
+                    ..note("n")
+                })
+            })
+            .unwrap()
+            .unwrap();
+        let ub = b
+            .change(|m| {
+                m.put_note(&ManifestNote {
+                    folder: Some("f".into()),
+                    ..note("n")
+                })
+            })
+            .unwrap()
+            .unwrap();
+        a.import(&ub).unwrap();
+        b.import(&ua).unwrap();
+        for m in [&a, &b] {
+            let n = &m.notes()[0];
+            assert!(n.pinned);
+            assert_eq!(n.folder.as_deref(), Some("f"));
+        }
+        // Writing the same values again records nothing.
+        assert!(a.change(|m| m.put_note(&a.notes()[0])).unwrap().is_none());
+    }
+
+    #[test]
+    fn removal_and_snapshot_round_trip() {
+        let a = Manifest::load(1, None, &[]).unwrap();
+        a.change(|m| {
+            m.put_folder(&folder("f", None))?;
+            m.put_note(&note("n"))?;
+            m.put_note(&note("gone"))
+        })
+        .unwrap();
+        a.change(|m| m.remove_note("gone")).unwrap();
+        let b = Manifest::load(3, Some(&a.snapshot().unwrap()), &[]).unwrap();
+        assert_eq!(b.folders(), vec![folder("f", None)]);
+        assert_eq!(b.notes(), vec![note("n")]);
+        assert!(!b.has_note("gone"));
+    }
+
+    #[test]
+    fn two_devices_creating_the_same_entry_merge_their_fields() {
+        let a = Manifest::load(1, None, &[]).unwrap();
+        let b = Manifest::load(2, None, &[]).unwrap();
+        let ua = a
+            .change(|m| {
+                m.put_note(&ManifestNote {
+                    pinned: true,
+                    ..note("n")
+                })
+            })
+            .unwrap()
+            .unwrap();
+        // B touches only one field of the same entry (a partial write, as a
+        // concurrent folder move would be). Mergeable child maps give both
+        // devices the same container, so A's fields are not replaced.
+        let ub = b
+            .change(|m| {
+                let e = m
+                    .doc
+                    .get_map("notes")
+                    .ensure_mergeable_map("n")
+                    .map_err(crdt)?;
+                set(&e, "folder", LoroValue::from("f"))
+            })
+            .unwrap()
+            .unwrap();
+        a.import(&ub).unwrap();
+        b.import(&ua).unwrap();
+        assert_eq!(a.notes(), b.notes());
+        let n = &a.notes()[0];
+        assert!(n.pinned);
+        assert_eq!(n.folder.as_deref(), Some("f"));
+        // Removing and re-adding still works.
+        a.change(|m| m.remove_note("n")).unwrap();
+        assert!(a.notes().is_empty());
+        a.change(|m| m.put_note(&note("n"))).unwrap();
+        assert_eq!(a.notes(), vec![note("n")]);
+    }
+
+    #[test]
+    fn dangling_parents_and_cycles_are_repaired_the_same_everywhere() {
+        let fs = vec![
+            folder("a", Some("b")),
+            folder("b", Some("a")),
+            folder("c", Some("missing")),
+            folder("d", Some("c")),
+        ];
+        let p = sane_parents(&fs);
+        let get = |id: &str| p.iter().find(|(k, _)| k == id).unwrap().1.clone();
+        assert_eq!(get("a"), None);
+        assert_eq!(get("b").as_deref(), Some("a"));
+        assert_eq!(get("c"), None);
+        assert_eq!(get("d").as_deref(), Some("c"));
+        let mut reversed = fs.clone();
+        reversed.reverse();
+        assert_eq!(sane_parents(&reversed), p);
+    }
+}

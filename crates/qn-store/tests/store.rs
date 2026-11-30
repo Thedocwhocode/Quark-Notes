@@ -96,8 +96,8 @@ fn deleting_a_folder_never_loses_notes() {
 fn compaction_keeps_unsynced_updates() {
     let s = mem();
     s.put_note(&note("n", None, 1)).unwrap();
-    let a = s.append_update("n", b"a", false).unwrap();
-    let b = s.append_update("n", b"b", false).unwrap();
+    let a = s.append_update("n", b"a", false, None).unwrap().unwrap();
+    let b = s.append_update("n", b"b", false, None).unwrap().unwrap();
     s.mark_synced(&[a]).unwrap();
     s.compact("n", b"snap", b).unwrap();
     assert_eq!(s.snapshot("n").unwrap().as_deref(), Some(&b"snap"[..]));
@@ -108,7 +108,113 @@ fn compaction_keeps_unsynced_updates() {
         .map(|u| u.data)
         .collect();
     assert_eq!(left, [b"b".to_vec()]);
-    assert_eq!(s.unsynced().unwrap().len(), 1);
+    assert_eq!(s.unsynced(100).unwrap().len(), 1);
+}
+
+#[test]
+fn received_updates_are_stored_once_and_pushes_are_marked_by_id() {
+    let s = mem();
+    s.put_note(&note("n", None, 1)).unwrap();
+    let id = [9u8; 16];
+    assert!(
+        s.append_update("n", b"x", true, Some(id))
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        s.append_update("n", b"x", true, Some(id))
+            .unwrap()
+            .is_none()
+    );
+    s.append_update("n", b"local", false, None).unwrap();
+    let pending = s.unsynced(100).unwrap();
+    assert_eq!(pending.len(), 1);
+    let local_id = pending[0].1.update_id.unwrap();
+    s.mark_pushed(&local_id).unwrap();
+    assert!(s.unsynced(100).unwrap().is_empty());
+
+    assert!(s.append_manifest_update(b"m1", false, &[1; 16]).unwrap());
+    assert!(!s.append_manifest_update(b"m1", false, &[1; 16]).unwrap());
+    assert_eq!(s.unsynced_manifest(10).unwrap().len(), 1);
+    s.mark_pushed(&[1; 16]).unwrap();
+    assert!(s.unsynced_manifest(10).unwrap().is_empty());
+    s.compact_manifest(b"snap", 99).unwrap();
+    assert!(s.manifest_updates().unwrap().is_empty());
+    assert_eq!(
+        s.meta("manifest_snapshot").unwrap().as_deref(),
+        Some(&b"snap"[..])
+    );
+}
+
+#[test]
+fn cursors_only_move_forward() {
+    let s = mem();
+    let doc = [3u8; 16];
+    assert_eq!(s.cursor(&doc).unwrap(), 0);
+    s.advance_cursor(&doc, 5).unwrap();
+    s.advance_cursor(&doc, 2).unwrap();
+    assert_eq!(s.cursor(&doc).unwrap(), 5);
+}
+
+#[test]
+fn shares_members_and_inbox() {
+    let s = mem();
+    s.put_note(&note("n", None, 1)).unwrap();
+    s.set_note_owner("n", &[4; 16]).unwrap();
+    assert_eq!(s.note_owner("n").unwrap(), Some([4; 16]));
+    assert_eq!(
+        s.shared_notes().unwrap(),
+        vec![("n".to_string(), [4u8; 16])]
+    );
+    s.add_member("n", &[5; 16], "qn1:abc").unwrap();
+    assert_eq!(
+        s.members("n").unwrap(),
+        vec![([5u8; 16], "qn1:abc".to_string())]
+    );
+    s.remove_member("n", &[5; 16]).unwrap();
+    assert!(s.members("n").unwrap().is_empty());
+
+    assert!(s.put_incoming_share(7, &[6; 16], b"sealed", 10).unwrap());
+    assert!(!s.put_incoming_share(7, &[6; 16], b"sealed", 11).unwrap());
+    s.answer_incoming_share(7, "accept").unwrap();
+    let inbox = s.incoming_shares().unwrap();
+    assert_eq!(inbox.len(), 1);
+    assert_eq!(inbox[0].answer.as_deref(), Some("accept"));
+    s.drop_incoming_share(7).unwrap();
+    assert!(s.incoming_shares().unwrap().is_empty());
+    assert!(s.answer_incoming_share(7, "decline").is_err());
+
+    // Purging a note drops what hangs off it.
+    s.purge_note("n").unwrap();
+    assert!(s.shared_notes().unwrap().is_empty());
+}
+
+#[test]
+fn version_one_databases_migrate() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("v1.db");
+    let key = Key32::random().unwrap();
+    {
+        // Build a v1 database by hand: schema 1 only, one old update.
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        let hex: String = key.expose().iter().map(|b| format!("{b:02x}")).collect();
+        conn.execute_batch(&format!("PRAGMA key = \"x'{hex}'\";"))
+            .unwrap();
+        conn.execute_batch(
+            "CREATE TABLE notes (id TEXT PRIMARY KEY, folder_id TEXT, kind TEXT NOT NULL DEFAULT 'doc', title TEXT NOT NULL DEFAULT '', excerpt TEXT NOT NULL DEFAULT '', pinned INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, trashed_at INTEGER, key_version INTEGER NOT NULL DEFAULT 1);
+             CREATE TABLE note_updates (seq INTEGER PRIMARY KEY AUTOINCREMENT, note_id TEXT NOT NULL, data BLOB NOT NULL, synced INTEGER NOT NULL DEFAULT 0);
+             INSERT INTO notes (id, created_at, updated_at) VALUES ('n', 1, 1);
+             INSERT INTO note_updates (note_id, data) VALUES ('n', x'01');
+             PRAGMA user_version = 1;",
+        )
+        .unwrap();
+    }
+    let s = Store::open(&path, &key).unwrap();
+    let pending = s.unsynced(10).unwrap();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].1.update_id, None);
+    let id = s.ensure_update_id(pending[0].1.seq).unwrap();
+    assert_eq!(s.ensure_update_id(pending[0].1.seq).unwrap(), id);
 }
 
 #[test]
