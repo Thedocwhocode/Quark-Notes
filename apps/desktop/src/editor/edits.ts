@@ -51,6 +51,11 @@ export class EditQueue {
     return this.pending.length;
   }
 
+  /** Nothing queued and nothing on its way to the store. */
+  get idle(): boolean {
+    return this.pending.length === 0 && this.running === null;
+  }
+
   private async drain(): Promise<void> {
     try {
       while (this.pending.length > 0) {
@@ -68,4 +73,36 @@ export class EditQueue {
       this.running = null;
     }
   }
+}
+
+/**
+ * The smallest single edit that turns `before` into `after`: the common
+ * start and end are kept, so the cursor and the undo history of untouched
+ * text survive a change that arrived from another device.
+ */
+export function minimalChange(before: string, after: string): TextEdit | null {
+  if (before === after) return null;
+  let start = 0;
+  const max = Math.min(before.length, after.length);
+  while (start < max && before.charCodeAt(start) === after.charCodeAt(start)) start++;
+  let endB = before.length;
+  let endA = after.length;
+  while (endB > start && endA > start && before.charCodeAt(endB - 1) === after.charCodeAt(endA - 1)) {
+    endB--;
+    endA--;
+  }
+  // Never split a surrogate pair.
+  if (start > 0 && isHigh(before.charCodeAt(start - 1))) start--;
+  if (endB < before.length && isLow(before.charCodeAt(endB))) {
+    endB++;
+    endA++;
+  }
+  return { from: start, to: endB, insert: after.slice(start, endA) };
+}
+
+function isHigh(c: number) {
+  return c >= 0xd800 && c <= 0xdbff;
+}
+function isLow(c: number) {
+  return c >= 0xdc00 && c <= 0xdfff;
 }

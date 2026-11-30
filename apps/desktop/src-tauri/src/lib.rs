@@ -2,20 +2,22 @@
 //! Blocking work (key derivation, SQLite, the engine) runs off the UI thread.
 
 pub mod backend;
+pub mod sync;
 
 use std::sync::Arc;
 
 use backend::{Backend, CanvasElement, CmdResult, FolderDto};
 use qn_core::{KdfParams, NoteContent, NoteSummary, SearchHit, TextEdit};
 use qn_engine_client::{EngineClient, FunctionInfo, Rendered};
-use tauri::{Manager, State};
+use sync::{IncomingShareDto, MemberDto, SyncInfo};
+use tauri::{Emitter, Manager, State};
 
 type B<'a> = State<'a, Arc<Backend>>;
 
 /// Runs `f` on the blocking pool with a clone of the backend.
 async fn blocking<T: Send + 'static>(
     b: &B<'_>,
-    f: impl FnOnce(&Backend) -> CmdResult<T> + Send + 'static,
+    f: impl FnOnce(&Arc<Backend>) -> CmdResult<T> + Send + 'static,
 ) -> CmdResult<T> {
     let backend = Arc::clone(b.inner());
     tauri::async_runtime::spawn_blocking(move || f(&backend))
@@ -150,6 +152,47 @@ async fn canvas_apply(
     blocking(&b, move |b| b.canvas_apply(&id, puts, removes)).await
 }
 #[tauri::command]
+async fn sync_info(b: B<'_>) -> CmdResult<SyncInfo> {
+    blocking(&b, |b| b.sync_info()).await
+}
+#[tauri::command]
+async fn sync_enable(b: B<'_>, server: String) -> CmdResult<SyncInfo> {
+    blocking(&b, move |b| b.sync_enable(&server)).await
+}
+#[tauri::command]
+async fn sync_disable(b: B<'_>) -> CmdResult<SyncInfo> {
+    blocking(&b, |b| b.sync_disable()).await
+}
+#[tauri::command]
+async fn note_share(b: B<'_>, id: String, code: String) -> CmdResult<Vec<MemberDto>> {
+    b.share_note(&id, &code).await
+}
+#[tauri::command]
+async fn note_unshare(b: B<'_>, id: String, code: String) -> CmdResult<Vec<MemberDto>> {
+    b.unshare_note(&id, &code).await
+}
+#[tauri::command]
+async fn note_members(b: B<'_>, id: String) -> CmdResult<Vec<MemberDto>> {
+    blocking(&b, move |b| b.members(&id)).await
+}
+#[tauri::command]
+async fn shares_incoming(b: B<'_>) -> CmdResult<Vec<IncomingShareDto>> {
+    blocking(&b, |b| b.incoming_shares()).await
+}
+#[tauri::command]
+async fn share_accept(b: B<'_>, id: u64) -> CmdResult<String> {
+    blocking(&b, move |b| b.accept_share(id)).await
+}
+#[tauri::command]
+async fn share_decline(b: B<'_>, id: u64) -> CmdResult<()> {
+    blocking(&b, move |b| b.decline_share(id)).await
+}
+#[tauri::command]
+async fn vault_link(b: B<'_>, server: String, phrase: String, password: String) -> CmdResult<()> {
+    let backend = Arc::clone(b.inner());
+    backend.link_device(&server, &phrase, &password).await
+}
+#[tauri::command]
 async fn engine_functions(b: B<'_>) -> CmdResult<Vec<FunctionInfo>> {
     blocking(&b, |b| b.functions()).await
 }
@@ -168,7 +211,12 @@ pub fn run() {
                 None => app.path().app_data_dir()?.join("vault"),
             };
             let engine = EngineClient::new(backend::engine_path());
-            app.manage(Arc::new(Backend::new(dir, engine, KdfParams::default())));
+            let backend = Arc::new(Backend::new(dir, engine, KdfParams::default()));
+            let handle = app.handle().clone();
+            backend.set_notifier(move |e| {
+                let _ = handle.emit("sync", e);
+            });
+            app.manage(backend);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -202,6 +250,16 @@ pub fn run() {
             canvas_apply,
             engine_functions,
             engine_render,
+            sync_info,
+            sync_enable,
+            sync_disable,
+            note_share,
+            note_unshare,
+            note_members,
+            shares_incoming,
+            share_accept,
+            share_decline,
+            vault_link,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Quark Notes");

@@ -50,7 +50,7 @@ export function passwordStrength(pw: string): number {
   return Math.round(s * 100);
 }
 
-export function CreateVault({ onDone }: { onDone: () => void }) {
+export function CreateVault({ onDone, onLink }: { onDone: () => void; onLink?: () => void }) {
   const api = useApi();
   const [pw, setPw] = useState("");
   const [pw2, setPw2] = useState("");
@@ -128,6 +128,11 @@ export function CreateVault({ onDone }: { onDone: () => void }) {
           <Button type="submit" variant="contained" size="large" disabled={!valid || busy}>
             {busy ? "Gerando chaves…" : "Criar cofre"}
           </Button>
+          {onLink && (
+            <Link component="button" type="button" onClick={onLink} sx={{ alignSelf: "center", fontSize: 14 }}>
+              Já uso o Quark Notes em outro aparelho
+            </Link>
+          )}
         </Stack>
       </form>
     </Shell>
@@ -206,6 +211,73 @@ export function Recover({ onDone, onCancel }: { onDone: () => void; onCancel: ()
           {error && <Alert severity="error">{error}</Alert>}
           <Button type="submit" variant="contained" size="large" disabled={count !== 24 || pw.length < MIN_PASSWORD || busy}>
             {busy ? "Recuperando…" : "Recuperar"}
+          </Button>
+          <Button onClick={onCancel}>Voltar</Button>
+        </Stack>
+      </form>
+    </Shell>
+  );
+}
+
+export function LinkDevice({ onDone, onCancel }: { onDone: () => void; onCancel: () => void }) {
+  const api = useApi();
+  const [server, setServer] = useState("");
+  const [phrase, setPhrase] = useState("");
+  const [pw, setPw] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const count = phrase.trim().split(/\s+/).filter(Boolean).length;
+  const serverOk = /^wss?:\/\/\S+$/.test(server.trim());
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      await api.vaultLink(server.trim(), phrase.trim().toLowerCase(), pw);
+      setPhrase("");
+      setPw("");
+      onDone();
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Shell
+      title="Usar um cofre que já existe"
+      subtitle="Traga suas notas de outro aparelho. Lá, a sincronização precisa estar ligada no mesmo servidor."
+    >
+      <form onSubmit={submit}>
+        <Stack spacing={2}>
+          <TextField
+            label="Endereço do servidor"
+            placeholder="wss://sync.exemplo.com/v1/sync"
+            autoFocus
+            value={server}
+            onChange={(e) => setServer(e.target.value)}
+          />
+          <TextField
+            label="24 palavras do cofre"
+            multiline
+            minRows={3}
+            value={phrase}
+            onChange={(e) => setPhrase(e.target.value)}
+            helperText={`${count} de 24`}
+            slotProps={{ htmlInput: { className: "qn-words", spellCheck: false } }}
+          />
+          <TextField
+            label="Senha para este aparelho"
+            type="password"
+            value={pw}
+            onChange={(e) => setPw(e.target.value)}
+            helperText={`Pelo menos ${MIN_PASSWORD} caracteres. Pode ser diferente da do outro aparelho.`}
+          />
+          {error && <Alert severity="error">{error}</Alert>}
+          <Button type="submit" variant="contained" size="large" disabled={!serverOk || count !== 24 || pw.length < MIN_PASSWORD || busy}>
+            {busy ? "Buscando o cofre…" : "Vincular este aparelho"}
           </Button>
           <Button onClick={onCancel}>Voltar</Button>
         </Stack>

@@ -3,7 +3,7 @@
 //! process; the web view only ever sees note text and summaries.
 
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use qn_core::{
     CoreError, KdfParams, NoteContent, NoteKind, NoteSummary, SearchHit, TextEdit, Workspace,
@@ -67,6 +67,7 @@ pub struct Backend {
     kdf: KdfParams,
     ws: Mutex<Option<Workspace>>,
     engine: EngineClient,
+    pub(crate) sync: Mutex<crate::sync::SyncState>,
 }
 
 impl Backend {
@@ -76,6 +77,7 @@ impl Backend {
             kdf,
             ws: Mutex::new(None),
             engine,
+            sync: Mutex::new(Default::default()),
         }
     }
 
@@ -83,16 +85,33 @@ impl Backend {
         &self.dir
     }
 
-    fn lock_ws(&self) -> std::sync::MutexGuard<'_, Option<Workspace>> {
+    pub(crate) fn kdf(&self) -> KdfParams {
+        self.kdf
+    }
+
+    pub(crate) fn lock_ws(&self) -> std::sync::MutexGuard<'_, Option<Workspace>> {
         // A panic while holding the lock leaves the data intact (each call is
         // its own transaction), so recover the guard instead of poisoning the app.
         self.ws.lock().unwrap_or_else(|p| p.into_inner())
     }
 
-    fn with<T>(&self, f: impl FnOnce(&mut Workspace) -> qn_core::Result<T>) -> CmdResult<T> {
+    pub(crate) fn with<T>(
+        &self,
+        f: impl FnOnce(&mut Workspace) -> qn_core::Result<T>,
+    ) -> CmdResult<T> {
         let mut guard = self.lock_ws();
         let ws = guard.as_mut().ok_or_else(|| LOCKED.to_string())?;
         f(ws).map_err(user_error)
+    }
+
+    /// Like `with`, for calls that change the vault: on success the sync
+    /// client is told to push.
+    fn change<T>(&self, f: impl FnOnce(&mut Workspace) -> qn_core::Result<T>) -> CmdResult<T> {
+        let out = self.with(f);
+        if out.is_ok() {
+            self.poke();
+        }
+        out
     }
 
     pub fn status(&self) -> &'static str {
@@ -113,21 +132,24 @@ impl Backend {
         Ok(words)
     }
 
-    pub fn unlock(&self, password: &str) -> CmdResult<()> {
+    pub fn unlock(self: &Arc<Self>, password: &str) -> CmdResult<()> {
         let ws = Workspace::unlock(&self.dir, password).map_err(user_error)?;
         *self.lock_ws() = Some(ws);
+        self.start_sync_if_enabled();
         Ok(())
     }
 
-    pub fn recover(&self, phrase: &str, new_password: &str) -> CmdResult<()> {
+    pub fn recover(self: &Arc<Self>, phrase: &str, new_password: &str) -> CmdResult<()> {
         let ws =
             Workspace::recover(&self.dir, phrase, new_password, self.kdf).map_err(user_error)?;
         *self.lock_ws() = Some(ws);
+        self.start_sync_if_enabled();
         Ok(())
     }
 
-    /// Drops the workspace, which wipes its keys from memory.
+    /// Stops sync and drops the workspace, which wipes its keys from memory.
     pub fn lock(&self) {
+        self.stop_client();
         *self.lock_ws() = None;
     }
 
@@ -145,19 +167,19 @@ impl Backend {
     }
 
     pub fn create_folder(&self, name: &str, parent_id: Option<&str>) -> CmdResult<FolderDto> {
-        self.with(|ws| ws.create_folder(name, parent_id).map(Into::into))
+        self.change(|ws| ws.create_folder(name, parent_id).map(Into::into))
     }
 
     pub fn rename_folder(&self, id: &str, name: &str) -> CmdResult<FolderDto> {
-        self.with(|ws| ws.rename_folder(id, name).map(Into::into))
+        self.change(|ws| ws.rename_folder(id, name).map(Into::into))
     }
 
     pub fn move_folder(&self, id: &str, parent_id: Option<&str>) -> CmdResult<FolderDto> {
-        self.with(|ws| ws.move_folder(id, parent_id).map(Into::into))
+        self.change(|ws| ws.move_folder(id, parent_id).map(Into::into))
     }
 
     pub fn delete_folder(&self, id: &str) -> CmdResult<()> {
-        self.with(|ws| ws.delete_folder(id))
+        self.change(|ws| ws.delete_folder(id))
     }
 
     pub fn notes(&self, folder: Option<&str>) -> CmdResult<Vec<NoteSummary>> {
@@ -174,7 +196,7 @@ impl Backend {
             "canvas" => NoteKind::Canvas,
             other => return Err(format!("Tipo de nota desconhecido: {other}")),
         };
-        self.with(|ws| ws.create_note(folder_id, kind))
+        self.change(|ws| ws.create_note(folder_id, kind))
     }
 
     pub fn read_note(&self, id: &str) -> CmdResult<NoteContent> {
@@ -182,31 +204,31 @@ impl Backend {
     }
 
     pub fn edit_note(&self, id: &str, edits: &[TextEdit]) -> CmdResult<NoteSummary> {
-        self.with(|ws| ws.edit_note(id, edits))
+        self.change(|ws| ws.edit_note(id, edits))
     }
 
     pub fn set_note_text(&self, id: &str, text: &str) -> CmdResult<NoteSummary> {
-        self.with(|ws| ws.set_note_text(id, text))
+        self.change(|ws| ws.set_note_text(id, text))
     }
 
     pub fn move_note(&self, id: &str, folder_id: Option<&str>) -> CmdResult<NoteSummary> {
-        self.with(|ws| ws.rename_note_folder(id, folder_id))
+        self.change(|ws| ws.rename_note_folder(id, folder_id))
     }
 
     pub fn pin_note(&self, id: &str, pinned: bool) -> CmdResult<NoteSummary> {
-        self.with(|ws| ws.set_pinned(id, pinned))
+        self.change(|ws| ws.set_pinned(id, pinned))
     }
 
     pub fn trash_note(&self, id: &str) -> CmdResult<NoteSummary> {
-        self.with(|ws| ws.trash_note(id))
+        self.change(|ws| ws.trash_note(id))
     }
 
     pub fn restore_note(&self, id: &str) -> CmdResult<NoteSummary> {
-        self.with(|ws| ws.restore_note(id))
+        self.change(|ws| ws.restore_note(id))
     }
 
     pub fn purge_note(&self, id: &str) -> CmdResult<()> {
-        self.with(|ws| ws.purge_note(id))
+        self.change(|ws| ws.purge_note(id))
     }
 
     pub fn search(&self, query: &str) -> CmdResult<Vec<SearchHit>> {
@@ -224,11 +246,11 @@ impl Backend {
     }
 
     pub fn canvas_put(&self, id: &str, element_id: &str, json: &str) -> CmdResult<NoteSummary> {
-        self.with(|ws| ws.canvas_put(id, element_id, json))
+        self.change(|ws| ws.canvas_put(id, element_id, json))
     }
 
     pub fn canvas_remove(&self, id: &str, element_id: &str) -> CmdResult<NoteSummary> {
-        self.with(|ws| ws.canvas_remove(id, element_id))
+        self.change(|ws| ws.canvas_remove(id, element_id))
     }
 
     pub fn canvas_apply(
@@ -238,7 +260,7 @@ impl Backend {
         removes: Vec<String>,
     ) -> CmdResult<NoteSummary> {
         let puts: Vec<(String, String)> = puts.into_iter().map(|e| (e.id, e.json)).collect();
-        self.with(|ws| ws.canvas_apply(id, &puts, &removes))
+        self.change(|ws| ws.canvas_apply(id, &puts, &removes))
     }
 
     pub fn functions(&self) -> CmdResult<Vec<FunctionInfo>> {

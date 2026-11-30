@@ -42,6 +42,7 @@ export interface NoteListProps {
   onSelect: (id: string) => void;
   onCreate: (kind: NoteKind) => void;
   onPin: (n: NoteSummary) => void;
+  onShare?: (n: NoteSummary) => void;
   onMove: (n: NoteSummary, folderId: string | null) => void;
   onTrash: (n: NoteSummary) => void;
   onRestore: (n: NoteSummary) => void;
@@ -116,6 +117,13 @@ export function NoteList(props: NoteListProps) {
           <MenuItem key="move" onClick={(e) => { setMoveMenu({ el: e.currentTarget, note: menu.note }); setMenu(null); }}>
             Mover para…
           </MenuItem>,
+          ...(props.onShare
+            ? [
+                <MenuItem key="share" onClick={() => { props.onShare?.(menu.note); setMenu(null); }}>
+                  Compartilhar…
+                </MenuItem>,
+              ]
+            : []),
           <Divider key="d" />,
           <MenuItem key="trash" onClick={() => { props.onTrash(menu.note); setMenu(null); }} sx={{ color: "error.main" }}>
             Mover para a lixeira

@@ -93,6 +93,8 @@ export interface CanvasApp {
   commit_text(id: string, text: string): void;
   apply_remote(json: string): void;
   remove_remote(id: string): void;
+  reload_stored(json: string): boolean;
+  busy(): boolean;
   undo(): void;
   redo(): void;
   zoom_step(up: boolean): void;

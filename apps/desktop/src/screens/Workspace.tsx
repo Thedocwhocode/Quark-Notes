@@ -1,13 +1,16 @@
-import { useCallback, useEffect, useMemo, useState, lazy, Suspense } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, lazy, Suspense } from "react";
 import { Alert, Box, CircularProgress, Snackbar, Typography } from "@mui/material";
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
 import { buildCatalog, type CatalogEntry } from "../lib/catalog";
-import type { Folder, NoteKind, NoteSummary } from "../lib/types";
+import type { Folder, IncomingShare, NoteKind, NoteSummary, SyncInfo } from "../lib/types";
 import { Sidebar, type Place } from "../components/Sidebar";
 import { NoteList } from "../components/NoteList";
 import { NameDialog, ConfirmDialog } from "../components/NameDialog";
 import { DocEditor } from "../editor/DocEditor";
+import { SyncDialog } from "../components/SyncDialog";
+import { ShareDialog } from "../components/ShareDialog";
+import { InboxDialog } from "../components/InboxDialog";
 
 const CanvasEditor = lazy(() => import("../canvas/CanvasEditor").then((m) => ({ default: m.CanvasEditor })));
 
@@ -28,6 +31,13 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
   const [selected, setSelected] = useState<string | null>(null);
   const [dialog, setDialog] = useState<Dialog>(null);
   const [error, setError] = useState<string | null>(null);
+  const [sync, setSync] = useState<SyncInfo | null>(null);
+  const [syncOpen, setSyncOpen] = useState(false);
+  const [shares, setShares] = useState<IncomingShare[]>([]);
+  const [inboxOpen, setInboxOpen] = useState(false);
+  const [sharing, setSharing] = useState<NoteSummary | null>(null);
+  // Bumped when another device changed a note, so its open editor reloads it.
+  const [remote, setRemote] = useState<Record<string, number>>({});
 
   const fail = useCallback((e: unknown) => setError(errorText(e)), []);
 
@@ -56,6 +66,43 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
   useEffect(() => {
     void loadNotes();
   }, [loadNotes]);
+
+  // Sync: status for the sidebar, and a refresh of whatever another device
+  // or a collaborator changed.
+  const loadNotesRef = useRef(loadNotes);
+  loadNotesRef.current = loadNotes;
+  useEffect(() => {
+    let off: (() => void) | null = null;
+    let alive = true;
+    api.syncInfo().then((i) => alive && setSync(i), () => undefined);
+    api.sharesIncoming().then((s) => alive && setShares(s), () => undefined);
+    void api
+      .onSync((e) => {
+        if (e.kind === "status") {
+          const { kind: _kind, ...info } = e;
+          setSync(info);
+          return;
+        }
+        if (e.tree) api.folders().then(setFolders, () => undefined);
+        if (e.tree || e.notes.length > 0) void loadNotesRef.current();
+        if (e.shares) api.sharesIncoming().then(setShares, () => undefined);
+        if (e.notes.length > 0)
+          setRemote((r) => {
+            const n = { ...r };
+            for (const id of e.notes) n[id] = (n[id] ?? 0) + 1;
+            return n;
+          });
+        if (e.errors.length > 0) setError(`Algumas alterações de outro aparelho não puderam ser lidas: ${e.errors[0]}`);
+      })
+      .then((u) => {
+        if (alive) off = u;
+        else u();
+      }, () => undefined);
+    return () => {
+      alive = false;
+      off?.();
+    };
+  }, [api]);
 
   const selectedNote = useMemo(() => notes.find((n) => n.id === selected) ?? null, [notes, selected]);
   const [openNote, setOpenNote] = useState<NoteSummary | null>(null);
@@ -106,10 +153,10 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
   const editorFor = (n: NoteSummary) =>
     n.kind === "canvas" ? (
       <Suspense fallback={<CircularProgress size={24} sx={{ m: "auto" }} />}>
-        <CanvasEditor key={n.id} noteId={n.id} onSummary={onSummary} />
+        <CanvasEditor key={n.id} noteId={n.id} onSummary={onSummary} remoteVersion={remote[n.id] ?? 0} />
       </Suspense>
     ) : (
-      <DocEditor key={n.id} noteId={n.id} catalog={catalog} onSummary={onSummary} />
+      <DocEditor key={n.id} noteId={n.id} catalog={catalog} onSummary={onSummary} remoteVersion={remote[n.id] ?? 0} />
     );
 
   return (
@@ -122,6 +169,10 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         onRenameFolder={(folder) => setDialog({ kind: "rename-folder", folder })}
         onDeleteFolder={(folder) => setDialog({ kind: "delete-folder", folder })}
         onLock={lock}
+        sync={sync}
+        inboxCount={shares.length}
+        onSync={() => setSyncOpen(true)}
+        onInbox={() => setInboxOpen(true)}
       />
       <NoteList
         title={title}
@@ -134,6 +185,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         onSelect={setSelected}
         onCreate={create}
         onPin={(n) => api.pinNote(n.id, !n.pinned).then(() => loadNotes(), fail)}
+        onShare={setSharing}
         onMove={(n, folderId) => api.moveNote(n.id, folderId).then(() => loadNotes(), fail)}
         onTrash={(n) =>
           api.trashNote(n.id).then(() => {
@@ -227,6 +279,21 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
             fail(e);
           }
           setDialog(null);
+        }}
+      />
+      <SyncDialog open={syncOpen} info={sync} onClose={() => setSyncOpen(false)} onChange={setSync} />
+      <ShareDialog note={sharing} online={sync?.state === "online"} onClose={() => setSharing(null)} />
+      <InboxDialog
+        open={inboxOpen}
+        shares={shares}
+        onClose={() => setInboxOpen(false)}
+        onAnswered={(accepted) => {
+          api.sharesIncoming().then(setShares, fail);
+          if (accepted) {
+            setPlace({ kind: "all" });
+            setSelected(accepted);
+            void loadNotes();
+          }
         }}
       />
       <Snackbar open={!!error} autoHideDuration={6000} onClose={() => setError(null)}>

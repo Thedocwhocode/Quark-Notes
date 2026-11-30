@@ -4,7 +4,7 @@ import { makeTheme } from "./theme";
 import type { Api } from "./lib/api";
 import { ApiContext } from "./lib/context";
 import type { VaultStatus } from "./lib/types";
-import { CreateVault, Recover, Unlock } from "./screens/Vault";
+import { CreateVault, LinkDevice, Recover, Unlock } from "./screens/Vault";
 import { WorkspaceScreen } from "./screens/Workspace";
 
 function usePrefersDark(): boolean {
@@ -24,6 +24,7 @@ export function App({ api }: { api: Api }) {
   const theme = useMemo(() => makeTheme(dark ? "dark" : "light"), [dark]);
   const [status, setStatus] = useState<VaultStatus | null>(null);
   const [recovering, setRecovering] = useState(false);
+  const [linking, setLinking] = useState(false);
 
   useEffect(() => {
     document.documentElement.dataset.theme = dark ? "dark" : "light";
@@ -42,7 +43,11 @@ export function App({ api }: { api: Api }) {
       </Box>
     );
   } else if (status === "none") {
-    screen = <CreateVault onDone={() => setStatus("unlocked")} />;
+    screen = linking ? (
+      <LinkDevice onDone={() => { setLinking(false); setStatus("unlocked"); }} onCancel={() => setLinking(false)} />
+    ) : (
+      <CreateVault onDone={() => setStatus("unlocked")} onLink={() => setLinking(true)} />
+    );
   } else if (status === "locked") {
     screen = recovering ? (
       <Recover onDone={() => { setRecovering(false); setStatus("unlocked"); }} onCancel={() => setRecovering(false)} />

@@ -3890,14 +3890,18 @@ dependencies = [
 name = "quark-notes-desktop"
 version = "0.1.0"
 dependencies = [
+ "axum",
  "qn-core",
  "qn-crypto",
  "qn-engine-client",
+ "qn-sync-client",
+ "qn-sync-server",
  "serde",
  "serde_json",
  "tauri",
  "tauri-build",
  "tempfile",
+ "tokio",
 ]
 
 [[package]]

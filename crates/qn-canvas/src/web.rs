@@ -203,6 +203,17 @@ impl CanvasApp {
         self.ed.apply_remote_remove(id);
     }
 
+    /// Takes the scene stored in the vault after a sync (a JSON array of
+    /// elements). Returns false while the user is busy; try again later.
+    pub fn reload_stored(&mut self, json: &str) -> Result<bool, JsValue> {
+        let els: Vec<Element> = serde_json::from_str(json).map_err(js_err)?;
+        Ok(self.ed.reload_stored(els))
+    }
+
+    pub fn busy(&self) -> bool {
+        self.ed.busy()
+    }
+
     pub fn undo(&mut self) {
         self.ed.undo();
     }

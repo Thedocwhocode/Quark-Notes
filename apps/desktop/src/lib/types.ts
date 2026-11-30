@@ -77,3 +77,38 @@ export interface CanvasElement {
   id: string;
   json: string;
 }
+
+export type SyncState = "off" | "connecting" | "online" | "offline";
+
+export interface SyncInfo {
+  enabled: boolean;
+  server: string | null;
+  state: SyncState;
+  error: string | null;
+  retry_in_secs: number | null;
+  share_code: string;
+  fingerprint: string;
+}
+
+/** What a sync round changed, so the window refreshes only that. */
+export interface SyncChanges {
+  notes: string[];
+  tree: boolean;
+  shares: boolean;
+  errors: string[];
+}
+
+export type SyncEvent = ({ kind: "status" } & SyncInfo) | ({ kind: "changes" } & SyncChanges);
+
+export interface IncomingShare {
+  id: number;
+  title: string;
+  kind: string;
+  from_code: string;
+  from_fingerprint: string;
+}
+
+export interface Member {
+  code: string;
+  fingerprint: string;
+}

@@ -3,14 +3,14 @@
 // the preview re-renders shortly after typing pauses.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, Box, Chip, CircularProgress, Snackbar } from "@mui/material";
-import { EditorState, Annotation } from "@codemirror/state";
+import { EditorState, Annotation, Transaction } from "@codemirror/state";
 import { EditorView, keymap, drawSelection, highlightActiveLine, placeholder } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { autocompletion, closeBrackets, completionKeymap } from "@codemirror/autocomplete";
 import { searchKeymap, highlightSelectionMatches } from "@codemirror/search";
 import { indentUnit } from "@codemirror/language";
 import { quarkdown, editorTheme } from "./quarkdown";
-import { changesToEdits, EditQueue } from "./edits";
+import { changesToEdits, EditQueue, minimalChange } from "./edits";
 import { dotSource, insertTemplate, slashSource, TEMPLATES, toggleWrap } from "./commands";
 import { FunctionBar, type ViewMode } from "../components/FunctionBar";
 import { FloatingMenu } from "../components/FloatingMenu";
@@ -24,19 +24,23 @@ import { errorText } from "../lib/api";
 const fromStore = Annotation.define<boolean>();
 
 const RENDER_DELAY = 150;
+const REMOTE_RETRY = 400;
 
 export interface DocEditorProps {
   noteId: string;
   catalog: CatalogEntry[];
   onSummary: (n: NoteSummary) => void;
   initialMode?: ViewMode;
+  /** Goes up when another device changed this note. */
+  remoteVersion?: number;
 }
 
-export function DocEditor({ noteId, catalog, onSummary, initialMode = "split" }: DocEditorProps) {
+export function DocEditor({ noteId, catalog, onSummary, initialMode = "split", remoteVersion = 0 }: DocEditorProps) {
   const api = useApi();
   const host = useRef<HTMLDivElement>(null);
   const area = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
+  const queueRef = useRef<EditQueue | null>(null);
   const catalogRef = useRef(catalog);
   catalogRef.current = catalog;
   const summaryRef = useRef(onSummary);
@@ -96,6 +100,7 @@ export function DocEditor({ noteId, catalog, onSummary, initialMode = "split" }:
           },
         );
         const q = queue;
+        queueRef.current = queue;
         const state = EditorState.create({
           doc: content.body,
           extensions: [
@@ -163,10 +168,54 @@ export function DocEditor({ noteId, catalog, onSummary, initialMode = "split" }:
       cancelled = true;
       window.clearTimeout(renderTimer.current);
       void queue?.flush();
+      queueRef.current = null;
       viewRef.current?.destroy();
       viewRef.current = null;
     };
   }, [api, noteId, scheduleRender]);
+
+  // Another device changed this note: once our own edits are stored, read
+  // the merged text and apply only the difference, so the cursor and the
+  // undo history of untouched text survive. If the user typed meanwhile,
+  // try again a moment later.
+  useEffect(() => {
+    if (remoteVersion === 0) return;
+    let cancelled = false;
+    let timer: number | undefined;
+    const attempt = async () => {
+      const view = viewRef.current;
+      const queue = queueRef.current;
+      if (cancelled || !view || !queue) return;
+      if (!queue.idle) {
+        timer = window.setTimeout(() => void attempt(), REMOTE_RETRY);
+        return;
+      }
+      const before = view.state.doc.toString();
+      try {
+        const content = await api.readNote(noteId);
+        const now = viewRef.current;
+        if (cancelled || !now) return;
+        if (!queue.idle || now.state.doc.toString() !== before) {
+          timer = window.setTimeout(() => void attempt(), REMOTE_RETRY);
+          return;
+        }
+        const change = minimalChange(before, content.body);
+        if (change) {
+          now.dispatch({
+            changes: { from: change.from, to: change.to, insert: change.insert },
+            annotations: [fromStore.of(true), Transaction.addToHistory.of(false)],
+          });
+        }
+      } catch (e) {
+        if (!cancelled) setError(errorText(e));
+      }
+    };
+    void attempt();
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [api, noteId, remoteVersion]);
 
   const jump = useCallback((pos: number) => {
     const view = viewRef.current;

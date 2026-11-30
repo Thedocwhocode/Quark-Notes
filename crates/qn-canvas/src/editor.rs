@@ -309,18 +309,7 @@ impl Editor {
     pub fn load(&mut self, mut elements: Vec<Element>) {
         elements.retain(|e| !e.is_deleted);
         self.els = elements;
-        self.sort();
-        if self.els.iter().any(|e| e.z.is_none()) {
-            // Keep the existing relative order, give everyone a key in memory;
-            // they are written back the next time each element changes.
-            let keys = spread(self.els.len());
-            for (e, k) in self.els.iter_mut().zip(keys) {
-                if e.z.is_none() {
-                    e.z = Some(k);
-                }
-            }
-            self.sort();
-        }
+        self.order_keys();
         self.selection.clear();
         self.undo.clear();
         self.redo.clear();
@@ -331,6 +320,48 @@ impl Editor {
         self.editing = None;
         self.text_request = None;
         self.dirty = true;
+    }
+
+    /// Sorts the scene and gives elements without an order key one, in
+    /// memory; they are written back the next time each element changes.
+    fn order_keys(&mut self) {
+        self.sort();
+        if self.els.iter().any(|e| e.z.is_none()) {
+            let keys = spread(self.els.len());
+            for (e, k) in self.els.iter_mut().zip(keys) {
+                if e.z.is_none() {
+                    e.z = Some(k);
+                }
+            }
+            self.sort();
+        }
+    }
+
+    /// Whether the user is in the middle of something (a drag, typing, a
+    /// change not yet taken) that reloading the scene would cut short.
+    pub fn busy(&self) -> bool {
+        !matches!(self.gesture, Gesture::None)
+            || self.editing.is_some()
+            || !self.pending.is_empty()
+            || !self.changes.is_empty()
+    }
+
+    /// Takes the scene the vault holds after a sync. The vault has already
+    /// merged every device's edits, so it wins over the copy in memory, even
+    /// where a version number says otherwise. The view, the history and the
+    /// part of the selection that still exists are kept. While the user is
+    /// busy nothing changes and this returns false, to be tried again.
+    pub fn reload_stored(&mut self, mut elements: Vec<Element>) -> bool {
+        if self.busy() {
+            return false;
+        }
+        elements.retain(|e| !e.is_deleted);
+        self.els = elements;
+        self.order_keys();
+        let ids: HashSet<&str> = self.els.iter().map(|e| e.id.as_str()).collect();
+        self.selection.retain(|s| ids.contains(s.as_str()));
+        self.dirty = true;
+        true
     }
 
     /// An element changed elsewhere (another window or a collaborator).
@@ -2287,6 +2318,33 @@ mod tests {
         assert_eq!(ed.get(&id).unwrap().x, 7.0);
         ed.apply_remote_remove(&id);
         assert!(ed.elements().is_empty() && ed.selection.is_empty());
+    }
+
+    #[test]
+    fn reloading_from_the_vault_wins_but_waits_for_the_user() {
+        let mut ed = Editor::new(9);
+        let a = rect(&mut ed, (0.0, 0.0), (50.0, 50.0));
+        let b = rect(&mut ed, (100.0, 0.0), (150.0, 50.0));
+        ed.take_changes();
+        // The vault kept another device's older-numbered copy of `a` and
+        // dropped `b`.
+        let mut merged = ed.get(&a).unwrap().clone();
+        merged.version = 0;
+        merged.x = 42.0;
+        ed.selection = vec![a.clone(), b.clone()];
+        // Mid-drag, nothing changes.
+        ed.pointer_down(pt(200.0, 200.0), 0, NO);
+        assert!(ed.busy());
+        assert!(!ed.reload_stored(vec![merged.clone()]));
+        assert!(ed.get(&b).is_some());
+        ed.pointer_up(pt(200.0, 200.0), NO);
+        ed.take_changes();
+        ed.selection = vec![a.clone(), b.clone()];
+        assert!(ed.reload_stored(vec![merged]));
+        assert_eq!(ed.get(&a).unwrap().x, 42.0);
+        assert!(ed.get(&b).is_none());
+        assert_eq!(ed.selection, vec![a]);
+        assert!(ed.take_changes().is_empty());
     }
 
     #[test]

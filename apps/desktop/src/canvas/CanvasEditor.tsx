@@ -50,7 +50,9 @@ function inEditable(t: EventTarget | null) {
   return t instanceof HTMLElement && (t.isContentEditable || t.tagName === "INPUT" || t.tagName === "TEXTAREA");
 }
 
-export function CanvasEditor({ noteId, onSummary }: { noteId: string; onSummary: (n: NoteSummary) => void }) {
+const REMOTE_RETRY = 400;
+
+export function CanvasEditor({ noteId, onSummary, remoteVersion = 0 }: { noteId: string; onSummary: (n: NoteSummary) => void; remoteVersion?: number }) {
   const api = useApi();
   const theme = useTheme();
   const dark = theme.palette.mode === "dark";
@@ -151,6 +153,49 @@ export function CanvasEditor({ noteId, onSummary }: { noteId: string; onSummary:
       void persister.flush();
     };
   }, [api, noteId, onSummary, fail, sync]);
+
+  // Another device changed this drawing: store our own changes first, then
+  // take the merged scene from the vault. Wait while the user is mid-gesture.
+  useEffect(() => {
+    if (remoteVersion === 0) return;
+    let cancelled = false;
+    let timer: number | undefined;
+    const attempt = async () => {
+      const app = appRef.current;
+      const persister = persistRef.current;
+      if (cancelled || !app || !persister) return;
+      if (app.busy()) {
+        timer = window.setTimeout(() => void attempt(), REMOTE_RETRY);
+        return;
+      }
+      try {
+        await persister.flush();
+        const stored = await api.canvasElements(noteId);
+        const now = appRef.current;
+        if (cancelled || !now) return;
+        const elements: unknown[] = [];
+        for (const e of stored) {
+          try {
+            elements.push(JSON.parse(e.json));
+          } catch {
+            // Skip an unreadable element instead of losing the whole board.
+          }
+        }
+        if (persister.pending || !now.reload_stored(JSON.stringify(elements))) {
+          timer = window.setTimeout(() => void attempt(), REMOTE_RETRY);
+          return;
+        }
+        sync();
+      } catch (e) {
+        if (!cancelled) fail(e);
+      }
+    };
+    void attempt();
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [api, noteId, remoteVersion, sync, fail]);
 
   // Wheel must be non-passive to stop the page from zooming or scrolling.
   useEffect(() => {

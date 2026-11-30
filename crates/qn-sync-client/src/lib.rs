@@ -104,8 +104,15 @@ enum Cmd {
 
 /// A running connection loop. Dropping it stops the loop.
 pub struct SyncClient {
-    tx: mpsc::UnboundedSender<Cmd>,
+    handle: SyncHandle,
     task: Option<tokio::task::JoinHandle<()>>,
+}
+
+/// A cheap, cloneable way to talk to a running client. Unlike the client
+/// itself, dropping a handle leaves the loop running.
+#[derive(Clone)]
+pub struct SyncHandle {
+    tx: mpsc::UnboundedSender<Cmd>,
 }
 
 impl SyncClient {
@@ -115,11 +122,45 @@ impl SyncClient {
         let (tx, rx) = mpsc::unbounded_channel();
         let task = tokio::spawn(run(host, url, rx));
         Self {
-            tx,
+            handle: SyncHandle { tx },
             task: Some(task),
         }
     }
 
+    pub fn handle(&self) -> SyncHandle {
+        self.handle.clone()
+    }
+
+    /// Tells the client the vault changed locally, so it pushes now.
+    pub fn poke(&self) {
+        self.handle.poke();
+    }
+
+    /// Shares a note with the owner of `code`. Needs a live connection.
+    pub async fn share(&self, note: &str, code: &str) -> Result<(), ClientError> {
+        self.handle.share(note, code).await
+    }
+
+    pub async fn unshare(&self, note: &str, code: &str) -> Result<(), ClientError> {
+        self.handle.unshare(note, code).await
+    }
+
+    /// Stops the loop and waits for it to close the connection.
+    pub async fn stop(mut self) {
+        let _ = self.handle.tx.send(Cmd::Stop);
+        if let Some(task) = self.task.take() {
+            let _ = task.await;
+        }
+    }
+}
+
+impl Drop for SyncClient {
+    fn drop(&mut self) {
+        let _ = self.handle.tx.send(Cmd::Stop);
+    }
+}
+
+impl SyncHandle {
     /// Tells the client the vault changed locally, so it pushes now.
     pub fn poke(&self) {
         let _ = self.tx.send(Cmd::Poke);
@@ -148,20 +189,6 @@ impl SyncClient {
             })
             .map_err(|_| ClientError::Stopped)?;
         rx.await.map_err(|_| ClientError::Stopped)?
-    }
-
-    /// Stops the loop and waits for it to close the connection.
-    pub async fn stop(mut self) {
-        let _ = self.tx.send(Cmd::Stop);
-        if let Some(task) = self.task.take() {
-            let _ = task.await;
-        }
-    }
-}
-
-impl Drop for SyncClient {
-    fn drop(&mut self) {
-        let _ = self.tx.send(Cmd::Stop);
     }
 }
 

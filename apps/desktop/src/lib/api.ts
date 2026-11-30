@@ -2,15 +2,20 @@
 // where the vault, the database and the engine live; the web view never
 // holds keys.
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import type {
   CanvasElement,
   Folder,
   FunctionInfo,
+  IncomingShare,
+  Member,
   NoteContent,
   NoteKind,
   NoteSummary,
   Rendered,
   SearchHit,
+  SyncEvent,
+  SyncInfo,
   TextEdit,
   VaultStatus,
 } from "./types";
@@ -58,6 +63,20 @@ export const api = {
 
   functions: () => invoke<FunctionInfo[]>("engine_functions"),
   render: (source: string, doctype?: string) => invoke<Rendered>("engine_render", { source, doctype }),
+
+  vaultLink: (server: string, phrase: string, password: string) =>
+    invoke<void>("vault_link", { server, phrase, password }),
+  syncInfo: () => invoke<SyncInfo>("sync_info"),
+  syncEnable: (server: string) => invoke<SyncInfo>("sync_enable", { server }),
+  syncDisable: () => invoke<SyncInfo>("sync_disable"),
+  noteShare: (id: string, code: string) => invoke<Member[]>("note_share", { id, code }),
+  noteUnshare: (id: string, code: string) => invoke<Member[]>("note_unshare", { id, code }),
+  noteMembers: (id: string) => invoke<Member[]>("note_members", { id }),
+  sharesIncoming: () => invoke<IncomingShare[]>("shares_incoming"),
+  shareAccept: (id: number) => invoke<string>("share_accept", { id }),
+  shareDecline: (id: number) => invoke<void>("share_decline", { id }),
+  /** Sync status and remote changes, pushed from Rust. Returns an unsubscribe function. */
+  onSync: async (cb: (e: SyncEvent) => void): Promise<() => void> => listen<SyncEvent>("sync", (e) => cb(e.payload)),
 };
 
 export type Api = typeof api;

@@ -62,7 +62,17 @@ class FakeApp {
   zoom_step(up: boolean) {
     calls.push(`zoom ${up}`);
   }
+  busy() {
+    return busyNow;
+  }
+  reload_stored(json: string) {
+    if (busyNow) return false;
+    calls.push(`reload ${json}`);
+    return true;
+  }
 }
+
+let busyNow = false;
 
 vi.mock("./wasm", async (orig) => ({
   ...(await orig<typeof import("./wasm")>()),
@@ -84,6 +94,7 @@ function fakeApi() {
 beforeEach(() => {
   calls.length = 0;
   changes = "[]";
+  busyNow = false;
   state = {
     tool: "select",
     toolLocked: false,
@@ -119,16 +130,28 @@ beforeEach(() => {
 async function setup() {
   const api = fakeApi();
   const onSummary = vi.fn();
-  render(
+  const view = (remoteVersion: number) => (
     <ApiContext.Provider value={api as unknown as Api}>
-      <CanvasEditor noteId="n1" onSummary={onSummary} />
-    </ApiContext.Provider>,
+      <CanvasEditor noteId="n1" onSummary={onSummary} remoteVersion={remoteVersion} />
+    </ApiContext.Provider>
   );
+  const r = render(view(0));
   await screen.findByRole("toolbar", { name: "Ferramentas" });
-  return { api, onSummary };
+  return { api, onSummary, bump: (v: number) => r.rerender(view(v)) };
 }
 
 describe("CanvasEditor", () => {
+  it("takes the merged drawing from the vault when another device changed it, once the user is idle", async () => {
+    const { api, bump } = await setup();
+    api.canvasElements.mockResolvedValue([{ id: "b", json: '{"id":"b","type":"rectangle"}' }]);
+    busyNow = true;
+    bump(1);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(calls.some((c) => c.startsWith("reload"))).toBe(false);
+    busyNow = false;
+    await waitFor(() => expect(calls).toContain('reload [{"id":"b","type":"rectangle"}]'), { timeout: 2000 });
+  });
+
   it("loads stored elements, skipping unreadable ones", async () => {
     await setup();
     expect(calls[0]).toBe('load [{"id":"a","type":"ellipse"}]');

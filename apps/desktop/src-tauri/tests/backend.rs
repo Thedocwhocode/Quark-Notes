@@ -5,12 +5,12 @@ use qn_core::{KdfParams, TextEdit};
 use qn_engine_client::EngineClient;
 use quark_notes_desktop::backend::{Backend, engine_path};
 
-fn backend(dir: &std::path::Path) -> Backend {
-    Backend::new(
+fn backend(dir: &std::path::Path) -> std::sync::Arc<Backend> {
+    std::sync::Arc::new(Backend::new(
         dir,
         EngineClient::new(engine_path()),
         KdfParams::insecure_fast(),
-    )
+    ))
 }
 
 #[test]

@@ -1,5 +1,6 @@
 import { useMemo, useState, type MouseEvent } from "react";
 import {
+  Badge,
   Box,
   IconButton,
   InputBase,
@@ -21,7 +22,13 @@ import LockOutlined from "@mui/icons-material/LockOutlined";
 import CreateNewFolderOutlined from "@mui/icons-material/CreateNewFolderOutlined";
 import ChevronRight from "@mui/icons-material/ChevronRight";
 import ExpandMore from "@mui/icons-material/ExpandMore";
-import type { Folder } from "../lib/types";
+import CloudOutlined from "@mui/icons-material/CloudOutlined";
+import CloudOffOutlined from "@mui/icons-material/CloudOffOutlined";
+import CloudSyncOutlined from "@mui/icons-material/CloudSyncOutlined";
+import CloudDoneOutlined from "@mui/icons-material/CloudDoneOutlined";
+import InboxOutlined from "@mui/icons-material/InboxOutlined";
+import type { Folder, SyncInfo } from "../lib/types";
+import { syncLabel } from "./SyncDialog";
 
 export type Place = { kind: "all" } | { kind: "root" } | { kind: "folder"; id: string } | { kind: "trash" } | { kind: "search"; query: string };
 
@@ -54,9 +61,21 @@ export interface SidebarProps {
   onRenameFolder: (f: Folder) => void;
   onDeleteFolder: (f: Folder) => void;
   onLock: () => void;
+  sync?: SyncInfo | null;
+  inboxCount?: number;
+  onSync?: () => void;
+  onInbox?: () => void;
 }
 
-export function Sidebar({ folders, place, onPlace, onNewFolder, onRenameFolder, onDeleteFolder, onLock }: SidebarProps) {
+function SyncIcon({ info }: { info: SyncInfo | null | undefined }) {
+  const sx = { fontSize: 19 };
+  if (!info || info.state === "off") return <CloudOutlined sx={sx} />;
+  if (info.state === "online") return <CloudDoneOutlined sx={sx} color="success" />;
+  if (info.state === "connecting") return <CloudSyncOutlined sx={sx} />;
+  return <CloudOffOutlined sx={sx} color="warning" />;
+}
+
+export function Sidebar({ folders, place, onPlace, onNewFolder, onRenameFolder, onDeleteFolder, onLock, sync, inboxCount = 0, onSync, onInbox }: SidebarProps) {
   const tree = useMemo(() => buildTree(folders), [folders]);
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [menu, setMenu] = useState<{ el: HTMLElement; folder: Folder } | null>(null);
@@ -163,6 +182,24 @@ export function Sidebar({ folders, place, onPlace, onNewFolder, onRenameFolder, 
         )}
       </List>
       <List dense sx={{ px: 1, pb: 1 }}>
+        {onInbox && inboxCount > 0 && (
+          <ListItemButton onClick={onInbox}>
+            <ListItemIcon sx={{ minWidth: 32 }}>
+              <Badge badgeContent={inboxCount} color="primary">
+                <InboxOutlined sx={{ fontSize: 19 }} />
+              </Badge>
+            </ListItemIcon>
+            <ListItemText primary="Compartilhados comigo" slotProps={{ primary: { sx: { fontSize: 14 } } }} />
+          </ListItemButton>
+        )}
+        {onSync && (
+          <ListItemButton onClick={onSync}>
+            <ListItemIcon sx={{ minWidth: 32 }}>
+              <SyncIcon info={sync} />
+            </ListItemIcon>
+            <ListItemText primary={syncLabel(sync ?? null).text} slotProps={{ primary: { noWrap: true, sx: { fontSize: 14 } } }} />
+          </ListItemButton>
+        )}
         <ListItemButton selected={place.kind === "trash"} onClick={() => onPlace({ kind: "trash" })}>
           <ListItemIcon sx={{ minWidth: 32 }}>
             <DeleteOutlined sx={{ fontSize: 19 }} />
