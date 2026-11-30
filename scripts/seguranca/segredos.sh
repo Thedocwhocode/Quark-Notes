@@ -15,10 +15,13 @@ modo="${1:-stage}"
 comum=(--no-verification --no-update --fail)
 if [ "$modo" = "--historico" ]; then
   titulo "Segredos no histórico (TruffleHog)"
+  # Monta o banco do git (o comum a todas as worktrees), não a pasta: numa
+  # worktree o .git é só um ponteiro para fora, e o clone lá dentro falhava.
   # Mesmo dono do repositório dentro do contêiner, para o git não recusar a
   # cópia por "dubious ownership".
+  banco="$(git rev-parse --path-format=absolute --git-common-dir)"
   "$CONTAINER" run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp \
-    -v "$ROOT:/repo:ro" "$TRUFFLEHOG_IMAGE" \
+    -v "$banco:/repo/.git:ro" "$TRUFFLEHOG_IMAGE" \
     git file:///repo "${comum[@]}"
   exit
 fi

@@ -42,6 +42,18 @@ fi
 # 4. Workspace proprietário (crates/, server/, apps/desktop/src-tauri).
 if [ -f Cargo.toml ]; then
   rust_gate .
+
+  # Os testes ligam `insecure-test-params` (Argon2 sem piso) nas
+  # dev-dependencies. Isso nunca pode vazar para o que vai ao usuário.
+  step "Build de produção sem parâmetros de teste"
+  for pkg in quark-notes-desktop qn-sync-server; do
+    if cargo tree --locked -p "$pkg" -e normal,build --target all -f '{p} {f}' |
+      grep -q 'qn-crypto.*insecure-test-params'; then
+      echo "insecure-test-params entrou no build de produção de $pkg" >&2
+      exit 1
+    fi
+    echo "$pkg: sem parâmetros de teste"
+  done
 fi
 
 # 5. Canvas em WebAssembly, que o frontend empacota de src/canvas/pkg.

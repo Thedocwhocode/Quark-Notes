@@ -188,6 +188,22 @@ Um registro curto do que foi corrigido ou ajustado depois de cada versão, para
 quem precisa saber o que mudou sem ler os pull requests. Cada correção tem um
 teste que falha sem ela.
 
+### v0.2.4: teste de penetração e segurança no GitHub
+
+**Ajustes**
+
+- Teste de penetração da criptografia e do servidor de sincronização: 32 testes de ataque (adulteração, repetição, volta de cabeçalho antigo, rebaixamento do Argon2, envelopes e épocas forjados, logins repetidos, quadros hostis), todos barrados. Detalhes em [Teste de penetração](#teste-de-penetração).
+- Os três scanners agora também rodam no GitHub, em todo pull request, na `main` e toda segunda.
+- O portão confere que o parâmetro de teste do Argon2 não entra no build do app nem no do servidor.
+
+**Bugs**
+
+- A varredura do histórico com o TruffleHog falhava quando o repositório era uma worktree do git. Agora monta o banco comum do git.
+
+**Ficou para depois**
+
+- Rodar Semgrep e Trivy daqui: o Docker Hub recusou baixar as imagens (limite de downloads). A primeira varredura completa sai pelo workflow do GitHub.
+
 ### v0.2.3: plugin de segurança e capturas da entrada
 
 **Ajustes**
@@ -423,6 +439,52 @@ completas, à mão:
 Os relatórios (SARIF do Semgrep, JSON do Trivy) ficam em `relatorios/seguranca/`,
 fora do git. Exceções do Trivy vão em `.trivyignore.yaml`, sempre com motivo e data
 de validade; um falso positivo do Semgrep se cala com `// nosemgrep: <id>` e o motivo.
+
+### Os mesmos porteiros no GitHub
+
+O workflow `seguranca` roda os três scanners, nas mesmas versões, em todo pull
+request, em todo push na `main` e toda segunda de manhã (dependência antiga também
+ganha falha nova). Quem não ligou os ganchos, ou pulou um, passa por aqui do mesmo
+jeito. No pull request o Semgrep olha só o que o ramo trouxe; na `main` e na rodada
+semanal, o repositório inteiro. Os relatórios ficam como artefato da execução.
+
+### Teste de penetração
+
+Os scanners procuram padrões conhecidos. O teste de penetração faz outra coisa: põe
+um atacante de verdade diante da criptografia e do servidor e confere que cada
+tentativa falha fechada, com erro e sem pânico. A imagem é a do serralheiro que, em
+vez de ler a especificação da fechadura, tenta abri-la com grampo, chave falsa e
+pé de cabra.
+
+O atacante imaginado tem o servidor, o banco ou a rede. Ele tenta:
+
+| Ataque | Onde | Resultado |
+|---|---|---|
+| Trocar um único bit de qualquer texto cifrado (nonce, corpo, etiqueta), cortar ou emendar bytes | `qn-crypto` | recusado: a etiqueta Poly1305 não fecha |
+| Mover o conteúdo de uma nota para outra, de um tipo para outro, ou de uma versão de chave para outra | `qn-crypto` | recusado: o dado associado amarra nota, tipo e versão |
+| Repetir uma atualização em outra nota, ou mudar o cabeçalho dela | `qn-crypto` | recusado; repetir na mesma nota não muda nada |
+| Alterar qualquer campo do cabeçalho do cofre, remover o MAC ou a ligação de aparelho | `qn-crypto` | recusado pela senha e pelas 24 palavras |
+| Servir um cabeçalho antigo, que uma senha vazada ainda abre, ou emendar partes dele no novo | `qn-crypto` | recusado: o aparelho lembra a geração mais alta |
+| Rebaixar o Argon2 no cabeçalho, ou inflá-lo para esgotar memória e tempo | `qn-crypto` | recusado, sem gastar a memória |
+| Forjar, redirecionar ou reetiquetar um envelope de compartilhamento; usar uma chave X25519 de ordem baixa | `qn-crypto` | recusado: assinatura Ed25519 e checagem do segredo |
+| Forjar, emendar ou reetiquetar uma época de chave; repetir uma época antiga | `qn-crypto` | recusado; a antiga é barrada pela versão |
+| Achar segredos no texto de depuração (`{:?}`) | `qn-crypto` | só aparece `<redacted>` |
+| Despejar milhares de bytes aleatórios e JSON hostil em todos os leitores | `qn-crypto` | nenhum pânico |
+| Repetir um login capturado, assinar para outro servidor, emendar o aparelho de um no perfil de outro | servidor | recusado: o desafio é novo a cada conexão |
+| Mandar comandos antes do login, logar duas vezes na mesma conexão | servidor | recusado; cinco erros fecham a conexão |
+| Quadros malformados, CBOR com tamanho absurdo, 200 mil níveis de aninhamento, quadro acima do teto, uma rajada de lixo em 50 conexões | servidor | a conexão cai, o servidor continua atendendo |
+
+Os testes estão em `crates/qn-crypto/tests/ataques.rs` e
+`crates/qn-sync-server/tests/ataques.rs`, rodam no portão e, sozinhos, com:
+
+```bash
+./scripts/seguranca/penetracao.sh
+```
+
+Tudo roda em memória e em `127.0.0.1`. Nunca aponte estes testes, nem nada
+parecido, para o servidor publicado. O portão também confere que o parâmetro de
+teste que desliga o piso do Argon2 (`insecure-test-params`) não entra no build do
+app nem no do servidor.
 
 ## Estrutura do repositório
 
