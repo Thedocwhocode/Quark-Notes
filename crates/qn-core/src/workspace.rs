@@ -457,6 +457,7 @@ impl Workspace {
 
     /// Merges an update that arrived outside sync (an import).
     pub fn import_update(&mut self, id: &str, update: &[u8]) -> Result<NoteSummary> {
+        self.ensure_writable(id)?;
         self.doc(id)?.import(update)?;
         self.store.append_update(id, update, false, None)?;
         self.refresh_summary(id)

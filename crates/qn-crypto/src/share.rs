@@ -29,19 +29,23 @@ pub struct ShareEnvelope {
 
 impl ShareEnvelope {
     fn signed_bytes(&self) -> Vec<u8> {
-        aad(
-            "share/sig",
-            &[
-                self.note_id.as_bytes(),
-                &self.version.to_be_bytes(),
-                &self.sender.x25519,
-                &self.sender.ed25519,
-                &self.recipient_x25519,
-                &self.ephemeral,
-                &self.sealed,
-                &self.context,
-            ],
-        )
+        let version = self.version.to_be_bytes();
+        let mut fields: Vec<&[u8]> = vec![
+            self.note_id.as_bytes(),
+            &version,
+            &self.sender.x25519,
+            &self.sender.ed25519,
+            &self.recipient_x25519,
+            &self.ephemeral,
+            &self.sealed,
+        ];
+        // An envelope without context (protocol 1) keeps the transcript its
+        // sender signed. Removing the context of a newer one does not help
+        // anyone: the signature covered it, so the shorter transcript fails.
+        if !self.context.is_empty() {
+            fields.push(&self.context);
+        }
+        aad("share/sig", &fields)
     }
 
     fn key_aad(&self) -> Vec<u8> {
@@ -125,4 +129,53 @@ pub fn open_share(
     let kek = kdf(eph_dh.as_bytes(), auth_dh.as_bytes(), env);
     let raw = zeroize::Zeroizing::new(open(&kek, &env.key_aad(), &env.sealed)?);
     NoteKey::from_raw(&raw, env.version)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pair() -> (Identity, Identity, NoteKey) {
+        (
+            Identity::from_master(&crate::MasterKey::generate().unwrap()),
+            Identity::from_master(&crate::MasterKey::generate().unwrap()),
+            NoteKey::generate().unwrap(),
+        )
+    }
+
+    #[test]
+    fn protocol_one_envelope_still_opens() {
+        let (alice, bob, key) = pair();
+        let mut env = seal_share(&alice, &bob.public(), "n1", &key, &[]).unwrap();
+        // Signed the way protocol 1 did: seven fields, no context at all.
+        let version = env.version.to_be_bytes();
+        let v1 = aad(
+            "share/sig",
+            &[
+                env.note_id.as_bytes(),
+                &version,
+                &env.sender.x25519,
+                &env.sender.ed25519,
+                &env.recipient_x25519,
+                &env.ephemeral,
+                &env.sealed,
+            ],
+        );
+        env.signature = alice.sign(&v1).to_vec();
+        let got = open_share(&bob, &env, &alice.public()).unwrap();
+        assert_eq!(got.key.expose(), key.key.expose());
+    }
+
+    #[test]
+    fn context_cannot_be_changed_or_removed() {
+        let (alice, bob, key) = pair();
+        let env = seal_share(&alice, &bob.public(), "n1", &key, b"role=reader").unwrap();
+        let mut changed = env.clone();
+        changed.context = b"role=editor".to_vec();
+        assert!(open_share(&bob, &changed, &alice.public()).is_err());
+        let mut removed = env.clone();
+        removed.context.clear();
+        assert!(open_share(&bob, &removed, &alice.public()).is_err());
+        assert!(open_share(&bob, &env, &alice.public()).is_ok());
+    }
 }

@@ -59,6 +59,25 @@ impl Hub {
             .clone()
     }
 
+    /// A receiver for one account's inbox. Taken while the map is locked,
+    /// so [`Hub::sweep`] cannot drop the channel between lookup and
+    /// subscription (which would leave the receiver on a dead channel).
+    pub fn subscribe_inbox(&self, account: AccountId) -> broadcast::Receiver<StoredEnvelope> {
+        let mut map = self.inboxes.lock().unwrap_or_else(|e| e.into_inner());
+        map.entry(account)
+            .or_insert_with(|| broadcast::channel(INBOX_CHANNEL).0)
+            .subscribe()
+    }
+
+    /// A receiver for one account's device revocations; see
+    /// [`Hub::subscribe_inbox`] for why it is taken under the lock.
+    pub fn subscribe_account(&self, account: AccountId) -> broadcast::Receiver<DeviceId> {
+        let mut map = self.accounts.lock().unwrap_or_else(|e| e.into_inner());
+        map.entry(account)
+            .or_insert_with(|| broadcast::channel(16).0)
+            .subscribe()
+    }
+
     pub fn inbox(&self, account: AccountId) -> broadcast::Sender<StoredEnvelope> {
         let mut map = self.inboxes.lock().unwrap_or_else(|e| e.into_inner());
         map.entry(account)
@@ -110,5 +129,14 @@ mod tests {
         hub.inbox(Fixed([4; 16]));
         hub.sweep();
         assert_eq!(hub.sizes(), (1, 1));
+    }
+
+    #[test]
+    fn receiver_hears_what_is_sent_after_a_sweep() {
+        let hub = Hub::default();
+        let mut rx = hub.subscribe_account(Fixed([5; 16]));
+        hub.sweep();
+        hub.account(Fixed([5; 16])).send(Fixed([9; 32])).unwrap();
+        assert_eq!(rx.try_recv().unwrap(), Fixed([9; 32]));
     }
 }

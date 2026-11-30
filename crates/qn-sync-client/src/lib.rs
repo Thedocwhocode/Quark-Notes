@@ -176,7 +176,14 @@ impl SyncHandle {
             // Pending pushes go first, so the server knows the note before
             // the grant names it.
             let mut out = w.sync_poll(s)?;
-            out.extend(w.share_note(s, &note, &code, role)?);
+            match w.share_note(s, &note, &code, role) {
+                Ok(more) => out.extend(more),
+                Err(e) => {
+                    // Nothing is sent: give back what the poll claimed.
+                    s.release(&out);
+                    return Err(e);
+                }
+            }
             Ok(out)
         })
         .await
@@ -219,7 +226,14 @@ impl SyncHandle {
         let note = note.to_owned();
         self.act(move |w, s| {
             let mut out = w.sync_poll(s)?;
-            out.extend(w.compact_note(s, &note)?);
+            match w.compact_note(s, &note) {
+                Ok(more) => out.extend(more),
+                Err(e) => {
+                    // Nothing is sent: give back what the poll claimed.
+                    s.release(&out);
+                    return Err(e);
+                }
+            }
             Ok(out)
         })
         .await

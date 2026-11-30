@@ -264,3 +264,25 @@ fn note_keys_and_meta_roundtrip() {
     assert_eq!(s.meta("k").unwrap().as_deref(), Some(&b"v"[..]));
     assert_eq!(s.meta("missing").unwrap(), None);
 }
+
+#[test]
+fn unsynced_pages_past_rows_a_caller_skips() {
+    let s = mem();
+    s.put_note(&note("old", None, 1)).unwrap();
+    s.put_note(&note("new", None, 2)).unwrap();
+    for i in 0..5u8 {
+        s.append_update("old", &[i], false, None).unwrap();
+    }
+    s.append_update("new", b"x", false, None).unwrap();
+    let first = s.unsynced(3).unwrap();
+    assert!(first.iter().all(|(n, _)| n == "old"));
+    let last = first.last().unwrap().1.seq;
+    let rest = s.unsynced_after(last, 3).unwrap();
+    assert_eq!(rest.len(), 3);
+    assert_eq!(rest.last().unwrap().0, "new");
+    assert!(
+        s.unsynced_after(rest.last().unwrap().1.seq, 3)
+            .unwrap()
+            .is_empty()
+    );
+}
