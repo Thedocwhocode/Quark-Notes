@@ -1,0 +1,449 @@
+# Plano de maturidade do Quark Notes
+
+> Do app que funciona ao app pronto para abrir: IA local, voz local, quatro idiomas
+> e um ambiente de teste de verdade. Escrito em 30/11/2026.
+
+Este plano junta, em ordem de execução, tudo o que falta para o Quark Notes chegar a
+uma maturidade que permita abrir o projeto para outras pessoas: testar o Sync num
+servidor real, falar a língua de quem chega (README e app em português, inglês,
+espanhol e chinês), conversar com as notas e ditar texto **sem que nada saia do
+computador**.
+
+Números marcados com **(estimativa)** foram calculados a partir de premissas
+declaradas aqui, não medidos. Cada fase termina com um critério de pronto que pode
+ser verificado.
+
+## Sumário
+
+- [A ideia em uma frase](#a-ideia-em-uma-frase)
+- [As fases](#as-fases)
+- [Arquitetura da IA e da voz locais](#arquitetura-da-ia-e-da-voz-locais)
+- [Fase 0 · Ambiente de teste na VPS](#fase-0--ambiente-de-teste-na-vps)
+- [Fase 1 · README em quatro idiomas](#fase-1--readme-em-quatro-idiomas)
+- [Fase 2 · Busca semântica](#fase-2--busca-semântica)
+- [Fase 3 · Voz local com Whisper](#fase-3--voz-local-com-whisper)
+- [Fase 4 · Pergunte às notas](#fase-4--pergunte-às-notas)
+- [Fase 5 · Memória do agente](#fase-5--memória-do-agente)
+- [Fase 6 · App em quatro idiomas e tradução de notas](#fase-6--app-em-quatro-idiomas-e-tradução-de-notas)
+- [Fase 7 · Ferramentas do agente](#fase-7--ferramentas-do-agente)
+- [Fase 8 · Portão de abertura](#fase-8--portão-de-abertura)
+- [Requisitos para rodar](#requisitos-para-rodar)
+- [Custo do Sync](#custo-do-sync)
+- [Riscos e decisões em aberto](#riscos-e-decisões-em-aberto)
+- [Fontes](#fontes)
+
+## A ideia em uma frase
+
+O app ganha uma **biblioteca particular**: cada nota é lida, resumida em números (os
+*embeddings*) e arquivada dentro do mesmo cofre cifrado onde ela já mora. Quando você
+pergunta algo, o app busca os trechos certos e entrega para um modelo de linguagem que
+roda na sua máquina, que responde citando as notas de onde tirou cada afirmação. A voz
+segue o mesmo princípio: o áudio é transcrito no próprio aparelho.
+
+> **Analogia.** Pense num bibliotecário que nunca sai do prédio. Ele tem um fichário
+> (os vetores) que diz em que estante está cada assunto, um leitor rápido (o modelo
+> local) que lê só as páginas trazidas, e um estenógrafo (o Whisper) que anota o que
+> você dita. Nenhum livro vai para fora; quem sai, quando você quer, é só a cópia
+> lacrada que o Sync guarda na nuvem, e nem o carteiro consegue abrir o envelope.
+
+## As fases
+
+![Fases do plano de maturidade](diagrams/plano-maturidade.png)
+
+| Fase | Entrega | Depende de | Hardware extra |
+|---|---|---|---|
+| 0 | Sync rodando na VPS da Hostinger, com TLS e backup | nada | nenhum |
+| 1 | README em pt-BR, inglês, espanhol e chinês | nada | nenhum |
+| 2 | Busca semântica nas notas | nada | nenhum (4 GB de RAM bastam) |
+| 3 | Ditado e transcrição de áudio com Whisper local | nada | ~1 GB de RAM |
+| 4 | Pergunte às notas, com citações | fase 2 | 8 GB de RAM no mínimo |
+| 5 | Memória do agente entre conversas | fase 4 | o mesmo da fase 4 |
+| 6 | App em quatro idiomas e tradução local de notas | fase 4 para a tradução | o mesmo da fase 4 |
+| 7 | Ferramentas do agente: resumo, quadro, diagramas | fases 4 e 5 | 8B recomendado |
+| 8 | Portão de abertura: critérios para abrir o projeto | todas | nenhum |
+
+As fases 0 a 3 são independentes e podem andar em paralelo. Cada uma entrega algo
+que funciona sozinho: se o trabalho parasse em qualquer fase, o produto já seria
+melhor do que hoje.
+
+## Arquitetura da IA e da voz locais
+
+![Arquitetura da IA e da voz locais](diagrams/ia-local.png)
+
+Quatro decisões sustentam o desenho. Cada uma veio de um teste ou de uma limitação
+real encontrada na pesquisa.
+
+1. **Os vetores moram no cofre SQLCipher**, numa tabela `vec0` do
+   [sqlite-vec](https://github.com/asg017/sqlite-vec). Um teste local mostrou que a
+   extensão carrega dentro do banco cifrado, a busca kNN funciona e o arquivo no disco
+   não mostra texto em claro. Por isso **não usamos o `rig-sqlite`**, que traz o
+   próprio SQLite e entraria em conflito com o nosso: escrevemos um `VectorStoreIndex`
+   próprio (cerca de 150 linhas) sobre a conexão que o `qn-store` já tem.
+2. **O modelo de linguagem roda num processo à parte**: um sidecar do `llama.cpp`
+   (`llama-server`) que só escuta em `127.0.0.1`, falando com o
+   [Rig](https://github.com/0xPlaygrounds/rig) 0.47 pelo provedor `llamacpp`. Assim
+   usamos GPU (Metal, Vulkan, CUDA). O `rig-candle` ficou de fora porque hoje roda só
+   em CPU e com contexto de 4.096 tokens.
+3. **O Whisper roda dentro do núcleo** via [`whisper-rs`](https://codeberg.org/tazz4843/whisper-rs)
+   0.16 (bindings do whisper.cpp, licença Unlicense), com as features `metal`, `vulkan`
+   ou `cuda` conforme a plataforma. Como o `llama.cpp` está em outro processo, as duas
+   cópias da biblioteca `ggml` não se encontram no mesmo binário.
+4. **O fluxo é determinístico**: buscar primeiro, responder depois, sempre com
+   citações. O agente não decide sozinho o que ler, o que deixa a resposta auditável e
+   barata para modelos pequenos.
+
+### O caminho de uma pergunta
+
+1. **Pergunta**: digitada ou falada (o Whisper transcreve antes).
+2. **Embedding**: a pergunta vira um vetor de 384 a 768 números, em cerca de 20 ms.
+3. **Busca híbrida**: FTS5 (palavras) e `vec0` (significado), 20 candidatos de cada,
+   unidos por *reciprocal rank fusion*.
+4. **Corte**: os 6 melhores trechos, no máximo cerca de 3 mil tokens.
+5. **LLM local**: Qwen3 pelo Rig, com resposta em streaming.
+6. **Resposta com citações**: `[1]`, `[2]` clicáveis, que abrem a nota no trecho.
+
+> **Por que híbrida.** A busca por palavras acha "Qwen3-4B" quando você digita
+> "Qwen3-4B". A busca por significado acha "o modelo pequeno que escolhemos" quando
+> você digita "qual LLM vamos usar". Uma é a memória literal, a outra é a memória de
+> sentido; juntas erram muito menos que qualquer uma sozinha.
+
+## Fase 0 · Ambiente de teste na VPS
+
+**Objetivo:** testar o Sync com aparelhos de verdade, numa rede de verdade, antes de
+qualquer usuário externo. A VPS da Hostinger que já roda o Dokploy recebe o servidor
+como mais um serviço, então o custo extra é praticamente zero.
+
+> **Analogia.** É o ensaio geral do teatro: mesmo palco, mesma luz, plateia vazia.
+> Tudo o que quebrar aqui quebra sem ninguém ver.
+
+**O que fazer**
+
+1. `Dockerfile` multi-stage para o `qn-sync-server` (build com `cargo build --release`,
+   imagem final mínima, usuário sem privilégios, `QN_BIND=0.0.0.0:8787`).
+2. `deploy/docker-compose.yml` com o servidor e um Postgres 17, volume persistente
+   para o banco e rede interna (o Postgres não fica exposto).
+3. Aplicação no Dokploy apontando para o repositório, com domínio de teste
+   (por exemplo `sync-teste.<seu-domínio>`) e TLS pelo Traefik do próprio Dokploy.
+4. Variáveis `QN_DATABASE_URL`, `QN_SERVER_NAME` e `QN_CLIENT_IP_HEADER=X-Forwarded-For`
+   guardadas no gerenciador de segredos, nunca no repositório.
+5. Backup diário do Postgres para um object storage (R2 ou o backup do próprio Dokploy),
+   com um teste de restauração antes de declarar pronto.
+6. Checagem de saúde (`/health`) monitorada, e o app desktop com uma opção de servidor
+   de teste nas configurações.
+
+**Pronto quando:** dois aparelhos diferentes editam a mesma nota pela internet, o
+servidor reinicia sem perder nada, um backup é restaurado com sucesso e o teste de
+penetração local (`scripts/seguranca`) passa também contra o endereço da VPS.
+
+## Fase 1 · README em quatro idiomas
+
+**Objetivo:** quem chega ao repositório entende o projeto na própria língua. É a
+porta de entrada para contribuidores de fora do Brasil.
+
+**O que fazer**
+
+1. Manter o `README.md` em português como fonte da verdade.
+2. Criar `README.en.md`, `README.es.md` e `README.zh-CN.md`, com a mesma estrutura de
+   seções e as mesmas imagens.
+3. Uma linha de idiomas no topo de cada arquivo:
+   `Português · English · Español · 简体中文`.
+4. Um cabeçalho em cada tradução dizendo de qual versão do README em português ela
+   foi feita, para que fique claro quando estiver desatualizada.
+5. Na CI, um aviso (não um bloqueio) quando o README em português mudar sem que as
+   traduções mudem no mesmo pull request.
+
+**Pronto quando:** os quatro arquivos existem, apontam uns para os outros e o aviso da
+CI funciona.
+
+## Fase 2 · Busca semântica
+
+**Objetivo:** achar notas pelo sentido, não só pelas palavras, em qualquer máquina.
+
+**O que fazer**
+
+1. Integrar [`fastembed`](https://github.com/Anush008/fastembed-rs) 7 com
+   `multilingual-e5-small` (384 dimensões, licença MIT) como padrão.
+2. Registrar o sqlite-vec no `qn-store` com `sqlite3_auto_extension` e criar a tabela
+   `vec0` numa migração versionada.
+3. Dividir as notas em trechos e indexar em segundo plano, só o que mudou desde a
+   última vez (o Loro diz o que mudou).
+4. Busca híbrida FTS5 + vetor com *reciprocal rank fusion*, exposta na barra de busca.
+5. Implementar o `VectorStoreIndex` do Rig sobre essa tabela, para a fase 4 já
+   encontrar tudo pronto.
+
+**Pronto quando:** a busca acha uma nota por sinônimo, o arquivo do cofre continua sem
+texto legível, e indexar 10 mil notas não trava a interface.
+
+## Fase 3 · Voz local com Whisper
+
+**Objetivo:** ditar notas, transcrever áudios e perguntar por voz, com o áudio
+processado só no aparelho.
+
+> **Analogia.** O Whisper é um estenógrafo que trabalha na sua sala e não leva o
+> caderno para casa. Você fala, ele escreve, e a gravação nunca sai pela porta.
+
+**O que fazer**
+
+1. Captura de áudio no núcleo Rust com `cpal` e reamostragem para 16 kHz mono, em vez
+   do microfone da WebView, que se comporta de jeitos diferentes em cada sistema.
+2. Transcrição com `whisper-rs` 0.16, usando a detecção de voz (VAD) do whisper.cpp
+   para cortar silêncio e evitar texto inventado em trechos mudos.
+3. Modelos baixados sob demanda, com verificação SHA-256:
+   - **Padrão:** `small` quantizado (`ggml-small-q5_1`, cerca de 190 MB), bom para o
+     português do Brasil.
+   - **Máquinas fortes:** `large-v3-turbo` quantizado (`ggml-large-v3-turbo-q5_0`,
+     cerca de 574 MB), mais preciso.
+   - **Máquinas fracas:** `base` quantizado (`ggml-base-q5_1`, cerca de 60 MB).
+4. Três usos na interface:
+   - **Ditado:** um botão de microfone no editor; o texto entra no cursor em tempo
+     quase real.
+   - **Transcrever anexo:** um áudio anexado à nota vira texto com marcas de tempo.
+   - **Perguntar por voz:** a transcrição alimenta a pergunta da fase 4.
+5. O fluxo "ditar, transcrever, lapidar": o texto cru entra na nota e, quando houver
+   LLM (fase 4), o agente propõe uma versão revisada como sugestão que você aceita ou
+   recusa.
+6. Áudios anexados ficam cifrados no cofre como qualquer outro anexo.
+
+**Pronto quando:** um minuto de fala em português vira texto em menos de um minuto
+numa máquina sem GPU **(estimativa)**, a transcrição funciona sem internet e nenhum
+áudio aparece fora do cofre.
+
+## Fase 4 · Pergunte às notas
+
+**Objetivo:** o marco do plano. Perguntar em linguagem natural e receber uma resposta
+com as notas citadas.
+
+**O que fazer**
+
+1. Empacotar o `llama-server` como sidecar do Tauri, um binário por plataforma (Vulkan
+   no Windows e no Linux, Metal no macOS, CUDA como download opcional).
+2. Um assistente de primeira execução que mede RAM e GPU, sugere o modelo e baixa o
+   GGUF com verificação SHA-256.
+3. Conectar pelo provedor `llamacpp` do Rig em `127.0.0.1`, com porta aleatória e um
+   token gerado a cada execução.
+4. O pipeline determinístico descrito acima, com resposta em streaming e citações
+   clicáveis.
+5. Um conjunto de perguntas de avaliação (umas 50, sobre um cofre de exemplo) rodado na
+   CI para medir se a resposta cita a nota certa.
+
+**Pronto quando:** a resposta cita a nota certa em pelo menos 8 de cada 10 perguntas do
+conjunto de avaliação **(meta inicial)**, e nada sai da máquina (verificado com o
+tráfego de rede monitorado durante o teste).
+
+## Fase 5 · Memória do agente
+
+**Objetivo:** conversas que continuam de onde pararam e um agente que lembra suas
+preferências.
+
+**O que fazer**
+
+1. Implementar o `AsyncStore` do `rig-memory` sobre o cofre (sessões de chat e fatos
+   lembrados), em vez do armazenamento em arquivos JSONL.
+2. Tela para ver, editar e apagar o que o agente lembra.
+3. A memória sincroniza cifrada como qualquer nota, se o Sync estiver ligado.
+
+**Pronto quando:** fechar e abrir o app mantém a conversa, e apagar uma lembrança
+remove ela de verdade (inclusive do índice de vetores).
+
+## Fase 6 · App em quatro idiomas e tradução de notas
+
+**Objetivo:** o app inteiro em português, inglês, espanhol e chinês, e uma função
+"traduzir nota" que roda no aparelho.
+
+> **Analogia.** Traduzir a interface é trocar as placas do prédio; traduzir as notas é
+> ter um intérprete na sala. São trabalhos diferentes, com ferramentas diferentes.
+
+### Traduzir a interface
+
+1. Extrair todas as frases da interface React para arquivos por idioma com
+   [`react-i18next`](https://react.i18next.com/) (`locales/pt-BR.json`, `en.json`,
+   `es.json`, `zh-CN.json`).
+2. Mensagens que saem do núcleo Rust (erros, avisos) com chaves estáveis, traduzidas na
+   interface, para que o Rust não precise conhecer idiomas.
+3. Datas, números e plurais com a API `Intl` do navegador.
+4. O fluxo de tradução com o **[Weblate](https://weblate.org/)**, plataforma de tradução
+   de código aberto, hospedado na mesma VPS da fase 0. O plano gratuito do Weblate na
+   nuvem é só para projetos livres e públicos, então a hospedagem própria é o caminho
+   enquanto o app não tiver licença aberta.
+5. Sugestões automáticas no Weblate com o **[LibreTranslate](https://libretranslate.com/)**
+   (motor Argos Translate) também na VPS, sempre revisadas por uma pessoa antes de
+   entrar no app. O LibreTranslate é AGPL-3.0 e roda como serviço separado, sem ser
+   embutido no app.
+6. Uma checagem na CI que falha se uma frase nova aparecer na interface sem chave de
+   tradução.
+
+### Traduzir notas no aparelho
+
+1. A função "traduzir nota" usa o mesmo Qwen3 da fase 4, que lida bem com português,
+   inglês, espanhol e chinês. Nenhum motor novo, nenhum download extra.
+2. A tradução entra como uma nota nova ligada à original (ou como sugestão no lugar),
+   preservando a formatação do Quarkdown.
+3. Para máquinas sem LLM, a alternativa leve a avaliar são os modelos Bergamot (os
+   mesmos da tradução offline do Firefox) ou os pacotes do Argos Translate (MIT/CC0).
+
+**Pronto quando:** trocar o idioma nas configurações muda a interface inteira sem
+reiniciar, nenhuma frase fica em português no modo inglês, e uma nota traduzida
+mantém títulos, listas e fórmulas.
+
+## Fase 7 · Ferramentas do agente
+
+**Objetivo:** o agente passa de leitor a colaborador.
+
+1. Ferramentas tipadas do núcleo: resumir nota, inserir trecho, criar nota, montar
+   lista de tarefas.
+2. Ações no quadro (`qn-canvas`): o modelo emite ações (criar forma, conectar, alinhar)
+   que o núcleo valida antes de aplicar; diagramas podem vir em Mermaid e virar
+   elementos editáveis.
+3. Toda mudança do agente entra pelo Loro, como a de qualquer colaborador: aparece no
+   histórico, pode ser desfeita com Ctrl+Z e sincroniza cifrada.
+4. Nuvem só por escolha explícita, com a chave do próprio usuário.
+
+**Pronto quando:** o agente cria um diagrama a partir de uma nota e a mudança pode ser
+desfeita como qualquer edição.
+
+## Fase 8 · Portão de abertura
+
+**Objetivo:** uma lista objetiva do que precisa estar verdadeiro antes de abrir o
+projeto para outras pessoas.
+
+- [ ] Sync rodando na VPS há pelo menos 30 dias sem perda de dados.
+- [ ] Teste de penetração local e as verificações de segurança da CI verdes.
+- [ ] README nos quatro idiomas e interface nos quatro idiomas.
+- [ ] `CONTRIBUTING.md` com o passo a passo para rodar a IA local em modo de
+      desenvolvimento.
+- [ ] Requisitos de máquina medidos em pelo menos três computadores (notebook só com
+      CPU, PC com GPU de 8 GB, Mac com Apple Silicon).
+- [ ] Modelos e dependências com licenças revisadas e listadas.
+- [ ] Decisão sobre a licença do app (hoje proprietária; o motor `engine/` já é GPL-3.0).
+
+## Requisitos para rodar
+
+O app se adapta à máquina, como um carro que liga o modo econômico sozinho: na
+primeira vez que a IA é aberta, ele mede RAM e GPU e sugere um perfil, que pode ser
+trocado depois.
+
+| Perfil | O que faz | Mínimo | Recomendado | Disco extra |
+|---|---|---|---|---|
+| Base | Notas, cofre, Sync | 2 núcleos, 4 GB de RAM | 8 GB de RAM | ~150 MB |
+| Busca | Busca semântica (fase 2) | 4 GB de RAM | 8 GB de RAM | ~0,3 GB + índice |
+| Voz | Whisper `small` (fase 3) | 4 GB de RAM | 8 GB de RAM ou GPU | ~0,2 GB |
+| Leve · Qwen3-4B | Perguntas, resumos, tradução (fases 4 a 6) | 8 GB de RAM, só CPU | GPU com 6 GB de VRAM ou Apple M1+ com 16 GB | ~2,5 GB |
+| Completo · Qwen3-8B | Respostas melhores e ferramentas (fase 7) | 16 GB de RAM, só CPU | GPU com 8 GB de VRAM ou Apple M com 24 GB | ~5 GB |
+
+Tamanhos com quantização Q4_K_M e contexto de 4 mil tokens: o 4B ocupa perto de 3 GB
+de memória e o 8B perto de 5,5 GB. Na tabela do whisper.cpp, o modelo `small` sem
+quantizar usa cerca de 852 MB de memória; a versão quantizada usa menos.
+
+### Velocidade esperada (estimativa)
+
+| Cenário | Tokens por segundo | Na prática |
+|---|---|---|
+| Qwen3-4B, só CPU moderna | 5 a 12 | um parágrafo em 10 a 20 segundos |
+| Qwen3-4B, GPU ou Apple M | 30 a 60 | parece instantâneo |
+| Qwen3-8B, GPU com 8 GB | 25 a 45 | melhor raciocínio e ferramentas; em CPU cai para 3 a 7 |
+
+São faixas típicas relatadas para o `llama.cpp`, ainda não medidas no Quark Notes. A
+fase 8 exige a medição.
+
+### Índice de vetores no disco
+
+Cada trecho de nota vira um vetor de 384 ou 768 números de 4 bytes, ou seja, de 1,5 KB
+a 3 KB. Quem tem 10 mil notas divididas em cerca de 5 trechos guarda 50 mil vetores:
+**75 MB com o multilingual-e5-small, 150 MB com um modelo de 768 dimensões
+(estimativa)**. Quantizar para int8 divide isso por quatro.
+
+### Sistemas operacionais
+
+| Sistema | App | Aceleração da IA e da voz | Observação |
+|---|---|---|---|
+| Windows 10/11 x64 | WebView2 (já vem no sistema) | Vulkan (qualquer GPU) ou CUDA (NVIDIA) | Sidecar Vulkan como padrão; CUDA como download opcional |
+| macOS | Intel e Apple Silicon | Metal no Apple Silicon | Em Mac Intel a IA roda só em CPU; recomendar o 4B |
+| Linux x64 | WebKitGTK 4.1 (Ubuntu 22.04+, Fedora 38+) | Vulkan ou CUDA | AppImage e .deb; a WebKitGTK é a única dependência do sistema |
+
+### Dependências (todas dentro do instalador)
+
+- **SQLCipher**: compilado dentro do binário (`bundled-sqlcipher-vendored-openssl`).
+- **sqlite-vec**: ligado estaticamente e registrado com `sqlite3_auto_extension`.
+- **ONNX Runtime** (via fastembed 7): roda os modelos de embedding.
+- **whisper.cpp** (via `whisper-rs`): roda a transcrição dentro do núcleo.
+- **llama.cpp** (`llama-server`): um binário por plataforma, entregue como sidecar.
+- **Modelos** (GGUF, ggml e ONNX): baixados sob demanda do Hugging Face, com
+  verificação SHA-256, para o instalador continuar pequeno. Licenças: Qwen3 Apache 2.0,
+  multilingual-e5 MIT, Whisper MIT; modelos com licença própria (como o EmbeddingGemma)
+  só entram depois de revisão.
+
+## Custo do Sync
+
+> **Analogia.** O Sync é um guarda-volumes de rodoviária: guardamos malas trancadas que
+> não sabemos abrir. O custo é o aluguel do prédio (servidores) mais o espaço das
+> prateleiras (armazenamento). O prédio custa quase o mesmo com 100 ou 1.000 malas; só
+> as prateleiras crescem com o número de clientes.
+
+**Premissas por usuário ativo (estimativa):** 150 MB guardados (cerca de 30 MB de notas
+e histórico CRDT no Postgres, 120 MB de anexos e snapshots no object storage), 300
+gravações e 1.500 leituras por mês no object storage, e 7 dias de backup do Postgres.
+
+**Preços lidos em 30/11/2026:** Hetzner CX23 €5,49, CX33 €8,49 e CX53 €29,49 por mês
+(mais €0,50 de IPv4, sem IVA, após o reajuste de 15/06/2026; a linha CX aparecia
+esgotada em outubro e novembro). Hostinger KVM 2, 4 e 8 a US$ 8,79, 12,99 e 25,99 no
+plano de 24 meses, renovando a US$ 14,99, 28,99 e 49,99. Cloudflare R2 a US$ 0,015 por
+GB, US$ 4,50 por milhão de gravações e US$ 0,36 por milhão de leituras, sem custo de
+saída e com 10 GB grátis.
+
+| Faixa | Servidores | Object storage | Total por mês (estimativa) | Por usuário |
+|---|---|---|---|---|
+| 100 usuários | 1 VPS com app e Postgres | ~33 GB, US$ 0,35 | US$ 7,5 a 15 | US$ 0,08 a 0,15 |
+| 1.000 usuários | 1 VPS para app e banco + 1 de reserva | ~330 GB, US$ 4,80 | US$ 28 a 51 | US$ 0,03 a 0,05 |
+| 10.000 usuários | 2 VPS para o app + 1 para o banco | ~3,3 TB + operações, US$ 60 | US$ 127 a 178 | US$ 0,013 a 0,018 |
+
+Todas as faixas usam as mesmas premissas: 150 MB guardados mais 7 cópias diárias de 30 MB do Postgres, cerca de 330 MB por usuário, sem compressão nem backup incremental. Na faixa de 10 mil, as operações além do plano grátis do R2 somam cerca de US$ 11. O piso usa a Hetzner; o teto usa a Hostinger já com preço de renovação. Na fase 0 o
+custo é perto de zero, porque o servidor divide a VPS que já existe.
+
+Com a infraestrutura custando de 1 a 15 centavos de dólar por usuário, o servidor deixa
+de ser a conta que importa. Num plano barato pesam mais a taxa do meio de pagamento, os
+impostos e o tempo de suporte; por isso a cobrança anual ajuda, porque paga a taxa fixa
+uma vez em vez de doze. A IA local não custa nada para o projeto, porque roda na
+máquina do usuário.
+
+### Custos fixos para distribuir o app
+
+| Item | Por quê | Custo |
+|---|---|---|
+| Apple Developer Program | Assinar e notarizar o app para macOS | US$ 99 por ano (confirmar) |
+| Microsoft Store (MSIX) | A loja reassina o pacote de graça e some o aviso do SmartScreen | grátis |
+| Azure Artifact Signing | Assinar o `.exe` fora da loja | US$ 9,99 por mês, mas hoje só para empresas dos EUA, Canadá, UE e Reino Unido |
+| Certificado OV tradicional | Alternativa para distribuir fora da loja a partir do Brasil | a cotar |
+
+## Riscos e decisões em aberto
+
+- **Estoque da Hetzner:** a linha barata aparece esgotada. Se continuar assim, a
+  Hostinger vira o plano principal e a Hetzner, o reserva.
+- **Velocidade real:** as faixas de tokens por segundo e o tempo de transcrição são de
+  referência e precisam de medição antes de virar requisito oficial.
+- **Português do Brasil no Whisper:** medir a taxa de erro do `small` e do
+  `large-v3-turbo` com gravações reais (aula, consulta simulada, ditado rápido) antes de
+  escolher o padrão.
+- **Tamanho do download:** o sidecar CUDA passa de centenas de MB; fica como download
+  opcional, com Vulkan como padrão.
+- **Weblate e LibreTranslate na mesma VPS:** o LibreTranslate com vários idiomas pede
+  alguns GB de RAM. Se a VPS ficar apertada, ele roda só quando houver tradução a fazer.
+- **Pico de custo:** o maior risco do Sync não é o servidor, é alguém guardando 100 GB
+  de vídeo. Um limite por plano resolve.
+- **Licença:** abrir o projeto exige decidir a licença do app. Até lá, ele continua
+  proprietário e só o motor `engine/` é GPL-3.0.
+
+## Fontes
+
+- Rig 0.47, fastembed 7, sqlite-vec e whisper-rs: documentação oficial e o teste local
+  do sqlite-vec dentro do SQLCipher feito em 30/11/2026.
+- whisper.cpp: tabela de memória do README em github.com/ggml-org/whisper.cpp e a lista
+  de arquivos de modelo no Hugging Face (ggerganov/whisper.cpp).
+- whisper-rs 0.16: crates.io/crates/whisper-rs.
+- Weblate (planos e hospedagem própria): weblate.org/en/hosting.
+- Argos Translate e LibreTranslate: github.com/argosopentech/argos-translate e
+  docs.libretranslate.com.
+- Hetzner Cloud após o reajuste de 15/06/2026: trackvps.com e aihostinglab.com (checados
+  contra a API da Hetzner em 05/11/2026).
+- Cloudflare R2: developers.cloudflare.com/r2/pricing.
+- Hostinger VPS: hostinger.com/pricing/vps-hosting.
+- Azure Artifact Signing e assinatura no Windows: learn.microsoft.com.
