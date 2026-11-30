@@ -36,8 +36,8 @@ pub struct WhisperModel {
 
 /// All whisper.cpp models are MIT licensed, like the Whisper weights.
 const WHISPER_REPO: &str = "ggerganov/whisper.cpp";
-// Filled in from the CI job "voz", which prints the commit and the checksums.
-const WHISPER_REV: &str = "";
+// Pinned on 2026-11-30 from the CI job "voz", which prints the commit and the checksums.
+const WHISPER_REV: &str = "5359861c739e955e79d9a303bcbc70fb988958b1";
 
 pub const BASE: WhisperModel = WhisperModel {
     id: "base-q5_1",
@@ -47,8 +47,8 @@ pub const BASE: WhisperModel = WhisperModel {
         repo: WHISPER_REPO,
         revision: WHISPER_REV,
         name: "ggml-base-q5_1.bin",
-        sha256: "",
-        bytes: 0,
+        sha256: "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898",
+        bytes: 59_707_625,
     },
 };
 
@@ -60,8 +60,8 @@ pub const SMALL: WhisperModel = WhisperModel {
         repo: WHISPER_REPO,
         revision: WHISPER_REV,
         name: "ggml-small-q5_1.bin",
-        sha256: "",
-        bytes: 0,
+        sha256: "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb",
+        bytes: 190_085_487,
     },
 };
 
@@ -73,8 +73,8 @@ pub const TURBO: WhisperModel = WhisperModel {
         repo: WHISPER_REPO,
         revision: WHISPER_REV,
         name: "ggml-large-v3-turbo-q5_0.bin",
-        sha256: "",
-        bytes: 0,
+        sha256: "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2",
+        bytes: 574_041_195,
     },
 };
 
@@ -86,10 +86,10 @@ pub const DEFAULT: &str = SMALL.id;
 /// there. Tiny, and always downloaded with the model.
 pub const VAD: RemoteFile = RemoteFile {
     repo: "ggml-org/whisper-vad",
-    revision: "",
+    revision: "9ffd54a1e1ee413ddf265af9913beaf518d1639b",
     name: "ggml-silero-v5.1.2.bin",
-    sha256: "",
-    bytes: 0,
+    sha256: "29940d98d42b91fbd05ce489f3ecf7c72f0a42f027e4875919a28fb4c04ea2cf",
+    bytes: 885_098,
 };
 
 pub fn find(id: &str) -> Option<&'static WhisperModel> {
