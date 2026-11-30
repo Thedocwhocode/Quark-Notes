@@ -1,0 +1,22 @@
+<script>alert(1)</script> and <img src=x onerror=alert(1)>
+
+[click](javascript:alert(1)) [ok](https://example.com) [data](data:text/html,boom)
+
+![bad](javascript:alert(2)) ![tiny](data:image/png;base64,AAAA)
+
+.container background:{red;} padding:{url(evil)}
+    Styles are filtered.
+
+.text {x} color:{red" onmouseover="alert(1)}
+
+.theme {../../etc}
+
+.code {js"><script>}
+    </code><script>alert(3)</script>
+
+.include {/etc/passwd}
+
+.repeat {100000}
+    x
+
+Math with tags $ <b>x</b> $ stays escaped.

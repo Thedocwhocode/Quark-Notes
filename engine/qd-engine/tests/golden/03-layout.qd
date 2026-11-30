@@ -1,0 +1,42 @@
+.box {Tip} type:{tip}
+    Inside a *tip* box.
+
+.box
+    Plain callout.
+
+.row alignment:{spacebetween} cross:{center} gap:{1cm}
+    Left
+
+    Right
+
+.grid columns:{3} gap:{8px}
+    A
+
+    B
+
+    C
+
+.container padding:{1cm} background:{#eef} border:{teal} radius:{8px} textalignment:{center}
+    Centered container.
+
+.collapse {More} open:{true}
+    Hidden text.
+
+.align {right}
+    Right aligned.
+
+.figure caption:{A figure}
+    Content of figure.
+
+.image {photo.png} width:{50%} caption:{Photo}
+
+.text {Big} size:{large} weight:{bold} color:{red} and .highlight {marked}.
+
+.code {rust}
+    fn main() {
+        println!("hi");
+    }
+
+.mermaid
+    graph TD
+    A --> B

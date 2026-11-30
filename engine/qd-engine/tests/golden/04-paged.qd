@@ -1,0 +1,48 @@
+.docname {Report}
+.docauthor {Jane}
+.doclang {pt}
+.doctype {paged}
+.theme {paperwhite} layout:{latex}
+.pageformat {A5} orientation:{landscape} margin:{1.5cm}
+.numbering
+    - headings: 1.A.a
+    - figures: 1.1
+    - tables: 1.1
+    - equations: (1)
+
+.tableofcontents maxdepth:{2}
+
+.footer
+    Página .currentpage de .totalpages
+
+.pagemargin {topright}
+    .docname
+
+# Introduction {#intro}
+
+See .ref {fig-cat}, .ref {tab-data}, .ref {euler} and .ref {missing}.
+
+![A cat](cat.png "The cat") {#fig-cat}
+
+## Method
+
+$ e^{i\pi} + 1 = 0 $ {#euler}
+
+$$$
+a^2 + b^2 = c^2
+$$$
+
+| a | b |
+|---|---|
+| 1 | 2 |
+"Data" {#tab-data}
+
+### Deep
+
+#! Appendix
+
+.pagebreak
+
+# Results
+
+![Second](x.png "Second figure")

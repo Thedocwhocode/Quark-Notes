@@ -1,0 +1,31 @@
+# Heading *one*
+
+Setext heading
+--------------
+
+A paragraph with **bold**, *italic*, ~~strike~~, `code` and a [link](https://example.com "Example").
+A soft break and a hard  
+break. Escaped \*stars\* and an <https://auto.link>.
+
+> A quote with **emphasis**
+continued lazily.
+
+1. First
+2. Second
+   - nested *item*
+
+- [x] done
+- [ ] todo
+
+| Name | Qty |
+|:-----|----:|
+| Pear | 3 |
+| `|`  | 1 |
+
+```python "Hello in Python"
+print("<hello>")
+```
+
+---
+
+![Inline image](cat.png) in text.

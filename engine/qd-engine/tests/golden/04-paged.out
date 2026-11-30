@@ -1,0 +1,134 @@
+<article class="qd-doc qd-doctype-paged qd-theme-paperwhite qd-layout-latex" lang="pt">
+<nav class="qd-toc">
+<div class="qd-toc-title">Sumário</div>
+<ol>
+<li>
+<a href="#intro">
+<span class="qd-number">1</span> Introduction</a>
+<ol>
+<li>
+<a href="#method">
+<span class="qd-number">1.A</span> Method</a>
+</li>
+</ol>
+</li>
+<li>
+<a href="#results">
+<span class="qd-number">2</span> Results</a>
+</li>
+</ol>
+</nav>
+<div class="qd-pagemargin" style="position: running(qd-pm-0)">Página <span class="qd-currentpage">
+</span> de <span class="qd-totalpages">
+</span>
+</div>
+<div class="qd-pagemargin" style="position: running(qd-pm-1)">Report</div>
+<h1 id="intro" data-src="367-390">
+<span class="qd-number">1</span> Introduction</h1>
+<p data-src="392-461">See <a class="qd-ref" href="#fig-cat">1.1</a>, <a class="qd-ref" href="#tab-data">1.1</a>, <a class="qd-ref" href="#euler">(1)</a> and <span class="qd-ref qd-unresolved">??</span>.</p>
+<figure class="qd-figure" id="fig-cat" data-src="463-501">
+<img src="cat.png" alt="A cat" loading="lazy">
+<figcaption>
+<span class="qd-caption-label">Figura 1.1</span> The cat</figcaption>
+</figure>
+<h2 id="method" data-src="503-512">
+<span class="qd-number">1.A</span> Method</h2>
+<div class="qd-math-block" id="euler" data-src="514-543">
+<span class="qd-math qd-display" data-tex="e^{i\pi} + 1 = 0">e^{i\pi} + 1 = 0</span>
+<span class="qd-eq-number">(1)</span>
+</div>
+<div class="qd-math-block" data-src="545-568">
+<span class="qd-math qd-display" data-tex="a^2 + b^2 = c^2">a^2 + b^2 = c^2</span>
+<span class="qd-eq-number">(2)</span>
+</div>
+<figure class="qd-table-figure" id="tab-data" data-src="570-618">
+<table class="qd-table">
+<thead>
+<tr>
+<th>a</th>
+<th>b</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>2</td>
+</tr>
+</tbody>
+</table>
+<figcaption>
+<span class="qd-caption-label">Tabela 1.1</span> Data</figcaption>
+</figure>
+<h3 id="deep" data-src="620-628">
+<span class="qd-number">1.A.a</span> Deep</h3>
+<h1 id="appendix" data-src="630-641" class="qd-decorative">Appendix</h1>
+<div class="qd-pagebreak">
+</div>
+<h1 id="results" data-src="655-664">
+<span class="qd-number">2</span> Results</h1>
+<figure class="qd-figure" data-src="666-698">
+<img src="x.png" alt="Second" loading="lazy">
+<figcaption>
+<span class="qd-caption-label">Figura 2.1</span> Second figure</figcaption>
+</figure>
+</article>
+/* css */
+@page { size: A5 landscape; margin: 1.5cm; }
+.qd-currentpage::after { content: counter(page); }
+.qd-totalpages::after { content: counter(pages); }
+.qd-pagebreak { break-after: page; }
+@page { @bottom-center { content: element(qd-pm-0); } }
+@page { @top-right { content: element(qd-pm-1); } }
+
+/* outline */
+[
+  {
+    "level": 1,
+    "number": "1",
+    "text": "Introduction",
+    "id": "intro",
+    "start": 367,
+    "end": 390
+  },
+  {
+    "level": 2,
+    "number": "1.A",
+    "text": "Method",
+    "id": "method",
+    "start": 503,
+    "end": 512
+  },
+  {
+    "level": 3,
+    "number": "1.A.a",
+    "text": "Deep",
+    "id": "deep",
+    "start": 620,
+    "end": 628
+  },
+  {
+    "level": 1,
+    "number": null,
+    "text": "Appendix",
+    "id": "appendix",
+    "start": 630,
+    "end": 641
+  },
+  {
+    "level": 1,
+    "number": "2",
+    "text": "Results",
+    "id": "results",
+    "start": 655,
+    "end": 664
+  }
+]
+/* diagnostics */
+[
+  {
+    "severity": "warning",
+    "message": "reference to unknown id 'missing'",
+    "start": 0,
+    "end": 0
+  }
+]

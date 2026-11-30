@@ -1,0 +1,77 @@
+<article class="qd-doc qd-doctype-plain">
+<h1 id="heading-one" data-src="0-15">Heading <em>one</em>
+</h1>
+<h2 id="setext-heading" data-src="17-46">Setext heading</h2>
+<p data-src="48-227">A paragraph with <strong>bold</strong>, <em>italic</em>, <del>strike</del>, <code>code</code> and a <a href="https://example.com" title="Example">link</a>.
+A soft break and a hard<br>break. Escaped *stars* and an <a href="https://auto.link">https://auto.link</a>.</p>
+<blockquote data-src="229-274">
+<p data-src="229-272">A quote with <strong>emphasis</strong>
+continued lazily.</p>
+</blockquote>
+<ol data-src="276-313">
+<li>First</li>
+<li>Second<ul data-src="295-310">
+<li>nested <em>item</em>
+</li>
+</ul>
+</li>
+</ol>
+<ul data-src="315-336">
+<li class="qd-task">
+<input type="checkbox" disabled checked> done</li>
+<li class="qd-task">
+<input type="checkbox" disabled> todo</li>
+</ul>
+<table class="qd-table" data-src="338-393">
+<thead>
+<tr>
+<th style="text-align: left">Name</th>
+<th style="text-align: right">Qty</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left">Pear</td>
+<td style="text-align: right">3</td>
+</tr>
+<tr>
+<td style="text-align: left">
+<code>|</code>
+</td>
+<td style="text-align: right">1</td>
+</tr>
+</tbody>
+</table>
+<figure class="qd-code-figure" data-src="395-443">
+<pre class="qd-code" data-lang="python">
+<code class="language-python">print(&quot;&lt;hello&gt;&quot;)</code>
+</pre>
+<figcaption>Hello in Python</figcaption>
+</figure>
+<hr>
+<p data-src="450-483">
+<img src="cat.png" alt="Inline image" loading="lazy"> in text.</p>
+</article>
+/* css */
+
+/* outline */
+[
+  {
+    "level": 1,
+    "number": null,
+    "text": "Heading one",
+    "id": "heading-one",
+    "start": 0,
+    "end": 15
+  },
+  {
+    "level": 2,
+    "number": null,
+    "text": "Setext heading",
+    "id": "setext-heading",
+    "start": 17,
+    "end": 46
+  }
+]
+/* diagnostics */
+[]
