@@ -1,0 +1,284 @@
+//! Everything the window can ask for, without Tauri types, so it can be
+//! tested directly. The vault, the keys and the database stay in this
+//! process; the web view only ever sees note text and summaries.
+
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+use qn_core::{
+    CoreError, KdfParams, NoteContent, NoteKind, NoteSummary, SearchHit, TextEdit, Workspace,
+};
+use qn_engine_client::{
+    EngineClient, EngineError, FunctionInfo, RenderRequest, Rendered, byte_to_utf16,
+};
+use serde::Serialize;
+
+pub type CmdResult<T> = Result<T, String>;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct FolderDto {
+    pub id: String,
+    pub parent_id: Option<String>,
+    pub name: String,
+    pub sort: i64,
+}
+
+impl From<qn_core::Folder> for FolderDto {
+    fn from(f: qn_core::Folder) -> Self {
+        Self {
+            id: f.id,
+            parent_id: f.parent_id,
+            name: f.name,
+            sort: f.sort,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct CanvasElement {
+    pub id: String,
+    pub json: String,
+}
+
+/// Turns core errors into sentences for the person using the app.
+pub fn user_error(e: CoreError) -> String {
+    match e {
+        CoreError::WrongPassword => "Senha incorreta.".into(),
+        CoreError::WrongRecoveryPhrase => "Essas palavras não abrem este cofre. Confira a ordem e a grafia.".into(),
+        CoreError::NoVault => "Ainda não há um cofre neste computador.".into(),
+        CoreError::VaultExists => "Já existe um cofre neste computador.".into(),
+        CoreError::StaleVault => {
+            "O arquivo do cofre é mais antigo do que um já aberto neste computador. Restaure a cópia mais recente.".into()
+        }
+        CoreError::NotFound(what) => format!("Não encontrado: {what}"),
+        CoreError::Invalid(why) => format!("Entrada inválida: {why}"),
+        other => format!("Erro interno: {other}"),
+    }
+}
+
+fn engine_error(e: EngineError) -> String {
+    format!("motor de renderização: {e}")
+}
+
+const LOCKED: &str = "O cofre está trancado.";
+
+pub struct Backend {
+    dir: PathBuf,
+    kdf: KdfParams,
+    ws: Mutex<Option<Workspace>>,
+    engine: EngineClient,
+}
+
+impl Backend {
+    pub fn new(dir: impl Into<PathBuf>, engine: EngineClient, kdf: KdfParams) -> Self {
+        Self {
+            dir: dir.into(),
+            kdf,
+            ws: Mutex::new(None),
+            engine,
+        }
+    }
+
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    fn lock_ws(&self) -> std::sync::MutexGuard<'_, Option<Workspace>> {
+        // A panic while holding the lock leaves the data intact (each call is
+        // its own transaction), so recover the guard instead of poisoning the app.
+        self.ws.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    fn with<T>(&self, f: impl FnOnce(&mut Workspace) -> qn_core::Result<T>) -> CmdResult<T> {
+        let mut guard = self.lock_ws();
+        let ws = guard.as_mut().ok_or_else(|| LOCKED.to_string())?;
+        f(ws).map_err(user_error)
+    }
+
+    pub fn status(&self) -> &'static str {
+        if self.lock_ws().is_some() {
+            "unlocked"
+        } else if Workspace::exists(&self.dir) {
+            "locked"
+        } else {
+            "none"
+        }
+    }
+
+    pub fn create(&self, password: &str) -> CmdResult<Vec<String>> {
+        std::fs::create_dir_all(&self.dir).map_err(|e| user_error(e.into()))?;
+        let (ws, phrase) = Workspace::create(&self.dir, password, self.kdf).map_err(user_error)?;
+        let words = phrase.words().iter().map(|w| w.to_string()).collect();
+        *self.lock_ws() = Some(ws);
+        Ok(words)
+    }
+
+    pub fn unlock(&self, password: &str) -> CmdResult<()> {
+        let ws = Workspace::unlock(&self.dir, password).map_err(user_error)?;
+        *self.lock_ws() = Some(ws);
+        Ok(())
+    }
+
+    pub fn recover(&self, phrase: &str, new_password: &str) -> CmdResult<()> {
+        let ws =
+            Workspace::recover(&self.dir, phrase, new_password, self.kdf).map_err(user_error)?;
+        *self.lock_ws() = Some(ws);
+        Ok(())
+    }
+
+    /// Drops the workspace, which wipes its keys from memory.
+    pub fn lock(&self) {
+        *self.lock_ws() = None;
+    }
+
+    pub fn change_password(&self, new_password: &str) -> CmdResult<()> {
+        let kdf = self.kdf;
+        self.with(|ws| ws.change_password(new_password, kdf))
+    }
+
+    pub fn fingerprint(&self) -> CmdResult<String> {
+        self.with(|ws| Ok(ws.public_identity().fingerprint()))
+    }
+
+    pub fn folders(&self) -> CmdResult<Vec<FolderDto>> {
+        self.with(|ws| Ok(ws.folders()?.into_iter().map(Into::into).collect()))
+    }
+
+    pub fn create_folder(&self, name: &str, parent_id: Option<&str>) -> CmdResult<FolderDto> {
+        self.with(|ws| ws.create_folder(name, parent_id).map(Into::into))
+    }
+
+    pub fn rename_folder(&self, id: &str, name: &str) -> CmdResult<FolderDto> {
+        self.with(|ws| ws.rename_folder(id, name).map(Into::into))
+    }
+
+    pub fn move_folder(&self, id: &str, parent_id: Option<&str>) -> CmdResult<FolderDto> {
+        self.with(|ws| ws.move_folder(id, parent_id).map(Into::into))
+    }
+
+    pub fn delete_folder(&self, id: &str) -> CmdResult<()> {
+        self.with(|ws| ws.delete_folder(id))
+    }
+
+    pub fn notes(&self, folder: Option<&str>) -> CmdResult<Vec<NoteSummary>> {
+        self.with(|ws| ws.notes(folder))
+    }
+
+    pub fn trashed(&self) -> CmdResult<Vec<NoteSummary>> {
+        self.with(|ws| ws.trashed())
+    }
+
+    pub fn create_note(&self, folder_id: Option<&str>, kind: &str) -> CmdResult<NoteSummary> {
+        let kind = match kind {
+            "doc" => NoteKind::Doc,
+            "canvas" => NoteKind::Canvas,
+            other => return Err(format!("Tipo de nota desconhecido: {other}")),
+        };
+        self.with(|ws| ws.create_note(folder_id, kind))
+    }
+
+    pub fn read_note(&self, id: &str) -> CmdResult<NoteContent> {
+        self.with(|ws| ws.read_note(id))
+    }
+
+    pub fn edit_note(&self, id: &str, edits: &[TextEdit]) -> CmdResult<NoteSummary> {
+        self.with(|ws| ws.edit_note(id, edits))
+    }
+
+    pub fn set_note_text(&self, id: &str, text: &str) -> CmdResult<NoteSummary> {
+        self.with(|ws| ws.set_note_text(id, text))
+    }
+
+    pub fn move_note(&self, id: &str, folder_id: Option<&str>) -> CmdResult<NoteSummary> {
+        self.with(|ws| ws.rename_note_folder(id, folder_id))
+    }
+
+    pub fn pin_note(&self, id: &str, pinned: bool) -> CmdResult<NoteSummary> {
+        self.with(|ws| ws.set_pinned(id, pinned))
+    }
+
+    pub fn trash_note(&self, id: &str) -> CmdResult<NoteSummary> {
+        self.with(|ws| ws.trash_note(id))
+    }
+
+    pub fn restore_note(&self, id: &str) -> CmdResult<NoteSummary> {
+        self.with(|ws| ws.restore_note(id))
+    }
+
+    pub fn purge_note(&self, id: &str) -> CmdResult<()> {
+        self.with(|ws| ws.purge_note(id))
+    }
+
+    pub fn search(&self, query: &str) -> CmdResult<Vec<SearchHit>> {
+        self.with(|ws| ws.search(query))
+    }
+
+    pub fn canvas_elements(&self, id: &str) -> CmdResult<Vec<CanvasElement>> {
+        self.with(|ws| {
+            Ok(ws
+                .canvas_elements(id)?
+                .into_iter()
+                .map(|(id, json)| CanvasElement { id, json })
+                .collect())
+        })
+    }
+
+    pub fn canvas_put(&self, id: &str, element_id: &str, json: &str) -> CmdResult<NoteSummary> {
+        self.with(|ws| ws.canvas_put(id, element_id, json))
+    }
+
+    pub fn canvas_remove(&self, id: &str, element_id: &str) -> CmdResult<NoteSummary> {
+        self.with(|ws| ws.canvas_remove(id, element_id))
+    }
+
+    pub fn functions(&self) -> CmdResult<Vec<FunctionInfo>> {
+        self.engine.functions().map_err(engine_error)
+    }
+
+    /// Renders through the engine and converts its byte offsets to the
+    /// UTF-16 positions the editor uses.
+    pub fn render(&self, source: String, doctype: Option<String>) -> CmdResult<Rendered> {
+        let req = RenderRequest {
+            source,
+            doctype,
+            files: Default::default(),
+        };
+        let mut out = self.engine.render(&req).map_err(engine_error)?;
+        let src = &req.source;
+        for d in &mut out.diagnostics {
+            d.start = byte_to_utf16(src, d.start);
+            d.end = byte_to_utf16(src, d.end);
+        }
+        for o in &mut out.outline {
+            o.start = byte_to_utf16(src, o.start);
+            o.end = byte_to_utf16(src, o.end);
+        }
+        Ok(out)
+    }
+}
+
+/// Where the engine executable is: next to the app (bundled sidecar), then
+/// `QD_ENGINE_BIN`, then the development build in the repository.
+pub fn engine_path() -> PathBuf {
+    let exe_name = if cfg!(windows) {
+        "qd-engine.exe"
+    } else {
+        "qd-engine"
+    };
+    if let Some(dir) = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(Path::to_path_buf))
+    {
+        let candidate = dir.join(exe_name);
+        if candidate.is_file() {
+            return candidate;
+        }
+    }
+    if let Some(p) = std::env::var_os("QD_ENGINE_BIN") {
+        return PathBuf::from(p);
+    }
+    PathBuf::from(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../engine/target/debug/qd-engine"
+    ))
+}

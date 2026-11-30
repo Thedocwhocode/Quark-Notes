@@ -1,0 +1,222 @@
+// A note's editor: CodeMirror on the left, the engine's rendering on the
+// right. Every keystroke becomes a CRDT edit in Rust (through EditQueue);
+// the preview re-renders shortly after typing pauses.
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Alert, Box, Chip, CircularProgress, Snackbar } from "@mui/material";
+import { EditorState, Annotation } from "@codemirror/state";
+import { EditorView, keymap, drawSelection, highlightActiveLine, placeholder } from "@codemirror/view";
+import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
+import { autocompletion, closeBrackets, completionKeymap } from "@codemirror/autocomplete";
+import { searchKeymap, highlightSelectionMatches } from "@codemirror/search";
+import { indentUnit } from "@codemirror/language";
+import { quarkdown, editorTheme } from "./quarkdown";
+import { changesToEdits, EditQueue } from "./edits";
+import { dotSource, insertTemplate, slashSource, TEMPLATES, toggleWrap } from "./commands";
+import { FunctionBar, type ViewMode } from "../components/FunctionBar";
+import { FloatingMenu } from "../components/FloatingMenu";
+import { Preview } from "../preview/Preview";
+import type { CatalogEntry } from "../lib/catalog";
+import type { Diagnostic, NoteSummary, Rendered } from "../lib/types";
+import { useApi } from "../lib/context";
+import { errorText } from "../lib/api";
+
+/** Marks transactions that come from the store, so they are not sent back to it. */
+const fromStore = Annotation.define<boolean>();
+
+const RENDER_DELAY = 150;
+
+export interface DocEditorProps {
+  noteId: string;
+  catalog: CatalogEntry[];
+  onSummary: (n: NoteSummary) => void;
+  initialMode?: ViewMode;
+}
+
+export function DocEditor({ noteId, catalog, onSummary, initialMode = "split" }: DocEditorProps) {
+  const api = useApi();
+  const host = useRef<HTMLDivElement>(null);
+  const area = useRef<HTMLDivElement>(null);
+  const viewRef = useRef<EditorView | null>(null);
+  const catalogRef = useRef(catalog);
+  catalogRef.current = catalog;
+  const summaryRef = useRef(onSummary);
+  summaryRef.current = onSummary;
+
+  const [loaded, setLoaded] = useState(false);
+  const [mode, setMode] = useState<ViewMode>(initialMode);
+  const [source, setSource] = useState("");
+  const [rendered, setRendered] = useState<Rendered | null>(null);
+  const [cursor, setCursor] = useState(0);
+  const [bubble, setBubble] = useState<{ top: number; left: number } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [engineDown, setEngineDown] = useState<string | null>(null);
+
+  // Render with a short delay; a newer request makes older answers irrelevant.
+  const renderSeq = useRef(0);
+  const renderTimer = useRef<number | undefined>(undefined);
+  const scheduleRender = useCallback(
+    (text: string) => {
+      window.clearTimeout(renderTimer.current);
+      renderTimer.current = window.setTimeout(() => {
+        const seq = ++renderSeq.current;
+        api.render(text).then(
+          (r) => {
+            if (seq !== renderSeq.current) return;
+            setRendered(r);
+            setEngineDown(null);
+          },
+          (e) => {
+            if (seq === renderSeq.current) setEngineDown(errorText(e));
+          },
+        );
+      }, RENDER_DELAY);
+    },
+    [api],
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    let queue: EditQueue | null = null;
+
+    const reload = async () => {
+      const content = await api.readNote(noteId);
+      const view = viewRef.current;
+      if (!view || cancelled) return;
+      view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: content.body }, annotations: fromStore.of(true) });
+    };
+
+    api.readNote(noteId).then(
+      (content) => {
+        if (cancelled || !host.current) return;
+        queue = new EditQueue(
+          async (edits) => summaryRef.current(await api.editNote(noteId, edits)),
+          (e) => {
+            setError(`Não consegui salvar a última alteração (${errorText(e)}). A nota foi recarregada.`);
+            void reload();
+          },
+        );
+        const q = queue;
+        const state = EditorState.create({
+          doc: content.body,
+          extensions: [
+            history(),
+            drawSelection(),
+            highlightActiveLine(),
+            highlightSelectionMatches(),
+            closeBrackets(),
+            indentUnit.of("    "),
+            placeholder("Comece a escrever… digite / para inserir qualquer função"),
+            autocompletion({
+              override: [slashSource(() => catalogRef.current), dotSource(() => catalogRef.current)],
+              icons: false,
+              closeOnBlur: true,
+            }),
+            keymap.of([
+              { key: "Mod-b", run: (v) => (toggleWrap(v, "**"), true) },
+              { key: "Mod-i", run: (v) => (toggleWrap(v, "*"), true) },
+              { key: "Mod-e", run: (v) => (toggleWrap(v, "`"), true) },
+              { key: "Mod-Shift-x", run: (v) => (toggleWrap(v, "~~"), true) },
+              { key: "Mod-k", run: (v) => (insertTemplate(v, TEMPLATES.link), true) },
+              ...completionKeymap,
+              ...searchKeymap,
+              ...historyKeymap,
+              indentWithTab,
+              ...defaultKeymap,
+            ]),
+            quarkdown(),
+            editorTheme,
+            EditorView.updateListener.of((u) => {
+              if (u.docChanged) {
+                const text = u.state.doc.toString();
+                setSource(text);
+                scheduleRender(text);
+                if (!u.transactions.some((t) => t.annotation(fromStore))) q.push(changesToEdits(u.changes));
+              }
+              if (u.selectionSet || u.docChanged || u.focusChanged) {
+                const sel = u.state.selection.main;
+                setCursor(sel.head);
+                const box = area.current?.getBoundingClientRect();
+                const coords = !sel.empty && u.view.hasFocus ? u.view.coordsAtPos(sel.from) : null;
+                const end = !sel.empty && u.view.hasFocus ? u.view.coordsAtPos(sel.to) : null;
+                if (coords && end && box) {
+                  const sameLine = Math.abs(coords.top - end.top) < 4;
+                  const left = sameLine ? (coords.left + end.left) / 2 : coords.left + 80;
+                  setBubble({ top: coords.top - box.top - 8, left: Math.max(150, left - box.left) });
+                } else {
+                  setBubble(null);
+                }
+              }
+            }),
+          ],
+        });
+        const view = new EditorView({ state, parent: host.current });
+        viewRef.current = view;
+        setSource(content.body);
+        scheduleRender(content.body);
+        setLoaded(true);
+        view.focus();
+      },
+      (e) => !cancelled && setError(errorText(e)),
+    );
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(renderTimer.current);
+      void queue?.flush();
+      viewRef.current?.destroy();
+      viewRef.current = null;
+    };
+  }, [api, noteId, scheduleRender]);
+
+  const jump = useCallback((pos: number) => {
+    const view = viewRef.current;
+    if (!view) return;
+    const p = Math.min(pos, view.state.doc.length);
+    view.dispatch({ selection: { anchor: p }, scrollIntoView: true });
+    view.focus();
+  }, []);
+
+  const diagnostics: Diagnostic[] = rendered?.diagnostics ?? [];
+  const showEditor = mode !== "preview";
+  const showPreview = mode !== "edit";
+
+  return (
+    <Box sx={{ height: "100%", display: "flex", flexDirection: "column", minWidth: 0 }}>
+      <FunctionBar catalog={catalog} getView={() => viewRef.current} mode={mode} onMode={setMode} />
+      <Box ref={area} sx={{ flex: 1, display: "flex", minHeight: 0, position: "relative" }}>
+        {!loaded && (
+          <Box sx={{ position: "absolute", inset: 0, display: "grid", placeItems: "center" }}>
+            <CircularProgress size={24} />
+          </Box>
+        )}
+        <Box ref={host} data-testid="editor" sx={{ flex: 1, minWidth: 0, display: showEditor ? "block" : "none", overflow: "hidden", "& .cm-editor": { height: "100%" } }} />
+        {showPreview && (
+          <Box sx={{ flex: 1, minWidth: 0, borderLeft: showEditor ? 1 : 0, borderColor: "divider", bgcolor: "background.default" }}>
+            <Preview rendered={rendered} source={source} onJump={jump} cursor={showEditor ? cursor : undefined} />
+          </Box>
+        )}
+        {bubble && viewRef.current && showEditor && <FloatingMenu view={viewRef.current} top={bubble.top} left={bubble.left} catalog={catalog} />}
+      </Box>
+      {(diagnostics.length > 0 || engineDown) && (
+        <Box sx={{ display: "flex", gap: 1, px: 2, py: 0.75, borderTop: 1, borderColor: "divider", overflowX: "auto" }}>
+          {engineDown && <Chip size="small" color="error" variant="outlined" label={`Visualização indisponível: ${engineDown}`} />}
+          {diagnostics.map((d, i) => (
+            <Chip
+              key={i}
+              size="small"
+              color={d.severity === "error" ? "error" : "warning"}
+              variant="outlined"
+              label={d.message}
+              onClick={() => jump(d.start)}
+            />
+          ))}
+        </Box>
+      )}
+      <Snackbar open={!!error} autoHideDuration={6000} onClose={() => setError(null)}>
+        <Alert severity="error" onClose={() => setError(null)} variant="filled">
+          {error}
+        </Alert>
+      </Snackbar>
+    </Box>
+  );
+}

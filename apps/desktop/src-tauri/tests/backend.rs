@@ -1,0 +1,109 @@
+//! The commands the window calls, end to end against a real vault on disk
+//! and the real engine sidecar.
+
+use qn_core::{KdfParams, TextEdit};
+use qn_engine_client::EngineClient;
+use quark_notes_desktop::backend::{Backend, engine_path};
+
+fn backend(dir: &std::path::Path) -> Backend {
+    Backend::new(
+        dir,
+        EngineClient::new(engine_path()),
+        KdfParams::insecure_fast(),
+    )
+}
+
+#[test]
+fn vault_lifecycle_and_user_facing_errors() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    assert_eq!(b.status(), "none");
+    assert!(b.folders().unwrap_err().contains("trancado"));
+    assert!(
+        b.create("curta")
+            .unwrap_err()
+            .starts_with("Entrada inválida")
+    );
+
+    let words = b.create("senha bem longa").unwrap();
+    assert_eq!(words.len(), 24);
+    assert_eq!(b.status(), "unlocked");
+
+    b.lock();
+    assert_eq!(b.status(), "locked");
+    assert_eq!(b.unlock("errada demais").unwrap_err(), "Senha incorreta.");
+    b.unlock("senha bem longa").unwrap();
+
+    b.lock();
+    let mut wrong = words.clone();
+    wrong.swap(0, 1);
+    assert!(
+        b.recover(&wrong.join(" "), "outra senha boa")
+            .unwrap_err()
+            .contains("não abrem")
+    );
+    b.recover(&words.join(" "), "outra senha boa").unwrap();
+    b.lock();
+    b.unlock("outra senha boa").unwrap();
+}
+
+#[test]
+fn notes_folders_search_and_render() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    b.create("senha bem longa").unwrap();
+
+    let f = b.create_folder("Estudos", None).unwrap();
+    let n = b.create_note(Some(&f.id), "doc").unwrap();
+    assert!(b.create_note(None, "planilha").is_err());
+
+    let s = b
+        .edit_note(
+            &n.id,
+            &[TextEdit {
+                from: 0,
+                to: 0,
+                insert: "# Coração 😀\n\n.box {Dica}\n    olá".into(),
+            }],
+        )
+        .unwrap();
+    assert_eq!(s.title, "Coração 😀");
+    assert_eq!(b.notes(Some(&f.id)).unwrap().len(), 1);
+    assert_eq!(b.search("coracao").unwrap().len(), 1);
+
+    let body = b.read_note(&n.id).unwrap().body;
+    let r = b.render(body, None).unwrap();
+    assert!(r.html.contains("qd-box"));
+    assert_eq!(r.outline[0].text, "Coração 😀");
+    // Offsets come back in UTF-16 units: the heading line ends right after the emoji.
+    assert_eq!(r.outline[0].end, "# Coração 😀".encode_utf16().count());
+
+    let bad = b.render(".box".into(), None).unwrap();
+    for d in &bad.diagnostics {
+        assert!(d.end <= 4);
+    }
+
+    assert_eq!(b.functions().unwrap().len(), 88);
+
+    b.trash_note(&n.id).unwrap();
+    assert!(b.notes(None).unwrap().is_empty());
+    assert_eq!(b.trashed().unwrap().len(), 1);
+    b.purge_note(&n.id).unwrap();
+    assert!(b.trashed().unwrap().is_empty());
+}
+
+#[test]
+fn canvas_elements_round_trip() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    b.create("senha bem longa").unwrap();
+    let n = b.create_note(None, "canvas").unwrap();
+    b.canvas_put(&n.id, "e1", r#"{"type":"rect","x":1}"#)
+        .unwrap();
+    assert!(b.canvas_put(&n.id, "e2", "não é json").is_err());
+    let els = b.canvas_elements(&n.id).unwrap();
+    assert_eq!(els.len(), 1);
+    assert_eq!(els[0].id, "e1");
+    b.canvas_remove(&n.id, "e1").unwrap();
+    assert!(b.canvas_elements(&n.id).unwrap().is_empty());
+}
