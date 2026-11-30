@@ -246,8 +246,8 @@ mod tests {
     #[cfg(feature = "baixar")]
     #[test]
     fn part_guard_removes_the_file_unless_disarmed() {
-        let dir = std::env::temp_dir().join(format!("qn-part-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
         let dropped = dir.join("a.part");
         std::fs::write(&dropped, b"x").unwrap();
         drop(PartGuard(Some(dropped.clone())));
@@ -256,7 +256,6 @@ mod tests {
         std::fs::write(&kept, b"x").unwrap();
         PartGuard(Some(kept.clone())).disarm();
         assert!(kept.exists());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn is_hex(s: &str, len: usize) -> bool {
