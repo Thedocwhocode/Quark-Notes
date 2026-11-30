@@ -351,7 +351,11 @@ impl Backend {
         let header = Workspace::open_linked_header(phrase, &blob).map_err(user_error)?;
         self.stop_client();
         let me = Arc::clone(self);
-        let (phrase, password, srv) = (phrase.to_owned(), password.to_owned(), server);
+        let (phrase, password, srv) = (
+            zeroize::Zeroizing::new(phrase.to_owned()),
+            zeroize::Zeroizing::new(password.to_owned()),
+            server,
+        );
         tokio::task::spawn_blocking(move || -> CmdResult<()> {
             std::fs::create_dir_all(me.dir()).map_err(|e| user_error(e.into()))?;
             let mut ws = Workspace::link(me.dir(), header, &phrase, &password, me.kdf())

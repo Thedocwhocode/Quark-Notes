@@ -140,3 +140,10 @@ fn an_edit_made_on_an_older_text_lands_where_the_user_typed_it() {
     assert!(err.is_err());
     assert_eq!(b.read_note(&n.id).unwrap().body, "Xabc YZdef");
 }
+
+#[test]
+fn secrets_from_the_window_arrive_as_plain_strings() {
+    let s: quark_notes_desktop::backend::Secret =
+        serde_json::from_str("\"senha bem longa\"").unwrap();
+    assert_eq!(s.expose(), "senha bem longa");
+}
