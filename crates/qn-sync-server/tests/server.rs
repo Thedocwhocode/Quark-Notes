@@ -1102,3 +1102,32 @@ async fn a_configured_address_header_must_be_present() {
         .insert("x-real-ip", "203.0.113.7".parse().unwrap());
     assert!(tokio_tungstenite::connect_async(req).await.is_ok());
 }
+
+#[tokio::test]
+async fn only_the_last_address_field_counts() {
+    // A client that sends its own X-Forwarded-For field, before the one the
+    // proxy adds, must not pick the address the limits see.
+    let mut options = limits(|l| {
+        l.connections = qn_sync_server::Rate::per_minute(1);
+    });
+    options.client_ip_header = Some("X-Forwarded-For".into());
+    let addr = serve_with(options).await;
+    let connect = |forged: &'static str| {
+        let mut req =
+            tokio_tungstenite::tungstenite::client::IntoClientRequest::into_client_request(
+                format!("ws://{addr}/v1/sync"),
+            )
+            .unwrap();
+        let h = req.headers_mut();
+        h.append("x-forwarded-for", forged.parse().unwrap());
+        h.append("x-forwarded-for", "203.0.113.7".parse().unwrap());
+        tokio_tungstenite::connect_async(req)
+    };
+    let _first = connect("198.51.100.1").await.unwrap();
+    match connect("198.51.100.2").await {
+        Err(tokio_tungstenite::tungstenite::Error::Http(r)) => {
+            assert_eq!(r.status().as_u16(), 429)
+        }
+        other => panic!("expected the limit, got {:?}", other.map(|_| ())),
+    }
+}

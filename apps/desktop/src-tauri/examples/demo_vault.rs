@@ -166,6 +166,9 @@ fn whiteboard() -> Vec<(String, String)> {
 
 #[tokio::main]
 async fn main() {
+    // The first argument is just where to write the demo vault; nothing here
+    // trusts it. (args()[0], the program's own path, is never read.)
+    // nosemgrep: rust.lang.security.args.args
     let out: std::path::PathBuf = std::env::args()
         .nth(1)
         .expect("usage: demo_vault <folder>")
