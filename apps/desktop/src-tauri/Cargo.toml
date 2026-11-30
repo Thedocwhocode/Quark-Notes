@@ -14,6 +14,11 @@ path = "src/lib.rs"
 name = "quark-notes"
 path = "src/main.rs"
 
+[features]
+default = ["microfone"]
+# Dictation from the microphone (needs ALSA headers on Linux).
+microfone = ["dep:cpal"]
+
 [build-dependencies]
 tauri-build = { version = "=2.8.0", features = [] }
 
@@ -21,6 +26,8 @@ tauri-build = { version = "=2.8.0", features = [] }
 tauri = { version = "=2.13.0", features = [] }
 qn-core.workspace = true
 qn-semantic = { path = "../../../crates/qn-semantic", features = ["modelo", "baixar"] }
+qn-voice = { path = "../../../crates/qn-voice", features = ["whisper", "baixar", "arquivos"] }
+cpal = { version = "=0.18.2", optional = true }
 qn-engine-client = { path = "../../../crates/qn-engine-client" }
 qn-sync-client = { path = "../../../crates/qn-sync-client" }
 tokio = { version = "1.54.1", features = ["rt"] }

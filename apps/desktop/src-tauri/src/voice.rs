@@ -1,0 +1,482 @@
+//! Voice for the window: the Whisper model's download and loading,
+//! dictation from the microphone and the transcription of audio files.
+//! Like the rest of the backend it has no Tauri types; the microphone and
+//! the window's event channel are handed in from outside.
+//!
+//! Dictation is an assembly line with three stations. The microphone drops
+//! blocks of sound on a belt; a worker converts them to 16 kHz, lets the
+//! chunker cut them at the pauses and gives each piece to Whisper; the
+//! text of each piece goes to the window as soon as it exists. Sound never
+//! leaves memory, and each buffer is wiped when it is done with.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::thread::JoinHandle;
+
+use qn_voice::audio::Resampler;
+use qn_voice::chunker::Chunker;
+use qn_voice::model::{self, MODELS, VAD, WhisperModel};
+use qn_voice::{Options, Transcriber, text};
+use serde::{Deserialize, Serialize};
+
+use crate::backend::{Backend, CmdResult};
+
+const SETTINGS_FILE: &str = "voz.json";
+/// The languages the dialog offers; "auto" lets Whisper detect it.
+pub const LANGUAGES: &[&str] = &["pt", "en", "es", "zh", "auto"];
+const DEFAULT_LANGUAGE: &str = "pt";
+/// How much of the dictated text is shown to Whisper before each piece,
+/// so names and punctuation stay consistent.
+const PROMPT_CHARS: usize = 200;
+
+/// A running capture. Dropping it stops the microphone and closes the
+/// belt, which tells the worker the recording is over.
+pub trait Capture: Send {
+    /// Samples per second of the blocks it sends.
+    fn rate(&self) -> u32;
+}
+
+/// Where sound comes from: the real microphone, or a recording in tests.
+pub trait Microphone: Send + Sync {
+    /// Starts capturing; each block of mono samples goes down `belt`.
+    fn open(&self, belt: Sender<Vec<f32>>) -> Result<Box<dyn Capture>, String>;
+}
+
+/// What the window hears about while dictating.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum VoiceEvent {
+    /// Text for a piece the user has just said.
+    Text { text: String },
+    /// Something went wrong while transcribing; dictation goes on.
+    Error { message: String },
+}
+
+pub(crate) type VoiceNotifier = Arc<dyn Fn(VoiceEvent) + Send + Sync>;
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+struct Settings {
+    model: Option<String>,
+    language: Option<String>,
+}
+
+struct Dictation {
+    capture: Box<dyn Capture>,
+    worker: JoinHandle<Result<String, String>>,
+}
+
+#[derive(Default)]
+pub struct VoiceState {
+    settings: Settings,
+    transcriber: Option<Arc<dyn Transcriber>>,
+    loading: bool,
+    downloading: Option<(String, u64, u64)>,
+    error: Option<String>,
+    /// Bumped whenever the model changes or is removed, so a load that
+    /// finishes late is thrown away instead of bringing an old model back.
+    generation: u64,
+    dictation: Option<Dictation>,
+    notifier: Option<VoiceNotifier>,
+    microphone: Option<Arc<dyn Microphone>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ModelInfo {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub note: &'static str,
+    pub bytes: u64,
+    pub installed: bool,
+}
+
+/// What the "Voz" dialog and the microphone button show.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct VoiceStatus {
+    pub models: Vec<ModelInfo>,
+    /// The model in use, when one is chosen.
+    pub chosen: Option<String>,
+    pub language: String,
+    /// A model is loaded and answering.
+    pub ready: bool,
+    pub loading: bool,
+    /// (model, bytes done, bytes total) while downloading.
+    pub downloading: Option<(String, u64, u64)>,
+    pub recording: bool,
+    /// This build can use a microphone.
+    pub microphone: bool,
+    pub error: Option<String>,
+}
+
+fn find(id: &str) -> CmdResult<&'static WhisperModel> {
+    model::find(id).ok_or_else(|| format!("Modelo de voz desconhecido: {id}"))
+}
+
+impl Backend {
+    fn voice_state(&self) -> std::sync::MutexGuard<'_, VoiceState> {
+        self.voice.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Whisper files sit beside the search model, outside the vault.
+    fn voice_dir(&self) -> PathBuf {
+        self.models_root().join("whisper")
+    }
+
+    fn save_voice_settings(&self, s: &Settings) -> CmdResult<()> {
+        let root = self.models_root();
+        let bytes = serde_json::to_vec(s).map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(&root)
+            .and_then(|()| std::fs::write(root.join(SETTINGS_FILE), bytes))
+            .map_err(|e| format!("Não consegui guardar a preferência de voz: {e}"))
+    }
+
+    pub fn set_microphone(&self, m: Arc<dyn Microphone>) {
+        self.voice_state().microphone = Some(m);
+    }
+
+    pub fn set_voice_notifier(&self, f: impl Fn(VoiceEvent) + Send + Sync + 'static) {
+        self.voice_state().notifier = Some(Arc::new(f));
+    }
+
+    /// For tests: a transcriber that needs no files.
+    pub fn use_transcriber(&self, t: Arc<dyn Transcriber>) {
+        self.voice_state().transcriber = Some(t);
+    }
+
+    fn language(st: &VoiceState) -> String {
+        st.settings
+            .language
+            .clone()
+            .unwrap_or_else(|| DEFAULT_LANGUAGE.to_owned())
+    }
+
+    fn options(language: &str, prompt: Option<String>) -> Options {
+        Options {
+            language: (language != "auto").then(|| language.to_owned()),
+            prompt,
+        }
+    }
+
+    /// Reads the saved choice and loads that model if it is on disk.
+    /// Called once when the app starts.
+    pub fn start_voice(self: &Arc<Self>) {
+        let settings: Settings = std::fs::read(self.models_root().join(SETTINGS_FILE))
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default();
+        let chosen = settings.model.clone();
+        self.voice_state().settings = settings;
+        if let Some(m) = chosen.as_deref().and_then(model::find)
+            && m.is_installed(&self.voice_dir())
+        {
+            self.load_voice(m);
+        }
+    }
+
+    fn load_voice(self: &Arc<Self>, m: &'static WhisperModel) {
+        let generation = {
+            let mut st = self.voice_state();
+            st.generation += 1;
+            st.transcriber = None;
+            st.loading = true;
+            st.error = None;
+            st.generation
+        };
+        let b = Arc::clone(self);
+        std::thread::spawn(move || {
+            let dir = b.voice_dir();
+            let loaded = load_whisper(m, &dir);
+            b.finish_voice_load(generation, loaded);
+        });
+    }
+
+    /// Which change the current load belongs to (see `finish_voice_load`).
+    #[doc(hidden)]
+    pub fn voice_generation(&self) -> u64 {
+        self.voice_state().generation
+    }
+
+    /// Publishes a finished load, unless the model changed or was removed
+    /// while it was loading: then the result is dropped.
+    #[doc(hidden)]
+    pub fn finish_voice_load(
+        &self,
+        generation: u64,
+        loaded: Result<Arc<dyn Transcriber>, String>,
+    ) {
+        let mut st = self.voice_state();
+        if st.generation != generation {
+            return;
+        }
+        st.loading = false;
+        match loaded {
+            Ok(t) => st.transcriber = Some(t),
+            Err(e) => st.error = Some(e),
+        }
+    }
+
+    pub fn voice_status(&self) -> CmdResult<VoiceStatus> {
+        let dir = self.voice_dir();
+        let models = MODELS
+            .iter()
+            .map(|m| ModelInfo {
+                id: m.id,
+                label: m.label,
+                note: m.note,
+                bytes: m.bytes(),
+                installed: m.is_installed(&dir),
+            })
+            .collect();
+        let st = self.voice_state();
+        Ok(VoiceStatus {
+            models,
+            chosen: st.settings.model.clone(),
+            language: Self::language(&st),
+            ready: st.transcriber.is_some(),
+            loading: st.loading,
+            downloading: st.downloading.clone(),
+            recording: st.dictation.is_some(),
+            microphone: st.microphone.is_some(),
+            error: st.error.clone(),
+        })
+    }
+
+    /// Downloads a model and the voice detector in the background, checks
+    /// them against their pinned SHA-256s, then switches to that model.
+    pub fn voice_download(self: &Arc<Self>, id: &str) -> CmdResult<()> {
+        let m = find(id)?;
+        {
+            let mut st = self.voice_state();
+            if st.downloading.is_some() {
+                return Err("Já há um modelo de voz baixando.".into());
+            }
+            st.downloading = Some((m.id.to_owned(), 0, m.bytes()));
+            st.error = None;
+        }
+        let b = Arc::clone(self);
+        std::thread::spawn(move || {
+            let result = download(m, &b.voice_dir(), |done, total| {
+                b.voice_state().downloading = Some((m.id.to_owned(), done, total));
+            });
+            b.voice_state().downloading = None;
+            match result {
+                Ok(()) => {
+                    if let Err(e) = b.voice_choose(m.id) {
+                        b.voice_state().error = Some(e);
+                    }
+                }
+                Err(e) => b.voice_state().error = Some(format!("O download não terminou: {e}")),
+            }
+        });
+        Ok(())
+    }
+
+    /// Switches to a model that is already on disk.
+    pub fn voice_choose(self: &Arc<Self>, id: &str) -> CmdResult<()> {
+        let m = find(id)?;
+        if !m.is_installed(&self.voice_dir()) {
+            return Err("Esse modelo de voz ainda não foi baixado.".into());
+        }
+        let settings = {
+            let mut st = self.voice_state();
+            st.settings.model = Some(m.id.to_owned());
+            st.settings.clone()
+        };
+        // The choice holds for this session even if it cannot be written.
+        let saved = self.save_voice_settings(&settings);
+        self.load_voice(m);
+        saved
+    }
+
+    pub fn voice_language(&self, language: &str) -> CmdResult<()> {
+        if !LANGUAGES.contains(&language) {
+            return Err(format!("Idioma não suportado: {language}"));
+        }
+        let settings = {
+            let mut st = self.voice_state();
+            st.settings.language = Some(language.to_owned());
+            st.settings.clone()
+        };
+        self.save_voice_settings(&settings)
+    }
+
+    /// Deletes a model. The voice detector goes too when no model is left.
+    pub fn voice_remove(&self, id: &str) -> CmdResult<()> {
+        let m = find(id)?;
+        let settings = {
+            let mut st = self.voice_state();
+            if st.dictation.is_some() {
+                return Err("Pare o ditado antes de apagar o modelo.".into());
+            }
+            if st.settings.model.as_deref() == Some(m.id) {
+                st.settings.model = None;
+                st.transcriber = None;
+                st.loading = false;
+                st.generation += 1;
+            }
+            st.settings.clone()
+        };
+        let saved = self.save_voice_settings(&settings);
+        let dir = self.voice_dir();
+        remove_file(&dir.join(m.file.name))?;
+        if !MODELS.iter().any(|o| o.file.is_installed(&dir)) {
+            remove_file(&dir.join(VAD.name))?;
+        }
+        saved
+    }
+
+    fn transcriber(&self) -> CmdResult<(Arc<dyn Transcriber>, String)> {
+        let st = self.voice_state();
+        let t = st.transcriber.clone().ok_or_else(|| {
+            if st.loading {
+                "O modelo de voz ainda está carregando.".to_owned()
+            } else {
+                "Baixe um modelo de voz primeiro.".to_owned()
+            }
+        })?;
+        Ok((t, Self::language(&st)))
+    }
+
+    /// Turns an audio file into text with a time on every line. The file
+    /// comes as bytes and is decoded in memory; nothing is written.
+    pub fn voice_transcribe(&self, bytes: Vec<u8>, extension: Option<&str>) -> CmdResult<String> {
+        let (t, language) = self.transcriber()?;
+        let pcm = qn_voice::decode::decode(bytes, extension)
+            .map_err(|e| format!("Não consegui ler o áudio: {e}"))?;
+        let segments = t
+            .transcribe(&pcm, &Self::options(&language, None))
+            .map_err(|e| format!("A transcrição falhou: {e}"))?;
+        let out = text::timestamped(&segments);
+        if out.is_empty() {
+            return Err("Não ouvi fala nesse áudio.".into());
+        }
+        Ok(out)
+    }
+
+    /// Starts listening. Text arrives as [`VoiceEvent::Text`] while the
+    /// user talks; [`Backend::dictation_stop`] returns the last piece.
+    pub fn dictation_start(&self) -> CmdResult<()> {
+        let (t, language) = self.transcriber()?;
+        let mut st = self.voice_state();
+        if st.dictation.is_some() {
+            return Ok(());
+        }
+        let mic = st
+            .microphone
+            .clone()
+            .ok_or_else(|| "Esta versão do app não tem acesso ao microfone.".to_owned())?;
+        let notifier = st.notifier.clone();
+        let (belt, from_mic) = channel();
+        let capture = mic
+            .open(belt)
+            .map_err(|e| format!("Não consegui abrir o microfone: {e}"))?;
+        let rate = capture.rate();
+        let worker = std::thread::Builder::new()
+            .name("ditado".into())
+            .spawn(move || dictate(from_mic, rate, t.as_ref(), &language, notifier))
+            .map_err(|e| e.to_string())?;
+        st.dictation = Some(Dictation { capture, worker });
+        st.error = None;
+        Ok(())
+    }
+
+    /// Stops listening and returns the text of what was said last.
+    pub fn dictation_stop(&self) -> CmdResult<String> {
+        let Some(d) = self.voice_state().dictation.take() else {
+            return Ok(String::new());
+        };
+        // Stopping the capture closes the belt; the worker then finishes
+        // the last piece and returns.
+        drop(d.capture);
+        d.worker
+            .join()
+            .map_err(|_| "O ditado parou de repente.".to_owned())?
+    }
+}
+
+/// The worker: from blocks of sound to text, until the belt closes.
+fn dictate(
+    from_mic: Receiver<Vec<f32>>,
+    rate: u32,
+    t: &dyn Transcriber,
+    language: &str,
+    notifier: Option<VoiceNotifier>,
+) -> Result<String, String> {
+    use zeroize::Zeroize;
+    let mut resampler = Resampler::new(rate);
+    let mut chunker = Chunker::default();
+    let mut said = String::new();
+    let transcribe = |pcm: &[f32], said: &mut String| -> Result<String, String> {
+        let tail: String = {
+            let chars: Vec<char> = said.chars().collect();
+            chars[chars.len().saturating_sub(PROMPT_CHARS)..].iter().collect()
+        };
+        let segments = t
+            .transcribe(pcm, &Backend::options(language, Some(tail)))
+            .map_err(|e| format!("A transcrição falhou: {e}"))?;
+        let piece = text::plain(&segments);
+        if !piece.is_empty() {
+            if !said.is_empty() {
+                said.push(' ');
+            }
+            said.push_str(&piece);
+        }
+        Ok(piece)
+    };
+    while let Ok(mut block) = from_mic.recv() {
+        let pcm = resampler.push(&block);
+        block.zeroize();
+        for piece in chunker.push(&pcm) {
+            match transcribe(&piece, &mut said) {
+                Ok(text) if !text.is_empty() => {
+                    if let Some(n) = &notifier {
+                        n(VoiceEvent::Text { text });
+                    }
+                }
+                Ok(_) => {}
+                Err(message) => {
+                    if let Some(n) = &notifier {
+                        n(VoiceEvent::Error { message });
+                    }
+                }
+            }
+        }
+    }
+    let tail = resampler.finish();
+    let mut last = chunker.push(&tail);
+    last.extend(chunker.finish());
+    let mut out = Vec::new();
+    for piece in last {
+        let text = transcribe(&piece, &mut said)?;
+        if !text.is_empty() {
+            out.push(text);
+        }
+    }
+    said.zeroize();
+    Ok(out.join(" "))
+}
+
+fn remove_file(path: &std::path::Path) -> CmdResult<()> {
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!("Não consegui apagar o modelo de voz: {e}")),
+    }
+}
+
+fn download(
+    m: &'static WhisperModel,
+    dir: &std::path::Path,
+    progress: impl FnMut(u64, u64),
+) -> Result<(), String> {
+    model::download(&m.files(), dir, progress).map_err(|e| e.to_string())
+}
+
+fn load_whisper(
+    m: &'static WhisperModel,
+    dir: &std::path::Path,
+) -> Result<Arc<dyn Transcriber>, String> {
+    qn_voice::WhisperTranscriber::load(m.id, &dir.join(m.file.name), Some(&dir.join(VAD.name)))
+        .map(|w| Arc::new(w) as Arc<dyn Transcriber>)
+        .map_err(|e| format!("Não consegui carregar o modelo de voz: {e}"))
+}

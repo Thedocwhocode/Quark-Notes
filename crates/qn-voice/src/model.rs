@@ -1,0 +1,286 @@
+//! The Whisper models and the voice detector: where each file comes from,
+//! what it must hash to, and where it lives on this computer.
+//!
+//! Nothing is shipped with the app. The user picks a size once; the app
+//! downloads that file from a pinned commit, checks its SHA-256 against the
+//! value written here and only then moves it into place. A file that fails
+//! the check is deleted, never loaded.
+
+use crate::{Result, VoiceError};
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+use std::fs::File;
+use std::io::{BufReader, Read};
+use std::path::Path;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RemoteFile {
+    pub repo: &'static str,
+    /// A commit, so the file behind the URL can never change.
+    pub revision: &'static str,
+    pub name: &'static str,
+    pub sha256: &'static str,
+    pub bytes: u64,
+}
+
+/// A Whisper model the user can choose.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct WhisperModel {
+    pub id: &'static str,
+    /// What the settings dialog calls it.
+    pub label: &'static str,
+    pub note: &'static str,
+    #[serde(skip)]
+    pub file: RemoteFile,
+}
+
+/// All whisper.cpp models are MIT licensed, like the Whisper weights.
+const WHISPER_REPO: &str = "ggerganov/whisper.cpp";
+// Filled in from the CI job "voz", which prints the commit and the checksums.
+const WHISPER_REV: &str = "";
+
+pub const BASE: WhisperModel = WhisperModel {
+    id: "base-q5_1",
+    label: "Leve",
+    note: "Para computadores modestos. Erra mais nomes próprios.",
+    file: RemoteFile {
+        repo: WHISPER_REPO,
+        revision: WHISPER_REV,
+        name: "ggml-base-q5_1.bin",
+        sha256: "",
+        bytes: 0,
+    },
+};
+
+pub const SMALL: WhisperModel = WhisperModel {
+    id: "small-q5_1",
+    label: "Equilibrado",
+    note: "O padrão: bom português num notebook comum.",
+    file: RemoteFile {
+        repo: WHISPER_REPO,
+        revision: WHISPER_REV,
+        name: "ggml-small-q5_1.bin",
+        sha256: "",
+        bytes: 0,
+    },
+};
+
+pub const TURBO: WhisperModel = WhisperModel {
+    id: "large-v3-turbo-q5_0",
+    label: "Preciso",
+    note: "Para máquinas fortes. Mais lento sem placa de vídeo.",
+    file: RemoteFile {
+        repo: WHISPER_REPO,
+        revision: WHISPER_REV,
+        name: "ggml-large-v3-turbo-q5_0.bin",
+        sha256: "",
+        bytes: 0,
+    },
+};
+
+pub const MODELS: &[WhisperModel] = &[BASE, SMALL, TURBO];
+pub const DEFAULT: &str = SMALL.id;
+
+/// Silero voice activity detection (MIT), in whisper.cpp's format. It
+/// tells Whisper where nobody is talking, so it does not invent words
+/// there. Tiny, and always downloaded with the model.
+pub const VAD: RemoteFile = RemoteFile {
+    repo: "ggml-org/whisper-vad",
+    revision: "",
+    name: "ggml-silero-v5.1.2.bin",
+    sha256: "",
+    bytes: 0,
+};
+
+pub fn find(id: &str) -> Option<&'static WhisperModel> {
+    MODELS.iter().find(|m| m.id == id)
+}
+
+impl WhisperModel {
+    /// The files this model needs: its weights and the voice detector.
+    pub fn files(&self) -> [&RemoteFile; 2] {
+        [&self.file, &VAD]
+    }
+
+    pub fn bytes(&self) -> u64 {
+        self.file.bytes + VAD.bytes
+    }
+
+    pub fn is_installed(&self, dir: &Path) -> bool {
+        self.files().iter().all(|f| f.is_installed(dir))
+    }
+}
+
+impl RemoteFile {
+    pub fn url(&self) -> String {
+        format!(
+            "https://huggingface.co/{}/resolve/{}/{}",
+            self.repo, self.revision, self.name
+        )
+    }
+
+    /// Present with its expected size. Quick enough for every start;
+    /// [`RemoteFile::verify`] reads every byte.
+    pub fn is_installed(&self, dir: &Path) -> bool {
+        std::fs::metadata(dir.join(self.name)).is_ok_and(|m| m.is_file() && m.len() == self.bytes)
+    }
+
+    pub fn verify(&self, dir: &Path) -> Result<()> {
+        let path = dir.join(self.name);
+        if !path.is_file() {
+            return Err(VoiceError::NotInstalled);
+        }
+        let got = sha256_file(&path)?;
+        if got != self.sha256 {
+            return Err(VoiceError::Checksum {
+                file: self.name.into(),
+                got,
+            });
+        }
+        Ok(())
+    }
+}
+
+pub fn sha256_file(path: &Path) -> Result<String> {
+    let mut r = BufReader::new(File::open(path)?);
+    let mut h = Sha256::new();
+    let mut buf = vec![0u8; 1 << 16];
+    loop {
+        let n = r.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        h.update(&buf[..n]);
+    }
+    Ok(hex(&h.finalize()))
+}
+
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+/// Downloads the files that are missing or wrong into `dir`. `progress` is
+/// called with (bytes done, bytes total) as the download moves.
+#[cfg(feature = "baixar")]
+pub fn download(
+    files: &[&RemoteFile],
+    dir: &Path,
+    mut progress: impl FnMut(u64, u64),
+) -> Result<()> {
+    use std::io::Write;
+    std::fs::create_dir_all(dir)?;
+    let total: u64 = files.iter().map(|f| f.bytes).sum();
+    let mut done = 0u64;
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_connect(Some(std::time::Duration::from_secs(20)))
+        .build()
+        .into();
+    for f in files {
+        let path = dir.join(f.name);
+        if f.is_installed(dir) && sha256_file(&path)? == f.sha256 {
+            done += f.bytes;
+            progress(done, total);
+            continue;
+        }
+        let part = dir.join(format!("{}.part", f.name));
+        let resp = agent
+            .get(&f.url())
+            .call()
+            .map_err(|e| VoiceError::Download(e.to_string()))?;
+        let mut body = resp.into_body().into_reader();
+        let mut out = File::create(&part)?;
+        let mut h = Sha256::new();
+        let mut buf = vec![0u8; 1 << 16];
+        loop {
+            let n = body.read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            h.update(&buf[..n]);
+            out.write_all(&buf[..n])?;
+            done += n as u64;
+            progress(done.min(total), total);
+        }
+        out.sync_all()?;
+        drop(out);
+        let got = hex(&h.finalize());
+        if got != f.sha256 {
+            let _ = std::fs::remove_file(&part);
+            return Err(VoiceError::Checksum {
+                file: f.name.into(),
+                got,
+            });
+        }
+        std::fs::rename(&part, &path)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn is_hex(s: &str, len: usize) -> bool {
+        s.len() == len
+            && s.chars()
+                .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+    }
+
+    #[test]
+    fn every_file_is_pinned_to_a_commit_a_checksum_and_a_size() {
+        for f in MODELS.iter().map(|m| &m.file).chain([&VAD]) {
+            assert!(
+                is_hex(f.revision, 40),
+                "{}: revision {:?}",
+                f.name,
+                f.revision
+            );
+            assert!(is_hex(f.sha256, 64), "{}: sha256 {:?}", f.name, f.sha256);
+            assert!(f.bytes > 0, "{}: size", f.name);
+        }
+    }
+
+    #[test]
+    fn the_default_is_a_listed_model_and_ids_are_unique() {
+        assert!(find(DEFAULT).is_some());
+        let mut ids: Vec<_> = MODELS.iter().map(|m| m.id).collect();
+        ids.dedup();
+        assert_eq!(ids.len(), MODELS.len());
+        assert!(find("nenhum").is_none());
+    }
+
+    #[test]
+    fn urls_point_at_the_pinned_revision() {
+        assert_eq!(
+            SMALL.file.url(),
+            format!(
+                "https://huggingface.co/ggerganov/whisper.cpp/resolve/{WHISPER_REV}/ggml-small-q5_1.bin"
+            )
+        );
+    }
+
+    #[test]
+    fn a_missing_or_altered_file_fails_verification() {
+        let dir = tempfile::tempdir().unwrap();
+        let f = RemoteFile {
+            repo: "r",
+            revision: "x",
+            name: "a.bin",
+            // sha256("abc")
+            sha256: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+            bytes: 3,
+        };
+        assert!(matches!(
+            f.verify(dir.path()),
+            Err(VoiceError::NotInstalled)
+        ));
+        std::fs::write(dir.path().join("a.bin"), b"abc").unwrap();
+        assert!(f.is_installed(dir.path()));
+        f.verify(dir.path()).unwrap();
+        std::fs::write(dir.path().join("a.bin"), b"abd").unwrap();
+        assert!(matches!(
+            f.verify(dir.path()),
+            Err(VoiceError::Checksum { .. })
+        ));
+    }
+}

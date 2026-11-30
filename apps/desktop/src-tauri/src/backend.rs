@@ -144,6 +144,7 @@ pub struct Backend {
     engine: EngineClient,
     pub(crate) sync: Mutex<crate::sync::SyncState>,
     pub(crate) semantic: Mutex<crate::semantic::SemanticState>,
+    pub(crate) voice: Mutex<crate::voice::VoiceState>,
 }
 
 impl Backend {
@@ -155,6 +156,7 @@ impl Backend {
             engine,
             sync: Mutex::new(Default::default()),
             semantic: Mutex::new(Default::default()),
+            voice: Mutex::new(Default::default()),
         }
     }
 
