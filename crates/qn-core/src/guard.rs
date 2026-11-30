@@ -11,6 +11,7 @@
 //! keyboard of a computer left unattended, and for scripts driving the app.
 
 use std::path::Path;
+use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -38,6 +39,26 @@ pub fn wait_after(failures: u32) -> Duration {
     FIRST_WAIT.saturating_mul(1 << doublings).min(MAX_WAIT)
 }
 
+/// One try at a time in this process: the check, the key derivation and
+/// the record of a wrong answer run as one step, so two tries at once
+/// cannot both read the same count and lose a failure. (A second copy of
+/// the app on the same vault is outside this; Argon2id is the wall there.)
+static TURN: Mutex<()> = Mutex::new(());
+
+/// Holds the turn for one try. Take it before [`check`] and keep it until
+/// [`failed`] or [`succeeded`] has run.
+pub(crate) fn turn() -> MutexGuard<'static, ()> {
+    TURN.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+fn write(dir: &Path, s: &State) {
+    if let Ok(bytes) = serde_json::to_vec(s) {
+        // Best effort: failing to write the count must not hide the
+        // "wrong password" from the person.
+        let _ = std::fs::write(dir.join(GUARD_FILE), bytes);
+    }
+}
+
 fn read(dir: &Path) -> State {
     match std::fs::read(dir.join(GUARD_FILE)) {
         Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or(State {
@@ -55,19 +76,20 @@ pub(crate) fn check(dir: &Path) -> Result<()> {
 }
 
 fn check_at(dir: &Path, now_ms: i64) -> Result<()> {
-    let s = read(dir);
+    let mut s = read(dir);
     let wait = wait_after(s.failures);
     if wait.is_zero() {
         return Ok(());
     }
+    // A clock set back would show a negative elapsed time. Move the last
+    // try to now, once and on disk, so the wait counts down from here
+    // instead of starting over at every check.
+    if now_ms < s.last_ms {
+        s.last_ms = now_ms;
+        write(dir, &s);
+    }
     let elapsed = Duration::from_millis(now_ms.saturating_sub(s.last_ms).max(0) as u64);
-    // A clock set back would show a negative elapsed time: the wait then
-    // counts from now, never longer than its own length.
-    let left = if now_ms < s.last_ms {
-        wait
-    } else {
-        wait.saturating_sub(elapsed)
-    };
+    let left = wait.saturating_sub(elapsed);
     if left.is_zero() {
         Ok(())
     } else {
@@ -86,11 +108,7 @@ fn failed_at(dir: &Path, now_ms: i64) {
     let mut s = read(dir);
     s.failures = s.failures.saturating_add(1);
     s.last_ms = now_ms;
-    if let Ok(bytes) = serde_json::to_vec(&s) {
-        // Best effort: failing to write the count must not hide the
-        // "wrong password" from the person.
-        let _ = std::fs::write(dir.join(GUARD_FILE), bytes);
-    }
+    write(dir, &s);
 }
 
 /// Clears the count after a right answer.
@@ -152,5 +170,33 @@ mod tests {
             Err(CoreError::TooManyAttempts { seconds }) => assert_eq!(seconds, 30),
             other => panic!("expected a wait, got {other:?}"),
         }
+        // The wait counts down from the moment the clock went back; it
+        // does not start over at each check.
+        match check_at(dir.path(), 20_000) {
+            Err(CoreError::TooManyAttempts { seconds }) => assert_eq!(seconds, 10),
+            other => panic!("expected a wait, got {other:?}"),
+        }
+        check_at(dir.path(), 30_000).unwrap();
+    }
+
+    #[test]
+    fn concurrent_wrong_tries_are_all_counted() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().to_path_buf();
+        let threads: Vec<_> = (0..8)
+            .map(|_| {
+                let path = path.clone();
+                std::thread::spawn(move || {
+                    let _turn = turn();
+                    let _ = check_at(&path, 1_000);
+                    std::thread::sleep(Duration::from_millis(5));
+                    failed_at(&path, 1_000);
+                })
+            })
+            .collect();
+        for t in threads {
+            t.join().unwrap();
+        }
+        assert_eq!(read(&path).failures, 8);
     }
 }

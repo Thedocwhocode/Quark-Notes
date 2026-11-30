@@ -199,6 +199,12 @@ teste que falha sem ela.
 
 - O medidor de força da senha subia por cima da dica quando ela ocupava três linhas. Agora fica logo abaixo da dica.
 - O login da v0.2.2 tinha sido mesclado na branch das correções, e não na `main`. Este PR o leva para a `main`.
+- Uma senha fraca escrita com letras de largura total (como ｐａｓｓｗｏｒｄ) passava na nota de força, mas virava a senha comum na hora de abrir o cofre. Agora a nota é dada à senha já normalizada (NFKC), igual à que deriva a chave.
+- Se o relógio do computador voltasse no tempo durante a espera, a espera recomeçava do zero e podia durar mais que o devido. Agora conta a partir da nova hora sem passar do tempo restante.
+- Duas tentativas erradas ao mesmo tempo podiam contar como uma só. Agora entram na fila e todas contam.
+- No servidor, uma enxurrada de endereços novos fazia o limitador varrer a tabela inteira a cada conexão. Agora varre no máximo uma vez a cada 10 segundos.
+- Se o app não conseguisse avaliar a senha, a tela a dava como boa. Agora mostra que não conseguiu, mantém o botão travado e tenta de novo sozinha.
+- A tela guardava uma cópia da senha depois de o campo ser apagado. Agora descarta.
 
 ### v0.2.2: entrada robusta no cofre
 

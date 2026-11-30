@@ -163,4 +163,6 @@ export interface PasswordCheck {
   ok: boolean;
   /** Why it is refused, in Portuguese, or null when it is fine. */
   message: string | null;
+  /** Set by the UI when Rust could not be asked; such a check is never ok. */
+  unavailable?: boolean;
 }

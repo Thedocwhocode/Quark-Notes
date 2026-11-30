@@ -80,17 +80,29 @@ struct Window {
     count: u32,
 }
 
+/// Past this many live counters, ended windows get swept out.
+const SWEEP_AT: usize = 100_000;
+/// At most one sweep per this long, so a flood of addresses cannot make
+/// every handshake walk the whole map while holding the lock.
+const SWEEP_EVERY: Duration = Duration::from_secs(10);
+
+#[derive(Default)]
+struct Counters {
+    map: HashMap<(Scope, IpAddr), Window>,
+    last_sweep: Option<Instant>,
+}
+
 /// Fixed-window counters keyed by (scope, address).
 pub(crate) struct Limiter {
     limits: Limits,
-    windows: Mutex<HashMap<(Scope, IpAddr), Window>>,
+    windows: Mutex<Counters>,
 }
 
 impl Limiter {
     pub(crate) fn new(limits: Limits) -> Self {
         Self {
             limits,
-            windows: Mutex::new(HashMap::new()),
+            windows: Mutex::new(Counters::default()),
         }
     }
 
@@ -114,19 +126,28 @@ impl Limiter {
     pub(crate) fn blocked(&self, scope: Scope, ip: IpAddr) -> bool {
         let rate = self.rate(scope);
         let now = Instant::now();
-        let map = self.windows.lock().unwrap_or_else(|p| p.into_inner());
-        map.get(&(scope, ip))
+        let counters = self.windows.lock().unwrap_or_else(|p| p.into_inner());
+        counters
+            .map
+            .get(&(scope, ip))
             .is_some_and(|w| now.duration_since(w.start) < rate.window && w.count >= rate.max)
     }
 
     fn hit_at(&self, scope: Scope, ip: IpAddr, now: Instant) -> bool {
         let rate = self.rate(scope);
-        let mut map = self.windows.lock().unwrap_or_else(|p| p.into_inner());
-        if map.len() > 100_000 {
+        let mut guard = self.windows.lock().unwrap_or_else(|p| p.into_inner());
+        let counters = &mut *guard;
+        let due = counters
+            .last_sweep
+            .is_none_or(|t| now.duration_since(t) >= SWEEP_EVERY);
+        if counters.map.len() > SWEEP_AT && due {
             // Many addresses: drop the windows that already ended.
-            map.retain(|(s, _), w| now.duration_since(w.start) < self.rate(*s).window);
+            counters
+                .map
+                .retain(|(s, _), w| now.duration_since(w.start) < self.rate(*s).window);
+            counters.last_sweep = Some(now);
         }
-        let w = map.entry((scope, ip)).or_insert(Window {
+        let w = counters.map.entry((scope, ip)).or_insert(Window {
             start: now,
             count: 0,
         });
@@ -172,5 +193,26 @@ mod tests {
         assert!(l.hit(Scope::FailedLogin, a));
         assert!(!l.blocked(Scope::Connection, a));
         assert!(l.blocked(Scope::FailedLogin, a));
+    }
+
+    #[test]
+    fn a_flood_of_addresses_is_swept_at_most_once_per_interval() {
+        let l = Limiter::new(Limits::default());
+        let t0 = Instant::now();
+        let addr = |i: u32| IpAddr::from(std::net::Ipv6Addr::from(u128::from(i)));
+        for i in 0..=SWEEP_AT as u32 {
+            l.hit_at(Scope::Connection, addr(i), t0);
+        }
+        let last_sweep = || l.windows.lock().unwrap().last_sweep;
+        l.hit_at(Scope::Connection, addr(0), t0 + Duration::from_secs(1));
+        assert_eq!(last_sweep(), Some(t0 + Duration::from_secs(1)));
+        // Still flooded a second later: no second walk of the map yet.
+        l.hit_at(Scope::Connection, addr(0), t0 + Duration::from_secs(2));
+        assert_eq!(last_sweep(), Some(t0 + Duration::from_secs(1)));
+        // Once the windows end and the interval passes, they are dropped.
+        let later = t0 + Duration::from_secs(120);
+        l.hit_at(Scope::Connection, addr(0), later);
+        assert_eq!(last_sweep(), Some(later));
+        assert!(l.windows.lock().unwrap().map.len() < 10);
     }
 }
