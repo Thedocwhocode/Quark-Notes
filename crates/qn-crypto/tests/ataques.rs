@@ -292,7 +292,7 @@ fn a_server_cannot_roll_the_header_back_to_an_old_password() {
 #[test]
 fn a_rotated_recovery_phrase_cannot_be_spliced_back() {
     let (v1, mk, old) = Vault::create("pw", FAST).unwrap();
-    let (v2, _new) = Vault::rotate_recovery(&v1, &mk).unwrap();
+    let (v2, _new) = Vault::rotate_recovery(&v1, &mk, "pw").unwrap();
     let mut spliced = v2.clone();
     spliced.recovery_wrap = v1.recovery_wrap.clone();
     assert!(Vault::recover(&spliced, &old, v2.generation).is_err());

@@ -198,6 +198,27 @@ fn recovery_resets_the_password() {
 }
 
 #[test]
+fn a_new_recovery_phrase_keeps_the_password_and_retires_the_old_phrase() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ws, old) = Workspace::create(dir.path(), PW, FAST).unwrap();
+    assert!(matches!(
+        ws.rotate_recovery("não é esta a senha"),
+        Err(CoreError::WrongPassword)
+    ));
+    let new = ws.rotate_recovery(PW).unwrap();
+    drop(ws);
+    // The password still opens the vault.
+    drop(Workspace::unlock(dir.path(), PW).unwrap());
+    // The old phrase no longer does; the new one does.
+    assert!(matches!(
+        Workspace::recover(dir.path(), old.expose(), PW2, FAST),
+        Err(CoreError::WrongRecoveryPhrase)
+    ));
+    drop(Workspace::recover(dir.path(), new.expose(), PW2, FAST).unwrap());
+    assert!(Workspace::unlock(dir.path(), PW2).is_ok());
+}
+
+#[test]
 fn restoring_an_old_header_is_refused() {
     let dir = tempfile::tempdir().unwrap();
     let (mut ws, _) = Workspace::create(dir.path(), PW, FAST).unwrap();

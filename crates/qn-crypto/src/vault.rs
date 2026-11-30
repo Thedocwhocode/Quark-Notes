@@ -344,13 +344,24 @@ impl Vault {
 
     /// Issues a new recovery phrase. The old one no longer opens this header,
     /// and devices that saw it refuse older headers via `min_generation`.
+    ///
+    /// The password wrap is bound to the generation, so the new generation
+    /// needs it sealed again, and only the password can do that: without
+    /// it, the password would stop opening the vault after a rotation. A
+    /// wrong password is refused before anything is written.
     pub fn rotate_recovery(
         header: &VaultHeader,
         mk: &MasterKey,
+        password: &str,
     ) -> Result<(VaultHeader, RecoveryPhrase), CryptoError> {
+        let kek = header.kdf.derive(password, &header.salt)?;
+        if unwrap_mk(&kek, &header.password_aad(), &header.password_wrap)? != *mk {
+            return Err(CryptoError::Decrypt);
+        }
         let (phrase, rk) = RecoveryPhrase::generate()?;
         let mut next = header.clone();
         next.generation = bump(header.generation)?;
+        next.password_wrap = seal(&kek, &next.password_aad(), mk.key().expose())?;
         next.recovery_wrap = seal(&rk, &next.recovery_aad(), mk.key().expose())?;
         next.set_link(mk, &rk)?;
         next.seal_mac(mk);
