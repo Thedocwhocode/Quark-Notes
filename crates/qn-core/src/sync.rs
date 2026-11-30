@@ -1187,6 +1187,10 @@ impl Workspace {
         } else if key.version > self.newest_key_version(&note_id)? {
             // Invited again (after a removal): a newer key.
             self.store_note_key(&note_id, &key)?;
+        } else {
+            // A retry after a failure past the note's rows: the manifest
+            // entry may be the part that never got written.
+            self.mirror_note(&note_id)?;
         }
         self.store
             .set_shared_role(&note_id, role_name(role_of(&ctx.role)))?;

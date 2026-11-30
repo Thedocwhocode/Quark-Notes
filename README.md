@@ -24,6 +24,7 @@ com quem quiser, sem que o servidor consiga ler uma única linha.
 - [Modelo de segurança](#modelo-de-segurança)
 - [Sincronização e compartilhamento](#sincronização-e-compartilhamento)
 - [O que mudou na v0.2](#o-que-mudou-na-v02)
+- [Bugs e ajustes das versões](#bugs-e-ajustes-das-versões)
 - [Quark Notes vs. outros apps](#quark-notes-vs-outros-apps)
 - [Próximos passos](#próximos-passos)
 - [Como rodar](#como-rodar)
@@ -172,6 +173,38 @@ Ficaram para uma próxima versão, de propósito:
 - **Rotação da chave mestra.** Exige recifrar o cofre inteiro; entra junto com a troca de senha.
 - **Anexos cifrados.** Imagens e PDFs dentro das notas, com chave por arquivo.
 - **Nomes de aparelhos.** Hoje a lista mostra o identificador; um nome legível ("notebook do trabalho") é o próximo passo natural.
+
+## Bugs e ajustes das versões
+
+Um registro curto do que foi corrigido ou ajustado depois de cada versão, para
+quem precisa saber o que mudou sem ler os pull requests. Cada correção tem um
+teste que falha sem ela.
+
+### v0.2.1: correções da revisão do PR #2
+
+**No aparelho**
+
+- Uma revogação chegava e se perdia se a nota estivesse fora dos alvos ativos. Agora fica marcada mesmo assim.
+- Edições que não podiam sair (nota só de leitura, presa atrás de uma chave nova, não seguida) ocupavam o lote e travavam as de outras notas. Agora a fila é lida em páginas e só conta o que de fato sai.
+- Remover um membro, gerar a chave nova e enfileirar a época viraram uma operação só: ou acontece tudo, ou nada.
+- Aceitar um convite grava a nota, a chave e o dono juntos, numa transação. Antes, uma falha no meio deixava uma nota compartilhada sem dono, que passava por nota sua.
+- Uma nova tentativa de aceitar um convite agora refaz também a entrada da nota no índice, caso ela tenha sido a parte que falhou.
+- O convite e a resposta são marcados juntos, no fim do aceite.
+- Uma nota só de leitura não aceita mais importação.
+- Compartilhar ou compactar que falham devolvem as edições que tinham reservado; compactar recusa nota inexistente.
+- Convites antigos (protocolo 1) voltaram a abrir; o contexto dos novos continua coberto pela assinatura.
+
+**No servidor**
+
+- O aviso de revogação passa a ser ouvido antes do aparelho se registrar; se o canal atrasa ou fecha, a sessão cai (falha fechado).
+- A checagem de escrita e a gravação acontecem na mesma vez do documento que `Grant` e `Revoke`, sem brecha para uma troca de papel no meio.
+- A recusa de uma escrita é enviada depois de liberar essa vez. Antes, um cliente que não lia as respostas podia segurar o documento para todos.
+- Ao se inscrever num documento, o canal ao vivo e a leitura de acesso acontecem na mesma vez do documento. Antes, revogar e devolver o acesso nesse intervalo podia cortar as atualizações ao vivo.
+- Os canais de convites e de conta são inscritos com o mapa travado, sem corrida com a limpeza periódica.
+
+**Ficou para depois, de propósito**
+
+- A varredura das edições pendentes recomeça do início a cada ciclo. Só atrapalha com mais de 16 mil edições presas na frente de uma que pode sair; um cursor que dá a volta resolveria, ao custo de mandar edições de uma nota fora de ordem.
 
 ## Quark Notes vs. outros apps
 
