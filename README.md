@@ -2,6 +2,8 @@
 
 # Quark Notes
 
+**Português · [English](README.en.md) · [Español](README.es.md) · [简体中文](README.zh-CN.md)**
+
 **Notas tipográficas, quadro infinito e colaboração, com conhecimento zero.**
 
 Escreva em Quarkdown com prévia ao vivo, desenhe num quadro infinito e compartilhe
@@ -9,7 +11,7 @@ com quem quiser, sem que o servidor consiga ler uma única linha.
 
 [![ci](https://github.com/Thedocwhocode/Quark-Notes/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Thedocwhocode/Quark-Notes/actions/workflows/ci.yml)
 [![segurança](https://github.com/Thedocwhocode/Quark-Notes/actions/workflows/seguranca.yml/badge.svg?branch=main)](https://github.com/Thedocwhocode/Quark-Notes/actions/workflows/seguranca.yml)
-[![versão](https://img.shields.io/badge/vers%C3%A3o-v0.2.8-3949ab?style=flat-square)](#bugs-e-ajustes-das-versões)
+[![versão](https://img.shields.io/badge/vers%C3%A3o-v0.2.9-3949ab?style=flat-square)](#bugs-e-ajustes-das-versões)
 [![licença](https://img.shields.io/badge/licen%C3%A7a-propriet%C3%A1ria-555555?style=flat-square)](#licenças)
 [![motor](https://img.shields.io/badge/motor-GPL--3.0-2e7d32?style=flat-square)](engine/LICENSE)
 [![conhecimento zero](https://img.shields.io/badge/conhecimento-zero-c62828?style=flat-square&logo=letsencrypt&logoColor=white)](#modelo-de-segurança)
@@ -204,6 +206,14 @@ Ficaram para uma próxima versão, de propósito:
 Um registro curto do que foi corrigido ou ajustado depois de cada versão, para
 quem precisa saber o que mudou sem ler os pull requests. Cada correção tem um
 teste que falha sem ela.
+
+### v0.2.9: ambiente de teste e README em quatro idiomas
+
+**Ajustes**
+
+- Fase 0 do plano: Dockerfile do servidor de sincronização e um compose com Postgres em `deploy/`, com o passo a passo para subir no Dokploy da VPS ([deploy/README.md](deploy/README.md)). O servidor e o banco sobem saudáveis e as notas ficam guardadas no Postgres.
+- Fase 1 do plano: README em [inglês](README.en.md), [espanhol](README.es.md) e [chinês](README.zh-CN.md), com uma barra de idiomas no topo. O português continua sendo a referência.
+- CI nova: monta a imagem do servidor e sobe o compose a cada mudança no servidor, e avisa (sem falhar) quando o README em português muda e as traduções ficam para trás.
 
 ### v0.2.8: plano de maturidade
 
@@ -447,6 +457,8 @@ pnpm --filter @quark/desktop tauri dev
 QN_BIND=127.0.0.1:8787 cargo run -p qn-sync-server
 ```
 
+**Ambiente de teste na VPS:** o servidor de sincronização com Postgres, em contêiner, está em [deploy/README.md](deploy/README.md).
+
 **Cofres de demonstração** (os mesmos das capturas, senha `quark-demo-2026`):
 
 ```bash
@@ -559,6 +571,7 @@ app nem no do servidor.
 | `engine/` | Motor `qd-engine`, reescrita do Quarkdown em Rust | **GPL-3.0-only** |
 | `docs/diagrams` | Diagramas em HTML, SVG e PNG | proprietária |
 | `docs/screenshots` | Capturas do app real | proprietária |
+| `deploy/` | Imagem Docker do servidor, compose com Postgres e guia do Dokploy | proprietária |
 | `scripts/` | Portão de não regressão e scripts de build | proprietária |
 
 ## Contribuir, segurança e suporte

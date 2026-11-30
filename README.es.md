@@ -1,0 +1,603 @@
+<div align="center">
+
+# Quark Notes
+
+**[Português](README.md) · [English](README.en.md) · Español · [简体中文](README.zh-CN.md)**
+
+_Traducido del README en portugués en la versión v0.2.9. Si difieren, la versión en portugués es la referencia._
+
+**Notas tipográficas, pizarra infinita y colaboración, con conocimiento cero.**
+
+Escribe en Quarkdown con vista previa en vivo, dibuja en una pizarra infinita y comparte
+con quien quieras, sin que el servidor pueda leer una sola línea.
+
+[![ci](https://github.com/Thedocwhocode/Quark-Notes/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Thedocwhocode/Quark-Notes/actions/workflows/ci.yml)
+[![seguridad](https://github.com/Thedocwhocode/Quark-Notes/actions/workflows/seguranca.yml/badge.svg?branch=main)](https://github.com/Thedocwhocode/Quark-Notes/actions/workflows/seguranca.yml)
+[![versión](https://img.shields.io/badge/versi%C3%B3n-v0.2.9-3949ab?style=flat-square)](#errores-y-ajustes-de-las-versiones)
+[![licencia](https://img.shields.io/badge/licencia-propietaria-555555?style=flat-square)](#licencias)
+[![motor](https://img.shields.io/badge/motor-GPL--3.0-2e7d32?style=flat-square)](engine/LICENSE)
+[![conocimiento cero](https://img.shields.io/badge/conocimiento-cero-c62828?style=flat-square&logo=letsencrypt&logoColor=white)](#modelo-de-seguridad)
+
+[![Rust](https://img.shields.io/badge/Rust-000000?style=flat-square&logo=rust&logoColor=white)](https://www.rust-lang.org)
+[![Tauri 2](https://img.shields.io/badge/Tauri-2-24c8db?style=flat-square&logo=tauri&logoColor=white)](https://tauri.app)
+[![React 19](https://img.shields.io/badge/React-19-087ea4?style=flat-square&logo=react&logoColor=white)](https://react.dev)
+[![Material UI](https://img.shields.io/badge/Material_UI-007fff?style=flat-square&logo=mui&logoColor=white)](https://mui.com)
+[![CodeMirror 6](https://img.shields.io/badge/CodeMirror-6-d30707?style=flat-square)](https://codemirror.net)
+[![Loro CRDT](https://img.shields.io/badge/Loro-CRDT-ff7a00?style=flat-square)](https://loro.dev)
+[![SQLCipher](https://img.shields.io/badge/SQLCipher-003b57?style=flat-square&logo=sqlite&logoColor=white)](https://www.zetetic.net/sqlcipher/)
+[![WebAssembly](https://img.shields.io/badge/WebAssembly-654ff0?style=flat-square&logo=webassembly&logoColor=white)](https://webassembly.org)
+
+**[Funcionalidades](#funcionalidades) · [Cómo ejecutarlo](#cómo-ejecutarlo) · [Seguridad](#modelo-de-seguridad) · [Changelog](CHANGELOG.md) (en portugués) · [Contribuir](CONTRIBUTING.md) (en portugués)**
+
+![Editor con vista previa en vivo](docs/screenshots/02-editor-e-previa.png)
+
+</div>
+
+---
+
+## Índice
+
+- [Por qué existe Quark Notes](#por-qué-existe-quark-notes)
+- [La app en funcionamiento](#la-app-en-funcionamiento)
+- [Funcionalidades](#funcionalidades)
+- [Arquitectura](#arquitectura)
+- [Modelo de seguridad](#modelo-de-seguridad)
+- [Sincronización y uso compartido](#sincronización-y-uso-compartido)
+- [Qué cambió en la v0.2](#qué-cambió-en-la-v02)
+- [Errores y ajustes de las versiones](#errores-y-ajustes-de-las-versiones)
+- [Quark Notes vs. otras apps](#quark-notes-vs-otras-apps)
+- [Próximos pasos](#próximos-pasos)
+- [Cómo ejecutarlo](#cómo-ejecutarlo)
+- [Verificación de seguridad](#verificación-de-seguridad)
+- [Estructura del repositorio](#estructura-del-repositorio)
+- [Contribuir, seguridad y soporte](#contribuir-seguridad-y-soporte)
+- [Licencias](#licencias)
+
+---
+
+## Por qué existe Quark Notes
+
+Las apps de notas suelen obligarte a elegir dos de tres: **escritura bonita**
+(Notion, Bear), **privacidad de verdad** (Standard Notes, Notesnook) y
+**funcionar sin internet** (Obsidian, Logseq). Quark Notes intenta quedarse con los tres.
+
+Piensa en un cuaderno con candado que llevas a todas partes. El cuaderno es tuyo y
+funciona sin señal. Cuando quieres que otra persona lea una página, le entregas
+una copia de la llave de esa página, y el cartero que lleva el cuaderno de un
+lado a otro nunca ve lo que está escrito. Eso es lo que hace la app:
+
+- **Offline primero.** Todo vive en una bóveda cifrada en tu dispositivo. La nube es opcional.
+- **Conocimiento cero.** El servidor solo guarda y reenvía blobs cifrados; nunca tiene una clave.
+- **Documento, no solo texto.** Quarkdown te da variables, cajas, columnas, bucles, tablas y fórmulas, con vista previa tipográfica en vivo.
+- **Pizarra infinita.** Una pizarra blanca en Rust compilada a WebAssembly, sincronizada por el mismo CRDT que las notas.
+
+## La app en funcionamiento
+
+Todas las imágenes de abajo son capturas de la app real, ejecutándose con bóvedas de
+demostración generadas por [`demo_vault.rs`](apps/desktop/src-tauri/examples/demo_vault.rs)
+y sincronizadas por un servidor local.
+
+| | |
+|:---:|:---:|
+| ![Desbloqueo de la bóveda](docs/screenshots/01-desbloqueio.png) | ![Vista previa tipográfica](docs/screenshots/03-previa.png) |
+| **Desbloqueo.** La contraseña deriva la clave de la bóveda con Argon2id; nada queda en claro en el disco. El ojo muestra la contraseña escrita. | **Vista previa.** El motor Quarkdown renderiza cajas, columnas, tabla, fórmula y bucle. |
+| ![Pizarra infinita](docs/screenshots/04-quadro-branco.png) | ![Compartir una nota](docs/screenshots/05-compartilhar.png) |
+| **Pizarra infinita.** Formas, flechas y texto, con deshacer y rehacer. | **Compartir.** Cada persona recibe un rol (lector o editor) y un nombre que solo tú ves. |
+| ![Sincronización](docs/screenshots/06-sincronizacao.png) | ![Contactos verificados](docs/screenshots/07-contatos.png) |
+| **Sincronización.** La activas y desactivas cuando quieras; el código para compartir identifica tu cuenta. | **Contactos.** Huellas digitales verificadas en persona (confianza en el primer uso, TOFU). |
+| ![Dispositivos vinculados](docs/screenshots/08-aparelhos.png) | ![Invitación recibida](docs/screenshots/09-convite.png) |
+| **Dispositivos.** Lista de los dispositivos de la cuenta, con revocación de un dispositivo perdido. | **Invitación.** Quien la recibe ve de quién vino y si esa persona ya es un contacto conocido. |
+
+![Nota en modo de solo lectura](docs/screenshots/10-somente-leitura.png)
+
+**Solo lectura.** Para quien recibió el rol de lector, la barra de formato
+queda bloqueada y el botón de compartir desaparece. El bloqueo no es solo visual: el núcleo
+rechaza la edición y el servidor rechaza la escritura.
+
+## Funcionalidades
+
+![Mapa de funcionalidades](docs/diagrams/funcionalidades.png)
+
+| Área | Lo que ya funciona |
+|---|---|
+| **Escritura** | Quarkdown con vista previa en vivo, editor con botones (sin memorizar sintaxis), catálogo de 88 funciones del motor, carpetas, notas fijadas, búsqueda, papelera y resumen limpio de cada nota en la lista. |
+| **Pizarra infinita** | Formas, flechas y texto en Rust/WASM; deshacer y rehacer que respetan los cambios que llegan de otros dispositivos. |
+| **Seguridad** | Bóveda SQLCipher, jerarquía de claves con Argon2id y HKDF, frase de recuperación BIP39, contraseñas borradas de la memoria (`zeroize`). |
+| **Sincronización** | Opcional, por WebSocket, con dispositivos vinculados mediante frase, lista y revocación de dispositivos y poda del historial. |
+| **Uso compartido** | Por nota, con roles (lector y editor), contactos con nombre y verificación de huella digital, cambio de clave al quitar a alguien. |
+
+## Arquitectura
+
+![Arquitectura de Quark Notes](docs/diagrams/arquitetura.png)
+
+La arquitectura sigue una regla simple: **toda decisión sensible ocurre en el
+dispositivo, en Rust**. La interfaz React solo dibuja; el núcleo decide.
+
+| Pieza | Función |
+|---|---|
+| `apps/desktop` | Shell Tauri 2 con la interfaz React 19, Material UI y CodeMirror 6. |
+| `qn-core` | Notas como documentos Loro (CRDT), bóveda, contactos, roles y la máquina de sincronización sin I/O. |
+| `qn-crypto` | Jerarquía de claves: Argon2id, HKDF, XChaCha20-Poly1305, X25519 y Ed25519. |
+| `qn-store` | Persistencia local en SQLCipher, con migraciones versionadas. |
+| `qn-canvas` | Pizarra infinita en Rust, compilada a WebAssembly. |
+| `qn-sync-proto` / `qn-sync-client` | Formato de los mensajes y cliente WebSocket con reconexión. |
+| `qn-sync-server` | Relay axum que ordena y reenvía blobs cifrados, sobre Postgres o pgrust. |
+| `qn-engine-client` + `engine/` | El motor `qd-engine`, reescritura de Quarkdown en Rust, se ejecuta como **proceso separado** y se comunica por JSON en stdin/stdout. |
+
+¿Por qué el motor va en un proceso aparte? Porque es GPLv3. Comunicarse solo mediante
+un protocolo de mensajes (`engine/protocol/ipc.schema.json`) mantiene el motor
+abierto y el resto de la app bajo la licencia del repositorio, del mismo modo que un
+editor de texto puede llamar a `git` sin volverse GPL.
+
+## Modelo de seguridad
+
+![Jerarquía de claves](docs/diagrams/chaves.png)
+
+La analogía es la de un edificio con un llavero maestro:
+
+1. **La contraseña** abre el llavero, vía Argon2id. Nunca sale del dispositivo y se borra de la memoria justo después de usarse.
+2. **La clave maestra** queda en el llavero y deriva, con HKDF, las claves de cada función (bóveda local, identidad, sincronización).
+3. **Cada nota** tiene su propia clave. Compartir una nota es entregar una copia de esa clave, sellada para la clave pública X25519 de la otra persona.
+4. **Cada dispositivo** tiene una identidad Ed25519 que firma la autenticación de cada conexión; el servidor verifica la firma sin poder leer el contenido.
+
+Lo que ve el servidor: identificadores aleatorios, tamaños y horarios. Lo que
+nunca ve: títulos, textos, dibujos, nombres de contactos ni claves.
+
+**Las puertas de la bóveda** siguen el mismo patrón de acceso de MedGap y de Vaga Zero
+(OWASP ASVS), adaptado a una app sin cuentas por correo electrónico:
+
+- **Contraseña nueva** necesita 12 caracteres y no ser adivinable (zxcvbn, offline,
+  puntuación 3 de 4). El medidor de la pantalla y la regla que rechaza la contraseña son el mismo código Rust.
+- **Errores seguidos** en la contraseña o en las 24 palabras: 5 intentos libres, después una espera
+  que se duplica (de 30 s a 15 min) y sobrevive a reiniciar la app.
+- **Cambiar la contraseña** pide la actual antes.
+- **En el servidor**, que no recibe ninguna contraseña, hay límites por dirección para conexiones,
+  inicios de sesión con firma falsa, cuentas nuevas y búsquedas de vínculo. Detrás de un proxy,
+  `QN_CLIENT_IP_HEADER` indica de qué encabezado leer la dirección real.
+
+| | |
+|:---:|:---:|
+| ![Contraseña débil rechazada](docs/screenshots/11-senha-fraca.png) | ![Contraseña buena aceptada](docs/screenshots/12-senha-boa.png) |
+| **Contraseña débil.** El medidor se pone rojo y la pantalla explica por qué; el botón no se habilita. | **Contraseña buena.** Una frase de palabras al azar pasa, y el botón se habilita. |
+| ![Cambiar la contraseña](docs/screenshots/13-trocar-senha.png) | ![Espera después de errores](docs/screenshots/14-espera-apos-erros.png) |
+| **Cambiar la contraseña.** Pide la contraseña actual; las 24 palabras siguen siendo las mismas. | **Errores seguidos.** Después de cinco, la bóveda pide una espera antes del siguiente intento. |
+
+## Sincronización y uso compartido
+
+![Sincronización](docs/diagrams/sincronizacao.png)
+
+![Uso compartido](docs/diagrams/compartilhamento.png)
+
+El **protocolo 2** se encarga de tres situaciones que suelen quedar para después:
+
+- **Quitar a alguien de verdad.** Al dejar de compartir, la nota recibe una clave nueva (una nueva "época", firmada por el dueño) y solo quien se queda recibe esa clave. Quien salió conserva lo que ya había leído, pero no lee nada de lo que venga después.
+- **Saber con quién hablas.** La primera vez que aparece un contacto, la app guarda su huella digital (TOFU). Puedes verificarla en persona, marcarla como verificada y ponerle un nombre al contacto.
+- **Roles que valen en el servidor.** El lector no puede escribir, ni haciendo trampa en el cliente: el relay solo acepta escritura de quien tiene el rol de editor.
+
+## Qué cambió en la v0.2
+
+La v0.1 dejó una lista honesta de puntos "para después". Esta versión resuelve
+casi todos:
+
+| Punto de la v0.1 | Cómo quedó en la v0.2 |
+|---|---|
+| Quien era quitado de una nota seguía leyendo lo que venía después | Cambio de clave al dejar de compartir, con épocas firmadas por el dueño |
+| Los contactos eran solo un código hexadecimal | Huella digital, verificación TOFU y **nombre elegido por ti** |
+| Una invitación antigua podía volver a presentarse | Las invitaciones ya vistas quedan registradas (anti-replay) y el encabezado tiene generación anti-rollback |
+| Todo uso compartido daba poder de edición | Roles de lector y editor, validados en el núcleo y en el servidor |
+| El historial del CRDT solo crecía | Compactación del historial en el servidor, a partir de una base |
+| Un dispositivo perdido seguía teniendo acceso | Lista de dispositivos y revocación firmada por la identidad de la cuenta |
+| El servidor solo se probaba contra Postgres | La CI también prueba contra pgrust |
+| Las contraseñas quedaban en la memoria | `zeroize` en contraseñas y claves derivadas |
+| Deshacer en la pizarra fallaba tras un cambio remoto | Pila de deshacer que respeta los cambios de otros dispositivos |
+| El botón de compartir desaparecía en ventanas estrechas | Botón fijo a la derecha de la barra y en la esquina de la pizarra; la barra se desplaza por dentro |
+| La lista de notas mostraba marcado crudo (`.box`, líneas de tabla) | Resumen en texto limpio, sin código, fórmulas ni llamadas de bloque |
+| El editor coloreaba como código los cuerpos de llamadas con sangría | Regla de bloque con sangría eliminada, como en el motor |
+| La invitación seguía abierta después de responderla | El cuadro de invitaciones se cierra solo cuando no queda ninguna |
+
+Quedaron para una próxima versión, a propósito:
+
+- **OPAQUE.** No aplica aquí: el inicio de sesión entre dispositivos ya usa identidades Ed25519 y ninguna contraseña llega al servidor.
+- **LISTEN/NOTIFY en el relay.** Solo hace falta con varios procesos de servidor; hoy basta un hub en memoria.
+- **Rotación de la clave maestra.** Exige volver a cifrar toda la bóveda; entra junto con el cambio de contraseña.
+- **Adjuntos cifrados.** Imágenes y PDF dentro de las notas, con clave por archivo.
+- **Nombres de dispositivos.** Hoy la lista muestra el identificador; un nombre legible ("laptop del trabajo") es el siguiente paso natural.
+
+## Errores y ajustes de las versiones
+
+Un registro breve de lo que se corrigió o ajustó después de cada versión, para
+quien necesita saber qué cambió sin leer los pull requests. Cada corrección tiene una
+prueba que falla sin ella.
+
+### v0.2.9: entorno de prueba y README en cuatro idiomas
+
+**Ajustes**
+
+- Fase 0 del plan: Dockerfile del servidor de sincronización y un compose con Postgres en `deploy/`, con los pasos para levantarlo en Dokploy en un VPS ([deploy/README.md](deploy/README.md), en portugués). El servidor y la base de datos arrancan sanos y las notas se guardan en Postgres.
+- Fase 1 del plan: este README en [inglés](README.en.md), español y [chino](README.zh-CN.md), con una barra de idiomas arriba. El portugués sigue siendo la referencia.
+- CI nueva: construye la imagen del servidor y levanta el compose en cada cambio del servidor, y avisa (sin fallar) cuando el README en portugués cambia y las traducciones se quedan atrás.
+
+### v0.2.8: plan de madurez
+
+**Ajustes**
+
+- Nuevo [plan de madurez](docs/PLANO-DE-MATURIDADE.md) (en portugués): el camino en nueve fases hasta que la app esté lista para abrirse, con entorno de pruebas en una VPS, README en inglés, español y chino, búsqueda semántica, voz local con Whisper, preguntas a las notas, memoria del agente, app en cuatro idiomas y una barrera de apertura.
+- Dos diagramas nuevos: la arquitectura de la IA local (`docs/diagrams/ia-local.png`) y el mapa de las fases (`docs/diagrams/plano-maturidade.png`).
+- Solo documentación: ningún código de la app cambió en esta versión.
+
+### v0.2.7: vitrina del repositorio
+
+**Ajustes**
+
+- Badges en la parte superior del README: estado de la CI y de la verificación de seguridad, versión, licencias, conocimiento cero y las tecnologías principales, más una línea de atajos.
+- Documentos estándar de GitHub: `CONTRIBUTING.md`, `SECURITY.md`, `SUPPORT.md`, `CODE_OF_CONDUCT.md` y `CHANGELOG.md`, presentados en la sección [Contribuir, seguridad y soporte](#contribuir-seguridad-y-soporte).
+- Formularios de issue para bug y mejora (sin issue en blanco, con el camino del reporte privado de seguridad), plantilla de pull request con lista de verificación y `CODEOWNERS`.
+
+### v0.2.6: la contraseña sigue funcionando después de una frase nueva
+
+**Errores**
+
+- Generar una frase de recuperación nueva hacía que la contraseña dejara de abrir la bóveda: la contraseña está atada a la versión del encabezado, y la frase nueva subía la versión sin volver a atar la contraseña. Ahora generar la frase pide la contraseña actual y la ata a la versión nueva. Una contraseña incorrecta se rechaza antes de grabar nada y cuenta para la misma espera de la puerta de entrada. Ningún botón de la app usaba todavía esa función, así que ninguna bóveda se vio afectada.
+
+### v0.2.5: hallazgos antiguos de Semgrep y de la revisión automática
+
+El primer escaneo completo en GitHub encontró dos puntos que ya estaban en `main` antes del plugin de seguridad, y la revisión automática de este PR encontró cuatro más en el código de la v0.2.3 y de la v0.2.4.
+
+**Errores**
+
+- La app buscaba el motor de Quarkdown en tres lugares, incluso en una variable de entorno y en una carpeta de desarrollo, aun en el build de producción. Ahora el build de producción solo usa el motor que el instalador pone junto a la app; los otros dos caminos quedan solo en el build de desarrollo.
+- El ejemplo que genera la bóveda de las capturas lee la carpeta de salida desde la línea de comandos. Es un uso legítimo, sin decisión de seguridad; quedó marcado con el motivo, para que Semgrep no lo vuelva a señalar.
+- Detrás de un proxy, el servidor leía el primer campo del encabezado de dirección, que el propio cliente puede escribir. Así se podía cambiar de dirección en cada solicitud y escapar de los límites de inicio de sesión y de conexión. Ahora vale solo el último campo, el que agrega el proxy.
+- Con la bóveda abierta en dos ventanas, la ventana abierta primero todavía aceptaba la contraseña antigua para cambiar de contraseña, y sobrescribía el cambio hecho en la otra. Ahora el cambio verifica la contraseña contra el encabezado que está en el disco y se construye sobre él.
+- La barrera local pasaba como "sin parámetros de prueba" cuando `cargo tree` fallaba. Ahora la falla de `cargo tree` hace caer la barrera.
+- La prueba de que las frases de recuperación incorrectas cuentan para la espera usaba una frase inválida, que ni siquiera llega a contar. Ahora usa una frase válida de otra bóveda y verifica que la espera empiece.
+
+### v0.2.4: prueba de penetración y seguridad en GitHub
+
+**Ajustes**
+
+- Prueba de penetración de la criptografía y del servidor de sincronización: 32 pruebas de ataque (manipulación, repetición, regreso de un encabezado antiguo, degradación de Argon2, sobres y épocas falsificados, inicios de sesión repetidos, tramas hostiles), todas bloqueadas. Detalles en [Prueba de penetración](#prueba-de-penetración).
+- Los tres escáneres ahora también se ejecutan en GitHub, en cada pull request, en `main` y cada lunes.
+- La barrera verifica que el parámetro de prueba de Argon2 no entre en el build de la app ni en el del servidor.
+
+**Errores**
+
+- El escaneo del historial con TruffleHog fallaba cuando el repositorio era un worktree de git. Ahora monta la base común de git.
+
+**Quedó para después**
+
+- Ejecutar Semgrep y Trivy desde aquí: Docker Hub se negó a descargar las imágenes (límite de descargas). El primer escaneo completo sale por el workflow de GitHub.
+
+### v0.2.3: plugin de seguridad y capturas del acceso
+
+**Ajustes**
+
+- Tres verificaciones de seguridad como hooks de git, cada una en un contenedor con versión fija: TruffleHog busca secretos en el commit, Semgrep busca código peligroso y Trivy busca dependencias con fallas conocidas en el push. Detalles en [Verificación de seguridad](#verificación-de-seguridad).
+- README con capturas reales de las pantallas nuevas de acceso: contraseña débil, contraseña buena, cambio de contraseña y espera después de errores.
+
+**Errores**
+
+- El medidor de fuerza de la contraseña se subía encima de la pista cuando esta ocupaba tres líneas. Ahora queda justo debajo de la pista.
+- El inicio de sesión de la v0.2.2 se había fusionado en la rama de las correcciones, y no en `main`. Este PR lo lleva a `main`.
+- Una contraseña débil escrita con letras de ancho completo (como ｐａｓｓｗｏｒｄ) pasaba la puntuación de fuerza, pero se convertía en la contraseña común al abrir la bóveda. Ahora la puntuación se le da a la contraseña ya normalizada (NFKC), igual a la que deriva la clave.
+- Si el reloj de la computadora retrocedía durante la espera, la espera volvía a empezar desde cero y podía durar más de lo debido. Ahora cuenta a partir de la nueva hora sin pasarse del tiempo restante.
+- Dos intentos incorrectos al mismo tiempo podían contar como uno solo. Ahora entran en cola y todos cuentan.
+- En el servidor, una avalancha de direcciones nuevas hacía que el limitador recorriera toda la tabla en cada conexión. Ahora la recorre como máximo una vez cada 10 segundos.
+- Si la app no lograba evaluar la contraseña, la pantalla la daba por buena. Ahora muestra que no lo logró, mantiene el botón bloqueado y vuelve a intentarlo sola.
+- La pantalla guardaba una copia de la contraseña después de borrar el campo. Ahora la descarta.
+
+### v0.2.2: acceso robusto a la bóveda
+
+**Ajustes**
+
+- Contraseña nueva con al menos 12 caracteres y fuerza mínima 3 de 4 (zxcvbn), con un medidor en pantalla que usa la misma regla que Rust.
+- Botón para mostrar y ocultar la contraseña, y autocompletado correcto (contraseña nueva o actual) para gestores de contraseñas.
+- Después de 5 errores en la contraseña o en las 24 palabras, una espera que se duplica de 30 s a 15 min y sobrevive a reiniciar la app.
+- Cambiar la contraseña desde el menú lateral, pidiendo la actual; las 24 palabras siguen siendo las mismas.
+- En el servidor, límites por dirección para conexiones, inicios de sesión con firma falsa, cuentas nuevas y búsquedas de vínculo.
+
+**Errores**
+
+- Una advertencia de clippy en una prueba del núcleo rompía la barrera local.
+
+### v0.2.1: correcciones de la revisión del PR #2
+
+**En el dispositivo**
+
+- Una revocación llegaba y se perdía si la nota estaba fuera de los objetivos activos. Ahora queda marcada de todos modos.
+- Las ediciones que no podían salir (nota de solo lectura, atrapada detrás de una clave nueva, no seguida) ocupaban el lote y trababan las de otras notas. Ahora la cola se lee por páginas y solo cuenta lo que de verdad sale.
+- Quitar a un miembro, generar la clave nueva y encolar la época se volvieron una sola operación: o ocurre todo, o nada.
+- Aceptar una invitación graba la nota, la clave y el dueño juntos, en una transacción. Antes, una falla a la mitad dejaba una nota compartida sin dueño, que pasaba por nota tuya.
+- Un nuevo intento de aceptar una invitación ahora rehace también la entrada de la nota en el índice, por si esa fue la parte que falló.
+- La invitación y la respuesta se marcan juntas, al final de la aceptación.
+- Una nota de solo lectura ya no acepta importación.
+- Compartir o compactar que fallan devuelven las ediciones que habían reservado; compactar rechaza una nota inexistente.
+- Las invitaciones antiguas (protocolo 1) vuelven a abrirse; el contexto de las nuevas sigue cubierto por la firma.
+
+**En el servidor**
+
+- El aviso de revocación pasa a escucharse antes de que el dispositivo se registre; si el canal se retrasa o se cierra, la sesión cae (falla cerrado).
+- La comprobación de escritura y la grabación ocurren en el mismo turno del documento que `Grant` y `Revoke`, sin hueco para un cambio de rol en medio.
+- El rechazo de una escritura se envía después de liberar ese turno. Antes, un cliente que no leía las respuestas podía retener el documento para todos.
+- Al suscribirse a un documento, el canal en vivo y la lectura de acceso ocurren en el mismo turno del documento. Antes, revocar y devolver el acceso en ese intervalo podía cortar las actualizaciones en vivo.
+- Los canales de invitaciones y de cuenta se suscriben con el mapa bloqueado, sin carrera con la limpieza periódica.
+
+**Quedó para después, a propósito**
+
+- El recorrido de las ediciones pendientes vuelve a empezar desde el inicio en cada ciclo. Solo estorba con más de 16 mil ediciones atascadas delante de una que puede salir; un cursor que dé la vuelta lo resolvería, a costa de enviar ediciones de una nota fuera de orden.
+
+## Quark Notes vs. otras apps
+
+Comparamos 15 apps en noviembre de 2026, leyendo las páginas oficiales, la documentación
+y los repositorios de cada una. "S" es sí, "P" es parcial, "N" es no y "?" es algo
+que no pudimos confirmar.
+
+| App | Offline | E2EE | Comparte con E2EE | Pizarra | Documento programable | Sync propio | Código abierto | IA | Voz |
+|---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| **Quark Notes** | **S** | **S (por defecto)** | **S, por nota y con roles** | **S** | **S (Quarkdown)** | **S** | P (motor GPLv3) | planeado | planeado |
+| Obsidian | S | Opcional (Sync de pago) | ? | S (Canvas) | P (plugins) | N | N | solo plugins | ? |
+| Notion | P | N | N | N | P (bases de datos) | N | N | S | S (plan Business) |
+| Bear | S | Opcional, por nota | N | N | N | N | N | vía MCP (Mac) | ? |
+| Logseq (DB) | S | Opcional | S (beta) | S | P (consultas) | S | S (AGPL-3.0) | ? | ? |
+| Anytype | S | S (por defecto) | S, por espacio completo | ? | P (tipos y bloques) | S | P (fuente disponible) | ? | ? |
+| AFFiNE | S | N | N | S | P | S | P (editor MIT) | S (de pago) | ? |
+| AppFlowy | S | N | N | N | P | S | P (clientes AGPL) | S (incluso Ollama) | ? |
+| Standard Notes | S | S (por defecto) | ? | N | N | S | S (AGPL-3.0) | N | ? |
+| Joplin | S | Opcional | S, sin tiempo real | N | P (Markdown y matemáticas) | S | S | S (beta, con Ollama) | ? |
+| Notesnook | S | S (por defecto) | N | N | N | S | S (GPLv3) | ? | ? |
+| SiYuan | S | S (nube oficial) | N | ? | P (SQL integrado) | P | S (AGPL-3.0) | S (clave propia) | ? |
+| Heptabase | P | N | N | S | N | N | N | S | S (vía OpenAI) |
+| Craft | P | ? | ? | S | N | N | N | S | ? |
+| Typst (web) | N | N | N | N | S | P (on-premises de pago) | P (compilador) | ? | ? |
+
+**Lo que muestra la tabla.** Solo Anytype y Logseq reúnen offline, E2EE que cubre el
+uso compartido y sync propio. Ninguno de los quince suma eso a un documento
+programable y a una pizarra nativa, y ahí es donde se posiciona Quark Notes. Otro
+diferencial es la granularidad: Anytype comparte el espacio completo, mientras que
+aquí cada nota tiene su clave, sus miembros y sus roles.
+
+**Dónde van adelante los demás,** y lo que eso le enseña al roadmap:
+
+- **Backlinks y grafo** (Logseq, Heptabase, SiYuan) son la base de quien organiza conocimiento.
+- **Historial de versiones visible** (Obsidian Sync, AFFiNE, Heptabase). Loro ya guarda ese historial; falta la pantalla.
+- **Apps móviles y web clipper** (casi todas) son la principal puerta de entrada de contenido.
+- **Publicación en la web** (Joplin, Logseq, Notesnook) para mostrar una nota a quien no usa la app.
+- **IA y MCP** se volvieron estándar en 2026 (Notion, Joplin, Bear, Heptabase, Craft), casi siempre en la nube y sin E2EE.
+
+<details>
+<summary>Fuentes de la comparación</summary>
+
+Obsidian: [sync](https://obsidian.md/sync), [licencia](https://obsidian.md/license), [canvas](https://help.obsidian.md/plugins/canvas) ·
+Notion: [offline](https://www.notion.com/help/guides/working-offline-in-notion-everything-you-need-to-know), [precios](https://www.notion.com/pricing), [seguridad](https://www.notion.com/security) ·
+Bear: [sitio](https://bear.app/), [foro](https://community.bear.app/t/bear-web-is-almost-here-and-bear-pro-is-getting-a-new-price/20115) ·
+Logseq: [versión DB](https://raw.githubusercontent.com/logseq/docs/master/db-version.md), [changelog](https://discuss.logseq.com/t/logseq-db-changelog/30013/33), [repositorio](https://github.com/logseq/logseq) ·
+Anytype: [colaboración](https://doc.anytype.io/anytype/collaborate/collaboration), [FAQ](https://anytype.io/faq/), [repositorio](https://github.com/anyproto/anytype-ts/) ·
+AFFiNE: [precios](https://affine.pro/pricing), [repositorio](https://github.com/toeverything/AFFiNE) ·
+AppFlowy: [repositorio](https://github.com/AppFlowy-IO/AppFlowy), [IA local](https://appflowy.com/guide/appflowy-local-ai-ollama) ·
+Standard Notes: [planes](https://standardnotes.com/plans), [repositorio](https://github.com/standardnotes/app) ·
+Joplin: [novedades de la 3.7](https://discourse.joplinapp.org/t/whats-new-in-joplin-3-7/50794), [planes](https://joplinapp.org/plans/) ·
+Notesnook: [cómo funciona el sync](https://notesnook.com/help/sync/how-sync-works), [precios](https://notesnook.com/pricing) ·
+SiYuan: [repositorio](https://github.com/siyuan-note/siyuan/) ·
+Heptabase: [planes](https://support.heptabase.com/en/articles/12990121-plans-and-pricing), [privacidad](https://heptabase.com/privacy_policy) ·
+Craft: [offline](https://support.craft.do/en/introduction/offline), [asistente](https://www.craft.do/assistant) ·
+Typst: [código abierto](https://typst.app/open-source/), [precios](https://typst.app/pricing/), [web app](https://typst.app/docs/web-app/) ·
+Quarto (referencia de documento programable, sin sync): [repositorio](https://github.com/quarto-dev/quarto-cli).
+
+</details>
+
+## Próximos pasos
+
+El camino completo hasta que la app esté madura para abrirse está en el
+[plan de madurez](docs/PLANO-DE-MATURIDADE.md), en nueve fases que entregan,
+cada una, algo que funciona por sí solo.
+
+![Fases del plan de madurez](docs/diagrams/plano-maturidade.png)
+
+La próxima frontera es una **capa de IA que respeta el conocimiento cero**: lo
+predeterminado es ejecutar todo en el dispositivo, y la nube solo entra si tú la activas.
+
+![Capa de IA planeada](docs/diagrams/camada-ia.png)
+
+La idea central es tratar al agente como **un colaborador más del CRDT**. Así
+como Bia y Caio editan la misma nota sin pisarse, el agente escribe
+a través de Loro: cada cambio entra en el historial, puede deshacerse con Ctrl+Z y
+se sincroniza cifrado como cualquier otra edición.
+
+### 1. Agentes con Rig
+
+- **[`rig`](https://github.com/0xPlaygrounds/rig) 0.47** como orquestador: agentes con herramientas tipadas, streaming y más de 20 proveedores, entre ellos **Ollama** y **llama.cpp** para modelos locales y Anthropic para quien opte por la nube.
+- Las herramientas del agente son funciones Rust del propio núcleo (leer nota, insertar fragmento, crear elemento en la pizarra, buscar), y no acceso libre al disco.
+- Un servidor **MCP** (`rig-rmcp`, sobre `rmcp`) para que agentes externos usen la bóveda, siempre con el permiso de quien tiene la bóveda abierta.
+- Precaución registrada: Rig todavía es pre-1.0 y rompe la API entre versiones, así que queda detrás de un trait nuestro.
+
+### 2. Escritura inteligente por voz
+
+- Transcripción local con **[`whisper-rs`](https://github.com/tazz4843/whisper-rs)** (whisper.cpp). El modelo `small` ocupa cerca de 466 MiB y cubre bien el portugués de Brasil.
+- Alternativa más ligera con **Parakeet TDT 0.6B v3** vía `parakeet-rs` o `transcribe-rs`. Salvedad: fue entrenado en portugués europeo, así que el acento brasileño debe medirse antes de convertirse en el predeterminado.
+- El flujo es "dictar, transcribir, pulir": el texto crudo entra en la nota y el agente propone la versión revisada como una sugerencia que aceptas o rechazas.
+
+### 3. Agente creador de gráficos en la pizarra
+
+- El modelo no dibuja píxeles ni HTML. Emite **acciones tipadas** (crear forma, conectar, alinear, agrupar) que `qn-canvas` valida antes de aplicar, en el mismo espíritu del agent starter kit de tldraw.
+- Para diagramas, el modelo puede emitir Mermaid, que se convierte en elementos editables, como en el "texto a diagrama" de Excalidraw, con un bucle de reparación cuando la sintaxis falla.
+- Una imagen del área visible entra solo como contexto, y la fuente de verdad es el JSON de las formas.
+
+### 4. Búsqueda semántica y citas
+
+- Embeddings locales con **[`fastembed`](https://github.com/Anush008/fastembed-rs) 7.8** y modelos multilingües (multilingual-e5, bge-m3), con el índice guardado dentro de la bóveda cifrada.
+- Citas con **[`hayagriva`](https://github.com/typst/hayagriva)** (BibTeX, YAML y más de 2600 estilos CSL) e importación desde Zotero por la API local o por la Web API.
+
+### Otras funcionalidades que sugiere la investigación
+
+| Funcionalidad | Por qué importa | Encaje en la arquitectura |
+|---|---|---|
+| Backlinks y grafo | Base de quien organiza conocimiento | Índice local derivado del CRDT |
+| Línea de tiempo de versiones | Recuperar lo que se borró | Loro ya guarda el historial |
+| Comentarios en hilo | Revisión entre editor y lector | Comentarios como otro documento CRDT de la nota |
+| Adjuntos cifrados y anotación de PDF | Lectura científica | Clave por archivo, como las notas |
+| Flashcards con repetición espaciada | Estudio (por ejemplo, medicina) | Tarjetas generadas a partir de las notas |
+| Publicación en la web | Mostrar una nota a quien no usa la app | Exporta HTML del motor y publica por enlace |
+| App móvil y web clipper | Capturar en el celular y en el navegador | Tauri 2 ya soporta móvil |
+| Espejo en Markdown y PDF paginado | No atar a nadie a un formato cerrado | Exportación mediante el motor |
+
+## Cómo ejecutarlo
+
+**Requisitos previos:** Rust estable (con el target `wasm32-unknown-unknown` y el
+`wasm-bindgen-cli` de la misma versión del crate), Node 22+ con pnpm, y las bibliotecas
+de WebKitGTK para Tauri en Linux.
+
+```bash
+pnpm install
+./scripts/stage-engine.sh debug      # compila el motor y lo coloca como sidecar
+./scripts/build-canvas.sh release    # compila la pizarra para WebAssembly
+pnpm --filter @quark/desktop tauri dev
+```
+
+**Servidor de sincronización** (opcional, en memoria para pruebas locales):
+
+```bash
+QN_BIND=127.0.0.1:8787 cargo run -p qn-sync-server
+```
+
+**Entorno de prueba en un VPS:** el servidor de sincronización con Postgres, en contenedor, está en [deploy/README.md](deploy/README.md) (en portugués).
+
+**Bóvedas de demostración** (las mismas de las capturas, contraseña `quark-demo-2026`):
+
+```bash
+QN_BIND=127.0.0.1:8787 cargo run -p qn-sync-server &
+cargo run -p quark-notes-desktop --example demo_vault -- /tmp/qn-demo
+QUARK_NOTES_DIR=/tmp/qn-demo/ana pnpm --filter @quark/desktop tauri dev
+```
+
+El ejemplo crea cuatro bóvedas: `ana` (la de las capturas), `ana-laptop` (un segundo
+dispositivo de Ana), `bia` (con una invitación todavía sin respuesta) y `caio` (que aceptó
+la invitación como editor).
+
+**Barrera de no regresión**, obligatoria antes de empezar cualquier funcionalidad nueva:
+
+```bash
+./scripts/check.sh
+```
+
+Ejecuta formato, clippy con `-D warnings` y las pruebas de los dos workspaces Rust
+(cerca de 180 pruebas), verifica el catálogo del motor contra el frontend, compila la
+pizarra en WASM y ejecuta typecheck, lint y las 144 pruebas del frontend. La CI ejecuta la
+misma barrera y prueba el servidor contra Postgres y pgrust.
+
+## Verificación de seguridad
+
+Tres escáneres se ejecutan como hooks de git, cada uno en un contenedor con versión fijada
+por digest (`scripts/seguranca/versoes.env`), nunca `latest`. Piensa en ellos como tres
+porteros: uno revisa lo que entra en el historial, los otros dos revisan lo que se sube.
+
+| Cuándo | Herramienta | Qué busca |
+|---|---|---|
+| `git commit` | TruffleHog | claves, tokens y contraseñas en lo que está en el stage (sin red, sin probar la credencial encontrada) |
+| `git push` | Semgrep | patrones peligrosos en el código nuevo respecto a `main`: reglas del registro para Rust, TypeScript y React, más las del proyecto en `scripts/seguranca/semgrep-local.yml` |
+| `git push` | Trivy | dependencias con fallas conocidas (alta o crítica, con corrección disponible) en `Cargo.lock` y `pnpm-lock.yaml`, y configuración insegura |
+
+Los tres son estáticos: leen solo los archivos de este repositorio y nunca acceden a una
+dirección publicada. No apuntes ninguno de ellos a producción.
+
+Necesita Docker (o `QN_CONTAINER=podman`). Para activarlo en este clon:
+
+```bash
+./scripts/seguranca/ativar.sh
+```
+
+Sin Docker en ejecución, el hook falla en lugar de pasar en silencio. Para un push de
+emergencia, `QN_SEGURANCA=pular git push` (el aviso aparece en pantalla). Escaneos
+completos, a mano:
+
+```bash
+./scripts/seguranca/rapido.sh --tudo          # Semgrep y Trivy en todo el repositorio
+./scripts/seguranca/segredos.sh --historico   # TruffleHog en todo el historial
+```
+
+Los informes (SARIF de Semgrep, JSON de Trivy) quedan en `relatorios/seguranca/`,
+fuera de git. Las excepciones de Trivy van en `.trivyignore.yaml`, siempre con motivo y fecha
+de vencimiento; un falso positivo de Semgrep se silencia con `// nosemgrep: <id>` y el motivo.
+
+### Los mismos porteros en GitHub
+
+El workflow `seguranca` ejecuta los tres escáneres, en las mismas versiones, en cada pull
+request, en cada push a `main` y cada lunes por la mañana (una dependencia antigua también
+puede recibir una falla nueva). Quien no activó los hooks, o se saltó uno, pasa por aquí de
+todos modos. En el pull request Semgrep mira solo lo que trajo la rama; en `main` y en la ronda
+semanal, el repositorio completo. Los informes quedan como artefacto de la ejecución.
+
+### Prueba de penetración
+
+Los escáneres buscan patrones conocidos. La prueba de penetración hace otra cosa: pone
+a un atacante de verdad frente a la criptografía y el servidor y verifica que cada
+intento falle cerrado, con error y sin pánico. La imagen es la del cerrajero que, en
+lugar de leer la especificación de la cerradura, intenta abrirla con una horquilla, una llave falsa y
+una palanca.
+
+El atacante imaginado tiene el servidor, la base de datos o la red. Intenta:
+
+| Ataque | Dónde | Resultado |
+|---|---|---|
+| Cambiar un solo bit de cualquier texto cifrado (nonce, cuerpo, etiqueta), cortar o empalmar bytes | `qn-crypto` | rechazado: la etiqueta Poly1305 no cuadra |
+| Mover el contenido de una nota a otra, de un tipo a otro, o de una versión de clave a otra | `qn-crypto` | rechazado: el dato asociado amarra nota, tipo y versión |
+| Repetir una actualización en otra nota, o cambiar su encabezado | `qn-crypto` | rechazado; repetir en la misma nota no cambia nada |
+| Alterar cualquier campo del encabezado de la bóveda, quitar el MAC o el vínculo del dispositivo | `qn-crypto` | rechazado por la contraseña y por las 24 palabras |
+| Servir un encabezado antiguo, que una contraseña filtrada todavía abre, o empalmar partes de él en el nuevo | `qn-crypto` | rechazado: el dispositivo recuerda la generación más alta |
+| Degradar Argon2 en el encabezado, o inflarlo para agotar memoria y tiempo | `qn-crypto` | rechazado, sin gastar la memoria |
+| Falsificar, redirigir o reetiquetar un sobre de uso compartido; usar una clave X25519 de orden bajo | `qn-crypto` | rechazado: firma Ed25519 y comprobación del secreto |
+| Falsificar, empalmar o reetiquetar una época de clave; repetir una época antigua | `qn-crypto` | rechazado; la antigua queda bloqueada por la versión |
+| Encontrar secretos en el texto de depuración (`{:?}`) | `qn-crypto` | solo aparece `<redacted>` |
+| Volcar miles de bytes aleatorios y JSON hostil en todos los lectores | `qn-crypto` | ningún pánico |
+| Repetir un inicio de sesión capturado, firmar para otro servidor, empalmar el dispositivo de uno en el perfil de otro | servidor | rechazado: el desafío es nuevo en cada conexión |
+| Enviar comandos antes del inicio de sesión, iniciar sesión dos veces en la misma conexión | servidor | rechazado; cinco errores cierran la conexión |
+| Tramas malformadas, CBOR con tamaño absurdo, 200 mil niveles de anidamiento, trama por encima del límite, una ráfaga de basura en 50 conexiones | servidor | la conexión cae, el servidor sigue atendiendo |
+
+Las pruebas están en `crates/qn-crypto/tests/ataques.rs` y
+`crates/qn-sync-server/tests/ataques.rs`, se ejecutan en la barrera y, por separado, con:
+
+```bash
+./scripts/seguranca/penetracao.sh
+```
+
+Todo se ejecuta en memoria y en `127.0.0.1`. Nunca apuntes estas pruebas, ni nada
+parecido, al servidor publicado. La barrera también verifica que el parámetro de
+prueba que desactiva el piso de Argon2 (`insecure-test-params`) no entre en el build de la
+app ni en el del servidor.
+
+## Estructura del repositorio
+
+| Carpeta | Qué es | Licencia |
+|---|---|---|
+| `apps/desktop` | App Tauri 2 + React 19 + Material UI + CodeMirror 6 | propietaria |
+| `crates/` | Núcleo en Rust: criptografía, bóveda SQLCipher, CRDT (Loro), protocolo y servidor de sync, cliente del motor, pizarra WASM | propietaria |
+| `engine/` | Motor `qd-engine`, reescritura de Quarkdown en Rust | **GPL-3.0-only** |
+| `docs/diagrams` | Diagramas en HTML, SVG y PNG | propietaria |
+| `docs/screenshots` | Capturas de la app real | propietaria |
+| `deploy/` | Imagen Docker del servidor, compose con Postgres y guía de Dokploy | propietaria |
+| `scripts/` | Barrera de no regresión y scripts de build | propietaria |
+
+## Contribuir, seguridad y soporte
+
+El repositorio sigue las convenciones de GitHub: cada tema tiene su archivo, y
+GitHub muestra los enlaces en la pestaña de issues y en la de seguridad.
+
+| Archivo | Para qué |
+|---|---|
+| [`CONTRIBUTING.md`](CONTRIBUTING.md) | Cómo preparar el entorno, ejecutar la barrera y abrir un pull request |
+| [`SECURITY.md`](SECURITY.md) (en portugués) | Cómo reportar una falla de seguridad en privado, sin issue pública |
+| [`SUPPORT.md`](SUPPORT.md) (en portugués) | Dónde pedir ayuda y qué nunca enviar (contraseña, frase de recuperación) |
+| [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) (en portugués) | Cómo nos tratamos en las issues y en los pull requests |
+| [`CHANGELOG.md`](CHANGELOG.md) | Índice de las versiones; el detalle está en [Errores y ajustes de las versiones](#errores-y-ajustes-de-las-versiones) |
+
+Las issues se abren por formulario (bug o mejora), y cada pull request trae una
+lista de verificación con la barrera, las pruebas y la entrada en el README.
+
+## Licencias
+
+Todo el repositorio es propietario, **excepto** la carpeta `engine/`, que es un
+programa separado bajo la GPL-3.0-only (consulta [`engine/LICENSE`](engine/LICENSE)).
+La app usa el motor solo como proceso separado, y no se comparte ningún código
+entre `engine/` y el resto del repositorio.
+
+El Quarkdown original es de [iamgio/quarkdown](https://github.com/iamgio/quarkdown);
+`qd-engine` es una reescritura independiente en Rust, inspirada en él.

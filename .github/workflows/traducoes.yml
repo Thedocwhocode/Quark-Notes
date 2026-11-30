@@ -1,0 +1,39 @@
+name: traduções
+
+# Avisa (sem bloquear) quando o README em português muda e as traduções não
+# acompanham no mesmo pull request. O português é a fonte da verdade.
+on:
+  pull_request:
+    paths:
+      - "README*.md"
+
+permissions:
+  contents: read
+
+jobs:
+  readme:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Conferir se as traduções acompanharam o README
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          changed=$(git diff --name-only "$BASE" "$HEAD")
+          if ! grep -qx 'README.md' <<<"$changed"; then
+            echo "O README em português não mudou."
+            exit 0
+          fi
+          missing=0
+          for f in README.en.md README.es.md README.zh-CN.md; do
+            if ! grep -qx "$f" <<<"$changed"; then
+              echo "::warning file=$f::O README.md mudou neste PR, mas $f não. Atualize a tradução ou avise no PR que ela fica para depois."
+              missing=1
+            fi
+          done
+          if [ "$missing" = 0 ]; then
+            echo "As três traduções mudaram junto com o README."
+          fi

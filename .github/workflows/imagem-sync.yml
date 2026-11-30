@@ -1,0 +1,50 @@
+name: imagem do sync
+
+# Compila a imagem Docker do servidor de sincronização (fase 0 do plano de
+# maturidade) sempre que o servidor ou o deploy mudam. Não publica nada.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "crates/**"
+      - "deploy/**"
+      - "Cargo.lock"
+      - ".dockerignore"
+  pull_request:
+    paths:
+      - "crates/**"
+      - "deploy/**"
+      - "Cargo.lock"
+      - ".dockerignore"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: imagem-sync-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Compilar a imagem
+        run: docker build -f deploy/Dockerfile -t quark-notes-sync:ci .
+      - name: Subir o compose e esperar a checagem de saúde
+        run: |
+          docker network create dokploy-network
+          printf 'POSTGRES_PASSWORD=%s\n' "$(openssl rand -hex 24)" > deploy/.env
+          sed -i 's#^    build:#    image: quark-notes-sync:ci\n    build:#' deploy/docker-compose.yml
+          docker compose -f deploy/docker-compose.yml up -d --no-build
+          for i in $(seq 1 30); do
+            state=$(docker inspect -f '{{.State.Health.Status}}' "$(docker compose -f deploy/docker-compose.yml ps -q sync)")
+            echo "sync: $state"
+            [ "$state" = healthy ] && exit 0
+            sleep 3
+          done
+          docker compose -f deploy/docker-compose.yml logs
+          exit 1
+      - name: Derrubar
+        if: always()
+        run: docker compose -f deploy/docker-compose.yml down -v || true
