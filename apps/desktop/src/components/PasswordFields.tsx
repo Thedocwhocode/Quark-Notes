@@ -48,28 +48,48 @@ export function PasswordField({ autoComplete, ...props }: TextFieldProps & { aut
   );
 }
 
+/** What the meter shows while Rust cannot be asked. Never counts as ok. */
+const UNAVAILABLE: PasswordCheck = {
+  score: 0,
+  ok: false,
+  unavailable: true,
+  message: "Não consegui avaliar a senha agora. Tento de novo em instantes.",
+};
+const RETRY_MS = 2000;
+
 /**
  * Grades `pw` a moment after typing stops. Null while the answer for this
- * exact text is not in yet. If Rust cannot be asked, the result lets the
- * person go on: the save itself applies the same rule and says why.
+ * exact text is not in yet. If Rust cannot be asked, the answer is
+ * "unavailable" (never "ok") and it asks again every couple of seconds.
  */
 export function usePasswordCheck(pw: string): PasswordCheck | null {
   const api = useApi();
   const [state, setState] = useState<{ pw: string; check: PasswordCheck } | null>(null);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
-    if (!pw) return;
+    if (!pw) {
+      // The form was cleared: drop the copy of the password kept here.
+      setState(null);
+      return;
+    }
     let live = true;
+    let retry: ReturnType<typeof setTimeout> | undefined;
     const t = setTimeout(() => {
       api.passwordCheck(pw).then(
         (check) => live && setState({ pw, check }),
-        () => live && setState({ pw, check: { score: 0, ok: true, message: null } }),
+        () => {
+          if (!live) return;
+          setState({ pw, check: UNAVAILABLE });
+          retry = setTimeout(() => live && setAttempt((n) => n + 1), RETRY_MS);
+        },
       );
     }, 200);
     return () => {
       live = false;
       clearTimeout(t);
+      clearTimeout(retry);
     };
-  }, [api, pw]);
+  }, [api, pw, attempt]);
   return state && state.pw === pw ? state.check : null;
 }
 
@@ -89,7 +109,7 @@ export function NewPasswordField({
   help?: string;
   autoFocus?: boolean;
 }) {
-  const refused = !!value && !!check && !check.ok;
+  const refused = !!value && !!check && !check.ok && !check.unavailable;
   const helperText = !value ? help : check?.message ?? (check?.ok ? "Boa senha." : help);
   // Field and meter share one block, so a long reason pushes the meter
   // down instead of running under it.
@@ -104,7 +124,7 @@ export function NewPasswordField({
         error={refused}
         helperText={helperText}
       />
-      {value && check && (
+      {value && check && !check.unavailable && (
         <LinearProgress
           aria-label="Força da senha"
           variant="determinate"

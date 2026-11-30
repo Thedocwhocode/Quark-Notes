@@ -42,4 +42,28 @@ describe("change password", () => {
     await screen.findByText("Senha incorreta.");
     expect(onChanged).not.toHaveBeenCalled();
   });
+
+  it("does not accept a password it could not check, and asks again", async () => {
+    const changePassword = vi.fn().mockResolvedValue(undefined);
+    let calls = 0;
+    const api = {
+      changePassword,
+      passwordCheck: () => (++calls === 1 ? Promise.reject(new Error("ipc")) : Promise.resolve({ score: 4, ok: true, message: null })),
+    } as unknown as Api;
+    render(
+      <ApiContext.Provider value={api}>
+        <ChangePasswordDialog open onClose={() => {}} onChanged={() => {}} />
+      </ApiContext.Provider>,
+    );
+    const field = (label: string) => screen.getByLabelText(label, { selector: "input" });
+    fireEvent.change(field("Senha atual"), { target: { value: "a senha de antes" } });
+    fireEvent.change(field("Nova senha"), { target: { value: STRONG } });
+    fireEvent.change(field("Repita a nova senha"), { target: { value: STRONG } });
+    const button = screen.getByRole("button", { name: "Trocar senha" }) as HTMLButtonElement;
+    await screen.findByText(/Não consegui avaliar a senha agora/);
+    expect(screen.queryByText("Boa senha.")).toBeNull();
+    expect(button.disabled).toBe(true);
+    await screen.findByText("Boa senha.", undefined, { timeout: 4000 });
+    expect(button.disabled).toBe(false);
+  });
 });

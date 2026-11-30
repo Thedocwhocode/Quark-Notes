@@ -15,6 +15,7 @@
 //! A vault made with an older, shorter password keeps opening.
 
 use serde::Serialize;
+use unicode_normalization::UnicodeNormalization;
 
 use crate::{CoreError, Result};
 
@@ -86,6 +87,18 @@ pub struct PasswordCheck {
 
 /// Grades a candidate password.
 pub fn check_password(password: &str) -> PasswordCheck {
+    // Grade what the vault protects: the key derivation applies NFKC, so a
+    // fullwidth "ｐａｓｓｗｏｒｄ１２３４" is really "password1234".
+    if password.len() > MAX_PASSWORD_BYTES {
+        return PasswordCheck {
+            score: 0,
+            ok: false,
+            problem: Some(WeakPassword::TooLong),
+            hint: None,
+        };
+    }
+    let normalized = zeroize::Zeroizing::new(password.nfkc().collect::<String>());
+    let password = normalized.as_str();
     if password.len() > MAX_PASSWORD_BYTES {
         return PasswordCheck {
             score: 0,
@@ -181,6 +194,17 @@ mod tests {
         assert_eq!(
             check_password(&"x".repeat(MAX_PASSWORD_BYTES + 1)).problem,
             Some(WeakPassword::TooLong)
+        );
+    }
+
+    #[test]
+    fn a_weak_password_in_fullwidth_letters_is_still_weak() {
+        // NFKC turns it into "password1234", which is what Argon2 sees.
+        let c = check_password("ｐａｓｓｗｏｒｄ１２３４");
+        assert_eq!(c.problem, Some(WeakPassword::Guessable), "{c:?}");
+        assert_eq!(
+            check_password("１２３４５６７８９０１２").problem,
+            Some(WeakPassword::OnlyDigits)
         );
     }
 

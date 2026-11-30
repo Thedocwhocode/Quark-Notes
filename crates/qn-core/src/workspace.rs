@@ -134,6 +134,7 @@ impl Workspace {
     /// [`CoreError::TooManyAttempts`] without deriving a key.
     pub fn unlock(dir: &Path, password: &str) -> Result<Self> {
         let header = read_header(dir)?;
+        let _turn = crate::guard::turn();
         crate::guard::check(dir)?;
         let mk = match Vault::unlock(&header, password, 0) {
             Ok(mk) => mk,
@@ -155,6 +156,7 @@ impl Workspace {
         // A phrase that does not parse (a typo, a word off the list) tells
         // nothing about the vault, so it does not count as a guess.
         let phrase = RecoveryPhrase::parse(phrase).map_err(|_| CoreError::WrongRecoveryPhrase)?;
+        let _turn = crate::guard::turn();
         crate::guard::check(dir)?;
         let mk = match Vault::recover(&header, &phrase, 0) {
             Ok(mk) => mk,
@@ -236,6 +238,7 @@ impl Workspace {
         kdf: KdfParams,
     ) -> Result<()> {
         crate::password::require_strong(new_password)?;
+        let _turn = crate::guard::turn();
         crate::guard::check(&self.dir)?;
         match Vault::unlock(&self.header, current_password, 0) {
             Ok(_) => crate::guard::succeeded(&self.dir),
