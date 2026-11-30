@@ -188,6 +188,15 @@ Um registro curto do que foi corrigido ou ajustado depois de cada versão, para
 quem precisa saber o que mudou sem ler os pull requests. Cada correção tem um
 teste que falha sem ela.
 
+### v0.2.5: os dois achados antigos do Semgrep
+
+A primeira varredura completa no GitHub achou dois pontos que já estavam na `main` antes do plugin de segurança.
+
+**Bugs**
+
+- O app procurava o motor do Quarkdown em três lugares, inclusive numa variável de ambiente e numa pasta de desenvolvimento, mesmo no build de produção. Agora o build de produção só usa o motor que o instalador põe ao lado do app; os outros dois caminhos ficam só no build de desenvolvimento.
+- O exemplo que gera o cofre das capturas lê a pasta de saída da linha de comando. É uso legítimo, sem decisão de segurança; ficou marcado com o motivo, para o Semgrep não acusar de novo.
+
 ### v0.2.4: teste de penetração e segurança no GitHub
 
 **Ajustes**

@@ -371,28 +371,37 @@ impl Backend {
     }
 }
 
-/// Where the engine executable is: next to the app (bundled sidecar), then
-/// `QD_ENGINE_BIN`, then the development build in the repository.
+/// Where the engine executable is. A release build only runs the sidecar
+/// that the bundle installs next to the app. A debug build may also take
+/// `QD_ENGINE_BIN` or the development build in the repository.
 pub fn engine_path() -> PathBuf {
     let exe_name = if cfg!(windows) {
         "qd-engine.exe"
     } else {
         "qd-engine"
     };
-    if let Some(dir) = std::env::current_exe()
+    // Only used to find the folder the bundle installed the app in, not to
+    // decide whether anything is trusted: whoever can move or link the app
+    // somewhere else can already run any program they like as this user.
+    // This is also how Tauri itself finds sidecars.
+    // nosemgrep: rust.lang.security.current-exe.current-exe
+    let beside_app = std::env::current_exe()
         .ok()
-        .and_then(|p| p.parent().map(Path::to_path_buf))
-    {
-        let candidate = dir.join(exe_name);
-        if candidate.is_file() {
+        .and_then(|p| p.parent().map(|dir| dir.join(exe_name)));
+    if cfg!(debug_assertions) {
+        if let Some(candidate) = beside_app.filter(|c| c.is_file()) {
             return candidate;
         }
+        if let Some(p) = std::env::var_os("QD_ENGINE_BIN") {
+            return PathBuf::from(p);
+        }
+        return PathBuf::from(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../engine/target/debug/qd-engine"
+        ));
     }
-    if let Some(p) = std::env::var_os("QD_ENGINE_BIN") {
-        return PathBuf::from(p);
-    }
-    PathBuf::from(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../../engine/target/debug/qd-engine"
-    ))
+    // A missing sidecar fails loudly when the engine starts, rather than
+    // falling back to a path or variable that someone else could set.
+    // An empty path (not a bare name, which the system would look up in PATH).
+    beside_app.unwrap_or_default()
 }
