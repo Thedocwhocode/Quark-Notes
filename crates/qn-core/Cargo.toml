@@ -1,0 +1,23 @@
+[package]
+name = "qn-core"
+description = "Quark Notes domain logic: vault, notes as Loro CRDT documents, folders, search"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+qn-crypto.workspace = true
+qn-store = { path = "../qn-store" }
+loro.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+qn-crypto = { workspace = true, features = ["insecure-test-params"] }
+tempfile.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,289 @@
+//! Client for the `qd-engine` sidecar. The engine is a separate GPL program;
+//! this crate only exchanges JSON lines with it, so the app stays closed
+//! source while the engine stays free software.
+//!
+//! The client restarts the engine if it crashes or hangs, so a bad document
+//! can never take the editor down with it.
+
+use std::collections::{BTreeMap, HashMap};
+use std::io::{BufRead, BufReader, Write};
+use std::path::PathBuf;
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use thiserror::Error;
+
+pub const PROTOCOL_VERSION: u32 = 1;
+
+#[derive(Debug, Error)]
+pub enum EngineError {
+    #[error("could not start the engine at {path}: {source}")]
+    Spawn {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+    #[error("the engine did not answer in time")]
+    Timeout,
+    #[error("the engine stopped unexpectedly")]
+    Gone,
+    #[error("the engine reported: {0}")]
+    Engine(String),
+    #[error("bad response from the engine: {0}")]
+    Protocol(String),
+}
+
+pub type Result<T> = std::result::Result<T, EngineError>;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Diagnostic {
+    pub severity: String,
+    pub message: String,
+    /// Byte offsets in the source.
+    pub start: usize,
+    pub end: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OutlineEntry {
+    pub level: u8,
+    pub number: Option<String>,
+    pub text: String,
+    pub id: String,
+    pub start: usize,
+    pub end: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Rendered {
+    pub html: String,
+    pub css: String,
+    pub meta: Value,
+    pub outline: Vec<OutlineEntry>,
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FunctionInfo {
+    pub name: String,
+    pub category: String,
+    pub signature: String,
+    pub summary: String,
+    pub snippet: String,
+    pub block: bool,
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct RenderRequest {
+    pub source: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub doctype: Option<String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub files: BTreeMap<String, String>,
+}
+
+type Pending = Arc<Mutex<HashMap<u64, Sender<Value>>>>;
+
+struct Process {
+    child: Child,
+    stdin: ChildStdin,
+    pending: Pending,
+}
+
+impl Process {
+    fn spawn(path: &PathBuf) -> Result<Self> {
+        let mut child = Command::new(path)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|source| EngineError::Spawn {
+                path: path.clone(),
+                source,
+            })?;
+        let stdin = child.stdin.take().expect("piped");
+        let stdout = child.stdout.take().expect("piped");
+        let pending: Pending = Arc::default();
+        let reader_pending = pending.clone();
+        std::thread::Builder::new()
+            .name("qd-engine-reader".into())
+            .spawn(move || {
+                for line in BufReader::new(stdout).lines() {
+                    let Ok(line) = line else { break };
+                    let Ok(v) = serde_json::from_str::<Value>(&line) else {
+                        continue;
+                    };
+                    let Some(id) = v.get("id").and_then(Value::as_u64) else {
+                        continue;
+                    };
+                    if let Some(tx) = reader_pending.lock().expect("lock").remove(&id) {
+                        let _ = tx.send(v);
+                    }
+                }
+                // Engine gone: dropping the senders wakes every waiter.
+                reader_pending.lock().expect("lock").clear();
+            })
+            .expect("spawn reader thread");
+        Ok(Self {
+            child,
+            stdin,
+            pending,
+        })
+    }
+}
+
+impl Drop for Process {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// A handle to the engine. Cheap to share behind an `Arc`; calls from
+/// several threads are serialised per request id, not per call.
+pub struct EngineClient {
+    path: PathBuf,
+    timeout: Duration,
+    proc: Mutex<Option<Process>>,
+    next_id: Mutex<u64>,
+    catalog: Mutex<Option<Vec<FunctionInfo>>>,
+}
+
+impl EngineClient {
+    pub fn new(path: impl Into<PathBuf>) -> Self {
+        Self {
+            path: path.into(),
+            timeout: Duration::from_secs(5),
+            proc: Mutex::new(None),
+            next_id: Mutex::new(1),
+            catalog: Mutex::new(None),
+        }
+    }
+
+    pub fn with_timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = timeout;
+        self
+    }
+
+    pub fn ping(&self) -> Result<()> {
+        self.call(json!({ "op": "ping" })).map(|_| ())
+    }
+
+    /// `(engine version, license)`.
+    pub fn version(&self) -> Result<(String, String)> {
+        let v = self.call(json!({ "op": "version" }))?;
+        let field = |k: &str| {
+            v.get(k)
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned()
+        };
+        Ok((field("engine"), field("license")))
+    }
+
+    /// The function catalog that drives the editor's buttons. Cached.
+    pub fn functions(&self) -> Result<Vec<FunctionInfo>> {
+        if let Some(c) = self.catalog.lock().expect("lock").clone() {
+            return Ok(c);
+        }
+        let v = self.call(json!({ "op": "functions" }))?;
+        let list: Vec<FunctionInfo> =
+            serde_json::from_value(v.get("functions").cloned().unwrap_or_default())
+                .map_err(|e| EngineError::Protocol(e.to_string()))?;
+        *self.catalog.lock().expect("lock") = Some(list.clone());
+        Ok(list)
+    }
+
+    pub fn render(&self, req: &RenderRequest) -> Result<Rendered> {
+        let mut msg =
+            serde_json::to_value(req).map_err(|e| EngineError::Protocol(e.to_string()))?;
+        msg["op"] = json!("render");
+        let v = self.call(msg)?;
+        serde_json::from_value(v).map_err(|e| EngineError::Protocol(e.to_string()))
+    }
+
+    fn call(&self, mut msg: Value) -> Result<Value> {
+        let id = {
+            let mut n = self.next_id.lock().expect("lock");
+            *n += 1;
+            *n
+        };
+        msg["id"] = json!(id);
+        msg["v"] = json!(PROTOCOL_VERSION);
+        let rx = self.send(id, &msg)?;
+        let res = match rx.recv_timeout(self.timeout) {
+            Ok(v) => v,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                // A hung engine is killed and replaced on the next call.
+                self.proc.lock().expect("lock").take();
+                return Err(EngineError::Timeout);
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                self.proc.lock().expect("lock").take();
+                return Err(EngineError::Gone);
+            }
+        };
+        if res.get("ok").and_then(Value::as_bool) == Some(true) {
+            Ok(res)
+        } else {
+            Err(EngineError::Engine(
+                res.get("error")
+                    .and_then(Value::as_str)
+                    .unwrap_or("unknown error")
+                    .to_owned(),
+            ))
+        }
+    }
+
+    fn send(&self, id: u64, msg: &Value) -> Result<Receiver<Value>> {
+        let mut line =
+            serde_json::to_string(msg).map_err(|e| EngineError::Protocol(e.to_string()))?;
+        line.push('\n');
+        let mut guard = self.proc.lock().expect("lock");
+        // Two tries: if the pipe is broken, respawn once and retry.
+        for _ in 0..2 {
+            if guard.is_none() {
+                *guard = Some(Process::spawn(&self.path)?);
+            }
+            let p = guard.as_mut().expect("set above");
+            let (tx, rx) = channel();
+            p.pending.lock().expect("lock").insert(id, tx);
+            if p.stdin
+                .write_all(line.as_bytes())
+                .and_then(|_| p.stdin.flush())
+                .is_ok()
+            {
+                return Ok(rx);
+            }
+            *guard = None;
+        }
+        Err(EngineError::Gone)
+    }
+}
+
+/// Converts a byte offset in `source` to a UTF-16 offset, as editors count.
+/// Offsets inside a character snap to its start.
+pub fn byte_to_utf16(source: &str, byte: usize) -> usize {
+    let mut b = byte.min(source.len());
+    while !source.is_char_boundary(b) {
+        b -= 1;
+    }
+    source[..b].encode_utf16().count()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::byte_to_utf16;
+
+    #[test]
+    fn utf16_offsets() {
+        let s = "a🚀é";
+        assert_eq!(byte_to_utf16(s, 1), 1);
+        assert_eq!(byte_to_utf16(s, 5), 3);
+        assert_eq!(byte_to_utf16(s, 3), 1);
+        assert_eq!(byte_to_utf16(s, 99), 4);
+    }
+}

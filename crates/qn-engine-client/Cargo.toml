@@ -1,0 +1,21 @@
+[package]
+name = "qn-engine-client"
+description = "Talks to the separate GPL qd-engine process over JSON lines"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# Deliberately no dependency on the engine crate: the app only speaks the
+# JSON protocol in engine/protocol/ipc.schema.json, keeping the GPL engine a
+# separate program.
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

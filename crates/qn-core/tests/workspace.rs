@@ -1,0 +1,217 @@
+use qn_core::*;
+
+const FAST: KdfParams = KdfParams::insecure_fast();
+const PW: &str = "senha-forte-123";
+
+fn fresh() -> (tempfile::TempDir, Workspace) {
+    let dir = tempfile::tempdir().unwrap();
+    let (ws, _) = Workspace::create(dir.path(), PW, FAST).unwrap();
+    (dir, ws)
+}
+
+fn edit(from: usize, to: usize, insert: &str) -> TextEdit {
+    TextEdit {
+        from,
+        to,
+        insert: insert.into(),
+    }
+}
+
+#[test]
+fn create_lock_unlock_and_wrong_password() {
+    let dir = tempfile::tempdir().unwrap();
+    assert!(!Workspace::exists(dir.path()));
+    assert!(matches!(
+        Workspace::unlock(dir.path(), PW),
+        Err(CoreError::NoVault)
+    ));
+    assert!(matches!(
+        Workspace::create(dir.path(), "curta", FAST),
+        Err(CoreError::Invalid(_))
+    ));
+    let (ws, _) = Workspace::create(dir.path(), PW, FAST).unwrap();
+    let id = ws.public_identity();
+    drop(ws);
+    assert!(matches!(
+        Workspace::create(dir.path(), PW, FAST),
+        Err(CoreError::VaultExists)
+    ));
+    assert!(matches!(
+        Workspace::unlock(dir.path(), "errada!!"),
+        Err(CoreError::WrongPassword)
+    ));
+    assert_eq!(
+        Workspace::unlock(dir.path(), PW).unwrap().public_identity(),
+        id
+    );
+}
+
+#[test]
+fn notes_survive_restart_and_edits_count_utf16() {
+    let dir = tempfile::tempdir().unwrap();
+    let note_id;
+    {
+        let (mut ws, _) = Workspace::create(dir.path(), PW, FAST).unwrap();
+        let n = ws.create_note(None, NoteKind::Doc).unwrap();
+        note_id = n.id.clone();
+        ws.edit_note(&note_id, &[edit(0, 0, "# Viagem 🚀\nlevar mapa")])
+            .unwrap();
+        // The emoji is two UTF-16 units: "# Viagem " (9) + 2 = 11.
+        let s = ws.edit_note(&note_id, &[edit(11, 11, "!")]).unwrap();
+        assert_eq!(s.title, "Viagem 🚀!");
+        assert_eq!(s.excerpt, "levar mapa");
+        assert!(ws.edit_note(&note_id, &[edit(5, 999, "")]).is_err());
+    }
+    let mut ws = Workspace::unlock(dir.path(), PW).unwrap();
+    assert_eq!(
+        ws.read_note(&note_id).unwrap().body,
+        "# Viagem 🚀!\nlevar mapa"
+    );
+}
+
+#[test]
+fn sequential_edits_apply_like_codemirror() {
+    let (_d, mut ws) = fresh();
+    let id = ws.create_note(None, NoteKind::Doc).unwrap().id;
+    ws.set_note_text(&id, "abcdef").unwrap();
+    ws.edit_note(&id, &[edit(0, 1, "X"), edit(5, 6, "Y")])
+        .unwrap();
+    assert_eq!(ws.read_note(&id).unwrap().body, "XbcdeY");
+}
+
+#[test]
+fn many_edits_compact_and_reload_identically() {
+    let dir = tempfile::tempdir().unwrap();
+    let id;
+    let expected: String;
+    {
+        let (mut ws, _) = Workspace::create(dir.path(), PW, FAST).unwrap();
+        id = ws.create_note(None, NoteKind::Doc).unwrap().id;
+        let mut text = String::new();
+        for i in 0..450 {
+            let s = format!("{} ", i % 10);
+            ws.edit_note(&id, &[edit(text.len(), text.len(), &s)])
+                .unwrap();
+            text.push_str(&s);
+        }
+        expected = text;
+        assert!(ws.store().updates(&id).unwrap().len() < 200);
+        assert!(ws.store().snapshot(&id).unwrap().is_some());
+    }
+    let mut ws = Workspace::unlock(dir.path(), PW).unwrap();
+    assert_eq!(ws.read_note(&id).unwrap().body, expected);
+}
+
+#[test]
+fn folders_trash_and_purge() {
+    let (_d, mut ws) = fresh();
+    let work = ws.create_folder("Trabalho", None).unwrap();
+    let proj = ws.create_folder("Projeto", Some(&work.id)).unwrap();
+    assert!(ws.move_folder(&work.id, Some(&proj.id)).is_err());
+    assert!(ws.create_folder("   ", None).is_err());
+    ws.rename_folder(&proj.id, "Quark").unwrap();
+
+    let n = ws.create_note(Some(&proj.id), NoteKind::Doc).unwrap();
+    assert_eq!(ws.notes(Some(&proj.id)).unwrap().len(), 1);
+    assert!(ws.purge_note(&n.id).is_err());
+    ws.trash_note(&n.id).unwrap();
+    assert!(ws.notes(None).unwrap().is_empty());
+    ws.restore_note(&n.id).unwrap();
+    ws.set_pinned(&n.id, true).unwrap();
+    assert!(ws.notes(None).unwrap()[0].pinned);
+    ws.trash_note(&n.id).unwrap();
+    ws.purge_note(&n.id).unwrap();
+    assert!(ws.trashed().unwrap().is_empty());
+    ws.delete_folder(&work.id).unwrap();
+    assert_eq!(ws.folders().unwrap().len(), 1);
+}
+
+#[test]
+fn search_reflects_edits() {
+    let (_d, mut ws) = fresh();
+    let id = ws.create_note(None, NoteKind::Doc).unwrap().id;
+    ws.set_note_text(&id, "Ata\nDecidimos usar criptografia de ponta a ponta")
+        .unwrap();
+    let hits = ws.search("cripto").unwrap();
+    assert_eq!(hits[0].note.id, id);
+    assert!(hits[0].snippet.contains('['));
+    ws.set_note_text(&id, "Ata\nnada aqui").unwrap();
+    assert!(ws.search("cripto").unwrap().is_empty());
+}
+
+#[test]
+fn canvas_notes_store_elements() {
+    let (_d, mut ws) = fresh();
+    let id = ws.create_note(None, NoteKind::Canvas).unwrap().id;
+    ws.canvas_put(&id, "a", r#"{"type":"text","text":"Ideias"}"#)
+        .unwrap();
+    ws.canvas_put(&id, "b", r#"{"type":"rectangle"}"#).unwrap();
+    assert!(ws.canvas_put(&id, "c", "not json").is_err());
+    let s = ws.canvas_remove(&id, "b").unwrap();
+    assert_eq!(s.title, "Ideias");
+    assert_eq!(ws.canvas_elements(&id).unwrap().len(), 1);
+    assert_eq!(ws.search("ideias").unwrap().len(), 1);
+}
+
+#[test]
+fn recovery_resets_the_password() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ws, phrase) = Workspace::create(dir.path(), PW, FAST).unwrap();
+    let id = ws.create_note(None, NoteKind::Doc).unwrap().id;
+    ws.set_note_text(&id, "guardado").unwrap();
+    let words = phrase.expose().to_owned();
+    drop(ws);
+    assert!(matches!(
+        Workspace::recover(dir.path(), "palavras erradas", "nova-senha-1", FAST),
+        Err(CoreError::WrongRecoveryPhrase)
+    ));
+    let mut ws = Workspace::recover(dir.path(), &words, "nova-senha-1", FAST).unwrap();
+    assert_eq!(ws.read_note(&id).unwrap().body, "guardado");
+    drop(ws);
+    assert!(Workspace::unlock(dir.path(), PW).is_err());
+    assert!(Workspace::unlock(dir.path(), "nova-senha-1").is_ok());
+}
+
+#[test]
+fn restoring_an_old_header_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ws, _) = Workspace::create(dir.path(), PW, FAST).unwrap();
+    let old = std::fs::read(dir.path().join("vault.json")).unwrap();
+    ws.change_password("outra-senha-9", FAST).unwrap();
+    drop(ws);
+    std::fs::write(dir.path().join("vault.json"), old).unwrap();
+    assert!(matches!(
+        Workspace::unlock(dir.path(), PW),
+        Err(CoreError::StaleVault)
+    ));
+}
+
+#[test]
+fn two_devices_editing_offline_converge() {
+    // Device A and B start from the same note, edit concurrently, then swap.
+    let a = NoteDoc::new(1).unwrap();
+    a.set_text("Lista: pão").unwrap();
+    let base = a.snapshot().unwrap();
+    let b = NoteDoc::load(2, Some(&base), &[]).unwrap();
+
+    let ua = a.apply_edits(&[edit(10, 10, ", leite")]).unwrap().unwrap();
+    let ub = b.apply_edits(&[edit(0, 5, "Compras")]).unwrap().unwrap();
+    a.import(&ub).unwrap();
+    b.import(&ua).unwrap();
+    assert_eq!(a.text(), b.text());
+    assert_eq!(a.text(), "Compras: pão, leite");
+    // Re-delivering the same update changes nothing (idempotent).
+    a.import(&ub).unwrap();
+    assert_eq!(a.text(), "Compras: pão, leite");
+}
+
+#[test]
+fn imported_updates_are_persisted() {
+    let (_d, mut ws) = fresh();
+    let id = ws.create_note(None, NoteKind::Doc).unwrap().id;
+    let remote = NoteDoc::new(99).unwrap();
+    let up = remote.set_text("vindo de outro aparelho").unwrap().unwrap();
+    let s = ws.import_update(&id, &up).unwrap();
+    assert_eq!(s.title, "vindo de outro aparelho");
+    assert!(ws.note_key(&id).is_ok());
+}
