@@ -62,6 +62,8 @@ impl Transcriber for WhisperTranscriber {
         p.set_print_realtime(false);
         p.set_print_timestamps(false);
         p.set_suppress_blank(true);
+        // No "[Música]", "(risos)" or "♪": tokens for sounds, not words.
+        p.set_suppress_nst(true);
         p.set_no_context(true);
         if let Some(prompt) = opts.prompt.as_deref().filter(|s| !s.trim().is_empty()) {
             p.set_initial_prompt(prompt);

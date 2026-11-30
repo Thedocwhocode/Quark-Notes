@@ -4,6 +4,8 @@
 //! sometimes "hears" the credits: "Legendas pela comunidade Amara.org",
 //! "Obrigado por assistir". Those lines are dropped here, but only when a
 //! segment is nothing else, so a real sentence that mentions them stays.
+//! The same goes for its notes on sounds, like "[Som de fundo]" or
+//! "(risos)": a segment that is only such a note says nothing.
 
 use serde::Serialize;
 
@@ -63,11 +65,24 @@ fn fold(s: &str) -> String {
         .join(" ")
 }
 
+/// A note on a sound rather than words: "[Som de fundo]", "(risos)",
+/// "♪ ... ♪" or "*tosse*".
+fn sound_note(t: &str) -> bool {
+    let pairs = [('[', ']'), ('(', ')'), ('♪', '♪'), ('*', '*')];
+    (t.chars().count() >= 2
+        && pairs.iter().any(|&(open, close)| {
+            t.starts_with(open)
+                && t.ends_with(close)
+                && !t[open.len_utf8()..t.len() - close.len_utf8()].contains([open, close])
+        }))
+        || t.chars().all(|c| c == '♪' || c == '♫' || c.is_whitespace())
+}
+
 /// The segment's text, tidied, or `None` when there is nothing real in it.
 pub fn clean(text: &str) -> Option<String> {
     let t = text.split_whitespace().collect::<Vec<_>>().join(" ");
     let folded = fold(&t);
-    if folded.is_empty() || INVENTED.contains(&folded.as_str()) {
+    if folded.is_empty() || INVENTED.contains(&folded.as_str()) || sound_note(&t) {
         return None;
     }
     Some(t)
@@ -127,6 +142,19 @@ mod tests {
         assert_eq!(clean("Obrigado por assistir!"), None);
         assert_eq!(clean("[Música]"), None);
         assert_eq!(clean("..."), None);
+        assert_eq!(clean(" [Som de fundo]"), None);
+        assert_eq!(clean("(risos)"), None);
+        assert_eq!(clean("♪ la la ♪"), None);
+        assert_eq!(clean("*tosse*"), None);
+        assert_eq!(clean("♪"), None);
+        assert_eq!(
+            clean("[nota 1] e [nota 2]").as_deref(),
+            Some("[nota 1] e [nota 2]")
+        );
+        assert_eq!(
+            clean("A dose (em mg) foi alta.").as_deref(),
+            Some("A dose (em mg) foi alta.")
+        );
         assert_eq!(
             clean("  Ele disse   obrigado por assistir à aula. ").as_deref(),
             Some("Ele disse obrigado por assistir à aula.")

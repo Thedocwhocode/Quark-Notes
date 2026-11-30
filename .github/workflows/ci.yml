@@ -123,7 +123,7 @@ jobs:
           (cd "$dir" && sha256sum *.bin && wc -c *.bin)
           echo "QN_VOZ_DIR=$dir" >> "$GITHUB_ENV"
       - name: Transcription with the real model
-        run: cargo test --locked --release -p qn-voice --features whisper,arquivos --test whisper_real -- --ignored --nocapture
+        run: cargo test --locked --release -p qn-voice --features whisper,arquivos --test whisper_real -- --ignored --nocapture --test-threads=1
 
   # The sync server's storage, tested against a real database: stock
   # Postgres 18 and pgrust (a Postgres 18 rewrite in Rust, still in beta).

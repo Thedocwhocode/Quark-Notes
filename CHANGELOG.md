@@ -12,13 +12,17 @@ do README.
 ### Adicionado
 
 - Voz local (fase 3 do plano): crate `qn-voice` com whisper-rs 0.16 e detecção de voz Silero; ditado pelo microfone (cpal) com o texto entrando no cursor a cada pausa; transcrição de arquivo de áudio em memória (symphonia) com marcas de tempo; três modelos baixados sob demanda e conferidos por SHA-256; janela **Voz** e botões na barra da nota.
-- Job de CI `voz`, que transcreve uma amostra de domínio público com o modelo de verdade e imprime os checksums fixados no código.
+- Job de CI `voz`, que transcreve uma amostra de domínio público com o modelo de verdade, confere que um minuto de fala é transcrito em menos de um minuto sem placa de vídeo e imprime os checksums fixados no código.
 - Fase 11 no plano de maturidade: modelos de página, novos tipos de nota, IA na escrita, servidor MCP e CLI para agentes.
 - Skill Material 3 Expressive em `.claude/skills/material-expressive-skill/` (MIT, cópia do commit ed134a1 de asimawdah/material-expressive-skill), como guia de design da interface.
 
 ### Mudado
 
 - O plano previa transcrever áudios anexados à nota; como o app ainda não tem anexos, a transcrição lê um arquivo escolhido pelo usuário e guarda só o texto.
+
+### Corrigido
+
+- O Whisper escrevia notas de som como "[Som de fundo]" quando só ouvia ruído; agora esses tokens são suprimidos e uma nota de som sozinha é descartada.
 
 ## [v0.3.0] - 2026-11-30
 

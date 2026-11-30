@@ -52,14 +52,18 @@ export function VoiceButtons({
   useEffect(() => {
     let off: (() => void) | undefined;
     let gone = false;
-    void api.onVoice((e) => {
-      if (!recordingRef.current) return;
-      if (e.kind === "text") put(e.text);
-      else setError(e.message);
-    }).then((f) => {
-      if (gone) f();
-      else off = f;
-    });
+    void api
+      .onVoice((e) => {
+        if (!recordingRef.current) return;
+        if (e.kind === "text") put(e.text);
+        else setError(e.message);
+      })
+      .then((f) => {
+        if (gone) f();
+        else off = f;
+      })
+      // Without the listener, dictation still returns its last piece on stop.
+      .catch(() => {});
     return () => {
       gone = true;
       off?.();
