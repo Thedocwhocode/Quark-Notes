@@ -240,7 +240,10 @@ impl Workspace {
         crate::password::require_strong(new_password)?;
         let _turn = crate::guard::turn();
         crate::guard::check(&self.dir)?;
-        match Vault::unlock(&self.header, current_password, 0) {
+        // Ask the header on disk, not the copy this handle loaded: another
+        // handle on the same folder may have changed the password since.
+        let header = self.current_header()?;
+        match Vault::unlock(&header, current_password, 0) {
             Ok(_) => crate::guard::succeeded(&self.dir),
             Err(CryptoError::Decrypt) => {
                 crate::guard::failed(&self.dir);
@@ -248,14 +251,29 @@ impl Workspace {
             }
             Err(other) => return Err(other.into()),
         }
+        self.header = header;
         self.set_password(new_password, kdf)
+    }
+
+    /// The header as it is on disk now, so that a new one is built on top
+    /// of it and never undoes a change another handle made (a password, a
+    /// phrase). Refuses a file from another vault or an older generation.
+    /// Callers that write hold `guard::turn()`, so nothing in this process
+    /// writes between this read and their write.
+    fn current_header(&self) -> Result<VaultHeader> {
+        let disk = read_header(&self.dir)?;
+        if disk.vault_id != self.header.vault_id || disk.generation < self.header.generation {
+            return Err(CoreError::StaleVault);
+        }
+        Ok(disk)
     }
 
     /// Sets the password without asking for the current one: for recover
     /// and link, where the phrase already proved who is here.
     fn set_password(&mut self, new_password: &str, kdf: KdfParams) -> Result<()> {
         crate::password::require_strong(new_password)?;
-        let next = Vault::change_password(&self.header, &self.mk, new_password, kdf)?;
+        let base = self.current_header()?;
+        let next = Vault::change_password(&base, &self.mk, new_password, kdf)?;
         write_header(&self.dir, &next)?;
         self.store
             .set_meta("seen_generation", &next.generation.to_be_bytes())?;
@@ -265,7 +283,9 @@ impl Workspace {
 
     /// Issues a new recovery phrase; the old one stops opening this vault.
     pub fn rotate_recovery(&mut self) -> Result<RecoveryPhrase> {
-        let (next, phrase) = Vault::rotate_recovery(&self.header, &self.mk)?;
+        let _turn = crate::guard::turn();
+        let base = self.current_header()?;
+        let (next, phrase) = Vault::rotate_recovery(&base, &self.mk)?;
         write_header(&self.dir, &next)?;
         self.store
             .set_meta("seen_generation", &next.generation.to_be_bytes())?;

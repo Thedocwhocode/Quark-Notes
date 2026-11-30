@@ -327,11 +327,43 @@ fn wrong_passwords_make_the_next_try_wait() {
         Err(CoreError::TooManyAttempts { seconds }) => assert!(seconds <= 30 && seconds > 0),
         other => panic!("expected a wait, got {other:?}"),
     }
-    // Wrong recovery phrases count toward the same wait.
+}
+
+#[test]
+fn wrong_recovery_phrases_make_the_next_try_wait() {
+    let (dir, ws) = fresh();
+    drop(ws);
+    // A real phrase from another vault: it parses, so each try is a guess.
+    let other = tempfile::tempdir().unwrap();
+    let (_, phrase) = Workspace::create(other.path(), PW, FAST).unwrap();
+    for _ in 0..FREE_ATTEMPTS {
+        assert!(matches!(
+            Workspace::recover(dir.path(), phrase.expose(), PW2, FAST),
+            Err(CoreError::WrongRecoveryPhrase)
+        ));
+    }
     assert!(matches!(
-        Workspace::recover(dir.path(), "abandon ".repeat(23).trim(), PW2, FAST),
-        Err(CoreError::WrongRecoveryPhrase | CoreError::TooManyAttempts { .. })
+        Workspace::unlock(dir.path(), PW),
+        Err(CoreError::TooManyAttempts { .. })
     ));
+}
+
+#[test]
+fn a_handle_opened_earlier_does_not_undo_a_password_change() {
+    const PW3: &str = "girassol amarelo no quintal da avó";
+    let (dir, mut a) = fresh();
+    let mut b = Workspace::unlock(dir.path(), PW).unwrap();
+    a.change_password(PW, PW2, FAST).unwrap();
+    // `b` loaded the header before the change. The old password must not
+    // work there; the new one does, because `b` asks the header on disk.
+    assert!(matches!(
+        b.change_password(PW, PW3, FAST),
+        Err(CoreError::WrongPassword)
+    ));
+    b.change_password(PW2, PW3, FAST).unwrap();
+    drop((a, b));
+    assert!(Workspace::unlock(dir.path(), PW2).is_err());
+    assert!(Workspace::unlock(dir.path(), PW3).is_ok());
 }
 
 #[test]

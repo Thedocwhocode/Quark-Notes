@@ -188,14 +188,18 @@ Um registro curto do que foi corrigido ou ajustado depois de cada versão, para
 quem precisa saber o que mudou sem ler os pull requests. Cada correção tem um
 teste que falha sem ela.
 
-### v0.2.5: os dois achados antigos do Semgrep
+### v0.2.5: achados antigos do Semgrep e da revisão automática
 
-A primeira varredura completa no GitHub achou dois pontos que já estavam na `main` antes do plugin de segurança.
+A primeira varredura completa no GitHub achou dois pontos que já estavam na `main` antes do plugin de segurança, e a revisão automática deste PR achou mais quatro no código da v0.2.3 e da v0.2.4.
 
 **Bugs**
 
 - O app procurava o motor do Quarkdown em três lugares, inclusive numa variável de ambiente e numa pasta de desenvolvimento, mesmo no build de produção. Agora o build de produção só usa o motor que o instalador põe ao lado do app; os outros dois caminhos ficam só no build de desenvolvimento.
 - O exemplo que gera o cofre das capturas lê a pasta de saída da linha de comando. É uso legítimo, sem decisão de segurança; ficou marcado com o motivo, para o Semgrep não acusar de novo.
+- Atrás de um proxy, o servidor lia o primeiro campo do cabeçalho de endereço, que o próprio cliente pode escrever. Assim dava para trocar de endereço a cada pedido e escapar dos limites de login e de conexão. Agora vale só o último campo, o que o proxy acrescenta.
+- Com o cofre aberto em duas janelas, a janela aberta antes ainda aceitava a senha antiga para trocar de senha, e gravava por cima a troca feita na outra. Agora a troca confere a senha no cabeçalho que está no disco e se constrói em cima dele.
+- O portão local passava como "sem parâmetros de teste" quando o `cargo tree` falhava. Agora a falha do `cargo tree` derruba o portão.
+- O teste de que frases de recuperação erradas contam para a espera usava uma frase inválida, que nem chega a contar. Agora usa uma frase válida de outro cofre e confere que a espera começa.
 
 ### v0.2.4: teste de penetração e segurança no GitHub
 

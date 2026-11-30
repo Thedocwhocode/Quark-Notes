@@ -47,8 +47,13 @@ if [ -f Cargo.toml ]; then
   # dev-dependencies. Isso nunca pode vazar para o que vai ao usuário.
   step "Build de produção sem parâmetros de teste"
   for pkg in quark-notes-desktop qn-sync-server; do
-    if cargo tree --locked -p "$pkg" -e normal,build --target all -f '{p} {f}' |
-      grep -q 'qn-crypto.*insecure-test-params'; then
+    # Em duas etapas: se o `cargo tree` falhar, o portão falha junto, em vez
+    # de o grep vazio passar por "sem parâmetros de teste".
+    if ! tree=$(cargo tree --locked -p "$pkg" -e normal,build --target all -f '{p} {f}'); then
+      echo "não consegui listar as dependências de $pkg" >&2
+      exit 1
+    fi
+    if grep -q 'qn-crypto.*insecure-test-params' <<<"$tree"; then
       echo "insecure-test-params entrou no build de produção de $pkg" >&2
       exit 1
     fi

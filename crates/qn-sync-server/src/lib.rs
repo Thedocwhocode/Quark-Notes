@@ -91,7 +91,12 @@ impl<R: Repo> FromRequestParts<Arc<Shared<R>>> for ClientIp {
         let ip = match &shared.client_ip_header {
             Some(name) => parts
                 .headers
-                .get(name.as_str())
+                // The header can come as several fields: the client may send
+                // its own, and the proxy adds one after it. Only the last
+                // field is the proxy's.
+                .get_all(name.as_str())
+                .iter()
+                .next_back()
                 .and_then(|v| v.to_str().ok())
                 // X-Forwarded-For style lists: the client can write the
                 // first entries itself; only the last one, appended by the
