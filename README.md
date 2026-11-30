@@ -11,7 +11,7 @@ com quem quiser, sem que o servidor consiga ler uma única linha.
 
 [![ci](https://github.com/Thedocwhocode/Quark-Notes/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Thedocwhocode/Quark-Notes/actions/workflows/ci.yml)
 [![segurança](https://github.com/Thedocwhocode/Quark-Notes/actions/workflows/seguranca.yml/badge.svg?branch=main)](https://github.com/Thedocwhocode/Quark-Notes/actions/workflows/seguranca.yml)
-[![versão](https://img.shields.io/badge/vers%C3%A3o-v0.2.9-3949ab?style=flat-square)](#bugs-e-ajustes-das-versões)
+[![versão](https://img.shields.io/badge/vers%C3%A3o-v0.3.0-3949ab?style=flat-square)](#bugs-e-ajustes-das-versões)
 [![licença](https://img.shields.io/badge/licen%C3%A7a-propriet%C3%A1ria-555555?style=flat-square)](#licenças)
 [![motor](https://img.shields.io/badge/motor-GPL--3.0-2e7d32?style=flat-square)](engine/LICENSE)
 [![conhecimento zero](https://img.shields.io/badge/conhecimento-zero-c62828?style=flat-square&logo=letsencrypt&logoColor=white)](#modelo-de-segurança)
@@ -98,7 +98,7 @@ recusa a edição e o servidor recusa a escrita.
 
 | Área | O que já funciona |
 |---|---|
-| **Escrita** | Quarkdown com prévia ao vivo, editor por botões (sem decorar sintaxe), catálogo de 88 funções do motor, pastas, notas fixadas, busca, lixeira e resumo limpo de cada nota na lista. |
+| **Escrita** | Quarkdown com prévia ao vivo, editor por botões (sem decorar sintaxe), catálogo de 88 funções do motor, pastas, notas fixadas, busca por palavra e por sentido (modelo local, opcional), lixeira e resumo limpo de cada nota na lista. |
 | **Quadro infinito** | Formas, setas e texto em Rust/WASM; desfazer e refazer que respeitam mudanças vindas de outros aparelhos. |
 | **Segurança** | Cofre SQLCipher, hierarquia de chaves com Argon2id e HKDF, frase de recuperação BIP39, senhas apagadas da memória (`zeroize`). |
 | **Sincronização** | Opcional, por WebSocket, com aparelhos vinculados por frase, lista e revogação de aparelhos e poda do histórico. |
@@ -117,6 +117,7 @@ aparelho, em Rust**. A interface React só desenha; o núcleo decide.
 | `qn-core` | Notas como documentos Loro (CRDT), cofre, contatos, papéis e a máquina de sincronização sem I/O. |
 | `qn-crypto` | Hierarquia de chaves: Argon2id, HKDF, XChaCha20-Poly1305, X25519 e Ed25519. |
 | `qn-store` | Persistência local em SQLCipher, com migrações versionadas. |
+| `qn-semantic` | Busca por sentido: trechos, vetores do modelo local (candle), comparação e fusão com a busca por palavra. |
 | `qn-canvas` | Quadro infinito em Rust, compilado para WebAssembly. |
 | `qn-sync-proto` / `qn-sync-client` | Formato das mensagens e cliente WebSocket com reconexão. |
 | `qn-sync-server` | Relay axum que ordena e repassa blobs cifrados, sobre Postgres ou pgrust. |
@@ -206,6 +207,19 @@ Ficaram para uma próxima versão, de propósito:
 Um registro curto do que foi corrigido ou ajustado depois de cada versão, para
 quem precisa saber o que mudou sem ler os pull requests. Cada correção tem um
 teste que falha sem ela.
+
+### v0.3.0: busca por sentido
+
+**Ajustes**
+
+- Fase 2 do plano: a busca acha notas pelo sentido, não só pelas palavras. "Hipertensão" encontra a nota que fala em "pressão alta". O botão **Busca por sentido**, no topo da barra lateral, baixa o modelo uma vez (multilingual-e5-small, licença MIT, cerca de 490 MB), confere cada arquivo pelo SHA-256 fixado no código e liga a busca. Os resultados achados só pelo sentido aparecem com o selo "por sentido".
+- O modelo roda neste computador, em Rust puro (candle). Os trechos e os vetores ficam dentro do cofre SQLCipher, cifrados como as notas; um teste confere que nem o texto nem os números aparecem legíveis no arquivo.
+- As notas são indexadas em segundo plano, em lotes, só as que mudaram. O cofre fica preso no máximo dezenas de milissegundos por vez (53 ms no teste com 10 mil notas), então a interface não trava. Uma nota editada enquanto era indexada não recebe vetores velhos: ela volta para a fila.
+- A barra de busca junta as duas listas, por palavra e por sentido, com *reciprocal rank fusion*: uma nota no topo das duas vem primeiro, e uma achada só pelo sentido ainda aparece.
+- Mudança em relação ao plano: em vez do fastembed com ONNX e do sqlite-vec, o modelo roda no candle e os vetores ficam numa tabela comum, comparados um a um em Rust. O motivo é que o projeto proíbe código `unsafe` e extensões em C carregadas no SQLite; a comparação um a um é exata e leva poucos milissegundos no tamanho de um cofre pessoal. O adaptador do Rig fica para a fase 4.
+- CI nova: um job baixa o modelo na revisão fixada, confere os hashes e testa a busca por sinônimo com o modelo de verdade.
+- Plano: entra a fase 10, uma auditoria da criptografia ponta a ponta depois da aba Científico, com um teste que procura texto em claro em tudo o que sai do aparelho e uma tela que mostra o que o servidor recebe.
+- Correções da revisão: a lista por sentido deixa de fora as notas na lixeira antes de ordenar, então uma nota longa apagada não empurra mais uma nota viva para fora; apagar uma nota de vez também tira os vetores dela da memória; um modelo que termina de carregar depois de ser apagado é descartado; se a preferência não puder ser gravada, o app avisa em vez de dizer que deu certo; e um erro de download some da janela quando a nova tentativa funciona.
 
 ### v0.2.9: ambiente de teste e README em quatro idiomas
 
@@ -426,7 +440,7 @@ sincroniza cifrada como qualquer outra edição.
 
 ### 4. Busca semântica e citações
 
-- Embeddings locais com **[`fastembed`](https://github.com/Anush008/fastembed-rs) 7.8** e modelos multilíngues (multilingual-e5, bge-m3), com o índice guardado dentro do cofre cifrado.
+- Embeddings locais: feito na v0.3.0, com multilingual-e5-small rodando em Rust puro (candle) e o índice guardado dentro do cofre cifrado. Falta oferecer modelos maiores (bge-m3) como opção.
 - Citações com **[`hayagriva`](https://github.com/typst/hayagriva)** (BibTeX, YAML e mais de 2.600 estilos CSL) e importação do Zotero pela API local ou pela Web API.
 
 ### Outras funcionalidades que a pesquisa sugere

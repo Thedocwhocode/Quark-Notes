@@ -1,0 +1,283 @@
+//! Semantic search over the vault.
+//!
+//! The work is split so the vault is never held while a model runs:
+//! [`Workspace::semantic_jobs`] reads what needs indexing (milliseconds,
+//! under the lock), the caller turns the passages into vectors with no lock
+//! held, and [`Workspace::semantic_save`] stores them (milliseconds again).
+//! If the note was edited in between, the save is refused and the note
+//! simply comes back in the next batch. Like a librarian who files cards
+//! between visitors instead of closing the library to file them.
+
+use std::collections::HashMap;
+
+use qn_semantic::{chunk, fusion, knn};
+
+use crate::{CoreError, Result, SearchHit, Workspace};
+
+/// One note to index: its passages, and the fingerprint of the text they
+/// come from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SemanticJob {
+    pub note_id: String,
+    pub text_hash: String,
+    pub chunks: Vec<String>,
+}
+
+/// The passage vectors of one model, by note.
+#[derive(Debug, Default)]
+pub(crate) struct VectorCache {
+    model: String,
+    by_note: HashMap<String, Vec<(u32, Vec<f32>)>>,
+}
+
+/// A query turned into a vector, for [`Workspace::search_hybrid`].
+#[derive(Clone, Copy, Debug)]
+pub struct QueryVector<'a> {
+    pub model: &'a str,
+    pub vector: &'a [f32],
+    /// A note found by meaning is kept only if its score is within this
+    /// much of the best one, so a query that matches one note well does not
+    /// drag in ten that match it barely (the embedder's `score_window`).
+    pub window: f32,
+}
+
+/// Notes taken from the meaning ranking before fusion.
+const MEANING_HITS: usize = 10;
+/// Characters of a passage shown when only its meaning matched.
+const EXCERPT: usize = 140;
+
+impl Workspace {
+    /// Vaults from before semantic search have no text fingerprints; this
+    /// fills them once, on open, from the full-text index.
+    pub(crate) fn backfill_text_hashes(&mut self) -> Result<()> {
+        for (id, title, body) in self.store.texts_without_hash()? {
+            self.store
+                .set_text_hash(&id, &chunk::text_hash(&title, &body))?;
+        }
+        Ok(())
+    }
+
+    /// Up to `limit` notes whose vectors for `model` are missing or stale,
+    /// most recently edited first, already cut into passages.
+    pub fn semantic_jobs(&self, model: &str, limit: u32) -> Result<Vec<SemanticJob>> {
+        let pending = self.store.semantic_pending(model, limit)?;
+        let ids: Vec<String> = pending.iter().map(|p| p.0.clone()).collect();
+        let texts: HashMap<String, (String, String)> = self
+            .store
+            .indexed_texts(&ids)?
+            .into_iter()
+            .map(|(id, t, b)| (id, (t, b)))
+            .collect();
+        Ok(pending
+            .into_iter()
+            .map(|(note_id, text_hash)| SemanticJob {
+                chunks: texts
+                    .get(&note_id)
+                    .map(|(t, b)| chunk::chunks(t, b))
+                    .unwrap_or_default(),
+                note_id,
+                text_hash,
+            })
+            .collect())
+    }
+
+    /// Stores the vectors made for `job`, one per passage. Returns false
+    /// when the note changed meanwhile and the vectors were thrown away.
+    pub fn semantic_save(
+        &mut self,
+        model: &str,
+        job: &SemanticJob,
+        vectors: Vec<Vec<f32>>,
+    ) -> Result<bool> {
+        if vectors.len() != job.chunks.len() {
+            return Err(CoreError::Invalid("one vector per passage".into()));
+        }
+        let rows: Vec<(String, Vec<u8>)> = job
+            .chunks
+            .iter()
+            .cloned()
+            .zip(vectors.iter().map(|v| knn::to_bytes(v)))
+            .collect();
+        let saved = self
+            .store
+            .save_chunks(&job.note_id, model, &job.text_hash, &rows)?;
+        if saved && let Some(cache) = self.vectors.as_mut().filter(|c| c.model == model) {
+            if vectors.is_empty() {
+                cache.by_note.remove(&job.note_id);
+            } else {
+                let entry = vectors.into_iter().enumerate().map(|(i, v)| (i as u32, v));
+                cache.by_note.insert(job.note_id.clone(), entry.collect());
+            }
+        }
+        Ok(saved)
+    }
+
+    /// (notes indexed for `model`, notes to index), trash excluded.
+    pub fn semantic_progress(&self, model: &str) -> Result<(u64, u64)> {
+        Ok(self.store.semantic_progress(model)?)
+    }
+
+    fn load_vectors(&mut self, model: &str) -> Result<()> {
+        if self.vectors.as_ref().is_some_and(|c| c.model == model) {
+            return Ok(());
+        }
+        let mut by_note: HashMap<String, Vec<(u32, Vec<f32>)>> = HashMap::new();
+        for (id, seq, bytes) in self.store.chunk_vectors(model)? {
+            by_note
+                .entry(id)
+                .or_default()
+                .push((seq, knn::from_bytes(&bytes)));
+        }
+        self.vectors = Some(VectorCache {
+            model: model.to_owned(),
+            by_note,
+        });
+        Ok(())
+    }
+
+    /// Drops a note's vectors from the in-memory cache (after a purge).
+    pub(crate) fn forget_vectors(&mut self, note_id: &str) {
+        if let Some(cache) = self.vectors.as_mut() {
+            cache.by_note.remove(note_id);
+        }
+    }
+
+    /// Search by words and, when `meaning` gives a model and the query's
+    /// vector, by meaning too; the two rankings are fused. Without it this
+    /// is the plain word search.
+    pub fn search_hybrid(
+        &mut self,
+        query: &str,
+        meaning: Option<QueryVector<'_>>,
+    ) -> Result<Vec<SearchHit>> {
+        let Some(QueryVector {
+            model,
+            vector: qv,
+            window,
+        }) = meaning
+        else {
+            return self.search(query);
+        };
+        let words = self.store.search(query, 50)?;
+        self.load_vectors(model)?;
+        let cache = self.vectors.as_ref().expect("loaded above");
+
+        // Best passage per note, trash left out before ranking, so a
+        // trashed note or a long note never pushes another note out.
+        let trashed: std::collections::HashSet<String> =
+            self.store.trashed()?.into_iter().map(|r| r.id).collect();
+        let mut per_note: Vec<(&str, u32, f32)> = cache
+            .by_note
+            .iter()
+            .filter(|(id, _)| !trashed.contains(id.as_str()))
+            .filter_map(|(id, passages)| {
+                passages
+                    .iter()
+                    .map(|(seq, v)| (*seq, knn::dot(qv, v)))
+                    .max_by(|a, b| a.1.total_cmp(&b.1))
+                    .map(|(seq, score)| (id.as_str(), seq, score))
+            })
+            .collect();
+        per_note.sort_by(|a, b| b.2.total_cmp(&a.2).then_with(|| a.0.cmp(b.0)));
+        let top = per_note.first().map_or(0.0, |b| b.2);
+        let best: Vec<(String, u32, f32)> = per_note
+            .into_iter()
+            .take_while(|b| b.2 > 0.0 && b.2 >= top - window)
+            .take(MEANING_HITS)
+            .map(|(id, seq, score)| (id.to_owned(), seq, score))
+            .collect();
+
+        let word_ids: Vec<String> = words.iter().map(|w| w.0.clone()).collect();
+        let meaning_ids: Vec<String> = best.iter().map(|b| b.0.clone()).collect();
+        let snippets: HashMap<&str, &str> = words
+            .iter()
+            .map(|(id, s)| (id.as_str(), s.as_str()))
+            .collect();
+        let mut out = Vec::new();
+        for (id, _) in fusion::rrf(&[&word_ids, &meaning_ids]) {
+            let Ok(row) = self.store.note(&id) else {
+                continue;
+            };
+            if row.trashed_at.is_some() {
+                continue;
+            }
+            let (snippet, meaning) = match snippets.get(id.as_str()) {
+                Some(s) => ((*s).to_owned(), false),
+                None => {
+                    let seq = best.iter().find(|b| b.0 == id).map_or(0, |b| b.1);
+                    let text = self.store.chunk_text(&id, seq)?.unwrap_or_default();
+                    (excerpt(&text), true)
+                }
+            };
+            out.push(SearchHit {
+                note: row.into(),
+                snippet,
+                meaning,
+            });
+        }
+        Ok(out)
+    }
+}
+
+/// The start of a passage without its title line, with no brackets (the
+/// list draws [ and ] as highlight marks).
+fn excerpt(passage: &str) -> String {
+    let body = passage.split_once('\n').map_or(passage, |(_, b)| b);
+    let clean: String = body
+        .chars()
+        .map(|c| match c {
+            '[' => '(',
+            ']' => ')',
+            c => c,
+        })
+        .collect();
+    let mut out: String = clean.chars().take(EXCERPT).collect();
+    if clean.chars().count() > EXCERPT {
+        out.push('…');
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{KdfParams, NoteKind, TextEdit, Workspace};
+    use qn_semantic::{Embedder, HashEmbedder};
+
+    #[test]
+    fn purging_a_note_drops_its_cached_vectors() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut ws, _) = Workspace::create(
+            dir.path(),
+            "senha de teste longa",
+            KdfParams::insecure_fast(),
+        )
+        .unwrap();
+        let e = HashEmbedder::default();
+        let n = ws.create_note(None, NoteKind::Doc).unwrap();
+        ws.edit_note(
+            &n.id,
+            &[TextEdit {
+                from: 0,
+                to: 0,
+                insert: "Viagem\nPassagens para Lisboa".into(),
+            }],
+        )
+        .unwrap();
+        for job in ws.semantic_jobs(e.model_id(), 8).unwrap() {
+            let v = e.embed_passages(&job.chunks).unwrap();
+            ws.semantic_save(e.model_id(), &job, v).unwrap();
+        }
+        let q = e.embed_query("lisboa").unwrap();
+        let qv = super::QueryVector {
+            model: e.model_id(),
+            vector: &q,
+            window: e.score_window(),
+        };
+        ws.search_hybrid("lisboa", Some(qv)).unwrap();
+        assert!(ws.vectors.as_ref().unwrap().by_note.contains_key(&n.id));
+
+        ws.trash_note(&n.id).unwrap();
+        ws.purge_note(&n.id).unwrap();
+        assert!(!ws.vectors.as_ref().unwrap().by_note.contains_key(&n.id));
+    }
+}

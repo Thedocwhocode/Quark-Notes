@@ -2,6 +2,7 @@
 //! Blocking work (key derivation, SQLite, the engine) runs off the UI thread.
 
 pub mod backend;
+pub mod semantic;
 pub mod sync;
 
 use std::sync::Arc;
@@ -9,6 +10,7 @@ use std::sync::Arc;
 use backend::{Backend, CanvasElement, CmdResult, FolderDto, Secret};
 use qn_core::{Contact, KdfParams, NoteContent, NoteSummary, SearchHit, TextEdit};
 use qn_engine_client::{EngineClient, FunctionInfo, Rendered};
+use semantic::SemanticStatus;
 use sync::{IncomingShareDto, MemberDto, SyncInfo};
 use tauri::{Emitter, Manager, State};
 
@@ -148,6 +150,22 @@ async fn search(b: B<'_>, query: String) -> CmdResult<Vec<SearchHit>> {
     blocking(&b, move |b| b.search(&query)).await
 }
 #[tauri::command]
+async fn semantic_status(b: B<'_>) -> CmdResult<SemanticStatus> {
+    blocking(&b, |b| b.semantic_status()).await
+}
+#[tauri::command]
+async fn semantic_download(b: B<'_>) -> CmdResult<()> {
+    blocking(&b, |b| b.semantic_download()).await
+}
+#[tauri::command]
+async fn semantic_enable(b: B<'_>, on: bool) -> CmdResult<()> {
+    blocking(&b, move |b| b.semantic_enable(on)).await
+}
+#[tauri::command]
+async fn semantic_remove(b: B<'_>) -> CmdResult<()> {
+    blocking(&b, |b| b.semantic_remove()).await
+}
+#[tauri::command]
 async fn canvas_elements(b: B<'_>, id: String) -> CmdResult<Vec<CanvasElement>> {
     blocking(&b, move |b| b.canvas_elements(&id)).await
 }
@@ -273,16 +291,21 @@ async fn engine_render(b: B<'_>, source: String, doctype: Option<String>) -> Cmd
 pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
-            let dir = match std::env::var_os("QUARK_NOTES_DIR") {
+            let dir: std::path::PathBuf = match std::env::var_os("QUARK_NOTES_DIR") {
                 Some(d) => d.into(),
                 None => app.path().app_data_dir()?.join("vault"),
             };
+            let models = dir
+                .parent()
+                .map_or_else(|| dir.join(".modelos"), |p| p.join("modelos"));
             let engine = EngineClient::new(backend::engine_path());
             let backend = Arc::new(Backend::new(dir, engine, KdfParams::default()));
             let handle = app.handle().clone();
             backend.set_notifier(move |e| {
                 let _ = handle.emit("sync", e);
             });
+            backend.set_models_dir(models);
+            backend.start_semantic();
             app.manage(backend);
             Ok(())
         })
@@ -312,6 +335,10 @@ pub fn run() {
             note_restore,
             note_purge,
             search,
+            semantic_status,
+            semantic_download,
+            semantic_enable,
+            semantic_remove,
             canvas_elements,
             canvas_put,
             canvas_remove,

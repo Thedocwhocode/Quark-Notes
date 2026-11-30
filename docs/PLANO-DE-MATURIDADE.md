@@ -28,6 +28,7 @@ ser verificado.
 - [Fase 7 · Ferramentas do agente](#fase-7--ferramentas-do-agente)
 - [Fase 8 · Portão de abertura](#fase-8--portão-de-abertura)
 - [Fase 9 · Aba Científico](#fase-9--aba-científico)
+- [Fase 10 · Auditoria da criptografia ponta a ponta](#fase-10--auditoria-da-criptografia-ponta-a-ponta)
 - [Requisitos para rodar](#requisitos-para-rodar)
 - [Custo do Sync](#custo-do-sync)
 - [Riscos e decisões em aberto](#riscos-e-decisões-em-aberto)
@@ -63,11 +64,13 @@ segue o mesmo princípio: o áudio é transcrito no próprio aparelho.
 | 7 | Ferramentas do agente: resumo, quadro, diagramas | fases 4 e 5 | 8B recomendado |
 | 8 | Portão de abertura: critérios para abrir o projeto | todas | nenhum |
 | 9 | Aba Científico: biblioteca de artigos, pastas com ícones e cores, capas | fases 2 e 4, anexos cifrados | o mesmo da fase 4 |
+| 10 | Auditoria da criptografia ponta a ponta, com um playground que mostra o que o servidor vê | todas as anteriores | nenhum |
 
 As fases 0 a 3 são independentes e podem andar em paralelo. Cada uma entrega algo
 que funciona sozinho: se o trabalho parasse em qualquer fase, o produto já seria
 melhor do que hoje. A fase 9 vem depois do plano de IA e não faz parte do portão de
-abertura.
+abertura. A fase 10 vem depois da 9, porque cada fase anterior abre um caminho novo
+por onde um dado pode sair do aparelho, e a auditoria precisa olhar todos eles juntos.
 
 ## Arquitetura da IA e da voz locais
 
@@ -176,6 +179,15 @@ CI funciona.
 
 **Pronto quando:** a busca acha uma nota por sinônimo, o arquivo do cofre continua sem
 texto legível, e indexar 10 mil notas não trava a interface.
+
+**Como ficou (v0.3.0).** Os itens 1 e 2 mudaram de ferramenta, não de objetivo. O modelo
+é o mesmo multilingual-e5-small, mas roda no [candle](https://github.com/huggingface/candle)
+(Rust puro) em vez do fastembed com ONNX, e os vetores ficam numa tabela comum do SQLCipher,
+comparados um a um em Rust, em vez do sqlite-vec. O motivo: o workspace proíbe `unsafe`, e
+registrar uma extensão em C no SQLite exige isso; a comparação um a um é exata e, num cofre
+pessoal, leva poucos milissegundos. O item 3 usa uma impressão digital do texto em vez do
+histórico do Loro, o que também cobre notas vindas da sincronização. O item 5 (Rig) fica
+para a fase 4, sobre a mesma tabela.
 
 ## Fase 3 · Voz local com Whisper
 
@@ -379,6 +391,54 @@ porque usa a busca da fase 2 e o modelo da fase 4.
 ano e DOI saem certos sem ajuste manual; cada campo do resumo aponta a página de onde
 veio; uma biblioteca exportada em BibTeX abre no Zotero; e o ícone e a cor de uma pasta
 aparecem iguais em dois aparelhos.
+
+## Fase 10 · Auditoria da criptografia ponta a ponta
+
+**Objetivo:** provar, com testes e não só com a arquitetura no papel, que nada do que
+você escreve sai do aparelho em claro, e que a criptografia aguenta um atacante que
+tem o servidor inteiro nas mãos.
+
+**Por que agora:** a base já foi desenhada para isso. O `qn-crypto` é escrito em Rust,
+sem código `unsafe`, e segue uma hierarquia de conhecimento zero: a senha passa pelo
+Argon2id (64 MiB, 3 passadas) e destrava uma chave mestra aleatória; dela saem, por
+HKDF, a chave do SQLCipher, a identidade X25519 e Ed25519 e as chaves de cada nota,
+cifradas com XChaCha20-Poly1305. O servidor do Sync só recebe texto cifrado, chaves
+embrulhadas e chaves públicas. Mas as fases 2 a 9 abriram caminhos novos: vetores da
+busca, áudio da voz, conversas com o agente, PDFs da aba Científico, downloads de
+modelos. Uma arquitetura boa no começo pode vazar pelas bordas que vieram depois, e é
+por isso que a auditoria vem no fim.
+
+**Inspiração:** o playground do [LiveNotes](https://www.livenotes.com.br/#playground),
+que mostra ao usuário a criptografia acontecendo. A página é montada em JavaScript, então
+a comparação ponto a ponto com ela é feita no início da fase, lendo a página num
+navegador. Lá a arquitetura é em Python; aqui a mesma ideia fica no núcleo em Rust, que
+dá desempenho e segurança de memória sem coletor de lixo.
+
+**Entregas:**
+
+1. **Modelo de ameaças escrito:** quem pode atacar (operador do servidor, quem rouba
+   o banco, quem rouba o notebook desligado, quem rouba o notebook ligado, quem recebe
+   uma nota compartilhada) e o que cada um consegue ou não consegue ver.
+2. **Teste de "nada em claro":** um teste de ponta a ponta grava todo o tráfego entre
+   dois aparelhos e o servidor, mais o banco do servidor e os arquivos do cofre, e
+   procura neles frases conhecidas das notas, dos títulos, dos anexos, dos áudios e
+   das conversas. Uma única ocorrência reprova o teste. Ele entra no portão da CI.
+3. **Revisão das primitivas:** nonces nunca repetidos, dados associados ligando cada
+   texto cifrado ao seu dono e à sua versão, parâmetros do Argon2id conferidos com a
+   recomendação atual da OWASP, troca de chaves por época, chaves apagadas da memória
+   (`zeroize`) ao trancar o cofre.
+4. **Vazamento de metadados:** medir o que o servidor ainda deduz sem ler nada, como o
+   tamanho das notas, a hora das edições e quantas notas existem, e decidir o que
+   esconder com preenchimento ou lotes.
+5. **Fuzzing e testes de propriedade** nas funções que abrem dados vindos de fora
+   (envelopes de compartilhamento, mensagens do Sync, cabeçalho do cofre), mais
+   `cargo audit` e `cargo deny` na CI para dependências com falha conhecida.
+6. **Playground no app:** uma tela que mostra, lado a lado, a nota como você a vê e o
+   que o servidor recebe, para qualquer pessoa conferir com os próprios olhos.
+
+**Pronto quando:** o teste de "nada em claro" passa com todos os tipos de conteúdo das
+fases 2 a 9; o modelo de ameaças está publicado no repositório; nenhuma revisão deixa
+um achado grave aberto; e o playground mostra a mesma nota em claro e cifrada.
 
 ## Requisitos para rodar
 

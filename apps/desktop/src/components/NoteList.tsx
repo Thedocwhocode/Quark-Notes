@@ -35,6 +35,8 @@ export interface NoteListProps {
   title: string;
   notes: NoteSummary[];
   snippets?: Record<string, string>;
+  /** Notes the search found by meaning only. */
+  byMeaning?: Record<string, boolean>;
   selectedId: string | null;
   folders: Folder[];
   inTrash: boolean;
@@ -50,7 +52,7 @@ export interface NoteListProps {
 }
 
 export function NoteList(props: NoteListProps) {
-  const { title, notes, snippets, selectedId, folders, inTrash, canCreate, onSelect, onCreate } = props;
+  const { title, notes, snippets, byMeaning, selectedId, folders, inTrash, canCreate, onSelect, onCreate } = props;
   const [menu, setMenu] = useState<{ el: HTMLElement; note: NoteSummary } | null>(null);
   const [moveMenu, setMoveMenu] = useState<{ el: HTMLElement; note: NoteSummary } | null>(null);
 
@@ -99,6 +101,11 @@ export function NoteList(props: NoteListProps) {
               <Box component="span" sx={{ color: "text.primary", opacity: 0.6, mr: 0.75 }}>
                 {formatWhen(n.updated_at)}
               </Box>
+              {byMeaning?.[n.id] && (
+                <Box component="span" sx={{ color: "primary.main", fontWeight: 600, mr: 0.75 }}>
+                  por sentido
+                </Box>
+              )}
               {snippets?.[n.id] ? <Snippet text={snippets[n.id]} /> : n.excerpt}
             </Typography>
           </ListItemButton>

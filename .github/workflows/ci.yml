@@ -44,6 +44,43 @@ jobs:
       - name: Non-regression gate
         run: ./scripts/check.sh
 
+  # Semantic search with the real model (multilingual-e5-small, MIT): the
+  # files are fetched at the revision pinned in qn-semantic, must match
+  # the pinned SHA-256s, and a note must be found by a synonym it does not
+  # contain. The rest of the tests use a stand-in that needs no files.
+  modelo:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Pinned revision
+        id: rev
+        run: |
+          rev=$(grep -oP 'revision: "\K[^"]+' crates/qn-semantic/src/model.rs | head -1)
+          repo=$(grep -oP 'repo: "\K[^"]+' crates/qn-semantic/src/model.rs | head -1)
+          echo "rev=$rev" >> "$GITHUB_OUTPUT"
+          echo "repo=$repo" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/qn-modelo
+          key: qn-modelo-${{ steps.rev.outputs.rev }}
+      - name: Model files
+        env:
+          REV: ${{ steps.rev.outputs.rev }}
+          REPO: ${{ steps.rev.outputs.repo }}
+        run: |
+          dir="$HOME/.cache/qn-modelo/$REV"
+          mkdir -p "$dir"
+          for f in config.json tokenizer.json model.safetensors; do
+            [ -s "$dir/$f" ] || curl -fsSL --retry 3 -o "$dir/$f" "https://huggingface.co/$REPO/resolve/$REV/$f"
+          done
+          curl -fsSI "https://huggingface.co/$REPO/resolve/$REV/config.json" | grep -i '^x-repo-commit' || true
+          (cd "$dir" && sha256sum * && wc -c *)
+          echo "QN_MODELO_DIR=$dir" >> "$GITHUB_ENV"
+      - name: Checksums and synonyms with the real model
+        run: cargo test --locked --release -p qn-semantic --features modelo --test modelo_real -- --ignored --nocapture
+
   # The sync server's storage, tested against a real database: stock
   # Postgres 18 and pgrust (a Postgres 18 rewrite in Rust, still in beta).
   sync-db:

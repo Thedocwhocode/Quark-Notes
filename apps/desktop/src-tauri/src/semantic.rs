@@ -1,0 +1,330 @@
+//! Semantic search for the window: the model's download, loading and
+//! settings, the background indexer, and the query vector for the search
+//! bar. Like the rest of the backend it has no Tauri types.
+//!
+//! The indexer is a librarian filing cards between visitors: it takes a
+//! small batch of notes from the vault, lets go of it while the model
+//! works, and takes it again only to store the vectors.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use qn_core::{QueryVector, SearchHit};
+use qn_semantic::model::{E5_SMALL, ModelSpec};
+use qn_semantic::{E5Embedder, Embedder};
+use serde::{Deserialize, Serialize};
+
+use crate::backend::{Backend, CmdResult, user_error};
+
+/// The model the app downloads.
+pub const MODEL: ModelSpec = E5_SMALL;
+const SETTINGS_FILE: &str = "busca-semantica.json";
+/// Notes taken from the vault per batch.
+const BATCH: u32 = 16;
+
+#[derive(Default)]
+pub struct SemanticState {
+    pub(crate) models_dir: Option<PathBuf>,
+    enabled: bool,
+    embedder: Option<Arc<dyn Embedder>>,
+    loading: bool,
+    downloading: Option<(u64, u64)>,
+    error: Option<String>,
+    worker: bool,
+    /// Bumped when the model is removed, so a load that finishes after
+    /// the removal is thrown away instead of bringing the model back.
+    generation: u64,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct Settings {
+    enabled: bool,
+}
+
+/// What the "Busca por sentido" dialog shows.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct SemanticStatus {
+    pub installed: bool,
+    pub enabled: bool,
+    /// The model is loaded and answering.
+    pub ready: bool,
+    pub loading: bool,
+    /// (bytes done, bytes total) while downloading.
+    pub downloading: Option<(u64, u64)>,
+    pub indexed: u64,
+    pub total: u64,
+    pub download_bytes: u64,
+    pub error: Option<String>,
+}
+
+impl Backend {
+    fn semantic_state(&self) -> std::sync::MutexGuard<'_, SemanticState> {
+        self.semantic.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Where model files go: beside the vault folder, never inside it, so
+    /// copying the vault does not copy half a gigabyte of model.
+    pub fn set_models_dir(&self, dir: impl Into<PathBuf>) {
+        self.semantic_state().models_dir = Some(dir.into());
+    }
+
+    fn models_root(&self) -> PathBuf {
+        self.semantic_state()
+            .models_dir
+            .clone()
+            .unwrap_or_else(|| self.dir().join(".modelos"))
+    }
+
+    fn model_dir(&self) -> PathBuf {
+        self.models_root().join(MODEL.repo.replace('/', "--"))
+    }
+
+    fn save_settings(&self, enabled: bool) -> CmdResult<()> {
+        let root = self.models_root();
+        let bytes = serde_json::to_vec(&Settings { enabled }).map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(&root)
+            .and_then(|()| std::fs::write(root.join(SETTINGS_FILE), bytes))
+            .map_err(|e| format!("Não consegui guardar a preferência da busca por sentido: {e}"))
+    }
+
+    fn read_settings(root: &Path) -> Settings {
+        std::fs::read(root.join(SETTINGS_FILE))
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default()
+    }
+
+    /// The model, when semantic search is on and loaded.
+    pub(crate) fn embedder(&self) -> Option<Arc<dyn Embedder>> {
+        let st = self.semantic_state();
+        st.enabled.then(|| st.embedder.clone()).flatten()
+    }
+
+    /// For tests: an embedder that needs no files.
+    pub fn use_embedder(&self, e: Arc<dyn Embedder>) {
+        let mut st = self.semantic_state();
+        st.enabled = true;
+        st.embedder = Some(e);
+    }
+
+    /// Reads the saved setting and, if semantic search is on, loads the
+    /// model and starts the indexer. Called once when the app starts.
+    pub fn start_semantic(self: &Arc<Self>) {
+        let enabled = Self::read_settings(&self.models_root()).enabled;
+        self.semantic_state().enabled = enabled;
+        if enabled && MODEL.is_installed(&self.model_dir()) {
+            self.load_model();
+        }
+        self.start_worker();
+    }
+
+    fn start_worker(self: &Arc<Self>) {
+        let mut st = self.semantic_state();
+        if st.worker {
+            return;
+        }
+        st.worker = true;
+        drop(st);
+        let b = Arc::clone(self);
+        std::thread::Builder::new()
+            .name("indexador".into())
+            .spawn(move || {
+                loop {
+                    match b.index_step() {
+                        Ok(0) => std::thread::sleep(Duration::from_secs(2)),
+                        Ok(_) => std::thread::sleep(Duration::from_millis(5)),
+                        Err(e) => {
+                            b.semantic_state().error = Some(e);
+                            std::thread::sleep(Duration::from_secs(10));
+                        }
+                    }
+                }
+            })
+            .expect("start the indexer thread");
+    }
+
+    fn load_model(self: &Arc<Self>) {
+        let generation = {
+            let mut st = self.semantic_state();
+            if st.loading || st.embedder.is_some() {
+                return;
+            }
+            st.loading = true;
+            st.error = None;
+            st.generation
+        };
+        let b = Arc::clone(self);
+        std::thread::spawn(move || {
+            let loaded = E5Embedder::load(&MODEL, &b.model_dir())
+                .map(|e| Arc::new(e) as Arc<dyn Embedder>)
+                .map_err(|e| format!("Não consegui carregar o modelo: {e}"));
+            b.finish_load(generation, loaded);
+        });
+    }
+
+    /// Which removal the current load belongs to (see `finish_load`).
+    #[doc(hidden)]
+    pub fn load_generation(&self) -> u64 {
+        self.semantic_state().generation
+    }
+
+    /// Publishes a finished load, unless the model was removed while it
+    /// was loading: then the result is dropped.
+    #[doc(hidden)]
+    pub fn finish_load(&self, generation: u64, loaded: Result<Arc<dyn Embedder>, String>) {
+        let mut st = self.semantic_state();
+        st.loading = false;
+        if st.generation != generation {
+            return;
+        }
+        match loaded {
+            Ok(e) => st.embedder = Some(e),
+            Err(e) => st.error = Some(e),
+        }
+    }
+
+    /// Indexes one batch of notes. Returns how many it looked at; 0 means
+    /// nothing to do (or semantic search is off, or the vault is locked).
+    pub fn index_step(&self) -> CmdResult<usize> {
+        let Some(e) = self.embedder() else {
+            return Ok(0);
+        };
+        let jobs = {
+            let guard = self.lock_ws();
+            let Some(ws) = guard.as_ref() else {
+                return Ok(0);
+            };
+            ws.semantic_jobs(e.model_id(), BATCH).map_err(user_error)?
+        };
+        for job in &jobs {
+            // The vault is not held here: this is the slow part.
+            let vectors = e
+                .embed_passages(&job.chunks)
+                .map_err(|err| format!("modelo: {err}"))?;
+            let mut guard = self.lock_ws();
+            let Some(ws) = guard.as_mut() else {
+                return Ok(0);
+            };
+            ws.semantic_save(e.model_id(), job, vectors)
+                .map_err(user_error)?;
+        }
+        Ok(jobs.len())
+    }
+
+    /// The search bar: words, and meaning too when the model is ready.
+    pub fn search(&self, query: &str) -> CmdResult<Vec<SearchHit>> {
+        let e = self.embedder();
+        let qv = match &e {
+            Some(e) if !query.trim().is_empty() => e.embed_query(query).ok(),
+            _ => None,
+        };
+        self.with(|ws| match (&e, &qv) {
+            (Some(e), Some(v)) => ws.search_hybrid(
+                query,
+                Some(QueryVector {
+                    model: e.model_id(),
+                    vector: v,
+                    window: e.score_window(),
+                }),
+            ),
+            _ => ws.search(query),
+        })
+    }
+
+    pub fn semantic_status(&self) -> CmdResult<SemanticStatus> {
+        let installed = MODEL.is_installed(&self.model_dir());
+        let (indexed, total) = {
+            let model = self.embedder().map(|e| e.model_id().to_owned());
+            let guard = self.lock_ws();
+            match (guard.as_ref(), model) {
+                (Some(ws), Some(m)) => ws.semantic_progress(&m).map_err(user_error)?,
+                _ => (0, 0),
+            }
+        };
+        let st = self.semantic_state();
+        Ok(SemanticStatus {
+            installed,
+            enabled: st.enabled,
+            ready: st.enabled && st.embedder.is_some(),
+            loading: st.loading,
+            downloading: st.downloading,
+            indexed,
+            total,
+            download_bytes: MODEL.bytes(),
+            error: st.error.clone(),
+        })
+    }
+
+    /// Downloads the model in the background, checks every file against
+    /// its pinned SHA-256, then turns semantic search on.
+    pub fn semantic_download(self: &Arc<Self>) -> CmdResult<()> {
+        {
+            let mut st = self.semantic_state();
+            if st.downloading.is_some() {
+                return Ok(());
+            }
+            st.downloading = Some((0, MODEL.bytes()));
+            st.error = None;
+        }
+        let b = Arc::clone(self);
+        std::thread::spawn(move || {
+            let dir = b.model_dir();
+            let result = qn_semantic::model::download(&MODEL, &dir, |done, total| {
+                b.semantic_state().downloading = Some((done, total));
+            });
+            let ok = {
+                let mut st = b.semantic_state();
+                st.downloading = None;
+                match result {
+                    Ok(()) => {
+                        st.enabled = true;
+                        true
+                    }
+                    Err(e) => {
+                        st.error = Some(format!("O download não terminou: {e}"));
+                        false
+                    }
+                }
+            };
+            if ok {
+                if let Err(e) = b.save_settings(true) {
+                    b.semantic_state().error = Some(e);
+                }
+                b.load_model();
+                b.start_worker();
+            }
+        });
+        Ok(())
+    }
+
+    pub fn semantic_enable(self: &Arc<Self>, on: bool) -> CmdResult<()> {
+        // The switch works for this session even if the preference
+        // cannot be written; the error says it will not survive a restart.
+        self.semantic_state().enabled = on;
+        let saved = self.save_settings(on);
+        if on && MODEL.is_installed(&self.model_dir()) {
+            self.load_model();
+            self.start_worker();
+        }
+        saved
+    }
+
+    /// Turns semantic search off and deletes the model files. The vectors
+    /// stay in the vault, so turning it back on with the same model does
+    /// not index everything again.
+    pub fn semantic_remove(&self) -> CmdResult<()> {
+        {
+            let mut st = self.semantic_state();
+            st.enabled = false;
+            st.embedder = None;
+            st.generation += 1;
+        }
+        let saved = self.save_settings(false);
+        match std::fs::remove_dir_all(self.model_dir()) {
+            Ok(()) => saved,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => saved,
+            Err(e) => Err(format!("Não consegui apagar o modelo: {e}")),
+        }
+    }
+}

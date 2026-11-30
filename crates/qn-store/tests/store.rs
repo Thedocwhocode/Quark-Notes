@@ -286,3 +286,86 @@ fn unsynced_pages_past_rows_a_caller_skips() {
             .is_empty()
     );
 }
+
+#[test]
+fn semantic_vectors_follow_the_text_and_never_save_stale_work() {
+    let mut s = mem();
+    s.put_note(&note("a", None, 2)).unwrap();
+    s.put_note(&note("b", None, 1)).unwrap();
+    s.index_text("a", "Consulta", "pressão alta").unwrap();
+    s.index_text("b", "Bolo", "cenoura").unwrap();
+    // A vault from before semantic search: fingerprints are filled once.
+    let missing = s.texts_without_hash().unwrap();
+    assert_eq!(missing.len(), 2);
+    s.set_text_hash("a", "h1").unwrap();
+    s.set_text_hash("b", "g1").unwrap();
+    s.set_text_hash("ghost", "x").unwrap(); // no such note: ignored
+    assert!(s.texts_without_hash().unwrap().is_empty());
+
+    let pending = s.semantic_pending("m", 10).unwrap();
+    assert_eq!(
+        pending,
+        vec![("a".into(), "h1".into()), ("b".into(), "g1".into())]
+    );
+    let texts = s.indexed_texts(&["a".into()]).unwrap();
+    assert_eq!(
+        texts,
+        vec![("a".into(), "Consulta".into(), "pressão alta".into())]
+    );
+
+    let vecs = vec![("Consulta\npressão alta".to_string(), vec![0u8, 0, 128, 63])];
+    assert!(s.save_chunks("a", "m", "h1", &vecs).unwrap());
+    assert_eq!(s.semantic_pending("m", 10).unwrap().len(), 1);
+    assert_eq!(s.semantic_progress("m").unwrap(), (1, 2));
+    assert_eq!(
+        s.chunk_vectors("m").unwrap(),
+        vec![("a".into(), 0, vec![0, 0, 128, 63])]
+    );
+    assert_eq!(
+        s.chunk_text("a", 0).unwrap().as_deref(),
+        Some("Consulta\npressão alta")
+    );
+
+    // Edited while its vectors were being made: the save is refused.
+    s.set_text_hash("b", "g2").unwrap();
+    assert!(!s.save_chunks("b", "m", "g1", &vecs).unwrap());
+    // Edited after: pending again. Another model: everything pending.
+    s.set_text_hash("a", "h2").unwrap();
+    assert_eq!(s.semantic_pending("m", 10).unwrap().len(), 2);
+    assert!(s.save_chunks("a", "m", "h2", &vecs).unwrap());
+    assert_eq!(s.semantic_pending("other", 10).unwrap().len(), 2);
+
+    // Trashed notes are not indexed; purged notes lose their vectors.
+    let mut t = note("b", None, 1);
+    t.trashed_at = Some(3);
+    s.put_note(&t).unwrap();
+    assert_eq!(s.semantic_progress("m").unwrap(), (1, 1));
+    s.purge_note("a").unwrap();
+    assert!(s.chunk_vectors("m").unwrap().is_empty());
+}
+
+#[test]
+fn passages_are_not_readable_in_the_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("v.db");
+    let key = Key32::random().unwrap();
+    {
+        let mut s = Store::open(&path, &key).unwrap();
+        s.put_note(&note("a", None, 1)).unwrap();
+        s.index_text("a", "t", "x").unwrap();
+        s.set_text_hash("a", "h").unwrap();
+        let vec = 0.123_456_7f32.to_le_bytes().repeat(384);
+        s.save_chunks(
+            "a",
+            "m",
+            "h",
+            &[("hipertensão arterial sistêmica".into(), vec)],
+        )
+        .unwrap();
+    }
+    let raw = std::fs::read(&path).unwrap();
+    let needle = "arterial sist".as_bytes();
+    assert!(!raw.windows(needle.len()).any(|w| w == needle));
+    let pattern = 0.123_456_7f32.to_le_bytes().repeat(4);
+    assert!(!raw.windows(pattern.len()).any(|w| w == pattern.as_slice()));
+}

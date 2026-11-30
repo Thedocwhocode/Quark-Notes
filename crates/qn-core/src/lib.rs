@@ -10,6 +10,7 @@ mod error;
 mod guard;
 mod manifest;
 mod password;
+mod semantic;
 mod sync;
 mod workspace;
 
@@ -22,6 +23,7 @@ pub use password::{
 pub use qn_crypto::{KdfParams, PublicIdentity, RecoveryPhrase};
 pub use qn_store::{Folder, NoteKind};
 pub use qn_sync_proto as proto;
+pub use semantic::{QueryVector, SemanticJob};
 pub use sync::{
     Contact, DeviceView, IncomingShare, Member, SyncChanges, SyncConfig, SyncSession,
     check_server_url, parse_share_code, share_code,

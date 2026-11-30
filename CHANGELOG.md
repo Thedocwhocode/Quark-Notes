@@ -7,6 +7,27 @@ Este arquivo é o índice. O detalhe de cada correção, em linguagem simples e 
 motivo, fica na seção [Bugs e ajustes das versões](README.md#bugs-e-ajustes-das-versões)
 do README.
 
+## [v0.3.0] - 2026-11-30
+
+### Adicionado
+
+- Busca por sentido (fase 2 do plano): modelo multilingual-e5-small baixado sob demanda, conferido por SHA-256 e rodado em Rust puro; trechos e vetores guardados cifrados no cofre (migração 5); indexação em segundo plano só do que mudou; busca híbrida por palavra e por sentido com reciprocal rank fusion; botão "Busca por sentido" e selo "por sentido" nos resultados.
+- Job de CI que testa a busca por sinônimo com o modelo de verdade, na revisão fixada do modelo (commit 614241f no Hugging Face).
+- Fase 10 no plano de maturidade: auditoria da criptografia ponta a ponta depois da aba Científico.
+
+### Corrigido
+
+- Lista por sentido: notas na lixeira saem antes da ordenação, e cada nota entra com o seu melhor trecho, sem teto de trechos que expulse notas vivas.
+- Apagar uma nota de vez (ou pelo manifesto do Sync) tira os vetores dela do cache em memória.
+- Um carregamento do modelo que termina depois de "Apagar o modelo" é descartado.
+- Falha ao gravar a preferência da busca por sentido é informada ao usuário.
+- A janela da busca por sentido limpa o erro de uma ação quando a tentativa seguinte funciona.
+- Clippy do Rust 1.100: `as_chunks` no lugar de `chunks_exact`.
+
+### Mudado
+
+- O plano previa fastembed com ONNX e sqlite-vec; a implementação usa candle e uma tabela comum com comparação exata em Rust, porque o projeto proíbe `unsafe` e extensões em C no SQLite.
+
 ## [v0.2.9] - 2026-11-30
 
 ### Adicionado
@@ -89,7 +110,8 @@ do README.
 
 - Cofre cifrado, motor Quarkdown em Rust, quadro infinito e sincronização com conhecimento zero. ([#1](https://github.com/Thedocwhocode/Quark-Notes/pull/1))
 
-[v0.2.9]: https://github.com/Thedocwhocode/Quark-Notes/compare/30cb4ac...main
+[v0.3.0]: https://github.com/Thedocwhocode/Quark-Notes/compare/268bac3...main
+[v0.2.9]: https://github.com/Thedocwhocode/Quark-Notes/compare/30cb4ac...268bac3
 [v0.2.8]: https://github.com/Thedocwhocode/Quark-Notes/compare/5963743...30cb4ac
 [v0.2.7]: https://github.com/Thedocwhocode/Quark-Notes/compare/d9d03cb...5963743
 [v0.2.6]: https://github.com/Thedocwhocode/Quark-Notes/pull/9

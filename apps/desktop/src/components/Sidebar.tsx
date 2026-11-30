@@ -28,6 +28,7 @@ import CloudOffOutlined from "@mui/icons-material/CloudOffOutlined";
 import CloudSyncOutlined from "@mui/icons-material/CloudSyncOutlined";
 import CloudDoneOutlined from "@mui/icons-material/CloudDoneOutlined";
 import InboxOutlined from "@mui/icons-material/InboxOutlined";
+import ManageSearchOutlined from "@mui/icons-material/ManageSearchOutlined";
 import type { Folder, SyncInfo } from "../lib/types";
 import { syncLabel } from "./SyncDialog";
 
@@ -63,6 +64,7 @@ export interface SidebarProps {
   onDeleteFolder: (f: Folder) => void;
   onLock: () => void;
   onChangePassword?: () => void;
+  onSemantic?: () => void;
   sync?: SyncInfo | null;
   inboxCount?: number;
   onSync?: () => void;
@@ -77,7 +79,7 @@ function SyncIcon({ info }: { info: SyncInfo | null | undefined }) {
   return <CloudOffOutlined sx={sx} color="warning" />;
 }
 
-export function Sidebar({ folders, place, onPlace, onNewFolder, onRenameFolder, onDeleteFolder, onLock, onChangePassword, sync, inboxCount = 0, onSync, onInbox }: SidebarProps) {
+export function Sidebar({ folders, place, onPlace, onNewFolder, onRenameFolder, onDeleteFolder, onLock, onChangePassword, onSemantic, sync, inboxCount = 0, onSync, onInbox }: SidebarProps) {
   const tree = useMemo(() => buildTree(folders), [folders]);
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [menu, setMenu] = useState<{ el: HTMLElement; folder: Folder } | null>(null);
@@ -132,6 +134,13 @@ export function Sidebar({ folders, place, onPlace, onNewFolder, onRenameFolder, 
     <Box sx={{ height: "100%", display: "flex", flexDirection: "column", bgcolor: "var(--qn-sidebar)", borderRight: 1, borderColor: "divider" }}>
       <Box sx={{ display: "flex", alignItems: "center", px: 2, pt: 2, pb: 1 }}>
         <Typography sx={{ fontWeight: 750, letterSpacing: "-0.02em", flex: 1 }}>Quark Notes</Typography>
+        {onSemantic && (
+          <Tooltip title="Busca por sentido">
+            <IconButton size="small" onClick={onSemantic} aria-label="Busca por sentido">
+              <ManageSearchOutlined fontSize="small" />
+            </IconButton>
+          </Tooltip>
+        )}
         {onChangePassword && (
           <Tooltip title="Trocar a senha">
             <IconButton size="small" onClick={onChangePassword} aria-label="Trocar a senha">

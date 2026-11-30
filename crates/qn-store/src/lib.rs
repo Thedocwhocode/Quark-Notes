@@ -882,6 +882,130 @@ impl Store {
         Ok(())
     }
 
+    // --------------------------------------------------------- semantic search
+
+    /// Records the fingerprint of a note's current text. Vectors made from
+    /// another text stop counting as up to date.
+    pub fn set_text_hash(&self, note_id: &str, hash: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO note_semantic (note_id, text_hash)
+             SELECT ?1, ?2 WHERE EXISTS (SELECT 1 FROM notes WHERE id = ?1)
+             ON CONFLICT (note_id) DO UPDATE SET text_hash = excluded.text_hash",
+            params![note_id, hash],
+        )?;
+        Ok(())
+    }
+
+    /// Indexed texts of notes that have no fingerprint yet: vaults created
+    /// before semantic search, filled once when the vault opens.
+    pub fn texts_without_hash(&self) -> Result<Vec<(String, String, String)>> {
+        let mut st = self.conn.prepare(
+            "SELECT note_id, title, body FROM notes_fts
+             WHERE note_id NOT IN (SELECT note_id FROM note_semantic)",
+        )?;
+        let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Up to `limit` notes, most recently edited first, whose vectors are
+    /// missing, stale, or from another model; each with its fingerprint.
+    pub fn semantic_pending(&self, model: &str, limit: u32) -> Result<Vec<(String, String)>> {
+        let mut st = self.conn.prepare(
+            "SELECT s.note_id, s.text_hash FROM note_semantic s JOIN notes n ON n.id = s.note_id
+             WHERE n.trashed_at IS NULL
+               AND (s.indexed_hash IS NULL OR s.model IS NOT ?1 OR s.indexed_hash <> s.text_hash)
+             ORDER BY n.updated_at DESC LIMIT ?2",
+        )?;
+        let rows = st.query_map(params![model, limit], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// The indexed (title, body) of each note, in one pass over the index.
+    pub fn indexed_texts(&self, ids: &[String]) -> Result<Vec<(String, String, String)>> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let marks = vec!["?"; ids.len()].join(",");
+        let mut st = self.conn.prepare(&format!(
+            "SELECT note_id, title, body FROM notes_fts WHERE note_id IN ({marks})"
+        ))?;
+        let rows = st.query_map(rusqlite::params_from_iter(ids), |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Replaces a note's passages and vectors, but only if its text still
+    /// has the fingerprint they were made from. Returns false (and changes
+    /// nothing) when the note was edited meanwhile; it stays pending.
+    pub fn save_chunks(
+        &mut self,
+        note_id: &str,
+        model: &str,
+        text_hash: &str,
+        chunks: &[(String, Vec<u8>)],
+    ) -> Result<bool> {
+        self.transaction(|db| {
+            let updated = db.conn.execute(
+                "UPDATE note_semantic SET model = ?2, indexed_hash = ?3
+                 WHERE note_id = ?1 AND text_hash = ?3",
+                params![note_id, model, text_hash],
+            )?;
+            if updated == 0 {
+                return Ok(false);
+            }
+            db.conn
+                .execute("DELETE FROM note_chunks WHERE note_id = ?1", [note_id])?;
+            let mut st = db.conn.prepare(
+                "INSERT INTO note_chunks (note_id, seq, model, text, vec) VALUES (?1, ?2, ?3, ?4, ?5)",
+            )?;
+            for (seq, (text, vec)) in chunks.iter().enumerate() {
+                st.execute(params![note_id, seq as i64, model, text, vec])?;
+            }
+            Ok(true)
+        })
+    }
+
+    /// Every passage vector made by `model`, as (note id, passage number,
+    /// vector bytes). Trashed notes are filtered out by the caller.
+    pub fn chunk_vectors(&self, model: &str) -> Result<Vec<(String, u32, Vec<u8>)>> {
+        let mut st = self
+            .conn
+            .prepare("SELECT note_id, seq, vec FROM note_chunks WHERE model = ?1")?;
+        let rows = st.query_map([model], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// The vectors of one note, for refreshing an in-memory copy.
+    pub fn note_chunk_vectors(&self, note_id: &str, model: &str) -> Result<Vec<(u32, Vec<u8>)>> {
+        let mut st = self.conn.prepare(
+            "SELECT seq, vec FROM note_chunks WHERE note_id = ?1 AND model = ?2 ORDER BY seq",
+        )?;
+        let rows = st.query_map([note_id, model], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn chunk_text(&self, note_id: &str, seq: u32) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT text FROM note_chunks WHERE note_id = ?1 AND seq = ?2",
+                params![note_id, seq],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
+    /// (notes indexed by `model` and up to date, notes that should be).
+    pub fn semantic_progress(&self, model: &str) -> Result<(u64, u64)> {
+        Ok(self.conn.query_row(
+            "SELECT COALESCE(SUM(s.model IS ?1 AND s.indexed_hash = s.text_hash), 0), COUNT(*)
+             FROM note_semantic s JOIN notes n ON n.id = s.note_id WHERE n.trashed_at IS NULL",
+            [model],
+            |r| Ok((r.get::<_, i64>(0)? as u64, r.get::<_, i64>(1)? as u64)),
+        )?)
+    }
+
     // ------------------------------------------------------------------ search
 
     pub fn index_text(&self, note_id: &str, title: &str, body: &str) -> Result<()> {
