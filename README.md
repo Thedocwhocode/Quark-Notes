@@ -213,6 +213,7 @@ teste que falha sem ela.
 
 - Fase 0 do plano: Dockerfile do servidor de sincronização e um compose com Postgres em `deploy/`, com o passo a passo para subir no Dokploy da VPS ([deploy/README.md](deploy/README.md)). O servidor e o banco sobem saudáveis e as notas ficam guardadas no Postgres.
 - Fase 1 do plano: README em [inglês](README.en.md), [espanhol](README.es.md) e [chinês](README.zh-CN.md), com uma barra de idiomas no topo. O português continua sendo a referência.
+- Fase 9 no plano: a aba Científico, para depois das fases de IA, com ficha e resumo estruturado de artigos pela IA local, ícones abertos (MIT, ISC e CC0) e cores nas pastas e capas em Quarkdown.
 - CI nova: monta a imagem do servidor e sobe o compose a cada mudança no servidor, e avisa (sem falhar) quando o README em português muda e as traduções ficam para trás.
 
 ### v0.2.8: plano de maturidade
@@ -387,7 +388,10 @@ Quarto (referência de documento programável, sem sync): [repositório](https:/
 
 O caminho completo até o app ficar maduro para ser aberto está no
 [plano de maturidade](docs/PLANO-DE-MATURIDADE.md), em nove fases que entregam,
-cada uma, algo que funciona sozinho.
+cada uma, algo que funciona sozinho. Depois dele vem a aba **Científico**: uma
+biblioteca de artigos em que a IA local preenche metadados e um resumo estruturado
+(PICOT ou outro roteiro adequado), com pastas personalizadas por ícones e cores e
+capas feitas no Quarkdown.
 
 ![Fases do plano de maturidade](docs/diagrams/plano-maturidade.png)
 

@@ -13,6 +13,7 @@ do README.
 
 - Ambiente de teste do servidor de sincronização em `deploy/`: Dockerfile, compose com Postgres e guia para o Dokploy (fase 0 do plano).
 - README em inglês, espanhol e chinês, com barra de idiomas (fase 1 do plano).
+- Fase 9 no plano de maturidade: aba Científico, com ficha e resumo estruturado de artigos pela IA local, ícones abertos e cores nas pastas e capas em Quarkdown.
 - CI que monta a imagem do servidor e sobe o compose, e aviso de tradução atrasada quando o README em português muda.
 
 ## [v0.2.8] - 2026-11-30

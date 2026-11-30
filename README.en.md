@@ -215,6 +215,7 @@ test that fails without it.
 
 - Plan phase 0: a Dockerfile for the sync server and a compose file with Postgres in `deploy/`, with the steps to run it on Dokploy on a VPS ([deploy/README.md](deploy/README.md), in Portuguese). The server and the database start healthy and notes are stored in Postgres.
 - Plan phase 1: this README in English, [Spanish](README.es.md) and [Chinese](README.zh-CN.md), with a language bar at the top. The Portuguese version remains the reference.
+- Phase 9 added to the plan: the Scientific tab, after the AI phases, with article records and structured summaries by the local AI, open icons (MIT, ISC and CC0) and colors on folders, and covers made in Quarkdown.
 - New CI: builds the server image and starts the compose stack on every server change, and warns (without failing) when the Portuguese README changes and the translations fall behind.
 
 ### v0.2.8: maturity plan
@@ -389,7 +390,10 @@ Quarto (reference for programmable documents, no sync): [repository](https://git
 
 The full path until the app is mature enough to be opened up is in the
 [maturity plan](docs/PLANO-DE-MATURIDADE.md), in nine phases that each
-deliver something that works on its own.
+deliver something that works on its own. After it comes the **Scientific** tab: an
+article library where the local AI fills in the metadata and a structured summary
+(PICOT or another suitable framework), with folders customized by icons and colors
+and covers made in Quarkdown.
 
 ![Maturity plan phases](docs/diagrams/plano-maturidade.png)
 

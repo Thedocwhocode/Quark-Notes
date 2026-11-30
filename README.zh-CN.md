@@ -192,6 +192,7 @@ v0.1 留下了一份坦诚的“以后再做”清单。这个版本几乎全部
 
 - 计划第 0 阶段：`deploy/` 中新增同步服务器的 Dockerfile 和带 Postgres 的 compose 文件，并附有在 VPS 的 Dokploy 上部署的步骤（[deploy/README.md](deploy/README.md)（葡萄牙语））。服务器和数据库均可健康启动，笔记保存在 Postgres 中。
 - 计划第 1 阶段：本 README 提供[英语](README.en.md)、[西班牙语](README.es.md)和中文版本，顶部有语言栏。葡萄牙语版本仍是参考。
+- 计划新增第 9 阶段：在 AI 各阶段之后加入“科学”标签页，由本地 AI 生成文献信息卡和结构化摘要，文件夹可使用开放图标（MIT、ISC 和 CC0）和颜色，并可用 Quarkdown 制作封面。
 - 新的 CI：每次服务器有改动时构建服务器镜像并启动 compose；当葡萄牙语 README 有改动而译文没有跟上时发出警告（不会失败）。
 
 ### v0.2.8 成熟度计划
@@ -358,7 +359,7 @@ Quarto（可编程文档的参考，没有同步）：[仓库](https://github.co
 
 ## 下一步计划
 
-应用走向成熟、直到可以对外开放的完整路线，写在[成熟度计划](docs/PLANO-DE-MATURIDADE.md)里，共分九个阶段，每个阶段都会交付一样能独立运行的东西。
+应用走向成熟、直到可以对外开放的完整路线，写在[成熟度计划](docs/PLANO-DE-MATURIDADE.md)里，共分九个阶段，每个阶段都会交付一样能独立运行的东西。计划之后是 **科学** 标签页：一个文献库，由本地 AI 填写元数据和结构化摘要（PICOT 或其他合适的框架），文件夹可用图标和颜色个性化，封面用 Quarkdown 制作。
 
 ![成熟度计划的各个阶段](docs/diagrams/plano-maturidade.png)
 
