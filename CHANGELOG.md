@@ -7,6 +7,13 @@ Este arquivo é o índice. O detalhe de cada correção, em linguagem simples e 
 motivo, fica na seção [Bugs e ajustes das versões](README.md#bugs-e-ajustes-das-versões)
 do README.
 
+## [v0.2.8] - 2026-11-30
+
+### Adicionado
+
+- Plano de maturidade em `docs/PLANO-DE-MATURIDADE.md`: ambiente de teste na VPS, README em quatro idiomas, IA local, voz com Whisper, internacionalização do app e portão de abertura.
+- Diagramas da arquitetura da IA local e das fases do plano.
+
 ## [v0.2.7] - 2026-11-30
 
 ### Adicionado
@@ -73,7 +80,8 @@ do README.
 
 - Cofre cifrado, motor Quarkdown em Rust, quadro infinito e sincronização com conhecimento zero. ([#1](https://github.com/Thedocwhocode/Quark-Notes/pull/1))
 
-[v0.2.7]: https://github.com/Thedocwhocode/Quark-Notes/compare/d9d03cb...main
+[v0.2.8]: https://github.com/Thedocwhocode/Quark-Notes/compare/5963743...main
+[v0.2.7]: https://github.com/Thedocwhocode/Quark-Notes/compare/d9d03cb...5963743
 [v0.2.6]: https://github.com/Thedocwhocode/Quark-Notes/pull/9
 [v0.2.5]: https://github.com/Thedocwhocode/Quark-Notes/pull/8
 [v0.2.4]: https://github.com/Thedocwhocode/Quark-Notes/pull/7

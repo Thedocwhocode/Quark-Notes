@@ -9,7 +9,7 @@ com quem quiser, sem que o servidor consiga ler uma única linha.
 
 [![ci](https://github.com/Thedocwhocode/Quark-Notes/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Thedocwhocode/Quark-Notes/actions/workflows/ci.yml)
 [![segurança](https://github.com/Thedocwhocode/Quark-Notes/actions/workflows/seguranca.yml/badge.svg?branch=main)](https://github.com/Thedocwhocode/Quark-Notes/actions/workflows/seguranca.yml)
-[![versão](https://img.shields.io/badge/vers%C3%A3o-v0.2.7-3949ab?style=flat-square)](#bugs-e-ajustes-das-versões)
+[![versão](https://img.shields.io/badge/vers%C3%A3o-v0.2.8-3949ab?style=flat-square)](#bugs-e-ajustes-das-versões)
 [![licença](https://img.shields.io/badge/licen%C3%A7a-propriet%C3%A1ria-555555?style=flat-square)](#licenças)
 [![motor](https://img.shields.io/badge/motor-GPL--3.0-2e7d32?style=flat-square)](engine/LICENSE)
 [![conhecimento zero](https://img.shields.io/badge/conhecimento-zero-c62828?style=flat-square&logo=letsencrypt&logoColor=white)](#modelo-de-segurança)
@@ -205,6 +205,14 @@ Um registro curto do que foi corrigido ou ajustado depois de cada versão, para
 quem precisa saber o que mudou sem ler os pull requests. Cada correção tem um
 teste que falha sem ela.
 
+### v0.2.8: plano de maturidade
+
+**Ajustes**
+
+- Novo [plano de maturidade](docs/PLANO-DE-MATURIDADE.md): o caminho em nove fases até o app ficar pronto para ser aberto, com ambiente de teste numa VPS, README em inglês, espanhol e chinês, busca semântica, voz local com Whisper, perguntas às notas, memória do agente, app em quatro idiomas e um portão de abertura.
+- Dois diagramas novos: a arquitetura da IA local (`docs/diagrams/ia-local.png`) e o mapa das fases (`docs/diagrams/plano-maturidade.png`).
+- Só documentação: nenhum código do app mudou nesta versão.
+
 ### v0.2.7: vitrine do repositório
 
 **Ajustes**
@@ -366,6 +374,12 @@ Quarto (referência de documento programável, sem sync): [repositório](https:/
 </details>
 
 ## Próximos passos
+
+O caminho completo até o app ficar maduro para ser aberto está no
+[plano de maturidade](docs/PLANO-DE-MATURIDADE.md), em nove fases que entregam,
+cada uma, algo que funciona sozinho.
+
+![Fases do plano de maturidade](docs/diagrams/plano-maturidade.png)
 
 A próxima fronteira é uma **camada de IA que respeita o conhecimento zero**: o
 padrão é rodar tudo no aparelho, e a nuvem só entra se você ligar.
