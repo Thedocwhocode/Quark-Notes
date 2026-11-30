@@ -121,6 +121,18 @@ A analogia é a de um prédio com chaveiro mestre:
 O que o servidor vê: identificadores aleatórios, tamanhos e horários. O que ele
 nunca vê: títulos, textos, desenhos, nomes de contatos ou chaves.
 
+**As portas do cofre** seguem o mesmo padrão de entrada do MedGap e do Vaga Zero
+(OWASP ASVS), adaptado a um app sem contas por e-mail:
+
+- **Senha nova** precisa de 12 caracteres e de não ser adivinhável (zxcvbn, offline,
+  nota 3 de 4). O medidor da tela e a regra que recusa a senha são o mesmo código Rust.
+- **Erros seguidos** na senha ou nas 24 palavras: 5 tentativas livres, depois uma espera
+  que dobra (30 s até 15 min) e sobrevive a reiniciar o app.
+- **Trocar a senha** pede a atual antes.
+- **No servidor**, que não recebe senha nenhuma, há tetos por endereço para conexões,
+  logins com assinatura falsa, contas novas e buscas de vínculo. Atrás de um proxy,
+  `QN_CLIENT_IP_HEADER` diz de qual cabeçalho ler o endereço real.
+
 ## Sincronização e compartilhamento
 
 ![Sincronização](docs/diagrams/sincronizacao.png)
@@ -167,6 +179,20 @@ Ficaram para uma próxima versão, de propósito:
 Um registro curto do que foi corrigido ou ajustado depois de cada versão, para
 quem precisa saber o que mudou sem ler os pull requests. Cada correção tem um
 teste que falha sem ela.
+
+### v0.2.2: entrada robusta no cofre
+
+**Ajustes**
+
+- Senha nova com pelo menos 12 caracteres e força mínima 3 de 4 (zxcvbn), com medidor na tela que usa a mesma regra do Rust.
+- Botão de mostrar e esconder a senha, e preenchimento automático correto (senha nova ou atual) para gerenciadores de senha.
+- Depois de 5 erros na senha ou nas 24 palavras, uma espera que dobra de 30 s até 15 min e sobrevive a reiniciar o app.
+- Trocar a senha pelo menu lateral, pedindo a atual; as 24 palavras continuam as mesmas.
+- No servidor, tetos por endereço para conexões, logins com assinatura falsa, contas novas e buscas de vínculo.
+
+**Bugs**
+
+- Um aviso do clippy em um teste do núcleo quebrava o portão local.
 
 ### v0.2.1: correções da revisão do PR #2
 

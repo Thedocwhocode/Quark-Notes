@@ -4,8 +4,13 @@
 //! - `QN_SERVER_NAME` (default `quark-notes`): signed into every login.
 //! - `QN_DATABASE_URL`: Postgres or pgrust URL. Without it the server keeps
 //!   everything in memory and loses it on restart.
+//! - `QN_CLIENT_IP_HEADER`: header with the client's real address, set by
+//!   the proxy in front (for example `CF-Connecting-IP`). Without it the
+//!   server uses the TCP peer, which behind a proxy is the proxy itself.
 
-use qn_sync_server::{MemRepo, PgRepo, app};
+use std::net::SocketAddr;
+
+use qn_sync_server::{MemRepo, Options, PgRepo, app_with};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -18,21 +23,28 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let name = std::env::var("QN_SERVER_NAME").unwrap_or_else(|_| "quark-notes".into());
     let listener = tokio::net::TcpListener::bind(&bind).await?;
     tracing::info!("listening on {bind} as {name:?}");
+    let options = Options {
+        client_ip_header: std::env::var("QN_CLIENT_IP_HEADER").ok(),
+        ..Options::default()
+    };
     let router = match std::env::var("QN_DATABASE_URL") {
         Ok(url) => {
             let repo = PgRepo::connect(&url).await?;
             tracing::info!("storage: database");
-            app(repo, name)
+            app_with(repo, name, options)
         }
         Err(_) => {
             tracing::warn!("QN_DATABASE_URL not set: keeping data in memory only");
-            app(MemRepo::new(), name)
+            app_with(MemRepo::new(), name, options)
         }
     };
-    axum::serve(listener, router)
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
-        })
-        .await?;
+    axum::serve(
+        listener,
+        router.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(async {
+        let _ = tokio::signal::ctrl_c().await;
+    })
+    .await?;
     Ok(())
 }

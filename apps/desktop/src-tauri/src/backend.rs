@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use qn_core::{
-    CoreError, KdfParams, NoteContent, NoteKind, NoteSummary, SearchHit, TextEdit, Workspace,
+    CoreError, KdfParams, NoteContent, NoteKind, NoteSummary, SearchHit, TextEdit, WeakPassword,
+    Workspace,
 };
 use qn_engine_client::{
     EngineClient, EngineError, FunctionInfo, RenderRequest, Rendered, byte_to_utf16,
@@ -57,6 +58,11 @@ pub fn user_error(e: CoreError) -> String {
     match e {
         CoreError::WrongPassword => "Senha incorreta.".into(),
         CoreError::WrongRecoveryPhrase => "Essas palavras não abrem este cofre. Confira a ordem e a grafia.".into(),
+        CoreError::TooManyAttempts { seconds } => format!(
+            "Muitas tentativas erradas. Espere {} e tente de novo.",
+            wait_text(seconds)
+        ),
+        CoreError::WeakPassword(why) => weak_password_text(why).into(),
         CoreError::NoVault => "Ainda não há um cofre neste computador.".into(),
         CoreError::VaultExists => "Já existe um cofre neste computador.".into(),
         CoreError::StaleVault => {
@@ -68,6 +74,53 @@ pub fn user_error(e: CoreError) -> String {
             "Esta nota é somente leitura para você: o dono deu acesso de leitor, ou tirou seu acesso.".into()
         }
         other => format!("Erro interno: {other}"),
+    }
+}
+
+fn wait_text(seconds: u64) -> String {
+    if seconds < 60 {
+        format!("{seconds} s")
+    } else {
+        let min = seconds.div_ceil(60);
+        if min == 1 {
+            "1 minuto".into()
+        } else {
+            format!("{min} minutos")
+        }
+    }
+}
+
+pub fn weak_password_text(why: WeakPassword) -> &'static str {
+    match why {
+        WeakPassword::TooShort => {
+            "A senha precisa de pelo menos 12 caracteres. Uma frase longa é mais fácil de lembrar."
+        }
+        WeakPassword::TooLong => "A senha é longa demais.",
+        WeakPassword::OnlyDigits => "A senha não pode ter só números.",
+        WeakPassword::Guessable => {
+            "Essa senha é fácil de adivinhar. Junte quatro ou mais palavras que não formem uma frase conhecida."
+        }
+    }
+}
+
+/// The meter's view of a password: zxcvbn's score, whether it may be
+/// used and, when not, the sentence to show.
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct PasswordCheckDto {
+    pub score: u8,
+    pub ok: bool,
+    pub message: Option<String>,
+}
+
+pub fn password_check(password: &str) -> PasswordCheckDto {
+    let c = qn_core::check_password(password);
+    PasswordCheckDto {
+        score: c.score,
+        ok: c.ok,
+        message: c.problem.map(|p| match (p, c.hint) {
+            (WeakPassword::Guessable, Some(hint)) => format!("{hint} {}", weak_password_text(p)),
+            (p, _) => weak_password_text(p).to_owned(),
+        }),
     }
 }
 
@@ -176,9 +229,9 @@ impl Backend {
         *self.lock_ws() = None;
     }
 
-    pub fn change_password(&self, new_password: &str) -> CmdResult<()> {
+    pub fn change_password(&self, current_password: &str, new_password: &str) -> CmdResult<()> {
         let kdf = self.kdf;
-        self.with(|ws| ws.change_password(new_password, kdf))
+        self.with(|ws| ws.change_password(current_password, new_password, kdf))
     }
 
     pub fn fingerprint(&self) -> CmdResult<String> {

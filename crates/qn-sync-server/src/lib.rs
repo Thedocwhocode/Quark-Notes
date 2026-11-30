@@ -10,17 +10,22 @@
 
 mod conn;
 mod hub;
+mod limits;
 mod pg;
 mod repo;
 
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 
 use axum::Router;
-use axum::extract::State;
 use axum::extract::ws::WebSocketUpgrade;
-use axum::response::Response;
+use axum::extract::{ConnectInfo, FromRequestParts, State};
+use axum::http::StatusCode;
+use axum::http::request::Parts;
+use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 
+pub use limits::{Limits, Rate};
 pub use pg::PgRepo;
 pub use repo::{Access, Appended, DeviceId, MemRepo, Repo, RepoError, RepoResult, StoredEnvelope};
 
@@ -29,14 +34,42 @@ pub(crate) struct Shared<R: Repo> {
     pub hub: hub::Hub,
     /// Signed into every login, so a login for one server is useless on another.
     pub name: String,
+    pub limiter: limits::Limiter,
+    client_ip_header: Option<String>,
+}
+
+/// How the server is set up beyond its storage and name.
+#[derive(Clone, Debug, Default)]
+pub struct Options {
+    /// Per-address ceilings.
+    pub limits: Limits,
+    /// Header that carries the client's real address, set by the proxy in
+    /// front (`CF-Connecting-IP`, `X-Real-IP`). `None` = the TCP peer.
+    /// When set and missing from a request, the request is refused: the
+    /// limits would otherwise all fall on the proxy's address.
+    pub client_ip_header: Option<String>,
 }
 
 /// Builds the HTTP app: `GET /v1/sync` (WebSocket) and `GET /health`.
+///
+/// Serve it with `into_make_service_with_connect_info::<SocketAddr>()`
+/// (or set [`Options::client_ip_header`]): without a client address the
+/// sync route answers 403, because the limits need one.
 pub fn app<R: Repo>(repo: R, server_name: impl Into<String>) -> Router {
+    app_with(repo, server_name, Options::default())
+}
+
+/// [`app`] with explicit [`Options`].
+pub fn app_with<R: Repo>(repo: R, server_name: impl Into<String>, options: Options) -> Router {
     let shared = Arc::new(Shared {
         repo,
         hub: hub::Hub::default(),
         name: server_name.into(),
+        limiter: limits::Limiter::new(options.limits),
+        client_ip_header: options
+            .client_ip_header
+            .map(|h| h.trim().to_ascii_lowercase())
+            .filter(|h| !h.is_empty()),
     });
     Router::new()
         .route("/v1/sync", get(ws_handler::<R>))
@@ -44,11 +77,57 @@ pub fn app<R: Repo>(repo: R, server_name: impl Into<String>) -> Router {
         .with_state(shared)
 }
 
+/// The client's address, from the configured header or the TCP peer.
+/// `None` when it cannot be told.
+struct ClientIp(Option<IpAddr>);
+
+impl<R: Repo> FromRequestParts<Arc<Shared<R>>> for ClientIp {
+    type Rejection = std::convert::Infallible;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        shared: &Arc<Shared<R>>,
+    ) -> Result<Self, Self::Rejection> {
+        let ip = match &shared.client_ip_header {
+            Some(name) => parts
+                .headers
+                .get(name.as_str())
+                .and_then(|v| v.to_str().ok())
+                // X-Forwarded-For style lists: the client can write the
+                // first entries itself; only the last one, appended by the
+                // proxy we trust, is the address it actually saw.
+                .and_then(|v| v.rsplit(',').next())
+                .and_then(|v| v.trim().parse::<IpAddr>().ok()),
+            None => parts
+                .extensions
+                .get::<ConnectInfo<SocketAddr>>()
+                .map(|c| c.0.ip()),
+        };
+        Ok(ClientIp(ip))
+    }
+}
+
 async fn ws_handler<R: Repo>(
     State(shared): State<Arc<Shared<R>>>,
+    ClientIp(ip): ClientIp,
     ws: WebSocketUpgrade,
 ) -> Response {
+    // Fail closed: no address, no way to apply the limits.
+    let Some(ip) = ip else {
+        tracing::warn!("refused a connection without a client address");
+        return (StatusCode::FORBIDDEN, "client address unknown").into_response();
+    };
+    if shared.limiter.blocked(limits::Scope::FailedLogin, ip)
+        || !shared.limiter.hit(limits::Scope::Connection, ip)
+    {
+        tracing::warn!(%ip, "connection refused by rate limit");
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            "too many attempts, try again later",
+        )
+            .into_response();
+    }
     ws.max_message_size(qn_sync_proto::MAX_FRAME)
         .max_frame_size(qn_sync_proto::MAX_FRAME)
-        .on_upgrade(move |socket| conn::run(socket, shared))
+        .on_upgrade(move |socket| conn::run(socket, shared, ip))
 }

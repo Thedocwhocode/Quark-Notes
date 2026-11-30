@@ -18,6 +18,7 @@ import FolderOutlined from "@mui/icons-material/FolderOutlined";
 import FolderOpenOutlined from "@mui/icons-material/FolderOpenOutlined";
 import DeleteOutlined from "@mui/icons-material/DeleteOutlined";
 import Search from "@mui/icons-material/Search";
+import KeyOutlined from "@mui/icons-material/KeyOutlined";
 import LockOutlined from "@mui/icons-material/LockOutlined";
 import CreateNewFolderOutlined from "@mui/icons-material/CreateNewFolderOutlined";
 import ChevronRight from "@mui/icons-material/ChevronRight";
@@ -61,6 +62,7 @@ export interface SidebarProps {
   onRenameFolder: (f: Folder) => void;
   onDeleteFolder: (f: Folder) => void;
   onLock: () => void;
+  onChangePassword?: () => void;
   sync?: SyncInfo | null;
   inboxCount?: number;
   onSync?: () => void;
@@ -75,7 +77,7 @@ function SyncIcon({ info }: { info: SyncInfo | null | undefined }) {
   return <CloudOffOutlined sx={sx} color="warning" />;
 }
 
-export function Sidebar({ folders, place, onPlace, onNewFolder, onRenameFolder, onDeleteFolder, onLock, sync, inboxCount = 0, onSync, onInbox }: SidebarProps) {
+export function Sidebar({ folders, place, onPlace, onNewFolder, onRenameFolder, onDeleteFolder, onLock, onChangePassword, sync, inboxCount = 0, onSync, onInbox }: SidebarProps) {
   const tree = useMemo(() => buildTree(folders), [folders]);
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [menu, setMenu] = useState<{ el: HTMLElement; folder: Folder } | null>(null);
@@ -130,6 +132,13 @@ export function Sidebar({ folders, place, onPlace, onNewFolder, onRenameFolder, 
     <Box sx={{ height: "100%", display: "flex", flexDirection: "column", bgcolor: "var(--qn-sidebar)", borderRight: 1, borderColor: "divider" }}>
       <Box sx={{ display: "flex", alignItems: "center", px: 2, pt: 2, pb: 1 }}>
         <Typography sx={{ fontWeight: 750, letterSpacing: "-0.02em", flex: 1 }}>Quark Notes</Typography>
+        {onChangePassword && (
+          <Tooltip title="Trocar a senha">
+            <IconButton size="small" onClick={onChangePassword} aria-label="Trocar a senha">
+              <KeyOutlined fontSize="small" />
+            </IconButton>
+          </Tooltip>
+        )}
         <Tooltip title="Trancar o cofre">
           <IconButton size="small" onClick={onLock} aria-label="Trancar">
             <LockOutlined fontSize="small" />

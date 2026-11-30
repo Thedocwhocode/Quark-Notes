@@ -33,6 +33,7 @@ import { SyncDialog } from "../components/SyncDialog";
 import { ShareDialog } from "../components/ShareDialog";
 import { InboxDialog } from "../components/InboxDialog";
 import { TrustDialog } from "../components/TrustDialog";
+import { ChangePasswordDialog } from "../components/ChangePasswordDialog";
 
 const CanvasEditor = lazy(() =>
   import("../canvas/CanvasEditor").then((m) => ({ default: m.CanvasEditor })),
@@ -61,6 +62,8 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
   const [inboxOpen, setInboxOpen] = useState(false);
   const [sharing, setSharing] = useState<NoteSummary | null>(null);
   const [trustOpen, setTrustOpen] = useState(false);
+  const [passwordOpen, setPasswordOpen] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
   const [devices, setDevices] = useState<DeviceView[] | null>(null);
   // Notes this vault may only read (shared as reader, or access removed).
   const [readOnly, setReadOnly] = useState<Record<string, boolean>>({});
@@ -266,6 +269,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
           setDialog({ kind: "delete-folder", folder })
         }
         onLock={lock}
+        onChangePassword={() => setPasswordOpen(true)}
         sync={sync}
         inboxCount={shares.length}
         onSync={() => setSyncOpen(true)}
@@ -442,6 +446,23 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
           }
         }}
       />
+      <ChangePasswordDialog
+        open={passwordOpen}
+        onClose={() => setPasswordOpen(false)}
+        onChanged={() => {
+          setPasswordOpen(false);
+          setNotice("Senha trocada. As 24 palavras continuam as mesmas.");
+        }}
+      />
+      <Snackbar
+        open={!!notice}
+        autoHideDuration={5000}
+        onClose={() => setNotice(null)}
+      >
+        <Alert severity="success" variant="filled" onClose={() => setNotice(null)}>
+          {notice}
+        </Alert>
+      </Snackbar>
       <Snackbar
         open={!!error}
         autoHideDuration={6000}
