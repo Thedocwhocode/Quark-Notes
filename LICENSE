@@ -1,0 +1,8 @@
+Copyright (c) 2026 The Quark Notes authors. All rights reserved.
+
+This license covers every file in this repository EXCEPT the `engine/`
+directory, which is a separate program distributed under the GNU General
+Public License version 3 (see `engine/LICENSE`).
+
+The Quark Notes application communicates with the engine only as a separate
+process, through its documented stdin/stdout JSON protocol.
