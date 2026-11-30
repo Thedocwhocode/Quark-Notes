@@ -94,11 +94,7 @@ impl Workspace {
         if Self::exists(dir) {
             return Err(CoreError::VaultExists);
         }
-        if password.chars().count() < 8 {
-            return Err(CoreError::Invalid(
-                "the password needs at least 8 characters".into(),
-            ));
-        }
+        crate::password::require_strong(password)?;
         std::fs::create_dir_all(dir)?;
         let (header, mk, phrase) = Vault::create(password, kdf)?;
         write_header(dir, &header)?;
@@ -120,6 +116,7 @@ impl Workspace {
         if Self::exists(dir) {
             return Err(CoreError::VaultExists);
         }
+        crate::password::require_strong(password)?;
         let phrase = RecoveryPhrase::parse(phrase).map_err(|_| CoreError::WrongRecoveryPhrase)?;
         let mk = Vault::recover(&header, &phrase, 0).map_err(|e| match e {
             CryptoError::Decrypt => CoreError::WrongRecoveryPhrase,
@@ -128,29 +125,50 @@ impl Workspace {
         std::fs::create_dir_all(dir)?;
         write_header(dir, &header)?;
         let mut ws = Self::open(dir, header, mk)?;
-        ws.change_password(password, kdf)?;
+        ws.set_password(password, kdf)?;
         Ok(ws)
     }
 
+    /// Opens the vault. Wrong passwords count toward a wait (see
+    /// [`crate::wait_after`]); while it runs, every try fails with
+    /// [`CoreError::TooManyAttempts`] without deriving a key.
     pub fn unlock(dir: &Path, password: &str) -> Result<Self> {
         let header = read_header(dir)?;
-        let mk = Vault::unlock(&header, password, 0).map_err(|e| match e {
-            CryptoError::Decrypt => CoreError::WrongPassword,
-            other => other.into(),
-        })?;
+        let _turn = crate::guard::turn();
+        crate::guard::check(dir)?;
+        let mk = match Vault::unlock(&header, password, 0) {
+            Ok(mk) => mk,
+            Err(CryptoError::Decrypt) => {
+                crate::guard::failed(dir);
+                return Err(CoreError::WrongPassword);
+            }
+            Err(other) => return Err(other.into()),
+        };
+        crate::guard::succeeded(dir);
         Self::open(dir, header, mk)
     }
 
     /// Opens the vault with the recovery phrase and sets a new password.
+    /// Wrong phrases count toward the same wait as wrong passwords.
     pub fn recover(dir: &Path, phrase: &str, new_password: &str, kdf: KdfParams) -> Result<Self> {
         let header = read_header(dir)?;
+        crate::password::require_strong(new_password)?;
+        // A phrase that does not parse (a typo, a word off the list) tells
+        // nothing about the vault, so it does not count as a guess.
         let phrase = RecoveryPhrase::parse(phrase).map_err(|_| CoreError::WrongRecoveryPhrase)?;
-        let mk = Vault::recover(&header, &phrase, 0).map_err(|e| match e {
-            CryptoError::Decrypt => CoreError::WrongRecoveryPhrase,
-            other => other.into(),
-        })?;
+        let _turn = crate::guard::turn();
+        crate::guard::check(dir)?;
+        let mk = match Vault::recover(&header, &phrase, 0) {
+            Ok(mk) => mk,
+            Err(CryptoError::Decrypt) => {
+                crate::guard::failed(dir);
+                return Err(CoreError::WrongRecoveryPhrase);
+            }
+            Err(other) => return Err(other.into()),
+        };
+        crate::guard::succeeded(dir);
         let mut ws = Self::open(dir, header, mk)?;
-        ws.change_password(new_password, kdf)?;
+        ws.set_password(new_password, kdf)?;
         Ok(ws)
     }
 
@@ -209,12 +227,34 @@ impl Workspace {
         Ok(ws)
     }
 
-    pub fn change_password(&mut self, new_password: &str, kdf: KdfParams) -> Result<()> {
-        if new_password.chars().count() < 8 {
-            return Err(CoreError::Invalid(
-                "the password needs at least 8 characters".into(),
-            ));
+    /// Changes the password. The current one is asked again even though the
+    /// vault is open: someone at a computer left unlocked must not be able
+    /// to lock its owner out (ASVS 2.1.6). Wrong answers count toward the
+    /// same wait as at the door.
+    pub fn change_password(
+        &mut self,
+        current_password: &str,
+        new_password: &str,
+        kdf: KdfParams,
+    ) -> Result<()> {
+        crate::password::require_strong(new_password)?;
+        let _turn = crate::guard::turn();
+        crate::guard::check(&self.dir)?;
+        match Vault::unlock(&self.header, current_password, 0) {
+            Ok(_) => crate::guard::succeeded(&self.dir),
+            Err(CryptoError::Decrypt) => {
+                crate::guard::failed(&self.dir);
+                return Err(CoreError::WrongPassword);
+            }
+            Err(other) => return Err(other.into()),
         }
+        self.set_password(new_password, kdf)
+    }
+
+    /// Sets the password without asking for the current one: for recover
+    /// and link, where the phrase already proved who is here.
+    fn set_password(&mut self, new_password: &str, kdf: KdfParams) -> Result<()> {
+        crate::password::require_strong(new_password)?;
         let next = Vault::change_password(&self.header, &self.mk, new_password, kdf)?;
         write_header(&self.dir, &next)?;
         self.store

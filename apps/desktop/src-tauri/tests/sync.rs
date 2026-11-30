@@ -16,9 +16,13 @@ async fn serve() -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move {
-        axum::serve(listener, app(MemRepo::default(), "desktop"))
-            .await
-            .unwrap();
+        axum::serve(
+            listener,
+            app(MemRepo::default(), "desktop")
+                .into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        )
+        .await
+        .unwrap();
     });
     format!("ws://{addr}/v1/sync")
 }
@@ -79,7 +83,7 @@ async fn until(what: &str, f: impl Fn() -> bool) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn sync_starts_off_and_sharing_needs_it() {
     let a = pc();
-    a.b.create("senha bem longa").unwrap();
+    a.b.create("pão de queijo às três da tarde").unwrap();
     let info = a.b.sync_info().unwrap();
     assert!(!info.enabled);
     assert_eq!(info.state, "off");
@@ -100,7 +104,7 @@ async fn sync_starts_off_and_sharing_needs_it() {
 async fn a_second_computer_links_and_follows_edits() {
     let url = serve().await;
     let a = pc();
-    let words = a.b.create("senha bem longa").unwrap();
+    let words = a.b.create("pão de queijo às três da tarde").unwrap();
     let n = a.b.create_note(None, "doc").unwrap();
     a.b.set_note_text(&n.id, "# Olá\n\nescrito no A").unwrap();
 
@@ -112,7 +116,7 @@ async fn a_second_computer_links_and_follows_edits() {
 
     // The second computer brings the vault in with the 24 words.
     let b = pc();
-    b.b.link_device(&url, &words.join(" "), "outra senha boa")
+    b.b.link_device(&url, &words.join(" "), "cavalo correto bateria grampo")
         .await
         .unwrap();
     assert_eq!(b.b.status(), "unlocked");
@@ -146,7 +150,7 @@ async fn a_second_computer_links_and_follows_edits() {
     // Locking stops sync; unlocking with B's own password starts it again.
     b.b.lock();
     assert!(b.b.sync_info().is_err());
-    b.b.unlock("outra senha boa").unwrap();
+    b.b.unlock("cavalo correto bateria grampo").unwrap();
     until("B online again", || b.state() == "online").await;
 
     let off = a.b.sync_disable().unwrap();
@@ -158,8 +162,8 @@ async fn a_second_computer_links_and_follows_edits() {
 async fn sharing_a_note_between_two_people() {
     let url = serve().await;
     let (ana, bia) = (pc(), pc());
-    ana.b.create("senha bem longa").unwrap();
-    bia.b.create("outra senha boa").unwrap();
+    ana.b.create("pão de queijo às três da tarde").unwrap();
+    bia.b.create("cavalo correto bateria grampo").unwrap();
     ana.b.sync_enable(&url).unwrap();
     bia.b.sync_enable(&url).unwrap();
     until("both online", || {
@@ -218,17 +222,25 @@ async fn sharing_a_note_between_two_people() {
 async fn linking_explains_what_went_wrong() {
     let url = serve().await;
     let other = pc();
-    let words = other.b.create("senha bem longa").unwrap().join(" ");
+    let words = other
+        .b
+        .create("pão de queijo às três da tarde")
+        .unwrap()
+        .join(" ");
 
     let b = pc();
     let err =
-        b.b.link_device("http://exemplo.com", &words, "outra senha boa")
-            .await
-            .unwrap_err();
+        b.b.link_device(
+            "http://exemplo.com",
+            &words,
+            "cavalo correto bateria grampo",
+        )
+        .await
+        .unwrap_err();
     assert!(err.contains("wss://"), "{err}");
     // A vault that never synced is not on the server.
     let err =
-        b.b.link_device(&url, &words, "outra senha boa")
+        b.b.link_device(&url, &words, "cavalo correto bateria grampo")
             .await
             .unwrap_err();
     assert!(err.contains("não conhece"), "{err}");
@@ -239,7 +251,10 @@ async fn linking_explains_what_went_wrong() {
 async fn switching_servers_and_refusing_open_addresses() {
     let (one, two) = (serve().await, serve().await);
     let a = pc();
-    let words = a.b.create("senha bem longa").unwrap().join(" ");
+    let words =
+        a.b.create("pão de queijo às três da tarde")
+            .unwrap()
+            .join(" ");
 
     // Plain ws:// to a public host would send the vault's traffic unprotected.
     let err = a.b.sync_enable("ws://exemplo.com/v1/sync").unwrap_err();
@@ -261,7 +276,7 @@ async fn switching_servers_and_refusing_open_addresses() {
 
     // The second server now has the whole vault: a new device links there.
     let b = pc();
-    b.b.link_device(&two, &words, "outra senha boa")
+    b.b.link_device(&two, &words, "cavalo correto bateria grampo")
         .await
         .unwrap();
     until("the note on the new device", || {
@@ -272,7 +287,7 @@ async fn switching_servers_and_refusing_open_addresses() {
     .await;
     // And a computer that already has a vault cannot link over it.
     let err =
-        b.b.link_device(&two, &words, "outra senha boa")
+        b.b.link_device(&two, &words, "cavalo correto bateria grampo")
             .await
             .unwrap_err();
     assert!(err.contains("já tem um cofre"), "{err}");
@@ -282,8 +297,8 @@ async fn switching_servers_and_refusing_open_addresses() {
 async fn a_reader_sees_but_cannot_edit_and_contacts_can_be_verified() {
     let url = serve().await;
     let (ana, bia) = (pc(), pc());
-    ana.b.create("senha bem longa").unwrap();
-    bia.b.create("outra senha boa").unwrap();
+    ana.b.create("pão de queijo às três da tarde").unwrap();
+    bia.b.create("cavalo correto bateria grampo").unwrap();
     ana.b.sync_enable(&url).unwrap();
     bia.b.sync_enable(&url).unwrap();
     until("both online", || {

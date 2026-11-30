@@ -59,7 +59,7 @@ e sincronizados por um servidor local.
 | | |
 |:---:|:---:|
 | ![Desbloqueio do cofre](docs/screenshots/01-desbloqueio.png) | ![Prévia tipográfica](docs/screenshots/03-previa.png) |
-| **Desbloqueio.** A senha deriva a chave do cofre com Argon2id; nada fica em claro no disco. | **Prévia.** O motor Quarkdown renderiza caixas, colunas, tabela, fórmula e laço. |
+| **Desbloqueio.** A senha deriva a chave do cofre com Argon2id; nada fica em claro no disco. O olho mostra a senha digitada. | **Prévia.** O motor Quarkdown renderiza caixas, colunas, tabela, fórmula e laço. |
 | ![Quadro infinito](docs/screenshots/04-quadro-branco.png) | ![Compartilhar uma nota](docs/screenshots/05-compartilhar.png) |
 | **Quadro infinito.** Formas, setas e texto, com desfazer e refazer. | **Compartilhar.** Cada pessoa recebe um papel (leitor ou editor) e um nome que só você vê. |
 | ![Sincronização](docs/screenshots/06-sincronizacao.png) | ![Contatos verificados](docs/screenshots/07-contatos.png) |
@@ -122,6 +122,25 @@ A analogia é a de um prédio com chaveiro mestre:
 O que o servidor vê: identificadores aleatórios, tamanhos e horários. O que ele
 nunca vê: títulos, textos, desenhos, nomes de contatos ou chaves.
 
+**As portas do cofre** seguem o mesmo padrão de entrada do MedGap e do Vaga Zero
+(OWASP ASVS), adaptado a um app sem contas por e-mail:
+
+- **Senha nova** precisa de 12 caracteres e de não ser adivinhável (zxcvbn, offline,
+  nota 3 de 4). O medidor da tela e a regra que recusa a senha são o mesmo código Rust.
+- **Erros seguidos** na senha ou nas 24 palavras: 5 tentativas livres, depois uma espera
+  que dobra (30 s até 15 min) e sobrevive a reiniciar o app.
+- **Trocar a senha** pede a atual antes.
+- **No servidor**, que não recebe senha nenhuma, há tetos por endereço para conexões,
+  logins com assinatura falsa, contas novas e buscas de vínculo. Atrás de um proxy,
+  `QN_CLIENT_IP_HEADER` diz de qual cabeçalho ler o endereço real.
+
+| | |
+|:---:|:---:|
+| ![Senha fraca recusada](docs/screenshots/11-senha-fraca.png) | ![Senha boa aceita](docs/screenshots/12-senha-boa.png) |
+| **Senha fraca.** O medidor fica vermelho e a tela explica por quê; o botão não libera. | **Senha boa.** Uma frase de palavras ao acaso passa, e o botão libera. |
+| ![Trocar a senha](docs/screenshots/13-trocar-senha.png) | ![Espera depois de erros](docs/screenshots/14-espera-apos-erros.png) |
+| **Trocar a senha.** Pede a senha atual; as 24 palavras continuam as mesmas. | **Erros seguidos.** Depois de cinco, o cofre pede uma espera antes da próxima tentativa. |
+
 ## Sincronização e compartilhamento
 
 ![Sincronização](docs/diagrams/sincronizacao.png)
@@ -168,6 +187,38 @@ Ficaram para uma próxima versão, de propósito:
 Um registro curto do que foi corrigido ou ajustado depois de cada versão, para
 quem precisa saber o que mudou sem ler os pull requests. Cada correção tem um
 teste que falha sem ela.
+
+### v0.2.3: plugin de segurança e capturas da entrada
+
+**Ajustes**
+
+- Três verificações de segurança como ganchos do git, cada uma num contêiner com versão fixa: TruffleHog procura segredos no commit, Semgrep procura código perigoso e Trivy procura dependências com falha conhecida no push. Detalhes em [Verificação de segurança](#verificação-de-segurança).
+- README com capturas reais das telas novas de entrada: senha fraca, senha boa, troca de senha e espera depois de erros.
+
+**Bugs**
+
+- O medidor de força da senha subia por cima da dica quando ela ocupava três linhas. Agora fica logo abaixo da dica.
+- O login da v0.2.2 tinha sido mesclado na branch das correções, e não na `main`. Este PR o leva para a `main`.
+- Uma senha fraca escrita com letras de largura total (como ｐａｓｓｗｏｒｄ) passava na nota de força, mas virava a senha comum na hora de abrir o cofre. Agora a nota é dada à senha já normalizada (NFKC), igual à que deriva a chave.
+- Se o relógio do computador voltasse no tempo durante a espera, a espera recomeçava do zero e podia durar mais que o devido. Agora conta a partir da nova hora sem passar do tempo restante.
+- Duas tentativas erradas ao mesmo tempo podiam contar como uma só. Agora entram na fila e todas contam.
+- No servidor, uma enxurrada de endereços novos fazia o limitador varrer a tabela inteira a cada conexão. Agora varre no máximo uma vez a cada 10 segundos.
+- Se o app não conseguisse avaliar a senha, a tela a dava como boa. Agora mostra que não conseguiu, mantém o botão travado e tenta de novo sozinha.
+- A tela guardava uma cópia da senha depois de o campo ser apagado. Agora descarta.
+
+### v0.2.2: entrada robusta no cofre
+
+**Ajustes**
+
+- Senha nova com pelo menos 12 caracteres e força mínima 3 de 4 (zxcvbn), com medidor na tela que usa a mesma regra do Rust.
+- Botão de mostrar e esconder a senha, e preenchimento automático correto (senha nova ou atual) para gerenciadores de senha.
+- Depois de 5 erros na senha ou nas 24 palavras, uma espera que dobra de 30 s até 15 min e sobrevive a reiniciar o app.
+- Trocar a senha pelo menu lateral, pedindo a atual; as 24 palavras continuam as mesmas.
+- No servidor, tetos por endereço para conexões, logins com assinatura falsa, contas novas e buscas de vínculo.
+
+**Bugs**
+
+- Um aviso do clippy em um teste do núcleo quebrava o portão local.
 
 ### v0.2.1: correções da revisão do PR #2
 

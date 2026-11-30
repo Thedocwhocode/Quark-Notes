@@ -22,17 +22,17 @@ fn vault_lifecycle_and_user_facing_errors() {
     assert!(
         b.create("curta")
             .unwrap_err()
-            .starts_with("Entrada inválida")
+            .starts_with("A senha precisa de pelo menos 12 caracteres")
     );
 
-    let words = b.create("senha bem longa").unwrap();
+    let words = b.create("pão de queijo às três da tarde").unwrap();
     assert_eq!(words.len(), 24);
     assert_eq!(b.status(), "unlocked");
 
     b.lock();
     assert_eq!(b.status(), "locked");
     assert_eq!(b.unlock("errada demais").unwrap_err(), "Senha incorreta.");
-    b.unlock("senha bem longa").unwrap();
+    b.unlock("pão de queijo às três da tarde").unwrap();
 
     b.lock();
     // Swap the first word with a different one (a phrase can repeat a
@@ -41,20 +41,21 @@ fn vault_lifecycle_and_user_facing_errors() {
     let other = (1..wrong.len()).find(|&i| wrong[i] != wrong[0]).unwrap();
     wrong.swap(0, other);
     assert!(
-        b.recover(&wrong.join(" "), "outra senha boa")
+        b.recover(&wrong.join(" "), "cavalo correto bateria grampo")
             .unwrap_err()
             .contains("não abrem")
     );
-    b.recover(&words.join(" "), "outra senha boa").unwrap();
+    b.recover(&words.join(" "), "cavalo correto bateria grampo")
+        .unwrap();
     b.lock();
-    b.unlock("outra senha boa").unwrap();
+    b.unlock("cavalo correto bateria grampo").unwrap();
 }
 
 #[test]
 fn notes_folders_search_and_render() {
     let tmp = tempfile::tempdir().unwrap();
     let b = backend(tmp.path());
-    b.create("senha bem longa").unwrap();
+    b.create("pão de queijo às três da tarde").unwrap();
 
     let f = b.create_folder("Estudos", None).unwrap();
     let n = b.create_note(Some(&f.id), "doc").unwrap();
@@ -99,7 +100,7 @@ fn notes_folders_search_and_render() {
 fn canvas_elements_round_trip() {
     let tmp = tempfile::tempdir().unwrap();
     let b = backend(tmp.path());
-    b.create("senha bem longa").unwrap();
+    b.create("pão de queijo às três da tarde").unwrap();
     let n = b.create_note(None, "canvas").unwrap();
     b.canvas_put(&n.id, "e1", r#"{"type":"rect","x":1}"#)
         .unwrap();
@@ -115,7 +116,7 @@ fn canvas_elements_round_trip() {
 fn an_edit_made_on_an_older_text_lands_where_the_user_typed_it() {
     let tmp = tempfile::tempdir().unwrap();
     let b = backend(tmp.path());
-    b.create("senha bem longa").unwrap();
+    b.create("pão de queijo às três da tarde").unwrap();
     let n = b.create_note(None, "doc").unwrap();
     b.set_note_text(&n.id, "abc def").unwrap();
     let seen = b.read_note(&n.id).unwrap().version;
@@ -147,6 +148,46 @@ fn an_edit_made_on_an_older_text_lands_where_the_user_typed_it() {
 #[test]
 fn secrets_from_the_window_arrive_as_plain_strings() {
     let s: quark_notes_desktop::backend::Secret =
-        serde_json::from_str("\"senha bem longa\"").unwrap();
-    assert_eq!(s.expose(), "senha bem longa");
+        serde_json::from_str("\"pão de queijo às três da tarde\"").unwrap();
+    assert_eq!(s.expose(), "pão de queijo às três da tarde");
+}
+
+#[test]
+fn password_change_asks_for_the_current_one_and_wrong_tries_wait() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    b.create("pão de queijo às três da tarde").unwrap();
+    assert_eq!(
+        b.change_password("não é esta", "cavalo correto bateria grampo")
+            .unwrap_err(),
+        "Senha incorreta."
+    );
+    assert!(
+        b.change_password("pão de queijo às três da tarde", "qwertyuiop12")
+            .unwrap_err()
+            .contains("fácil de adivinhar")
+    );
+    b.change_password(
+        "pão de queijo às três da tarde",
+        "cavalo correto bateria grampo",
+    )
+    .unwrap();
+    b.lock();
+    for _ in 0..qn_core::FREE_ATTEMPTS {
+        assert_eq!(b.unlock("errada demais").unwrap_err(), "Senha incorreta.");
+    }
+    let wait = b.unlock("cavalo correto bateria grampo").unwrap_err();
+    assert!(
+        wait.starts_with("Muitas tentativas erradas. Espere"),
+        "{wait}"
+    );
+}
+
+#[test]
+fn the_meter_and_the_rule_agree() {
+    let weak = quark_notes_desktop::backend::password_check("senhasenha12");
+    assert!(!weak.ok);
+    assert!(weak.message.is_some());
+    let strong = quark_notes_desktop::backend::password_check("cavalo correto bateria grampo");
+    assert!(strong.ok && strong.message.is_none() && strong.score >= 3);
 }

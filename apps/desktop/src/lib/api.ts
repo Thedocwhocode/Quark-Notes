@@ -19,6 +19,7 @@ import type {
   SearchHit,
   SyncEvent,
   SyncInfo,
+  PasswordCheck,
   TextEdit,
   VaultStatus,
 } from "./types";
@@ -31,8 +32,11 @@ export const api = {
   vaultRecover: (phrase: string, newPassword: string) =>
     invoke<void>("vault_recover", { phrase, newPassword }),
   vaultLock: () => invoke<void>("vault_lock"),
-  changePassword: (newPassword: string) =>
-    invoke<void>("change_password", { newPassword }),
+  changePassword: (currentPassword: string, newPassword: string) =>
+    invoke<void>("change_password", { currentPassword, newPassword }),
+  /** Grades a candidate password with the same rule Rust applies on save. */
+  passwordCheck: (password: string) =>
+    invoke<PasswordCheck>("password_check", { password }),
   fingerprint: () => invoke<string>("identity_fingerprint"),
 
   folders: () => invoke<Folder[]>("folders_list"),

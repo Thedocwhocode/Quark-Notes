@@ -11,16 +11,20 @@ use qn_sync_client::{Event, Host, Status, SyncClient, fetch_header};
 use qn_sync_server::{MemRepo, app};
 
 const FAST: KdfParams = KdfParams::insecure_fast();
-const PW: &str = "senha-teste-123";
+const PW: &str = "pão de queijo às três da tarde";
 const WAIT: Duration = Duration::from_secs(15);
 
 async fn serve() -> SocketAddr {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move {
-        axum::serve(listener, app(MemRepo::default(), "e2e"))
-            .await
-            .unwrap();
+        axum::serve(
+            listener,
+            app(MemRepo::default(), "e2e")
+                .into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        )
+        .await
+        .unwrap();
     });
     addr
 }
@@ -78,7 +82,14 @@ impl Dev {
             .expect("the first device uploads its header on login");
         let header = Workspace::open_linked_header(phrase, &blob).unwrap();
         let dir = tempfile::tempdir().unwrap();
-        let ws = Workspace::link(dir.path(), header, phrase, "outra-senha-456", FAST).unwrap();
+        let ws = Workspace::link(
+            dir.path(),
+            header,
+            phrase,
+            "cavalo correto bateria grampo",
+            FAST,
+        )
+        .unwrap();
         Self::new(ws, dir)
     }
 
