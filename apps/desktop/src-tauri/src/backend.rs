@@ -11,7 +11,7 @@ use qn_core::{
 use qn_engine_client::{
     EngineClient, EngineError, FunctionInfo, RenderRequest, Rendered, byte_to_utf16,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 pub type CmdResult<T> = Result<T, String>;
 
@@ -34,7 +34,7 @@ impl From<qn_core::Folder> for FolderDto {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CanvasElement {
     pub id: String,
     pub json: String,
@@ -229,6 +229,16 @@ impl Backend {
 
     pub fn canvas_remove(&self, id: &str, element_id: &str) -> CmdResult<NoteSummary> {
         self.with(|ws| ws.canvas_remove(id, element_id))
+    }
+
+    pub fn canvas_apply(
+        &self,
+        id: &str,
+        puts: Vec<CanvasElement>,
+        removes: Vec<String>,
+    ) -> CmdResult<NoteSummary> {
+        let puts: Vec<(String, String)> = puts.into_iter().map(|e| (e.id, e.json)).collect();
+        self.with(|ws| ws.canvas_apply(id, &puts, &removes))
     }
 
     pub fn functions(&self) -> CmdResult<Vec<FunctionInfo>> {

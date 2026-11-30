@@ -53,6 +53,8 @@ export const api = {
     invoke<NoteSummary>("canvas_put", { id, elementId, json }),
   canvasRemove: (id: string, elementId: string) =>
     invoke<NoteSummary>("canvas_remove", { id, elementId }),
+  canvasApply: (id: string, puts: CanvasElement[], removes: string[]) =>
+    invoke<NoteSummary>("canvas_apply", { id, puts, removes }),
 
   functions: () => invoke<FunctionInfo[]>("engine_functions"),
   render: (source: string, doctype?: string) => invoke<Rendered>("engine_render", { source, doctype }),

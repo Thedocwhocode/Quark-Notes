@@ -101,6 +101,24 @@ impl NoteDoc {
         self.finish(&before)
     }
 
+    /// Several element writes as one change (one undo step for peers, one
+    /// stored update).
+    pub fn canvas_apply(
+        &self,
+        puts: &[(String, String)],
+        removes: &[String],
+    ) -> Result<Option<Vec<u8>>> {
+        let before = self.version();
+        let map = self.doc.get_map("elements");
+        for (id, json) in puts {
+            map.insert(id, json.as_str()).map_err(crdt)?;
+        }
+        for id in removes {
+            map.delete(id).map_err(crdt)?;
+        }
+        self.finish(&before)
+    }
+
     /// Canvas elements as `(id, json)`, sorted by id for stable output.
     pub fn canvas_elements(&self) -> Vec<(String, String)> {
         let mut out = Vec::new();

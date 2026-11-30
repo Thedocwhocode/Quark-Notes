@@ -154,6 +154,30 @@ fn canvas_notes_store_elements() {
 }
 
 #[test]
+fn canvas_batches_are_one_change_and_reject_bad_json() {
+    let (_d, mut ws) = fresh();
+    let id = ws.create_note(None, NoteKind::Canvas).unwrap().id;
+    let puts = vec![
+        (
+            "a".to_owned(),
+            r#"{"type":"text","text":"Mapa"}"#.to_owned(),
+        ),
+        ("b".to_owned(), r#"{"type":"ellipse"}"#.to_owned()),
+    ];
+    let s = ws.canvas_apply(&id, &puts, &[]).unwrap();
+    assert_eq!(s.title, "Mapa");
+    ws.canvas_apply(&id, &[], &["b".to_owned()]).unwrap();
+    assert_eq!(ws.canvas_elements(&id).unwrap().len(), 1);
+    let bad = vec![("c".to_owned(), "{nope".to_owned())];
+    assert!(ws.canvas_apply(&id, &bad, &["a".to_owned()]).is_err());
+    assert_eq!(
+        ws.canvas_elements(&id).unwrap().len(),
+        1,
+        "a failed batch changes nothing"
+    );
+}
+
+#[test]
 fn recovery_resets_the_password() {
     let dir = tempfile::tempdir().unwrap();
     let (mut ws, phrase) = Workspace::create(dir.path(), PW, FAST).unwrap();

@@ -10,7 +10,7 @@ dist/
 apps/desktop/src-tauri/binaries/qd-engine-*
 apps/desktop/src-tauri/gen/
 crates/qn-canvas/pkg/
-apps/desktop/public/canvas/
+apps/desktop/src/canvas/pkg/
 coverage/
 fuzz/artifacts/
 fuzz/corpus/

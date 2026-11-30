@@ -24,11 +24,18 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+          targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: |
             engine
             .
+      - name: wasm-bindgen CLI (same version as the crate)
+        run: |
+          want=$(grep -E '^wasm-bindgen *=' crates/qn-canvas/Cargo.toml | sed -E 's/.*"=?([0-9.]+)".*/\1/')
+          if [ "$(wasm-bindgen --version 2>/dev/null | awk '{print $2}')" != "$want" ]; then
+            cargo install wasm-bindgen-cli --version "$want" --locked
+          fi
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v6
         with:

@@ -333,6 +333,19 @@ impl Workspace {
         self.after_change(id, update)
     }
 
+    pub fn canvas_apply(
+        &mut self,
+        id: &str,
+        puts: &[(String, String)],
+        removes: &[String],
+    ) -> Result<NoteSummary> {
+        for (_, json) in puts {
+            serde_json::from_str::<serde_json::Value>(json)?;
+        }
+        let update = self.doc(id)?.canvas_apply(puts, removes)?;
+        self.after_change(id, update)
+    }
+
     /// Merges an update received from sync or a collaborator.
     pub fn import_update(&mut self, id: &str, update: &[u8]) -> Result<NoteSummary> {
         self.doc(id)?.import(update)?;

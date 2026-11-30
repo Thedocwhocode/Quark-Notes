@@ -141,6 +141,15 @@ async fn canvas_remove(b: B<'_>, id: String, element_id: String) -> CmdResult<No
     blocking(&b, move |b| b.canvas_remove(&id, &element_id)).await
 }
 #[tauri::command]
+async fn canvas_apply(
+    b: B<'_>,
+    id: String,
+    puts: Vec<CanvasElement>,
+    removes: Vec<String>,
+) -> CmdResult<NoteSummary> {
+    blocking(&b, move |b| b.canvas_apply(&id, puts, removes)).await
+}
+#[tauri::command]
 async fn engine_functions(b: B<'_>) -> CmdResult<Vec<FunctionInfo>> {
     blocking(&b, |b| b.functions()).await
 }
@@ -190,6 +199,7 @@ pub fn run() {
             canvas_elements,
             canvas_put,
             canvas_remove,
+            canvas_apply,
             engine_functions,
             engine_render,
         ])

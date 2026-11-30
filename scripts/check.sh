@@ -44,7 +44,14 @@ if [ -f Cargo.toml ]; then
   rust_gate .
 fi
 
-# 5. Frontend (pnpm workspace).
+# 5. Canvas em WebAssembly, que o frontend empacota de src/canvas/pkg.
+if [ -d crates/qn-canvas ]; then
+  step "Canvas (WebAssembly)"
+  cargo clippy -p qn-canvas --target wasm32-unknown-unknown --locked -- -D warnings
+  ./scripts/build-canvas.sh release
+fi
+
+# 6. Frontend (pnpm workspace).
 if [ -f pnpm-workspace.yaml ]; then
   step "Frontend"
   pnpm install --frozen-lockfile
