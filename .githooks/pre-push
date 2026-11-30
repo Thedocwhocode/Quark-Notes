@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Código, dependências e configuração antes de subir. Ativado por
+# scripts/seguranca/ativar.sh. Para um push de emergência:
+#   QN_SEGURANCA=pular git push
+exec "$(git rev-parse --show-toplevel)/scripts/seguranca/rapido.sh"

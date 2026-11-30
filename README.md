@@ -27,6 +27,7 @@ com quem quiser, sem que o servidor consiga ler uma única linha.
 - [Quark Notes vs. outros apps](#quark-notes-vs-outros-apps)
 - [Próximos passos](#próximos-passos)
 - [Como rodar](#como-rodar)
+- [Verificação de segurança](#verificação-de-segurança)
 - [Estrutura do repositório](#estrutura-do-repositório)
 - [Licenças](#licenças)
 
@@ -310,6 +311,40 @@ Ele roda formatação, clippy com `-D warnings` e testes dos dois workspaces Rus
 (cerca de 180 testes), confere o catálogo do motor contra o frontend, compila o
 quadro em WASM e roda typecheck, lint e os 144 testes do frontend. A CI roda o
 mesmo portão e testa o servidor contra Postgres e pgrust.
+
+## Verificação de segurança
+
+Três scanners rodam como ganchos do git, cada um num contêiner com versão fixada
+por digest (`scripts/seguranca/versoes.env`), nunca `latest`. Pense neles como três
+porteiros: um revista o que entra no histórico, os outros dois revistam o que sobe.
+
+| Quando | Ferramenta | O que procura |
+|---|---|---|
+| `git commit` | TruffleHog | chaves, tokens e senhas no que está no stage (sem rede, sem testar a credencial achada) |
+| `git push` | Semgrep | padrões perigosos no código novo em relação à `main`: regras do registro para Rust, TypeScript e React, mais as do projeto em `scripts/seguranca/semgrep-local.yml` |
+| `git push` | Trivy | dependências com falha conhecida (alta ou crítica, com correção disponível) em `Cargo.lock` e `pnpm-lock.yaml`, e configuração insegura |
+
+Os três são estáticos: leem só os arquivos deste repositório e nunca acessam um
+endereço publicado. Não aponte nenhum deles para produção.
+
+Precisa do Docker (ou `QN_CONTAINER=podman`). Para ligar neste clone:
+
+```bash
+./scripts/seguranca/ativar.sh
+```
+
+Sem o Docker rodando, o gancho falha em vez de passar calado. Para um push de
+emergência, `QN_SEGURANCA=pular git push` (o aviso aparece na tela). Varreduras
+completas, à mão:
+
+```bash
+./scripts/seguranca/rapido.sh --tudo          # Semgrep e Trivy no repositório inteiro
+./scripts/seguranca/segredos.sh --historico   # TruffleHog em todo o histórico
+```
+
+Os relatórios (SARIF do Semgrep, JSON do Trivy) ficam em `relatorios/seguranca/`,
+fora do git. Exceções do Trivy vão em `.trivyignore.yaml`, sempre com motivo e data
+de validade; um falso positivo do Semgrep se cala com `// nosemgrep: <id>` e o motivo.
 
 ## Estrutura do repositório
 

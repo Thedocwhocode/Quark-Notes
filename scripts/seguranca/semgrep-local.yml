@@ -1,0 +1,61 @@
+# Regras do próprio Quark Notes, além das do registro (p/rust, p/typescript,
+# p/react). Um falso positivo se cala com "// nosemgrep: <id>" e o motivo.
+rules:
+  - id: qn-segredo-em-log
+    languages: [rust]
+    severity: ERROR
+    message: >-
+      Um segredo exposto (.expose()) está indo para um log ou para a tela.
+      Senha, frase de recuperação e chaves nunca saem da memória do processo.
+    # O Semgrep não casa padrões dentro de macros nem aceita metavariável
+    # no nome delas: por isso a lista explícita e a expressão regular.
+    patterns:
+      - pattern-either:
+          - pattern-inside: println!(...)
+          - pattern-inside: eprintln!(...)
+          - pattern-inside: print!(...)
+          - pattern-inside: eprint!(...)
+          - pattern-inside: dbg!(...)
+          - pattern-inside: panic!(...)
+          - pattern-inside: trace!(...)
+          - pattern-inside: tracing::trace!(...)
+          - pattern-inside: log::trace!(...)
+          - pattern-inside: debug!(...)
+          - pattern-inside: tracing::debug!(...)
+          - pattern-inside: log::debug!(...)
+          - pattern-inside: info!(...)
+          - pattern-inside: tracing::info!(...)
+          - pattern-inside: log::info!(...)
+          - pattern-inside: warn!(...)
+          - pattern-inside: tracing::warn!(...)
+          - pattern-inside: log::warn!(...)
+          - pattern-inside: error!(...)
+          - pattern-inside: tracing::error!(...)
+          - pattern-inside: log::error!(...)
+      - pattern-regex: \.expose\(\)
+
+  - id: qn-tls-desligado
+    languages: [rust]
+    severity: ERROR
+    message: >-
+      Verificação de certificado desligada. A sincronização depende do TLS
+      para saber com quem fala; nem em teste isso deve ir para o código.
+    pattern-either:
+      - pattern: $B.danger_accept_invalid_certs(true)
+      - pattern: $B.danger_accept_invalid_hostnames(true)
+      - pattern: $B.dangerous().set_certificate_verifier(...)
+
+  - id: qn-webview-guarda-dados
+    languages: [typescript, javascript]
+    severity: ERROR
+    paths:
+      include: ["apps/desktop/src/**"]
+      exclude: ["**/*.test.ts", "**/*.test.tsx"]
+    message: >-
+      O web view não guarda nada: o que é do usuário mora no cofre, no Rust,
+      cifrado. Armazenamento do navegador fica em texto puro no disco.
+    pattern-either:
+      - pattern: localStorage.$F(...)
+      - pattern: sessionStorage.$F(...)
+      - pattern: indexedDB.open(...)
+      - pattern: document.cookie = $X
