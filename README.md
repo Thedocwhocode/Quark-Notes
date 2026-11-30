@@ -7,7 +7,23 @@
 Escreva em Quarkdown com prévia ao vivo, desenhe num quadro infinito e compartilhe
 com quem quiser, sem que o servidor consiga ler uma única linha.
 
-`Rust` · `Tauri 2` · `React 19` · `Material UI` · `CodeMirror 6` · `Loro CRDT` · `SQLCipher` · `WebAssembly`
+[![ci](https://github.com/Thedocwhocode/Quark-Notes/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Thedocwhocode/Quark-Notes/actions/workflows/ci.yml)
+[![segurança](https://github.com/Thedocwhocode/Quark-Notes/actions/workflows/seguranca.yml/badge.svg?branch=main)](https://github.com/Thedocwhocode/Quark-Notes/actions/workflows/seguranca.yml)
+[![versão](https://img.shields.io/badge/vers%C3%A3o-v0.2.7-3949ab?style=flat-square)](#bugs-e-ajustes-das-versões)
+[![licença](https://img.shields.io/badge/licen%C3%A7a-propriet%C3%A1ria-555555?style=flat-square)](#licenças)
+[![motor](https://img.shields.io/badge/motor-GPL--3.0-2e7d32?style=flat-square)](engine/LICENSE)
+[![conhecimento zero](https://img.shields.io/badge/conhecimento-zero-c62828?style=flat-square&logo=letsencrypt&logoColor=white)](#modelo-de-segurança)
+
+[![Rust](https://img.shields.io/badge/Rust-000000?style=flat-square&logo=rust&logoColor=white)](https://www.rust-lang.org)
+[![Tauri 2](https://img.shields.io/badge/Tauri-2-24c8db?style=flat-square&logo=tauri&logoColor=white)](https://tauri.app)
+[![React 19](https://img.shields.io/badge/React-19-087ea4?style=flat-square&logo=react&logoColor=white)](https://react.dev)
+[![Material UI](https://img.shields.io/badge/Material_UI-007fff?style=flat-square&logo=mui&logoColor=white)](https://mui.com)
+[![CodeMirror 6](https://img.shields.io/badge/CodeMirror-6-d30707?style=flat-square)](https://codemirror.net)
+[![Loro CRDT](https://img.shields.io/badge/Loro-CRDT-ff7a00?style=flat-square)](https://loro.dev)
+[![SQLCipher](https://img.shields.io/badge/SQLCipher-003b57?style=flat-square&logo=sqlite&logoColor=white)](https://www.zetetic.net/sqlcipher/)
+[![WebAssembly](https://img.shields.io/badge/WebAssembly-654ff0?style=flat-square&logo=webassembly&logoColor=white)](https://webassembly.org)
+
+**[Funcionalidades](#funcionalidades) · [Como rodar](#como-rodar) · [Segurança](#modelo-de-segurança) · [Changelog](CHANGELOG.md) · [Contribuir](CONTRIBUTING.md)**
 
 ![Editor com prévia ao vivo](docs/screenshots/02-editor-e-previa.png)
 
@@ -30,6 +46,7 @@ com quem quiser, sem que o servidor consiga ler uma única linha.
 - [Como rodar](#como-rodar)
 - [Verificação de segurança](#verificação-de-segurança)
 - [Estrutura do repositório](#estrutura-do-repositório)
+- [Contribuir, segurança e suporte](#contribuir-segurança-e-suporte)
 - [Licenças](#licenças)
 
 ---
@@ -187,6 +204,14 @@ Ficaram para uma próxima versão, de propósito:
 Um registro curto do que foi corrigido ou ajustado depois de cada versão, para
 quem precisa saber o que mudou sem ler os pull requests. Cada correção tem um
 teste que falha sem ela.
+
+### v0.2.7: vitrine do repositório
+
+**Ajustes**
+
+- Badges no topo do README: estado da CI e da verificação de segurança, versão, licenças, conhecimento zero e as tecnologias principais, mais uma linha de atalhos.
+- Documentos padrão do GitHub: `CONTRIBUTING.md`, `SECURITY.md`, `SUPPORT.md`, `CODE_OF_CONDUCT.md` e `CHANGELOG.md`, apresentados na seção [Contribuir, segurança e suporte](#contribuir-segurança-e-suporte).
+- Formulários de issue para bug e melhoria (sem issue em branco, com o caminho do relato privado de segurança), modelo de pull request com lista de conferência e `CODEOWNERS`.
 
 ### v0.2.6: a senha continua valendo depois de uma frase nova
 
@@ -521,6 +546,22 @@ app nem no do servidor.
 | `docs/diagrams` | Diagramas em HTML, SVG e PNG | proprietária |
 | `docs/screenshots` | Capturas do app real | proprietária |
 | `scripts/` | Portão de não regressão e scripts de build | proprietária |
+
+## Contribuir, segurança e suporte
+
+O repositório segue as convenções do GitHub: cada assunto tem o seu arquivo, e o
+GitHub mostra os links na aba de issues e na de segurança.
+
+| Arquivo | Para quê |
+|---|---|
+| [`CONTRIBUTING.md`](CONTRIBUTING.md) | Como preparar o ambiente, rodar o portão e abrir um pull request |
+| [`SECURITY.md`](SECURITY.md) | Como relatar uma falha de segurança em particular, sem issue pública |
+| [`SUPPORT.md`](SUPPORT.md) | Onde pedir ajuda e o que nunca enviar (senha, frase de recuperação) |
+| [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) | Como a gente se trata nas issues e nos pull requests |
+| [`CHANGELOG.md`](CHANGELOG.md) | Índice das versões; o detalhe fica em [Bugs e ajustes das versões](#bugs-e-ajustes-das-versões) |
+
+Issues abrem por formulário (bug ou melhoria), e todo pull request traz uma
+lista de conferência com o portão, os testes e a entrada no README.
 
 ## Licenças
 

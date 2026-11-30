@@ -1,0 +1,30 @@
+name: Sugerir uma melhoria
+description: Uma ideia para o Quark Notes.
+title: "[ideia] "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problema
+    attributes:
+      label: Qual problema isso resolve
+      description: Comece pela dor, não pela solução.
+    validations:
+      required: true
+  - type: textarea
+    id: proposta
+    attributes:
+      label: Como você imagina a solução
+    validations:
+      required: true
+  - type: textarea
+    id: alternativas
+    attributes:
+      label: Alternativas que você considerou
+  - type: checkboxes
+    id: conhecimento-zero
+    attributes:
+      label: Conhecimento zero
+      description: O Quark Notes não abre mão de o servidor nunca ler suas notas.
+      options:
+        - label: A ideia funciona sem que o servidor leia o conteúdo das notas.
+          required: false
