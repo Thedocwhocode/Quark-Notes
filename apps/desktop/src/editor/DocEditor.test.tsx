@@ -34,6 +34,7 @@ describe("DocEditor", () => {
   it("applies another device's change without sending it back", async () => {
     const { api, store, bump } = setup("# Pauta\nitem 1");
     await waitFor(() => expect(cm().state.doc.toString()).toContain("item 1"));
+    expect(screen.getByRole("textbox", { name: "Texto da nota" })).toBeTruthy();
     store.body = "# Pauta\nitem 1\nitem 2 de outro aparelho";
     store.version = "v1";
     bump(1);

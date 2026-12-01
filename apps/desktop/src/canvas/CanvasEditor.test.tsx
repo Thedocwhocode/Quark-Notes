@@ -138,6 +138,7 @@ async function setup() {
   );
   const r = render(view(0));
   await screen.findByShadowRole("toolbar", { name: "Ferramentas" });
+  screen.getByShadowRole("application", { name: "Quadro" });
   return { api, onSummary, bump: (v: number) => r.rerender(view(v)) };
 }
 

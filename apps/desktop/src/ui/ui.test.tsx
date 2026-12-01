@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, waitFor } from "@testing-library/react";
 import { screen } from "shadow-dom-testing-library";
 import { useState } from "react";
-import { Button, Checkbox, Dialog, IconButton, ListItem, Menu, MenuItem, Segmented, Switch, Tabs, TextField } from ".";
+import { Button, Checkbox, Dialog, IconButton, List, ListItem, Menu, MenuItem, Segmented, Switch, Tabs, TextField } from ".";
 
 describe("Material Web wrappers", () => {
   it("submits a dialog's form from a button in its action row", async () => {
@@ -106,5 +106,36 @@ describe("Material Web wrappers", () => {
     fireEvent.click(item);
     expect(onPick).toHaveBeenCalled();
     await waitFor(() => expect(document.querySelector("md-menu")).toBeNull());
+  });
+
+  it("keeps a toggle's state in React when the action is declined", async () => {
+    // md-icon-button flips `selected` on its own after a click that is not
+    // cancelled; the wrapper cancels it so a declined action (no voice model
+    // yet) cannot leave the button looking pressed. jsdom does not run md's
+    // own flip, so the test checks the cancel the browser relies on.
+    const onClick = vi.fn();
+    render(<IconButton toggle selected={false} label="Ditar" icon="mic" onClick={onClick} />);
+    const inner = await screen.findByShadowRole("button", { name: "Ditar" });
+    const el = (inner.getRootNode() as ShadowRoot).host as HTMLElement;
+    const click = new MouseEvent("click", { bubbles: true, cancelable: true, composed: true });
+    el.dispatchEvent(click);
+    expect(onClick).toHaveBeenCalledTimes(1);
+    expect(click.defaultPrevented).toBe(true);
+    expect(el.getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("gives tabs a tablist and list rows a listitem", async () => {
+    render(
+      <>
+        <Tabs aria-label="Seções" value={0} onChange={() => {}} tabs={["Um", "Dois"]} />
+        <List aria-label="Notas">
+          <ListItem headline="A" onClick={() => {}} />
+          <ListItem headline="B" onClick={() => {}} />
+        </List>
+      </>,
+    );
+    expect(await screen.findByShadowRole("tablist", { name: "Seções" })).toBeTruthy();
+    const list = screen.getByShadowRole("list", { name: "Notas" });
+    expect(list.querySelectorAll(':scope > [role="listitem"]').length).toBe(2);
   });
 });
