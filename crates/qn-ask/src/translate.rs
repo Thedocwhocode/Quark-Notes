@@ -230,7 +230,8 @@ pub fn translate(
                     kept += 1;
                     line.words.clone()
                 } else {
-                    protected.restore(&parts.join(target.sentence_gap()))
+                    let joined = parts.join(target.sentence_gap());
+                    protected.restore(&protected.pad_cells(&protected.text, &joined))
                 };
                 out.push(format!("{}{}{}", line.mark, words, line.tail));
             }
@@ -651,6 +652,41 @@ impl Protected {
         has_words(&self.text)
     }
 
+    /// The reply with each table cell padded as in the message: the
+    /// model may drop or add the spaces next to a bar (`⟦7⟧收缩压 ⟦8⟧120`),
+    /// which would leave `|收缩压 |120 |` in the note. Each cell keeps its
+    /// own words and gets the message's spaces back around them; a cell
+    /// left empty keeps the message's spaces too. Lines without table
+    /// bars come back as they went.
+    fn pad_cells(&self, sent: &str, reply: &str) -> String {
+        let is_bar = |n: usize| self.boxes.get(n.wrapping_sub(1)).is_some_and(|b| b == "|");
+        let sent_cells = cells(sent, &is_bar);
+        if sent_cells.len() < 2 {
+            return reply.to_owned();
+        }
+        let mut out = String::with_capacity(reply.len() + 8);
+        for (bar, cell) in cells(reply, &is_bar) {
+            if let Some(n) = bar {
+                out.push_str(&format!("⟦{n}⟧"));
+            }
+            let Some((_, was)) = sent_cells.iter().find(|(b, _)| *b == bar) else {
+                out.push_str(cell);
+                continue;
+            };
+            let words = cell.trim_matches([' ', '\t']);
+            if words.is_empty() {
+                out.push_str(if was.trim().is_empty() { was } else { cell });
+            } else {
+                let lead = &was[..was.len() - was.trim_start_matches([' ', '\t']).len()];
+                let trail = &was[was.trim_end_matches([' ', '\t']).len()..];
+                out.push_str(lead);
+                out.push_str(words);
+                out.push_str(trail);
+            }
+        }
+        out
+    }
+
     /// The boxes back in their places.
     fn restore(&self, text: &str) -> String {
         let mut out = String::with_capacity(text.len());
@@ -957,6 +993,34 @@ fn protect(words: &str, table: bool) -> Protected {
     Protected { text, boxes, pairs }
 }
 
+/// `text` cut at its table bar marks: each piece with the bar before it
+/// (`None` for what comes before the first bar).
+fn cells<'a>(text: &'a str, is_bar: &dyn Fn(usize) -> bool) -> Vec<(Option<usize>, &'a str)> {
+    let mut out = Vec::new();
+    let mut bar = None;
+    let mut start = 0;
+    let mut at = 0;
+    while let Some(i) = text[at..].find('⟦') {
+        let i = at + i;
+        let after = i + '⟦'.len_utf8();
+        let Some(j) = text[after..].find('⟧') else {
+            break;
+        };
+        let end = after + j + '⟧'.len_utf8();
+        match text[after..after + j].parse::<usize>() {
+            Ok(n) if is_bar(n) => {
+                out.push((bar, &text[start..i]));
+                bar = Some(n);
+                start = end;
+            }
+            _ => {}
+        }
+        at = end;
+    }
+    out.push((bar, &text[start..]));
+    out
+}
+
 /// Something a person would translate is left once the marks are out.
 fn has_words(text: &str) -> bool {
     let mut rest = text;
@@ -1148,7 +1212,7 @@ fn translate_lines(
             None => one(llm, prompts, s, &all.pairs, keep_going)?,
         };
         match reply {
-            Some(r) => words.push(all.restore(&r)),
+            Some(r) => words.push(all.restore(&all.pad_cells(s, &r))),
             None => {
                 kept += 1;
                 words.push(line.words.clone());
@@ -1381,6 +1445,29 @@ mod tests {
         );
         // The other languages keep the instruction that already works.
         assert!(system(Target::Es).contains("into Spanish"));
+    }
+
+    #[test]
+    fn table_cells_keep_their_spaces_when_the_model_drops_or_adds_them() {
+        // What Qwen3 1.7B did in Chinese: the space after each bar gone.
+        let llm = FnLlm::new(|sent: &str| {
+            sent.split('\n')
+                .map(|l| {
+                    l.replace("⟧ Sistólica ", "⟧收缩压 ")
+                        .replace("⟧ 120 ", "⟧120   ")
+                        .replace("⟧ Medida ", "⟧测量")
+                        .replace("⟧ Valor ", "⟧  值 ")
+                        .replace("⟧ Nota ", "⟧笔记 ")
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        });
+        let note = "| Medida | Valor |\n| --- | --- |\n| Sistólica | 120 |\n|  | Nota |";
+        let out = translate(&llm, note, Target::ZhCn, &mut |_, _| {}, &|| true).unwrap();
+        assert_eq!(
+            out.text,
+            "| 测量 | 值 |\n| --- | --- |\n| 收缩压 | 120 |\n|  | 笔记 |"
+        );
     }
 
     #[test]

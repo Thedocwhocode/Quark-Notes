@@ -12,6 +12,6 @@
   "progress": "Translating: part {{done}} of {{total}}",
   "progress_label": "Translation progress",
   "done": "Translation ready: the new note is open.",
-  "done_kept_one": "Translation ready: the new note is open. {{count}} line stayed in the original language.",
-  "done_kept_other": "Translation ready: the new note is open. {{count}} lines stayed in the original language."
+  "done_kept_one": "Translation ready: the new note is open. {{count}} line came back unchanged from the original.",
+  "done_kept_other": "Translation ready: the new note is open. {{count}} lines came back unchanged from the original."
 }

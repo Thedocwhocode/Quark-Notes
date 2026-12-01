@@ -12,5 +12,5 @@
   "progress": "正在翻译：第 {{done}} 部分，共 {{total}} 部分",
   "progress_label": "翻译进度",
   "done": "翻译完成：已打开新笔记。",
-  "done_kept_other": "翻译完成：已打开新笔记。有 {{count}} 行保留了原语言。"
+  "done_kept_other": "翻译完成：已打开新笔记。有 {{count}} 行与原文相同。"
 }

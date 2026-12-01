@@ -12,6 +12,6 @@
   "progress": "Traduzindo: parte {{done}} de {{total}}",
   "progress_label": "Andamento da tradução",
   "done": "Tradução pronta: abri a nota nova.",
-  "done_kept_one": "Tradução pronta: abri a nota nova. {{count}} linha ficou no idioma original.",
-  "done_kept_other": "Tradução pronta: abri a nota nova. {{count}} linhas ficaram no idioma original."
+  "done_kept_one": "Tradução pronta: abri a nota nova. {{count}} linha ficou igual ao original.",
+  "done_kept_other": "Tradução pronta: abri a nota nova. {{count}} linhas ficaram iguais ao original."
 }

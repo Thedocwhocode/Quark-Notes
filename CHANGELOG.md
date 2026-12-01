@@ -26,6 +26,7 @@ do README.
 - `start_engine` anuncia `Carregando` por `publish` (preso à sessão) e não segue se a sessão acabou. O botão de traduzir espera a fila de edições (`EditQueue::flush`) antes de abrir a tradução. Os testes com o modelo que espera usam `recv_timeout` e dizem qual sinal não chegou.
 - README: um pedido feito com o modelo ocupado é recusado, não entra em fila.
 - CI com o modelo real: pedido em inglês para escrever em chinês, o Qwen3 1.7B devolvia a nota em português (7 de 9 linhas mantidas). `translate::system` e a instrução de insistir agora vão em chinês para `Target::ZhCn`; os outros idiomas mantêm a instrução em inglês. O teste real passa a traduzir também para espanhol e mostra cada chamada (o que foi enviado e o que voltou).
+- `Protected::pad_cells`: cada célula de tabela volta com os espaços que tinha ao lado das barras, mesmo quando o modelo os tira ou acrescenta. O aviso de linhas mantidas (`done_kept`) diz "iguais ao original" nos quatro idiomas, porque uma palavra igual nas duas línguas também volta igual.
 
 ## [v0.6.0] - 2026-12-01
 
