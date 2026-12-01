@@ -193,19 +193,28 @@ impl Backend {
 
     fn ask_settings(&self) -> Settings {
         let mut st = self.ask_state();
-        st.settings
-            .get_or_insert_with(|| {
-                std::fs::read(self.models_root().join(SETTINGS_FILE))
-                    .ok()
-                    .and_then(|b| serde_json::from_slice(&b).ok())
-                    .unwrap_or_default()
-            })
-            .clone()
+        self.settings_in(&mut st).clone()
+    }
+
+    /// The choice as `st` holds it, read from disk the first time.
+    fn settings_in<'a>(&self, st: &'a mut AskState) -> &'a Settings {
+        st.settings.get_or_insert_with(|| {
+            std::fs::read(self.models_root().join(SETTINGS_FILE))
+                .ok()
+                .and_then(|b| serde_json::from_slice(&b).ok())
+                .unwrap_or_default()
+        })
     }
 
     /// Writes the choice to disk (whole or not at all), and only then
-    /// lets the rest of the app see it.
+    /// lets the rest of the app see it. The whole change happens under the
+    /// state's lock, so two choices made at once cannot interleave: the
+    /// file and memory end on the same model, and when the model changes
+    /// the engine and any start of the old one are dropped in the same
+    /// step (a start compares the generation before it installs).
     fn save_ask_settings(&self, s: Settings) -> CmdResult<()> {
+        let mut st = self.ask_state();
+        let changed = self.settings_in(&mut st).model != s.model;
         let root = self.models_root();
         let bytes = serde_json::to_vec(&s).map_err(|e| e.to_string())?;
         let tmp = root.join(format!("{SETTINGS_FILE}.tmp"));
@@ -216,7 +225,11 @@ impl Backend {
                 let _ = std::fs::remove_file(&tmp);
                 format!("Não consegui guardar a escolha do modelo: {e}")
             })?;
-        self.ask_state().settings = Some(s);
+        st.settings = Some(s);
+        if changed {
+            st.engine = None;
+            st.generation += 1;
+        }
         Ok(())
     }
 
@@ -327,18 +340,12 @@ impl Backend {
         if !m.is_installed(&self.llm_dir()) {
             return Err("Esse modelo ainda não foi baixado.".into());
         }
-        let before = self.ask_settings().model;
+        // A change of model also drops a start of the old one still under
+        // way, inside the same step that records the choice.
         self.save_ask_settings(Settings {
             model: Some(m.id.to_owned()),
         })?;
-        let mut st = self.ask_state();
-        if before.as_deref() != Some(m.id) {
-            // Also when nothing is loaded yet: a start of the old model
-            // still under way must not become the engine.
-            st.engine = None;
-            st.generation += 1;
-        }
-        st.error = None;
+        self.ask_state().error = None;
         Ok(())
     }
 

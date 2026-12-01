@@ -170,3 +170,38 @@ fn a_model_file_that_cannot_be_deleted_stays_chosen() {
     let saved = std::fs::read_to_string(models.join("perguntas.json")).unwrap();
     assert!(!saved.contains("qwen3"));
 }
+
+#[test]
+fn choices_made_at_once_end_on_the_same_model_on_disk_and_in_memory() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    let llm = tmp.path().join("modelos/llm");
+    std::fs::create_dir_all(&llm).unwrap();
+    // Sparse files of the right size count as downloaded.
+    for (name, len) in [
+        ("Qwen3-1.7B-Q8_0.gguf", 1_834_426_016u64),
+        ("Qwen3-4B-Q4_K_M.gguf", 2_497_280_256),
+    ] {
+        std::fs::File::create(llm.join(name))
+            .unwrap()
+            .set_len(len)
+            .unwrap();
+    }
+    let ids = ["qwen3-1.7b-q8_0", "qwen3-4b-q4_k_m"];
+    let threads: Vec<_> = (0..8)
+        .map(|i| {
+            let b = Arc::clone(&b);
+            std::thread::spawn(move || {
+                for _ in 0..25 {
+                    b.ask_choose(ids[i % 2]).unwrap();
+                }
+            })
+        })
+        .collect();
+    for t in threads {
+        t.join().unwrap();
+    }
+    let chosen = b.ask_status().unwrap().chosen.unwrap();
+    let saved = std::fs::read_to_string(tmp.path().join("modelos/perguntas.json")).unwrap();
+    assert!(saved.contains(&chosen), "{saved} vs {chosen}");
+}

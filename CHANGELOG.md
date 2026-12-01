@@ -34,6 +34,7 @@ do README.
 - `[n](url)` e `[n][m]` não viram citação; faixas de citação respeitam o limite de tamanho.
 - Remover o modelo escolhido para o servidor antes de apagar o arquivo e só limpa a escolha se o arquivo saiu do disco; a escolha é gravada por arquivo temporário e renomeação.
 - `scripts/stage-llama.sh` baixa o llama.cpp de novo quando o cache traz a pasta com um `.git` quebrado, em vez de conferir o commit do repositório em volta.
+- Duas escolhas de modelo feitas ao mesmo tempo terminam no mesmo modelo no disco e na memória; gravar a escolha e descartar o carregamento do modelo antigo acontecem num só passo.
 - Fechar a janela cancela a pergunta; o arquivo do modelo é conferido por SHA-256 uma vez por execução e de novo quando muda.
 
 ## [v0.3.1] - 2026-11-30
