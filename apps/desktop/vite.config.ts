@@ -12,6 +12,8 @@ export default defineConfig({
     environment: "jsdom",
     globals: false,
     setupFiles: ["src/test/setup.ts"],
+    // CSS is skipped in tests, except the stylesheet whose contrast is checked.
+    css: { include: [/src\/ui\/ui\.css/] },
     // This package's ESM files import each other without extensions, which
     // Node refuses; letting Vite transform it resolves them as the build does.
     server: { deps: { inline: ["@material/material-color-utilities"] } },

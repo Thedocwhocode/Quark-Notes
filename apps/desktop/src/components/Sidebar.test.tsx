@@ -46,3 +46,36 @@ describe("Sidebar folder tree", () => {
     expect(child.hasAttribute("aria-expanded")).toBe(false);
   });
 });
+
+describe("Sidebar header", () => {
+  it("keeps the name with the lock and puts the tools on their own line", async () => {
+    render(
+      <Sidebar
+        folders={[]}
+        place={{ kind: "all" }}
+        onPlace={vi.fn()}
+        onNewFolder={vi.fn()}
+        onRenameFolder={vi.fn()}
+        onDeleteFolder={vi.fn()}
+        onLock={vi.fn()}
+        onSemantic={vi.fn()}
+        onAsk={vi.fn()}
+        onVoice={vi.fn()}
+        onChangePassword={vi.fn()}
+      />,
+    );
+    // With four tools beside it, the name had about 50px and broke in two.
+    const tools = await screen.findByRole("group", { name: "Ferramentas" });
+    for (const name of ["Busca por sentido", "Pergunte às notas", "Voz", "Trocar a senha"]) {
+      expect(tools.querySelector(`[aria-label="${name}"]`), name).not.toBeNull();
+    }
+    expect(tools.querySelector('[aria-label="Trancar"]')).toBeNull();
+    expect(tools.textContent).not.toContain("Quark Notes");
+  });
+
+  it("has no tools line when the vault turns no tool on", async () => {
+    setup();
+    await screen.findByShadowText("Todas as notas", { selector: "span" });
+    expect(screen.queryByRole("group", { name: "Ferramentas" })).toBeNull();
+  });
+});

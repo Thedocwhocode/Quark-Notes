@@ -256,7 +256,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
     );
 
   return (
-    <div style={{ height: "100%", display: "grid", gridTemplateColumns: "240px 300px minmax(0, 1fr)" }}>
+    <div style={{ height: "100%", display: "grid", gridTemplateColumns: "240px 300px minmax(0, 1fr)", gridTemplateRows: "minmax(0, 1fr)" }}>
       <Sidebar
         folders={folders}
         place={place}

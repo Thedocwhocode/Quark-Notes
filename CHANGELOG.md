@@ -7,6 +7,22 @@ Este arquivo é o índice. O detalhe de cada correção, em linguagem simples e 
 motivo, fica na seção [Bugs e ajustes das versões](README.md#bugs-e-ajustes-das-versões)
 do README.
 
+## [v0.4.3] - 2026-12-01
+
+### Mudado
+
+- `docs/screenshots/01` a `14` refeitas com a interface em Material Web.
+- `ui.css`: linhas, segmentos e abas escolhidos usam `--qn-selected` (14% de `primary` sobre `surface`) e `--qn-on-selected` (`on-surface`) no lugar de `secondary-container`.
+- `Sidebar`: as ferramentas saem da linha do título para um grupo próprio (`role="group"`, "Ferramentas").
+
+### Corrigido
+
+- `Workspace`: a grade ganha `gridTemplateRows: minmax(0, 1fr)`, para a linha não crescer com a nota e empurrar o rodapé da barra lateral para fora da janela.
+- `Tabs`: o `change` do `md-tabs` é cancelado e o índice ativo é ressincronizado com o valor do pai num microtask, porque o `md-tabs` marca a aba nova antes de avisar.
+- `.qn-alert-info` passa a usar `secondary` (índigo) em vez de `primary`, que no esquema da marca fica perto do vermelho de erro.
+- `md-tabs` com `--md-primary-tab-container-color: transparent`, para herdar a cor do diálogo ou painel.
+- `vite.config.ts`: `test.css.include` processa só `src/ui/ui.css`, lido em `selection.test.ts` para checar contraste.
+
 ## [v0.4.2] - 2026-12-01
 
 ### Adicionado

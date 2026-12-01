@@ -116,4 +116,19 @@ describe("vault screens", () => {
     fireEvent.click(await screen.findByShadowRole("button", { name: "Esconder a senha" }));
     await waitFor(() => expect(pw.getAttribute("type")).toBe("password"));
   });
+
+  it("keeps the three columns inside the window, however tall the note", async () => {
+    const api = fakeApi({
+      vaultStatus: () => Promise.resolve("unlocked"),
+      functions: () => Promise.resolve([]),
+      folders: () => Promise.resolve([]),
+      notes: () => Promise.resolve([]),
+    });
+    render(<App api={api} />);
+    await screen.findByShadowText("Todas as notas", { selector: "span" });
+    // Without a row size the grid's one row grew to the tallest column (a
+    // long note), and the sidebar's bottom, with Lixeira, left the window.
+    const grid = Array.from(document.querySelectorAll<HTMLElement>("div")).find((d) => d.style.display === "grid");
+    expect(grid?.style.gridTemplateRows.replace(/\s/g, "")).toMatch(/^minmax\(0(px)?,1fr\)$/);
+  });
 });

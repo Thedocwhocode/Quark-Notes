@@ -63,8 +63,17 @@ md-dialog.qn-dialog-xs { width: min(444px, calc(100% - 48px)); max-width: none; 
 md-dialog.qn-dialog-sm { width: min(600px, calc(100% - 48px)); max-width: none; }
 md-dialog.qn-dialog-md { width: min(900px, calc(100% - 48px)); max-width: none; }
 .qn-dialog-content { display: flex; flex-direction: column; gap: 12px; font: var(--md-sys-typescale-body-medium-font, inherit); }
+/* Tabs take the color of what holds them (a dialog, a panel). */
+md-tabs { --md-primary-tab-container-color: transparent; }
 md-menu { --md-menu-container-color: var(--md-sys-color-surface-container); min-width: 180px; }
 md-menu-item { --md-menu-item-one-line-container-height: 40px; }
+
+/* The chosen row, segment or tab: a soft tint of the brand color under the
+   normal text color, so supporting text keeps its contrast on it. */
+:root {
+  --qn-selected: color-mix(in srgb, var(--md-sys-color-primary) 14%, var(--md-sys-color-surface));
+  --qn-on-selected: var(--md-sys-color-on-surface);
+}
 
 /* List rows: a state layer, ripple and focus ring on a plain element. */
 .qn-list { display: flex; flex-direction: column; gap: 2px; }
@@ -83,7 +92,7 @@ md-menu-item { --md-menu-item-one-line-container-height: 40px; }
   font-size: 14px;
 }
 .qn-list-item.qn-dense { min-height: 32px; padding-block: 2px; gap: 8px; }
-.qn-list-item.qn-selected { background: var(--md-sys-color-secondary-container); color: var(--md-sys-color-on-secondary-container); }
+.qn-list-item.qn-selected { background: var(--qn-selected); color: var(--qn-on-selected); }
 .qn-list-item[aria-disabled="true"] { opacity: 0.38; cursor: default; }
 .qn-list-item md-focus-ring { --md-focus-ring-shape: var(--md-sys-shape-corner-medium, 12px); }
 .qn-list-start { display: inline-flex; color: var(--md-sys-color-on-surface-variant); flex-shrink: 0; }
@@ -115,7 +124,7 @@ md-menu-item { --md-menu-item-one-line-container-height: 40px; }
 .qn-segmented.qn-dense .qn-segment { height: 32px; min-width: 32px; padding: 0 8px; }
 .qn-segment + .qn-segment { border-inline-start: 1px solid var(--md-sys-color-outline); }
 .qn-vertical .qn-segment + .qn-segment { border-inline-start: 0; border-block-start: 1px solid var(--md-sys-color-outline); }
-.qn-segment.qn-selected { background: var(--md-sys-color-secondary-container); color: var(--md-sys-color-on-secondary-container); }
+.qn-segment.qn-selected { background: var(--qn-selected); color: var(--qn-on-selected); }
 .qn-segment:disabled { opacity: 0.38; cursor: default; }
 
 /* Static chips (status labels). */
@@ -178,7 +187,7 @@ md-outlined-select.qn-select-dense { --md-outlined-field-top-space: 6px; --md-ou
   border: 1px solid var(--md-sys-color-outline); background: transparent; color: var(--md-sys-color-on-surface-variant);
   font: 500 13px/1 var(--qn-sans);
 }
-.qn-tab-chip[aria-selected="true"] { border-color: transparent; background: var(--md-sys-color-secondary-container); color: var(--md-sys-color-on-secondary-container); }
+.qn-tab-chip[aria-selected="true"] { border-color: transparent; background: var(--qn-selected); color: var(--qn-on-selected); }
 .qn-fn-name { display: flex; align-items: baseline; gap: 8px; font-weight: 600; }
 .qn-fn-name code { font-family: var(--qn-mono); font-size: 11px; font-weight: 400; color: var(--md-sys-color-on-surface-variant); }
 .qn-toolbar { display: flex; align-items: center; gap: 4px; padding: 4px 8px; min-height: 44px; border-bottom: 1px solid var(--md-sys-color-outline-variant); }
@@ -206,7 +215,7 @@ md-outlined-select.qn-select-dense { --md-outlined-field-top-space: 6px; --md-ou
 .qn-alert-error { --qn-alert-color: var(--md-sys-color-error); }
 .qn-alert-warning { --qn-alert-color: var(--qn-warning, #a86a00); }
 .qn-alert-success { --qn-alert-color: var(--qn-success, #2e7d32); }
-.qn-alert-info { --qn-alert-color: var(--md-sys-color-primary); }
+.qn-alert-info { --qn-alert-color: var(--md-sys-color-secondary); }
 .qn-alert-filled { background: var(--qn-alert-color); color: var(--md-sys-color-on-error); }
 .qn-alert-filled.qn-alert-warning, .qn-alert-filled.qn-alert-success { color: #fff; }
 .qn-alert-filled .qn-alert-icon { color: inherit; }
