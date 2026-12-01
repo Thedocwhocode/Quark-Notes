@@ -104,44 +104,36 @@ mod rig {
     }
 
     impl RigLlm {
-        /// `base_url` must be the loopback address of the server this app
-        /// started; anything else is refused.
-        pub fn connect(base_url: &str, token: &str) -> Result<Self> {
-            if !is_loopback(base_url) {
-                return Err(AskError::Llm(format!(
-                    "endereço fora desta máquina recusado: {base_url}"
-                )));
-            }
-            // No proxy, even if the system has one, and no redirects: the
-            // question and the passages must go to 127.0.0.1 and nowhere
-            // else.
+        /// Talks to the server this app started, over its private Unix
+        /// socket and nothing else: no network address is ever dialled,
+        /// so no proxy, DNS answer or redirect can send the question and
+        /// the passages elsewhere.
+        #[cfg(unix)]
+        pub fn connect(socket: &std::path::Path, token: &str) -> Result<Self> {
             let http = reqwest::Client::builder()
+                .unix_socket(socket.to_path_buf())
                 .no_proxy()
                 .redirect(reqwest::redirect::Policy::none())
                 .connect_timeout(Duration::from_secs(5))
                 .build()
                 .map_err(|e| AskError::Llm(e.to_string()))?;
             let mut cfg = OpenAIConfig::with_key(&LLAMACPP, token.to_owned());
-            cfg.base_url = base_url.to_owned();
+            // Only the path counts; the host is never looked up.
+            cfg.base_url = "http://localhost/v1".to_owned();
             let model = cfg.connect(ReqwestClient::from(http)).chat(LLAMA_CPP);
             let rt = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()?;
             Ok(Self { model, rt })
         }
-    }
 
-    /// `http://127.0.0.1:<port>/…`, read by a URL parser rather than by its
-    /// first characters (`http://127.0.0.1:@elsewhere/` starts the same).
-    pub(crate) fn is_loopback(base_url: &str) -> bool {
-        let Ok(u) = reqwest::Url::parse(base_url) else {
-            return false;
-        };
-        u.scheme() == "http"
-            && u.host_str() == Some("127.0.0.1")
-            && u.port().is_some()
-            && u.username().is_empty()
-            && u.password().is_none()
+        /// No private channel here yet, so no server to talk to.
+        #[cfg(not(unix))]
+        pub fn connect(_socket: &std::path::Path, _token: &str) -> Result<Self> {
+            Err(AskError::Llm(
+                "o servidor de modelo ainda não roda no Windows".into(),
+            ))
+        }
     }
 
     impl Llm for RigLlm {
@@ -198,17 +190,26 @@ mod rig {
 mod tests {
     use super::*;
 
-    #[cfg(feature = "llm")]
+    #[cfg(all(feature = "llm", unix))]
     #[test]
-    fn only_a_loopback_address_with_a_port_is_accepted() {
-        use super::rig::is_loopback;
-        assert!(is_loopback("http://127.0.0.1:8080/v1"));
-        assert!(!is_loopback("http://127.0.0.1:@evil.example:80/"));
-        assert!(!is_loopback("http://user:pw@127.0.0.1:80/"));
-        assert!(!is_loopback("https://127.0.0.1:80/"));
-        assert!(!is_loopback("http://127.0.0.1/v1"));
-        assert!(!is_loopback("http://localhost:80/"));
-        assert!(!is_loopback("http://127.0.0.2:80/"));
+    fn questions_go_down_the_socket_with_the_token() {
+        use std::io::{Read, Write};
+        use std::os::unix::net::UnixListener;
+        let dir = tempfile::tempdir().unwrap();
+        let sock = dir.path().join("s.sock");
+        let l = UnixListener::bind(&sock).unwrap();
+        let heard = std::thread::spawn(move || {
+            let (mut c, _) = l.accept().unwrap();
+            let mut buf = vec![0u8; 64 * 1024];
+            let n = c.read(&mut buf).unwrap();
+            let _ = c.write_all(b"HTTP/1.1 500 X\r\nContent-Length: 0\r\n\r\n");
+            String::from_utf8_lossy(&buf[..n]).into_owned()
+        });
+        let llm = super::RigLlm::connect(&sock, "senha").unwrap();
+        let _ = llm.complete("s", "u", &mut |_| ControlFlow::Continue(()), &|| true);
+        let req = heard.join().unwrap();
+        assert!(req.starts_with("POST /v1/chat/completions"), "{req}");
+        assert!(req.contains("Bearer senha"), "{req}");
     }
 
     #[test]

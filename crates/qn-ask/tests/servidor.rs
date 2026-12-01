@@ -2,12 +2,13 @@
 //! `QN_LLAMA_SERVER` (the program) and `QN_ASK_MODEL` (any GGUF; CI uses
 //! the tiny random one from `tiny_gguf.py`), otherwise it is skipped.
 
-#![cfg(feature = "llm")]
+#![cfg(all(feature = "llm", unix))]
 
 use std::io::{Read, Write};
-use std::net::TcpStream;
 use std::ops::ControlFlow;
-use std::path::PathBuf;
+use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
 
 use qn_ask::sidecar::{LlamaServer, ServerConfig, health};
 use qn_ask::{Llm, RigLlm};
@@ -20,12 +21,12 @@ fn setup() -> Option<ServerConfig> {
     Some(cfg)
 }
 
-fn post_without_token(port: u16) -> String {
-    let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+fn post_without_token(socket: &Path) -> String {
+    let mut s = UnixStream::connect(socket).unwrap();
     let body = r#"{"messages":[{"role":"user","content":"oi"}],"max_tokens":4}"#;
     write!(
         s,
-        "POST /v1/chat/completions HTTP/1.0\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
+        "POST /v1/chat/completions HTTP/1.0\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
         body.len(),
         body
     )
@@ -36,22 +37,25 @@ fn post_without_token(port: u16) -> String {
 }
 
 #[test]
-fn the_server_answers_only_on_loopback_with_its_token_and_stops_with_the_app() {
+fn the_server_answers_only_on_its_private_socket_with_its_token_and_stops_with_the_app() {
     let Some(cfg) = setup() else {
         eprintln!("QN_LLAMA_SERVER/QN_ASK_MODEL ausentes: teste pulado");
         return;
     };
     let server = LlamaServer::start(&cfg, || true).expect("servidor");
-    let port = server.port();
-    assert_eq!(health(port).unwrap(), 200);
-    assert!(server.base_url().starts_with("http://127.0.0.1:"));
+    let socket = server.socket().to_path_buf();
+    assert_eq!(health(&socket).unwrap(), 200);
+    // The socket sits in a folder only this user can open.
+    let folder = socket.parent().unwrap();
+    let mode = std::fs::metadata(folder).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o700, "{}", folder.display());
 
     // Without the token, the API refuses.
-    let refused = post_without_token(port);
+    let refused = post_without_token(&socket);
     assert!(refused.starts_with("HTTP/1.1 401"), "{refused}");
 
     // With it, Rig streams text back.
-    let llm = RigLlm::connect(&server.base_url(), server.token()).unwrap();
+    let llm = RigLlm::connect(&socket, server.token()).unwrap();
     let mut got = String::new();
     llm.complete(
         "Responda curto.",
@@ -66,7 +70,7 @@ fn the_server_answers_only_on_loopback_with_its_token_and_stops_with_the_app() {
     assert!(!got.is_empty());
 
     // A wrong token is refused through the same client.
-    let wrong = RigLlm::connect(&server.base_url(), "errado").unwrap();
+    let wrong = RigLlm::connect(&socket, "errado").unwrap();
     assert!(
         wrong
             .complete("s", "u", &mut |_| ControlFlow::Continue(()), &|| true)
@@ -74,12 +78,6 @@ fn the_server_answers_only_on_loopback_with_its_token_and_stops_with_the_app() {
     );
 
     drop(server);
-    assert!(health(port).is_err(), "o servidor deveria ter parado");
-}
-
-#[test]
-fn only_loopback_addresses_are_accepted() {
-    assert!(RigLlm::connect("http://10.0.0.2:8080/v1", "t").is_err());
-    assert!(RigLlm::connect("https://example.com/v1", "t").is_err());
-    assert!(RigLlm::connect("http://127.0.0.1.example.com/v1", "t").is_err());
+    assert!(health(&socket).is_err(), "o servidor deveria ter parado");
+    assert!(!folder.exists(), "a pasta privada deveria ter sumido");
 }

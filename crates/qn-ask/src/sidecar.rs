@@ -1,25 +1,36 @@
 //! The local llama-server: started by the app, reachable only by the app.
 //!
-//! Three locks keep the model to ourselves. It listens on 127.0.0.1 only,
-//! so nothing outside this computer can reach it. Its port is picked at
-//! random for each run, so no other program can count on finding it. And
-//! every request must carry a token generated at start, which lives only
-//! in this process's memory (handed to the server through its environment,
-//! never on the command line where other users could read it).
+//! The server does not listen on a network port at all. It listens on a
+//! Unix socket, a file-shaped door, inside a folder this app creates fresh
+//! for each run with permissions only its own user can open (0700). Other
+//! users of the computer cannot reach the door, cannot take its place,
+//! and cannot see it opening and closing.
 //!
-//! Before the first question the app also checks that whoever answers on
-//! that port is the server it started, not a program that grabbed the
-//! port in between: the server is given a second secret (its model name)
-//! the same way, and must say it back.
+//! Before the first question the app checks three things on that door:
+//! the program answering is the very process it started (the operating
+//! system tells who is on the other end of a Unix socket), it knows the
+//! model name only that process was given, and it accepts the token
+//! generated at start. Token and name reach the server through its
+//! environment, which is emptied first, never on the command line where
+//! other programs could read them.
 //!
-//! Think of a doorman hired for one evening: he works in a back room with
-//! no street door, the room number changes every night, and he only opens
-//! for whoever shows the password whispered to him when the shift began.
+//! Think of a doorman hired for one evening: he works behind a door whose
+//! only key is in our pocket, we recognise his face before handing him
+//! anything, and he still asks for the password whispered when his shift
+//! began. A program running as the same user could also read the vault
+//! directly, so that case is out of reach for any channel; everything
+//! else is closed.
+//!
+//! On Windows there is no such channel yet, so the server is not started
+//! there.
 
 use std::collections::VecDeque;
-use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
-use std::path::PathBuf;
+use std::io::{BufRead, BufReader};
+#[cfg(unix)]
+use std::io::{Read, Write};
+#[cfg(unix)]
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -55,12 +66,26 @@ impl ServerConfig {
 
 /// Lines of the server's own log kept for error messages.
 const LOG_LINES: usize = 40;
-/// Tries with a fresh port when another program took the one picked.
-const PORT_TRIES: usize = 3;
+/// Tries for a fresh folder name, in case one is already taken.
+#[cfg(unix)]
+const DIR_TRIES: usize = 8;
+/// The socket's file name inside the private folder. llama-server takes
+/// any host ending in `.sock` as a Unix socket.
+#[cfg(unix)]
+const SOCKET_NAME: &str = "s.sock";
+/// Longest socket path every Unix accepts (macOS allows 104 bytes).
+#[cfg(unix)]
+const MAX_SOCKET_PATH: usize = 100;
+/// The only variables of the app's environment the server inherits.
+#[cfg(unix)]
+const ENV_KEPT: &[&str] = &["TMPDIR"];
 
+#[cfg_attr(not(unix), allow(dead_code))]
 pub struct LlamaServer {
     child: Mutex<Child>,
-    port: u16,
+    /// The private folder holding the socket, removed when the server stops.
+    dir: PathBuf,
+    socket: PathBuf,
     token: Zeroizing<String>,
     /// The model name given to this server only, which it must say back.
     name: Zeroizing<String>,
@@ -70,27 +95,79 @@ pub struct LlamaServer {
 impl std::fmt::Debug for LlamaServer {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("LlamaServer")
-            .field("port", &self.port)
+            .field("socket", &self.socket)
             .field("token", &"…")
             .finish()
     }
 }
 
-/// A free port on the loopback interface, chosen by the system.
-pub fn free_port() -> Result<u16> {
-    let l = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
-    Ok(l.local_addr()?.port())
-}
-
-/// 32 random bytes as hex: the per-run password.
-pub fn new_token() -> Result<Zeroizing<String>> {
-    let mut raw = Zeroizing::new([0u8; 32]);
+/// `n` random bytes as hex.
+fn random_hex(n: usize) -> Result<Zeroizing<String>> {
+    let mut raw = Zeroizing::new(vec![0u8; n]);
     getrandom::fill(raw.as_mut()).map_err(|e| AskError::Server(format!("random: {e}")))?;
-    let mut s = Zeroizing::new(String::with_capacity(64));
+    let mut s = Zeroizing::new(String::with_capacity(2 * n));
     for b in raw.iter() {
         s.push_str(&format!("{b:02x}"));
     }
     Ok(s)
+}
+
+/// 32 random bytes as hex: the per-run password.
+pub fn new_token() -> Result<Zeroizing<String>> {
+    random_hex(32)
+}
+
+/// A new folder only this user can open, for the socket. `mkdir` makes it
+/// in one step and fails if anything already has that name (a folder, a
+/// file, a link someone left there), so the folder is always our own.
+#[cfg(unix)]
+fn private_dir() -> Result<PathBuf> {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+    // The per-user runtime folder when the system has one (already closed
+    // to others), the temporary folder otherwise.
+    let base = std::env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute() && p.is_dir() && fits(p))
+        .unwrap_or_else(std::env::temp_dir);
+    let base = if fits(&base) {
+        base
+    } else {
+        PathBuf::from("/tmp")
+    };
+    for _ in 0..DIR_TRIES {
+        let dir = base.join(format!("qn-llm-{}", random_hex(8)?.as_str()));
+        match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
+            Ok(()) => {
+                let m = std::fs::symlink_metadata(&dir)?;
+                if !m.is_dir() || m.mode() & 0o077 != 0 {
+                    let _ = std::fs::remove_dir(&dir);
+                    return Err(AskError::Server(
+                        "a pasta privada do servidor não ficou fechada".into(),
+                    ));
+                }
+                return Ok(dir);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Err(AskError::Server(
+        "não consegui criar a pasta privada do servidor".into(),
+    ))
+}
+
+/// The socket path built under `base` is short enough for every Unix and
+/// reads as one address to llama-server, which splits `--host` at commas
+/// and quotes and trims spaces.
+#[cfg(unix)]
+fn fits(base: &Path) -> bool {
+    let Some(b) = base.to_str() else {
+        return false;
+    };
+    // "/qn-llm-" + 16 hex + "/" + SOCKET_NAME
+    b.len() + 8 + 16 + 1 + SOCKET_NAME.len() <= MAX_SOCKET_PATH
+        && !b.contains([',', '"'])
+        && !b.chars().any(char::is_whitespace)
 }
 
 impl LlamaServer {
@@ -100,7 +177,7 @@ impl LlamaServer {
         Self::start_with(cfg, keep_going, |spawn| spawn().map(Arc::new))
     }
 
-    /// [`LlamaServer::start`], with each process created through `admit`.
+    /// [`LlamaServer::start`], with the process created through `admit`.
     /// `admit` gets the spawn to run and decides, in one step, whether it
     /// still may (refusing with an error) and where the new process is
     /// kept while it loads, so whoever ends the start can kill it there.
@@ -121,46 +198,47 @@ impl LlamaServer {
         if !cfg.model.is_file() {
             return Err(AskError::NotInstalled);
         }
-        let mut last = None;
-        for _ in 0..PORT_TRIES {
-            // Asked before each spawn too: a start cancelled while the
-            // model file was being checked creates no process at all.
+        #[cfg(not(unix))]
+        {
+            let _ = (keep_going, admit);
+            Err(AskError::Server(
+                "o servidor de modelo ainda não roda no Windows: falta o canal privado".into(),
+            ))
+        }
+        #[cfg(unix)]
+        {
+            // Asked before the spawn too: a start cancelled while the model
+            // file was being checked creates no process at all.
             if !keep_going() {
                 return Err(AskError::Cancelled);
             }
-            let port = free_port()?;
-            // A fresh password each try: a program that took the port we
-            // picked hears the one it was sent, and that one dies with
-            // the try.
             let (token, name) = (new_token()?, new_token()?);
-            let server = admit(&mut || Self::spawn(cfg, port, token.clone(), name.clone()))?;
+            let server = admit(&mut || Self::spawn(cfg, token.clone(), name.clone()))?;
             match server.wait_ready(cfg.load_timeout, &keep_going) {
-                Ok(()) => return Ok(server),
-                Err(AskError::Server(why))
-                    if why == NOT_OURS || (server.exited() && why.contains("bind")) =>
-                {
-                    // Our child may still be alive, holding a password the
-                    // program on its port has heard; whoever kept it (to
-                    // kill it on a lock) must not keep it running.
+                Ok(()) => Ok(server),
+                Err(e) => {
+                    // Whoever kept it (to kill it on a lock) must not keep
+                    // a server that failed its start running.
                     server.stop();
-                    last = Some(AskError::Server(why));
+                    Err(e)
                 }
-                Err(e) => return Err(e),
             }
         }
-        Err(last.unwrap_or_else(|| AskError::Server("sem porta livre".into())))
     }
 
+    #[cfg(unix)]
     fn spawn(
         cfg: &ServerConfig,
-        port: u16,
         token: Zeroizing<String>,
         name: Zeroizing<String>,
     ) -> Result<Self> {
+        let dir = private_dir()?;
+        let socket = dir.join(SOCKET_NAME);
         let mut cmd = Command::new(&cfg.exe);
         cmd.arg("--model")
             .arg(&cfg.model)
-            .args(["--host", "127.0.0.1", "--port", &port.to_string()])
+            .arg("--host")
+            .arg(&socket)
             .args(["--ctx-size", &cfg.ctx.to_string()])
             .args(["--threads", &cfg.threads.to_string()])
             // One conversation at a time: the whole context goes to it.
@@ -174,32 +252,32 @@ impl LlamaServer {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped());
-        // Settings the user's shell may carry for some other llama.cpp must
-        // not reach this one (a host of 0.0.0.0, a model URL, a key file).
-        for (k, _) in std::env::vars_os() {
-            if let Some(k) = k.to_str()
-                && (k.starts_with("LLAMA_") || k.starts_with("HF_"))
-            {
-                cmd.env_remove(k);
+        // An empty environment: settings the user's shell may carry for
+        // some other llama.cpp (a TCP host, a model URL, a key file, the
+        // cloud-hosting variables that move its port) never reach this one.
+        cmd.env_clear();
+        for k in ENV_KEPT {
+            if let Some(v) = std::env::var_os(k) {
+                cmd.env(k, v);
             }
         }
         cmd.env("LLAMA_API_KEY", token.as_str());
         cmd.env("LLAMA_ARG_ALIAS", name.as_str());
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            // No console window flashing up behind the app.
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            cmd.creation_flags(CREATE_NO_WINDOW);
-        }
-        let mut child = cmd
-            .spawn()
-            .map_err(|e| AskError::Server(format!("não consegui iniciar o servidor: {e}")))?;
+        let mut child = match cmd.spawn() {
+            Ok(c) => c,
+            Err(e) => {
+                let _ = std::fs::remove_dir_all(&dir);
+                return Err(AskError::Server(format!(
+                    "não consegui iniciar o servidor: {e}"
+                )));
+            }
+        };
         let err = child.stderr.take();
         // Owned (and so killed on drop) before anything else can fail.
         let server = Self {
             child: Mutex::new(child),
-            port,
+            dir,
+            socket,
             token,
             name,
             log: Arc::new(Mutex::new(VecDeque::with_capacity(LOG_LINES))),
@@ -221,6 +299,7 @@ impl LlamaServer {
         Ok(server)
     }
 
+    #[cfg(unix)]
     fn wait_ready(&self, timeout: Duration, keep_going: &impl Fn() -> bool) -> Result<()> {
         let start = Instant::now();
         loop {
@@ -235,8 +314,8 @@ impl LlamaServer {
                     self.log_tail()
                 )));
             }
-            // 503 while the model loads; refused before it listens.
-            if let Ok(200) = health(self.port) {
+            // 503 while the model loads; no socket before it listens.
+            if let Ok(200) = health(&self.socket) {
                 return if self.answers_to_its_name() {
                     Ok(())
                 } else {
@@ -252,29 +331,47 @@ impl LlamaServer {
         }
     }
 
-    /// The program on our port knows the name only our server was given,
-    /// and is still our running child.
+    /// The program on our socket is the process we started, still running,
+    /// and knows the name only that process was given.
+    #[cfg(unix)]
     fn answers_to_its_name(&self) -> bool {
-        let Ok((200, body)) = get(self.port, "/v1/models", Some(&self.token)) else {
+        let Ok(a) = request(&self.socket, "/v1/models", Some(&self.token)) else {
             return false;
         };
-        let Ok(v) = serde_json::from_slice::<serde_json::Value>(&body) else {
+        if a.code != 200 {
+            return false;
+        }
+        let Ok(v) = serde_json::from_slice::<serde_json::Value>(&a.body) else {
             return false;
         };
         let named = v["data"].as_array().is_some_and(|d| {
             d.iter()
                 .any(|m| m["id"].as_str() == Some(self.name.as_str()))
         });
-        named && self.is_running()
+        named && self.is_our_child(a.peer)
+    }
+
+    /// `peer` is our child's process, and it is still running. Checked
+    /// under the child's lock: an unreaped child keeps its number, so no
+    /// other process can be wearing it at that moment.
+    #[cfg(unix)]
+    fn is_our_child(&self, peer: Option<i32>) -> bool {
+        let mut c = self.child.lock().unwrap_or_else(|p| p.into_inner());
+        let Ok(id) = i32::try_from(c.id()) else {
+            return false;
+        };
+        peer == Some(id) && matches!(c.try_wait(), Ok(None))
     }
 
     /// Kills the server's process now, even while others still hold this
     /// value (an answer being written): the model and whatever passages it
-    /// still has in memory leave with it. Later requests fail at once.
+    /// still has in memory leave with it, and so does its private folder.
+    /// Later requests fail at once.
     pub fn stop(&self) {
         let mut c = self.child.lock().unwrap_or_else(|p| p.into_inner());
         let _ = c.kill();
         let _ = c.wait();
+        let _ = std::fs::remove_dir_all(&self.dir);
     }
 
     /// The server's process has ended.
@@ -288,17 +385,13 @@ impl LlamaServer {
         matches!(c.try_wait(), Ok(None))
     }
 
-    pub fn port(&self) -> u16 {
-        self.port
+    /// The Unix socket where the OpenAI-shaped API answers.
+    pub fn socket(&self) -> &Path {
+        &self.socket
     }
 
     pub fn token(&self) -> &str {
         &self.token
-    }
-
-    /// Where the OpenAI-shaped API answers.
-    pub fn base_url(&self) -> String {
-        format!("http://127.0.0.1:{}/v1", self.port)
     }
 
     /// The last lines the server logged, for an error message.
@@ -320,30 +413,43 @@ impl Drop for LlamaServer {
     }
 }
 
-/// Why a start was thrown away: another program answered on the port.
-const NOT_OURS: &str = "outro programa respondeu na porta do servidor";
+/// Why a start was thrown away: another program answered on the socket.
+#[cfg(unix)]
+const NOT_OURS: &str = "outro programa respondeu no lugar do servidor";
 /// Most bytes read from one of these small answers.
+#[cfg(unix)]
 const MAX_RESPONSE: usize = 256 * 1024;
 /// Longest wait for one of them.
+#[cfg(unix)]
 const RESPONSE_DEADLINE: Duration = Duration::from_secs(3);
 
-/// The status code of `GET /health`.
-pub fn health(port: u16) -> std::io::Result<u16> {
-    get(port, "/health", None).map(|(code, _)| code)
+/// One small answer read off the socket, with who sent it.
+#[cfg(unix)]
+struct Answer {
+    code: u16,
+    body: Vec<u8>,
+    /// The process on the other end, as the operating system reports it.
+    peer: Option<i32>,
 }
 
-/// `GET path` on the loopback port, over a plain socket: these checks must
-/// not depend on an HTTP client that could be routed through a proxy. The
-/// whole answer is read (HTTP/1.0: the server closes when done), up to a
-/// size and a deadline.
-fn get(port: u16, path: &str, token: Option<&str>) -> std::io::Result<(u16, Vec<u8>)> {
-    let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
-    let mut s = TcpStream::connect_timeout(&addr, Duration::from_millis(500))?;
-    let mut req = Zeroizing::new(format!("GET {path} HTTP/1.0\r\nHost: 127.0.0.1\r\n"));
+/// The status code of `GET /health`.
+#[cfg(unix)]
+pub fn health(socket: &Path) -> std::io::Result<u16> {
+    request(socket, "/health", None).map(|a| a.code)
+}
+
+/// `GET path` on the socket, read whole (HTTP/1.0: the server closes when
+/// done), up to a size and a deadline.
+#[cfg(unix)]
+fn request(socket: &Path, path: &str, token: Option<&str>) -> std::io::Result<Answer> {
+    let mut s = UnixStream::connect(socket)?;
+    let peer = peer_pid(&s);
+    let mut req = Zeroizing::new(format!("GET {path} HTTP/1.0\r\nHost: localhost\r\n"));
     if let Some(t) = token {
         req.push_str(&format!("Authorization: Bearer {t}\r\n"));
     }
     req.push_str("\r\n");
+    s.set_write_timeout(Some(RESPONSE_DEADLINE))?;
     s.write_all(req.as_bytes())?;
     let start = Instant::now();
     let mut all = Vec::new();
@@ -366,10 +472,35 @@ fn get(port: u16, path: &str, token: Option<&str>) -> std::io::Result<(u16, Vec<
         }
         all.extend_from_slice(&buf[..n]);
     }
-    parse_response(&all)
+    let (code, body) = parse_response(&all)?;
+    Ok(Answer { code, body, peer })
+}
+
+/// The process listening on the other end of a connected Unix socket.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn peer_pid(s: &UnixStream) -> Option<i32> {
+    use nix::sys::socket::{getsockopt, sockopt::PeerCredentials};
+    getsockopt(s, PeerCredentials).ok().map(|c| c.pid())
+}
+
+/// The process listening on the other end of a connected Unix socket.
+#[cfg(target_vendor = "apple")]
+fn peer_pid(s: &UnixStream) -> Option<i32> {
+    use nix::sys::socket::{getsockopt, sockopt::LocalPeerPid};
+    getsockopt(s, LocalPeerPid).ok()
+}
+
+/// No way to ask on this system: nobody counts as our server.
+#[cfg(all(
+    unix,
+    not(any(target_os = "linux", target_os = "android", target_vendor = "apple"))
+))]
+fn peer_pid(_: &UnixStream) -> Option<i32> {
+    None
 }
 
 /// The status code and body of a whole HTTP/1.x answer.
+#[cfg(unix)]
 fn parse_response(all: &[u8]) -> std::io::Result<(u16, Vec<u8>)> {
     let bad = || std::io::Error::other("resposta sem status");
     let line_end = all.windows(2).position(|w| w == b"\r\n").ok_or_else(bad)?;
@@ -390,8 +521,11 @@ fn parse_response(all: &[u8]) -> std::io::Result<(u16, Vec<u8>)> {
     Ok((code, body))
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
+    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::net::UnixListener;
+
     use super::*;
 
     #[test]
@@ -404,31 +538,66 @@ mod tests {
     }
 
     #[test]
-    fn ports_are_free_loopback_ports() {
-        let p = free_port().unwrap();
-        assert!(p > 0);
-        TcpListener::bind((Ipv4Addr::LOCALHOST, p)).unwrap();
+    fn each_private_folder_is_new_and_closed_to_others() {
+        let a = private_dir().unwrap();
+        let b = private_dir().unwrap();
+        assert_ne!(a, b);
+        for d in [&a, &b] {
+            let m = std::fs::symlink_metadata(d).unwrap();
+            assert!(m.is_dir());
+            assert_eq!(m.permissions().mode() & 0o777, 0o700);
+            assert!(fits(d.parent().unwrap()));
+            std::fs::remove_dir(d).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_socket_path_must_be_short_and_one_address() {
+        assert!(fits(Path::new("/run/user/1000")));
+        assert!(!fits(Path::new("/tmp/a,b")));
+        assert!(!fits(Path::new("/tmp/a b")));
+        assert!(!fits(Path::new("/tmp/\"a\"")));
+        assert!(!fits(&PathBuf::from(format!("/{}", "x".repeat(80)))));
+    }
+
+    /// A stand-in on a socket in `dir`, inside this test process: answers
+    /// every request with `reply`.
+    fn stand_in(dir: &Path, reply: &'static [u8]) -> PathBuf {
+        let sock = dir.join(SOCKET_NAME);
+        let l = UnixListener::bind(&sock).unwrap();
+        std::thread::spawn(move || {
+            for c in l.incoming() {
+                let Ok(mut c) = c else { return };
+                let mut buf = [0u8; 1024];
+                let _ = c.read(&mut buf);
+                let _ = c.write_all(reply);
+            }
+        });
+        sock
     }
 
     #[test]
     fn health_reads_the_status_code() {
-        let l = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-        let port = l.local_addr().unwrap().port();
-        let t = std::thread::spawn(move || {
-            let (mut c, _) = l.accept().unwrap();
-            let mut buf = [0u8; 256];
-            let _ = c.read(&mut buf).unwrap();
-            c.write_all(b"HTTP/1.1 503 Service Unavailable\r\n\r\n")
-                .unwrap();
-        });
-        assert_eq!(health(port).unwrap(), 503);
-        t.join().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let sock = stand_in(dir.path(), b"HTTP/1.1 503 Service Unavailable\r\n\r\n");
+        assert_eq!(health(&sock).unwrap(), 503);
+    }
+
+    #[test]
+    fn the_process_on_the_other_end_is_known() {
+        let dir = tempfile::tempdir().unwrap();
+        let sock = stand_in(dir.path(), b"HTTP/1.1 200 OK\r\n\r\n{}");
+        let a = request(&sock, "/health", None).unwrap();
+        assert_eq!((a.code, a.body.as_slice()), (200, b"{}".as_slice()));
+        // The stand-in runs in this very process.
+        assert_eq!(a.peer, i32::try_from(std::process::id()).ok());
     }
 
     #[test]
     fn a_status_line_split_across_reads_is_read_whole() {
-        let l = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-        let port = l.local_addr().unwrap().port();
+        let dir = tempfile::tempdir().unwrap();
+        let sock = dir.path().join(SOCKET_NAME);
+        let l = UnixListener::bind(&sock).unwrap();
         let t = std::thread::spawn(move || {
             let (mut c, _) = l.accept().unwrap();
             let mut buf = [0u8; 256];
@@ -438,7 +607,8 @@ mod tests {
             std::thread::sleep(Duration::from_millis(50));
             c.write_all(b"0 OK\r\n\r\n{}").unwrap();
         });
-        assert_eq!(get(port, "/health", None).unwrap(), (200, b"{}".to_vec()));
+        let a = request(&sock, "/health", None).unwrap();
+        assert_eq!((a.code, a.body), (200, b"{}".to_vec()));
         t.join().unwrap();
     }
 
@@ -450,75 +620,82 @@ mod tests {
         assert_eq!(parse_response(b"HTTP/1.0 503 X\r\n\r\n").unwrap().0, 503);
     }
 
-    /// A stand-in program on the port: answers health with 200 and the
-    /// model list with `id`.
-    #[cfg(unix)]
-    fn impostor(id: &'static str) -> u16 {
-        let l = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-        let port = l.local_addr().unwrap().port();
-        std::thread::spawn(move || {
-            for c in l.incoming() {
-                let mut c = c.unwrap();
-                let mut buf = [0u8; 1024];
-                let _ = c.read(&mut buf).unwrap();
-                let body = format!(r#"{{"data":[{{"id":"{id}"}}]}}"#);
-                let _ = write!(c, "HTTP/1.1 200 OK\r\n\r\n{body}");
-            }
-        });
-        port
-    }
-
-    #[cfg(unix)]
-    fn server_on(port: u16, name: &str) -> LlamaServer {
+    /// A server value around a `sleep` child, with a stand-in answering on
+    /// its socket that says it is `id`.
+    fn server_with(reply: &'static [u8], name: &str) -> LlamaServer {
+        let dir = private_dir().unwrap();
+        let socket = stand_in(&dir, reply);
         let child = Command::new("sleep").arg("30").spawn().unwrap();
         LlamaServer {
             child: Mutex::new(child),
-            port,
+            dir,
+            socket,
             token: Zeroizing::new("t".into()),
             name: Zeroizing::new(name.into()),
             log: Arc::default(),
         }
     }
 
-    #[cfg(unix)]
+    const NAMED_SEGREDO: &[u8] = b"HTTP/1.1 200 OK\r\n\r\n{\"data\":[{\"id\":\"segredo\"}]}";
+
     #[test]
-    fn only_the_program_that_knows_its_name_counts_as_ready() {
-        let s = server_on(impostor("outro"), "segredo");
+    fn a_program_that_is_not_our_child_is_refused_even_knowing_the_name() {
+        // Wrong name and wrong process.
+        let s = server_with(NAMED_SEGREDO, "outro");
+        assert!(!s.answers_to_its_name());
+        // Right name, but the answer comes from this test process, not
+        // from the child the server value started.
+        let s = server_with(NAMED_SEGREDO, "segredo");
         assert!(!s.answers_to_its_name());
         assert!(matches!(
             s.wait_ready(Duration::from_secs(5), &|| true),
             Err(AskError::Server(ref m)) if m == NOT_OURS
         ));
-        let s = server_on(impostor("segredo"), "segredo");
-        assert!(s.answers_to_its_name());
-        assert!(s.is_running());
-        drop(s);
     }
 
-    #[cfg(unix)]
     #[test]
-    fn stop_kills_the_process_while_others_still_hold_the_server() {
-        let s = Arc::new(server_on(impostor("segredo"), "segredo"));
+    fn only_our_running_child_counts_as_the_server() {
+        let s = server_with(NAMED_SEGREDO, "segredo");
+        let id = i32::try_from(s.child.lock().unwrap().id()).unwrap();
+        assert!(s.is_our_child(Some(id)));
+        assert!(!s.is_our_child(Some(id + 1)));
+        assert!(!s.is_our_child(None));
+        s.stop();
+        assert!(!s.is_our_child(Some(id)), "a stopped child is nobody");
+    }
+
+    #[test]
+    fn stop_kills_the_process_and_removes_its_folder_while_others_hold_it() {
+        let s = Arc::new(server_with(NAMED_SEGREDO, "segredo"));
         let held = Arc::clone(&s);
+        let dir = s.dir.clone();
         assert!(held.is_running());
+        assert!(dir.is_dir());
         s.stop();
         assert!(
             !held.is_running(),
             "an answer holding it does not keep it alive"
         );
+        assert!(!dir.exists(), "the private folder goes with it");
         s.stop();
+    }
+
+    fn fake_server(dir: &Path, script: &str) -> ServerConfig {
+        let exe = dir.join("srv");
+        let model = dir.join("m.gguf");
+        std::fs::write(&exe, script).unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(&model, b"").unwrap();
+        ServerConfig::new(exe, model, 1)
     }
 
     #[test]
     fn a_cancelled_start_spawns_nothing() {
         let dir = tempfile::tempdir().unwrap();
-        let exe = dir.path().join("srv");
-        let model = dir.path().join("m.gguf");
-        std::fs::write(&exe, b"").unwrap();
-        std::fs::write(&model, b"").unwrap();
-        // The program is not runnable: spawning it would be an error, so
-        // `Cancelled` shows the check came first.
-        let cfg = ServerConfig::new(exe, model, 1);
+        // Not runnable: spawning it would be an error, so `Cancelled` shows
+        // the check came first.
+        let cfg = fake_server(dir.path(), "");
+        std::fs::set_permissions(&cfg.exe, std::fs::Permissions::from_mode(0o644)).unwrap();
         assert!(matches!(
             LlamaServer::start(&cfg, || false),
             Err(AskError::Cancelled)
@@ -528,27 +705,59 @@ mod tests {
     #[test]
     fn a_start_refused_by_its_gate_spawns_nothing() {
         let dir = tempfile::tempdir().unwrap();
-        let exe = dir.path().join("srv");
-        let model = dir.path().join("m.gguf");
-        std::fs::write(&exe, b"").unwrap();
-        std::fs::write(&model, b"").unwrap();
-        let cfg = ServerConfig::new(exe, model, 1);
+        let cfg = fake_server(dir.path(), "");
         let r = LlamaServer::start_with(&cfg, || true, |_spawn| Err(AskError::Cancelled));
         assert!(matches!(r, Err(AskError::Cancelled)));
     }
 
-    #[cfg(unix)]
+    #[test]
+    fn the_server_gets_an_empty_environment_and_a_socket_in_a_closed_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("visto");
+        // Writes down what it was given, then stands for a model loading.
+        let script = format!(
+            "#!/bin/sh\nfor a in \"$@\"; do echo \"$a\"; done > '{o}.args'\n/usr/bin/env > '{o}.env'\nexec sleep 30\n",
+            o = out.display()
+        );
+        let cfg = fake_server(dir.path(), &script);
+        let env_file = out.with_extension("env");
+        let seen = env_file.clone();
+        let r = LlamaServer::start(&cfg, move || {
+            !std::fs::read_to_string(&seen).is_ok_and(|e| e.ends_with('\n'))
+        });
+        assert!(matches!(r, Err(AskError::Cancelled)), "{r:?}");
+
+        let env = std::fs::read_to_string(&env_file).unwrap();
+        let keys: Vec<&str> = env.lines().filter_map(|l| l.split('=').next()).collect();
+        // Besides what the shell itself sets, only our two variables (and
+        // the temporary folder, if the app has one).
+        let shell = ["PWD", "SHLVL", "_", "OLDPWD"];
+        for k in &keys {
+            assert!(
+                ENV_KEPT.contains(k)
+                    || shell.contains(k)
+                    || ["LLAMA_API_KEY", "LLAMA_ARG_ALIAS"].contains(k),
+                "{k} chegou ao servidor"
+            );
+        }
+        assert!(keys.contains(&"LLAMA_API_KEY") && keys.contains(&"LLAMA_ARG_ALIAS"));
+        assert!(!env.contains("PATH="), "{env}");
+
+        let args = std::fs::read_to_string(out.with_extension("args")).unwrap();
+        let args: Vec<&str> = args.lines().collect();
+        let host = args[args.iter().position(|a| *a == "--host").unwrap() + 1];
+        assert!(host.ends_with("/s.sock"), "{host}");
+        assert!(!args.contains(&"--port"));
+        // The folder was closed while it lived, and is gone after the stop.
+        let folder = Path::new(host).parent().unwrap();
+        assert!(!folder.exists(), "a pasta privada deveria ter sumido");
+    }
+
     #[test]
     fn a_loading_server_kept_by_its_gate_can_be_killed_from_outside() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
-        let exe = dir.path().join("srv");
-        let model = dir.path().join("m.gguf");
         // Never answers: it stands for a model still loading.
-        std::fs::write(&exe, b"#!/bin/sh\nexec sleep 30\n").unwrap();
-        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
-        std::fs::write(&model, b"").unwrap();
-        let cfg = ServerConfig::new(exe, model, 1);
+        let cfg = fake_server(dir.path(), "#!/bin/sh\nexec sleep 30\n");
         let kept: Arc<Mutex<Option<Arc<LlamaServer>>>> = Arc::default();
         let killer = {
             let kept = Arc::clone(&kept);

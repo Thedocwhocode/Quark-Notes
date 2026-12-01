@@ -11,7 +11,7 @@ do README.
 
 ### Adicionado
 
-- Pergunte às notas (fase 4 do plano): crate `qn-ask` com o llama-server do llama.cpp (MIT, commit fixado) como sidecar em 127.0.0.1, porta sorteada e token novo por execução; cliente pelo provedor llama.cpp do Rig 0.47.1, sem proxy nem redirecionamento; resposta em streaming com citações [n] que abrem a nota; três modelos Qwen3 (Apache-2.0) recomendados pela memória do computador, baixados sob demanda e conferidos por SHA-256.
+- Pergunte às notas (fase 4 do plano): crate `qn-ask` com o llama-server do llama.cpp (MIT, commit fixado) como sidecar num socket Unix dentro de uma pasta 0700 criada a cada execução, com token novo por execução; cliente pelo provedor llama.cpp do Rig 0.47.1 ligado só a esse socket, sem proxy nem redirecionamento; resposta em streaming com citações [n] que abrem a nota; três modelos Qwen3 (Apache-2.0) recomendados pela memória do computador, baixados sob demanda e conferidos por SHA-256.
 - `Workspace::ask_passages` no núcleo: até seis trechos por pergunta (cerca de 3 mil tokens), por palavra e por sentido unidos com reciprocal rank fusion, no máximo três por nota e nunca da lixeira.
 - Janela **Pergunte às notas** com o assistente de primeiro uso, a resposta ao vivo, o botão Parar e a lista dos trechos lidos.
 - Job de CI `perguntas`: compila o llama-server, confere o token do servidor e faz 50 perguntas sobre 25 notas com o modelo de verdade, sem rede (namespace só com loopback), exigindo a nota certa em 80% delas.
@@ -26,9 +26,9 @@ do README.
 
 ### Corrigido
 
-- Sidecar: o servidor recebe um nome aleatório (`LLAMA_ARG_ALIAS`) e precisa devolvê-lo em `/v1/models` com o token; outro processo que ocupe a porta é recusado e o app tenta outra porta. Respostas HTTP incompletas ou grandes demais são rejeitadas.
+- Sidecar sem porta de rede: o llama-server atende num socket Unix numa pasta 0700 nova (criada por `mkdir`, que falha se o nome já existe) e é apagada quando ele para; antes da primeira pergunta o app confere pelo sistema operacional (`SO_PEERCRED` no Linux, `LOCAL_PEERPID` no macOS) que o processo do outro lado é o filho que ele iniciou, além do nome aleatório (`LLAMA_ARG_ALIAS`) e do token. O servidor nasce com o ambiente vazio, recebendo só o token e o nome. No Windows o servidor ainda não sobe, por falta desse canal. Respostas HTTP incompletas ou grandes demais são rejeitadas.
 - Trancar o cofre encerra a sessão de perguntas sob o mesmo trinco do workspace: a resposta em curso para e nada mais é publicado.
-- O cliente Rig só aceita `http://127.0.0.1:<porta>` sem usuário nem senha, e para o streaming assim que a pergunta é cancelada.
+- O cliente Rig fala só pelo socket do servidor (nenhum endereço de rede é discado) e para o streaming assim que a pergunta é cancelada.
 - Download: sem dados por 60 segundos, desiste; a leitura roda numa thread à parte para o cancelamento valer na hora. Cada leitura do socket também tem esse limite (`timeout_per_read`), então a thread termina sozinha depois de um Cancelar, e um Cancelar apertado junto com um erro ou com o fim do arquivo vale como cancelamento, sem renomear nada.
 - O ranking por sentido ignora notas editadas desde a indexação (`semantic_stale`).
 - `[n](url)` e `[n][m]` não viram citação; faixas de citação respeitam o limite de tamanho.
@@ -36,7 +36,7 @@ do README.
 - `scripts/stage-llama.sh` baixa o llama.cpp de novo quando o cache traz a pasta com um `.git` quebrado, em vez de conferir o commit do repositório em volta.
 - Duas escolhas de modelo feitas ao mesmo tempo terminam no mesmo modelo no disco e na memória; gravar a escolha e descartar o carregamento do modelo antigo acontecem num só passo.
 - Fechar a janela cancela a pergunta; o arquivo do modelo é conferido por SHA-256 antes de toda partida do servidor, sem atalho por tamanho ou data (um arquivo alterado dentro do mesmo tique do relógio de arquivos passaria). A leitura também aquece o cache de onde o servidor carrega o modelo.
-- Trancar o cofre (ou trocar, remover ou largar o modelo) mata o processo do llama-server na hora, mesmo que uma resposta em curso ainda segure o motor; o processo de uma partida é criado e registrado sob a mesma trava que o trancamento usa, então ou o trancamento vem antes e nada é criado, ou encontra o processo ainda carregando e o mata. Cada tentativa de porta usa uma senha nova, para que um programa que ocupou a porta escolhida não ouça uma senha que valha depois; o processo da tentativa recusada é morto antes da próxima.
+- Trancar o cofre (ou trocar, remover ou largar o modelo) mata o processo do llama-server na hora, mesmo que uma resposta em curso ainda segure o motor; o processo de uma partida é criado e registrado sob a mesma trava que o trancamento usa, então ou o trancamento vem antes e nada é criado, ou encontra o processo ainda carregando e o mata. Uma partida que falha mata o processo que criou, mesmo que alguém ainda o guarde.
 - Download: o Cancelar e o último passo (pôr o arquivo conferido no lugar) passam pela mesma trava; um Cancelar que chega durante o `sync_all` vence e nada é renomeado.
 - Uma pergunta só entra na fila sob o trinco do cofre, o mesmo que trancar usa: ela nunca pega o número da sessão seguinte e roda depois de destrancar.
 - O comando `ask_question` devolve à janela só os números citados; o texto e os trechos chegam apenas pelos eventos, que o trancamento corta.

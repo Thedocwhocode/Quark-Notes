@@ -556,7 +556,7 @@ impl Backend {
             },
         )
         .map_err(ask_error)?;
-        let llm = RigLlm::connect(&server.base_url(), server.token()).map_err(ask_error)?;
+        let llm = RigLlm::connect(server.socket(), server.token()).map_err(ask_error)?;
         Ok(Arc::new(Engine { llm, server }))
     }
 

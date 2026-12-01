@@ -111,7 +111,7 @@ fn the_answers_cite_the_right_note() {
         "modelo carregado em {:.1} s",
         started.elapsed().as_secs_f64()
     );
-    let llm = RigLlm::connect(&server.base_url(), server.token()).unwrap();
+    let llm = RigLlm::connect(server.socket(), server.token()).unwrap();
 
     let questions: Vec<Question> = fixture("perguntas.json");
     let mut right = 0;

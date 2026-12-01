@@ -28,6 +28,10 @@ rig-reqwest = { version = "=0.47.1", default-features = false, optional = true }
 tokio = { version = "1.54.1", features = ["rt", "time", "macros"], optional = true }
 futures = { version = "0.3", optional = true }
 
+[target.'cfg(unix)'.dependencies]
+# Who is on the other end of the server's Unix socket.
+nix = { version = "0.32", default-features = false, features = ["socket"] }
+
 [dev-dependencies]
 tempfile.workspace = true
 qn-semantic = { path = "../qn-semantic" }

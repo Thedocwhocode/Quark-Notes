@@ -90,7 +90,7 @@ real encontrada na pesquisa.
    próprio SQLite e entraria em conflito com o nosso: escrevemos um `VectorStoreIndex`
    próprio (cerca de 150 linhas) sobre a conexão que o `qn-store` já tem.
 2. **O modelo de linguagem roda num processo à parte**: um sidecar do `llama.cpp`
-   (`llama-server`) que só escuta em `127.0.0.1`, falando com o
+   (`llama-server`) que só atende num socket Unix numa pasta privada (0700), falando com o
    [Rig](https://github.com/0xPlaygrounds/rig) 0.47 pelo provedor `llamacpp`. Assim
    usamos GPU (Metal, Vulkan, CUDA). O `rig-candle` ficou de fora porque hoje roda só
    em CPU e com contexto de 4.096 tokens.
@@ -248,8 +248,8 @@ com as notas citadas.
    no Windows e no Linux, Metal no macOS, CUDA como download opcional).
 2. Um assistente de primeira execução que mede RAM e GPU, sugere o modelo e baixa o
    GGUF com verificação SHA-256.
-3. Conectar pelo provedor `llamacpp` do Rig em `127.0.0.1`, com porta aleatória e um
-   token gerado a cada execução.
+3. Conectar pelo provedor `llamacpp` do Rig por um socket Unix numa pasta 0700 nova a
+   cada execução, conferindo o processo do outro lado e um token gerado a cada execução.
 4. O pipeline determinístico descrito acima, com resposta em streaming e citações
    clicáveis.
 5. Um conjunto de perguntas de avaliação (umas 50, sobre um cofre de exemplo) rodado na

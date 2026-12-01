@@ -3814,6 +3814,7 @@ dependencies = [
  "cfg-if",
  "cfg_aliases",
  "libc",
+ "memoffset",
 ]
 
 [[package]]
@@ -4695,6 +4696,7 @@ version = "0.1.0"
 dependencies = [
  "futures",
  "getrandom 0.4.3",
+ "nix",
  "qn-core",
  "qn-crypto",
  "qn-semantic",

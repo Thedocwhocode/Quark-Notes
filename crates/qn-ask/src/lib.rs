@@ -13,8 +13,9 @@
 //! 4. [`cite`] reads the "[n]" marks out of the answer, so each becomes a
 //!    link to its note.
 //!
-//! The model runs inside [`sidecar::LlamaServer`] (llama.cpp's server) on
-//! 127.0.0.1, with a random port and a per-run token; [`model`] downloads
+//! The model runs inside [`sidecar::LlamaServer`] (llama.cpp's server),
+//! reachable only through a Unix socket in a folder closed to other users,
+//! with a per-run token; [`model`] downloads
 //! and checks its weights and [`hardware`] suggests which ones.
 
 pub mod cite;
