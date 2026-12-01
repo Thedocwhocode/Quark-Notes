@@ -180,6 +180,10 @@ pub fn download(
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_connect(Some(std::time::Duration::from_secs(20)))
         .timeout_recv_response(Some(STALL_LIMIT))
+        // Each read of the socket gives up after the same silence, so the
+        // reading thread ends on its own even when nobody waits for it
+        // any more (after Cancel), instead of sitting on a dead socket.
+        .timeout_per_read(Some(STALL_LIMIT))
         .build()
         .into();
     let part = dir.join(format!("{}.part", file.name));
@@ -201,6 +205,8 @@ pub fn download(
             return Err(AskError::Cancelled);
         }
         let chunk = match chunks.recv_timeout(std::time::Duration::from_millis(250)) {
+            // A Cancel pressed while the read failed is still a cancel.
+            Ok(Err(_)) if !keep_going() => return Err(AskError::Cancelled),
             Ok(chunk) => chunk?,
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
                 if last_byte.elapsed() > STALL_LIMIT {
@@ -215,6 +221,11 @@ pub fn download(
         out.write_all(&chunk)?;
         done += chunk.len() as u64;
         progress(done.min(file.bytes), file.bytes);
+    }
+    // The body may end in the same instant Cancel is pressed: the cancel
+    // wins, and nothing is renamed into place.
+    if !keep_going() {
+        return Err(AskError::Cancelled);
     }
     out.sync_all()?;
     drop(out);
@@ -238,7 +249,8 @@ const STALL_LIMIT: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// Reads `body` on its own thread, so the download loop can notice Cancel
 /// (or a stalled connection) while a read is still blocked. The thread
-/// ends at the end of the body, on an error, or when nobody listens.
+/// ends at the end of the body, on an error (a read silent for
+/// [`STALL_LIMIT`] is one), or when nobody listens.
 #[cfg(feature = "baixar")]
 fn read_in_background(
     mut body: impl Read + Send + 'static,
