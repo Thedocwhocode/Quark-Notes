@@ -6,20 +6,25 @@
 //! users of the computer cannot reach the door, cannot take its place,
 //! and cannot see it opening and closing.
 //!
-//! Before the first question the app checks three things on that door:
-//! the program answering is the very process it started (the operating
-//! system tells who is on the other end of a Unix socket), it knows the
-//! model name only that process was given, and it accepts the token
-//! generated at start. Token and name reach the server through its
+//! On every connection, before a single byte goes out, the app asks the
+//! operating system who is on the other end of the socket, and goes on
+//! only if it is the very process it started, still running. Swapping
+//! the socket file after the server is up gains nothing: the next
+//! connection meets the impostor, and the app hangs up before sending the
+//! token or a passage. Before the first question it also checks that the
+//! server knows the model name only that process was given and accepts
+//! the token generated at start. Token and name reach the server through its
 //! environment, which is emptied first, never on the command line where
 //! other programs could read them.
 //!
 //! Think of a doorman hired for one evening: he works behind a door whose
 //! only key is in our pocket, we recognise his face before handing him
 //! anything, and he still asks for the password whispered when his shift
-//! began. A program running as the same user could also read the vault
-//! directly, so that case is out of reach for any channel; everything
-//! else is closed.
+//! began, and we look at his face again every time we open the door.
+//! A program running as the same user can still read the token from the
+//! server's environment or watch the app's memory where the system
+//! allows it; no channel closes that, but it cannot stand in for the
+//! server.
 //!
 //! On Windows there is no such channel yet, so the server is not started
 //! there.
@@ -82,7 +87,7 @@ const ENV_KEPT: &[&str] = &["TMPDIR"];
 
 #[cfg_attr(not(unix), allow(dead_code))]
 pub struct LlamaServer {
-    child: Mutex<Child>,
+    child: Arc<Mutex<Child>>,
     /// The private folder holding the socket, removed when the server stops.
     dir: PathBuf,
     socket: PathBuf,
@@ -275,7 +280,7 @@ impl LlamaServer {
         let err = child.stderr.take();
         // Owned (and so killed on drop) before anything else can fail.
         let server = Self {
-            child: Mutex::new(child),
+            child: Arc::new(Mutex::new(child)),
             dir,
             socket,
             token,
@@ -335,7 +340,8 @@ impl LlamaServer {
     /// and knows the name only that process was given.
     #[cfg(unix)]
     fn answers_to_its_name(&self) -> bool {
-        let Ok(a) = request(&self.socket, "/v1/models", Some(&self.token)) else {
+        let check = self.peer_check();
+        let Ok(a) = request(&self.socket, "/v1/models", Some((&self.token, &check))) else {
             return false;
         };
         if a.code != 200 {
@@ -351,16 +357,18 @@ impl LlamaServer {
         named && self.is_our_child(a.peer)
     }
 
-    /// `peer` is our child's process, and it is still running. Checked
-    /// under the child's lock: an unreaped child keeps its number, so no
-    /// other process can be wearing it at that moment.
+    /// `peer` is our child's process, and it is still running.
     #[cfg(unix)]
     fn is_our_child(&self, peer: Option<i32>) -> bool {
-        let mut c = self.child.lock().unwrap_or_else(|p| p.into_inner());
-        let Ok(id) = i32::try_from(c.id()) else {
-            return false;
-        };
-        peer == Some(id) && matches!(c.try_wait(), Ok(None))
+        is_running_child(&self.child, peer)
+    }
+
+    /// The question every connection to the server asks first: is the
+    /// process on the other end ours? Cheap to copy, and it keeps the
+    /// answer up to date: once the server stops, nobody is ours.
+    pub fn peer_check(&self) -> PeerCheck {
+        let child = Arc::clone(&self.child);
+        PeerCheck(Arc::new(move |peer| is_running_child(&child, peer)))
     }
 
     /// Kills the server's process now, even while others still hold this
@@ -407,15 +415,50 @@ impl LlamaServer {
     }
 }
 
+/// Says whether the process on the other end of a connection is the
+/// server this app started, still running. See [`LlamaServer::peer_check`].
+#[derive(Clone)]
+pub struct PeerCheck(Arc<dyn Fn(Option<i32>) -> bool + Send + Sync>);
+
+impl PeerCheck {
+    pub fn is_ours(&self, peer: Option<i32>) -> bool {
+        (self.0)(peer)
+    }
+
+    /// A check that accepts only `pid`, for tests that play the server.
+    #[cfg(test)]
+    pub(crate) fn only(pid: u32) -> Self {
+        let pid = i32::try_from(pid).ok();
+        PeerCheck(Arc::new(move |peer| peer.is_some() && peer == pid))
+    }
+}
+
+impl std::fmt::Debug for PeerCheck {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PeerCheck")
+    }
+}
+
+/// `peer` is `child`'s process, and it is still running. Checked under
+/// the child's lock: an unreaped child keeps its number, so no other
+/// process can be wearing it at that moment.
+fn is_running_child(child: &Mutex<Child>, peer: Option<i32>) -> bool {
+    let mut c = child.lock().unwrap_or_else(|p| p.into_inner());
+    let Ok(id) = i32::try_from(c.id()) else {
+        return false;
+    };
+    peer == Some(id) && matches!(c.try_wait(), Ok(None))
+}
+
 impl Drop for LlamaServer {
     fn drop(&mut self) {
         self.stop();
     }
 }
 
-/// Why a start was thrown away: another program answered on the socket.
-#[cfg(unix)]
-const NOT_OURS: &str = "outro programa respondeu no lugar do servidor";
+/// Why a start or a request was refused: another program answered on
+/// the socket.
+pub const NOT_OURS: &str = "outro programa respondeu no lugar do servidor";
 /// Most bytes read from one of these small answers.
 #[cfg(unix)]
 const MAX_RESPONSE: usize = 256 * 1024;
@@ -439,13 +482,25 @@ pub fn health(socket: &Path) -> std::io::Result<u16> {
 }
 
 /// `GET path` on the socket, read whole (HTTP/1.0: the server closes when
-/// done), up to a size and a deadline.
+/// done), up to a size and a deadline. With a token, the process on the
+/// other end must pass `check` before the request, token included, is
+/// written.
 #[cfg(unix)]
-fn request(socket: &Path, path: &str, token: Option<&str>) -> std::io::Result<Answer> {
+fn request(
+    socket: &Path,
+    path: &str,
+    token: Option<(&str, &PeerCheck)>,
+) -> std::io::Result<Answer> {
     let mut s = UnixStream::connect(socket)?;
     let peer = peer_pid(&s);
     let mut req = Zeroizing::new(format!("GET {path} HTTP/1.0\r\nHost: localhost\r\n"));
-    if let Some(t) = token {
+    if let Some((t, check)) = token {
+        if !check.is_ours(peer) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                NOT_OURS,
+            ));
+        }
         req.push_str(&format!("Authorization: Bearer {t}\r\n"));
     }
     req.push_str("\r\n");
@@ -627,7 +682,7 @@ mod tests {
         let socket = stand_in(&dir, reply);
         let child = Command::new("sleep").arg("30").spawn().unwrap();
         LlamaServer {
-            child: Mutex::new(child),
+            child: Arc::new(Mutex::new(child)),
             dir,
             socket,
             token: Zeroizing::new("t".into()),
@@ -662,6 +717,36 @@ mod tests {
         assert!(!s.is_our_child(None));
         s.stop();
         assert!(!s.is_our_child(Some(id)), "a stopped child is nobody");
+    }
+
+    #[test]
+    fn the_token_is_not_written_to_a_program_that_is_not_our_child() {
+        let dir = private_dir().unwrap();
+        let sock = dir.join(SOCKET_NAME);
+        let l = UnixListener::bind(&sock).unwrap();
+        let t = std::thread::spawn(move || {
+            let (mut c, _) = l.accept().unwrap();
+            let mut got = Vec::new();
+            let _ = c.read_to_end(&mut got);
+            got
+        });
+        // The listener is this test process; the check wants another.
+        let check = PeerCheck::only(std::process::id() + 1);
+        let r = request(&sock, "/v1/models", Some(("segredo", &check)));
+        assert!(matches!(r, Err(ref e) if e.kind() == std::io::ErrorKind::PermissionDenied));
+        assert!(t.join().unwrap().is_empty(), "not a byte went out");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_peer_check_follows_the_server_until_it_stops() {
+        let s = server_with(NAMED_SEGREDO, "segredo");
+        let check = s.peer_check();
+        let id = i32::try_from(s.child.lock().unwrap().id()).unwrap();
+        assert!(check.is_ours(Some(id)));
+        assert!(!check.is_ours(Some(id + 1)));
+        s.stop();
+        assert!(!check.is_ours(Some(id)));
     }
 
     #[test]

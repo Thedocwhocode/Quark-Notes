@@ -55,7 +55,7 @@ fn the_server_answers_only_on_its_private_socket_with_its_token_and_stops_with_t
     assert!(refused.starts_with("HTTP/1.1 401"), "{refused}");
 
     // With it, Rig streams text back.
-    let llm = RigLlm::connect(&socket, server.token()).unwrap();
+    let llm = RigLlm::connect(&socket, server.token(), server.peer_check()).unwrap();
     let mut got = String::new();
     llm.complete(
         "Responda curto.",
@@ -70,12 +70,28 @@ fn the_server_answers_only_on_its_private_socket_with_its_token_and_stops_with_t
     assert!(!got.is_empty());
 
     // A wrong token is refused through the same client.
-    let wrong = RigLlm::connect(&socket, "errado").unwrap();
+    let wrong = RigLlm::connect(&socket, "errado", server.peer_check()).unwrap();
     assert!(
         wrong
             .complete("s", "u", &mut |_| ControlFlow::Continue(()), &|| true)
             .is_err()
     );
+
+    // Someone running as this user swaps the socket file for one of their
+    // own after the server came up. The next question meets the impostor,
+    // and the app hangs up before writing a byte: no token, no passage.
+    std::fs::remove_file(&socket).unwrap();
+    let impostor = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    let heard = std::thread::spawn(move || {
+        use std::io::Read;
+        let (mut c, _) = impostor.accept().unwrap();
+        let mut got = Vec::new();
+        let _ = c.read_to_end(&mut got);
+        got
+    });
+    let r = llm.complete("s", "segredo", &mut |_| ControlFlow::Continue(()), &|| true);
+    assert!(r.is_err(), "o impostor não deveria ter respondido");
+    assert!(heard.join().unwrap().is_empty(), "nada deveria ter saído");
 
     drop(server);
     assert!(health(&socket).is_err(), "o servidor deveria ter parado");
