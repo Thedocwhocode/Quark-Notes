@@ -38,7 +38,7 @@ import {
   TEMPLATES,
   toggleWrap,
 } from "./commands";
-import { ShareButton } from "../components/ShareButton";
+import { ShareButton, TranslateButton } from "../components/ShareButton";
 import { VoiceButtons } from "../components/VoiceButtons";
 import { FunctionBar, type ViewMode } from "../components/FunctionBar";
 import { FloatingMenu } from "../components/FloatingMenu";
@@ -68,6 +68,8 @@ export interface DocEditorProps {
   onShare?: () => void;
   /** Opens the "Voz" dialog; no voice buttons without it. */
   onVoiceSetup?: () => void;
+  /** Opens "Traduzir nota"; no button without it. */
+  onTranslate?: () => void;
 }
 
 const lockable = (ro: boolean) => [
@@ -90,6 +92,7 @@ export function DocEditor({
   readOnly = false,
   onShare,
   onVoiceSetup,
+  onTranslate,
 }: DocEditorProps) {
   const api = useApi();
   const i18n = useT();
@@ -376,6 +379,17 @@ export function DocEditor({
                 getView={getView}
                 disabled={readOnly || mode === "preview"}
                 onSetup={onVoiceSetup}
+              />
+            )}
+            {onTranslate && (
+              <TranslateButton
+                onClick={() => {
+                  // What was just typed reaches the store first, so the
+                  // translation reads the note as it is on the screen.
+                  const queue = queueRef.current;
+                  if (queue) void queue.flush().then(onTranslate);
+                  else onTranslate();
+                }}
               />
             )}
             {onShare && <ShareButton onClick={onShare} />}

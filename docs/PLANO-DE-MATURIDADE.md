@@ -347,7 +347,17 @@ pelo botão **Idioma** na barra lateral e na tela do cofre, sem reiniciar.
 Ficou para depois: o Weblate e o LibreTranslate entram com a VPS, no fim do plano. O
 detalhe técnico de alguns erros (o texto de uma biblioteca, os erros de leitura que o
 Sync junta, os `Invalid` e `NotFound` do núcleo) continua em inglês dentro da frase
-traduzida. A tradução de notas vem no próximo pull request.
+traduzida.
+
+**Andamento (v0.6.1):** a tradução de notas usa o mesmo Qwen3 e o mesmo servidor local
+de "Pergunte às notas". A nota é desmontada antes de ir ao modelo: as marcas de cada
+linha (título, lista, tarefa, citação, recuo) ficam de fora, e fórmulas, código,
+chamadas de função, endereços de links e barras de tabela viram marcas numeradas que o
+modelo só copia. Cada resposta é conferida (mesmas linhas, cada marca uma vez); a que
+falha é pedida de novo e depois linha por linha, e o que ainda falha fica no idioma
+original, contado no aviso final. O resultado entra como nota nova na mesma pasta, com
+uma linha no fim que nomeia a original. A alternativa leve para máquinas sem LLM
+(Bergamot ou Argos) continua em avaliação.
 
 **Pronto quando:** trocar o idioma nas configurações muda a interface inteira sem
 reiniciar, nenhuma frase fica em português no modo inglês, e uma nota traduzida

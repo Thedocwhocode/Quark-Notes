@@ -102,7 +102,7 @@ rechaza la edición y el servidor rechaza la escritura.
 |---|---|
 | **Escritura** | Quarkdown con vista previa en vivo, editor con botones (sin memorizar sintaxis), catálogo de 88 funciones del motor, carpetas, notas fijadas, búsqueda, papelera y resumen limpio de cada nota en la lista. |
 | **Pizarra infinita** | Formas, flechas y texto en Rust/WASM; deshacer y rehacer que respetan los cambios que llegan de otros dispositivos. |
-| **IA local** | Opcional y toda en esta computadora: preguntas a tus notas respondidas con citas que abren la nota de origen (llama.cpp con Qwen3), y dictado y transcripción de audio con Whisper. Los modelos se descargan una vez y se comprueban por SHA-256. |
+| **IA local** | Opcional y toda en esta computadora: preguntas a tus notas respondidas con citas que abren la nota de origen y traducción de notas que conserva el formato (llama.cpp con Qwen3), y dictado y transcripción de audio con Whisper. Los modelos se descargan una vez y se comprueban por SHA-256. |
 | **Seguridad** | Bóveda SQLCipher, jerarquía de claves con Argon2id y HKDF, frase de recuperación BIP39, contraseñas borradas de la memoria (`zeroize`). |
 | **Sincronización** | Opcional, por WebSocket, con dispositivos vinculados mediante frase, lista y revocación de dispositivos y poda del historial. |
 | **Uso compartido** | Por nota, con roles (lector y editor), contactos con nombre y verificación de huella digital, cambio de clave al quitar a alguien. |
@@ -212,6 +212,22 @@ Un registro breve de lo que se corrigió o ajustó después de cada versión, pa
 quien necesita saber qué cambió sin leer los pull requests. Cada corrección tiene una
 prueba que falla sin ella.
 
+### v0.6.1: traducción de notas en el dispositivo
+
+**Ajustes**
+
+- Fase 6 del plan, segunda parte: el botón **Traducir nota** (el icono de traducción en la barra superior de una nota de texto) escribe la nota en portugués, inglés, español o chino simplificado con el mismo modelo Qwen3 de **Pregunta a tus notas**. Ningún motor nuevo, ninguna descarga extra, y nada sale de la computadora.
+- La traducción entra como una nota nueva, en la misma carpeta, y su última línea dice de qué nota viene. La original queda como estaba.
+- Se conserva el formato de Quarkdown: títulos, listas, tareas, citas y tablas mantienen sus marcas, y las fórmulas, el código, las llamadas a funciones (`.función {…}`) y las direcciones de los enlaces ni llegan al modelo, así que vuelven exactamente como eran.
+- La app revisa cada respuesta del modelo antes de usarla. Si una línea vuelve sin alguna parte protegida, o con líneas de más o de menos, lo pide de nuevo y luego línea por línea. Una línea que vuelve igual, sin traducir, se pide otra vez sola, con el aviso de que no se tradujo. La línea que aun así no vuelva bien queda en el idioma original, y el aviso final dice cuántas fueron. Si ninguna línea sale bien, no se crea ninguna nota nueva.
+- La ventana muestra el avance (parte 1 de 3, por ejemplo) y tiene el botón **Detener**. El modelo hace una cosa a la vez: un pedido hecho mientras traduce o responde se rechaza, no entra en una cola, y el mensaje dice por qué. Envíalo de nuevo cuando termine el trabajo o después de detenerlo.
+- Si la ventana de traducción sale de la pantalla a mitad del trabajo, la traducción se detiene, porque ya nadie podría seguirla ni detenerla. Y si eliges otra nota mientras la lista se recarga con la traducción nueva, tu elección se mantiene.
+- Correcciones de la revisión: las fórmulas en bloque `$$$` y las fórmulas con espacio (`$ x $`) también quedan fuera del texto enviado; un bloque de código dentro de una cita queda como está; un bloque en el margen termina el cuerpo de un elemento de lista; el modelo ya no puede perder los corchetes de un enlace, vaciarlo, ni pasar una marca o una barra de tabla de una línea a otra; una llamada entre llaves (`{.text …}`) queda entera; una línea que ya tiene los signos ⟦ ⟧ queda en el original y entra en la cuenta del aviso; una nota solo de código se rechaza antes de cargar el modelo; un bloque de código dejado abierto se cierra antes del pie; un **Detener** que llega después de la última respuesta, pero antes de guardar, no crea la nota; y lo que acabas de escribir se guarda antes de que empiece la traducción.
+- La CI traduce una nota con todo tipo de formato usando el modelo real (Qwen3 1.7B), comprueba que nada protegido cambió y que el texto salió de verdad en inglés, en español y en chino.
+- Corrección encontrada por la CI con el modelo real: con la instrucción en inglés para escribir en chino, Qwen3 1.7B devolvía casi toda la nota en portugués, sin traducir (7 de 9 líneas). Ahora la instrucción para el chino va escrita en chino, y la nota sale traducida; inglés y español siguen con la instrucción en inglés, que ya funcionaba. El modelo también quitaba el espacio junto a las barras de tabla (`|收缩压 |120 |`); ahora cada celda vuelve con los espacios que tenía. Y el aviso final dice que las líneas "quedaron igual que en el original", porque una palabra igual en las dos lenguas (como "Valor" en español) también vuelve igual.
+- Correcciones de la revisión local, hecha antes de enviar a la CI: ```npm i``` al principio de la línea es código dentro del texto, no abre un bloque de código; una dirección con paréntesis (`…/Foo_(bar)`) queda entera; `+ [X]` cuenta como tarea hecha; `a<b e c>d` es texto, no una etiqueta HTML; una línea como `.NET es una plataforma` o `[Obs]: tomar el remedio` se traduce, porque solo una llamada sola en su línea o una referencia de enlace de verdad quedan como están; una nota sin título aparece en el pie como "Sin título" en el idioma nuevo; la ventana muestra "parte 1 de 3" desde el principio, y no "parte 0"; el aviso solo dice que abrió la nota nueva cuando la abrió, si no dice que está en la lista; una etiqueta con atributo sin valor, como `<details open>`, queda protegida; una llamada encadenada (`.sum {1} {2}::multiply {3}`) queda entera; una nota al pie (`[^nota]`) conserva su nombre y solo se traduce su texto; y, si guardar la nota nueva falla, la sincronización se entera igual.
+- Límites conocidos: las notas de lienzo infinito no se traducen, solo las de texto. El vínculo con la original es por el nombre, en la última línea, porque la app todavía no tiene enlaces entre notas.
+
 ### v0.6.0: la app en cuatro idiomas
 
 **Ajustes**
@@ -221,7 +237,7 @@ prueba que falla sin ella.
 - Los mensajes que vienen del núcleo en Rust (errores de contraseña, de sincronización, de modelo y de micrófono) ahora salen como códigos, y la ventana los pone en palabras en el idioma de la interfaz. Así Rust no necesita conocer idiomas, y un idioma nuevo es solo un archivo de frases.
 - Las frases viven en archivos JSON en el formato de i18next (`apps/desktop/src/i18n/locales`), que plataformas de traducción como Weblate leen sin conversión. El plan pedía la biblioteca `react-i18next`; quedó fuera, porque un módulo pequeño de la propia app hace lo mismo sin una dependencia nueva.
 - Una verificación en la CI (`pnpm lint`) falla si una frase aparece en la interfaz sin clave, si un idioma tiene una clave menos que los otros o si Rust usa un código de mensaje sin frase.
-- Límites conocidos: el detalle técnico de algunos errores internos (el texto de una biblioteca, por ejemplo) sigue en inglés dentro de la frase traducida. Weblate y las sugerencias de LibreTranslate quedan para la etapa de la VPS, al final del plan. La traducción de notas con el modelo local llega en la próxima versión.
+- Límites conocidos: el detalle técnico de algunos errores internos (el texto de una biblioteca, por ejemplo) sigue en inglés dentro de la frase traducida. Weblate y las sugerencias de LibreTranslate quedan para la etapa de la VPS, al final del plan. La traducción de notas con el modelo local llegó en la v0.6.1.
 
 **Correcciones antes de fusionar** (revisión del PR)
 

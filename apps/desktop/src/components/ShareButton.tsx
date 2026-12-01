@@ -11,3 +11,13 @@ export function ShareButton({ onClick }: { onClick: () => void }) {
     </Tooltip>
   );
 }
+
+/** "Traduzir nota", beside the share button. */
+export function TranslateButton({ onClick, disabled }: { onClick: () => void; disabled?: boolean }) {
+  const { t } = useT();
+  return (
+    <Tooltip title={t("translate:button")}>
+      <IconButton size="small" label={t("translate:button")} icon="translate" disabled={disabled} onClick={onClick} style={{ flexShrink: 0 }} />
+    </Tooltip>
+  );
+}

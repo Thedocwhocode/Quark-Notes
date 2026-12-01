@@ -1,0 +1,20 @@
+{
+  "button": "Translate note",
+  "title": "Translate “{{title}}”",
+  "untitled": "Untitled",
+  "intro": "The model on this computer writes a new note in the chosen language, in the same folder, and leaves the original as it is. Headings, lists, formulas, code and link addresses are kept.",
+  "no_model": "To translate, choose and download a model in Ask your notes.",
+  "target": "Translate into",
+  "submit": "Translate",
+  "close": "Close",
+  "stop": "Stop",
+  "loading": "Loading the model…",
+  "progress": "Translating: part {{done}} of {{total}}",
+  "progress_label": "Translation progress",
+  "done": "Translation ready: the new note is open.",
+  "done_kept_one": "Translation ready: the new note is open. {{count}} line came back unchanged from the original.",
+  "done_kept_other": "Translation ready: the new note is open. {{count}} lines came back unchanged from the original.",
+  "saved": "Translation ready: the new note is in the note list.",
+  "saved_kept_one": "Translation ready: the new note is in the note list. {{count}} line came back unchanged from the original.",
+  "saved_kept_other": "Translation ready: the new note is in the note list. {{count}} lines came back unchanged from the original."
+}

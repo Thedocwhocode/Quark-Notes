@@ -102,7 +102,7 @@ refuses the edit and the server refuses the write.
 |---|---|
 | **Writing** | Quarkdown with live preview, button-driven editor (no syntax to memorize), catalog of 88 engine functions, folders, pinned notes, search, trash and a clean summary of each note in the list. |
 | **Infinite canvas** | Shapes, arrows and text in Rust/WASM; undo and redo that respect changes coming from other devices. |
-| **Local AI** | Optional and entirely on this computer: questions to your notes answered with citations that open the source note (llama.cpp with Qwen3), plus dictation and audio transcription with Whisper. Models are downloaded once and checked by SHA-256. |
+| **Local AI** | Optional and entirely on this computer: questions to your notes answered with citations that open the source note, and note translation that keeps the formatting (llama.cpp with Qwen3), plus dictation and audio transcription with Whisper. Models are downloaded once and checked by SHA-256. |
 | **Security** | SQLCipher vault, key hierarchy with Argon2id and HKDF, BIP39 recovery phrase, passwords wiped from memory (`zeroize`). |
 | **Sync** | Optional, over WebSocket, with devices linked by phrase, device list and revocation, and history pruning. |
 | **Sharing** | Per note, with roles (viewer and editor), named contacts with fingerprint verification, key rotation when someone is removed. |
@@ -212,6 +212,22 @@ A short record of what was fixed or adjusted after each version, for
 anyone who needs to know what changed without reading the pull requests. Every fix has a
 test that fails without it.
 
+### v0.6.1: note translation on the device
+
+**Adjustments**
+
+- Phase 6 of the plan, second part: the **Translate note** button (the translate icon in a text note's top bar) writes the note in Portuguese, English, Spanish or Simplified Chinese with the same Qwen3 model as **Ask your notes**. No new engine, no extra download, and nothing leaves the computer.
+- The translation is a new note in the same folder, and its last line says which note it came from. The original stays as it was.
+- Quarkdown formatting is kept: headings, lists, tasks, quotes and tables keep their marks, and formulas, code, function calls (`.function {…}`) and link addresses never reach the model, so they come back exactly as they were.
+- The app checks every reply from the model before using it. If a line comes back missing a protected part, or with lines added or lost, it asks again, then line by line. A line that comes back unchanged, untranslated, is asked again on its own, with a word that it was not translated. A line that still does not come back right stays in its original language, and the closing notice says how many did. If no line works, no new note is made.
+- The window shows the progress (part 1 of 3, for example) and has a **Stop** button. The model does one thing at a time: a request made while it translates or answers is refused, not queued, and the message says why. Send it again once the job finishes or after you stop it.
+- If the translate window leaves the screen mid-work, the translation stops, because nobody could follow or stop it any more. And if you pick another note while the list reloads with the new translation, your pick stays.
+- Review fixes: `$$$` display formulas and spaced formulas (`$ x $`) also stay out of the text sent; a code block inside a quote stays as it is; a block at the margin ends a list item's body; the model can no longer lose a link's brackets, empty a link, or move a mark or a table bar from one line to another; a call in braces (`{.text …}`) stays whole; a line that already has the ⟦ ⟧ signs stays in its language and counts in the notice; a note of code alone is turned down before the model loads; a code block left open is closed before the footer; a **Stop** that comes after the last reply but before the save makes no note; and what you just typed is saved before the translation starts.
+- CI translates a note with every kind of formatting using the real model (Qwen3 1.7B), checks that nothing protected changed and that the text really came out in English, in Spanish and in Chinese.
+- Fix found by CI with the real model: told in English to write Chinese, Qwen3 1.7B sent almost the whole note back in Portuguese, untranslated (7 of 9 lines). The instruction for Chinese is now written in Chinese, and the note comes out translated; English and Spanish keep the English instruction, which already worked. The model also dropped the space next to table bars (`|收缩压 |120 |`); now each cell comes back with the spaces it had. And the closing notice says lines "came back unchanged from the original", because a word that is the same in both languages (like "Valor" in Spanish) also comes back unchanged.
+- Fixes from the local review, done before sending to CI: ```npm i``` at the start of a line is inline code, not the start of a code block; an address with brackets (`…/Foo_(bar)`) stays whole; `+ [X]` counts as a done task; `a<b e c>d` is text, not an HTML tag; a line like `.NET is a platform` or `[Note]: take the medicine` is translated, because only a call alone on its line or a real link reference stays as it is; a note with no title is named "Untitled" in the footer, in the new language; the window shows "part 1 of 3" from the start, not "part 0"; the notice only says the new note is open when it was opened, otherwise it says the note is in the list; a tag with a bare attribute, like `<details open>`, stays protected; a chained call (`.sum {1} {2}::multiply {3}`) stays whole; a footnote (`[^note]`) keeps its name and only its text is translated; and if saving the new note fails, sync is still told.
+- Known limits: infinite canvas notes are not translated, only text notes. The link to the original is by name, on the last line, because the app does not have links between notes yet.
+
 ### v0.6.0: the app in four languages
 
 **Changes**
@@ -221,7 +237,7 @@ test that fails without it.
 - Messages that come from the Rust core (password, sync, model and microphone errors) now leave as codes, and the window puts them into words in the interface language. That way Rust does not need to know any language, and a new language is just a file of phrases.
 - The phrases live in JSON files in the i18next format (`apps/desktop/src/i18n/locales`), which translation platforms such as Weblate read without conversion. The plan asked for the `react-i18next` library; it was left out, because a small module of the app itself does the same without a new dependency.
 - A CI check (`pnpm lint`) fails when a phrase shows in the interface without a key, when a language has one key fewer than the others, or when Rust uses a message code without a phrase.
-- Known limits: the technical detail of some internal errors (a library's text, for example) stays in English inside the translated sentence. Weblate and LibreTranslate suggestions wait for the VPS step at the end of the plan. Note translation with the local model comes in the next version.
+- Known limits: the technical detail of some internal errors (a library's text, for example) stays in English inside the translated sentence. Weblate and LibreTranslate suggestions wait for the VPS step at the end of the plan. Note translation with the local model arrived in v0.6.1.
 
 **Fixes before merging** (PR review)
 

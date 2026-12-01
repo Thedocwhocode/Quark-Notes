@@ -87,5 +87,10 @@
   "sync_needed_to_share": "Ative a sincronização e conecte-se ao servidor para compartilhar.",
   "link_phrase_unknown": "O servidor não conhece essas palavras. Abra o Quark Notes no outro aparelho com a sincronização ligada e tente de novo.",
   "locale_save_failed": "Não consegui guardar o idioma escolhido: {{detail}}",
-  "download_interrupted": "falha de conexão ou de disco ({{detail}})"
+  "download_interrupted": "falha de conexão ou de disco ({{detail}})",
+  "model_busy_translating": "O modelo está traduzindo uma nota. Espere terminar ou pare a tradução.",
+  "model_busy_answering": "O modelo está respondendo uma pergunta. Espere terminar ou pare a resposta.",
+  "translate_only_text": "Só notas de texto podem ser traduzidas.",
+  "translate_nothing": "Esta nota não tem texto para traduzir.",
+  "translate_failed": "O modelo não conseguiu traduzir esta nota sem estragar a formatação, ou ela já está nesse idioma. Nenhuma nota nova foi criada."
 }

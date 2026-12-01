@@ -12,6 +12,7 @@ import { useApi } from "../lib/context";
 import * as i18n from "../i18n";
 import { errorText } from "../lib/api";
 import { buildCatalog, type CatalogEntry } from "../lib/catalog";
+import { useStamp } from "../lib/stamp";
 import type {
   DeviceView,
   Folder,
@@ -32,6 +33,7 @@ import { ChangePasswordDialog } from "../components/ChangePasswordDialog";
 import { SemanticDialog } from "../components/SemanticDialog";
 import { VoiceDialog } from "../components/VoiceDialog";
 import { AskDialog } from "../components/AskDialog";
+import { TranslateDialog, doneNotice } from "../components/TranslateDialog";
 
 const CanvasEditor = lazy(() =>
   import("../canvas/CanvasEditor").then((m) => ({ default: m.CanvasEditor })),
@@ -54,6 +56,8 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
   const [snippets, setSnippets] = useState<Record<string, string>>({});
   const [byMeaning, setByMeaning] = useState<Record<string, boolean>>({});
   const [selected, setSelected] = useState<string | null>(null);
+  // Whether the person picked another note or place since work began.
+  const stamp = useStamp(selected, place);
   const [dialog, setDialog] = useState<Dialog>(null);
   const [error, setError] = useState<string | null>(null);
   const [sync, setSync] = useState<SyncInfo | null>(null);
@@ -80,7 +84,9 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
     api.folders().then(setFolders, fail);
   }, [api, fail]);
 
-  const loadNotes = useCallback(async () => {
+  // Says whether the list could be read, so a caller can tell a fresh
+  // list from one that failed (the failure is already shown).
+  const loadNotes = useCallback(async (): Promise<boolean> => {
     try {
       if (place.kind === "search") {
         const hits = await api.search(place.query);
@@ -91,7 +97,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         setByMeaning(
           Object.fromEntries(hits.map((h) => [h.note.id, h.meaning])),
         );
-        return;
+        return true;
       }
       setSnippets({});
       setByMeaning({});
@@ -99,8 +105,10 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
       else if (place.kind === "folder") setNotes(await api.notes(place.id));
       else if (place.kind === "root") setNotes(await api.notes(""));
       else setNotes(await api.notes(null));
+      return true;
     } catch (e) {
       fail(e);
+      return false;
     }
   }, [api, place, fail]);
   useEffect(() => {
@@ -165,6 +173,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
     [notes, selected],
   );
   const [openNote, setOpenNote] = useState<NoteSummary | null>(null);
+  const [translating, setTranslating] = useState<NoteSummary | null>(null);
   useEffect(() => {
     if (selectedNote) setOpenNote(selectedNote);
   }, [selectedNote]);
@@ -252,6 +261,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         readOnly={!!readOnly[n.id]}
         onShare={canShare(n) ? () => setSharing(n) : undefined}
         onVoiceSetup={() => setVoiceOpen(true)}
+        onTranslate={() => setTranslating(n)}
       />
     );
 
@@ -443,6 +453,38 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         onOpenNote={(id) => {
           setPlace({ kind: "all" });
           setSelected(id);
+        }}
+      />
+      <TranslateDialog
+        note={translating}
+        onClose={() => setTranslating(null)}
+        onDone={(id, kept) => {
+          // The new note sits in the original's folder: stay where the list
+          // already shows that folder, else go to all notes to find it.
+          const folder = translating?.folder_id ?? null;
+          const shows =
+            place.kind === "all" ||
+            (place.kind === "folder" && place.id === folder) ||
+            (place.kind === "root" && folder === null);
+          setTranslating(null);
+          if (shows) {
+            // Picking another note or place meanwhile wins over this one,
+            // and the notice then says where the new note is, not that it
+            // is open.
+            const still = stamp();
+            void loadNotes().then((listed) => {
+              // A list that could not be read opens nothing: the note was
+              // still made, and the error says why the list is stale.
+              const opened = listed && still();
+              if (opened) setSelected(id);
+              setNotice(doneNotice(t, kept, opened));
+            });
+          }
+          else {
+            setPlace({ kind: "all" });
+            setSelected(id);
+            setNotice(doneNotice(t, kept, true));
+          }
         }}
       />
       <ChangePasswordDialog

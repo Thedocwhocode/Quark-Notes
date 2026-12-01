@@ -8,6 +8,7 @@ import type {
   AskAnswer,
   AskEvent,
   AskStatus,
+  TranslateOutcome,
   ChatMessage,
   ChatSummary,
   Fact,
@@ -101,6 +102,9 @@ export const api = {
   memoryEdit: (id: string, text: string) => invoke<Fact>("memory_edit", { id, text }),
   memoryDelete: (id: string) => invoke<void>("memory_delete", { id }),
   askCancel: () => invoke<void>("ask_cancel"),
+  /** Translates a note into a new one (see TranslateOutcome); askCancel stops it. */
+  noteTranslate: (id: string, target: string) =>
+    invoke<TranslateOutcome>("note_translate", { id, target }),
   onAsk: async (cb: (e: AskEvent) => void): Promise<() => void> =>
     listen<AskEvent>("pergunta", (e) => cb(e.payload)),
 

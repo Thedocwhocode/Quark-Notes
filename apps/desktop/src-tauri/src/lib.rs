@@ -230,6 +230,12 @@ async fn ask_question(
     .await
 }
 #[tauri::command]
+async fn note_translate(b: B<'_>, id: String, target: String) -> CmdResult<ask::TranslateOutcome> {
+    // Only the new note's id crosses back: the progress came as events,
+    // which a lock cuts off.
+    blocking(&b, move |b| b.note_translate(&id, &target)).await
+}
+#[tauri::command]
 async fn ask_conversations(b: B<'_>) -> CmdResult<Vec<qn_core::ChatSummary>> {
     blocking(&b, |b| b.ask_conversations()).await
 }
@@ -507,6 +513,7 @@ pub fn run() {
             ask_remove,
             ask_prepare,
             ask_question,
+            note_translate,
             ask_conversations,
             ask_conversation,
             ask_delete_conversation,
