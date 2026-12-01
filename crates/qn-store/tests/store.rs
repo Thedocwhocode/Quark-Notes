@@ -369,3 +369,60 @@ fn passages_are_not_readable_in_the_file() {
     let pattern = 0.123_456_7f32.to_le_bytes().repeat(4);
     assert!(!raw.windows(pattern.len()).any(|w| w == pattern.as_slice()));
 }
+
+#[test]
+fn the_assistants_conversations_and_memories_stay_out_of_the_notes() {
+    let s = mem();
+    s.put_note(&note("doc", None, 1)).unwrap();
+    let mut chat = note("chat", None, 3);
+    chat.kind = NoteKind::Chat;
+    s.put_note(&chat).unwrap();
+    let mut fact = note("fact", None, 2);
+    fact.kind = NoteKind::Memory;
+    s.put_note(&fact).unwrap();
+    let mut old_fact = note("old-fact", None, 1);
+    old_fact.kind = NoteKind::Memory;
+    s.put_note(&old_fact).unwrap();
+    // Even if one reached the word index, a search would not show it.
+    s.index_text("doc", "Café", "coado").unwrap();
+    s.index_text("fact", "Café", "sem açúcar").unwrap();
+
+    let ids = |rows: Vec<NoteRow>| rows.into_iter().map(|n| n.id).collect::<Vec<_>>();
+    assert_eq!(ids(s.notes(None).unwrap()), ["doc"]);
+    assert_eq!(ids(s.notes(Some("")).unwrap()), ["doc"]);
+    assert_eq!(
+        ids(s.notes_of_kind(NoteKind::Memory).unwrap()),
+        ["fact", "old-fact"]
+    );
+    assert_eq!(ids(s.notes_of_kind(NoteKind::Chat).unwrap()), ["chat"]);
+    let found: Vec<_> = s
+        .search("café", 10)
+        .unwrap()
+        .into_iter()
+        .map(|h| h.0)
+        .collect();
+    assert_eq!(found, ["doc"]);
+
+    s.unindex("fact").unwrap();
+    assert!(s.indexed_texts(&["fact".into()]).unwrap().is_empty());
+
+    let mut trashed_chat = s.note("chat").unwrap();
+    trashed_chat.trashed_at = Some(9);
+    s.put_note(&trashed_chat).unwrap();
+    assert!(s.trashed().unwrap().is_empty());
+}
+
+#[test]
+fn note_kinds_round_trip_and_unknown_ones_read_as_text() {
+    for k in [
+        NoteKind::Doc,
+        NoteKind::Canvas,
+        NoteKind::Chat,
+        NoteKind::Memory,
+    ] {
+        assert_eq!(NoteKind::parse(k.as_str()), k);
+    }
+    assert_eq!(NoteKind::parse("something-newer"), NoteKind::Doc);
+    assert!(NoteKind::Doc.is_note() && NoteKind::Canvas.is_note());
+    assert!(!NoteKind::Chat.is_note() && !NoteKind::Memory.is_note());
+}

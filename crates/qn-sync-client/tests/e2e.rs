@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use qn_core::proto::Role;
-use qn_core::{KdfParams, NoteKind, Workspace};
+use qn_core::{ChatMessage, KdfParams, NoteKind, Workspace};
 use qn_sync_client::{Event, Host, Status, SyncClient, fetch_header};
 use qn_sync_server::{MemRepo, app};
 
@@ -206,6 +206,53 @@ async fn a_linked_device_gets_everything_and_both_keep_in_step() {
     b.poke();
     a.until("the trash", |d| {
         d.with(|w| w.trashed().unwrap().iter().any(|n| n.id == fresh))
+    })
+    .await;
+
+    a.stop().await;
+    b.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_assistant_s_memory_travels_and_forgetting_it_reaches_every_device() {
+    let addr = serve().await;
+    let (mut a, phrase) = Dev::create();
+    let (fact, chat) = a.with(|w| {
+        let f = w.remember("Me chame de Luiz").unwrap();
+        let c = w.start_chat().unwrap();
+        w.add_chat_message(&c.id, &ChatMessage::user("quando volto?"))
+            .unwrap();
+        (f.id, c.id)
+    });
+    a.start(addr).await;
+    let mut b = Dev::link(addr, &phrase).await;
+    b.start(addr).await;
+    b.until("the memory and the conversation", |d| {
+        d.with(|w| {
+            w.facts()
+                .unwrap()
+                .iter()
+                .any(|f| f.text == "Me chame de Luiz")
+                && w.chat(&chat).map(|m| m.len() == 1).unwrap_or(false)
+        })
+    })
+    .await;
+    // Still not notes on the other device either.
+    assert!(b.with(|w| w.notes(None).unwrap().is_empty()));
+
+    // B answers in the conversation and forgets the memory; A follows.
+    b.with(|w| {
+        w.add_chat_message(&chat, &ChatMessage::assistant("Em março."))
+            .unwrap();
+        w.forget_fact(&fact).unwrap();
+    });
+    b.poke();
+    a.until("the forgetting and the answer", |d| {
+        d.with(|w| {
+            w.facts().unwrap().is_empty()
+                && w.store().note(&fact).is_err()
+                && w.chat(&chat).map(|m| m.len() == 2).unwrap_or(false)
+        })
     })
     .await;
 

@@ -2,13 +2,46 @@
 // computer, from passages of the user's own notes, with every claim
 // pointing at the note it came from. Nothing is sent anywhere; the first
 // use downloads one model, checked against a pinned checksum.
+//
+// Questions form a conversation kept in the vault: closing the app and
+// opening it again picks up where it stopped, and a follow-up ("e o
+// exame?") is understood. What the user asked to remember is kept too,
+// and shown (to edit or forget) under "Lembranças".
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { Alert, Button, Chip, Dialog, Icon, List, ListItem, Progress, TextField } from "../ui";
+import { Alert, Button, Chip, Dialog, Icon, IconButton, List, ListItem, Progress, TextField } from "../ui";
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
-import type { AskModel, AskSource, AskStatus } from "../lib/types";
+import type { AskModel, AskSource, AskStatus, ChatMessage, ChatSummary } from "../lib/types";
 import { megabytes } from "./SemanticDialog";
 import { splitCitations } from "./askCitations";
+import { MemoryPanel } from "./MemoryPanel";
+
+/** What a citation needs to show and open its note. */
+type Cited = Pick<AskSource, "n" | "note_id" | "title">;
+
+/** An earlier question and its answer, as the thread shows it. */
+export interface Turn {
+  question: string;
+  text: string;
+  sources: Cited[];
+}
+
+/** The turns of a kept conversation: each question with its answer. */
+export function turnsOf(messages: ChatMessage[]): Turn[] {
+  const out: Turn[] = [];
+  let question: string | null = null;
+  for (const m of messages) {
+    if (m.role === "user") {
+      if (question !== null) out.push({ question, text: "", sources: [] });
+      question = m.text;
+    } else if (question !== null) {
+      out.push({ question, text: m.text, sources: m.sources ?? [] });
+      question = null;
+    }
+  }
+  if (question !== null) out.push({ question, text: "", sources: [] });
+  return out;
+}
 
 const CANCELLED = "Pergunta cancelada.";
 
@@ -101,8 +134,8 @@ function AnswerText({
   onOpen,
 }: {
   text: string;
-  sources: AskSource[];
-  onOpen: (s: AskSource) => void;
+  sources: Cited[];
+  onOpen: (s: Cited) => void;
 }) {
   return (
     <div className="qn-text" style={{ whiteSpace: "pre-wrap", lineHeight: 1.6 }}   aria-live="polite">
@@ -112,6 +145,7 @@ function AnswerText({
         ) : (
           p.numbers.map((n) => {
             const s = sources[n - 1];
+            if (!s) return <span key={`${i}-${n}`}>[{n}]</span>;
             return (
               <Chip
                 key={`${i}-${n}`}
@@ -143,6 +177,11 @@ export function AskDialog({
   const [statusError, setStatusError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [managing, setManaging] = useState(false);
+  const [view, setView] = useState<"ask" | "conversations" | "memory">("ask");
+  const [conversation, setConversation] = useState<string | null>(null);
+  const [history, setHistory] = useState<Turn[]>([]);
+  const [conversations, setConversations] = useState<ChatSummary[] | null>(null);
+  const [deleting, setDeleting] = useState<string | null>(null);
   const [question, setQuestion] = useState("");
   const [asked, setAsked] = useState<string | null>(null);
   const [text, setText] = useState("");
@@ -204,6 +243,70 @@ export function AskDialog({
 
   const usable = !!status?.chosen && !!status.models.find((m) => m.id === status.chosen)?.installed;
 
+  const clearLive = () => {
+    setAsked(null);
+    setText("");
+    setSources([]);
+    setCited(null);
+  };
+
+  const openConversation = useCallback(
+    async (id: string) => {
+      const messages = await api.askConversation(id);
+      setConversation(id);
+      setHistory(turnsOf(messages));
+      setAsked(null);
+      setText("");
+      setSources([]);
+      setCited(null);
+    },
+    [api],
+  );
+
+  const loadConversations = useCallback(async () => {
+    const list = await api.askConversations();
+    setConversations(list);
+    return list;
+  }, [api]);
+
+  // Opening the dialog picks up the latest conversation where it stopped.
+  const resumed = useRef(false);
+  useEffect(() => {
+    if (!open) {
+      resumed.current = false;
+      setView("ask");
+      return;
+    }
+    if (resumed.current) return;
+    resumed.current = true;
+    void loadConversations()
+      .then((list) => (list.length > 0 ? openConversation(list[0].id) : undefined))
+      .catch((e) => setActionError(errorText(e)));
+  }, [open, loadConversations, openConversation]);
+
+  const newConversation = () => {
+    setConversation(null);
+    setHistory([]);
+    clearLive();
+    setActionError(null);
+    setView("ask");
+  };
+
+  const deleteConversation = async (id: string) => {
+    try {
+      await api.askDeleteConversation(id);
+      setDeleting(null);
+      if (id === conversation) {
+        setConversation(null);
+        setHistory([]);
+        clearLive();
+      }
+      await loadConversations();
+    } catch (e) {
+      setActionError(errorText(e));
+    }
+  };
+
   // Warm the model up while the question is typed.
   const prepared = useRef(false);
   useEffect(() => {
@@ -227,6 +330,12 @@ export function AskDialog({
     e?.preventDefault();
     const q = question.trim();
     if (!q || asking) return;
+    // The previous answer joins the thread above.
+    if (asked && text) {
+      const done: Turn = { question: asked, text, sources };
+      setHistory((h) => [...h, done]);
+    }
+    setQuestion("");
     setAsked(q);
     setText("");
     setSources([]);
@@ -236,9 +345,10 @@ export function AskDialog({
     try {
       // The text and the sources came as events; the reply only says
       // which sources the text cites.
-      const a = await api.askQuestion(q);
+      const a = await api.askQuestion(q, conversation);
       setText((t) => t.trim());
       setCited(a.cited);
+      if (a.conversation) setConversation(a.conversation);
     } catch (err) {
       const msg = errorText(err);
       if (msg !== CANCELLED) setActionError(msg);
@@ -248,7 +358,7 @@ export function AskDialog({
     }
   };
 
-  const openSource = (s: AskSource) => {
+  const openSource = (s: Cited) => {
     onOpenNote(s.note_id);
     onClose();
   };
@@ -265,7 +375,27 @@ export function AskDialog({
       title="Pergunte às notas"
       actions={
         <>
-          {usable && !showModels && <Button onClick={() => setManaging(true)}>Modelos</Button>}
+          {usable && !showModels && view === "ask" && (
+            <>
+              <Button onClick={newConversation} disabled={asking}>
+                Nova conversa
+              </Button>
+              <Button
+                onClick={() => {
+                  setDeleting(null);
+                  setView("conversations");
+                  void loadConversations().catch((e) => setActionError(errorText(e)));
+                }}
+                disabled={asking}
+              >
+                Conversas
+              </Button>
+              <Button onClick={() => setView("memory")} disabled={asking}>
+                Lembranças
+              </Button>
+              <Button onClick={() => setManaging(true)}>Modelos</Button>
+            </>
+          )}
           <Button onClick={onClose}>Fechar</Button>
         </>
       }
@@ -305,9 +435,85 @@ export function AskDialog({
               )}
             </>
           )}
-          {!showModels && s && (
+          {!showModels && s && view === "memory" && <MemoryPanel onBack={() => setView("ask")} />}
+          {!showModels && s && view === "conversations" && (
+            <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+              {conversations && conversations.length === 0 && (
+                <p className="qn-text qn-muted" style={{ fontSize: 14 }}>
+                  Nenhuma conversa guardada.
+                </p>
+              )}
+              {conversations && conversations.length > 0 && (
+                <List aria-label="Conversas">
+                  {conversations.map((c) =>
+                    deleting === c.id ? (
+                      <ListItem
+                        key={c.id}
+                        headline={`Apagar “${c.title || "Conversa sem título"}”?`}
+                        supporting="Some deste e dos seus outros aparelhos, para sempre."
+                        end={
+                          <div style={{ display: "flex", gap: 4 }}>
+                            <Button onClick={() => setDeleting(null)}>Cancelar</Button>
+                            <Button tone="error" variant="filled" onClick={() => void deleteConversation(c.id)}>
+                              Apagar
+                            </Button>
+                          </div>
+                        }
+                      />
+                    ) : (
+                      <ListItem
+                        key={c.id}
+                        selected={c.id === conversation}
+                        onClick={() => {
+                          void openConversation(c.id)
+                            .then(() => setView("ask"))
+                            .catch((e) => setActionError(errorText(e)));
+                        }}
+                        headline={c.title || "Conversa sem título"}
+                        supporting={c.excerpt}
+                        end={
+                          <IconButton
+                            icon="delete"
+                            tone="error"
+                            label={`Apagar a conversa “${c.title || "sem título"}”`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setDeleting(c.id);
+                            }}
+                          />
+                        }
+                      />
+                    ),
+                  )}
+                </List>
+              )}
+              <div>
+                <Button onClick={() => setView("ask")}>Voltar às perguntas</Button>
+              </div>
+            </div>
+          )}
+          {!showModels && s && view === "ask" && (
             <>
-              <form  onSubmit={ask}>
+              {history.length > 0 && (
+                <div
+                  role="log"
+                  aria-label="Conversa"
+                  style={{ display: "flex", flexDirection: "column", gap: 8, maxHeight: "40vh", overflowY: "auto" }}
+                >
+                  {history.map((t, i) => (
+                    <div
+                      key={i}
+                      style={{ border: "1px solid var(--md-sys-color-outline-variant)", borderRadius: 24, padding: 16 }}
+                    >
+                      <p className="qn-text qn-muted" style={{ fontSize: 13, marginBottom: 8 }}>
+                        {t.question}
+                      </p>
+                      <AnswerText text={t.text} sources={t.sources} onOpen={openSource} />
+                    </div>
+                  ))}
+                </div>
+              )}
+              <form onSubmit={ask}>
                 <div style={{ display: "flex", flexDirection: "row", gap: 8, alignItems: "flex-start" }}>
                   <TextField
                     autoFocus

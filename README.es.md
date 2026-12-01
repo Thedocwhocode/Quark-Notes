@@ -212,6 +212,17 @@ Un registro breve de lo que se corrigió o ajustó después de cada versión, pa
 quien necesita saber qué cambió sin leer los pull requests. Cada corrección tiene una
 prueba que falla sin ella.
 
+### v0.5.0: el asistente recuerda
+
+**Ajustes**
+
+- Fase 5 del plan: **Pergunte às notas** (Pregunta a tus notas) ahora es una conversación. Cerrar la app y abrirla de nuevo retoma la última conversación donde quedó, y una pregunta como "¿y el examen?" se entiende por lo que vino antes. **Nova conversa** (Nueva conversación) empieza otra, y **Conversas** (Conversaciones) lista las guardadas, con la opción de borrar.
+- Escribe "Recuerda que prefiero respuestas cortas" y el asistente lo guarda sin llamar al modelo. En **Lembranças** (Recuerdos) puedes ver, añadir, editar y olvidar cada uno. Sigue los recuerdos como preferencias, pero nunca los cita como fuente: los hechos siguen saliendo solo de tus notas.
+- Las conversaciones y los recuerdos viven en la bóveda, cifrados, y se sincronizan como cualquier nota, pero no aparecen en la lista de notas ni en la búsqueda, y no se pueden compartir.
+- Olvidar es de verdad: el recuerdo sale de la base de datos (que sobrescribe el espacio borrado) y de tus otros dispositivos. Editar lo cambia por un recuerdo nuevo, para que la frase antigua no quede en el historial.
+- El plan pedía la biblioteca `rig-memory`; quedó fuera, porque la bóveda ya guarda, cifra y sincroniza, y una dependencia más solo repetiría eso.
+- Límites conocidos: el servidor de Sync guarda las copias cifradas antiguas, que no puede leer, hasta que exista un "borrar en el servidor" (fase 10). Las versiones antiguas de la app muestran conversaciones y recuerdos como notas de texto, así que actualiza todos los dispositivos.
+
 ### v0.4.3: capturas nuevas del README
 
 **Ajustes**

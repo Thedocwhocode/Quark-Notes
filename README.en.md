@@ -212,6 +212,17 @@ A short record of what was fixed or adjusted after each version, for
 anyone who needs to know what changed without reading the pull requests. Every fix has a
 test that fails without it.
 
+### v0.5.0: the assistant remembers
+
+**Changes**
+
+- Phase 5 of the plan: **Pergunte às notas** (Ask your notes) is now a conversation. Closing the app and opening it again picks up the last conversation where it stopped, and a question like "and the exam?" is understood from what came before. **Nova conversa** (New conversation) starts another, and **Conversas** (Conversations) lists the kept ones, with the option to delete.
+- Write "Remember that I prefer short answers" and the assistant keeps it without calling the model. Under **Lembranças** (Memories) you can see, add, edit and forget each one. It follows memories as preferences but never cites them as a source: the facts still come only from your notes.
+- Conversations and memories live in the vault, encrypted, and sync like any note, but they do not show in the note list or in search, and cannot be shared.
+- Forgetting is for real: the memory leaves the database (which overwrites the deleted space) and your other devices. Editing replaces it with a new memory, so the old sentence does not stay in the history.
+- The plan asked for the `rig-memory` library; it was left out, because the vault already stores, encrypts and syncs, and one more dependency would only repeat that.
+- Known limits: the Sync server keeps the old encrypted copies, which it cannot read, until there is a "delete on the server" (phase 10). Older versions of the app show conversations and memories as text notes, so update every device.
+
 ### v0.4.3: new README screenshots
 
 **Changes**

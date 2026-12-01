@@ -7,6 +7,9 @@ import type {
   AskAnswer,
   AskEvent,
   AskStatus,
+  ChatMessage,
+  ChatSummary,
+  Fact,
   CanvasElement,
   Contact,
   Folder,
@@ -87,7 +90,15 @@ export const api = {
   /** Loads the chosen model in the background so the first question is quick. */
   askPrepare: () => invoke<void>("ask_prepare"),
   /** Answers from the notes; the text also arrives as `texto` events. */
-  askQuestion: (question: string) => invoke<AskAnswer>("ask_question", { question }),
+  askQuestion: (question: string, conversation: string | null) =>
+    invoke<AskAnswer>("ask_question", { question, conversation }),
+  askConversations: () => invoke<ChatSummary[]>("ask_conversations"),
+  askConversation: (id: string) => invoke<ChatMessage[]>("ask_conversation", { id }),
+  askDeleteConversation: (id: string) => invoke<void>("ask_delete_conversation", { id }),
+  memoryList: () => invoke<Fact[]>("memory_list"),
+  memoryAdd: (text: string) => invoke<Fact>("memory_add", { text }),
+  memoryEdit: (id: string, text: string) => invoke<Fact>("memory_edit", { id, text }),
+  memoryDelete: (id: string) => invoke<void>("memory_delete", { id }),
   askCancel: () => invoke<void>("ask_cancel"),
   onAsk: async (cb: (e: AskEvent) => void): Promise<() => void> =>
     listen<AskEvent>("pergunta", (e) => cb(e.payload)),

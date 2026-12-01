@@ -35,10 +35,7 @@ impl From<NoteRow> for NoteSummary {
         Self {
             id: r.id,
             folder_id: r.folder_id,
-            kind: match r.kind {
-                NoteKind::Doc => "doc",
-                NoteKind::Canvas => "canvas",
-            },
+            kind: r.kind.as_str(),
             title: r.title,
             excerpt: r.excerpt,
             pinned: r.pinned,
@@ -609,6 +606,12 @@ impl Workspace {
                 "move the note to the trash first".into(),
             ));
         }
+        self.erase_note(id)
+    }
+
+    /// Erases a note for good, here and (through the manifest) on the
+    /// account's other devices, without the trash step.
+    pub(crate) fn erase_note(&mut self, id: &str) -> Result<()> {
         self.docs.remove(id);
         self.store.purge_note(id)?;
         self.forget_vectors(id);
@@ -686,7 +689,7 @@ impl Workspace {
 
     // --------------------------------------------------------------- internal
 
-    fn doc(&mut self, id: &str) -> Result<&NoteDoc> {
+    pub(crate) fn doc(&mut self, id: &str) -> Result<&NoteDoc> {
         if !self.docs.contains_key(id) {
             self.store.note(id)?;
             let snapshot = self.store.snapshot(id)?;
@@ -702,7 +705,11 @@ impl Workspace {
         Ok(self.docs.get(id).expect("inserted above"))
     }
 
-    fn after_change(&mut self, id: &str, update: Option<Vec<u8>>) -> Result<NoteSummary> {
+    pub(crate) fn after_change(
+        &mut self,
+        id: &str,
+        update: Option<Vec<u8>>,
+    ) -> Result<NoteSummary> {
         let Some(update) = update else {
             return Ok(self.store.note(id)?.into());
         };
@@ -741,14 +748,36 @@ impl Workspace {
                     all.join("\n"),
                 )
             }
+            NoteKind::Memory => {
+                let body = self.doc(id)?.text();
+                (one_line(&body, 120), String::new(), String::new())
+            }
+            NoteKind::Chat => {
+                let messages = crate::memory::chat_messages_of(self.doc(id)?);
+                let first = messages
+                    .iter()
+                    .find(|m| m.role == crate::memory::Role::User)
+                    .map(|m| one_line(&m.text, 80))
+                    .unwrap_or_default();
+                let last = messages
+                    .last()
+                    .map(|m| one_line(&m.text, EXCERPT_CHARS))
+                    .unwrap_or_default();
+                (first, last, String::new())
+            }
         };
         row.title = title;
         row.excerpt = excerpt;
         row.updated_at = now_ms();
         self.store.put_note(&row)?;
-        self.store.index_text(id, &row.title, &index_body)?;
-        self.store
-            .set_text_hash(id, &qn_semantic::chunk::text_hash(&row.title, &index_body))?;
+        if row.kind.is_note() {
+            self.store.index_text(id, &row.title, &index_body)?;
+            self.store
+                .set_text_hash(id, &qn_semantic::chunk::text_hash(&row.title, &index_body))?;
+        } else {
+            // Conversations and memories are never searched.
+            self.store.unindex(id)?;
+        }
         Ok(row.into())
     }
 
@@ -811,10 +840,7 @@ impl Workspace {
             .collect();
         Ok(ManifestNote {
             id: row.id,
-            kind: match row.kind {
-                NoteKind::Doc => "doc".into(),
-                NoteKind::Canvas => "canvas".into(),
-            },
+            kind: row.kind.as_str().into(),
             folder: row.folder_id,
             pinned: row.pinned,
             trashed: row.trashed_at,
@@ -877,11 +903,7 @@ impl Workspace {
             }
             for n in &notes {
                 let folder = n.folder.clone().filter(|f| known_folders.contains(f));
-                let kind = if n.kind == "canvas" {
-                    NoteKind::Canvas
-                } else {
-                    NoteKind::Doc
-                };
+                let kind = NoteKind::parse(&n.kind);
                 let wrapped: WrappedNoteKey = match serde_json::from_str(&n.key) {
                     Ok(w) => w,
                     Err(_) => continue,
@@ -1011,6 +1033,17 @@ fn clean_name(name: &str) -> Result<String> {
 /// the readable text that follows, flattened, up to [`EXCERPT_CHARS`].
 /// Markup a reader wouldn't see in the preview (list marks, emphasis,
 /// fences, table rules, block-call lines) stays out of the excerpt.
+/// `s` on one line, cut to `max` characters.
+pub(crate) fn one_line(s: &str, max: usize) -> String {
+    let joined = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    if joined.chars().count() <= max {
+        return joined;
+    }
+    let mut cut: String = joined.chars().take(max.saturating_sub(1)).collect();
+    cut.push('…');
+    cut
+}
+
 fn title_and_excerpt(body: &str) -> (String, String) {
     let mut lines = body.lines().map(str::trim).filter(|l| !l.is_empty());
     let title = lines

@@ -786,6 +786,11 @@ impl Workspace {
             ));
         }
         let row = self.store.note(note_id)?;
+        if !row.kind.is_note() {
+            return Err(CoreError::Invalid(
+                "conversations and memories are not shared".into(),
+            ));
+        }
         let key = self.note_key(note_id)?;
         let envelope_id: [u8; 16] = qn_crypto::random_bytes()?;
         let context = serde_json::to_vec(&ShareContext {
@@ -795,10 +800,7 @@ impl Workspace {
         })?;
         let envelope = seal_share(&self.identity, &recipient, note_id, &key, &context)?;
         let meta = serde_json::to_vec(&ShareMeta {
-            kind: match row.kind {
-                qn_store::NoteKind::Doc => "doc".into(),
-                qn_store::NoteKind::Canvas => "canvas".into(),
-            },
+            kind: row.kind.as_str().into(),
             title: row.title,
         })?;
         let payload = serde_json::to_vec(&SharePayload {

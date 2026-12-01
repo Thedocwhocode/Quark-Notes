@@ -187,7 +187,10 @@ impl Backend {
 
     /// Like `with`, for calls that change the vault: on success the sync
     /// client is told to push.
-    fn change<T>(&self, f: impl FnOnce(&mut Workspace) -> qn_core::Result<T>) -> CmdResult<T> {
+    pub(crate) fn change<T>(
+        &self,
+        f: impl FnOnce(&mut Workspace) -> qn_core::Result<T>,
+    ) -> CmdResult<T> {
         let out = self.with(f);
         if out.is_ok() {
             self.poke();

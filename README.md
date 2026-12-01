@@ -210,6 +210,17 @@ Um registro curto do que foi corrigido ou ajustado depois de cada versão, para
 quem precisa saber o que mudou sem ler os pull requests. Cada correção tem um
 teste que falha sem ela.
 
+### v0.5.0: o assistente lembra
+
+**Ajustes**
+
+- Fase 5 do plano: **Pergunte às notas** virou uma conversa. Fechar o app e abrir de novo retoma a última conversa de onde parou, e uma pergunta como "e o exame?" é entendida pelo que veio antes. **Nova conversa** começa outra, e **Conversas** lista as guardadas, com a opção de apagar.
+- Escreva "Lembre que prefiro respostas curtas" e o assistente guarda isso sem chamar o modelo. Em **Lembranças** dá para ver, acrescentar, editar e esquecer cada uma. Ele segue as lembranças como preferências, mas nunca as cita como fonte: os fatos continuam vindo só das suas notas.
+- Conversas e lembranças moram no cofre, cifradas, e sincronizam como qualquer nota, mas não aparecem na lista de notas nem na busca, e não podem ser compartilhadas.
+- Esquecer é de verdade: a lembrança sai do banco (que sobrescreve o espaço apagado) e dos seus outros aparelhos. Editar troca por uma lembrança nova, para a frase antiga não ficar no histórico.
+- O plano pedia a biblioteca `rig-memory`; ficou de fora, porque o cofre já guarda, cifra e sincroniza, e uma dependência a mais só repetiria isso.
+- Limites conhecidos: o servidor do Sync guarda as cópias cifradas antigas, que ele não consegue ler, até existir um "apagar no servidor" (fase 10). Versões antigas do app mostram conversas e lembranças como notas de texto, então atualize todos os aparelhos.
+
 ### v0.4.3: capturas novas do README
 
 **Ajustes**

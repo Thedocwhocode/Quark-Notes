@@ -372,3 +372,117 @@ fn a_model_file_that_does_not_match_its_checksum_is_refused_at_every_start() {
         assert!(e.contains("não confere"), "{e}");
     }
 }
+
+#[test]
+fn a_conversation_carries_on_after_the_vault_is_locked_and_opened_again() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    let cardio = b.create_note(None, "doc").unwrap();
+    b.set_note_text(
+        &cardio.id,
+        "Consulta cardiologista\nVoltar em março. Levar o exame de sangue.",
+    )
+    .unwrap();
+    b.use_embedder(Arc::new(HashEmbedder::default()));
+    while b.index_step().unwrap() > 0 {}
+    let llm = ScriptedLlm::new("Em março [1].");
+    let seen = Arc::clone(&llm.seen);
+    b.use_llm(Arc::new(llm));
+
+    let first = b.ask_in("quando volto ao cardiologista?", None).unwrap();
+    assert!(!first.conversation.is_empty());
+    let (_, user) = seen.lock().unwrap().clone().unwrap();
+    assert!(
+        !user.contains("<conversa>"),
+        "nothing before the first turn"
+    );
+
+    b.lock();
+    b.unlock(PW).unwrap();
+    assert_eq!(b.ask_conversations().unwrap().len(), 1);
+
+    // "o exame" alone names no note: the earlier question finds it.
+    let second = b.ask_in("e o exame?", Some(&first.conversation)).unwrap();
+    assert_eq!(second.conversation, first.conversation);
+    assert_eq!(second.answer.cited_notes(), vec![cardio.id.as_str()]);
+    let (system, user) = seen.lock().unwrap().clone().unwrap();
+    assert!(system.contains("conversa anterior"));
+    assert!(user.contains("Usuário: quando volto ao cardiologista?"));
+    assert!(
+        user.contains("Assistente: Em março."),
+        "old [n] marks are dropped"
+    );
+
+    let messages = b.ask_conversation(&first.conversation).unwrap();
+    let texts: Vec<_> = messages.iter().map(|m| m.text.as_str()).collect();
+    assert_eq!(
+        texts,
+        [
+            "quando volto ao cardiologista?",
+            "Em março [1].",
+            "e o exame?",
+            "Em março [1]."
+        ]
+    );
+    assert_eq!(messages[1].sources[0].note_id, cardio.id);
+    // The conversation is not a note.
+    let notes: Vec<_> = b.notes(None).unwrap().into_iter().map(|n| n.id).collect();
+    assert_eq!(notes, vec![cardio.id.clone()]);
+
+    b.ask_delete_conversation(&first.conversation).unwrap();
+    assert!(b.ask_conversations().unwrap().is_empty());
+    // A question in a conversation that is gone starts a new one.
+    let third = b
+        .ask_in("quando volto ao cardiologista?", Some(&first.conversation))
+        .unwrap();
+    assert_ne!(third.conversation, first.conversation);
+}
+
+#[test]
+fn asking_to_remember_keeps_it_without_the_model_and_later_answers_read_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    let note = b.create_note(None, "doc").unwrap();
+    b.set_note_text(&note.id, "Café\nCoado, sem açúcar")
+        .unwrap();
+    b.use_embedder(Arc::new(HashEmbedder::default()));
+    while b.index_step().unwrap() > 0 {}
+    let llm = ScriptedLlm::new("Coado [1].");
+    let seen = Arc::clone(&llm.seen);
+    b.use_llm(Arc::new(llm));
+    let heard = Arc::new(Mutex::new(String::new()));
+    let h = Arc::clone(&heard);
+    b.set_ask_notifier(move |e| {
+        if let AskEvent::Texto { texto } = e {
+            h.lock().unwrap().push_str(&texto);
+        }
+    });
+
+    let r = b
+        .ask_in("Lembre que me chamo Luiz e prefiro respostas curtas.", None)
+        .unwrap();
+    assert!(seen.lock().unwrap().is_none(), "the model is not asked");
+    let fact = r.remembered.clone().unwrap();
+    assert_eq!(fact.text, "Me chamo Luiz e prefiro respostas curtas");
+    assert_eq!(
+        *heard.lock().unwrap(),
+        "Vou lembrar disso: Me chamo Luiz e prefiro respostas curtas"
+    );
+    assert_eq!(b.memory_list().unwrap(), vec![fact.clone()]);
+
+    b.ask_in("como gosto do café?", Some(&r.conversation))
+        .unwrap();
+    let (_, user) = seen.lock().unwrap().clone().unwrap();
+    assert!(user.contains("<lembrancas>\n- Me chamo Luiz e prefiro respostas curtas\n"));
+    // A "remember" turn is not history the model needs to read.
+    assert!(!user.contains("<conversa>"));
+
+    // Edited and forgotten for good.
+    let edited = b.memory_edit(&fact.id, "Me chamo Luiz").unwrap();
+    assert_eq!(b.memory_list().unwrap(), vec![edited.clone()]);
+    b.memory_delete(&edited.id).unwrap();
+    assert!(b.memory_list().unwrap().is_empty());
+    b.ask_in("como gosto do café?", None).unwrap();
+    let (_, user) = seen.lock().unwrap().clone().unwrap();
+    assert!(!user.contains("Luiz"));
+}

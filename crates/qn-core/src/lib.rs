@@ -10,15 +10,19 @@ mod doc;
 mod error;
 mod guard;
 mod manifest;
+mod memory;
 mod password;
 mod semantic;
 mod sync;
 mod workspace;
 
-pub use ask::Passage;
+pub use ask::{MAX_PASSAGES, Passage};
 pub use doc::{NoteDoc, TextEdit};
 pub use error::{CoreError, Result};
 pub use guard::{FREE_ATTEMPTS, wait_after};
+pub use memory::{
+    ChatMessage, ChatSource, ChatSummary, Fact, MAX_FACT_CHARS, MAX_FACTS, MAX_MESSAGE_CHARS, Role,
+};
 pub use password::{
     MAX_PASSWORD_BYTES, MIN_PASSWORD_CHARS, MIN_SCORE, PasswordCheck, WeakPassword, check_password,
 };

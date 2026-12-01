@@ -3,8 +3,8 @@ import { act, fireEvent, render, waitFor } from "@testing-library/react";
 import { screen, within } from "shadow-dom-testing-library";
 import { ApiContext } from "../lib/context";
 import type { Api } from "../lib/api";
-import type { AskAnswer, AskEvent, AskStatus } from "../lib/types";
-import { AskDialog } from "./AskDialog";
+import type { AskAnswer, AskEvent, AskStatus, ChatMessage } from "../lib/types";
+import { AskDialog, turnsOf } from "./AskDialog";
 
 const GiB = 1024 ** 3;
 const models = [
@@ -39,6 +39,8 @@ function show(status: AskStatus, extra: Partial<Api> = {}, onOpenNote = vi.fn())
   const api = {
     askStatus: () => Promise.resolve(status),
     askPrepare: vi.fn().mockResolvedValue(undefined),
+    askConversations: vi.fn().mockResolvedValue([]),
+    askConversation: vi.fn().mockResolvedValue([]),
     onAsk: (cb: (e: AskEvent) => void) => {
       emit = cb;
       return Promise.resolve(() => {});
@@ -87,7 +89,7 @@ describe("ask dialog", () => {
       target: { value: "Quando volto ao cardiologista?" },
     });
     fireEvent.click(screen.getByShadowRole("button", { name: "Perguntar" }));
-    await waitFor(() => expect(askQuestion).toHaveBeenCalledWith("Quando volto ao cardiologista?"));
+    await waitFor(() => expect(askQuestion).toHaveBeenCalledWith("Quando volto ao cardiologista?", null));
 
     emit({ tipo: "carregando" });
     await screen.findByShadowText(/Carregando o modelo na memória/);
@@ -102,7 +104,7 @@ describe("ask dialog", () => {
     expect(screen.queryByShadowText(/Carregando o modelo/)).toBeNull();
     expect(screen.getByShadowRole("button", { name: "Parar" })).toBeTruthy();
 
-    await act(async () => finish({ cited: [1], not_found: false }));
+    await act(async () => finish({ cited: [1], not_found: false, conversation: "c1", remembered: false }));
     await screen.findByShadowRole("button", { name: "Perguntar" });
     const list = screen.getByShadowRole("list", { name: "Trechos lidos" });
     expect(within(list).getByShadowText("[2] Bolo")).toBeTruthy();
@@ -146,5 +148,87 @@ describe("ask dialog", () => {
     show({ ...ready, server_found: false });
     await screen.findByShadowText(/não trouxe o llama-server/);
     expect((screen.getByShadowRole("button", { name: "Perguntar" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("picks up the latest conversation and keeps asking in it", async () => {
+    const kept: ChatMessage[] = [
+      { id: "1", role: "user", text: "Quando volto ao cardiologista?", at: 1 },
+      {
+        id: "2",
+        role: "assistant",
+        text: "Em março [1].",
+        sources: [{ n: 1, note_id: "n-cardio", title: "Consulta", seq: 0 }],
+        cited: [1],
+        at: 2,
+      },
+    ];
+    const askConversations = vi.fn().mockResolvedValue([
+      { id: "c-new", title: "Quando volto ao cardiologista?", excerpt: "Em março [1].", created_at: 1, updated_at: 2 },
+      { id: "c-old", title: "Bolo", excerpt: "Cenoura", created_at: 0, updated_at: 0 },
+    ]);
+    const askConversation = vi.fn().mockResolvedValue(kept);
+    const askQuestion = vi.fn().mockResolvedValue({ cited: [], not_found: true, conversation: "c-new", remembered: false });
+    const onOpenNote = vi.fn();
+    show(ready, { askConversations, askConversation, askQuestion }, onOpenNote);
+
+    const log = await screen.findByShadowRole("log", { name: "Conversa" });
+    expect(askConversation).toHaveBeenCalledWith("c-new");
+    expect(within(log).getByShadowText("Quando volto ao cardiologista?")).toBeTruthy();
+    // An old citation still opens its note.
+    fireEvent.click(within(log).getByShadowRole("button", { name: "Fonte 1: Consulta" }));
+    expect(onOpenNote).toHaveBeenCalledWith("n-cardio");
+
+    fireEvent.input(screen.getByShadowLabelText("Sua pergunta"), { target: { value: "E o exame?" } });
+    fireEvent.click(screen.getByShadowRole("button", { name: "Perguntar" }));
+    await waitFor(() => expect(askQuestion).toHaveBeenCalledWith("E o exame?", "c-new"));
+
+    // A new conversation starts empty and asks without one.
+    fireEvent.click(screen.getByShadowRole("button", { name: "Nova conversa" }));
+    expect(screen.queryByShadowRole("log", { name: "Conversa" })).toBeNull();
+    fireEvent.input(screen.getByShadowLabelText("Sua pergunta"), { target: { value: "Receita?" } });
+    fireEvent.click(screen.getByShadowRole("button", { name: "Perguntar" }));
+    await waitFor(() => expect(askQuestion).toHaveBeenLastCalledWith("Receita?", null));
+  });
+
+  it("lists the conversations and deletes one only after asking", async () => {
+    const list = [
+      { id: "c1", title: "Quando volto?", excerpt: "Em março", created_at: 1, updated_at: 2 },
+      { id: "c2", title: "Bolo", excerpt: "Cenoura", created_at: 0, updated_at: 0 },
+    ];
+    const askConversations = vi.fn().mockResolvedValue(list);
+    const askDeleteConversation = vi.fn().mockResolvedValue(undefined);
+    show(ready, { askConversations, askDeleteConversation });
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Conversas" }));
+    const rows = await screen.findByShadowRole("list", { name: "Conversas" });
+    expect(within(rows).getByShadowText("Bolo")).toBeTruthy();
+
+    fireEvent.click(within(rows).getByShadowRole("button", { name: "Apagar a conversa “Bolo”" }));
+    expect(askDeleteConversation).not.toHaveBeenCalled();
+    await screen.findByShadowText("Apagar “Bolo”?");
+    askConversations.mockResolvedValue([list[0]]);
+    fireEvent.click(screen.getByShadowRole("button", { name: "Apagar" }));
+    await waitFor(() => expect(askDeleteConversation).toHaveBeenCalledWith("c2"));
+    await waitFor(() => expect(screen.queryByShadowText("Bolo")).toBeNull());
+  });
+
+  it("opens what the assistant remembers", async () => {
+    const memoryList = vi.fn().mockResolvedValue([{ id: "f1", text: "Me chame de Luiz", created_at: 1, updated_at: 1 }]);
+    show(ready, { memoryList });
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Lembranças" }));
+    const list = await screen.findByShadowRole("list", { name: "Lembranças" });
+    expect(within(list).getByShadowText("Me chame de Luiz")).toBeTruthy();
+    fireEvent.click(screen.getByShadowRole("button", { name: "Voltar às perguntas" }));
+    await screen.findByShadowLabelText("Sua pergunta");
+  });
+});
+
+describe("turnsOf", () => {
+  it("pairs each question with the answer that followed it", () => {
+    const m = (role: "user" | "assistant", text: string): ChatMessage => ({ id: text, role, text, at: 0 });
+    expect(turnsOf([m("user", "a"), m("assistant", "1"), m("user", "b"), m("user", "c"), m("assistant", "3")])).toEqual([
+      { question: "a", text: "1", sources: [] },
+      { question: "b", text: "", sources: [] },
+      { question: "c", text: "3", sources: [] },
+    ]);
   });
 });

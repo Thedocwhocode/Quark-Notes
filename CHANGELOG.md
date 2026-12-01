@@ -7,6 +7,20 @@ Este arquivo é o índice. O detalhe de cada correção, em linguagem simples e 
 motivo, fica na seção [Bugs e ajustes das versões](README.md#bugs-e-ajustes-das-versões)
 do README.
 
+## [v0.5.0] - 2026-12-01
+
+### Adicionado
+
+- Fase 5 do plano, memória do assistente. `NoteKind::Chat` e `NoteKind::Memory` em `qn-store`, fora de `notes()`, `trashed()`, da busca FTS, dos trechos e do índice de sentido (`unindex`). Versões antigas leem um tipo desconhecido como `doc`.
+- `qn-core::memory`: `remember`, `facts`, `edit_fact` (apaga a nota e cria outra), `forget_fact`, `start_chat`, `chat`, `chats`, `add_chat_message` (uma chave `NNNNNN-uuid` por mensagem no mapa CRDT) e `delete_chat`. `Workspace::erase_note` apaga sem passar pela lixeira, e `purge_note` passa a usá-lo.
+- `qn-ask::prompt::Context` e `answer_with`: lembranças (até 20) e as três últimas perguntas (respostas sem `[n]`, cortadas em 600 caracteres) vão antes dos trechos, com as regras 6 e 7 no `SYSTEM`. Sem trecho, o modelo continua sem ser chamado.
+- Desktop: `ask_question` recebe a conversa e devolve o id; comandos `ask_conversations`, `ask_conversation`, `ask_delete_conversation`, `memory_list`, `memory_add`, `memory_edit` e `memory_delete`. "Lembre que …" (e em inglês e espanhol) guarda sem chamar o modelo.
+- `AskDialog` mostra a conversa, retoma a última ao abrir e ganha **Nova conversa**, **Conversas** e **Lembranças** (`MemoryPanel`, com confirmação antes de esquecer).
+
+### Mudado
+
+- `share_note` recusa conversas e lembranças.
+
 ## [v0.4.3] - 2026-12-01
 
 ### Mudado

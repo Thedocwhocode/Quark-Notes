@@ -23,7 +23,8 @@ pub struct ManifestFolder {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ManifestNote {
     pub id: String,
-    /// `"doc"` or `"canvas"`.
+    /// `"doc"`, `"canvas"`, `"chat"` or `"memory"` (older versions read
+    /// a kind they do not know as `"doc"`).
     pub kind: String,
     pub folder: Option<String>,
     pub pinned: bool,
