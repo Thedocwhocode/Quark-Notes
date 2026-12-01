@@ -7,6 +7,21 @@ Este arquivo é o índice. O detalhe de cada correção, em linguagem simples e 
 motivo, fica na seção [Bugs e ajustes das versões](README.md#bugs-e-ajustes-das-versões)
 do README.
 
+## [v0.4.0] - 2026-12-01
+
+### Adicionado
+
+- Pergunte às notas (fase 4 do plano): crate `qn-ask` com o llama-server do llama.cpp (MIT, commit fixado) como sidecar em 127.0.0.1, porta sorteada e token novo por execução; cliente pelo provedor llama.cpp do Rig 0.47.1, sem proxy nem redirecionamento; resposta em streaming com citações [n] que abrem a nota; três modelos Qwen3 (Apache-2.0) recomendados pela memória do computador, baixados sob demanda e conferidos por SHA-256.
+- `Workspace::ask_passages` no núcleo: até seis trechos por pergunta (cerca de 3 mil tokens), por palavra e por sentido unidos com reciprocal rank fusion, no máximo três por nota e nunca da lixeira.
+- Janela **Pergunte às notas** com o assistente de primeiro uso, a resposta ao vivo, o botão Parar e a lista dos trechos lidos.
+- Job de CI `perguntas`: compila o llama-server, confere o token do servidor e faz 50 perguntas sobre 25 notas com o modelo de verdade, sem rede (namespace só com loopback), exigindo a nota certa em 80% delas.
+- `scripts/stage-llama.sh` e `tauri.completo.conf.json`, para montar o pacote completo com o llama-server.
+- Fase 12 no plano de maturidade: migração do MUI para o Material Web, depois da fase 4.
+
+### Mudado
+
+- O servidor do modelo sai depois de 10 minutos sem perguntas e na hora em que o cofre é trancado, para não deixar trechos das notas na memória.
+
 ## [v0.3.1] - 2026-11-30
 
 ### Adicionado

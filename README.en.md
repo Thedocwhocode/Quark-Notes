@@ -102,6 +102,7 @@ refuses the edit and the server refuses the write.
 |---|---|
 | **Writing** | Quarkdown with live preview, button-driven editor (no syntax to memorize), catalog of 88 engine functions, folders, pinned notes, search, trash and a clean summary of each note in the list. |
 | **Infinite canvas** | Shapes, arrows and text in Rust/WASM; undo and redo that respect changes coming from other devices. |
+| **Local AI** | Optional and entirely on this computer: questions to your notes answered with citations that open the source note (llama.cpp with Qwen3), plus dictation and audio transcription with Whisper. Models are downloaded once and checked by SHA-256. |
 | **Security** | SQLCipher vault, key hierarchy with Argon2id and HKDF, BIP39 recovery phrase, passwords wiped from memory (`zeroize`). |
 | **Sync** | Optional, over WebSocket, with devices linked by phrase, device list and revocation, and history pruning. |
 | **Sharing** | Per note, with roles (viewer and editor), named contacts with fingerprint verification, key rotation when someone is removed. |
@@ -210,6 +211,19 @@ Left for a future version, on purpose:
 A short record of what was fixed or adjusted after each version, for
 anyone who needs to know what changed without reading the pull requests. Every fix has a
 test that fails without it.
+
+### v0.4.0: ask your notes
+
+**Adjustments**
+
+- Phase 4 of the plan: the **Pergunte às notas** (Ask your notes) button, in the sidebar, answers questions with what is in your notes, and each part of the answer carries a number, such as [1], that opens the note it came from. When the notes do not hold the answer, it says so instead of making one up.
+- The answer comes from a language model running on this computer (Qwen3, Apache-2.0 license), through llama.cpp's llama-server (MIT), which ships with the app. The first time, the dialog measures the computer's memory, recommends one of three models (Minimum, Light and Full, from 1.8 GB to 5 GB) and downloads the chosen one from a pinned commit, checking its SHA-256 before use.
+- The model never roams the vault: the app first picks up to six passages (about 3,000 tokens), merging the word search and the meaning search, and only those passages reach the model. Notes in the trash never get in, and one long note cannot take more than three places.
+- The model's server listens only on 127.0.0.1, on a port drawn each time, and requires a new password on every run, kept only in memory (`zeroize`). It starts with the first question and leaves after 10 minutes without use, or as soon as the vault is locked, taking with it the passages it still held in memory.
+- The answer shows up as it is written and can be interrupted with **Parar** (Stop). Below it sit the passages that were read, each leading to its note.
+- For now, the llama-server that ships with the app uses only the processor. The version that uses the graphics card (Vulkan) comes later as an optional download.
+- New CI: a job builds llama-server, downloads the Minimum model and asks 50 questions about 25 sample notes inside a network namespace with no internet. It passes if the right note is cited in at least 80% of them, which also shows that nothing needed to leave the machine.
+- Plan: phase 12 is added, replacing MUI with Material Web (the official Material 3 components), after this phase.
 
 ### v0.3.1: local voice
 
@@ -442,6 +456,7 @@ syncs encrypted like any other edit.
 - The agent's tools are Rust functions from the core itself (read a note, insert a passage, create an element on the canvas, search), not free access to the disk.
 - An **MCP** server (`rig-rmcp`, on top of `rmcp`) so that external agents can use the vault, always with the permission of whoever has the vault open.
 - Noted caution: Rig is still pre-1.0 and breaks its API between versions, so it sits behind a trait of our own.
+- Done in v0.4.0: Rig's llama.cpp provider answers the questions to your notes, behind the `Llm` trait of the `qn-ask` crate. The agent with tools is still to come.
 
 ### 2. Smart writing by voice
 
@@ -486,6 +501,13 @@ pnpm install
 ./scripts/stage-engine.sh debug      # builds the engine and places it as a sidecar
 ./scripts/build-canvas.sh release    # builds the canvas to WebAssembly
 pnpm --filter @quark/desktop tauri dev
+```
+
+**Ask your notes** needs llama-server next to the app. It is built from llama.cpp's source at a pinned commit (needs CMake and Ninja); the full installer bundles it with the extra configuration:
+
+```bash
+./scripts/stage-llama.sh             # processor only (Metal on macOS)
+pnpm --filter @quark/desktop tauri build --config src-tauri/tauri.completo.conf.json
 ```
 
 **Sync server** (optional, in memory for local testing):

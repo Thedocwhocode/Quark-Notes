@@ -102,6 +102,7 @@ rechaza la edición y el servidor rechaza la escritura.
 |---|---|
 | **Escritura** | Quarkdown con vista previa en vivo, editor con botones (sin memorizar sintaxis), catálogo de 88 funciones del motor, carpetas, notas fijadas, búsqueda, papelera y resumen limpio de cada nota en la lista. |
 | **Pizarra infinita** | Formas, flechas y texto en Rust/WASM; deshacer y rehacer que respetan los cambios que llegan de otros dispositivos. |
+| **IA local** | Opcional y toda en esta computadora: preguntas a tus notas respondidas con citas que abren la nota de origen (llama.cpp con Qwen3), y dictado y transcripción de audio con Whisper. Los modelos se descargan una vez y se comprueban por SHA-256. |
 | **Seguridad** | Bóveda SQLCipher, jerarquía de claves con Argon2id y HKDF, frase de recuperación BIP39, contraseñas borradas de la memoria (`zeroize`). |
 | **Sincronización** | Opcional, por WebSocket, con dispositivos vinculados mediante frase, lista y revocación de dispositivos y poda del historial. |
 | **Uso compartido** | Por nota, con roles (lector y editor), contactos con nombre y verificación de huella digital, cambio de clave al quitar a alguien. |
@@ -210,6 +211,19 @@ Quedaron para una próxima versión, a propósito:
 Un registro breve de lo que se corrigió o ajustó después de cada versión, para
 quien necesita saber qué cambió sin leer los pull requests. Cada corrección tiene una
 prueba que falla sin ella.
+
+### v0.4.0: pregunta a tus notas
+
+**Ajustes**
+
+- Fase 4 del plan: el botón **Pergunte às notas** (Pregunta a tus notas), en la barra lateral, responde preguntas con lo que está en tus notas, y cada parte de la respuesta lleva un número, como [1], que abre la nota de donde salió. Cuando las notas no tienen la respuesta, lo dice en lugar de inventarla.
+- Responde un modelo de lenguaje que corre en esta computadora (Qwen3, licencia Apache-2.0), mediante el llama-server de llama.cpp (MIT), que viene con la app. La primera vez, la ventana mide la memoria de la computadora, recomienda uno de tres modelos (Mínimo, Ligero y Completo, de 1,8 GB a 5 GB) y descarga el elegido desde un commit fijado, comprobando su SHA-256 antes de usarlo.
+- El modelo nunca recorre la bóveda: la app elige antes hasta seis fragmentos (unos 3.000 tokens), uniendo la búsqueda por palabra y la búsqueda por sentido, y solo esos fragmentos llegan al modelo. Las notas en la papelera nunca entran, y una nota larga no ocupa más de tres lugares.
+- El servidor del modelo solo escucha en 127.0.0.1, en un puerto sorteado cada vez, y exige una contraseña nueva en cada ejecución, guardada solo en memoria (`zeroize`). Arranca con la primera pregunta y se va tras 10 minutos sin uso, o en cuanto se cierra la bóveda, llevándose los fragmentos que aún tenía en memoria.
+- La respuesta aparece mientras se escribe y se puede interrumpir con **Parar**. Debajo quedan los fragmentos leídos, cada uno con el enlace a su nota.
+- Por ahora, el llama-server que viene con la app usa solo el procesador. La versión que usa la tarjeta gráfica (Vulkan) queda como descarga opcional para más adelante.
+- CI nueva: un job compila llama-server, descarga el modelo Mínimo y hace 50 preguntas sobre 25 notas de ejemplo dentro de un espacio de red sin internet. Pasa si la nota correcta se cita en al menos el 80 % de ellas, lo que también muestra que nada tuvo que salir de la máquina.
+- Plan: entra la fase 12, el cambio de MUI por Material Web (los componentes oficiales de Material 3), después de esta fase.
 
 ### v0.3.1: voz local
 
@@ -442,6 +456,7 @@ se sincroniza cifrado como cualquier otra edición.
 - Las herramientas del agente son funciones Rust del propio núcleo (leer nota, insertar fragmento, crear elemento en la pizarra, buscar), y no acceso libre al disco.
 - Un servidor **MCP** (`rig-rmcp`, sobre `rmcp`) para que agentes externos usen la bóveda, siempre con el permiso de quien tiene la bóveda abierta.
 - Precaución registrada: Rig todavía es pre-1.0 y rompe la API entre versiones, así que queda detrás de un trait nuestro.
+- Hecho en la v0.4.0: el proveedor llama.cpp de Rig responde las preguntas a tus notas, detrás del trait `Llm` del crate `qn-ask`. Falta el agente con herramientas.
 
 ### 2. Escritura inteligente por voz
 
@@ -486,6 +501,13 @@ pnpm install
 ./scripts/stage-engine.sh debug      # compila el motor y lo coloca como sidecar
 ./scripts/build-canvas.sh release    # compila la pizarra para WebAssembly
 pnpm --filter @quark/desktop tauri dev
+```
+
+**Pregunta a tus notas** necesita llama-server junto a la app. Se compila desde el código fuente de llama.cpp en un commit fijado (necesita CMake y Ninja); el instalador completo lo incluye con la configuración adicional:
+
+```bash
+./scripts/stage-llama.sh             # solo procesador (Metal en macOS)
+pnpm --filter @quark/desktop tauri build --config src-tauri/tauri.completo.conf.json
 ```
 
 **Servidor de sincronización** (opcional, en memoria para pruebas locales):

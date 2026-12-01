@@ -1,0 +1,114 @@
+//! Reading the citations back out of an answer.
+//!
+//! The model writes "[2]" or "[1, 3]" after the sentences it took from a
+//! passage. Here those marks become passage numbers, so the window can
+//! turn each one into a link to its note. A number with no passage behind
+//! it (the model miscounted) is dropped rather than shown as a dead link.
+
+/// The passage numbers (counting from 1) cited in `answer`, in the order
+/// they first appear, each once. Numbers above `sources` are ignored.
+pub fn cited(answer: &str, sources: usize) -> Vec<usize> {
+    let mut out = Vec::new();
+    for mark in marks(answer) {
+        for n in mark.numbers {
+            if (1..=sources).contains(&n) && !out.contains(&n) {
+                out.push(n);
+            }
+        }
+    }
+    out
+}
+
+/// One bracketed mark: where it sits in the text (byte range) and the
+/// numbers inside it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Mark {
+    pub start: usize,
+    pub end: usize,
+    pub numbers: Vec<usize>,
+}
+
+/// Every "[n]", "[n, m]" or "[n-m]" in the text. Brackets holding anything
+/// else (a link, a checkbox "[ ]") are not marks.
+pub fn marks(text: &str) -> Vec<Mark> {
+    let mut out = Vec::new();
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] != b'[' {
+            i += 1;
+            continue;
+        }
+        let Some(close) = text[i + 1..].find(']') else {
+            break;
+        };
+        let inner = &text[i + 1..i + 1 + close];
+        if let Some(numbers) = parse_inner(inner) {
+            out.push(Mark {
+                start: i,
+                end: i + close + 2,
+                numbers,
+            });
+            i += close + 2;
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
+fn parse_inner(inner: &str) -> Option<Vec<usize>> {
+    if inner.trim().is_empty() || inner.len() > 40 {
+        return None;
+    }
+    let mut out = Vec::new();
+    for part in inner.split([',', ';']) {
+        let part = part.trim();
+        if let Some((a, b)) = part.split_once(['-', '–']) {
+            let (a, b): (usize, usize) = (a.trim().parse().ok()?, b.trim().parse().ok()?);
+            if a == 0 || b < a || b - a > 10 {
+                return None;
+            }
+            out.extend(a..=b);
+        } else {
+            let n: usize = part.parse().ok()?;
+            if n == 0 {
+                return None;
+            }
+            out.push(n);
+        }
+    }
+    Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn single_lists_and_ranges_are_read_in_order_of_appearance() {
+        let a = "Volte em março [2]. A receita leva cenoura [1, 3]. Ver também [2-4].";
+        assert_eq!(cited(a, 4), vec![2, 1, 3, 4]);
+    }
+
+    #[test]
+    fn numbers_without_a_passage_and_other_brackets_are_ignored() {
+        assert_eq!(cited("Algo [7] e [ ] e [link](x) e [0] e [2]", 3), vec![2]);
+        assert!(cited("Não encontrei isso nas suas notas.", 3).is_empty());
+    }
+
+    #[test]
+    fn marks_know_where_they_sit() {
+        let t = "a [1][2] b";
+        let m = marks(t);
+        assert_eq!(m.len(), 2);
+        assert_eq!(&t[m[0].start..m[0].end], "[1]");
+        assert_eq!(&t[m[1].start..m[1].end], "[2]");
+    }
+
+    #[test]
+    fn unicode_around_the_marks_does_not_break_the_reading() {
+        assert_eq!(cited("Ação é [1]; 漢字 [2]", 2), vec![1, 2]);
+        assert_eq!(cited("[1", 2), Vec::<usize>::new());
+    }
+}

@@ -145,6 +145,7 @@ pub struct Backend {
     pub(crate) sync: Mutex<crate::sync::SyncState>,
     pub(crate) semantic: Mutex<crate::semantic::SemanticState>,
     pub(crate) voice: Mutex<crate::voice::VoiceState>,
+    pub(crate) ask: Mutex<crate::ask::AskState>,
 }
 
 impl Backend {
@@ -157,6 +158,7 @@ impl Backend {
             sync: Mutex::new(Default::default()),
             semantic: Mutex::new(Default::default()),
             voice: Mutex::new(Default::default()),
+            ask: Mutex::new(Default::default()),
         }
     }
 
@@ -229,6 +231,8 @@ impl Backend {
     /// Stops sync and drops the workspace, which wipes its keys from memory.
     pub fn lock(&self) {
         self.stop_client();
+        // The model's memory may still hold passages of the notes.
+        self.ask_stop();
         *self.lock_ws() = None;
     }
 

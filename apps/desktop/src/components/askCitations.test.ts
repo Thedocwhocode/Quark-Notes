@@ -1,0 +1,25 @@
+import { describe, expect, it } from "vitest";
+import { splitCitations } from "./askCitations";
+
+describe("citation marks", () => {
+  it("finds single, listed and ranged marks", () => {
+    expect(splitCitations("Em março [1], ou abril [2, 3]. Ver [1-3].", 3)).toEqual([
+      { text: "Em março " },
+      { raw: "[1]", numbers: [1] },
+      { text: ", ou abril " },
+      { raw: "[2, 3]", numbers: [2, 3] },
+      { text: ". Ver " },
+      { raw: "[1-3]", numbers: [1, 2, 3] },
+      { text: "." },
+    ]);
+  });
+
+  it("leaves marks that name no passage as text", () => {
+    expect(splitCitations("Nada [0] nem [9] nem [a].", 2)).toEqual([{ text: "Nada [0] nem [9] nem [a]." }]);
+    expect(splitCitations("Longe [1-40]", 50)).toEqual([{ text: "Longe [1-40]" }]);
+  });
+
+  it("drops the numbers past the last passage but keeps the rest", () => {
+    expect(splitCitations("[2;7]", 3)).toEqual([{ raw: "[2;7]", numbers: [2] }]);
+  });
+});

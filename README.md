@@ -100,6 +100,7 @@ recusa a edição e o servidor recusa a escrita.
 |---|---|
 | **Escrita** | Quarkdown com prévia ao vivo, editor por botões (sem decorar sintaxe), catálogo de 88 funções do motor, pastas, notas fixadas, busca por palavra e por sentido (modelo local, opcional), lixeira e resumo limpo de cada nota na lista. |
 | **Quadro infinito** | Formas, setas e texto em Rust/WASM; desfazer e refazer que respeitam mudanças vindas de outros aparelhos. |
+| **IA local** | Opcional e toda neste computador: perguntas às notas respondidas com citações que abrem a nota de origem (llama.cpp com Qwen3), e ditado e transcrição de áudio com o Whisper. Os modelos são baixados uma vez e conferidos por SHA-256. |
 | **Segurança** | Cofre SQLCipher, hierarquia de chaves com Argon2id e HKDF, frase de recuperação BIP39, senhas apagadas da memória (`zeroize`). |
 | **Sincronização** | Opcional, por WebSocket, com aparelhos vinculados por frase, lista e revogação de aparelhos e poda do histórico. |
 | **Compartilhamento** | Por nota, com papéis (leitor e editor), contatos com nome e verificação de impressão digital, troca de chave ao remover alguém. |
@@ -208,6 +209,19 @@ Ficaram para uma próxima versão, de propósito:
 Um registro curto do que foi corrigido ou ajustado depois de cada versão, para
 quem precisa saber o que mudou sem ler os pull requests. Cada correção tem um
 teste que falha sem ela.
+
+### v0.4.0: pergunte às notas
+
+**Ajustes**
+
+- Fase 4 do plano: o botão **Pergunte às notas**, na barra lateral, responde perguntas com o que está nas suas notas, e cada parte da resposta traz um número, como [1], que abre a nota de onde veio. Quando as notas não têm a resposta, ele diz "Não encontrei isso nas suas notas." em vez de inventar.
+- Quem responde é um modelo de linguagem rodando neste computador (Qwen3, licença Apache-2.0), pelo llama-server do llama.cpp (MIT), que vai junto com o app. Na primeira vez, a janela mede a memória do computador, recomenda um de três modelos (Mínimo, Leve e Completo, de 1,8 GB a 5 GB) e baixa o escolhido de um commit fixado, conferindo o SHA-256 antes de usar.
+- O modelo nunca passeia pelo cofre: o app escolhe antes até seis trechos (cerca de 3 mil tokens), juntando a busca por palavra e a busca por sentido, e só esses trechos vão para o modelo. Notas na lixeira nunca entram, e uma nota longa não ocupa mais de três lugares.
+- O servidor do modelo só escuta em 127.0.0.1, numa porta sorteada a cada vez, e exige uma senha nova a cada execução, guardada só na memória (`zeroize`). Ele sobe na primeira pergunta e sai depois de 10 minutos sem uso, ou na hora em que o cofre é trancado, levando junto os trechos que ainda tinha na memória.
+- A resposta aparece enquanto é escrita e pode ser interrompida com **Parar**. Abaixo dela ficam os trechos lidos, cada um levando à sua nota.
+- Por enquanto o llama-server que vai com o app usa só o processador. A versão que usa a placa de vídeo (Vulkan) fica como download opcional para depois.
+- CI nova: um job compila o llama-server, baixa o modelo Mínimo e faz 50 perguntas sobre 25 notas de exemplo dentro de um espaço de rede sem internet. Passa se a nota certa for citada em pelo menos 80% delas, o que também mostra que nada precisou sair da máquina.
+- Plano: entra a fase 12, a troca do MUI pelo Material Web (os componentes oficiais do Material 3), depois desta fase.
 
 ### v0.3.1: voz local
 
@@ -440,6 +454,7 @@ sincroniza cifrada como qualquer outra edição.
 - As ferramentas do agente são funções Rust do próprio núcleo (ler nota, inserir trecho, criar elemento no quadro, buscar), e não acesso livre ao disco.
 - Um servidor **MCP** (`rig-rmcp`, sobre o `rmcp`) para que agentes externos usem o cofre, sempre com a permissão de quem está com o cofre aberto.
 - Cuidado registrado: o Rig ainda é pré-1.0 e quebra API entre versões, então ele fica atrás de uma trait nossa.
+- Feito na v0.4.0: o provedor llama.cpp do Rig responde às perguntas às notas, atrás da trait `Llm` do crate `qn-ask`. Falta o agente com ferramentas.
 
 ### 2. Escrita inteligente por voz
 
@@ -484,6 +499,13 @@ pnpm install
 ./scripts/stage-engine.sh debug      # compila o motor e o coloca como sidecar
 ./scripts/build-canvas.sh release    # compila o quadro para WebAssembly
 pnpm --filter @quark/desktop tauri dev
+```
+
+**Pergunte às notas** precisa do llama-server ao lado do app. Ele é compilado do código-fonte do llama.cpp num commit fixado (precisa de CMake e Ninja); o pacote de instalação completo o inclui com a configuração extra:
+
+```bash
+./scripts/stage-llama.sh             # só processador (Metal no macOS)
+pnpm --filter @quark/desktop tauri build --config src-tauri/tauri.completo.conf.json
 ```
 
 **Servidor de sincronização** (opcional, em memória para testes locais):

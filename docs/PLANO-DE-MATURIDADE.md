@@ -30,6 +30,7 @@ ser verificado.
 - [Fase 9 · Aba Científico](#fase-9--aba-científico)
 - [Fase 10 · Auditoria da criptografia ponta a ponta](#fase-10--auditoria-da-criptografia-ponta-a-ponta)
 - [Fase 11 · Modelos, tipos de nota e agentes de IA](#fase-11--modelos-tipos-de-nota-e-agentes-de-ia)
+- [Fase 12 · Interface em Material 3 com o Material Web](#fase-12--interface-em-material-3-com-o-material-web)
 - [Requisitos para rodar](#requisitos-para-rodar)
 - [Custo do Sync](#custo-do-sync)
 - [Riscos e decisões em aberto](#riscos-e-decisões-em-aberto)
@@ -67,6 +68,7 @@ segue o mesmo princípio: o áudio é transcrito no próprio aparelho.
 | 9 | Aba Científico: biblioteca de artigos, pastas com ícones e cores, capas | fases 2 e 4, anexos cifrados | o mesmo da fase 4 |
 | 10 | Auditoria da criptografia ponta a ponta, com um playground que mostra o que o servidor vê | todas as anteriores | nenhum |
 | 11 | Modelos de página, novos tipos de nota, IA na escrita, servidor MCP e CLI para agentes | fase 2; fase 4 para a IA na escrita | o mesmo da fase 4 para a IA |
+| 12 | Interface migrada do MUI para o Material Web, os componentes oficiais do Material 3 | nada | nenhum |
 
 As fases 0 a 3 são independentes e podem andar em paralelo. Cada uma entrega algo
 que funciona sozinho: se o trabalho parasse em qualquer fase, o produto já seria
@@ -585,6 +587,72 @@ cifrados; os oito modelos estão na galeria; o Claude Code e o Cursor conseguem 
 e ler uma nota pelo MCP com um token de leitura e são barrados ao tentar escrever sem a
 sua confirmação; e a CLI faz o mesmo pelo terminal.
 
+## Fase 12 · Interface em Material 3 com o Material Web
+
+**Objetivo:** trocar os componentes de tela do MUI 9 pelos do
+[Material Web](https://github.com/material-components/material-web) (`@material/web`),
+a biblioteca oficial do Google para o Material 3, mantendo React por fora.
+
+> **Analogia.** O Material Design é a receita; o MUI é uma cozinha que segue sobretudo a
+> receita antiga (Material 2) e só chega ao Material 3 pelo tempero do tema. O Material
+> Web é a cozinha do próprio autor da receita nova. Trocar de cozinha não muda o
+> cardápio (as telas fazem o mesmo), muda o jeito de cada prato sair.
+
+**Como o Material Web convive com o React.** Ele é feito de *web components* (Lit,
+Apache-2.0). Desde o React 19 o React passa propriedades e eventos para elementos
+personalizados sem adaptador, então um `<md-filled-button>` entra no JSX como qualquer
+tag. O estado continua no React; o componente só desenha e avisa o que aconteceu.
+
+**Estado do projeto (conferido em 1º de dezembro de 2026).** A versão atual é a 2.5.0,
+de julho de 2026, e o próprio README avisa que o projeto está em **modo de manutenção à
+espera de novos mantenedores** desde 2024. Ainda sai versão e correção, mas componentes
+novos do Material 3 Expressive não estão a caminho, e cartão, barra e gaveta de
+navegação e botões segmentados seguem em `labs` (podem mudar sem aviso).
+
+### O que muda no app
+
+Hoje 22 arquivos usam o MUI, com uns 30 tipos de componente. O mapa da troca:
+
+| MUI hoje | Material Web | Observação |
+|---|---|---|
+| Button, IconButton | `md-filled-button`, `md-text-button`, `md-icon-button` | direto |
+| TextField, Switch, Slider, Menu, MenuItem, List, Chip, Divider, Dialog | `md-outlined-text-field`, `md-switch`, `md-slider`, `md-menu`, `md-list`, `md-chip-set`, `md-divider`, `md-dialog` | direto, com eventos próprios |
+| CircularProgress, LinearProgress | `md-circular-progress`, `md-linear-progress` | direto |
+| ToggleButton, ToggleButtonGroup | `md-outlined-segmented-button` | em `labs` |
+| Paper | `md-elevation` com CSS, ou o cartão de `labs` | parcial |
+| Tooltip, Snackbar, Alert | não existem | escrever três componentes pequenos nossos, com tokens M3 |
+| Box, Stack, Typography, CssBaseline | não existem | CSS com as variáveis `--md-sys-*` e as classes de tipografia |
+| ThemeProvider, useTheme | tokens `--md-sys-color-*` gerados de uma cor-semente | `@material/material-color-utilities` gera claro e escuro |
+| `@mui/icons-material` | `md-icon` com Material Symbols | a fonte de ícones vai dentro do app, sem buscar nada na rede |
+
+### Entregas
+
+1. Tokens do Material 3 (cores claro/escuro, tipografia, formas) gerados de uma cor e
+   aplicados como variáveis CSS; fontes e ícones empacotados no app.
+2. Troca tela a tela, em dois PRs: primeiro os controles diretos (botões, campos,
+   diálogos, menus); depois os que pedem componente nosso (dica, aviso, alerta) e a
+   remoção do MUI e do Emotion do `package.json`.
+3. Testes de tela ajustados para elementos com *shadow DOM* e uma passada de
+   acessibilidade (teclado, leitor de tela, contraste) antes de cada PR.
+
+**Pronto quando:** nenhuma importação de `@mui` ou `@emotion` resta, as telas fazem o
+mesmo que antes, os testes passam e o pacote não cresce.
+
+**Custo estimado:** médio. Algo como dois PRs grandes; o trabalho mais demorado são os
+três componentes que o Material Web não tem e o ajuste dos testes.
+
+### Riscos
+
+- **Manutenção:** se o Material Web parar de vez, ficamos com uma biblioteca congelada.
+  O código é Apache-2.0 e pequeno; no pior caso, copiamos os componentes que usamos
+  para dentro do projeto e seguimos com eles.
+- **`labs`:** segmentado, cartão e navegação podem mudar entre versões; versão fixa no
+  `package.json` e troca só com teste.
+- **Testes em jsdom:** *shadow DOM* e formulários de elementos personalizados têm
+  suporte parcial no jsdom; parte dos testes pode precisar de navegador de verdade.
+- **Acessibilidade:** rótulos e ARIA atravessando o *shadow DOM* precisam de conferência
+  manual em cada tela.
+
 ## Requisitos para rodar
 
 O app se adapta à máquina, como um carro que liga o modo econômico sozinho: na
@@ -701,6 +769,9 @@ máquina do usuário.
 - **Ficha do artigo pela IA:** metadados e resumo errados enganam mais que nenhum.
   Por isso cada campo mostra a fonte, e o conjunto de teste da fase 9 precisa de artigos
   de várias áreas e idiomas antes de virar padrão.
+- **Material Web em manutenção:** a fase 12 depende de uma biblioteca que o Google
+  deixou à espera de novos mantenedores; o plano B é trazer para dentro do projeto os
+  componentes que usarmos (Apache-2.0).
 - **Licença:** abrir o projeto exige decidir a licença do app. Até lá, ele continua
   proprietário e só o motor `engine/` é GPL-3.0.
 

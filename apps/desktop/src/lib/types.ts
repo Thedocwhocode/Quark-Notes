@@ -81,6 +81,60 @@ export interface VoiceStatus {
   error: string | null;
 }
 
+export interface AskModel {
+  id: string;
+  label: string;
+  note: string;
+  bytes: number;
+  /** Memory the model needs to answer at a usable speed. */
+  min_ram: number;
+  installed: boolean;
+}
+
+/** The "Pergunte às notas" settings, as Rust reports them. */
+export interface AskStatus {
+  models: AskModel[];
+  /** The model this computer's memory suits best. */
+  recommended: string;
+  ram: number;
+  cpus: number;
+  chosen: string | null;
+  /** This build found the llama-server that runs the model. */
+  server_found: boolean;
+  /** The model is loaded and answering. */
+  ready: boolean;
+  starting: boolean;
+  /** [model, bytes done, bytes total] while downloading. */
+  downloading: [string, number, number] | null;
+  asking: boolean;
+  error: string | null;
+}
+
+/** A passage the answer may cite: "[1]" is the first. */
+export interface AskSource {
+  n: number;
+  note_id: string;
+  title: string;
+  seq: number;
+  text: string;
+}
+
+export interface AskAnswer {
+  text: string;
+  sources: AskSource[];
+  /** The source numbers the text cites, in order of appearance. */
+  cited: number[];
+  /** The notes did not hold the answer. */
+  not_found: boolean;
+}
+
+/** Pushed from Rust while a question is answered. */
+export type AskEvent =
+  | { tipo: "carregando" }
+  | { tipo: "pronto" }
+  | { tipo: "fontes"; fontes: AskSource[] }
+  | { tipo: "texto"; texto: string };
+
 /** Pushed from Rust while dictating. */
 export type VoiceEvent =
   | { kind: "text"; text: string }

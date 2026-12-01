@@ -5,6 +5,7 @@
 //! stored as a small CRDT update, so two devices (or two people) can edit
 //! the same note offline and merge later without conflicts.
 
+mod ask;
 mod doc;
 mod error;
 mod guard;
@@ -14,6 +15,7 @@ mod semantic;
 mod sync;
 mod workspace;
 
+pub use ask::Passage;
 pub use doc::{NoteDoc, TextEdit};
 pub use error::{CoreError, Result};
 pub use guard::{FREE_ATTEMPTS, wait_after};

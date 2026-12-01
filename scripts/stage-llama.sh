@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# Builds llama-server (llama.cpp, MIT) from source at a pinned commit and
+# places it where Tauri expects a sidecar:
+# apps/desktop/src-tauri/binaries/llama-server-<target-triple>.
+#
+# The binary is static (no libllama/libggml beside it), so it can ship as
+# one file. GPU back ends are opt-in, because each needs its SDK installed:
+#   scripts/stage-llama.sh            CPU (Metal is on by default on macOS)
+#   scripts/stage-llama.sh vulkan     Vulkan (Windows/Linux, needs the SDK)
+#   scripts/stage-llama.sh cuda       CUDA (needs the toolkit)
+# GGML_NATIVE=OFF keeps the binary portable across CPUs, like whisper.cpp
+# in .cargo/config.toml.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+# v1.1.0 of ggml-org/llama.cpp. Bump both together.
+LLAMA_TAG="v1.1.0"
+LLAMA_COMMIT="171527522610996f5f0acf12334e185156ca8f44"
+
+backend="${1:-cpu}"
+triple="$(rustc -vV | sed -n 's/^host: //p')"
+ext=""
+[[ "$triple" == *windows* ]] && ext=".exe"
+src="${LLAMA_SRC:-target/llama.cpp-$LLAMA_COMMIT}"
+out="apps/desktop/src-tauri/binaries/llama-server-$triple$ext"
+
+if [[ ! -d "$src/.git" ]]; then
+  rm -rf "$src"
+  mkdir -p "$src"
+  git -C "$src" init -q
+  git -C "$src" remote add origin https://github.com/ggml-org/llama.cpp
+  git -C "$src" fetch -q --depth 1 origin "$LLAMA_COMMIT"
+  git -C "$src" checkout -q FETCH_HEAD
+fi
+got="$(git -C "$src" rev-parse HEAD)"
+[[ "$got" == "$LLAMA_COMMIT" ]] || { echo "llama.cpp is at $got, expected $LLAMA_COMMIT" >&2; exit 1; }
+
+flags=(-DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=OFF
+       -DLLAMA_BUILD_SERVER=ON -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF
+       -DLLAMA_CURL=OFF -DLLAMA_OPENSSL=OFF)
+case "$backend" in
+  cpu) ;;
+  vulkan) flags+=(-DGGML_VULKAN=ON) ;;
+  cuda) flags+=(-DGGML_CUDA=ON) ;;
+  *) echo "unknown back end: $backend (cpu, vulkan, cuda)" >&2; exit 2 ;;
+esac
+
+build="$src/build-$backend"
+cmake -S "$src" -B "$build" -G Ninja "${flags[@]}" >/dev/null
+cmake --build "$build" --config Release --target llama-server -j "$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)"
+mkdir -p "$(dirname "$out")"
+cp "$build/bin/llama-server$ext" "$out"
+echo "staged $(basename "$out") ($LLAMA_TAG, $backend)"

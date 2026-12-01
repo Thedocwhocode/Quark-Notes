@@ -1,0 +1,122 @@
+//! The passages "Pergunte às notas" answers from, with the hashing
+//! stand-in for the embedding model.
+
+use qn_core::*;
+use qn_semantic::{Embedder, HashEmbedder};
+
+const FAST: KdfParams = KdfParams::insecure_fast();
+const PW: &str = "pão de queijo às três da tarde";
+
+fn fresh() -> (tempfile::TempDir, Workspace) {
+    let dir = tempfile::tempdir().unwrap();
+    let (ws, _) = Workspace::create(dir.path(), PW, FAST).unwrap();
+    (dir, ws)
+}
+
+fn write(ws: &mut Workspace, text: &str) -> String {
+    let n = ws.create_note(None, NoteKind::Doc).unwrap();
+    ws.edit_note(
+        &n.id,
+        &[TextEdit {
+            from: 0,
+            to: 0,
+            insert: text.into(),
+        }],
+    )
+    .unwrap();
+    n.id
+}
+
+fn index_all(ws: &mut Workspace, e: &dyn Embedder) {
+    loop {
+        let jobs = ws.semantic_jobs(e.model_id(), 32).unwrap();
+        if jobs.is_empty() {
+            return;
+        }
+        for job in jobs {
+            let vecs = e.embed_passages(&job.chunks).unwrap();
+            ws.semantic_save(e.model_id(), &job, vecs).unwrap();
+        }
+    }
+}
+
+fn ask(ws: &mut Workspace, e: &dyn Embedder, q: &str) -> Vec<Passage> {
+    let v = e.embed_query(q).unwrap();
+    let qv = QueryVector {
+        model: e.model_id(),
+        vector: &v,
+        window: e.score_window(),
+    };
+    ws.ask_passages(q, Some(qv)).unwrap()
+}
+
+#[test]
+fn words_and_meaning_both_bring_passages_without_the_title_line() {
+    let (_d, mut ws) = fresh();
+    let e = HashEmbedder::default();
+    let cardio = write(&mut ws, "Consulta\nVoltar ao cardiologista em março");
+    let cake = write(&mut ws, "Bolo\nReceita de bolo de cenoura com cobertura");
+    index_all(&mut ws, &e);
+
+    let p = ask(&mut ws, &e, "quando volto ao cardiologista?");
+    assert_eq!(p[0].note_id, cardio);
+    assert_eq!(p[0].title, "Consulta");
+    assert_eq!(p[0].text, "Voltar ao cardiologista em março");
+    assert!(
+        p.iter()
+            .all(|x| x.note_id != cake || x.text.contains("bolo"))
+    );
+
+    // Without the model, words still find it.
+    let words = ws.ask_passages("cardiologista", None).unwrap();
+    assert_eq!(words.len(), 1);
+    assert_eq!(words[0].note_id, cardio);
+}
+
+#[test]
+fn the_passage_with_the_question_words_is_the_one_taken_from_a_long_note() {
+    let (_d, mut ws) = fresh();
+    let filler: Vec<String> = (0..400).map(|i| format!("palavra{i}")).collect();
+    let text = format!(
+        "Diário\n{} A senha do wifi da casa da praia é girassol. {}",
+        filler[..150].join(" "),
+        filler[150..].join(" ")
+    );
+    let id = write(&mut ws, &text);
+    let p = ws.ask_passages("senha do wifi da praia", None).unwrap();
+    assert_eq!(p.len(), 1);
+    assert_eq!(p[0].note_id, id);
+    assert!(p[0].seq > 0, "not the first passage");
+    assert!(p[0].text.contains("girassol"));
+}
+
+#[test]
+fn trash_is_never_read_and_one_note_cannot_fill_every_slot() {
+    let (_d, mut ws) = fresh();
+    let e = HashEmbedder::default();
+    let long: Vec<String> = (0..1000).map(|i| format!("cardiologia{}", i % 7)).collect();
+    let big = write(&mut ws, &format!("Cardiologia\n{}", long.join(" ")));
+    let small = write(&mut ws, "Plantão\nCardiologia de plantão na sexta");
+    let gone = write(&mut ws, "Lixo\nCardiologia apagada");
+    ws.trash_note(&gone).unwrap();
+    index_all(&mut ws, &e);
+
+    let p = ask(&mut ws, &e, "cardiologia");
+    assert!(p.iter().all(|x| x.note_id != gone));
+    assert!(p.iter().filter(|x| x.note_id == big).count() <= 3);
+    assert!(p.iter().any(|x| x.note_id == small));
+    assert!(p.len() <= 6);
+    let words: usize = p.iter().map(|x| x.text.split_whitespace().count()).sum();
+    assert!(words <= 2_000);
+}
+
+#[test]
+fn nothing_relevant_gives_no_passages() {
+    let (_d, mut ws) = fresh();
+    write(&mut ws, "Bolo\nReceita de bolo");
+    assert!(
+        ws.ask_passages("embarque aeroporto", None)
+            .unwrap()
+            .is_empty()
+    );
+}
