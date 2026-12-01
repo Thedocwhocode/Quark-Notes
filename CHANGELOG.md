@@ -33,7 +33,7 @@ do README.
 - Chave sem uso: uma chave montada vira um padrão com todas as partes fixas (`templateKeyPattern` em `scripts/i18n-keys.mjs`), não só o começo; `ask:model_${slug}_note` não cobre mais `ask:model_qualquer_coisa` (Kody).
 - `formatWhen` (lista de notas) reaproveita dois `Intl.DateTimeFormat` por idioma em vez de criar um por nota a cada desenho (Kody).
 - `restoreSavedLocale`: a janela abre mesmo se `locale_get` não responder (espera de no máximo 300 ms); um idioma salvo que chega depois só vale se ninguém escolheu outro nesse meio-tempo (Kody).
-- `setLocale` grava uma escolha por vez: a seguinte espera a gravação em andamento e só a mais nova vai, para o disco não ficar com um idioma antigo (Kody).
+- `setLocale` grava uma escolha por vez: a seguinte espera a gravação em andamento e só a mais nova vai, para o disco não ficar com um idioma antigo; uma gravação que trava ou lança erro na hora libera a fila em até `SAVE_TIMEOUT_MS` (3 s) (Kody).
 - `AskDialog`: os eventos `fontes`/`texto`/`lembrado` só valem para a pergunta da vez (`streaming`), não para uma anterior ao fechar e reabrir ou trocar de conversa (Kody).
 
 ## [v0.5.0] - 2026-12-01

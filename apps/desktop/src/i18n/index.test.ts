@@ -6,6 +6,7 @@ import {
   keepLocaleWith,
   restoreLocale,
   restoreSavedLocale,
+  SAVE_TIMEOUT_MS,
   getLocale,
   hasKey,
   messageText,
@@ -88,6 +89,43 @@ describe("the four languages", () => {
       await vi.waitFor(() => expect(started).toEqual(["es", "en"]));
       finish[1]();
       await Promise.resolve();
+      expect(started).toEqual(["es", "en"]);
+      expect(getLocale()).toBe("en");
+    } finally {
+      keepLocaleWith(async () => undefined);
+    }
+  });
+
+  it("does not let a save that never ends keep later choices off the disk", async () => {
+    vi.useFakeTimers();
+    const started: string[] = [];
+    keepLocaleWith((l) => {
+      started.push(l);
+      return new Promise<never>(() => {});
+    });
+    try {
+      setLocale("es");
+      setLocale("en");
+      expect(started).toEqual(["es"]);
+      await vi.advanceTimersByTimeAsync(SAVE_TIMEOUT_MS);
+      expect(started).toEqual(["es", "en"]);
+      // Frees the line held by the second save, for the tests after this one.
+      await vi.advanceTimersByTimeAsync(SAVE_TIMEOUT_MS);
+    } finally {
+      vi.useRealTimers();
+      keepLocaleWith(async () => undefined);
+    }
+  });
+
+  it("goes on saving after a keeper that throws instead of failing its promise", () => {
+    const started: string[] = [];
+    keepLocaleWith((l) => {
+      started.push(l);
+      throw new Error("sem ponte com o Rust");
+    });
+    try {
+      setLocale("es");
+      setLocale("en");
       expect(started).toEqual(["es", "en"]);
       expect(getLocale()).toBe("en");
     } finally {

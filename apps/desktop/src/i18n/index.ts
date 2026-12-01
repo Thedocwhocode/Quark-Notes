@@ -86,6 +86,9 @@ function apply(locale: Locale) {
  * again, which is still a working app. */
 let saving = false;
 let waiting: Locale | null = null;
+/** How long one save may hold the line: a write that never ends (a hung
+ * disk) must not keep every later choice off the disk for the session. */
+export const SAVE_TIMEOUT_MS = 3000;
 function save(locale: Locale) {
   if (!keeper) return;
   if (saving) {
@@ -93,14 +96,25 @@ function save(locale: Locale) {
     return;
   }
   saving = true;
-  keeper(locale)
-    .catch(() => undefined)
-    .finally(() => {
-      saving = false;
-      const next = waiting;
-      waiting = null;
-      if (next) save(next);
-    });
+  let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    clearTimeout(timer);
+    saving = false;
+    const next = waiting;
+    waiting = null;
+    if (next) save(next);
+  };
+  const timer = setTimeout(release, SAVE_TIMEOUT_MS);
+  try {
+    keeper(locale)
+      .catch(() => undefined)
+      .finally(release);
+  } catch {
+    // A keeper that throws before giving a promise frees the line too.
+    release();
+  }
 }
 
 /** How many times the person picked a language in this session. */
