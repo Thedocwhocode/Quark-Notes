@@ -1,10 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { act, renderHook } from "@testing-library/react";
 import {
   LOCALES,
   detectLocale,
   keepLocaleWith,
   restoreLocale,
+  restoreSavedLocale,
   getLocale,
   hasKey,
   messageText,
@@ -65,6 +66,70 @@ describe("the four languages", () => {
     expect(getLocale()).toBe("zh-CN");
     expect(saved).toEqual([]);
     keepLocaleWith(async () => undefined);
+  });
+
+  it("writes two quick switches to disk in the order they were made", async () => {
+    const started: string[] = [];
+    const finish: Array<() => void> = [];
+    keepLocaleWith(
+      (l) =>
+        new Promise<void>((done) => {
+          started.push(l);
+          finish.push(done);
+        }),
+    );
+    try {
+      setLocale("es");
+      setLocale("zh-CN");
+      setLocale("en");
+      // The second save waits for the first, and only the newest choice goes.
+      expect(started).toEqual(["es"]);
+      finish[0]();
+      await vi.waitFor(() => expect(started).toEqual(["es", "en"]));
+      finish[1]();
+      await Promise.resolve();
+      expect(started).toEqual(["es", "en"]);
+      expect(getLocale()).toBe("en");
+    } finally {
+      keepLocaleWith(async () => undefined);
+    }
+  });
+
+  it("opens the window even when the saved language never arrives", async () => {
+    vi.useFakeTimers();
+    try {
+      setLocale("pt-BR");
+      let opened = false;
+      void restoreSavedLocale(new Promise<never>(() => {}), 300).then(() => (opened = true));
+      await vi.advanceTimersByTimeAsync(300);
+      expect(opened).toBe(true);
+      expect(getLocale()).toBe("pt-BR");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("applies a late saved language, unless the person already picked one", async () => {
+    vi.useFakeTimers();
+    try {
+      setLocale("pt-BR");
+      let arrive: (v: unknown) => void = () => {};
+      void restoreSavedLocale(new Promise((r) => (arrive = r)), 300);
+      await vi.advanceTimersByTimeAsync(300);
+      arrive("es");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(getLocale()).toBe("es");
+
+      void restoreSavedLocale(new Promise((r) => (arrive = r)), 300);
+      await vi.advanceTimersByTimeAsync(300);
+      setLocale("en");
+      arrive("zh-CN");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(getLocale()).toBe("en");
+    } finally {
+      vi.useRealTimers();
+      setLocale("pt-BR");
+    }
   });
 
   it("fills in values and writes numbers the way each language does", () => {

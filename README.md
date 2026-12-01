@@ -231,6 +231,9 @@ teste que falha sem ela.
 - A checagem de traduções também pega textos em `label={aberto ? "Fechar" : "Abrir"}`, em `{ label: "Salvar" }` e em mais atributos, e confere as chaves das ferramentas do quadro uma a uma.
 - A checagem de traduções deixava passar uma frase sem uso quando ela só começava igual a uma chave montada (como `ask:model_…`); agora a chave inteira precisa bater, começo e fim.
 - A lista de notas criava dois formatadores de data para cada nota a cada desenho da tela; agora cria dois por idioma e reaproveita.
+- Se a leitura do idioma salvo travasse ao abrir o app, a janela ficava em branco; agora ela abre em no máximo 0,3 s, e o idioma salvo entra quando chegar (a não ser que você já tenha escolhido outro).
+- Duas trocas rápidas de idioma podiam chegar ao disco fora de ordem e deixar salvo o idioma errado; agora são gravadas uma por vez, valendo a última.
+- Pedaços da resposta de uma pergunta antiga, que ainda chegavam depois de fechar e reabrir a janela de perguntas, eram aceitos pela conversa nova; agora são descartados.
 
 ### v0.5.0: o assistente lembra
 

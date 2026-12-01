@@ -233,6 +233,9 @@ prueba que falla sin ella.
 - La verificación de traducciones también detecta textos en `label={abierto ? "Cerrar" : "Abrir"}`, en `{ label: "Guardar" }` y en más atributos, y revisa una por una las claves de las herramientas del tablero.
 - La verificación de traducciones dejaba pasar una frase sin uso cuando solo empezaba igual que una clave armada (como `ask:model_…`); ahora la clave entera debe coincidir, inicio y final.
 - La lista de notas creaba dos formateadores de fecha por nota en cada redibujado; ahora crea dos por idioma y los reutiliza.
+- Si la lectura del idioma guardado se colgaba al abrir la app, la ventana quedaba en blanco; ahora abre en 0,3 s como máximo, y el idioma guardado se aplica cuando llega (salvo que ya hayas elegido otro).
+- Dos cambios rápidos de idioma podían llegar al disco en desorden y dejar guardado el idioma equivocado; ahora se graban de uno en uno y vale el último.
+- Trozos de la respuesta de una pregunta anterior que seguían llegando tras cerrar y reabrir la ventana de preguntas los tomaba la conversación nueva; ahora se descartan.
 
 ### v0.5.0: el asistente recuerda
 

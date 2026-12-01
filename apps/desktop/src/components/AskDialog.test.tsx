@@ -437,6 +437,33 @@ describe("ask dialog", () => {
     await waitFor(() => expect(askQuestion).toHaveBeenLastCalledWith("E o forno?", "c-fresh"));
   });
 
+  it("keeps the pieces of an older question off the conversation opened since", async () => {
+    const askQuestion = vi.fn(() => new Promise<never>(() => {}));
+    const askCancel = vi.fn().mockResolvedValue(undefined);
+    const askConversations = vi
+      .fn()
+      .mockResolvedValueOnce([])
+      .mockResolvedValue([{ id: "c-other", title: "Bolo", excerpt: "Cenoura", created_at: 0, updated_at: 0 }]);
+    const askConversation = vi.fn().mockResolvedValue([
+      { id: "1", role: "user", text: "Bolo de cenoura?", at: 1 },
+      { id: "2", role: "assistant", text: "Com cobertura.", at: 2 },
+    ]);
+    const { emit, close, reopen } = show(ready, { askQuestion, askCancel, askConversations, askConversation });
+    fireEvent.input(await screen.findByShadowLabelText("Sua pergunta"), { target: { value: "Lembre que moro em Campinas" } });
+    fireEvent.click(screen.getByShadowRole("button", { name: "Perguntar" }));
+    await waitFor(() => expect(askQuestion).toHaveBeenCalled());
+    close();
+    reopen();
+    await screen.findByShadowText("Com cobertura.");
+    // The old question goes on in the background, and its pieces still come.
+    emit({ tipo: "fontes", fontes: [] });
+    emit({ tipo: "texto", texto: "Senha antiga" });
+    emit({ tipo: "lembrado", fato: "Moro em Campinas" });
+    expect(screen.queryByShadowText(t("ask:remembered", { fact: "Moro em Campinas" }))).toBeNull();
+    expect(screen.queryByShadowText(/Senha antiga/)).toBeNull();
+    expect(screen.getByShadowText("Com cobertura.")).toBeTruthy();
+  });
+
   it("shows a kept memory as one from the first moment, not as a bare answer", async () => {
     const askQuestion = vi.fn(() => new Promise<never>(() => {}));
     const { emit } = show(ready, { askQuestion });

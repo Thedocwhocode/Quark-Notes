@@ -240,6 +240,10 @@ export function AskDialog({
     void api.onAsk((e) => {
       if (e.tipo === "carregando") setLoadingModel(true);
       else if (e.tipo === "pronto") setLoadingModel(false);
+      // The pieces of a question asked under an older number (the dialog
+      // moved to another conversation, or closed and opened again) belong
+      // to that one: they must not write over what is shown now.
+      else if (streaming.current !== loads.current) return;
       else if (e.tipo === "fontes") {
         setLoadingModel(false);
         setSources(e.fontes);
@@ -290,6 +294,8 @@ export function AskDialog({
     loading.current = null;
     return ++loads.current;
   };
+  // The number of the question whose answer is arriving in pieces now.
+  const streaming = useRef(-1);
   // Which conversation is being loaded, and which one is shown at the last
   // render: a delete reads both when it ends, not when it started.
   const shown = useRef<string | null>(null);
@@ -421,6 +427,7 @@ export function AskDialog({
     setLiveUnsaved(false);
     setLiveRemembered(false);
     const load = nextLoad();
+    streaming.current = load;
     setQuestion("");
     setAsked(q);
     setText("");

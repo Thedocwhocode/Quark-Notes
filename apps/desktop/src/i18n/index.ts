@@ -79,19 +79,60 @@ function apply(locale: Locale) {
   for (const l of listeners) l();
 }
 
+/** One save at a time, so two quick switches reach the disk in the order
+ * they were made: a later choice waits for the save under way and then
+ * goes alone, the choices in between skipped. A failed save keeps the
+ * language for this session only; the next launch follows the system
+ * again, which is still a working app. */
+let saving = false;
+let waiting: Locale | null = null;
+function save(locale: Locale) {
+  if (!keeper) return;
+  if (saving) {
+    waiting = locale;
+    return;
+  }
+  saving = true;
+  keeper(locale)
+    .catch(() => undefined)
+    .finally(() => {
+      saving = false;
+      const next = waiting;
+      waiting = null;
+      if (next) save(next);
+    });
+}
+
+/** How many times the person picked a language in this session. */
+let choices = 0;
+
 /** Switches the whole interface at once and remembers the choice. */
 export function setLocale(locale: Locale): void {
   if (!isLocale(locale)) return;
+  choices++;
   apply(locale);
-  // A failed save keeps the language for this session only; the next
-  // launch follows the system again, which is still a working app.
-  keeper?.(locale).catch(() => undefined);
+  save(locale);
 }
 
 /** Puts back a choice saved in an earlier session, without saving it again.
  * Anything that is not one of the four (nothing saved yet) changes nothing. */
 export function restoreLocale(saved: unknown): void {
   if (isLocale(saved)) apply(saved);
+}
+
+/** Reads the saved choice at launch, waiting at most `waitMs` for it, so a
+ * read that never ends cannot keep the window from opening. One that
+ * arrives later still switches the language, unless the person already
+ * picked one meanwhile. */
+export function restoreSavedLocale(load: Promise<unknown>, waitMs = 300): Promise<void> {
+  const before = choices;
+  const restored = load.then(
+    (saved) => {
+      if (choices === before) restoreLocale(saved);
+    },
+    () => undefined,
+  );
+  return Promise.race([restored, new Promise<void>((done) => setTimeout(done, waitMs))]);
 }
 
 function subscribe(listener: () => void): () => void {
