@@ -223,6 +223,7 @@ prueba que falla sin ella.
 **Bugs**
 
 - Dos pruebas simulaban el renderizado de la nota sin el campo de estilos que la app espera. En el CI, cuando la respuesta simulada llegaba antes del final de la prueba, la vista previa fallaba. Las pruebas ahora envían la respuesta completa.
+- El nombre de un contacto ya no desaparece si se escribe justo cuando se abre la lista de contactos.
 
 ### v0.4.1: Material Web, parte 1
 

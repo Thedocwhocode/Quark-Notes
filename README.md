@@ -221,6 +221,7 @@ teste que falha sem ela.
 **Bugs**
 
 - Dois testes simulavam a renderização da nota sem o campo de estilos que o app espera. No CI, quando a resposta simulada chegava antes do fim do teste, a pré-visualização quebrava. Os testes agora mandam a resposta completa.
+- O nome de um contato não some mais se for digitado no instante em que a lista de contatos acaba de abrir.
 
 ### v0.4.1: Material Web, parte 1
 

@@ -26,6 +26,7 @@ do README.
 ### Corrigido
 
 - Os mocks de `render` em `Sync.test.tsx` e `DocEditor.test.tsx` passam a trazer o campo `css`, como o tipo `Rendered` exige; sem ele, `safeEngineCss` quebrava quando a resposta chegava antes do fim do teste.
+- `ContactName` (em `TrustDialog`) acompanha o nome salvo durante a renderização, não num `useEffect`: o efeito também rodava na montagem e podia apagar o que foi digitado antes dele, o que deixava instável o teste "names a contact in the contacts screen".
 
 ## [v0.4.1] - 2026-12-01
 

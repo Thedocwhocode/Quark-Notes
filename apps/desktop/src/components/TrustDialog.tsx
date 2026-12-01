@@ -26,7 +26,13 @@ function ContactName({
   onSave: (name: string) => void;
 }) {
   const [value, setValue] = useState(contact.name);
-  useEffect(() => setValue(contact.name), [contact.name]);
+  // Follow a new saved name during render, not in an effect: an effect also runs
+  // on mount and could wipe what was typed before it ran.
+  const [saved, setSaved] = useState(contact.name);
+  if (saved !== contact.name) {
+    setSaved(contact.name);
+    setValue(contact.name);
+  }
   const save = () => {
     if (value.trim() !== contact.name) onSave(value);
   };
