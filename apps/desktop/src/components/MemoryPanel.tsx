@@ -2,7 +2,7 @@
 // add, rewrite and forget each item. Forgetting is for good (the memory is
 // erased from the vault and, through sync, from the other devices), so it
 // asks once, in place, before it happens.
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Alert, Button, IconButton, List, ListItem, TextField } from "../ui";
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
@@ -20,24 +20,33 @@ export function MemoryPanel({ onBack }: { onBack: () => void }) {
   const [forgetting, setForgetting] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const load = useCallback(() => {
-    api.memoryList().then(
-      (f) => {
-        setFacts(f);
-        setError(null);
-      },
-      (e) => setError(errorText(e)),
-    );
+  // Each read of the list takes a number, and so does each change; a
+  // read that comes back under an older number would show a list from
+  // before the change, so it is dropped.
+  const reads = useRef(0);
+  const load = useCallback(async () => {
+    const read = ++reads.current;
+    try {
+      const f = await api.memoryList();
+      if (read !== reads.current) return;
+      setFacts(f);
+      setError(null);
+    } catch (e) {
+      if (read === reads.current) setError(errorText(e));
+    }
   }, [api]);
 
-  useEffect(load, [load]);
+  useEffect(() => {
+    void load();
+  }, [load]);
 
   const run = async (p: () => Promise<unknown>) => {
     setBusy(true);
+    reads.current++;
     try {
       await p();
       setError(null);
-      load();
+      await load();
       return true;
     } catch (e) {
       setError(errorText(e));
@@ -124,7 +133,10 @@ export function MemoryPanel({ onBack }: { onBack: () => void }) {
                       variant="filled"
                       disabled={busy}
                       onClick={() =>
-                        void run(() => api.memoryDelete(f.id)).then(() => setForgetting(null))
+                        void run(() => api.memoryDelete(f.id)).then((ok) => {
+                          // A failure keeps the question open, to try again.
+                          if (ok) setForgetting(null);
+                        })
                       }
                     >
                       Esquecer

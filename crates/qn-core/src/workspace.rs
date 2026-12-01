@@ -611,11 +611,17 @@ impl Workspace {
 
     /// Erases a note for good, here and (through the manifest) on the
     /// account's other devices, without the trash step.
+    ///
+    /// The manifest goes first: if writing it fails, the note is still
+    /// here and the erase can be tried again; if purging fails after it,
+    /// the removal already reaches the other devices and the next try (or
+    /// the next projection of the manifest) finishes it here.
     pub(crate) fn erase_note(&mut self, id: &str) -> Result<()> {
+        self.write_manifest(|_, m| m.remove_note(id))?;
         self.docs.remove(id);
-        self.store.purge_note(id)?;
         self.forget_vectors(id);
-        self.write_manifest(|_, m| m.remove_note(id))
+        self.store.purge_note(id)?;
+        Ok(())
     }
 
     pub fn search(&self, query: &str) -> Result<Vec<SearchHit>> {
@@ -872,6 +878,7 @@ impl Workspace {
         let local_notes = self.store.all_note_ids()?;
         let manifest_notes: std::collections::HashSet<&str> =
             notes.iter().map(|n| n.id.as_str()).collect();
+        let mut retyped: Vec<String> = Vec::new();
         self.store.transaction(|st| {
             // Folders in two passes so a child never points at a parent
             // that is not there yet.
@@ -913,6 +920,15 @@ impl Workspace {
                         row.folder_id = folder;
                         row.pinned = n.pinned;
                         row.trashed_at = n.trashed;
+                        // An older version of the app took a chat or a
+                        // memory it did not know for a text note. Once
+                        // the manifest says what it is, it leaves the
+                        // notes, the search and the index of meanings.
+                        if matches!(kind, NoteKind::Chat | NoteKind::Memory) && row.kind != kind {
+                            row.kind = kind;
+                            st.unindex(&n.id)?;
+                            retyped.push(n.id.clone());
+                        }
                         row
                     }
                     Err(_) => NoteRow {
@@ -957,6 +973,12 @@ impl Workspace {
                 self.docs.remove(&id);
                 self.forget_vectors(&id);
             }
+        }
+        for id in retyped {
+            self.forget_vectors(&id);
+            // The title of a chat or a memory is made differently; a
+            // body that cannot be read yet is fixed by the next change.
+            let _ = self.refresh_summary(&id);
         }
         Ok(())
     }

@@ -250,9 +250,17 @@ export function AskDialog({
     setCited(null);
   };
 
+  // Every change of conversation (a new one, another picked, one deleted,
+  // a question sent, the dialog closed) takes a new number; a load that
+  // comes back under an older number is out of date and is dropped.
+  const loads = useRef(0);
+  const nextLoad = () => ++loads.current;
+
   const openConversation = useCallback(
     async (id: string) => {
+      const load = nextLoad();
       const messages = await api.askConversation(id);
+      if (load !== loads.current) return;
       setConversation(id);
       setHistory(turnsOf(messages));
       setAsked(null);
@@ -274,17 +282,30 @@ export function AskDialog({
   useEffect(() => {
     if (!open) {
       resumed.current = false;
+      nextLoad();
       setView("ask");
       return;
     }
     if (resumed.current) return;
     resumed.current = true;
+    const load = nextLoad();
     void loadConversations()
-      .then((list) => (list.length > 0 ? openConversation(list[0].id) : undefined))
+      .then((list) => {
+        if (load !== loads.current) return;
+        if (list.length > 0) return openConversation(list[0].id);
+        // Nothing left (perhaps deleted on another device): nothing shown.
+        setConversation(null);
+        setHistory([]);
+        setAsked(null);
+        setText("");
+        setSources([]);
+        setCited(null);
+      })
       .catch((e) => setActionError(errorText(e)));
   }, [open, loadConversations, openConversation]);
 
   const newConversation = () => {
+    nextLoad();
     setConversation(null);
     setHistory([]);
     clearLive();
@@ -297,6 +318,7 @@ export function AskDialog({
       await api.askDeleteConversation(id);
       setDeleting(null);
       if (id === conversation) {
+        nextLoad();
         setConversation(null);
         setHistory([]);
         clearLive();
@@ -335,6 +357,7 @@ export function AskDialog({
       const done: Turn = { question: asked, text, sources };
       setHistory((h) => [...h, done]);
     }
+    nextLoad();
     setQuestion("");
     setAsked(q);
     setText("");
@@ -365,7 +388,9 @@ export function AskDialog({
 
   const s = status;
   const error = actionError ?? statusError ?? s?.error;
-  const showModels = !!s && (managing || !usable);
+  // Without a model there is nothing to ask, but the conversations and
+  // memories already kept stay open to read and to delete.
+  const showModels = !!s && (managing || !usable) && view === "ask";
 
   return (
     <Dialog
@@ -375,11 +400,13 @@ export function AskDialog({
       title="Pergunte às notas"
       actions={
         <>
-          {usable && !showModels && view === "ask" && (
+          {s && !managing && view === "ask" && (
             <>
-              <Button onClick={newConversation} disabled={asking}>
-                Nova conversa
-              </Button>
+              {usable && (
+                <Button onClick={newConversation} disabled={asking}>
+                  Nova conversa
+                </Button>
+              )}
               <Button
                 onClick={() => {
                   setDeleting(null);
@@ -393,7 +420,7 @@ export function AskDialog({
               <Button onClick={() => setView("memory")} disabled={asking}>
                 Lembranças
               </Button>
-              <Button onClick={() => setManaging(true)}>Modelos</Button>
+              {usable && <Button onClick={() => setManaging(true)}>Modelos</Button>}
             </>
           )}
           <Button onClick={onClose}>Fechar</Button>
@@ -435,8 +462,8 @@ export function AskDialog({
               )}
             </>
           )}
-          {!showModels && s && view === "memory" && <MemoryPanel onBack={() => setView("ask")} />}
-          {!showModels && s && view === "conversations" && (
+          {s && view === "memory" && <MemoryPanel onBack={() => setView("ask")} />}
+          {s && view === "conversations" && (
             <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
               {conversations && conversations.length === 0 && (
                 <p className="qn-text qn-muted" style={{ fontSize: 14 }}>

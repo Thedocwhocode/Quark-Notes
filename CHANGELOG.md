@@ -21,6 +21,17 @@ do README.
 
 - `share_note` recusa conversas e lembranças.
 
+### Corrigido (revisão do PR #20)
+
+- `edit_fact` grava a lembrança nova antes de apagar a antiga, e funciona com a lista cheia.
+- `erase_note` grava a remoção no manifesto antes de apagar a linha local, então uma falha deixa a nota para tentar de novo.
+- `project_manifest` corrige o tipo de uma linha guardada como `doc` por versão antiga quando o manifesto diz `chat` ou `memory`, e tira ela do FTS e dos vetores.
+- `add_chat_messages` grava pergunta e resposta juntas (tudo ou nada); a resposta é cortada em `MAX_MESSAGE_CHARS` antes de salvar.
+- "Lembre que …" confere a sessão e grava sob a mesma trava do cofre.
+- `AskDialog`: Conversas e Lembranças sem modelo; cargas de conversa antigas descartadas por geração; lista vazia ao reabrir limpa a tela.
+- `MemoryPanel`: leituras antigas da lista descartadas; falha ao esquecer mantém a confirmação.
+- `qn-store` ganha o recurso `test-faults` (só para testes) para simular falhas de gravação.
+
 ## [v0.4.3] - 2026-12-01
 
 ### Mudado

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, waitFor } from "@testing-library/react";
 import { screen, within } from "shadow-dom-testing-library";
 import { ApiContext } from "../lib/context";
 import type { Api } from "../lib/api";
@@ -62,6 +62,35 @@ describe("memory panel", () => {
     fireEvent.click(await within(list).findByShadowRole("button", { name: "Esquecer" }));
     await waitFor(() => expect(memoryDelete).toHaveBeenCalledWith("f1"));
     await screen.findByShadowText("Nenhuma lembrança ainda.");
+  });
+
+  it("keeps the question open when forgetting fails, to try again", async () => {
+    const memoryDelete = vi.fn().mockRejectedValue("O cofre está trancado.");
+    show([fact("f1", "Me chame de Luiz")], { memoryDelete });
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Esquecer “Me chame de Luiz”" }));
+    const list = screen.getByShadowRole("list", { name: "Lembranças" });
+    fireEvent.click(await within(list).findByShadowRole("button", { name: "Esquecer" }));
+    await screen.findByShadowText("O cofre está trancado.");
+    expect(screen.getByShadowText("Esquecer “Me chame de Luiz”?")).toBeTruthy();
+  });
+
+  it("ignores a list that arrives after a change was made", async () => {
+    let first: (f: Fact[]) => void = () => {};
+    const memoryList = vi
+      .fn()
+      .mockImplementationOnce(() => new Promise<Fact[]>((r) => (first = r)))
+      .mockResolvedValue([fact("f1", "Prefiro respostas curtas")]);
+    const memoryAdd = vi.fn().mockResolvedValue(fact("f1", "Prefiro respostas curtas"));
+    show([], { memoryList, memoryAdd });
+    fireEvent.input(await screen.findByShadowLabelText("Nova lembrança"), {
+      target: { value: "Prefiro respostas curtas" },
+    });
+    fireEvent.click(screen.getByShadowRole("button", { name: "Lembrar" }));
+    await screen.findByShadowText("Prefiro respostas curtas");
+    // The read from before the change comes back last, and is dropped.
+    await act(async () => first([]));
+    expect(screen.getByShadowText("Prefiro respostas curtas")).toBeTruthy();
+    expect(screen.queryByShadowText("Nenhuma lembrança ainda.")).toBeNull();
   });
 
   it("shows why a memory was refused", async () => {

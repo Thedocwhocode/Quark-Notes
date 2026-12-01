@@ -11,6 +11,11 @@ rusqlite.workspace = true
 thiserror.workspace = true
 qn-crypto.workspace = true
 
+[features]
+# Lets tests in other crates make the database fail on purpose (through
+# SQL triggers), to check what a failed write leaves behind.
+test-faults = []
+
 [dev-dependencies]
 tempfile.workspace = true
 

@@ -1058,6 +1058,14 @@ impl Store {
 
     /// Takes a note out of the word index and the passage vectors: the
     /// assistant's conversations and memories are never searched.
+    /// Runs raw SQL against the open database. Only for tests that make a
+    /// write fail on purpose; never built into the app.
+    #[cfg(feature = "test-faults")]
+    pub fn run_sql_for_tests(&self, sql: &str) -> Result<()> {
+        self.conn.execute_batch(sql)?;
+        Ok(())
+    }
+
     pub fn unindex(&self, note_id: &str) -> Result<()> {
         self.conn
             .execute("DELETE FROM notes_fts WHERE note_id = ?1", [note_id])?;

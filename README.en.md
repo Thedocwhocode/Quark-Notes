@@ -219,9 +219,20 @@ test that fails without it.
 - Phase 5 of the plan: **Pergunte às notas** (Ask your notes) is now a conversation. Closing the app and opening it again picks up the last conversation where it stopped, and a question like "and the exam?" is understood from what came before. **Nova conversa** (New conversation) starts another, and **Conversas** (Conversations) lists the kept ones, with the option to delete.
 - Write "Remember that I prefer short answers" and the assistant keeps it without calling the model. Under **Lembranças** (Memories) you can see, add, edit and forget each one. It follows memories as preferences but never cites them as a source: the facts still come only from your notes.
 - Conversations and memories live in the vault, encrypted, and sync like any note, but they do not show in the note list or in search, and cannot be shared.
-- Forgetting is for real: the memory leaves the database (which overwrites the deleted space) and your other devices. Editing replaces it with a new memory, so the old sentence does not stay in the history.
+- Forgetting is for real: the memory leaves the database (which overwrites the deleted space) and your other devices. Editing replaces it with a new memory, so the old sentence does not stay in the new one's history.
 - The plan asked for the `rig-memory` library; it was left out, because the vault already stores, encrypts and syncs, and one more dependency would only repeat that.
-- Known limits: the Sync server keeps the old encrypted copies, which it cannot read, until there is a "delete on the server" (phase 10). Older versions of the app show conversations and memories as text notes, so update every device.
+- Known limits: the Sync server keeps the old encrypted copies, which it cannot read, until there is a "delete on the server" (phase 10). The manifest history also keeps the old memory's key, protected by your account key, so whoever has the account key and those copies can still read the old sentence. Older versions of the app show conversations and memories as text notes, so update every device.
+
+**Fixes before merging** (PR review)
+
+- Editing a memory that failed midway erased the original. Now the new one is written first, and the old one leaves only after.
+- Forgetting a memory that failed to tell the other devices left it alive on them, with no way to retry here. Now the notice goes first, and a failure leaves the memory in place to try again.
+- A memory or conversation that a device on an older version synced as a note turns back into a memory or conversation after updating, and leaves the note list, search and index.
+- A question is never kept without its answer: both are written together, and an answer that is too long is cut at the vault's limit.
+- "Remember that …" no longer writes into the vault opened after a lock that came in the middle.
+- **Conversas** and **Lembranças** open even without a downloaded model, to read and delete what is already kept.
+- A conversation that finished loading after **Nova conversa** no longer takes the new one's place. On reopening, a conversation deleted on another device leaves the screen.
+- In **Lembranças**, a list read before a change no longer hides what was just saved, and a failure to forget keeps the question open to try again.
 
 ### v0.4.3: new README screenshots
 
@@ -276,7 +287,7 @@ These turned up while the screenshots were being taken.
 
 - Phase 4 of the plan: the **Pergunte às notas** (Ask your notes) button, in the sidebar, answers questions with what is in your notes, and each part of the answer carries a number, such as [1], that opens the note it came from. When the notes do not hold the answer, it says so instead of making one up.
 - The answer comes from a language model running on this computer (Qwen3, Apache-2.0 license), through llama.cpp's llama-server (MIT), which ships with the app. The first time, the dialog measures the computer's memory, recommends one of three models (Minimum, Light and Full, from 1.8 GB to 5 GB) and downloads the chosen one from a pinned commit, checking its SHA-256 before use.
-- The model never roams the vault: the app first picks up to six passages (about 3,000 tokens), merging the word search and the meaning search, and only those passages reach the model. Notes in the trash never get in, and one long note cannot take more than three places.
+- The model never roams the vault: the app first picks up to six passages (about 3,000 tokens), merging the word search and the meaning search, and only those passages reach the model, together with your memories and the latest exchanges of the open conversation. Notes in the trash never get in, and one long note cannot take more than three places.
 - The model's server opens no network port at all: it answers on a Unix socket, inside a folder made fresh on every run that only your user can open (0700). Before the first question, the app checks with the operating system that whoever answers there is the very process it started, and every call requires a new password on every run, kept only in memory (`zeroize`). For now, because of this, the feature runs on Linux and macOS. It starts with the first question and leaves after 10 minutes without use, or as soon as the vault is locked, taking with it the passages it still held in memory.
 - The answer shows up as it is written and can be interrupted with **Parar** (Stop). Below it sit the passages that were read, each leading to its note.
 - For now, the llama-server that ships with the app uses only the processor. The version that uses the graphics card (Vulkan) comes later as an optional download.

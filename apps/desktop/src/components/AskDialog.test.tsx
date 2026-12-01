@@ -53,7 +53,12 @@ function show(status: AskStatus, extra: Partial<Api> = {}, onOpenNote = vi.fn())
     </ApiContext.Provider>
   );
   const { rerender } = render(view(true));
-  return { api, emit: (e: AskEvent) => act(() => emit(e)), close: () => rerender(view(false)) };
+  return {
+    api,
+    emit: (e: AskEvent) => act(() => emit(e)),
+    close: () => rerender(view(false)),
+    reopen: () => rerender(view(true)),
+  };
 }
 
 describe("ask dialog", () => {
@@ -209,6 +214,66 @@ describe("ask dialog", () => {
     fireEvent.click(screen.getByShadowRole("button", { name: "Apagar" }));
     await waitFor(() => expect(askDeleteConversation).toHaveBeenCalledWith("c2"));
     await waitFor(() => expect(screen.queryByShadowText("Bolo")).toBeNull());
+  });
+
+  it("keeps the conversations and memories open without a model", async () => {
+    const askConversations = vi.fn().mockResolvedValue([
+      { id: "c1", title: "Bolo", excerpt: "Cenoura", created_at: 0, updated_at: 0 },
+    ]);
+    const memoryList = vi.fn().mockResolvedValue([{ id: "f1", text: "Me chame de Luiz", created_at: 1, updated_at: 1 }]);
+    show(base, { askConversations, memoryList });
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Conversas" }));
+    const rows = await screen.findByShadowRole("list", { name: "Conversas" });
+    expect(within(rows).getByShadowRole("button", { name: "Apagar a conversa “Bolo”" })).toBeTruthy();
+    fireEvent.click(screen.getByShadowRole("button", { name: "Voltar às perguntas" }));
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Lembranças" }));
+    const list = await screen.findByShadowRole("list", { name: "Lembranças" });
+    expect(within(list).getByShadowText("Me chame de Luiz")).toBeTruthy();
+    expect(screen.queryByShadowRole("button", { name: "Nova conversa" })).toBeNull();
+  });
+
+  it("drops a conversation that finishes loading after a new one was started", async () => {
+    let finish: (m: ChatMessage[]) => void = () => {};
+    const askConversations = vi.fn().mockResolvedValue([
+      { id: "c-old", title: "Bolo", excerpt: "Cenoura", created_at: 0, updated_at: 0 },
+    ]);
+    const askConversation = vi.fn(() => new Promise<ChatMessage[]>((r) => (finish = r)));
+    const askQuestion = vi.fn().mockResolvedValue({ cited: [], not_found: true, conversation: "c-new", remembered: false });
+    show(ready, { askConversations, askConversation, askQuestion });
+    await waitFor(() => expect(askConversation).toHaveBeenCalledWith("c-old"));
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Nova conversa" }));
+    await act(async () => {
+      finish([
+        { id: "1", role: "user", text: "Bolo de cenoura?", at: 1 },
+        { id: "2", role: "assistant", text: "Com cobertura.", at: 2 },
+      ]);
+    });
+    expect(screen.queryByShadowRole("log", { name: "Conversa" })).toBeNull();
+    fireEvent.input(screen.getByShadowLabelText("Sua pergunta"), { target: { value: "Receita?" } });
+    fireEvent.click(screen.getByShadowRole("button", { name: "Perguntar" }));
+    await waitFor(() => expect(askQuestion).toHaveBeenCalledWith("Receita?", null));
+  });
+
+  it("shows nothing when the conversation it showed is gone on reopening", async () => {
+    const askConversations = vi.fn().mockResolvedValue([
+      { id: "c1", title: "Bolo", excerpt: "Cenoura", created_at: 0, updated_at: 0 },
+    ]);
+    const askConversation = vi.fn().mockResolvedValue([
+      { id: "1", role: "user", text: "Bolo de cenoura?", at: 1 },
+      { id: "2", role: "assistant", text: "Com cobertura.", at: 2 },
+    ]);
+    const askQuestion = vi.fn().mockResolvedValue({ cited: [], not_found: true, conversation: "c9", remembered: false });
+    const { close, reopen } = show(ready, { askConversations, askConversation, askQuestion });
+    await screen.findByShadowRole("log", { name: "Conversa" });
+    close();
+    // Deleted on another device while the dialog was closed.
+    askConversations.mockResolvedValue([]);
+    reopen();
+    await waitFor(() => expect(askConversations).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.queryByShadowRole("log", { name: "Conversa" })).toBeNull());
+    fireEvent.input(await screen.findByShadowLabelText("Sua pergunta"), { target: { value: "Oi?" } });
+    fireEvent.click(screen.getByShadowRole("button", { name: "Perguntar" }));
+    await waitFor(() => expect(askQuestion).toHaveBeenCalledWith("Oi?", null));
   });
 
   it("opens what the assistant remembers", async () => {

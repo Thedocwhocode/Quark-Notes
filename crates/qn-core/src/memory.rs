@@ -174,6 +174,11 @@ impl Workspace {
                 "the assistant keeps at most {MAX_FACTS} memories; forget one first"
             )));
         }
+        self.write_fact(text)
+    }
+
+    /// A new memory note holding `text` (already cleaned), or nothing.
+    fn write_fact(&mut self, text: String) -> Result<Fact> {
         let note = self.create_note(None, NoteKind::Memory)?;
         let row = match self.set_note_text(&note.id, &text) {
             Ok(_) => self.store.note(&note.id)?,
@@ -203,8 +208,14 @@ impl Workspace {
                 .find(|f| f.id == id)
                 .ok_or_else(|| CoreError::NotFound(format!("memory {id}")));
         }
-        self.erase(id)?;
-        self.remember(&text)
+        // The new one first, so a failure leaves the old one in place.
+        // It replaces one already counted, so the limit does not apply.
+        let fact = self.write_fact(text)?;
+        if let Err(e) = self.erase(id) {
+            let _ = self.erase(&fact.id);
+            return Err(e);
+        }
+        Ok(fact)
     }
 
     /// Forgets a memory for good.
@@ -255,24 +266,61 @@ impl Workspace {
         chat_id: &str,
         message: &ChatMessage,
     ) -> Result<ChatMessage> {
+        let mut added = self.add_chat_messages(chat_id, std::slice::from_ref(message))?;
+        Ok(added.remove(0))
+    }
+
+    /// Adds several messages in order, all or none: every one is checked
+    /// before the first is written, and a failure midway takes back the
+    /// ones already written.
+    pub fn add_chat_messages(
+        &mut self,
+        chat_id: &str,
+        messages: &[ChatMessage],
+    ) -> Result<Vec<ChatMessage>> {
         self.require_kind(chat_id, NoteKind::Chat)?;
-        if message.text.chars().count() > MAX_MESSAGE_CHARS {
+        if messages.is_empty() {
+            return Err(CoreError::Invalid("no message to add".into()));
+        }
+        if messages
+            .iter()
+            .any(|m| m.text.chars().count() > MAX_MESSAGE_CHARS)
+        {
             return Err(CoreError::Invalid(format!(
                 "a message holds at most {MAX_MESSAGE_CHARS} characters"
             )));
         }
-        let count = chat_messages_of(self.doc(chat_id)?).len();
-        // The count keeps the order; the random part keeps two devices
-        // writing at once from taking the same slot.
-        let key = format!("{count:06}-{}", new_id());
-        let mut stored = message.clone();
-        stored.id = String::new();
-        let json = serde_json::to_string(&stored)?;
         self.ensure_writable(chat_id)?;
-        let update = self.doc(chat_id)?.canvas_put(&key, &json)?;
-        self.after_change(chat_id, update)?;
-        stored.id = key;
-        Ok(stored)
+        let count = chat_messages_of(self.doc(chat_id)?).len();
+        let mut staged = Vec::with_capacity(messages.len());
+        for (i, message) in messages.iter().enumerate() {
+            // The count keeps the order; the random part keeps two
+            // devices writing at once from taking the same slot.
+            let key = format!("{:06}-{}", count + i, new_id());
+            let mut stored = message.clone();
+            stored.id = String::new();
+            staged.push((key, serde_json::to_string(&stored)?, stored));
+        }
+        let mut written: Vec<String> = Vec::new();
+        let mut out = Vec::with_capacity(staged.len());
+        for (key, json, mut stored) in staged {
+            let step = self
+                .doc(chat_id)
+                .and_then(|d| d.canvas_put(&key, &json))
+                .and_then(|update| self.after_change(chat_id, update).map(|_| ()));
+            if let Err(e) = step {
+                for k in &written {
+                    if let Ok(update) = self.doc(chat_id).and_then(|d| d.canvas_remove(k)) {
+                        let _ = self.after_change(chat_id, update);
+                    }
+                }
+                return Err(e);
+            }
+            written.push(key.clone());
+            stored.id = key;
+            out.push(stored);
+        }
+        Ok(out)
     }
 
     /// Erases a conversation for good.
@@ -334,6 +382,107 @@ mod tests {
         assert!(ws.store().updates(&f.id).unwrap().is_empty());
         assert!(ws.store().note_keys(&f.id).unwrap().is_empty());
         assert!(!ws.manifest.has_note(&f.id));
+    }
+
+    const FAIL_NEW_NOTES: &str = "CREATE TEMP TRIGGER fail_notes BEFORE INSERT ON notes \
+        BEGIN SELECT RAISE(ABORT, 'falha de teste'); END;";
+    const FAIL_MANIFEST: &str = "CREATE TEMP TRIGGER fail_manifest BEFORE INSERT ON manifest_updates \
+        BEGIN SELECT RAISE(ABORT, 'falha de teste'); END;";
+
+    #[test]
+    fn an_edit_that_fails_keeps_the_memory_it_was_replacing() {
+        let (_d, mut ws) = ws();
+        let old = ws.remember("Moro em Campinas").unwrap();
+        ws.store().run_sql_for_tests(FAIL_NEW_NOTES).unwrap();
+        assert!(ws.edit_fact(&old.id, "Moro em São Paulo").is_err());
+        ws.store()
+            .run_sql_for_tests("DROP TRIGGER fail_notes")
+            .unwrap();
+        let facts: Vec<_> = ws.facts().unwrap().into_iter().map(|f| f.id).collect();
+        assert_eq!(facts, std::slice::from_ref(&old.id));
+        assert!(ws.manifest.has_note(&old.id));
+    }
+
+    #[test]
+    fn an_edit_works_with_the_memory_list_full() {
+        let (_d, mut ws) = ws();
+        let mut last = None;
+        for i in 0..MAX_FACTS {
+            last = Some(ws.remember(&format!("Fato {i}")).unwrap());
+        }
+        let new = ws.edit_fact(&last.unwrap().id, "Fato trocado").unwrap();
+        assert_eq!(ws.facts().unwrap().len(), MAX_FACTS);
+        assert_eq!(new.text, "Fato trocado");
+    }
+
+    #[test]
+    fn a_forget_that_fails_can_be_tried_again_and_reaches_the_manifest() {
+        let (_d, mut ws) = ws();
+        let f = ws.remember("Lembrança teimosa").unwrap();
+        ws.store().run_sql_for_tests(FAIL_MANIFEST).unwrap();
+        assert!(ws.forget_fact(&f.id).is_err());
+        ws.store()
+            .run_sql_for_tests("DROP TRIGGER fail_manifest")
+            .unwrap();
+        // Still here, so the user can try again, and the try finishes it.
+        assert_eq!(ws.facts().unwrap().len(), 1);
+        ws.forget_fact(&f.id).unwrap();
+        assert!(ws.facts().unwrap().is_empty());
+        assert!(!ws.manifest.has_note(&f.id));
+    }
+
+    #[test]
+    fn a_memory_an_older_app_kept_as_a_note_turns_back_into_a_memory() {
+        let (_d, mut ws) = ws();
+        let f = ws.remember("Lembrança vinda de app antigo").unwrap();
+        // What an older version leaves: the same note, stored as text and
+        // indexed like any other.
+        ws.store()
+            .run_sql_for_tests(&format!(
+                "UPDATE notes SET kind = 'doc' WHERE id = '{}'",
+                f.id
+            ))
+            .unwrap();
+        ws.set_note_text(&f.id, "Lembrança vinda de app antigo, reescrita lá")
+            .unwrap();
+        assert!(!ws.search("antigo").unwrap().is_empty());
+        assert!(ws.facts().unwrap().is_empty());
+
+        ws.project_manifest().unwrap();
+        let facts: Vec<_> = ws.facts().unwrap().into_iter().map(|f| f.text).collect();
+        assert_eq!(facts, ["Lembrança vinda de app antigo, reescrita lá"]);
+        assert!(ws.search("antigo").unwrap().is_empty());
+        assert!(ws.notes(None).unwrap().is_empty());
+        assert!(ws.store().indexed_texts(&[f.id]).unwrap().is_empty());
+    }
+
+    #[test]
+    fn messages_added_together_are_kept_together_or_not_at_all() {
+        let (_d, mut ws) = ws();
+        let chat = ws.start_chat().unwrap();
+        let too_long = ChatMessage::assistant(&"a".repeat(MAX_MESSAGE_CHARS + 1));
+        assert!(
+            ws.add_chat_messages(&chat.id, &[ChatMessage::user("Pergunta"), too_long])
+                .is_err()
+        );
+        assert!(ws.chat(&chat.id).unwrap().is_empty());
+        let both = ws
+            .add_chat_messages(
+                &chat.id,
+                &[
+                    ChatMessage::user("Pergunta"),
+                    ChatMessage::assistant("Resposta"),
+                ],
+            )
+            .unwrap();
+        assert_eq!(both.len(), 2);
+        let texts: Vec<_> = ws
+            .chat(&chat.id)
+            .unwrap()
+            .into_iter()
+            .map(|m| m.text)
+            .collect();
+        assert_eq!(texts, ["Pergunta", "Resposta"]);
     }
 
     #[test]

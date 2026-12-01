@@ -477,7 +477,10 @@ dá desempenho e segurança de memória sem coletor de lixo.
    esquecida, da fase 5) some dos aparelhos, mas as cópias cifradas continuam no
    servidor do Sync e o histórico do manifesto guarda a chave dela embrulhada. Entra
    uma mensagem de apagar no protocolo, a compactação do manifesto descarta as chaves
-   de notas apagadas, e o teste de "nada em claro" confere que nada da nota sobra.
+   de notas apagadas, e um teste próprio de apagamento confere que o servidor não tem
+   mais nenhuma cópia da nota e que o histórico do manifesto não guarda mais chave
+   embrulhada que a abra. O teste de "nada em claro" continua à parte, porque cópias
+   cifradas passariam nele sem terem sido apagadas.
 8. **Preparação pós-quântica**, pelos princípios da [declaração 1 do CIRG](https://cirg.org/statements/1/)
    (Cryptography Incident Review Group, 30/11/2026). A declaração avalia um ataque
    quântico novo contra reticulados estruturados, conclui que ele fica muito longe de

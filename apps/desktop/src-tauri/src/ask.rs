@@ -146,6 +146,19 @@ const REMEMBER: &[&str] = &[
     "recuerde que ",
 ];
 
+/// The answer as the conversation keeps it: whole when it fits, else cut
+/// at the vault's limit, so an unusually long reply never stops the
+/// exchange from being saved. The screen already showed it in full.
+pub fn stored_answer(text: &str) -> String {
+    let max = qn_core::MAX_MESSAGE_CHARS;
+    if text.chars().count() <= max {
+        return text.to_owned();
+    }
+    let mut cut: String = text.chars().take(max - 1).collect();
+    cut.push('…');
+    cut
+}
+
 /// The thing to remember, when `question` asks to remember it.
 pub fn remember_request(question: &str) -> Option<String> {
     let q = question.trim();
@@ -890,7 +903,18 @@ impl Backend {
 
         let (answer, remembered) = if let Some(thing) = remember_request(question) {
             // Kept without the model: it is the user's own sentence.
-            let fact = self.change(|ws| ws.remember(&thing))?;
+            // The session check and the write under one guard: a lock
+            // between them could otherwise land the fact in the vault
+            // opened after it.
+            let fact = {
+                let mut guard = self.lock_ws();
+                let ws = guard.as_mut().ok_or("O cofre está trancado.")?;
+                if self.ask_state().session != session {
+                    return Err(ended());
+                }
+                ws.remember(&thing).map_err(user_error)?
+            };
+            self.poke();
             let text = format!("Vou lembrar disso: {}", fact.text);
             let shown = self.publish(session, AskEvent::Fontes { fontes: Vec::new() })
                 && self.publish(
@@ -931,7 +955,7 @@ impl Backend {
                 Some(id) if ws.chat(id).is_ok() => id.to_owned(),
                 _ => ws.start_chat().map_err(user_error)?.id,
             };
-            let mut reply = ChatMessage::assistant(&answer.text);
+            let mut reply = ChatMessage::assistant(&stored_answer(&answer.text));
             reply.sources = answer
                 .sources
                 .iter()
@@ -945,8 +969,8 @@ impl Backend {
             reply.cited = answer.cited.clone();
             reply.not_found = answer.not_found;
             reply.remembered = remembered.as_ref().map(|f| f.text.clone());
-            ws.add_chat_message(&id, &ChatMessage::user(question))
-                .and_then(|_| ws.add_chat_message(&id, &reply))
+            // Both or neither: a question is never kept without its answer.
+            ws.add_chat_messages(&id, &[ChatMessage::user(question), reply])
                 .map_err(user_error)?;
             id
         };
@@ -1094,6 +1118,17 @@ impl Llm for Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reply_longer_than_the_vault_keeps_is_cut_to_fit() {
+        let max = qn_core::MAX_MESSAGE_CHARS;
+        assert_eq!(stored_answer("curta"), "curta");
+        let fits = "é".repeat(max);
+        assert_eq!(stored_answer(&fits), fits);
+        let long = stored_answer(&"é".repeat(max + 50));
+        assert_eq!(long.chars().count(), max);
+        assert!(long.ends_with('…'));
+    }
 
     #[test]
     fn asking_to_remember_is_read_in_the_app_s_languages() {

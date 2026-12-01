@@ -217,9 +217,20 @@ teste que falha sem ela.
 - Fase 5 do plano: **Pergunte às notas** virou uma conversa. Fechar o app e abrir de novo retoma a última conversa de onde parou, e uma pergunta como "e o exame?" é entendida pelo que veio antes. **Nova conversa** começa outra, e **Conversas** lista as guardadas, com a opção de apagar.
 - Escreva "Lembre que prefiro respostas curtas" e o assistente guarda isso sem chamar o modelo. Em **Lembranças** dá para ver, acrescentar, editar e esquecer cada uma. Ele segue as lembranças como preferências, mas nunca as cita como fonte: os fatos continuam vindo só das suas notas.
 - Conversas e lembranças moram no cofre, cifradas, e sincronizam como qualquer nota, mas não aparecem na lista de notas nem na busca, e não podem ser compartilhadas.
-- Esquecer é de verdade: a lembrança sai do banco (que sobrescreve o espaço apagado) e dos seus outros aparelhos. Editar troca por uma lembrança nova, para a frase antiga não ficar no histórico.
+- Esquecer é de verdade: a lembrança sai do banco (que sobrescreve o espaço apagado) e dos seus outros aparelhos. Editar troca por uma lembrança nova, para a frase antiga não ficar no histórico da nova.
 - O plano pedia a biblioteca `rig-memory`; ficou de fora, porque o cofre já guarda, cifra e sincroniza, e uma dependência a mais só repetiria isso.
-- Limites conhecidos: o servidor do Sync guarda as cópias cifradas antigas, que ele não consegue ler, até existir um "apagar no servidor" (fase 10). Versões antigas do app mostram conversas e lembranças como notas de texto, então atualize todos os aparelhos.
+- Limites conhecidos: o servidor do Sync guarda as cópias cifradas antigas, que ele não consegue ler, até existir um "apagar no servidor" (fase 10). O histórico do manifesto também guarda a chave da lembrança antiga, protegida pela chave da sua conta; então quem tiver a chave da conta e essas cópias ainda consegue ler a frase antiga. Versões antigas do app mostram conversas e lembranças como notas de texto, então atualize todos os aparelhos.
+
+**Correções antes de mesclar** (revisão do PR)
+
+- Editar uma lembrança que falhasse no meio apagava a original. Agora a nova é gravada primeiro, e a antiga só sai depois.
+- Esquecer uma lembrança que falhasse ao avisar os outros aparelhos deixava ela viva neles e sem como tentar de novo aqui. Agora o aviso vai primeiro, e uma falha deixa a lembrança no lugar para tentar outra vez.
+- Uma lembrança ou conversa que um aparelho com versão antiga sincronizou como nota volta a ser lembrança ou conversa depois de atualizar, e sai da lista, da busca e do índice.
+- Uma pergunta nunca fica salva sem a resposta: as duas são gravadas juntas, e uma resposta longa demais é cortada no limite do cofre.
+- "Lembre que …" não grava mais no cofre aberto depois de um bloqueio que chegou no meio.
+- **Conversas** e **Lembranças** abrem mesmo sem um modelo baixado, para ler e apagar o que já está guardado.
+- Uma conversa que terminava de carregar depois de **Nova conversa** não toma mais o lugar da nova. Ao reabrir, uma conversa apagada em outro aparelho some da tela.
+- Em **Lembranças**, uma lista lida antes de uma mudança não esconde mais o que acabou de ser salvo, e uma falha ao esquecer mantém a pergunta aberta para tentar de novo.
 
 ### v0.4.3: capturas novas do README
 
@@ -274,7 +285,7 @@ Estes apareceram enquanto as capturas eram feitas.
 
 - Fase 4 do plano: o botão **Pergunte às notas**, na barra lateral, responde perguntas com o que está nas suas notas, e cada parte da resposta traz um número, como [1], que abre a nota de onde veio. Quando as notas não têm a resposta, ele diz "Não encontrei isso nas suas notas." em vez de inventar.
 - Quem responde é um modelo de linguagem rodando neste computador (Qwen3, licença Apache-2.0), pelo llama-server do llama.cpp (MIT), que vai junto com o app. Na primeira vez, a janela mede a memória do computador, recomenda um de três modelos (Mínimo, Leve e Completo, de 1,8 GB a 5 GB) e baixa o escolhido de um commit fixado, conferindo o SHA-256 antes de usar.
-- O modelo nunca passeia pelo cofre: o app escolhe antes até seis trechos (cerca de 3 mil tokens), juntando a busca por palavra e a busca por sentido, e só esses trechos vão para o modelo. Notas na lixeira nunca entram, e uma nota longa não ocupa mais de três lugares.
+- O modelo nunca passeia pelo cofre: o app escolhe antes até seis trechos (cerca de 3 mil tokens), juntando a busca por palavra e a busca por sentido, e só esses trechos vão para o modelo, junto com as suas lembranças e as últimas trocas da conversa aberta. Notas na lixeira nunca entram, e uma nota longa não ocupa mais de três lugares.
 - O servidor do modelo não abre porta de rede nenhuma: ele atende num socket Unix, dentro de uma pasta nova a cada execução que só o seu usuário consegue abrir (0700). Antes da primeira pergunta, o app confere com o sistema operacional que quem atende ali é o próprio processo que ele iniciou, e toda chamada exige uma senha nova a cada execução, guardada só na memória (`zeroize`). Por enquanto, por isso, o recurso roda no Linux e no macOS. Ele sobe na primeira pergunta e sai depois de 10 minutos sem uso, ou na hora em que o cofre é trancado, levando junto os trechos que ainda tinha na memória.
 - A resposta aparece enquanto é escrita e pode ser interrompida com **Parar**. Abaixo dela ficam os trechos lidos, cada um levando à sua nota.
 - Por enquanto o llama-server que vai com o app usa só o processador. A versão que usa a placa de vídeo (Vulkan) fica como download opcional para depois.
