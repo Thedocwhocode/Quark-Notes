@@ -180,7 +180,8 @@ describe("Material Web wrappers", () => {
       const { container } = render(
         <Select aria-label="Papel" value="reader" onChange={onChange} options={[{ value: "reader", label: "Leitor" }, { value: "editor", label: "Editor" }]} />,
       );
-      const el = container.querySelector("md-outlined-select") as HTMLElement & { value: string };
+      const el = container.querySelector("md-outlined-select") as HTMLElement & { value: string; updateComplete: Promise<boolean> };
+      await el.updateComplete;
       // md sets its own value before "change"; jsdom has no menu to pick
       // from, so stand in for that step.
       let current = "editor";
@@ -188,6 +189,8 @@ describe("Material Web wrappers", () => {
       el.dispatchEvent(new Event("change", { bubbles: true }));
       expect(onChange).toHaveBeenCalledWith("editor");
       expect(current).toBe("reader");
+      // Drop the stand-in before Lit's next update sees an own "value" property.
+      delete (el as { value?: string }).value;
     });
 
     it("a tab change is cancelled so md goes back until the parent moves", async () => {
@@ -232,6 +235,30 @@ describe("Material Web wrappers", () => {
       const { container } = render(<Form disabled onSubmit={onSubmit} />);
       await screen.findByShadowLabelText("Senha");
       fireEvent.keyDown(container.querySelector("md-outlined-text-field")!, { key: "Enter" });
+      expect(onSubmit).not.toHaveBeenCalled();
+    });
+
+    it("leaves Enter alone on a button in the trailing slot", async () => {
+      const onSubmit = vi.fn();
+      const onToggle = vi.fn();
+      function T() {
+        const [v, setV] = useState("x");
+        return (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              onSubmit();
+            }}
+          >
+            <TextField label="Senha" value={v} onValue={setV} trailing={<button type="button" onClick={onToggle}>Mostrar a senha</button>} />
+            <Button type="submit">Entrar</Button>
+          </form>
+        );
+      }
+      render(<T />);
+      const toggle = await screen.findByText("Mostrar a senha");
+      const notPrevented = fireEvent.keyDown(toggle, { key: "Enter" });
+      expect(notPrevented).toBe(true);
       expect(onSubmit).not.toHaveBeenCalled();
     });
 

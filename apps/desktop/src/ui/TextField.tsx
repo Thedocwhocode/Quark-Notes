@@ -128,6 +128,9 @@ export function TextField({
       has-trailing-icon={trailing ? true : undefined}
       onKeyDown={(e: KeyboardEvent<HTMLElement>) => {
         onKeyDown?.(e);
+        // Only Enter typed in the field itself (its input is in the shadow root, so the
+        // event is retargeted to the host); a button in the trailing slot keeps its Enter.
+        if (e.target !== e.currentTarget) return;
         if (e.key !== "Enter" || multiline || e.defaultPrevented || e.nativeEvent.isComposing) return;
         if (e.shiftKey || e.altKey || e.ctrlKey || e.metaKey) return;
         e.preventDefault();

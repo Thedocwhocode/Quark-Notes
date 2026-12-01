@@ -223,7 +223,7 @@ prueba que falla sin ella.
 
 - El lector de pantalla ahora anuncia las pestañas como pestañas, cuenta los elementos de las listas, llama al editor "Texto da nota" y al tablero de dibujo "Quadro". Antes, algunos de estos elementos no tenían nombre ni papel.
 - El micrófono y las herramientas del tablero ya no parecen encendidos cuando la acción no ocurrió (por ejemplo, cuando aún no hay modelo de voz).
-- Enter en un campo de una línea vuelve a enviar el formulario, como antes del cambio: desbloquear la bóveda, crearla, renombrar y cambiar la contraseña. Con el botón de enviar desactivado, Enter no hace nada.
+- Enter en un campo de una línea vuelve a enviar el formulario, como antes del cambio: desbloquear la bóveda, crearla, renombrar y cambiar la contraseña. Con el botón de enviar desactivado, Enter no hace nada, y Enter en el botón de mostrar la contraseña solo muestra la contraseña.
 - Un interruptor, un selector, una pestaña o un filtro que la app rechaza vuelve al estado correcto al instante, en lugar de seguir mostrando la opción rechazada.
 - El panel **Funções** pone el cursor en la búsqueda desde la primera vez que se abre, y elegir una función deja el cursor en el texto, no en el botón.
 - Las carpetas con subcarpetas se abren y cierran con el teclado: flecha derecha abre, flecha izquierda cierra, y el lector de pantalla dice si la carpeta está abierta.
