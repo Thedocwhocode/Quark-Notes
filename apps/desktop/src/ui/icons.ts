@@ -3,6 +3,7 @@
 // Add one: import its file here and add it to `icons`.
 
 
+
 import add from "@material-symbols/svg-400/outlined/add.svg?raw";
 import arrowDownward from "@material-symbols/svg-400/outlined/arrow_downward.svg?raw";
 import arrowUpward from "@material-symbols/svg-400/outlined/arrow_upward.svg?raw";
@@ -25,6 +26,7 @@ import deleteIcon from "@material-symbols/svg-400/outlined/delete.svg?raw";
 import east from "@material-symbols/svg-400/outlined/east.svg?raw";
 import edit from "@material-symbols/svg-400/outlined/edit.svg?raw";
 import editNote from "@material-symbols/svg-400/outlined/edit_note.svg?raw";
+import error from "@material-symbols/svg-400/outlined/error.svg?raw";
 import fitScreen from "@material-symbols/svg-400/outlined/fit_screen.svg?raw";
 import flipToBack from "@material-symbols/svg-400/outlined/flip_to_back.svg?raw";
 import flipToFront from "@material-symbols/svg-400/outlined/flip_to_front.svg?raw";
@@ -45,6 +47,7 @@ import gesture from "@material-symbols/svg-400/outlined/gesture.svg?raw";
 import horizontalRule from "@material-symbols/svg-400/outlined/horizontal_rule.svg?raw";
 import image from "@material-symbols/svg-400/outlined/image.svg?raw";
 import inbox from "@material-symbols/svg-400/outlined/inbox.svg?raw";
+import info from "@material-symbols/svg-400/outlined/info.svg?raw";
 import inkEraser from "@material-symbols/svg-400/outlined/ink_eraser.svg?raw";
 import keepFill from "@material-symbols/svg-400/outlined/keep-fill.svg?raw";
 import key from "@material-symbols/svg-400/outlined/key.svg?raw";
@@ -73,6 +76,7 @@ import verticalSplit from "@material-symbols/svg-400/outlined/vertical_split.svg
 import visibility from "@material-symbols/svg-400/outlined/visibility.svg?raw";
 import visibilityOff from "@material-symbols/svg-400/outlined/visibility_off.svg?raw";
 import wandStars from "@material-symbols/svg-400/outlined/wand_stars.svg?raw";
+import warning from "@material-symbols/svg-400/outlined/warning.svg?raw";
 
 export const icons = {
   "add": add,
@@ -97,6 +101,7 @@ export const icons = {
   "east": east,
   "edit": edit,
   "edit_note": editNote,
+  "error": error,
   "fit_screen": fitScreen,
   "flip_to_back": flipToBack,
   "flip_to_front": flipToFront,
@@ -117,6 +122,7 @@ export const icons = {
   "horizontal_rule": horizontalRule,
   "image": image,
   "inbox": inbox,
+  "info": info,
   "ink_eraser": inkEraser,
   "keep_fill": keepFill,
   "key": key,
@@ -145,6 +151,7 @@ export const icons = {
   "visibility": visibility,
   "visibility_off": visibilityOff,
   "wand_stars": wandStars,
+  "warning": warning,
 } as const;
 
 export type IconName = keyof typeof icons;

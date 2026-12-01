@@ -1,7 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { CssBaseline, ThemeProvider, Box } from "@mui/material";
-import { makeTheme } from "./theme";
-import { applyTokens, Progress } from "./ui";
+import { useCallback, useEffect, useState } from "react";
+import { applyTokens, DarkContext, Progress } from "./ui";
 import type { Api } from "./lib/api";
 import { ApiContext } from "./lib/context";
 import type { VaultStatus } from "./lib/types";
@@ -22,7 +20,6 @@ function usePrefersDark(): boolean {
 
 export function App({ api }: { api: Api }) {
   const dark = usePrefersDark();
-  const theme = useMemo(() => makeTheme(dark ? "dark" : "light"), [dark]);
   const [status, setStatus] = useState<VaultStatus | null>(null);
   const [recovering, setRecovering] = useState(false);
   const [linking, setLinking] = useState(false);
@@ -40,9 +37,9 @@ export function App({ api }: { api: Api }) {
   let screen;
   if (status === null) {
     screen = (
-      <Box sx={{ height: "100%", display: "grid", placeItems: "center" }}>
+      <div style={{ height: "100%", display: "grid", placeItems: "center" }}>
         <Progress kind="circular" size={28} aria-label="Carregando" />
-      </Box>
+      </div>
     );
   } else if (status === "none") {
     screen = linking ? (
@@ -62,10 +59,7 @@ export function App({ api }: { api: Api }) {
 
   return (
     <ApiContext.Provider value={api}>
-      <ThemeProvider theme={theme}>
-        <CssBaseline />
-        {screen}
-      </ThemeProvider>
+      <DarkContext.Provider value={dark}>{screen}</DarkContext.Provider>
     </ApiContext.Provider>
   );
 }

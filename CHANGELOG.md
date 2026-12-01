@@ -7,6 +7,29 @@ Este arquivo é o índice. O detalhe de cada correção, em linguagem simples e 
 motivo, fica na seção [Bugs e ajustes das versões](README.md#bugs-e-ajustes-das-versões)
 do README.
 
+## [v0.4.2] - 2026-12-01
+
+### Adicionado
+
+- `src/ui/Feedback.tsx`: Tooltip, Snackbar, Alert e Badge próprios sobre os tokens `--md-sys-*`, com `DarkContext` e `useDark` no lugar do tema do MUI. O Tooltip abre também pelo foco do teclado e fecha com Esc; o Snackbar pausa o tempo enquanto o mouse ou o foco está sobre ele.
+- Classes utilitárias em `ui.css` para texto (`qn-text`, `qn-small`, `qn-caption`, `qn-muted`) e layout (`qn-stack`, `qn-row-flex`, `qn-paper`, `qn-outline`).
+
+### Mudado
+
+- Fase 12 do plano, parte 2: Box, Stack, Typography, Paper e as props `sx` viram elementos HTML com `style` e classes sobre os tokens do Material 3. `App` deixa o `ThemeProvider` e o `CssBaseline`; o `styles.css` já tinha a base.
+- Bundle de produção (gzip, JS + CSS): 517,9 kB na main, 510,4 kB agora. O CSS cresce 3 kB e o JS cai 10,6 kB.
+
+### Removido
+
+- `@mui/material`, `@emotion/react`, `@emotion/styled` e `src/theme.ts`.
+
+### Corrigido
+
+- Os mocks de `render` em `Sync.test.tsx` e `DocEditor.test.tsx` passam a trazer o campo `css`, como o tipo `Rendered` exige; sem ele, `safeEngineCss` quebrava quando a resposta chegava antes do fim do teste.
+- `ContactName` (em `TrustDialog`) acompanha o nome salvo durante a renderização, não num `useEffect`: o efeito também rodava na montagem e podia apagar o que foi digitado antes dele, o que deixava instável o teste "names a contact in the contacts screen".
+- `Snackbar` acompanha o ponteiro e o foco separadamente, e esse estado vive numa superfície montada só enquanto a mensagem está aberta: o aviso não fecha mais com o foco dentro dele, e uma nova abertura recomeça a contagem.
+- `Tooltip` liga o texto da dica ao controle que recebe o foco como descrição acessível (`aria-describedby` em controle nativo; referência de elemento no controle interno dos botões do Material Web), mantendo o nome e as descrições que já existiam, e pula a descrição quando ela só repete o nome.
+
 ## [v0.4.1] - 2026-12-01
 
 ### Adicionado

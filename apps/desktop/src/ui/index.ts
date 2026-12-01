@@ -12,3 +12,4 @@ export { Select } from "./Select";
 export { Segmented, type SegmentOption } from "./Segmented";
 export { applyTokens } from "./tokens";
 export { Popover } from "./Popover";
+export { Alert, Snackbar, Badge, Tooltip, DarkContext, useDark, type Severity } from "./Feedback";

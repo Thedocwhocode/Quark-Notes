@@ -1,31 +1,30 @@
 // The three doors into the vault. The password and the 24 words never
 // leave this device: they are handed to Rust, which derives the keys.
 import { useState, type FormEvent, type ReactNode } from "react";
-import { Alert, Box, Paper, Stack, Typography } from "@mui/material";
-import { Button, Checkbox, Icon, TextField } from "../ui";
+import { Alert, Button, Checkbox, Icon, TextField } from "../ui";
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
 import { NewPasswordField, PasswordField, usePasswordCheck } from "../components/PasswordFields";
 
 function Shell({ title, subtitle, children }: { title: string; subtitle: string; children: ReactNode }) {
   return (
-    <Box sx={{ height: "100%", display: "grid", placeItems: "center", bgcolor: "background.default", p: 2, overflow: "auto" }}>
-      <Paper variant="outlined" sx={{ width: "100%", maxWidth: 440, p: 4, borderRadius: 3 }}>
-        <Stack direction="row" spacing={1.5} sx={{ alignItems: "center", mb: 2 }}>
-          <Box sx={{ width: 36, height: 36, borderRadius: 2, bgcolor: "primary.main", color: "#fff", display: "grid", placeItems: "center" }}>
+    <div style={{ height: "100%", display: "grid", placeItems: "center", background: "var(--md-sys-color-surface)", padding: 16, overflow: "auto" }}>
+      <div className="qn-paper qn-outline" style={{ width: "100%", maxWidth: 440, padding: 32, borderRadius: 24 }}>
+        <div style={{ display: "flex", flexDirection: "row", gap: 12, alignItems: "center", marginBottom: 16 }}>
+          <div style={{ width: 36, height: 36, borderRadius: 16, background: "var(--md-sys-color-primary)", color: "#fff", display: "grid", placeItems: "center" }}>
             <Icon name="lock" />
-          </Box>
-          <Typography variant="h6">Quark Notes</Typography>
-        </Stack>
-        <Typography variant="h5" sx={{ mb: 0.5 }}>
+          </div>
+          <p className="qn-title">Quark Notes</p>
+        </div>
+        <p className="qn-headline" style={{ marginBottom: 4 }}>
           {title}
-        </Typography>
-        <Typography color="text.secondary" sx={{ mb: 3, fontSize: 14 }}>
+        </p>
+        <p className="qn-text qn-muted" style={{ marginBottom: 24, fontSize: 14 }}>
           {subtitle}
-        </Typography>
+        </p>
         {children}
-      </Paper>
-    </Box>
+      </div>
+    </div>
   );
 }
 
@@ -61,21 +60,19 @@ export function CreateVault({ onDone, onLink }: { onDone: () => void; onLink?: (
   if (words) {
     return (
       <Shell title="Suas 24 palavras" subtitle="É a única forma de recuperar o cofre se você esquecer a senha. Ninguém, nem nós, consegue recuperá-lo por você.">
-        <Box
-          className="qn-words"
-          data-testid="recovery-words"
-          sx={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 1, p: 2, borderRadius: 2, bgcolor: "action.hover", mb: 2, fontSize: 14 }}
-        >
+        <div className="qn-words" style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 8, padding: 16, borderRadius: 16, background: "color-mix(in srgb, var(--md-sys-color-on-surface) 6%, transparent)", marginBottom: 16, fontSize: 14 }}
+
+          data-testid="recovery-words">
           {words.map((w, i) => (
-            <Box key={i} sx={{ display: "flex", gap: 1 }}>
-              <Box component="span" sx={{ color: "text.secondary", width: 20, textAlign: "right" }}>
+            <div style={{ display: "flex", gap: 8 }} key={i}>
+              <span style={{ color: "var(--md-sys-color-on-surface-variant)", width: 20, textAlign: "right" }}>
                 {i + 1}
-              </Box>
+              </span>
               <span>{w}</span>
-            </Box>
+            </div>
           ))}
-        </Box>
-        <Alert severity="warning" sx={{ mb: 2 }}>
+        </div>
+        <Alert style={{ marginBottom: 16 }} severity="warning">
           Anote em papel e guarde em lugar seguro. Não tire foto nem salve na nuvem.
         </Alert>
         <Checkbox checked={saved} onChange={setSaved} label="Anotei as 24 palavras" />
@@ -97,7 +94,7 @@ export function CreateVault({ onDone, onLink }: { onDone: () => void; onLink?: (
   return (
     <Shell title="Crie seu cofre" subtitle="Suas notas são cifradas neste computador com uma chave derivada desta senha.">
       <form onSubmit={submit}>
-        <Stack spacing={2}>
+        <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
           <NewPasswordField autoFocus value={pw} onChange={setPw} check={check} />
           <PasswordField label="Repita a senha" autoComplete="new-password" value={pw2} onValue={setPw2} error={mismatch} helperText={mismatch ? "As senhas não são iguais." : " "} />
           {error && <Alert severity="error">{error}</Alert>}
@@ -109,7 +106,7 @@ export function CreateVault({ onDone, onLink }: { onDone: () => void; onLink?: (
               Já uso o Quark Notes em outro aparelho
             </Button>
           )}
-        </Stack>
+        </div>
       </form>
     </Shell>
   );
@@ -139,7 +136,7 @@ export function Unlock({ onDone, onRecover }: { onDone: () => void; onRecover: (
   return (
     <Shell title="Bem-vindo de volta" subtitle="Digite a senha para abrir o cofre.">
       <form onSubmit={submit}>
-        <Stack spacing={2}>
+        <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
           <PasswordField label="Senha" autoComplete="current-password" autoFocus value={pw} onValue={setPw} />
           {error && <Alert severity="error">{error}</Alert>}
           <Button type="submit" variant="filled" disabled={!pw || busy}>
@@ -148,7 +145,7 @@ export function Unlock({ onDone, onRecover }: { onDone: () => void; onRecover: (
           <Button onClick={onRecover} style={{ alignSelf: "center" }}>
             Esqueci a senha
           </Button>
-        </Stack>
+        </div>
       </form>
     </Shell>
   );
@@ -182,7 +179,7 @@ export function Recover({ onDone, onCancel }: { onDone: () => void; onCancel: ()
   return (
     <Shell title="Recuperar o cofre" subtitle="Digite as 24 palavras na ordem e escolha uma nova senha.">
       <form onSubmit={submit}>
-        <Stack spacing={2}>
+        <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
           <TextField label="24 palavras" multiline rows={3} autoFocus mono value={phrase} onValue={setPhrase} helperText={`${count} de 24`} spellCheck={false} autoComplete="off" />
           <NewPasswordField label="Nova senha" value={pw} onChange={setPw} check={check} />
           {error && <Alert severity="error">{error}</Alert>}
@@ -190,7 +187,7 @@ export function Recover({ onDone, onCancel }: { onDone: () => void; onCancel: ()
             {busy ? "Recuperando…" : "Recuperar"}
           </Button>
           <Button onClick={onCancel}>Voltar</Button>
-        </Stack>
+        </div>
       </form>
     </Shell>
   );
@@ -229,7 +226,7 @@ export function LinkDevice({ onDone, onCancel }: { onDone: () => void; onCancel:
       subtitle="Traga suas notas de outro aparelho. Lá, a sincronização precisa estar ligada no mesmo servidor."
     >
       <form onSubmit={submit}>
-        <Stack spacing={2}>
+        <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
           <TextField
             label="Endereço do servidor"
             placeholder="wss://sync.exemplo.com/v1/sync"
@@ -260,7 +257,7 @@ export function LinkDevice({ onDone, onCancel }: { onDone: () => void; onCancel:
             {busy ? "Buscando o cofre…" : "Vincular este aparelho"}
           </Button>
           <Button onClick={onCancel}>Voltar</Button>
-        </Stack>
+        </div>
       </form>
     </Shell>
   );

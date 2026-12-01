@@ -3,8 +3,7 @@
 // down at it (the same re-authentication MedGap and Vaga Zero ask for).
 // The 24 words do not change: they still open the vault afterwards.
 import { useEffect, useState } from "react";
-import { Alert, Stack, Typography } from "@mui/material";
-import { Button, Dialog } from "../ui";
+import { Alert, Button, Dialog } from "../ui";
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
 import { NewPasswordField, PasswordField, usePasswordCheck } from "./PasswordFields";
@@ -62,10 +61,8 @@ export function ChangePasswordDialog({ open, onClose, onChanged }: { open: boole
         </>
       }
     >
-      <Stack spacing={2} sx={{ pt: 1 }}>
-        <Typography color="text.secondary" sx={{ fontSize: 14 }}>
-          Vale só para este aparelho. As 24 palavras continuam as mesmas.
-        </Typography>
+      <div className="qn-stack">
+        <p className="qn-small qn-muted">Vale só para este aparelho. As 24 palavras continuam as mesmas.</p>
         <PasswordField label="Senha atual" autoComplete="current-password" autoFocus value={current} onValue={setCurrent} />
         <NewPasswordField label="Nova senha" value={pw} onChange={setPw} check={check} />
         <PasswordField
@@ -77,7 +74,7 @@ export function ChangePasswordDialog({ open, onClose, onChanged }: { open: boole
           helperText={mismatch ? "As senhas não são iguais." : " "}
         />
         {error && <Alert severity="error">{error}</Alert>}
-      </Stack>
+      </div>
     </Dialog>
   );
 }

@@ -2,8 +2,7 @@
 // right. Every keystroke becomes a CRDT edit in Rust (through EditQueue);
 // the preview re-renders shortly after typing pauses.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Alert, Box, Snackbar } from "@mui/material";
-import { Chip, Progress } from "../ui";
+import { Alert, Chip, Progress, Snackbar } from "../ui";
 import {
   EditorState,
   Annotation,
@@ -348,14 +347,7 @@ export function DocEditor({
   const showPreview = mode !== "edit";
 
   return (
-    <Box
-      sx={{
-        height: "100%",
-        display: "flex",
-        flexDirection: "column",
-        minWidth: 0,
-      }}
-    >
+    <div style={{ height: "100%", display: "flex", flexDirection: "column", minWidth: 0 }}>
       <FunctionBar
         catalog={catalog}
         getView={getView}
@@ -375,50 +367,28 @@ export function DocEditor({
         }
         readOnly={readOnly}
       />
-      <Box
-        ref={area}
-        sx={{ flex: 1, display: "flex", minHeight: 0, position: "relative" }}
-      >
+      <div style={{ flex: 1, display: "flex", minHeight: 0, position: "relative" }}
+        ref={area}>
         {!loaded && (
-          <Box
-            sx={{
-              position: "absolute",
-              inset: 0,
-              display: "grid",
-              placeItems: "center",
-            }}
-          >
+          <div style={{ position: "absolute", inset: 0, display: "grid", placeItems: "center" }}>
             <Progress kind="circular" size={24} aria-label="Carregando a nota" />
-          </Box>
+          </div>
         )}
-        <Box
+        <div
           ref={host}
           data-testid="editor"
-          sx={{
-            flex: 1,
-            minWidth: 0,
-            display: showEditor ? "block" : "none",
-            overflow: "hidden",
-            "& .cm-editor": { height: "100%" },
-          }}
+          className="qn-editor-host"
+          style={{ flex: 1, minWidth: 0, display: showEditor ? "block" : "none", overflow: "hidden" }}
         />
         {showPreview && (
-          <Box
-            sx={{
-              flex: 1,
-              minWidth: 0,
-              borderLeft: showEditor ? 1 : 0,
-              borderColor: "divider",
-              bgcolor: "background.default",
-            }}
-          >
+          <div style={{ flex: 1, minWidth: 0, borderLeft: showEditor ? "1px solid var(--md-sys-color-outline-variant)" : "none", background: "var(--md-sys-color-surface)" }}>
             <Preview
               rendered={rendered}
               source={source}
               onJump={jump}
               cursor={showEditor ? cursor : undefined}
             />
-          </Box>
+          </div>
         )}
         {bubble && viewRef.current && showEditor && (
           <FloatingMenu
@@ -428,19 +398,9 @@ export function DocEditor({
             catalog={catalog}
           />
         )}
-      </Box>
+      </div>
       {(diagnostics.length > 0 || engineDown) && (
-        <Box
-          sx={{
-            display: "flex",
-            gap: 1,
-            px: 2,
-            py: 0.75,
-            borderTop: 1,
-            borderColor: "divider",
-            overflowX: "auto",
-          }}
-        >
+        <div style={{ display: "flex", gap: 8, paddingLeft: 16, paddingRight: 16, paddingTop: 6, paddingBottom: 6, borderTop: "1px solid var(--md-sys-color-outline-variant)", overflowX: "auto" }}>
           {engineDown && (
             <Chip tone="error" outlined label={`Visualização indisponível: ${engineDown}`} />
           )}
@@ -453,7 +413,7 @@ export function DocEditor({
               onClick={() => jump(d.start)}
             />
           ))}
-        </Box>
+        </div>
       )}
       <Snackbar
         open={!!error}
@@ -464,6 +424,6 @@ export function DocEditor({
           {error}
         </Alert>
       </Snackbar>
-    </Box>
+    </div>
   );
 }

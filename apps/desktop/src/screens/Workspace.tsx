@@ -7,8 +7,7 @@ import {
   lazy,
   Suspense,
 } from "react";
-import { Alert, Box, Snackbar, Typography } from "@mui/material";
-import { Progress } from "../ui";
+import { Alert, Progress, Snackbar } from "../ui";
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
 import { buildCatalog, type CatalogEntry } from "../lib/catalog";
@@ -219,7 +218,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
   const editorFor = (n: NoteSummary) => (
     <>
       {readOnly[n.id] && (
-        <Alert severity="info" sx={{ borderRadius: 0 }}>
+        <Alert style={{ borderRadius: 0 }} severity="info">
           Somente leitura: esta nota foi compartilhada com você como leitor, ou
           o dono tirou seu acesso. Você vê a versão que tem, mas não pode
           alterá-la.
@@ -257,13 +256,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
     );
 
   return (
-    <Box
-      sx={{
-        height: "100%",
-        display: "grid",
-        gridTemplateColumns: "240px 300px minmax(0, 1fr)",
-      }}
-    >
+    <div style={{ height: "100%", display: "grid", gridTemplateColumns: "240px 300px minmax(0, 1fr)" }}>
       <Sidebar
         folders={folders}
         place={place}
@@ -315,39 +308,24 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         onRestore={(n) => api.restoreNote(n.id).then(() => loadNotes(), fail)}
         onPurge={(note) => setDialog({ kind: "purge", note })}
       />
-      <Box
-        sx={{
-          minWidth: 0,
-          height: "100%",
-          display: "flex",
-          flexDirection: "column",
-          bgcolor: "background.paper",
-        }}
-      >
+      <div style={{ minWidth: 0, height: "100%", display: "flex", flexDirection: "column", background: "var(--md-sys-color-surface-container-low)" }}>
         {openNote && place.kind !== "trash" ? (
           editorFor(openNote)
         ) : (
-          <Box
-            sx={{
-              m: "auto",
-              textAlign: "center",
-              color: "text.secondary",
-              px: 4,
-            }}
-          >
-            <Typography sx={{ fontWeight: 650, mb: 0.5 }}>
+          <div style={{ margin: "auto", textAlign: "center", color: "var(--md-sys-color-on-surface-variant)", paddingLeft: 32, paddingRight: 32 }}>
+            <p className="qn-text" style={{ fontWeight: 650, marginBottom: 4 }}>
               {place.kind === "trash"
                 ? "Notas na lixeira não podem ser editadas"
                 : "Nenhuma nota aberta"}
-            </Typography>
-            <Typography sx={{ fontSize: 14 }}>
+            </p>
+            <p className="qn-text" style={{ fontSize: 14 }}>
               {place.kind === "trash"
                 ? "Restaure a nota para voltar a editá-la."
                 : "Escolha uma nota ou crie uma nova. Suas notas ficam cifradas neste computador."}
-            </Typography>
-          </Box>
+            </p>
+          </div>
         )}
-      </Box>
+      </div>
 
       <NameDialog
         open={dialog?.kind === "new-folder"}
@@ -493,6 +471,6 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
           {error}
         </Alert>
       </Snackbar>
-    </Box>
+    </div>
   );
 }
