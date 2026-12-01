@@ -202,7 +202,7 @@ fn the_interface_language_is_kept_on_disk_and_survives_a_restart() {
     let b = backend(&dir);
     // First launch: nothing saved, the window follows the system.
     assert_eq!(b.locale(), None);
-    b.set_locale("zh-CN").unwrap();
+    b.set_locale("zh-CN", 1).unwrap();
     assert_eq!(b.locale().as_deref(), Some("zh-CN"));
     // A vault can still be created in the same folder.
     b.create("pão de queijo às três da tarde").unwrap();
@@ -211,9 +211,48 @@ fn the_interface_language_is_kept_on_disk_and_survives_a_restart() {
     let b = backend(&dir);
     assert_eq!(b.locale().as_deref(), Some("zh-CN"));
     // Only the four languages the window has; the old choice stays.
-    assert_eq!(b.set_locale("fr").unwrap_err().code, "invalid_input");
+    assert_eq!(b.set_locale("fr", 2).unwrap_err().code, "invalid_input");
     assert_eq!(b.locale().as_deref(), Some("zh-CN"));
+    // No side file is left behind once a write is done.
+    b.set_locale("es", 3).unwrap();
+    assert!(!dir.join("idioma.json.novo").exists());
     // A damaged file reads as "nothing saved", never as an error.
     std::fs::write(dir.join("idioma.json"), b"{nope").unwrap();
     assert_eq!(b.locale(), None);
+}
+
+#[test]
+fn an_older_language_choice_that_arrives_late_never_lands_over_a_newer_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("vault");
+    let b = backend(&dir);
+    b.set_locale("en", 20).unwrap();
+    // The write of an earlier choice reaches the disk only now.
+    b.set_locale("es", 10).unwrap();
+    assert_eq!(b.locale().as_deref(), Some("en"));
+    // A repeated number is not newer either.
+    b.set_locale("zh-CN", 20).unwrap();
+    assert_eq!(b.locale().as_deref(), Some("en"));
+    b.set_locale("pt-BR", 21).unwrap();
+    assert_eq!(b.locale().as_deref(), Some("pt-BR"));
+}
+
+#[test]
+fn many_language_writes_at_once_leave_the_newest_choice_on_disk() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("vault");
+    let b = backend(&dir);
+    const LOCALES: [&str; 4] = ["pt-BR", "en", "es", "zh-CN"];
+    // Choices 1..=40 written from 40 threads that start in any order.
+    let threads: Vec<_> = (1..=40u64)
+        .rev()
+        .map(|seq| {
+            let b = std::sync::Arc::clone(&b);
+            std::thread::spawn(move || b.set_locale(LOCALES[(seq % 4) as usize], seq).unwrap())
+        })
+        .collect();
+    for t in threads {
+        t.join().unwrap();
+    }
+    assert_eq!(b.locale().as_deref(), Some(LOCALES[(40 % 4) as usize]));
 }

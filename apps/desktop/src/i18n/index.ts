@@ -57,9 +57,12 @@ const listeners = new Set<() => void>();
  * storage sits in plain text on disk, and `scripts/seguranca` refuses it),
  * so the app hands the choice to Rust, which writes it in the vault folder.
  * Without a keeper (tests), the choice lasts until the app closes. */
-let keeper: ((locale: Locale) => Promise<unknown>) | null = null;
+type Keeper = (locale: Locale, seq: number) => Promise<unknown>;
+let keeper: Keeper | null = null;
 
-export function keepLocaleWith(save: (locale: Locale) => Promise<unknown>): void {
+/** `seq` grows with every choice; the keeper writes a choice only when its
+ * `seq` is higher than the last one written (see `save`). */
+export function keepLocaleWith(save: Keeper): void {
   keeper = save;
 }
 
@@ -79,52 +82,27 @@ function apply(locale: Locale) {
   for (const l of listeners) l();
 }
 
-/** One save at a time, so two quick switches reach the disk in the order
- * they were made: a later choice waits for the save under way and then
- * goes alone, the choices in between skipped. A failed save keeps the
- * language for this session only; the next launch follows the system
- * again, which is still a working app. */
-let saving = false;
-let waiting: Locale | null = null;
-/** How long one save may hold the line: a write that never ends (a hung
- * disk) must not keep every later choice off the disk for the session. */
-export const SAVE_TIMEOUT_MS = 3000;
-/** The choice that must end up on disk: the most recent one. */
-let newest: Locale | null = null;
+/** Each choice goes to Rust at once, with a number that only grows. Rust
+ * holds one lock over the whole write and keeps a choice only if its number
+ * is higher than the last one written, so a slow, older write that lands
+ * after a newer one is dropped there, never written over it. Nothing waits
+ * here: a write that hangs keeps no later choice off the disk. A failed
+ * save keeps the language for this session only; the next launch follows
+ * the system again, which is still a working app. */
+let lastSeq = 0;
+function nextSeq(): number {
+  // Higher than every number this page sent, and than the ones an earlier
+  // page sent in the same run of the app (a reload keeps Rust's count).
+  lastSeq = Math.max(Date.now(), lastSeq + 1);
+  return lastSeq;
+}
 function save(locale: Locale) {
   if (!keeper) return;
-  newest = locale;
-  if (saving) {
-    waiting = locale;
-    return;
-  }
-  saving = true;
-  let released = false;
-  const release = () => {
-    if (released) return;
-    released = true;
-    clearTimeout(timer);
-    saving = false;
-    const next = waiting;
-    waiting = null;
-    if (next) save(next);
-  };
-  const timer = setTimeout(release, SAVE_TIMEOUT_MS);
+  const seq = nextSeq();
   try {
-    keeper(locale)
-      .catch(() => undefined)
-      .finally(() => {
-        // A write the timeout gave up on may land after a newer one: then
-        // the newest choice is written once more, so it is the last on disk.
-        if (released) {
-          if (newest && newest !== locale) save(newest);
-          return;
-        }
-        release();
-      });
+    keeper(locale, seq).catch(() => undefined);
   } catch {
-    // A keeper that throws before giving a promise frees the line too.
-    release();
+    // A keeper that throws before giving a promise changes nothing either.
   }
 }
 

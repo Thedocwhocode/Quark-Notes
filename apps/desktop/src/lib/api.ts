@@ -173,7 +173,7 @@ export type Api = typeof api;
 /** The interface language, kept by Rust in the vault folder (see i18n). */
 export const localeStore = {
   load: () => invoke<string | null>("locale_get"),
-  save: (locale: string) => invoke<void>("locale_set", { locale }),
+  save: (locale: string, seq: number) => invoke<void>("locale_set", { locale, seq }),
 };
 
 /** Rust errors arrive as a code and its values, translated here; a string or an Error is shown as-is. */

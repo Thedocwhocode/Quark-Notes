@@ -87,8 +87,8 @@ async fn locale_get(b: B<'_>) -> CmdResult<Option<String>> {
     blocking(&b, |b| Ok(b.locale())).await
 }
 #[tauri::command]
-async fn locale_set(b: B<'_>, locale: String) -> CmdResult<()> {
-    blocking(&b, move |b| b.set_locale(&locale)).await
+async fn locale_set(b: B<'_>, locale: String, seq: u64) -> CmdResult<()> {
+    blocking(&b, move |b| b.set_locale(&locale, seq)).await
 }
 #[tauri::command]
 async fn identity_fingerprint(b: B<'_>) -> CmdResult<String> {

@@ -152,6 +152,8 @@ pub struct Backend {
     pub(crate) semantic: Mutex<crate::semantic::SemanticState>,
     pub(crate) voice: Mutex<crate::voice::VoiceState>,
     pub(crate) ask: Mutex<crate::ask::AskState>,
+    /// The number of the last language choice written (see `locale.rs`).
+    pub(crate) locale_seq: Mutex<u64>,
 }
 
 impl Backend {
@@ -165,6 +167,7 @@ impl Backend {
             semantic: Mutex::new(Default::default()),
             voice: Mutex::new(Default::default()),
             ask: Mutex::new(Default::default()),
+            locale_seq: Mutex::new(0),
         }
     }
 

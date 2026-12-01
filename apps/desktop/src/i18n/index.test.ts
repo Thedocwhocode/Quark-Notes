@@ -6,7 +6,6 @@ import {
   keepLocaleWith,
   restoreLocale,
   restoreSavedLocale,
-  SAVE_TIMEOUT_MS,
   getLocale,
   hasKey,
   messageText,
@@ -69,79 +68,41 @@ describe("the four languages", () => {
     keepLocaleWith(async () => undefined);
   });
 
-  it("writes two quick switches to disk in the order they were made", async () => {
-    const started: string[] = [];
-    const finish: Array<() => void> = [];
-    keepLocaleWith(
-      (l) =>
-        new Promise<void>((done) => {
-          started.push(l);
-          finish.push(done);
-        }),
-    );
+  it("sends every switch at once, each with a higher number than the last", () => {
+    const sent: Array<[string, number]> = [];
+    keepLocaleWith((l, seq) => {
+      sent.push([l, seq]);
+      // Rust may take as long as it likes: nothing here waits for it.
+      return new Promise<never>(() => {});
+    });
     try {
       setLocale("es");
       setLocale("zh-CN");
       setLocale("en");
-      // The second save waits for the first, and only the newest choice goes.
-      expect(started).toEqual(["es"]);
-      finish[0]();
-      await vi.waitFor(() => expect(started).toEqual(["es", "en"]));
-      finish[1]();
-      await Promise.resolve();
-      expect(started).toEqual(["es", "en"]);
+      expect(sent.map(([l]) => l)).toEqual(["es", "zh-CN", "en"]);
+      const seqs = sent.map(([, seq]) => seq);
+      // Rust keeps a write only if its number beats the last one written, so
+      // a hung or slow older write can never land over a newer choice.
+      expect(seqs[0]).toBeLessThan(seqs[1]);
+      expect(seqs[1]).toBeLessThan(seqs[2]);
       expect(getLocale()).toBe("en");
     } finally {
       keepLocaleWith(async () => undefined);
     }
   });
 
-  it("does not let a save that never ends keep later choices off the disk", async () => {
+  it("numbers choices above the clock, so a reloaded page outranks the one before it", () => {
     vi.useFakeTimers();
-    const started: string[] = [];
-    keepLocaleWith((l) => {
-      started.push(l);
-      return new Promise<never>(() => {});
+    const seqs: number[] = [];
+    keepLocaleWith(async (_l, seq) => {
+      seqs.push(seq);
     });
     try {
+      vi.setSystemTime(5_000_000);
       setLocale("es");
       setLocale("en");
-      expect(started).toEqual(["es"]);
-      await vi.advanceTimersByTimeAsync(SAVE_TIMEOUT_MS);
-      expect(started).toEqual(["es", "en"]);
-      // Frees the line held by the second save, for the tests after this one.
-      await vi.advanceTimersByTimeAsync(SAVE_TIMEOUT_MS);
-    } finally {
-      vi.useRealTimers();
-      keepLocaleWith(async () => undefined);
-    }
-  });
-
-  it("writes the newest choice again when a write given up on lands late", async () => {
-    vi.useFakeTimers();
-    const started: string[] = [];
-    const finish: Array<() => void> = [];
-    keepLocaleWith(
-      (l) =>
-        new Promise<void>((done) => {
-          started.push(l);
-          finish.push(done);
-        }),
-    );
-    try {
-      setLocale("es");
-      await vi.advanceTimersByTimeAsync(SAVE_TIMEOUT_MS);
-      setLocale("en");
-      expect(started).toEqual(["es", "en"]);
-      finish[1]();
-      await vi.advanceTimersByTimeAsync(0);
-      // The hung write of "es" lands only now, over "en" on disk.
-      finish[0]();
-      await vi.advanceTimersByTimeAsync(0);
-      expect(started).toEqual(["es", "en", "en"]);
-      finish[2]();
-      await vi.advanceTimersByTimeAsync(0);
-      expect(started).toEqual(["es", "en", "en"]);
+      expect(seqs[0]).toBeGreaterThanOrEqual(5_000_000);
+      expect(seqs[1]).toBeGreaterThan(seqs[0]);
     } finally {
       vi.useRealTimers();
       keepLocaleWith(async () => undefined);
