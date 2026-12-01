@@ -7,11 +7,25 @@ Este arquivo é o índice. O detalhe de cada correção, em linguagem simples e 
 motivo, fica na seção [Bugs e ajustes das versões](README.md#bugs-e-ajustes-das-versões)
 do README.
 
-## [Não lançado]
+## [v0.3.1] - 2026-11-30
 
 ### Adicionado
 
+- Voz local (fase 3 do plano): crate `qn-voice` com whisper-rs 0.16 e detecção de voz Silero; ditado pelo microfone (cpal) com o texto entrando no cursor a cada pausa; transcrição de arquivo de áudio em memória (symphonia) com marcas de tempo; três modelos baixados sob demanda e conferidos por SHA-256; janela **Voz** e botões na barra da nota.
+- Job de CI `voz`, que transcreve uma amostra de domínio público com o modelo de verdade, confere que um minuto de fala é transcrito em menos de um minuto sem placa de vídeo e imprime os checksums fixados no código.
+- Fase 11 no plano de maturidade: modelos de página, novos tipos de nota, IA na escrita, servidor MCP e CLI para agentes.
+- Preparação pós-quântica na fase 10 do plano, pelos princípios da declaração 1 do CIRG: envelopes híbridos X25519 + ML-KEM-1024, assinaturas Ed25519 + ML-DSA-87, identificador de algoritmo e reserva SLH-DSA.
 - Skill Material 3 Expressive em `.claude/skills/material-expressive-skill/` (MIT, cópia do commit ed134a1 de asimawdah/material-expressive-skill), como guia de design da interface.
+
+### Mudado
+
+- O plano previa transcrever áudios anexados à nota; como o app ainda não tem anexos, a transcrição lê um arquivo escolhido pelo usuário e guarda só o texto.
+
+### Corrigido
+
+- O Whisper escrevia notas de som como "[Som de fundo]" quando só ouvia ruído; agora esses tokens são suprimidos e uma nota de som sozinha é descartada.
+- Correções da revisão do PR 15: ditado no fim de um bloco vira parágrafo próprio; nota só de leitura não recebe o texto e o app avisa; fechar a nota para o ditado; falha no último trecho não descarta o que já foi transcrito; a troca rápida de modelo não deixa um carregamento velho vencer; download interrompido apaga o arquivo `.part`; "música" e "risos" sem colchetes ficam no texto; áudio sem nenhum trecho acima do limiar de silêncio não chega ao Whisper, que inventava "E aí" num zumbido.
+- O whisper.cpp era compilado com `-march=native`, e um binário feito numa máquina com AVX-512/AMX morria com SIGILL em outra (aconteceu na CI, com o cache de outro runner); `.cargo/config.toml` agora define `GGML_NATIVE=OFF` (base AVX2), e a chave do cache da CI mudou para descartar os objetos antigos.
 
 ## [v0.3.0] - 2026-11-30
 

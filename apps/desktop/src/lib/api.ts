@@ -18,6 +18,9 @@ import type {
   Role,
   SearchHit,
   SemanticStatus,
+  VoiceEvent,
+  VoiceLanguage,
+  VoiceStatus,
   SyncEvent,
   SyncInfo,
   PasswordCheck,
@@ -72,6 +75,25 @@ export const api = {
   semanticDownload: () => invoke<void>("semantic_download"),
   semanticEnable: (on: boolean) => invoke<void>("semantic_enable", { on }),
   semanticRemove: () => invoke<void>("semantic_remove"),
+
+  voiceStatus: () => invoke<VoiceStatus>("voice_status"),
+  voiceDownload: (id: string) => invoke<void>("voice_download", { id }),
+  voiceChoose: (id: string) => invoke<void>("voice_choose", { id }),
+  voiceLanguage: (language: VoiceLanguage) =>
+    invoke<void>("voice_language", { language }),
+  voiceRemove: (id: string) => invoke<void>("voice_remove", { id }),
+  /** The file goes as raw bytes, decoded in memory on the Rust side and
+   *  never written to disk. Returns text with a time on every line. */
+  voiceTranscribe: (bytes: Uint8Array, extension: string) =>
+    invoke<string>("voice_transcribe_audio", bytes, {
+      headers: { "x-extensao": extension },
+    }),
+  dictationStart: () => invoke<void>("dictation_start"),
+  /** Stops listening and returns the text of the last thing said. */
+  dictationStop: () => invoke<string>("dictation_stop"),
+  /** Text from the microphone as each phrase ends. Returns an unsubscribe function. */
+  onVoice: async (cb: (e: VoiceEvent) => void): Promise<() => void> =>
+    listen<VoiceEvent>("voz", (e) => cb(e.payload)),
 
   canvasElements: (id: string) =>
     invoke<CanvasElement[]>("canvas_elements", { id }),

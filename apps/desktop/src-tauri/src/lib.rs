@@ -2,8 +2,11 @@
 //! Blocking work (key derivation, SQLite, the engine) runs off the UI thread.
 
 pub mod backend;
+#[cfg(feature = "microfone")]
+mod mic;
 pub mod semantic;
 pub mod sync;
+pub mod voice;
 
 use std::sync::Arc;
 
@@ -13,6 +16,7 @@ use qn_engine_client::{EngineClient, FunctionInfo, Rendered};
 use semantic::SemanticStatus;
 use sync::{IncomingShareDto, MemberDto, SyncInfo};
 use tauri::{Emitter, Manager, State};
+use voice::VoiceStatus;
 
 type B<'a> = State<'a, Arc<Backend>>;
 
@@ -166,6 +170,50 @@ async fn semantic_remove(b: B<'_>) -> CmdResult<()> {
     blocking(&b, |b| b.semantic_remove()).await
 }
 #[tauri::command]
+async fn voice_status(b: B<'_>) -> CmdResult<VoiceStatus> {
+    blocking(&b, |b| b.voice_status()).await
+}
+#[tauri::command]
+async fn voice_download(b: B<'_>, id: String) -> CmdResult<()> {
+    blocking(&b, move |b| b.voice_download(&id)).await
+}
+#[tauri::command]
+async fn voice_choose(b: B<'_>, id: String) -> CmdResult<()> {
+    blocking(&b, move |b| b.voice_choose(&id)).await
+}
+#[tauri::command]
+async fn voice_language(b: B<'_>, language: String) -> CmdResult<()> {
+    blocking(&b, move |b| b.voice_language(&language)).await
+}
+#[tauri::command]
+async fn voice_remove(b: B<'_>, id: String) -> CmdResult<()> {
+    blocking(&b, move |b| b.voice_remove(&id)).await
+}
+/// The audio file arrives as the raw request body, not as JSON, so a long
+/// recording is not turned into a giant array of numbers. Its extension
+/// comes in the `x-extensao` header.
+#[tauri::command]
+async fn voice_transcribe_audio(b: B<'_>, request: tauri::ipc::Request<'_>) -> CmdResult<String> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("O áudio precisa chegar como bytes.".into());
+    };
+    let bytes = bytes.clone();
+    let extension = request
+        .headers()
+        .get("x-extensao")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
+    blocking(&b, move |b| b.voice_transcribe(bytes, extension.as_deref())).await
+}
+#[tauri::command]
+async fn dictation_start(b: B<'_>) -> CmdResult<()> {
+    blocking(&b, |b| b.dictation_start()).await
+}
+#[tauri::command]
+async fn dictation_stop(b: B<'_>) -> CmdResult<String> {
+    blocking(&b, |b| b.dictation_stop()).await
+}
+#[tauri::command]
 async fn canvas_elements(b: B<'_>, id: String) -> CmdResult<Vec<CanvasElement>> {
     blocking(&b, move |b| b.canvas_elements(&id)).await
 }
@@ -306,6 +354,13 @@ pub fn run() {
             });
             backend.set_models_dir(models);
             backend.start_semantic();
+            let handle = app.handle().clone();
+            backend.set_voice_notifier(move |e| {
+                let _ = handle.emit("voz", e);
+            });
+            #[cfg(feature = "microfone")]
+            backend.set_microphone(Arc::new(mic::DefaultMicrophone));
+            backend.start_voice();
             app.manage(backend);
             Ok(())
         })
@@ -339,6 +394,14 @@ pub fn run() {
             semantic_download,
             semantic_enable,
             semantic_remove,
+            voice_status,
+            voice_download,
+            voice_choose,
+            voice_language,
+            voice_remove,
+            voice_transcribe_audio,
+            dictation_start,
+            dictation_stop,
             canvas_elements,
             canvas_put,
             canvas_remove,

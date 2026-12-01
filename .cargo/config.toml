@@ -1,0 +1,8 @@
+# whisper.cpp (built by whisper-rs-sys) is compiled with -march=native by
+# default, so a binary built on one CPU can die with SIGILL on another (it
+# did in CI: a cached build from a runner with AVX-512/AMX ran on one
+# without). GGML_NATIVE=OFF builds for a portable baseline (AVX2/FMA/F16C on
+# x86-64), which is what the app we ship needs anyway. whisper-rs-sys passes
+# every GGML_* variable to CMake.
+[env]
+GGML_NATIVE = "OFF"

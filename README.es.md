@@ -120,6 +120,7 @@ dispositivo, en Rust**. La interfaz React solo dibuja; el núcleo decide.
 | `qn-crypto` | Jerarquía de claves: Argon2id, HKDF, XChaCha20-Poly1305, X25519 y Ed25519. |
 | `qn-store` | Persistencia local en SQLCipher, con migraciones versionadas. |
 | `qn-semantic` | Búsqueda por sentido: fragmentos, vectores del modelo local (candle), comparación y fusión con la búsqueda por palabras. |
+| `qn-voice` | Voz local: remuestreo a 16 kHz, cortes en las pausas, Whisper con detección de voz, lectura de archivos de audio y limpieza de frases inventadas. |
 | `qn-canvas` | Pizarra infinita en Rust, compilada a WebAssembly. |
 | `qn-sync-proto` / `qn-sync-client` | Formato de los mensajes y cliente WebSocket con reconexión. |
 | `qn-sync-server` | Relay axum que ordena y reenvía blobs cifrados, sobre Postgres o pgrust. |
@@ -210,11 +211,19 @@ Un registro breve de lo que se corrigió o ajustó después de cada versión, pa
 quien necesita saber qué cambió sin leer los pull requests. Cada corrección tiene una
 prueba que falla sin ella.
 
-### Próxima versión
+### v0.3.1: voz local
 
 **Ajustes**
 
+- Fase 3 del plan: dictado y transcripción con Whisper funcionando en esta computadora. El botón de micrófono en la barra de la nota graba mientras hablas, y el texto de cada frase entra en el cursor en cuanto haces una pausa. El botón de al lado transcribe un archivo de audio (WAV, MP3, M4A, AAC, OGG o FLAC, hasta una hora) y pone el texto en la nota con la hora de cada tramo, como `[01:24] acordamos la entrega`.
+- La ventana **Voz**, en la barra lateral, ofrece tres modelos (Ligero, Equilibrado y Preciso, de unos 60 MB a 570 MB) y el idioma del habla. Cada modelo se descarga una vez y se comprueba con el SHA-256 fijado en el código, y un detector de voz (Silero) evita que Whisper invente frases en el silencio. Las frases que Whisper suele inventar, como "Gracias por ver el video", se descartan cuando son todo lo que oyó, igual que sus notas de sonido, como "[Ruido de fondo]" o "(risas)".
+- El sonido nunca va al disco: el micrófono y el archivo se leen en memoria, se convierten a 16 kHz y se borran (`zeroize`) en cuanto se vuelven texto. Guardar el audio dentro de la nota queda para cuando la app tenga adjuntos cifrados.
+- En macOS, el sistema pide el permiso del micrófono con un aviso que explica este uso.
+- La fase 11 entró en el [plan de madurez](docs/PLANO-DE-MATURIDADE.md#fase-11--modelos-tipos-de-nota-e-agentes-de-ia) (en portugués): plantillas de página (planner, storyboard, Cornell, kanban y otras), nuevos tipos de nota (código, tabla, Mermaid, mapa mental, panel), IA en la escritura y un servidor MCP con CLI para agentes como Cursor, Claude Code y Codex.
+- La fase 10 (auditoría de la criptografía) incluye ahora la preparación poscuántica, según los principios de la [declaración 1 del CIRG](https://cirg.org/statements/1/): sobres de compartir híbridos X25519 + ML-KEM-1024, firmas Ed25519 + ML-DSA-87, un identificador de algoritmo en cada formato para cambiar de esquema por rotación de época, y una reserva de otra familia (SLH-DSA).
 - Guía de diseño para quien trabaja en la app: la skill [Material 3 Expressive](.claude/skills/material-expressive-skill/SKILL.md) (licencia MIT) está en `.claude/skills/`. Claude Code la carga solo cuando el trabajo toca la interfaz, y orienta colores, tipografía, forma, movimiento, estados y accesibilidad. Como la app usa MUI 9, entra por el tema, sin cambiar de biblioteca ([origen y uso](.claude/skills/material-expressive-skill/ORIGEM.md), en portugués).
+- Correcciones de la revisión: el texto dictado entra en un párrafo propio cuando el cursor está al final de un bloque, y no entra en una nota abierta solo para lectura (la app avisa en vez de perderlo); cerrar la nota durante el dictado detiene la grabación; un fallo en el último fragmento ya no borra lo que se había transcrito; cambiar de modelo dos veces seguidas ya no deja ganar a una carga vieja; una descarga interrumpida no deja un archivo a medias en el disco; y "música" o "risas" dictadas a propósito se quedan en el texto, solo la nota de sonido entre corchetes se descarta; y un archivo que solo tiene zumbido o silencio se rechaza en vez de convertirse en una frase inventada.
+- El motor de voz (whisper.cpp) se compila ahora para una base de procesador portátil (AVX2) en vez de solo para la máquina que compila; antes, la app generada en una máquina más nueva podía cerrarse con "instrucción ilegal" en un ordenador más antiguo, como pasó en la CI.
 
 ### v0.3.0: búsqueda por sentido
 
@@ -409,7 +418,7 @@ Quarto (referencia de documento programable, sin sync): [repositorio](https://gi
 ## Próximos pasos
 
 El camino completo hasta que la app esté madura para abrirse está en el
-[plan de madurez](docs/PLANO-DE-MATURIDADE.md), en nueve fases que entregan,
+[plan de madurez](docs/PLANO-DE-MATURIDADE.md), en once fases que entregan,
 cada una, algo que funciona por sí solo. Después viene la pestaña **Científico**: una
 biblioteca de artículos en la que la IA local completa los metadatos y un resumen
 estructurado (PICOT u otro marco adecuado), con carpetas personalizadas con iconos y
@@ -435,6 +444,8 @@ se sincroniza cifrado como cualquier otra edición.
 - Precaución registrada: Rig todavía es pre-1.0 y rompe la API entre versiones, así que queda detrás de un trait nuestro.
 
 ### 2. Escritura inteligente por voz
+
+El dictado y la transcripción de audio locales ya están en la app desde la v0.3.1. Falta conectar la voz con las preguntas de la fase 4 y con el paso de pulir.
 
 - Transcripción local con **[`whisper-rs`](https://github.com/tazz4843/whisper-rs)** (whisper.cpp). El modelo `small` ocupa cerca de 466 MiB y cubre bien el portugués de Brasil.
 - Alternativa más ligera con **Parakeet TDT 0.6B v3** vía `parakeet-rs` o `transcribe-rs`. Salvedad: fue entrenado en portugués europeo, así que el acento brasileño debe medirse antes de convertirse en el predeterminado.

@@ -1,0 +1,31 @@
+[package]
+name = "qn-voice"
+description = "Quark Notes voice: audio to 16 kHz mono, dictation chunks, Whisper models and transcription, all on the device"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+default = []
+# Transcription with whisper.cpp (MIT) through whisper-rs.
+whisper = ["dep:whisper-rs"]
+# Downloading the model files on demand, checked against pinned SHA-256s.
+baixar = ["dep:ureq"]
+# Reading audio files (wav, mp3, m4a/aac, ogg, flac) in pure Rust.
+arquivos = ["dep:symphonia"]
+
+[dependencies]
+sha2.workspace = true
+thiserror.workspace = true
+serde.workspace = true
+zeroize.workspace = true
+whisper-rs = { version = "0.16.0", optional = true }
+ureq = { version = "3.5.0", optional = true }
+symphonia = { version = "0.5.5", default-features = false, features = ["wav", "pcm", "mp3", "aac", "isomp4", "ogg", "vorbis", "flac"], optional = true }
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

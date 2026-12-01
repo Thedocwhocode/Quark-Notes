@@ -69,7 +69,7 @@ impl Backend {
         self.semantic_state().models_dir = Some(dir.into());
     }
 
-    fn models_root(&self) -> PathBuf {
+    pub(crate) fn models_root(&self) -> PathBuf {
         self.semantic_state()
             .models_dir
             .clone()
