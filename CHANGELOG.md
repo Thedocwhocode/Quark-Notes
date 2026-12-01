@@ -15,7 +15,16 @@ do README.
 - `Backend::note_translate` e o comando `note_translate(id, target)`: admitido sob o lock do cofre como a pergunta, divide o `asking` com "Pergunte às notas" (um trabalho por vez; `ask_cancel` para qualquer um), lê a nota, usa o mesmo `engine()`, avisa o andamento por `AskEvent::Traduzindo { feito, total }` só enquanto dura a sessão, e cria a nota nova na pasta da original com a linha `Target::footer` no fim. Devolve só o id e `kept` (`TranslateOutcome`).
 - Códigos `model_busy_translating`, `model_busy_answering`, `translate_only_text`, `translate_nothing` e `translate_failed`, com frases nos quatro idiomas.
 - `TranslateDialog` e `TranslateButton` (barra do editor de texto), espaço de frases `translate`, `api.noteTranslate`. O diálogo para a tradução quando sai da tela e não atualiza estado depois disso; `useStamp` (`lib/stamp.ts`) impede que a seleção da nota nova, feita depois de recarregar a lista, desfaça uma escolha mais recente.
-- `crates/qn-ask/tests/traducao.rs` e o passo da CI que traduz uma nota de teste com o Qwen3 1.7B real para inglês e chinês e confere linhas, marcas e partes protegidas.
+- `crates/qn-ask/tests/traducao.rs` e o passo da CI que traduz uma nota de teste com o Qwen3 1.7B real para inglês e chinês e confere linhas, marcas, partes protegidas e o idioma de chegada (palavras em inglês; pelo menos 10 caracteres chineses).
+
+### Corrigido
+
+- Revisão do CodeRabbit no PR #22. `Blocks` acompanha blocos cercados, `$$$` (fecha na próxima linha que começa com `$$$`, com ou sem id, como no motor) e `$$` também dentro de citações: a cerca pertence à profundidade de citação em que abriu, fecha só nela e acaba com a citação. Um bloco aberto na margem (recuo < 2, fora de citação) encerra o corpo de item de lista.
+- `protect`: `$ x $` com espaço nas duas pontas, como `inline.rs` do motor; os lugares de fechamento de `$` são achados uma vez (`Dollars`), sem reler o resto da linha a cada preço; chamada entre chaves (`{.text {2} script:{sub}}`) vira uma marca só; o `[` ou `![` de um link e o `](endereço)` com o `]` viram marcas próprias, e o par (`Pair`) exige na resposta a abertura antes do fechamento e texto entre eles quando havia.
+- A conferência compara as marcas linha a linha (não só o total do grupo) e recusa linha cujo número de `|` sem escape mudou. `hard_split` corta antes de uma marca que passaria do limite. Linha de prosa com ⟦ ou ⟧ literal conta em `lines` e `kept` (`Item::Stuck`/`Seg::Stuck`).
+- `translate::translatable` deixa `note_translate` devolver `translate_nothing` sem carregar nem exigir modelo; `translate::closing_line` fecha uma cerca ou fórmula aberta no fim antes do `---` e do rodapé; o ponto sem volta do salvamento confere o pedido de parar sob o mesmo lock de `ask_cancel` e troca a bandeira, então um **Parar** antes dele não cria nota e um depois não deixa nota pela metade.
+- `start_engine` anuncia `Carregando` por `publish` (preso à sessão) e não segue se a sessão acabou. O botão de traduzir espera a fila de edições (`EditQueue::flush`) antes de abrir a tradução. Os testes com o modelo que espera usam `recv_timeout` e dizem qual sinal não chegou.
+- README: um pedido feito com o modelo ocupado é recusado, não entra em fila.
 
 ## [v0.6.0] - 2026-12-01
 

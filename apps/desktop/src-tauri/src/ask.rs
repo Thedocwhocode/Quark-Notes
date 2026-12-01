@@ -390,13 +390,6 @@ impl Backend {
         self.ask_state().stand_in = Some(llm);
     }
 
-    fn ask_notify(&self, e: AskEvent) {
-        let n = self.ask_state().notifier.clone();
-        if let Some(n) = n {
-            n(e);
-        }
-    }
-
     /// GGUF files sit beside the other models, outside the vault.
     fn llm_dir(&self) -> PathBuf {
         self.models_root().join("llm")
@@ -729,7 +722,7 @@ impl Backend {
             }
             std::thread::sleep(Duration::from_millis(200));
         };
-        let started = self.start_engine(generation, keep_going);
+        let started = self.start_engine(generation, session, keep_going);
         let mut st = self.ask_state();
         st.starting = false;
         // Ready or not, the start is over: the engine (if any) holds the
@@ -766,6 +759,7 @@ impl Backend {
     fn start_engine(
         &self,
         generation: u64,
+        session: u64,
         keep_going: &dyn Fn() -> bool,
     ) -> CmdResult<Arc<Engine>> {
         let id = self
@@ -777,8 +771,12 @@ impl Backend {
         if !m.is_installed(&dir) {
             return Err(ask_error(AskError::NotInstalled));
         }
+        // Told only while the session lasts: a start that a lock has
+        // already cut off shows nothing and goes no further.
+        if !self.publish(session, AskEvent::Carregando) {
+            return Err(Msg::new("vault_was_locked"));
+        }
         // The file first: a damaged model is what the person can fix.
-        self.ask_notify(AskEvent::Carregando);
         self.verify_model(m, &dir)?;
         let exe = llama_server_path().ok_or_else(|| Msg::new("llama_server_missing"))?;
         if !hardware::cpu_supported() {
@@ -1208,6 +1206,11 @@ impl Backend {
         if note.note.kind != NoteKind::Doc.as_str() {
             return Err(Msg::new("translate_only_text"));
         }
+        // Known without the model: a note of code alone does not load one
+        // (nor ask for one to be chosen) only to be turned down.
+        if !qn_ask::translate::translatable(&note.body) {
+            return Err(Msg::new("translate_nothing"));
+        }
         let llm = self.engine(&keep_going, session, false)?;
         let translated = qn_ask::translate::translate(
             llm.as_ref(),
@@ -1232,16 +1235,33 @@ impl Backend {
         if translated.kept == translated.lines {
             return Err(Msg::new("translate_failed"));
         }
+        let text = translated.text.trim_end();
+        // A code or formula block the note leaves open would swallow the
+        // rule and the line naming the original: it is closed first.
+        let close = qn_ask::translate::closing_line(text)
+            .map(|c| format!("\n{c}"))
+            .unwrap_or_default();
         let body = format!(
-            "{}\n\n---\n\n{}\n",
-            translated.text.trim_end(),
+            "{text}{close}\n\n---\n\n{}\n",
             target.footer(&note.note.title)
         );
         let made = {
             let mut guard = self.lock_ws();
             let ws = guard.as_mut().ok_or_else(crate::backend::locked)?;
-            if self.ask_state().session != session {
-                return Err(ended());
+            {
+                let mut st = self.ask_state();
+                if st.session != session {
+                    return Err(ended());
+                }
+                // The point of no return, under the lock [`Backend::ask_cancel`]
+                // takes: a stop that came before it makes no note; one that
+                // comes after finds a flag nobody reads, and the note the
+                // window is about to hear of is made. Like posting a letter:
+                // until it is in the box it can be kept back.
+                if cancelled.load(Ordering::Relaxed) {
+                    return Err(ask_error(AskError::Cancelled));
+                }
+                st.asking = Some(Arc::new(AtomicBool::new(false)));
             }
             let made = ws
                 .create_note(note.note.folder_id.as_deref(), NoteKind::Doc)
@@ -1286,6 +1306,39 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_start_cut_off_by_a_lock_shows_nothing_and_goes_no_further() {
+        let tmp = tempfile::tempdir().unwrap();
+        let b = Arc::new(Backend::new(
+            tmp.path().join("vault"),
+            qn_engine_client::EngineClient::new(crate::backend::engine_path()),
+            qn_core::KdfParams::insecure_fast(),
+        ));
+        b.set_models_dir(tmp.path().join("modelos"));
+        b.create("pão de queijo às três da tarde").unwrap();
+        let dir = tmp.path().join("modelos/llm");
+        std::fs::create_dir_all(&dir).unwrap();
+        // Counts as downloaded; a start that went on would read it.
+        std::fs::File::create(dir.join("Qwen3-1.7B-Q8_0.gguf"))
+            .unwrap()
+            .set_len(1_834_426_016)
+            .unwrap();
+        b.ask_choose("qwen3-1.7b-q8_0").unwrap();
+        let heard = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let h = Arc::clone(&heard);
+        b.set_ask_notifier(move |e| h.lock().unwrap().push(e));
+        let (session, generation) = {
+            let st = b.ask_state();
+            (st.session, st.generation)
+        };
+        // A session that a lock has already ended.
+        match b.start_engine(generation, session + 1, &|| true) {
+            Err(e) => assert_eq!(e.code, "vault_was_locked", "{e}"),
+            Ok(_) => panic!("a start after the lock went on"),
+        }
+        assert!(heard.lock().unwrap().is_empty(), "{:?}", heard.lock());
+    }
 
     #[test]
     fn a_memory_saved_is_reported_even_when_the_conversation_cannot_be_written() {

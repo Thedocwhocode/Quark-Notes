@@ -611,12 +611,26 @@ impl qn_ask::Llm for Waits {
         keep_going: &dyn Fn() -> bool,
     ) -> qn_ask::Result<()> {
         let _ = self.started.send(());
-        let _ = self.go.lock().unwrap().recv();
+        self.go
+            .lock()
+            .unwrap()
+            .recv_timeout(WAIT)
+            .expect("the test never said go to the model");
         if !keep_going() || sink(&user.to_uppercase()).is_break() {
             return Err(qn_ask::AskError::Cancelled);
         }
         Ok(())
     }
+}
+
+/// How long a step of a test waits for the other side before it fails
+/// and says which signal never came, rather than hanging the whole run.
+const WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+
+fn started(on_start: &std::sync::mpsc::Receiver<()>) {
+    on_start
+        .recv_timeout(WAIT)
+        .expect("the model was never asked: the job did not start");
 }
 
 fn waiting_model(b: &Backend) -> (std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>) {
@@ -642,7 +656,7 @@ fn one_job_for_the_model_at_a_time_and_stopping_a_translation_leaves_no_note() {
     let b2 = Arc::clone(&b);
     let id = n.id.clone();
     let job = std::thread::spawn(move || b2.note_translate(&id, "es"));
-    on_start.recv().unwrap();
+    started(&on_start);
     assert_eq!(
         b.ask_question("cardiologista").unwrap_err().code,
         "model_busy_translating"
@@ -674,7 +688,7 @@ fn a_question_running_keeps_a_translation_out() {
 
     let b2 = Arc::clone(&b);
     let job = std::thread::spawn(move || b2.ask_question("cardiologista"));
-    on_start.recv().unwrap();
+    started(&on_start);
     assert_eq!(
         b.note_translate(&n.id, "en").unwrap_err().code,
         "model_busy_answering"
@@ -700,7 +714,7 @@ fn locking_in_the_middle_of_a_translation_makes_no_note_and_shows_nothing_after(
     let b2 = Arc::clone(&b);
     let id = n.id.clone();
     let job = std::thread::spawn(move || b2.note_translate(&id, "en"));
-    on_start.recv().unwrap();
+    started(&on_start);
     b.lock();
     let seen = heard.lock().unwrap().len();
     go.send(()).unwrap();
@@ -715,4 +729,77 @@ fn locking_in_the_middle_of_a_translation_makes_no_note_and_shows_nothing_after(
 
     b.unlock(PW).unwrap();
     assert_eq!(b.notes(None).unwrap().len(), before);
+}
+
+#[test]
+fn a_note_with_nothing_to_translate_is_turned_down_before_a_model_is_needed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    // No model chosen and none standing in.
+    let code = b.create_note(None, "doc").unwrap();
+    b.set_note_text(&code.id, "```\nsó código\n```\n\n$$$\nx^2\n$$$")
+        .unwrap();
+    assert_eq!(
+        b.note_translate(&code.id, "en").unwrap_err().code,
+        "translate_nothing"
+    );
+}
+
+#[test]
+fn a_code_block_left_open_is_closed_before_the_line_naming_the_original() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    b.use_llm(Arc::new(Capitals));
+    let n = b.create_note(None, "doc").unwrap();
+    b.set_note_text(&n.id, "Exemplo\n````rust\nfn sem_fim() {}")
+        .unwrap();
+    let out = b.note_translate(&n.id, "en").unwrap();
+    assert_eq!(
+        b.read_note(&out.note_id).unwrap().body,
+        "EXEMPLO\n````rust\nfn sem_fim() {}\n````\n\n---\n\n\
+         *Translation of the note “Exemplo”.*\n"
+    );
+}
+
+/// Translates in capitals, and presses stop while writing its last
+/// reply: the reply arrives whole, the stop comes just before the save.
+struct StopsAtTheEnd {
+    b: std::sync::Weak<Backend>,
+}
+
+impl qn_ask::Llm for StopsAtTheEnd {
+    fn complete(
+        &self,
+        _system: &str,
+        user: &str,
+        sink: &mut dyn FnMut(&str) -> std::ops::ControlFlow<()>,
+        keep_going: &dyn Fn() -> bool,
+    ) -> qn_ask::Result<()> {
+        if !keep_going() {
+            return Err(qn_ask::AskError::Cancelled);
+        }
+        let _ = sink(&user.to_uppercase());
+        self.b.upgrade().unwrap().ask_cancel();
+        Ok(())
+    }
+}
+
+#[test]
+fn a_stop_that_comes_after_the_last_reply_but_before_the_save_makes_no_note() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    b.use_llm(Arc::new(StopsAtTheEnd {
+        b: Arc::downgrade(&b),
+    }));
+    let n = b.create_note(None, "doc").unwrap();
+    b.set_note_text(&n.id, "Consulta em março").unwrap();
+    let before = b.notes(None).unwrap().len();
+    assert_eq!(
+        b.note_translate(&n.id, "en").unwrap_err().code,
+        "question_cancelled"
+    );
+    assert_eq!(b.notes(None).unwrap().len(), before);
+    // And the model is free again.
+    b.use_llm(Arc::new(Capitals));
+    assert!(b.note_translate(&n.id, "en").is_ok());
 }

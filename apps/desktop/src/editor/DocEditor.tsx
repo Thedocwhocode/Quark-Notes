@@ -381,7 +381,17 @@ export function DocEditor({
                 onSetup={onVoiceSetup}
               />
             )}
-            {onTranslate && <TranslateButton onClick={onTranslate} />}
+            {onTranslate && (
+              <TranslateButton
+                onClick={() => {
+                  // What was just typed reaches the store first, so the
+                  // translation reads the note as it is on the screen.
+                  const queue = queueRef.current;
+                  if (queue) void queue.flush().then(onTranslate);
+                  else onTranslate();
+                }}
+              />
+            )}
             {onShare && <ShareButton onClick={onShare} />}
           </>
         }

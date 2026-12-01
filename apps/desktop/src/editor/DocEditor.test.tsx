@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { screen as shadow } from "shadow-dom-testing-library";
 import { EditorView } from "@codemirror/view";
 import { ApiContext } from "../lib/context";
 import type { Api } from "../lib/api";
@@ -11,7 +12,7 @@ function cm(): EditorView {
   return EditorView.findFromDOM(dom)!;
 }
 
-function setup(initial: string) {
+function setup(initial: string, onTranslate?: () => void) {
   const store = { body: initial, version: "v0", n: 0 };
   const api = {
     readNote: vi.fn(async () => ({ note: { id: "n1" }, body: store.body, version: store.version })),
@@ -23,7 +24,7 @@ function setup(initial: string) {
   };
   const view = (remoteVersion: number) => (
     <ApiContext.Provider value={api as unknown as Api}>
-      <DocEditor noteId="n1" catalog={[]} onSummary={() => undefined} initialMode="edit" remoteVersion={remoteVersion} />
+      <DocEditor noteId="n1" catalog={[]} onSummary={() => undefined} initialMode="edit" remoteVersion={remoteVersion} onTranslate={onTranslate} />
     </ApiContext.Provider>
   );
   const r = render(view(0));
@@ -60,5 +61,28 @@ describe("DocEditor", () => {
     act(() => cm().dispatch({ changes: { from: 9, insert: "!" } }));
     await waitFor(() => expect(api.editNote).toHaveBeenCalledTimes(3));
     expect(api.editNote.mock.calls[2][1]).toBe("merged");
+  });
+
+  it("sends what was just typed before translating", async () => {
+    const onTranslate = vi.fn();
+    const { api } = setup("abc", onTranslate);
+    await waitFor(() => expect(cm().state.doc.toString()).toBe("abc"));
+    // The store answers only when told to.
+    let answer: () => void = () => undefined;
+    api.editNote.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          answer = () => resolve({ note: { id: "n1", title: "Pauta" }, version: "local1" });
+        }),
+    );
+    act(() => cm().dispatch({ changes: { from: 3, insert: "d" } }));
+    await waitFor(() => expect(api.editNote).toHaveBeenCalledTimes(1));
+    fireEvent.click(await shadow.findByShadowRole("button", { name: "Traduzir nota" }));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(onTranslate).not.toHaveBeenCalled();
+    await act(async () => answer());
+    await waitFor(() => expect(onTranslate).toHaveBeenCalledTimes(1));
   });
 });

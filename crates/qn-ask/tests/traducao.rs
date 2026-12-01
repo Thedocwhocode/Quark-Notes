@@ -40,7 +40,7 @@ Use `mmHg` sempre e veja .text {nota} size:{small} no fim.";
 /// What must come back exactly as it went.
 const KEPT: [&str; 9] = [
     "$PAM = PAD + (PAS - PAD)/3$",
-    "(https://example.com/guia)",
+    "](https://example.com/guia)",
     "PAM = \\frac{PAS + 2 \\cdot PAD}{3}",
     "```python",
     "print(\"pressão\")",
@@ -99,5 +99,29 @@ fn a_note_keeps_its_formatting_through_the_real_model() {
             NOTE.lines().next(),
             "the title was translated"
         );
+        // And into the language asked for, not just changed.
+        match target {
+            Target::En => {
+                let lower = out.text.to_lowercase();
+                let words = [
+                    "pressure", "blood", "measure", "patient", "minutes", "values",
+                ];
+                let found: Vec<&str> = words.into_iter().filter(|w| lower.contains(w)).collect();
+                assert!(
+                    found.len() >= 2,
+                    "too little English ({found:?}):\n{}",
+                    out.text
+                );
+            }
+            Target::ZhCn => {
+                let cjk = out
+                    .text
+                    .chars()
+                    .filter(|c| ('\u{4e00}'..='\u{9fff}').contains(c))
+                    .count();
+                assert!(cjk >= 10, "only {cjk} Chinese characters:\n{}", out.text);
+            }
+            _ => {}
+        }
     }
 }
