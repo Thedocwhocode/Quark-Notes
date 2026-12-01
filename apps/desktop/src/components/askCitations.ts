@@ -12,32 +12,40 @@ const MAX_RANGE = 10;
 /** Longest text inside a mark, as on the Rust side. */
 const MAX_INNER = 40;
 
+/** Largest number the Rust side reads (usize on a 64-bit build). */
+const USIZE_MAX = 2n ** 64n - 1n;
+
 // A mark with any part that names no passage (a 0, a backwards range, a
-// range wider than MAX_RANGE) is not a citation at all, exactly as
-// parse_inner in qn-ask's cite module reads it, so the window never links
-// what the answer's citation list left out. Only numbers past the last
-// passage are dropped one by one.
+// range wider than MAX_RANGE, a number too big for usize) is not a citation
+// at all, exactly as parse_inner in qn-ask's cite module reads it, so the
+// window never links what the answer's citation list left out. Numbers are
+// read as BigInt for that check, because past 2^53 a JS number rounds.
+// Numbers past the last passage are then dropped one by one, as the
+// backend does, however big they are.
 function numbersOf(inner: string, count: number): number[] {
   if (inner.length > MAX_INNER) return [];
-  const all: number[] = [];
+  const all: bigint[] = [];
   for (const part of inner.split(/[,;]/)) {
-    const range = part.split(/[-–]/).map((x) => Number(x.trim()));
-    // Safe integers only: past 2^53 a number no longer counts one by one.
-    if (!range.every((n) => Number.isSafeInteger(n) && n >= 1)) return [];
-    if (range.length === 1) {
-      all.push(range[0]);
-    } else if (range.length === 2) {
-      const [a, b] = range;
-      if (b < a || b - a > MAX_RANGE) return [];
+    const range = part.split(/[-–]/).map((x) => x.trim());
+    if (!range.every((x) => /^\d+$/.test(x))) return [];
+    const nums = range.map((x) => BigInt(x));
+    if (!nums.every((n) => n >= 1n && n <= USIZE_MAX)) return [];
+    if (nums.length === 1) {
+      all.push(nums[0]);
+    } else if (nums.length === 2) {
+      const [a, b] = nums;
+      if (b < a || b - a > BigInt(MAX_RANGE)) return [];
       // Counted by offset, so the loop runs at most MAX_RANGE + 1 times.
-      for (let i = 0; i <= b - a; i++) all.push(a + i);
+      const width = Number(b - a);
+      for (let i = 0; i <= width; i++) all.push(a + BigInt(i));
     } else {
       return [];
     }
   }
   const out: number[] = [];
   for (const n of all) {
-    if (n <= count && !out.includes(n)) out.push(n);
+    // count is a small, safe integer, so the conversion below is exact.
+    if (n <= BigInt(count) && !out.includes(Number(n))) out.push(Number(n));
   }
   return out;
 }

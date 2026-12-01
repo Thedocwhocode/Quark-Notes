@@ -45,4 +45,24 @@ describe("citation marks", () => {
       { text: "[9007199254740990-9007199254740991]" },
     ]);
   });
+
+  it("drops a big but valid number alone and keeps the rest, as the backend does", () => {
+    // 2^53 fits in usize, so parse_inner keeps the mark and only the
+    // number past the last passage falls away.
+    expect(splitCitations("[1,9007199254740992]", 3)).toEqual([
+      { raw: "[1,9007199254740992]", numbers: [1] },
+    ]);
+    expect(splitCitations("[2, 9007199254740990-9007199254740995]", 3)).toEqual([
+      { raw: "[2, 9007199254740990-9007199254740995]", numbers: [2] },
+    ]);
+  });
+
+  it("leaves a whole mark as text when a number does not fit in usize", () => {
+    // 2^64 is one past usize::MAX: the backend's parse fails for the whole mark.
+    const over = "[1,18446744073709551616]";
+    expect(splitCitations(over, 3)).toEqual([{ text: over }]);
+    expect(splitCitations("[1,18446744073709551615]", 3)).toEqual([
+      { raw: "[1,18446744073709551615]", numbers: [1] },
+    ]);
+  });
 });

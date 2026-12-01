@@ -103,6 +103,15 @@ mod tests {
     }
 
     #[test]
+    fn big_numbers_read_the_same_as_in_the_window() {
+        // Same cases as askCitations.test.ts, so both sides stay in step.
+        assert_eq!(cited("[1,9007199254740992]", 3), vec![1]);
+        assert_eq!(cited("[2, 9007199254740990-9007199254740995]", 3), vec![2]);
+        assert_eq!(cited("[1,18446744073709551615]", 3), vec![1]);
+        assert!(cited("[1,18446744073709551616]", 3).is_empty());
+    }
+
+    #[test]
     fn marks_know_where_they_sit() {
         let t = "a [1][2] b";
         let m = marks(t);
