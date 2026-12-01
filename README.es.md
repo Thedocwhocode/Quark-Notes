@@ -223,6 +223,9 @@ prueba que falla sin ella.
 - La respuesta aparece mientras se escribe y se puede interrumpir con **Parar**. Debajo quedan los fragmentos leídos, cada uno con el enlace a su nota.
 - Por ahora, el llama-server que viene con la app usa solo el procesador. La versión que usa la tarjeta gráfica (Vulkan) queda como descarga opcional para más adelante.
 - CI nueva: un job compila llama-server, descarga el modelo Mínimo y hace 50 preguntas sobre 25 notas de ejemplo dentro de un espacio de red sin internet. Pasa si la nota correcta se cita en al menos el 80 % de ellas, lo que también muestra que nada tuvo que salir de la máquina.
+- Correcciones de la revisión: la app comprueba que quien atiende en el puerto sorteado es su propio llama-server (debe repetir un nombre aleatorio dado al arrancar), y no otro programa que tomó el puerto; cerrar la bóveda en medio de una respuesta la corta al instante; cerrar la ventana detiene la pregunta; una nota editada después de indexada no se cita con su texto viejo; una descarga que deja de enviar datos se rinde a los 60 segundos en vez de colgarse; un enlace como `[1](https://…)` no se vuelve cita; el modelo que no se pudo borrar del disco sigue elegido; y el archivo del modelo se comprueba por su SHA-256 antes de cargarlo.
+- Los tres modelos quedaron fijados en un commit y un SHA-256, y la CI comprueba el archivo descargado. En la evaluación del 1 de diciembre de 2026, el modelo Mínimo citó la nota correcta en 47 de las 50 preguntas (94%).
+- llama-server se compila con las instrucciones del procesador enumeradas una a una (AVX2, FMA, F16C, BMI2), y la app avisa antes de intentarlo cuando el procesador no las tiene, en vez de cerrarse con "instrucción ilegal".
 - Plan: entra la fase 12, el cambio de MUI por Material Web (los componentes oficiales de Material 3), después de esta fase.
 
 ### v0.3.1: voz local

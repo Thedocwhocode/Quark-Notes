@@ -138,12 +138,16 @@ impl Workspace {
             window,
         }) = meaning
         {
+            // A note edited since it was indexed keeps its old passages
+            // until the indexer catches up; the answer must not cite words
+            // the note no longer has (the word ranking still finds it).
+            let stale: HashSet<String> = self.store.semantic_stale(model)?.into_iter().collect();
             self.load_vectors(model)?;
             let cache = self.vectors.as_ref().expect("loaded above");
             let mut scored: Vec<(&str, u32, f32)> = cache
                 .by_note
                 .iter()
-                .filter(|(id, _)| !trashed.contains(id.as_str()))
+                .filter(|(id, _)| !trashed.contains(id.as_str()) && !stale.contains(id.as_str()))
                 .flat_map(|(id, ps)| {
                     ps.iter()
                         .map(move |(seq, v)| (id.as_str(), *seq, knn::dot(vector, v)))

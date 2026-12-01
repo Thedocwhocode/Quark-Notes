@@ -29,7 +29,8 @@ pub struct Mark {
 }
 
 /// Every "[n]", "[n, m]" or "[n-m]" in the text. Brackets holding anything
-/// else (a link, a checkbox "[ ]") are not marks.
+/// else (a link text, a checkbox "[ ]"), or followed by a link's "(", are
+/// not marks.
 pub fn marks(text: &str) -> Vec<Mark> {
     let mut out = Vec::new();
     let bytes = text.as_bytes();
@@ -43,7 +44,9 @@ pub fn marks(text: &str) -> Vec<Mark> {
             break;
         };
         let inner = &text[i + 1..i + 1 + close];
-        if let Some(numbers) = parse_inner(inner) {
+        // "[1](https://…)" is a Markdown link, not a citation.
+        let link = bytes.get(i + close + 2) == Some(&b'(');
+        if let Some(numbers) = parse_inner(inner).filter(|_| !link) {
             out.push(Mark {
                 start: i,
                 end: i + close + 2,
@@ -95,6 +98,8 @@ mod tests {
     fn numbers_without_a_passage_and_other_brackets_are_ignored() {
         assert_eq!(cited("Algo [7] e [ ] e [link](x) e [0] e [2]", 3), vec![2]);
         assert!(cited("Não encontrei isso nas suas notas.", 3).is_empty());
+        assert!(cited("Veja [1](https://example.org).", 1).is_empty());
+        assert_eq!(cited("[1][2] e [1] (ver)", 2), vec![1, 2]);
     }
 
     #[test]

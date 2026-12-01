@@ -101,6 +101,8 @@ export interface AskStatus {
   chosen: string | null;
   /** This build found the llama-server that runs the model. */
   server_found: boolean;
+  /** The processor runs the bundled llama-server (AVX2 on x86-64). */
+  cpu_ok: boolean;
   /** The model is loaded and answering. */
   ready: boolean;
   starting: boolean;

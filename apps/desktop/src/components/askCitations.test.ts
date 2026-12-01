@@ -19,6 +19,14 @@ describe("citation marks", () => {
     expect(splitCitations("Longe [1-40]", 50)).toEqual([{ text: "Longe [1-40]" }]);
   });
 
+  it("does not take a numbered Markdown link for a citation", () => {
+    expect(splitCitations("Veja [1](https://example.org).", 1)).toEqual([{ text: "Veja [1](https://example.org)." }]);
+    expect(splitCitations("[1][2]", 2)).toEqual([
+      { raw: "[1]", numbers: [1] },
+      { raw: "[2]", numbers: [2] },
+    ]);
+  });
+
   it("drops the numbers past the last passage but keeps the rest", () => {
     expect(splitCitations("[2;7]", 3)).toEqual([{ raw: "[2;7]", numbers: [2] }]);
   });

@@ -222,17 +222,23 @@ export function AskDialog({
     };
   }, [api, open]);
 
+  // A question running when the dialog closes is stopped: the answer
+  // arrives in pieces that only the open dialog listens to.
+  useEffect(() => {
+    if (!open && asking) void api.askCancel().catch(() => undefined);
+  }, [api, open, asking]);
+
   const usable = !!status?.chosen && !!status.models.find((m) => m.id === status.chosen)?.installed;
 
   // Warm the model up while the question is typed.
   const prepared = useRef(false);
   useEffect(() => {
-    if (open && usable && status?.server_found && !prepared.current) {
+    if (open && usable && status?.server_found && status.cpu_ok && !prepared.current) {
       prepared.current = true;
       void api.askPrepare().catch(() => undefined);
     }
     if (!open) prepared.current = false;
-  }, [api, open, usable, status?.server_found]);
+  }, [api, open, usable, status?.server_found, status?.cpu_ok]);
 
   const act = (p: Promise<void>) =>
     p.then(
@@ -287,6 +293,12 @@ export function AskDialog({
               versão completa do Quark Notes para usar as perguntas.
             </Alert>
           )}
+          {s && s.server_found && !s.cpu_ok && (
+            <Alert severity="warning">
+              Este processador não tem as instruções (AVX2) que o modelo local usa. Por enquanto,
+              perguntar às notas precisa de um computador mais novo.
+            </Alert>
+          )}
           {showModels && s && (
             <>
               <Typography color="text.secondary" sx={{ fontSize: 14 }}>
@@ -329,7 +341,7 @@ export function AskDialog({
                       Parar
                     </Button>
                   ) : (
-                    <Button type="submit" variant="contained" disabled={!question.trim() || !s.server_found}>
+                    <Button type="submit" variant="contained" disabled={!question.trim() || !s.server_found || !s.cpu_ok}>
                       Perguntar
                     </Button>
                   )}

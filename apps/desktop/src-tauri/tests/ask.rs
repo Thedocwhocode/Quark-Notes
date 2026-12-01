@@ -94,3 +94,79 @@ fn trashed_notes_are_never_handed_to_the_model() {
     assert!(a.not_found);
     assert!(seen.lock().unwrap().is_none());
 }
+
+/// A model that writes one piece, then has the vault locked under it, then
+/// tries to write another.
+struct LockedMidway {
+    backend: Mutex<Option<Arc<Backend>>>,
+}
+
+impl qn_ask::Llm for LockedMidway {
+    fn complete(
+        &self,
+        _system: &str,
+        _user: &str,
+        sink: &mut dyn FnMut(&str) -> std::ops::ControlFlow<()>,
+        _keep_going: &dyn Fn() -> bool,
+    ) -> qn_ask::Result<()> {
+        if sink("Antes do cofre trancar ").is_break() {
+            return Err(qn_ask::AskError::Cancelled);
+        }
+        let b = self.backend.lock().unwrap().take().unwrap();
+        b.lock();
+        if sink("e depois [1].").is_break() {
+            return Err(qn_ask::AskError::Cancelled);
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn locking_cuts_off_an_answer_in_the_middle() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    let n = b.create_note(None, "doc").unwrap();
+    b.set_note_text(&n.id, "Consulta\nVoltar ao cardiologista em março")
+        .unwrap();
+    let llm = Arc::new(LockedMidway {
+        backend: Mutex::new(Some(Arc::clone(&b))),
+    });
+    b.use_llm(llm);
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let h = Arc::clone(&heard);
+    b.set_ask_notifier(move |e| h.lock().unwrap().push(e));
+
+    assert!(b.ask_question("cardiologista").is_err());
+    let heard = heard.lock().unwrap();
+    assert!(
+        !heard
+            .iter()
+            .any(|e| matches!(e, AskEvent::Texto { texto } if texto.contains("depois"))),
+        "nothing reaches the window after the lock: {heard:?}"
+    );
+    assert!(b.ask_prepare().is_err(), "no server starts while locked");
+}
+
+#[test]
+fn a_model_file_that_cannot_be_deleted_stays_chosen() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    let models = tmp.path().join("modelos");
+    std::fs::create_dir_all(models.join("llm/Qwen3-1.7B-Q8_0.gguf")).unwrap();
+    std::fs::write(
+        models.join("perguntas.json"),
+        br#"{"model":"qwen3-1.7b-q8_0"}"#,
+    )
+    .unwrap();
+    // A folder where the file should be: deleting it fails.
+    assert!(b.ask_remove("qwen3-1.7b-q8_0").is_err());
+    assert_eq!(
+        b.ask_status().unwrap().chosen.as_deref(),
+        Some("qwen3-1.7b-q8_0")
+    );
+    std::fs::remove_dir(models.join("llm/Qwen3-1.7B-Q8_0.gguf")).unwrap();
+    b.ask_remove("qwen3-1.7b-q8_0").unwrap();
+    assert!(b.ask_status().unwrap().chosen.is_none());
+    let saved = std::fs::read_to_string(models.join("perguntas.json")).unwrap();
+    assert!(!saved.contains("qwen3"));
+}

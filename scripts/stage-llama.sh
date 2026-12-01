@@ -38,6 +38,17 @@ got="$(git -C "$src" rev-parse HEAD)"
 flags=(-DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=OFF
        -DLLAMA_BUILD_SERVER=ON -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF
        -DLLAMA_CURL=OFF -DLLAMA_OPENSSL=OFF)
+# The x86-64 instructions this build needs, written out so a change of
+# upstream defaults cannot move them: AVX2 with FMA, F16C and BMI2 (Intel
+# since 2013, AMD since 2015). Dropping them would make every answer
+# slower on the computers that have them; instead the app checks the
+# processor before starting the server (qn-ask's hardware::cpu_supported)
+# and explains, rather than letting an older one crash on an unknown
+# instruction.
+case "$triple" in
+  x86_64-*) flags+=(-DGGML_SSE42=ON -DGGML_AVX=ON -DGGML_AVX2=ON -DGGML_FMA=ON
+                    -DGGML_F16C=ON -DGGML_BMI2=ON -DGGML_AVX512=OFF -DGGML_AVX_VNNI=OFF) ;;
+esac
 case "$backend" in
   cpu) ;;
   vulkan) flags+=(-DGGML_VULKAN=ON) ;;

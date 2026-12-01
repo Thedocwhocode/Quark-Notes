@@ -51,6 +51,9 @@ impl Llm for ScriptedLlm {
     ) -> Result<()> {
         *self.seen.lock().unwrap_or_else(|p| p.into_inner()) =
             Some((system.to_owned(), user.to_owned()));
+        if !keep_going() {
+            return Err(crate::AskError::Cancelled);
+        }
         let mut piece = String::new();
         for c in self.reply.chars() {
             piece.push(c);
@@ -104,7 +107,7 @@ mod rig {
         /// `base_url` must be the loopback address of the server this app
         /// started; anything else is refused.
         pub fn connect(base_url: &str, token: &str) -> Result<Self> {
-            if !base_url.starts_with("http://127.0.0.1:") {
+            if !is_loopback(base_url) {
                 return Err(AskError::Llm(format!(
                     "endereço fora desta máquina recusado: {base_url}"
                 )));
@@ -128,6 +131,19 @@ mod rig {
         }
     }
 
+    /// `http://127.0.0.1:<port>/…`, read by a URL parser rather than by its
+    /// first characters (`http://127.0.0.1:@elsewhere/` starts the same).
+    pub(crate) fn is_loopback(base_url: &str) -> bool {
+        let Ok(u) = reqwest::Url::parse(base_url) else {
+            return false;
+        };
+        u.scheme() == "http"
+            && u.host_str() == Some("127.0.0.1")
+            && u.port().is_some()
+            && u.username().is_empty()
+            && u.password().is_none()
+    }
+
     impl Llm for RigLlm {
         fn complete(
             &self,
@@ -140,6 +156,9 @@ mod rig {
                 .preamble(system.to_owned())
                 .temperature(TEMPERATURE)
                 .max_tokens(MAX_TOKENS);
+            if !keep_going() {
+                return Err(AskError::Cancelled);
+            }
             self.rt.block_on(async {
                 let mut stream = self
                     .model
@@ -149,6 +168,9 @@ mod rig {
                 loop {
                     tokio::select! {
                         item = stream.next() => match item {
+                            // Stop wins over a reply that happens to be
+                            // ready at the same moment.
+                            _ if !keep_going() => return Err(AskError::Cancelled),
                             None => return Ok(()),
                             Some(Ok(Item::Event(StreamEvent::Text { text, .. }))) => {
                                 if sink(&text).is_break() {
@@ -169,5 +191,40 @@ mod rig {
                 }
             })
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(feature = "llm")]
+    #[test]
+    fn only_a_loopback_address_with_a_port_is_accepted() {
+        use super::rig::is_loopback;
+        assert!(is_loopback("http://127.0.0.1:8080/v1"));
+        assert!(!is_loopback("http://127.0.0.1:@evil.example:80/"));
+        assert!(!is_loopback("http://user:pw@127.0.0.1:80/"));
+        assert!(!is_loopback("https://127.0.0.1:80/"));
+        assert!(!is_loopback("http://127.0.0.1/v1"));
+        assert!(!is_loopback("http://localhost:80/"));
+        assert!(!is_loopback("http://127.0.0.2:80/"));
+    }
+
+    #[test]
+    fn a_stopped_question_never_reaches_the_sink() {
+        let llm = ScriptedLlm::new("");
+        let mut heard = false;
+        let r = llm.complete(
+            "s",
+            "u",
+            &mut |_| {
+                heard = true;
+                ControlFlow::Continue(())
+            },
+            &|| false,
+        );
+        assert!(matches!(r, Err(crate::AskError::Cancelled)));
+        assert!(!heard);
     }
 }

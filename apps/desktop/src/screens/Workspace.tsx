@@ -470,7 +470,6 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         onOpenNote={(id) => {
           setPlace({ kind: "all" });
           setSelected(id);
-          void loadNotes();
         }}
       />
       <ChangePasswordDialog

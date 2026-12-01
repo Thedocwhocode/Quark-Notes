@@ -4,7 +4,8 @@
 
 export type Piece = { text: string } | { raw: string; numbers: number[] };
 
-const MARK = /\[(\d+(?:\s*[,;\-–]\s*\d+)*)\]/g;
+// Not followed by "(": "[1](https://…)" is a Markdown link.
+const MARK = /\[(\d+(?:\s*[,;\-–]\s*\d+)*)\](?!\()/g;
 /** A range wider than this is not a citation. */
 const MAX_RANGE = 10;
 
@@ -15,7 +16,7 @@ function numbersOf(inner: string, count: number): number[] {
     let items: number[] = range;
     if (range.length === 2) {
       const [a, b] = range;
-      items = b >= a && b - a < MAX_RANGE ? Array.from({ length: b - a + 1 }, (_, i) => a + i) : [];
+      items = b >= a && b - a <= MAX_RANGE ? Array.from({ length: b - a + 1 }, (_, i) => a + i) : [];
     } else if (range.length > 2) {
       items = [];
     }

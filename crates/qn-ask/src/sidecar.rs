@@ -7,6 +7,11 @@
 //! in this process's memory (handed to the server through its environment,
 //! never on the command line where other users could read it).
 //!
+//! Before the first question the app also checks that whoever answers on
+//! that port is the server it started, not a program that grabbed the
+//! port in between: the server is given a second secret (its model name)
+//! the same way, and must say it back.
+//!
 //! Think of a doorman hired for one evening: he works in a back room with
 //! no street door, the room number changes every night, and he only opens
 //! for whoever shows the password whispered to him when the shift began.
@@ -54,9 +59,11 @@ const LOG_LINES: usize = 40;
 const PORT_TRIES: usize = 3;
 
 pub struct LlamaServer {
-    child: Child,
+    child: Mutex<Child>,
     port: u16,
     token: Zeroizing<String>,
+    /// The model name given to this server only, which it must say back.
+    name: Zeroizing<String>,
     log: Arc<Mutex<VecDeque<String>>>,
 }
 
@@ -103,10 +110,12 @@ impl LlamaServer {
         let mut last = None;
         for _ in 0..PORT_TRIES {
             let port = free_port()?;
-            let mut server = Self::spawn(cfg, port, token.clone())?;
+            let server = Self::spawn(cfg, port, token.clone(), new_token()?)?;
             match server.wait_ready(cfg.load_timeout, &keep_going) {
                 Ok(()) => return Ok(server),
-                Err(AskError::Server(why)) if server.exited() && why.contains("bind") => {
+                Err(AskError::Server(why))
+                    if why == NOT_OURS || (server.exited() && why.contains("bind")) =>
+                {
                     last = Some(AskError::Server(why));
                 }
                 Err(e) => return Err(e),
@@ -115,7 +124,12 @@ impl LlamaServer {
         Err(last.unwrap_or_else(|| AskError::Server("sem porta livre".into())))
     }
 
-    fn spawn(cfg: &ServerConfig, port: u16, token: Zeroizing<String>) -> Result<Self> {
+    fn spawn(
+        cfg: &ServerConfig,
+        port: u16,
+        token: Zeroizing<String>,
+        name: Zeroizing<String>,
+    ) -> Result<Self> {
         let mut cmd = Command::new(&cfg.exe);
         cmd.arg("--model")
             .arg(&cfg.model)
@@ -143,6 +157,7 @@ impl LlamaServer {
             }
         }
         cmd.env("LLAMA_API_KEY", token.as_str());
+        cmd.env("LLAMA_ARG_ALIAS", name.as_str());
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
@@ -153,9 +168,17 @@ impl LlamaServer {
         let mut child = cmd
             .spawn()
             .map_err(|e| AskError::Server(format!("não consegui iniciar o servidor: {e}")))?;
-        let log = Arc::new(Mutex::new(VecDeque::with_capacity(LOG_LINES)));
-        if let Some(err) = child.stderr.take() {
-            let log = Arc::clone(&log);
+        let err = child.stderr.take();
+        // Owned (and so killed on drop) before anything else can fail.
+        let server = Self {
+            child: Mutex::new(child),
+            port,
+            token,
+            name,
+            log: Arc::new(Mutex::new(VecDeque::with_capacity(LOG_LINES))),
+        };
+        if let Some(err) = err {
+            let log = Arc::clone(&server.log);
             std::thread::Builder::new()
                 .name("llama-log".into())
                 .spawn(move || {
@@ -168,15 +191,10 @@ impl LlamaServer {
                     }
                 })?;
         }
-        Ok(Self {
-            child,
-            port,
-            token,
-            log,
-        })
+        Ok(server)
     }
 
-    fn wait_ready(&mut self, timeout: Duration, keep_going: &impl Fn() -> bool) -> Result<()> {
+    fn wait_ready(&self, timeout: Duration, keep_going: &impl Fn() -> bool) -> Result<()> {
         let start = Instant::now();
         loop {
             if !keep_going() {
@@ -192,7 +210,11 @@ impl LlamaServer {
             }
             // 503 while the model loads; refused before it listens.
             if let Ok(200) = health(self.port) {
-                return Ok(());
+                return if self.answers_to_its_name() {
+                    Ok(())
+                } else {
+                    Err(AskError::Server(NOT_OURS.into()))
+                };
             }
             if start.elapsed() > timeout {
                 return Err(AskError::Server(
@@ -203,9 +225,31 @@ impl LlamaServer {
         }
     }
 
+    /// The program on our port knows the name only our server was given,
+    /// and is still our running child.
+    fn answers_to_its_name(&self) -> bool {
+        let Ok((200, body)) = get(self.port, "/v1/models", Some(&self.token)) else {
+            return false;
+        };
+        let Ok(v) = serde_json::from_slice::<serde_json::Value>(&body) else {
+            return false;
+        };
+        let named = v["data"].as_array().is_some_and(|d| {
+            d.iter()
+                .any(|m| m["id"].as_str() == Some(self.name.as_str()))
+        });
+        named && self.is_running()
+    }
+
     /// The server's process has ended.
-    pub fn exited(&mut self) -> bool {
-        !matches!(self.child.try_wait(), Ok(None))
+    pub fn exited(&self) -> bool {
+        !self.is_running()
+    }
+
+    /// The server's process is still running.
+    pub fn is_running(&self) -> bool {
+        let mut c = self.child.lock().unwrap_or_else(|p| p.into_inner());
+        matches!(c.try_wait(), Ok(None))
     }
 
     pub fn port(&self) -> u16 {
@@ -236,25 +280,80 @@ impl LlamaServer {
 
 impl Drop for LlamaServer {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        let c = self.child.get_mut().unwrap_or_else(|p| p.into_inner());
+        let _ = c.kill();
+        let _ = c.wait();
     }
 }
 
-/// The status code of `GET /health`, over a plain socket: this check must
-/// not depend on an HTTP client that could be routed through a proxy.
+/// Why a start was thrown away: another program answered on the port.
+const NOT_OURS: &str = "outro programa respondeu na porta do servidor";
+/// Most bytes read from one of these small answers.
+const MAX_RESPONSE: usize = 256 * 1024;
+/// Longest wait for one of them.
+const RESPONSE_DEADLINE: Duration = Duration::from_secs(3);
+
+/// The status code of `GET /health`.
 pub fn health(port: u16) -> std::io::Result<u16> {
+    get(port, "/health", None).map(|(code, _)| code)
+}
+
+/// `GET path` on the loopback port, over a plain socket: these checks must
+/// not depend on an HTTP client that could be routed through a proxy. The
+/// whole answer is read (HTTP/1.0: the server closes when done), up to a
+/// size and a deadline.
+fn get(port: u16, path: &str, token: Option<&str>) -> std::io::Result<(u16, Vec<u8>)> {
     let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
     let mut s = TcpStream::connect_timeout(&addr, Duration::from_millis(500))?;
-    s.set_read_timeout(Some(Duration::from_secs(2)))?;
-    s.write_all(b"GET /health HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n")?;
-    let mut head = [0u8; 64];
-    let n = s.read(&mut head)?;
-    let line = String::from_utf8_lossy(&head[..n]);
-    line.split_whitespace()
-        .nth(1)
-        .and_then(|c| c.parse().ok())
-        .ok_or_else(|| std::io::Error::other("resposta sem status"))
+    let mut req = Zeroizing::new(format!("GET {path} HTTP/1.0\r\nHost: 127.0.0.1\r\n"));
+    if let Some(t) = token {
+        req.push_str(&format!("Authorization: Bearer {t}\r\n"));
+    }
+    req.push_str("\r\n");
+    s.write_all(req.as_bytes())?;
+    let start = Instant::now();
+    let mut all = Vec::new();
+    let mut buf = [0u8; 4096];
+    loop {
+        let left = RESPONSE_DEADLINE.saturating_sub(start.elapsed());
+        if left.is_zero() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                "resposta lenta demais",
+            ));
+        }
+        s.set_read_timeout(Some(left))?;
+        let n = s.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        if all.len() + n > MAX_RESPONSE {
+            return Err(std::io::Error::other("resposta grande demais"));
+        }
+        all.extend_from_slice(&buf[..n]);
+    }
+    parse_response(&all)
+}
+
+/// The status code and body of a whole HTTP/1.x answer.
+fn parse_response(all: &[u8]) -> std::io::Result<(u16, Vec<u8>)> {
+    let bad = || std::io::Error::other("resposta sem status");
+    let line_end = all.windows(2).position(|w| w == b"\r\n").ok_or_else(bad)?;
+    let line = std::str::from_utf8(&all[..line_end]).map_err(|_| bad())?;
+    let mut parts = line.split(' ');
+    let (Some(version), Some(code)) = (parts.next(), parts.next()) else {
+        return Err(bad());
+    };
+    if !version.starts_with("HTTP/1.") || code.len() != 3 {
+        return Err(bad());
+    }
+    let code: u16 = code.parse().map_err(|_| bad())?;
+    let body = all
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .map(|i| all[i + 4..].to_vec())
+        .unwrap_or_default();
+    Ok((code, body))
 }
 
 #[cfg(test)]
@@ -290,6 +389,76 @@ mod tests {
         });
         assert_eq!(health(port).unwrap(), 503);
         t.join().unwrap();
+    }
+
+    #[test]
+    fn a_status_line_split_across_reads_is_read_whole() {
+        let l = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = l.local_addr().unwrap().port();
+        let t = std::thread::spawn(move || {
+            let (mut c, _) = l.accept().unwrap();
+            let mut buf = [0u8; 256];
+            let _ = c.read(&mut buf).unwrap();
+            c.write_all(b"HTTP/1.1 20").unwrap();
+            c.flush().unwrap();
+            std::thread::sleep(Duration::from_millis(50));
+            c.write_all(b"0 OK\r\n\r\n{}").unwrap();
+        });
+        assert_eq!(get(port, "/health", None).unwrap(), (200, b"{}".to_vec()));
+        t.join().unwrap();
+    }
+
+    #[test]
+    fn half_an_answer_is_not_a_status() {
+        assert!(parse_response(b"HTTP/1.1 20").is_err());
+        assert!(parse_response(b"HTTP/1.1 20\r\n").is_err());
+        assert!(parse_response(b"SSH-2.0 x\r\n").is_err());
+        assert_eq!(parse_response(b"HTTP/1.0 503 X\r\n\r\n").unwrap().0, 503);
+    }
+
+    /// A stand-in program on the port: answers health with 200 and the
+    /// model list with `id`.
+    #[cfg(unix)]
+    fn impostor(id: &'static str) -> u16 {
+        let l = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for c in l.incoming() {
+                let mut c = c.unwrap();
+                let mut buf = [0u8; 1024];
+                let _ = c.read(&mut buf).unwrap();
+                let body = format!(r#"{{"data":[{{"id":"{id}"}}]}}"#);
+                let _ = write!(c, "HTTP/1.1 200 OK\r\n\r\n{body}");
+            }
+        });
+        port
+    }
+
+    #[cfg(unix)]
+    fn server_on(port: u16, name: &str) -> LlamaServer {
+        let child = Command::new("sleep").arg("30").spawn().unwrap();
+        LlamaServer {
+            child: Mutex::new(child),
+            port,
+            token: Zeroizing::new("t".into()),
+            name: Zeroizing::new(name.into()),
+            log: Arc::default(),
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_the_program_that_knows_its_name_counts_as_ready() {
+        let s = server_on(impostor("outro"), "segredo");
+        assert!(!s.answers_to_its_name());
+        assert!(matches!(
+            s.wait_ready(Duration::from_secs(5), &|| true),
+            Err(AskError::Server(ref m)) if m == NOT_OURS
+        ));
+        let s = server_on(impostor("segredo"), "segredo");
+        assert!(s.answers_to_its_name());
+        assert!(s.is_running());
+        drop(s);
     }
 
     #[test]

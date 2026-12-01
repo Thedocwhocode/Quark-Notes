@@ -21,6 +21,19 @@ do README.
 ### Mudado
 
 - O servidor do modelo sai depois de 10 minutos sem perguntas e na hora em que o cofre é trancado, para não deixar trechos das notas na memória.
+- `scripts/stage-llama.sh` lista as instruções x86_64 uma a uma (SSE4.2, AVX, AVX2, FMA, F16C, BMI2; sem AVX-512) e o app confere o processador antes de subir o servidor.
+- Os três modelos Qwen3 ficam fixados em commit e SHA-256; o job `perguntas` confere o arquivo baixado. Avaliação de 2026-12-01: 47 de 50 (94%).
+
+### Corrigido
+
+- Sidecar: o servidor recebe um nome aleatório (`LLAMA_ARG_ALIAS`) e precisa devolvê-lo em `/v1/models` com o token; outro processo que ocupe a porta é recusado e o app tenta outra porta. Respostas HTTP incompletas ou grandes demais são rejeitadas.
+- Trancar o cofre encerra a sessão de perguntas sob o mesmo trinco do workspace: a resposta em curso para e nada mais é publicado.
+- O cliente Rig só aceita `http://127.0.0.1:<porta>` sem usuário nem senha, e para o streaming assim que a pergunta é cancelada.
+- Download: sem dados por 60 segundos, desiste; a leitura roda numa thread à parte para o cancelamento valer na hora.
+- O ranking por sentido ignora notas editadas desde a indexação (`semantic_stale`).
+- `[n](url)` e `[n][m]` não viram citação; faixas de citação respeitam o limite de tamanho.
+- Remover o modelo escolhido para o servidor antes de apagar o arquivo e só limpa a escolha se o arquivo saiu do disco; a escolha é gravada por arquivo temporário e renomeação.
+- Fechar a janela cancela a pergunta; o arquivo do modelo é conferido por SHA-256 uma vez por execução e de novo quando muda.
 
 ## [v0.3.1] - 2026-11-30
 

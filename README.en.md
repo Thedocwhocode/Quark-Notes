@@ -223,6 +223,9 @@ test that fails without it.
 - The answer shows up as it is written and can be interrupted with **Parar** (Stop). Below it sit the passages that were read, each leading to its note.
 - For now, the llama-server that ships with the app uses only the processor. The version that uses the graphics card (Vulkan) comes later as an optional download.
 - New CI: a job builds llama-server, downloads the Minimum model and asks 50 questions about 25 sample notes inside a network namespace with no internet. It passes if the right note is cited in at least 80% of them, which also shows that nothing needed to leave the machine.
+- Review fixes: the app checks that whoever answers on the drawn port is its own llama-server (it must repeat a random name given at startup), not another program that took the port; locking the vault in the middle of an answer cuts the answer off at once; closing the window stops the question; a note edited after indexing is not quoted from its old text; a download that stops sending data gives up after 60 seconds instead of hanging; a link like `[1](https://…)` is not turned into a citation; a model that could not be deleted from disk stays chosen; and the model file is checked against its SHA-256 before it is loaded.
+- The three models are now pinned to a commit and a SHA-256, and CI checks the downloaded file. In the December 1, 2026 evaluation, the Minimum model cited the right note in 47 of 50 questions (94%).
+- llama-server is built with the processor instructions listed one by one (AVX2, FMA, F16C, BMI2), and the app warns before trying when the processor lacks them, instead of crashing with "illegal instruction".
 - Plan: phase 12 is added, replacing MUI with Material Web (the official Material 3 components), after this phase.
 
 ### v0.3.1: local voice

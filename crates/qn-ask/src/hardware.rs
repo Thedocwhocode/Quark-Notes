@@ -26,6 +26,27 @@ pub fn measure() -> Machine {
     }
 }
 
+/// The processor has the instructions the bundled llama-server was built
+/// for (see `scripts/stage-llama.sh`). On x86-64 that is AVX2 with FMA,
+/// F16C and BMI2; an older processor would stop the server with "illegal
+/// instruction" at the first answer, so the app refuses to start it and
+/// says why. ARM builds use the baseline every 64-bit ARM chip has.
+pub fn cpu_supported() -> bool {
+    #[cfg(target_arch = "x86_64")]
+    {
+        std::arch::is_x86_feature_detected!("sse4.2")
+            && std::arch::is_x86_feature_detected!("avx")
+            && std::arch::is_x86_feature_detected!("avx2")
+            && std::arch::is_x86_feature_detected!("fma")
+            && std::arch::is_x86_feature_detected!("f16c")
+            && std::arch::is_x86_feature_detected!("bmi2")
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        true
+    }
+}
+
 /// Threads for generation: all cores but one, so the window stays
 /// responsive, and at least one.
 pub fn threads(m: &Machine) -> usize {

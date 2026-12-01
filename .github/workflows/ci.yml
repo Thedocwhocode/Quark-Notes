@@ -167,7 +167,7 @@ jobs:
         id: rev
         run: |
           rev=$(grep -A10 'pub const MINIMO' crates/qn-ask/src/model.rs | grep -oP 'revision: "\K[^"]+')
-          # Before the first pin the revision is all zeros: fetch from main.
+          # Before the first pin the revision was all zeros: fetch from main.
           [[ "$rev" =~ ^0+$ ]] && rev=main
           echo "rev=$rev" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@v4
@@ -188,6 +188,11 @@ jobs:
           [ -s "$dir/Qwen3-1.7B-Q8_0.gguf" ] || curl -fsSL --retry 3 -o "$dir/Qwen3-1.7B-Q8_0.gguf" \
             "https://huggingface.co/Qwen/Qwen3-1.7B-GGUF/resolve/$REV/Qwen3-1.7B-Q8_0.gguf"
           (cd "$dir" && sha256sum *.gguf && wc -c *.gguf)
+          # Once pinned, the file must match the checksum the app checks.
+          sha=$(grep -A10 'pub const MINIMO' crates/qn-ask/src/model.rs | grep -oP 'sha256: "\K[^"]+')
+          if [[ ! "$sha" =~ ^0+$ ]]; then
+            echo "$sha  $dir/Qwen3-1.7B-Q8_0.gguf" | sha256sum -c -
+          fi
           echo "QN_ASK_MODEL=$dir/Qwen3-1.7B-Q8_0.gguf" >> "$GITHUB_ENV"
       - name: Server, token and streaming with the real model
         run: cargo test --locked --release -p qn-ask --features llm --test servidor -- --nocapture

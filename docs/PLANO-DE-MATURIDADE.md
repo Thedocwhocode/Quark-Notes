@@ -605,9 +605,11 @@ tag. O estado continua no React; o componente só desenha e avisa o que acontece
 
 **Estado do projeto (conferido em 1º de dezembro de 2026).** A versão atual é a 2.5.0,
 de julho de 2026, e o próprio README avisa que o projeto está em **modo de manutenção à
-espera de novos mantenedores** desde 2024. Ainda sai versão e correção, mas componentes
-novos do Material 3 Expressive não estão a caminho, e cartão, barra e gaveta de
-navegação e botões segmentados seguem em `labs` (podem mudar sem aviso).
+espera de novos mantenedores** desde 2024. Ainda sai versão e correção, e a própria
+2.5.0 trouxe as primeiras peças do Material 3 Expressive (botão, FAB, botão dividido,
+ícone, lista e menu expressivos), mas só em `labs`, junto com cartão e outros
+componentes que podem mudar sem aviso. Fora de `labs` nada do Expressive chegou, e
+não há data para chegar.
 
 ### O que muda no app
 

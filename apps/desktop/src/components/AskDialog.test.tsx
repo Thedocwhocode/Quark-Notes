@@ -19,6 +19,7 @@ const base: AskStatus = {
   cpus: 8,
   chosen: null,
   server_found: true,
+  cpu_ok: true,
   ready: false,
   starting: false,
   downloading: null,
@@ -43,12 +44,13 @@ function show(status: AskStatus, extra: Partial<Api> = {}, onOpenNote = vi.fn())
     },
     ...extra,
   } as unknown as Api;
-  render(
+  const view = (open: boolean) => (
     <ApiContext.Provider value={api}>
-      <AskDialog open onClose={() => {}} onOpenNote={onOpenNote} />
-    </ApiContext.Provider>,
+      <AskDialog open={open} onClose={() => {}} onOpenNote={onOpenNote} />
+    </ApiContext.Provider>
   );
-  return { api, emit: (e: AskEvent) => act(() => emit(e)) };
+  const { rerender } = render(view(true));
+  return { api, emit: (e: AskEvent) => act(() => emit(e)), close: () => rerender(view(false)) };
 }
 
 describe("ask dialog", () => {
@@ -120,6 +122,23 @@ describe("ask dialog", () => {
     await act(async () => fail("Pergunta cancelada."));
     await screen.findByRole("button", { name: "Perguntar" });
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("stops a running question when the dialog closes", async () => {
+    const askQuestion = vi.fn(() => new Promise<never>(() => {}));
+    const askCancel = vi.fn().mockResolvedValue(undefined);
+    const { close } = show(ready, { askQuestion, askCancel });
+    fireEvent.change(await screen.findByLabelText("Sua pergunta"), { target: { value: "senha?" } });
+    fireEvent.click(screen.getByRole("button", { name: "Perguntar" }));
+    await screen.findByRole("button", { name: "Parar" });
+    close();
+    await waitFor(() => expect(askCancel).toHaveBeenCalled());
+  });
+
+  it("says when the processor cannot run the model", async () => {
+    show({ ...ready, cpu_ok: false });
+    await screen.findByText(/não tem as instruções \(AVX2\)/);
+    expect((screen.getByRole("button", { name: "Perguntar" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("says when this installation has no server to run the model", async () => {

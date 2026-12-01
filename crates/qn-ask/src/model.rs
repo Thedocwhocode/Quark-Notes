@@ -49,9 +49,9 @@ pub const MINIMO: LlmModel = LlmModel {
     min_ram: 4 * GIB,
     file: RemoteFile {
         repo: "Qwen/Qwen3-1.7B-GGUF",
-        revision: "0000000000000000000000000000000000000000",
+        revision: "90862c4b9d2787eaed51d12237eafdfe7c5f6077",
         name: "Qwen3-1.7B-Q8_0.gguf",
-        sha256: "0000000000000000000000000000000000000000000000000000000000000000",
+        sha256: "061b54daade076b5d3362dac252678d17da8c68f07560be70818cace6590cb1a",
         bytes: 1_834_426_016,
     },
 };
@@ -63,9 +63,9 @@ pub const LEVE: LlmModel = LlmModel {
     min_ram: 8 * GIB,
     file: RemoteFile {
         repo: "Qwen/Qwen3-4B-GGUF",
-        revision: "0000000000000000000000000000000000000000",
+        revision: "bc640142c66e1fdd12af0bd68f40445458f3869b",
         name: "Qwen3-4B-Q4_K_M.gguf",
-        sha256: "0000000000000000000000000000000000000000000000000000000000000000",
+        sha256: "7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5",
         bytes: 2_497_280_256,
     },
 };
@@ -77,9 +77,9 @@ pub const COMPLETO: LlmModel = LlmModel {
     min_ram: 16 * GIB,
     file: RemoteFile {
         repo: "Qwen/Qwen3-8B-GGUF",
-        revision: "0000000000000000000000000000000000000000",
+        revision: "7c41481f57cb95916b40956ab2f0b139b296d974",
         name: "Qwen3-8B-Q4_K_M.gguf",
-        sha256: "0000000000000000000000000000000000000000000000000000000000000000",
+        sha256: "d98cdcbd03e17ce47681435b5150e34c1417f50b5c0019dd560e4882c5745785",
         bytes: 5_027_783_488,
     },
 };
@@ -179,6 +179,7 @@ pub fn download(
     }
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_connect(Some(std::time::Duration::from_secs(20)))
+        .timeout_recv_response(Some(STALL_LIMIT))
         .build()
         .into();
     let part = dir.join(format!("{}.part", file.name));
@@ -189,22 +190,30 @@ pub fn download(
         .get(&file.url())
         .call()
         .map_err(|e| AskError::Download(e.to_string()))?;
-    let mut body = resp.into_body().into_reader();
+    let body = resp.into_body().into_reader();
+    let chunks = read_in_background(body);
     let mut out = File::create(&part)?;
     let mut h = Sha256::new();
-    let mut buf = vec![0u8; 1 << 16];
     let mut done = 0u64;
+    let mut last_byte = std::time::Instant::now();
     loop {
         if !keep_going() {
             return Err(AskError::Cancelled);
         }
-        let n = body.read(&mut buf)?;
-        if n == 0 {
-            break;
-        }
-        h.update(&buf[..n]);
-        out.write_all(&buf[..n])?;
-        done += n as u64;
+        let chunk = match chunks.recv_timeout(std::time::Duration::from_millis(250)) {
+            Ok(chunk) => chunk?,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                if last_byte.elapsed() > STALL_LIMIT {
+                    return Err(AskError::Download("a conexão parou de mandar dados".into()));
+                }
+                continue;
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+        };
+        last_byte = std::time::Instant::now();
+        h.update(&chunk);
+        out.write_all(&chunk)?;
+        done += chunk.len() as u64;
         progress(done.min(file.bytes), file.bytes);
     }
     out.sync_all()?;
@@ -219,6 +228,41 @@ pub fn download(
     std::fs::rename(&part, &path)?;
     guard.disarm();
     Ok(())
+}
+
+/// How long a download may go without a byte (or without its headers)
+/// before it is given up: generous for a slow line, short enough that a
+/// dead connection does not hold the "baixando" state for good.
+#[cfg(feature = "baixar")]
+const STALL_LIMIT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Reads `body` on its own thread, so the download loop can notice Cancel
+/// (or a stalled connection) while a read is still blocked. The thread
+/// ends at the end of the body, on an error, or when nobody listens.
+#[cfg(feature = "baixar")]
+fn read_in_background(
+    mut body: impl Read + Send + 'static,
+) -> std::sync::mpsc::Receiver<std::io::Result<Vec<u8>>> {
+    let (tx, rx) = std::sync::mpsc::sync_channel(4);
+    std::thread::spawn(move || {
+        loop {
+            let mut buf = vec![0u8; 1 << 16];
+            match body.read(&mut buf) {
+                Ok(0) => return,
+                Ok(n) => {
+                    buf.truncate(n);
+                    if tx.send(Ok(buf)).is_err() {
+                        return;
+                    }
+                }
+                Err(e) => {
+                    let _ = tx.send(Err(e));
+                    return;
+                }
+            }
+        }
+    });
+    rx
 }
 
 /// Deletes a temporary download file when dropped, unless disarmed.
@@ -307,6 +351,26 @@ mod tests {
             f.verify(dir.path()),
             Err(AskError::Checksum { .. })
         ));
+    }
+
+    #[cfg(feature = "baixar")]
+    #[test]
+    fn a_stuck_read_does_not_hold_the_download_loop() {
+        struct Stuck;
+        impl Read for Stuck {
+            fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+                std::thread::sleep(std::time::Duration::from_secs(30));
+                Ok(0)
+            }
+        }
+        let rx = read_in_background(Stuck);
+        assert!(matches!(
+            rx.recv_timeout(std::time::Duration::from_millis(100)),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+        ));
+        let rx = read_in_background(&b"abc"[..]);
+        assert_eq!(rx.recv().unwrap().unwrap(), b"abc");
+        assert!(rx.recv().is_err());
     }
 
     #[cfg(feature = "baixar")]

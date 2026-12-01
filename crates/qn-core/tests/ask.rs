@@ -120,3 +120,27 @@ fn nothing_relevant_gives_no_passages() {
             .is_empty()
     );
 }
+
+#[test]
+fn an_edited_note_is_not_quoted_from_its_old_passages() {
+    let (_d, mut ws) = fresh();
+    let e = HashEmbedder::default();
+    let id = write(&mut ws, "Senha\nA senha do cofre antigo é girassol");
+    index_all(&mut ws, &e);
+    let n = ws.read_note(&id).unwrap().body.chars().count();
+    ws.edit_note(
+        &id,
+        &[TextEdit {
+            from: 0,
+            to: n,
+            insert: "Senha\nTrocada, agora está no papel".into(),
+        }],
+    )
+    .unwrap();
+    // Before the indexer runs again, the old passage must not come back.
+    let p = ask(&mut ws, &e, "girassol cofre antigo");
+    assert!(p.iter().all(|x| !x.text.contains("girassol")), "{p:?}");
+    index_all(&mut ws, &e);
+    let p = ask(&mut ws, &e, "papel");
+    assert!(p.iter().any(|x| x.text.contains("papel")));
+}
