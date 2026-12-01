@@ -96,7 +96,22 @@ pub fn new_token() -> Result<Zeroizing<String>> {
 impl LlamaServer {
     /// Starts the server and waits until the model is loaded.
     /// `keep_going` is asked while waiting; `false` stops the start.
-    pub fn start(cfg: &ServerConfig, keep_going: impl Fn() -> bool) -> Result<Self> {
+    pub fn start(cfg: &ServerConfig, keep_going: impl Fn() -> bool) -> Result<Arc<Self>> {
+        Self::start_with(cfg, keep_going, |spawn| spawn().map(Arc::new))
+    }
+
+    /// [`LlamaServer::start`], with each process created through `admit`.
+    /// `admit` gets the spawn to run and decides, in one step, whether it
+    /// still may (refusing with an error) and where the new process is
+    /// kept while it loads, so whoever ends the start can kill it there.
+    /// Run under the same lock as that ending, no process can come to
+    /// life after it: like a door that only opens while the guard holds
+    /// the key, and the guard writes down everyone who walks through.
+    pub fn start_with(
+        cfg: &ServerConfig,
+        keep_going: impl Fn() -> bool,
+        admit: impl Fn(&mut dyn FnMut() -> Result<Self>) -> Result<Arc<Self>>,
+    ) -> Result<Arc<Self>> {
         if !cfg.exe.is_file() {
             return Err(AskError::Server(format!(
                 "o servidor de modelo não está em {}",
@@ -106,7 +121,6 @@ impl LlamaServer {
         if !cfg.model.is_file() {
             return Err(AskError::NotInstalled);
         }
-        let token = new_token()?;
         let mut last = None;
         for _ in 0..PORT_TRIES {
             // Asked before each spawn too: a start cancelled while the
@@ -115,7 +129,11 @@ impl LlamaServer {
                 return Err(AskError::Cancelled);
             }
             let port = free_port()?;
-            let server = Self::spawn(cfg, port, token.clone(), new_token()?)?;
+            // A fresh password each try: a program that took the port we
+            // picked hears the one it was sent, and that one dies with
+            // the try.
+            let (token, name) = (new_token()?, new_token()?);
+            let server = admit(&mut || Self::spawn(cfg, port, token.clone(), name.clone()))?;
             match server.wait_ready(cfg.load_timeout, &keep_going) {
                 Ok(()) => return Ok(server),
                 Err(AskError::Server(why))
@@ -501,6 +519,63 @@ mod tests {
             LlamaServer::start(&cfg, || false),
             Err(AskError::Cancelled)
         ));
+    }
+
+    #[test]
+    fn a_start_refused_by_its_gate_spawns_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("srv");
+        let model = dir.path().join("m.gguf");
+        std::fs::write(&exe, b"").unwrap();
+        std::fs::write(&model, b"").unwrap();
+        let cfg = ServerConfig::new(exe, model, 1);
+        let r = LlamaServer::start_with(&cfg, || true, |_spawn| Err(AskError::Cancelled));
+        assert!(matches!(r, Err(AskError::Cancelled)));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_loading_server_kept_by_its_gate_can_be_killed_from_outside() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("srv");
+        let model = dir.path().join("m.gguf");
+        // Never answers: it stands for a model still loading.
+        std::fs::write(&exe, b"#!/bin/sh\nexec sleep 30\n").unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(&model, b"").unwrap();
+        let cfg = ServerConfig::new(exe, model, 1);
+        let kept: Arc<Mutex<Option<Arc<LlamaServer>>>> = Arc::default();
+        let killer = {
+            let kept = Arc::clone(&kept);
+            std::thread::spawn(move || {
+                let t = Instant::now();
+                while t.elapsed() < Duration::from_secs(10) {
+                    if let Some(s) = kept.lock().unwrap().as_ref() {
+                        s.stop();
+                        return;
+                    }
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+            })
+        };
+        let t = Instant::now();
+        let r = LlamaServer::start_with(
+            &cfg,
+            || true,
+            |spawn| {
+                let mut k = kept.lock().unwrap();
+                let s = Arc::new(spawn()?);
+                *k = Some(Arc::clone(&s));
+                Ok(s)
+            },
+        );
+        killer.join().unwrap();
+        assert!(
+            matches!(r, Err(AskError::Server(ref m)) if m.contains("parou")),
+            "{r:?}"
+        );
+        assert!(t.elapsed() < Duration::from_secs(10));
     }
 
     #[test]

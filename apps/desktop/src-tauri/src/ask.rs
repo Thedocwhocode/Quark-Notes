@@ -53,7 +53,7 @@ struct Settings {
 struct Engine {
     llm: RigLlm,
     // Dropped after `llm`: killing the server stops the process.
-    server: LlamaServer,
+    server: Arc<LlamaServer>,
 }
 
 #[derive(Default)]
@@ -63,6 +63,9 @@ pub struct AskState {
     /// For tests: a model that needs no server.
     stand_in: Option<Arc<dyn Llm>>,
     starting: bool,
+    /// The process of a start under way, kept here from the moment it is
+    /// created so a lock can kill it before it has finished loading.
+    launching: Option<Arc<LlamaServer>>,
     downloading: Option<(String, u64, u64)>,
     stop_download: Arc<AtomicBool>,
     asking: Option<Arc<AtomicBool>>,
@@ -108,6 +111,9 @@ impl AskState {
     fn retire_engine(&mut self) {
         if let Some(e) = self.engine.take() {
             e.server.stop();
+        }
+        if let Some(s) = self.launching.take() {
+            s.stop();
         }
         self.generation += 1;
     }
@@ -334,11 +340,20 @@ impl Backend {
         };
         let b = Arc::clone(self);
         std::thread::spawn(move || {
-            let result = model::download(
+            let result = model::download_with(
                 &m.file,
                 &b.llm_dir(),
                 |done, total| b.ask_state().downloading = Some((m.id.to_owned(), done, total)),
                 || !stop.load(Ordering::Relaxed),
+                // Cancel sets its flag under this same lock, so the file is
+                // either placed before the cancel or not at all.
+                |place| {
+                    let _st = b.ask_state();
+                    if stop.load(Ordering::Relaxed) {
+                        return Err(AskError::Cancelled);
+                    }
+                    place()
+                },
             );
             // The slot stays taken until the outcome is in, so a second
             // download cannot start, finish and be overruled by this one.
@@ -356,10 +371,12 @@ impl Backend {
         Ok(())
     }
 
+    /// Stops the download. Set under the state lock, which the download's
+    /// last step also takes: a cancel that lands before the file is in
+    /// place always wins.
     pub fn ask_cancel_download(&self) {
-        self.ask_state()
-            .stop_download
-            .store(true, Ordering::Relaxed);
+        let st = self.ask_state();
+        st.stop_download.store(true, Ordering::Relaxed);
     }
 
     /// Switches to a model that is already on disk. A running server with
@@ -477,6 +494,9 @@ impl Backend {
         let started = self.start_engine(generation, keep_going);
         let mut st = self.ask_state();
         st.starting = false;
+        // Ready or not, the start is over: the engine (if any) holds the
+        // process now, and a dropped one takes it down with it.
+        st.launching = None;
         let engine = started?;
         if st.session != session {
             return Err(ended());
@@ -519,9 +539,22 @@ impl Backend {
             );
         }
         let cfg = ServerConfig::new(exe, m.path(&dir), hardware::threads(&hardware::measure()));
-        let server = LlamaServer::start(&cfg, || {
-            keep_going() && self.ask_state().generation == generation
-        })
+        let server = LlamaServer::start_with(
+            &cfg,
+            || keep_going() && self.ask_state().generation == generation,
+            // The process is created and recorded under the lock the vault's
+            // lock also takes: either the lock comes first and nothing is
+            // created, or it finds the process recorded and kills it.
+            |spawn| {
+                let mut st = self.ask_state();
+                if st.generation != generation {
+                    return Err(AskError::Cancelled);
+                }
+                let s = Arc::new(spawn()?);
+                st.launching = Some(Arc::clone(&s));
+                Ok(s)
+            },
+        )
         .map_err(ask_error)?;
         let llm = RigLlm::connect(&server.base_url(), server.token()).map_err(ask_error)?;
         Ok(Arc::new(Engine { llm, server }))

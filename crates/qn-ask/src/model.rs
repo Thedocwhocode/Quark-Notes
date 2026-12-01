@@ -167,10 +167,33 @@ fn hex(b: &[u8]) -> String {
 pub fn download(
     file: &RemoteFile,
     dir: &Path,
-    mut progress: impl FnMut(u64, u64),
+    progress: impl FnMut(u64, u64),
     keep_going: impl Fn() -> bool,
 ) -> Result<()> {
-    use std::io::Write;
+    download_with(file, dir, progress, &keep_going, |place| {
+        if keep_going() {
+            place()
+        } else {
+            Err(AskError::Cancelled)
+        }
+    })
+}
+
+/// [`download`], with the last step (putting the checked file in place)
+/// run through `commit`. `commit` gets that step and decides whether it
+/// still may run, so a caller that cancels under its own lock can make
+/// the two exclude each other: either the cancel comes first and nothing
+/// is placed, or the file is in place and the download has finished.
+/// Like a cashier who either rings up the sale or hears "stop" first,
+/// never both.
+#[cfg(feature = "baixar")]
+pub fn download_with(
+    file: &RemoteFile,
+    dir: &Path,
+    mut progress: impl FnMut(u64, u64),
+    keep_going: impl Fn() -> bool,
+    commit: impl FnOnce(&mut dyn FnMut() -> Result<()>) -> Result<()>,
+) -> Result<()> {
     std::fs::create_dir_all(dir)?;
     let path = dir.join(file.name);
     if file.is_installed(dir) && sha256_file(&path)? == file.sha256 {
@@ -195,7 +218,32 @@ pub fn download(
         .call()
         .map_err(|e| AskError::Download(e.to_string()))?;
     let body = resp.into_body().into_reader();
-    let chunks = read_in_background(body);
+    receive(
+        read_in_background(body),
+        file,
+        dir,
+        guard,
+        progress,
+        keep_going,
+        commit,
+    )
+}
+
+/// Writes what arrives on `chunks` to the partial file, checks it, and
+/// places it through `commit`.
+#[cfg(feature = "baixar")]
+fn receive(
+    chunks: std::sync::mpsc::Receiver<std::io::Result<Vec<u8>>>,
+    file: &RemoteFile,
+    dir: &Path,
+    guard: PartGuard,
+    mut progress: impl FnMut(u64, u64),
+    keep_going: impl Fn() -> bool,
+    commit: impl FnOnce(&mut dyn FnMut() -> Result<()>) -> Result<()>,
+) -> Result<()> {
+    use std::io::Write;
+    let path = dir.join(file.name);
+    let part = dir.join(format!("{}.part", file.name));
     let mut out = File::create(&part)?;
     let mut h = Sha256::new();
     let mut done = 0u64;
@@ -236,7 +284,9 @@ pub fn download(
             got,
         });
     }
-    std::fs::rename(&part, &path)?;
+    // A cancel during the sync above still wins: `commit` asks again,
+    // and only its yes puts the file in place.
+    commit(&mut || std::fs::rename(&part, &path).map_err(AskError::from))?;
     guard.disarm();
     Ok(())
 }
@@ -383,6 +433,53 @@ mod tests {
         let rx = read_in_background(&b"abc"[..]);
         assert_eq!(rx.recv().unwrap().unwrap(), b"abc");
         assert!(rx.recv().is_err());
+    }
+
+    #[cfg(feature = "baixar")]
+    fn abc() -> RemoteFile {
+        RemoteFile {
+            repo: "r",
+            revision: "x",
+            name: "a.gguf",
+            // sha256("abc")
+            sha256: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+            bytes: 3,
+        }
+    }
+
+    #[cfg(feature = "baixar")]
+    #[test]
+    fn a_cancel_that_wins_at_the_last_step_places_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let f = abc();
+        let guard = PartGuard(Some(dir.path().join("a.gguf.part")));
+        let r = receive(
+            read_in_background(&b"abc"[..]),
+            &f,
+            dir.path(),
+            guard,
+            |_, _| {},
+            || true,
+            // The cancel came during the sync: the step is refused.
+            |_place| Err(AskError::Cancelled),
+        );
+        assert!(matches!(r, Err(AskError::Cancelled)));
+        assert!(!dir.path().join("a.gguf").exists());
+        assert!(!dir.path().join("a.gguf.part").exists());
+
+        let guard = PartGuard(Some(dir.path().join("a.gguf.part")));
+        receive(
+            read_in_background(&b"abc"[..]),
+            &f,
+            dir.path(),
+            guard,
+            |_, _| {},
+            || true,
+            |place| place(),
+        )
+        .unwrap();
+        f.verify(dir.path()).unwrap();
+        assert!(!dir.path().join("a.gguf.part").exists());
     }
 
     #[cfg(feature = "baixar")]
