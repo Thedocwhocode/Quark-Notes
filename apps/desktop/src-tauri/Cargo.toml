@@ -28,6 +28,7 @@ qn-core.workspace = true
 qn-semantic = { path = "../../../crates/qn-semantic", features = ["modelo", "baixar"] }
 qn-voice = { path = "../../../crates/qn-voice", features = ["whisper", "baixar", "arquivos"] }
 cpal = { version = "=0.18.2", optional = true }
+qn-ask = { path = "../../../crates/qn-ask", features = ["llm", "baixar"] }
 qn-engine-client = { path = "../../../crates/qn-engine-client" }
 qn-sync-client = { path = "../../../crates/qn-sync-client" }
 tokio = { version = "1.54.1", features = ["rt"] }

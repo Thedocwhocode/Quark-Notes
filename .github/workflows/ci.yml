@@ -131,6 +131,79 @@ jobs:
       - name: Transcription with the real model
         run: cargo test --locked --release -p qn-voice --features whisper,arquivos --test whisper_real -- --ignored --nocapture --test-threads=1
 
+  # "Pergunte às notas" with a real model: llama-server built from the
+  # pinned llama.cpp commit, Qwen3-1.7B (Apache-2.0) from the pinned
+  # commit, the server's token checked, then 50 questions over 25 notes
+  # answered inside a network namespace that has only loopback, so a pass
+  # also shows that nothing needed to leave the machine. The step that
+  # fetches the model prints the commit and SHA-256 of all three models,
+  # which is where the values pinned in crates/qn-ask/src/model.rs come from.
+  perguntas:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ggml-portable
+      - name: Pinned llama.cpp
+        id: llama
+        run: echo "commit=$(grep -oP 'LLAMA_COMMIT="\K[^"]+' scripts/stage-llama.sh)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        with:
+          path: apps/desktop/src-tauri/binaries/llama-server-*
+          key: llama-server-${{ steps.llama.outputs.commit }}-cpu-${{ hashFiles('scripts/stage-llama.sh') }}
+      - name: llama-server
+        run: |
+          if ! ls apps/desktop/src-tauri/binaries/llama-server-* >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y ninja-build
+            ./scripts/stage-llama.sh
+          fi
+          exe=$(ls "$PWD"/apps/desktop/src-tauri/binaries/llama-server-*)
+          "$exe" --version 2>&1 | head -3
+          echo "QN_LLAMA_SERVER=$exe" >> "$GITHUB_ENV"
+      - name: Pinned revisions
+        id: rev
+        run: |
+          rev=$(grep -A10 'pub const MINIMO' crates/qn-ask/src/model.rs | grep -oP 'revision: "\K[^"]+')
+          # Before the first pin the revision was all zeros: fetch from main.
+          [[ "$rev" =~ ^0+$ ]] && rev=main
+          echo "rev=$rev" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/qn-perguntas
+          key: qn-perguntas-${{ steps.rev.outputs.rev }}
+      - name: Model file
+        env:
+          REV: ${{ steps.rev.outputs.rev }}
+        run: |
+          for f in Qwen3-1.7B-GGUF/Qwen3-1.7B-Q8_0.gguf Qwen3-4B-GGUF/Qwen3-4B-Q4_K_M.gguf Qwen3-8B-GGUF/Qwen3-8B-Q4_K_M.gguf; do
+            echo "== $f"
+            curl -fsSI --retry 3 "https://huggingface.co/Qwen/${f%%/*}/resolve/main/${f#*/}" \
+              | grep -iE '^(x-repo-commit|x-linked-etag|x-linked-size):' || true
+          done
+          dir="$HOME/.cache/qn-perguntas/$REV"
+          mkdir -p "$dir"
+          [ -s "$dir/Qwen3-1.7B-Q8_0.gguf" ] || curl -fsSL --retry 3 -o "$dir/Qwen3-1.7B-Q8_0.gguf" \
+            "https://huggingface.co/Qwen/Qwen3-1.7B-GGUF/resolve/$REV/Qwen3-1.7B-Q8_0.gguf"
+          (cd "$dir" && sha256sum *.gguf && wc -c *.gguf)
+          # Once pinned, the file must match the checksum the app checks.
+          sha=$(grep -A10 'pub const MINIMO' crates/qn-ask/src/model.rs | grep -oP 'sha256: "\K[^"]+')
+          if [[ ! "$sha" =~ ^0+$ ]]; then
+            echo "$sha  $dir/Qwen3-1.7B-Q8_0.gguf" | sha256sum -c -
+          fi
+          echo "QN_ASK_MODEL=$dir/Qwen3-1.7B-Q8_0.gguf" >> "$GITHUB_ENV"
+      - name: Server, token and streaming with the real model
+        run: cargo test --locked --release -p qn-ask --features llm --test servidor -- --nocapture
+      - name: 50 questions with no network
+        run: |
+          exe=$(cargo test --locked --release -p qn-ask --features llm --test avaliacao --no-run --message-format=json \
+            | jq -r 'select(.reason == "compiler-artifact" and .target.name == "avaliacao" and .executable != null) | .executable')
+          sudo unshare --net env QN_AVALIACAO=1 QN_SEM_REDE=1 \
+            QN_LLAMA_SERVER="$QN_LLAMA_SERVER" QN_ASK_MODEL="$QN_ASK_MODEL" \
+            sh -c 'ip link set lo up && exec "$0" --nocapture --test-threads=1' "$exe"
+
   # The sync server's storage, tested against a real database: stock
   # Postgres 18 and pgrust (a Postgres 18 rewrite in Rust, still in beta).
   sync-db:

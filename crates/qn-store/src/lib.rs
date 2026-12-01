@@ -920,6 +920,18 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// Notes whose stored passages no longer match their text (edited
+    /// since, or indexed by another model): their passages must not be
+    /// read as if they were current.
+    pub fn semantic_stale(&self, model: &str) -> Result<Vec<String>> {
+        let mut st = self.conn.prepare(
+            "SELECT note_id FROM note_semantic
+             WHERE indexed_hash IS NULL OR model IS NOT ?1 OR indexed_hash <> text_hash",
+        )?;
+        let rows = st.query_map([model], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// The indexed (title, body) of each note, in one pass over the index.
     pub fn indexed_texts(&self, ids: &[String]) -> Result<Vec<(String, String, String)>> {
         if ids.is_empty() {

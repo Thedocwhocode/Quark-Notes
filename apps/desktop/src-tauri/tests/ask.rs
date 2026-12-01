@@ -1,0 +1,374 @@
+//! "Pergunte às notas" through the window's commands, with a scripted
+//! model in place of llama-server and the hashing stand-in for meaning.
+
+use std::sync::{Arc, Mutex};
+
+use qn_ask::ScriptedLlm;
+use qn_core::KdfParams;
+use qn_engine_client::EngineClient;
+use qn_semantic::HashEmbedder;
+use quark_notes_desktop::ask::AskEvent;
+use quark_notes_desktop::backend::{Backend, engine_path};
+
+const PW: &str = "pão de queijo às três da tarde";
+
+fn backend(dir: &std::path::Path) -> Arc<Backend> {
+    let b = Arc::new(Backend::new(
+        dir.join("vault"),
+        EngineClient::new(engine_path()),
+        KdfParams::insecure_fast(),
+    ));
+    b.set_models_dir(dir.join("modelos"));
+    b.create(PW).unwrap();
+    b
+}
+
+#[test]
+fn the_answer_streams_and_cites_the_note_it_came_from() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    let cardio = b.create_note(None, "doc").unwrap();
+    b.set_note_text(&cardio.id, "Consulta\nVoltar ao cardiologista em março")
+        .unwrap();
+    let cake = b.create_note(None, "doc").unwrap();
+    b.set_note_text(&cake.id, "Bolo\nReceita de bolo de cenoura")
+        .unwrap();
+    b.use_embedder(Arc::new(HashEmbedder::default()));
+    while b.index_step().unwrap() > 0 {}
+
+    // Nothing chosen and no stand-in: the dialog offers the models.
+    let st = b.ask_status().unwrap();
+    assert_eq!(st.models.len(), 3);
+    assert!(st.models.iter().all(|m| !m.installed));
+    assert!(st.chosen.is_none() && !st.ready);
+    assert!(st.models.iter().any(|m| m.id == st.recommended));
+    assert!(b.ask_choose("qwen3-1.7b-q8_0").is_err(), "not downloaded");
+
+    let llm = ScriptedLlm::new("Você volta ao cardiologista em março [1].");
+    let seen = Arc::clone(&llm.seen);
+    b.use_llm(Arc::new(llm));
+    let heard = Arc::new(Mutex::new(String::new()));
+    let sources = Arc::new(Mutex::new(Vec::new()));
+    let (h, s) = (Arc::clone(&heard), Arc::clone(&sources));
+    b.set_ask_notifier(move |e| match e {
+        AskEvent::Texto { texto } => h.lock().unwrap().push_str(&texto),
+        AskEvent::Fontes { fontes } => {
+            // Before any text, so the window can link [1] as it appears.
+            assert!(h.lock().unwrap().is_empty());
+            *s.lock().unwrap() = fontes;
+        }
+        _ => {}
+    });
+
+    let a = b.ask_question("quando volto ao cardiologista?").unwrap();
+    assert_eq!(a.cited_notes(), vec![cardio.id.as_str()]);
+    assert_eq!(*heard.lock().unwrap(), a.text);
+    assert_eq!(*sources.lock().unwrap(), a.sources);
+    assert!(!a.not_found);
+    let (_, user) = seen.lock().unwrap().clone().unwrap();
+    assert!(user.contains("Voltar ao cardiologista em março"));
+    assert!(user.contains("quando volto ao cardiologista?"));
+
+    assert!(b.ask_question("   ").is_err());
+
+    // Locked: no passages, no answer.
+    b.lock();
+    assert!(b.ask_question("cardiologista").is_err());
+}
+
+#[test]
+fn trashed_notes_are_never_handed_to_the_model() {
+    // Without the meaning model only words count, and the only note with
+    // them is in the trash: the answer is "not in your notes" and the
+    // model is never woken.
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    let gone = b.create_note(None, "doc").unwrap();
+    b.set_note_text(&gone.id, "Senha\nA senha do cofre antigo é girassol")
+        .unwrap();
+    b.trash_note(&gone.id).unwrap();
+    let llm = ScriptedLlm::new("girassol [1]");
+    let seen = Arc::clone(&llm.seen);
+    b.use_llm(Arc::new(llm));
+    let a = b.ask_question("senha do cofre antigo").unwrap();
+    assert!(a.not_found);
+    assert!(seen.lock().unwrap().is_none());
+}
+
+/// A model that writes one piece, then has the vault locked under it, then
+/// tries to write another.
+struct LockedMidway {
+    backend: Mutex<Option<Arc<Backend>>>,
+}
+
+impl qn_ask::Llm for LockedMidway {
+    fn complete(
+        &self,
+        _system: &str,
+        _user: &str,
+        sink: &mut dyn FnMut(&str) -> std::ops::ControlFlow<()>,
+        _keep_going: &dyn Fn() -> bool,
+    ) -> qn_ask::Result<()> {
+        if sink("Antes do cofre trancar ").is_break() {
+            return Err(qn_ask::AskError::Cancelled);
+        }
+        let b = self.backend.lock().unwrap().take().unwrap();
+        b.lock();
+        if sink("e depois [1].").is_break() {
+            return Err(qn_ask::AskError::Cancelled);
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn locking_cuts_off_an_answer_in_the_middle() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    let n = b.create_note(None, "doc").unwrap();
+    b.set_note_text(&n.id, "Consulta\nVoltar ao cardiologista em março")
+        .unwrap();
+    let llm = Arc::new(LockedMidway {
+        backend: Mutex::new(Some(Arc::clone(&b))),
+    });
+    b.use_llm(llm);
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let h = Arc::clone(&heard);
+    b.set_ask_notifier(move |e| h.lock().unwrap().push(e));
+
+    assert!(b.ask_question("cardiologista").is_err());
+    let heard = heard.lock().unwrap();
+    assert!(
+        !heard
+            .iter()
+            .any(|e| matches!(e, AskEvent::Texto { texto } if texto.contains("depois"))),
+        "nothing reaches the window after the lock: {heard:?}"
+    );
+    assert!(b.ask_prepare().is_err(), "no server starts while locked");
+}
+
+#[test]
+fn a_model_file_that_cannot_be_deleted_stays_chosen() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    let models = tmp.path().join("modelos");
+    std::fs::create_dir_all(models.join("llm/Qwen3-1.7B-Q8_0.gguf")).unwrap();
+    std::fs::write(
+        models.join("perguntas.json"),
+        br#"{"model":"qwen3-1.7b-q8_0"}"#,
+    )
+    .unwrap();
+    // A folder that is not empty where the file is set aside: clearing
+    // the way fails, so nothing moves and nothing is unchosen.
+    let aside = models.join("llm/Qwen3-1.7B-Q8_0.gguf.apagando");
+    std::fs::create_dir_all(aside.join("dentro")).unwrap();
+    assert!(b.ask_remove("qwen3-1.7b-q8_0").is_err());
+    assert_eq!(
+        b.ask_status().unwrap().chosen.as_deref(),
+        Some("qwen3-1.7b-q8_0")
+    );
+    assert!(models.join("llm/Qwen3-1.7B-Q8_0.gguf").exists());
+    std::fs::remove_dir_all(&aside).unwrap();
+    std::fs::remove_dir(models.join("llm/Qwen3-1.7B-Q8_0.gguf")).unwrap();
+    b.ask_remove("qwen3-1.7b-q8_0").unwrap();
+    assert!(b.ask_status().unwrap().chosen.is_none());
+    let saved = std::fs::read_to_string(models.join("perguntas.json")).unwrap();
+    assert!(!saved.contains("qwen3"));
+}
+
+#[test]
+fn a_choice_that_cannot_be_saved_keeps_the_model_and_the_choice() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    let models = tmp.path().join("modelos");
+    let file = models.join("llm/Qwen3-1.7B-Q8_0.gguf");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, b"modelo").unwrap();
+    std::fs::write(
+        models.join("perguntas.json"),
+        br#"{"model":"qwen3-1.7b-q8_0"}"#,
+    )
+    .unwrap();
+    // A folder where the settings are written first: saving fails after
+    // the model was already set aside.
+    std::fs::create_dir_all(models.join("perguntas.json.tmp/dentro")).unwrap();
+    assert!(b.ask_remove("qwen3-1.7b-q8_0").is_err());
+    assert_eq!(
+        std::fs::read(&file).unwrap(),
+        b"modelo",
+        "the file came back"
+    );
+    assert!(!models.join("llm/Qwen3-1.7B-Q8_0.gguf.apagando").exists());
+    assert_eq!(
+        b.ask_status().unwrap().chosen.as_deref(),
+        Some("qwen3-1.7b-q8_0")
+    );
+    let saved = std::fs::read_to_string(models.join("perguntas.json")).unwrap();
+    assert!(saved.contains("qwen3-1.7b-q8_0"));
+
+    std::fs::remove_dir_all(models.join("perguntas.json.tmp")).unwrap();
+    b.ask_remove("qwen3-1.7b-q8_0").unwrap();
+    assert!(!file.exists());
+    assert!(!models.join("llm/Qwen3-1.7B-Q8_0.gguf.apagando").exists());
+    assert!(b.ask_status().unwrap().chosen.is_none());
+}
+
+#[test]
+fn a_removal_cut_short_puts_the_model_back() {
+    // The app closed after setting the model aside and before saving the
+    // empty choice: the saved choice still names the model.
+    let tmp = tempfile::tempdir().unwrap();
+    let models = tmp.path().join("modelos");
+    let file = models.join("llm/Qwen3-1.7B-Q8_0.gguf");
+    let aside = models.join("llm/Qwen3-1.7B-Q8_0.gguf.apagando");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&aside, b"modelo").unwrap();
+    std::fs::write(
+        models.join("perguntas.json"),
+        br#"{"model":"qwen3-1.7b-q8_0"}"#,
+    )
+    .unwrap();
+    // On the next run the first read of the choice puts it back.
+    let b = backend(tmp.path());
+    assert_eq!(
+        b.ask_status().unwrap().chosen.as_deref(),
+        Some("qwen3-1.7b-q8_0")
+    );
+    assert_eq!(std::fs::read(&file).unwrap(), b"modelo");
+    assert!(!aside.exists());
+    // And removing it again deletes it for good.
+    b.ask_remove("qwen3-1.7b-q8_0").unwrap();
+    assert!(!file.exists() && !aside.exists());
+    assert!(b.ask_status().unwrap().chosen.is_none());
+
+    // A model downloaded again while a stale copy sat aside: the stale
+    // copy goes, the new file stays.
+    std::fs::write(&file, b"novo").unwrap();
+    std::fs::write(&aside, b"velho").unwrap();
+    let b = backend(&tmp.path().join("outra"));
+    b.set_models_dir(models.clone());
+    let _ = b.ask_status().unwrap();
+    assert_eq!(std::fs::read(&file).unwrap(), b"novo");
+    assert!(!aside.exists());
+}
+
+#[test]
+fn a_set_aside_model_that_cannot_be_dealt_with_is_reported_and_retried() {
+    // A model downloaded again while a stale copy sat aside, but the stale
+    // copy cannot be deleted yet (here: a non-empty directory in its place).
+    let tmp = tempfile::tempdir().unwrap();
+    let models = tmp.path().join("modelos");
+    let file = models.join("llm/Qwen3-1.7B-Q8_0.gguf");
+    let aside = models.join("llm/Qwen3-1.7B-Q8_0.gguf.apagando");
+    std::fs::create_dir_all(aside.join("preso")).unwrap();
+    std::fs::write(&file, b"novo").unwrap();
+    let b = backend(tmp.path());
+    // The window is told, and the choice is still read.
+    let st = b.ask_status().unwrap();
+    assert!(
+        st.error
+            .as_deref()
+            .is_some_and(|e| e.contains("fora do lugar"))
+    );
+    assert!(aside.exists());
+    // Once the fault clears, the next read tries again and heals it.
+    std::fs::remove_dir_all(&aside).unwrap();
+    std::fs::write(&aside, b"velho").unwrap();
+    let st = b.ask_status().unwrap();
+    assert!(st.error.is_none());
+    assert!(!aside.exists());
+    assert_eq!(std::fs::read(&file).unwrap(), b"novo");
+}
+
+#[test]
+fn a_folder_that_cannot_be_looked_into_is_not_taken_for_an_empty_one() {
+    // The first read cannot look inside the models folder (here: a plain
+    // file stands where the folder should be, so looking fails with
+    // something other than "not found").
+    let tmp = tempfile::tempdir().unwrap();
+    let models = tmp.path().join("modelos");
+    let llm = models.join("llm");
+    std::fs::create_dir_all(&models).unwrap();
+    std::fs::write(&llm, b"").unwrap();
+    std::fs::write(
+        models.join("perguntas.json"),
+        br#"{"model":"qwen3-1.7b-q8_0"}"#,
+    )
+    .unwrap();
+    let b = backend(tmp.path());
+    let st = b.ask_status().unwrap();
+    assert!(
+        st.error
+            .as_deref()
+            .is_some_and(|e| e.contains("fora do lugar"))
+    );
+    // Once the folder can be read, the next read finds the model set aside
+    // and puts it back.
+    std::fs::remove_file(&llm).unwrap();
+    std::fs::create_dir_all(&llm).unwrap();
+    std::fs::write(llm.join("Qwen3-1.7B-Q8_0.gguf.apagando"), b"modelo").unwrap();
+    let st = b.ask_status().unwrap();
+    assert!(st.error.is_none());
+    assert_eq!(st.chosen.as_deref(), Some("qwen3-1.7b-q8_0"));
+    assert_eq!(
+        std::fs::read(llm.join("Qwen3-1.7B-Q8_0.gguf")).unwrap(),
+        b"modelo"
+    );
+}
+
+#[test]
+fn choices_made_at_once_end_on_the_same_model_on_disk_and_in_memory() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    let llm = tmp.path().join("modelos/llm");
+    std::fs::create_dir_all(&llm).unwrap();
+    // Sparse files of the right size count as downloaded.
+    for (name, len) in [
+        ("Qwen3-1.7B-Q8_0.gguf", 1_834_426_016u64),
+        ("Qwen3-4B-Q4_K_M.gguf", 2_497_280_256),
+    ] {
+        std::fs::File::create(llm.join(name))
+            .unwrap()
+            .set_len(len)
+            .unwrap();
+    }
+    let ids = ["qwen3-1.7b-q8_0", "qwen3-4b-q4_k_m"];
+    let threads: Vec<_> = (0..8)
+        .map(|i| {
+            let b = Arc::clone(&b);
+            std::thread::spawn(move || {
+                for _ in 0..25 {
+                    b.ask_choose(ids[i % 2]).unwrap();
+                }
+            })
+        })
+        .collect();
+    for t in threads {
+        t.join().unwrap();
+    }
+    let chosen = b.ask_status().unwrap().chosen.unwrap();
+    let saved = std::fs::read_to_string(tmp.path().join("modelos/perguntas.json")).unwrap();
+    assert!(saved.contains(&chosen), "{saved} vs {chosen}");
+}
+
+#[test]
+fn a_model_file_that_does_not_match_its_checksum_is_refused_at_every_start() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    let n = b.create_note(None, "doc").unwrap();
+    b.set_note_text(&n.id, "Consulta\nVoltar ao cardiologista em março")
+        .unwrap();
+    let llm = tmp.path().join("modelos/llm");
+    std::fs::create_dir_all(&llm).unwrap();
+    // The right size, so it counts as downloaded; zeros, so it is not the
+    // file the checksum names.
+    std::fs::File::create(llm.join("Qwen3-1.7B-Q8_0.gguf"))
+        .unwrap()
+        .set_len(1_834_426_016)
+        .unwrap();
+    b.ask_choose("qwen3-1.7b-q8_0").unwrap();
+    for _ in 0..2 {
+        let e = b.ask_question("cardiologista").unwrap_err();
+        assert!(e.contains("não confere"), "{e}");
+    }
+}

@@ -145,6 +145,7 @@ pub struct Backend {
     pub(crate) sync: Mutex<crate::sync::SyncState>,
     pub(crate) semantic: Mutex<crate::semantic::SemanticState>,
     pub(crate) voice: Mutex<crate::voice::VoiceState>,
+    pub(crate) ask: Mutex<crate::ask::AskState>,
 }
 
 impl Backend {
@@ -157,6 +158,7 @@ impl Backend {
             sync: Mutex::new(Default::default()),
             semantic: Mutex::new(Default::default()),
             voice: Mutex::new(Default::default()),
+            ask: Mutex::new(Default::default()),
         }
     }
 
@@ -229,7 +231,13 @@ impl Backend {
     /// Stops sync and drops the workspace, which wipes its keys from memory.
     pub fn lock(&self) {
         self.stop_client();
-        *self.lock_ws() = None;
+        let mut ws = self.lock_ws();
+        // The model's memory may still hold passages of the notes. Ended
+        // under the vault's lock: a question reads its passages under it
+        // too, so it either finished reading before this (and is cut off
+        // now) or finds the vault closed.
+        self.ask_end_session();
+        *ws = None;
     }
 
     pub fn change_password(&self, current_password: &str, new_password: &str) -> CmdResult<()> {

@@ -1,0 +1,845 @@
+//! "Pergunte às notas" for the window: the model's download and choice,
+//! the local llama-server's lifecycle, and the question itself, streamed
+//! to the window as it is written. Like the rest of the backend it has no
+//! Tauri types.
+//!
+//! The server is a tenant that moves in only when needed: it starts with
+//! the first question (or when the dialog opens, to save the wait), stays
+//! while questions keep coming, and leaves after [`IDLE`] without one, or
+//! at once when the vault is locked, taking with it whatever passages it
+//! still held in memory.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use qn_ask::model::{self, LlmModel, MODELS};
+use qn_ask::sidecar::{LlamaServer, ServerConfig};
+use qn_ask::{Answer, AskError, Llm, RigLlm, Source, hardware};
+use qn_core::QueryVector;
+use serde::{Deserialize, Serialize};
+
+use crate::backend::{Backend, CmdResult, user_error};
+
+const SETTINGS_FILE: &str = "perguntas.json";
+/// How long the server stays without a question.
+pub const IDLE: Duration = Duration::from_secs(10 * 60);
+
+pub type AskNotifier = Arc<dyn Fn(AskEvent) + Send + Sync>;
+
+/// What the window hears while a question is answered.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "tipo", rename_all = "snake_case")]
+pub enum AskEvent {
+    /// The model is being loaded into memory (the first question waits).
+    Carregando,
+    /// The model is loaded.
+    Pronto,
+    /// The passages the answer may cite, numbered as `[n]` will be,
+    /// before the first piece of text.
+    Fontes { fontes: Vec<Source> },
+    /// A piece of the answer.
+    Texto { texto: String },
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+struct Settings {
+    model: Option<String>,
+}
+
+/// The running server and the client that talks to it, kept together so
+/// the server lives exactly as long as someone can still ask it.
+struct Engine {
+    llm: RigLlm,
+    // Dropped after `llm`: killing the server stops the process.
+    server: Arc<LlamaServer>,
+}
+
+#[derive(Default)]
+pub struct AskState {
+    settings: Option<Settings>,
+    engine: Option<Arc<Engine>>,
+    /// For tests: a model that needs no server.
+    stand_in: Option<Arc<dyn Llm>>,
+    starting: bool,
+    /// The process of a start under way, kept here from the moment it is
+    /// created so a lock can kill it before it has finished loading.
+    launching: Option<Arc<LlamaServer>>,
+    downloading: Option<(String, u64, u64)>,
+    stop_download: Arc<AtomicBool>,
+    asking: Option<Arc<AtomicBool>>,
+    last_used: Option<Instant>,
+    error: Option<String>,
+    /// A model set aside by a removal cut short could not be put back (or
+    /// its stale copy deleted). Every read of the choice tries again until
+    /// it works, so a fault that clears later heals without a restart.
+    set_aside_stuck: bool,
+    /// Bumped when the server must go (lock, removal, new choice), so a
+    /// start that finishes late is thrown away.
+    generation: u64,
+    /// Bumped when the vault locks. A question belongs to the session it
+    /// started in: once that ends it may no longer read passages, start a
+    /// server, or show the window anything.
+    session: u64,
+    reaper: bool,
+    notifier: Option<AskNotifier>,
+}
+
+/// What the window gets back when an answer ends: which sources the text
+/// cites, and nothing from the notes. The text and the passages already
+/// came as [`AskEvent`]s, each shown only while the vault session lasted;
+/// this reply crosses to the window after [`Backend::ask_question`] has
+/// returned, when a lock can no longer hold it back.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct AskOutcome {
+    pub cited: Vec<usize>,
+    pub not_found: bool,
+}
+
+impl From<&Answer> for AskOutcome {
+    fn from(a: &Answer) -> Self {
+        Self {
+            cited: a.cited.clone(),
+            not_found: a.not_found,
+        }
+    }
+}
+
+impl AskState {
+    /// Lets the server go now: its process is killed here, not when the
+    /// last answer still holding the engine lets go of it, and a start
+    /// under way is thrown away (its `generation` no longer matches). Like
+    /// switching off the stove rather than waiting for the last pot to be
+    /// taken off it.
+    fn retire_engine(&mut self) {
+        if let Some(e) = self.engine.take() {
+            e.server.stop();
+        }
+        if let Some(s) = self.launching.take() {
+            s.stop();
+        }
+        self.generation += 1;
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct AskModelInfo {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub note: &'static str,
+    pub bytes: u64,
+    pub min_ram: u64,
+    pub installed: bool,
+}
+
+/// What the "Pergunte às notas" dialog shows.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct AskStatus {
+    pub models: Vec<AskModelInfo>,
+    /// The model this computer's memory suits best.
+    pub recommended: &'static str,
+    pub ram: u64,
+    pub cpus: usize,
+    pub chosen: Option<String>,
+    /// This build found its llama-server.
+    pub server_found: bool,
+    /// The processor runs the bundled llama-server.
+    pub cpu_ok: bool,
+    /// The model is loaded and answering.
+    pub ready: bool,
+    pub starting: bool,
+    pub downloading: Option<(String, u64, u64)>,
+    pub asking: bool,
+    pub error: Option<String>,
+}
+
+fn find(id: &str) -> CmdResult<&'static LlmModel> {
+    model::find(id).ok_or_else(|| format!("Modelo desconhecido: {id}"))
+}
+
+fn ask_error(e: AskError) -> String {
+    match e {
+        AskError::Cancelled => "Pergunta cancelada.".into(),
+        AskError::NotInstalled => "O modelo ainda não foi baixado.".into(),
+        AskError::Server(m) => format!("O modelo local não respondeu: {m}"),
+        AskError::Llm(m) => format!("O modelo local falhou ao responder: {m}"),
+        AskError::Checksum { .. } => "O arquivo do modelo não confere com o original. \
+            Apague o modelo e baixe de novo."
+            .into(),
+        other => other.to_string(),
+    }
+}
+
+/// Where the llama-server sidecar is: beside the app (where the bundle
+/// installs it), and in development also `QN_LLAMA_SERVER` or the file
+/// `scripts/stage-llama.sh` leaves in `binaries/`.
+pub fn llama_server_path() -> Option<PathBuf> {
+    let exe = if cfg!(windows) {
+        "llama-server.exe"
+    } else {
+        "llama-server"
+    };
+    // Only used to find the folder the bundle installed the app in, as
+    // for the engine sidecar (see `backend::engine_path`).
+    // nosemgrep: rust.lang.security.current-exe.current-exe
+    let beside = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.join(exe)))
+        .filter(|p| p.is_file());
+    if beside.is_some() || !cfg!(debug_assertions) {
+        return beside;
+    }
+    if let Some(p) = std::env::var_os("QN_LLAMA_SERVER").map(PathBuf::from) {
+        return p.is_file().then_some(p);
+    }
+    let staged = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/binaries"));
+    std::fs::read_dir(staged)
+        .ok()?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .find(|p| {
+            p.is_file()
+                && p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with("llama-server-"))
+        })
+}
+
+/// Where [`Backend::ask_remove`] sets a model aside before deleting it:
+/// beside it, under a name no model or download uses.
+fn set_aside_path(path: &std::path::Path) -> PathBuf {
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(".apagando");
+    path.with_file_name(name)
+}
+
+/// What the window shows while a model set aside cannot be put back.
+const SET_ASIDE_STUCK: &str = "Um modelo ficou fora do lugar depois de uma remoção interrompida e ainda não voltou; tentarei de novo a cada abertura desta tela";
+
+/// Undoes a removal cut short: a model set aside whose place is empty goes
+/// back there; one whose place was filled again (downloaded anew) is the
+/// stale copy and is deleted.
+fn put_back_set_aside(path: &std::path::Path) -> std::io::Result<()> {
+    let aside = set_aside_path(path);
+    if !there(&aside)? {
+        return Ok(());
+    }
+    if there(path)? {
+        remove_if_there(&aside)
+    } else {
+        std::fs::rename(&aside, path)
+    }
+}
+
+/// Whether something sits at `path`. Only "not found" means no: any other
+/// failure to look (a folder that cannot be read, say) is an error, so the
+/// caller tries again later instead of taking it for an empty place.
+fn there(path: &std::path::Path) -> std::io::Result<bool> {
+    match std::fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+fn remove_if_there(path: &std::path::Path) -> std::io::Result<()> {
+    match std::fs::remove_file(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        r => r,
+    }
+}
+
+impl Backend {
+    fn ask_state(&self) -> std::sync::MutexGuard<'_, AskState> {
+        self.ask.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    pub fn set_ask_notifier(&self, f: impl Fn(AskEvent) + Send + Sync + 'static) {
+        self.ask_state().notifier = Some(Arc::new(f));
+    }
+
+    /// For tests: answer with `llm` instead of a llama-server.
+    pub fn use_llm(&self, llm: Arc<dyn Llm>) {
+        self.ask_state().stand_in = Some(llm);
+    }
+
+    fn ask_notify(&self, e: AskEvent) {
+        let n = self.ask_state().notifier.clone();
+        if let Some(n) = n {
+            n(e);
+        }
+    }
+
+    /// GGUF files sit beside the other models, outside the vault.
+    fn llm_dir(&self) -> PathBuf {
+        self.models_root().join("llm")
+    }
+
+    fn ask_settings(&self) -> Settings {
+        let mut st = self.ask_state();
+        self.settings_in(&mut st).clone()
+    }
+
+    /// The choice as `st` holds it, read from disk the first time. That
+    /// first read also puts back any model a removal set aside and never
+    /// finished with (the app closed in between), so a saved choice never
+    /// points at a file that is only sitting under another name. If that
+    /// fails, the window is told and every later read tries again.
+    fn settings_in<'a>(&self, st: &'a mut AskState) -> &'a Settings {
+        if st.settings.is_none() || st.set_aside_stuck {
+            let dir = self.llm_dir();
+            // Every model gets its try; the last failure is the one shown.
+            let mut failed = None;
+            for m in MODELS {
+                if let Err(e) = put_back_set_aside(&m.path(&dir)) {
+                    failed = Some(e);
+                }
+            }
+            let was_stuck = st.set_aside_stuck;
+            st.set_aside_stuck = failed.is_some();
+            if let Some(e) = failed {
+                st.error = Some(format!("{SET_ASIDE_STUCK} ({e})"));
+            } else if was_stuck
+                && st
+                    .error
+                    .as_deref()
+                    .is_some_and(|m| m.starts_with(SET_ASIDE_STUCK))
+            {
+                st.error = None;
+            }
+        }
+        st.settings.get_or_insert_with(|| {
+            std::fs::read(self.models_root().join(SETTINGS_FILE))
+                .ok()
+                .and_then(|b| serde_json::from_slice(&b).ok())
+                .unwrap_or_default()
+        })
+    }
+
+    /// Writes the choice to disk (whole or not at all), and only then
+    /// lets the rest of the app see it. The whole change happens under the
+    /// state's lock, so two choices made at once cannot interleave: the
+    /// file and memory end on the same model, and when the model changes
+    /// the engine and any start of the old one are dropped in the same
+    /// step (a start compares the generation before it installs).
+    /// The caller holds that lock, so a check it made and this write are
+    /// one step.
+    fn save_settings_in(&self, st: &mut AskState, s: Settings) -> CmdResult<()> {
+        let changed = self.settings_in(st).model != s.model;
+        let root = self.models_root();
+        let bytes = serde_json::to_vec(&s).map_err(|e| e.to_string())?;
+        let tmp = root.join(format!("{SETTINGS_FILE}.tmp"));
+        std::fs::create_dir_all(&root)
+            .and_then(|()| std::fs::write(&tmp, bytes))
+            .and_then(|()| std::fs::rename(&tmp, root.join(SETTINGS_FILE)))
+            .map_err(|e| {
+                let _ = std::fs::remove_file(&tmp);
+                format!("Não consegui guardar a escolha do modelo: {e}")
+            })?;
+        st.settings = Some(s);
+        if changed {
+            st.retire_engine();
+        }
+        Ok(())
+    }
+
+    /// The vault is open, and the session a question or a start belongs
+    /// to. Read under the vault's own lock, which [`Backend::lock`] holds
+    /// while it ends the session.
+    fn open_session(&self) -> CmdResult<u64> {
+        let guard = self.lock_ws();
+        if guard.is_none() {
+            return Err("O cofre está trancado.".into());
+        }
+        Ok(self.ask_state().session)
+    }
+
+    /// Shows `e` to the window only while `session` lasts. The check and
+    /// the delivery happen under one lock, the one [`Backend::ask_end_session`]
+    /// takes, so a lock cannot slip in between them.
+    fn publish(&self, session: u64, e: AskEvent) -> bool {
+        let st = self.ask_state();
+        if st.session != session {
+            return false;
+        }
+        if let Some(n) = &st.notifier {
+            n(e);
+        }
+        true
+    }
+
+    pub fn ask_status(&self) -> CmdResult<AskStatus> {
+        let dir = self.llm_dir();
+        let machine = hardware::measure();
+        let chosen = self.ask_settings().model;
+        let st = self.ask_state();
+        Ok(AskStatus {
+            models: MODELS
+                .iter()
+                .map(|m| AskModelInfo {
+                    id: m.id,
+                    label: m.label,
+                    note: m.note,
+                    bytes: m.file.bytes,
+                    min_ram: m.min_ram,
+                    installed: m.is_installed(&dir),
+                })
+                .collect(),
+            recommended: model::recommend(machine.ram).id,
+            ram: machine.ram,
+            cpus: machine.cpus,
+            chosen,
+            server_found: st.stand_in.is_some() || llama_server_path().is_some(),
+            cpu_ok: st.stand_in.is_some() || hardware::cpu_supported(),
+            ready: st.stand_in.is_some() || st.engine.is_some(),
+            starting: st.starting,
+            downloading: st.downloading.clone(),
+            asking: st.asking.is_some(),
+            error: st.error.clone(),
+        })
+    }
+
+    /// Downloads a model in the background, checks it against its pinned
+    /// SHA-256, then chooses it.
+    pub fn ask_download(self: &Arc<Self>, id: &str) -> CmdResult<()> {
+        let m = find(id)?;
+        let stop = {
+            let mut st = self.ask_state();
+            if st.downloading.is_some() {
+                return Err("Já há um modelo baixando.".into());
+            }
+            st.downloading = Some((m.id.to_owned(), 0, m.file.bytes));
+            st.error = None;
+            st.stop_download = Arc::new(AtomicBool::new(false));
+            Arc::clone(&st.stop_download)
+        };
+        let b = Arc::clone(self);
+        std::thread::spawn(move || {
+            let result = model::download_with(
+                &m.file,
+                &b.llm_dir(),
+                |done, total| b.ask_state().downloading = Some((m.id.to_owned(), done, total)),
+                || !stop.load(Ordering::Relaxed),
+                // Cancel sets its flag under this same lock, so the file is
+                // either placed before the cancel or not at all.
+                |place| {
+                    let _st = b.ask_state();
+                    if stop.load(Ordering::Relaxed) {
+                        return Err(AskError::Cancelled);
+                    }
+                    place()
+                },
+            );
+            // The slot stays taken until the outcome is in, so a second
+            // download cannot start, finish and be overruled by this one.
+            let error = match result {
+                Ok(()) => b.ask_choose(m.id).err(),
+                Err(AskError::Cancelled) => None,
+                Err(e) => Some(format!("O download não terminou: {}", ask_error(e))),
+            };
+            let mut st = b.ask_state();
+            if error.is_some() {
+                st.error = error;
+            }
+            st.downloading = None;
+        });
+        Ok(())
+    }
+
+    /// Stops the download. Set under the state lock, which the download's
+    /// last step also takes: a cancel that lands before the file is in
+    /// place always wins.
+    pub fn ask_cancel_download(&self) {
+        let st = self.ask_state();
+        st.stop_download.store(true, Ordering::Relaxed);
+    }
+
+    /// Switches to a model that is already on disk. A running server with
+    /// another model leaves; the next question starts the new one.
+    pub fn ask_choose(&self, id: &str) -> CmdResult<()> {
+        let m = find(id)?;
+        // Checked and recorded under the lock [`Backend::ask_remove`] also
+        // holds, so a removal cannot delete the file in between.
+        let mut st = self.ask_state();
+        if !m.is_installed(&self.llm_dir()) {
+            return Err("Esse modelo ainda não foi baixado.".into());
+        }
+        // A change of model also drops a start of the old one still under
+        // way, inside the same step that records the choice.
+        self.save_settings_in(
+            &mut st,
+            Settings {
+                model: Some(m.id.to_owned()),
+            },
+        )?;
+        st.error = None;
+        Ok(())
+    }
+
+    /// Deletes a model's file; if it was the chosen one, nothing is chosen.
+    /// The two happen as one step that can be undone: the file is first set
+    /// aside under another name, the cleared choice is saved, and only then
+    /// is the file deleted. If the file cannot be set aside, or the choice
+    /// cannot be saved, the file goes back and the choice stays, so the next
+    /// question can still use it. Like moving a book to the "to give away"
+    /// box and crossing it off the list before it leaves the house.
+    pub fn ask_remove(&self, id: &str) -> CmdResult<()> {
+        let m = find(id)?;
+        // One step under the state's lock, the one [`Backend::ask_choose`]
+        // records a choice under: a model chosen while this runs is either
+        // chosen before (and then removed with its file) or after, never
+        // erased by an old reading of the choice.
+        let mut st = self.ask_state();
+        let chosen = self.settings_in(&mut st).model.as_deref() == Some(m.id);
+        if chosen {
+            // The server holds the file open (on Windows it cannot be
+            // deleted while it does).
+            st.retire_engine();
+            if let Some(flag) = &st.asking {
+                flag.store(true, Ordering::Relaxed);
+            }
+        }
+        let path = m.path(&self.llm_dir());
+        let aside = set_aside_path(&path);
+        let gone = |e: std::io::Error| format!("Não consegui apagar o modelo: {e}");
+        // A leftover from a removal cut short goes back first, so this
+        // removal starts from the model where it belongs.
+        put_back_set_aside(&path).map_err(gone)?;
+        let moved = match std::fs::rename(&path, &aside) {
+            Ok(()) => true,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+            Err(e) => return Err(gone(e)),
+        };
+        if chosen && let Err(e) = self.save_settings_in(&mut st, Settings { model: None }) {
+            if moved && std::fs::rename(&aside, &path).is_err() {
+                // The file could not come back: the choice must not point
+                // at a model that is no longer there.
+                st.settings = Some(Settings { model: None });
+                return Err(format!(
+                    "{e} O modelo ficou fora do lugar; baixe-o de novo."
+                ));
+            }
+            return Err(e);
+        }
+        remove_if_there(&aside).map_err(|e| {
+            // Still a whole model: back in its place, just no longer chosen.
+            let _ = std::fs::rename(&aside, &path);
+            gone(e)
+        })
+    }
+
+    /// Stops the server and the answer being written.
+    pub fn ask_stop(&self) {
+        let mut st = self.ask_state();
+        st.retire_engine();
+        if let Some(flag) = &st.asking {
+            flag.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// Ends the vault session for "Pergunte às notas": the server leaves,
+    /// the answer stops, and nothing begun in this session may show the
+    /// window anything or start a server again. [`Backend::lock`] calls it
+    /// while holding the vault's lock, so a question either read its
+    /// passages before (and is now cut off) or finds the vault closed.
+    pub(crate) fn ask_end_session(&self) {
+        let mut st = self.ask_state();
+        st.session += 1;
+        st.retire_engine();
+        if let Some(flag) = &st.asking {
+            flag.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// Loads the chosen model in the background, so the first question
+    /// does not wait for it. Does nothing if it is loaded or loading.
+    pub fn ask_prepare(self: &Arc<Self>) -> CmdResult<()> {
+        let session = self.open_session()?;
+        let b = Arc::clone(self);
+        std::thread::spawn(move || {
+            // A failure is recorded by the start itself, only while the
+            // session and the model it started with are still current.
+            let _ = b.engine(&|| true, session, true);
+        });
+        Ok(())
+    }
+
+    /// The model to answer with, starting the server if needed. Waits for
+    /// a start already under way.
+    /// With `record`, a start of its own that fails leaves its error in
+    /// the status, checked and written under one lock: a start thrown away
+    /// by a lock or a new choice leaves nothing behind.
+    fn engine(
+        self: &Arc<Self>,
+        keep_going: &dyn Fn() -> bool,
+        session: u64,
+        record: bool,
+    ) -> CmdResult<Arc<dyn Llm>> {
+        let ended = || "O cofre foi trancado.".to_owned();
+        let generation = loop {
+            let mut st = self.ask_state();
+            if st.session != session {
+                return Err(ended());
+            }
+            if let Some(llm) = &st.stand_in {
+                return Ok(Arc::clone(llm));
+            }
+            if let Some(e) = &st.engine {
+                if e.server.is_running() {
+                    let e: Arc<Engine> = Arc::clone(e);
+                    return Ok(e as Arc<dyn Llm>);
+                }
+                // The server died (out of memory, killed): start a new
+                // one rather than asking the dead one again.
+                st.retire_engine();
+            }
+            if !st.starting {
+                st.starting = true;
+                st.error = None;
+                break st.generation;
+            }
+            drop(st);
+            if !keep_going() {
+                return Err(ask_error(AskError::Cancelled));
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        };
+        let started = self.start_engine(generation, keep_going);
+        let mut st = self.ask_state();
+        st.starting = false;
+        // Ready or not, the start is over: the engine (if any) holds the
+        // process now, and a dropped one takes it down with it.
+        st.launching = None;
+        let engine = match started {
+            Ok(e) => e,
+            Err(e) => {
+                if record && st.session == session && st.generation == generation {
+                    st.error = Some(e.clone());
+                }
+                return Err(e);
+            }
+        };
+        if st.session != session {
+            return Err(ended());
+        }
+        if st.generation != generation {
+            return Err("O modelo foi trocado ou o cofre foi trancado.".into());
+        }
+        st.engine = Some(Arc::clone(&engine));
+        st.last_used = Some(Instant::now());
+        // Told inside the same step that installs the engine: a lock that
+        // comes after it retires this engine and the window hears that
+        // afterwards, never "ready" for a server already stopped.
+        if let Some(n) = &st.notifier {
+            n(AskEvent::Pronto);
+        }
+        drop(st);
+        self.start_reaper();
+        Ok(engine as Arc<dyn Llm>)
+    }
+
+    fn start_engine(
+        &self,
+        generation: u64,
+        keep_going: &dyn Fn() -> bool,
+    ) -> CmdResult<Arc<Engine>> {
+        let id = self
+            .ask_settings()
+            .model
+            .ok_or("Escolha e baixe um modelo antes de perguntar.")?;
+        let m = find(&id)?;
+        let dir = self.llm_dir();
+        if !m.is_installed(&dir) {
+            return Err(ask_error(AskError::NotInstalled));
+        }
+        // The file first: a damaged model is what the person can fix.
+        self.ask_notify(AskEvent::Carregando);
+        self.verify_model(m, &dir)?;
+        let exe = llama_server_path()
+            .ok_or("Esta instalação não trouxe o llama-server, que roda o modelo.")?;
+        if !hardware::cpu_supported() {
+            return Err(
+                "Este processador não tem as instruções (AVX2) que o modelo local \
+                usa. Por enquanto, perguntar às notas precisa de um computador mais novo."
+                    .into(),
+            );
+        }
+        let cfg = ServerConfig::new(exe, m.path(&dir), hardware::threads(&hardware::measure()));
+        let server = LlamaServer::start_with(
+            &cfg,
+            || keep_going() && self.ask_state().generation == generation,
+            // The process is created and recorded under the lock the vault's
+            // lock also takes: either the lock comes first and nothing is
+            // created, or it finds the process recorded and kills it.
+            |spawn| {
+                let mut st = self.ask_state();
+                if st.generation != generation {
+                    return Err(AskError::Cancelled);
+                }
+                let s = Arc::new(spawn()?);
+                st.launching = Some(Arc::clone(&s));
+                Ok(s)
+            },
+        )
+        .map_err(ask_error)?;
+        let llm = RigLlm::connect(server.socket(), server.token(), server.peer_check())
+            .map_err(ask_error)?;
+        Ok(Arc::new(Engine { llm, server }))
+    }
+
+    /// Checks the model file against its pinned SHA-256 before every
+    /// start. No shortcut by size or file times: a copy altered within
+    /// the file system's timestamp tick would slip past one. The read
+    /// also warms the page cache the server then loads the model from.
+    fn verify_model(&self, m: &'static LlmModel, dir: &std::path::Path) -> CmdResult<()> {
+        m.file.verify(dir).map_err(ask_error)
+    }
+
+    /// Lets the server go after [`IDLE`] without a question.
+    fn start_reaper(self: &Arc<Self>) {
+        let mut st = self.ask_state();
+        if st.reaper {
+            return;
+        }
+        st.reaper = true;
+        drop(st);
+        let b = Arc::downgrade(self);
+        std::thread::Builder::new()
+            .name("modelo-ocioso".into())
+            .spawn(move || {
+                loop {
+                    std::thread::sleep(Duration::from_secs(30));
+                    let Some(b) = b.upgrade() else { return };
+                    let mut st = b.ask_state();
+                    let idle = st.last_used.is_some_and(|t| t.elapsed() >= IDLE);
+                    if st.engine.is_some() && st.asking.is_none() && idle {
+                        st.retire_engine();
+                    }
+                }
+            })
+            .expect("start the idle watcher");
+    }
+
+    /// Answers `question` from the vault's notes. The text also arrives
+    /// piece by piece as [`AskEvent::Texto`]; [`Backend::ask_cancel`]
+    /// stops it.
+    pub fn ask_question(self: &Arc<Self>, question: &str) -> CmdResult<Answer> {
+        let question = question.trim();
+        if question.is_empty() {
+            return Err("Escreva uma pergunta.".into());
+        }
+        let (cancelled, session) = {
+            // Admitted under the vault's own lock, which [`Backend::lock`]
+            // holds while it ends the session and closes the vault: a
+            // question either joins the session before the lock (and is
+            // cut off by it) or finds the vault closed. It can never take
+            // the number of the session after the lock.
+            let guard = self.lock_ws();
+            if guard.is_none() {
+                return Err("O cofre está trancado.".into());
+            }
+            let mut st = self.ask_state();
+            if st.asking.is_some() {
+                return Err("Ainda estou respondendo a pergunta anterior.".into());
+            }
+            let flag = Arc::new(AtomicBool::new(false));
+            st.asking = Some(Arc::clone(&flag));
+            (flag, st.session)
+        };
+        let result = self.answer_question(question, &cancelled, session);
+        let mut st = self.ask_state();
+        st.asking = None;
+        st.last_used = Some(Instant::now());
+        result
+    }
+
+    fn answer_question(
+        self: &Arc<Self>,
+        question: &str,
+        cancelled: &AtomicBool,
+        session: u64,
+    ) -> CmdResult<Answer> {
+        let keep_going = || !cancelled.load(Ordering::Relaxed);
+        let ended = || "O cofre foi trancado.".to_owned();
+        // The passages first: a locked vault or empty notes answer
+        // without waking the model.
+        let e = self.embedder();
+        let qv = e.as_ref().and_then(|e| e.embed_query(question).ok());
+        let passages = {
+            let mut guard = self.lock_ws();
+            let ws = guard.as_mut().ok_or("O cofre está trancado.")?;
+            // Locked and unlocked again since the question was asked.
+            if self.ask_state().session != session {
+                return Err(ended());
+            }
+            let meaning = e.as_ref().zip(qv.as_ref()).map(|(e, v)| QueryVector {
+                model: e.model_id(),
+                vector: v,
+                window: e.score_window(),
+            });
+            ws.ask_passages(question, meaning).map_err(user_error)?
+        };
+        let llm: Arc<dyn Llm> = if passages.is_empty() {
+            // Not asked: `answer` says "not in your notes" by itself.
+            Arc::new(qn_ask::ScriptedLlm::default())
+        } else {
+            self.engine(&keep_going, session, false)?
+        };
+        let shown = self.publish(
+            session,
+            AskEvent::Fontes {
+                fontes: passages
+                    .iter()
+                    .enumerate()
+                    .map(|(i, p)| Source {
+                        n: i + 1,
+                        note_id: p.note_id.clone(),
+                        title: p.title.clone(),
+                        seq: p.seq,
+                        text: p.text.clone(),
+                    })
+                    .collect(),
+            },
+        );
+        if !shown {
+            return Err(ended());
+        }
+        let answer = qn_ask::answer(
+            question,
+            passages,
+            llm.as_ref(),
+            |piece| {
+                let texto = piece.to_owned();
+                if self.publish(session, AskEvent::Texto { texto }) {
+                    std::ops::ControlFlow::Continue(())
+                } else {
+                    std::ops::ControlFlow::Break(())
+                }
+            },
+            &keep_going,
+        );
+        if self.ask_state().session != session {
+            return Err(ended());
+        }
+        answer.map_err(ask_error)
+    }
+
+    /// Stops the answer being written.
+    pub fn ask_cancel(&self) {
+        if let Some(flag) = &self.ask_state().asking {
+            flag.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
+impl Llm for Engine {
+    fn complete(
+        &self,
+        system: &str,
+        user: &str,
+        sink: &mut dyn FnMut(&str) -> std::ops::ControlFlow<()>,
+        keep_going: &dyn Fn() -> bool,
+    ) -> qn_ask::Result<()> {
+        self.llm.complete(system, user, sink, keep_going)
+    }
+}

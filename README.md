@@ -100,6 +100,7 @@ recusa a edição e o servidor recusa a escrita.
 |---|---|
 | **Escrita** | Quarkdown com prévia ao vivo, editor por botões (sem decorar sintaxe), catálogo de 88 funções do motor, pastas, notas fixadas, busca por palavra e por sentido (modelo local, opcional), lixeira e resumo limpo de cada nota na lista. |
 | **Quadro infinito** | Formas, setas e texto em Rust/WASM; desfazer e refazer que respeitam mudanças vindas de outros aparelhos. |
+| **IA local** | Opcional e toda neste computador: perguntas às notas respondidas com citações que abrem a nota de origem (llama.cpp com Qwen3), e ditado e transcrição de áudio com o Whisper. Os modelos são baixados uma vez e conferidos por SHA-256. |
 | **Segurança** | Cofre SQLCipher, hierarquia de chaves com Argon2id e HKDF, frase de recuperação BIP39, senhas apagadas da memória (`zeroize`). |
 | **Sincronização** | Opcional, por WebSocket, com aparelhos vinculados por frase, lista e revogação de aparelhos e poda do histórico. |
 | **Compartilhamento** | Por nota, com papéis (leitor e editor), contatos com nome e verificação de impressão digital, troca de chave ao remover alguém. |
@@ -208,6 +209,26 @@ Ficaram para uma próxima versão, de propósito:
 Um registro curto do que foi corrigido ou ajustado depois de cada versão, para
 quem precisa saber o que mudou sem ler os pull requests. Cada correção tem um
 teste que falha sem ela.
+
+### v0.4.0: pergunte às notas
+
+**Ajustes**
+
+- Fase 4 do plano: o botão **Pergunte às notas**, na barra lateral, responde perguntas com o que está nas suas notas, e cada parte da resposta traz um número, como [1], que abre a nota de onde veio. Quando as notas não têm a resposta, ele diz "Não encontrei isso nas suas notas." em vez de inventar.
+- Quem responde é um modelo de linguagem rodando neste computador (Qwen3, licença Apache-2.0), pelo llama-server do llama.cpp (MIT), que vai junto com o app. Na primeira vez, a janela mede a memória do computador, recomenda um de três modelos (Mínimo, Leve e Completo, de 1,8 GB a 5 GB) e baixa o escolhido de um commit fixado, conferindo o SHA-256 antes de usar.
+- O modelo nunca passeia pelo cofre: o app escolhe antes até seis trechos (cerca de 3 mil tokens), juntando a busca por palavra e a busca por sentido, e só esses trechos vão para o modelo. Notas na lixeira nunca entram, e uma nota longa não ocupa mais de três lugares.
+- O servidor do modelo não abre porta de rede nenhuma: ele atende num socket Unix, dentro de uma pasta nova a cada execução que só o seu usuário consegue abrir (0700). Antes da primeira pergunta, o app confere com o sistema operacional que quem atende ali é o próprio processo que ele iniciou, e toda chamada exige uma senha nova a cada execução, guardada só na memória (`zeroize`). Por enquanto, por isso, o recurso roda no Linux e no macOS. Ele sobe na primeira pergunta e sai depois de 10 minutos sem uso, ou na hora em que o cofre é trancado, levando junto os trechos que ainda tinha na memória.
+- A resposta aparece enquanto é escrita e pode ser interrompida com **Parar**. Abaixo dela ficam os trechos lidos, cada um levando à sua nota.
+- Por enquanto o llama-server que vai com o app usa só o processador. A versão que usa a placa de vídeo (Vulkan) fica como download opcional para depois.
+- CI nova: um job compila o llama-server, baixa o modelo Mínimo e faz 50 perguntas sobre 25 notas de exemplo dentro de um espaço de rede sem internet. Passa se a nota certa for citada em pelo menos 80% delas, o que também mostra que nada precisou sair da máquina.
+- Correções da revisão: o app confere que quem atende no socket Unix do servidor é o seu próprio llama-server (ele precisa repetir um nome aleatório dado na hora de subir), e não outro programa no lugar dele; trancar o cofre no meio de uma resposta corta a resposta na hora; fechar a janela para a pergunta; uma nota editada depois de indexada não é citada pelo texto antigo; um download que para de mandar dados desiste em 60 segundos em vez de travar; um link como `[1](https://…)` não vira citação; o modelo que não pôde ser apagado do disco continua escolhido; e o arquivo do modelo é conferido pelo SHA-256 antes de carregar.
+- Os três modelos ficaram fixados num commit e num SHA-256, e a CI confere o arquivo baixado. Na avaliação de 1º de dezembro de 2026, o modelo Mínimo citou a nota certa em 47 das 50 perguntas (94%).
+- O llama-server é compilado com as instruções de processador listadas uma a uma (AVX2, FMA, F16C, BMI2), e o app avisa antes de tentar quando o processador não as tem, em vez de fechar com "instrução ilegal".
+- Segunda rodada da revisão: uma pergunta feita no instante em que o cofre tranca não roda depois de destrancar; a resposta final que volta à janela traz só os números das citações (o texto e os trechos vêm pelos eventos, que o trancamento corta); o arquivo do modelo é conferido pelo SHA-256 antes de toda partida do servidor; e trancar o cofre mata o processo do modelo na hora, mesmo no meio de uma resposta. Trancar no meio do carregamento do modelo também mata o processo. Cancelar um download agora sempre vence, mesmo quando chega junto com um erro, com o fim do arquivo ou no último passo, e a leitura que ficou para trás termina sozinha em 60 segundos.
+- Terceira rodada da revisão: uma marca de citação com uma parte inválida, como `[0-3]` ou `[1,3-2]`, fica como texto na janela inteira, igual ao que o app usa para a lista de fontes; remover um modelo enquanto outro é escolhido não apaga mais a escolha nova; o erro de uma partida que foi descartada (cofre trancado, modelo trocado) não fica preso na janela; e o script que monta o llama-server se recusa a apagar uma pasta indicada por `LLAMA_SRC` fora da pasta `target/`, para não levar junto o clone de alguém, nem por um link dentro de `target/`; e um número grande demais numa marca de citação não trava mais a janela, e um número grande que o app ainda lê, mas que passa da última fonte, cai sozinho sem apagar o resto da marca.
+- Quarta rodada da revisão: remover o modelo escolhido virou um passo que se desfaz (o arquivo vai para o lado, a escolha vazia é gravada e só então o arquivo some; se gravar falhar, o arquivo volta e a escolha fica; e se o app fechar no meio, o modelo volta ao lugar na próxima abertura; se nem isso der certo, a janela avisa e tenta de novo a cada abertura da tela); o aviso de "pronto" sai no mesmo passo que instala o servidor, então um trancamento logo depois não deixa a janela achando que um servidor parado está pronto; uma marca com espaços por dentro, como `[ 1 ]`, vira citação na janela como já contava no app, e uma com sinal, como `[+1]`, fica como texto dos dois lados; e Parar fecha a conexão com o servidor na hora, em vez de deixá-la aberta até a próxima pergunta.
+- Canal privado do servidor do modelo: antes ele escutava numa porta de 127.0.0.1, e qualquer programa do computador, inclusive de outro usuário, podia tentar ocupar a porta no lugar dele ou bater nela. Agora ele atende num socket Unix dentro de uma pasta 0700 criada na hora, o app confere pelo sistema operacional, a cada conexão que leva a senha ou um trecho, antes de mandar qualquer byte, que do outro lado está o processo que ele mesmo iniciou, e o servidor nasce com o ambiente vazio, recebendo só o nome; a senha chega por um cano (pipe) que ele lê uma vez ao começar, e não fica guardada onde outros programas leem. É como trocar uma sala com número na porta, que qualquer um no prédio pode procurar, por um cômodo cuja única chave está no seu bolso, e ainda olhar o rosto de quem está lá dentro toda vez que abre a porta: se alguém trocar o arquivo do socket depois que o servidor subiu, a próxima conexão encontra o impostor e o app desliga sem entregar o token nem um trecho. No Linux, o app também pede ao sistema que nenhum outro programa, nem do seu próprio usuário, olhe a memória dele, onde fica a chave do cofre. Só a sondagem da partida, um `GET /health` fixo que não leva nada secreto, vai sem essa conferência. O que fica fora da proteção do app é a memória do próprio servidor, que recebe a senha e os trechos e que o app não consegue fechar: outro programa seu pode olhá-la onde o sistema deixa um programa inspecionar outro (o Ubuntu não deixa, por padrão), e o que um programa malicioso rodando como você já pode fazer de qualquer forma, como trocar arquivos ou registrar teclas; isso nenhum app impede.
+- Plano: entra a fase 12, a troca do MUI pelo Material Web (os componentes oficiais do Material 3), depois desta fase.
 
 ### v0.3.1: voz local
 
@@ -440,6 +461,7 @@ sincroniza cifrada como qualquer outra edição.
 - As ferramentas do agente são funções Rust do próprio núcleo (ler nota, inserir trecho, criar elemento no quadro, buscar), e não acesso livre ao disco.
 - Um servidor **MCP** (`rig-rmcp`, sobre o `rmcp`) para que agentes externos usem o cofre, sempre com a permissão de quem está com o cofre aberto.
 - Cuidado registrado: o Rig ainda é pré-1.0 e quebra API entre versões, então ele fica atrás de uma trait nossa.
+- Feito na v0.4.0: o provedor llama.cpp do Rig responde às perguntas às notas, atrás da trait `Llm` do crate `qn-ask`. Falta o agente com ferramentas.
 
 ### 2. Escrita inteligente por voz
 
@@ -484,6 +506,13 @@ pnpm install
 ./scripts/stage-engine.sh debug      # compila o motor e o coloca como sidecar
 ./scripts/build-canvas.sh release    # compila o quadro para WebAssembly
 pnpm --filter @quark/desktop tauri dev
+```
+
+**Pergunte às notas** precisa do llama-server ao lado do app. Ele é compilado do código-fonte do llama.cpp num commit fixado (precisa de CMake e Ninja); o pacote de instalação completo o inclui com a configuração extra:
+
+```bash
+./scripts/stage-llama.sh             # só processador (Metal no macOS)
+pnpm --filter @quark/desktop tauri build --config src-tauri/tauri.completo.conf.json
 ```
 
 **Servidor de sincronização** (opcional, em memória para testes locais):

@@ -102,6 +102,7 @@ refuses the edit and the server refuses the write.
 |---|---|
 | **Writing** | Quarkdown with live preview, button-driven editor (no syntax to memorize), catalog of 88 engine functions, folders, pinned notes, search, trash and a clean summary of each note in the list. |
 | **Infinite canvas** | Shapes, arrows and text in Rust/WASM; undo and redo that respect changes coming from other devices. |
+| **Local AI** | Optional and entirely on this computer: questions to your notes answered with citations that open the source note (llama.cpp with Qwen3), plus dictation and audio transcription with Whisper. Models are downloaded once and checked by SHA-256. |
 | **Security** | SQLCipher vault, key hierarchy with Argon2id and HKDF, BIP39 recovery phrase, passwords wiped from memory (`zeroize`). |
 | **Sync** | Optional, over WebSocket, with devices linked by phrase, device list and revocation, and history pruning. |
 | **Sharing** | Per note, with roles (viewer and editor), named contacts with fingerprint verification, key rotation when someone is removed. |
@@ -210,6 +211,26 @@ Left for a future version, on purpose:
 A short record of what was fixed or adjusted after each version, for
 anyone who needs to know what changed without reading the pull requests. Every fix has a
 test that fails without it.
+
+### v0.4.0: ask your notes
+
+**Adjustments**
+
+- Phase 4 of the plan: the **Pergunte às notas** (Ask your notes) button, in the sidebar, answers questions with what is in your notes, and each part of the answer carries a number, such as [1], that opens the note it came from. When the notes do not hold the answer, it says so instead of making one up.
+- The answer comes from a language model running on this computer (Qwen3, Apache-2.0 license), through llama.cpp's llama-server (MIT), which ships with the app. The first time, the dialog measures the computer's memory, recommends one of three models (Minimum, Light and Full, from 1.8 GB to 5 GB) and downloads the chosen one from a pinned commit, checking its SHA-256 before use.
+- The model never roams the vault: the app first picks up to six passages (about 3,000 tokens), merging the word search and the meaning search, and only those passages reach the model. Notes in the trash never get in, and one long note cannot take more than three places.
+- The model's server opens no network port at all: it answers on a Unix socket, inside a folder made fresh on every run that only your user can open (0700). Before the first question, the app checks with the operating system that whoever answers there is the very process it started, and every call requires a new password on every run, kept only in memory (`zeroize`). For now, because of this, the feature runs on Linux and macOS. It starts with the first question and leaves after 10 minutes without use, or as soon as the vault is locked, taking with it the passages it still held in memory.
+- The answer shows up as it is written and can be interrupted with **Parar** (Stop). Below it sit the passages that were read, each leading to its note.
+- For now, the llama-server that ships with the app uses only the processor. The version that uses the graphics card (Vulkan) comes later as an optional download.
+- New CI: a job builds llama-server, downloads the Minimum model and asks 50 questions about 25 sample notes inside a network namespace with no internet. It passes if the right note is cited in at least 80% of them, which also shows that nothing needed to leave the machine.
+- Review fixes: the app checks that whoever answers on the server's Unix socket is its own llama-server (it must repeat a random name given at startup), not another program in its place; locking the vault in the middle of an answer cuts the answer off at once; closing the window stops the question; a note edited after indexing is not quoted from its old text; a download that stops sending data gives up after 60 seconds instead of hanging; a link like `[1](https://…)` is not turned into a citation; a model that could not be deleted from disk stays chosen; and the model file is checked against its SHA-256 before it is loaded.
+- The three models are now pinned to a commit and a SHA-256, and CI checks the downloaded file. In the December 1, 2026 evaluation, the Minimum model cited the right note in 47 of 50 questions (94%).
+- llama-server is built with the processor instructions listed one by one (AVX2, FMA, F16C, BMI2), and the app warns before trying when the processor lacks them, instead of crashing with "illegal instruction".
+- Second review round: a question asked the moment the vault locks no longer runs after it is unlocked; the final reply sent back to the window carries only the citation numbers (the text and passages arrive as events, which locking cuts off); the model file is checked against its SHA-256 before every server start; and locking the vault kills the model process at once, even mid-answer. Locking while the model is still loading kills the process too. Cancelling a download now always wins, even when it lands together with an error, the end of the file or the last step, and the read left behind ends by itself within 60 seconds.
+- Third review round: a citation mark with an invalid part, such as `[0-3]` or `[1,3-2]`, stays as plain text in the window as a whole, matching what the app uses for the source list; removing a model while another is being chosen no longer erases the new choice; the error from a start that was thrown away (vault locked, model changed) no longer sticks in the window; and the script that builds llama-server refuses to delete a folder given through `LLAMA_SRC` outside the `target/` folder, so it never takes someone's clone with it, not even through a link inside `target/`; and a number too large in a citation mark no longer freezes the window, and a big number the app can still read, but that goes past the last source, is dropped alone without erasing the rest of the mark.
+- Fourth review round: removing the chosen model is now a step that can be undone (the file is set aside, the empty choice is saved, and only then is the file deleted; if saving fails, the file comes back and the choice stays; and if the app closes halfway, the model goes back in place the next time it opens; if even that fails, the window says so and tries again each time the screen opens); the "ready" notice is sent in the same step that installs the server, so a lock right after it never leaves the window thinking a stopped server is ready; a mark with spaces inside, such as `[ 1 ]`, becomes a citation in the window as the app already counted it, and one with a sign, such as `[+1]`, stays as text on both sides; and Stop closes the connection to the server at once, instead of leaving it open until the next question.
+- Private channel for the model's server: it used to listen on a 127.0.0.1 port, and any program on the computer, including another user's, could try to take that port in its place or knock on it. Now it answers on a Unix socket inside a 0700 folder created on the spot, the app checks through the operating system, on every connection that carries the password or a passage, before sending a single byte, that the process on the other end is the one it started, and the server starts with an empty environment, receiving only the name; the password comes down a pipe it reads once at start, and is not kept anywhere other programs can read. It is like swapping a room with a number on the door, which anyone in the building can look for, for a room whose only key is in your pocket, and still checking the face of whoever is inside every time the door opens: if someone swaps the socket file after the server is up, the next connection meets the impostor and the app hangs up without handing over the token or a passage. On Linux the app also asks the system not to let any other program, even one running as you, look into its memory, where the vault key lives. Only the startup probe, a fixed `GET /health` that carries nothing secret, goes without that check. What stays outside the app's protection is the server's own memory, which receives the password and the passages and which the app cannot close: another program of yours can look into it where the system lets one program inspect another (Ubuntu does not, by default), and what malware running as you can do anyway, such as swapping files or logging keys; no app prevents that.
+- Plan: phase 12 is added, replacing MUI with Material Web (the official Material 3 components), after this phase.
 
 ### v0.3.1: local voice
 
@@ -442,6 +463,7 @@ syncs encrypted like any other edit.
 - The agent's tools are Rust functions from the core itself (read a note, insert a passage, create an element on the canvas, search), not free access to the disk.
 - An **MCP** server (`rig-rmcp`, on top of `rmcp`) so that external agents can use the vault, always with the permission of whoever has the vault open.
 - Noted caution: Rig is still pre-1.0 and breaks its API between versions, so it sits behind a trait of our own.
+- Done in v0.4.0: Rig's llama.cpp provider answers the questions to your notes, behind the `Llm` trait of the `qn-ask` crate. The agent with tools is still to come.
 
 ### 2. Smart writing by voice
 
@@ -486,6 +508,13 @@ pnpm install
 ./scripts/stage-engine.sh debug      # builds the engine and places it as a sidecar
 ./scripts/build-canvas.sh release    # builds the canvas to WebAssembly
 pnpm --filter @quark/desktop tauri dev
+```
+
+**Ask your notes** needs llama-server next to the app. It is built from llama.cpp's source at a pinned commit (needs CMake and Ninja); the full installer bundles it with the extra configuration:
+
+```bash
+./scripts/stage-llama.sh             # processor only (Metal on macOS)
+pnpm --filter @quark/desktop tauri build --config src-tauri/tauri.completo.conf.json
 ```
 
 **Sync server** (optional, in memory for local testing):

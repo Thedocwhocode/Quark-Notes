@@ -26,8 +26,8 @@ pub struct SemanticJob {
 /// The passage vectors of one model, by note.
 #[derive(Debug, Default)]
 pub(crate) struct VectorCache {
-    model: String,
-    by_note: HashMap<String, Vec<(u32, Vec<f32>)>>,
+    pub(crate) model: String,
+    pub(crate) by_note: HashMap<String, Vec<(u32, Vec<f32>)>>,
 }
 
 /// A query turned into a vector, for [`Workspace::search_hybrid`].
@@ -117,7 +117,7 @@ impl Workspace {
         Ok(self.store.semantic_progress(model)?)
     }
 
-    fn load_vectors(&mut self, model: &str) -> Result<()> {
+    pub(crate) fn load_vectors(&mut self, model: &str) -> Result<()> {
         if self.vectors.as_ref().is_some_and(|c| c.model == model) {
             return Ok(());
         }

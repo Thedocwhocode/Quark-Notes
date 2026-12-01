@@ -7,6 +7,42 @@ Este arquivo é o índice. O detalhe de cada correção, em linguagem simples e 
 motivo, fica na seção [Bugs e ajustes das versões](README.md#bugs-e-ajustes-das-versões)
 do README.
 
+## [v0.4.0] - 2026-12-01
+
+### Adicionado
+
+- Pergunte às notas (fase 4 do plano): crate `qn-ask` com o llama-server do llama.cpp (MIT, commit fixado) como sidecar num socket Unix dentro de uma pasta 0700 criada a cada execução, com token novo por execução; cliente pelo provedor llama.cpp do Rig 0.47.1 ligado só a esse socket, sem proxy nem redirecionamento; resposta em streaming com citações [n] que abrem a nota; três modelos Qwen3 (Apache-2.0) recomendados pela memória do computador, baixados sob demanda e conferidos por SHA-256.
+- `Workspace::ask_passages` no núcleo: até seis trechos por pergunta (cerca de 3 mil tokens), por palavra e por sentido unidos com reciprocal rank fusion, no máximo três por nota e nunca da lixeira.
+- Janela **Pergunte às notas** com o assistente de primeiro uso, a resposta ao vivo, o botão Parar e a lista dos trechos lidos.
+- Job de CI `perguntas`: compila o llama-server, confere o token do servidor e faz 50 perguntas sobre 25 notas com o modelo de verdade, sem rede (namespace só com loopback), exigindo a nota certa em 80% delas.
+- `scripts/stage-llama.sh` e `tauri.completo.conf.json`, para montar o pacote completo com o llama-server.
+- Fase 12 no plano de maturidade: migração do MUI para o Material Web, depois da fase 4.
+
+### Mudado
+
+- O servidor do modelo sai depois de 10 minutos sem perguntas e na hora em que o cofre é trancado, para não deixar trechos das notas na memória.
+- `scripts/stage-llama.sh` lista as instruções x86_64 uma a uma (SSE4.2, AVX, AVX2, FMA, F16C, BMI2; sem AVX-512) e o app confere o processador antes de subir o servidor.
+- Os três modelos Qwen3 ficam fixados em commit e SHA-256; o job `perguntas` confere o arquivo baixado. Avaliação de 2026-12-01: 47 de 50 (94%).
+
+### Corrigido
+
+- Sidecar sem porta de rede: o llama-server atende num socket Unix numa pasta 0700 nova (criada por `mkdir`, que falha se o nome já existe) e é apagada quando ele para; em cada conexão que leva o token ou um trecho, antes de escrever qualquer byte, o app confere pelo sistema operacional (`SO_PEERCRED` no Linux, `LOCAL_PEERPID` no macOS) que o processo do outro lado é o filho que ele iniciou e que ainda roda; antes da primeira pergunta confere também o nome aleatório (`LLAMA_ARG_ALIAS`) e o token. Só a sondagem de partida (`GET /health`, fixa e sem nada secreto) vai sem essa conferência. Trocar o arquivo do socket depois que o servidor subiu não entrega nada ao impostor. O servidor nasce com o ambiente vazio, recebendo só o nome; o token chega pela entrada padrão (`--api-key-file /dev/stdin`), lida uma vez, e não aparece em `/proc/<pid>/environ`. Antes da primeira pergunta o app confere também que o servidor recusa um token errado (um servidor que não leu a chave aceitaria qualquer um). No Linux o app chama `prctl(PR_SET_DUMPABLE, 0)` ao iniciar: outros programas do mesmo usuário não leem a memória nem o ambiente dele, e uma falha não deixa core dump com a chave do cofre. No Windows o servidor ainda não sobe, por falta desse canal. Respostas HTTP incompletas ou grandes demais são rejeitadas.
+- Trancar o cofre encerra a sessão de perguntas sob o mesmo trinco do workspace: a resposta em curso para e nada mais é publicado.
+- O cliente Rig fala só pelo socket do servidor (nenhum endereço de rede é discado), por um transporte HTTP/1 próprio (hyper) que confere o processo do outro lado em cada conexão antes de enviar o token ou os trechos, e para o streaming assim que a pergunta é cancelada.
+- Download: sem dados por 60 segundos, desiste; a leitura roda numa thread à parte para o cancelamento valer na hora. Cada leitura do socket também tem esse limite (`timeout_per_read`), então a thread termina sozinha depois de um Cancelar, e um Cancelar apertado junto com um erro ou com o fim do arquivo vale como cancelamento, sem renomear nada.
+- O ranking por sentido ignora notas editadas desde a indexação (`semantic_stale`).
+- `[n](url)` e `[n][m]` não viram citação; faixas de citação respeitam o limite de tamanho.
+- Remover o modelo escolhido para o servidor antes de apagar o arquivo e só limpa a escolha se o arquivo saiu do disco; a escolha é gravada por arquivo temporário e renomeação.
+- `scripts/stage-llama.sh` baixa o llama.cpp de novo quando o cache traz a pasta com um `.git` quebrado, em vez de conferir o commit do repositório em volta.
+- Duas escolhas de modelo feitas ao mesmo tempo terminam no mesmo modelo no disco e na memória; gravar a escolha e descartar o carregamento do modelo antigo acontecem num só passo.
+- Fechar a janela cancela a pergunta; o arquivo do modelo é conferido por SHA-256 antes de toda partida do servidor, sem atalho por tamanho ou data (um arquivo alterado dentro do mesmo tique do relógio de arquivos passaria). A leitura também aquece o cache de onde o servidor carrega o modelo.
+- Trancar o cofre (ou trocar, remover ou largar o modelo) mata o processo do llama-server na hora, mesmo que uma resposta em curso ainda segure o motor; o processo de uma partida é criado e registrado sob a mesma trava que o trancamento usa, então ou o trancamento vem antes e nada é criado, ou encontra o processo ainda carregando e o mata. Uma partida que falha mata o processo que criou, mesmo que alguém ainda o guarde.
+- Download: o Cancelar e o último passo (pôr o arquivo conferido no lugar) passam pela mesma trava; um Cancelar que chega durante o `sync_all` vence e nada é renomeado.
+- Uma pergunta só entra na fila sob o trinco do cofre, o mesmo que trancar usa: ela nunca pega o número da sessão seguinte e roda depois de destrancar.
+- Terceira rodada da revisão: uma marca de citação com qualquer parte inválida (`[0-3]`, `[1,3-2]`, faixa maior que 10) fica como texto na janela, como o backend já fazia; remover um modelo e escolher outro ao mesmo tempo não apaga mais a escolha nova; o erro de uma partida descartada (cofre trancado, modelo trocado) não fica preso no status; `scripts/stage-llama.sh` não apaga mais uma pasta indicada por `LLAMA_SRC` fora de `target/`, nem por um link ou barra final; números acima de 2^53 numa marca de citação não travam mais a janela (o laço conta pela largura da faixa); a janela lê os números como BigInt, igual ao `usize` do backend: um número que cabe em `usize` mas passa da última fonte cai sozinho, e só um acima de 2^64−1 descarta a marca inteira.
+- Quarta rodada da revisão: `ask_remove` põe o arquivo de lado (`.apagando`), grava a escolha vazia e só então apaga; se gravar falhar, o arquivo volta e a escolha fica, e uma remoção interrompida (app fechado no meio) é desfeita na primeira leitura da escolha: o `.apagando` volta ao lugar, ou é apagado se o modelo foi baixado de novo, e se isso falhar (inclusive quando a pasta não pode ser lida: só "não encontrado" conta como lugar vazio) a janela recebe o erro e cada leitura seguinte tenta de novo; `Pronto` é emitido sob o mesmo lock que instala o engine; a regex de citação da janela aceita espaços por dentro dos colchetes e conta o limite de 40 em bytes UTF-8, como `parse_inner`; o backend recusa `[+1]` (só dígitos), como a janela; o cliente Rig guarda as tarefas de conexão e, ao fim de cada `complete` (Parar incluído), aborta e espera cada uma dentro do `block_on`, então o socket fecha na hora; o teste do socket trocado exige `NOT_OURS` e tem prazo no `accept`.
+- O comando `ask_question` devolve à janela só os números citados; o texto e os trechos chegam apenas pelos eventos, que o trancamento corta.
+
 ## [v0.3.1] - 2026-11-30
 
 ### Adicionado

@@ -4,6 +4,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type {
+  AskAnswer,
+  AskEvent,
+  AskStatus,
   CanvasElement,
   Contact,
   Folder,
@@ -75,6 +78,19 @@ export const api = {
   semanticDownload: () => invoke<void>("semantic_download"),
   semanticEnable: (on: boolean) => invoke<void>("semantic_enable", { on }),
   semanticRemove: () => invoke<void>("semantic_remove"),
+
+  askStatus: () => invoke<AskStatus>("ask_status"),
+  askDownload: (id: string) => invoke<void>("ask_download", { id }),
+  askCancelDownload: () => invoke<void>("ask_cancel_download"),
+  askChoose: (id: string) => invoke<void>("ask_choose", { id }),
+  askRemove: (id: string) => invoke<void>("ask_remove", { id }),
+  /** Loads the chosen model in the background so the first question is quick. */
+  askPrepare: () => invoke<void>("ask_prepare"),
+  /** Answers from the notes; the text also arrives as `texto` events. */
+  askQuestion: (question: string) => invoke<AskAnswer>("ask_question", { question }),
+  askCancel: () => invoke<void>("ask_cancel"),
+  onAsk: async (cb: (e: AskEvent) => void): Promise<() => void> =>
+    listen<AskEvent>("pergunta", (e) => cb(e.payload)),
 
   voiceStatus: () => invoke<VoiceStatus>("voice_status"),
   voiceDownload: (id: string) => invoke<void>("voice_download", { id }),

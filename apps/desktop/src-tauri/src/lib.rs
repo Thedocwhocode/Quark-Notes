@@ -1,6 +1,7 @@
 //! Tauri shell: wires the window's `invoke` calls to [`backend::Backend`].
 //! Blocking work (key derivation, SQLite, the engine) runs off the UI thread.
 
+pub mod ask;
 pub mod backend;
 #[cfg(feature = "microfone")]
 mod mic;
@@ -10,6 +11,7 @@ pub mod voice;
 
 use std::sync::Arc;
 
+use ask::AskStatus;
 use backend::{Backend, CanvasElement, CmdResult, FolderDto, Secret};
 use qn_core::{Contact, KdfParams, NoteContent, NoteSummary, SearchHit, TextEdit};
 use qn_engine_client::{EngineClient, FunctionInfo, Rendered};
@@ -168,6 +170,51 @@ async fn semantic_enable(b: B<'_>, on: bool) -> CmdResult<()> {
 #[tauri::command]
 async fn semantic_remove(b: B<'_>) -> CmdResult<()> {
     blocking(&b, |b| b.semantic_remove()).await
+}
+#[tauri::command]
+async fn ask_status(b: B<'_>) -> CmdResult<AskStatus> {
+    blocking(&b, |b| b.ask_status()).await
+}
+#[tauri::command]
+async fn ask_download(b: B<'_>, id: String) -> CmdResult<()> {
+    blocking(&b, move |b| b.ask_download(&id)).await
+}
+#[tauri::command]
+async fn ask_cancel_download(b: B<'_>) -> CmdResult<()> {
+    blocking(&b, |b| {
+        b.ask_cancel_download();
+        Ok(())
+    })
+    .await
+}
+#[tauri::command]
+async fn ask_choose(b: B<'_>, id: String) -> CmdResult<()> {
+    blocking(&b, move |b| b.ask_choose(&id)).await
+}
+#[tauri::command]
+async fn ask_remove(b: B<'_>, id: String) -> CmdResult<()> {
+    blocking(&b, move |b| b.ask_remove(&id)).await
+}
+#[tauri::command]
+async fn ask_prepare(b: B<'_>) -> CmdResult<()> {
+    blocking(&b, |b| b.ask_prepare()).await
+}
+#[tauri::command]
+async fn ask_question(b: B<'_>, question: String) -> CmdResult<ask::AskOutcome> {
+    // Only the citation numbers cross back: the text and the passages
+    // arrived as events, which a lock cuts off.
+    blocking(&b, move |b| {
+        b.ask_question(&question).map(|a| ask::AskOutcome::from(&a))
+    })
+    .await
+}
+#[tauri::command]
+async fn ask_cancel(b: B<'_>) -> CmdResult<()> {
+    blocking(&b, |b| {
+        b.ask_cancel();
+        Ok(())
+    })
+    .await
 }
 #[tauri::command]
 async fn voice_status(b: B<'_>) -> CmdResult<VoiceStatus> {
@@ -337,6 +384,9 @@ async fn engine_render(b: B<'_>, source: String, doctype: Option<String>) -> Cmd
 /// Starts the app. The vault lives in the OS data folder unless
 /// `QUARK_NOTES_DIR` points elsewhere (useful for development).
 pub fn run() {
+    // Before the vault key or any token exists: other programs of the same
+    // user cannot read this process's memory (Linux; a no-op elsewhere).
+    qn_ask::sidecar::harden_process();
     tauri::Builder::default()
         .setup(|app| {
             let dir: std::path::PathBuf = match std::env::var_os("QUARK_NOTES_DIR") {
@@ -361,6 +411,10 @@ pub fn run() {
             #[cfg(feature = "microfone")]
             backend.set_microphone(Arc::new(mic::DefaultMicrophone));
             backend.start_voice();
+            let handle = app.handle().clone();
+            backend.set_ask_notifier(move |e| {
+                let _ = handle.emit("pergunta", e);
+            });
             app.manage(backend);
             Ok(())
         })
@@ -394,6 +448,14 @@ pub fn run() {
             semantic_download,
             semantic_enable,
             semantic_remove,
+            ask_status,
+            ask_download,
+            ask_cancel_download,
+            ask_choose,
+            ask_remove,
+            ask_prepare,
+            ask_question,
+            ask_cancel,
             voice_status,
             voice_download,
             voice_choose,
