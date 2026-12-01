@@ -8,7 +8,7 @@
 //! time (one pins it, the other moves it) both keep their change. Only
 //! edits to the same property resolve by last writer.
 
-use loro::{LoroDoc, LoroMap, LoroValue, ValueOrContainer, VersionVector};
+use loro::{Frontiers, LoroDoc, LoroMap, LoroValue, ValueOrContainer, VersionVector};
 
 use crate::{CoreError, Result};
 
@@ -125,6 +125,20 @@ impl Manifest {
             doc.import_batch(updates).map_err(crdt)?;
         }
         Ok(Self { doc })
+    }
+
+    /// Where the history stands now, to come back to with [`Manifest::at`].
+    pub fn frontiers(&self) -> Frontiers {
+        self.doc.oplog_frontiers()
+    }
+
+    /// The manifest as it was at `version`, without anything made after it.
+    pub fn at(&self, peer: u64, version: &Frontiers) -> Result<Self> {
+        let snapshot = self
+            .doc
+            .export(loro::ExportMode::snapshot_at(version))
+            .map_err(crdt)?;
+        Self::load(peer, Some(&snapshot), &[])
     }
 
     fn version(&self) -> VersionVector {

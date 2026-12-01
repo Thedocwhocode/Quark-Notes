@@ -222,7 +222,10 @@ impl Workspace {
                 updated_at: summary.updated_at,
             }),
             Err(e) => {
-                self.drop_unlisted(&note.id);
+                // Only a memory the manifest does not list is taken out.
+                if !self.manifest.has_note(&note.id) {
+                    self.drop_unlisted(&note.id);
+                }
                 Err(e)
             }
         }
@@ -265,6 +268,9 @@ impl Workspace {
             .store
             .notes_of_kind(NoteKind::Chat)?
             .into_iter()
+            // A row the manifest does not list is a leftover, not a
+            // conversation.
+            .filter(|r| self.manifest.has_note(&r.id))
             .map(|r| ChatSummary {
                 id: r.id,
                 title: r.title,
@@ -278,6 +284,9 @@ impl Workspace {
     /// The messages of one conversation, oldest first.
     pub fn chat(&mut self, id: &str) -> Result<Vec<ChatMessage>> {
         self.require_kind(id, NoteKind::Chat)?;
+        if !self.manifest.has_note(id) {
+            return Err(CoreError::NotFound(format!("conversation {id}")));
+        }
         Ok(chat_messages_of(self.doc(id)?))
     }
 
@@ -291,6 +300,37 @@ impl Workspace {
             created_at: note.created_at,
             updated_at: note.updated_at,
         })
+    }
+
+    /// A new conversation holding `messages`, or nothing: it is listed in
+    /// the manifest (and so reaches other devices) only once its messages
+    /// are kept, and a failure before that takes it out without another
+    /// manifest write.
+    pub fn start_chat_with(
+        &mut self,
+        messages: &[ChatMessage],
+    ) -> Result<(ChatSummary, Vec<ChatMessage>)> {
+        let note = self.make_note(None, NoteKind::Chat)?;
+        let id = note.id.clone();
+        let made = self
+            .add_chat_messages(&id, messages)
+            .and_then(|added| self.mirror_note(&id).map(|()| added));
+        match made {
+            Ok(added) => {
+                let summary = self
+                    .chats()?
+                    .into_iter()
+                    .find(|c| c.id == id)
+                    .ok_or_else(|| CoreError::NotFound(format!("conversation {id}")))?;
+                Ok((summary, added))
+            }
+            Err(e) => {
+                if !self.manifest.has_note(&id) {
+                    self.drop_unlisted(&id);
+                }
+                Err(e)
+            }
+        }
     }
 
     /// Adds a message at the end of a conversation; returns it with its id.
@@ -591,6 +631,48 @@ mod tests {
         let facts: Vec<_> = ws.facts().unwrap().into_iter().map(|f| f.id).collect();
         assert_eq!(facts, [new.id]);
         assert!(!ws.manifest.has_note(&old.id));
+    }
+
+    #[test]
+    fn an_edit_whose_manifest_cannot_be_stored_or_read_again_keeps_the_old_memory() {
+        let (_d, mut ws) = ws();
+        let old = ws.remember("Moro em Campinas").unwrap();
+        // Storing the change fails, and so does reading the manifest again.
+        ws.store().run_sql_for_tests(FAIL_MANIFEST).unwrap();
+        ws.fail_manifest_reload = true;
+        assert!(ws.edit_fact(&old.id, "Moro em São Paulo").is_err());
+        let facts: Vec<_> = ws.facts().unwrap().into_iter().map(|f| f.text).collect();
+        assert_eq!(facts, ["Moro em Campinas"]);
+    }
+
+    #[test]
+    fn a_new_conversation_is_listed_only_once_its_messages_are_kept() {
+        let (_d, mut ws) = ws();
+        let pair = [said(Role::User, "Oi?"), said(Role::Assistant, "Olá.")];
+        // The messages cannot be kept.
+        ws.store()
+            .run_sql_for_tests(
+                "CREATE TEMP TRIGGER fail_chat BEFORE INSERT ON note_updates \
+                 BEGIN SELECT RAISE(ABORT, 'falha de teste'); END;",
+            )
+            .unwrap();
+        assert!(ws.start_chat_with(&pair).is_err());
+        ws.store()
+            .run_sql_for_tests("DROP TRIGGER fail_chat")
+            .unwrap();
+        // The messages are kept, but the manifest cannot take the new one.
+        ws.store().run_sql_for_tests(FAIL_MANIFEST).unwrap();
+        assert!(ws.start_chat_with(&pair).is_err());
+        assert!(ws.chats().unwrap().is_empty());
+        assert!(ws.store().notes_of_kind(Kind::Chat).unwrap().is_empty());
+        ws.store()
+            .run_sql_for_tests("DROP TRIGGER fail_manifest")
+            .unwrap();
+        let (chat, added) = ws.start_chat_with(&pair).unwrap();
+        assert_eq!(added.len(), 2);
+        assert!(ws.manifest.has_note(&chat.id));
+        assert_eq!(ws.chats().unwrap().len(), 1);
+        assert_eq!(ws.chat(&chat.id).unwrap().len(), 2);
     }
 
     #[test]

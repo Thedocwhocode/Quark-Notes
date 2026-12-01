@@ -884,6 +884,7 @@ impl Workspace {
         // The change lands in memory before it is stored. When it cannot be
         // stored, the manifest is read again from the store, so a second
         // try makes the same change again instead of finding it done.
+        let before = self.manifest.frontiers();
         let stored = self.manifest.change(|m| f(self, m)).and_then(|update| {
             let Some(update) = update else {
                 return Ok(false);
@@ -904,7 +905,14 @@ impl Workspace {
             Err(e) => {
                 // If reading it again fails too, the next change reads it
                 // first; the first error is the one that matters here.
-                let _ = self.reload_manifest();
+                // Meanwhile the copy in memory goes back to how it was
+                // before this change, which is what the store still holds,
+                // so nothing reads a change that was never stored.
+                if self.reload_manifest().is_err()
+                    && let Ok(m) = self.manifest.at(self.peer, &before)
+                {
+                    self.manifest = m;
+                }
                 Err(e)
             }
         }
@@ -1073,17 +1081,20 @@ impl Workspace {
     /// An older version of the app took a chat or a memory it did not
     /// know for a text note. Once the manifest says what it is, it leaves
     /// the notes, the search and the index of meanings.
-    /// Memories are always listed in the manifest (the edit and the new
-    /// memory reach it in one change), so a memory row it does not list was
-    /// left by a wipe that failed: the old wording of an edit, kept on this
+    /// Memories and conversations are always listed in the manifest (the
+    /// edit and the new memory reach it in one change; a new conversation
+    /// reaches it only once its first messages are kept), so a row of
+    /// theirs it does not list was left by a wipe that failed, kept on this
     /// device only. It is wiped here, best effort.
     pub(crate) fn drop_unlisted_memories(&mut self) {
-        let Ok(rows) = self.store.notes_of_kind(NoteKind::Memory) else {
-            return;
-        };
-        for row in rows {
-            if !self.manifest.has_note(&row.id) {
-                self.drop_unlisted(&row.id);
+        for kind in [NoteKind::Memory, NoteKind::Chat] {
+            let Ok(rows) = self.store.notes_of_kind(kind) else {
+                continue;
+            };
+            for row in rows {
+                if !self.manifest.has_note(&row.id) {
+                    self.drop_unlisted(&row.id);
+                }
             }
         }
     }

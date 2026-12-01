@@ -40,6 +40,8 @@ do README.
 - `ask_in`: gravar na conversa é à parte da resposta (`keep_exchange`); se falhar, a resposta e a lembrança salva voltam com `conversation` vazio, e uma conversa recém-criada vazia é apagada. A janela avisa que a resposta não foi guardada na conversa.
 - `AskDialog`: a lista de conversas descarta leituras antigas (gerações próprias); a resposta de uma pergunta feita antes de trocar de conversa ou reabrir a janela é ignorada; quando a resposta abre uma conversa nova (a mostrada foi apagada em outro aparelho), as trocas antigas saem da tela.
 - `MemoryPanel`: uma mudança que falha relê a lista mantendo o erro; depois de fechado, nada mais é lido nem mostrado, e quem pediu a mudança não mexe mais na tela.
+- Conversa nova: `start_chat_with` grava as primeiras mensagens antes de listar a conversa no manifesto; uma falha a tira sem escrita no manifesto (`drop_unlisted`). `chats()` e `chat()` só mostram conversas listadas, e ao abrir o cofre linhas de conversa fora do manifesto são apagadas como as de lembrança. `keep_exchange` usa `start_chat_with` e não precisa mais apagar uma conversa vazia.
+- `write_manifest`: se gravar a mudança e reler o manifesto falharem juntos, a cópia em memória volta ao estado de antes da mudança (`Manifest::at`), o mesmo que o armazenamento guarda; `write_fact` só tira a lembrança nova se o manifesto não a lista.
 - `qn-store` ganha o recurso `test-faults` (só para testes) para simular falhas de gravação.
 
 ## [v0.4.3] - 2026-12-01

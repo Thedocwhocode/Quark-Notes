@@ -976,10 +976,7 @@ fn keep_exchange(
     answer: &Answer,
     remembered: Option<&Fact>,
 ) -> qn_core::Result<String> {
-    let (id, fresh) = match conversation {
-        Some(id) if ws.chat(id).is_ok() => (id.to_owned(), false),
-        _ => (ws.start_chat()?.id, true),
-    };
+    let existing = conversation.filter(|id| ws.chat(id).is_ok());
     let mut reply = ChatMessage::assistant(&stored_answer(&answer.text));
     reply.sources = answer
         .sources
@@ -994,15 +991,17 @@ fn keep_exchange(
     reply.cited = answer.cited.clone();
     reply.not_found = answer.not_found;
     reply.remembered = remembered.map(|f| f.text.clone());
-    // Both or neither: a question is never kept without its answer.
-    if let Err(e) = ws.add_chat_messages(&id, &[ChatMessage::user(question), reply]) {
-        // A conversation started for this exchange is not left empty.
-        if fresh {
-            let _ = ws.delete_chat(&id);
+    // Both or neither: a question is never kept without its answer. A new
+    // conversation is only listed once both are kept, so a failure never
+    // leaves an empty one behind, here or on other devices.
+    let messages = [ChatMessage::user(question), reply];
+    match existing {
+        Some(id) => {
+            ws.add_chat_messages(id, &messages)?;
+            Ok(id.to_owned())
         }
-        return Err(e);
+        None => Ok(ws.start_chat_with(&messages)?.0.id),
     }
-    Ok(id)
 }
 
 impl Backend {
@@ -1168,6 +1167,38 @@ mod tests {
         assert!(r.conversation.is_empty());
         assert!(b.ask_conversations().unwrap().is_empty());
         assert_eq!(b.memory_list().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_conversation_that_cannot_be_kept_never_reaches_the_list() {
+        let tmp = tempfile::tempdir().unwrap();
+        let b = Arc::new(Backend::new(
+            tmp.path().join("vault"),
+            qn_engine_client::EngineClient::new(crate::backend::engine_path()),
+            qn_core::KdfParams::insecure_fast(),
+        ));
+        b.create("pão de queijo às três da tarde").unwrap();
+        // The messages cannot be kept, and the manifest takes only two more
+        // changes: one for the memory, one that a new conversation would
+        // use before its messages, and none to take it back out.
+        let guard = b.lock_ws();
+        let store = guard.as_ref().unwrap().store();
+        for sql in [
+            "CREATE TEMP TRIGGER fail_chat BEFORE INSERT ON note_updates \
+             WHEN (SELECT kind FROM notes WHERE id = NEW.note_id) = 'chat' \
+             BEGIN SELECT RAISE(ABORT, 'falha de teste'); END;",
+            "CREATE TEMP TABLE temp_limit AS SELECT count(*) + 2 AS value FROM manifest_updates",
+            "CREATE TEMP TRIGGER fail_later BEFORE INSERT ON manifest_updates \
+             WHEN (SELECT count(*) FROM manifest_updates) >= (SELECT value FROM temp_limit) \
+             BEGIN SELECT RAISE(ABORT, 'falha de teste'); END;",
+        ] {
+            store.run_sql_for_tests(sql).unwrap();
+        }
+        drop(guard);
+        let r = b.ask_in("Lembre que moro em Campinas.", None).unwrap();
+        assert!(r.remembered.is_some());
+        assert!(r.conversation.is_empty());
+        assert!(b.ask_conversations().unwrap().is_empty());
     }
 
     #[test]
