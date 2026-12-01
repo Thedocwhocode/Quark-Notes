@@ -162,6 +162,10 @@ pub fn stored_answer(text: &str) -> String {
 /// The thing to remember, when `question` asks to remember it.
 pub fn remember_request(question: &str) -> Option<String> {
     let q = question.trim();
+    // "Lembra que dia é a consulta?" asks something; it goes to the model.
+    if q.ends_with(['?', '？']) {
+        return None;
+    }
     let lower = q.to_lowercase();
     let prefix = REMEMBER.iter().find(|p| lower.starts_with(*p))?;
     // The prefixes are ASCII, so the same byte count cuts the original.
@@ -1227,6 +1231,8 @@ mod tests {
         assert_eq!(r("recuerda que é ótimo"), Some("É ótimo".into()));
         assert_eq!(r("lembre que   "), None);
         assert_eq!(r("você lembra que dia é a consulta?"), None);
+        assert_eq!(r("Lembra que dia é a consulta?"), None);
+        assert_eq!(r("recuerda que hora es la cita ?  "), None);
         assert_eq!(r("lembrete do médico"), None);
     }
 

@@ -24,6 +24,8 @@ export interface Turn {
   question: string;
   text: string;
   sources: Cited[];
+  /** Shown but not kept in the conversation, so the model never sees it. */
+  unsaved?: boolean;
 }
 
 /** The turns of a kept conversation: each question with its answer. */
@@ -188,6 +190,8 @@ export function AskDialog({
   const [question, setQuestion] = useState("");
   const [asked, setAsked] = useState<string | null>(null);
   const [text, setText] = useState("");
+  // The answer shown below could not be kept in the conversation.
+  const [liveUnsaved, setLiveUnsaved] = useState(false);
   const [sources, setSources] = useState<AskSource[]>([]);
   const [cited, setCited] = useState<number[] | null>(null);
   const [asking, setAsking] = useState(false);
@@ -253,6 +257,7 @@ export function AskDialog({
   }, [usable]);
 
   const clearLive = () => {
+    setLiveUnsaved(false);
     setAsked(null);
     setText("");
     setSources([]);
@@ -384,10 +389,12 @@ export function AskDialog({
     const q = question.trim();
     if (!q || asking) return;
     // The previous answer joins the thread above.
+    // An answer that was not kept keeps saying so there.
     if (asked && text) {
-      const done: Turn = { question: asked, text, sources };
+      const done: Turn = { question: asked, text, sources, ...(liveUnsaved ? { unsaved: true } : {}) };
       setHistory((h) => [...h, done]);
     }
+    setLiveUnsaved(false);
     const load = nextLoad();
     setQuestion("");
     setAsked(q);
@@ -412,6 +419,7 @@ export function AskDialog({
         setConversation(a.conversation);
       } else {
         // Answered, but the conversation could not be written.
+        setLiveUnsaved(true);
         setActionError(NOT_KEPT);
       }
     } catch (err) {
@@ -576,6 +584,11 @@ export function AskDialog({
                         {t.question}
                       </p>
                       <AnswerText text={t.text} sources={t.sources} onOpen={openSource} />
+                      {t.unsaved && (
+                        <p className="qn-text qn-muted" style={{ fontSize: 12, marginTop: 8 }}>
+                          {NOT_KEPT}
+                        </p>
+                      )}
                     </div>
                   ))}
                 </div>

@@ -446,6 +446,24 @@ describe("ask dialog", () => {
     expect(await screen.findByShadowText(NOT_KEPT)).toBeTruthy();
   });
 
+  it("keeps marking an answer that was not kept once it joins the thread", async () => {
+    const askQuestion = vi
+      .fn()
+      .mockResolvedValueOnce({ cited: [], not_found: false, conversation: "", remembered: false })
+      .mockResolvedValueOnce({ cited: [], not_found: false, conversation: "c1", remembered: false });
+    const { emit } = show(ready, { askQuestion });
+    fireEvent.input(await screen.findByShadowLabelText("Sua pergunta"), { target: { value: "Quando é o retorno?" } });
+    fireEvent.click(screen.getByShadowRole("button", { name: "Perguntar" }));
+    emit({ tipo: "texto", texto: "Em março." });
+    expect(await screen.findByShadowText(NOT_KEPT)).toBeTruthy();
+    fireEvent.input(screen.getByShadowLabelText("Sua pergunta"), { target: { value: "E o exame?" } });
+    fireEvent.click(screen.getByShadowRole("button", { name: "Perguntar" }));
+    await waitFor(() => expect(askQuestion).toHaveBeenCalledTimes(2));
+    const log = await screen.findByShadowRole("log", { name: "Conversa" });
+    await waitFor(() => expect(within(log).getByShadowText(NOT_KEPT)).toBeTruthy());
+    expect(within(log).getByShadowText("Quando é o retorno?")).toBeTruthy();
+  });
+
   it("opens what the assistant remembers", async () => {
     const memoryList = vi.fn().mockResolvedValue([{ id: "f1", text: "Me chame de Luiz", created_at: 1, updated_at: 1 }]);
     show(ready, { memoryList });
