@@ -7,12 +7,51 @@
 
 #![cfg(feature = "llm")]
 
+use std::ops::ControlFlow;
 use std::path::PathBuf;
+use std::sync::Mutex;
 use std::time::Instant;
 
 use qn_ask::sidecar::{LlamaServer, ServerConfig};
 use qn_ask::translate::{Target, translate};
-use qn_ask::{RigLlm, hardware};
+use qn_ask::{Llm, Result, RigLlm, hardware};
+
+/// The real model, with every call written down, so a failure shows what
+/// was sent and what came back, not only which lines stayed.
+struct Traced<'a> {
+    llm: &'a dyn Llm,
+    calls: Mutex<Vec<String>>,
+}
+
+impl Llm for Traced<'_> {
+    fn complete(
+        &self,
+        system: &str,
+        user: &str,
+        sink: &mut dyn FnMut(&str) -> ControlFlow<()>,
+        keep_going: &dyn Fn() -> bool,
+    ) -> Result<()> {
+        let mut reply = String::new();
+        let out = self.llm.complete(
+            system,
+            user,
+            &mut |piece| {
+                reply.push_str(piece);
+                sink(piece)
+            },
+            keep_going,
+        );
+        let insisted = if system.contains("unchanged last time") {
+            " (de novo)"
+        } else {
+            ""
+        };
+        self.calls.lock().unwrap().push(format!(
+            "-- enviado{insisted}:\n{user}\n-- resposta:\n{reply:?}"
+        ));
+        out
+    }
+}
 
 const NOTE: &str = "# Pressão arterial\n\
 \n\
@@ -68,7 +107,16 @@ fn a_note_keeps_its_formatting_through_the_real_model() {
 
     for target in [Target::En, Target::ZhCn] {
         let started = Instant::now();
-        let out = translate(&llm, NOTE, target, &mut |_, _| {}, &|| true).expect("tradução");
+        let traced = Traced {
+            llm: &llm,
+            calls: Mutex::new(Vec::new()),
+        };
+        let out = translate(&traced, NOTE, target, &mut |_, _| {}, &|| true).expect("tradução");
+        let calls = traced.calls.into_inner().unwrap();
+        eprintln!("== {}: {} chamadas feitas", target.code(), calls.len());
+        for call in &calls {
+            eprintln!("{call}");
+        }
         eprintln!(
             "== {} em {:.1} s, {} chamadas, {} de {} linhas mantidas\n{}\n",
             target.code(),
