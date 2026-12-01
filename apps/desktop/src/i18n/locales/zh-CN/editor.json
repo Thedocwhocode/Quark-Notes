@@ -1,0 +1,7 @@
+{
+  "save_failed": "无法保存最近的修改（{{error}}）。笔记已重新加载。",
+  "text_label": "笔记正文",
+  "placeholder": "开始写作…输入 / 插入任意函数",
+  "loading": "正在加载笔记",
+  "preview_down": "预览不可用：{{error}}"
+}

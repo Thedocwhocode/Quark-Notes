@@ -5,16 +5,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, Button, Dialog, Icon, Progress, Select } from "../ui";
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
+import { hasKey, modelSlug, showMessage, useT } from "../i18n";
 import type { VoiceLanguage, VoiceModel, VoiceStatus } from "../lib/types";
 import { megabytes } from "./SemanticDialog";
 
-export const LANGUAGE_LABELS: Record<VoiceLanguage, string> = {
-  pt: "Português",
-  en: "Inglês",
-  es: "Espanhol",
-  zh: "Chinês",
-  auto: "Detectar sozinho",
-};
+/** The spoken languages, in the order the picker shows them. */
+const LANGUAGES: VoiceLanguage[] = ["pt", "en", "es", "zh", "auto"];
 
 function ModelRow({
   model,
@@ -26,49 +22,54 @@ function ModelRow({
   onAct: (p: Promise<void>) => void;
 }) {
   const api = useApi();
+  const { t, locale } = useT();
+  // The model's words in this language; Rust's Portuguese when a new model has none yet.
+  const slug = modelSlug(model.id);
+  const label = hasKey(`voice:model_${slug}_label`) ? t(`voice:model_${slug}_label`) : model.label;
+  const note = hasKey(`voice:model_${slug}_note`) ? t(`voice:model_${slug}_note`) : model.note;
   const inUse = status.chosen === model.id;
   const downloading = status.downloading?.[0] === model.id ? status.downloading : null;
   const busy = !!status.downloading || status.recording;
   return (
     <div style={{ border: `1px solid ${inUse ? "var(--md-sys-color-primary)" : "var(--md-sys-color-outline-variant)"}`, borderRadius: 24, paddingLeft: 16, paddingRight: 16, paddingTop: 12, paddingBottom: 12, background: inUse ? "color-mix(in srgb, var(--md-sys-color-on-surface) 8%, transparent)" : "transparent" }}
       role="group"
-      aria-label={model.label}>
+      aria-label={label}>
       <div style={{ display: "flex", flexDirection: "row", gap: 8, alignItems: "center" }}>
         <div style={{ flex: 1, minWidth: 0 }}>
           <p className="qn-text" style={{ fontWeight: 650 }}>
-            {model.label}
+            {label}
             {inUse && (
-              <span role="img" aria-label="em uso" style={{ display: "inline-flex", marginLeft: 6, verticalAlign: "-3px", color: "var(--md-sys-color-primary)" }}>
+              <span role="img" aria-label={t("voice:in_use")} style={{ display: "inline-flex", marginLeft: 6, verticalAlign: "-3px", color: "var(--md-sys-color-primary)" }}>
                 <Icon name="check_circle" size={16} />
               </span>
             )}
           </p>
           <p className="qn-text qn-muted" style={{ fontSize: 13 }}>
-            {model.note} · {megabytes(model.bytes)}
+            {note} · {megabytes(model.bytes, locale)}
           </p>
         </div>
         {!model.installed && !downloading && (
           <Button variant="outlined" disabled={busy} onClick={() => onAct(api.voiceDownload(model.id))}>
-            Baixar
+            {t("voice:download")}
           </Button>
         )}
         {model.installed && (!inUse || (!status.ready && !status.loading)) && (
           <Button variant="outlined" disabled={busy} onClick={() => onAct(api.voiceChoose(model.id))}>
-            Usar
+            {t("voice:use")}
           </Button>
         )}
         {model.installed && (
           <Button tone="error" disabled={busy} onClick={() => onAct(api.voiceRemove(model.id))}>
-            Apagar
+            {t("voice:delete")}
           </Button>
         )}
       </div>
       {downloading && (
         <div style={{ display: "flex", flexDirection: "column", gap: 4, marginTop: 8 }}>
           <p className="qn-text" style={{ fontSize: 13 }}>
-            Baixando: {megabytes(downloading[1])} de {megabytes(downloading[2])}
+            {t("voice:downloading", { done: megabytes(downloading[1], locale), total: megabytes(downloading[2], locale) })}
           </p>
-          <Progress value={downloading[2] ? downloading[1] / downloading[2] : 0} aria-label={`Download do modelo ${model.label}`} />
+          <Progress value={downloading[2] ? downloading[1] / downloading[2] : 0} aria-label={t("voice:download_label", { model: label })} />
         </div>
       )}
     </div>
@@ -77,6 +78,7 @@ function ModelRow({
 
 export function VoiceDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const api = useApi();
+  const { t, locale } = useT();
   const [status, setStatus] = useState<VoiceStatus | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [statusError, setStatusError] = useState<string | null>(null);
@@ -101,8 +103,8 @@ export function VoiceDialog({ open, onClose }: { open: boolean; onClose: () => v
   useEffect(() => {
     if (!open) return;
     refresh();
-    const t = setInterval(refresh, 1000);
-    return () => clearInterval(t);
+    const timer = setInterval(refresh, 1000);
+    return () => clearInterval(timer);
   }, [open, refresh]);
 
   const act = (p: Promise<void>) =>
@@ -118,15 +120,14 @@ export function VoiceDialog({ open, onClose }: { open: boolean; onClose: () => v
   const error = actionError ?? statusError ?? s?.error;
 
   return (
-    <Dialog open={open} onClose={onClose} size="sm" title="Voz" actions={<Button onClick={onClose}>Fechar</Button>}>
+    <Dialog open={open} onClose={onClose} size="sm" title={t("voice:title")} actions={<Button onClick={onClose}>{t("voice:close")}</Button>}>
         <div style={{ display: "flex", flexDirection: "column", gap: 16, paddingTop: 8 }}>
           <p className="qn-text qn-muted" style={{ fontSize: 14 }}>
-            Dite notas pelo microfone ou transcreva um arquivo de áudio. O Whisper roda neste
-            computador: o som não sai daqui e não é gravado em lugar nenhum.
+            {t("voice:intro")}
           </p>
           {s && !s.chosen && !s.downloading && (
             <p className="qn-text" style={{ fontSize: 14 }}>
-              Escolha um modelo para baixar uma vez. O equilibrado serve para quase todo mundo.
+              {t("voice:choose_model")}
             </p>
           )}
           <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
@@ -134,21 +135,20 @@ export function VoiceDialog({ open, onClose }: { open: boolean; onClose: () => v
           </div>
           {s && (
             <Select<VoiceLanguage>
-              label="Idioma da fala"
+              label={t("voice:language_label")}
               value={s.language}
               style={{ maxWidth: 260 }}
-              options={(Object.keys(LANGUAGE_LABELS) as VoiceLanguage[]).map((l) => ({ value: l, label: LANGUAGE_LABELS[l] }))}
+              options={LANGUAGES.map((l) => ({ value: l, label: t(`voice:language_${l}`) }))}
               onChange={(l) => act(api.voiceLanguage(l))}
             />
           )}
-          {s?.loading && <p className="qn-text" style={{ fontSize: 14 }}>Carregando o modelo…</p>}
+          {s?.loading && <p className="qn-text" style={{ fontSize: 14 }}>{t("voice:loading")}</p>}
           {s?.ready && (
             <p className="qn-text" style={{ fontSize: 14 }}>
-              Pronto. Use o microfone na barra da nota para ditar.
-              {!s.microphone && " Esta versão do app não tem acesso ao microfone; dá para transcrever arquivos."}
+              {s.microphone ? t("voice:ready") : t("voice:ready_no_mic")}
             </p>
           )}
-          {error && <Alert severity="error">{error}</Alert>}
+          {error && <Alert severity="error">{showMessage(error, locale)}</Alert>}
         </div>
     </Dialog>
   );

@@ -334,6 +334,21 @@ remove ela de verdade (inclusive do índice de vetores).
 3. Para máquinas sem LLM, a alternativa leve a avaliar são os modelos Bergamot (os
    mesmos da tradução offline do Firefox) ou os pacotes do Argos Translate (MIT/CC0).
 
+**Andamento (v0.6.0):** a interface está nos quatro idiomas, feita sem o
+`react-i18next`. Um módulo pequeno do próprio app lê os mesmos arquivos JSON no formato
+do i18next (`apps/desktop/src/i18n/locales/<idioma>/<espaço>.json`), então o Weblate
+continua lendo tudo sem conversão, e o app não ganha uma dependência só para trocar
+frases. Datas, números, listas e plurais usam `Intl`. As mensagens do Rust viraram
+códigos com valores (`Msg`), traduzidos na janela; o Rust não conhece nenhum idioma. A
+checagem `pnpm lint` falha com frase sem chave, chave faltando num idioma, `{{…}}`
+diferentes entre idiomas, chave sem uso ou código do Rust sem frase. O idioma é trocado
+pelo botão **Idioma** na barra lateral e na tela do cofre, sem reiniciar.
+
+Ficou para depois: o Weblate e o LibreTranslate entram com a VPS, no fim do plano. O
+detalhe técnico de alguns erros (o texto de uma biblioteca, os erros de leitura que o
+Sync junta, os `Invalid` e `NotFound` do núcleo) continua em inglês dentro da frase
+traduzida. A tradução de notas vem no próximo pull request.
+
 **Pronto quando:** trocar o idioma nas configurações muda a interface inteira sem
 reiniciar, nenhuma frase fica em português no modo inglês, e uma nota traduzida
 mantém títulos, listas e fórmulas.

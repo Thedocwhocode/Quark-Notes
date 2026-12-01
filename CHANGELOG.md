@@ -7,6 +7,35 @@ Este arquivo é o índice. O detalhe de cada correção, em linguagem simples e 
 motivo, fica na seção [Bugs e ajustes das versões](README.md#bugs-e-ajustes-das-versões)
 do README.
 
+## [v0.6.0] - 2026-12-01
+
+### Adicionado
+
+- Fase 6 do plano, interface em quatro idiomas (pt-BR, en, es, zh-CN). Módulo próprio `apps/desktop/src/i18n` (`useT`, `t`, `tr`, `fmt`, `setLocale`), sem dependência nova: frases em JSON no formato i18next v4 (`locales/<idioma>/<espaço>.json`), `{{variável}}`, plurais por `Intl.PluralRules`, datas, números e listas por `Intl`. A escolha fica no Rust, em `idioma.json` na pasta do cofre (fora do banco cifrado) (comandos `locale_get` e `locale_set`, módulo `locale.rs`), porque o web view não guarda nada; sem ela, o idioma do sistema, ou inglês.
+- `LanguageMenu` (botão **Idioma**) na barra lateral e na tela do cofre; trocar re-renderiza a interface sem reiniciar e muda `document.documentElement.lang`.
+- `msg::Msg` no desktop (`code`, `params`, `cause`): erros e avisos do Rust saem como códigos estáveis, e `messageText` os traduz pelo espaço `errors`. Código sem frase vira `errors:unknown` com o detalhe.
+- `scripts/i18n-check.mjs` (`pnpm lint`, roda no `check.sh`): frase solta em JSX ou em atributo, chaves iguais nos quatro idiomas, mesmos `{{…}}`, chave sem uso e código do Rust sem frase.
+
+### Mudado
+
+- `user_error`, `PasswordCheckDto` (`problem`, `hint`), `SyncInfo.error`, os erros de voz, microfone, modelos de sentido e Pergunte às notas passam a ser `Msg` em vez de frases em português. `qn-core::password` devolve a dica como código.
+- Nomes e notas dos modelos de voz e de pergunta vêm das frases pelo id do modelo, com o texto do Rust como reserva.
+- A resposta de "Lembre que …" volta só com o fato (`remembered`); a janela monta a frase.
+
+### Corrigido (revisão do PR #21)
+
+- O idioma não fica mais no `localStorage` (barrado pela regra `qn-webview-guarda-dados` do Semgrep): `keepLocaleWith` entrega a escolha ao Rust (`locale.rs`, `locale_get`/`locale_set`), e `restoreLocale` a aplica antes do primeiro quadro.
+- `Msg::number`: `count` vai como número JSON (`Value::Number`), então `too_many_attempts_*` escolhe a forma plural em vez de mostrar a chave.
+- `Vault.tsx` guarda o erro e o traduz ao desenhar, acompanhando a troca de idioma na mesma tela.
+- Evento `AskEvent::Lembrado { fato }` no lugar de `Texto` para "Lembre que …": a janela mostra "Vou lembrar disso:" desde o início.
+- `download_cause` (voz, sentido, pergunta): soma de verificação vira `model_checksum`; o resto, `download_interrupted` com o detalhe, em vez de `internal`. `share_role_unknown` mostra `{{role}}`.
+- `i18n-check.mjs`: ramos de `?:`/`&&` em atributos de texto, `label:`/`title:` em objetos, mais atributos (`confirm`, `body`, `message`, `tooltip`…); chaves do quadro como `canvas:tool_*`, para a checagem de chave sem uso valer no espaço `canvas`.
+- Chave sem uso: uma chave montada vira um padrão com todas as partes fixas (`templateKeyPattern` em `scripts/i18n-keys.mjs`), não só o começo; `ask:model_${slug}_note` não cobre mais `ask:model_qualquer_coisa` (Kody).
+- `formatWhen` (lista de notas) reaproveita dois `Intl.DateTimeFormat` por idioma em vez de criar um por nota a cada desenho (Kody).
+- `restoreSavedLocale`: a janela abre mesmo se `locale_get` não responder (espera de no máximo 300 ms); um idioma salvo que chega depois só vale se ninguém escolheu outro nesse meio-tempo (Kody).
+- Gravação do idioma com um só ponto de ordem, no Rust: cada página da janela recebe do Rust um número próprio (`locale_epoch`, sempre maior que o das páginas anteriores na mesma execução, sem depender do relógio) e cada escolha leva também a sua posição na página (`seq`); `set_locale` segura um único lock sobre a conferência e a gravação inteira e só aceita uma escolha que fique acima da última gravada, então uma gravação antiga e lenta que chega depois de uma nova é descartada, e atrasar o relógio não faz o app descartar escolhas novas. O arquivo novo vai para `idioma.json.novo` e substitui o antigo num `rename`; se algum passo falhar, o arquivo lateral é apagado. Sai a fila com prazo de 3 s e a regravação de `newest`, que deixavam duas gravações se sobreporem (Kody).
+- `AskDialog`: os eventos `fontes`/`texto`/`lembrado` só valem para a pergunta da vez (`streaming`), não para uma anterior ao fechar e reabrir ou trocar de conversa (Kody).
+
 ## [v0.5.0] - 2026-12-01
 
 ### Adicionado

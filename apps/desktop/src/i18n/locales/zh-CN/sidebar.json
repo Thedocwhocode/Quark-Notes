@@ -1,0 +1,21 @@
+{
+  "lock_vault": "锁定保险库",
+  "lock": "锁定",
+  "tools": "工具",
+  "semantic": "语义搜索",
+  "ask": "向笔记提问",
+  "voice": "语音",
+  "change_password": "更改密码",
+  "search": "搜索",
+  "search_notes": "搜索笔记",
+  "all_notes": "全部笔记",
+  "folders": "文件夹",
+  "new_folder": "新建文件夹",
+  "no_folders": "还没有文件夹。",
+  "pending_invites_other": "{{count}} 个待处理的邀请",
+  "shared_with_me": "与我共享",
+  "trash": "回收站",
+  "new_subfolder": "新建子文件夹",
+  "rename": "重命名",
+  "delete_folder": "删除文件夹"
+}

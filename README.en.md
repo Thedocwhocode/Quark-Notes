@@ -212,6 +212,31 @@ A short record of what was fixed or adjusted after each version, for
 anyone who needs to know what changed without reading the pull requests. Every fix has a
 test that fails without it.
 
+### v0.6.0: the app in four languages
+
+**Changes**
+
+- Phase 6 of the plan, first part: the whole interface now exists in Portuguese, English, Spanish and Simplified Chinese. The **Language** button, at the top of the sidebar and on the vault screen, switches the language at once, without a restart, and the app remembers the choice. On first launch it follows the system language, and falls back to English when the system uses a language it does not have yet.
+- Dates, numbers and plurals follow the chosen language ("1 note", "2 notes").
+- Messages that come from the Rust core (password, sync, model and microphone errors) now leave as codes, and the window puts them into words in the interface language. That way Rust does not need to know any language, and a new language is just a file of phrases.
+- The phrases live in JSON files in the i18next format (`apps/desktop/src/i18n/locales`), which translation platforms such as Weblate read without conversion. The plan asked for the `react-i18next` library; it was left out, because a small module of the app itself does the same without a new dependency.
+- A CI check (`pnpm lint`) fails when a phrase shows in the interface without a key, when a language has one key fewer than the others, or when Rust uses a message code without a phrase.
+- Known limits: the technical detail of some internal errors (a library's text, for example) stays in English inside the translated sentence. Weblate and LibreTranslate suggestions wait for the VPS step at the end of the plan. Note translation with the local model comes in the next version.
+
+**Fixes before merging** (PR review)
+
+- The security check blocked the language kept in the browser's storage, which sits in plain text on disk. The Rust core now keeps the choice, in a small file in the vault folder.
+- After several wrong passwords, the wait notice showed as a code (`errors:too_many_attempts_minutes`) instead of the sentence. The number of minutes went as text, so the window could not pick between "1 minute" and "2 minutes".
+- An error on the vault screen stayed in the old language when the language was switched right there; it now follows the switch.
+- "Remember that …" showed the bare fact for a moment, without "I'll remember that:", until the reply finished arriving.
+- A model download that failed because of the connection or the disk showed as "Internal error"; it now says it was the connection or the disk. An unknown sharing role shows which value was refused.
+- The translation check also catches text in `label={open ? "Close" : "Open"}`, in `{ label: "Save" }` and in more attributes, and checks the board tools' keys one by one.
+- The translation check let an unused phrase through when it merely started like a built key (such as `ask:model_…`); now the whole key must match, start and end.
+- The note list built two date formatters for every note on every redraw; it now builds two per language and reuses them.
+- If reading the saved language hung at launch, the window stayed blank; it now opens within 0.3 s, and the saved language applies when it arrives (unless you already picked another).
+- Two quick language switches could reach the disk out of order and leave the wrong language saved; each choice now carries an order number that does not depend on the clock, and the app writes a choice only if it is newer than the last one written, one at a time, so a late write never lands over your latest choice, and a write that fails halfway leaves no half-written file behind.
+- Pieces of an old question's answer that still arrived after closing and reopening the ask dialog were taken in by the new conversation; they are now dropped.
+
 ### v0.5.0: the assistant remembers
 
 **Changes**

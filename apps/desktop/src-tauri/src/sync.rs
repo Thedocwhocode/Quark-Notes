@@ -10,6 +10,7 @@ use qn_sync_client::{ClientError, Event, Host, Status, SyncClient, SyncHandle, f
 use serde::Serialize;
 
 use crate::backend::{Backend, CmdResult, user_error};
+use crate::msg::Msg;
 
 /// What the sync screen shows.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -18,7 +19,7 @@ pub struct SyncInfo {
     pub server: Option<String>,
     /// `off`, `connecting`, `online` or `offline`.
     pub state: &'static str,
-    pub error: Option<String>,
+    pub error: Option<Msg>,
     pub retry_in_secs: Option<u64>,
     /// "qn1:…": what someone needs to share a note with this vault.
     pub share_code: String,
@@ -62,7 +63,7 @@ fn parse_role(role: &str) -> CmdResult<Role> {
     match role {
         "editor" => Ok(Role::Editor),
         "reader" => Ok(Role::Reader),
-        _ => Err("Papel desconhecido: use leitor ou editor.".into()),
+        _ => Err(Msg::new("share_role_unknown").with("role", role)),
     }
 }
 
@@ -108,10 +109,11 @@ fn build_info(base: &BaseInfo, status: &Status) -> SyncInfo {
         (Status::Online, _) => ("online", None, None),
         (Status::Offline { error, retry_in }, _) => (
             "offline",
-            Some(error.clone()),
+            // The client's own words, in English: shown as the detail.
+            Some(Msg::new("sync_offline").with("detail", error)),
             Some(retry_in.as_secs().max(1)),
         ),
-        (Status::Stopped, _) => ("offline", Some(STOPPED.to_string()), None),
+        (Status::Stopped, _) => ("offline", Some(Msg::new("sync_stopped")), None),
     };
     SyncInfo {
         enabled,
@@ -130,22 +132,21 @@ struct ClientHost {
     generation: u64,
 }
 
-pub fn client_error(e: ClientError) -> String {
+pub fn client_error(e: ClientError) -> Msg {
     match e {
         ClientError::Core(e) => user_error(e),
-        ClientError::Connect(why) => {
-            format!("Não consegui falar com o servidor de sincronização ({why}).")
-        }
-        ClientError::Closed => "A conexão com o servidor de sincronização caiu.".into(),
-        ClientError::Timeout => "O servidor de sincronização não respondeu.".into(),
-        ClientError::Protocol(why) => format!("O servidor respondeu algo inesperado ({why})."),
-        ClientError::Locked => "O cofre está trancado.".into(),
-        ClientError::Stopped => "A sincronização está desligada.".into(),
+        ClientError::Connect(why) => Msg::new("sync_unreachable").with("detail", why),
+        ClientError::Closed => Msg::new("sync_connection_dropped"),
+        ClientError::Timeout => Msg::new("sync_timeout"),
+        ClientError::Protocol(why) => Msg::new("sync_protocol").with("detail", why),
+        ClientError::Locked => crate::backend::locked(),
+        ClientError::Stopped => Msg::new("sync_off"),
     }
 }
 
-const NOT_SYNCING: &str = "Ative a sincronização e conecte-se ao servidor para compartilhar.";
-const STOPPED: &str = "A sincronização está parada.";
+fn not_syncing() -> Msg {
+    Msg::new("sync_needed_to_share")
+}
 
 impl ClientHost {
     fn current(&self) -> bool {
@@ -297,7 +298,7 @@ impl Backend {
 
     pub async fn share_note(&self, id: &str, code: &str, role: &str) -> CmdResult<Vec<MemberDto>> {
         let role = parse_role(role)?;
-        let h = self.handle().ok_or_else(|| NOT_SYNCING.to_string())?;
+        let h = self.handle().ok_or_else(not_syncing)?;
         h.share_as(id, code.trim(), role)
             .await
             .map_err(client_error)?;
@@ -311,7 +312,7 @@ impl Backend {
         role: &str,
     ) -> CmdResult<Vec<MemberDto>> {
         let role = parse_role(role)?;
-        let h = self.handle().ok_or_else(|| NOT_SYNCING.to_string())?;
+        let h = self.handle().ok_or_else(not_syncing)?;
         h.set_role(id, code, role).await.map_err(client_error)?;
         self.members(id)
     }
@@ -319,18 +320,18 @@ impl Backend {
     /// Asks the server for this account's devices; the list arrives as a
     /// `changes` event with `devices`.
     pub async fn list_devices(&self) -> CmdResult<()> {
-        let h = self.handle().ok_or_else(|| NOT_SYNCING.to_string())?;
+        let h = self.handle().ok_or_else(not_syncing)?;
         h.list_devices().await.map_err(client_error)
     }
 
     pub async fn revoke_device(&self, device: &str) -> CmdResult<()> {
-        let h = self.handle().ok_or_else(|| NOT_SYNCING.to_string())?;
+        let h = self.handle().ok_or_else(not_syncing)?;
         h.revoke_device(device).await.map_err(client_error)
     }
 
     /// Folds the server's history of one of this vault's notes.
     pub async fn compact_note(&self, id: &str) -> CmdResult<()> {
-        let h = self.handle().ok_or_else(|| NOT_SYNCING.to_string())?;
+        let h = self.handle().ok_or_else(not_syncing)?;
         h.compact(id).await.map_err(client_error)
     }
 
@@ -357,7 +358,7 @@ impl Backend {
     }
 
     pub async fn unshare_note(&self, id: &str, code: &str) -> CmdResult<Vec<MemberDto>> {
-        let h = self.handle().ok_or_else(|| NOT_SYNCING.to_string())?;
+        let h = self.handle().ok_or_else(not_syncing)?;
         h.unshare(id, code).await.map_err(client_error)?;
         self.members(id)
     }
@@ -419,16 +420,14 @@ impl Backend {
         password: &str,
     ) -> CmdResult<()> {
         if self.status() != "none" {
-            return Err("Este computador já tem um cofre.".into());
+            return Err(Msg::new("vault_exists_here"));
         }
         let server = check_server_url(server).map_err(user_error)?;
         let lookup = Workspace::link_lookup(phrase).map_err(user_error)?;
         let blob = fetch_header(&server, lookup)
             .await
             .map_err(client_error)?
-            .ok_or_else(|| {
-                "O servidor não conhece essas palavras. Abra o Quark Notes no outro aparelho com a sincronização ligada e tente de novo.".to_string()
-            })?;
+            .ok_or_else(|| Msg::new("link_phrase_unknown"))?;
         let header = Workspace::open_linked_header(phrase, &blob).map_err(user_error)?;
         self.stop_client();
         let me = Arc::clone(self);
@@ -448,7 +447,7 @@ impl Backend {
             Ok(())
         })
         .await
-        .map_err(|e| e.to_string())??;
+        .map_err(Msg::internal)??;
         self.start_sync_if_enabled();
         Ok(())
     }

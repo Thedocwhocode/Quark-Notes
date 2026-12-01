@@ -1,0 +1,16 @@
+{
+  "title": "与你共享",
+  "check_fingerprint": "接受前，请与对方确认指纹确实属于对方。",
+  "none": "没有待处理的邀请。",
+  "untitled": "无标题",
+  "canvas_title": "{{title}}（画板）",
+  "from": "来自：{{name}} · 指纹 {{fingerprint}}",
+  "unnamed": "未命名的联系人",
+  "reader": "只读",
+  "editor": "可编辑",
+  "verified": "已验证的联系人",
+  "known": "已知联系人",
+  "new_person": "新联系人：请核对指纹",
+  "decline": "拒绝",
+  "accept": "接受"
+}

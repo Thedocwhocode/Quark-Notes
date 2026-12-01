@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, waitFor } from "@testing-library/react";
 import { screen } from "shadow-dom-testing-library";
 import { App } from "../App";
+import { setLocale } from "../i18n";
 import type { Api } from "../lib/api";
 import type { PasswordCheck } from "../lib/types";
 
@@ -17,10 +18,10 @@ const STRONG = "pão de queijo às três da tarde";
 const passwordCheck = (pw: string): Promise<PasswordCheck> =>
   Promise.resolve(
     pw.length < 12
-      ? { score: 0, ok: false, message: "A senha precisa de pelo menos 12 caracteres." }
+      ? { score: 0, ok: false, problem: { code: "password_too_short" }, hint: null }
       : pw.includes("senha")
-        ? { score: 1, ok: false, message: "Essa senha é fácil de adivinhar." }
-        : { score: 4, ok: true, message: null },
+        ? { score: 1, ok: false, problem: { code: "password_guessable" }, hint: null }
+        : { score: 4, ok: true, problem: null, hint: null },
   );
 
 const inputs = (label: string | RegExp) => screen.findAllByShadowLabelText(label, { selector: "input" });
@@ -73,6 +74,21 @@ describe("vault screens", () => {
     await waitFor(() => expect(screen.getByShadowText("Senha incorreta")).toBeTruthy());
   });
 
+  it("puts the error in the language picked after it appeared", async () => {
+    const api = fakeApi({
+      vaultStatus: () => Promise.resolve("locked"),
+      vaultUnlock: () => Promise.reject({ code: "too_many_attempts_minutes", params: { count: 2 } }),
+    });
+    render(<App api={api} />);
+    const [pw] = await inputs(/senha/i);
+    fireEvent.input(pw, { target: { value: "errada123" } });
+    fireEvent.click(screen.getByShadowRole("button", { name: "Abrir" }));
+    // A count from Rust is a number: the plural form is picked, not the key.
+    expect(await screen.findByShadowText(/Espere 2 minutos/)).toBeTruthy();
+    act(() => setLocale("en"));
+    expect(await screen.findByShadowText(/Wait 2 minutes/)).toBeTruthy();
+  });
+
   it("recovers with 24 words", async () => {
     const vaultRecover = vi.fn().mockResolvedValue(undefined);
     const api = fakeApi({
@@ -99,10 +115,10 @@ describe("vault screens", () => {
     const [pw, pw2] = await inputs(/senha/i);
     fireEvent.input(pw, { target: { value: "minha senha forte" } });
     fireEvent.input(pw2, { target: { value: "minha senha forte" } });
-    await screen.findAllByShadowText("Essa senha é fácil de adivinhar.");
+    await screen.findAllByShadowText("Essa senha é fácil de adivinhar. Junte quatro ou mais palavras que não formem uma frase conhecida.");
     expect((screen.getByShadowRole("button", { name: "Criar cofre" }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.input(pw, { target: { value: "curta" } });
-    await screen.findAllByShadowText("A senha precisa de pelo menos 12 caracteres.");
+    await screen.findAllByShadowText("A senha precisa de pelo menos 12 caracteres. Uma frase longa é mais fácil de lembrar.");
     expect(vaultCreate).not.toHaveBeenCalled();
   });
 

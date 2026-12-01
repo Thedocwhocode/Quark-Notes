@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { Icon } from "./Icon";
 import { IconButton } from "./Button";
 import type { IconName } from "./icons";
+import { useT } from "../i18n";
 
 export type Severity = "error" | "warning" | "info" | "success";
 
@@ -33,6 +34,7 @@ export function Alert({
   className?: string;
   style?: CSSProperties;
 }) {
+  const { t } = useT();
   return (
     <div
       role="alert"
@@ -43,7 +45,7 @@ export function Alert({
         <Icon name={SEVERITY_ICON[severity]} size={20} />
       </span>
       <div className="qn-alert-text">{children}</div>
-      {onClose && <IconButton size="small" label="Fechar" icon="close" onClick={onClose} className="qn-alert-close" />}
+      {onClose && <IconButton size="small" label={t("ui:close")} icon="close" onClick={onClose} className="qn-alert-close" />}
     </div>
   );
 }

@@ -1,0 +1,17 @@
+{
+  "new_note": "新建笔记",
+  "new_canvas": "新建画板",
+  "new_canvas_hint": "新建画板（画布）",
+  "untitled": "无标题",
+  "by_meaning": "按语义",
+  "trash_empty": "回收站是空的。",
+  "none_here": "这里没有笔记。",
+  "unpin": "取消置顶",
+  "pin": "置顶",
+  "move_to": "移动到…",
+  "share": "共享…",
+  "to_trash": "移到回收站",
+  "restore": "恢复",
+  "purge": "永久删除",
+  "no_folder": "无文件夹"
+}

@@ -212,6 +212,31 @@ Un registro breve de lo que se corrigió o ajustó después de cada versión, pa
 quien necesita saber qué cambió sin leer los pull requests. Cada corrección tiene una
 prueba que falla sin ella.
 
+### v0.6.0: la app en cuatro idiomas
+
+**Ajustes**
+
+- Fase 6 del plan, primera parte: toda la interfaz existe en portugués, inglés, español y chino simplificado. El botón **Idioma**, arriba de la barra lateral y en la pantalla de la bóveda, cambia el idioma al instante, sin reiniciar, y la app recuerda la elección. La primera vez sigue el idioma del sistema, y usa inglés si el sistema está en un idioma que todavía no tiene.
+- Fechas, números y plurales siguen el idioma elegido ("1 nota", "2 notas").
+- Los mensajes que vienen del núcleo en Rust (errores de contraseña, de sincronización, de modelo y de micrófono) ahora salen como códigos, y la ventana los pone en palabras en el idioma de la interfaz. Así Rust no necesita conocer idiomas, y un idioma nuevo es solo un archivo de frases.
+- Las frases viven en archivos JSON en el formato de i18next (`apps/desktop/src/i18n/locales`), que plataformas de traducción como Weblate leen sin conversión. El plan pedía la biblioteca `react-i18next`; quedó fuera, porque un módulo pequeño de la propia app hace lo mismo sin una dependencia nueva.
+- Una verificación en la CI (`pnpm lint`) falla si una frase aparece en la interfaz sin clave, si un idioma tiene una clave menos que los otros o si Rust usa un código de mensaje sin frase.
+- Límites conocidos: el detalle técnico de algunos errores internos (el texto de una biblioteca, por ejemplo) sigue en inglés dentro de la frase traducida. Weblate y las sugerencias de LibreTranslate quedan para la etapa de la VPS, al final del plan. La traducción de notas con el modelo local llega en la próxima versión.
+
+**Correcciones antes de fusionar** (revisión del PR)
+
+- La verificación de seguridad bloqueó el idioma guardado en el almacenamiento del navegador, que queda en texto plano en el disco. Ahora la elección la guarda el núcleo en Rust, en un archivo pequeño en la carpeta de la bóveda.
+- Tras varias contraseñas incorrectas, el aviso de espera aparecía como un código (`errors:too_many_attempts_minutes`) en vez de la frase. El número de minutos iba como texto, y la ventana no podía elegir entre "1 minuto" y "2 minutos".
+- Un error en la pantalla de la bóveda seguía en el idioma anterior al cambiar el idioma ahí mismo; ahora acompaña el cambio.
+- "Recuerda que …" mostraba por un instante solo el dato, sin el "Lo recordaré:", hasta que terminaba de llegar la respuesta.
+- Una descarga de modelo que fallaba por la conexión o el disco aparecía como "Error interno"; ahora dice que fue la conexión o el disco. Un rol de compartir desconocido muestra qué valor se rechazó.
+- La verificación de traducciones también detecta textos en `label={abierto ? "Cerrar" : "Abrir"}`, en `{ label: "Guardar" }` y en más atributos, y revisa una por una las claves de las herramientas del tablero.
+- La verificación de traducciones dejaba pasar una frase sin uso cuando solo empezaba igual que una clave armada (como `ask:model_…`); ahora la clave entera debe coincidir, inicio y final.
+- La lista de notas creaba dos formateadores de fecha por nota en cada redibujado; ahora crea dos por idioma y los reutiliza.
+- Si la lectura del idioma guardado se colgaba al abrir la app, la ventana quedaba en blanco; ahora abre en 0,3 s como máximo, y el idioma guardado se aplica cuando llega (salvo que ya hayas elegido otro).
+- Dos cambios rápidos de idioma podían llegar al disco en desorden y dejar guardado el idioma equivocado; ahora cada elección lleva un número de orden que no depende del reloj, y la app solo graba una elección más nueva que la última grabada, de una en una, así que una grabación atrasada nunca queda encima de tu elección más reciente, y una grabación que falla a medias no deja un archivo a medio escribir.
+- Trozos de la respuesta de una pregunta anterior que seguían llegando tras cerrar y reabrir la ventana de preguntas los tomaba la conversación nueva; ahora se descartan.
+
 ### v0.5.0: el asistente recuerda
 
 **Ajustes**

@@ -3,6 +3,7 @@
 // holds keys.
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { isAppMessage, messageText } from "../i18n";
 import type {
   AskAnswer,
   AskEvent,
@@ -169,8 +170,26 @@ export const api = {
 
 export type Api = typeof api;
 
-/** Rust errors arrive as strings; anything else is shown as-is. */
+/** The interface language, kept by Rust in the vault folder (see i18n). */
+let localeEpoch: Promise<number> | null = null;
+export const localeStore = {
+  load: () => invoke<string | null>("locale_get"),
+  /** The page's number comes from Rust once, before the first save: each
+   * page gets a higher one than the pages before it, whatever the clock
+   * says, and `seq` orders the choices inside the page. */
+  save: (locale: string, seq: number) => {
+    // A failed ask is asked again on the next save, not kept.
+    localeEpoch ??= invoke<number>("locale_epoch").catch((e: unknown) => {
+      localeEpoch = null;
+      throw e;
+    });
+    return localeEpoch.then((epoch) => invoke<void>("locale_set", { locale, epoch, seq }));
+  },
+};
+
+/** Rust errors arrive as a code and its values, translated here; a string or an Error is shown as-is. */
 export function errorText(e: unknown): string {
+  if (isAppMessage(e)) return messageText(e);
   if (typeof e === "string") return e;
   if (e instanceof Error) return e.message;
   return String(e);

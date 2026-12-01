@@ -21,6 +21,7 @@ use qn_voice::{Options, Transcriber, text};
 use serde::{Deserialize, Serialize};
 
 use crate::backend::{Backend, CmdResult};
+use crate::msg::Msg;
 
 const SETTINGS_FILE: &str = "voz.json";
 /// The languages the dialog offers; "auto" lets Whisper detect it.
@@ -40,7 +41,7 @@ pub trait Capture: Send {
 /// Where sound comes from: the real microphone, or a recording in tests.
 pub trait Microphone: Send + Sync {
     /// Starts capturing; each block of mono samples goes down `belt`.
-    fn open(&self, belt: Sender<Vec<f32>>) -> Result<Box<dyn Capture>, String>;
+    fn open(&self, belt: Sender<Vec<f32>>) -> Result<Box<dyn Capture>, Msg>;
 }
 
 /// What the window hears about while dictating.
@@ -50,7 +51,7 @@ pub enum VoiceEvent {
     /// Text for a piece the user has just said.
     Text { text: String },
     /// Something went wrong while transcribing; dictation goes on.
-    Error { message: String },
+    Error { message: Msg },
 }
 
 pub(crate) type VoiceNotifier = Arc<dyn Fn(VoiceEvent) + Send + Sync>;
@@ -63,7 +64,7 @@ struct Settings {
 
 struct Dictation {
     capture: Box<dyn Capture>,
-    worker: JoinHandle<Result<String, String>>,
+    worker: JoinHandle<Result<String, Msg>>,
 }
 
 #[derive(Default)]
@@ -72,7 +73,7 @@ pub struct VoiceState {
     transcriber: Option<Arc<dyn Transcriber>>,
     loading: bool,
     downloading: Option<(String, u64, u64)>,
-    error: Option<String>,
+    error: Option<Msg>,
     /// Bumped whenever the model changes or is removed, so a load that
     /// finishes late is thrown away instead of bringing an old model back.
     generation: u64,
@@ -105,11 +106,11 @@ pub struct VoiceStatus {
     pub recording: bool,
     /// This build can use a microphone.
     pub microphone: bool,
-    pub error: Option<String>,
+    pub error: Option<Msg>,
 }
 
 fn find(id: &str) -> CmdResult<&'static WhisperModel> {
-    model::find(id).ok_or_else(|| format!("Modelo de voz desconhecido: {id}"))
+    model::find(id).ok_or_else(|| Msg::new("voice_model_unknown").with("id", id))
 }
 
 impl Backend {
@@ -124,10 +125,10 @@ impl Backend {
 
     fn save_voice_settings(&self, s: &Settings) -> CmdResult<()> {
         let root = self.models_root();
-        let bytes = serde_json::to_vec(s).map_err(|e| e.to_string())?;
+        let bytes = serde_json::to_vec(s).map_err(Msg::internal)?;
         std::fs::create_dir_all(&root)
             .and_then(|()| std::fs::write(root.join(SETTINGS_FILE), bytes))
-            .map_err(|e| format!("Não consegui guardar a preferência de voz: {e}"))
+            .map_err(|e| Msg::new("voice_settings_save_failed").with("detail", e))
     }
 
     pub fn set_microphone(&self, m: Arc<dyn Microphone>) {
@@ -208,7 +209,7 @@ impl Backend {
     /// Publishes a finished load, unless the model changed or was removed
     /// while it was loading: then the result is dropped.
     #[doc(hidden)]
-    pub fn finish_voice_load(&self, generation: u64, loaded: Result<Arc<dyn Transcriber>, String>) {
+    pub fn finish_voice_load(&self, generation: u64, loaded: Result<Arc<dyn Transcriber>, Msg>) {
         let mut st = self.voice_state();
         if st.generation != generation {
             return;
@@ -253,7 +254,7 @@ impl Backend {
         {
             let mut st = self.voice_state();
             if st.downloading.is_some() {
-                return Err("Já há um modelo de voz baixando.".into());
+                return Err(Msg::new("voice_model_already_downloading"));
             }
             st.downloading = Some((m.id.to_owned(), 0, m.bytes()));
             st.error = None;
@@ -270,7 +271,7 @@ impl Backend {
                         b.voice_state().error = Some(e);
                     }
                 }
-                Err(e) => b.voice_state().error = Some(format!("O download não terminou: {e}")),
+                Err(e) => b.voice_state().error = Some(Msg::new("download_failed").because(e)),
             }
         });
         Ok(())
@@ -280,7 +281,7 @@ impl Backend {
     pub fn voice_choose(self: &Arc<Self>, id: &str) -> CmdResult<()> {
         let m = find(id)?;
         if !m.is_installed(&self.voice_dir()) {
-            return Err("Esse modelo de voz ainda não foi baixado.".into());
+            return Err(Msg::new("voice_model_not_downloaded"));
         }
         let (saved, generation) = {
             let mut st = self.voice_state();
@@ -297,7 +298,7 @@ impl Backend {
 
     pub fn voice_language(&self, language: &str) -> CmdResult<()> {
         if !LANGUAGES.contains(&language) {
-            return Err(format!("Idioma não suportado: {language}"));
+            return Err(Msg::new("voice_language_unsupported").with("language", language));
         }
         let mut st = self.voice_state();
         st.settings.language = Some(language.to_owned());
@@ -310,7 +311,7 @@ impl Backend {
         let settings = {
             let mut st = self.voice_state();
             if st.dictation.is_some() {
-                return Err("Pare o ditado antes de apagar o modelo.".into());
+                return Err(Msg::new("voice_stop_dictation_first"));
             }
             if st.settings.model.as_deref() == Some(m.id) {
                 st.settings.model = None;
@@ -333,9 +334,9 @@ impl Backend {
         let st = self.voice_state();
         let t = st.transcriber.clone().ok_or_else(|| {
             if st.loading {
-                "O modelo de voz ainda está carregando.".to_owned()
+                Msg::new("voice_model_loading")
             } else {
-                "Baixe um modelo de voz primeiro.".to_owned()
+                Msg::new("voice_model_missing")
             }
         })?;
         Ok((t, Self::language(&st)))
@@ -346,13 +347,13 @@ impl Backend {
     pub fn voice_transcribe(&self, bytes: Vec<u8>, extension: Option<&str>) -> CmdResult<String> {
         let (t, language) = self.transcriber()?;
         let pcm = qn_voice::decode::decode(bytes, extension)
-            .map_err(|e| format!("Não consegui ler o áudio: {e}"))?;
+            .map_err(|e| Msg::new("audio_read_failed").with("detail", e))?;
         let segments = t
             .transcribe(&pcm, &Self::options(&language, None))
-            .map_err(|e| format!("A transcrição falhou: {e}"))?;
+            .map_err(|e| Msg::new("transcription_failed").with("detail", e))?;
         let out = text::timestamped(&segments);
         if out.is_empty() {
-            return Err("Não ouvi fala nesse áudio.".into());
+            return Err(Msg::new("audio_no_speech"));
         }
         Ok(out)
     }
@@ -368,17 +369,17 @@ impl Backend {
         let mic = st
             .microphone
             .clone()
-            .ok_or_else(|| "Esta versão do app não tem acesso ao microfone.".to_owned())?;
+            .ok_or_else(|| Msg::new("mic_unavailable"))?;
         let notifier = st.notifier.clone();
         let (belt, from_mic) = channel();
         let capture = mic
             .open(belt)
-            .map_err(|e| format!("Não consegui abrir o microfone: {e}"))?;
+            .map_err(|e| Msg::new("mic_open_failed").because(e))?;
         let rate = capture.rate();
         let worker = std::thread::Builder::new()
             .name("ditado".into())
             .spawn(move || dictate(from_mic, rate, t.as_ref(), &language, notifier))
-            .map_err(|e| e.to_string())?;
+            .map_err(Msg::internal)?;
         st.dictation = Some(Dictation { capture, worker });
         st.error = None;
         Ok(())
@@ -392,9 +393,7 @@ impl Backend {
         // Stopping the capture closes the belt; the worker then finishes
         // the last piece and returns.
         drop(d.capture);
-        d.worker
-            .join()
-            .map_err(|_| "O ditado parou de repente.".to_owned())?
+        d.worker.join().map_err(|_| Msg::new("dictation_crashed"))?
     }
 }
 
@@ -405,12 +404,12 @@ fn dictate(
     t: &dyn Transcriber,
     language: &str,
     notifier: Option<VoiceNotifier>,
-) -> Result<String, String> {
+) -> Result<String, Msg> {
     use zeroize::Zeroize;
     let mut resampler = Resampler::new(rate);
     let mut chunker = Chunker::default();
     let mut said = String::new();
-    let transcribe = |pcm: &[f32], said: &mut String| -> Result<String, String> {
+    let transcribe = |pcm: &[f32], said: &mut String| -> Result<String, Msg> {
         let tail: String = {
             let chars: Vec<char> = said.chars().collect();
             chars[chars.len().saturating_sub(PROMPT_CHARS)..]
@@ -419,7 +418,7 @@ fn dictate(
         };
         let segments = t
             .transcribe(pcm, &Backend::options(language, Some(tail)))
-            .map_err(|e| format!("A transcrição falhou: {e}"))?;
+            .map_err(|e| Msg::new("transcription_failed").with("detail", e))?;
         let piece = text::plain(&segments);
         if !piece.is_empty() {
             if !said.is_empty() {
@@ -478,7 +477,7 @@ fn remove_file(path: &std::path::Path) -> CmdResult<()> {
     match std::fs::remove_file(path) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(format!("Não consegui apagar o modelo de voz: {e}")),
+        Err(e) => Err(Msg::new("voice_model_delete_failed").with("detail", e)),
     }
 }
 
@@ -486,15 +485,41 @@ fn download(
     m: &'static WhisperModel,
     dir: &std::path::Path,
     progress: impl FnMut(u64, u64),
-) -> Result<(), String> {
-    model::download(&m.files(), dir, progress).map_err(|e| e.to_string())
+) -> Result<(), Msg> {
+    model::download(&m.files(), dir, progress).map_err(download_cause)
+}
+
+/// Why a model download stopped: a file that does not match its pinned
+/// checksum, or the connection or the disk (with the library's words).
+fn download_cause(e: qn_voice::VoiceError) -> Msg {
+    match e {
+        qn_voice::VoiceError::Checksum { .. } => Msg::new("model_checksum"),
+        other => Msg::new("download_interrupted").with("detail", other),
+    }
 }
 
 fn load_whisper(
     m: &'static WhisperModel,
     dir: &std::path::Path,
-) -> Result<Arc<dyn Transcriber>, String> {
+) -> Result<Arc<dyn Transcriber>, Msg> {
     qn_voice::WhisperTranscriber::load(m.id, &dir.join(m.file.name), Some(&dir.join(VAD.name)))
         .map(|w| Arc::new(w) as Arc<dyn Transcriber>)
-        .map_err(|e| format!("Não consegui carregar o modelo de voz: {e}"))
+        .map_err(|e| Msg::new("voice_model_load_failed").with("detail", e))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_download_says_why_in_words_the_window_translates() {
+        let bad = download_cause(qn_voice::VoiceError::Checksum {
+            file: "ggml-base.bin".into(),
+            got: "00".into(),
+        });
+        assert_eq!(bad.code, "model_checksum");
+        let net = download_cause(qn_voice::VoiceError::Download("timed out".into()));
+        assert_eq!(net.code, "download_interrupted");
+        assert!(net.param("detail").is_some_and(|d| d.contains("timed out")));
+    }
 }

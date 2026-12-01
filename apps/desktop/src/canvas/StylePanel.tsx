@@ -2,25 +2,27 @@
 // or what the selected shapes look like when something is selected.
 import type { ReactNode } from "react";
 import { Divider, IconButton, Segmented, Slider, Tooltip, type IconName } from "../ui";
+import { useT } from "../i18n";
 import type { Arrowhead, CanvasState, CanvasStyle, FillStyle, Kind, StrokeStyle, TextAlign, Tool } from "./wasm";
 
 // Open Color shades (MIT), readable on white and after the dark-mode inversion.
 export const STROKES = ["#1e1e1e", "#e03131", "#2f9e44", "#1971c2", "#f08c00", "#6741d9"];
 export const FILLS = ["transparent", "#ffc9c9", "#b2f2bb", "#a5d8ff", "#ffec99", "#e5dbff"];
 
-const COLOR_NAMES: Record<string, string> = {
-  "#1e1e1e": "Preto",
-  "#e03131": "Vermelho",
-  "#2f9e44": "Verde",
-  "#1971c2": "Azul",
-  "#f08c00": "Laranja",
-  "#6741d9": "Roxo",
-  transparent: "Sem fundo",
-  "#ffc9c9": "Rosa",
-  "#b2f2bb": "Verde claro",
-  "#a5d8ff": "Azul claro",
-  "#ffec99": "Amarelo",
-  "#e5dbff": "Lilás",
+/** The translation key of each color's name. */
+const COLOR_KEYS: Record<string, string> = {
+  "#1e1e1e": "black",
+  "#e03131": "red",
+  "#2f9e44": "green",
+  "#1971c2": "blue",
+  "#f08c00": "orange",
+  "#6741d9": "purple",
+  transparent: "transparent",
+  "#ffc9c9": "pink",
+  "#b2f2bb": "light_green",
+  "#a5d8ff": "light_blue",
+  "#ffec99": "yellow",
+  "#e5dbff": "lilac",
 };
 
 const SHAPE_TOOLS: Partial<Record<Tool, Kind>> = {
@@ -52,17 +54,19 @@ function Section({ label, children }: { label: string; children: ReactNode }) {
 }
 
 function Swatches({ colors, value, onPick, label }: { colors: string[]; value: string; onPick: (c: string) => void; label: string }) {
+  const { t } = useT();
+  const name = (c: string) => (COLOR_KEYS[c] ? t(`canvas:color_${COLOR_KEYS[c]}`) : c);
   return (
     <div style={{ display: "flex", gap: 4 }} role="radiogroup" aria-label={label}>
       {colors.map((c) => {
         const on = c.toLowerCase() === value.toLowerCase();
         return (
-          <Tooltip key={c} title={COLOR_NAMES[c] ?? c}>
+          <Tooltip key={c} title={name(c)}>
             <button
               type="button"
               role="radio"
               aria-checked={on}
-              aria-label={COLOR_NAMES[c] ?? c}
+              aria-label={name(c)}
               onClick={() => onPick(c)}
               className="qn-swatch"
               style={{
@@ -118,6 +122,7 @@ export interface StyleActions {
 }
 
 export function StylePanel({ state, ...a }: { state: CanvasState } & StyleActions) {
+  const { t } = useT();
   const kinds = panelKinds(state);
   if (kinds.length === 0) return null;
   const s = state.style;
@@ -131,26 +136,26 @@ export function StylePanel({ state, ...a }: { state: CanvasState } & StyleAction
   return (
     <div className="qn-paper" style={{ padding: 12, width: 244, border: "1px solid var(--md-sys-color-outline-variant)", borderRadius: 20, boxShadow: "0 6px 24px rgba(0,0,0,0.08)" }}
 
-      aria-label="Estilo"
+      aria-label={t("canvas:style")}
       onPointerDown={(e) => e.stopPropagation()}>
-      <Section label="Traço">
-        <Swatches label="Cor do traço" colors={STROKES} value={s.strokeColor} onPick={(c) => set({ strokeColor: c })} />
+      <Section label={t("canvas:stroke")}>
+        <Swatches label={t("canvas:stroke_color")} colors={STROKES} value={s.strokeColor} onPick={(c) => set({ strokeColor: c })} />
       </Section>
       {hasFill && (
         <>
-          <Section label="Fundo">
-            <Swatches label="Cor de fundo" colors={FILLS} value={s.backgroundColor} onPick={(c) => set({ backgroundColor: c })} />
+          <Section label={t("canvas:background")}>
+            <Swatches label={t("canvas:background_color")} colors={FILLS} value={s.backgroundColor} onPick={(c) => set({ backgroundColor: c })} />
           </Section>
           {s.backgroundColor !== "transparent" && (
-            <Section label="Preenchimento">
+            <Section label={t("canvas:fill")}>
               <Choice<FillStyle>
-                label="Preenchimento"
+                label={t("canvas:fill")}
                 value={s.fillStyle}
                 onPick={(v) => set({ fillStyle: v })}
                 options={[
-                  { value: "hachure", label: "Hachura" },
-                  { value: "cross-hatch", label: "Cruzada" },
-                  { value: "solid", label: "Sólido" },
+                  { value: "hachure", label: t("canvas:fill_hachure") },
+                  { value: "cross-hatch", label: t("canvas:fill_cross_hatch") },
+                  { value: "solid", label: t("canvas:fill_solid") },
                 ]}
               />
             </Section>
@@ -159,51 +164,51 @@ export function StylePanel({ state, ...a }: { state: CanvasState } & StyleAction
       )}
       {!onlyText && (
         <>
-          <Section label="Espessura">
+          <Section label={t("canvas:stroke_width")}>
             <Choice<number>
-              label="Espessura"
+              label={t("canvas:stroke_width")}
               value={s.strokeWidth}
               onPick={(v) => set({ strokeWidth: v })}
               options={[
-                { value: 1, label: "Fina" },
-                { value: 2, label: "Média" },
-                { value: 4, label: "Grossa" },
+                { value: 1, label: t("canvas:width_thin") },
+                { value: 2, label: t("canvas:width_medium") },
+                { value: 4, label: t("canvas:width_thick") },
               ]}
             />
           </Section>
-          <Section label="Estilo do traço">
+          <Section label={t("canvas:stroke_style")}>
             <Choice<StrokeStyle>
-              label="Estilo do traço"
+              label={t("canvas:stroke_style")}
               value={s.strokeStyle}
               onPick={(v) => set({ strokeStyle: v })}
               options={[
-                { value: "solid", label: "Contínuo" },
-                { value: "dashed", label: "Tracejado" },
-                { value: "dotted", label: "Pontilhado" },
+                { value: "solid", label: t("canvas:stroke_solid") },
+                { value: "dashed", label: t("canvas:stroke_dashed") },
+                { value: "dotted", label: t("canvas:stroke_dotted") },
               ]}
             />
           </Section>
         </>
       )}
       {sketchy && (
-        <Section label="Traçado">
+        <Section label={t("canvas:sloppiness")}>
           <Choice<number>
-            label="Traçado"
+            label={t("canvas:sloppiness")}
             value={s.roughness}
             onPick={(v) => set({ roughness: v })}
             options={[
-              { value: 0, label: "Preciso" },
-              { value: 1, label: "À mão" },
-              { value: 2, label: "Rabisco" },
+              { value: 0, label: t("canvas:sloppiness_precise") },
+              { value: 1, label: t("canvas:hand_drawn") },
+              { value: 2, label: t("canvas:sloppiness_scribble") },
             ]}
           />
         </Section>
       )}
       {hasArrow && (
-        <Section label="Pontas da seta">
+        <Section label={t("canvas:arrowheads")}>
           <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
             <Choice<Arrowhead | "none">
-              label="Início da seta"
+              label={t("canvas:arrow_start")}
               value={s.startArrowhead ?? "none"}
               onPick={(v) => set({ startArrowhead: v === "none" ? null : v })}
               options={[
@@ -213,7 +218,7 @@ export function StylePanel({ state, ...a }: { state: CanvasState } & StyleAction
               ]}
             />
             <Choice<Arrowhead | "none">
-              label="Fim da seta"
+              label={t("canvas:arrow_end")}
               value={s.endArrowhead ?? "none"}
               onPick={(v) => set({ endArrowhead: v === "none" ? null : v })}
               options={[
@@ -228,48 +233,48 @@ export function StylePanel({ state, ...a }: { state: CanvasState } & StyleAction
       )}
       {hasText && (
         <>
-          <Section label="Fonte">
+          <Section label={t("canvas:font")}>
             <Choice<number>
-              label="Fonte"
+              label={t("canvas:font")}
               value={s.fontFamily}
               onPick={(v) => set({ fontFamily: v })}
               options={[
-                { value: 1, label: "À mão" },
-                { value: 2, label: "Normal" },
-                { value: 3, label: "Código" },
+                { value: 1, label: t("canvas:hand_drawn") },
+                { value: 2, label: t("canvas:font_normal") },
+                { value: 3, label: t("canvas:font_code") },
               ]}
             />
           </Section>
-          <Section label="Tamanho">
+          <Section label={t("canvas:size")}>
             <Choice<number>
-              label="Tamanho do texto"
+              label={t("canvas:text_size")}
               value={s.fontSize}
               onPick={(v) => set({ fontSize: v })}
               options={[
-                { value: 16, label: "P" },
-                { value: 20, label: "M" },
-                { value: 28, label: "G" },
-                { value: 36, label: "GG" },
+                { value: 16, label: t("canvas:size_s") },
+                { value: 20, label: t("canvas:size_m") },
+                { value: 28, label: t("canvas:size_l") },
+                { value: 36, label: t("canvas:size_xl") },
               ]}
             />
           </Section>
-          <Section label="Alinhamento">
+          <Section label={t("canvas:alignment")}>
             <Choice<TextAlign>
-              label="Alinhamento"
+              label={t("canvas:alignment")}
               value={s.textAlign}
               onPick={(v) => set({ textAlign: v })}
               options={[
-                { value: "left", label: "Esquerda", icon: "format_align_left" },
-                { value: "center", label: "Centro", icon: "format_align_center" },
-                { value: "right", label: "Direita", icon: "format_align_right" },
+                { value: "left", label: t("canvas:align_left"), icon: "format_align_left" },
+                { value: "center", label: t("canvas:align_center"), icon: "format_align_center" },
+                { value: "right", label: t("canvas:align_right"), icon: "format_align_right" },
               ]}
             />
           </Section>
         </>
       )}
-      <Section label="Opacidade">
+      <Section label={t("canvas:opacity")}>
         <Slider
-          aria-label="Opacidade"
+          aria-label={t("canvas:opacity")}
           min={10}
           max={100}
           step={10}
@@ -283,13 +288,13 @@ export function StylePanel({ state, ...a }: { state: CanvasState } & StyleAction
           <Divider style={{ margin: "8px 0" }} />
           <div style={{ display: "flex", justifyContent: "space-between" }}>
             {[
-              { label: "Enviar para trás", icon: "flip_to_back" as IconName, run: () => a.onReorder(false, true) },
-              { label: "Recuar", icon: "arrow_downward" as IconName, run: () => a.onReorder(false, false) },
-              { label: "Avançar", icon: "arrow_upward" as IconName, run: () => a.onReorder(true, false) },
-              { label: "Trazer para frente", icon: "flip_to_front" as IconName, run: () => a.onReorder(true, true) },
-              { label: "Duplicar", icon: "content_copy" as IconName, run: a.onDuplicate },
-              { label: "Travar", icon: "lock" as IconName, run: a.onLock },
-              { label: "Apagar", icon: "delete" as IconName, run: a.onDelete },
+              { label: t("canvas:send_to_back"), icon: "flip_to_back" as IconName, run: () => a.onReorder(false, true) },
+              { label: t("canvas:send_backward"), icon: "arrow_downward" as IconName, run: () => a.onReorder(false, false) },
+              { label: t("canvas:bring_forward"), icon: "arrow_upward" as IconName, run: () => a.onReorder(true, false) },
+              { label: t("canvas:bring_to_front"), icon: "flip_to_front" as IconName, run: () => a.onReorder(true, true) },
+              { label: t("canvas:duplicate"), icon: "content_copy" as IconName, run: a.onDuplicate },
+              { label: t("canvas:lock"), icon: "lock" as IconName, run: a.onLock },
+              { label: t("canvas:delete"), icon: "delete" as IconName, run: a.onDelete },
             ].map((b) => (
               <Tooltip key={b.label} title={b.label}>
                 <IconButton size="small" label={b.label} icon={b.icon} onClick={b.run} />

@@ -2,6 +2,7 @@
 // scripts/build-canvas.sh writes the package to ./pkg (not committed). The
 // glob import lets Vite bundle it when present, while type checks and unit
 // tests run without it.
+import { t } from "../i18n";
 
 export type Tool =
   | "select"
@@ -125,7 +126,7 @@ let loading: Promise<CanvasModule> | null = null;
 export function loadCanvasModule(): Promise<CanvasModule> {
   loading ??= (async () => {
     const load = packages["./pkg/qn_canvas.js"];
-    if (!load) throw new Error("o módulo do quadro não foi compilado");
+    if (!load) throw new Error(t("canvas:module_missing"));
     const mod = (await load()) as CanvasModule & { default: () => Promise<unknown> };
     await mod.default();
     return mod;

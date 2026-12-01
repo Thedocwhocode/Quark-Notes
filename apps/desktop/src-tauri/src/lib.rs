@@ -3,8 +3,10 @@
 
 pub mod ask;
 pub mod backend;
+pub mod locale;
 #[cfg(feature = "microfone")]
 mod mic;
+pub mod msg;
 pub mod semantic;
 pub mod sync;
 pub mod voice;
@@ -13,6 +15,7 @@ use std::sync::Arc;
 
 use ask::AskStatus;
 use backend::{Backend, CanvasElement, CmdResult, FolderDto, Secret};
+use msg::Msg;
 use qn_core::{Contact, KdfParams, NoteContent, NoteSummary, SearchHit, TextEdit};
 use qn_engine_client::{EngineClient, FunctionInfo, Rendered};
 use semantic::SemanticStatus;
@@ -30,7 +33,7 @@ async fn blocking<T: Send + 'static>(
     let backend = Arc::clone(b.inner());
     tauri::async_runtime::spawn_blocking(move || f(&backend))
         .await
-        .map_err(|e| e.to_string())?
+        .map_err(Msg::internal)?
 }
 
 #[tauri::command]
@@ -77,6 +80,19 @@ async fn change_password(
 #[tauri::command]
 async fn password_check(password: Secret) -> CmdResult<backend::PasswordCheckDto> {
     Ok(backend::password_check(password.expose()))
+}
+/// The interface language picked earlier, read before the window draws.
+#[tauri::command]
+async fn locale_get(b: B<'_>) -> CmdResult<Option<String>> {
+    blocking(&b, |b| Ok(b.locale())).await
+}
+#[tauri::command]
+async fn locale_epoch(b: B<'_>) -> CmdResult<u64> {
+    Ok(b.locale_epoch())
+}
+#[tauri::command]
+async fn locale_set(b: B<'_>, locale: String, epoch: u64, seq: u64) -> CmdResult<()> {
+    blocking(&b, move |b| b.set_locale(&locale, epoch, seq)).await
 }
 #[tauri::command]
 async fn identity_fingerprint(b: B<'_>) -> CmdResult<String> {
@@ -275,7 +291,7 @@ async fn voice_remove(b: B<'_>, id: String) -> CmdResult<()> {
 #[tauri::command]
 async fn voice_transcribe_audio(b: B<'_>, request: tauri::ipc::Request<'_>) -> CmdResult<String> {
     let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
-        return Err("O áudio precisa chegar como bytes.".into());
+        return Err(Msg::new("audio_not_bytes"));
     };
     let bytes = bytes.clone();
     let extension = request
@@ -459,6 +475,9 @@ pub fn run() {
             vault_lock,
             change_password,
             password_check,
+            locale_get,
+            locale_epoch,
+            locale_set,
             identity_fingerprint,
             folders_list,
             folder_create,

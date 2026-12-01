@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Button, Dialog, TextField } from "../ui";
+import { useT } from "../i18n";
 
 export interface NameDialogProps {
   open: boolean;
@@ -11,6 +12,7 @@ export interface NameDialogProps {
 }
 
 export function NameDialog({ open, title, initial = "", confirm, onClose, onSubmit }: NameDialogProps) {
+  const { t } = useT();
   const [name, setName] = useState(initial);
   useEffect(() => {
     if (open) setName(initial);
@@ -27,14 +29,14 @@ export function NameDialog({ open, title, initial = "", confirm, onClose, onSubm
       }}
       actions={
         <>
-          <Button onClick={onClose}>Cancelar</Button>
+          <Button onClick={onClose}>{t("ui:cancel")}</Button>
           <Button type="submit" variant="filled" disabled={!valid}>
             {confirm}
           </Button>
         </>
       }
     >
-      <TextField autoFocus label="Nome" value={name} onValue={setName} />
+      <TextField autoFocus label={t("ui:name")} value={name} onValue={setName} />
     </Dialog>
   );
 }
@@ -49,6 +51,7 @@ export interface ConfirmDialogProps {
 }
 
 export function ConfirmDialog({ open, title, body, confirm, onClose, onConfirm }: ConfirmDialogProps) {
+  const { t } = useT();
   return (
     <Dialog
       open={open}
@@ -57,7 +60,7 @@ export function ConfirmDialog({ open, title, body, confirm, onClose, onConfirm }
       title={title}
       actions={
         <>
-          <Button onClick={onClose}>Cancelar</Button>
+          <Button onClick={onClose}>{t("ui:cancel")}</Button>
           <Button tone="error" variant="filled" onClick={onConfirm}>
             {confirm}
           </Button>

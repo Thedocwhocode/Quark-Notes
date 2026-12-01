@@ -1,0 +1,17 @@
+{
+  "new_note": "Nova nota",
+  "new_canvas": "Novo quadro",
+  "new_canvas_hint": "Novo quadro (canvas)",
+  "untitled": "Sem título",
+  "by_meaning": "por sentido",
+  "trash_empty": "A lixeira está vazia.",
+  "none_here": "Nenhuma nota aqui.",
+  "unpin": "Desafixar",
+  "pin": "Fixar no topo",
+  "move_to": "Mover para…",
+  "share": "Compartilhar…",
+  "to_trash": "Mover para a lixeira",
+  "restore": "Restaurar",
+  "purge": "Apagar para sempre",
+  "no_folder": "Sem pasta"
+}

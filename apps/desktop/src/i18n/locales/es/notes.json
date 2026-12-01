@@ -1,0 +1,17 @@
+{
+  "new_note": "Nueva nota",
+  "new_canvas": "Nuevo tablero",
+  "new_canvas_hint": "Nuevo tablero (lienzo)",
+  "untitled": "Sin título",
+  "by_meaning": "por significado",
+  "trash_empty": "La papelera está vacía.",
+  "none_here": "No hay notas aquí.",
+  "unpin": "Desfijar",
+  "pin": "Fijar arriba",
+  "move_to": "Mover a…",
+  "share": "Compartir…",
+  "to_trash": "Mover a la papelera",
+  "restore": "Restaurar",
+  "purge": "Borrar para siempre",
+  "no_folder": "Sin carpeta"
+}

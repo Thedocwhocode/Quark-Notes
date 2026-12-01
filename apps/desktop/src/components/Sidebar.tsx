@@ -2,6 +2,8 @@ import { useMemo, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { Badge, Icon, IconButton, List, ListItem, Menu, MenuItem, Tooltip } from "../ui";
 import type { Folder, SyncInfo } from "../lib/types";
 import { syncLabel } from "./SyncDialog";
+import { LanguageMenu } from "./LanguagePicker";
+import { getLocale, useT } from "../i18n";
 
 export type Place = { kind: "all" } | { kind: "root" } | { kind: "folder"; id: string } | { kind: "trash" } | { kind: "search"; query: string };
 
@@ -11,7 +13,7 @@ export interface TreeNode {
 }
 
 /** Builds the folder tree; orphans (parent missing) go to the top level. */
-export function buildTree(folders: Folder[]): TreeNode[] {
+export function buildTree(folders: Folder[], locale: string = getLocale()): TreeNode[] {
   const byId = new Map(folders.map((f) => [f.id, { folder: f, children: [] as TreeNode[] }]));
   const roots: TreeNode[] = [];
   for (const node of byId.values()) {
@@ -19,7 +21,7 @@ export function buildTree(folders: Folder[]): TreeNode[] {
     (parent ? parent.children : roots).push(node);
   }
   const sort = (list: TreeNode[]) => {
-    list.sort((a, b) => a.folder.sort - b.folder.sort || a.folder.name.localeCompare(b.folder.name, "pt-BR"));
+    list.sort((a, b) => a.folder.sort - b.folder.sort || a.folder.name.localeCompare(b.folder.name, locale));
     list.forEach((n) => sort(n.children));
   };
   sort(roots);
@@ -53,7 +55,8 @@ function SyncIcon({ info }: { info: SyncInfo | null | undefined }) {
 }
 
 export function Sidebar({ folders, place, onPlace, onNewFolder, onRenameFolder, onDeleteFolder, onLock, onChangePassword, onSemantic, onAsk, onVoice, sync, inboxCount = 0, onSync, onInbox }: SidebarProps) {
-  const tree = useMemo(() => buildTree(folders), [folders]);
+  const { t, locale } = useT();
+  const tree = useMemo(() => buildTree(folders, locale), [folders, locale]);
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [menu, setMenu] = useState<{ el: HTMLElement; folder: Folder } | null>(null);
   const [query, setQuery] = useState(place.kind === "search" ? place.query : "");
@@ -121,31 +124,33 @@ export function Sidebar({ folders, place, onPlace, onNewFolder, onRenameFolder, 
       {/* The name and the lock on one line, the tools on their own line, so
           the name never wraps however many tools the vault turns on. */}
       <div style={{ display: "flex", alignItems: "center", paddingLeft: 16, paddingRight: 12, paddingTop: 16, paddingBottom: hasTools ? 0 : 8 }}>
+        {/* i18n-ignore: the product name */}
         <p className="qn-text" style={{ fontWeight: 750, letterSpacing: "-0.02em", flex: 1, whiteSpace: "nowrap" }}>Quark Notes</p>
-        <Tooltip title="Trancar o cofre">
-          <IconButton size="small" onClick={onLock} label="Trancar" icon="lock" />
+        <LanguageMenu />
+        <Tooltip title={t("sidebar:lock_vault")}>
+          <IconButton size="small" onClick={onLock} label={t("sidebar:lock")} icon="lock" />
         </Tooltip>
       </div>
       {hasTools && (
-        <div role="group" aria-label="Ferramentas" style={{ display: "flex", alignItems: "center", gap: 2, paddingLeft: 8, paddingRight: 12, paddingBottom: 8 }}>
+        <div role="group" aria-label={t("sidebar:tools")} style={{ display: "flex", alignItems: "center", gap: 2, paddingLeft: 8, paddingRight: 12, paddingBottom: 8 }}>
           {onSemantic && (
-            <Tooltip title="Busca por sentido">
-              <IconButton size="small" onClick={onSemantic} label="Busca por sentido" icon="manage_search" />
+            <Tooltip title={t("sidebar:semantic")}>
+              <IconButton size="small" onClick={onSemantic} label={t("sidebar:semantic")} icon="manage_search" />
             </Tooltip>
           )}
           {onAsk && (
-            <Tooltip title="Pergunte às notas">
-              <IconButton size="small" onClick={onAsk} label="Pergunte às notas" icon="forum" />
+            <Tooltip title={t("sidebar:ask")}>
+              <IconButton size="small" onClick={onAsk} label={t("sidebar:ask")} icon="forum" />
             </Tooltip>
           )}
           {onVoice && (
-            <Tooltip title="Voz">
-              <IconButton size="small" onClick={onVoice} label="Voz" icon="record_voice_over" />
+            <Tooltip title={t("sidebar:voice")}>
+              <IconButton size="small" onClick={onVoice} label={t("sidebar:voice")} icon="record_voice_over" />
             </Tooltip>
           )}
           {onChangePassword && (
-            <Tooltip title="Trocar a senha">
-              <IconButton size="small" onClick={onChangePassword} label="Trocar a senha" icon="key" />
+            <Tooltip title={t("sidebar:change_password")}>
+              <IconButton size="small" onClick={onChangePassword} label={t("sidebar:change_password")} icon="key" />
             </Tooltip>
           )}
         </div>
@@ -159,31 +164,31 @@ export function Sidebar({ folders, place, onPlace, onNewFolder, onRenameFolder, 
         <Icon name="search" size={18} style={{ color: "var(--md-sys-color-on-surface-variant)" }} />
         <input
           className="qn-search-input"
-          placeholder="Buscar"
+          placeholder={t("sidebar:search")}
           value={query}
           onChange={(e) => {
             setQuery(e.target.value);
             if (e.target.value.trim()) onPlace({ kind: "search", query: e.target.value.trim() });
             else if (place.kind === "search") onPlace({ kind: "all" });
           }}
-          aria-label="Buscar notas"
+          aria-label={t("sidebar:search_notes")}
         />
       </form>
       <List dense style={{ padding: "0 8px" }}>
-        <ListItem selected={place.kind === "all"} onClick={() => onPlace({ kind: "all" })} start={<Icon name="notes" />} headline="Todas as notas" />
+        <ListItem selected={place.kind === "all"} onClick={() => onPlace({ kind: "all" })} start={<Icon name="notes" />} headline={t("sidebar:all_notes")} />
       </List>
       <div style={{ display: "flex", alignItems: "center", paddingLeft: 16, paddingRight: 16, marginTop: 8 }}>
         <p className="qn-caption" style={{ flex: 1, color: "var(--md-sys-color-on-surface-variant)", fontSize: 11 }}>
-          Pastas
+          {t("sidebar:folders")}
         </p>
-        <Tooltip title="Nova pasta">
-          <IconButton size="small" onClick={() => onNewFolder(null)} label="Nova pasta" icon="create_new_folder" />
+        <Tooltip title={t("sidebar:new_folder")}>
+          <IconButton size="small" onClick={() => onNewFolder(null)} label={t("sidebar:new_folder")} icon="create_new_folder" />
         </Tooltip>
       </div>
       <List dense style={{ padding: "0 8px", flex: 1, overflow: "auto" }}>
         {tree.map((n) => renderNode(n, 0))}
         {tree.length === 0 && (
-          <p className="qn-text" style={{ paddingLeft: 16, paddingRight: 16, paddingTop: 8, paddingBottom: 8, fontSize: 13, color: "var(--md-sys-color-on-surface-variant)" }}>Nenhuma pasta ainda.</p>
+          <p className="qn-text" style={{ paddingLeft: 16, paddingRight: 16, paddingTop: 8, paddingBottom: 8, fontSize: 13, color: "var(--md-sys-color-on-surface-variant)" }}>{t("sidebar:no_folders")}</p>
         )}
       </List>
       <List dense style={{ padding: "0 8px 8px" }}>
@@ -191,15 +196,15 @@ export function Sidebar({ folders, place, onPlace, onNewFolder, onRenameFolder, 
           <ListItem
             onClick={onInbox}
             start={
-              <Badge count={inboxCount} label={`${inboxCount} convites pendentes`}>
+              <Badge count={inboxCount} label={t("sidebar:pending_invites", { count: inboxCount })}>
                 <Icon name="inbox" />
               </Badge>
             }
-            headline="Compartilhados comigo"
+            headline={t("sidebar:shared_with_me")}
           />
         )}
-        {onSync && <ListItem onClick={onSync} start={<SyncIcon info={sync} />} headline={syncLabel(sync ?? null).text} />}
-        <ListItem selected={place.kind === "trash"} onClick={() => onPlace({ kind: "trash" })} start={<Icon name="delete" />} headline="Lixeira" />
+        {onSync && <ListItem onClick={onSync} start={<SyncIcon info={sync} />} headline={syncLabel(sync ?? null, t).text} />}
+        <ListItem selected={place.kind === "trash"} onClick={() => onPlace({ kind: "trash" })} start={<Icon name="delete" />} headline={t("sidebar:trash")} />
       </List>
       <Menu anchor={menu?.el} open={!!menu} onClose={() => setMenu(null)}>
         <MenuItem
@@ -211,7 +216,7 @@ export function Sidebar({ folders, place, onPlace, onNewFolder, onRenameFolder, 
             setMenu(null);
           }}
         >
-          Nova subpasta
+          {t("sidebar:new_subfolder")}
         </MenuItem>
         <MenuItem
           onClick={() => {
@@ -219,7 +224,7 @@ export function Sidebar({ folders, place, onPlace, onNewFolder, onRenameFolder, 
             setMenu(null);
           }}
         >
-          Renomear
+          {t("sidebar:rename")}
         </MenuItem>
         <MenuItem
           onClick={() => {
@@ -228,7 +233,7 @@ export function Sidebar({ folders, place, onPlace, onNewFolder, onRenameFolder, 
           }}
           tone="error"
         >
-          Apagar pasta
+          {t("sidebar:delete_folder")}
         </MenuItem>
       </Menu>
     </div>

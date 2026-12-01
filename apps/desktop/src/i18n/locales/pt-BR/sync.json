@@ -1,0 +1,23 @@
+{
+  "off": "Desligada",
+  "online": "Sincronizado",
+  "offline_retry": "Sem conexão (nova tentativa em {{secs}} s)",
+  "offline": "Sem conexão",
+  "connecting": "Conectando…",
+  "title": "Sincronização e compartilhamento",
+  "disable": "Desligar",
+  "trust": "Contatos e aparelhos",
+  "close": "Fechar",
+  "change_server": "Trocar servidor",
+  "enable": "Ligar sincronização",
+  "state": "Estado:",
+  "intro": "O servidor só recebe pacotes que já saem cifrados deste computador: ele não lê suas notas nem os títulos. Sem servidor, tudo continua funcionando offline.",
+  "server_label": "Endereço do servidor",
+  "server_placeholder": "wss://sync.exemplo.com/v1/sync",
+  "my_code": "Meu código de compartilhamento",
+  "my_code_hint": "Envie este código a quem vai compartilhar uma nota com você. Confira a impressão digital por um canal confiável (em pessoa ou por telefone).",
+  "copied": "Copiado",
+  "copy": "Copiar",
+  "copy_code": "Copiar código",
+  "fingerprint": "Impressão digital: {{fingerprint}}"
+}

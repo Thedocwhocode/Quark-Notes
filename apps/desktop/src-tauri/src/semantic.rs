@@ -16,6 +16,7 @@ use qn_semantic::{E5Embedder, Embedder};
 use serde::{Deserialize, Serialize};
 
 use crate::backend::{Backend, CmdResult, user_error};
+use crate::msg::Msg;
 
 /// The model the app downloads.
 pub const MODEL: ModelSpec = E5_SMALL;
@@ -30,7 +31,7 @@ pub struct SemanticState {
     embedder: Option<Arc<dyn Embedder>>,
     loading: bool,
     downloading: Option<(u64, u64)>,
-    error: Option<String>,
+    error: Option<Msg>,
     worker: bool,
     /// Bumped when the model is removed, so a load that finishes after
     /// the removal is thrown away instead of bringing the model back.
@@ -55,7 +56,7 @@ pub struct SemanticStatus {
     pub indexed: u64,
     pub total: u64,
     pub download_bytes: u64,
-    pub error: Option<String>,
+    pub error: Option<Msg>,
 }
 
 impl Backend {
@@ -82,10 +83,10 @@ impl Backend {
 
     fn save_settings(&self, enabled: bool) -> CmdResult<()> {
         let root = self.models_root();
-        let bytes = serde_json::to_vec(&Settings { enabled }).map_err(|e| e.to_string())?;
+        let bytes = serde_json::to_vec(&Settings { enabled }).map_err(Msg::internal)?;
         std::fs::create_dir_all(&root)
             .and_then(|()| std::fs::write(root.join(SETTINGS_FILE), bytes))
-            .map_err(|e| format!("Não consegui guardar a preferência da busca por sentido: {e}"))
+            .map_err(|e| Msg::new("semantic_settings_save_failed").with("detail", e))
     }
 
     fn read_settings(root: &Path) -> Settings {
@@ -158,7 +159,7 @@ impl Backend {
         std::thread::spawn(move || {
             let loaded = E5Embedder::load(&MODEL, &b.model_dir())
                 .map(|e| Arc::new(e) as Arc<dyn Embedder>)
-                .map_err(|e| format!("Não consegui carregar o modelo: {e}"));
+                .map_err(|e| Msg::new("semantic_model_load_failed").with("detail", e));
             b.finish_load(generation, loaded);
         });
     }
@@ -172,7 +173,7 @@ impl Backend {
     /// Publishes a finished load, unless the model was removed while it
     /// was loading: then the result is dropped.
     #[doc(hidden)]
-    pub fn finish_load(&self, generation: u64, loaded: Result<Arc<dyn Embedder>, String>) {
+    pub fn finish_load(&self, generation: u64, loaded: Result<Arc<dyn Embedder>, Msg>) {
         let mut st = self.semantic_state();
         st.loading = false;
         if st.generation != generation {
@@ -201,7 +202,7 @@ impl Backend {
             // The vault is not held here: this is the slow part.
             let vectors = e
                 .embed_passages(&job.chunks)
-                .map_err(|err| format!("modelo: {err}"))?;
+                .map_err(|err| Msg::new("semantic_model_failed").with("detail", err))?;
             let mut guard = self.lock_ws();
             let Some(ws) = guard.as_mut() else {
                 return Ok(0);
@@ -282,7 +283,7 @@ impl Backend {
                         true
                     }
                     Err(e) => {
-                        st.error = Some(format!("O download não terminou: {e}"));
+                        st.error = Some(Msg::new("download_failed").because(download_cause(e)));
                         false
                     }
                 }
@@ -324,7 +325,33 @@ impl Backend {
         match std::fs::remove_dir_all(self.model_dir()) {
             Ok(()) => saved,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => saved,
-            Err(e) => Err(format!("Não consegui apagar o modelo: {e}")),
+            Err(e) => Err(Msg::new("semantic_model_delete_failed").with("detail", e)),
         }
+    }
+}
+
+/// Why a model download stopped: a file that does not match its pinned
+/// checksum, or the connection or the disk (with the library's words).
+fn download_cause(e: qn_semantic::SemanticError) -> Msg {
+    match e {
+        qn_semantic::SemanticError::Checksum { .. } => Msg::new("model_checksum"),
+        other => Msg::new("download_interrupted").with("detail", other),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_download_says_why_in_words_the_window_translates() {
+        let bad = download_cause(qn_semantic::SemanticError::Checksum {
+            file: "model.safetensors".into(),
+            got: "00".into(),
+        });
+        assert_eq!(bad.code, "model_checksum");
+        let net = download_cause(qn_semantic::SemanticError::Download("timed out".into()));
+        assert_eq!(net.code, "download_interrupted");
+        assert!(net.param("detail").is_some_and(|d| d.contains("timed out")));
     }
 }

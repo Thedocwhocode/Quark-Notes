@@ -18,12 +18,8 @@ fn vault_lifecycle_and_user_facing_errors() {
     let tmp = tempfile::tempdir().unwrap();
     let b = backend(tmp.path());
     assert_eq!(b.status(), "none");
-    assert!(b.folders().unwrap_err().contains("trancado"));
-    assert!(
-        b.create("curta")
-            .unwrap_err()
-            .starts_with("A senha precisa de pelo menos 12 caracteres")
-    );
+    assert_eq!(b.folders().unwrap_err().code, "vault_locked");
+    assert_eq!(b.create("curta").unwrap_err().code, "password_too_short");
 
     let words = b.create("pão de queijo às três da tarde").unwrap();
     assert_eq!(words.len(), 24);
@@ -31,7 +27,10 @@ fn vault_lifecycle_and_user_facing_errors() {
 
     b.lock();
     assert_eq!(b.status(), "locked");
-    assert_eq!(b.unlock("errada demais").unwrap_err(), "Senha incorreta.");
+    assert_eq!(
+        b.unlock("errada demais").unwrap_err().code,
+        "wrong_password"
+    );
     b.unlock("pão de queijo às três da tarde").unwrap();
 
     b.lock();
@@ -40,10 +39,11 @@ fn vault_lifecycle_and_user_facing_errors() {
     let mut wrong = words.clone();
     let other = (1..wrong.len()).find(|&i| wrong[i] != wrong[0]).unwrap();
     wrong.swap(0, other);
-    assert!(
+    assert_eq!(
         b.recover(&wrong.join(" "), "cavalo correto bateria grampo")
             .unwrap_err()
-            .contains("não abrem")
+            .code,
+        "wrong_recovery_phrase"
     );
     b.recover(&words.join(" "), "cavalo correto bateria grampo")
         .unwrap();
@@ -159,13 +159,15 @@ fn password_change_asks_for_the_current_one_and_wrong_tries_wait() {
     b.create("pão de queijo às três da tarde").unwrap();
     assert_eq!(
         b.change_password("não é esta", "cavalo correto bateria grampo")
-            .unwrap_err(),
-        "Senha incorreta."
+            .unwrap_err()
+            .code,
+        "wrong_password"
     );
-    assert!(
+    assert_eq!(
         b.change_password("pão de queijo às três da tarde", "qwertyuiop12")
             .unwrap_err()
-            .contains("fácil de adivinhar")
+            .code,
+        "password_guessable"
     );
     b.change_password(
         "pão de queijo às três da tarde",
@@ -174,20 +176,121 @@ fn password_change_asks_for_the_current_one_and_wrong_tries_wait() {
     .unwrap();
     b.lock();
     for _ in 0..qn_core::FREE_ATTEMPTS {
-        assert_eq!(b.unlock("errada demais").unwrap_err(), "Senha incorreta.");
+        assert_eq!(
+            b.unlock("errada demais").unwrap_err().code,
+            "wrong_password"
+        );
     }
     let wait = b.unlock("cavalo correto bateria grampo").unwrap_err();
-    assert!(
-        wait.starts_with("Muitas tentativas erradas. Espere"),
-        "{wait}"
-    );
+    assert!(wait.code.starts_with("too_many_attempts_"), "{wait}");
+    assert!(wait.number_param("count").is_some_and(|n| n > 0), "{wait}");
 }
 
 #[test]
 fn the_meter_and_the_rule_agree() {
     let weak = quark_notes_desktop::backend::password_check("senhasenha12");
     assert!(!weak.ok);
-    assert!(weak.message.is_some());
+    assert!(weak.problem.is_some());
     let strong = quark_notes_desktop::backend::password_check("cavalo correto bateria grampo");
-    assert!(strong.ok && strong.message.is_none() && strong.score >= 3);
+    assert!(strong.ok && strong.problem.is_none() && strong.hint.is_none() && strong.score >= 3);
+}
+
+#[test]
+fn the_interface_language_is_kept_on_disk_and_survives_a_restart() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("vault");
+    let b = backend(&dir);
+    // First launch: nothing saved, the window follows the system.
+    assert_eq!(b.locale(), None);
+    b.set_locale("zh-CN", 1, 1).unwrap();
+    assert_eq!(b.locale().as_deref(), Some("zh-CN"));
+    // A vault can still be created in the same folder.
+    b.create("pão de queijo às três da tarde").unwrap();
+    drop(b);
+
+    let b = backend(&dir);
+    assert_eq!(b.locale().as_deref(), Some("zh-CN"));
+    // Only the four languages the window has; the old choice stays.
+    assert_eq!(b.set_locale("fr", 1, 2).unwrap_err().code, "invalid_input");
+    assert_eq!(b.locale().as_deref(), Some("zh-CN"));
+    // No side file is left behind once a write is done.
+    b.set_locale("es", 1, 3).unwrap();
+    assert!(!dir.join("idioma.json.novo").exists());
+    // A damaged file reads as "nothing saved", never as an error.
+    std::fs::write(dir.join("idioma.json"), b"{nope").unwrap();
+    assert_eq!(b.locale(), None);
+}
+
+#[test]
+fn an_older_language_choice_that_arrives_late_never_lands_over_a_newer_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("vault");
+    let b = backend(&dir);
+    let page = b.locale_epoch();
+    b.set_locale("en", page, 20).unwrap();
+    // The write of an earlier choice reaches the disk only now.
+    b.set_locale("es", page, 10).unwrap();
+    assert_eq!(b.locale().as_deref(), Some("en"));
+    // A repeated number is not newer either.
+    b.set_locale("zh-CN", page, 20).unwrap();
+    assert_eq!(b.locale().as_deref(), Some("en"));
+    b.set_locale("pt-BR", page, 21).unwrap();
+    assert_eq!(b.locale().as_deref(), Some("pt-BR"));
+}
+
+#[test]
+fn a_reloaded_page_outranks_the_one_before_it_whatever_its_count() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("vault");
+    let b = backend(&dir);
+    let first = b.locale_epoch();
+    b.set_locale("en", first, 500).unwrap();
+    // The page is reloaded (the clock may even have been set back): its
+    // count starts over at 1, and its choices still win.
+    let second = b.locale_epoch();
+    assert!(second > first);
+    b.set_locale("es", second, 1).unwrap();
+    assert_eq!(b.locale().as_deref(), Some("es"));
+    // A late write from the old page changes nothing.
+    b.set_locale("zh-CN", first, 501).unwrap();
+    assert_eq!(b.locale().as_deref(), Some("es"));
+}
+
+#[test]
+fn a_language_write_that_fails_halfway_leaves_no_side_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("vault");
+    let b = backend(&dir);
+    // A folder where the file should be: the side file is written, then
+    // the rename over it fails.
+    std::fs::create_dir_all(dir.join("idioma.json").join("ocupado")).unwrap();
+    let page = b.locale_epoch();
+    let err = b.set_locale("es", page, 1).unwrap_err();
+    assert_eq!(err.code, "locale_save_failed");
+    assert!(!dir.join("idioma.json.novo").exists());
+    // The failed write does not count as written: the same choice goes
+    // through once the way is clear.
+    std::fs::remove_dir_all(dir.join("idioma.json")).unwrap();
+    b.set_locale("es", page, 1).unwrap();
+    assert_eq!(b.locale().as_deref(), Some("es"));
+}
+
+#[test]
+fn many_language_writes_at_once_leave_the_newest_choice_on_disk() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("vault");
+    let b = backend(&dir);
+    const LOCALES: [&str; 4] = ["pt-BR", "en", "es", "zh-CN"];
+    // Choices 1..=40 written from 40 threads that start in any order.
+    let threads: Vec<_> = (1..=40u64)
+        .rev()
+        .map(|seq| {
+            let b = std::sync::Arc::clone(&b);
+            std::thread::spawn(move || b.set_locale(LOCALES[(seq % 4) as usize], 1, seq).unwrap())
+        })
+        .collect();
+    for t in threads {
+        t.join().unwrap();
+    }
+    assert_eq!(b.locale().as_deref(), Some(LOCALES[(40 % 4) as usize]));
 }

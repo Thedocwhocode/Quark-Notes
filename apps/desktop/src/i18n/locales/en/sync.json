@@ -1,0 +1,23 @@
+{
+  "off": "Off",
+  "online": "Synced",
+  "offline_retry": "Offline (retrying in {{secs}} s)",
+  "offline": "Offline",
+  "connecting": "Connecting…",
+  "title": "Sync and sharing",
+  "disable": "Turn off",
+  "trust": "Contacts and devices",
+  "close": "Close",
+  "change_server": "Change server",
+  "enable": "Turn on sync",
+  "state": "Status:",
+  "intro": "The server only receives packages that are already encrypted when they leave this computer: it can’t read your notes or their titles. Without a server, everything keeps working offline.",
+  "server_label": "Server address",
+  "server_placeholder": "wss://sync.example.com/v1/sync",
+  "my_code": "My share code",
+  "my_code_hint": "Send this code to anyone who will share a note with you. Check the fingerprint over a trusted channel (face to face or by phone).",
+  "copied": "Copied",
+  "copy": "Copy",
+  "copy_code": "Copy code",
+  "fingerprint": "Fingerprint: {{fingerprint}}"
+}

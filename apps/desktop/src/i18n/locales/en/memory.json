@@ -1,0 +1,17 @@
+{
+  "intro": "What you asked the assistant to remember, like your name or how to answer. It follows these memories but never uses them as a source: answers come only from your notes. To add one in a conversation, write “Remember that …”.",
+  "new_label": "New memory",
+  "new_placeholder": "I prefer short answers",
+  "remember": "Remember",
+  "empty": "No memories yet.",
+  "list_label": "Memories",
+  "item_label": "Memory",
+  "cancel": "Cancel",
+  "save": "Save",
+  "forget_confirm": "Forget “{{text}}”?",
+  "forget_hint": "It disappears from this and your other devices, forever.",
+  "forget": "Forget",
+  "edit_label": "Edit “{{text}}”",
+  "forget_label": "Forget “{{text}}”",
+  "back": "Back to questions"
+}

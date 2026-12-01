@@ -1,13 +1,30 @@
 import { useState, type MouseEvent } from "react";
 import { Divider, Icon, IconButton, List, ListItem, Menu, MenuItem, Tooltip } from "../ui";
 import type { Folder, NoteKind, NoteSummary } from "../lib/types";
+import { getLocale, useT, type Locale } from "../i18n";
 
-const fmt = new Intl.DateTimeFormat("pt-BR", { day: "2-digit", month: "short" });
-const fmtTime = new Intl.DateTimeFormat("pt-BR", { hour: "2-digit", minute: "2-digit" });
+/** Two formatters per language, built once: the list formats a date for
+ * every note on every render, and building a formatter costs far more than
+ * using one. */
+const formatters = new Map<Locale, { time: Intl.DateTimeFormat; date: Intl.DateTimeFormat }>();
+function formattersFor(locale: Locale) {
+  let f = formatters.get(locale);
+  if (!f) {
+    f = {
+      time: new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit" }),
+      date: new Intl.DateTimeFormat(locale, { day: "2-digit", month: "short" }),
+    };
+    formatters.set(locale, f);
+  }
+  return f;
+}
 
-export function formatWhen(ms: number, now = Date.now()): string {
+/** The hour for today, the day and month otherwise, in the app's language. */
+export function formatWhen(ms: number, now = Date.now(), locale: Locale = getLocale()): string {
   const d = new Date(ms);
-  return new Date(now).toDateString() === d.toDateString() ? fmtTime.format(d) : fmt.format(d);
+  const today = new Date(now).toDateString() === d.toDateString();
+  const f = formattersFor(locale);
+  return (today ? f.time : f.date).format(d);
 }
 
 /** Renders a search snippet, where the store marks hits with [ and ]. */
@@ -50,6 +67,7 @@ export interface NoteListProps {
 
 export function NoteList(props: NoteListProps) {
   const { title, notes, snippets, byMeaning, selectedId, folders, inTrash, canCreate, onSelect, onCreate } = props;
+  const { t, locale } = useT();
   const [menu, setMenu] = useState<{ el: HTMLElement; note: NoteSummary } | null>(null);
   const [moveMenu, setMoveMenu] = useState<{ el: HTMLElement; note: NoteSummary } | null>(null);
 
@@ -61,11 +79,11 @@ export function NoteList(props: NoteListProps) {
         </p>
         {canCreate && (
           <>
-            <Tooltip title="Nova nota">
-              <IconButton size="small" onClick={() => onCreate("doc")} label="Nova nota" icon="edit_note" />
+            <Tooltip title={t("notes:new_note")}>
+              <IconButton size="small" onClick={() => onCreate("doc")} label={t("notes:new_note")} icon="edit_note" />
             </Tooltip>
-            <Tooltip title="Novo quadro (canvas)">
-              <IconButton size="small" onClick={() => onCreate("canvas")} label="Novo quadro" icon="gesture" />
+            <Tooltip title={t("notes:new_canvas_hint")}>
+              <IconButton size="small" onClick={() => onCreate("canvas")} label={t("notes:new_canvas")} icon="gesture" />
             </Tooltip>
           </>
         )}
@@ -86,17 +104,17 @@ export function NoteList(props: NoteListProps) {
             <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
               {n.kind === "canvas" && <Icon name="gesture" size={15} style={{ color: "var(--md-sys-color-on-surface-variant)" }} />}
               <p className="qn-text" style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontWeight: 650, fontSize: 14, flex: 1 }}>
-                {n.title || "Sem título"}
+                {n.title || t("notes:untitled")}
               </p>
               {n.pinned && <Icon name="keep_fill" size={14} style={{ color: "var(--md-sys-color-primary)" }} />}
             </div>
             <p className="qn-text" style={{ fontSize: 13, color: "var(--md-sys-color-on-surface-variant)", display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden", marginTop: 2 }}>
               <span style={{ color: "var(--md-sys-color-on-surface)", opacity: 0.6, marginRight: 6 }}>
-                {formatWhen(n.updated_at)}
+                {formatWhen(n.updated_at, Date.now(), locale)}
               </span>
               {byMeaning?.[n.id] && (
                 <span style={{ color: "var(--md-sys-color-primary)", fontWeight: 600, marginRight: 6 }}>
-                  por sentido
+                  {t("notes:by_meaning")}
                 </span>
               )}
               {snippets?.[n.id] ? <Snippet text={snippets[n.id]} /> : n.excerpt}
@@ -105,41 +123,41 @@ export function NoteList(props: NoteListProps) {
         ))}
         {notes.length === 0 && (
           <p className="qn-text" style={{ padding: 24, textAlign: "center", fontSize: 14, color: "var(--md-sys-color-on-surface-variant)" }}>
-            {inTrash ? "A lixeira está vazia." : "Nenhuma nota aqui."}
+            {inTrash ? t("notes:trash_empty") : t("notes:none_here")}
           </p>
         )}
       </List>
       <Menu anchor={menu?.el} open={!!menu} onClose={() => setMenu(null)}>
         {menu && !inTrash && [
           <MenuItem key="pin" onClick={() => { props.onPin(menu.note); setMenu(null); }}>
-            {menu.note.pinned ? "Desafixar" : "Fixar no topo"}
+            {menu.note.pinned ? t("notes:unpin") : t("notes:pin")}
           </MenuItem>,
           <MenuItem key="move" onClick={() => { setMoveMenu({ el: menu.el, note: menu.note }); setMenu(null); }}>
-            Mover para…
+            {t("notes:move_to")}
           </MenuItem>,
           ...(props.onShare
             ? [
                 <MenuItem key="share" onClick={() => { props.onShare?.(menu.note); setMenu(null); }}>
-                  Compartilhar…
+                  {t("notes:share")}
                 </MenuItem>,
               ]
             : []),
           <Divider key="d" />,
           <MenuItem key="trash" onClick={() => { props.onTrash(menu.note); setMenu(null); }} tone="error">
-            Mover para a lixeira
+            {t("notes:to_trash")}
           </MenuItem>,
         ]}
         {menu && inTrash && [
           <MenuItem key="restore" onClick={() => { props.onRestore(menu.note); setMenu(null); }}>
-            Restaurar
+            {t("notes:restore")}
           </MenuItem>,
           <MenuItem key="purge" onClick={() => { props.onPurge(menu.note); setMenu(null); }} tone="error">
-            Apagar para sempre
+            {t("notes:purge")}
           </MenuItem>,
         ]}
       </Menu>
       <Menu anchor={moveMenu?.el} open={!!moveMenu} onClose={() => setMoveMenu(null)}>
-        <MenuItem onClick={() => { if (moveMenu) props.onMove(moveMenu.note, null); setMoveMenu(null); }}>Sem pasta</MenuItem>
+        <MenuItem onClick={() => { if (moveMenu) props.onMove(moveMenu.note, null); setMoveMenu(null); }}>{t("notes:no_folder")}</MenuItem>
         {folders.map((f) => (
           <MenuItem key={f.id} onClick={() => { if (moveMenu) props.onMove(moveMenu.note, f.id); setMoveMenu(null); }}>
             {f.name}

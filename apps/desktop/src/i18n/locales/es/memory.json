@@ -1,0 +1,17 @@
+{
+  "intro": "Lo que le pediste al asistente que recuerde, como tu nombre o la forma de responder. Sigue estos recuerdos, pero nunca los usa como fuente: las respuestas vienen solo de tus notas. Para agregar uno en una conversación, escribe “Recuerda que …”.",
+  "new_label": "Nuevo recuerdo",
+  "new_placeholder": "Prefiero respuestas cortas",
+  "remember": "Recordar",
+  "empty": "Aún no hay recuerdos.",
+  "list_label": "Recuerdos",
+  "item_label": "Recuerdo",
+  "cancel": "Cancelar",
+  "save": "Guardar",
+  "forget_confirm": "¿Olvidar “{{text}}”?",
+  "forget_hint": "Desaparece de este y de tus otros dispositivos, para siempre.",
+  "forget": "Olvidar",
+  "edit_label": "Editar “{{text}}”",
+  "forget_label": "Olvidar “{{text}}”",
+  "back": "Volver a las preguntas"
+}

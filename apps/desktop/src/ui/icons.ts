@@ -71,6 +71,7 @@ import search from "@material-symbols/svg-400/outlined/search.svg?raw";
 import stopFill from "@material-symbols/svg-400/outlined/stop-fill.svg?raw";
 import tableChart from "@material-symbols/svg-400/outlined/table_chart.svg?raw";
 import textFields from "@material-symbols/svg-400/outlined/text_fields.svg?raw";
+import translate from "@material-symbols/svg-400/outlined/translate.svg?raw";
 import undo from "@material-symbols/svg-400/outlined/undo.svg?raw";
 import verticalSplit from "@material-symbols/svg-400/outlined/vertical_split.svg?raw";
 import visibility from "@material-symbols/svg-400/outlined/visibility.svg?raw";
@@ -146,6 +147,7 @@ export const icons = {
   "stop_fill": stopFill,
   "table_chart": tableChart,
   "text_fields": textFields,
+  "translate": translate,
   "undo": undo,
   "vertical_split": verticalSplit,
   "visibility": visibility,

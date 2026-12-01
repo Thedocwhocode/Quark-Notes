@@ -4,7 +4,8 @@ import { screen, within } from "shadow-dom-testing-library";
 import { ApiContext } from "../lib/context";
 import type { Api } from "../lib/api";
 import type { AskAnswer, AskEvent, AskStatus, ChatMessage } from "../lib/types";
-import { AskDialog, NOT_KEPT, turnsOf } from "./AskDialog";
+import { AskDialog, turnsOf } from "./AskDialog";
+import { t } from "../i18n";
 
 const GiB = 1024 ** 3;
 const models = [
@@ -127,7 +128,7 @@ describe("ask dialog", () => {
     fireEvent.click(screen.getByShadowRole("button", { name: "Perguntar" }));
     fireEvent.click(await screen.findByShadowRole("button", { name: "Parar" }));
     expect(askCancel).toHaveBeenCalled();
-    await act(async () => fail("Pergunta cancelada."));
+    await act(async () => fail({ code: "question_cancelled" }));
     await screen.findByShadowRole("button", { name: "Perguntar" });
     expect(screen.queryByShadowRole("alert")).toBeNull();
   });
@@ -436,6 +437,46 @@ describe("ask dialog", () => {
     await waitFor(() => expect(askQuestion).toHaveBeenLastCalledWith("E o forno?", "c-fresh"));
   });
 
+  it("keeps the pieces of an older question off the conversation opened since", async () => {
+    const askQuestion = vi.fn(() => new Promise<never>(() => {}));
+    const askCancel = vi.fn().mockResolvedValue(undefined);
+    const askConversations = vi
+      .fn()
+      .mockResolvedValueOnce([])
+      .mockResolvedValue([{ id: "c-other", title: "Bolo", excerpt: "Cenoura", created_at: 0, updated_at: 0 }]);
+    const askConversation = vi.fn().mockResolvedValue([
+      { id: "1", role: "user", text: "Bolo de cenoura?", at: 1 },
+      { id: "2", role: "assistant", text: "Com cobertura.", at: 2 },
+    ]);
+    const { emit, close, reopen } = show(ready, { askQuestion, askCancel, askConversations, askConversation });
+    fireEvent.input(await screen.findByShadowLabelText("Sua pergunta"), { target: { value: "Lembre que moro em Campinas" } });
+    fireEvent.click(screen.getByShadowRole("button", { name: "Perguntar" }));
+    await waitFor(() => expect(askQuestion).toHaveBeenCalled());
+    close();
+    reopen();
+    await screen.findByShadowText("Com cobertura.");
+    // The old question goes on in the background, and its pieces still come.
+    emit({ tipo: "fontes", fontes: [] });
+    emit({ tipo: "texto", texto: "Senha antiga" });
+    emit({ tipo: "lembrado", fato: "Moro em Campinas" });
+    expect(screen.queryByShadowText(t("ask:remembered", { fact: "Moro em Campinas" }))).toBeNull();
+    expect(screen.queryByShadowText(/Senha antiga/)).toBeNull();
+    expect(screen.getByShadowText("Com cobertura.")).toBeTruthy();
+  });
+
+  it("shows a kept memory as one from the first moment, not as a bare answer", async () => {
+    const askQuestion = vi.fn(() => new Promise<never>(() => {}));
+    const { emit } = show(ready, { askQuestion });
+    fireEvent.input(await screen.findByShadowLabelText("Sua pergunta"), {
+      target: { value: "Lembre que moro em Campinas" },
+    });
+    fireEvent.click(screen.getByShadowRole("button", { name: "Perguntar" }));
+    emit({ tipo: "fontes", fontes: [] });
+    emit({ tipo: "lembrado", fato: "Moro em Campinas" });
+    // The reply has not come back yet, and the sentence is already whole.
+    expect(await screen.findByShadowText(t("ask:remembered", { fact: "Moro em Campinas" }))).toBeTruthy();
+  });
+
   it("says when an answer could not be kept in the conversation", async () => {
     const askQuestion = vi.fn().mockResolvedValue({ cited: [], not_found: false, conversation: "", remembered: true });
     show(ready, { askQuestion });
@@ -443,7 +484,7 @@ describe("ask dialog", () => {
       target: { value: "Lembre que moro em Campinas" },
     });
     fireEvent.click(screen.getByShadowRole("button", { name: "Perguntar" }));
-    expect(await screen.findByShadowText(NOT_KEPT)).toBeTruthy();
+    expect(await screen.findByShadowText(t("ask:not_kept"))).toBeTruthy();
   });
 
   it("keeps marking an answer that was not kept once it joins the thread", async () => {
@@ -455,12 +496,12 @@ describe("ask dialog", () => {
     fireEvent.input(await screen.findByShadowLabelText("Sua pergunta"), { target: { value: "Quando é o retorno?" } });
     fireEvent.click(screen.getByShadowRole("button", { name: "Perguntar" }));
     emit({ tipo: "texto", texto: "Em março." });
-    expect(await screen.findByShadowText(NOT_KEPT)).toBeTruthy();
+    expect(await screen.findByShadowText(t("ask:not_kept"))).toBeTruthy();
     fireEvent.input(screen.getByShadowLabelText("Sua pergunta"), { target: { value: "E o exame?" } });
     fireEvent.click(screen.getByShadowRole("button", { name: "Perguntar" }));
     await waitFor(() => expect(askQuestion).toHaveBeenCalledTimes(2));
     const log = await screen.findByShadowRole("log", { name: "Conversa" });
-    await waitFor(() => expect(within(log).getByShadowText(NOT_KEPT)).toBeTruthy());
+    await waitFor(() => expect(within(log).getByShadowText(t("ask:not_kept"))).toBeTruthy());
     expect(within(log).getByShadowText("Quando é o retorno?")).toBeTruthy();
   });
 

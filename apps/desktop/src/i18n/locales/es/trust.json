@@ -1,0 +1,23 @@
+{
+  "name_placeholder": "Ponle un nombre",
+  "name_aria": "Nombre de {{fingerprint}}",
+  "never": "nunca",
+  "title": "Contactos y dispositivos",
+  "refresh": "Actualizar",
+  "close": "Cerrar",
+  "tab_contacts": "Contactos",
+  "tab_devices": "Dispositivos",
+  "contacts_intro": "Quienes ya compartieron contigo o recibieron algo tuyo. Compara la huella digital con la persona (en persona o por teléfono) y márcala como verificada: las invitaciones de quien no está verificado aparecen con un aviso.",
+  "no_contacts": "Aún no hay contactos.",
+  "verified": "Verificado",
+  "unverified": "No verificado",
+  "since": "desde {{date}}",
+  "verified_aria": "Verificado: {{fingerprint}}",
+  "devices_intro": "Cada computadora vinculada a tu cuenta tiene su propia clave. ¿Perdiste una? Revócala aquí: el servidor cierra sus sesiones y rechaza nuevos inicios de sesión. La revocación se firma con la clave de tu identidad.",
+  "devices_offline": "Conéctate al servidor de sincronización para ver tus dispositivos.",
+  "loading": "Cargando…",
+  "device_meta": "Vinculado el {{created}} · visto {{seen}}",
+  "this_device": "Esta computadora",
+  "revoked": "Revocado",
+  "revoke": "Revocar"
+}

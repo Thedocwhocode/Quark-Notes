@@ -1,0 +1,23 @@
+{
+  "off": "Desactivada",
+  "online": "Sincronizado",
+  "offline_retry": "Sin conexión (nuevo intento en {{secs}} s)",
+  "offline": "Sin conexión",
+  "connecting": "Conectando…",
+  "title": "Sincronización y uso compartido",
+  "disable": "Desactivar",
+  "trust": "Contactos y dispositivos",
+  "close": "Cerrar",
+  "change_server": "Cambiar servidor",
+  "enable": "Activar sincronización",
+  "state": "Estado:",
+  "intro": "El servidor solo recibe paquetes que ya salen cifrados de esta computadora: no lee tus notas ni sus títulos. Sin servidor, todo sigue funcionando sin conexión.",
+  "server_label": "Dirección del servidor",
+  "server_placeholder": "wss://sync.ejemplo.com/v1/sync",
+  "my_code": "Mi código para compartir",
+  "my_code_hint": "Envía este código a quien vaya a compartir una nota contigo. Verifica la huella digital por un canal confiable (en persona o por teléfono).",
+  "copied": "Copiado",
+  "copy": "Copiar",
+  "copy_code": "Copiar código",
+  "fingerprint": "Huella digital: {{fingerprint}}"
+}

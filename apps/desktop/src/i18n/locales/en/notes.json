@@ -1,0 +1,17 @@
+{
+  "new_note": "New note",
+  "new_canvas": "New board",
+  "new_canvas_hint": "New board (canvas)",
+  "untitled": "Untitled",
+  "by_meaning": "by meaning",
+  "trash_empty": "The trash is empty.",
+  "none_here": "No notes here.",
+  "unpin": "Unpin",
+  "pin": "Pin to top",
+  "move_to": "Move to…",
+  "share": "Share…",
+  "to_trash": "Move to trash",
+  "restore": "Restore",
+  "purge": "Delete forever",
+  "no_folder": "No folder"
+}

@@ -267,8 +267,8 @@ fn a_set_aside_model_that_cannot_be_dealt_with_is_reported_and_retried() {
     let st = b.ask_status().unwrap();
     assert!(
         st.error
-            .as_deref()
-            .is_some_and(|e| e.contains("fora do lugar"))
+            .as_ref()
+            .is_some_and(|e| e.code == "model_set_aside_stuck")
     );
     assert!(aside.exists());
     // Once the fault clears, the next read tries again and heals it.
@@ -299,8 +299,8 @@ fn a_folder_that_cannot_be_looked_into_is_not_taken_for_an_empty_one() {
     let st = b.ask_status().unwrap();
     assert!(
         st.error
-            .as_deref()
-            .is_some_and(|e| e.contains("fora do lugar"))
+            .as_ref()
+            .is_some_and(|e| e.code == "model_set_aside_stuck")
     );
     // Once the folder can be read, the next read finds the model set aside
     // and puts it back.
@@ -369,7 +369,7 @@ fn a_model_file_that_does_not_match_its_checksum_is_refused_at_every_start() {
     b.ask_choose("qwen3-1.7b-q8_0").unwrap();
     for _ in 0..2 {
         let e = b.ask_question("cardiologista").unwrap_err();
-        assert!(e.contains("não confere"), "{e}");
+        assert_eq!(e.code, "model_checksum", "{e}");
     }
 }
 
@@ -452,10 +452,12 @@ fn asking_to_remember_keeps_it_without_the_model_and_later_answers_read_it() {
     b.use_llm(Arc::new(llm));
     let heard = Arc::new(Mutex::new(String::new()));
     let h = Arc::clone(&heard);
-    b.set_ask_notifier(move |e| {
-        if let AskEvent::Texto { texto } = e {
-            h.lock().unwrap().push_str(&texto);
-        }
+    b.set_ask_notifier(move |e| match e {
+        AskEvent::Texto { texto } => h.lock().unwrap().push_str(&texto),
+        // Marked as a kept memory from the first event, so the window
+        // never shows the bare fact as if it were an answer.
+        AskEvent::Lembrado { fato } => h.lock().unwrap().push_str(&format!("lembrado: {fato}")),
+        _ => {}
     });
 
     let r = b
@@ -466,7 +468,8 @@ fn asking_to_remember_keeps_it_without_the_model_and_later_answers_read_it() {
     assert_eq!(fact.text, "Me chamo Luiz e prefiro respostas curtas");
     assert_eq!(
         *heard.lock().unwrap(),
-        "Vou lembrar disso: Me chamo Luiz e prefiro respostas curtas"
+        "lembrado: Me chamo Luiz e prefiro respostas curtas",
+        "the fact alone: the window adds \"Vou lembrar disso:\" in its language"
     );
     assert_eq!(b.memory_list().unwrap(), vec![fact.clone()]);
 

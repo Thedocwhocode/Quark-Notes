@@ -11,6 +11,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import { Alert, Button, Chip, Dialog, Icon, IconButton, List, ListItem, Progress, TextField } from "../ui";
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
+import { getLocale, hasKey, isAppMessage, modelSlug, showMessage, useT } from "../i18n";
 import type { AskModel, AskSource, AskStatus, ChatMessage, ChatSummary } from "../lib/types";
 import { megabytes } from "./SemanticDialog";
 import { splitCitations } from "./askCitations";
@@ -26,6 +27,8 @@ export interface Turn {
   sources: Cited[];
   /** Shown but not kept in the conversation, so the model never sees it. */
   unsaved?: boolean;
+  /** The question asked to remember this fact: shown as "Vou lembrar disso: …". */
+  remembered?: string;
 }
 
 /** The turns of a kept conversation: each question with its answer. */
@@ -37,7 +40,9 @@ export function turnsOf(messages: ChatMessage[]): Turn[] {
       if (question !== null) out.push({ question, text: "", sources: [] });
       question = m.text;
     } else if (question !== null) {
-      out.push({ question, text: m.text, sources: m.sources ?? [] });
+      const turn: Turn = { question, text: m.text, sources: m.sources ?? [] };
+      if (m.remembered !== undefined) turn.remembered = m.remembered;
+      out.push(turn);
       question = null;
     }
   }
@@ -45,10 +50,11 @@ export function turnsOf(messages: ChatMessage[]): Turn[] {
   return out;
 }
 
-const CANCELLED = "Pergunta cancelada.";
+// The code Rust sends when a question is stopped: nothing to show.
+const CANCELLED = "question_cancelled";
 
-export function gigabytes(bytes: number): string {
-  return `${Math.round(bytes / 1024 ** 3).toLocaleString("pt-BR")} GB`;
+export function gigabytes(bytes: number, locale: string = getLocale()): string {
+  return `${Math.round(bytes / 1024 ** 3).toLocaleString(locale)} GB`;
 }
 
 function ModelRow({
@@ -61,6 +67,11 @@ function ModelRow({
   onAct: (p: Promise<void>) => void;
 }) {
   const api = useApi();
+  const { t, locale } = useT();
+  // The model's words in this language; Rust's Portuguese when a new model has none yet.
+  const slug = modelSlug(model.id);
+  const label = hasKey(`ask:model_${slug}_label`) ? t(`ask:model_${slug}_label`) : model.label;
+  const note = hasKey(`ask:model_${slug}_note`) ? t(`ask:model_${slug}_note`) : model.note;
   const inUse = status.chosen === model.id && model.installed;
   const downloading = status.downloading?.[0] === model.id ? status.downloading : null;
   const busy = !!status.downloading || status.asking;
@@ -69,16 +80,16 @@ function ModelRow({
   return (
     <div style={{ border: `1px solid ${inUse ? "var(--md-sys-color-primary)" : "var(--md-sys-color-outline-variant)"}`, borderRadius: 24, paddingLeft: 16, paddingRight: 16, paddingTop: 12, paddingBottom: 12, background: inUse ? "color-mix(in srgb, var(--md-sys-color-on-surface) 8%, transparent)" : "transparent" }}
       role="group"
-      aria-label={model.label}>
+      aria-label={label}>
       <div style={{ display: "flex", flexDirection: "row", gap: 8, alignItems: "center" }}>
         <div style={{ flex: 1, minWidth: 0 }}>
           <p className="qn-text" style={{ fontWeight: 650 }}>
-            {model.label}
-            {recommended && <Chip label="Recomendado" tone="primary" outlined style={{ marginLeft: 8 }} />}
+            {label}
+            {recommended && <Chip label={t("ask:recommended")} tone="primary" outlined style={{ marginLeft: 8 }} />}
             {inUse && (
               <span
                 role="img"
-                aria-label="em uso"
+                aria-label={t("ask:in_use")}
                 style={{ color: "var(--md-sys-color-primary)", marginLeft: 6, verticalAlign: "-3px" }}
               >
                 <Icon name="check_circle" size={16} />
@@ -86,43 +97,43 @@ function ModelRow({
             )}
           </p>
           <p className="qn-text qn-muted" style={{ fontSize: 13 }}>
-            {model.note} · {megabytes(model.bytes)} · pede {gigabytes(model.min_ram)} de memória
+            {t("ask:model_meta", { note: note, size: megabytes(model.bytes, locale), ram: gigabytes(model.min_ram, locale) })}
           </p>
           {tight && (
             <p className="qn-text" style={{ color: "var(--qn-warning)", fontSize: 13 }}>
-              Este computador tem menos memória que isso; deve ficar lento.
+              {t("ask:low_memory")}
             </p>
           )}
         </div>
         {!model.installed && !downloading && (
           <Button variant="outlined" disabled={busy} onClick={() => onAct(api.askDownload(model.id))}>
-            Baixar
+            {t("ask:download")}
           </Button>
         )}
         {downloading && (
           <Button onClick={() => onAct(api.askCancelDownload())}>
-            Cancelar
+            {t("ask:cancel")}
           </Button>
         )}
         {model.installed && !inUse && (
           <Button variant="outlined" disabled={busy} onClick={() => onAct(api.askChoose(model.id))}>
-            Usar
+            {t("ask:use")}
           </Button>
         )}
         {model.installed && (
           <Button tone="error" disabled={busy} onClick={() => onAct(api.askRemove(model.id))}>
-            Apagar
+            {t("ask:delete")}
           </Button>
         )}
       </div>
       {downloading && (
         <div style={{ display: "flex", flexDirection: "column", gap: 4, marginTop: 8 }}>
           <p className="qn-text" style={{ fontSize: 13 }}>
-            Baixando: {megabytes(downloading[1])} de {megabytes(downloading[2])}
+            {t("ask:downloading", { done: megabytes(downloading[1], locale), total: megabytes(downloading[2], locale) })}
           </p>
           <Progress
             value={downloading[2] ? downloading[1] / downloading[2] : 0}
-            aria-label={`Download do modelo ${model.label}`}
+            aria-label={t("ask:download_label", { model: label })}
           />
         </div>
       )}
@@ -139,6 +150,7 @@ function AnswerText({
   sources: Cited[];
   onOpen: (s: Cited) => void;
 }) {
+  const { t } = useT();
   return (
     <div className="qn-text" style={{ whiteSpace: "pre-wrap", lineHeight: 1.6 }}   aria-live="polite">
       {splitCitations(text, sources.length).map((p, i) =>
@@ -153,7 +165,7 @@ function AnswerText({
                 key={`${i}-${n}`}
                 label={String(n)}
                 onClick={() => onOpen(s)}
-                aria-label={`Fonte ${n}: ${s.title || "Sem título"}`}
+                aria-label={t("ask:source_label", { n, title: s.title || t("ask:untitled") })}
                 style={{ margin: "0 2px", height: 20, fontSize: 12, verticalAlign: "1px" }}
               />
             );
@@ -163,9 +175,6 @@ function AnswerText({
     </div>
   );
 }
-
-/** Shown when an answer could not be added to the conversation. */
-export const NOT_KEPT = "A resposta não pôde ser guardada na conversa.";
 
 export function AskDialog({
   open,
@@ -178,6 +187,7 @@ export function AskDialog({
   onOpenNote: (noteId: string) => void;
 }) {
   const api = useApi();
+  const { t, locale } = useT();
   const [status, setStatus] = useState<AskStatus | null>(null);
   const [statusError, setStatusError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -192,6 +202,8 @@ export function AskDialog({
   const [text, setText] = useState("");
   // The answer shown below could not be kept in the conversation.
   const [liveUnsaved, setLiveUnsaved] = useState(false);
+  // The answer shown below is a fact kept on request, not the model's words.
+  const [liveRemembered, setLiveRemembered] = useState(false);
   const [sources, setSources] = useState<AskSource[]>([]);
   const [cited, setCited] = useState<number[] | null>(null);
   const [asking, setAsking] = useState(false);
@@ -216,8 +228,8 @@ export function AskDialog({
   useEffect(() => {
     if (!open) return;
     refresh();
-    const t = setInterval(refresh, 1000);
-    return () => clearInterval(t);
+    const timer = setInterval(refresh, 1000);
+    return () => clearInterval(timer);
   }, [open, refresh]);
 
   // The answer arrives in pieces while askQuestion is still running.
@@ -228,10 +240,18 @@ export function AskDialog({
     void api.onAsk((e) => {
       if (e.tipo === "carregando") setLoadingModel(true);
       else if (e.tipo === "pronto") setLoadingModel(false);
+      // The pieces of a question asked under an older number (the dialog
+      // moved to another conversation, or closed and opened again) belong
+      // to that one: they must not write over what is shown now.
+      else if (streaming.current !== loads.current) return;
       else if (e.tipo === "fontes") {
         setLoadingModel(false);
         setSources(e.fontes);
-      } else if (e.tipo === "texto") setText((t) => t + e.texto);
+      } else if (e.tipo === "texto") setText((prev) => prev + e.texto);
+      else if (e.tipo === "lembrado") {
+        setText(e.fato);
+        setLiveRemembered(true);
+      }
     }).then((f) => {
       if (alive) off = f;
       else f();
@@ -258,6 +278,7 @@ export function AskDialog({
 
   const clearLive = () => {
     setLiveUnsaved(false);
+    setLiveRemembered(false);
     setAsked(null);
     setText("");
     setSources([]);
@@ -273,6 +294,8 @@ export function AskDialog({
     loading.current = null;
     return ++loads.current;
   };
+  // The number of the question whose answer is arriving in pieces now.
+  const streaming = useRef(-1);
   // Which conversation is being loaded, and which one is shown at the last
   // render: a delete reads both when it ends, not when it started.
   const shown = useRef<string | null>(null);
@@ -287,6 +310,7 @@ export function AskDialog({
       loading.current = null;
       setConversation(id);
       setHistory(turnsOf(messages));
+      setLiveRemembered(false);
       setAsked(null);
       setText("");
       setSources([]);
@@ -391,11 +415,19 @@ export function AskDialog({
     // The previous answer joins the thread above.
     // An answer that was not kept keeps saying so there.
     if (asked && text) {
-      const done: Turn = { question: asked, text, sources, ...(liveUnsaved ? { unsaved: true } : {}) };
+      const done: Turn = {
+        question: asked,
+        text,
+        sources,
+        ...(liveUnsaved ? { unsaved: true } : {}),
+        ...(liveRemembered ? { remembered: text } : {}),
+      };
       setHistory((h) => [...h, done]);
     }
     setLiveUnsaved(false);
+    setLiveRemembered(false);
     const load = nextLoad();
+    streaming.current = load;
     setQuestion("");
     setAsked(q);
     setText("");
@@ -410,8 +442,9 @@ export function AskDialog({
       // The dialog moved to another conversation, or was closed and opened
       // again, while this question ran: its reply belongs to the old one.
       if (load !== loads.current) return;
-      setText((t) => t.trim());
+      setText((prev) => prev.trim());
       setCited(a.cited);
+      setLiveRemembered(a.remembered);
       if (a.conversation) {
         // The conversation shown was gone (deleted on another device) and
         // the answer started a new one: the turns above were the old one's.
@@ -420,11 +453,12 @@ export function AskDialog({
       } else {
         // Answered, but the conversation could not be written.
         setLiveUnsaved(true);
-        setActionError(NOT_KEPT);
+        // Shown when an answer could not be added to the conversation.
+        setActionError(t("ask:not_kept"));
       }
     } catch (err) {
-      const msg = errorText(err);
-      if (msg !== CANCELLED && load === loads.current) setActionError(msg);
+      const cancelled = isAppMessage(err) && err.code === CANCELLED;
+      if (!cancelled && load === loads.current) setActionError(errorText(err));
     } finally {
       setAsking(false);
       setLoadingModel(false);
@@ -447,14 +481,14 @@ export function AskDialog({
       open={open}
       onClose={onClose}
       size="md"
-      title="Pergunte às notas"
+      title={t("ask:title")}
       actions={
         <>
           {s && !managing && view === "ask" && (
             <>
               {usable && (
                 <Button onClick={newConversation} disabled={asking}>
-                  Nova conversa
+                  {t("ask:new_conversation")}
                 </Button>
               )}
               <Button
@@ -465,40 +499,36 @@ export function AskDialog({
                 }}
                 disabled={asking}
               >
-                Conversas
+                {t("ask:conversations")}
               </Button>
               <Button onClick={() => setView("memory")} disabled={asking}>
-                Lembranças
+                {t("ask:memories")}
               </Button>
-              {usable && <Button onClick={() => setManaging(true)}>Modelos</Button>}
+              {usable && <Button onClick={() => setManaging(true)}>{t("ask:models")}</Button>}
             </>
           )}
-          <Button onClick={onClose}>Fechar</Button>
+          <Button onClick={onClose}>{t("ask:close")}</Button>
         </>
       }
     >
         <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
           {s && !s.server_found && (
             <Alert severity="warning">
-              Esta instalação não trouxe o llama-server, o programa que roda o modelo. Instale a
-              versão completa do Quark Notes para usar as perguntas.
+              {t("ask:no_server")}
             </Alert>
           )}
           {s && s.server_found && !s.cpu_ok && (
             <Alert severity="warning">
-              Este processador não tem as instruções (AVX2) que o modelo local usa. Por enquanto,
-              perguntar às notas precisa de um computador mais novo.
+              {t("ask:no_avx2")}
             </Alert>
           )}
           {showModels && s && (
             <>
               <p className="qn-text qn-muted" style={{ fontSize: 14 }}>
-                Um modelo de linguagem roda neste computador e responde só com o que está nas suas
-                notas, dizendo de qual nota veio cada parte. Nada sai daqui. Baixe um modelo uma vez.
+                {t("ask:intro")}
               </p>
               <p className="qn-text" style={{ fontSize: 14 }}>
-                Este computador tem {gigabytes(s.ram)} de memória e {s.cpus}{" "}
-                {s.cpus === 1 ? "processador" : "processadores"}; o recomendado cabe nele com folga.
+                {t("ask:computer", { ram: gigabytes(s.ram, locale), count: s.cpus })}
               </p>
               <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                 {s.models.map((m) => (
@@ -507,7 +537,7 @@ export function AskDialog({
               </div>
               {usable && (
                 <div>
-                  <Button onClick={() => setManaging(false)}>Voltar às perguntas</Button>
+                  <Button onClick={() => setManaging(false)}>{t("ask:back")}</Button>
                 </div>
               )}
             </>
@@ -517,22 +547,22 @@ export function AskDialog({
             <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
               {conversations && conversations.length === 0 && (
                 <p className="qn-text qn-muted" style={{ fontSize: 14 }}>
-                  Nenhuma conversa guardada.
+                  {t("ask:no_conversations")}
                 </p>
               )}
               {conversations && conversations.length > 0 && (
-                <List aria-label="Conversas">
+                <List aria-label={t("ask:conversations")}>
                   {conversations.map((c) =>
                     deleting === c.id ? (
                       <ListItem
                         key={c.id}
-                        headline={`Apagar “${c.title || "Conversa sem título"}”?`}
-                        supporting="Some deste e dos seus outros aparelhos, para sempre."
+                        headline={t("ask:delete_confirm", { title: c.title || t("ask:untitled_conversation") })}
+                        supporting={t("ask:delete_hint")}
                         end={
                           <div style={{ display: "flex", gap: 4 }}>
-                            <Button onClick={() => setDeleting(null)}>Cancelar</Button>
+                            <Button onClick={() => setDeleting(null)}>{t("ask:cancel")}</Button>
                             <Button tone="error" variant="filled" onClick={() => void deleteConversation(c.id)}>
-                              Apagar
+                              {t("ask:delete")}
                             </Button>
                           </div>
                         }
@@ -546,13 +576,13 @@ export function AskDialog({
                             .then((opened) => opened && setView("ask"))
                             .catch((e) => setActionError(errorText(e)));
                         }}
-                        headline={c.title || "Conversa sem título"}
+                        headline={c.title || t("ask:untitled_conversation")}
                         supporting={c.excerpt}
                         end={
                           <IconButton
                             icon="delete"
                             tone="error"
-                            label={`Apagar a conversa “${c.title || "sem título"}”`}
+                            label={c.title ? t("ask:delete_conversation_label", { title: c.title }) : t("ask:delete_untitled_label")}
                             onClick={(e) => {
                               e.stopPropagation();
                               setDeleting(c.id);
@@ -565,28 +595,32 @@ export function AskDialog({
                 </List>
               )}
               <div>
-                <Button onClick={() => setView("ask")}>Voltar às perguntas</Button>
+                <Button onClick={() => setView("ask")}>{t("ask:back")}</Button>
               </div>
             </div>
           )}
           {s && view === "ask" && !managing && history.length > 0 && (
                 <div
                   role="log"
-                  aria-label="Conversa"
+                  aria-label={t("ask:conversation")}
                   style={{ display: "flex", flexDirection: "column", gap: 8, maxHeight: "40vh", overflowY: "auto" }}
                 >
-                  {history.map((t, i) => (
+                  {history.map((turn, i) => (
                     <div
                       key={i}
                       style={{ border: "1px solid var(--md-sys-color-outline-variant)", borderRadius: 24, padding: 16 }}
                     >
                       <p className="qn-text qn-muted" style={{ fontSize: 13, marginBottom: 8 }}>
-                        {t.question}
+                        {turn.question}
                       </p>
-                      <AnswerText text={t.text} sources={t.sources} onOpen={openSource} />
-                      {t.unsaved && (
+                      <AnswerText
+                        text={turn.remembered !== undefined ? t("ask:remembered", { fact: turn.remembered }) : turn.text}
+                        sources={turn.sources}
+                        onOpen={openSource}
+                      />
+                      {turn.unsaved && (
                         <p className="qn-text qn-muted" style={{ fontSize: 12, marginTop: 8 }}>
-                          {NOT_KEPT}
+                          {t("ask:not_kept")}
                         </p>
                       )}
                     </div>
@@ -599,8 +633,8 @@ export function AskDialog({
                 <div style={{ display: "flex", flexDirection: "row", gap: 8, alignItems: "flex-start" }}>
                   <TextField
                     autoFocus
-                    label="Sua pergunta"
-                    placeholder="Quando é o retorno no cardiologista?"
+                    label={t("ask:question_label")}
+                    placeholder={t("ask:question_placeholder")}
                     value={question}
                     onValue={setQuestion}
                     disabled={asking}
@@ -609,11 +643,11 @@ export function AskDialog({
                   />
                   {asking ? (
                     <Button variant="outlined" onClick={() => void api.askCancel()}>
-                      Parar
+                      {t("ask:stop")}
                     </Button>
                   ) : (
                     <Button type="submit" variant="filled" disabled={!question.trim() || !s.server_found || !s.cpu_ok}>
-                      Perguntar
+                      {t("ask:ask")}
                     </Button>
                   )}
                 </div>
@@ -621,24 +655,28 @@ export function AskDialog({
               {asking && loadingModel && (
                 <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
                   <p className="qn-text" style={{ fontSize: 14 }}>
-                    Carregando o modelo na memória. Só a primeira pergunta espera por isso.
+                    {t("ask:loading_model")}
                   </p>
-                  <Progress aria-label="Carregando o modelo" />
+                  <Progress aria-label={t("ask:loading_model_label")} />
                 </div>
               )}
-              {asking && !loadingModel && !text && <Progress aria-label="Pensando" />}
+              {asking && !loadingModel && !text && <Progress aria-label={t("ask:thinking")} />}
               {asked && (text || cited) && (
                 <div style={{ border: "1px solid var(--md-sys-color-outline-variant)", borderRadius: 24, padding: 16 }}>
                   <p className="qn-text qn-muted" style={{ fontSize: 13, marginBottom: 8 }}>
                     {asked}
                   </p>
-                  <AnswerText text={text} sources={sources} onOpen={openSource} />
+                  <AnswerText
+                    text={liveRemembered ? t("ask:remembered", { fact: text }) : text}
+                    sources={sources}
+                    onOpen={openSource}
+                  />
                 </div>
               )}
               {sources.length > 0 && (
                 <div>
-                  <p className="qn-text" style={{ fontWeight: 650, fontSize: 14 }}>Trechos lidos</p>
-                  <List dense aria-label="Trechos lidos">
+                  <p className="qn-text" style={{ fontWeight: 650, fontSize: 14 }}>{t("ask:passages")}</p>
+                  <List dense aria-label={t("ask:passages")}>
                     {sources.map((src) => {
                       const used = !cited || cited.includes(src.n);
                       return (
@@ -647,7 +685,7 @@ export function AskDialog({
                           dense
                           onClick={() => openSource(src)}
                           style={{ opacity: used ? 1 : 0.6 }}
-                          headline={`[${src.n}] ${src.title || "Sem título"}`}
+                          headline={`[${src.n}] ${src.title || t("ask:untitled")}`}
                           supporting={src.text.length > 180 ? `${src.text.slice(0, 180)}…` : src.text}
                         />
                       );
@@ -656,11 +694,11 @@ export function AskDialog({
                 </div>
               )}
               <p className="qn-text qn-muted" style={{ fontSize: 12 }}>
-                As respostas vêm só das suas notas, mas um modelo pode errar: confira nas fontes.
+                {t("ask:disclaimer")}
               </p>
             </>
           )}
-          {error && <Alert severity="error">{error}</Alert>}
+          {error && <Alert severity="error">{showMessage(error, locale)}</Alert>}
         </div>
     </Dialog>
   );

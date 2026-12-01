@@ -1,0 +1,23 @@
+{
+  "name_placeholder": "添加名称",
+  "name_aria": "{{fingerprint}} 的名称",
+  "never": "从未",
+  "title": "联系人和设备",
+  "refresh": "刷新",
+  "close": "关闭",
+  "tab_contacts": "联系人",
+  "tab_devices": "设备",
+  "contacts_intro": "与你共享过或收到过你内容的人。与对方当面或通过电话核对指纹，然后标记为已验证：来自未验证者的邀请会显示警告。",
+  "no_contacts": "还没有联系人。",
+  "verified": "已验证",
+  "unverified": "未验证",
+  "since": "{{date}} 起",
+  "verified_aria": "已验证：{{fingerprint}}",
+  "devices_intro": "关联到你账户的每台电脑都有自己的密钥。丢失了一台？在这里撤销：服务器会结束它的会话并拒绝新的登录。撤销操作由你的身份密钥签名。",
+  "devices_offline": "连接到同步服务器以查看你的设备。",
+  "loading": "加载中…",
+  "device_meta": "关联于 {{created}} · 最近在线 {{seen}}",
+  "this_device": "这台电脑",
+  "revoked": "已撤销",
+  "revoke": "撤销"
+}

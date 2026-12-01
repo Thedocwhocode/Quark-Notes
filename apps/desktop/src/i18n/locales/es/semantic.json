@@ -1,0 +1,17 @@
+{
+  "title": "Búsqueda por significado",
+  "delete_model": "Eliminar el modelo",
+  "close": "Cerrar",
+  "downloading_button": "Descargando…",
+  "download_model": "Descargar modelo",
+  "intro": "Encuentra notas por lo que quieren decir: \"hipertensión\" encuentra la nota que habla de \"presión alta\". El modelo se ejecuta en esta computadora y lo que genera se queda dentro de la bóveda cifrada. Nada sale de aquí.",
+  "needs_download": "Hay que descargar el modelo una vez ({{size}}). Cada archivo se verifica antes de usarse.",
+  "downloading": "Descargando: {{done}} de {{total}}",
+  "download_label": "Descarga del modelo",
+  "use_in_search": "Usar en la barra de búsqueda",
+  "loading": "Cargando el modelo…",
+  "indexing": "Preparando las notas: {{done}} de {{total}}. Puedes seguir usando la app.",
+  "indexing_label": "Notas preparadas",
+  "ready_one": "Listo: {{count}} nota preparada.",
+  "ready_other": "Listo: {{count}} notas preparadas."
+}

@@ -210,6 +210,31 @@ Um registro curto do que foi corrigido ou ajustado depois de cada versão, para
 quem precisa saber o que mudou sem ler os pull requests. Cada correção tem um
 teste que falha sem ela.
 
+### v0.6.0: o app em quatro idiomas
+
+**Ajustes**
+
+- Fase 6 do plano, primeira parte: a interface inteira existe em português, inglês, espanhol e chinês simplificado. O botão **Idioma**, no alto da barra lateral e na tela do cofre, troca o idioma na hora, sem reiniciar, e o app lembra a escolha. Na primeira abertura ele segue o idioma do sistema, e cai no inglês se o sistema estiver num idioma que ainda não tem.
+- Datas, números e plurais seguem o idioma escolhido ("1 nota", "2 notas"; "1 note", "2 notes").
+- As mensagens que vêm do núcleo em Rust (erros de senha, de sincronização, de modelo, de microfone) agora saem como códigos, e a janela as põe em palavras no idioma da interface. Assim o Rust não precisa conhecer idiomas, e um idioma novo é só um arquivo de frases.
+- As frases ficam em arquivos JSON no formato do i18next (`apps/desktop/src/i18n/locales`), que plataformas de tradução como o Weblate leem sem conversão. O plano pedia a biblioteca `react-i18next`; ficou de fora, porque um módulo pequeno do próprio app faz o mesmo sem dependência nova.
+- Uma checagem na CI (`pnpm lint`) falha se uma frase aparecer na interface sem chave, se um idioma tiver uma chave a menos que os outros ou se o Rust usar um código de mensagem sem frase.
+- Limites conhecidos: o detalhe técnico de alguns erros internos (o texto de uma biblioteca, por exemplo) continua em inglês dentro da frase traduzida. O Weblate e as sugestões do LibreTranslate ficam para a etapa da VPS, no fim do plano. A tradução de notas com o modelo local vem na próxima versão.
+
+**Correções antes de mesclar** (revisão do PR)
+
+- A checagem de segurança barrou o idioma guardado no armazenamento do navegador, que fica em texto puro no disco. Agora quem guarda a escolha é o núcleo em Rust, num arquivo pequeno na pasta do cofre.
+- Depois de várias senhas erradas, o aviso de espera aparecia como um código (`errors:too_many_attempts_minutes`) em vez da frase. O número de minutos ia como texto, e a janela não conseguia escolher entre "1 minuto" e "2 minutos".
+- Um erro na tela do cofre continuava no idioma antigo quando se trocava o idioma ali mesmo; agora ele acompanha a troca.
+- "Lembre que …" mostrava por um instante só o fato, sem o "Vou lembrar disso:", até a resposta terminar de chegar.
+- Um download de modelo que falhava por conexão ou disco aparecia como "Erro interno"; agora diz que foi a conexão ou o disco. Um papel de compartilhamento desconhecido mostra qual foi o valor recusado.
+- A checagem de traduções também pega textos em `label={aberto ? "Fechar" : "Abrir"}`, em `{ label: "Salvar" }` e em mais atributos, e confere as chaves das ferramentas do quadro uma a uma.
+- A checagem de traduções deixava passar uma frase sem uso quando ela só começava igual a uma chave montada (como `ask:model_…`); agora a chave inteira precisa bater, começo e fim.
+- A lista de notas criava dois formatadores de data para cada nota a cada desenho da tela; agora cria dois por idioma e reaproveita.
+- Se a leitura do idioma salvo travasse ao abrir o app, a janela ficava em branco; agora ela abre em no máximo 0,3 s, e o idioma salvo entra quando chegar (a não ser que você já tenha escolhido outro).
+- Duas trocas rápidas de idioma podiam chegar ao disco fora de ordem e deixar salvo o idioma errado; agora cada escolha leva um número de ordem que não depende do relógio, e o app só grava uma escolha mais nova que a última gravada, uma de cada vez, então uma gravação atrasada nunca fica por cima da sua escolha mais recente, e uma gravação que falha no meio não deixa arquivo pela metade.
+- Pedaços da resposta de uma pergunta antiga, que ainda chegavam depois de fechar e reabrir a janela de perguntas, eram aceitos pela conversa nova; agora são descartados.
+
 ### v0.5.0: o assistente lembra
 
 **Ajustes**
