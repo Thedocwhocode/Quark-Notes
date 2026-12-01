@@ -221,13 +221,24 @@ const SET_ASIDE_STUCK: &str = "Um modelo ficou fora do lugar depois de uma remoÃ
 /// stale copy and is deleted.
 fn put_back_set_aside(path: &std::path::Path) -> std::io::Result<()> {
     let aside = set_aside_path(path);
-    if std::fs::symlink_metadata(&aside).is_err() {
+    if !there(&aside)? {
         return Ok(());
     }
-    if std::fs::symlink_metadata(path).is_err() {
-        std::fs::rename(&aside, path)
-    } else {
+    if there(path)? {
         remove_if_there(&aside)
+    } else {
+        std::fs::rename(&aside, path)
+    }
+}
+
+/// Whether something sits at `path`. Only "not found" means no: any other
+/// failure to look (a folder that cannot be read, say) is an error, so the
+/// caller tries again later instead of taking it for an empty place.
+fn there(path: &std::path::Path) -> std::io::Result<bool> {
+    match std::fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
     }
 }
 

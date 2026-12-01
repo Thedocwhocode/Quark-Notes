@@ -281,6 +281,42 @@ fn a_set_aside_model_that_cannot_be_dealt_with_is_reported_and_retried() {
 }
 
 #[test]
+fn a_folder_that_cannot_be_looked_into_is_not_taken_for_an_empty_one() {
+    // The first read cannot look inside the models folder (here: a plain
+    // file stands where the folder should be, so looking fails with
+    // something other than "not found").
+    let tmp = tempfile::tempdir().unwrap();
+    let models = tmp.path().join("modelos");
+    let llm = models.join("llm");
+    std::fs::create_dir_all(&models).unwrap();
+    std::fs::write(&llm, b"").unwrap();
+    std::fs::write(
+        models.join("perguntas.json"),
+        br#"{"model":"qwen3-1.7b-q8_0"}"#,
+    )
+    .unwrap();
+    let b = backend(tmp.path());
+    let st = b.ask_status().unwrap();
+    assert!(
+        st.error
+            .as_deref()
+            .is_some_and(|e| e.contains("fora do lugar"))
+    );
+    // Once the folder can be read, the next read finds the model set aside
+    // and puts it back.
+    std::fs::remove_file(&llm).unwrap();
+    std::fs::create_dir_all(&llm).unwrap();
+    std::fs::write(llm.join("Qwen3-1.7B-Q8_0.gguf.apagando"), b"modelo").unwrap();
+    let st = b.ask_status().unwrap();
+    assert!(st.error.is_none());
+    assert_eq!(st.chosen.as_deref(), Some("qwen3-1.7b-q8_0"));
+    assert_eq!(
+        std::fs::read(llm.join("Qwen3-1.7B-Q8_0.gguf")).unwrap(),
+        b"modelo"
+    );
+}
+
+#[test]
 fn choices_made_at_once_end_on_the_same_model_on_disk_and_in_memory() {
     let tmp = tempfile::tempdir().unwrap();
     let b = backend(tmp.path());
