@@ -1159,11 +1159,23 @@ fn place(dir: Direction, layers: &[Vec<usize>], sizes: &[Pt]) -> (Vec<Pt>, Frame
 
 /// Where the line from the centre toward `toward` leaves the outline.
 pub(crate) fn boundary(shape: Shape, c: Pt, size: Pt, toward: Pt) -> Pt {
+    boundary_gap(shape, c, size, toward, 6.0)
+}
+
+/// [`boundary`] with `gap` units of air instead of the usual six. A shape
+/// with no width or no height (a flat ellipse or diamond) is met as the
+/// line it is, where the curved outlines would divide by zero.
+pub(crate) fn boundary_gap(shape: Shape, c: Pt, size: Pt, toward: Pt, gap: f64) -> Pt {
     let d = toward - c;
     if d.len() < 1e-9 {
         return c;
     }
-    let (hw, hh) = (size.x / 2.0, size.y / 2.0);
+    let (hw, hh) = (size.x.abs() / 2.0, size.y.abs() / 2.0);
+    let shape = if hw < 1e-9 || hh < 1e-9 {
+        Shape::Box
+    } else {
+        shape
+    };
     let t = match shape {
         Shape::Box => {
             let tx = if d.x.abs() > 1e-9 {
@@ -1182,8 +1194,7 @@ pub(crate) fn boundary(shape: Shape, c: Pt, size: Pt, toward: Pt) -> Pt {
         Shape::Diamond => 1.0 / (d.x.abs() / hw + d.y.abs() / hh),
     };
     // A little air between the arrow and the outline.
-    let gap = 6.0 / d.len();
-    c + d * (t + gap)
+    c + d * (t + gap / d.len())
 }
 
 /// Works out where each arrow runs.

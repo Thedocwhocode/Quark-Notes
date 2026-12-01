@@ -279,11 +279,9 @@ pub fn parse(src: &str, known: usize) -> Result<Vec<Action>, Problem> {
         let action = match keyword.as_str() {
             "connect" => {
                 // `connect 1 2`, `connect 1 -> 2` or `connect 1 to 2`, with
-                // an optional label at the end.
-                let mut rest: Vec<&Token> = toks[1..]
-                    .iter()
-                    .filter(|t| !matches!(word(t).as_deref(), Some("->" | "→" | "to")))
-                    .collect();
+                // an optional label at the end; a joining word anywhere
+                // else (`connect to 1 2`) is not read.
+                let mut rest: Vec<&Token> = toks[1..].iter().collect();
                 let label = match rest.last() {
                     Some(Token::Label(s)) => {
                         let l = label(s)?;
@@ -292,8 +290,11 @@ pub fn parse(src: &str, known: usize) -> Result<Vec<Action>, Problem> {
                     }
                     _ => None,
                 };
-                let [a, b] = rest[..] else {
-                    return Err(bad());
+                let joins = |t: &Token| matches!(word(t).as_deref(), Some("->" | "→" | "to"));
+                let (a, b) = match rest[..] {
+                    [a, b] => (a, b),
+                    [a, j, b] if joins(j) => (a, b),
+                    _ => return Err(bad()),
                 };
                 let (from, to) = (number(a)?, number(b)?);
                 if from == to {
@@ -403,16 +404,33 @@ impl Unit {
         (Shape::Box, b.center(), pt(b.width(), b.height()))
     }
 
-    fn shift(&mut self, d: Pt) {
+    /// Moves the unit by `d`; whether it moved at all.
+    fn shift(&mut self, d: Pt) -> bool {
         if d.x == 0.0 && d.y == 0.0 {
-            return;
+            return false;
         }
         for e in &mut self.els {
             e.x += d.x;
             e.y += d.y;
         }
+        true
     }
 }
+
+/// What [`plan`] makes of the actions.
+#[derive(Debug)]
+pub(crate) struct Planned {
+    /// The elements to put on the board, in order: shapes that moved, new
+    /// shapes, arrows and their labels. A shape an action named but left
+    /// where it was is not among them, so it is not written again.
+    pub put: Vec<Element>,
+    /// The ids to leave picked: every shape the actions lined up, spaced
+    /// or added, moved or not, and the new arrows.
+    pub picked: Vec<String>,
+}
+
+/// The most air left between an arrow's end and an outline.
+const ARROW_AIR: f64 = 6.0;
 
 /// Carries out `actions` on `units` (the list, in order) and returns every
 /// element that changed or is new, in the order to put them. New shapes
@@ -427,9 +445,12 @@ pub(crate) fn plan(
     measure: &dyn Fn(&str, &str) -> f64,
     ids: &mut Ids<'_>,
     at: Pt,
-) -> Vec<Element> {
+) -> Planned {
     let known = units.len();
-    let mut touched = vec![false; known];
+    // Named by a line-up or a spacing (picked afterwards), and moved by one
+    // (written again).
+    let mut named = vec![false; known];
+    let mut moved = vec![false; known];
     let column = units.iter().map(Unit::bounds).reduce(Rect::union);
     let mut next_top = column.map(|b| b.min.y);
     for a in actions {
@@ -461,7 +482,8 @@ pub(crate) fn plan(
         text.y = center.y - text.height / 2.0;
         text.group_ids = vec![gid];
         units.push(Unit { els: vec![e, text] });
-        touched.push(true);
+        named.push(true);
+        moved.push(true);
     }
     for a in actions {
         match a {
@@ -481,14 +503,19 @@ pub(crate) fn plan(
                         Align::Bottom => pt(0.0, all.max.y - b.max.y),
                         Align::Middle => pt(0.0, all.center().y - b.center().y),
                     };
-                    units[n - 1].shift(d);
-                    touched[n - 1] = true;
+                    moved[n - 1] |= units[n - 1].shift(d);
+                    named[n - 1] = true;
                 }
             }
             Action::Distribute { axis, shapes } => {
                 // The two outermost stay; the ones between are spread so
                 // the gaps between neighbours are equal, as in a drawing
-                // program's "distribute" command.
+                // program's "distribute" command. Shapes too wide to fit
+                // between the outer two (the gap would come out below
+                // zero) are set side by side with no gap instead, from the
+                // first one on and in the same order, so the last one ends
+                // up past where it was: overlapping or turned around, they
+                // would be worse than spaced.
                 let along = |r: Rect| match axis {
                     Axis::Horizontal => (r.min.x, r.max.x),
                     Axis::Vertical => (r.min.y, r.max.y),
@@ -507,7 +534,7 @@ pub(crate) fn plan(
                 let start = spans[0].0;
                 let end = spans[spans.len() - 1].1;
                 let used: f64 = spans.iter().map(|(a, b)| b - a).sum();
-                let gap = (end - start - used) / (spans.len() - 1) as f64;
+                let gap = ((end - start - used) / (spans.len() - 1) as f64).max(0.0);
                 let mut cursor = start;
                 for (k, &n) in order.iter().enumerate() {
                     let (a, b) = spans[k];
@@ -517,16 +544,22 @@ pub(crate) fn plan(
                         Axis::Horizontal => pt(move_by, 0.0),
                         Axis::Vertical => pt(0.0, move_by),
                     };
-                    units[n - 1].shift(d);
-                    touched[n - 1] = true;
+                    moved[n - 1] |= units[n - 1].shift(d);
+                    named[n - 1] = true;
                 }
             }
             _ => {}
         }
     }
+    let mut picked: Vec<String> = units
+        .iter()
+        .zip(&named)
+        .filter(|(_, t)| **t)
+        .flat_map(|(u, _)| u.els.iter().map(|e| e.id.clone()))
+        .collect();
     let mut out: Vec<Element> = units
         .iter()
-        .zip(&touched)
+        .zip(&moved)
         .filter(|(_, t)| **t)
         .flat_map(|(u, _)| u.els.iter().cloned())
         .collect();
@@ -536,10 +569,7 @@ pub(crate) fn plan(
         };
         let (su, cu, zu) = units[from - 1].outline();
         let (sv, cv, zv) = units[to - 1].outline();
-        let points = [
-            mermaid::boundary(su, cu, zu, cv),
-            mermaid::boundary(sv, cv, zv, cu),
-        ];
+        let points = arrow_ends((su, cu, zu), (sv, cv, zv));
         let edge = Edge {
             from: 0,
             to: 0,
@@ -557,13 +587,43 @@ pub(crate) fn plan(
             t.y = mid.y - t.height / 2.0;
             arrow.group_ids = vec![gid.clone()];
             t.group_ids = vec![gid];
+            picked.push(arrow.id.clone());
+            picked.push(t.id.clone());
             out.push(arrow);
             out.push(t);
         } else {
+            picked.push(arrow.id.clone());
             out.push(arrow);
         }
     }
-    out
+    Planned { put: out, picked }
+}
+
+/// Where an arrow from one outline to another starts and ends: on the line
+/// between their middles, just outside each. The air at each end is at
+/// most [`ARROW_AIR`] and never more than a third of the space between the
+/// outlines, so shapes close together still get an arrow that points from
+/// the first to the second; shapes that touch or overlap get one from
+/// middle to middle.
+fn arrow_ends(from: (Shape, Pt, Pt), to: (Shape, Pt, Pt)) -> [Pt; 2] {
+    let ((su, cu, zu), (sv, cv, zv)) = (from, to);
+    let d = cv - cu;
+    let len = d.len();
+    if len < 1e-9 {
+        return [cu, cv];
+    }
+    let p = mermaid::boundary_gap(su, cu, zu, cv, 0.0);
+    let q = mermaid::boundary_gap(sv, cv, zv, cu, 0.0);
+    let along = |x: Pt| ((x.x - cu.x) * d.x + (x.y - cu.y) * d.y) / len;
+    let free = along(q) - along(p);
+    if free <= 1e-9 {
+        return [cu, cv];
+    }
+    let air = ARROW_AIR.min(free / 3.0);
+    [
+        mermaid::boundary_gap(su, cu, zu, cv, air),
+        mermaid::boundary_gap(sv, cv, zv, cu, air),
+    ]
 }
 
 #[cfg(test)]
@@ -671,6 +731,10 @@ mod tests {
             "move 1 to 2",
             "connect 1",
             "connect 1 2 3",
+            "connect to 1 2",
+            "connect 1 2 to",
+            "connect 1 -> -> 2",
+            "connect -> 1 2 \"sim\"",
             "align diagonal 1 2",
             "add box Label",
             "add box \"open",
@@ -701,6 +765,10 @@ mod tests {
     }
 
     fn run(actions: &str, units: Vec<Unit>) -> Vec<Element> {
+        plan_of(actions, units).put
+    }
+
+    fn plan_of(actions: &str, units: Vec<Unit>) -> Planned {
         let known = units.len();
         let acts = ok(actions, known);
         let mut n = 0;
@@ -731,9 +799,28 @@ mod tests {
                 unit("b", 40.0, 100.0, 80.0, 20.0),
             ],
         );
-        assert_eq!(by_id(&out, "a").x, 10.0);
         assert_eq!(by_id(&out, "b").x, 10.0);
         assert_eq!(by_id(&out, "b").y, 100.0);
+        // `a` already sat on that edge: it is not written again.
+        assert!(!out.iter().any(|e| e.id == "a"));
+    }
+
+    #[test]
+    fn a_shape_named_but_not_moved_is_picked_but_not_put() {
+        let got = plan_of(
+            "align top 1 2\nconnect 1 2",
+            vec![
+                unit("a", 0.0, 0.0, 40.0, 40.0),
+                unit("b", 200.0, 50.0, 40.0, 40.0),
+            ],
+        );
+        let put: Vec<&str> = got.put.iter().map(|e| e.id.as_str()).collect();
+        assert!(!put.contains(&"a"), "{put:?}");
+        assert!(put.contains(&"b"));
+        assert!(got.picked.iter().any(|i| i == "a"));
+        assert!(got.picked.iter().any(|i| i == "b"));
+        let arrow = got.put.iter().find(|e| e.kind == Kind::Arrow).unwrap();
+        assert!(got.picked.contains(&arrow.id));
     }
 
     #[test]
@@ -759,12 +846,32 @@ mod tests {
                 unit("c", 200.0, 0.0, 20.0, 20.0),
             ],
         );
-        let (a, b, c) = (by_id(&out, "a"), by_id(&out, "b"), by_id(&out, "c"));
-        assert_eq!(a.x, 0.0);
-        assert_eq!(c.x, 200.0);
-        let gap1 = b.x - (a.x + a.width);
-        let gap2 = c.x - (b.x + b.width);
+        // The ends stay where they were, so only `b` is written again.
+        assert!(!out.iter().any(|e| e.id == "a" || e.id == "c"));
+        let b = by_id(&out, "b");
+        let gap1 = b.x - 20.0;
+        let gap2 = 200.0 - (b.x + b.width);
         assert!((gap1 - gap2).abs() < 1e-9, "{gap1} vs {gap2}");
+    }
+
+    #[test]
+    fn shapes_too_wide_to_space_are_set_side_by_side_in_order() {
+        // 3 x 100 wide between ends 0 and 150: the gap would be -75.
+        let out = run(
+            "distribute horizontal 1 2 3",
+            vec![
+                unit("a", 0.0, 0.0, 100.0, 20.0),
+                unit("b", 20.0, 0.0, 100.0, 20.0),
+                unit("c", 50.0, 0.0, 100.0, 20.0),
+            ],
+        );
+        let x = |id: &str| out.iter().find(|e| e.id == id).map_or(0.0, |e| e.x);
+        let (a, b, c) = (x("a"), x("b"), x("c"));
+        // Edge to edge (the outline takes in half the stroke), in order,
+        // the first one where it was.
+        assert_eq!(a, 0.0);
+        assert!(b >= 100.0, "{b}");
+        assert!(((c - b) - (b - a)).abs() < 1e-9, "{a} {b} {c}");
     }
 
     #[test]
@@ -787,6 +894,55 @@ mod tests {
         assert!(pts[0].x > 40.0 && pts[0].x < 50.0, "{:?}", pts[0]);
         assert!(pts[1].x < 200.0 && pts[1].x > 190.0, "{:?}", pts[1]);
         assert_eq!(arrow.end_arrowhead, Some(Arrowhead::Arrow));
+    }
+
+    #[test]
+    fn shapes_close_together_get_an_arrow_that_still_points_the_right_way() {
+        // Two units apart: six of air at each end would cross the ends.
+        let out = run(
+            "connect 1 2",
+            vec![
+                unit("a", 0.0, 0.0, 40.0, 40.0),
+                unit("b", 42.0, 0.0, 40.0, 40.0),
+            ],
+        );
+        let pts = out
+            .iter()
+            .find(|e| e.kind == Kind::Arrow)
+            .unwrap()
+            .world_points();
+        assert!(pts[0].x < pts[1].x, "{pts:?}");
+        assert!(pts[0].x >= 40.0 && pts[1].x <= 42.0, "{pts:?}");
+        // Overlapping shapes: middle to middle, still from the first.
+        let out = run(
+            "connect 1 2",
+            vec![
+                unit("a", 0.0, 0.0, 40.0, 40.0),
+                unit("b", 20.0, 0.0, 40.0, 40.0),
+            ],
+        );
+        let pts = out
+            .iter()
+            .find(|e| e.kind == Kind::Arrow)
+            .unwrap()
+            .world_points();
+        assert!(pts[0].x < pts[1].x, "{pts:?}");
+    }
+
+    #[test]
+    fn a_flat_ellipse_or_diamond_still_gets_a_finite_arrow() {
+        for kind in [Kind::Ellipse, Kind::Diamond] {
+            let mut flat = unit("a", 0.0, 0.0, 0.0, 40.0);
+            flat.els[0].kind = kind;
+            let mut wide = unit("b", 200.0, 100.0, 60.0, 0.0);
+            wide.els[0].kind = kind;
+            let out = run("connect 1 2\nconnect 2 1", vec![flat, wide]);
+            for arrow in out.iter().filter(|e| e.kind == Kind::Arrow) {
+                for p in arrow.world_points() {
+                    assert!(p.x.is_finite() && p.y.is_finite(), "{kind:?}: {p:?}");
+                }
+            }
+        }
     }
 
     #[test]

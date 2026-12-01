@@ -1548,6 +1548,15 @@ impl Backend {
         st.work = Job::Answering;
         st.tag = None;
         st.last_used = Some(Instant::now());
+        // Checked in the same hold that lets the model go: a lock or a stop
+        // that came in up to this moment still keeps the actions off the
+        // board, and none can slip in between the check and the release.
+        if st.session != session {
+            return Err(Msg::new("vault_was_locked"));
+        }
+        if cancelled.load(Ordering::Relaxed) {
+            return Err(ask_error(AskError::Cancelled));
+        }
         result
     }
 
@@ -1573,15 +1582,9 @@ impl Backend {
                 .map(|_| ())
                 .map_err(|p| p.to_string())
         };
+        // A lock or a stop that came in meanwhile is checked by the caller,
+        // as it lets the model go.
         let arranging = qn_ask::board::arrange(llm.as_ref(), &listed, request, &check, &keep_going);
-        if self.ask_state().session != session {
-            return Err(Msg::new("vault_was_locked"));
-        }
-        // A stop pressed as the reply came in still counts: nothing is
-        // handed to the board.
-        if cancelled.load(Ordering::Relaxed) {
-            return Err(ask_error(AskError::Cancelled));
-        }
         match arranging.map_err(ask_error)? {
             qn_ask::board::Arranging::Done { actions } => Ok(BoardOutcome { actions }),
             qn_ask::board::Arranging::Failed { .. } => Err(Msg::new("board_failed")),

@@ -5,7 +5,7 @@ import { ApiContext } from "../lib/context";
 import type { Api } from "../lib/api";
 import type { AskStatus, BoardOutcome } from "../lib/types";
 import { t } from "../i18n";
-import { ArrangeDialog, actionsProblemText, MAX_SHAPES, type ListedShape } from "./ArrangeDialog";
+import { ArrangeDialog, actionsProblemText, MAX_SHAPES, type ListedShape, type ListedUnit } from "./ArrangeDialog";
 import type { InsertResult } from "./DiagramDialog";
 
 const ready = {
@@ -24,8 +24,8 @@ const ready = {
 } as AskStatus;
 
 const two: ListedShape[] = [
-  { id: "a", kind: "box", label: "Coleta" },
-  { id: "b", kind: "box", label: "Análise" },
+  { id: "a", kind: "box", label: "Coleta", members: ["a", "a-t"] },
+  { id: "b", kind: "box", label: "Análise", members: ["b"] },
 ];
 
 function show(
@@ -35,7 +35,7 @@ function show(
     status = ready,
     list = () => ({ shapes: two, picked: false }),
   }: {
-    onApply?: (actions: string, ids: string[]) => InsertResult;
+    onApply?: (actions: string, shapes: ListedUnit[]) => InsertResult;
     status?: AskStatus;
     list?: () => { shapes: ListedShape[]; picked: boolean };
   } = {},
@@ -99,7 +99,11 @@ describe("arrange dialog", () => {
       "ligue a coleta à análise",
       expect.any(Number),
     );
-    expect(apply).toHaveBeenCalledWith("connect 1 2", ["a", "b"]);
+    // Each shape goes back with what it was made of when listed.
+    expect(apply).toHaveBeenCalledWith("connect 1 2", [
+      { id: "a", members: ["a", "a-t"] },
+      { id: "b", members: ["b"] },
+    ]);
   });
 
   it("takes the list again when asked, so the numbers point into what is on the board now", async () => {
@@ -109,7 +113,11 @@ describe("arrange dialog", () => {
     await screen.findByShadowText(/2 formas do quadro/);
     shapes = [two[1], two[0]];
     await ask();
-    await waitFor(() => expect(apply).toHaveBeenCalledWith("connect 2 1", ["b", "a"]));
+    await waitFor(() => expect(apply).toHaveBeenCalledWith("connect 2 1", [
+        { id: "b", members: ["b"] },
+        { id: "a", members: ["a", "a-t"] },
+      ]),
+    );
   });
 
   it("shows why the board turned the actions down and calls nothing done", async () => {
@@ -170,7 +178,12 @@ describe("arrange dialog", () => {
     expect(screen.getByShadowRole("button", { name: "Organizar" }).hasAttribute("disabled")).toBe(true);
     first.view.unmount();
 
-    const many = Array.from({ length: MAX_SHAPES + 1 }, (_, i) => ({ id: `s${i}`, kind: "box", label: `${i}` }));
+    const many = Array.from({ length: MAX_SHAPES + 1 }, (_, i) => ({
+      id: `s${i}`,
+      kind: "box",
+      label: `${i}`,
+      members: [`s${i}`],
+    }));
     const second = show(boardArrange as unknown as Api["boardArrange"], {
       list: () => ({ shapes: many, picked: true }),
     });

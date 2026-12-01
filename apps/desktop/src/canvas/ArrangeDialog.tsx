@@ -19,7 +19,12 @@ export interface ListedShape {
   id: string;
   kind: string;
   label: string;
+  /** Every element that moves with it, as listed: handed back so the board can tell when the shape changed since. */
+  members: string[];
 }
+
+/** What the board needs back of each listed shape to carry the actions out. */
+export type ListedUnit = Pick<ListedShape, "id" | "members">;
 
 /** The most shapes one request may name, as the core allows. */
 export const MAX_SHAPES = 40;
@@ -62,8 +67,8 @@ export function ArrangeDialog({
   /** The shapes the actions may name now: the ones picked, or all of them. */
   list: () => { shapes: ListedShape[]; picked: boolean };
   onClose: () => void;
-  /** Carries the actions out on the shapes `ids` names (or says why it cannot). */
-  onApply: (actions: string, ids: string[]) => InsertResult;
+  /** Carries the actions out on the listed shapes, in their order (or says why it cannot). */
+  onApply: (actions: string, shapes: ListedUnit[]) => InsertResult;
   /** Called once the actions are on the board, with how many there were. */
   onDone: (count: number) => void;
 }) {
@@ -162,7 +167,7 @@ export function ArrangeDialog({
       if (!current() || stopped.current) return;
       const r = onApply(
         out.actions,
-        now.shapes.map((s) => s.id),
+        now.shapes.map((s) => ({ id: s.id, members: s.members })),
       );
       if (r.ok) onDone(r.count);
       else setError(actionsProblemText(t, r.code, r.line));

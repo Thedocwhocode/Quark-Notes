@@ -113,10 +113,10 @@ export interface CanvasApp {
   paste(data: string): boolean;
   /** Throws JSON `{code, line}` when the reader turns the text down. */
   insert_mermaid(src: string): number;
-  /** The shapes loose actions may name, as JSON `[{id, kind, label}]`. */
+  /** The shapes loose actions may name, as JSON `[{id, kind, label, members}]`. */
   shapes(): string;
-  /** Throws JSON `{code, line}` when the actions are turned down; `ids` is a JSON array. */
-  apply_actions(src: string, ids: string): number;
+  /** Throws JSON `{code, line}` when the actions are turned down; `listed` is a JSON array of `{id, members}`. */
+  apply_actions(src: string, listed: string): number;
   elements(): string;
   render(force: boolean): boolean;
 }

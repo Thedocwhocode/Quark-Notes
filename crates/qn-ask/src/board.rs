@@ -95,12 +95,10 @@ pub fn prompt(shapes: &[Listed], request: &str) -> String {
 
 const KEYWORDS: [&str; 4] = ["connect", "align", "distribute", "add"];
 
-/// Whether `line` reads as an action: its first word (after a list mark a
-/// model may put there) is one of the action names.
-fn looks_like_action(line: &str) -> bool {
+/// `line` without the list mark a model may put before an action.
+fn unmarked(line: &str) -> &str {
     let t = line.trim_start();
-    let t = t
-        .strip_prefix("- ")
+    t.strip_prefix("- ")
         .or_else(|| t.strip_prefix("* "))
         .unwrap_or_else(|| {
             let d = t.chars().take_while(char::is_ascii_digit).count();
@@ -112,24 +110,55 @@ fn looks_like_action(line: &str) -> bool {
             } else {
                 t
             }
-        });
-    let first = t.split_whitespace().next().unwrap_or("").to_lowercase();
+        })
+}
+
+/// Whether `line` reads as an action: its first word (after a list mark a
+/// model may put there) is one of the action names.
+fn looks_like_action(line: &str) -> bool {
+    let first = unmarked(line)
+        .split_whitespace()
+        .next()
+        .unwrap_or("")
+        .to_lowercase();
     KEYWORDS.contains(&first.as_str())
+}
+
+/// Whether `line` could be meant as an action, known or not: a first word
+/// in small letters followed by a shape number or a quoted label
+/// (`move 2`, `group 1 3`). Such a line is kept for the check to refuse,
+/// so a mistyped last action fails the reply instead of being dropped and
+/// leaving the rest to pass as if it were all.
+fn could_be_action(line: &str) -> bool {
+    let t = unmarked(line);
+    let mut words = t.split_whitespace();
+    let first_ok = words
+        .next()
+        .is_some_and(|w| !w.is_empty() && w.chars().all(|c| c.is_ascii_lowercase()));
+    first_ok
+        && (t.contains('"')
+            || words.any(|w| {
+                let w = w.trim_matches(|c: char| !c.is_ascii_alphanumeric());
+                !w.is_empty() && w.chars().all(|c| c.is_ascii_digit())
+            }))
 }
 
 /// The actions in a reply: the first fenced block if there is one, else
 /// the reply without the sentences a model may put before the first action
-/// and after the last. Lines in between are kept, so a malformed action is
-/// refused by the check, never dropped quietly. A `<think>` section is
-/// dropped first.
+/// and after the last. Lines in between are kept, and so is a line around
+/// them that could be a mistyped action, so a malformed action is refused
+/// by the check, never dropped quietly. A reasoning section at the very
+/// start (`<think>…</think>`) is dropped first; the same tag anywhere else,
+/// say inside a label, is left as written.
 pub fn extract(reply: &str) -> String {
-    let mut text = reply.to_owned();
-    while let Some(start) = text.find("<think>") {
-        match text[start..].find("</think>") {
-            Some(len) => text.replace_range(start..start + len + "</think>".len(), ""),
-            None => text.truncate(start),
-        }
+    let mut text = reply.trim_start();
+    while let Some(rest) = text.strip_prefix("<think>") {
+        text = match rest.find("</think>") {
+            Some(end) => rest[end + "</think>".len()..].trim_start(),
+            None => "",
+        };
     }
+    let text = text.to_owned();
     let lines: Vec<&str> = text.lines().collect();
     let open = lines.iter().position(|l| {
         let t = l.trim_start();
@@ -144,13 +173,20 @@ pub fn extract(reply: &str) -> String {
             .collect();
         return body.join("\n").trim().to_owned();
     }
-    let first = lines.iter().position(|l| looks_like_action(l));
-    let last = lines.iter().rposition(|l| looks_like_action(l));
+    if !lines.iter().any(|l| looks_like_action(l)) {
+        return text.trim().to_owned();
+    }
+    let kept = |l: &&str| looks_like_action(l) || could_be_action(l);
+    let first = lines.iter().position(kept);
+    let last = lines.iter().rposition(kept);
     match (first, last) {
         (Some(a), Some(b)) => lines[a..=b].join("\n"),
         _ => text.trim().to_owned(),
     }
 }
+
+/// What the model is told when its reply stopped before it ended.
+const CUT_PROBLEM: &str = "the answer stopped before it ended, so its last action may be missing or broken; write fewer, shorter actions";
 
 /// Asks `llm` for actions that do `request` on `shapes`, checks them with
 /// `check` (the canvas's reader: `Err` carries the reason in English, for
@@ -163,22 +199,37 @@ pub fn arrange(
     keep_going: &dyn Fn() -> bool,
 ) -> Result<Arranging> {
     let first = prompt(shapes, request);
-    let actions = extract(&ask(llm, &first, keep_going)?);
-    let problem = match check(&actions) {
-        Ok(()) => return Ok(Arranging::Done { actions }),
-        Err(p) => p,
+    let (reply, cut) = ask(llm, &first, keep_going)?;
+    let actions = extract(&reply);
+    // A reply that stopped early is never used as far as it goes: the part
+    // that is missing may be the very action asked for.
+    let problem = if cut {
+        CUT_PROBLEM.to_owned()
+    } else {
+        match check(&actions) {
+            Ok(()) => return Ok(Arranging::Done { actions }),
+            Err(p) => p,
+        }
     };
     let again = format!(
         "{first}\n\nYour previous answer was refused: {problem}.\nPrevious answer:\n{actions}\nWrite corrected actions that follow every rule."
     );
-    let actions = extract(&ask(llm, &again, keep_going)?);
+    let (reply, cut) = ask(llm, &again, keep_going)?;
+    if cut {
+        return Ok(Arranging::Failed {
+            problem: CUT_PROBLEM.to_owned(),
+        });
+    }
+    let actions = extract(&reply);
     Ok(match check(&actions) {
         Ok(()) => Arranging::Done { actions },
         Err(problem) => Arranging::Failed { problem },
     })
 }
 
-fn ask(llm: &dyn Llm, user: &str, keep_going: &dyn Fn() -> bool) -> Result<String> {
+/// The reply, and whether it stopped before the model ended it (out of
+/// tokens, or past [`REPLY_BYTES`]).
+fn ask(llm: &dyn Llm, user: &str, keep_going: &dyn Fn() -> bool) -> Result<(String, bool)> {
     let mut reply = String::new();
     let mut full = false;
     let outcome = llm.complete_long(
@@ -197,11 +248,10 @@ fn ask(llm: &dyn Llm, user: &str, keep_going: &dyn Fn() -> bool) -> Result<Strin
         keep_going,
     );
     match outcome {
-        // A reply cut for length is used as far as it goes: the check
-        // decides whether that is enough.
-        Err(crate::AskError::Cancelled) if full && keep_going() => Ok(reply),
+        Err(crate::AskError::Cancelled) if full && keep_going() => Ok((reply, true)),
         Err(e) => Err(e),
-        Ok(_) => Ok(reply),
+        Ok(crate::Ended::Cut) => Ok((reply, true)),
+        Ok(crate::Ended::Whole) => Ok((reply, full)),
     }
 }
 
@@ -216,15 +266,22 @@ mod tests {
     struct Replies {
         left: Mutex<Vec<String>>,
         asked: Mutex<Vec<String>>,
+        /// Which replies, by place, end as cut off for length.
+        cut: Vec<bool>,
     }
 
     impl Replies {
         fn new(replies: &[&str]) -> Self {
+            Self::cut_at(replies, &[])
+        }
+
+        fn cut_at(replies: &[&str], cut: &[bool]) -> Self {
             let mut left: Vec<String> = replies.iter().map(|r| (*r).to_owned()).collect();
             left.reverse();
             Self {
                 left: Mutex::new(left),
                 asked: Mutex::new(Vec::new()),
+                cut: cut.to_vec(),
             }
         }
     }
@@ -257,7 +314,12 @@ mod tests {
             keep_going: &dyn Fn() -> bool,
         ) -> Result<crate::Ended> {
             self.complete(system, user, sink, keep_going)?;
-            Ok(crate::Ended::Whole)
+            let n = self.asked.lock().unwrap().len() - 1;
+            Ok(if self.cut.get(n).copied().unwrap_or(false) {
+                crate::Ended::Cut
+            } else {
+                crate::Ended::Whole
+            })
         }
     }
 
@@ -329,6 +391,68 @@ mod tests {
         assert_eq!(extract(reply), "- connect 1 2\nmove 2\nalign top 1 2");
         assert_eq!(extract("```text\nconnect 1 2\n```\nDone."), "connect 1 2");
         assert_eq!(extract("no actions here"), "no actions here");
+    }
+
+    #[test]
+    fn a_mistyped_last_or_first_action_is_kept_for_the_check() {
+        // Unfenced, with nothing after: `move 2` must reach the check, or
+        // `connect 1 2` alone would pass as the whole answer.
+        assert_eq!(extract("connect 1 2\nmove 2"), "connect 1 2\nmove 2");
+        assert_eq!(
+            extract("Here:\ngroup 1 2\nalign top 1 2\nThat is all."),
+            "group 1 2\nalign top 1 2"
+        );
+        assert_eq!(
+            extract("connect 1 2\nrename 2 \"Fim\""),
+            "connect 1 2\nrename 2 \"Fim\""
+        );
+    }
+
+    #[test]
+    fn only_a_reasoning_section_at_the_start_is_dropped() {
+        assert_eq!(
+            extract("  <think>a\n```b```</think>\nconnect 1 2"),
+            "connect 1 2"
+        );
+        assert_eq!(extract("<think>never closed\nconnect 1 2"), "");
+        // The tag inside a label is the person's words, not reasoning.
+        assert_eq!(
+            extract("add box \"Use <think> here\""),
+            "add box \"Use <think> here\""
+        );
+        assert_eq!(
+            extract("connect 1 2 \"<think>\"\nadd box \"</think>\""),
+            "connect 1 2 \"<think>\"\nadd box \"</think>\""
+        );
+    }
+
+    #[test]
+    fn a_reply_cut_for_length_is_asked_again_and_never_used_in_part() {
+        // The first reply reads, but stopped early: it is not used.
+        let llm = Replies::cut_at(&["connect 1 2", "connect 1 2\nalign top 1 2"], &[true]);
+        let got = arrange(&llm, &shapes(), "ligue e alinhe", &only_known, &|| true).unwrap();
+        assert_eq!(
+            got,
+            Arranging::Done {
+                actions: "connect 1 2\nalign top 1 2".into()
+            }
+        );
+        assert!(llm.asked.lock().unwrap()[1].contains("stopped before it ended"));
+        // Cut twice: reported, not used.
+        let llm = Replies::cut_at(&["connect 1 2", "connect 1 2"], &[true, true]);
+        let got = arrange(&llm, &shapes(), "ligue", &only_known, &|| true).unwrap();
+        assert!(matches!(got, Arranging::Failed { .. }));
+        // Past the byte limit counts as cut too.
+        let long = "connect 1 2\n".repeat(REPLY_BYTES / 4);
+        let llm = Replies::new(&[&long, "connect 1 2"]);
+        let got = arrange(&llm, &shapes(), "ligue", &only_known, &|| true).unwrap();
+        assert_eq!(
+            got,
+            Arranging::Done {
+                actions: "connect 1 2".into()
+            }
+        );
+        assert_eq!(llm.asked.lock().unwrap().len(), 2);
     }
 
     #[test]

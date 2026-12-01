@@ -13,7 +13,7 @@ import type { NoteSummary } from "../lib/types";
 import { Persister } from "./persist";
 import { StylePanel } from "./StylePanel";
 import { DiagramDialog, type InsertResult } from "./DiagramDialog";
-import { ArrangeDialog, type ListedShape } from "./ArrangeDialog";
+import { ArrangeDialog, type ListedShape, type ListedUnit } from "./ArrangeDialog";
 import { loadCanvasModule, randomSeed } from "./wasm";
 import type { CanvasApp, CanvasChange, CanvasState, CanvasStyle, TextEditInfo, Tool } from "./wasm";
 
@@ -124,11 +124,11 @@ export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, onShare }: 
   // Loose actions onto the board, as one undo step. The reader's
   // complaint comes back as JSON, for the dialog to put in words.
   const applyActions = useCallback(
-    (actions: string, ids: string[]): InsertResult => {
+    (actions: string, shapes: ListedUnit[]): InsertResult => {
       const app = appRef.current;
       if (!app) return { ok: false, code: "", line: null };
       try {
-        const count = app.apply_actions(actions, JSON.stringify(ids));
+        const count = app.apply_actions(actions, JSON.stringify(shapes));
         sync();
         return { ok: true, count };
       } catch (e) {

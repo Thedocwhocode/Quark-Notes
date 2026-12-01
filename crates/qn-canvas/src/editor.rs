@@ -197,12 +197,24 @@ struct HistoryEntry {
 }
 
 /// A shape as the loose actions list it: the id of its outline (or of
-/// its text, for a lone text), what it is, and the words written in it.
+/// its text, for a lone text), what it is, the words written in it, and
+/// the ids of every element that moves with it, sorted.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct ShapeInfo {
     pub id: String,
     pub kind: &'static str,
     pub label: String,
+    pub members: Vec<String>,
+}
+
+/// A shape as handed back to [`Editor::apply_actions`]: its id and the
+/// elements it held when it was listed. Should another element have
+/// joined it since (a label synced in from another device) or one left
+/// it, the list is out of date and nothing is changed.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
+pub struct ListedShape {
+    pub id: String,
+    pub members: Vec<String>,
 }
 
 pub struct Editor {
@@ -221,6 +233,9 @@ pub struct Editor {
     changes: Vec<Change>,
     rng: u64,
     editing: Option<String>,
+    /// The text being typed as the label of a shape (double-click on it),
+    /// with that shape's id: once it has words, the two are grouped.
+    label_of: Option<(String, String)>,
     text_request: Option<TextEdit>,
     measure: Measure,
     space: bool,
@@ -259,6 +274,7 @@ impl Editor {
             changes: Vec::new(),
             rng: seed | 1,
             editing: None,
+            label_of: None,
             text_request: None,
             measure: Box::new(approx_measure),
             space: false,
@@ -327,6 +343,7 @@ impl Editor {
         self.changes.clear();
         self.gesture = Gesture::None;
         self.editing = None;
+        self.label_of = None;
         self.text_request = None;
         self.dirty = true;
     }
@@ -1122,7 +1139,10 @@ impl Editor {
         let p = self.view.to_world(s);
         match self.element_at(p).and_then(|id| self.get(&id).cloned()) {
             Some(e) if e.kind == Kind::Text => self.begin_text_edit(&e.id),
-            Some(e) if e.kind.has_fill() => self.start_text_at(e.center(), Some(TextAlign::Center)),
+            Some(e) if e.kind.has_fill() => {
+                self.start_text_at(e.center(), Some(TextAlign::Center));
+                self.label_of = self.editing.clone().map(|t| (t, e.id.clone()));
+            }
             _ => self.start_text_at(p, None),
         }
     }
@@ -1296,10 +1316,28 @@ impl Editor {
             return;
         }
         self.editing = None;
+        let shape = match self.label_of.take() {
+            Some((t, shape)) if t == id => Some(shape),
+            _ => None,
+        };
         if text.trim().is_empty() {
             self.remove(id);
         } else if let Some(mut e) = self.get(id).cloned() {
             self.fit_text(&mut e, text);
+            // A label typed on a shape belongs to it: grouped, the two
+            // move together and count as one shape. If the shape is in
+            // groups already, the label joins them all.
+            if let Some(mut owner) = shape.and_then(|s| self.get(&s).cloned())
+                && !owner.locked
+            {
+                if owner.group_ids.is_empty() {
+                    owner.group_ids.push(self.new_id());
+                    e.group_ids = owner.group_ids.clone();
+                    self.put(owner);
+                } else {
+                    e.group_ids = owner.group_ids.clone();
+                }
+            }
             self.put(e);
         }
         self.commit();
@@ -1573,20 +1611,24 @@ impl Editor {
     /// locked shapes are left out, since an action would only bend or
     /// break them.
     pub fn shapes(&self) -> Vec<ShapeInfo> {
-        let pool: Vec<&Element> = if self.selection.is_empty() {
-            self.els.iter().collect()
-        } else {
-            let ids = self.expand_groups(self.selection.clone());
-            self.els.iter().filter(|e| ids.contains(&e.id)).collect()
-        };
-        let mut seen: HashSet<String> = HashSet::new();
+        // Each element's unit is found once, by its outermost group, so a
+        // full board is listed in one pass rather than one per element.
+        let units = self.units();
+        let picked: Option<HashSet<&str>> = (!self.selection.is_empty()).then(|| {
+            self.selection
+                .iter()
+                .filter_map(|id| self.get(id))
+                .map(unit_key)
+                .collect()
+        });
+        let mut seen: HashSet<&str> = HashSet::new();
         let mut out: Vec<(Pt, ShapeInfo)> = Vec::new();
-        for e in &pool {
-            let key = e.group_ids.last().cloned().unwrap_or_else(|| e.id.clone());
-            if !seen.insert(key) {
+        for e in &self.els {
+            let key = unit_key(e);
+            if picked.as_ref().is_some_and(|p| !p.contains(key)) || !seen.insert(key) {
                 continue;
             }
-            if let Some(info) = self.unit_info(&e.id) {
+            if let Some(info) = unit_info(&units[key]) {
                 out.push(info);
             }
         }
@@ -1594,55 +1636,64 @@ impl Editor {
         out.into_iter().map(|(_, i)| i).collect()
     }
 
-    /// The elements that move with `id`: its outermost group, or itself.
-    fn unit_of(&self, id: &str) -> Vec<Element> {
-        let ids = self.expand_groups(vec![id.to_owned()]);
-        self.els
-            .iter()
-            .filter(|e| ids.contains(&e.id))
-            .cloned()
-            .collect()
-    }
-
-    /// How the shape holding `id` is listed, with the top-left corner it
-    /// is sorted by; `None` when it is not a shape the actions may name.
-    fn unit_info(&self, id: &str) -> Option<(Pt, ShapeInfo)> {
-        let els = self.unit_of(id);
-        if els.is_empty() || els.iter().any(|e| e.locked || e.kind.is_linear()) {
-            return None;
+    /// Every element by the unit it moves with (its outermost group, or
+    /// itself), in drawing order.
+    fn units(&self) -> HashMap<&str, Vec<&Element>> {
+        let mut out: HashMap<&str, Vec<&Element>> = HashMap::new();
+        for e in &self.els {
+            out.entry(unit_key(e)).or_default().push(e);
         }
-        let main = els
-            .iter()
-            .find(|e| e.kind.has_fill())
-            .or_else(|| els.first())?;
-        let kind = match main.kind {
-            Kind::Rectangle => "box",
-            Kind::Ellipse => "ellipse",
-            Kind::Diamond => "diamond",
-            _ => "text",
-        };
-        let label = els
-            .iter()
-            .filter_map(|e| e.text.as_deref())
-            .map(|t| t.split_whitespace().collect::<Vec<_>>().join(" "))
-            .filter(|t| !t.is_empty())
-            .collect::<Vec<_>>()
-            .join(" / ");
-        let corner = els
-            .iter()
-            .map(Element::world_bounds)
-            .reduce(Rect::union)?
-            .min;
-        Some((
-            corner,
-            ShapeInfo {
-                id: main.id.clone(),
-                kind,
-                label,
-            },
-        ))
+        out
     }
+}
 
+/// The unit an element moves with: its outermost group, or itself.
+fn unit_key(e: &Element) -> &str {
+    e.group_ids.last().map_or(e.id.as_str(), String::as_str)
+}
+
+/// How the unit `els` is listed, with the top-left corner it is sorted
+/// by; `None` when it is not a shape the actions may name.
+fn unit_info(els: &[&Element]) -> Option<(Pt, ShapeInfo)> {
+    if els.is_empty() || els.iter().any(|e| e.locked || e.kind.is_linear()) {
+        return None;
+    }
+    let main = els
+        .iter()
+        .find(|e| e.kind.has_fill())
+        .or_else(|| els.first())?;
+    let kind = match main.kind {
+        Kind::Rectangle => "box",
+        Kind::Ellipse => "ellipse",
+        Kind::Diamond => "diamond",
+        _ => "text",
+    };
+    let label = els
+        .iter()
+        .filter_map(|e| e.text.as_deref())
+        .map(|t| t.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|t| !t.is_empty())
+        .collect::<Vec<_>>()
+        .join(" / ");
+    let corner = els
+        .iter()
+        .map(|e| e.world_bounds())
+        .reduce(Rect::union)?
+        .min;
+    let mut members: Vec<String> = els.iter().map(|e| e.id.clone()).collect();
+    members.sort();
+    Some((
+        corner,
+        ShapeInfo {
+            id: main.id.clone(),
+            kind,
+            label,
+            members,
+        },
+    ))
+}
+
+impl Editor {
     /// Carries out loose actions (see [`crate::actions`]) on the shapes
     /// `ids` names, in the order of the list they were numbered from, as
     /// one step: a single Ctrl+Z takes every action back, and the changes
@@ -1653,38 +1704,39 @@ impl Editor {
     pub fn apply_actions(
         &mut self,
         src: &str,
-        ids: &[String],
+        listed: &[ListedShape],
     ) -> Result<usize, crate::actions::Problem> {
         use crate::actions::{Problem, Unit, parse, plan};
-        if ids.len() > crate::actions::MAX_SHAPES {
+        if listed.len() > crate::actions::MAX_SHAPES {
             return Err(Problem::Gone);
         }
-        let actions = parse(src, ids.len())?;
+        let actions = parse(src, listed.len())?;
         if !matches!(self.gesture, Gesture::None)
             || self.editing.is_some()
             || !self.pending.is_empty()
         {
             return Err(Problem::Busy);
         }
-        let mut units = Vec::with_capacity(ids.len());
-        let mut keys: HashSet<String> = HashSet::new();
-        for id in ids {
-            // Still there, still a shape, still listed by this id, and not
-            // the same shape twice under two numbers.
-            let (_, info) = self.unit_info(id).ok_or(Problem::Gone)?;
-            if &info.id != id {
-                return Err(Problem::Gone);
+        let mut units = Vec::with_capacity(listed.len());
+        {
+            let by_unit = self.units();
+            let mut keys: HashSet<&str> = HashSet::new();
+            for shape in listed {
+                // Still there, still a shape, still listed by this id, made
+                // of the same elements as when it was listed, and not the
+                // same shape twice under two numbers.
+                let key = self.get(&shape.id).map(unit_key).ok_or(Problem::Gone)?;
+                let els = &by_unit[key];
+                let (_, info) = unit_info(els).ok_or(Problem::Gone)?;
+                let mut members = shape.members.clone();
+                members.sort();
+                if info.id != shape.id || info.members != members || !keys.insert(key) {
+                    return Err(Problem::Gone);
+                }
+                units.push(Unit {
+                    els: els.iter().map(|e| (*e).clone()).collect(),
+                });
             }
-            let els = self.unit_of(id);
-            let key = els[0]
-                .group_ids
-                .last()
-                .cloned()
-                .unwrap_or_else(|| id.clone());
-            if !keys.insert(key) {
-                return Err(Problem::Gone);
-            }
-            units.push(Unit { els });
         }
         // Ids drawn first: the plan borrows the measure, not the editor.
         let wanted = 4 * actions.len();
@@ -1694,13 +1746,11 @@ impl Editor {
         fresh.reverse();
         let mut take = || fresh.pop().expect("enough ids for the actions");
         let at = self.view.world_rect().center();
-        let out = plan(&actions, units, &self.style, &*self.measure, &mut take, at);
-        let mut selection = Vec::with_capacity(out.len());
-        for e in out {
-            selection.push(e.id.clone());
+        let planned = plan(&actions, units, &self.style, &*self.measure, &mut take, at);
+        for e in planned.put {
             self.put(e);
         }
-        self.selection = selection;
+        self.selection = planned.picked;
         self.tool = Tool::Select;
         self.commit();
         let fits = self
@@ -2827,22 +2877,45 @@ mod tests {
         assert_eq!(ed.shapes().len(), 1);
     }
 
+    /// The list as the window hands it back: every shape on the board.
+    fn listed(ed: &mut Editor) -> Vec<ListedShape> {
+        ed.clear_selection();
+        ed.shapes()
+            .into_iter()
+            .map(|s| ListedShape {
+                id: s.id,
+                members: s.members,
+            })
+            .collect()
+    }
+
     #[test]
     fn loose_actions_land_as_one_step_that_undo_takes_back() {
         let mut ed = Editor::new(22);
         let a = rect(&mut ed, (0.0, 0.0), (50.0, 50.0));
         let b = rect(&mut ed, (100.0, 80.0), (150.0, 130.0));
-        ed.clear_selection();
+        let list = listed(&mut ed);
+        assert_eq!(list[0].id, a);
         ed.take_changes();
-        let ids = vec![a.clone(), b.clone()];
         let n = ed
-            .apply_actions("align top 1 2\nadd box \"Novo\"\nconnect 1 3 \"sim\"", &ids)
+            .apply_actions(
+                "align top 1 2\nadd box \"Novo\"\nconnect 1 3 \"sim\"",
+                &list,
+            )
             .unwrap();
         assert_eq!(n, 3);
         assert_eq!(ed.get(&b).unwrap().y, ed.get(&a).unwrap().y);
         // Two boxes, a new box and its label, an arrow and its label.
         assert_eq!(ed.elements().len(), 6);
-        assert!(!ed.take_changes().is_empty());
+        let changed = ed.take_changes();
+        // `a` already sat at the top: it is picked, but not written again.
+        assert!(
+            !changed
+                .iter()
+                .any(|c| matches!(c, Change::Put(id) if *id == a)),
+            "{changed:?}"
+        );
+        assert!(ed.selection.contains(&a) && ed.selection.contains(&b));
         ed.undo();
         assert_eq!(ed.elements().len(), 2);
         assert_eq!(ed.get(&b).unwrap().y, 80.0);
@@ -2854,37 +2927,101 @@ mod tests {
         let mut ed = Editor::new(23);
         let a = rect(&mut ed, (0.0, 0.0), (50.0, 50.0));
         let b = rect(&mut ed, (100.0, 80.0), (150.0, 130.0));
-        ed.clear_selection();
+        let list = listed(&mut ed);
         ed.take_changes();
-        let ids = vec![a.clone(), b.clone()];
         let err = ed
-            .apply_actions("align top 1 2\nconnect 1 9", &ids)
+            .apply_actions("align top 1 2\nconnect 1 9", &list)
             .unwrap_err();
         assert_eq!(err.line(), Some(2));
         assert_eq!(ed.get(&b).unwrap().y, 80.0);
-        // A text being typed: nothing moves.
-        ed.begin_text_edit(&a);
+        // A text being typed elsewhere: nothing moves.
+        ed.double_click(pt(600.0, 600.0));
+        let typing = ed.take_text_request().unwrap().id;
         assert_eq!(
-            ed.apply_actions("align top 1 2", &ids),
+            ed.apply_actions("align top 1 2", &list),
             Err(crate::actions::Problem::Busy)
         );
-        ed.commit_text(&a, "");
+        ed.commit_text(&typing, "");
+        assert!(ed.get(&a).is_some() && ed.get(&b).is_some());
+        assert_eq!(ed.get(&b).unwrap().y, 80.0);
         ed.take_changes();
-        // A shape locked since the list was made: the numbers no longer
-        // point where they did.
+        // The same live shape under two numbers is refused.
+        let twice = vec![list[0].clone(), list[0].clone()];
+        assert_eq!(
+            ed.apply_actions("align top 1 2", &twice),
+            Err(crate::actions::Problem::Gone)
+        );
+        // `b` locked since the list was made, with `a` still fine: the
+        // numbers no longer point where they did.
         ed.selection = vec![b.clone()];
         ed.toggle_lock();
         ed.clear_selection();
         ed.take_changes();
         assert_eq!(
-            ed.apply_actions("align top 1 2", &ids),
+            ed.apply_actions("align top 1 2", &list),
             Err(crate::actions::Problem::Gone)
         );
-        // The same shape under two numbers is refused too.
-        assert_eq!(
-            ed.apply_actions("align top 1 2", &[a.clone(), a.clone()]),
-            Err(crate::actions::Problem::Gone)
-        );
+        assert_eq!(ed.get(&b).unwrap().y, 80.0);
         assert!(ed.take_changes().is_empty());
+    }
+
+    #[test]
+    fn a_shape_that_gained_an_element_since_it_was_listed_is_out_of_date() {
+        let mut ed = Editor::new(24);
+        let a = rect(&mut ed, (0.0, 0.0), (50.0, 50.0));
+        let b = rect(&mut ed, (100.0, 80.0), (150.0, 130.0));
+        let list = listed(&mut ed);
+        // Meanwhile (say, from another device) a text is grouped with `b`.
+        ed.double_click(pt(600.0, 600.0));
+        let t = ed.take_text_request().unwrap().id;
+        ed.commit_text(&t, "nota");
+        ed.selection = vec![b.clone(), t.clone()];
+        ed.group();
+        ed.clear_selection();
+        ed.take_changes();
+        let before = ed.get(&t).unwrap().clone();
+        assert_eq!(
+            ed.apply_actions("align top 1 2", &list),
+            Err(crate::actions::Problem::Gone)
+        );
+        assert_eq!(ed.get(&t).unwrap(), &before);
+        assert_eq!(ed.get(&b).unwrap().y, 80.0);
+        assert!(ed.get(&a).is_some());
+        // Listed again, the actions go through and the text moves with `b`.
+        let fresh = listed(&mut ed);
+        ed.apply_actions("align top 1 2", &fresh).unwrap();
+        assert_eq!(ed.get(&b).unwrap().y, ed.get(&a).unwrap().y);
+        assert_ne!(ed.get(&t).unwrap().y, before.y);
+    }
+
+    #[test]
+    fn a_label_typed_on_a_shape_is_listed_with_it_and_a_loose_text_alone() {
+        let mut ed = Editor::new(25);
+        let a = rect(&mut ed, (0.0, 0.0), (200.0, 100.0));
+        ed.double_click(pt(1.0, 50.0));
+        let label = ed.take_text_request().unwrap().id;
+        ed.commit_text(&label, "Coleta");
+        // Grouped: one shape, with its words, and the two move together.
+        let box_ = ed.get(&a).unwrap();
+        assert!(!box_.group_ids.is_empty());
+        assert_eq!(ed.get(&label).unwrap().group_ids, box_.group_ids);
+        // A text typed on empty board stays a shape of its own.
+        ed.double_click(pt(600.0, 600.0));
+        let loose = ed.take_text_request().unwrap().id;
+        ed.commit_text(&loose, "solto");
+        ed.clear_selection();
+        let list = ed.shapes();
+        assert_eq!(list.len(), 2, "{list:?}");
+        assert_eq!(list[0].id, a);
+        assert_eq!((list[0].kind, list[0].label.as_str()), ("box", "Coleta"));
+        assert_eq!(list[0].members.len(), 2);
+        assert_eq!((list[1].kind, list[1].label.as_str()), ("text", "solto"));
+        assert!(ed.get(&loose).unwrap().group_ids.is_empty());
+        // An empty label leaves the shape as it was, with no group.
+        let b = rect(&mut ed, (0.0, 300.0), (100.0, 400.0));
+        ed.double_click(pt(1.0, 350.0));
+        let none = ed.take_text_request().unwrap().id;
+        ed.commit_text(&none, "  ");
+        assert!(ed.get(&b).unwrap().group_ids.is_empty());
     }
 }

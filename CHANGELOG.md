@@ -23,6 +23,16 @@ do README.
 - As chaves de frase `too_many`, `actions_too_many` e `actions_too_few` terminavam como formas de plural (`_many`, `_few`) e o i18next as leria como plural; viraram `too_many_shapes`, `actions_too_many_lines` e `actions_too_few_shapes`, e a janela traduz os dois códigos do núcleo para elas.
 - A janela lê se há seleção do próprio quadro na hora de listar, não do último desenho da tela; e quando a seleção só tem setas, linhas ou formas travadas, diz que nada do que está selecionado pode ser organizado, em vez de "vale para as 0 formas selecionadas".
 
+### Corrigido (revisão do PR)
+
+- `qn-ask::board`: uma resposta cortada (`Ended::Cut` ou passada do limite de bytes) não é mais usada até onde chegou; vira motivo para pedir de novo, e um segundo corte é falha. Antes, o pedaço válido do começo passava como se fosse a resposta inteira.
+- `extract`: só uma seção `<think>` no começo da resposta sai; a mesma marca dentro de um rótulo fica como está. E uma linha de cara de ação que o leitor não conhece (`move 2`, `group 1 3`) antes ou depois das ações fica para o leitor recusar, em vez de sumir e deixar o resto passar.
+- `actions::parse`: `connect` só aceita `A B` ou `A -> B` (ou `→`, `to`), com rótulo opcional no fim; `connect to 1 2` é recusado.
+- `actions::plan`: elipse ou losango sem largura ou altura não dá mais coordenada inválida (`boundary_gap` trata a forma achatada como a linha que ela é); `distribute` com formas largas demais para o espaço as põe lado a lado, sem folga e na mesma ordem, em vez de sobrepor ou inverter; só formas que se moveram são gravadas de novo (a seleção ainda inclui as que foram citadas); e a folga da seta encolhe entre formas próximas, para a seta não sair ao contrário (formas encostadas ou sobrepostas ganham seta de centro a centro).
+- `Editor`: o texto escrito com duplo clique numa forma fica no grupo dela, então os dois andam juntos e contam como uma forma só; um texto solto continua sozinho. `shapes()` monta o índice de grupos uma vez, em vez de uma busca por elemento. Cada forma da lista leva os elementos que tinha (`members`), e `apply_actions` recusa (`actions_gone`) se algum entrou ou saiu do grupo enquanto o modelo pensava, por exemplo um rótulo vindo da sincronização.
+- `Backend::board_arrange_as`: a conferência de cofre trancado e de Parar acontece na mesma trava que libera o modelo, sem janela entre as duas.
+- Os READMEs prometiam o número da linha quando a segunda resposta também falha; a janela diz que o modelo não conseguiu, sem linha, e o texto agora diz isso.
+
 ## [v0.7.1] - 2026-12-01
 
 ### Adicionado

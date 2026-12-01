@@ -77,12 +77,12 @@ class FakeApp {
   }
   shapes() {
     return JSON.stringify([
-      { id: "a", kind: "ellipse", label: "Coleta" },
-      { id: "b", kind: "box", label: "Análise" },
+      { id: "a", kind: "ellipse", label: "Coleta", members: ["a", "a-t"] },
+      { id: "b", kind: "box", label: "Análise", members: ["b"] },
     ]);
   }
-  apply_actions(src: string, ids: string) {
-    calls.push(`actions ${src} ${ids}`);
+  apply_actions(src: string, listed: string) {
+    calls.push(`actions ${src} ${listed}`);
     changes = JSON.stringify([{ op: "put", id: "x1", element: { id: "x1", type: "arrow" } }]);
     return 1;
   }
@@ -255,7 +255,7 @@ describe("CanvasEditor", () => {
       "ligue as duas",
       expect.any(Number),
     );
-    expect(calls).toContain('actions connect 1 2 ["a","b"]');
+    expect(calls).toContain('actions connect 1 2 [{"id":"a","members":["a","a-t"]},{"id":"b","members":["b"]}]');
     expect(api.canvasApply).toHaveBeenCalledWith("n1", [{ id: "x1", json: '{"id":"x1","type":"arrow"}' }], []);
     expect(await screen.findByShadowText("1 ação no quadro. Ctrl+Z desfaz.")).toBeTruthy();
   });
