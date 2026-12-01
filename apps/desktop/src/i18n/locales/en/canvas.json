@@ -85,5 +85,9 @@
   "zoom_fit": "Fit to screen",
   "undo": "Undo",
   "redo": "Redo",
-  "empty_hint": "Pick a tool above or double-click to write."
+  "empty_hint": "Pick a tool above or double-click to write.",
+  "diagram": "Diagram",
+  "diagram_hint": "Diagram from a note or from Mermaid text",
+  "diagram_done": "The diagram is on the board. Ctrl+Z takes it all back at once.",
+  "diagram_done_cut": "The diagram is on the board, made from the start of the note only, as it is long. Ctrl+Z takes it all back at once."
 }

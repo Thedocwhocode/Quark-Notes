@@ -379,6 +379,14 @@ mantém títulos, listas e fórmulas.
 **Pronto quando:** o agente cria um diagrama a partir de uma nota e a mudança pode ser
 desfeita como qualquer edição.
 
+**Andamento (v0.7.0):** o botão **Diagrama** do quadro já cria um fluxograma a partir de
+uma nota com o Qwen3 local (ou de Mermaid colado). O modelo escreve Mermaid, o leitor do
+`qn-canvas` confere e recusa o que não entende, com uma nova tentativa que leva o motivo,
+e o diagrama entra como formas comuns, numa transação só, pelo Loro: um Ctrl+Z desfaz
+tudo e a mudança sincroniza cifrada. Faltam as ferramentas de texto (resumir, inserir
+trecho, criar nota, lista de tarefas), as ações soltas no quadro (conectar, alinhar) e a
+nuvem com a chave do usuário.
+
 ## Fase 8 · Portão de abertura
 
 **Objetivo:** uma lista objetiva do que precisa estar verdadeiro antes de abrir o

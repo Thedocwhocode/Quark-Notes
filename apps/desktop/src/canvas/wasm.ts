@@ -111,6 +111,8 @@ export interface CanvasApp {
   copy(): string | undefined;
   cut(): string | undefined;
   paste(data: string): boolean;
+  /** Throws JSON `{code, line}` when the reader turns the text down. */
+  insert_mermaid(src: string): number;
   elements(): string;
   render(force: boolean): boolean;
 }

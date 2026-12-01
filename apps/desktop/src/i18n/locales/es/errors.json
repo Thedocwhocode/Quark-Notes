@@ -92,5 +92,9 @@
   "model_busy_answering": "El modelo está respondiendo una pregunta. Espera a que termine o detén la respuesta.",
   "translate_only_text": "Solo se pueden traducir notas de texto.",
   "translate_nothing": "Esta nota no tiene texto que traducir.",
-  "translate_failed": "El modelo no pudo traducir esta nota sin romper su formato, o la nota ya está en ese idioma. No se creó ninguna nota nueva."
+  "translate_failed": "El modelo no pudo traducir esta nota sin romper su formato, o la nota ya está en ese idioma. No se creó ninguna nota nueva.",
+  "model_busy_drawing": "El modelo está dibujando un diagrama. Espera a que termine o detenlo.",
+  "diagram_only_text": "Solo las notas de texto pueden convertirse en diagrama.",
+  "diagram_nothing": "Esta nota no tiene texto para dibujar.",
+  "diagram_failed": "El modelo no pudo dibujar un diagrama de flujo válido de esta nota. Inténtalo de nuevo o pega el Mermaid a mano."
 }

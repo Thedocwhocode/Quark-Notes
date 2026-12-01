@@ -85,5 +85,9 @@
   "zoom_fit": "显示全部",
   "undo": "撤销",
   "redo": "重做",
-  "empty_hint": "在上方选择工具，或双击开始书写。"
+  "empty_hint": "在上方选择工具，或双击开始书写。",
+  "diagram": "图表",
+  "diagram_hint": "根据笔记或 Mermaid 文本生成图表",
+  "diagram_done": "图表已放到白板上。按 Ctrl+Z 可一次全部撤销。",
+  "diagram_done_cut": "图表已放到白板上；笔记较长，只根据开头部分生成。按 Ctrl+Z 可一次全部撤销。"
 }

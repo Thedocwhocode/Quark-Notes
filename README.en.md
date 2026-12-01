@@ -112,7 +112,7 @@ use, the notice reminds you to choose and download the model in Ask your notes.
 | Area | What already works |
 |---|---|
 | **Writing** | Quarkdown with live preview, button-driven editor (no syntax to memorize), catalog of 88 engine functions, folders, pinned notes, search, trash and a clean summary of each note in the list. |
-| **Infinite canvas** | Shapes, arrows and text in Rust/WASM; undo and redo that respect changes coming from other devices. |
+| **Infinite canvas** | Shapes, arrows and text in Rust/WASM; undo and redo that respect changes coming from other devices; diagrams that become editable shapes, sketched from a note by the local model or pasted as Mermaid. |
 | **Local AI** | Optional and entirely on this computer: questions to your notes answered with citations that open the source note, and note translation that keeps the formatting (llama.cpp with Qwen3), plus dictation and audio transcription with Whisper. Models are downloaded once and checked by SHA-256. |
 | **Security** | SQLCipher vault, key hierarchy with Argon2id and HKDF, BIP39 recovery phrase, passwords wiped from memory (`zeroize`). |
 | **Sync** | Optional, over WebSocket, with devices linked by phrase, device list and revocation, and history pruning. |
@@ -222,6 +222,21 @@ Left for a future version, on purpose:
 A short record of what was fixed or adjusted after each version, for
 anyone who needs to know what changed without reading the pull requests. Every fix has a
 test that fails without it.
+
+### v0.7.0: a diagram on the canvas from a note
+
+**Adjustments**
+
+- Phase 7 of the plan, first part: the **Diagram** button (the tree icon on the infinite canvas toolbar) puts a flowchart on the canvas as ordinary shapes, arrows and text. Each piece can then be moved, recolored and deleted like anything drawn by hand.
+- The diagram comes from a text note, sketched by the same Qwen3 model as **Ask your notes**, on your own computer, or from pasted Mermaid text (`flowchart` or `graph`), which works with no model at all.
+- The model does not draw. It writes a few lines of Mermaid, and the canvas's own reader checks them before any shape goes in. If the answer does not work, the app asks once more and says why. If the second one does not work either, the dialog says so and adds nothing to the canvas, instead of making up a drawing.
+- The whole diagram goes in as a single step: one Ctrl+Z removes it all. The shapes go in the same way as any edit, so they are in the history and sync encrypted. The source note does not change.
+- The reader turns down, with the line of the problem when there is one, text that is not a flowchart, a line it cannot read, a label that is too long and a diagram too big to read (more than 60 boxes or 120 arrows).
+- Only the start of a long note is read (6,000 characters), and the notice at the end says so.
+- The model still does one thing at a time: while it draws, a question or a translation is turned down with the reason, and the other way round. **Stop** interrupts the sketch, and leaving the canvas midway stops it too.
+- Before sending, a local review fixed eight points: an arrow that goes back (like the example's "no") or skips rows now goes around the boxes on the side, instead of crossing another box or lying on top of the forward arrow; `--text-->` with no spaces is read as a label; pasted text inside a ```mermaid fence or with a `---` settings block on top is accepted; a box with an empty label shows its own name; a stray `end` is pointed out as an error; **Stop** pressed right after **Draw**, or when the model had already finished, no longer puts the diagram on the board; a board busy with another edit says so and keeps the text; and the model gets twice the room to answer, so a larger flowchart is not cut off.
+- The automatic review of the pull request found more points, all fixed before merging: the model's larger reply budget did not reach the server in the app (only in the tests); a **Stop** kept for a sketch was lost when another job came in first; three backticks inside a label cut the block short; a fence of four backticks or of tildes closes only on the same mark; a subgraph with no `end` (a reply cut off midway) is refused with the line that opened it; an arrow to a subgraph is refused, instead of becoming a lone box with its name; the `;` inside a flag label (`A>yes; no]`) stays in the label; a box with no label whose name is longer than 120 characters is refused; two identical arrows between neighbouring boxes, or two loops on the same box, no longer lie on top of each other; a diagram too big even for the farthest zoom opens at its start, not its middle; a shape dropped with Esc mid-stroke is undone at once and does not ride along with the diagram's Ctrl+Z; and the cut-note notice stays when the diagram goes in on the second try.
+- Known limits: flowcharts only, not the other Mermaid types (sequence, class, charts); subgraph frames and styles are ignored, and an arrow to a subgraph is refused; the layout is in layers, in the direction the text asks for.
 
 ### v0.6.3: fixes from the translation review
 

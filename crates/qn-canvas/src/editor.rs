@@ -1300,11 +1300,45 @@ impl Editor {
     // ---- commands ----
 
     pub fn set_tool(&mut self, t: Tool) {
+        self.abandon_gesture();
         self.tool = t;
         if t != Tool::Select {
             self.selection.clear();
         }
+        self.dirty = true;
+    }
+
+    /// Ends a gesture cut short (Escape, another tool) and puts back what
+    /// it had changed so far. Left in place, a half-drawn shape would ride
+    /// along with the next undo step, whatever that step was.
+    fn abandon_gesture(&mut self) {
         self.gesture = Gesture::None;
+        // A text being typed holds its own open step, which its commit
+        // closes; that one is not a gesture to take back.
+        if self.editing.is_some() {
+            return;
+        }
+        let order = std::mem::take(&mut self.pending_order);
+        let mut pending = std::mem::take(&mut self.pending);
+        if order.is_empty() {
+            self.pending_selection = None;
+            return;
+        }
+        for id in order.into_iter().rev() {
+            match pending.remove(&id).flatten() {
+                Some(before) => match self.index_of(&id) {
+                    Some(i) => self.els[i] = before,
+                    None => self.els.push(before),
+                },
+                None => self.els.retain(|e| e.id != id),
+            }
+        }
+        if let Some(sel) = self.pending_selection.take() {
+            self.selection = sel;
+        }
+        self.selection
+            .retain(|id| self.els.iter().any(|e| &e.id == id));
+        self.sort();
         self.dirty = true;
     }
 
@@ -1451,6 +1485,76 @@ impl Editor {
             }
             _ => false,
         }
+    }
+
+    /// Draws a Mermaid flowchart in the middle of the view, in the current
+    /// style, as one step: a single Ctrl+Z takes the whole diagram back,
+    /// and its elements reach the vault (and sync) like any other edit.
+    /// The new elements are left selected, and the view zooms out when
+    /// they do not fit. Returns how many elements came in; none while a
+    /// drag or a text edit is under way, which the diagram would cut into.
+    pub fn insert_mermaid(&mut self, src: &str) -> Result<usize, crate::mermaid::Problem> {
+        let diagram = crate::mermaid::parse(src)?;
+        // Mid-gesture or mid-typing nothing is added, and the caller is
+        // told so: the text stays where it is, ready for another try. Any
+        // change not yet closed into an undo step counts too, or the
+        // diagram's step would carry it and Ctrl+Z would take both. Changes
+        // already closed and only waiting to be saved do not matter here.
+        if !matches!(self.gesture, Gesture::None)
+            || self.editing.is_some()
+            || !self.pending.is_empty()
+        {
+            return Err(crate::mermaid::Problem::Busy);
+        }
+        // Ids drawn first: the layout borrows the measure, not the editor.
+        let wanted = 4 * (diagram.nodes.len() + diagram.edges.len());
+        let mut fresh: Vec<(String, u64)> = (0..wanted)
+            .map(|_| (self.new_id(), self.next() >> 33))
+            .collect();
+        fresh.reverse();
+        let mut ids = || fresh.pop().expect("enough ids for the layout");
+        let els = crate::mermaid::layout(&diagram, &self.style, &*self.measure, &mut ids);
+        let at = self.view.world_rect().center();
+        let mut added = Vec::with_capacity(els.len());
+        for mut e in els {
+            e.x += at.x;
+            e.y += at.y;
+            added.push(e.id.clone());
+            self.put(e);
+        }
+        self.selection = added.clone();
+        self.tool = Tool::Select;
+        self.commit();
+        let fits = |ed: &Self| {
+            ed.selection_bounds()
+                .is_some_and(|b| ed.view.world_rect().contains_rect(b))
+        };
+        if !fits(self) {
+            self.zoom_to_fit(true);
+        }
+        // Too big even at the farthest zoom: rather than its middle, with
+        // both ends off screen, the view shows where it starts, like a
+        // long letter opened at its first line.
+        if let (false, Some(b)) = (fits(self), self.selection_bounds()) {
+            self.show_start(b, diagram.direction);
+        }
+        Ok(added.len())
+    }
+
+    /// Scrolls so the end of `b` the flow starts from sits at the matching
+    /// edge of the view, centred across it.
+    fn show_start(&mut self, b: Rect, dir: crate::mermaid::Direction) {
+        use crate::mermaid::Direction;
+        let seen = self.view.size * (1.0 / self.view.zoom);
+        let margin = 20.0 / self.view.zoom;
+        let c = b.center();
+        self.view.scroll = match dir {
+            Direction::Down => pt(c.x - seen.x / 2.0, b.min.y - margin),
+            Direction::Up => pt(c.x - seen.x / 2.0, b.max.y + margin - seen.y),
+            Direction::Right => pt(b.min.x - margin, c.y - seen.y / 2.0),
+            Direction::Left => pt(b.max.x + margin - seen.x, c.y - seen.y / 2.0),
+        };
+        self.dirty = true;
     }
 
     /// Applies the style panel to the selection (or to new elements only).
@@ -1648,9 +1752,9 @@ impl Editor {
             "arrowup" => self.nudge(0.0, -step),
             "arrowdown" => self.nudge(0.0, step),
             "escape" => {
+                self.abandon_gesture();
                 self.selection.clear();
                 self.tool = Tool::Select;
-                self.gesture = Gesture::None;
             }
             "enter" => {
                 let sel = self.selected();
@@ -2425,5 +2529,121 @@ mod tests {
         assert_eq!(o.boxes[0].handles.len(), 9);
         ed.set_tool(Tool::Rectangle);
         assert!(ed.overlay().boxes.is_empty());
+    }
+
+    #[test]
+    fn a_mermaid_diagram_while_text_is_being_typed_is_refused_not_lost() {
+        let mut ed = Editor::new(12);
+        let id = rect(&mut ed, (0.0, 0.0), (50.0, 50.0));
+        ed.begin_text_edit(&id);
+        ed.take_changes();
+        assert_eq!(
+            ed.insert_mermaid("flowchart TD\nA --> B"),
+            Err(crate::mermaid::Problem::Busy)
+        );
+        assert_eq!(ed.elements().len(), 1);
+        assert!(ed.take_changes().is_empty());
+    }
+
+    #[test]
+    fn a_mermaid_diagram_comes_in_as_one_step_that_undo_takes_back_whole() {
+        let mut ed = Editor::new(11);
+        let before = rect(&mut ed, (0.0, 0.0), (50.0, 50.0));
+        ed.take_changes();
+        let n = ed
+            .insert_mermaid("flowchart TD\nA[Nota] --> B{Ler?}\nB -->|sim| C[Diagrama]")
+            .unwrap();
+        // Three boxes, three labels, two arrows and the arrow label.
+        assert_eq!(n, 9);
+        assert_eq!(ed.elements().len(), 10);
+        assert_eq!(ed.selection.len(), 9);
+        assert!(!ed.selection.contains(&before));
+        let changes = ed.take_changes();
+        assert_eq!(changes.len(), 9);
+        assert!(changes.iter().all(|c| matches!(c, Change::Put(_))));
+        // Centred in the view.
+        let b = ed
+            .selection
+            .iter()
+            .filter_map(|id| ed.get(id))
+            .map(Element::world_bounds)
+            .reduce(Rect::union)
+            .unwrap();
+        assert!(b.center().dist(ed.view.world_rect().center()) < 1.0);
+        ed.undo();
+        assert_eq!(ed.elements().len(), 1);
+        assert_eq!(ed.get(&before).map(|e| e.id.clone()), Some(before.clone()));
+        let removed = ed.take_changes();
+        assert_eq!(removed.len(), 9);
+        assert!(removed.iter().all(|c| matches!(c, Change::Remove(_))));
+        ed.redo();
+        assert_eq!(ed.elements().len(), 10);
+    }
+
+    #[test]
+    fn a_shape_dropped_with_escape_does_not_ride_along_with_the_diagram() {
+        let mut ed = Editor::new(13);
+        ed.set_tool(Tool::Rectangle);
+        ed.pointer_down(pt(0.0, 0.0), 0, NO);
+        ed.pointer_move(pt(80.0, 60.0), NO);
+        assert_eq!(ed.elements().len(), 1);
+        // Escape before the button is let go: the half-drawn shape goes.
+        assert!(ed.key_down("Escape", NO));
+        ed.pointer_up(pt(80.0, 60.0), NO);
+        assert!(ed.elements().is_empty());
+        assert!(ed.take_changes().is_empty() && !ed.can_undo());
+        ed.insert_mermaid("flowchart TD\nA --> B").unwrap();
+        // One Ctrl+Z takes back the diagram and leaves no stray box behind.
+        ed.undo();
+        assert!(ed.elements().is_empty(), "{:?}", ed.elements());
+        assert!(!ed.can_undo());
+        // Changing tool mid-drag is the same: nothing is left half done.
+        ed.set_tool(Tool::Ellipse);
+        ed.pointer_down(pt(0.0, 0.0), 0, NO);
+        ed.pointer_move(pt(50.0, 50.0), NO);
+        ed.set_tool(Tool::Select);
+        assert!(ed.elements().is_empty());
+        assert!(ed.insert_mermaid("flowchart TD\nA --> B").is_ok());
+    }
+
+    #[test]
+    fn a_diagram_too_big_for_the_farthest_zoom_opens_at_its_start() {
+        for dir in ["TD", "BT", "LR", "RL"] {
+            let mut ed = Editor::new(14);
+            let chain: String = (0..59).map(|i| format!("N{i} --> N{}\n", i + 1)).collect();
+            ed.insert_mermaid(&format!("flowchart {dir}\n{chain}"))
+                .unwrap();
+            assert_eq!(ed.view.zoom, MIN_ZOOM, "{dir}");
+            let view = ed.view.world_rect();
+            let label = |t: &str| {
+                ed.elements()
+                    .iter()
+                    .find(|e| e.text.as_deref() == Some(t))
+                    .map(Element::world_bounds)
+                    .unwrap()
+            };
+            // The first box is on screen; the last one is not.
+            assert!(view.contains_rect(label("N0")), "{dir}: {view:?}");
+            assert!(!view.contains_rect(label("N59")), "{dir}");
+        }
+    }
+
+    #[test]
+    fn a_bad_diagram_changes_nothing_and_a_big_one_zooms_out_to_fit() {
+        let mut ed = Editor::new(5);
+        let err = ed.insert_mermaid("flowchart TD\nA -> B").unwrap_err();
+        assert_eq!(err.line(), Some(2));
+        assert!(ed.elements().is_empty() && !ed.can_undo());
+        assert!(ed.take_changes().is_empty());
+        let chain: String = (0..20).map(|i| format!("N{i} --> N{}\n", i + 1)).collect();
+        ed.insert_mermaid(&chain).unwrap();
+        let b = ed
+            .elements()
+            .iter()
+            .map(Element::world_bounds)
+            .reduce(Rect::union)
+            .unwrap();
+        assert!(ed.view.zoom < 1.0);
+        assert!(ed.view.world_rect().contains_rect(b));
     }
 }

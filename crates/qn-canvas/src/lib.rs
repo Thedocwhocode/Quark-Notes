@@ -5,6 +5,7 @@
 
 pub mod editor;
 pub mod geom;
+pub mod mermaid;
 pub mod model;
 pub mod render;
 pub mod zindex;

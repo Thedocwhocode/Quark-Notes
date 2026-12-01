@@ -7,6 +7,36 @@ Este arquivo é o índice. O detalhe de cada correção, em linguagem simples e 
 motivo, fica na seção [Bugs e ajustes das versões](README.md#bugs-e-ajustes-das-versões)
 do README.
 
+## [v0.7.0] - 2026-12-01
+
+### Adicionado
+
+- Fase 7 do plano, parte A. `qn-canvas::mermaid` (`parse`, `layout`, `Problem` com `code()`/`line()`): lê fluxogramas Mermaid (`flowchart`/`graph`, direções TD/TB/BT/LR/RL, formas de caixa, losango, círculo e outras, setas com rótulo, linhas pontilhadas e grossas), ignora estilos, classes e molduras de subgrafo, recusa outros tipos de diagrama e qualquer linha que não entende com o número da linha, e limita o texto a 20 000 bytes, 60 caixas, 120 setas e rótulos de 120 caracteres. O resultado é arrumado em camadas e vira retângulos, losangos, elipses, textos e setas presas às caixas.
+- `Editor::insert_mermaid` e `CanvasApp.insert_mermaid` (wasm): insere o diagrama selecionado, numa transação só do histórico, e as mudanças seguem pelo `take_changes`/`canvas_apply` até o Loro, como qualquer edição; um Ctrl+Z desfaz tudo.
+- `qn-ask::diagram` (`draw`, `Drawing`, `note_text`, `drawable`, `extract`): o modelo local recebe a nota (até 6 000 caracteres, cortada em fim de linha) e devolve um bloco Mermaid; `extract` tira `<think>` e acha o bloco; o leitor do quadro confere; uma resposta recusada volta uma vez com o motivo e o texto anterior; a segunda recusa vira `Failed`. Resposta limitada a 8 000 bytes.
+- `Backend::note_diagram` e o comando `note_diagram(id)`: admitido sob o lock do cofre, divide o modelo com a pergunta e a tradução (`Job::Drawing`, código `model_busy_drawing`), recusa quadro (`diagram_only_text`) e nota sem palavras (`diagram_nothing`) antes de carregar o modelo, e devolve só o Mermaid e se a nota foi cortada (`DiagramOutcome`); nada é gravado no cofre por ele. Como a tradução da v0.6.3, leva a marca da janela (`note_diagram_as`, `job` no comando), e `ask_cancel_job` só para aquele esboço; a marca vem de um contador único para as duas janelas (`lib/jobs.ts`). Erro `diagram_failed` quando as duas respostas são recusadas.
+- `DiagramDialog` (botão **Diagrama** na barra do quadro), espaço de frases `diagram` e frases novas em `canvas` e `errors` nos quatro idiomas, `api.noteDiagram`, ícone `account_tree`.
+- Testes: `tests/diagram.rs` (nota vira fluxograma sem gravar nada, duas recusas, recusas antes do modelo, ocupado nos dois sentidos, Parar), testes de `mermaid.rs`, `editor.rs` e `diagram.rs`, `DiagramDialog.test.tsx` e o caminho colado em `CanvasEditor.test.tsx`.
+
+### Corrigido (revisão local antes do envio)
+
+- `mermaid::layout`: `place` devolve também as faixas de cada camada (`Frame`, `Row`), e `Router::route` traça as setas. Só a seta para a camada seguinte é reta (e só a primeira entre um par de caixas); seta para trás, que pula camadas ou repete um par sai pela faixa vazia ao lado da caixa, corre por uma pista além da caixa mais larga das camadas do meio (pistas reaproveitadas quando os trechos não se cruzam) e entra pela faixa ao lado do alvo. Antes, `A→B` e `B→A` ficavam uma sobre a outra e uma volta `C→A` cruzava `B` e seu rótulo, inclusive no exemplo dado ao modelo. O rótulo da seta fica no meio do trecho mais longo (`arrow_mid`). Teste de propriedade: nenhuma seta cruza uma caixa que não é ponta sua, nenhuma fica sobre outra, nenhum rótulo cai dentro de caixa, em TD, LR, BT e RL.
+- `mermaid::parse`: `--texto-->` e `==texto==>` sem espaços viram rótulo (`label_run`), em vez de criar uma caixa `opcional` ou recusar `A--sim-->B`; uma cerca ```` ```mermaid ```` e um bloco `---` de configurações no começo são pulados com os números de linha mantidos; rótulo vazio (`A[""]`) volta a ser o id; um `end` sem subgrafo aberto é erro de sintaxe; `split_statements` não deixa a profundidade ficar negativa no `]` da forma `>`, então `A>flag] --> B[a;b]` é lido.
+- `Editor::insert_mermaid` devolve `Problem::Busy` (`diagram_busy`, frase nova nos quatro idiomas) no meio de um gesto ou de um texto sendo digitado, em vez de `Ok(0)`, que fechava a janela e jogava fora o Mermaid do modelo.
+- **Parar**: `DiagramDialog` guarda que foi apertado e não põe no quadro um diagrama que chega depois; `AskState::early_stop` guarda por 5 s um `ask_cancel_job` que chegou antes de a tradução ou o diagrama com aquela marca tomar o modelo, e o trabalho termina como cancelado sem chamar o modelo.
+- `Llm::complete_long(max_tokens, …)` (`RigLlm` manda o limite ao servidor) e `diagram::REPLY_TOKENS = 1024`: o esboço tinha os 512 tokens de uma resposta, e um fluxograma maior era cortado no meio e recusado duas vezes.
+
+### Corrigido (revisão do CodeRabbit no PR #25)
+
+- `Engine` (desktop) não repassava `complete_long`, então o esboço do app usava os 512 tokens de uma resposta e o `REPLY_TOKENS` só valia nos testes. `Llm::complete_long` deixou de ter implementação padrão: todo `Llm`, embrulho ou dublê de teste, diz o que faz com o limite, e o compilador barra um embrulho que esqueça. O teste do `RigLlm` lê a requisição inteira pelo `Content-Length` e compara `max_tokens` como número.
+- `AskState::stopped_before_start`: uma parada antecipada para outra marca fica guardada (dentro dos 5 s) em vez de ser gasta pelo trabalho que passou antes.
+- `diagram::extract` e `mermaid::parse`: a cerca fecha só numa linha com a mesma marca (`` ` `` ou `~`), pelo menos do mesmo tamanho e nada mais (`fence_open`, `fence_closes`); três crases num rótulo não cortam mais o bloco, e um ```` ``` ```` dentro de uma cerca de quatro é erro, não o fim do texto.
+- `mermaid::parse`: subgrafo sem `end` é `Problem::Unclosed { line }` (`diagram_unclosed`, frase nova nos quatro idiomas); seta para o nome de um subgrafo, antes ou depois de declarado, é recusada em vez de virar caixa solta (`subgraph_id`); `split_statements` trata o `>` logo após um id como abertura de bandeira, então `A>sim; não]` mantém o `;`; o rótulo final de cada caixa, inclusive o id que fica no lugar de um rótulo ausente ou vazio, respeita `MAX_LABEL`, com a linha que o deu. Limites documentados em bytes (`MAX_INPUT` de 20 000 e resposta de 8 000, `REPLY_BYTES`).
+- `Router::route`: a segunda seta entre caixas de camadas vizinhas cruza a faixa em dois pontos afastados em vez de ir e voltar pelo mesmo traço; voltas repetidas na mesma caixa ficam uma por fora da outra (`loops`). O teste de legibilidade passou a recusar seta que passa duas vezes pelo mesmo ponto.
+- `Editor`: Esc ou troca de ferramenta no meio de um gesto desfaz o que ele tinha mudado (`abandon_gesture`), e `insert_mermaid` recusa com `Busy` enquanto houver mudança fora de um passo do histórico; antes, o retângulo largado com Esc entrava no passo do diagrama e o Ctrl+Z levava os dois. Diagrama que não cabe nem no zoom mínimo abre no começo do fluxo (`show_start`).
+- `DiagramDialog`: o aviso de nota cortada acompanha o texto do modelo quando o quadro o recusa e ele entra na segunda tentativa; some se o campo for esvaziado para outro texto.
+- READMEs: depois de duas respostas recusadas a janela não põe nada no quadro (não mostrava o texto, como diziam).
+
 ## [v0.6.3] - 2026-12-01
 
 ### Corrigido

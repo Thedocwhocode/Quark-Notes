@@ -110,7 +110,7 @@ aviso lembra de escolher e baixar o modelo em Pergunte às notas.
 | Área | O que já funciona |
 |---|---|
 | **Escrita** | Quarkdown com prévia ao vivo, editor por botões (sem decorar sintaxe), catálogo de 88 funções do motor, pastas, notas fixadas, busca por palavra e por sentido (modelo local, opcional), lixeira e resumo limpo de cada nota na lista. |
-| **Quadro infinito** | Formas, setas e texto em Rust/WASM; desfazer e refazer que respeitam mudanças vindas de outros aparelhos. |
+| **Quadro infinito** | Formas, setas e texto em Rust/WASM; desfazer e refazer que respeitam mudanças vindas de outros aparelhos; diagramas que viram formas editáveis, esboçados de uma nota pelo modelo local ou colados em Mermaid. |
 | **IA local** | Opcional e toda neste computador: perguntas às notas respondidas com citações que abrem a nota de origem e tradução de notas que preserva a formatação (llama.cpp com Qwen3), e ditado e transcrição de áudio com o Whisper. Os modelos são baixados uma vez e conferidos por SHA-256. |
 | **Segurança** | Cofre SQLCipher, hierarquia de chaves com Argon2id e HKDF, frase de recuperação BIP39, senhas apagadas da memória (`zeroize`). |
 | **Sincronização** | Opcional, por WebSocket, com aparelhos vinculados por frase, lista e revogação de aparelhos e poda do histórico. |
@@ -220,6 +220,21 @@ Ficaram para uma próxima versão, de propósito:
 Um registro curto do que foi corrigido ou ajustado depois de cada versão, para
 quem precisa saber o que mudou sem ler os pull requests. Cada correção tem um
 teste que falha sem ela.
+
+### v0.7.0: diagrama no quadro a partir de uma nota
+
+**Ajustes**
+
+- Fase 7 do plano, primeira parte: o botão **Diagrama** (o ícone de árvore na barra do quadro infinito) põe um fluxograma no quadro como formas, setas e textos comuns. Depois cada peça se move, muda de cor e se apaga como qualquer desenho feito à mão.
+- O diagrama vem de uma nota de texto, esboçado pelo mesmo modelo Qwen3 de **Pergunte às notas**, no próprio computador, ou de um texto Mermaid colado (`flowchart` ou `graph`), que funciona sem modelo nenhum.
+- O modelo não desenha. Ele escreve algumas linhas de Mermaid, e o leitor do próprio quadro confere tudo antes de qualquer forma entrar. Se a resposta não serve, o app pede de novo uma vez, dizendo o motivo. Se a segunda também não serve, a janela diz isso e não põe nada no quadro, em vez de inventar um desenho.
+- O diagrama inteiro entra num passo só: um Ctrl+Z tira tudo. As formas entram pelo mesmo caminho de qualquer edição, então ficam no histórico e sincronizam cifradas. A nota de origem não muda.
+- O leitor recusa, com a linha do problema quando há uma, texto que não é fluxograma, linha que ele não entende, rótulo comprido demais e diagrama grande demais para ler (mais de 60 caixas ou 120 setas).
+- Uma nota longa é lida só no começo (6 000 caracteres), e o aviso no fim diz isso.
+- O modelo continua fazendo uma coisa por vez: enquanto desenha, uma pergunta ou uma tradução é recusada com o motivo, e o contrário também. **Parar** interrompe o esboço, e sair do quadro no meio também para.
+- Antes do envio, uma revisão local corrigiu oito pontos: uma seta que volta para trás (como o "não" do exemplo) ou que pula linhas agora contorna as caixas pelo lado, em vez de cruzar outra caixa ou deitar sobre a seta de ida; `--texto-->` sem espaços é lido como rótulo; texto colado dentro de uma cerca ```mermaid ou com um bloco `---` de configurações em cima é aceito; caixa com rótulo vazio mostra o próprio nome; um `end` sobrando é apontado como erro; **Parar** apertado logo depois de **Desenhar**, ou quando o modelo já tinha terminado, não põe mais o diagrama no quadro; o quadro ocupado com outra edição diz isso e guarda o texto; e o modelo tem o dobro de espaço para responder, para um fluxograma maior não sair cortado.
+- A revisão automática do pull request achou mais pontos, todos corrigidos antes de mesclar: o espaço maior de resposta do modelo não chegava ao servidor no app (só nos testes); um **Parar** guardado para um esboço se perdia quando outro trabalho passava antes; três crases dentro de um rótulo cortavam o bloco; uma cerca de quatro crases ou de tis só fecha na marca igual; um subgrafo sem `end` (resposta cortada no meio) é recusado com a linha onde abriu; uma seta para um subgrafo é recusada, em vez de virar uma caixa solta com o nome dele; o `;` dentro de um rótulo de bandeira (`A>sim; não]`) fica no rótulo; uma caixa sem rótulo cujo nome passa de 120 caracteres é recusada; duas setas iguais entre caixas vizinhas, ou duas voltas na mesma caixa, não ficam mais uma sobre a outra; um diagrama grande demais até para o menor zoom abre no começo, não no meio; um desenho abandonado com Esc no meio do traço é desfeito na hora e não entra no Ctrl+Z do diagrama; e o aviso de nota cortada continua quando o diagrama entra na segunda tentativa.
+- Limites conhecidos: só fluxogramas, não os outros tipos do Mermaid (sequência, classes, gráficos); molduras de subgrafo e estilos são ignorados, e uma seta para um subgrafo é recusada; a arrumação é em camadas, na direção que o texto pede.
 
 ### v0.6.3: correções da revisão da tradução
 

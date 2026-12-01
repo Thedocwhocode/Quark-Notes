@@ -66,6 +66,15 @@ class FakeApp {
   busy() {
     return busyNow;
   }
+  insert_mermaid(src: string) {
+    calls.push(`mermaid ${src}`);
+    if (!src.startsWith("flowchart")) throw JSON.stringify({ code: "diagram_not_flowchart", line: 1 });
+    changes = JSON.stringify([
+      { op: "put", id: "m1", element: { id: "m1", type: "rectangle" } },
+      { op: "put", id: "m2", element: { id: "m2", type: "arrow" } },
+    ]);
+    return 2;
+  }
   reload_stored(json: string) {
     if (busyNow) return false;
     calls.push(`reload ${json}`);
@@ -89,6 +98,9 @@ function fakeApi() {
       { id: "bad", json: "{oops" },
     ]),
     canvasApply: vi.fn(async () => ({ id: "n1", title: "Quadro" })),
+    notes: vi.fn(async () => []),
+    askStatus: vi.fn(async () => ({ chosen: null, server_found: false, cpu_ok: true })),
+    onAsk: vi.fn(async () => () => {}),
   };
 }
 
@@ -179,6 +191,33 @@ describe("CanvasEditor", () => {
     await waitFor(() => expect(api.canvasApply).toHaveBeenCalledTimes(1));
     expect(api.canvasApply).toHaveBeenCalledWith("n1", [{ id: "r1", json: '{"id":"r1","type":"rectangle"}' }], []);
     await waitFor(() => expect(onSummary).toHaveBeenCalled());
+  });
+
+  it("puts a pasted diagram on the board as one stored batch, and says why one is refused", async () => {
+    const { api } = await setup();
+    fireEvent.click(screen.getByShadowRole("button", { name: "Diagrama" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Colar Mermaid" }));
+    const field = await screen.findByShadowLabelText("Texto Mermaid");
+    fireEvent.input(field, { target: { value: "sequenceDiagram" } });
+    const insert = await screen.findByShadowRole("button", { name: "Inserir" });
+    await waitFor(() => expect(insert.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(insert);
+    expect(
+      await screen.findByShadowText("Linha 1: só fluxogramas (flowchart ou graph) viram formas no quadro."),
+    ).toBeTruthy();
+    expect(api.canvasApply).not.toHaveBeenCalled();
+    fireEvent.input(field, { target: { value: "flowchart TD\n  A --> B" } });
+    fireEvent.click(insert);
+    await waitFor(() => expect(api.canvasApply).toHaveBeenCalledTimes(1));
+    expect(api.canvasApply).toHaveBeenCalledWith(
+      "n1",
+      [
+        { id: "m1", json: '{"id":"m1","type":"rectangle"}' },
+        { id: "m2", json: '{"id":"m2","type":"arrow"}' },
+      ],
+      [],
+    );
+    expect(await screen.findByShadowText("Diagrama no quadro. Ctrl+Z desfaz tudo de uma vez.")).toBeTruthy();
   });
 
   it("forwards shortcuts and the zoom and undo buttons", async () => {

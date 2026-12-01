@@ -19,6 +19,7 @@
 //! and checks its weights and [`hardware`] suggests which ones.
 
 pub mod cite;
+pub mod diagram;
 pub mod hardware;
 pub mod llm;
 pub mod model;

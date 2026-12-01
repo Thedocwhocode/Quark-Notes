@@ -22,6 +22,24 @@ pub trait Llm: Send + Sync {
         sink: &mut dyn FnMut(&str) -> ControlFlow<()>,
         keep_going: &dyn Fn() -> bool,
     ) -> Result<()>;
+
+    /// [`Llm::complete`] with room for a longer reply than an answer
+    /// needs, up to about `max_tokens` tokens: a diagram is a few dozen
+    /// short lines, and cut short it is no diagram at all. A model with
+    /// no such limit of its own ignores it.
+    ///
+    /// No default on purpose: a wrapper that forwarded only `complete`
+    /// once dropped the budget without a word, like a relay runner who
+    /// passes on the baton but not the message. Every `Llm` now says
+    /// what it does with the budget.
+    fn complete_long(
+        &self,
+        max_tokens: u64,
+        system: &str,
+        user: &str,
+        sink: &mut dyn FnMut(&str) -> ControlFlow<()>,
+        keep_going: &dyn Fn() -> bool,
+    ) -> Result<()>;
 }
 
 /// A scripted model for tests: always answers `reply`, in small pieces.
@@ -68,6 +86,17 @@ impl Llm for ScriptedLlm {
             return Err(crate::AskError::Cancelled);
         }
         Ok(())
+    }
+
+    fn complete_long(
+        &self,
+        _max_tokens: u64,
+        system: &str,
+        user: &str,
+        sink: &mut dyn FnMut(&str) -> ControlFlow<()>,
+        keep_going: &dyn Fn() -> bool,
+    ) -> Result<()> {
+        self.complete(system, user, sink, keep_going)
     }
 }
 
@@ -173,10 +202,21 @@ mod rig {
             sink: &mut dyn FnMut(&str) -> ControlFlow<()>,
             keep_going: &dyn Fn() -> bool,
         ) -> Result<()> {
+            self.complete_long(MAX_TOKENS, system, user, sink, keep_going)
+        }
+
+        fn complete_long(
+            &self,
+            max_tokens: u64,
+            system: &str,
+            user: &str,
+            sink: &mut dyn FnMut(&str) -> ControlFlow<()>,
+            keep_going: &dyn Fn() -> bool,
+        ) -> Result<()> {
             let req = CompletionRequest::new(user.to_owned())
                 .preamble(system.to_owned())
                 .temperature(TEMPERATURE)
-                .max_tokens(MAX_TOKENS);
+                .max_tokens(max_tokens);
             if !keep_going() {
                 return Err(AskError::Cancelled);
             }
@@ -411,6 +451,57 @@ mod tests {
         let req = heard.join().unwrap();
         assert!(req.starts_with("POST /v1/chat/completions"), "{req}");
         assert!(req.contains("Bearer senha"), "{req}");
+    }
+
+    /// A longer reply asks the server for more room than an answer gets.
+    #[cfg(all(feature = "llm", unix))]
+    #[test]
+    fn a_long_reply_asks_for_its_own_token_budget() {
+        use std::io::{Read, Write};
+        use std::os::unix::net::UnixListener;
+        let dir = tempfile::tempdir().unwrap();
+        let sock = dir.path().join("s.sock");
+        let l = UnixListener::bind(&sock).unwrap();
+        let heard = std::thread::spawn(move || {
+            let (mut c, _) = l.accept().unwrap();
+            c.set_read_timeout(Some(std::time::Duration::from_secs(5)))
+                .unwrap();
+            // Reads the whole request by its own framing: the head up to
+            // the blank line, then exactly Content-Length bytes of body. A
+            // read that happens to end mid-body is no reason to stop.
+            let mut got = Vec::new();
+            let mut buf = vec![0u8; 64 * 1024];
+            let head_end = loop {
+                if let Some(i) = got.windows(4).position(|w| w == b"\r\n\r\n") {
+                    break i + 4;
+                }
+                let n = c.read(&mut buf).unwrap();
+                assert!(n > 0, "connection closed before the head ended");
+                got.extend_from_slice(&buf[..n]);
+            };
+            let head = String::from_utf8_lossy(&got[..head_end]).to_ascii_lowercase();
+            let len: usize = head
+                .lines()
+                .find_map(|l| l.strip_prefix("content-length:"))
+                .expect("the request says how long its body is")
+                .trim()
+                .parse()
+                .unwrap();
+            while got.len() < head_end + len {
+                let n = c.read(&mut buf).unwrap();
+                assert!(n > 0, "connection closed before the body ended");
+                got.extend_from_slice(&buf[..n]);
+            }
+            let _ = c.write_all(b"HTTP/1.1 500 X\r\nContent-Length: 0\r\n\r\n");
+            got[head_end..head_end + len].to_vec()
+        });
+        let check = crate::sidecar::PeerCheck::only(std::process::id());
+        let llm = super::RigLlm::connect(&sock, "senha", check).unwrap();
+        let _ = llm.complete_long(1024, "s", "u", &mut |_| ControlFlow::Continue(()), &|| true);
+        let body = heard.join().unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        // The number itself: a text search for 1024 would also pass 10240.
+        assert_eq!(json["max_tokens"].as_u64(), Some(1024), "{json}");
     }
 
     /// Stop ends the connection at once: the server, in the middle of an

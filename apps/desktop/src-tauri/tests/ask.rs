@@ -119,6 +119,17 @@ impl qn_ask::Llm for LockedMidway {
         }
         Ok(())
     }
+
+    fn complete_long(
+        &self,
+        _max_tokens: u64,
+        system: &str,
+        user: &str,
+        sink: &mut dyn FnMut(&str) -> std::ops::ControlFlow<()>,
+        keep_going: &dyn Fn() -> bool,
+    ) -> qn_ask::Result<()> {
+        self.complete(system, user, sink, keep_going)
+    }
 }
 
 #[test]
@@ -507,6 +518,17 @@ impl qn_ask::Llm for Capitals {
         }
         Ok(())
     }
+
+    fn complete_long(
+        &self,
+        _max_tokens: u64,
+        system: &str,
+        user: &str,
+        sink: &mut dyn FnMut(&str) -> std::ops::ControlFlow<()>,
+        keep_going: &dyn Fn() -> bool,
+    ) -> qn_ask::Result<()> {
+        self.complete(system, user, sink, keep_going)
+    }
 }
 
 #[test]
@@ -620,6 +642,17 @@ impl qn_ask::Llm for Waits {
             return Err(qn_ask::AskError::Cancelled);
         }
         Ok(())
+    }
+
+    fn complete_long(
+        &self,
+        _max_tokens: u64,
+        system: &str,
+        user: &str,
+        sink: &mut dyn FnMut(&str) -> std::ops::ControlFlow<()>,
+        keep_going: &dyn Fn() -> bool,
+    ) -> qn_ask::Result<()> {
+        self.complete(system, user, sink, keep_going)
     }
 }
 
@@ -782,6 +815,17 @@ impl qn_ask::Llm for StopsAtTheEnd {
         self.b.upgrade().unwrap().ask_cancel();
         Ok(())
     }
+
+    fn complete_long(
+        &self,
+        _max_tokens: u64,
+        system: &str,
+        user: &str,
+        sink: &mut dyn FnMut(&str) -> std::ops::ControlFlow<()>,
+        keep_going: &dyn Fn() -> bool,
+    ) -> qn_ask::Result<()> {
+        self.complete(system, user, sink, keep_going)
+    }
 }
 
 #[test]
@@ -802,6 +846,23 @@ fn a_stop_that_comes_after_the_last_reply_but_before_the_save_makes_no_note() {
     // And the model is free again.
     b.use_llm(Arc::new(Capitals));
     assert!(b.note_translate(&n.id, "en").is_ok());
+}
+
+#[test]
+fn a_stop_pressed_before_the_translation_got_the_model_still_stops_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    b.use_llm(Arc::new(Capitals));
+    let n = b.create_note(None, "doc").unwrap();
+    b.set_note_text(&n.id, "Consulta em março").unwrap();
+    let before = b.notes(None).unwrap().len();
+    b.ask_cancel_job(3);
+    assert_eq!(
+        b.note_translate_as(&n.id, "en", Some(3)).unwrap_err().code,
+        "question_cancelled"
+    );
+    assert_eq!(b.notes(None).unwrap().len(), before);
+    assert!(b.note_translate_as(&n.id, "en", Some(4)).is_ok());
 }
 
 #[test]

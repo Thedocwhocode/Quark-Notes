@@ -8,13 +8,9 @@ import { useEffect, useRef, useState } from "react";
 import { Alert, Button, Dialog, Progress, Select } from "../ui";
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
+import { nextJob } from "../lib/jobs";
 import { LOCALES, LOCALE_NAMES, isAppMessage, useT, type I18n, type Locale } from "../i18n";
 import type { AskStatus, NoteSummary } from "../lib/types";
-
-// The tag of the last translation started here. A stop names the
-// translation it is for, so one that arrives after that translation ended
-// cannot stop a question that took the model meanwhile.
-let lastJob = 0;
 
 /** The language a note is most likely wanted in: not the one the app is in. */
 export function defaultTarget(locale: Locale): Locale {
@@ -122,7 +118,7 @@ export function TranslateDialog({
     const mine = opening.current;
     const current = () => mounted.current && mine === opening.current;
     busy.current = true;
-    job.current = ++lastJob;
+    job.current = nextJob();
     setRunning(true);
     setError(null);
     setProgress(null);

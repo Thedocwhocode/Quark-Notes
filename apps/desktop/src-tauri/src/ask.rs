@@ -64,6 +64,27 @@ struct Engine {
     server: Arc<LlamaServer>,
 }
 
+/// The work the model is doing, so a second one is told what to wait for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Job {
+    #[default]
+    Answering,
+    Translating,
+    Drawing,
+}
+
+impl Job {
+    /// Why `other` cannot start while this job holds the model.
+    fn busy(self, other: Job) -> Msg {
+        match self {
+            Job::Translating => Msg::new("model_busy_translating"),
+            Job::Drawing => Msg::new("model_busy_drawing"),
+            Job::Answering if other == Job::Answering => Msg::new("question_busy"),
+            Job::Answering => Msg::new("model_busy_answering"),
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct AskState {
     settings: Option<Settings>,
@@ -77,12 +98,16 @@ pub struct AskState {
     downloading: Option<(String, u64, u64)>,
     stop_download: Arc<AtomicBool>,
     asking: Option<Arc<AtomicBool>>,
-    /// What holds `asking` is a translation, not a question.
-    translating: bool,
-    /// The window's tag for the translation that holds `asking`, so the
-    /// stop it sends for that one never reaches a later job: a question
-    /// started just after the translation ended, before the window heard.
-    job: Option<u64>,
+    /// What holds `asking`: a question, a translation or a diagram.
+    work: Job,
+    /// The window's tag for the job that holds `asking`, so the stop it
+    /// sends for that one never reaches a later job: a question started
+    /// just after it ended, before the window heard.
+    tag: Option<u64>,
+    /// A stop that arrived for a tagged job before that job took the
+    /// model (Stop pressed right after the button that started it). The
+    /// job, when it comes, ends at once instead of running to the end.
+    early_stop: Option<(u64, Instant)>,
     last_used: Option<Instant>,
     error: Option<Msg>,
     /// A model set aside by a removal cut short could not be put back (or
@@ -228,7 +253,30 @@ fn merge_passages(first: Vec<Passage>, second: Vec<Passage>, max: usize) -> Vec<
     out
 }
 
+/// How long a stop that came before its job is kept. The job it names
+/// arrives within a moment or not at all, and the window's tags start over
+/// when it reloads, so an old stop must not wait for a new job by chance.
+const EARLY_STOP: Duration = Duration::from_secs(5);
+
 impl AskState {
+    /// Whether the window stopped the job `tag` before it got here. A
+    /// stop is used up by its own job; another job that comes in first
+    /// passes and leaves it waiting, like a note on a desk addressed to a
+    /// colleague who has not arrived yet. An old one is thrown away.
+    fn stopped_before_start(&mut self, tag: Option<u64>) -> bool {
+        match self.early_stop {
+            Some((_, at)) if at.elapsed() >= EARLY_STOP => {
+                self.early_stop = None;
+                false
+            }
+            Some((job, _)) if Some(job) == tag => {
+                self.early_stop = None;
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// Lets the server go now: its process is killed here, not when the
     /// last answer still holding the engine lets go of it, and a start
     /// under way is thrown away (its `generation` no longer matches). Like
@@ -877,14 +925,12 @@ impl Backend {
             }
             let mut st = self.ask_state();
             if st.asking.is_some() {
-                return Err(if st.translating {
-                    Msg::new("model_busy_translating")
-                } else {
-                    Msg::new("question_busy")
-                });
+                return Err(st.work.busy(Job::Answering));
             }
             let flag = Arc::new(AtomicBool::new(false));
             st.asking = Some(Arc::clone(&flag));
+            st.work = Job::Answering;
+            st.tag = None;
             (flag, st.session)
         };
         let result = self.answer_in(question, conversation, &cancelled, session);
@@ -1142,14 +1188,18 @@ impl Backend {
         }
     }
 
-    /// Stops the translation the window tagged `job`, and nothing else:
-    /// once it has ended, the model may already hold another job.
+    /// Stops the translation or diagram the window tagged `job`, and
+    /// nothing else: once it has ended, the model may already hold another.
     pub fn ask_cancel_job(&self, job: u64) {
-        let st = self.ask_state();
-        if st.job == Some(job)
+        let mut st = self.ask_state();
+        if st.tag == Some(job)
             && let Some(flag) = &st.asking
         {
             flag.store(true, Ordering::Relaxed);
+        } else {
+            // Not running (yet): kept for a moment, in case the job is
+            // still on its way in.
+            st.early_stop = Some((job, Instant::now()));
         }
     }
 }
@@ -1174,13 +1224,13 @@ impl Backend {
         self.note_translate_as(id, target, None)
     }
 
-    /// [`Backend::note_translate`], tagged `job` by the window, which
+    /// [`Backend::note_translate`], tagged by the window, which
     /// [`Backend::ask_cancel_job`] then stops while it holds the model.
     pub fn note_translate_as(
         self: &Arc<Self>,
         id: &str,
         target: &str,
-        job: Option<u64>,
+        tag: Option<u64>,
     ) -> CmdResult<TranslateOutcome> {
         let target = Target::parse(target)
             .ok_or_else(|| Msg::new("invalid_input").with("detail", target))?;
@@ -1192,24 +1242,23 @@ impl Backend {
                 return Err(crate::backend::locked());
             }
             let mut st = self.ask_state();
+            if st.stopped_before_start(tag) {
+                return Err(Msg::new("question_cancelled"));
+            }
             if st.asking.is_some() {
-                return Err(if st.translating {
-                    Msg::new("model_busy_translating")
-                } else {
-                    Msg::new("model_busy_answering")
-                });
+                return Err(st.work.busy(Job::Translating));
             }
             let flag = Arc::new(AtomicBool::new(false));
             st.asking = Some(Arc::clone(&flag));
-            st.translating = true;
-            st.job = job;
+            st.work = Job::Translating;
+            st.tag = tag;
             (flag, st.session)
         };
         let result = self.translate_in(id, target, &cancelled, session);
         let mut st = self.ask_state();
         st.asking = None;
-        st.translating = false;
-        st.job = None;
+        st.work = Job::Answering;
+        st.tag = None;
         st.last_used = Some(Instant::now());
         result
     }
@@ -1318,6 +1367,106 @@ impl Backend {
     }
 }
 
+/// What the window gets back when a diagram is sketched: Mermaid text the
+/// canvas reader has already accepted, which the window puts on the board
+/// (through the drawing's own history, so Ctrl+Z takes it back). Nothing is
+/// written to the vault here.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct DiagramOutcome {
+    pub mermaid: String,
+    /// The model read only the start of a long note.
+    pub cut: bool,
+}
+
+impl Backend {
+    /// "Diagrama a partir da nota": the note `id` sketched by the local
+    /// model as a Mermaid flowchart, checked by the same reader the canvas
+    /// uses. Shares the model with questions and translations, one at a
+    /// time; [`Backend::ask_cancel`] stops it.
+    pub fn note_diagram(self: &Arc<Self>, id: &str) -> CmdResult<DiagramOutcome> {
+        self.note_diagram_as(id, None)
+    }
+
+    /// [`Backend::note_diagram`], tagged by the window, which
+    /// [`Backend::ask_cancel_job`] then stops while it holds the model.
+    pub fn note_diagram_as(
+        self: &Arc<Self>,
+        id: &str,
+        tag: Option<u64>,
+    ) -> CmdResult<DiagramOutcome> {
+        let (cancelled, session) = {
+            let guard = self.lock_ws();
+            if guard.is_none() {
+                return Err(crate::backend::locked());
+            }
+            let mut st = self.ask_state();
+            if st.stopped_before_start(tag) {
+                return Err(Msg::new("question_cancelled"));
+            }
+            if st.asking.is_some() {
+                return Err(st.work.busy(Job::Drawing));
+            }
+            let flag = Arc::new(AtomicBool::new(false));
+            st.asking = Some(Arc::clone(&flag));
+            st.work = Job::Drawing;
+            st.tag = tag;
+            (flag, st.session)
+        };
+        let result = self.diagram_in(id, &cancelled, session);
+        let mut st = self.ask_state();
+        st.asking = None;
+        st.work = Job::Answering;
+        st.tag = None;
+        st.last_used = Some(Instant::now());
+        result
+    }
+
+    fn diagram_in(
+        self: &Arc<Self>,
+        id: &str,
+        cancelled: &AtomicBool,
+        session: u64,
+    ) -> CmdResult<DiagramOutcome> {
+        let keep_going = || !cancelled.load(Ordering::Relaxed);
+        let ended = || Msg::new("vault_was_locked");
+        let note = {
+            let mut guard = self.lock_ws();
+            let ws = guard.as_mut().ok_or_else(crate::backend::locked)?;
+            if self.ask_state().session != session {
+                return Err(ended());
+            }
+            ws.read_note(id).map_err(user_error)?
+        };
+        if note.note.kind != NoteKind::Doc.as_str() {
+            return Err(Msg::new("diagram_only_text"));
+        }
+        // Known without the model: nothing to sketch loads nothing.
+        if !qn_ask::diagram::drawable(&note.body) {
+            return Err(Msg::new("diagram_nothing"));
+        }
+        let llm = self.engine(&keep_going, session, false)?;
+        let check = |src: &str| {
+            qn_canvas::mermaid::parse(src)
+                .map(|_| ())
+                .map_err(|p| p.to_string())
+        };
+        // The title is the note's first line, already in the body.
+        let drawing = qn_ask::diagram::draw(llm.as_ref(), "", &note.body, &check, &keep_going);
+        if self.ask_state().session != session {
+            return Err(ended());
+        }
+        // A stop pressed as the reply came in still counts: nothing is
+        // handed to the board.
+        if cancelled.load(Ordering::Relaxed) {
+            return Err(ask_error(AskError::Cancelled));
+        }
+        match drawing.map_err(ask_error)? {
+            qn_ask::diagram::Drawing::Done { mermaid, cut } => Ok(DiagramOutcome { mermaid, cut }),
+            qn_ask::diagram::Drawing::Failed { .. } => Err(Msg::new("diagram_failed")),
+        }
+    }
+}
+
 impl Llm for Engine {
     fn complete(
         &self,
@@ -1327,6 +1476,19 @@ impl Llm for Engine {
         keep_going: &dyn Fn() -> bool,
     ) -> qn_ask::Result<()> {
         self.llm.complete(system, user, sink, keep_going)
+    }
+
+    fn complete_long(
+        &self,
+        max_tokens: u64,
+        system: &str,
+        user: &str,
+        sink: &mut dyn FnMut(&str) -> std::ops::ControlFlow<()>,
+        keep_going: &dyn Fn() -> bool,
+    ) -> qn_ask::Result<()> {
+        // The diagram's larger budget goes through to the server.
+        self.llm
+            .complete_long(max_tokens, system, user, sink, keep_going)
     }
 }
 
