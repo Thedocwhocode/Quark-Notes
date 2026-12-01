@@ -17,8 +17,9 @@ use std::time::{Duration, Instant};
 use qn_ask::model::{self, LlmModel, MODELS};
 use qn_ask::prompt::{Context, Turn};
 use qn_ask::sidecar::{LlamaServer, ServerConfig};
+use qn_ask::translate::Target;
 use qn_ask::{Answer, AskError, Llm, RigLlm, Source, hardware};
-use qn_core::{ChatMessage, ChatSource, ChatSummary, Fact, Passage, QueryVector, Role};
+use qn_core::{ChatMessage, ChatSource, ChatSummary, Fact, NoteKind, Passage, QueryVector, Role};
 use serde::{Deserialize, Serialize};
 
 use crate::backend::{Backend, CmdResult, user_error};
@@ -46,6 +47,8 @@ pub enum AskEvent {
     /// The question asked to remember something, now kept: the window
     /// shows "Vou lembrar disso: …" in its own language at once.
     Lembrado { fato: String },
+    /// A note is being translated: `feito` of `total` pieces are done.
+    Traduzindo { feito: usize, total: usize },
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -74,6 +77,8 @@ pub struct AskState {
     downloading: Option<(String, u64, u64)>,
     stop_download: Arc<AtomicBool>,
     asking: Option<Arc<AtomicBool>>,
+    /// What holds `asking` is a translation, not a question.
+    translating: bool,
     last_used: Option<Instant>,
     error: Option<Msg>,
     /// A model set aside by a removal cut short could not be put back (or
@@ -870,7 +875,11 @@ impl Backend {
             }
             let mut st = self.ask_state();
             if st.asking.is_some() {
-                return Err(Msg::new("question_busy"));
+                return Err(if st.translating {
+                    Msg::new("model_busy_translating")
+                } else {
+                    Msg::new("question_busy")
+                });
             }
             let flag = Arc::new(AtomicBool::new(false));
             st.asking = Some(Arc::clone(&flag));
@@ -1129,6 +1138,129 @@ impl Backend {
         if let Some(flag) = &self.ask_state().asking {
             flag.store(true, Ordering::Relaxed);
         }
+    }
+}
+
+/// What the window gets back when a translation ends: the new note and
+/// how many lines stayed in their own language. Nothing of the text
+/// crosses back here; the window opens the new note like any other, which
+/// a lock in between closes.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct TranslateOutcome {
+    pub note_id: String,
+    pub kept: usize,
+}
+
+impl Backend {
+    /// "Traduzir nota": the note `id` in `target` (one of the window's own
+    /// language codes), written by the same local model as the answers,
+    /// into a new note in the same folder. The new note ends with a line
+    /// naming the original. Shares the model with "Pergunte às notas": one
+    /// of the two at a time, and [`Backend::ask_cancel`] stops either.
+    pub fn note_translate(self: &Arc<Self>, id: &str, target: &str) -> CmdResult<TranslateOutcome> {
+        let target = Target::parse(target)
+            .ok_or_else(|| Msg::new("invalid_input").with("detail", target))?;
+        let (cancelled, session) = {
+            // Admitted like a question: under the vault's own lock, so it
+            // joins the session before a lock or finds the vault closed.
+            let guard = self.lock_ws();
+            if guard.is_none() {
+                return Err(crate::backend::locked());
+            }
+            let mut st = self.ask_state();
+            if st.asking.is_some() {
+                return Err(if st.translating {
+                    Msg::new("model_busy_translating")
+                } else {
+                    Msg::new("model_busy_answering")
+                });
+            }
+            let flag = Arc::new(AtomicBool::new(false));
+            st.asking = Some(Arc::clone(&flag));
+            st.translating = true;
+            (flag, st.session)
+        };
+        let result = self.translate_in(id, target, &cancelled, session);
+        let mut st = self.ask_state();
+        st.asking = None;
+        st.translating = false;
+        st.last_used = Some(Instant::now());
+        result
+    }
+
+    fn translate_in(
+        self: &Arc<Self>,
+        id: &str,
+        target: Target,
+        cancelled: &AtomicBool,
+        session: u64,
+    ) -> CmdResult<TranslateOutcome> {
+        let keep_going = || !cancelled.load(Ordering::Relaxed);
+        let ended = || Msg::new("vault_was_locked");
+        let note = {
+            let mut guard = self.lock_ws();
+            let ws = guard.as_mut().ok_or_else(crate::backend::locked)?;
+            if self.ask_state().session != session {
+                return Err(ended());
+            }
+            ws.read_note(id).map_err(user_error)?
+        };
+        if note.note.kind != NoteKind::Doc.as_str() {
+            return Err(Msg::new("translate_only_text"));
+        }
+        let llm = self.engine(&keep_going, session, false)?;
+        let translated = qn_ask::translate::translate(
+            llm.as_ref(),
+            &note.body,
+            target,
+            &mut |feito, total| {
+                // Shown only while the session lasts; once it ends, the
+                // model is told to stop at its next look.
+                if !self.publish(session, AskEvent::Traduzindo { feito, total }) {
+                    cancelled.store(true, Ordering::Relaxed);
+                }
+            },
+            &keep_going,
+        );
+        if self.ask_state().session != session {
+            return Err(ended());
+        }
+        let translated = translated.map_err(ask_error)?;
+        if translated.lines == 0 {
+            return Err(Msg::new("translate_nothing"));
+        }
+        if translated.kept == translated.lines {
+            return Err(Msg::new("translate_failed"));
+        }
+        let body = format!(
+            "{}\n\n---\n\n{}\n",
+            translated.text.trim_end(),
+            target.footer(&note.note.title)
+        );
+        let made = {
+            let mut guard = self.lock_ws();
+            let ws = guard.as_mut().ok_or_else(crate::backend::locked)?;
+            if self.ask_state().session != session {
+                return Err(ended());
+            }
+            let made = ws
+                .create_note(note.note.folder_id.as_deref(), NoteKind::Doc)
+                .map_err(user_error)?;
+            if let Err(e) = ws.set_note_text(&made.id, &body) {
+                // An empty note named after nothing would only confuse:
+                // it goes, through the trash, as a person would remove it.
+                let _ = ws
+                    .trash_note(&made.id)
+                    .and_then(|_| ws.purge_note(&made.id));
+                return Err(user_error(e));
+            }
+            made
+        };
+        self.poke();
+        Ok(TranslateOutcome {
+            note_id: made.id,
+            kept: translated.kept,
+        })
     }
 }
 

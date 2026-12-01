@@ -489,3 +489,228 @@ fn asking_to_remember_keeps_it_without_the_model_and_later_answers_read_it() {
     let (_, user) = seen.lock().unwrap().clone().unwrap();
     assert!(!user.contains("Luiz"));
 }
+
+/// A model that "translates" by writing each message in capitals, so the
+/// marks it must keep (digits, brackets) come back as they went.
+struct Capitals;
+
+impl qn_ask::Llm for Capitals {
+    fn complete(
+        &self,
+        _system: &str,
+        user: &str,
+        sink: &mut dyn FnMut(&str) -> std::ops::ControlFlow<()>,
+        keep_going: &dyn Fn() -> bool,
+    ) -> qn_ask::Result<()> {
+        if !keep_going() || sink(&user.to_uppercase()).is_break() {
+            return Err(qn_ask::AskError::Cancelled);
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn a_translated_note_is_a_new_note_beside_the_original_that_names_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    let folder = b.create_folder("Estudos", None).unwrap();
+    let n = b.create_note(Some(&folder.id), "doc").unwrap();
+    let original = "# Cardiologia\n\n- Rever $\\beta$-bloqueadores\n\n```\nbisoprolol 5 mg\n```";
+    b.set_note_text(&n.id, original).unwrap();
+    b.use_llm(Arc::new(Capitals));
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let h = Arc::clone(&heard);
+    b.set_ask_notifier(move |e| h.lock().unwrap().push(e));
+
+    let out = b.note_translate(&n.id, "en").unwrap();
+    assert_eq!(out.kept, 0);
+    assert_ne!(out.note_id, n.id);
+    let made = b.read_note(&out.note_id).unwrap();
+    assert_eq!(
+        made.body,
+        "# CARDIOLOGIA\n\n- REVER $\\beta$-BLOQUEADORES\n\n```\nbisoprolol 5 mg\n```\n\n---\n\n\
+         *Translation of the note “Cardiologia”.*\n"
+    );
+    assert_eq!(made.note.folder_id.as_deref(), Some(folder.id.as_str()));
+    assert_eq!(made.note.title, "CARDIOLOGIA");
+    // The original is left as it was.
+    assert_eq!(b.read_note(&n.id).unwrap().body, original);
+    let heard = heard.lock().unwrap();
+    assert!(
+        matches!(
+            heard.first(),
+            Some(AskEvent::Traduzindo { feito: 0, total: 2 })
+        ),
+        "{heard:?}"
+    );
+    assert!(
+        matches!(
+            heard.last(),
+            Some(AskEvent::Traduzindo { feito: 2, total: 2 })
+        ),
+        "{heard:?}"
+    );
+}
+
+#[test]
+fn a_translation_that_cannot_run_says_why_and_makes_no_note() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    b.use_llm(Arc::new(Capitals));
+    let canvas = b.create_note(None, "canvas").unwrap();
+    let code = b.create_note(None, "doc").unwrap();
+    b.set_note_text(&code.id, "```\nsó código\n```").unwrap();
+    let text = b.create_note(None, "doc").unwrap();
+    b.set_note_text(&text.id, "Olá").unwrap();
+    let before = b.notes(None).unwrap().len();
+
+    assert_eq!(
+        b.note_translate(&text.id, "fr").unwrap_err().code,
+        "invalid_input"
+    );
+    assert_eq!(
+        b.note_translate(&canvas.id, "en").unwrap_err().code,
+        "translate_only_text"
+    );
+    assert_eq!(
+        b.note_translate(&code.id, "en").unwrap_err().code,
+        "translate_nothing"
+    );
+
+    // A model that never keeps the lines: nothing was translated, so no
+    // note full of the original text pretends to be a translation.
+    b.use_llm(Arc::new(ScriptedLlm::new("uma\nduas\ntrês")));
+    assert_eq!(
+        b.note_translate(&text.id, "en").unwrap_err().code,
+        "translate_failed"
+    );
+
+    assert_eq!(b.notes(None).unwrap().len(), before);
+    b.lock();
+    assert_eq!(
+        b.note_translate(&text.id, "en").unwrap_err().code,
+        "vault_locked"
+    );
+}
+
+/// A model that holds its reply until told to go, to catch the moment a
+/// translation is running.
+struct Waits {
+    started: std::sync::mpsc::Sender<()>,
+    go: Mutex<std::sync::mpsc::Receiver<()>>,
+}
+
+impl qn_ask::Llm for Waits {
+    fn complete(
+        &self,
+        _system: &str,
+        user: &str,
+        sink: &mut dyn FnMut(&str) -> std::ops::ControlFlow<()>,
+        keep_going: &dyn Fn() -> bool,
+    ) -> qn_ask::Result<()> {
+        let _ = self.started.send(());
+        let _ = self.go.lock().unwrap().recv();
+        if !keep_going() || sink(&user.to_uppercase()).is_break() {
+            return Err(qn_ask::AskError::Cancelled);
+        }
+        Ok(())
+    }
+}
+
+fn waiting_model(b: &Backend) -> (std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>) {
+    let (started, on_start) = std::sync::mpsc::channel();
+    let (go, on_go) = std::sync::mpsc::channel();
+    b.use_llm(Arc::new(Waits {
+        started,
+        go: Mutex::new(on_go),
+    }));
+    (on_start, go)
+}
+
+#[test]
+fn one_job_for_the_model_at_a_time_and_stopping_a_translation_leaves_no_note() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    let n = b.create_note(None, "doc").unwrap();
+    b.set_note_text(&n.id, "Consulta\nVoltar ao cardiologista em março")
+        .unwrap();
+    let before = b.notes(None).unwrap().len();
+    let (on_start, go) = waiting_model(&b);
+
+    let b2 = Arc::clone(&b);
+    let id = n.id.clone();
+    let job = std::thread::spawn(move || b2.note_translate(&id, "es"));
+    on_start.recv().unwrap();
+    assert_eq!(
+        b.ask_question("cardiologista").unwrap_err().code,
+        "model_busy_translating"
+    );
+    assert_eq!(
+        b.note_translate(&n.id, "en").unwrap_err().code,
+        "model_busy_translating"
+    );
+    b.ask_cancel();
+    go.send(()).unwrap();
+    assert_eq!(job.join().unwrap().unwrap_err().code, "question_cancelled");
+    assert_eq!(b.notes(None).unwrap().len(), before);
+
+    // Free again once it ended.
+    go.send(()).unwrap();
+    assert!(b.note_translate(&n.id, "en").is_ok());
+}
+
+#[test]
+fn a_question_running_keeps_a_translation_out() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    let n = b.create_note(None, "doc").unwrap();
+    b.set_note_text(&n.id, "Consulta\nVoltar ao cardiologista em março")
+        .unwrap();
+    b.use_embedder(Arc::new(HashEmbedder::default()));
+    while b.index_step().unwrap() > 0 {}
+    let (on_start, go) = waiting_model(&b);
+
+    let b2 = Arc::clone(&b);
+    let job = std::thread::spawn(move || b2.ask_question("cardiologista"));
+    on_start.recv().unwrap();
+    assert_eq!(
+        b.note_translate(&n.id, "en").unwrap_err().code,
+        "model_busy_answering"
+    );
+    go.send(()).unwrap();
+    assert!(job.join().unwrap().is_ok());
+}
+
+#[test]
+fn locking_in_the_middle_of_a_translation_makes_no_note_and_shows_nothing_after() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    let n = b.create_note(None, "doc").unwrap();
+    // Long enough for two calls, so there is an "after" to cut off.
+    let long = "Uma frase com palavras bastantes para contar. ".repeat(40);
+    b.set_note_text(&n.id, long.trim_end()).unwrap();
+    let before = b.notes(None).unwrap().len();
+    let (on_start, go) = waiting_model(&b);
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let h = Arc::clone(&heard);
+    b.set_ask_notifier(move |e| h.lock().unwrap().push(e));
+
+    let b2 = Arc::clone(&b);
+    let id = n.id.clone();
+    let job = std::thread::spawn(move || b2.note_translate(&id, "en"));
+    on_start.recv().unwrap();
+    b.lock();
+    let seen = heard.lock().unwrap().len();
+    go.send(()).unwrap();
+    let _ = go.send(());
+    let _ = go.send(());
+    assert_eq!(job.join().unwrap().unwrap_err().code, "vault_was_locked");
+    assert_eq!(
+        heard.lock().unwrap().len(),
+        seen,
+        "nothing reaches the window after the lock"
+    );
+
+    b.unlock(PW).unwrap();
+    assert_eq!(b.notes(None).unwrap().len(), before);
+}

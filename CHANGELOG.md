@@ -7,6 +7,16 @@ Este arquivo é o índice. O detalhe de cada correção, em linguagem simples e 
 motivo, fica na seção [Bugs e ajustes das versões](README.md#bugs-e-ajustes-das-versões)
 do README.
 
+## [v0.6.1] - 2026-12-01
+
+### Adicionado
+
+- Fase 6 do plano, tradução de notas no aparelho. `qn-ask::translate` (`translate`, `Target`, `Translated`): a nota é dividida em linhas; marcas de bloco (`#`, `- `, `- [ ] `, `> `, `1. `, recuo) ficam fora do texto enviado; blocos cercados, `$$`, chamadas de bloco (`.nome`), regras de tabela, links de referência e código recuado fora de corpo de chamada ou de lista ficam como estão; código em linha, `$…$` (regra do Pandoc, sem pegar dinheiro), chamadas em linha com argumentos, endereços de links, URLs, tags HTML, escapes e barras de tabela viram marcas `⟦n⟧`. Até 24 linhas e 900 caracteres por chamada; linha maior é cortada em fim de frase e juntada com espaço (sem espaço no chinês). Cada resposta é conferida (mesmo número de linhas, cada marca exatamente uma vez, nenhuma inventada, cerca de código tirada); falhou, mais uma tentativa, depois linha por linha; o que ainda falha fica no original e é contado (`kept`). Erro do modelo para a tradução inteira.
+- `Backend::note_translate` e o comando `note_translate(id, target)`: admitido sob o lock do cofre como a pergunta, divide o `asking` com "Pergunte às notas" (um trabalho por vez; `ask_cancel` para qualquer um), lê a nota, usa o mesmo `engine()`, avisa o andamento por `AskEvent::Traduzindo { feito, total }` só enquanto dura a sessão, e cria a nota nova na pasta da original com a linha `Target::footer` no fim. Devolve só o id e `kept` (`TranslateOutcome`).
+- Códigos `model_busy_translating`, `model_busy_answering`, `translate_only_text`, `translate_nothing` e `translate_failed`, com frases nos quatro idiomas.
+- `TranslateDialog` e `TranslateButton` (barra do editor de texto), espaço de frases `translate`, `api.noteTranslate`.
+- `crates/qn-ask/tests/traducao.rs` e o passo da CI que traduz uma nota de teste com o Qwen3 1.7B real para inglês e chinês e confere linhas, marcas e partes protegidas.
+
 ## [v0.6.0] - 2026-12-01
 
 ### Adicionado

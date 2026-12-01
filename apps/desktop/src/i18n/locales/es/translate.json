@@ -1,0 +1,17 @@
+{
+  "button": "Traducir nota",
+  "title": "Traducir «{{title}}»",
+  "untitled": "Sin título",
+  "intro": "El modelo de esta computadora escribe una nota nueva en el idioma elegido, en la misma carpeta, y deja la original como está. Se conservan títulos, listas, fórmulas, código y direcciones de enlaces.",
+  "no_model": "Para traducir, elige y descarga un modelo en Pregunta a tus notas.",
+  "target": "Traducir al",
+  "submit": "Traducir",
+  "close": "Cerrar",
+  "stop": "Detener",
+  "loading": "Cargando el modelo…",
+  "progress": "Traduciendo: parte {{done}} de {{total}}",
+  "progress_label": "Progreso de la traducción",
+  "done": "Traducción lista: abrí la nota nueva.",
+  "done_kept_one": "Traducción lista: abrí la nota nueva. {{count}} línea quedó en el idioma original.",
+  "done_kept_other": "Traducción lista: abrí la nota nueva. {{count}} líneas quedaron en el idioma original."
+}

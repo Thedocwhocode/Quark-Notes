@@ -102,7 +102,7 @@ refuses the edit and the server refuses the write.
 |---|---|
 | **Writing** | Quarkdown with live preview, button-driven editor (no syntax to memorize), catalog of 88 engine functions, folders, pinned notes, search, trash and a clean summary of each note in the list. |
 | **Infinite canvas** | Shapes, arrows and text in Rust/WASM; undo and redo that respect changes coming from other devices. |
-| **Local AI** | Optional and entirely on this computer: questions to your notes answered with citations that open the source note (llama.cpp with Qwen3), plus dictation and audio transcription with Whisper. Models are downloaded once and checked by SHA-256. |
+| **Local AI** | Optional and entirely on this computer: questions to your notes answered with citations that open the source note, and note translation that keeps the formatting (llama.cpp with Qwen3), plus dictation and audio transcription with Whisper. Models are downloaded once and checked by SHA-256. |
 | **Security** | SQLCipher vault, key hierarchy with Argon2id and HKDF, BIP39 recovery phrase, passwords wiped from memory (`zeroize`). |
 | **Sync** | Optional, over WebSocket, with devices linked by phrase, device list and revocation, and history pruning. |
 | **Sharing** | Per note, with roles (viewer and editor), named contacts with fingerprint verification, key rotation when someone is removed. |
@@ -212,6 +212,18 @@ A short record of what was fixed or adjusted after each version, for
 anyone who needs to know what changed without reading the pull requests. Every fix has a
 test that fails without it.
 
+### v0.6.1: note translation on the device
+
+**Adjustments**
+
+- Phase 6 of the plan, second part: the **Translate note** button (the translate icon in a text note's top bar) writes the note in Portuguese, English, Spanish or Simplified Chinese with the same Qwen3 model as **Ask your notes**. No new engine, no extra download, and nothing leaves the computer.
+- The translation is a new note in the same folder, and its last line says which note it came from. The original stays as it was.
+- Quarkdown formatting is kept: headings, lists, tasks, quotes and tables keep their marks, and formulas, code, function calls (`.function {…}`) and link addresses never reach the model, so they come back exactly as they were.
+- The app checks every reply from the model before using it. If a line comes back missing a protected part, or with lines added or lost, it asks again, then line by line; a line that still does not come back right stays in its original language, and the closing notice says how many did. If no line works, no new note is made.
+- The window shows the progress (part 1 of 3, for example) and has a **Stop** button. The model does one thing at a time: while it translates, a question waits, and the other way round, with a message that says why.
+- CI translates a note with every kind of formatting using the real model (Qwen3 1.7B) and checks that nothing protected changed.
+- Known limits: infinite canvas notes are not translated, only text notes. The link to the original is by name, on the last line, because the app does not have links between notes yet.
+
 ### v0.6.0: the app in four languages
 
 **Changes**
@@ -221,7 +233,7 @@ test that fails without it.
 - Messages that come from the Rust core (password, sync, model and microphone errors) now leave as codes, and the window puts them into words in the interface language. That way Rust does not need to know any language, and a new language is just a file of phrases.
 - The phrases live in JSON files in the i18next format (`apps/desktop/src/i18n/locales`), which translation platforms such as Weblate read without conversion. The plan asked for the `react-i18next` library; it was left out, because a small module of the app itself does the same without a new dependency.
 - A CI check (`pnpm lint`) fails when a phrase shows in the interface without a key, when a language has one key fewer than the others, or when Rust uses a message code without a phrase.
-- Known limits: the technical detail of some internal errors (a library's text, for example) stays in English inside the translated sentence. Weblate and LibreTranslate suggestions wait for the VPS step at the end of the plan. Note translation with the local model comes in the next version.
+- Known limits: the technical detail of some internal errors (a library's text, for example) stays in English inside the translated sentence. Weblate and LibreTranslate suggestions wait for the VPS step at the end of the plan. Note translation with the local model arrived in v0.6.1.
 
 **Fixes before merging** (PR review)
 

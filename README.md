@@ -100,7 +100,7 @@ recusa a edição e o servidor recusa a escrita.
 |---|---|
 | **Escrita** | Quarkdown com prévia ao vivo, editor por botões (sem decorar sintaxe), catálogo de 88 funções do motor, pastas, notas fixadas, busca por palavra e por sentido (modelo local, opcional), lixeira e resumo limpo de cada nota na lista. |
 | **Quadro infinito** | Formas, setas e texto em Rust/WASM; desfazer e refazer que respeitam mudanças vindas de outros aparelhos. |
-| **IA local** | Opcional e toda neste computador: perguntas às notas respondidas com citações que abrem a nota de origem (llama.cpp com Qwen3), e ditado e transcrição de áudio com o Whisper. Os modelos são baixados uma vez e conferidos por SHA-256. |
+| **IA local** | Opcional e toda neste computador: perguntas às notas respondidas com citações que abrem a nota de origem e tradução de notas que preserva a formatação (llama.cpp com Qwen3), e ditado e transcrição de áudio com o Whisper. Os modelos são baixados uma vez e conferidos por SHA-256. |
 | **Segurança** | Cofre SQLCipher, hierarquia de chaves com Argon2id e HKDF, frase de recuperação BIP39, senhas apagadas da memória (`zeroize`). |
 | **Sincronização** | Opcional, por WebSocket, com aparelhos vinculados por frase, lista e revogação de aparelhos e poda do histórico. |
 | **Compartilhamento** | Por nota, com papéis (leitor e editor), contatos com nome e verificação de impressão digital, troca de chave ao remover alguém. |
@@ -210,6 +210,18 @@ Um registro curto do que foi corrigido ou ajustado depois de cada versão, para
 quem precisa saber o que mudou sem ler os pull requests. Cada correção tem um
 teste que falha sem ela.
 
+### v0.6.1: tradução de notas no aparelho
+
+**Ajustes**
+
+- Fase 6 do plano, segunda parte: o botão **Traduzir nota** (o ícone de tradução na barra de cima de uma nota de texto) escreve a nota em português, inglês, espanhol ou chinês simplificado com o mesmo modelo Qwen3 de **Pergunte às notas**. Nenhum motor novo, nenhum download extra, e nada sai do computador.
+- A tradução entra como uma nota nova, na mesma pasta, e a última linha dela diz de qual nota veio. A original fica como estava.
+- A formatação do Quarkdown é preservada: títulos, listas, tarefas, citações e tabelas mantêm suas marcas, e fórmulas, código, chamadas de função (`.função {…}`) e endereços de links nem chegam ao modelo, então voltam exatamente como eram.
+- O app confere cada resposta do modelo antes de usar. Se uma linha voltar sem alguma parte protegida, ou com linhas a mais ou a menos, ele pede de novo, depois tenta linha por linha; a linha que ainda assim não vier certa fica no idioma original, e o aviso no fim diz quantas foram. Se nenhuma linha der certo, nenhuma nota nova é criada.
+- A janela mostra o andamento (parte 1 de 3, por exemplo) e tem o botão **Parar**. O modelo faz uma coisa por vez: enquanto traduz, uma pergunta espera, e vice-versa, com uma mensagem que diz o porquê.
+- A CI traduz uma nota com todo tipo de formatação usando o modelo real (Qwen3 1.7B) e confere que nada protegido mudou.
+- Limites conhecidos: notas de quadro infinito não são traduzidas, só as de texto. A ligação com a original é pelo nome, na última linha, porque o app ainda não tem links entre notas.
+
 ### v0.6.0: o app em quatro idiomas
 
 **Ajustes**
@@ -219,7 +231,7 @@ teste que falha sem ela.
 - As mensagens que vêm do núcleo em Rust (erros de senha, de sincronização, de modelo, de microfone) agora saem como códigos, e a janela as põe em palavras no idioma da interface. Assim o Rust não precisa conhecer idiomas, e um idioma novo é só um arquivo de frases.
 - As frases ficam em arquivos JSON no formato do i18next (`apps/desktop/src/i18n/locales`), que plataformas de tradução como o Weblate leem sem conversão. O plano pedia a biblioteca `react-i18next`; ficou de fora, porque um módulo pequeno do próprio app faz o mesmo sem dependência nova.
 - Uma checagem na CI (`pnpm lint`) falha se uma frase aparecer na interface sem chave, se um idioma tiver uma chave a menos que os outros ou se o Rust usar um código de mensagem sem frase.
-- Limites conhecidos: o detalhe técnico de alguns erros internos (o texto de uma biblioteca, por exemplo) continua em inglês dentro da frase traduzida. O Weblate e as sugestões do LibreTranslate ficam para a etapa da VPS, no fim do plano. A tradução de notas com o modelo local vem na próxima versão.
+- Limites conhecidos: o detalhe técnico de alguns erros internos (o texto de uma biblioteca, por exemplo) continua em inglês dentro da frase traduzida. O Weblate e as sugestões do LibreTranslate ficam para a etapa da VPS, no fim do plano. A tradução de notas com o modelo local chegou na v0.6.1.
 
 **Correções antes de mesclar** (revisão do PR)
 

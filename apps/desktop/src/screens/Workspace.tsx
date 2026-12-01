@@ -32,6 +32,7 @@ import { ChangePasswordDialog } from "../components/ChangePasswordDialog";
 import { SemanticDialog } from "../components/SemanticDialog";
 import { VoiceDialog } from "../components/VoiceDialog";
 import { AskDialog } from "../components/AskDialog";
+import { TranslateDialog } from "../components/TranslateDialog";
 
 const CanvasEditor = lazy(() =>
   import("../canvas/CanvasEditor").then((m) => ({ default: m.CanvasEditor })),
@@ -165,6 +166,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
     [notes, selected],
   );
   const [openNote, setOpenNote] = useState<NoteSummary | null>(null);
+  const [translating, setTranslating] = useState<NoteSummary | null>(null);
   useEffect(() => {
     if (selectedNote) setOpenNote(selectedNote);
   }, [selectedNote]);
@@ -252,6 +254,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         readOnly={!!readOnly[n.id]}
         onShare={canShare(n) ? () => setSharing(n) : undefined}
         onVoiceSetup={() => setVoiceOpen(true)}
+        onTranslate={() => setTranslating(n)}
       />
     );
 
@@ -443,6 +446,26 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         onOpenNote={(id) => {
           setPlace({ kind: "all" });
           setSelected(id);
+        }}
+      />
+      <TranslateDialog
+        note={translating}
+        onClose={() => setTranslating(null)}
+        onDone={(id, kept) => {
+          // The new note sits in the original's folder: stay where the list
+          // already shows that folder, else go to all notes to find it.
+          const folder = translating?.folder_id ?? null;
+          const shows =
+            place.kind === "all" ||
+            (place.kind === "folder" && place.id === folder) ||
+            (place.kind === "root" && folder === null);
+          setTranslating(null);
+          setNotice(kept > 0 ? t("translate:done_kept", { count: kept }) : t("translate:done"));
+          if (shows) void loadNotes().then(() => setSelected(id));
+          else {
+            setPlace({ kind: "all" });
+            setSelected(id);
+          }
         }}
       />
       <ChangePasswordDialog

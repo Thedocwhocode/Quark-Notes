@@ -24,6 +24,7 @@ pub mod llm;
 pub mod model;
 pub mod prompt;
 pub mod sidecar;
+pub mod translate;
 
 use std::ops::ControlFlow;
 

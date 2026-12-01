@@ -185,7 +185,18 @@ export type AskEvent =
   | { tipo: "fontes"; fontes: AskSource[] }
   | { tipo: "texto"; texto: string }
   /** A request to remember, already kept: `fato` is the fact alone. */
-  | { tipo: "lembrado"; fato: string };
+  | { tipo: "lembrado"; fato: string }
+  /** A note is being translated: `feito` of `total` pieces are done. */
+  | { tipo: "traduzindo"; feito: number; total: number };
+
+/**
+ * What noteTranslate returns: the new note and how many lines stayed in
+ * their own language. The text itself is read like any other note.
+ */
+export interface TranslateOutcome {
+  note_id: string;
+  kept: number;
+}
 
 /** Pushed from Rust while dictating. */
 export type VoiceEvent =

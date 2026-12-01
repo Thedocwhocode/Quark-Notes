@@ -102,7 +102,7 @@ rechaza la edición y el servidor rechaza la escritura.
 |---|---|
 | **Escritura** | Quarkdown con vista previa en vivo, editor con botones (sin memorizar sintaxis), catálogo de 88 funciones del motor, carpetas, notas fijadas, búsqueda, papelera y resumen limpio de cada nota en la lista. |
 | **Pizarra infinita** | Formas, flechas y texto en Rust/WASM; deshacer y rehacer que respetan los cambios que llegan de otros dispositivos. |
-| **IA local** | Opcional y toda en esta computadora: preguntas a tus notas respondidas con citas que abren la nota de origen (llama.cpp con Qwen3), y dictado y transcripción de audio con Whisper. Los modelos se descargan una vez y se comprueban por SHA-256. |
+| **IA local** | Opcional y toda en esta computadora: preguntas a tus notas respondidas con citas que abren la nota de origen y traducción de notas que conserva el formato (llama.cpp con Qwen3), y dictado y transcripción de audio con Whisper. Los modelos se descargan una vez y se comprueban por SHA-256. |
 | **Seguridad** | Bóveda SQLCipher, jerarquía de claves con Argon2id y HKDF, frase de recuperación BIP39, contraseñas borradas de la memoria (`zeroize`). |
 | **Sincronización** | Opcional, por WebSocket, con dispositivos vinculados mediante frase, lista y revocación de dispositivos y poda del historial. |
 | **Uso compartido** | Por nota, con roles (lector y editor), contactos con nombre y verificación de huella digital, cambio de clave al quitar a alguien. |
@@ -212,6 +212,18 @@ Un registro breve de lo que se corrigió o ajustó después de cada versión, pa
 quien necesita saber qué cambió sin leer los pull requests. Cada corrección tiene una
 prueba que falla sin ella.
 
+### v0.6.1: traducción de notas en el dispositivo
+
+**Ajustes**
+
+- Fase 6 del plan, segunda parte: el botón **Traducir nota** (el icono de traducción en la barra superior de una nota de texto) escribe la nota en portugués, inglés, español o chino simplificado con el mismo modelo Qwen3 de **Pregunta a tus notas**. Ningún motor nuevo, ninguna descarga extra, y nada sale de la computadora.
+- La traducción entra como una nota nueva, en la misma carpeta, y su última línea dice de qué nota viene. La original queda como estaba.
+- Se conserva el formato de Quarkdown: títulos, listas, tareas, citas y tablas mantienen sus marcas, y las fórmulas, el código, las llamadas a funciones (`.función {…}`) y las direcciones de los enlaces ni llegan al modelo, así que vuelven exactamente como eran.
+- La app revisa cada respuesta del modelo antes de usarla. Si una línea vuelve sin alguna parte protegida, o con líneas de más o de menos, lo pide de nuevo y luego línea por línea; la línea que aun así no vuelva bien queda en el idioma original, y el aviso final dice cuántas fueron. Si ninguna línea sale bien, no se crea ninguna nota nueva.
+- La ventana muestra el avance (parte 1 de 3, por ejemplo) y tiene el botón **Detener**. El modelo hace una cosa a la vez: mientras traduce, una pregunta espera, y al revés, con un mensaje que dice por qué.
+- La CI traduce una nota con todo tipo de formato usando el modelo real (Qwen3 1.7B) y comprueba que nada protegido cambió.
+- Límites conocidos: las notas de lienzo infinito no se traducen, solo las de texto. El vínculo con la original es por el nombre, en la última línea, porque la app todavía no tiene enlaces entre notas.
+
 ### v0.6.0: la app en cuatro idiomas
 
 **Ajustes**
@@ -221,7 +233,7 @@ prueba que falla sin ella.
 - Los mensajes que vienen del núcleo en Rust (errores de contraseña, de sincronización, de modelo y de micrófono) ahora salen como códigos, y la ventana los pone en palabras en el idioma de la interfaz. Así Rust no necesita conocer idiomas, y un idioma nuevo es solo un archivo de frases.
 - Las frases viven en archivos JSON en el formato de i18next (`apps/desktop/src/i18n/locales`), que plataformas de traducción como Weblate leen sin conversión. El plan pedía la biblioteca `react-i18next`; quedó fuera, porque un módulo pequeño de la propia app hace lo mismo sin una dependencia nueva.
 - Una verificación en la CI (`pnpm lint`) falla si una frase aparece en la interfaz sin clave, si un idioma tiene una clave menos que los otros o si Rust usa un código de mensaje sin frase.
-- Límites conocidos: el detalle técnico de algunos errores internos (el texto de una biblioteca, por ejemplo) sigue en inglés dentro de la frase traducida. Weblate y las sugerencias de LibreTranslate quedan para la etapa de la VPS, al final del plan. La traducción de notas con el modelo local llega en la próxima versión.
+- Límites conocidos: el detalle técnico de algunos errores internos (el texto de una biblioteca, por ejemplo) sigue en inglés dentro de la frase traducida. Weblate y las sugerencias de LibreTranslate quedan para la etapa de la VPS, al final del plan. La traducción de notas con el modelo local llegó en la v0.6.1.
 
 **Correcciones antes de fusionar** (revisión del PR)
 

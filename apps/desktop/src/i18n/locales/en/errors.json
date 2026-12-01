@@ -87,5 +87,10 @@
   "sync_needed_to_share": "Turn on sync and connect to the server to share.",
   "link_phrase_unknown": "The server doesn't know these words. Open Quark Notes on the other device with sync on and try again.",
   "locale_save_failed": "Couldn't save the chosen language: {{detail}}",
-  "download_interrupted": "a connection or disk problem ({{detail}})"
+  "download_interrupted": "a connection or disk problem ({{detail}})",
+  "model_busy_translating": "The model is translating a note. Wait for it to finish or stop the translation.",
+  "model_busy_answering": "The model is answering a question. Wait for it to finish or stop the answer.",
+  "translate_only_text": "Only text notes can be translated.",
+  "translate_nothing": "This note has no text to translate.",
+  "translate_failed": "The model could not translate this note without breaking its formatting. No new note was made."
 }
