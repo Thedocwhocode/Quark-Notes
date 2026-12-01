@@ -232,6 +232,7 @@ teste que falha sem ela.
 - O leitor recusa, com a linha do problema quando há uma, texto que não é fluxograma, linha que ele não entende, rótulo comprido demais e diagrama grande demais para ler (mais de 60 caixas ou 120 setas).
 - Uma nota longa é lida só no começo (6 000 caracteres), e o aviso no fim diz isso.
 - O modelo continua fazendo uma coisa por vez: enquanto desenha, uma pergunta ou uma tradução é recusada com o motivo, e o contrário também. **Parar** interrompe o esboço, e sair do quadro no meio também para.
+- Antes do envio, uma revisão local corrigiu oito pontos: uma seta que volta para trás (como o "não" do exemplo) ou que pula linhas agora contorna as caixas pelo lado, em vez de cruzar outra caixa ou deitar sobre a seta de ida; `--texto-->` sem espaços é lido como rótulo; texto colado dentro de uma cerca ```mermaid ou com um bloco `---` de configurações em cima é aceito; caixa com rótulo vazio mostra o próprio nome; um `end` sobrando é apontado como erro; **Parar** apertado logo depois de **Desenhar**, ou quando o modelo já tinha terminado, não põe mais o diagrama no quadro; o quadro ocupado com outra edição diz isso e guarda o texto; e o modelo tem o dobro de espaço para responder, para um fluxograma maior não sair cortado.
 - Limites conhecidos: só fluxogramas, não os outros tipos do Mermaid (sequência, classes, gráficos); molduras de subgrafo e estilos são ignorados; a arrumação é em camadas, na direção que o texto pede.
 
 ### v0.6.3: correções da revisão da tradução

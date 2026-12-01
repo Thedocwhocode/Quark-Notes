@@ -26,5 +26,6 @@
   "diagram_too_many_nodes": "方框太多，图表难以阅读。",
   "diagram_too_many_edges": "箭头太多，图表难以阅读。",
   "diagram_label_too_long": "某个方框或箭头的文字太长。",
+  "diagram_busy": "画板正在进行另一项编辑；完成后再试一次。",
   "diagram_unknown": "无法读取这个图表。"
 }

@@ -26,5 +26,6 @@
   "diagram_too_many_nodes": "too many boxes for a readable diagram.",
   "diagram_too_many_edges": "too many arrows for a readable diagram.",
   "diagram_label_too_long": "the text of a box or arrow is too long.",
+  "diagram_busy": "the board is busy with another edit; finish it and try again.",
   "diagram_unknown": "this diagram could not be read."
 }

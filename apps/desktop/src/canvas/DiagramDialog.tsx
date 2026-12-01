@@ -26,6 +26,7 @@ export function problemText(t: I18n["t"], code: string, line: number | null): st
     "diagram_too_many_nodes",
     "diagram_too_many_edges",
     "diagram_label_too_long",
+    "diagram_busy",
   ];
   const what = known.includes(code) ? t(`diagram:${code}`) : t("diagram:diagram_unknown");
   return line == null ? what : t("diagram:at_line", { line, what });
@@ -64,7 +65,13 @@ export function DiagramDialog({
   const busy = useRef(false);
   // The tag of the sketch running here: a stop reaches that one only.
   const job = useRef(0);
-  const stop = () => void api.askCancel(job.current).catch(() => undefined);
+  // Set by "Parar": whatever the sketch brings back after that is dropped,
+  // even if it was already on its way, so nothing lands after a stop.
+  const stopped = useRef(false);
+  const stop = () => {
+    stopped.current = true;
+    void api.askCancel(job.current).catch(() => undefined);
+  };
 
   useEffect(() => {
     mounted.current = true;
@@ -131,12 +138,13 @@ export function DiagramDialog({
     const mine = opening.current;
     const current = () => mounted.current && mine === opening.current;
     busy.current = true;
+    stopped.current = false;
     job.current = nextJob();
     setRunning(true);
     setError(null);
     try {
       const out = await api.noteDiagram(picked, job.current);
-      if (!current()) return;
+      if (!current() || stopped.current) return;
       if (!place(out.mermaid, out.cut)) {
         // Shown as text, so it can be fixed by hand and tried again.
         setSource(out.mermaid);

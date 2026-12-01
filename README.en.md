@@ -234,6 +234,7 @@ test that fails without it.
 - The reader turns down, with the line of the problem when there is one, text that is not a flowchart, a line it cannot read, a label that is too long and a diagram too big to read (more than 60 boxes or 120 arrows).
 - Only the start of a long note is read (6,000 characters), and the notice at the end says so.
 - The model still does one thing at a time: while it draws, a question or a translation is turned down with the reason, and the other way round. **Stop** interrupts the sketch, and leaving the canvas midway stops it too.
+- Before sending, a local review fixed eight points: an arrow that goes back (like the example's "no") or skips rows now goes around the boxes on the side, instead of crossing another box or lying on top of the forward arrow; `--text-->` with no spaces is read as a label; pasted text inside a ```mermaid fence or with a `---` settings block on top is accepted; a box with an empty label shows its own name; a stray `end` is pointed out as an error; **Stop** pressed right after **Draw**, or when the model had already finished, no longer puts the diagram on the board; a board busy with another edit says so and keeps the text; and the model gets twice the room to answer, so a larger flowchart is not cut off.
 - Known limits: flowcharts only, not the other Mermaid types (sequence, class, charts); subgraph frames and styles are ignored; the layout is in layers, in the direction the text asks for.
 
 ### v0.6.3: fixes from the translation review

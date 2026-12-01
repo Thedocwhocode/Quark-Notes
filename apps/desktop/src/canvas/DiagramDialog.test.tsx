@@ -122,6 +122,26 @@ describe("diagram dialog", () => {
     expect(await screen.findByShadowText(/não conseguiu desenhar um fluxograma válido/)).toBeTruthy();
   });
 
+  it("puts nothing on the board when the diagram arrives after Parar", async () => {
+    let finish: (o: DiagramOutcome) => void = () => {};
+    const noteDiagram = vi.fn(() => new Promise<DiagramOutcome>((r) => (finish = r)));
+    const { insert, onDone } = show(noteDiagram);
+    fireEvent.click(await drawButton());
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Parar" }));
+    // The model had already finished: its answer still comes back Ok.
+    await act(async () => finish({ mermaid: FLOW, cut: false }));
+    expect(insert).not.toHaveBeenCalled();
+    expect(onDone).not.toHaveBeenCalled();
+    // A new sketch after that is placed as usual.
+    fireEvent.click(await drawButton());
+    await act(async () => finish({ mermaid: FLOW, cut: false }));
+    expect(insert).toHaveBeenCalledWith(FLOW);
+  });
+
+  it("names a busy board in the window's words", () => {
+    expect(problemText(t, "diagram_busy", null)).toMatch(/ocupado/);
+  });
+
   it("stops a sketch when it leaves the screen, and puts nothing on the board after", async () => {
     let finish: (o: DiagramOutcome) => void = () => {};
     const noteDiagram = vi.fn(() => new Promise<DiagramOutcome>((r) => (finish = r)));

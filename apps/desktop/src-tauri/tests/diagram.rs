@@ -220,3 +220,28 @@ fn a_stop_tagged_for_another_job_leaves_the_diagram_running() {
     go.send(()).unwrap();
     assert_eq!(job.join().unwrap().unwrap_err().code, "question_cancelled");
 }
+
+#[test]
+fn a_stop_pressed_before_the_diagram_got_the_model_still_stops_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    let n = b.create_note(None, "doc").unwrap();
+    b.set_note_text(&n.id, "Consulta\nVoltar em março").unwrap();
+    let llm = ScriptedLlm::new(FLOW);
+    let seen = Arc::clone(&llm.seen);
+    b.use_llm(Arc::new(llm));
+
+    // "Parar" right after "Desenhar": the stop arrives first.
+    b.ask_cancel_job(5);
+    assert_eq!(
+        b.note_diagram_as(&n.id, Some(5)).unwrap_err().code,
+        "question_cancelled"
+    );
+    assert!(seen.lock().unwrap().is_none(), "the model was asked anyway");
+
+    // The stop is used up: the next diagram runs, and so does one after a
+    // stop that named another job.
+    assert_eq!(b.note_diagram_as(&n.id, Some(6)).unwrap().mermaid, FLOW);
+    b.ask_cancel_job(41);
+    assert_eq!(b.note_diagram_as(&n.id, Some(42)).unwrap().mermaid, FLOW);
+}

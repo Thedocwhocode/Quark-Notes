@@ -21,6 +21,10 @@ pub const NOTE_CHARS: usize = 6000;
 /// The longest reply kept: well past what a dozen nodes need, so a reply
 /// that runs on is cut instead of growing without end.
 const REPLY_CHARS: usize = 8000;
+/// Room the model gets for its reply, in tokens: twice an answer's, since
+/// a flowchart cut off midway is rejected whole, and labels in some
+/// scripts take several tokens a character.
+pub const REPLY_TOKENS: u64 = 1024;
 
 const SYSTEM: &str =
     "You turn a note into a Mermaid flowchart that shows its main ideas and how they connect.
@@ -146,7 +150,8 @@ pub fn draw(
 fn ask(llm: &dyn Llm, user: &str, keep_going: &dyn Fn() -> bool) -> Result<String> {
     let mut reply = String::new();
     let mut full = false;
-    let outcome = llm.complete(
+    let outcome = llm.complete_long(
+        REPLY_TOKENS,
         SYSTEM,
         user,
         &mut |piece| {
@@ -180,6 +185,7 @@ mod tests {
     struct Replies {
         left: Mutex<Vec<String>>,
         asked: Mutex<Vec<String>>,
+        budgets: Mutex<Vec<u64>>,
     }
 
     impl Replies {
@@ -189,6 +195,7 @@ mod tests {
             Self {
                 left: Mutex::new(left),
                 asked: Mutex::new(Vec::new()),
+                budgets: Mutex::new(Vec::new()),
             }
         }
     }
@@ -210,6 +217,18 @@ mod tests {
                 return Err(AskError::Cancelled);
             }
             Ok(())
+        }
+
+        fn complete_long(
+            &self,
+            max_tokens: u64,
+            system: &str,
+            user: &str,
+            sink: &mut dyn FnMut(&str) -> ControlFlow<()>,
+            keep_going: &dyn Fn() -> bool,
+        ) -> Result<()> {
+            self.budgets.lock().unwrap().push(max_tokens);
+            self.complete(system, user, sink, keep_going)
         }
     }
 
@@ -269,6 +288,8 @@ mod tests {
         assert!(matches!(got, Drawing::Done { .. }));
         let asked = llm.asked.lock().unwrap();
         assert_eq!(asked.len(), 2);
+        // Both tries get the longer budget, not an answer's.
+        assert_eq!(*llm.budgets.lock().unwrap(), [REPLY_TOKENS, REPLY_TOKENS]);
         assert!(asked[1].contains("rejected: it is not a flowchart"));
         assert!(asked[1].contains("sequenceDiagram"));
     }

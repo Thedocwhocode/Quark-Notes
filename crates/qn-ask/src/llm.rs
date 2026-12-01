@@ -22,6 +22,22 @@ pub trait Llm: Send + Sync {
         sink: &mut dyn FnMut(&str) -> ControlFlow<()>,
         keep_going: &dyn Fn() -> bool,
     ) -> Result<()>;
+
+    /// [`Llm::complete`] with room for a longer reply than an answer
+    /// needs, up to about `max_tokens` tokens: a diagram is a few dozen
+    /// short lines, and cut short it is no diagram at all. A model with
+    /// no such limit of its own ignores it.
+    fn complete_long(
+        &self,
+        max_tokens: u64,
+        system: &str,
+        user: &str,
+        sink: &mut dyn FnMut(&str) -> ControlFlow<()>,
+        keep_going: &dyn Fn() -> bool,
+    ) -> Result<()> {
+        let _ = max_tokens;
+        self.complete(system, user, sink, keep_going)
+    }
 }
 
 /// A scripted model for tests: always answers `reply`, in small pieces.
@@ -173,10 +189,21 @@ mod rig {
             sink: &mut dyn FnMut(&str) -> ControlFlow<()>,
             keep_going: &dyn Fn() -> bool,
         ) -> Result<()> {
+            self.complete_long(MAX_TOKENS, system, user, sink, keep_going)
+        }
+
+        fn complete_long(
+            &self,
+            max_tokens: u64,
+            system: &str,
+            user: &str,
+            sink: &mut dyn FnMut(&str) -> ControlFlow<()>,
+            keep_going: &dyn Fn() -> bool,
+        ) -> Result<()> {
             let req = CompletionRequest::new(user.to_owned())
                 .preamble(system.to_owned())
                 .temperature(TEMPERATURE)
-                .max_tokens(MAX_TOKENS);
+                .max_tokens(max_tokens);
             if !keep_going() {
                 return Err(AskError::Cancelled);
             }
@@ -411,6 +438,39 @@ mod tests {
         let req = heard.join().unwrap();
         assert!(req.starts_with("POST /v1/chat/completions"), "{req}");
         assert!(req.contains("Bearer senha"), "{req}");
+    }
+
+    /// A longer reply asks the server for more room than an answer gets.
+    #[cfg(all(feature = "llm", unix))]
+    #[test]
+    fn a_long_reply_asks_for_its_own_token_budget() {
+        use std::io::{Read, Write};
+        use std::os::unix::net::UnixListener;
+        let dir = tempfile::tempdir().unwrap();
+        let sock = dir.path().join("s.sock");
+        let l = UnixListener::bind(&sock).unwrap();
+        let heard = std::thread::spawn(move || {
+            let (mut c, _) = l.accept().unwrap();
+            c.set_read_timeout(Some(std::time::Duration::from_secs(5)))
+                .unwrap();
+            let mut got = Vec::new();
+            let mut buf = vec![0u8; 64 * 1024];
+            // Head and body may come in separate reads.
+            while !String::from_utf8_lossy(&got).contains("max_tokens") {
+                match c.read(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => got.extend_from_slice(&buf[..n]),
+                }
+            }
+            let _ = c.write_all(b"HTTP/1.1 500 X\r\nContent-Length: 0\r\n\r\n");
+            String::from_utf8_lossy(&got).into_owned()
+        });
+        let check = crate::sidecar::PeerCheck::only(std::process::id());
+        let llm = super::RigLlm::connect(&sock, "senha", check).unwrap();
+        let _ = llm.complete_long(1024, "s", "u", &mut |_| ControlFlow::Continue(()), &|| true);
+        let req = heard.join().unwrap();
+        let compact: String = req.chars().filter(|c| !c.is_whitespace()).collect();
+        assert!(compact.contains("\"max_tokens\":1024"), "{req}");
     }
 
     /// Stop ends the connection at once: the server, in the middle of an

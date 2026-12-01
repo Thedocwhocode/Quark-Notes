@@ -1461,8 +1461,10 @@ impl Editor {
     /// drag or a text edit is under way, which the diagram would cut into.
     pub fn insert_mermaid(&mut self, src: &str) -> Result<usize, crate::mermaid::Problem> {
         let diagram = crate::mermaid::parse(src)?;
+        // Mid-gesture or mid-typing nothing is added, and the caller is
+        // told so: the text stays where it is, ready for another try.
         if !matches!(self.gesture, Gesture::None) || self.editing.is_some() {
-            return Ok(0);
+            return Err(crate::mermaid::Problem::Busy);
         }
         // Ids drawn first: the layout borrows the measure, not the editor.
         let wanted = 4 * (diagram.nodes.len() + diagram.edges.len());
@@ -2464,6 +2466,20 @@ mod tests {
         assert_eq!(o.boxes[0].handles.len(), 9);
         ed.set_tool(Tool::Rectangle);
         assert!(ed.overlay().boxes.is_empty());
+    }
+
+    #[test]
+    fn a_mermaid_diagram_while_text_is_being_typed_is_refused_not_lost() {
+        let mut ed = Editor::new(12);
+        let id = rect(&mut ed, (0.0, 0.0), (50.0, 50.0));
+        ed.begin_text_edit(&id);
+        ed.take_changes();
+        assert_eq!(
+            ed.insert_mermaid("flowchart TD\nA --> B"),
+            Err(crate::mermaid::Problem::Busy)
+        );
+        assert_eq!(ed.elements().len(), 1);
+        assert!(ed.take_changes().is_empty());
     }
 
     #[test]

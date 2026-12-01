@@ -805,6 +805,23 @@ fn a_stop_that_comes_after_the_last_reply_but_before_the_save_makes_no_note() {
 }
 
 #[test]
+fn a_stop_pressed_before_the_translation_got_the_model_still_stops_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    b.use_llm(Arc::new(Capitals));
+    let n = b.create_note(None, "doc").unwrap();
+    b.set_note_text(&n.id, "Consulta em março").unwrap();
+    let before = b.notes(None).unwrap().len();
+    b.ask_cancel_job(3);
+    assert_eq!(
+        b.note_translate_as(&n.id, "en", Some(3)).unwrap_err().code,
+        "question_cancelled"
+    );
+    assert_eq!(b.notes(None).unwrap().len(), before);
+    assert!(b.note_translate_as(&n.id, "en", Some(4)).is_ok());
+}
+
+#[test]
 fn a_stop_for_one_translation_reaches_no_other_job() {
     let tmp = tempfile::tempdir().unwrap();
     let b = backend(tmp.path());

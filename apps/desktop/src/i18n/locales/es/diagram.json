@@ -26,5 +26,6 @@
   "diagram_too_many_nodes": "demasiadas cajas para un diagrama legible.",
   "diagram_too_many_edges": "demasiadas flechas para un diagrama legible.",
   "diagram_label_too_long": "el texto de una caja o flecha es demasiado largo.",
+  "diagram_busy": "el tablero está ocupado con otra edición; termínala e inténtalo de nuevo.",
   "diagram_unknown": "no se pudo leer este diagrama."
 }

@@ -104,6 +104,10 @@ pub struct AskState {
     /// sends for that one never reaches a later job: a question started
     /// just after it ended, before the window heard.
     tag: Option<u64>,
+    /// A stop that arrived for a tagged job before that job took the
+    /// model (Stop pressed right after the button that started it). The
+    /// job, when it comes, ends at once instead of running to the end.
+    early_stop: Option<(u64, Instant)>,
     last_used: Option<Instant>,
     error: Option<Msg>,
     /// A model set aside by a removal cut short could not be put back (or
@@ -249,7 +253,22 @@ fn merge_passages(first: Vec<Passage>, second: Vec<Passage>, max: usize) -> Vec<
     out
 }
 
+/// How long a stop that came before its job is kept. The job it names
+/// arrives within a moment or not at all, and the window's tags start over
+/// when it reloads, so an old stop must not wait for a new job by chance.
+const EARLY_STOP: Duration = Duration::from_secs(5);
+
 impl AskState {
+    /// Whether the window stopped the job `tag` before it got here. Any
+    /// stop kept is used up by the next translation or diagram that comes
+    /// in, its own or not.
+    fn stopped_before_start(&mut self, tag: Option<u64>) -> bool {
+        match (self.early_stop.take(), tag) {
+            (Some((job, at)), Some(tag)) => job == tag && at.elapsed() < EARLY_STOP,
+            _ => false,
+        }
+    }
+
     /// Lets the server go now: its process is killed here, not when the
     /// last answer still holding the engine lets go of it, and a start
     /// under way is thrown away (its `generation` no longer matches). Like
@@ -1164,11 +1183,15 @@ impl Backend {
     /// Stops the translation or diagram the window tagged `job`, and
     /// nothing else: once it has ended, the model may already hold another.
     pub fn ask_cancel_job(&self, job: u64) {
-        let st = self.ask_state();
+        let mut st = self.ask_state();
         if st.tag == Some(job)
             && let Some(flag) = &st.asking
         {
             flag.store(true, Ordering::Relaxed);
+        } else {
+            // Not running (yet): kept for a moment, in case the job is
+            // still on its way in.
+            st.early_stop = Some((job, Instant::now()));
         }
     }
 }
@@ -1211,6 +1234,9 @@ impl Backend {
                 return Err(crate::backend::locked());
             }
             let mut st = self.ask_state();
+            if st.stopped_before_start(tag) {
+                return Err(Msg::new("question_cancelled"));
+            }
             if st.asking.is_some() {
                 return Err(st.work.busy(Job::Translating));
             }
@@ -1366,6 +1392,9 @@ impl Backend {
                 return Err(crate::backend::locked());
             }
             let mut st = self.ask_state();
+            if st.stopped_before_start(tag) {
+                return Err(Msg::new("question_cancelled"));
+            }
             if st.asking.is_some() {
                 return Err(st.work.busy(Job::Drawing));
             }

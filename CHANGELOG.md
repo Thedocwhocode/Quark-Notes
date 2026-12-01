@@ -18,6 +18,14 @@ do README.
 - `DiagramDialog` (botão **Diagrama** na barra do quadro), espaço de frases `diagram` e frases novas em `canvas` e `errors` nos quatro idiomas, `api.noteDiagram`, ícone `account_tree`.
 - Testes: `tests/diagram.rs` (nota vira fluxograma sem gravar nada, duas recusas, recusas antes do modelo, ocupado nos dois sentidos, Parar), testes de `mermaid.rs`, `editor.rs` e `diagram.rs`, `DiagramDialog.test.tsx` e o caminho colado em `CanvasEditor.test.tsx`.
 
+### Corrigido (revisão local antes do envio)
+
+- `mermaid::layout`: `place` devolve também as faixas de cada camada (`Frame`, `Row`), e `Router::route` traça as setas. Só a seta para a camada seguinte é reta (e só a primeira entre um par de caixas); seta para trás, que pula camadas ou repete um par sai pela faixa vazia ao lado da caixa, corre por uma pista além da caixa mais larga das camadas do meio (pistas reaproveitadas quando os trechos não se cruzam) e entra pela faixa ao lado do alvo. Antes, `A→B` e `B→A` ficavam uma sobre a outra e uma volta `C→A` cruzava `B` e seu rótulo, inclusive no exemplo dado ao modelo. O rótulo da seta fica no meio do trecho mais longo (`arrow_mid`). Teste de propriedade: nenhuma seta cruza uma caixa que não é ponta sua, nenhuma fica sobre outra, nenhum rótulo cai dentro de caixa, em TD, LR, BT e RL.
+- `mermaid::parse`: `--texto-->` e `==texto==>` sem espaços viram rótulo (`label_run`), em vez de criar uma caixa `opcional` ou recusar `A--sim-->B`; uma cerca ```` ```mermaid ```` e um bloco `---` de configurações no começo são pulados com os números de linha mantidos; rótulo vazio (`A[""]`) volta a ser o id; um `end` sem subgrafo aberto é erro de sintaxe; `split_statements` não deixa a profundidade ficar negativa no `]` da forma `>`, então `A>flag] --> B[a;b]` é lido.
+- `Editor::insert_mermaid` devolve `Problem::Busy` (`diagram_busy`, frase nova nos quatro idiomas) no meio de um gesto ou de um texto sendo digitado, em vez de `Ok(0)`, que fechava a janela e jogava fora o Mermaid do modelo.
+- **Parar**: `DiagramDialog` guarda que foi apertado e não põe no quadro um diagrama que chega depois; `AskState::early_stop` guarda por 5 s um `ask_cancel_job` que chegou antes de a tradução ou o diagrama com aquela marca tomar o modelo, e o trabalho termina como cancelado sem chamar o modelo.
+- `Llm::complete_long(max_tokens, …)` (padrão chama `complete`; `RigLlm` manda o limite ao servidor) e `diagram::REPLY_TOKENS = 1024`: o esboço tinha os 512 tokens de uma resposta, e um fluxograma maior era cortado no meio e recusado duas vezes.
+
 ## [v0.6.3] - 2026-12-01
 
 ### Corrigido

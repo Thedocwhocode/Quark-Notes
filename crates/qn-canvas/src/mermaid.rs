@@ -12,7 +12,7 @@
 //! not know is refused with the line it stopped at, never guessed at, so a
 //! model's answer either becomes the diagram it describes or is sent back.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 use crate::geom::{Pt, Rect, pt};
@@ -99,6 +99,9 @@ pub enum Problem {
     LabelTooLong {
         line: usize,
     },
+    /// The board is in the middle of something (a drag, a text being
+    /// typed), so nothing was added. The text is fine; try again.
+    Busy,
 }
 
 impl Problem {
@@ -112,6 +115,7 @@ impl Problem {
             Problem::TooManyNodes => "diagram_too_many_nodes",
             Problem::TooManyEdges => "diagram_too_many_edges",
             Problem::LabelTooLong { .. } => "diagram_label_too_long",
+            Problem::Busy => "diagram_busy",
         }
     }
 
@@ -145,6 +149,7 @@ impl fmt::Display for Problem {
                     "a label on line {line} is longer than {MAX_LABEL} characters"
                 )
             }
+            Problem::Busy => write!(f, "the board is busy"),
         }
     }
 }
@@ -198,12 +203,36 @@ pub fn parse(src: &str) -> Result<Diagram, Problem> {
     let mut direction = Direction::Down;
     let mut header_seen = false;
     let mut subgraphs = 0usize;
+    // Text copied from a page often comes in a ```mermaid fence, or with a
+    // `---` block of settings on top. Both are passed over, and lines keep
+    // their numbers.
+    let mut before_first = true;
+    let mut fenced = false;
+    let mut settings = false;
     for (n, raw) in src.lines().enumerate() {
         let line = n + 1;
         let trimmed = raw.trim();
+        if settings {
+            settings = trimmed != "---";
+            continue;
+        }
         if trimmed.is_empty() || trimmed.starts_with("%%") {
             continue;
         }
+        if trimmed.starts_with("```") {
+            if before_first && !fenced {
+                fenced = true;
+                continue;
+            }
+            if fenced && trimmed == "```" {
+                break;
+            }
+        }
+        if before_first && trimmed == "---" {
+            settings = true;
+            continue;
+        }
+        before_first = false;
         for stmt in split_statements(trimmed) {
             let stmt = stmt.trim();
             if stmt.is_empty() {
@@ -222,7 +251,11 @@ pub fn parse(src: &str) -> Result<Diagram, Problem> {
                 subgraphs += 1;
                 continue;
             }
-            if word == "end" && subgraphs > 0 {
+            if word == "end" {
+                // One `end` too many closes nothing: a mistake, not a box.
+                if subgraphs == 0 {
+                    return Err(syntax(line, stmt));
+                }
                 subgraphs -= 1;
                 continue;
             }
@@ -282,7 +315,8 @@ fn split_statements(line: &str) -> Vec<&str> {
         match c {
             '"' => quoted = !quoted,
             '[' | '(' | '{' if !quoted => depth += 1,
-            ']' | ')' | '}' if !quoted => depth -= 1,
+            // Never below zero: `A>flag]` closes a bracket it never opened.
+            ']' | ')' | '}' if !quoted => depth = (depth - 1).max(0),
             // `-->|a; b|`: a label between bars keeps its semicolon.
             '|' if !quoted && depth <= 0 => piped = !piped,
             ';' if !quoted && !piped && depth <= 0 => {
@@ -459,9 +493,14 @@ impl Parser {
                 self.nodes.len() - 1
             }
         };
-        // As in Mermaid, the last definition of a box wins.
+        // As in Mermaid, the last definition of a box wins. An empty label
+        // would leave a box with nothing in it: the id stands in.
         if let Some((label, shape)) = shape {
-            self.nodes[at].label = label;
+            self.nodes[at].label = if label.is_empty() {
+                self.nodes[at].id.clone()
+            } else {
+                label
+            };
             self.nodes[at].shape = shape;
         }
         Ok(at)
@@ -551,6 +590,10 @@ impl Parser {
                     let t = s.until("--").ok_or_else(|| s.fail())?;
                     s.count('-');
                     (Line::Solid, Some(t))
+                } else if let Some(t) = (n == 2).then(|| label_run(s, "--")).flatten() {
+                    // `--text-->`: the same, written without spaces.
+                    s.count('-');
+                    (Line::Solid, Some(t))
                 } else if n >= 3 || (n == 2 && matches!(s.peek(), Some('>' | 'o' | 'x'))) {
                     (Line::Solid, None)
                 } else {
@@ -562,6 +605,9 @@ impl Parser {
                 let n = s.count('=');
                 if n == 2 && s.peek().is_some_and(char::is_whitespace) {
                     let t = s.until("==").ok_or_else(|| s.fail())?;
+                    s.count('=');
+                    (Line::Thick, Some(t))
+                } else if let Some(t) = (n == 2).then(|| label_run(s, "==")).flatten() {
                     s.count('=');
                     (Line::Thick, Some(t))
                 } else if n >= 3 || (n == 2 && matches!(s.peek(), Some('>' | 'o' | 'x'))) {
@@ -615,6 +661,18 @@ impl Scan<'_> {
             .enumerate()
             .all(|(j, ch)| self.at(k + j) == Some(ch))
     }
+}
+
+/// After `--` (or `==`) with no space: a label running up to the next
+/// `--`, as in `--text-->`. Not when what follows is an end mark (`-->`,
+/// `--o B`, `--x B`), and not when no second `--` comes.
+fn label_run(s: &mut Scan<'_>, close: &str) -> Option<String> {
+    let c = s.peek()?;
+    let end_mark = c == '>' || (matches!(c, 'o' | 'x') && !s.at(1).is_some_and(is_id_char));
+    if end_mark || c.is_whitespace() || c == '|' {
+        return None;
+    }
+    s.until(close)
 }
 
 fn head_of(c: char) -> Arrowhead {
@@ -693,13 +751,23 @@ pub fn layout(
         .collect();
     let rank = ranks(n, &d.edges);
     let layers = order(n, &d.edges, &rank);
-    let centers = place(d.direction, &layers, &sizes);
+    let (centers, frame) = place(d.direction, &layers, &sizes);
 
     let mut arrows = Vec::new();
     let mut edge_labels = Vec::new();
+    let mut router = Router {
+        d,
+        rank: &rank,
+        centers: &centers,
+        sizes: &sizes,
+        frame: &frame,
+        straight: HashSet::new(),
+        lanes: Vec::new(),
+    };
     for e in &d.edges {
         let (gid, _) = ids();
-        let mut arrow = arrow_element(d, e, &centers, &sizes, style, ids);
+        let points = router.route(e);
+        let mut arrow = arrow_element(&points, e, style, ids);
         if let Some(label) = &e.label {
             let mut t = text_element(label, style, style.font_size * 0.8, measure, ids);
             let mid = arrow_mid(&arrow);
@@ -902,35 +970,105 @@ fn order(n: usize, edges: &[Edge], rank: &[usize]) -> Vec<Vec<usize>> {
     layers
 }
 
-/// The centre of each box.
-fn place(dir: Direction, layers: &[Vec<usize>], sizes: &[Pt]) -> Vec<Pt> {
-    let across = matches!(dir, Direction::Right | Direction::Left);
+/// One row of boxes, measured along the flow: where it starts, how deep it
+/// is, and how far its widest box reaches to either side of the middle.
+#[derive(Clone, Copy, Debug)]
+struct Row {
+    start: f64,
+    depth: f64,
+    half: f64,
+}
+
+/// The diagram's own axes: `a` runs the way it flows (always growing
+/// toward later rows), `b` across a row. Routes are worked out in these
+/// and turned into page coordinates only at the end.
+struct Frame {
+    dir: Direction,
+    rows: Vec<Row>,
+}
+
+impl Frame {
+    fn across(&self) -> bool {
+        matches!(self.dir, Direction::Right | Direction::Left)
+    }
+
+    fn flipped(&self) -> bool {
+        matches!(self.dir, Direction::Up | Direction::Left)
+    }
+
+    fn page_at(&self, a: f64, b: f64) -> Pt {
+        let a = if self.flipped() { -a } else { a };
+        if self.across() { pt(a, b) } else { pt(b, a) }
+    }
+
+    fn flow_of(&self, p: Pt) -> (f64, f64) {
+        let (a, b) = if self.across() {
+            (p.x, p.y)
+        } else {
+            (p.y, p.x)
+        };
+        (if self.flipped() { -a } else { a }, b)
+    }
+
+    fn along(&self, s: Pt) -> f64 {
+        if self.across() { s.x } else { s.y }
+    }
+
+    /// Middle of the empty band just before row `r`.
+    fn gap_before(&self, r: usize) -> f64 {
+        self.rows[r].start - RANK_GAP / 2.0
+    }
+
+    /// Middle of the empty band just after row `r`.
+    fn gap_after(&self, r: usize) -> f64 {
+        self.rows[r].start + self.rows[r].depth + RANK_GAP / 2.0
+    }
+
+    /// Past the widest box of rows `lo..=hi`, where a line can run along
+    /// the flow without crossing any of them.
+    fn lane(&self, lo: usize, hi: usize, k: usize) -> f64 {
+        let half = self.rows[lo..=hi]
+            .iter()
+            .map(|r| r.half)
+            .fold(0.0, f64::max);
+        half + 30.0 + 24.0 * k as f64
+    }
+}
+
+/// The centre of each box, and the rows they sit in.
+fn place(dir: Direction, layers: &[Vec<usize>], sizes: &[Pt]) -> (Vec<Pt>, Frame) {
+    let mut frame = Frame {
+        dir,
+        rows: Vec::with_capacity(layers.len()),
+    };
+    let across = frame.across();
     // Along: the way the diagram flows. Side: across a row.
-    let along = |s: Pt| if across { s.x } else { s.y };
     let side = |s: Pt| if across { s.y } else { s.x };
     let gap = if across { NODE_GAP * 0.6 } else { NODE_GAP };
     let mut centers = vec![pt(0.0, 0.0); sizes.len()];
     let mut cursor = 0.0;
     for row in layers {
-        let depth = row.iter().map(|&v| along(sizes[v])).fold(0.0, f64::max);
+        let depth = row
+            .iter()
+            .map(|&v| frame.along(sizes[v]))
+            .fold(0.0, f64::max);
         let total: f64 = row.iter().map(|&v| side(sizes[v])).sum::<f64>()
             + gap * row.len().saturating_sub(1) as f64;
         let mut s = -total / 2.0;
         let a = cursor + depth / 2.0;
         for &v in row {
             let w = side(sizes[v]);
-            let b = s + w / 2.0;
-            let a = if matches!(dir, Direction::Up | Direction::Left) {
-                -a
-            } else {
-                a
-            };
-            centers[v] = if across { pt(a, b) } else { pt(b, a) };
+            centers[v] = frame.page_at(a, s + w / 2.0);
             s += w + gap;
         }
+        frame.rows.push(Row {
+            start: cursor,
+            depth,
+            half: total / 2.0,
+        });
         cursor += depth + RANK_GAP;
     }
-    centers
+    (centers, frame)
 }
 
 /// Where the line from the centre toward `toward` leaves the outline.
@@ -962,33 +1100,98 @@ fn boundary(shape: Shape, c: Pt, size: Pt, toward: Pt) -> Pt {
     c + d * (t + gap)
 }
 
-fn arrow_element(
-    d: &Diagram,
-    e: &Edge,
-    centers: &[Pt],
-    sizes: &[Pt],
-    style: &Style,
-    ids: &mut Ids<'_>,
-) -> Element {
+/// Works out where each arrow runs.
+struct Router<'a> {
+    d: &'a Diagram,
+    rank: &'a [usize],
+    centers: &'a [Pt],
+    sizes: &'a [Pt],
+    frame: &'a Frame,
+    /// Pairs of boxes already joined by a straight line.
+    straight: HashSet<(usize, usize)>,
+    /// For each lane beside the rows, the spans of rows it already carries.
+    lanes: Vec<Vec<(usize, usize)>>,
+}
+
+impl Router<'_> {
+    /// The points an arrow passes through. A link to the next row is one
+    /// straight line between the outlines. Any other link (one that goes
+    /// back up, skips rows, or joins a pair already joined) leaves through
+    /// the empty band beside its box, runs along a lane past every box in
+    /// between and comes in through the band beside its target. Like a
+    /// corridor around the desks of an office: it never crosses a box and
+    /// never lies on top of another arrow. A box pointing at itself gets a
+    /// small loop.
+    fn route(&mut self, e: &Edge) -> Vec<Pt> {
+        let (u, v) = (e.from, e.to);
+        let (cu, cv) = (self.centers[u], self.centers[v]);
+        let (su, sv) = (self.sizes[u], self.sizes[v]);
+        if u == v {
+            let x = cu.x + su.x / 2.0;
+            return vec![
+                pt(x + 4.0, cu.y - su.y / 4.0),
+                pt(x + 40.0, cu.y - su.y / 4.0),
+                pt(x + 40.0, cu.y + su.y / 4.0),
+                pt(x + 4.0, cu.y + su.y / 4.0),
+            ];
+        }
+        let (ru, rv) = (self.rank[u], self.rank[v]);
+        if rv == ru + 1 && self.straight.insert((u.min(v), u.max(v))) {
+            return vec![
+                boundary(self.d.nodes[u].shape, cu, su, cv),
+                boundary(self.d.nodes[v].shape, cv, sv, cu),
+            ];
+        }
+        let f = self.frame;
+        let (lo, hi) = (ru.min(rv), ru.max(rv));
+        // The nearest lane whose arrows do not share a row with this one.
+        let k = self
+            .lanes
+            .iter()
+            .position(|spans| spans.iter().all(|&(a, b)| b < lo || hi < a))
+            .unwrap_or(self.lanes.len());
+        if k == self.lanes.len() {
+            self.lanes.push(Vec::new());
+        }
+        self.lanes[k].push((lo, hi));
+        // Arrows in the same band are kept a little apart.
+        let nudge = ((k % 3) as f64 - 1.0) * 10.0;
+        let (au, bu) = f.flow_of(cu);
+        let (av, bv) = f.flow_of(cv);
+        let (hu, hv) = (f.along(su) / 2.0 + 6.0, f.along(sv) / 2.0 + 6.0);
+        let path: Vec<(f64, f64)> = if ru == rv {
+            let g = f.gap_after(ru) + nudge;
+            vec![(au + hu, bu), (g, bu), (g, bv), (av + hv, bv)]
+        } else {
+            let lane = f.lane(lo, hi, k);
+            let (from, g1, g2, to) = if rv > ru {
+                (au + hu, f.gap_after(ru), f.gap_before(rv), av - hv)
+            } else {
+                (au - hu, f.gap_before(ru), f.gap_after(rv), av + hv)
+            };
+            let (g1, g2) = (g1 + nudge, g2 + nudge);
+            vec![
+                (from, bu),
+                (g1, bu),
+                (g1, lane),
+                (g2, lane),
+                (g2, bv),
+                (to, bv),
+            ]
+        };
+        let mut pts: Vec<Pt> = Vec::with_capacity(path.len());
+        for (a, b) in path {
+            let p = f.page_at(a, b);
+            if pts.last().is_none_or(|q| (*q - p).len() > 1e-6) {
+                pts.push(p);
+            }
+        }
+        pts
+    }
+}
+
+fn arrow_element(points: &[Pt], e: &Edge, style: &Style, ids: &mut Ids<'_>) -> Element {
     let (id, seed) = ids();
-    let points: Vec<Pt> = if e.from == e.to {
-        // A box pointing at itself: a loop out of its right side.
-        let c = centers[e.from];
-        let s = sizes[e.from];
-        let x = c.x + s.x / 2.0;
-        vec![
-            pt(x + 4.0, c.y - s.y / 4.0),
-            pt(x + 40.0, c.y - s.y / 4.0),
-            pt(x + 40.0, c.y + s.y / 4.0),
-            pt(x + 4.0, c.y + s.y / 4.0),
-        ]
-    } else {
-        let (a, b) = (centers[e.from], centers[e.to]);
-        vec![
-            boundary(d.nodes[e.from].shape, a, sizes[e.from], b),
-            boundary(d.nodes[e.to].shape, b, sizes[e.to], a),
-        ]
-    };
     let origin = points[0];
     let mut arrow = Element::new(id, Kind::Arrow, origin, style, seed);
     arrow.points = points
@@ -1012,17 +1215,13 @@ fn arrow_element(
     arrow
 }
 
-/// Halfway along an arrow, where its label goes.
+/// Where an arrow's label goes: halfway along its longest stretch, which
+/// for a routed arrow is the lane beside the boxes, never inside one.
 fn arrow_mid(a: &Element) -> Pt {
     let pts = a.world_points();
-    if pts.len() == 2 {
-        (pts[0] + pts[1]) * 0.5
-    } else {
-        pts.iter()
-            .copied()
-            .reduce(|p, q| p + q)
-            .map_or(a.origin(), |s| s * (1.0 / pts.len() as f64))
-    }
+    pts.windows(2)
+        .max_by(|x, y| (x[1] - x[0]).len().total_cmp(&(y[1] - y[0]).len()))
+        .map_or(a.origin(), |w| (w[0] + w[1]) * 0.5)
 }
 
 #[cfg(test)]
@@ -1252,5 +1451,177 @@ mod tests {
             .reduce(Rect::union)
             .unwrap();
         assert!(b.center().len() < 1e-6, "{:?}", b.center());
+    }
+
+    /// Whether the segment `p`–`q` passes through the inside of `r`.
+    fn crosses(p: Pt, q: Pt, r: Rect) -> bool {
+        let r = r.inflate(-2.0);
+        let (mut t0, mut t1) = (0.0f64, 1.0f64);
+        let d = q - p;
+        for (den, num) in [
+            (-d.x, p.x - r.min.x),
+            (d.x, r.max.x - p.x),
+            (-d.y, p.y - r.min.y),
+            (d.y, r.max.y - p.y),
+        ] {
+            if den.abs() < 1e-12 {
+                if num < 0.0 {
+                    return false;
+                }
+            } else {
+                let t = num / den;
+                if den < 0.0 {
+                    t0 = t0.max(t);
+                } else {
+                    t1 = t1.min(t);
+                }
+            }
+        }
+        t0 < t1
+    }
+
+    /// Every arrow keeps out of every box but its own two ends, no two
+    /// arrows lie on the same points, and every label sits outside the boxes.
+    fn readable(src: &str) {
+        let d = ok(src);
+        let els = lay(&d);
+        let arrows: Vec<&Element> = els.iter().filter(|e| e.kind == Kind::Arrow).collect();
+        let boxes: Vec<&Element> = els.iter().filter(|e| e.kind.has_fill()).collect();
+        assert_eq!(arrows.len(), d.edges.len());
+        for (e, a) in d.edges.iter().zip(&arrows) {
+            let pts = a.world_points();
+            for (k, b) in boxes.iter().enumerate() {
+                if k == e.from || k == e.to {
+                    continue;
+                }
+                for w in pts.windows(2) {
+                    assert!(
+                        !crosses(w[0], w[1], b.world_bounds()),
+                        "{src:?}: arrow {}->{} crosses box {k}",
+                        e.from,
+                        e.to
+                    );
+                }
+            }
+        }
+        for (i, a) in arrows.iter().enumerate() {
+            for b in &arrows[i + 1..] {
+                assert_ne!(
+                    a.world_points(),
+                    b.world_points(),
+                    "{src:?}: arrows on top of each other"
+                );
+            }
+        }
+        for e in &els {
+            if e.kind != Kind::Text
+                || !e
+                    .group_ids
+                    .iter()
+                    .any(|g| arrows.iter().any(|a| a.group_ids.contains(g)))
+            {
+                continue;
+            }
+            let c = e.center();
+            for b in &boxes {
+                assert!(
+                    !b.world_bounds().contains(c),
+                    "{src:?}: label {:?} inside a box",
+                    e.text
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn loops_back_edges_and_skipped_rows_go_around_the_boxes() {
+        // The example the model is given: B goes back to A.
+        readable(
+            "flowchart TD\n  A[Coleta de dados] --> B{Dados completos?}\n  B -->|sim| C[Análise]\n  B -->|não| A\n  C --> D[Relatório]",
+        );
+        readable("flowchart TD\nA --> B --> C --> A");
+        readable("flowchart TD\nA --> B --> C --> D\nA --> D\nA --> C");
+        readable("flowchart LR\nA --> B --> C\nC --> A\nB --> A");
+        readable("flowchart BT\nA --> B --> C\nC -->|volta| A");
+        readable("flowchart RL\nA --> B\nA --> B\nB --> A");
+    }
+
+    #[test]
+    fn a_pair_joined_both_ways_gets_two_separate_arrows() {
+        let els = lay(&ok("flowchart TD\nA --> B\nB --> A"));
+        let arrows: Vec<Vec<Pt>> = els
+            .iter()
+            .filter(|e| e.kind == Kind::Arrow)
+            .map(Element::world_points)
+            .collect();
+        assert_eq!(arrows[0].len(), 2);
+        assert!(arrows[1].len() > 2, "{:?}", arrows[1]);
+    }
+
+    #[test]
+    fn a_label_written_without_spaces_is_still_a_label() {
+        for src in [
+            "flowchart TD\nA --opcional--> B",
+            "flowchart TD\nA--sim-->B",
+            "flowchart TD\nA ==xis==> B",
+            "flowchart TD\nA --ok--- B",
+        ] {
+            let d = ok(src);
+            assert_eq!(d.nodes.len(), 2, "{src:?}");
+            assert_eq!(d.edges.len(), 1, "{src:?}");
+            assert!(d.edges[0].label.is_some(), "{src:?}");
+        }
+        assert_eq!(
+            ok("flowchart TD\nA --opcional--> B").edges[0]
+                .label
+                .as_deref(),
+            Some("opcional")
+        );
+        // An end mark straight after `--` is still an end mark.
+        assert_eq!(
+            ok("flowchart TD\nA --o B").edges[0].end,
+            Some(Arrowhead::Dot)
+        );
+        assert_eq!(ok("flowchart TD\nA-->B").edges[0].label, None);
+    }
+
+    #[test]
+    fn fences_and_settings_around_the_text_are_passed_over() {
+        let d = ok("```mermaid\nflowchart LR\nA --> B\n```");
+        assert_eq!(d.direction, Direction::Right);
+        assert_eq!(d.edges.len(), 1);
+        let d = ok("---\ntitle: X\nconfig:\n  theme: base\n---\nflowchart TD\nA --> B");
+        assert_eq!(labels(&d), ["A", "B"]);
+        // Lines keep their numbers past a fence.
+        assert_eq!(
+            parse("```mermaid\nflowchart TD\nA -> B\n```")
+                .unwrap_err()
+                .line(),
+            Some(3)
+        );
+    }
+
+    #[test]
+    fn an_empty_label_falls_back_to_the_id() {
+        let d = ok("flowchart TD\nA[\"\"] --> B[ ]");
+        assert_eq!(labels(&d), ["A", "B"]);
+        let els = lay(&d);
+        assert!(
+            els.iter()
+                .filter(|e| e.kind == Kind::Text)
+                .all(|t| t.text.as_deref().is_some_and(|x| !x.is_empty()))
+        );
+    }
+
+    #[test]
+    fn a_stray_end_is_a_mistake_and_a_flag_shape_keeps_later_semicolons() {
+        assert_eq!(
+            parse("graph TD\nsubgraph s\nD\nend\nend")
+                .unwrap_err()
+                .line(),
+            Some(5)
+        );
+        let d = ok("flowchart TD\nA>flag] --> B[a;b]");
+        assert_eq!(labels(&d), ["flag", "a;b"]);
     }
 }
