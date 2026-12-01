@@ -114,34 +114,42 @@ export function Sidebar({ folders, place, onPlace, onNewFolder, onRenameFolder, 
     );
   };
 
+  const hasTools = Boolean(onSemantic || onAsk || onVoice || onChangePassword);
+
   return (
     <div style={{ height: "100%", display: "flex", flexDirection: "column", background: "var(--qn-sidebar)", borderRight: "1px solid var(--md-sys-color-outline-variant)" }}>
-      <div style={{ display: "flex", alignItems: "center", paddingLeft: 16, paddingRight: 16, paddingTop: 16, paddingBottom: 8 }}>
-        <p className="qn-text" style={{ fontWeight: 750, letterSpacing: "-0.02em", flex: 1 }}>Quark Notes</p>
-        {onSemantic && (
-          <Tooltip title="Busca por sentido">
-            <IconButton size="small" onClick={onSemantic} label="Busca por sentido" icon="manage_search" />
-          </Tooltip>
-        )}
-        {onAsk && (
-          <Tooltip title="Pergunte às notas">
-            <IconButton size="small" onClick={onAsk} label="Pergunte às notas" icon="forum" />
-          </Tooltip>
-        )}
-        {onVoice && (
-          <Tooltip title="Voz">
-            <IconButton size="small" onClick={onVoice} label="Voz" icon="record_voice_over" />
-          </Tooltip>
-        )}
-        {onChangePassword && (
-          <Tooltip title="Trocar a senha">
-            <IconButton size="small" onClick={onChangePassword} label="Trocar a senha" icon="key" />
-          </Tooltip>
-        )}
+      {/* The name and the lock on one line, the tools on their own line, so
+          the name never wraps however many tools the vault turns on. */}
+      <div style={{ display: "flex", alignItems: "center", paddingLeft: 16, paddingRight: 12, paddingTop: 16, paddingBottom: hasTools ? 0 : 8 }}>
+        <p className="qn-text" style={{ fontWeight: 750, letterSpacing: "-0.02em", flex: 1, whiteSpace: "nowrap" }}>Quark Notes</p>
         <Tooltip title="Trancar o cofre">
           <IconButton size="small" onClick={onLock} label="Trancar" icon="lock" />
         </Tooltip>
       </div>
+      {hasTools && (
+        <div role="group" aria-label="Ferramentas" style={{ display: "flex", alignItems: "center", gap: 2, paddingLeft: 8, paddingRight: 12, paddingBottom: 8 }}>
+          {onSemantic && (
+            <Tooltip title="Busca por sentido">
+              <IconButton size="small" onClick={onSemantic} label="Busca por sentido" icon="manage_search" />
+            </Tooltip>
+          )}
+          {onAsk && (
+            <Tooltip title="Pergunte às notas">
+              <IconButton size="small" onClick={onAsk} label="Pergunte às notas" icon="forum" />
+            </Tooltip>
+          )}
+          {onVoice && (
+            <Tooltip title="Voz">
+              <IconButton size="small" onClick={onVoice} label="Voz" icon="record_voice_over" />
+            </Tooltip>
+          )}
+          {onChangePassword && (
+            <Tooltip title="Trocar a senha">
+              <IconButton size="small" onClick={onChangePassword} label="Trocar a senha" icon="key" />
+            </Tooltip>
+          )}
+        </div>
+      )}
       <form style={{ marginLeft: 12, marginRight: 12, marginBottom: 8, paddingLeft: 8, paddingRight: 8, display: "flex", alignItems: "center", gap: 4, borderRadius: 16, background: "color-mix(in srgb, var(--md-sys-color-on-surface) 6%, transparent)" }}
 
         onSubmit={(e) => {

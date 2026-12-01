@@ -210,6 +210,22 @@ Um registro curto do que foi corrigido ou ajustado depois de cada versão, para
 quem precisa saber o que mudou sem ler os pull requests. Cada correção tem um
 teste que falha sem ela.
 
+### v0.4.3: capturas novas do README
+
+**Ajustes**
+
+- As capturas de tela deste README foram refeitas com a interface nova em Material Web.
+
+**Bugs**
+
+Estes apareceram enquanto as capturas eram feitas.
+
+- A nota escolhida na lista ficava num azul forte, e a hora e o começo do texto mal se liam sobre ele. Agora a linha escolhida ganha um tom suave da cor da marca, com o texto na cor de sempre. O mesmo vale para as opções escolhidas em grupos de botões e nas abas.
+- O título "Quark Notes" na barra lateral quebrava em duas linhas, espremido pelos botões de ferramentas. As ferramentas agora ficam numa linha própria, logo abaixo do título.
+- Com uma nota longa aberta, o rodapé da barra lateral, com "Sincronizado" e a Lixeira, saía pela parte de baixo da janela. As três colunas agora ficam sempre dentro da janela, e só a nota rola.
+- Em Contatos e aparelhos, depois de escolher Aparelhos, o marcador da aba continuava em Contatos. Agora ele acompanha a aba aberta.
+- O aviso de nota somente leitura usava o vermelho dos erros. Agora usa o índigo dos avisos informativos.
+
 ### v0.4.2: Material Web, parte 2
 
 **Ajustes**

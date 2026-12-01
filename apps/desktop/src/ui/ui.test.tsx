@@ -202,6 +202,21 @@ describe("Material Web wrappers", () => {
       await waitFor(() => expect(onChange).toHaveBeenCalledWith(1));
       await waitFor(() => expect(el.activeTabIndex).toBe(0));
     });
+
+    it("the tab the parent picks is the one md shows", async () => {
+      function Picker() {
+        const [tab, setTab] = useState(0);
+        return <Tabs aria-label="Seções" value={tab} onChange={setTab} tabs={["Um", "Dois"]} />;
+      }
+      const { container } = render(<Picker />);
+      const el = container.querySelector("md-tabs") as HTMLElement & { activeTabIndex: number };
+      await (el as unknown as { updateComplete: Promise<unknown> }).updateComplete;
+      fireEvent.click(await screen.findByShadowRole("tab", { name: "Dois" }));
+      await waitFor(() => expect(el.activeTabIndex).toBe(1));
+      // And it stays there after every microtask and render has run.
+      await new Promise((r) => setTimeout(r, 20));
+      expect(el.activeTabIndex).toBe(1);
+    });
   });
 
   describe("Enter in a one-line field", () => {

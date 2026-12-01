@@ -212,6 +212,22 @@ A short record of what was fixed or adjusted after each version, for
 anyone who needs to know what changed without reading the pull requests. Every fix has a
 test that fails without it.
 
+### v0.4.3: new README screenshots
+
+**Changes**
+
+- The screenshots in this README were retaken with the new Material Web interface.
+
+**Bugs**
+
+These turned up while the screenshots were being taken.
+
+- The chosen note in the list was a strong blue, and the time and the start of the text were hard to read on it. The chosen row now gets a soft tint of the brand color, with text in its usual color. The same goes for chosen options in button groups and in tabs.
+- The "Quark Notes" title in the sidebar broke onto two lines, squeezed by the tool buttons. The tools now sit on their own line, just under the title.
+- With a long note open, the sidebar footer, with "Synced" and the Trash, slipped below the bottom of the window. The three columns now always stay inside the window, and only the note scrolls.
+- In Contacts and devices, after choosing Devices, the tab marker stayed on Contacts. It now follows the open tab.
+- The read-only note notice used the red of errors. It now uses the indigo of informational notices.
+
 ### v0.4.2: Material Web, part 2
 
 **Adjustments**
