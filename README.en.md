@@ -224,6 +224,8 @@ test that fails without it.
 
 - Two tests faked the note's rendering without the styles field the app expects. In CI, when the fake answer arrived before the test ended, the preview broke. The tests now send the full answer.
 - A contact's name no longer disappears when it is typed the moment the contact list opens.
+- The notice at the bottom of the window no longer goes away while keyboard focus is on it, and no longer stays stuck open after it is shown again.
+- Button tips are now read by screen readers too, such as the explanation of "Compact history".
 
 ### v0.4.1: Material Web, part 1
 

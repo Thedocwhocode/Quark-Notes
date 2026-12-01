@@ -224,6 +224,8 @@ prueba que falla sin ella.
 
 - Dos pruebas simulaban el renderizado de la nota sin el campo de estilos que la app espera. En el CI, cuando la respuesta simulada llegaba antes del final de la prueba, la vista previa fallaba. Las pruebas ahora envían la respuesta completa.
 - El nombre de un contacto ya no desaparece si se escribe justo cuando se abre la lista de contactos.
+- El aviso en la parte inferior de la ventana ya no desaparece mientras el foco del teclado está en él, ni se queda abierto después de volver a mostrarse.
+- Las pistas de los botones ahora también las leen los lectores de pantalla, como la explicación de "Compactar historial".
 
 ### v0.4.1: Material Web, parte 1
 

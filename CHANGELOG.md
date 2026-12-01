@@ -27,6 +27,8 @@ do README.
 
 - Os mocks de `render` em `Sync.test.tsx` e `DocEditor.test.tsx` passam a trazer o campo `css`, como o tipo `Rendered` exige; sem ele, `safeEngineCss` quebrava quando a resposta chegava antes do fim do teste.
 - `ContactName` (em `TrustDialog`) acompanha o nome salvo durante a renderização, não num `useEffect`: o efeito também rodava na montagem e podia apagar o que foi digitado antes dele, o que deixava instável o teste "names a contact in the contacts screen".
+- `Snackbar` acompanha o ponteiro e o foco separadamente, e esse estado vive numa superfície montada só enquanto a mensagem está aberta: o aviso não fecha mais com o foco dentro dele, e uma nova abertura recomeça a contagem.
+- `Tooltip` liga o texto da dica ao controle que recebe o foco como descrição acessível (`aria-describedby` em controle nativo; referência de elemento no controle interno dos botões do Material Web), mantendo o nome e as descrições que já existiam, e pula a descrição quando ela só repete o nome.
 
 ## [v0.4.1] - 2026-12-01
 

@@ -63,22 +63,39 @@ export function Snackbar({
   autoHideDuration?: number;
   children: ReactNode;
 }) {
-  const [held, setHeld] = useState(false);
+  if (!open) return null;
+  // The surface owns the hover and focus state, so closing the snackbar drops it
+  // and a later opening starts its timer fresh.
+  return (
+    <SnackbarSurface onClose={onClose} autoHideDuration={autoHideDuration}>
+      {children}
+    </SnackbarSurface>
+  );
+}
+
+function SnackbarSurface({ onClose, autoHideDuration, children }: { onClose: () => void; autoHideDuration: number; children: ReactNode }) {
+  // Hover and focus are tracked apart: the pointer leaving must not restart the
+  // timer while a keyboard user is still inside, and the other way round.
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const held = hovered || focused;
   const close = useRef(onClose);
   close.current = onClose;
   useEffect(() => {
-    if (!open || held) return;
+    if (held) return;
     const t = setTimeout(() => close.current(), autoHideDuration);
     return () => clearTimeout(t);
-  }, [open, held, autoHideDuration]);
-  if (!open) return null;
+  }, [held, autoHideDuration]);
   return createPortal(
     <div
       className="qn-snackbar"
-      onPointerEnter={() => setHeld(true)}
-      onPointerLeave={() => setHeld(false)}
-      onFocus={() => setHeld(true)}
-      onBlur={() => setHeld(false)}
+      onPointerEnter={() => setHovered(true)}
+      onPointerLeave={() => setHovered(false)}
+      onFocus={() => setFocused(true)}
+      onBlur={(e) => {
+        // Moving between controls inside the snackbar keeps it held.
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setFocused(false);
+      }}
     >
       {children}
     </div>,
@@ -104,14 +121,37 @@ export function Badge({ count, children, label }: { count: number; children: Rea
 export const DarkContext = createContext(false);
 export const useDark = () => useContext(DarkContext);
 
+const FOCUSABLE = "button, input, select, textarea, a[href], [tabindex]";
+
+/** The element that actually takes focus: the control itself, or the one inside a Material element's shadow root. */
+function focusTarget(anchor: HTMLElement): HTMLElement | null {
+  for (const el of anchor.querySelectorAll<HTMLElement>("*")) {
+    if (el.matches(FOCUSABLE)) return el;
+    // An icon has no control inside; a Material control does once rendered.
+    const inner = el.localName.startsWith("md-") ? el.shadowRoot?.querySelector<HTMLElement>(FOCUSABLE) : null;
+    if (inner) return inner;
+  }
+  return null;
+}
+
+function mdElement(host: HTMLElement) {
+  return [...host.querySelectorAll("*")].find((e) => e.localName.startsWith("md-") && e.localName !== "md-icon") as
+    | (Element & { updateComplete?: Promise<unknown> })
+    | undefined;
+}
+
+type Described = HTMLElement & { ariaDescribedByElements?: Element[] | null };
+
 /**
  * A plain tip shown on hover or keyboard focus after a short delay, above the
- * element (below it when there is no room). It is visual help only: the
- * controls it wraps carry their own accessible names. Escape hides it.
+ * element (below it when there is no room). Escape hides it. Its text is also
+ * the accessible description of the control it wraps, so a screen reader hears
+ * it on focus, unless it only repeats the control's own name.
  */
 export function Tooltip({ title, children, enterDelay = 400 }: { title: ReactNode; children: ReactElement; enterDelay?: number }) {
   const id = useId();
   const anchor = useRef<HTMLSpanElement>(null);
+  const desc = useRef<HTMLSpanElement>(null);
   const [open, setOpen] = useState(false);
   const [pos, setPos] = useState<{ x: number; y: number; below: boolean } | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -128,6 +168,59 @@ export function Tooltip({ title, children, enterDelay = 400 }: { title: ReactNod
   useEffect(() => () => {
     if (timer.current) clearTimeout(timer.current);
   }, []);
+
+  // Decide whether the tip adds anything for a screen reader: it doesn't when the
+  // control's own name or text already says it (most icon buttons).
+  const [describe, setDescribe] = useState(false);
+  useEffect(() => {
+    const host = anchor.current;
+    if (!host || !title) return;
+    let cancelled = false;
+    const decide = () => {
+      if (cancelled) return;
+      const target = focusTarget(host);
+      if (!target) return setDescribe(false);
+      if (typeof title !== "string") return setDescribe(true);
+      const md = target.getRootNode() instanceof ShadowRoot ? ((target.getRootNode() as ShadowRoot).host as HTMLElement) : null;
+      const said = [target, md]
+        .filter((e): e is HTMLElement => !!e)
+        .flatMap((e) => [e.getAttribute("aria-label") ?? "", e.textContent ?? ""]);
+      const tip = title.trim();
+      setDescribe(!said.some((t) => t.includes(tip)));
+    };
+    // A Material element renders its inner control after its first update.
+    const md = mdElement(host);
+    if (md?.updateComplete) void md.updateComplete.then(decide);
+    else decide();
+    return () => {
+      cancelled = true;
+    };
+  }, [title]);
+
+  // Point the focused control at the hidden copy of the text. A control inside a
+  // Material element's shadow root can't use an id across that boundary, so it
+  // gets the element reference instead; existing descriptions are kept.
+  useEffect(() => {
+    const host = anchor.current;
+    const text = desc.current;
+    if (!describe || !host || !text) return;
+    const target = focusTarget(host) as Described | null;
+    if (!target) return;
+    if (target.getRootNode() === host.getRootNode()) {
+      const ids = (target.getAttribute("aria-describedby") ?? "").split(/\s+/).filter(Boolean);
+      if (!ids.includes(id)) target.setAttribute("aria-describedby", [...ids, id].join(" "));
+      return () => {
+        const left = (target.getAttribute("aria-describedby") ?? "").split(/\s+/).filter((t) => t && t !== id);
+        if (left.length) target.setAttribute("aria-describedby", left.join(" "));
+        else target.removeAttribute("aria-describedby");
+      };
+    }
+    const before = target.ariaDescribedByElements ?? [];
+    target.ariaDescribedByElements = [...before.filter((e) => e !== text), text];
+    return () => {
+      target.ariaDescribedByElements = (target.ariaDescribedByElements ?? []).filter((e) => e !== text);
+    };
+  }, [describe, id]);
 
   useLayoutEffect(() => {
     if (!open || !anchor.current) return;
@@ -155,12 +248,17 @@ export function Tooltip({ title, children, enterDelay = 400 }: { title: ReactNod
       onBlur={hide}
     >
       {children}
+      {describe && (
+        <span ref={desc} id={id} hidden>
+          {title}
+        </span>
+      )}
       {open &&
         pos &&
         createPortal(
           <div
-            id={id}
             role="tooltip"
+            aria-hidden="true"
             className={["qn-tooltip", pos.below ? "qn-below" : ""].join(" ").trim()}
             style={{ left: pos.x, top: pos.y }}
           >

@@ -222,6 +222,8 @@ teste que falha sem ela.
 
 - Dois testes simulavam a renderização da nota sem o campo de estilos que o app espera. No CI, quando a resposta simulada chegava antes do fim do teste, a pré-visualização quebrava. Os testes agora mandam a resposta completa.
 - O nome de um contato não some mais se for digitado no instante em que a lista de contatos acaba de abrir.
+- O aviso no rodapé da janela não some mais enquanto o foco do teclado está nele, nem fica preso aberto depois de reaberto.
+- As dicas dos botões agora também são lidas por leitores de tela, como a explicação de "Compactar histórico".
 
 ### v0.4.1: Material Web, parte 1
 
