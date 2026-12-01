@@ -41,7 +41,9 @@ impl Llm for Traced<'_> {
             },
             keep_going,
         );
-        let insisted = if system.contains("unchanged last time") {
+        let insisted = if system.contains("unchanged last time")
+            || system.contains("上次消息原样返回了")
+        {
             " (de novo)"
         } else {
             ""
@@ -105,7 +107,7 @@ fn a_note_keeps_its_formatting_through_the_real_model() {
     let server = LlamaServer::start(&cfg, || true).expect("servidor");
     let llm = RigLlm::connect(server.socket(), server.token(), server.peer_check()).unwrap();
 
-    for target in [Target::En, Target::ZhCn] {
+    for target in [Target::En, Target::Es, Target::ZhCn] {
         let started = Instant::now();
         let traced = Traced {
             llm: &llm,
@@ -158,6 +160,23 @@ fn a_note_keeps_its_formatting_through_the_real_model() {
                 assert!(
                     found.len() >= 2,
                     "too little English ({found:?}):\n{}",
+                    out.text
+                );
+            }
+            Target::Es => {
+                let lower = out.text.to_lowercase();
+                let words = [
+                    "presión",
+                    "después",
+                    "siempre",
+                    "el paciente",
+                    "con el",
+                    "hipertensión",
+                ];
+                let found: Vec<&str> = words.into_iter().filter(|w| lower.contains(w)).collect();
+                assert!(
+                    found.len() >= 2,
+                    "too little Spanish ({found:?}):\n{}",
                     out.text
                 );
             }

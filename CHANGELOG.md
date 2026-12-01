@@ -15,7 +15,7 @@ do README.
 - `Backend::note_translate` e o comando `note_translate(id, target)`: admitido sob o lock do cofre como a pergunta, divide o `asking` com "Pergunte às notas" (um trabalho por vez; `ask_cancel` para qualquer um), lê a nota, usa o mesmo `engine()`, avisa o andamento por `AskEvent::Traduzindo { feito, total }` só enquanto dura a sessão, e cria a nota nova na pasta da original com a linha `Target::footer` no fim. Devolve só o id e `kept` (`TranslateOutcome`).
 - Códigos `model_busy_translating`, `model_busy_answering`, `translate_only_text`, `translate_nothing` e `translate_failed`, com frases nos quatro idiomas.
 - `TranslateDialog` e `TranslateButton` (barra do editor de texto), espaço de frases `translate`, `api.noteTranslate`. O diálogo para a tradução quando sai da tela e não atualiza estado depois disso; `useStamp` (`lib/stamp.ts`) impede que a seleção da nota nova, feita depois de recarregar a lista, desfaça uma escolha mais recente.
-- `crates/qn-ask/tests/traducao.rs` e o passo da CI que traduz uma nota de teste com o Qwen3 1.7B real para inglês e chinês e confere linhas, marcas, partes protegidas e o idioma de chegada (palavras em inglês; pelo menos 10 caracteres chineses).
+- `crates/qn-ask/tests/traducao.rs` e o passo da CI que traduz uma nota de teste com o Qwen3 1.7B real para inglês, espanhol e chinês e confere linhas, marcas, partes protegidas e o idioma de chegada (palavras em inglês e em espanhol; pelo menos 10 caracteres chineses).
 
 ### Corrigido
 
@@ -25,6 +25,7 @@ do README.
 - `translate::translatable` deixa `note_translate` devolver `translate_nothing` sem carregar nem exigir modelo; `translate::closing_line` fecha uma cerca ou fórmula aberta no fim antes do `---` e do rodapé; o ponto sem volta do salvamento confere o pedido de parar sob o mesmo lock de `ask_cancel` e troca a bandeira, então um **Parar** antes dele não cria nota e um depois não deixa nota pela metade.
 - `start_engine` anuncia `Carregando` por `publish` (preso à sessão) e não segue se a sessão acabou. O botão de traduzir espera a fila de edições (`EditQueue::flush`) antes de abrir a tradução. Os testes com o modelo que espera usam `recv_timeout` e dizem qual sinal não chegou.
 - README: um pedido feito com o modelo ocupado é recusado, não entra em fila.
+- CI com o modelo real: pedido em inglês para escrever em chinês, o Qwen3 1.7B devolvia a nota em português (7 de 9 linhas mantidas). `translate::system` e a instrução de insistir agora vão em chinês para `Target::ZhCn`; os outros idiomas mantêm a instrução em inglês. O teste real passa a traduzir também para espanhol e mostra cada chamada (o que foi enviado e o que voltou).
 
 ## [v0.6.0] - 2026-12-01
 
