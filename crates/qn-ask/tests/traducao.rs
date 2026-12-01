@@ -94,6 +94,10 @@ fn a_note_keeps_its_formatting_through_the_real_model() {
             "more than half the lines stayed untranslated:\n{}",
             out.text
         );
-        assert_ne!(out.text.lines().next(), NOTE.lines().next(), "the title was translated");
+        assert_ne!(
+            out.text.lines().next(),
+            NOTE.lines().next(),
+            "the title was translated"
+        );
     }
 }

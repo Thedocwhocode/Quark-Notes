@@ -39,6 +39,19 @@ export function TranslateDialog({
   // A translation belongs to the opening it started in: what an older one
   // reports after the dialog closed and opened again is not shown.
   const opening = useRef(0);
+  // Whether the dialog is still on screen, and whether a translation it
+  // started is still running. Leaving the screen stops the translation:
+  // nobody could see it or press "Parar" any more.
+  const mounted = useRef(true);
+  const busy = useRef(false);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      if (busy.current) void api.askCancel().catch(() => undefined);
+    };
+  }, [api]);
 
   useEffect(() => {
     if (!open) return;
@@ -87,19 +100,24 @@ export function TranslateDialog({
   const start = async () => {
     if (!note) return;
     const mine = opening.current;
+    const current = () => mounted.current && mine === opening.current;
+    busy.current = true;
     setRunning(true);
     setError(null);
     setProgress(null);
     try {
       const out = await api.noteTranslate(note.id, target);
-      if (mine === opening.current) onDone(out.note_id, out.kept);
+      if (current()) onDone(out.note_id, out.kept);
     } catch (e) {
       // Stopped on purpose: nothing to report.
       const stopped = isAppMessage(e) && e.code === "question_cancelled";
-      if (mine === opening.current && !stopped) setError(errorText(e));
+      if (current() && !stopped) setError(errorText(e));
     } finally {
-      setRunning(false);
-      setLoading(false);
+      busy.current = false;
+      if (mounted.current) {
+        setRunning(false);
+        setLoading(false);
+      }
     }
   };
 

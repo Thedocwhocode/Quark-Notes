@@ -90,5 +90,5 @@
   "model_busy_answering": "模型正在回答一个问题。请等待完成或停止回答。",
   "translate_only_text": "只有文本笔记可以翻译。",
   "translate_nothing": "这篇笔记没有可翻译的文字。",
-  "translate_failed": "模型无法在不破坏格式的情况下翻译这篇笔记。没有创建新笔记。"
+  "translate_failed": "模型无法在不破坏格式的情况下翻译这篇笔记，或者笔记已经是该语言。没有创建新笔记。"
 }

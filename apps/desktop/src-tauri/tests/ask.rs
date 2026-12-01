@@ -535,18 +535,20 @@ fn a_translated_note_is_a_new_note_beside_the_original_that_names_it() {
     assert_eq!(made.note.title, "CARDIOLOGIA");
     // The original is left as it was.
     assert_eq!(b.read_note(&n.id).unwrap().body, original);
+    // The title and the item go in one call: the blank lines and the code
+    // between them do not cut the group.
     let heard = heard.lock().unwrap();
     assert!(
         matches!(
             heard.first(),
-            Some(AskEvent::Traduzindo { feito: 0, total: 2 })
+            Some(AskEvent::Traduzindo { feito: 0, total: 1 })
         ),
         "{heard:?}"
     );
     assert!(
         matches!(
             heard.last(),
-            Some(AskEvent::Traduzindo { feito: 2, total: 2 })
+            Some(AskEvent::Traduzindo { feito: 1, total: 1 })
         ),
         "{heard:?}"
     );

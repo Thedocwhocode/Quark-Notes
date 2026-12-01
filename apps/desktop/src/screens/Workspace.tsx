@@ -12,6 +12,7 @@ import { useApi } from "../lib/context";
 import * as i18n from "../i18n";
 import { errorText } from "../lib/api";
 import { buildCatalog, type CatalogEntry } from "../lib/catalog";
+import { useStamp } from "../lib/stamp";
 import type {
   DeviceView,
   Folder,
@@ -55,6 +56,8 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
   const [snippets, setSnippets] = useState<Record<string, string>>({});
   const [byMeaning, setByMeaning] = useState<Record<string, boolean>>({});
   const [selected, setSelected] = useState<string | null>(null);
+  // Whether the person picked another note or place since work began.
+  const stamp = useStamp(selected, place);
   const [dialog, setDialog] = useState<Dialog>(null);
   const [error, setError] = useState<string | null>(null);
   const [sync, setSync] = useState<SyncInfo | null>(null);
@@ -461,7 +464,13 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
             (place.kind === "root" && folder === null);
           setTranslating(null);
           setNotice(kept > 0 ? t("translate:done_kept", { count: kept }) : t("translate:done"));
-          if (shows) void loadNotes().then(() => setSelected(id));
+          if (shows) {
+            // Picking another note or place meanwhile wins over this one.
+            const still = stamp();
+            void loadNotes().then(() => {
+              if (still()) setSelected(id);
+            });
+          }
           else {
             setPlace({ kind: "all" });
             setSelected(id);

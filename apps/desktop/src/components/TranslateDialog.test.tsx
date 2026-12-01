@@ -46,12 +46,12 @@ function show(status: AskStatus, noteTranslate: Api["noteTranslate"], extra: Par
     },
     ...extra,
   } as unknown as Api;
-  render(
+  const view = render(
     <ApiContext.Provider value={api}>
       <TranslateDialog note={note} onClose={() => {}} onDone={onDone} />
     </ApiContext.Provider>,
   );
-  return { api, onDone, emit: (e: AskEvent) => act(() => emit(e)) };
+  return { api, onDone, view, emit: (e: AskEvent) => act(() => emit(e)) };
 }
 
 describe("translate dialog", () => {
@@ -93,6 +93,27 @@ describe("translate dialog", () => {
     fireEvent.click(again);
     await act(async () => fail({ code: "translate_failed", params: {} }));
     expect(await screen.findByShadowText(/Nenhuma nota nova foi criada/)).toBeTruthy();
+  });
+
+  it("stops the translation when it leaves the screen, and reports nothing after", async () => {
+    let finish: (o: TranslateOutcome) => void = () => {};
+    const noteTranslate = vi.fn(() => new Promise<TranslateOutcome>((r) => (finish = r)));
+    const { api, onDone, view } = show(ready, noteTranslate);
+    const go = await screen.findByShadowRole("button", { name: "Traduzir" });
+    await waitFor(() => expect(go.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(go);
+    expect(api.askCancel).not.toHaveBeenCalled();
+    view.unmount();
+    expect(api.askCancel).toHaveBeenCalledTimes(1);
+    await act(async () => finish({ note_id: "n2", kept: 0 }));
+    expect(onDone).not.toHaveBeenCalled();
+  });
+
+  it("does not stop anything when it leaves the screen with nothing running", async () => {
+    const { api, view } = show(ready, vi.fn());
+    await screen.findByShadowRole("button", { name: "Traduzir" });
+    view.unmount();
+    expect(api.askCancel).not.toHaveBeenCalled();
   });
 
   it("points to the model download when none is chosen", async () => {

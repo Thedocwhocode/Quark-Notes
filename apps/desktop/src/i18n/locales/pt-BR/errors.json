@@ -92,5 +92,5 @@
   "model_busy_answering": "O modelo está respondendo uma pergunta. Espere terminar ou pare a resposta.",
   "translate_only_text": "Só notas de texto podem ser traduzidas.",
   "translate_nothing": "Esta nota não tem texto para traduzir.",
-  "translate_failed": "O modelo não conseguiu traduzir esta nota sem estragar a formatação. Nenhuma nota nova foi criada."
+  "translate_failed": "O modelo não conseguiu traduzir esta nota sem estragar a formatação, ou ela já está nesse idioma. Nenhuma nota nova foi criada."
 }
