@@ -70,7 +70,7 @@ pub struct Workspace {
     pub(crate) identity: Identity,
     pub(crate) store: Store,
     peer: u64,
-    docs: HashMap<String, NoteDoc>,
+    pub(crate) docs: HashMap<String, NoteDoc>,
     pub(crate) manifest: Manifest,
     /// Passage vectors kept in memory after the first semantic search.
     pub(crate) vectors: Option<crate::semantic::VectorCache>,
@@ -195,13 +195,7 @@ impl Workspace {
             }
         };
         let identity = Identity::from_master(&mk);
-        let snapshot = store.meta("manifest_snapshot")?;
-        let updates: Vec<Vec<u8>> = store
-            .manifest_updates()?
-            .into_iter()
-            .map(|u| u.data)
-            .collect();
-        let manifest = Manifest::load(peer, snapshot.as_deref(), &updates)?;
+        let manifest = stored_manifest(&store, peer)?;
         let mut ws = Self {
             dir: dir.to_owned(),
             header,
@@ -227,6 +221,9 @@ impl Workspace {
             ws.store.set_meta("manifest_backfilled", b"1")?;
         }
         ws.backfill_text_hashes()?;
+        // A row an older version kept as a text note is set right here,
+        // not only when the manifest next changes.
+        ws.retype_from_manifest()?;
         Ok(ws)
     }
 
@@ -812,12 +809,25 @@ impl Workspace {
         &mut self,
         f: impl FnOnce(&Self, &Manifest) -> Result<()>,
     ) -> Result<()> {
-        let Some(update) = self.manifest.change(|m| f(self, m))? else {
-            return Ok(());
-        };
-        let id: [u8; 16] = qn_crypto::random_bytes()?;
-        self.store.append_manifest_update(&update, false, &id)?;
-        self.maybe_compact_manifest()
+        // The change lands in memory before it is stored. When it cannot be
+        // stored, the manifest is read again from the store, so a second
+        // try makes the same change again instead of finding it done.
+        let stored = self.manifest.change(|m| f(self, m)).and_then(|update| {
+            let Some(update) = update else {
+                return Ok(false);
+            };
+            let id: [u8; 16] = qn_crypto::random_bytes()?;
+            self.store.append_manifest_update(&update, false, &id)?;
+            Ok(true)
+        });
+        match stored {
+            Ok(true) => self.maybe_compact_manifest(),
+            Ok(false) => Ok(()),
+            Err(e) => {
+                self.manifest = stored_manifest(&self.store, self.peer)?;
+                Err(e)
+            }
+        }
     }
 
     fn maybe_compact_manifest(&mut self) -> Result<()> {
@@ -878,7 +888,6 @@ impl Workspace {
         let local_notes = self.store.all_note_ids()?;
         let manifest_notes: std::collections::HashSet<&str> =
             notes.iter().map(|n| n.id.as_str()).collect();
-        let mut retyped: Vec<String> = Vec::new();
         self.store.transaction(|st| {
             // Folders in two passes so a child never points at a parent
             // that is not there yet.
@@ -920,15 +929,6 @@ impl Workspace {
                         row.folder_id = folder;
                         row.pinned = n.pinned;
                         row.trashed_at = n.trashed;
-                        // An older version of the app took a chat or a
-                        // memory it did not know for a text note. Once
-                        // the manifest says what it is, it leaves the
-                        // notes, the search and the index of meanings.
-                        if matches!(kind, NoteKind::Chat | NoteKind::Memory) && row.kind != kind {
-                            row.kind = kind;
-                            st.unindex(&n.id)?;
-                            retyped.push(n.id.clone());
-                        }
                         row
                     }
                     Err(_) => NoteRow {
@@ -974,6 +974,33 @@ impl Workspace {
                 self.forget_vectors(&id);
             }
         }
+        self.retype_from_manifest()
+    }
+
+    /// An older version of the app took a chat or a memory it did not
+    /// know for a text note. Once the manifest says what it is, it leaves
+    /// the notes, the search and the index of meanings.
+    pub(crate) fn retype_from_manifest(&mut self) -> Result<()> {
+        let mut retyped: Vec<String> = Vec::new();
+        let notes = self.manifest.notes();
+        self.store.transaction(|st| {
+            for n in &notes {
+                let kind = NoteKind::parse(&n.kind);
+                if !matches!(kind, NoteKind::Chat | NoteKind::Memory) {
+                    continue;
+                }
+                let Ok(mut row) = st.note(&n.id) else {
+                    continue;
+                };
+                if row.kind != kind {
+                    row.kind = kind;
+                    st.put_note(&row)?;
+                    st.unindex(&n.id)?;
+                    retyped.push(n.id.clone());
+                }
+            }
+            Ok(())
+        })?;
         for id in retyped {
             self.forget_vectors(&id);
             // The title of a chat or a memory is made differently; a
@@ -1030,6 +1057,18 @@ impl Workspace {
         }
         Ok(())
     }
+}
+
+/// The manifest as the store keeps it: the last snapshot and every
+/// update written after it.
+fn stored_manifest(store: &Store, peer: u64) -> Result<Manifest> {
+    let snapshot = store.meta("manifest_snapshot")?;
+    let updates: Vec<Vec<u8>> = store
+        .manifest_updates()?
+        .into_iter()
+        .map(|u| u.data)
+        .collect();
+    Manifest::load(peer, snapshot.as_deref(), &updates)
 }
 
 fn manifest_folder(f: &Folder) -> ManifestFolder {

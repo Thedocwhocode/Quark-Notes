@@ -234,6 +234,7 @@ prueba que falla sin ella.
 - Una conversación que terminaba de cargar después de **Nova conversa** ya no ocupa el lugar de la nueva. Al reabrir, una conversación borrada en otro dispositivo desaparece de la pantalla.
 - En **Lembranças**, una lista leída antes de un cambio ya no oculta lo recién guardado, y un fallo al olvidar mantiene la pregunta abierta para intentarlo de nuevo.
 - Sin modelo, una conversación guardada también se abre para leerla, y borrar el modelo elegido en la pantalla de modelos ya no oculta **Conversas** y **Lembranças**. Borrar una conversación mientras aún cargaba ya no la trae de vuelta.
+- Una conversación que fallaba al guardar ya no muestra mensajes que no quedaron guardados. Un recuerdo que fallaba al olvidarse y se olvidaba en el segundo intento ahora también desaparece al reabrir la bóveda. Un recuerdo que una versión antigua guardó como nota vuelve a ser recuerdo al abrir la bóveda, sin esperar otro cambio. Una edición de recuerdo que ya había llegado a los otros dispositivos y fallaba al limpiar el antiguo ya no borra el nuevo.
 
 ### v0.4.3: capturas nuevas del README
 

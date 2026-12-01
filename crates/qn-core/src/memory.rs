@@ -211,10 +211,15 @@ impl Workspace {
         // The new one first, so a failure leaves the old one in place.
         // It replaces one already counted, so the limit does not apply.
         let fact = self.write_fact(text)?;
-        if let Err(e) = self.erase(id) {
+        // The edit is made once the old one leaves the manifest. Until
+        // then a failure takes the new one back; after it, the new one
+        // stays, and an old row that could not be wiped here can be
+        // forgotten again.
+        if let Err(e) = self.write_manifest(|_, m| m.remove_note(id)) {
             let _ = self.erase(&fact.id);
             return Err(e);
         }
+        self.erase(id)?;
         Ok(fact)
     }
 
@@ -301,25 +306,28 @@ impl Workspace {
             stored.id = String::new();
             staged.push((key, serde_json::to_string(&stored)?, stored));
         }
-        let mut written: Vec<String> = Vec::new();
-        let mut out = Vec::with_capacity(staged.len());
-        for (key, json, mut stored) in staged {
-            let step = self
-                .doc(chat_id)
-                .and_then(|d| d.canvas_put(&key, &json))
-                .and_then(|update| self.after_change(chat_id, update).map(|_| ()));
-            if let Err(e) = step {
-                for k in &written {
-                    if let Ok(update) = self.doc(chat_id).and_then(|d| d.canvas_remove(k)) {
-                        let _ = self.after_change(chat_id, update);
-                    }
-                }
-                return Err(e);
-            }
-            written.push(key.clone());
-            stored.id = key;
-            out.push(stored);
+        // One change for all of them, so the store keeps every message
+        // or none. When writing fails, the copy in memory is dropped and
+        // read again from the store, so it never holds what was not kept.
+        let puts: Vec<(String, String)> = staged
+            .iter()
+            .map(|(key, json, _)| (key.clone(), json.clone()))
+            .collect();
+        let step = self
+            .doc(chat_id)
+            .and_then(|d| d.canvas_apply(&puts, &[]))
+            .and_then(|update| self.after_change(chat_id, update).map(|_| ()));
+        if let Err(e) = step {
+            self.docs.remove(chat_id);
+            return Err(e);
         }
+        let out = staged
+            .into_iter()
+            .map(|(key, _, mut stored)| {
+                stored.id = key;
+                stored
+            })
+            .collect();
         Ok(out)
     }
 
@@ -386,6 +394,10 @@ mod tests {
 
     const FAIL_NEW_NOTES: &str = "CREATE TEMP TRIGGER fail_notes BEFORE INSERT ON notes \
         BEGIN SELECT RAISE(ABORT, 'falha de teste'); END;";
+    const FAIL_NOTE_UPDATES: &str = "CREATE TEMP TRIGGER fail_note_updates BEFORE INSERT ON note_updates \
+        BEGIN SELECT RAISE(ABORT, 'falha de teste'); END;";
+    const FAIL_WIPE: &str = "CREATE TEMP TRIGGER fail_wipe BEFORE DELETE ON notes \
+        BEGIN SELECT RAISE(ABORT, 'falha de teste'); END;";
     const FAIL_MANIFEST: &str = "CREATE TEMP TRIGGER fail_manifest BEFORE INSERT ON manifest_updates \
         BEGIN SELECT RAISE(ABORT, 'falha de teste'); END;";
 
@@ -417,7 +429,7 @@ mod tests {
 
     #[test]
     fn a_forget_that_fails_can_be_tried_again_and_reaches_the_manifest() {
-        let (_d, mut ws) = ws();
+        let (d, mut ws) = ws();
         let f = ws.remember("Lembrança teimosa").unwrap();
         ws.store().run_sql_for_tests(FAIL_MANIFEST).unwrap();
         assert!(ws.forget_fact(&f.id).is_err());
@@ -429,6 +441,91 @@ mod tests {
         ws.forget_fact(&f.id).unwrap();
         assert!(ws.facts().unwrap().is_empty());
         assert!(!ws.manifest.has_note(&f.id));
+        // The second try was stored too, not only kept in memory.
+        drop(ws);
+        let mut ws = Workspace::unlock(d.path(), "senha-de-teste-longa").unwrap();
+        assert!(!ws.manifest.has_note(&f.id));
+        assert!(ws.facts().unwrap().is_empty());
+    }
+
+    #[test]
+    fn an_edit_that_fails_after_it_was_made_keeps_the_new_memory() {
+        let (_d, mut ws) = ws();
+        let old = ws.remember("Moro em Campinas").unwrap();
+        // The old one leaves the manifest, then wiping its row fails.
+        ws.store().run_sql_for_tests(FAIL_WIPE).unwrap();
+        assert!(ws.edit_fact(&old.id, "Moro em São Paulo").is_err());
+        ws.store()
+            .run_sql_for_tests("DROP TRIGGER fail_wipe")
+            .unwrap();
+        let new = ws
+            .facts()
+            .unwrap()
+            .into_iter()
+            .find(|f| f.text == "Moro em São Paulo")
+            .expect("the new memory stays");
+        assert!(ws.manifest.has_note(&new.id));
+        assert!(!ws.manifest.has_note(&old.id));
+        // The old row left behind can be forgotten again.
+        ws.forget_fact(&old.id).unwrap();
+        let facts: Vec<_> = ws.facts().unwrap().into_iter().map(|f| f.text).collect();
+        assert_eq!(facts, ["Moro em São Paulo"]);
+    }
+
+    #[test]
+    fn a_memory_an_older_app_kept_as_a_note_is_set_right_on_opening() {
+        let (d, mut ws) = ws();
+        let f = ws.remember("Lembrança vinda de app antigo").unwrap();
+        ws.store()
+            .run_sql_for_tests(&format!(
+                "UPDATE notes SET kind = 'doc' WHERE id = '{}'",
+                f.id
+            ))
+            .unwrap();
+        ws.set_note_text(&f.id, "Lembrança vinda de app antigo, reescrita lá")
+            .unwrap();
+        assert!(!ws.search("antigo").unwrap().is_empty());
+        // Nothing changes in the manifest: opening the vault is enough.
+        drop(ws);
+        let mut ws = Workspace::unlock(d.path(), "senha-de-teste-longa").unwrap();
+        let facts: Vec<_> = ws.facts().unwrap().into_iter().map(|f| f.text).collect();
+        assert_eq!(facts, ["Lembrança vinda de app antigo, reescrita lá"]);
+        assert!(ws.search("antigo").unwrap().is_empty());
+        assert!(ws.notes(None).unwrap().is_empty());
+    }
+
+    #[test]
+    fn messages_that_could_not_be_stored_are_not_shown_either() {
+        let (d, mut ws) = ws();
+        let chat = ws.start_chat().unwrap();
+        ws.store().run_sql_for_tests(FAIL_NOTE_UPDATES).unwrap();
+        assert!(
+            ws.add_chat_messages(
+                &chat.id,
+                &[
+                    ChatMessage::user("Pergunta"),
+                    ChatMessage::assistant("Resposta")
+                ],
+            )
+            .is_err()
+        );
+        assert!(ws.chat(&chat.id).unwrap().is_empty());
+        ws.store()
+            .run_sql_for_tests("DROP TRIGGER fail_note_updates")
+            .unwrap();
+        ws.add_chat_message(&chat.id, &ChatMessage::user("Outra pergunta"))
+            .unwrap();
+        let texts = |ws: &mut Workspace| -> Vec<String> {
+            ws.chat(&chat.id)
+                .unwrap()
+                .into_iter()
+                .map(|m| m.text)
+                .collect()
+        };
+        assert_eq!(texts(&mut ws), ["Outra pergunta"]);
+        drop(ws);
+        let mut ws = Workspace::unlock(d.path(), "senha-de-teste-longa").unwrap();
+        assert_eq!(texts(&mut ws), ["Outra pergunta"]);
     }
 
     #[test]

@@ -31,6 +31,8 @@ do README.
 - `AskDialog`: Conversas e Lembranças sem modelo; cargas de conversa antigas descartadas por geração; lista vazia ao reabrir limpa a tela.
 - `MemoryPanel`: leituras antigas da lista descartadas; falha ao esquecer mantém a confirmação.
 - `AskDialog`: histórico de uma conversa visível sem modelo; apagar o modelo escolhido sai da tela de modelos; excluir uma conversa ainda carregando descarta a carga, em qualquer ordem de conclusão.
+- `add_chat_messages` grava todas as mensagens numa só atualização e descarta a cópia em memória se a gravação falhar; `write_manifest` relê o manifesto do armazenamento quando não consegue gravar, para a nova tentativa refazer a mudança; ao abrir o cofre, `retype_from_manifest` corrige o tipo de conversas e lembranças guardadas como nota.
+- `edit_fact` só desfaz a lembrança nova se a antiga não saiu do manifesto; depois disso a nova fica, e a linha antiga que não pôde ser apagada pode ser esquecida de novo.
 - `qn-store` ganha o recurso `test-faults` (só para testes) para simular falhas de gravação.
 
 ## [v0.4.3] - 2026-12-01
