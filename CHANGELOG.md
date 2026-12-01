@@ -24,6 +24,10 @@ do README.
 - `editor/insert.ts` segue os blocos como a tradução (`Blocks`): cerca aberta dentro de citação acaba com a citação, cerca aberta logo depois da marca de um item de lista acaba com o item, `$$$` fecha na linha que começa com `$$$` (com id), e ```` ```npm i``` ```` no começo da linha é código em linha, não cerca. O rascunho também não entra entre as linhas de uma tabela, de uma citação, de um item de lista ou do corpo indentado de uma chamada.
 - `note_tool_save` recusa quadro (`tools_only_text`) e nota na lixeira (`tools_in_trash`, frase nova nos quatro idiomas), como a janela já fazia; `note_tool` também recusa nota na lixeira antes de carregar o modelo.
 
+### Corrigido (revisão do PR)
+
+- `DocEditor`: os botões **Assistente** e **Traduzir nota** esperam a última edição chegar ao cofre antes de agir; se outra nota abrir (ou o editor fechar) nesse meio-tempo, o clique é descartado. Antes, a janela do assistente podia abrir, ou a tradução começar, sobre a nota recém-aberta.
+
 ## [v0.7.0] - 2026-12-01
 
 ### Adicionado

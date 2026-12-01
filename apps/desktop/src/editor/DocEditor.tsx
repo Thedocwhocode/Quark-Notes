@@ -411,9 +411,13 @@ export function DocEditor({
               <TranslateButton
                 onClick={() => {
                   // What was just typed reaches the store first, so the
-                  // translation reads the note as it is on the screen.
+                  // translation reads the note as it is on the screen. If
+                  // another note was opened meanwhile, the click is dropped.
                   const queue = queueRef.current;
-                  if (queue) void queue.flush().then(onTranslate);
+                  if (queue)
+                    void queue.flush().then(() => {
+                      if (queueRef.current === queue) onTranslate();
+                    });
                   else onTranslate();
                 }}
               />
@@ -422,9 +426,14 @@ export function DocEditor({
               <AssistantButton
                 onClick={() => {
                   // What was just typed reaches the store first, so the
-                  // model reads the note as it is on the screen.
+                  // model reads the note as it is on the screen. If another
+                  // note was opened, or the editor closed, meanwhile, the
+                  // click is dropped: it was for the note that went.
                   const queue = queueRef.current;
-                  if (queue) void queue.flush().then(() => setAssisting(true));
+                  if (queue)
+                    void queue.flush().then(() => {
+                      if (queueRef.current === queue) setAssisting(true);
+                    });
                   else setAssisting(true);
                 }}
               />

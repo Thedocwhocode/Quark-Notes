@@ -233,6 +233,7 @@ prueba que falla sin ella.
 - En una nota que solo puedes leer (compartida contigo como lector), el borrador puede volverse nota nueva, pero no entra en la nota.
 - El modelo sigue haciendo una cosa a la vez, y **Detener** interrumpe el borrador; lo que llegue después de Detener se descarta.
 - La revisión local antes del envío corrigió cuatro puntos: un borrador que el modelo no terminó por falta de espacio pierde la última línea, que podía estar a medias; el texto de la nota ya no puede hacerse pasar por tu petición; el borrador nunca entra en medio de una tabla, una cita, un elemento de lista o un bloque abierto dentro de ellos; y una nota en la papelera no recibe borrador.
+- La revisión automática del PR encontró un punto más, corregido antes de fusionar: un clic en **Asistente** o **Traducir nota** hecho mientras la última edición aún iba a la bóveda actuaba sobre otra nota si cambiabas de nota en ese instante. Ahora ese clic se descarta.
 
 ### v0.7.0: un diagrama en la pizarra a partir de una nota
 

@@ -233,6 +233,7 @@ test that fails without it.
 - In a note you may only read (shared with you as a reader), the draft can become a new note but cannot go into the note.
 - The model still does one thing at a time, and **Stop** ends the draft; whatever arrives after Stop is dropped.
 - The local review before sending fixed four things: a draft the model ran out of room for loses its last line, which could be half written; the note's text can no longer pass itself off as your request; a draft never lands in the middle of a table, a quote, a list item or a block opened inside them; and a note in the trash gets no draft.
+- The PR's automatic review found one more thing, fixed before merging: a click on **Assistant** or **Translate note** made while the last edit was still on its way to the vault acted on another note if you switched notes at that moment. That click is now dropped.
 
 ### v0.7.0: a diagram on the canvas from a note
 

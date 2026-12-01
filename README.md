@@ -231,6 +231,7 @@ teste que falha sem ela.
 - Numa nota só de leitura (compartilhada com você como leitor), o rascunho pode virar nota nova, mas não entra na nota.
 - O modelo continua fazendo uma coisa por vez, e **Parar** interrompe o rascunho; o que chegar depois do Parar é descartado.
 - A revisão local antes do envio corrigiu quatro pontos: um rascunho que o modelo não terminou por falta de espaço perde a última linha, que podia estar pela metade; o texto da nota não consegue mais se passar pelo seu pedido; o rascunho não entra no meio de uma tabela, citação, item de lista ou bloco aberto dentro deles; e uma nota na lixeira não recebe rascunho.
+- A revisão automática do PR achou mais um ponto, corrigido antes de mesclar: um clique em **Assistente** ou **Traduzir nota** feito enquanto a última edição ainda ia para o cofre agia sobre outra nota, se você trocasse de nota nesse instante. Agora esse clique é descartado.
 
 ### v0.7.0: diagrama no quadro a partir de uma nota
 

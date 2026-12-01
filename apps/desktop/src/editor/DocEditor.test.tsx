@@ -27,13 +27,13 @@ function setup(initial: string, onTranslate?: () => void, onNoteMade?: () => voi
     askCancel: vi.fn(async () => undefined),
     onAsk: vi.fn(async () => () => undefined),
   };
-  const view = (remoteVersion: number) => (
+  const view = (remoteVersion: number, noteId = "n1") => (
     <ApiContext.Provider value={api as unknown as Api}>
-      <DocEditor noteId="n1" catalog={[]} onSummary={() => undefined} initialMode="edit" remoteVersion={remoteVersion} onTranslate={onTranslate} onNoteMade={onNoteMade} />
+      <DocEditor noteId={noteId} catalog={[]} onSummary={() => undefined} initialMode="edit" remoteVersion={remoteVersion} onTranslate={onTranslate} onNoteMade={onNoteMade} />
     </ApiContext.Provider>
   );
   const r = render(view(0));
-  return { api, store, bump: (v: number) => r.rerender(view(v)) };
+  return { api, store, bump: (v: number) => r.rerender(view(v)), open: (id: string) => r.rerender(view(0, id)) };
 }
 
 describe("DocEditor", () => {
@@ -110,5 +110,31 @@ describe("DocEditor", () => {
     act(() => void undo(cm()));
     expect(cm().state.doc.toString()).toBe("# Pauta\nitem 1\nitem 2");
     await waitFor(() => expect(api.editNote).toHaveBeenCalledTimes(2));
+  });
+
+  it("a click made while the last edit is on its way is dropped if another note opens first", async () => {
+    const onTranslate = vi.fn();
+    const { api, open } = setup("abc", onTranslate, () => undefined);
+    await waitFor(() => expect(cm().state.doc.toString()).toBe("abc"));
+    let answer: () => void = () => undefined;
+    api.editNote.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          answer = () => resolve({ note: { id: "n1", title: "Pauta" }, version: "local1" });
+        }),
+    );
+    act(() => cm().dispatch({ changes: { from: 3, insert: "d" } }));
+    await waitFor(() => expect(api.editNote).toHaveBeenCalledTimes(1));
+    fireEvent.click(await shadow.findByShadowRole("button", { name: "Assistente" }));
+    fireEvent.click(await shadow.findByShadowRole("button", { name: "Traduzir nota" }));
+    // Another note opens before the store answers.
+    open("n2");
+    await waitFor(() => expect(api.readNote).toHaveBeenCalledTimes(2));
+    await act(async () => answer());
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(onTranslate).not.toHaveBeenCalled();
+    expect(shadow.queryByShadowRole("button", { name: "Escrever" })).toBeNull();
   });
 });
