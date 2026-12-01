@@ -101,7 +101,7 @@ describe("ask dialog", () => {
     expect(screen.queryByText(/Carregando o modelo/)).toBeNull();
     expect(screen.getByRole("button", { name: "Parar" })).toBeTruthy();
 
-    await act(async () => finish({ text: "Em março [1].", sources, cited: [1], not_found: false }));
+    await act(async () => finish({ cited: [1], not_found: false }));
     await screen.findByRole("button", { name: "Perguntar" });
     const list = screen.getByRole("list", { name: "Trechos lidos" });
     expect(within(list).getByText("[2] Bolo")).toBeTruthy();

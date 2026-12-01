@@ -121,9 +121,12 @@ export interface AskSource {
   text: string;
 }
 
+/**
+ * What askQuestion returns when the answer ends. The text and the sources
+ * arrive only as events (see AskEvent), which a vault lock cuts off; the
+ * reply carries nothing from the notes.
+ */
 export interface AskAnswer {
-  text: string;
-  sources: AskSource[];
   /** The source numbers the text cites, in order of appearance. */
   cited: number[];
   /** The notes did not hold the answer. */

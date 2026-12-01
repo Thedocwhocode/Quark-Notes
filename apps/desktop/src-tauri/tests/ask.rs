@@ -205,3 +205,32 @@ fn choices_made_at_once_end_on_the_same_model_on_disk_and_in_memory() {
     let saved = std::fs::read_to_string(tmp.path().join("modelos/perguntas.json")).unwrap();
     assert!(saved.contains(&chosen), "{saved} vs {chosen}");
 }
+
+#[cfg(unix)]
+#[test]
+fn a_model_file_altered_with_its_old_time_put_back_is_checked_again() {
+    use quark_notes_desktop::ask::file_stamp;
+    use std::io::Write;
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("modelo.gguf");
+    std::fs::write(&path, b"GGUF original").unwrap();
+    let before = std::fs::metadata(&path).unwrap();
+    let stamp = file_stamp(&before).unwrap();
+    assert_eq!(file_stamp(&std::fs::metadata(&path).unwrap()), Some(stamp));
+
+    // The kernel's clock for file times moves in ticks of a few ms.
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    let mut f = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+    f.write_all(b"GGUF trocado!").unwrap();
+    f.set_modified(before.modified().unwrap()).unwrap();
+    drop(f);
+
+    let after = std::fs::metadata(&path).unwrap();
+    assert_eq!(after.len(), before.len());
+    assert_eq!(after.modified().unwrap(), before.modified().unwrap());
+    assert_ne!(
+        file_stamp(&after),
+        Some(stamp),
+        "same size and time, new contents"
+    );
+}

@@ -260,9 +260,10 @@ export function AskDialog({
     setActionError(null);
     setAsking(true);
     try {
+      // The text and the sources came as events; the reply only says
+      // which sources the text cites.
       const a = await api.askQuestion(q);
-      setText(a.text);
-      setSources(a.sources);
+      setText((t) => t.trim());
       setCited(a.cited);
     } catch (err) {
       const msg = errorText(err);

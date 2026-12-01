@@ -200,8 +200,13 @@ async fn ask_prepare(b: B<'_>) -> CmdResult<()> {
     blocking(&b, |b| b.ask_prepare()).await
 }
 #[tauri::command]
-async fn ask_question(b: B<'_>, question: String) -> CmdResult<qn_ask::Answer> {
-    blocking(&b, move |b| b.ask_question(&question)).await
+async fn ask_question(b: B<'_>, question: String) -> CmdResult<ask::AskOutcome> {
+    // Only the citation numbers cross back: the text and the passages
+    // arrived as events, which a lock cuts off.
+    blocking(&b, move |b| {
+        b.ask_question(&question).map(|a| ask::AskOutcome::from(&a))
+    })
+    .await
 }
 #[tauri::command]
 async fn ask_cancel(b: B<'_>) -> CmdResult<()> {

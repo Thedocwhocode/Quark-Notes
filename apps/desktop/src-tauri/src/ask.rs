@@ -76,11 +76,68 @@ pub struct AskState {
     /// server, or show the window anything.
     session: u64,
     /// The model file last checked against its SHA-256 in this run, with
-    /// its size and modification time, so the check (seconds for a few
-    /// GB) runs once and again only if the file changes.
-    verified: Option<(&'static str, u64, std::time::SystemTime)>,
+    /// its [`FileStamp`], so the check (seconds for a few GB) runs once and
+    /// again only if the file changes.
+    verified: Option<(&'static str, FileStamp)>,
     reaper: bool,
     notifier: Option<AskNotifier>,
+}
+
+/// What tells a model file from a changed copy of it without reading it
+/// again. It uses the inode's change time (ctime), not the modification
+/// time: any write, or any call that sets the modification time back,
+/// moves the ctime to the present, and only the system clock can move it
+/// back. A file altered in place and given its old modification time
+/// still counts as changed, and so does one swapped in by rename (another
+/// inode). Think of the seal on a jar: whoever opens it can close the lid
+/// again, but not the seal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FileStamp {
+    len: u64,
+    dev: u64,
+    ino: u64,
+    ctime: i64,
+    ctime_nsec: i64,
+}
+
+/// The file's [`FileStamp`]. Only Unix keeps a change time the user cannot
+/// set; elsewhere there is none, so the model is checked again at every
+/// start.
+#[cfg(unix)]
+pub fn file_stamp(meta: &std::fs::Metadata) -> Option<FileStamp> {
+    use std::os::unix::fs::MetadataExt;
+    Some(FileStamp {
+        len: meta.len(),
+        dev: meta.dev(),
+        ino: meta.ino(),
+        ctime: meta.ctime(),
+        ctime_nsec: meta.ctime_nsec(),
+    })
+}
+
+#[cfg(not(unix))]
+pub fn file_stamp(_meta: &std::fs::Metadata) -> Option<FileStamp> {
+    None
+}
+
+/// What the window gets back when an answer ends: which sources the text
+/// cites, and nothing from the notes. The text and the passages already
+/// came as [`AskEvent`]s, each shown only while the vault session lasted;
+/// this reply crosses to the window after [`Backend::ask_question`] has
+/// returned, when a lock can no longer hold it back.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct AskOutcome {
+    pub cited: Vec<usize>,
+    pub not_found: bool,
+}
+
+impl From<&Answer> for AskOutcome {
+    fn from(a: &Answer) -> Self {
+        Self {
+            cited: a.cited.clone(),
+            not_found: a.not_found,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -507,19 +564,16 @@ impl Backend {
     }
 
     /// Checks the model file against its pinned SHA-256 before it is
-    /// loaded, once per run and again whenever the file changes.
+    /// loaded, once per run and again whenever its [`FileStamp`] changes
+    /// (at every start where the system keeps no stamp).
     fn verify_model(&self, m: &'static LlmModel, dir: &std::path::Path) -> CmdResult<()> {
         let meta = std::fs::metadata(m.path(dir)).map_err(|e| e.to_string())?;
-        let stamp = (
-            m.id,
-            meta.len(),
-            meta.modified().map_err(|e| e.to_string())?,
-        );
-        if self.ask_state().verified == Some(stamp) {
+        let stamp = file_stamp(&meta).map(|s| (m.id, s));
+        if stamp.is_some() && self.ask_state().verified == stamp {
             return Ok(());
         }
         m.file.verify(dir).map_err(ask_error)?;
-        self.ask_state().verified = Some(stamp);
+        self.ask_state().verified = stamp;
         Ok(())
     }
 
@@ -558,6 +612,15 @@ impl Backend {
             return Err("Escreva uma pergunta.".into());
         }
         let (cancelled, session) = {
+            // Admitted under the vault's own lock, which [`Backend::lock`]
+            // holds while it ends the session and closes the vault: a
+            // question either joins the session before the lock (and is
+            // cut off by it) or finds the vault closed. It can never take
+            // the number of the session after the lock.
+            let guard = self.lock_ws();
+            if guard.is_none() {
+                return Err("O cofre está trancado.".into());
+            }
             let mut st = self.ask_state();
             if st.asking.is_some() {
                 return Err("Ainda estou respondendo a pergunta anterior.".into());

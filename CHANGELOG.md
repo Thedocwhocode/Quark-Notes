@@ -35,7 +35,9 @@ do README.
 - Remover o modelo escolhido para o servidor antes de apagar o arquivo e só limpa a escolha se o arquivo saiu do disco; a escolha é gravada por arquivo temporário e renomeação.
 - `scripts/stage-llama.sh` baixa o llama.cpp de novo quando o cache traz a pasta com um `.git` quebrado, em vez de conferir o commit do repositório em volta.
 - Duas escolhas de modelo feitas ao mesmo tempo terminam no mesmo modelo no disco e na memória; gravar a escolha e descartar o carregamento do modelo antigo acontecem num só passo.
-- Fechar a janela cancela a pergunta; o arquivo do modelo é conferido por SHA-256 uma vez por execução e de novo quando muda.
+- Fechar a janela cancela a pergunta; o arquivo do modelo é conferido por SHA-256 uma vez por execução e de novo quando muda. A mudança é medida pelo tempo de alteração do inode (ctime), que nenhum programa consegue voltar atrás, e não pela data de modificação; no Windows, que não tem esse carimbo, a conferência roda a cada partida.
+- Uma pergunta só entra na fila sob o trinco do cofre, o mesmo que trancar usa: ela nunca pega o número da sessão seguinte e roda depois de destrancar.
+- O comando `ask_question` devolve à janela só os números citados; o texto e os trechos chegam apenas pelos eventos, que o trancamento corta.
 
 ## [v0.3.1] - 2026-11-30
 
