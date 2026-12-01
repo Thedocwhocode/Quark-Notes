@@ -233,6 +233,7 @@ test that fails without it.
 - **Conversas** and **Lembranças** open even without a downloaded model, to read and delete what is already kept.
 - A conversation that finished loading after **Nova conversa** no longer takes the new one's place. On reopening, a conversation deleted on another device leaves the screen.
 - In **Lembranças**, a list read before a change no longer hides what was just saved, and a failure to forget keeps the question open to try again.
+- Without a model, a kept conversation also opens for reading, and removing the chosen model on the models screen no longer hides **Conversas** and **Lembranças**. Deleting a conversation while it was still loading no longer brings it back.
 
 ### v0.4.3: new README screenshots
 

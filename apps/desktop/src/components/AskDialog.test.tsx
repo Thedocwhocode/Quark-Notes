@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { screen, within } from "shadow-dom-testing-library";
 import { ApiContext } from "../lib/context";
 import type { Api } from "../lib/api";
@@ -274,6 +274,90 @@ describe("ask dialog", () => {
     fireEvent.input(await screen.findByShadowLabelText("Sua pergunta"), { target: { value: "Oi?" } });
     fireEvent.click(screen.getByShadowRole("button", { name: "Perguntar" }));
     await waitFor(() => expect(askQuestion).toHaveBeenCalledWith("Oi?", null));
+  });
+
+  it("reads a kept conversation without a model", async () => {
+    const askConversations = vi.fn().mockResolvedValue([
+      { id: "c1", title: "Bolo", excerpt: "Cenoura", created_at: 0, updated_at: 0 },
+    ]);
+    const askConversation = vi.fn().mockResolvedValue([
+      { id: "1", role: "user", text: "Bolo de cenoura?", at: 1 },
+      { id: "2", role: "assistant", text: "Com cobertura.", at: 2 },
+    ]);
+    show(base, { askConversations, askConversation });
+    const log = await screen.findByShadowRole("log", { name: "Conversa" });
+    expect(within(log).getByShadowText("Bolo de cenoura?")).toBeTruthy();
+    fireEvent.click(screen.getByShadowRole("button", { name: "Conversas" }));
+    const rows = await screen.findByShadowRole("list", { name: "Conversas" });
+    fireEvent.click(within(rows).getByShadowText("Bolo"));
+    await screen.findByShadowRole("log", { name: "Conversa" });
+    expect(screen.queryByShadowLabelText("Sua pergunta")).toBeNull();
+  });
+
+  it("keeps the conversations in reach after removing the chosen model", async () => {
+    let status = ready;
+    const askRemove = vi.fn(() => {
+      status = base;
+      return Promise.resolve();
+    });
+    show(ready, { askStatus: () => Promise.resolve(status), askRemove });
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Modelos" }));
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Apagar" }));
+    await waitFor(() => expect(askRemove).toHaveBeenCalledWith("qwen3-4b"));
+    await screen.findByShadowRole("button", { name: "Conversas" });
+    expect(screen.getByShadowRole("button", { name: "Lembranças" })).toBeTruthy();
+  });
+
+  it("keeps a deleted conversation gone whichever finishes first, its load or its delete", async () => {
+    for (const order of ["delete first", "load first"] as const) {
+      const list = [
+        { id: "c1", title: "Quando volto?", excerpt: "Em março", created_at: 1, updated_at: 2 },
+        { id: "c2", title: "Bolo", excerpt: "Cenoura", created_at: 0, updated_at: 0 },
+      ];
+      let finishLoad: (m: ChatMessage[]) => void = () => {};
+      let finishDelete: () => void = () => {};
+      const askConversations = vi.fn().mockResolvedValue(list);
+      const askConversation = vi.fn((id: string) =>
+        id === "c1"
+          ? Promise.resolve<ChatMessage[]>([
+              { id: "1", role: "user", text: "Quando volto?", at: 1 },
+              { id: "2", role: "assistant", text: "Em março.", at: 2 },
+            ])
+          : new Promise<ChatMessage[]>((r) => (finishLoad = r)),
+      );
+      const askDeleteConversation = vi.fn(() => new Promise<void>((r) => (finishDelete = r)));
+      const { close } = show(ready, { askConversations, askConversation, askDeleteConversation });
+      await screen.findByShadowText("Em março.");
+      fireEvent.click(screen.getByShadowRole("button", { name: "Conversas" }));
+      const rows = await screen.findByShadowRole("list", { name: "Conversas" });
+      fireEvent.click(within(rows).getByShadowText("Bolo"));
+      await waitFor(() => expect(askConversation).toHaveBeenCalledWith("c2"));
+      fireEvent.click(within(rows).getByShadowRole("button", { name: "Apagar a conversa “Bolo”" }));
+      askConversations.mockResolvedValue([list[0]]);
+      fireEvent.click(await screen.findByShadowRole("button", { name: "Apagar" }));
+      await waitFor(() => expect(askDeleteConversation).toHaveBeenCalledWith("c2"));
+      const bolo: ChatMessage[] = [
+        { id: "3", role: "user", text: "Bolo de cenoura?", at: 3 },
+        { id: "4", role: "assistant", text: "Com cobertura.", at: 4 },
+      ];
+      await act(async () => {
+        if (order === "delete first") {
+          finishDelete();
+          await Promise.resolve();
+          finishLoad(bolo);
+        } else {
+          finishLoad(bolo);
+          await Promise.resolve();
+          finishDelete();
+        }
+      });
+      await waitFor(() => expect(screen.queryByShadowText("Bolo")).toBeNull());
+      fireEvent.click(screen.getByShadowRole("button", { name: "Voltar às perguntas" }));
+      await screen.findByShadowText("Em março.");
+      expect(screen.queryByShadowText("Com cobertura.")).toBeNull();
+      close();
+      cleanup();
+    }
   });
 
   it("opens what the assistant remembers", async () => {

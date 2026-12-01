@@ -231,6 +231,7 @@ teste que falha sem ela.
 - **Conversas** e **Lembranças** abrem mesmo sem um modelo baixado, para ler e apagar o que já está guardado.
 - Uma conversa que terminava de carregar depois de **Nova conversa** não toma mais o lugar da nova. Ao reabrir, uma conversa apagada em outro aparelho some da tela.
 - Em **Lembranças**, uma lista lida antes de uma mudança não esconde mais o que acabou de ser salvo, e uma falha ao esquecer mantém a pergunta aberta para tentar de novo.
+- Sem modelo, uma conversa guardada também abre para leitura, e apagar o modelo escolhido na tela de modelos não esconde mais **Conversas** e **Lembranças**. Apagar uma conversa enquanto ela ainda carregava não a traz de volta.
 
 ### v0.4.3: capturas novas do README
 

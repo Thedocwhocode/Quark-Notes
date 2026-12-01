@@ -233,6 +233,7 @@ prueba que falla sin ella.
 - **Conversas** y **Lembranças** se abren aunque no haya un modelo descargado, para leer y borrar lo que ya está guardado.
 - Una conversación que terminaba de cargar después de **Nova conversa** ya no ocupa el lugar de la nueva. Al reabrir, una conversación borrada en otro dispositivo desaparece de la pantalla.
 - En **Lembranças**, una lista leída antes de un cambio ya no oculta lo recién guardado, y un fallo al olvidar mantiene la pregunta abierta para intentarlo de nuevo.
+- Sin modelo, una conversación guardada también se abre para leerla, y borrar el modelo elegido en la pantalla de modelos ya no oculta **Conversas** y **Lembranças**. Borrar una conversación mientras aún cargaba ya no la trae de vuelta.
 
 ### v0.4.3: capturas nuevas del README
 

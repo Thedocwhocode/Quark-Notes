@@ -30,6 +30,7 @@ do README.
 - "Lembre que …" confere a sessão e grava sob a mesma trava do cofre.
 - `AskDialog`: Conversas e Lembranças sem modelo; cargas de conversa antigas descartadas por geração; lista vazia ao reabrir limpa a tela.
 - `MemoryPanel`: leituras antigas da lista descartadas; falha ao esquecer mantém a confirmação.
+- `AskDialog`: histórico de uma conversa visível sem modelo; apagar o modelo escolhido sai da tela de modelos; excluir uma conversa ainda carregando descarta a carga, em qualquer ordem de conclusão.
 - `qn-store` ganha o recurso `test-faults` (só para testes) para simular falhas de gravação.
 
 ## [v0.4.3] - 2026-12-01

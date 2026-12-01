@@ -242,6 +242,12 @@ export function AskDialog({
   }, [api, open, asking]);
 
   const usable = !!status?.chosen && !!status.models.find((m) => m.id === status.chosen)?.installed;
+  // Removing the chosen model while managing would hide the way back and
+  // the conversations: without a usable model there is nothing to manage
+  // from, so the screen returns to the plain list of models.
+  useEffect(() => {
+    if (!usable) setManaging(false);
+  }, [usable]);
 
   const clearLive = () => {
     setAsked(null);
@@ -254,19 +260,30 @@ export function AskDialog({
   // a question sent, the dialog closed) takes a new number; a load that
   // comes back under an older number is out of date and is dropped.
   const loads = useRef(0);
-  const nextLoad = () => ++loads.current;
+  const loading = useRef<string | null>(null);
+  const nextLoad = () => {
+    loading.current = null;
+    return ++loads.current;
+  };
+  // Which conversation is being loaded, and which one is shown at the last
+  // render: a delete reads both when it ends, not when it started.
+  const shown = useRef<string | null>(null);
+  shown.current = conversation;
 
   const openConversation = useCallback(
     async (id: string) => {
       const load = nextLoad();
+      loading.current = id;
       const messages = await api.askConversation(id);
-      if (load !== loads.current) return;
+      if (load !== loads.current) return false;
+      loading.current = null;
       setConversation(id);
       setHistory(turnsOf(messages));
       setAsked(null);
       setText("");
       setSources([]);
       setCited(null);
+      return true;
     },
     [api],
   );
@@ -315,9 +332,12 @@ export function AskDialog({
 
   const deleteConversation = async (id: string) => {
     try {
+      // A load of this conversation still on its way would bring it back.
+      if (loading.current === id) nextLoad();
       await api.askDeleteConversation(id);
       setDeleting(null);
-      if (id === conversation) {
+      if (loading.current === id) nextLoad();
+      if (id === shown.current) {
         nextLoad();
         setConversation(null);
         setHistory([]);
@@ -493,7 +513,7 @@ export function AskDialog({
                         selected={c.id === conversation}
                         onClick={() => {
                           void openConversation(c.id)
-                            .then(() => setView("ask"))
+                            .then((opened) => opened && setView("ask"))
                             .catch((e) => setActionError(errorText(e)));
                         }}
                         headline={c.title || "Conversa sem título"}
@@ -519,9 +539,7 @@ export function AskDialog({
               </div>
             </div>
           )}
-          {!showModels && s && view === "ask" && (
-            <>
-              {history.length > 0 && (
+          {s && view === "ask" && !managing && history.length > 0 && (
                 <div
                   role="log"
                   aria-label="Conversa"
@@ -539,7 +557,9 @@ export function AskDialog({
                     </div>
                   ))}
                 </div>
-              )}
+          )}
+          {!showModels && s && view === "ask" && (
+            <>
               <form onSubmit={ask}>
                 <div style={{ display: "flex", flexDirection: "row", gap: 8, alignItems: "flex-start" }}>
                   <TextField
