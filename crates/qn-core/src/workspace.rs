@@ -15,6 +15,8 @@ const HEADER_FILE: &str = "vault.json";
 const DB_FILE: &str = "notes.db";
 /// Fold updates into a snapshot once a note has this many.
 const COMPACT_AFTER: usize = 200;
+#[cfg(test)]
+pub(crate) const COMPACT_AFTER_FOR_TESTS: usize = COMPACT_AFTER;
 const EXCERPT_CHARS: usize = 160;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -72,6 +74,13 @@ pub struct Workspace {
     peer: u64,
     pub(crate) docs: HashMap<String, NoteDoc>,
     pub(crate) manifest: Manifest,
+    /// The manifest in memory may hold a change that was never stored,
+    /// and reading it again from the store failed too. No change is made
+    /// until it has been read again.
+    manifest_stale: bool,
+    /// Makes the next reading of the manifest from the store fail.
+    #[cfg(test)]
+    pub(crate) fail_manifest_reload: bool,
     /// Passage vectors kept in memory after the first semantic search.
     pub(crate) vectors: Option<crate::semantic::VectorCache>,
 }
@@ -205,6 +214,9 @@ impl Workspace {
             peer,
             docs: HashMap::new(),
             manifest,
+            manifest_stale: false,
+            #[cfg(test)]
+            fail_manifest_reload: false,
             vectors: None,
         };
         if ws.store.meta("manifest_backfilled")?.is_none() {
@@ -713,16 +725,38 @@ impl Workspace {
         id: &str,
         update: Option<Vec<u8>>,
     ) -> Result<NoteSummary> {
-        let Some(update) = update else {
+        let Some(seq) = self.store_change(id, update)? else {
             return Ok(self.store.note(id)?.into());
         };
-        let seq = self
-            .store
-            .append_update(id, &update, false, None)?
-            .expect("a fresh random id is new");
         let summary = self.refresh_summary(id)?;
-        self.maybe_compact(id, seq)?;
+        // Folding old updates is only tidying, done again next time.
+        let _ = self.maybe_compact(id, seq);
         Ok(summary)
+    }
+
+    /// Stores a change to a note and nothing else; returns where it was
+    /// stored, or `None` when there was nothing to store.
+    pub(crate) fn store_change(
+        &mut self,
+        id: &str,
+        update: Option<Vec<u8>>,
+    ) -> Result<Option<i64>> {
+        let Some(update) = update else {
+            return Ok(None);
+        };
+        Ok(Some(
+            self.store
+                .append_update(id, &update, false, None)?
+                .expect("a fresh random id is new"),
+        ))
+    }
+
+    /// The title, the excerpt and the tidying that follow a stored change.
+    /// The change is kept whatever happens here, so nothing is reported:
+    /// the next change does them again.
+    pub(crate) fn after_stored_change(&mut self, id: &str, seq: i64) {
+        let _ = self.refresh_summary(id);
+        let _ = self.maybe_compact(id, seq);
     }
 
     fn refresh_summary(&mut self, id: &str) -> Result<NoteSummary> {
@@ -809,6 +843,9 @@ impl Workspace {
         &mut self,
         f: impl FnOnce(&Self, &Manifest) -> Result<()>,
     ) -> Result<()> {
+        if self.manifest_stale {
+            self.reload_manifest()?;
+        }
         // The change lands in memory before it is stored. When it cannot be
         // stored, the manifest is read again from the store, so a second
         // try makes the same change again instead of finding it done.
@@ -821,13 +858,34 @@ impl Workspace {
             Ok(true)
         });
         match stored {
-            Ok(true) => self.maybe_compact_manifest(),
+            // Once stored, the change is made. Folding old updates is only
+            // tidying: if it fails, the next change tries again, and the
+            // caller is not told the change failed.
+            Ok(true) => {
+                let _ = self.maybe_compact_manifest();
+                Ok(())
+            }
             Ok(false) => Ok(()),
             Err(e) => {
-                self.manifest = stored_manifest(&self.store, self.peer)?;
+                // If reading it again fails too, the next change reads it
+                // first; the first error is the one that matters here.
+                let _ = self.reload_manifest();
                 Err(e)
             }
         }
+    }
+
+    /// Reads the manifest again from the store; until that works, no
+    /// change is made to it.
+    fn reload_manifest(&mut self) -> Result<()> {
+        self.manifest_stale = true;
+        #[cfg(test)]
+        if std::mem::take(&mut self.fail_manifest_reload) {
+            return Err(CoreError::Invalid("test: manifest reload".into()));
+        }
+        self.manifest = stored_manifest(&self.store, self.peer)?;
+        self.manifest_stale = false;
+        Ok(())
     }
 
     fn maybe_compact_manifest(&mut self) -> Result<()> {

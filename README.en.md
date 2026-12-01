@@ -234,7 +234,7 @@ test that fails without it.
 - A conversation that finished loading after **Nova conversa** no longer takes the new one's place. On reopening, a conversation deleted on another device leaves the screen.
 - In **Lembranças**, a list read before a change no longer hides what was just saved, and a failure to forget keeps the question open to try again.
 - Without a model, a kept conversation also opens for reading, and removing the chosen model on the models screen no longer hides **Conversas** and **Lembranças**. Deleting a conversation while it was still loading no longer brings it back.
-- A conversation that failed to save no longer shows messages that were not kept. A memory whose forgetting failed and was forgotten on the second try now stays gone after the vault is reopened. A memory an older version kept as a note turns back into a memory when the vault opens, without waiting for another change. A memory edit that had already reached the other devices and then failed to wipe the old one no longer erases the new one.
+- A conversation that failed to save no longer shows messages that were not kept. A memory whose forgetting failed and was forgotten on the second try now stays gone after the vault is reopened. This holds even when rereading the saved state also fails the first time. A memory an older version kept as a note turns back into a memory when the vault opens, without waiting for another change. A memory edit that had already reached the other devices and then failed to wipe the old one no longer erases the new one. An edit or conversation already saved is no longer reported as failed when only the internal tidying after it fails.
 
 ### v0.4.3: new README screenshots
 

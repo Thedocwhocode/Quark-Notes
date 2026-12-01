@@ -313,13 +313,19 @@ impl Workspace {
             .iter()
             .map(|(key, json, _)| (key.clone(), json.clone()))
             .collect();
-        let step = self
+        let stored = self
             .doc(chat_id)
             .and_then(|d| d.canvas_apply(&puts, &[]))
-            .and_then(|update| self.after_change(chat_id, update).map(|_| ()));
-        if let Err(e) = step {
-            self.docs.remove(chat_id);
-            return Err(e);
+            .and_then(|update| self.store_change(chat_id, update));
+        match stored {
+            Err(e) => {
+                self.docs.remove(chat_id);
+                return Err(e);
+            }
+            // Kept: what follows only tidies, so the messages are not
+            // reported as lost (a second try would add them twice).
+            Ok(Some(seq)) => self.after_stored_change(chat_id, seq),
+            Ok(None) => {}
         }
         let out = staged
             .into_iter()
@@ -398,6 +404,10 @@ mod tests {
         BEGIN SELECT RAISE(ABORT, 'falha de teste'); END;";
     const FAIL_WIPE: &str = "CREATE TEMP TRIGGER fail_wipe BEFORE DELETE ON notes \
         BEGIN SELECT RAISE(ABORT, 'falha de teste'); END;";
+    const FAIL_TIDY_MANIFEST: &str = "CREATE TEMP TRIGGER fail_tidy BEFORE DELETE ON manifest_updates \
+        BEGIN SELECT RAISE(ABORT, 'falha de teste'); END;";
+    const FAIL_TITLE: &str = "CREATE TEMP TRIGGER fail_title BEFORE UPDATE ON notes \
+        BEGIN SELECT RAISE(ABORT, 'falha de teste'); END;";
     const FAIL_MANIFEST: &str = "CREATE TEMP TRIGGER fail_manifest BEFORE INSERT ON manifest_updates \
         BEGIN SELECT RAISE(ABORT, 'falha de teste'); END;";
 
@@ -470,6 +480,81 @@ mod tests {
         ws.forget_fact(&old.id).unwrap();
         let facts: Vec<_> = ws.facts().unwrap().into_iter().map(|f| f.text).collect();
         assert_eq!(facts, ["Moro em São Paulo"]);
+    }
+
+    #[test]
+    fn a_forget_whose_manifest_could_not_be_read_again_still_reaches_it() {
+        let (d, mut ws) = ws();
+        let f = ws.remember("PALAVRA-QUE-SOME").unwrap();
+        // Storing the change fails, and so does reading the manifest again.
+        ws.store().run_sql_for_tests(FAIL_MANIFEST).unwrap();
+        ws.fail_manifest_reload = true;
+        assert!(ws.forget_fact(&f.id).is_err());
+        ws.store()
+            .run_sql_for_tests("DROP TRIGGER fail_manifest")
+            .unwrap();
+        ws.forget_fact(&f.id).unwrap();
+        drop(ws);
+        let mut ws = Workspace::unlock(d.path(), "senha-de-teste-longa").unwrap();
+        assert!(!ws.manifest.has_note(&f.id));
+        assert!(ws.facts().unwrap().is_empty());
+    }
+
+    #[test]
+    fn an_edit_is_kept_when_tidying_the_manifest_fails() {
+        let (d, mut ws) = ws();
+        let old = ws.remember("Moro em Campinas").unwrap();
+        // Enough stored updates that the next change folds them, and
+        // folding fails after the change itself was stored.
+        for _ in 0..crate::workspace::COMPACT_AFTER_FOR_TESTS {
+            ws.store()
+                .run_sql_for_tests(
+                    "INSERT INTO manifest_updates (data, synced, update_id) \
+                     SELECT data, synced, randomblob(16) FROM manifest_updates LIMIT 1",
+                )
+                .unwrap();
+        }
+        ws.store().run_sql_for_tests(FAIL_TIDY_MANIFEST).unwrap();
+        let new = ws.edit_fact(&old.id, "Moro em São Paulo").unwrap();
+        ws.store()
+            .run_sql_for_tests("DROP TRIGGER fail_tidy")
+            .unwrap();
+        drop(ws);
+        let mut ws = Workspace::unlock(d.path(), "senha-de-teste-longa").unwrap();
+        assert!(ws.manifest.has_note(&new.id));
+        assert!(!ws.manifest.has_note(&old.id));
+        let facts: Vec<_> = ws.facts().unwrap().into_iter().map(|f| f.text).collect();
+        assert_eq!(facts, ["Moro em São Paulo"]);
+    }
+
+    #[test]
+    fn messages_once_stored_are_kept_even_if_the_title_cannot_be_redone() {
+        let (d, mut ws) = ws();
+        let chat = ws.start_chat().unwrap();
+        ws.store().run_sql_for_tests(FAIL_TITLE).unwrap();
+        // Stored, so reported as kept: a second try would add them twice.
+        let added = ws
+            .add_chat_messages(
+                &chat.id,
+                &[
+                    ChatMessage::user("Pergunta"),
+                    ChatMessage::assistant("Resposta"),
+                ],
+            )
+            .unwrap();
+        assert_eq!(added.len(), 2);
+        ws.store()
+            .run_sql_for_tests("DROP TRIGGER fail_title")
+            .unwrap();
+        drop(ws);
+        let mut ws = Workspace::unlock(d.path(), "senha-de-teste-longa").unwrap();
+        let texts: Vec<_> = ws
+            .chat(&chat.id)
+            .unwrap()
+            .into_iter()
+            .map(|m| m.text)
+            .collect();
+        assert_eq!(texts, ["Pergunta", "Resposta"]);
     }
 
     #[test]

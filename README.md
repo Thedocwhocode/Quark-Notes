@@ -232,7 +232,7 @@ teste que falha sem ela.
 - Uma conversa que terminava de carregar depois de **Nova conversa** não toma mais o lugar da nova. Ao reabrir, uma conversa apagada em outro aparelho some da tela.
 - Em **Lembranças**, uma lista lida antes de uma mudança não esconde mais o que acabou de ser salvo, e uma falha ao esquecer mantém a pergunta aberta para tentar de novo.
 - Sem modelo, uma conversa guardada também abre para leitura, e apagar o modelo escolhido na tela de modelos não esconde mais **Conversas** e **Lembranças**. Apagar uma conversa enquanto ela ainda carregava não a traz de volta.
-- Uma conversa que falhasse ao gravar não mostra mais na tela mensagens que não ficaram guardadas. Uma lembrança que falhasse ao ser esquecida e fosse esquecida na segunda tentativa agora some também depois de reabrir o cofre. Uma lembrança que uma versão antiga guardou como nota volta a ser lembrança ao abrir o cofre, sem esperar outra mudança. Uma edição de lembrança que já tinha chegado aos outros aparelhos e falhava ao limpar a antiga não apaga mais a nova.
+- Uma conversa que falhasse ao gravar não mostra mais na tela mensagens que não ficaram guardadas. Uma lembrança que falhasse ao ser esquecida e fosse esquecida na segunda tentativa agora some também depois de reabrir o cofre. Isso vale mesmo quando reler o estado salvo também falha na primeira vez. Uma lembrança que uma versão antiga guardou como nota volta a ser lembrança ao abrir o cofre, sem esperar outra mudança. Uma edição de lembrança que já tinha chegado aos outros aparelhos e falhava ao limpar a antiga não apaga mais a nova. Uma edição ou conversa já salva não é mais dada como falha quando só a arrumação interna depois dela falha.
 
 ### v0.4.3: capturas novas do README
 
