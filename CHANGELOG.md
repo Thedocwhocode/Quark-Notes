@@ -34,12 +34,12 @@ do README.
 - `add_chat_messages` grava todas as mensagens numa só atualização e descarta a cópia em memória se a gravação falhar; `write_manifest` relê o manifesto do armazenamento quando não consegue gravar, para a nova tentativa refazer a mudança; ao abrir o cofre, `retype_from_manifest` corrige o tipo de conversas e lembranças guardadas como nota.
 - Se gravar o manifesto e relê-lo falharem juntos, `write_manifest` não faz nova mudança até conseguir reler (`manifest_stale`).
 - A compactação depois de uma mudança já gravada (no manifesto e nas notas) virou arrumação: se falhar, a mudança não é dada como perdida e a próxima tenta de novo. `add_chat_messages` dá as mensagens como guardadas assim que a atualização é gravada, mesmo se refazer o título falhar.
-- `edit_fact` troca a antiga pela nova numa única mudança do manifesto (`write_fact(text, Some(id))`): antes dela, uma falha tira a nova sem nova escrita no manifesto (`drop_unlisted`); depois dela, apagar a linha antiga é arrumação. `facts()` e o limite contam só lembranças listadas no manifesto, e ao abrir o cofre `drop_unlisted_memories` apaga linhas de lembrança que ele não lista.
+- `edit_fact` troca a antiga pela nova numa única mudança do manifesto (`write_fact(text, Some(id))`): antes dela, uma falha tira a nova sem nova escrita no manifesto (`drop_unlisted`); depois dela, apagar a linha antiga é arrumação, e a edição retorna Ok mesmo se essa limpeza falhar (antes devolvia erro, e tentar de novo duplicava a lembrança). `facts()` e o limite contam só lembranças listadas no manifesto, e ao abrir o cofre `drop_unlisted_memories` apaga linhas de lembrança que ele não lista.
 - `create_note` desfaz a linha, a chave e o documento quando o manifesto não aceita a nota nova (`make_note` + `mirror_note`).
 - Chaves de mensagens de conversa: `{contagem}-{lote}-{posição}` (`message_keys`), então dois aparelhos que respondem no mesmo ponto antes de sincronizar guardam as duas trocas, cada pergunta junto da sua resposta.
 - `ask_in`: gravar na conversa é à parte da resposta (`keep_exchange`); se falhar, a resposta e a lembrança salva voltam com `conversation` vazio, e uma conversa recém-criada vazia é apagada. A janela avisa que a resposta não foi guardada na conversa.
 - `AskDialog`: a lista de conversas descarta leituras antigas (gerações próprias); a resposta de uma pergunta feita antes de trocar de conversa ou reabrir a janela é ignorada; quando a resposta abre uma conversa nova (a mostrada foi apagada em outro aparelho), as trocas antigas saem da tela.
-- `MemoryPanel`: uma mudança que falha relê a lista mantendo o erro; depois de fechado, nada mais é lido nem mostrado.
+- `MemoryPanel`: uma mudança que falha relê a lista mantendo o erro; depois de fechado, nada mais é lido nem mostrado, e quem pediu a mudança não mexe mais na tela.
 - `qn-store` ganha o recurso `test-faults` (só para testes) para simular falhas de gravação.
 
 ## [v0.4.3] - 2026-12-01

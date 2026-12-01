@@ -53,7 +53,8 @@ export function MemoryPanel({ onBack }: { onBack: () => void }) {
     reads.current++;
     try {
       await p();
-      if (!alive.current) return true;
+      // Closed meanwhile: the callers touch nothing more either.
+      if (!alive.current) return false;
       setError(null);
       await load();
       return true;
