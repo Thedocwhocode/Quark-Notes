@@ -72,8 +72,9 @@ impl qn_ask::Llm for Replies {
         user: &str,
         sink: &mut dyn FnMut(&str) -> std::ops::ControlFlow<()>,
         keep_going: &dyn Fn() -> bool,
-    ) -> qn_ask::Result<()> {
-        self.complete(system, user, sink, keep_going)
+    ) -> qn_ask::Result<qn_ask::Ended> {
+        self.complete(system, user, sink, keep_going)?;
+        Ok(qn_ask::Ended::Whole)
     }
 }
 
@@ -147,8 +148,9 @@ impl qn_ask::Llm for Waits {
         user: &str,
         sink: &mut dyn FnMut(&str) -> std::ops::ControlFlow<()>,
         keep_going: &dyn Fn() -> bool,
-    ) -> qn_ask::Result<()> {
-        self.complete(system, user, sink, keep_going)
+    ) -> qn_ask::Result<qn_ask::Ended> {
+        self.complete(system, user, sink, keep_going)?;
+        Ok(qn_ask::Ended::Whole)
     }
 }
 

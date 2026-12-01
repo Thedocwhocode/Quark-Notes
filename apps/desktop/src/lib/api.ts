@@ -10,6 +10,8 @@ import type {
   AskStatus,
   TranslateOutcome,
   DiagramOutcome,
+  TextTool,
+  ToolOutcome,
   ChatMessage,
   ChatSummary,
   Fact,
@@ -115,6 +117,12 @@ export const api = {
     invoke<TranslateOutcome>("note_translate", { id, target, job: job ?? null }),
   /** Sketches a note as Mermaid for the board (see DiagramOutcome); `job` tags it, as above. */
   noteDiagram: (id: string, job?: number) => invoke<DiagramOutcome>("note_diagram", { id, job: job ?? null }),
+  /** A text tool's draft of a note (see ToolOutcome); `job` tags it, as above. Writes nothing. */
+  noteTool: (id: string, tool: TextTool, request: string | null, job?: number) =>
+    invoke<ToolOutcome>("note_tool", { id, tool, request, job: job ?? null }),
+  /** A new note beside `id` made from a draft, its first and last lines in `locale`. */
+  noteToolSave: (id: string, tool: TextTool, text: string, locale: string) =>
+    invoke<NoteSummary>("note_tool_save", { id, tool, text, locale }),
   onAsk: async (cb: (e: AskEvent) => void): Promise<() => void> =>
     listen<AskEvent>("pergunta", (e) => cb(e.payload)),
 

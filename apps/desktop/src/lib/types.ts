@@ -205,6 +205,16 @@ export interface DiagramOutcome {
   cut: boolean;
 }
 
+/** One of the text tools of "Assistente". */
+export type TextTool = "summary" | "tasks" | "passage";
+
+/** A draft a text tool wrote from a note, already checked by the core. Nothing is written yet. */
+export interface ToolOutcome {
+  text: string;
+  /** The model read only the start of a long note. */
+  cut: boolean;
+}
+
 /** Pushed from Rust while dictating. */
 export type VoiceEvent =
   | { kind: "text"; text: string }

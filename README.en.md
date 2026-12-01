@@ -113,7 +113,7 @@ use, the notice reminds you to choose and download the model in Ask your notes.
 |---|---|
 | **Writing** | Quarkdown with live preview, button-driven editor (no syntax to memorize), catalog of 88 engine functions, folders, pinned notes, search, trash and a clean summary of each note in the list. |
 | **Infinite canvas** | Shapes, arrows and text in Rust/WASM; undo and redo that respect changes coming from other devices; diagrams that become editable shapes, sketched from a note by the local model or pasted as Mermaid. |
-| **Local AI** | Optional and entirely on this computer: questions to your notes answered with citations that open the source note, and note translation that keeps the formatting (llama.cpp with Qwen3), plus dictation and audio transcription with Whisper. Models are downloaded once and checked by SHA-256. |
+| **Local AI** | Optional and entirely on this computer: questions to your notes answered with citations that open the source note, note translation that keeps the formatting, and the editor's Assistant, which summarizes the note, lists its tasks and writes passages on request (llama.cpp with Qwen3), plus dictation and audio transcription with Whisper. Models are downloaded once and checked by SHA-256. |
 | **Security** | SQLCipher vault, key hierarchy with Argon2id and HKDF, BIP39 recovery phrase, passwords wiped from memory (`zeroize`). |
 | **Sync** | Optional, over WebSocket, with devices linked by phrase, device list and revocation, and history pruning. |
 | **Sharing** | Per note, with roles (viewer and editor), named contacts with fingerprint verification, key rotation when someone is removed. |
@@ -222,6 +222,18 @@ Left for a future version, on purpose:
 A short record of what was fixed or adjusted after each version, for
 anyone who needs to know what changed without reading the pull requests. Every fix has a
 test that fails without it.
+
+### v0.7.1: a writing assistant in the editor
+
+**Adjustments**
+
+- Phase 7 of the plan, second part: the **Assistant** button (the wand on the text editor toolbar) runs three tools on the same Qwen3 model as **Ask your notes**, on this computer: **Summarize** the note in a few points, build a **Task list** of the actions it asks for, and **Write a passage** from a request of yours of up to 400 characters.
+- The model hands back a draft, and nothing changes until you choose where it goes. **Insert into note** places the text after the cursor's line, with blank lines around it and never inside a code or formula block; it is an edit like any other, so one Ctrl+Z takes it all out and the change syncs encrypted. **New note** creates a note in the same folder, with a title that says where it came from and a last line saying the local model wrote it; the original stays as it is.
+- The draft is checked before it appears: the task list keeps only list lines, all in the form `- [ ] task`, without repeats and at most 20; a summary or passage with no words is asked for again once, with the reason; a code or formula block the model left open is closed, so it cannot swallow the rest of the note. If the note asks for no action, the window says so instead of making tasks up.
+- In a note you may only read (shared with you as a reader), the draft can become a new note but cannot go into the note.
+- The model still does one thing at a time, and **Stop** ends the draft; whatever arrives after Stop is dropped.
+- The local review before sending fixed four things: a draft the model ran out of room for loses its last line, which could be half written; the note's text can no longer pass itself off as your request; a draft never lands in the middle of a table, a quote, a list item or a block opened inside them; and a note in the trash gets no draft.
+- The PR's automatic review found one more thing, fixed before merging: a click on **Assistant** or **Translate note** made while the last edit was still on its way to the vault acted on another note if you switched notes at that moment. That click is now dropped.
 
 ### v0.7.0: a diagram on the canvas from a note
 

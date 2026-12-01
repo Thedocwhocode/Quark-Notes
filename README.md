@@ -111,7 +111,7 @@ aviso lembra de escolher e baixar o modelo em Pergunte às notas.
 |---|---|
 | **Escrita** | Quarkdown com prévia ao vivo, editor por botões (sem decorar sintaxe), catálogo de 88 funções do motor, pastas, notas fixadas, busca por palavra e por sentido (modelo local, opcional), lixeira e resumo limpo de cada nota na lista. |
 | **Quadro infinito** | Formas, setas e texto em Rust/WASM; desfazer e refazer que respeitam mudanças vindas de outros aparelhos; diagramas que viram formas editáveis, esboçados de uma nota pelo modelo local ou colados em Mermaid. |
-| **IA local** | Opcional e toda neste computador: perguntas às notas respondidas com citações que abrem a nota de origem e tradução de notas que preserva a formatação (llama.cpp com Qwen3), e ditado e transcrição de áudio com o Whisper. Os modelos são baixados uma vez e conferidos por SHA-256. |
+| **IA local** | Opcional e toda neste computador: perguntas às notas respondidas com citações que abrem a nota de origem, tradução de notas que preserva a formatação e o Assistente do editor, que resume a nota, lista as tarefas e escreve trechos a pedido (llama.cpp com Qwen3), e ditado e transcrição de áudio com o Whisper. Os modelos são baixados uma vez e conferidos por SHA-256. |
 | **Segurança** | Cofre SQLCipher, hierarquia de chaves com Argon2id e HKDF, frase de recuperação BIP39, senhas apagadas da memória (`zeroize`). |
 | **Sincronização** | Opcional, por WebSocket, com aparelhos vinculados por frase, lista e revogação de aparelhos e poda do histórico. |
 | **Compartilhamento** | Por nota, com papéis (leitor e editor), contatos com nome e verificação de impressão digital, troca de chave ao remover alguém. |
@@ -220,6 +220,18 @@ Ficaram para uma próxima versão, de propósito:
 Um registro curto do que foi corrigido ou ajustado depois de cada versão, para
 quem precisa saber o que mudou sem ler os pull requests. Cada correção tem um
 teste que falha sem ela.
+
+### v0.7.1: assistente de texto no editor
+
+**Ajustes**
+
+- Fase 7 do plano, segunda parte: o botão **Assistente** (a varinha na barra do editor de texto) chama três ferramentas do mesmo modelo Qwen3 de **Pergunte às notas**, no próprio computador: **Resumir** a nota em poucos pontos, montar uma **Lista de tarefas** com as ações que ela pede, e **Escrever trecho**, a partir de um pedido seu em até 400 caracteres.
+- O modelo entrega um rascunho, e nada muda até você escolher onde ele vai. **Inserir na nota** põe o texto depois da linha do cursor, separado por linhas em branco e nunca dentro de um bloco de código ou de fórmula; é uma edição como outra qualquer, então um Ctrl+Z tira tudo e a mudança sincroniza cifrada. **Nota nova** cria uma nota na mesma pasta, com um título que diz de onde veio e uma última linha avisando que o modelo local a escreveu; a original fica como está.
+- O rascunho passa por uma conferência antes de aparecer: a lista de tarefas guarda só as linhas de lista, todas no formato `- [ ] tarefa`, sem repetidas e com no máximo 20; um resumo ou trecho sem palavras é pedido de novo uma vez, com o motivo; um bloco de código ou fórmula que o modelo deixou aberto é fechado, para não engolir o resto da nota. Se a nota não pede nenhuma ação, a janela diz isso em vez de inventar tarefas.
+- Numa nota só de leitura (compartilhada com você como leitor), o rascunho pode virar nota nova, mas não entra na nota.
+- O modelo continua fazendo uma coisa por vez, e **Parar** interrompe o rascunho; o que chegar depois do Parar é descartado.
+- A revisão local antes do envio corrigiu quatro pontos: um rascunho que o modelo não terminou por falta de espaço perde a última linha, que podia estar pela metade; o texto da nota não consegue mais se passar pelo seu pedido; o rascunho não entra no meio de uma tabela, citação, item de lista ou bloco aberto dentro deles; e uma nota na lixeira não recebe rascunho.
+- A revisão automática do PR achou mais um ponto, corrigido antes de mesclar: um clique em **Assistente** ou **Traduzir nota** feito enquanto a última edição ainda ia para o cofre agia sobre outra nota, se você trocasse de nota nesse instante. Agora esse clique é descartado.
 
 ### v0.7.0: diagrama no quadro a partir de uma nota
 

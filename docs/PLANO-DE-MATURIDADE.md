@@ -383,9 +383,15 @@ desfeita como qualquer edição.
 uma nota com o Qwen3 local (ou de Mermaid colado). O modelo escreve Mermaid, o leitor do
 `qn-canvas` confere e recusa o que não entende, com uma nova tentativa que leva o motivo,
 e o diagrama entra como formas comuns, numa transação só, pelo Loro: um Ctrl+Z desfaz
-tudo e a mudança sincroniza cifrada. Faltam as ferramentas de texto (resumir, inserir
-trecho, criar nota, lista de tarefas), as ações soltas no quadro (conectar, alinhar) e a
-nuvem com a chave do usuário.
+tudo e a mudança sincroniza cifrada.
+
+**Andamento (v0.7.1):** o botão **Assistente** do editor de texto resume a nota, monta a
+lista de tarefas e escreve um trecho a pedido, com o mesmo Qwen3 local. O núcleo confere o
+rascunho antes de mostrá-lo (tarefas só como linhas `- [ ]`, sem repetidas; blocos abertos
+fechados; uma nova tentativa com o motivo), e nada muda até a pessoa escolher: inserir na
+nota, como uma edição comum do editor que segue pelo Loro e sai com um Ctrl+Z, ou criar uma
+nota nova na mesma pasta, que nomeia a original. Faltam as ações soltas no quadro
+(conectar, alinhar) e a nuvem com a chave do usuário.
 
 ## Fase 8 · Portão de abertura
 

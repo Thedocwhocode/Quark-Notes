@@ -10,6 +10,16 @@ use std::ops::ControlFlow;
 
 use crate::Result;
 
+/// How a reply came to its end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ended {
+    /// The model finished what it had to say.
+    Whole,
+    /// The model ran out of the room it was given (`max_tokens`): the
+    /// last line may stop in the middle of a word.
+    Cut,
+}
+
 pub trait Llm: Send + Sync {
     /// Streams the reply to `user` under `system`. Each piece of text goes
     /// to `sink`; `ControlFlow::Break` from it, or `false` from
@@ -26,7 +36,9 @@ pub trait Llm: Send + Sync {
     /// [`Llm::complete`] with room for a longer reply than an answer
     /// needs, up to about `max_tokens` tokens: a diagram is a few dozen
     /// short lines, and cut short it is no diagram at all. A model with
-    /// no such limit of its own ignores it.
+    /// no such limit of its own ignores it. The answer says whether the
+    /// reply ended or ran out of room, so a half-written last line is not
+    /// taken for a whole one.
     ///
     /// No default on purpose: a wrapper that forwarded only `complete`
     /// once dropped the budget without a word, like a relay runner who
@@ -39,13 +51,16 @@ pub trait Llm: Send + Sync {
         user: &str,
         sink: &mut dyn FnMut(&str) -> ControlFlow<()>,
         keep_going: &dyn Fn() -> bool,
-    ) -> Result<()>;
+    ) -> Result<Ended>;
 }
 
 /// A scripted model for tests: always answers `reply`, in small pieces.
 #[derive(Clone, Debug, Default)]
 pub struct ScriptedLlm {
     pub reply: String,
+    /// Says the reply ran out of room once it is all sent, as a model
+    /// stopped by `max_tokens` would.
+    pub cut: bool,
     /// What it was last asked, to check the prompt.
     pub seen: std::sync::Arc<std::sync::Mutex<Option<(String, String)>>>,
 }
@@ -95,8 +110,9 @@ impl Llm for ScriptedLlm {
         user: &str,
         sink: &mut dyn FnMut(&str) -> ControlFlow<()>,
         keep_going: &dyn Fn() -> bool,
-    ) -> Result<()> {
-        self.complete(system, user, sink, keep_going)
+    ) -> Result<Ended> {
+        self.complete(system, user, sink, keep_going)?;
+        Ok(if self.cut { Ended::Cut } else { Ended::Whole })
     }
 }
 
@@ -109,13 +125,13 @@ mod rig {
     use std::time::Duration;
 
     use futures::StreamExt;
-    use rig_core::completion::CompletionRequest;
+    use rig_core::completion::{CompletionRequest, FinishReason};
     use rig_core::providers::llamacpp::LLAMA_CPP;
     use rig_core::providers::openai::OpenAIConfig;
     use rig_core::providers::openai::wire::{Chat, LLAMACPP};
     use rig_core::streaming::{Item, StreamEvent};
 
-    use super::Llm;
+    use super::{Ended, Llm};
     use crate::sidecar::PeerCheck;
     use crate::{AskError, Result};
 
@@ -202,7 +218,9 @@ mod rig {
             sink: &mut dyn FnMut(&str) -> ControlFlow<()>,
             keep_going: &dyn Fn() -> bool,
         ) -> Result<()> {
+            // An answer cut at its limit is still shown as far as it goes.
             self.complete_long(MAX_TOKENS, system, user, sink, keep_going)
+                .map(|_| ())
         }
 
         fn complete_long(
@@ -212,7 +230,7 @@ mod rig {
             user: &str,
             sink: &mut dyn FnMut(&str) -> ControlFlow<()>,
             keep_going: &dyn Fn() -> bool,
-        ) -> Result<()> {
+        ) -> Result<Ended> {
             let req = CompletionRequest::new(user.to_owned())
                 .preamble(system.to_owned())
                 .temperature(TEMPERATURE)
@@ -237,7 +255,7 @@ mod rig {
             req: CompletionRequest,
             sink: &mut dyn FnMut(&str) -> ControlFlow<()>,
             keep_going: &dyn Fn() -> bool,
-        ) -> Result<()> {
+        ) -> Result<Ended> {
             {
                 let mut stream = self
                     .model
@@ -250,7 +268,7 @@ mod rig {
                             // Stop wins over a reply that happens to be
                             // ready at the same moment.
                             _ if !keep_going() => return Err(AskError::Cancelled),
-                            None => return Ok(()),
+                            None => break,
                             Some(Ok(Item::Event(StreamEvent::Text { text, .. }))) => {
                                 if sink(&text).is_break() {
                                     return Err(AskError::Cancelled);
@@ -269,6 +287,14 @@ mod rig {
                         }
                     }
                 }
+                // The server says why it stopped only at the end: "length"
+                // is a reply that ran out of room. A server that says
+                // nothing, or an end that cannot be read, counts as whole,
+                // as the reply did before this was asked.
+                Ok(match stream.finish().await {
+                    Ok(r) if r.finish_reason() == Some(FinishReason::Length) => Ended::Cut,
+                    _ => Ended::Whole,
+                })
             }
         }
     }
@@ -502,6 +528,70 @@ mod tests {
         let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
         // The number itself: a text search for 1024 would also pass 10240.
         assert_eq!(json["max_tokens"].as_u64(), Some(1024), "{json}");
+    }
+
+    /// The server's word on why the reply ended reaches the caller: a reply
+    /// stopped by `max_tokens` ("length") is told apart from one that was
+    /// done ("stop"), so its half-written last line is not kept as whole.
+    #[cfg(all(feature = "llm", unix))]
+    #[test]
+    fn a_reply_that_ran_out_of_room_says_so() {
+        use std::io::{Read, Write};
+        use std::os::unix::net::UnixListener;
+        for (reason, want) in [("length", super::Ended::Cut), ("stop", super::Ended::Whole)] {
+            let dir = tempfile::tempdir().unwrap();
+            let sock = dir.path().join("s.sock");
+            let l = UnixListener::bind(&sock).unwrap();
+            let server = std::thread::spawn(move || {
+                let (mut c, _) = l.accept().unwrap();
+                let mut buf = vec![0u8; 64 * 1024];
+                let _ = c.read(&mut buf).unwrap();
+                let events = [
+                    concat!(
+                        "data: {\"id\":\"x\",\"object\":\"chat.completion.chunk\",",
+                        "\"created\":0,\"model\":\"m\",\"choices\":[{\"index\":0,",
+                        "\"delta\":{\"role\":\"assistant\",\"content\":\"- [ ] Envi\"},",
+                        "\"finish_reason\":null}]}\n\n"
+                    )
+                    .to_owned(),
+                    format!(
+                        "data: {{\"id\":\"x\",\"object\":\"chat.completion.chunk\",\
+                         \"created\":0,\"model\":\"m\",\"choices\":[{{\"index\":0,\
+                         \"delta\":{{}},\"finish_reason\":\"{reason}\"}}]}}\n\n"
+                    ),
+                    "data: [DONE]\n\n".to_owned(),
+                ];
+                let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\
+                    Transfer-Encoding: chunked\r\n\r\n";
+                c.write_all(head.as_bytes()).unwrap();
+                for e in events {
+                    c.write_all(format!("{:x}\r\n{e}\r\n", e.len()).as_bytes())
+                        .unwrap();
+                }
+                c.write_all(b"0\r\n\r\n").unwrap();
+                // Held open until the app hangs up.
+                let _ = c.read(&mut buf);
+            });
+            let check = crate::sidecar::PeerCheck::only(std::process::id());
+            let llm = super::RigLlm::connect(&sock, "senha", check).unwrap();
+            let mut got = String::new();
+            let ended = llm
+                .complete_long(
+                    64,
+                    "s",
+                    "u",
+                    &mut |t| {
+                        got.push_str(t);
+                        ControlFlow::Continue(())
+                    },
+                    &|| true,
+                )
+                .unwrap();
+            assert_eq!(got, "- [ ] Envi");
+            assert_eq!(ended, want, "{reason}");
+            drop(llm);
+            server.join().unwrap();
+        }
     }
 
     /// Stop ends the connection at once: the server, in the middle of an

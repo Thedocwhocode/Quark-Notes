@@ -1629,7 +1629,7 @@ fn hard_split(s: &str, max: usize) -> Vec<String> {
 
 /// A title inside the footer's emphasis, without the marks that would
 /// end it early or start a link.
-fn escape_inline(title: &str) -> String {
+pub(crate) fn escape_inline(title: &str) -> String {
     let mut out = String::with_capacity(title.len());
     for c in title.chars() {
         if "\\*_`[]<$".contains(c) {
@@ -1688,8 +1688,9 @@ mod tests {
             user: &str,
             sink: &mut dyn FnMut(&str) -> ControlFlow<()>,
             keep_going: &dyn Fn() -> bool,
-        ) -> Result<()> {
-            self.complete(system, user, sink, keep_going)
+        ) -> Result<crate::Ended> {
+            self.complete(system, user, sink, keep_going)?;
+            Ok(crate::Ended::Whole)
         }
     }
 
@@ -1735,8 +1736,9 @@ mod tests {
                 user: &str,
                 sink: &mut dyn FnMut(&str) -> ControlFlow<()>,
                 keep_going: &dyn Fn() -> bool,
-            ) -> Result<()> {
-                self.complete(system, user, sink, keep_going)
+            ) -> Result<crate::Ended> {
+                self.complete(system, user, sink, keep_going)?;
+                Ok(crate::Ended::Whole)
             }
         }
         let llm = Systems(Mutex::new(Vec::new()));
@@ -2078,8 +2080,9 @@ mod tests {
                 user: &str,
                 sink: &mut dyn FnMut(&str) -> ControlFlow<()>,
                 keep_going: &dyn Fn() -> bool,
-            ) -> Result<()> {
-                self.complete(system, user, sink, keep_going)
+            ) -> Result<crate::Ended> {
+                self.complete(system, user, sink, keep_going)?;
+                Ok(crate::Ended::Whole)
             }
         }
         let err = translate(&Broken, "olá", Target::En, &mut |_, _| {}, &|| true).unwrap_err();
@@ -2169,8 +2172,9 @@ mod tests {
             user: &str,
             sink: &mut dyn FnMut(&str) -> ControlFlow<()>,
             keep_going: &dyn Fn() -> bool,
-        ) -> Result<()> {
-            self.complete(system, user, sink, keep_going)
+        ) -> Result<crate::Ended> {
+            self.complete(system, user, sink, keep_going)?;
+            Ok(crate::Ended::Whole)
         }
     }
 

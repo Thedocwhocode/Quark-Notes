@@ -25,6 +25,7 @@ pub mod llm;
 pub mod model;
 pub mod prompt;
 pub mod sidecar;
+pub mod tools;
 pub mod translate;
 
 use std::ops::ControlFlow;
@@ -34,7 +35,7 @@ use serde::Serialize;
 
 #[cfg(feature = "llm")]
 pub use llm::RigLlm;
-pub use llm::{Llm, ScriptedLlm};
+pub use llm::{Ended, Llm, ScriptedLlm};
 
 #[derive(Debug, thiserror::Error)]
 pub enum AskError {
