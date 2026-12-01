@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, waitFor } from "@testing-library/react";
 import { screen } from "shadow-dom-testing-library";
 import { useState } from "react";
-import { Button, Checkbox, Dialog, IconButton, List, ListItem, Menu, MenuItem, Segmented, Switch, Tabs, TextField } from ".";
+import { Button, Checkbox, Chip, Dialog, IconButton, List, ListItem, Menu, MenuItem, Popover, Segmented, Select, Switch, Tabs, TextField } from ".";
 
 describe("Material Web wrappers", () => {
   it("submits a dialog's form from a button in its action row", async () => {
@@ -137,5 +137,159 @@ describe("Material Web wrappers", () => {
     expect(await screen.findByShadowRole("tablist", { name: "Seções" })).toBeTruthy();
     const list = screen.getByShadowRole("list", { name: "Notas" });
     expect(list.querySelectorAll(':scope > [role="listitem"]').length).toBe(2);
+  });
+
+  describe("controlled values stay with the parent", () => {
+    const host = (inner: Element) => (inner.getRootNode() as ShadowRoot).host as HTMLElement & { selected: boolean };
+
+    it("a filter chip shows what the parent holds, accepted or refused", async () => {
+      function T({ accept }: { accept: boolean }) {
+        const [on, setOn] = useState(false);
+        return <Chip label="Filtro" selected={on} onClick={() => accept && setOn(!on)} />;
+      }
+      // The click lands on the chip's inner button, as a real one does.
+      const click = (b: Element) => b.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, composed: true }));
+      const { unmount } = render(<T accept={false} />);
+      let inner = await screen.findByShadowRole("button", { name: "Filtro" });
+      click(inner);
+      expect(host(inner).selected).toBe(false);
+      unmount();
+      render(<T accept />);
+      inner = await screen.findByShadowRole("button", { name: "Filtro" });
+      click(inner);
+      await waitFor(() => expect(host(inner).selected).toBe(true));
+    });
+
+    it("a refused switch change goes back to the parent's value", async () => {
+      const onChange = vi.fn();
+      render(<Switch label="Busca" checked onChange={onChange} />);
+      const sw = (await screen.findByShadowRole("switch", { name: "Busca" })).getRootNode() as ShadowRoot;
+      const el = sw.host as HTMLElement & { selected: boolean };
+      const input = sw.querySelector("input") as HTMLInputElement;
+      // What a click does: the input flips, md copies it on "input", then
+      // passes "change" on to the host.
+      input.checked = false;
+      input.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+      expect(onChange).toHaveBeenCalledWith(false);
+      expect(el.selected).toBe(true);
+    });
+
+    it("a refused select change goes back to the parent's value", async () => {
+      const onChange = vi.fn();
+      const { container } = render(
+        <Select aria-label="Papel" value="reader" onChange={onChange} options={[{ value: "reader", label: "Leitor" }, { value: "editor", label: "Editor" }]} />,
+      );
+      const el = container.querySelector("md-outlined-select") as HTMLElement & { value: string };
+      // md sets its own value before "change"; jsdom has no menu to pick
+      // from, so stand in for that step.
+      let current = "editor";
+      Object.defineProperty(el, "value", { configurable: true, get: () => current, set: (v: string) => (current = v) });
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+      expect(onChange).toHaveBeenCalledWith("editor");
+      expect(current).toBe("reader");
+    });
+
+    it("a tab change is cancelled so md goes back until the parent moves", async () => {
+      const onChange = vi.fn();
+      const { container } = render(<Tabs aria-label="Seções" value={0} onChange={onChange} tabs={["Um", "Dois"]} />);
+      const el = container.querySelector("md-tabs") as HTMLElement & { activeTabIndex: number };
+      await (el as unknown as { updateComplete: Promise<unknown> }).updateComplete;
+      el.activeTabIndex = 1;
+      await waitFor(() => expect(onChange).toHaveBeenCalledWith(1));
+      await waitFor(() => expect(el.activeTabIndex).toBe(0));
+    });
+  });
+
+  describe("Enter in a one-line field", () => {
+    function Form({ disabled, onSubmit }: { disabled?: boolean; onSubmit: () => void }) {
+      const [v, setV] = useState("x");
+      return (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            onSubmit();
+          }}
+        >
+          <TextField label="Senha" value={v} onValue={setV} />
+          <Button type="submit" disabled={disabled}>
+            Entrar
+          </Button>
+        </form>
+      );
+    }
+
+    it("sends the form", async () => {
+      const onSubmit = vi.fn();
+      const { container } = render(<Form onSubmit={onSubmit} />);
+      await screen.findByShadowLabelText("Senha");
+      fireEvent.keyDown(container.querySelector("md-outlined-text-field")!, { key: "Enter" });
+      expect(onSubmit).toHaveBeenCalledTimes(1);
+    });
+
+    it("does nothing while the submit button is disabled", async () => {
+      const onSubmit = vi.fn();
+      const { container } = render(<Form disabled onSubmit={onSubmit} />);
+      await screen.findByShadowLabelText("Senha");
+      fireEvent.keyDown(container.querySelector("md-outlined-text-field")!, { key: "Enter" });
+      expect(onSubmit).not.toHaveBeenCalled();
+    });
+
+    it("sends a dialog's form, whose button sits outside it", async () => {
+      const onSubmit = vi.fn();
+      function T() {
+        const [v, setV] = useState("a");
+        return (
+          <Dialog open title="Nome" onClose={() => {}} onSubmit={onSubmit} actions={<Button type="submit">Salvar</Button>}>
+            <TextField label="Nome" value={v} onValue={setV} />
+          </Dialog>
+        );
+      }
+      render(<T />);
+      const input = await screen.findByShadowLabelText("Nome");
+      const field = (input.getRootNode() as ShadowRoot).host;
+      fireEvent.keyDown(field, { key: "Enter" });
+      expect(onSubmit).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it("a list row runs its own key handler first, and arrows can open it", async () => {
+    const onKeyDown = vi.fn();
+    render(
+      <List aria-label="Pastas">
+        <ListItem headline="Pasta" aria-expanded={false} onClick={() => {}} onKeyDown={onKeyDown} />
+      </List>,
+    );
+    const row = screen.getByShadowRole("button", { name: "Pasta" });
+    expect(row.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.keyDown(row, { key: "ArrowRight" });
+    expect(onKeyDown).toHaveBeenCalledTimes(1);
+  });
+
+  it("a popover leaves focus where the close put it", async () => {
+    function T() {
+      const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+      return (
+        <>
+          <button onClick={(e) => setAnchor(e.currentTarget)}>Abrir</button>
+          <textarea aria-label="Editor" />
+          <Popover anchor={anchor} open={!!anchor} onClose={() => setAnchor(null)} aria-label="Painel">
+            <button
+              onClick={() => {
+                setAnchor(null);
+                (document.querySelector("textarea") as HTMLTextAreaElement).focus();
+              }}
+            >
+              Escolher
+            </button>
+          </Popover>
+        </>
+      );
+    }
+    render(<T />);
+    fireEvent.click(screen.getByShadowRole("button", { name: "Abrir" }));
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Escolher" }));
+    await waitFor(() => expect(screen.queryByShadowRole("dialog", { name: "Painel" })).toBeNull());
+    expect(document.activeElement).toBe(screen.getByShadowRole("textbox", { name: "Editor" }));
   });
 });

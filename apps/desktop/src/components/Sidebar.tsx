@@ -1,4 +1,4 @@
-import { useMemo, useState, type MouseEvent } from "react";
+import { useMemo, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { Badge, Box, Tooltip, Typography } from "@mui/material";
 import { Icon, IconButton, List, ListItem, Menu, MenuItem } from "../ui";
 import type { Folder, SyncInfo } from "../lib/types";
@@ -78,6 +78,16 @@ export function Sidebar({ folders, place, onPlace, onNewFolder, onRenameFolder, 
           selected={selected}
           indent={depth * 12}
           onClick={() => onPlace({ kind: "folder", id })}
+          // The row says whether it is open; the arrows open and close it
+          // from the keyboard (the chevron is the same thing for the mouse).
+          aria-expanded={node.children.length ? isOpen : undefined}
+          onKeyDown={(e: KeyboardEvent<HTMLDivElement>) => {
+            if (!node.children.length) return;
+            if ((e.key === "ArrowRight" && !isOpen) || (e.key === "ArrowLeft" && isOpen)) {
+              e.preventDefault();
+              toggle(id);
+            }
+          }}
           onContextMenu={(e: MouseEvent<HTMLElement>) => {
             e.preventDefault();
             setMenu({ el: e.currentTarget, folder: node.folder });
@@ -86,12 +96,13 @@ export function Sidebar({ folders, place, onPlace, onNewFolder, onRenameFolder, 
             <>
               <Box
                 component="span"
+                aria-hidden
+                className="qn-tree-toggle"
                 onClick={(e) => {
                   e.stopPropagation();
                   toggle(id);
                 }}
                 sx={{ width: 20, display: "inline-flex", visibility: node.children.length ? "visible" : "hidden" }}
-                aria-label={isOpen ? "Recolher" : "Expandir"}
               >
                 <Icon name={isOpen ? "keyboard_arrow_down" : "chevron_right"} size={18} />
               </Box>

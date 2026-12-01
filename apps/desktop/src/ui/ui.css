@@ -191,3 +191,4 @@ md-outlined-select.qn-select-dense { --md-outlined-field-top-space: 6px; --md-ou
 }
 .qn-swatch[aria-checked="true"] { border-color: var(--md-sys-color-primary); outline: 2px solid var(--md-sys-color-primary); outline-offset: 1px; }
 .qn-swatch:focus-visible { outline: 3px solid var(--md-sys-color-secondary); outline-offset: 2px; }
+.qn-tree-toggle{cursor:pointer}

@@ -23,7 +23,13 @@ export function Select<T extends string>({ value, onChange, options, label, dens
       className={dense ? "qn-select-dense" : undefined}
       label={label}
       value={value}
-      onchange={(e: Event) => onChange((e.currentTarget as HTMLSelectElement).value as T)}
+      onchange={(e: Event) => {
+        // Same as the switch: the parent's `value` decides what is shown.
+        const select = e.currentTarget as HTMLSelectElement;
+        const next = select.value as T;
+        select.value = value;
+        onChange(next);
+      }}
     >
       {options.map((o) => (
         <md-select-option key={o.value} value={o.value} selected={o.value === value}>

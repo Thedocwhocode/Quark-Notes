@@ -25,7 +25,14 @@ export function Switch({ checked, onChange, label, disabled, ...rest }: SwitchPr
       icons
       selected={checked}
       disabled={disabled}
-      onchange={(e: Event) => onChange((e.currentTarget as unknown as { selected: boolean }).selected)}
+      onchange={(e: Event) => {
+        // md flips its own state before the event; put it back on `checked`
+        // so a refused change does not leave the switch showing the new one.
+        const host = e.currentTarget as unknown as { selected: boolean };
+        const next = host.selected;
+        host.selected = checked;
+        onChange(next);
+      }}
     />
   );
   if (!label) return sw;

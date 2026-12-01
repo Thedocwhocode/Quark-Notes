@@ -78,6 +78,7 @@ export function Button({
       }}
       className={classes}
       type="button"
+      data-qn-submit={type === "submit" ? (form ?? dialogForm ?? "") : undefined}
       disabled={disabled}
       autofocus={autoFocus ? true : undefined}
       has-icon={icon ? true : undefined}
