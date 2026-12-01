@@ -214,6 +214,45 @@ fn a_choice_that_cannot_be_saved_keeps_the_model_and_the_choice() {
 }
 
 #[test]
+fn a_removal_cut_short_puts_the_model_back() {
+    // The app closed after setting the model aside and before saving the
+    // empty choice: the saved choice still names the model.
+    let tmp = tempfile::tempdir().unwrap();
+    let models = tmp.path().join("modelos");
+    let file = models.join("llm/Qwen3-1.7B-Q8_0.gguf");
+    let aside = models.join("llm/Qwen3-1.7B-Q8_0.gguf.apagando");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&aside, b"modelo").unwrap();
+    std::fs::write(
+        models.join("perguntas.json"),
+        br#"{"model":"qwen3-1.7b-q8_0"}"#,
+    )
+    .unwrap();
+    // On the next run the first read of the choice puts it back.
+    let b = backend(tmp.path());
+    assert_eq!(
+        b.ask_status().unwrap().chosen.as_deref(),
+        Some("qwen3-1.7b-q8_0")
+    );
+    assert_eq!(std::fs::read(&file).unwrap(), b"modelo");
+    assert!(!aside.exists());
+    // And removing it again deletes it for good.
+    b.ask_remove("qwen3-1.7b-q8_0").unwrap();
+    assert!(!file.exists() && !aside.exists());
+    assert!(b.ask_status().unwrap().chosen.is_none());
+
+    // A model downloaded again while a stale copy sat aside: the stale
+    // copy goes, the new file stays.
+    std::fs::write(&file, b"novo").unwrap();
+    std::fs::write(&aside, b"velho").unwrap();
+    let b = backend(&tmp.path().join("outra"));
+    b.set_models_dir(models.clone());
+    let _ = b.ask_status().unwrap();
+    assert_eq!(std::fs::read(&file).unwrap(), b"novo");
+    assert!(!aside.exists());
+}
+
+#[test]
 fn choices_made_at_once_end_on_the_same_model_on_disk_and_in_memory() {
     let tmp = tempfile::tempdir().unwrap();
     let b = backend(tmp.path());

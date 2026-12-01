@@ -209,6 +209,21 @@ fn set_aside_path(path: &std::path::Path) -> PathBuf {
     path.with_file_name(name)
 }
 
+/// Undoes a removal cut short: a model set aside whose place is empty goes
+/// back there; one whose place was filled again (downloaded anew) is the
+/// stale copy and is deleted.
+fn put_back_set_aside(path: &std::path::Path) -> std::io::Result<()> {
+    let aside = set_aside_path(path);
+    if std::fs::symlink_metadata(&aside).is_err() {
+        return Ok(());
+    }
+    if std::fs::symlink_metadata(path).is_err() {
+        std::fs::rename(&aside, path)
+    } else {
+        remove_if_there(&aside)
+    }
+}
+
 fn remove_if_there(path: &std::path::Path) -> std::io::Result<()> {
     match std::fs::remove_file(path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -247,8 +262,17 @@ impl Backend {
         self.settings_in(&mut st).clone()
     }
 
-    /// The choice as `st` holds it, read from disk the first time.
+    /// The choice as `st` holds it, read from disk the first time. That
+    /// first read also puts back any model a removal set aside and never
+    /// finished with (the app closed in between), so a saved choice never
+    /// points at a file that is only sitting under another name.
     fn settings_in<'a>(&self, st: &'a mut AskState) -> &'a Settings {
+        if st.settings.is_none() {
+            let dir = self.llm_dir();
+            for m in MODELS {
+                let _ = put_back_set_aside(&m.path(&dir));
+            }
+        }
         st.settings.get_or_insert_with(|| {
             std::fs::read(self.models_root().join(SETTINGS_FILE))
                 .ok()
@@ -443,8 +467,9 @@ impl Backend {
         let path = m.path(&self.llm_dir());
         let aside = set_aside_path(&path);
         let gone = |e: std::io::Error| format!("Não consegui apagar o modelo: {e}");
-        // A leftover from a removal cut short (the app closed in between).
-        remove_if_there(&aside).map_err(gone)?;
+        // A leftover from a removal cut short goes back first, so this
+        // removal starts from the model where it belongs.
+        put_back_set_aside(&path).map_err(gone)?;
         let moved = match std::fs::rename(&path, &aside) {
             Ok(()) => true,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
