@@ -158,17 +158,59 @@ fn a_model_file_that_cannot_be_deleted_stays_chosen() {
         br#"{"model":"qwen3-1.7b-q8_0"}"#,
     )
     .unwrap();
-    // A folder where the file should be: deleting it fails.
+    // A folder that is not empty where the file is set aside: clearing
+    // the way fails, so nothing moves and nothing is unchosen.
+    let aside = models.join("llm/Qwen3-1.7B-Q8_0.gguf.apagando");
+    std::fs::create_dir_all(aside.join("dentro")).unwrap();
     assert!(b.ask_remove("qwen3-1.7b-q8_0").is_err());
     assert_eq!(
         b.ask_status().unwrap().chosen.as_deref(),
         Some("qwen3-1.7b-q8_0")
     );
+    assert!(models.join("llm/Qwen3-1.7B-Q8_0.gguf").exists());
+    std::fs::remove_dir_all(&aside).unwrap();
     std::fs::remove_dir(models.join("llm/Qwen3-1.7B-Q8_0.gguf")).unwrap();
     b.ask_remove("qwen3-1.7b-q8_0").unwrap();
     assert!(b.ask_status().unwrap().chosen.is_none());
     let saved = std::fs::read_to_string(models.join("perguntas.json")).unwrap();
     assert!(!saved.contains("qwen3"));
+}
+
+#[test]
+fn a_choice_that_cannot_be_saved_keeps_the_model_and_the_choice() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    let models = tmp.path().join("modelos");
+    let file = models.join("llm/Qwen3-1.7B-Q8_0.gguf");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, b"modelo").unwrap();
+    std::fs::write(
+        models.join("perguntas.json"),
+        br#"{"model":"qwen3-1.7b-q8_0"}"#,
+    )
+    .unwrap();
+    // A folder where the settings are written first: saving fails after
+    // the model was already set aside.
+    std::fs::create_dir_all(models.join("perguntas.json.tmp/dentro")).unwrap();
+    assert!(b.ask_remove("qwen3-1.7b-q8_0").is_err());
+    assert_eq!(
+        std::fs::read(&file).unwrap(),
+        b"modelo",
+        "the file came back"
+    );
+    assert!(!models.join("llm/Qwen3-1.7B-Q8_0.gguf.apagando").exists());
+    assert_eq!(
+        b.ask_status().unwrap().chosen.as_deref(),
+        Some("qwen3-1.7b-q8_0")
+    );
+    let saved = std::fs::read_to_string(models.join("perguntas.json")).unwrap();
+    assert!(saved.contains("qwen3-1.7b-q8_0"));
+
+    std::fs::remove_dir_all(models.join("perguntas.json.tmp")).unwrap();
+    b.ask_remove("qwen3-1.7b-q8_0").unwrap();
+    assert!(!file.exists());
+    assert!(!models.join("llm/Qwen3-1.7B-Q8_0.gguf.apagando").exists());
+    assert!(b.ask_status().unwrap().chosen.is_none());
 }
 
 #[test]

@@ -201,6 +201,21 @@ pub fn llama_server_path() -> Option<PathBuf> {
         })
 }
 
+/// Where [`Backend::ask_remove`] sets a model aside before deleting it:
+/// beside it, under a name no model or download uses.
+fn set_aside_path(path: &std::path::Path) -> PathBuf {
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(".apagando");
+    path.with_file_name(name)
+}
+
+fn remove_if_there(path: &std::path::Path) -> std::io::Result<()> {
+    match std::fs::remove_file(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        r => r,
+    }
+}
+
 impl Backend {
     fn ask_state(&self) -> std::sync::MutexGuard<'_, AskState> {
         self.ask.lock().unwrap_or_else(|p| p.into_inner())
@@ -403,8 +418,12 @@ impl Backend {
     }
 
     /// Deletes a model's file; if it was the chosen one, nothing is chosen.
-    /// If the file cannot be deleted the choice stays, so the next question
-    /// can still use it.
+    /// The two happen as one step that can be undone: the file is first set
+    /// aside under another name, the cleared choice is saved, and only then
+    /// is the file deleted. If the file cannot be set aside, or the choice
+    /// cannot be saved, the file goes back and the choice stays, so the next
+    /// question can still use it. Like moving a book to the "to give away"
+    /// box and crossing it off the list before it leaves the house.
     pub fn ask_remove(&self, id: &str) -> CmdResult<()> {
         let m = find(id)?;
         // One step under the state's lock, the one [`Backend::ask_choose`]
@@ -421,15 +440,32 @@ impl Backend {
                 flag.store(true, Ordering::Relaxed);
             }
         }
-        match std::fs::remove_file(m.path(&self.llm_dir())) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(format!("Não consegui apagar o modelo: {e}")),
+        let path = m.path(&self.llm_dir());
+        let aside = set_aside_path(&path);
+        let gone = |e: std::io::Error| format!("Não consegui apagar o modelo: {e}");
+        // A leftover from a removal cut short (the app closed in between).
+        remove_if_there(&aside).map_err(gone)?;
+        let moved = match std::fs::rename(&path, &aside) {
+            Ok(()) => true,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+            Err(e) => return Err(gone(e)),
+        };
+        if chosen && let Err(e) = self.save_settings_in(&mut st, Settings { model: None }) {
+            if moved && std::fs::rename(&aside, &path).is_err() {
+                // The file could not come back: the choice must not point
+                // at a model that is no longer there.
+                st.settings = Some(Settings { model: None });
+                return Err(format!(
+                    "{e} O modelo ficou fora do lugar; baixe-o de novo."
+                ));
+            }
+            return Err(e);
         }
-        if chosen {
-            self.save_settings_in(&mut st, Settings { model: None })?;
-        }
-        Ok(())
+        remove_if_there(&aside).map_err(|e| {
+            // Still a whole model: back in its place, just no longer chosen.
+            let _ = std::fs::rename(&aside, &path);
+            gone(e)
+        })
     }
 
     /// Stops the server and the answer being written.
@@ -531,8 +567,13 @@ impl Backend {
         }
         st.engine = Some(Arc::clone(&engine));
         st.last_used = Some(Instant::now());
+        // Told inside the same step that installs the engine: a lock that
+        // comes after it retires this engine and the window hears that
+        // afterwards, never "ready" for a server already stopped.
+        if let Some(n) = &st.notifier {
+            n(AskEvent::Pronto);
+        }
         drop(st);
-        self.ask_notify(AskEvent::Pronto);
         self.start_reaper();
         Ok(engine as Arc<dyn Llm>)
     }

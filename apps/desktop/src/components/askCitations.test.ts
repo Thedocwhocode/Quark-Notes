@@ -57,6 +57,20 @@ describe("citation marks", () => {
     ]);
   });
 
+  it("reads spaces inside the brackets and refuses signs, as the backend does", () => {
+    // Same cases as cite.rs, so both sides stay in step.
+    const nums = (t: string, n: number) =>
+      splitCitations(t, n).flatMap((p) => ("numbers" in p ? p.numbers : []));
+    expect(nums("Veja [ 1] e [2 ] e [ 3 , 1 ].", 3)).toEqual([1, 2, 3, 1]);
+    expect(splitCitations("[ 1 ]", 3)).toEqual([{ raw: "[ 1 ]", numbers: [1] }]);
+    expect(nums("Veja [+1] e [1, +2] e [1-+2].", 3)).toEqual([]);
+    // The length limit counts the spaces, and bytes as UTF-8, as the backend does.
+    expect(nums(`[${" ".repeat(40)}1]`, 3)).toEqual([]);
+    expect(nums(`[${" ".repeat(39)}1]`, 3)).toEqual([1]);
+    expect(nums("[1–2,3–4,5–6,7–8,9–10,1–2,3–4]", 10)).toEqual([]);
+    expect(nums("[1–2,3–4,5–6,7–8,9–10]", 10)).toHaveLength(10);
+  });
+
   it("leaves a whole mark as text when a number does not fit in usize", () => {
     // 2^64 is one past usize::MAX: the backend's parse fails for the whole mark.
     const over = "[1,18446744073709551616]";

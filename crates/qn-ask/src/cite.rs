@@ -68,13 +68,13 @@ fn parse_inner(inner: &str) -> Option<Vec<usize>> {
     for part in inner.split([',', ';']) {
         let part = part.trim();
         if let Some((a, b)) = part.split_once(['-', '–']) {
-            let (a, b): (usize, usize) = (a.trim().parse().ok()?, b.trim().parse().ok()?);
+            let (a, b) = (number(a.trim())?, number(b.trim())?);
             if a == 0 || b < a || b - a > 10 {
                 return None;
             }
             out.extend(a..=b);
         } else {
-            let n: usize = part.parse().ok()?;
+            let n = number(part)?;
             if n == 0 {
                 return None;
             }
@@ -82,6 +82,15 @@ fn parse_inner(inner: &str) -> Option<Vec<usize>> {
         }
     }
     Some(out)
+}
+
+/// Plain digits only. `usize::from_str` would also take a leading "+",
+/// which the window does not read as a citation.
+fn number(s: &str) -> Option<usize> {
+    if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    s.parse().ok()
 }
 
 #[cfg(test)]
@@ -109,6 +118,20 @@ mod tests {
         assert_eq!(cited("[2, 9007199254740990-9007199254740995]", 3), vec![2]);
         assert_eq!(cited("[1,18446744073709551615]", 3), vec![1]);
         assert!(cited("[1,18446744073709551616]", 3).is_empty());
+    }
+
+    #[test]
+    fn spaces_inside_and_signs_read_the_same_as_in_the_window() {
+        // Same cases as askCitations.test.ts.
+        assert_eq!(cited("Veja [ 1] e [2 ] e [ 3 , 1 ].", 3), vec![1, 2, 3]);
+        assert!(cited("Veja [+1] e [1, +2] e [1-+2].", 3).is_empty());
+        // The length limit counts the spaces and bytes, as the window does.
+        let long = format!("[{}1]", " ".repeat(40));
+        assert!(cited(&long, 3).is_empty());
+        let fits = format!("[{}1]", " ".repeat(39));
+        assert_eq!(cited(&fits, 3), vec![1]);
+        assert!(cited("[1–2,3–4,5–6,7–8,9–10,1–2,3–4]", 10).is_empty());
+        assert_eq!(cited("[1–2,3–4,5–6,7–8,9–10]", 10).len(), 10);
     }
 
     #[test]

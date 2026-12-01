@@ -4,13 +4,17 @@
 
 export type Piece = { text: string } | { raw: string; numbers: number[] };
 
-// Not followed by "(": "[1](https://…)" is a Markdown link.
-const MARK = /\[(\d+(?:\s*[,;\-–]\s*\d+)*)\](?!\()/g;
+// Not followed by "(": "[1](https://…)" is a Markdown link. Spaces just
+// inside the brackets ("[ 1 ]") are allowed and kept in the captured text,
+// because the Rust side trims them and counts them in its length limit.
+// Only plain digits count: a sign ("[+1]") makes it plain text on both sides.
+const MARK = /\[(\s*\d+(?:\s*[,;\-–]\s*\d+)*\s*)\](?!\()/g;
 /** A range wider than this is not a citation. */
 const MAX_RANGE = 10;
 
-/** Longest text inside a mark, as on the Rust side. */
+/** Longest text inside a mark, in UTF-8 bytes as the Rust side counts it. */
 const MAX_INNER = 40;
+const utf8 = new TextEncoder();
 
 /** Largest number the Rust side reads (usize on a 64-bit build). */
 const USIZE_MAX = 2n ** 64n - 1n;
@@ -23,7 +27,7 @@ const USIZE_MAX = 2n ** 64n - 1n;
 // Numbers past the last passage are then dropped one by one, as the
 // backend does, however big they are.
 function numbersOf(inner: string, count: number): number[] {
-  if (inner.length > MAX_INNER) return [];
+  if (utf8.encode(inner).length > MAX_INNER) return [];
   const all: bigint[] = [];
   for (const part of inner.split(/[,;]/)) {
     const range = part.split(/[-–]/).map((x) => x.trim());

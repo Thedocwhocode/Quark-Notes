@@ -6,9 +6,13 @@
 //! users of the computer cannot reach the door, cannot take its place,
 //! and cannot see it opening and closing.
 //!
-//! On every connection, before a single byte goes out, the app asks the
-//! operating system who is on the other end of the socket, and goes on
-//! only if it is the very process it started, still running. Swapping
+//! On every connection that carries the token or a passage, before a
+//! single byte goes out, the app asks the operating system who is on the
+//! other end of the socket, and goes on only if it is the very process it
+//! started, still running. The one connection without that check is the
+//! startup probe, a fixed `GET /health` with nothing secret in it that
+//! only asks whether the server is up; what it hears decides nothing on
+//! its own, since the checks below still follow before the first question. Swapping
 //! the socket file after the server is up gains nothing: the next
 //! connection meets the impostor, and the app hangs up before sending the
 //! token or a passage. Before the first question it also checks that the
@@ -24,10 +28,14 @@
 //! anything, and he still asks for the password whispered when his shift
 //! began, and we look at his face again every time we open the door.
 //! On Linux the app also asks the system not to let other programs look
-//! into its own memory (see `harden_process`). What stays open is the
-//! server's memory, where the system allows one program to inspect
-//! another (Ubuntu does not, by default), and anything a program running
-//! as the user can do anyway: swap files, log keys. No app closes that.
+//! into its own memory (see `harden_process`). That protects the app's
+//! process only. The server's memory, which holds the token and the
+//! passages it is answering about, stays outside it: the server is a
+//! separate program the app cannot close, so another program of the same
+//! user can look into it where the system allows one program to inspect
+//! another (Ubuntu does not, by default). Beyond that lies anything a
+//! program running as the user can do anyway: swap files, log keys. No
+//! app closes that.
 //!
 //! On Windows there is no such channel yet, so the server is not started
 //! there.

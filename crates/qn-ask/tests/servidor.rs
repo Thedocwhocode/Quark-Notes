@@ -108,15 +108,35 @@ fn the_server_answers_only_on_its_private_socket_with_its_token_and_stops_with_t
     // and the app hangs up before writing a byte: no token, no passage.
     std::fs::remove_file(&socket).unwrap();
     let impostor = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    // Bounded waits, so a client that never connects or never hangs up
+    // fails the test instead of hanging it.
+    impostor.set_nonblocking(true).unwrap();
     let heard = std::thread::spawn(move || {
         use std::io::Read;
-        let (mut c, _) = impostor.accept().unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let mut c = loop {
+            match impostor.accept() {
+                Ok((c, _)) => break c,
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    assert!(std::time::Instant::now() < deadline, "o app nunca conectou");
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+                Err(e) => panic!("{e}"),
+            }
+        };
+        c.set_nonblocking(false).unwrap();
+        c.set_read_timeout(Some(std::time::Duration::from_secs(10)))
+            .unwrap();
         let mut got = Vec::new();
-        let _ = c.read_to_end(&mut got);
+        c.read_to_end(&mut got)
+            .expect("o app deveria ter desligado");
         got
     });
     let r = llm.complete("s", "segredo", &mut |_| ControlFlow::Continue(()), &|| true);
-    assert!(r.is_err(), "o impostor não deveria ter respondido");
+    assert!(
+        matches!(r, Err(qn_ask::AskError::Llm(ref m)) if m.contains(qn_ask::sidecar::NOT_OURS)),
+        "o app deveria ter recusado o impostor: {r:?}"
+    );
     assert!(heard.join().unwrap().is_empty(), "nada deveria ter saído");
 
     drop(server);

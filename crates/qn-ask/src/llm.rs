@@ -101,6 +101,28 @@ mod rig {
     pub struct RigLlm {
         model: rig_core::Model<Chat>,
         rt: tokio::runtime::Runtime,
+        /// The tasks that drive each connection. The runtime runs them only
+        /// inside `block_on`, so a dropped reply does not close its socket
+        /// by itself: [`RigLlm::complete`] ends them before it returns.
+        conns: Conns,
+        /// One question at a time on this runtime, so ending the connections
+        /// of one never cuts off another's.
+        calls: std::sync::Mutex<()>,
+    }
+
+    /// The connection tasks still open, shared with the socket client.
+    type Conns = std::sync::Arc<std::sync::Mutex<Vec<tokio::task::JoinHandle<()>>>>;
+
+    /// Ends every connection task and waits until each has let go of its
+    /// socket, so the server sees the connection close (and stops writing)
+    /// now, not at the next question. Like hanging up the phone instead of
+    /// just putting it down on the table.
+    async fn hang_up(conns: &Conns) {
+        let open = std::mem::take(&mut *conns.lock().unwrap_or_else(|p| p.into_inner()));
+        for task in open {
+            task.abort();
+            let _ = task.await;
+        }
     }
 
     impl RigLlm {
@@ -113,9 +135,11 @@ mod rig {
         /// our server.
         #[cfg(unix)]
         pub fn connect(socket: &std::path::Path, token: &str, check: PeerCheck) -> Result<Self> {
+            let conns = Conns::default();
             let http = PrivateSocket {
                 path: std::sync::Arc::new(socket.to_path_buf()),
                 check,
+                conns: std::sync::Arc::clone(&conns),
             };
             let mut cfg = OpenAIConfig::with_key(&LLAMACPP, token.to_owned());
             // Only the path counts; the host is never looked up.
@@ -124,7 +148,12 @@ mod rig {
             let rt = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()?;
-            Ok(Self { model, rt })
+            Ok(Self {
+                model,
+                rt,
+                conns,
+                calls: std::sync::Mutex::new(()),
+            })
         }
 
         /// No private channel here yet, so no server to talk to.
@@ -151,7 +180,25 @@ mod rig {
             if !keep_going() {
                 return Err(AskError::Cancelled);
             }
+            let _one = self.calls.lock().unwrap_or_else(|p| p.into_inner());
             self.rt.block_on(async {
+                let answer = self.talk(req, sink, keep_going).await;
+                hang_up(&self.conns).await;
+                answer
+            })
+        }
+    }
+
+    impl RigLlm {
+        /// The question and the streamed answer; on return the stream is
+        /// dropped and [`hang_up`] closes what it left open.
+        async fn talk(
+            &self,
+            req: CompletionRequest,
+            sink: &mut dyn FnMut(&str) -> ControlFlow<()>,
+            keep_going: &dyn Fn() -> bool,
+        ) -> Result<()> {
+            {
                 let mut stream = self
                     .model
                     .stream(req)
@@ -174,14 +221,15 @@ mod rig {
                         },
                         _ = tick.tick() => {
                             if !keep_going() {
-                                // Dropping the stream closes the connection,
-                                // and llama-server stops generating.
+                                // The stream is dropped here and the caller
+                                // ends its connection task, so the socket
+                                // closes and llama-server stops generating.
                                 return Err(AskError::Cancelled);
                             }
                         }
                     }
                 }
-            })
+            }
         }
     }
 
@@ -192,6 +240,7 @@ mod rig {
     struct PrivateSocket {
         path: std::sync::Arc<std::path::PathBuf>,
         check: PeerCheck,
+        conns: Conns,
     }
 
     #[cfg(unix)]
@@ -239,9 +288,14 @@ mod rig {
                     hyper::client::conn::http1::handshake(TokioIo::new(stream))
                         .await
                         .map_err(Error::transient)?;
-                tokio::spawn(async move {
+                let task = tokio::spawn(async move {
                     let _ = conn.await;
                 });
+                {
+                    let mut open = self.conns.lock().unwrap_or_else(|p| p.into_inner());
+                    open.retain(|t| !t.is_finished());
+                    open.push(task);
+                }
                 let (mut parts, body) = req.into_parts();
                 let target = parts
                     .uri
@@ -357,6 +411,53 @@ mod tests {
         let req = heard.join().unwrap();
         assert!(req.starts_with("POST /v1/chat/completions"), "{req}");
         assert!(req.contains("Bearer senha"), "{req}");
+    }
+
+    /// Stop ends the connection at once: the server, in the middle of an
+    /// answer, sees the socket close without a second question.
+    #[cfg(all(feature = "llm", unix))]
+    #[test]
+    fn a_stopped_answer_closes_its_connection_now() {
+        use std::io::{Read, Write};
+        use std::os::unix::net::UnixListener;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let dir = tempfile::tempdir().unwrap();
+        let sock = dir.path().join("s.sock");
+        let l = UnixListener::bind(&sock).unwrap();
+        let heard = std::thread::spawn(move || {
+            let (mut c, _) = l.accept().unwrap();
+            let mut buf = vec![0u8; 64 * 1024];
+            let _ = c.read(&mut buf).unwrap();
+            let chunk = concat!(
+                "data: {\"id\":\"x\",\"object\":\"chat.completion.chunk\",",
+                "\"created\":0,\"model\":\"m\",\"choices\":[{\"index\":0,",
+                "\"delta\":{\"content\":\"Olá\"},\"finish_reason\":null}]}\n\n"
+            );
+            let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\
+                Transfer-Encoding: chunked\r\n\r\n";
+            c.write_all(head.as_bytes()).unwrap();
+            c.write_all(format!("{:x}\r\n{chunk}\r\n", chunk.len()).as_bytes())
+                .unwrap();
+            // The answer is not over: wait for the app to hang up.
+            c.set_read_timeout(Some(std::time::Duration::from_secs(10)))
+                .unwrap();
+            c.read(&mut buf).map_err(|e| e.kind())
+        });
+        let check = crate::sidecar::PeerCheck::only(std::process::id());
+        let llm = super::RigLlm::connect(&sock, "senha", check).unwrap();
+        let stop = AtomicBool::new(false);
+        let r = llm.complete(
+            "s",
+            "u",
+            &mut |_| {
+                stop.store(true, Ordering::Relaxed);
+                ControlFlow::Continue(())
+            },
+            &|| !stop.load(Ordering::Relaxed),
+        );
+        assert!(matches!(r, Err(crate::AskError::Cancelled)), "{r:?}");
+        // End of file, not the ten-second wait running out.
+        assert_eq!(heard.join().unwrap(), Ok(0));
     }
 
     /// Someone swapped the socket after the server came up: the question
