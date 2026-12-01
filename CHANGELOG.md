@@ -7,6 +7,12 @@ Este arquivo é o índice. O detalhe de cada correção, em linguagem simples e 
 motivo, fica na seção [Bugs e ajustes das versões](README.md#bugs-e-ajustes-das-versões)
 do README.
 
+## [v0.6.2] - 2026-12-01
+
+### Adicionado
+
+- Capturas `15-escolher-idioma.png`, `16-app-em-chines.png` e `17-traduzir-nota.png` em `docs/screenshots/`, na seção "O app funcionando" dos quatro READMEs, fechando a fase 6.
+
 ## [v0.6.1] - 2026-12-01
 
 ### Adicionado
