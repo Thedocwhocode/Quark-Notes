@@ -4,7 +4,8 @@ import { screen } from "shadow-dom-testing-library";
 import { ApiContext } from "../lib/context";
 import type { Api } from "../lib/api";
 import type { AskEvent, AskStatus, NoteSummary, TranslateOutcome } from "../lib/types";
-import { TranslateDialog, defaultTarget } from "./TranslateDialog";
+import { t } from "../i18n";
+import { TranslateDialog, defaultTarget, doneNotice } from "./TranslateDialog";
 
 const note: NoteSummary = {
   id: "n1",
@@ -55,6 +56,14 @@ function show(status: AskStatus, noteTranslate: Api["noteTranslate"], extra: Par
 }
 
 describe("translate dialog", () => {
+  it("says the new note is open only when it was opened", () => {
+    expect(doneNotice(t, 0, true)).toBe("Tradução pronta: abri a nota nova.");
+    expect(doneNotice(t, 0, false)).toBe("Tradução pronta: a nota nova está na lista de notas.");
+    expect(doneNotice(t, 2, false)).toBe(
+      "Tradução pronta: a nota nova está na lista de notas. 2 linhas ficaram iguais ao original.",
+    );
+  });
+
   it("offers a language other than the app's own first", () => {
     expect(defaultTarget("pt-BR")).toBe("en");
     expect(defaultTarget("en")).toBe("pt-BR");
@@ -70,8 +79,14 @@ describe("translate dialog", () => {
     expect(noteTranslate).toHaveBeenCalledWith("n1", "en");
     emit({ tipo: "carregando" });
     expect(await screen.findByShadowText("Carregando o modelo…")).toBeTruthy();
-    emit({ tipo: "traduzindo", feito: 1, total: 3 });
+    // The part being worked on is named, from the first: none done yet is
+    // part 1, and the last one done never reads as a part past the end.
+    emit({ tipo: "traduzindo", feito: 0, total: 3 });
     expect(await screen.findByShadowText("Traduzindo: parte 1 de 3")).toBeTruthy();
+    emit({ tipo: "traduzindo", feito: 1, total: 3 });
+    expect(await screen.findByShadowText("Traduzindo: parte 2 de 3")).toBeTruthy();
+    emit({ tipo: "traduzindo", feito: 3, total: 3 });
+    expect(await screen.findByShadowText("Traduzindo: parte 3 de 3")).toBeTruthy();
     await act(async () => finish({ note_id: "n2", kept: 1 }));
     expect(onDone).toHaveBeenCalledWith("n2", 1);
   });

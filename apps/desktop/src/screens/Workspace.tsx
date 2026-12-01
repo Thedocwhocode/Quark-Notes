@@ -33,7 +33,7 @@ import { ChangePasswordDialog } from "../components/ChangePasswordDialog";
 import { SemanticDialog } from "../components/SemanticDialog";
 import { VoiceDialog } from "../components/VoiceDialog";
 import { AskDialog } from "../components/AskDialog";
-import { TranslateDialog } from "../components/TranslateDialog";
+import { TranslateDialog, doneNotice } from "../components/TranslateDialog";
 
 const CanvasEditor = lazy(() =>
   import("../canvas/CanvasEditor").then((m) => ({ default: m.CanvasEditor })),
@@ -84,7 +84,9 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
     api.folders().then(setFolders, fail);
   }, [api, fail]);
 
-  const loadNotes = useCallback(async () => {
+  // Says whether the list could be read, so a caller can tell a fresh
+  // list from one that failed (the failure is already shown).
+  const loadNotes = useCallback(async (): Promise<boolean> => {
     try {
       if (place.kind === "search") {
         const hits = await api.search(place.query);
@@ -95,7 +97,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         setByMeaning(
           Object.fromEntries(hits.map((h) => [h.note.id, h.meaning])),
         );
-        return;
+        return true;
       }
       setSnippets({});
       setByMeaning({});
@@ -103,8 +105,10 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
       else if (place.kind === "folder") setNotes(await api.notes(place.id));
       else if (place.kind === "root") setNotes(await api.notes(""));
       else setNotes(await api.notes(null));
+      return true;
     } catch (e) {
       fail(e);
+      return false;
     }
   }, [api, place, fail]);
   useEffect(() => {
@@ -463,17 +467,23 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
             (place.kind === "folder" && place.id === folder) ||
             (place.kind === "root" && folder === null);
           setTranslating(null);
-          setNotice(kept > 0 ? t("translate:done_kept", { count: kept }) : t("translate:done"));
           if (shows) {
-            // Picking another note or place meanwhile wins over this one.
+            // Picking another note or place meanwhile wins over this one,
+            // and the notice then says where the new note is, not that it
+            // is open.
             const still = stamp();
-            void loadNotes().then(() => {
-              if (still()) setSelected(id);
+            void loadNotes().then((listed) => {
+              // A list that could not be read opens nothing: the note was
+              // still made, and the error says why the list is stale.
+              const opened = listed && still();
+              if (opened) setSelected(id);
+              setNotice(doneNotice(t, kept, opened));
             });
           }
           else {
             setPlace({ kind: "all" });
             setSelected(id);
+            setNotice(doneNotice(t, kept, true));
           }
         }}
       />

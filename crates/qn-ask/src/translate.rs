@@ -87,7 +87,16 @@ impl Target {
     /// from. It is part of the note, so it is written in the note's new
     /// language, not in the app's.
     pub fn footer(self, title: &str) -> String {
-        let title = escape_inline(title);
+        // A note with no title still gets a name the reader can read.
+        let title = match title.trim() {
+            "" => match self {
+                Target::PtBr => "sem título".to_owned(),
+                Target::En => "Untitled".to_owned(),
+                Target::Es => "Sin título".to_owned(),
+                Target::ZhCn => "无标题".to_owned(),
+            },
+            t => escape_inline(t),
+        };
         match self {
             Target::PtBr => format!("*Tradução da nota “{title}”.*"),
             Target::En => format!("*Translation of the note “{title}”.*"),
@@ -315,6 +324,11 @@ fn fence_of(line: &str) -> Option<(char, usize)> {
         return None;
     }
     let n = t.chars().take_while(|&x| x == c).count();
+    // A backtick fence's info string has no backtick: ```npm i``` at the
+    // start of a line is inline code, not a fence (CommonMark 4.5).
+    if c == '`' && t[n..].contains('`') {
+        return None;
+    }
     (n >= 3).then_some((c, n))
 }
 
@@ -472,19 +486,70 @@ pub fn translatable(text: &str) -> bool {
     plan(text).iter().any(|s| s.lines() > s.stuck())
 }
 
-/// `.name` at the start of the line: a Quarkdown block call.
+/// `.name {…}` alone on its line: a Quarkdown block call. A call with
+/// words after it is inline (the words are translated and the call is
+/// boxed), and a name in capitals, as in `.NET`, is a word.
 fn is_block_call(t: &str) -> bool {
-    let mut c = t.chars();
-    c.next() == Some('.') && c.next().is_some_and(char::is_alphabetic)
+    t.starts_with('.')
+        && t.as_bytes().get(1).is_some_and(u8::is_ascii_lowercase)
+        && call_end(t, 0).is_some_and(|e| {
+            // An argument whose brace closes on a later line is still
+            // part of the call.
+            let rest = t[e..].trim();
+            rest.is_empty() || (rest.starts_with('{') && closing_brace(rest, 0).is_none())
+        })
 }
 
 fn is_table_rule(t: &str) -> bool {
     t.starts_with('|') && t.contains('-') && t.chars().all(|c| "|-: ".contains(c))
 }
 
-/// `[id]: address`, which names a link's address and has no words.
+/// `[id]: address "title"`, which names a link's address and has no
+/// words to translate: one address, then at most a title in quotes or
+/// brackets. `[Obs]: tomar o remédio` is a sentence, not a reference.
 fn is_reference(t: &str) -> bool {
-    t.starts_with('[') && t.find("]:").is_some_and(|i| i > 1)
+    let Some(i) = t.find("]:").filter(|&i| i > 1 && t.starts_with('[')) else {
+        return false;
+    };
+    let rest = t[i + 2..].trim_start();
+    let dest = if rest.starts_with('<') {
+        match rest.find('>') {
+            Some(k) => k + 1,
+            None => return false,
+        }
+    } else {
+        rest.find(char::is_whitespace).unwrap_or(rest.len())
+    };
+    // An address has a sign a word does not: `[Obs]: urgente` is a note.
+    let address = &rest[..dest];
+    if dest == 0 || !(address.starts_with('<') || address.contains(['/', ':', '.', '#'])) {
+        return false;
+    }
+    let title = rest[dest..].trim();
+    title.is_empty()
+        || [('"', '"'), ('\'', '\''), ('(', ')')]
+            .iter()
+            .any(|&(a, z)| {
+                title.len() >= 2
+                    && title.starts_with(a)
+                    && title.ends_with(z)
+                    && !has_unescaped(&title[1..title.len() - 1], z)
+            })
+}
+
+/// Whether `c` appears in `s` without a `\` before it.
+fn has_unescaped(s: &str, c: char) -> bool {
+    let mut escaped = false;
+    for x in s.chars() {
+        if escaped {
+            escaped = false;
+        } else if x == '\\' {
+            escaped = true;
+        } else if x == c {
+            return true;
+        }
+    }
+    false
 }
 
 /// The mark at the start of a line: indentation, quote marks, then a
@@ -499,12 +564,20 @@ fn split_mark(line: &str) -> (&str, &str) {
         }
     }
     let rest = &line[i..];
+    // A footnote's definition, `[^nota]: `: its label is part of the mark.
+    if let Some(k) = rest.strip_prefix("[^").and_then(|r| r.find("]: ")) {
+        let label = &rest[2..2 + k];
+        if !label.is_empty() && !label.contains(char::is_whitespace) {
+            let end = i + 2 + k + 3;
+            return (&line[..end], &line[end..]);
+        }
+    }
     let hashes = rest.bytes().take_while(|&c| c == b'#').count();
     if (1..=6).contains(&hashes) && rest[hashes..].starts_with(' ') {
         return (&line[..i + hashes + 1], &line[i + hashes + 1..]);
     }
     for task in [
-        "- [ ] ", "- [x] ", "- [X] ", "* [ ] ", "* [x] ", "* [X] ", "+ [ ] ", "+ [x] ",
+        "- [ ] ", "- [x] ", "- [X] ", "* [ ] ", "* [x] ", "* [X] ", "+ [ ] ", "+ [x] ", "+ [X] ",
     ] {
         if rest.starts_with(task) {
             return (&line[..i + task.len()], &line[i + task.len()..]);
@@ -731,6 +804,99 @@ fn closing_brace(s: &str, open: usize) -> Option<usize> {
     None
 }
 
+/// Attributes that are written without a value: `<details open>`.
+const BARE_ATTRS: [&str; 25] = [
+    "allowfullscreen",
+    "async",
+    "autofocus",
+    "autoplay",
+    "checked",
+    "controls",
+    "default",
+    "defer",
+    "disabled",
+    "formnovalidate",
+    "hidden",
+    "inert",
+    "ismap",
+    "itemscope",
+    "loop",
+    "multiple",
+    "muted",
+    "nomodule",
+    "novalidate",
+    "open",
+    "playsinline",
+    "readonly",
+    "required",
+    "reversed",
+    "selected",
+];
+
+/// What is between `<` and `>` is an HTML tag, comment or autolink, not
+/// two comparisons (`a<b e c>d`): with no space inside, or a tag name
+/// followed only by attributes, each `name=value`, `name="…"` or one of
+/// the attributes HTML writes bare, and maybe a closing `/`.
+fn is_tag(inner: &str) -> bool {
+    let Some(first) = inner.chars().next() else {
+        return false;
+    };
+    if inner.contains('<') || !(first.is_ascii_alphabetic() || first == '/' || first == '!') {
+        return false;
+    }
+    if first == '!' || !inner.contains(char::is_whitespace) {
+        return true;
+    }
+    let cut = inner.find(char::is_whitespace).unwrap_or(inner.len());
+    let name = inner[..cut].trim_start_matches('/');
+    if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        return false;
+    }
+    let b = inner.as_bytes();
+    let mut i = cut;
+    loop {
+        while b.get(i).is_some_and(u8::is_ascii_whitespace) {
+            i += 1;
+        }
+        if i == b.len() || &inner[i..] == "/" {
+            return true;
+        }
+        let start = i;
+        while b
+            .get(i)
+            .is_some_and(|c| !c.is_ascii_whitespace() && *c != b'=')
+        {
+            i += 1;
+        }
+        let attr = &inner[start..i];
+        if b.get(i) != Some(&b'=') {
+            if !BARE_ATTRS.contains(&attr.to_ascii_lowercase().as_str()) {
+                return false;
+            }
+            continue;
+        }
+        if !attr
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-_:.@".contains(c))
+        {
+            return false;
+        }
+        i += 1;
+        match b.get(i) {
+            Some(&q) if q == b'"' || q == b'\'' => match inner[i + 1..].find(q as char) {
+                Some(k) => i += k + 2,
+                None => return false,
+            },
+            Some(c) if !c.is_ascii_whitespace() => {
+                while b.get(i).is_some_and(|c| !c.is_ascii_whitespace()) {
+                    i += 1;
+                }
+            }
+            _ => return false,
+        }
+    }
+}
+
 /// The end of a Quarkdown inline call that starts at `at` (on the dot):
 /// the name, then its `{…}` arguments, each maybe named (`size:{…}`).
 fn call_end(s: &str, at: usize) -> Option<usize> {
@@ -761,13 +927,25 @@ fn call_end(s: &str, at: usize) -> Option<usize> {
         if name > 0 && b.get(j + name) == Some(&b':') {
             j += name + 1;
         }
-        if b.get(j) != Some(&b'{') {
-            break;
+        if b.get(j) == Some(&b'{') {
+            match closing_brace(s, j) {
+                Some(end) => i = end + 1,
+                None => break,
+            }
+            continue;
         }
-        match closing_brace(s, j) {
-            Some(end) => i = end + 1,
-            None => break,
+        // A chained call, `.sum {1} {2}::multiply {3}`, goes on.
+        if s[i..].starts_with("::") && b.get(i + 2).is_some_and(u8::is_ascii_alphabetic) {
+            i += 2;
+            while b
+                .get(i)
+                .is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_')
+            {
+                i += 1;
+            }
+            continue;
         }
+        break;
     }
     Some(i)
 }
@@ -922,6 +1100,11 @@ fn protect(words: &str, table: bool) -> Protected {
                 let next = words[i + 1..].chars().next().map_or(1, char::len_utf8);
                 Some(i + 1 + next)
             }
+            // A footnote's reference, `[^nota]`, is a name, not words.
+            b'[' if b.get(i + 1) == Some(&b'^') => words[i + 2..]
+                .find(']')
+                .filter(|&k| k > 0 && !words[i + 2..i + 2 + k].contains(char::is_whitespace))
+                .map(|k| i + 2 + k + 1),
             // The link's opener and its closer go in boxes of their own,
             // so the model can move the words between them but not lose
             // the link.
@@ -938,16 +1121,27 @@ fn protect(words: &str, table: bool) -> Protected {
             b']' if b.get(i + 1) == Some(&b'(') => paren_end(words, i + 1),
             b'<' => {
                 let close = words[i..].find('>').map(|k| i + k + 1);
-                let opens_tag = b
-                    .get(i + 1)
-                    .is_some_and(|c| c.is_ascii_alphabetic() || *c == b'/' || *c == b'!');
-                close.filter(|&e| opens_tag && !words[i + 1..e - 1].contains('<'))
+                close.filter(|&e| is_tag(&words[i + 1..e - 1]))
             }
             b'h' if (words[i..].starts_with("https://") || words[i..].starts_with("http://"))
                 && (i == 0 || !b[i - 1].is_ascii_alphanumeric()) =>
             {
+                // A ')' closes the address only when it has no '(' to
+                // match inside it: …/Foo_(bar) keeps its bracket.
+                let mut depth = 0usize;
                 let len = words[i..]
-                    .find(|c: char| c.is_whitespace() || c == ')' || c == '>')
+                    .find(|c: char| match c {
+                        '(' => {
+                            depth += 1;
+                            false
+                        }
+                        ')' if depth > 0 => {
+                            depth -= 1;
+                            false
+                        }
+                        ')' | '>' => true,
+                        c => c.is_whitespace(),
+                    })
                     .unwrap_or(words.len() - i);
                 // A sentence's own full stop after the address stays outside.
                 let url = words[i..i + len].trim_end_matches(['.', ',', ';', ':', '!', '?']);
@@ -1468,6 +1662,111 @@ mod tests {
             out.text,
             "| 测量 | 值 |\n| --- | --- |\n| 收缩压 | 120 |\n|  | 笔记 |"
         );
+    }
+
+    #[test]
+    fn inline_code_with_three_backticks_at_the_start_is_not_a_fence() {
+        let llm = FnLlm::new(upper);
+        let out = run(&llm, "```npm i``` instala tudo\ndepois roda");
+        assert_eq!(out.text, "```npm i``` INSTALA TUDO\nDEPOIS RODA");
+    }
+
+    #[test]
+    fn an_address_keeps_the_brackets_it_opens() {
+        let p = protect("veja https://pt.wikipedia.org/wiki/Foo_(bar) hoje", false);
+        assert_eq!(
+            p.boxes,
+            vec!["https://pt.wikipedia.org/wiki/Foo_(bar)".to_owned()]
+        );
+        let p = protect("(veja https://ex.com/a)", false);
+        assert_eq!(p.boxes, vec!["https://ex.com/a".to_owned()]);
+    }
+
+    #[test]
+    fn a_done_task_with_a_plus_and_a_capital_x_keeps_its_mark() {
+        assert_eq!(split_mark("+ [X] feito"), ("+ [X] ", "feito"));
+    }
+
+    #[test]
+    fn comparisons_are_words_and_tags_are_boxed() {
+        assert!(protect("se a<b e c>d então", false).boxes.is_empty());
+        for tag in [
+            "<br>",
+            "</b>",
+            "<br />",
+            "<a href=\"x\">",
+            "<https://ex.com>",
+            "<!-- nota de rodapé -->",
+        ] {
+            let p = protect(&format!("texto {tag} mais"), false);
+            assert_eq!(p.boxes, vec![tag.to_owned()], "{tag}");
+        }
+    }
+
+    #[test]
+    fn a_sentence_that_starts_with_a_dot_word_or_a_bracket_is_translated() {
+        let llm = FnLlm::new(upper);
+        let note = ".NET é uma plataforma\n[Obs]: tomar o remédio às 8h\n\
+                    [site]: https://ex.com \"Título\"\n.docname {Nota}";
+        let out = run(&llm, note);
+        assert_eq!(
+            out.text,
+            ".NET É UMA PLATAFORMA\n[OBS]: TOMAR O REMÉDIO ÀS 8H\n\
+             [site]: https://ex.com \"Título\"\n.docname {Nota}"
+        );
+    }
+
+    #[test]
+    fn tags_with_bare_attributes_are_boxed_and_comparisons_with_an_equals_are_not() {
+        for tag in [
+            "<details open>",
+            "<video controls muted>",
+            "<input disabled />",
+        ] {
+            let p = protect(&format!("veja {tag} aqui"), false);
+            assert_eq!(p.boxes, vec![tag.to_owned()], "{tag}");
+        }
+        assert!(protect("se x<y e z=0 então w>1", false).boxes.is_empty());
+    }
+
+    #[test]
+    fn a_chained_call_or_one_whose_brace_closes_later_stays_whole() {
+        let llm = FnLlm::new(upper);
+        let note = ".sum {1} {2}::multiply {3}\n.box {\ntexto";
+        let out = run(&llm, note);
+        assert_eq!(out.text, ".sum {1} {2}::multiply {3}\n.box {\nTEXTO");
+        let p = protect("veja .sum {1} {2}::multiply {3} hoje", false);
+        assert_eq!(p.boxes, vec![".sum {1} {2}::multiply {3}".to_owned()]);
+    }
+
+    #[test]
+    fn a_footnote_keeps_its_label_and_only_its_words_are_sent() {
+        let llm = FnLlm::new(upper);
+        let out = run(&llm, "texto[^nota]\n[^nota]: ver o protocolo");
+        assert_eq!(out.text, "TEXTO[^nota]\n[^nota]: VER O PROTOCOLO");
+        assert!(!llm.sent().join("\n").contains("nota"), "{:?}", llm.sent());
+    }
+
+    #[test]
+    fn a_reference_needs_an_address_and_its_title_may_escape_quotes() {
+        assert!(!is_reference("[Obs]: urgente"));
+        assert!(is_reference("[site]: https://ex.com \"Diga \\\"oi\\\"\""));
+        assert!(is_reference("[a]: <minha pasta/x.md>"));
+        assert!(is_reference("[b]: #secao"));
+    }
+
+    #[test]
+    fn a_note_with_no_title_is_named_in_the_new_language() {
+        assert_eq!(
+            Target::En.footer("  "),
+            "*Translation of the note “Untitled”.*"
+        );
+        assert_eq!(Target::PtBr.footer(""), "*Tradução da nota “sem título”.*");
+        assert_eq!(
+            Target::Es.footer(""),
+            "*Traducción de la nota «Sin título».*"
+        );
+        assert_eq!(Target::ZhCn.footer(""), "*笔记“无标题”的译文。*");
     }
 
     #[test]

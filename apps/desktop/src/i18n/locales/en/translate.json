@@ -13,5 +13,8 @@
   "progress_label": "Translation progress",
   "done": "Translation ready: the new note is open.",
   "done_kept_one": "Translation ready: the new note is open. {{count}} line came back unchanged from the original.",
-  "done_kept_other": "Translation ready: the new note is open. {{count}} lines came back unchanged from the original."
+  "done_kept_other": "Translation ready: the new note is open. {{count}} lines came back unchanged from the original.",
+  "saved": "Translation ready: the new note is in the note list.",
+  "saved_kept_one": "Translation ready: the new note is in the note list. {{count}} line came back unchanged from the original.",
+  "saved_kept_other": "Translation ready: the new note is in the note list. {{count}} lines came back unchanged from the original."
 }

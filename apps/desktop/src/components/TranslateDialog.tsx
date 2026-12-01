@@ -8,12 +8,24 @@ import { useEffect, useRef, useState } from "react";
 import { Alert, Button, Dialog, Progress, Select } from "../ui";
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
-import { LOCALES, LOCALE_NAMES, isAppMessage, useT, type Locale } from "../i18n";
+import { LOCALES, LOCALE_NAMES, isAppMessage, useT, type I18n, type Locale } from "../i18n";
 import type { AskStatus, NoteSummary } from "../lib/types";
 
 /** The language a note is most likely wanted in: not the one the app is in. */
 export function defaultTarget(locale: Locale): Locale {
   return locale === "en" ? "pt-BR" : "en";
+}
+
+/**
+ * What to say when the translation is done. The new note is said to be
+ * open only when it was: if another note or place was picked meanwhile,
+ * the new note is in the list and that pick stays.
+ */
+export function doneNotice(t: I18n["t"], kept: number, opened: boolean): string {
+  if (opened) {
+    return kept > 0 ? t("translate:done_kept", { count: kept }) : t("translate:done");
+  }
+  return kept > 0 ? t("translate:saved_kept", { count: kept }) : t("translate:saved");
 }
 
 export function TranslateDialog({
@@ -166,7 +178,10 @@ export function TranslateDialog({
           <p className="qn-text qn-muted" style={{ fontSize: 13, marginTop: 8 }}>
             {loading || !progress
               ? t("translate:loading")
-              : t("translate:progress", { done: progress[0], total: progress[1] })}
+              : t("translate:progress", {
+                  done: Math.min(progress[0] + 1, progress[1]),
+                  total: progress[1],
+                })}
           </p>
         </div>
       )}

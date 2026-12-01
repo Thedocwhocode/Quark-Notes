@@ -1269,14 +1269,20 @@ impl Backend {
             if let Err(e) = ws.set_note_text(&made.id, &body) {
                 // An empty note named after nothing would only confuse:
                 // it goes, through the trash, as a person would remove it.
+                // If that fails too, the note stays, and sync still hears
+                // of it below, as of any note that was made.
                 let _ = ws
                     .trash_note(&made.id)
                     .and_then(|_| ws.purge_note(&made.id));
-                return Err(user_error(e));
+                Err(user_error(e))
+            } else {
+                Ok(made)
             }
-            made
         };
+        // Sync is nudged either way: a note was made, and kept, trashed or
+        // erased; skipping the nudge on failure left other devices behind.
         self.poke();
+        let made = made?;
         Ok(TranslateOutcome {
             note_id: made.id,
             kept: translated.kept,
