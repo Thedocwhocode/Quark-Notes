@@ -26,7 +26,7 @@ do README.
 - Um botão de alternância (o microfone, as ferramentas do quadro) não troca mais de estado sozinho quando a ação é recusada; quem manda é o estado do React.
 - Enter num `TextField` de uma linha envia o formulário dele (o do diálogo, cujo botão fica fora do form, ou o mais próximo), a menos que todos os botões de envio estejam desligados ou a composição de IME esteja ativa. Só vale para o Enter digitado no próprio campo: um botão no slot `trailing` (como "Mostrar a senha") continua com o próprio Enter. O input do Material Web fica no shadow DOM e o navegador não fazia o envio implícito.
 - `Switch`, `Select`, `Tabs` e o `Chip` de filtro passam a ser controlados de verdade: o valor que o Material Web troca sozinho antes do evento volta ao valor do pai, e só muda quando o pai muda.
-- `Popover`: o foco entra no campo com `autofocus` uma vez por abertura, depois de o painel ficar visível; ao fechar, só volta ao botão se o fechamento não pôs o foco em outro lugar (escolher uma função deixa o foco no editor).
+- `Popover`: o foco entra no campo marcado (`data-autofocus` num input nativo, já que o React 19 não deixa o atributo `autofocus` no DOM; `autofocus` nos componentes Material) uma vez por abertura, depois de o painel ficar visível; ao fechar, só volta ao botão se o fechamento não pôs o foco em outro lugar (escolher uma função deixa o foco no editor).
 - `ListItem` aceita `onKeyDown` e `aria-expanded`; na barra lateral, pastas com subpastas abrem com seta para a direita e fecham com seta para a esquerda, e a linha anuncia se está aberta.
 - `TextField` passa o elemento para um `ref` que muda depois da montagem, sem repetir o foco inicial.
 

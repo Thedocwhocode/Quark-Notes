@@ -132,7 +132,7 @@ export function FunctionBar({ catalog, getView, mode, onMode, trailing, readOnly
         <div className="qn-popover-head">
           <div className="qn-popover-search">
             <input
-              autoFocus
+              data-autofocus
               className="qn-search-input"
               placeholder="Buscar entre todas as funções…"
               value={filter}

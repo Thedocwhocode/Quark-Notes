@@ -56,6 +56,9 @@ export function Popover({ anchor, open, onClose, children, width = 360, maxHeigh
   // Into the panel once per opening, after it is placed and visible (a
   // hidden element cannot take focus, so autoFocus alone misses the first
   // open). Repositioning on scroll or resize does not move focus again.
+  // A native input marks itself with `data-autofocus`: React 19 only calls
+  // focus() for `autoFocus` and leaves no attribute to find. The Material
+  // wrappers (TextField, Button) set the real `autofocus` attribute.
   const focused = useRef(false);
   useEffect(() => {
     if (!shown) {
@@ -64,7 +67,7 @@ export function Popover({ anchor, open, onClose, children, width = 360, maxHeigh
     }
     if (!pos || focused.current || !panel.current) return;
     focused.current = true;
-    const target = panel.current.querySelector<HTMLElement>("[autofocus]");
+    const target = panel.current.querySelector<HTMLElement>("[data-autofocus], [autofocus]");
     target?.focus();
   }, [shown, pos]);
 
