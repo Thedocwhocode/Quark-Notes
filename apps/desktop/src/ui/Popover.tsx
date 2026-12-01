@@ -18,8 +18,8 @@ export interface PopoverProps {
  * A panel that opens under a button and holds free content, such as a search
  * box and a list (md-menu only takes menu items and steals typing for its
  * typeahead). It lives in the body, so a scrolling or transformed toolbar
- * cannot clip it. Escape, a click outside or Tab out of it closes it, and
- * focus goes back to the button that opened it.
+ * cannot clip it. Escape, a click outside or Tab out of it closes it; focus
+ * goes back to the button that opened it unless the close put it elsewhere.
  */
 export function Popover({ anchor, open, onClose, children, width = 360, maxHeight = 480, style, ...rest }: PopoverProps) {
   const panel = useRef<HTMLDivElement>(null);
@@ -53,11 +53,30 @@ export function Popover({ anchor, open, onClose, children, width = 360, maxHeigh
     return () => document.removeEventListener("mousedown", outside);
   }, [shown, anchor, onClose]);
 
-  // Back to the opener when the panel goes away, wherever focus was.
+  // Into the panel once per opening, after it is placed and visible (a
+  // hidden element cannot take focus, so autoFocus alone misses the first
+  // open). Repositioning on scroll or resize does not move focus again.
+  const focused = useRef(false);
+  useEffect(() => {
+    if (!shown) {
+      focused.current = false;
+      return;
+    }
+    if (!pos || focused.current || !panel.current) return;
+    focused.current = true;
+    const target = panel.current.querySelector<HTMLElement>("[autofocus]");
+    target?.focus();
+  }, [shown, pos]);
+
+  // Back to the opener when the panel goes away with nowhere else to be, as
+  // after Escape or a click on the page. When the close moved focus on its
+  // own (picking an item puts it in the editor), it stays there.
   useEffect(() => {
     if (!shown) return;
     return () => {
-      if (anchor?.isConnected) anchor.focus();
+      const now = document.activeElement;
+      const lost = !now || now === document.body || !now.isConnected || panel.current?.contains(now);
+      if (lost && anchor?.isConnected) anchor.focus();
     };
   }, [shown, anchor]);
 

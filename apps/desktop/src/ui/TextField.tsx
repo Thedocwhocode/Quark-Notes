@@ -1,5 +1,23 @@
-import { useCallback, type CSSProperties, type FormEvent, type KeyboardEvent, type ReactNode, type Ref } from "react";
+import { useCallback, useContext, useEffect, useRef, type CSSProperties, type FormEvent, type KeyboardEvent, type ReactNode, type Ref } from "react";
 import "@material/web/textfield/outlined-text-field.js";
+import { FormIdContext } from "./Button";
+
+/**
+ * Enter in a one-line field sends its form, as a native input does. The input
+ * lives in the element's shadow root, so the browser does not do it for us.
+ * The form is the dialog's (its submit button sits outside it) or the closest
+ * one; nothing is sent while every submit button of that form is disabled.
+ */
+function submitOnEnter(field: HTMLElement, dialogForm: string | undefined) {
+  const form = (dialogForm ? document.getElementById(dialogForm) : field.closest("form")) as HTMLFormElement | null;
+  if (!form) return;
+  const submits = Array.from(document.querySelectorAll<HTMLElement & { disabled?: boolean }>("[data-qn-submit]")).filter((b) => {
+    const id = b.getAttribute("data-qn-submit");
+    return id ? id === form.id : b.closest("form") === form;
+  });
+  if (submits.length > 0 && submits.every((b) => b.disabled)) return;
+  form.requestSubmit();
+}
 
 export interface TextFieldProps {
   label: string;
@@ -55,14 +73,31 @@ export function TextField({
   className,
   readOnly,
   ref,
+  onKeyDown,
   ...rest
 }: TextFieldProps) {
+  const dialogForm = useContext(FormIdContext);
+  const own = useRef<HTMLElement | null>(null);
+  // Hand the element to the caller's ref, following it if it changes.
+  useEffect(() => {
+    if (!ref) return;
+    if (typeof ref === "function") {
+      ref(own.current);
+      return () => {
+        ref(null);
+      };
+    }
+    (ref as { current: HTMLElement | null }).current = own.current;
+    return () => {
+      (ref as { current: HTMLElement | null }).current = null;
+    };
+  }, [ref]);
   // The element keeps its own input in shadow DOM: focus it on mount when
   // asked, and pass `spellcheck` down, which the element does not forward.
+  // This runs once, so a new ref never moves the focus again.
   const attach = useCallback(
     (el: HTMLElement | null) => {
-      if (typeof ref === "function") ref(el);
-      else if (ref) (ref as { current: HTMLElement | null }).current = el;
+      own.current = el;
       if (!el) return;
       void (el as unknown as { updateComplete?: Promise<unknown> }).updateComplete?.then(() => {
         const input = el.shadowRoot?.querySelector<HTMLInputElement | HTMLTextAreaElement>("input, textarea");
@@ -91,6 +126,13 @@ export function TextField({
       maxLength={maxLength}
       readOnly={readOnly}
       has-trailing-icon={trailing ? true : undefined}
+      onKeyDown={(e: KeyboardEvent<HTMLElement>) => {
+        onKeyDown?.(e);
+        if (e.key !== "Enter" || multiline || e.defaultPrevented || e.nativeEvent.isComposing) return;
+        if (e.shiftKey || e.altKey || e.ctrlKey || e.metaKey) return;
+        e.preventDefault();
+        submitOnEnter(e.currentTarget, dialogForm);
+      }}
       onInput={(e: FormEvent<HTMLElement>) => onValue((e.currentTarget as HTMLInputElement).value)}
     >
       {trailing && <span slot="trailing-icon">{trailing}</span>}

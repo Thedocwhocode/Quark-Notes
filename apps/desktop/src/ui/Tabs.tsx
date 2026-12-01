@@ -17,7 +17,13 @@ export function Tabs({ value, onChange, tabs, ...rest }: TabsProps) {
       {...rest}
       role="tablist"
       activeTabIndex={value}
-      onchange={(e: Event) => onChange((e.currentTarget as unknown as { activeTabIndex: number }).activeTabIndex)}
+      onchange={(e: Event) => {
+        // Cancelling makes md go back to the previous tab; the new one shows
+        // when the parent passes it as `value`.
+        const next = (e.currentTarget as unknown as { activeTabIndex: number }).activeTabIndex;
+        e.preventDefault();
+        onChange(next);
+      }}
     >
       {tabs.map((t, i) => (
         // The role is also set as an attribute: the tab declares it through

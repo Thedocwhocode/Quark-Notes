@@ -31,7 +31,11 @@ export function Chip({ label, onClick, selected, icon, tone, outlined, disabled,
         disabled={disabled}
         title={title}
         style={style}
-        onClick={(e: MouseEvent<HTMLElement>) => !disabled && onClick?.(e)}
+        onClick={(e: MouseEvent<HTMLElement>) => {
+          // Controlled: md must not flip `selected` on its own.
+          e.preventDefault();
+          if (!disabled) onClick?.(e);
+        }}
       >
         {icon && <Icon name={icon} slot="icon" />}
       </md-filter-chip>

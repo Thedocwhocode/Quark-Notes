@@ -22,6 +22,10 @@ export interface ListItemProps {
   style?: CSSProperties;
   "data-testid"?: string;
   "aria-label"?: string;
+  /** For a row that opens and closes children, like a folder. */
+  "aria-expanded"?: boolean;
+  /** Runs before the row's own Enter and Space; preventDefault skips them. */
+  onKeyDown?: (e: KeyboardEvent<HTMLDivElement>) => void;
 }
 
 /**
@@ -43,6 +47,7 @@ export function ListItem({
   indent,
   className,
   style,
+  onKeyDown,
   ...rest
 }: ListItemProps) {
   const classes = ["qn-list-item", dense ? "qn-dense" : "", selected ? "qn-selected" : "", className ?? ""]
@@ -62,7 +67,8 @@ export function ListItem({
       }}
       onContextMenu={onContextMenu}
       onKeyDown={(e: KeyboardEvent<HTMLDivElement>) => {
-        if (disabled || e.target !== e.currentTarget) return;
+        onKeyDown?.(e);
+        if (e.defaultPrevented || disabled || e.target !== e.currentTarget) return;
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
           e.currentTarget.click();
