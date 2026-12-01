@@ -30,4 +30,11 @@ describe("citation marks", () => {
   it("drops the numbers past the last passage but keeps the rest", () => {
     expect(splitCitations("[2;7]", 3)).toEqual([{ raw: "[2;7]", numbers: [2] }]);
   });
+
+  it("leaves a whole mark as text when any part of it is invalid, as the backend does", () => {
+    expect(splitCitations("Ver [1,3-2].", 3)).toEqual([{ text: "Ver [1,3-2]." }]);
+    expect(splitCitations("Ver [0-3].", 3)).toEqual([{ text: "Ver [0-3]." }]);
+    expect(splitCitations("Ver [1, 0].", 3)).toEqual([{ text: "Ver [1, 0]." }]);
+    expect(splitCitations("Ver [2, 1-20].", 30)).toEqual([{ text: "Ver [2, 1-20]." }]);
+  });
 });

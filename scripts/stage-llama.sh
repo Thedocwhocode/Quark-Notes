@@ -10,6 +10,10 @@
 #   scripts/stage-llama.sh cuda       CUDA (needs the toolkit)
 # GGML_NATIVE=OFF keeps the binary portable across CPUs, like whisper.cpp
 # in .cargo/config.toml.
+#
+# LLAMA_SRC=<dir> builds from another llama.cpp checkout. It must already
+# be at the pinned commit: the script refetches only its own cache under
+# target/, and never deletes a folder outside it.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -36,6 +40,15 @@ own_head() {
   git -C "$src" rev-parse HEAD 2>/dev/null || true
 }
 if [[ "$(own_head)" != "$LLAMA_COMMIT" ]]; then
+  # Only our own cache may be wiped and fetched again; a folder handed in
+  # through LLAMA_SRC is someone's clone, with work that is not ours.
+  target_dir="$(pwd -P)/target"
+  mkdir -p "$(dirname "$src")"
+  real_src="$(cd "$(dirname "$src")" && pwd -P)/$(basename "$src")"
+  if [[ "$real_src" != "$target_dir"/* ]]; then
+    echo "$src is not at llama.cpp $LLAMA_COMMIT and is outside target/; leaving it untouched." >&2
+    exit 1
+  fi
   rm -rf "$src"
   mkdir -p "$src"
   git -C "$src" init -q

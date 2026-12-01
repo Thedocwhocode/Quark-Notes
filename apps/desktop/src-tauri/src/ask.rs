@@ -248,9 +248,10 @@ impl Backend {
     /// file and memory end on the same model, and when the model changes
     /// the engine and any start of the old one are dropped in the same
     /// step (a start compares the generation before it installs).
-    fn save_ask_settings(&self, s: Settings) -> CmdResult<()> {
-        let mut st = self.ask_state();
-        let changed = self.settings_in(&mut st).model != s.model;
+    /// The caller holds that lock, so a check it made and this write are
+    /// one step.
+    fn save_settings_in(&self, st: &mut AskState, s: Settings) -> CmdResult<()> {
+        let changed = self.settings_in(st).model != s.model;
         let root = self.models_root();
         let bytes = serde_json::to_vec(&s).map_err(|e| e.to_string())?;
         let tmp = root.join(format!("{SETTINGS_FILE}.tmp"));
@@ -383,15 +384,21 @@ impl Backend {
     /// another model leaves; the next question starts the new one.
     pub fn ask_choose(&self, id: &str) -> CmdResult<()> {
         let m = find(id)?;
+        // Checked and recorded under the lock [`Backend::ask_remove`] also
+        // holds, so a removal cannot delete the file in between.
+        let mut st = self.ask_state();
         if !m.is_installed(&self.llm_dir()) {
             return Err("Esse modelo ainda não foi baixado.".into());
         }
         // A change of model also drops a start of the old one still under
         // way, inside the same step that records the choice.
-        self.save_ask_settings(Settings {
-            model: Some(m.id.to_owned()),
-        })?;
-        self.ask_state().error = None;
+        self.save_settings_in(
+            &mut st,
+            Settings {
+                model: Some(m.id.to_owned()),
+            },
+        )?;
+        st.error = None;
         Ok(())
     }
 
@@ -400,12 +407,19 @@ impl Backend {
     /// can still use it.
     pub fn ask_remove(&self, id: &str) -> CmdResult<()> {
         let m = find(id)?;
-        let mut s = self.ask_settings();
-        let chosen = s.model.as_deref() == Some(m.id);
+        // One step under the state's lock, the one [`Backend::ask_choose`]
+        // records a choice under: a model chosen while this runs is either
+        // chosen before (and then removed with its file) or after, never
+        // erased by an old reading of the choice.
+        let mut st = self.ask_state();
+        let chosen = self.settings_in(&mut st).model.as_deref() == Some(m.id);
         if chosen {
             // The server holds the file open (on Windows it cannot be
             // deleted while it does).
-            self.ask_stop();
+            st.retire_engine();
+            if let Some(flag) = &st.asking {
+                flag.store(true, Ordering::Relaxed);
+            }
         }
         match std::fs::remove_file(m.path(&self.llm_dir())) {
             Ok(()) => {}
@@ -413,8 +427,7 @@ impl Backend {
             Err(e) => return Err(format!("Não consegui apagar o modelo: {e}")),
         }
         if chosen {
-            s.model = None;
-            self.save_ask_settings(s)?;
+            self.save_settings_in(&mut st, Settings { model: None })?;
         }
         Ok(())
     }
@@ -448,19 +461,23 @@ impl Backend {
         let session = self.open_session()?;
         let b = Arc::clone(self);
         std::thread::spawn(move || {
-            if let Err(e) = b.engine(&|| true, session) {
-                b.ask_state().error = Some(e);
-            }
+            // A failure is recorded by the start itself, only while the
+            // session and the model it started with are still current.
+            let _ = b.engine(&|| true, session, true);
         });
         Ok(())
     }
 
     /// The model to answer with, starting the server if needed. Waits for
     /// a start already under way.
+    /// With `record`, a start of its own that fails leaves its error in
+    /// the status, checked and written under one lock: a start thrown away
+    /// by a lock or a new choice leaves nothing behind.
     fn engine(
         self: &Arc<Self>,
         keep_going: &dyn Fn() -> bool,
         session: u64,
+        record: bool,
     ) -> CmdResult<Arc<dyn Llm>> {
         let ended = || "O cofre foi trancado.".to_owned();
         let generation = loop {
@@ -497,7 +514,15 @@ impl Backend {
         // Ready or not, the start is over: the engine (if any) holds the
         // process now, and a dropped one takes it down with it.
         st.launching = None;
-        let engine = started?;
+        let engine = match started {
+            Ok(e) => e,
+            Err(e) => {
+                if record && st.session == session && st.generation == generation {
+                    st.error = Some(e.clone());
+                }
+                return Err(e);
+            }
+        };
         if st.session != session {
             return Err(ended());
         }
@@ -656,7 +681,7 @@ impl Backend {
             // Not asked: `answer` says "not in your notes" by itself.
             Arc::new(qn_ask::ScriptedLlm::default())
         } else {
-            self.engine(&keep_going, session)?
+            self.engine(&keep_going, session, false)?
         };
         let shown = self.publish(
             session,

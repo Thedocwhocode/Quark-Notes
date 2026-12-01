@@ -9,20 +9,33 @@ const MARK = /\[(\d+(?:\s*[,;\-–]\s*\d+)*)\](?!\()/g;
 /** A range wider than this is not a citation. */
 const MAX_RANGE = 10;
 
+/** Longest text inside a mark, as on the Rust side. */
+const MAX_INNER = 40;
+
+// A mark with any part that names no passage (a 0, a backwards range, a
+// range wider than MAX_RANGE) is not a citation at all, exactly as
+// parse_inner in qn-ask's cite module reads it, so the window never links
+// what the answer's citation list left out. Only numbers past the last
+// passage are dropped one by one.
 function numbersOf(inner: string, count: number): number[] {
-  const out: number[] = [];
+  if (inner.length > MAX_INNER) return [];
+  const all: number[] = [];
   for (const part of inner.split(/[,;]/)) {
     const range = part.split(/[-–]/).map((x) => Number(x.trim()));
-    let items: number[] = range;
-    if (range.length === 2) {
+    if (!range.every((n) => Number.isInteger(n) && n >= 1)) return [];
+    if (range.length === 1) {
+      all.push(range[0]);
+    } else if (range.length === 2) {
       const [a, b] = range;
-      items = b >= a && b - a <= MAX_RANGE ? Array.from({ length: b - a + 1 }, (_, i) => a + i) : [];
-    } else if (range.length > 2) {
-      items = [];
+      if (b < a || b - a > MAX_RANGE) return [];
+      for (let n = a; n <= b; n++) all.push(n);
+    } else {
+      return [];
     }
-    for (const n of items) {
-      if (Number.isInteger(n) && n >= 1 && n <= count && !out.includes(n)) out.push(n);
-    }
+  }
+  const out: number[] = [];
+  for (const n of all) {
+    if (n <= count && !out.includes(n)) out.push(n);
   }
   return out;
 }
