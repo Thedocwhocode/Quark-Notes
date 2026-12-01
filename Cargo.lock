@@ -4880,6 +4880,7 @@ dependencies = [
  "axum",
  "cpal",
  "qn-ask",
+ "qn-canvas",
  "qn-core",
  "qn-crypto",
  "qn-engine-client",

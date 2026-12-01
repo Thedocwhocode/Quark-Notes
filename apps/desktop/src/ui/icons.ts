@@ -4,6 +4,7 @@
 
 
 
+import accountTree from "@material-symbols/svg-400/outlined/account_tree.svg?raw";
 import add from "@material-symbols/svg-400/outlined/add.svg?raw";
 import arrowDownward from "@material-symbols/svg-400/outlined/arrow_downward.svg?raw";
 import arrowUpward from "@material-symbols/svg-400/outlined/arrow_upward.svg?raw";
@@ -80,6 +81,7 @@ import wandStars from "@material-symbols/svg-400/outlined/wand_stars.svg?raw";
 import warning from "@material-symbols/svg-400/outlined/warning.svg?raw";
 
 export const icons = {
+  "account_tree": accountTree,
   "add": add,
   "arrow_downward": arrowDownward,
   "arrow_upward": arrowUpward,

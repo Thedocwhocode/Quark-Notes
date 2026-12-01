@@ -85,5 +85,9 @@
   "zoom_fit": "Ver tudo",
   "undo": "Desfazer",
   "redo": "Refazer",
-  "empty_hint": "Escolha uma ferramenta acima ou dê dois cliques para escrever."
+  "empty_hint": "Escolha uma ferramenta acima ou dê dois cliques para escrever.",
+  "diagram": "Diagrama",
+  "diagram_hint": "Diagrama a partir de uma nota ou de texto Mermaid",
+  "diagram_done": "Diagrama no quadro. Ctrl+Z desfaz tudo de uma vez.",
+  "diagram_done_cut": "Diagrama no quadro, feito só com o começo da nota, que é longa. Ctrl+Z desfaz tudo de uma vez."
 }

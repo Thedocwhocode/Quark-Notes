@@ -198,6 +198,13 @@ export interface TranslateOutcome {
   kept: number;
 }
 
+/** A flowchart the model sketched from a note, already checked by the canvas reader. */
+export interface DiagramOutcome {
+  mermaid: string;
+  /** The model read only the start of a long note. */
+  cut: boolean;
+}
+
 /** Pushed from Rust while dictating. */
 export type VoiceEvent =
   | { kind: "text"; text: string }

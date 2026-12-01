@@ -242,6 +242,13 @@ async fn note_translate(
     blocking(&b, move |b| b.note_translate_as(&id, &target, job)).await
 }
 #[tauri::command]
+async fn note_diagram(b: B<'_>, id: String, job: Option<u64>) -> CmdResult<ask::DiagramOutcome> {
+    // Only Mermaid text crosses back; the board stores it through its own
+    // history. `job` is the window's tag for this one, so its stop
+    // reaches nothing else.
+    blocking(&b, move |b| b.note_diagram_as(&id, job)).await
+}
+#[tauri::command]
 async fn ask_conversations(b: B<'_>) -> CmdResult<Vec<qn_core::ChatSummary>> {
     blocking(&b, |b| b.ask_conversations()).await
 }
@@ -525,6 +532,7 @@ pub fn run() {
             ask_prepare,
             ask_question,
             note_translate,
+            note_diagram,
             ask_conversations,
             ask_conversation,
             ask_delete_conversation,

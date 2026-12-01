@@ -274,6 +274,17 @@ impl CanvasApp {
         self.ed.paste(data)
     }
 
+    /// Draws a Mermaid flowchart as editable shapes, as one undo step.
+    /// Returns how many elements came in; on a bad diagram, throws JSON
+    /// `{"code": "...", "line": n|null}` and changes nothing.
+    pub fn insert_mermaid(&mut self, src: &str) -> Result<u32, JsValue> {
+        self.ed.insert_mermaid(src).map(|n| n as u32).map_err(|p| {
+            JsValue::from_str(
+                &serde_json::json!({ "code": p.code(), "line": p.line() }).to_string(),
+            )
+        })
+    }
+
     /// Whole scene as JSON, for export.
     pub fn elements(&self) -> String {
         serde_json::to_string(self.ed.elements()).unwrap_or_else(|_| "[]".into())

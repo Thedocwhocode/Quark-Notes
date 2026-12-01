@@ -29,6 +29,8 @@ qn-semantic = { path = "../../../crates/qn-semantic", features = ["modelo", "bai
 qn-voice = { path = "../../../crates/qn-voice", features = ["whisper", "baixar", "arquivos"] }
 cpal = { version = "=0.18.2", optional = true }
 qn-ask = { path = "../../../crates/qn-ask", features = ["llm", "baixar"] }
+# Only its Mermaid reader, to check what the model sketched for the canvas.
+qn-canvas = { path = "../../../crates/qn-canvas" }
 qn-engine-client = { path = "../../../crates/qn-engine-client" }
 qn-sync-client = { path = "../../../crates/qn-sync-client" }
 tokio = { version = "1.54.1", features = ["rt"] }

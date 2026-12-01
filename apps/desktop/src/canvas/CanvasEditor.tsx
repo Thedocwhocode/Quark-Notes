@@ -4,7 +4,7 @@
 // stores what changed in the encrypted vault.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
-import { Alert, Button, Divider, Icon, IconButton, Progress, Tooltip, useDark } from "../ui";
+import { Alert, Button, Divider, Icon, IconButton, Progress, Snackbar, Tooltip, useDark } from "../ui";
 import { useApi } from "../lib/context";
 import { useT } from "../i18n";
 import { ShareButton } from "../components/ShareButton";
@@ -12,6 +12,7 @@ import { errorText } from "../lib/api";
 import type { NoteSummary } from "../lib/types";
 import { Persister } from "./persist";
 import { StylePanel } from "./StylePanel";
+import { DiagramDialog, type InsertResult } from "./DiagramDialog";
 import { loadCanvasModule, randomSeed } from "./wasm";
 import type { CanvasApp, CanvasChange, CanvasState, CanvasStyle, TextEditInfo, Tool } from "./wasm";
 
@@ -52,6 +53,8 @@ export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, onShare }: 
   const [text, setText] = useState<TextEditInfo | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
+  const [diagramOpen, setDiagramOpen] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
   const stateJson = useRef("");
 
   const fail = useCallback((e: unknown) => setError(errorText(e)), []);
@@ -77,6 +80,28 @@ export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, onShare }: 
       if (!app) return;
       f(app);
       sync();
+    },
+    [sync],
+  );
+
+  // A Mermaid flowchart onto the board, as one undo step. The reader's
+  // complaint comes back as JSON, for the dialog to put in words.
+  const insertMermaid = useCallback(
+    (src: string): InsertResult => {
+      const app = appRef.current;
+      if (!app) return { ok: false, code: "", line: null };
+      try {
+        const count = app.insert_mermaid(src);
+        sync();
+        return { ok: true, count };
+      } catch (e) {
+        try {
+          const p = JSON.parse(String(e)) as { code?: string; line?: number | null };
+          return { ok: false, code: p.code ?? "", line: p.line ?? null };
+        } catch {
+          return { ok: false, code: "", line: null };
+        }
+      }
     },
     [sync],
   );
@@ -427,6 +452,10 @@ export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, onShare }: 
                 </Tooltip>
               );
             })}
+            <Divider vertical style={{ height: 20, margin: "0 2px", alignSelf: "center" }} />
+            <Tooltip title={t("canvas:diagram_hint")}>
+              <IconButton label={t("canvas:diagram")} icon="account_tree" iconSize={20} onClick={() => setDiagramOpen(true)} />
+            </Tooltip>
           </div>
 
           <div style={{ position: "absolute", top: 68, left: 12 }}>
@@ -479,6 +508,24 @@ export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, onShare }: 
           )}
         </>
       )}
+
+      <DiagramDialog
+        open={diagramOpen}
+        boardId={noteId}
+        onClose={() => {
+          setDiagramOpen(false);
+          wrapRef.current?.focus();
+        }}
+        onInsert={insertMermaid}
+        onDone={(_count, cut) => {
+          setDiagramOpen(false);
+          setNotice(cut ? t("canvas:diagram_done_cut") : t("canvas:diagram_done"));
+          wrapRef.current?.focus();
+        }}
+      />
+      <Snackbar open={!!notice} onClose={() => setNotice(null)}>
+        {notice}
+      </Snackbar>
 
       {error && (
         <Alert style={{ position: "absolute", bottom: 12, right: 12, maxWidth: 360 }} severity="error" onClose={() => setError(null)}>

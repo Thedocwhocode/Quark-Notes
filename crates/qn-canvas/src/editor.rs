@@ -1453,6 +1453,45 @@ impl Editor {
         }
     }
 
+    /// Draws a Mermaid flowchart in the middle of the view, in the current
+    /// style, as one step: a single Ctrl+Z takes the whole diagram back,
+    /// and its elements reach the vault (and sync) like any other edit.
+    /// The new elements are left selected, and the view zooms out when
+    /// they do not fit. Returns how many elements came in; none while a
+    /// drag or a text edit is under way, which the diagram would cut into.
+    pub fn insert_mermaid(&mut self, src: &str) -> Result<usize, crate::mermaid::Problem> {
+        let diagram = crate::mermaid::parse(src)?;
+        if !matches!(self.gesture, Gesture::None) || self.editing.is_some() {
+            return Ok(0);
+        }
+        // Ids drawn first: the layout borrows the measure, not the editor.
+        let wanted = 4 * (diagram.nodes.len() + diagram.edges.len());
+        let mut fresh: Vec<(String, u64)> = (0..wanted)
+            .map(|_| (self.new_id(), self.next() >> 33))
+            .collect();
+        fresh.reverse();
+        let mut ids = || fresh.pop().expect("enough ids for the layout");
+        let els = crate::mermaid::layout(&diagram, &self.style, &*self.measure, &mut ids);
+        let at = self.view.world_rect().center();
+        let mut added = Vec::with_capacity(els.len());
+        for mut e in els {
+            e.x += at.x;
+            e.y += at.y;
+            added.push(e.id.clone());
+            self.put(e);
+        }
+        self.selection = added.clone();
+        self.tool = Tool::Select;
+        self.commit();
+        let fits = self
+            .selection_bounds()
+            .is_some_and(|b| self.view.world_rect().contains_rect(b));
+        if !fits {
+            self.zoom_to_fit(true);
+        }
+        Ok(added.len())
+    }
+
     /// Applies the style panel to the selection (or to new elements only).
     pub fn set_style(&mut self, style: Style) {
         // Only the fields the user changed spread to the selection, so a
@@ -2425,5 +2464,59 @@ mod tests {
         assert_eq!(o.boxes[0].handles.len(), 9);
         ed.set_tool(Tool::Rectangle);
         assert!(ed.overlay().boxes.is_empty());
+    }
+
+    #[test]
+    fn a_mermaid_diagram_comes_in_as_one_step_that_undo_takes_back_whole() {
+        let mut ed = Editor::new(11);
+        let before = rect(&mut ed, (0.0, 0.0), (50.0, 50.0));
+        ed.take_changes();
+        let n = ed
+            .insert_mermaid("flowchart TD\nA[Nota] --> B{Ler?}\nB -->|sim| C[Diagrama]")
+            .unwrap();
+        // Three boxes, three labels, two arrows and the arrow label.
+        assert_eq!(n, 9);
+        assert_eq!(ed.elements().len(), 10);
+        assert_eq!(ed.selection.len(), 9);
+        assert!(!ed.selection.contains(&before));
+        let changes = ed.take_changes();
+        assert_eq!(changes.len(), 9);
+        assert!(changes.iter().all(|c| matches!(c, Change::Put(_))));
+        // Centred in the view.
+        let b = ed
+            .selection
+            .iter()
+            .filter_map(|id| ed.get(id))
+            .map(Element::world_bounds)
+            .reduce(Rect::union)
+            .unwrap();
+        assert!(b.center().dist(ed.view.world_rect().center()) < 1.0);
+        ed.undo();
+        assert_eq!(ed.elements().len(), 1);
+        assert_eq!(ed.get(&before).map(|e| e.id.clone()), Some(before.clone()));
+        let removed = ed.take_changes();
+        assert_eq!(removed.len(), 9);
+        assert!(removed.iter().all(|c| matches!(c, Change::Remove(_))));
+        ed.redo();
+        assert_eq!(ed.elements().len(), 10);
+    }
+
+    #[test]
+    fn a_bad_diagram_changes_nothing_and_a_big_one_zooms_out_to_fit() {
+        let mut ed = Editor::new(5);
+        let err = ed.insert_mermaid("flowchart TD\nA -> B").unwrap_err();
+        assert_eq!(err.line(), Some(2));
+        assert!(ed.elements().is_empty() && !ed.can_undo());
+        assert!(ed.take_changes().is_empty());
+        let chain: String = (0..20).map(|i| format!("N{i} --> N{}\n", i + 1)).collect();
+        ed.insert_mermaid(&chain).unwrap();
+        let b = ed
+            .elements()
+            .iter()
+            .map(Element::world_bounds)
+            .reduce(Rect::union)
+            .unwrap();
+        assert!(ed.view.zoom < 1.0);
+        assert!(ed.view.world_rect().contains_rect(b));
     }
 }

@@ -110,7 +110,7 @@ aviso lembra de escolher e baixar o modelo em Pergunte às notas.
 | Área | O que já funciona |
 |---|---|
 | **Escrita** | Quarkdown com prévia ao vivo, editor por botões (sem decorar sintaxe), catálogo de 88 funções do motor, pastas, notas fixadas, busca por palavra e por sentido (modelo local, opcional), lixeira e resumo limpo de cada nota na lista. |
-| **Quadro infinito** | Formas, setas e texto em Rust/WASM; desfazer e refazer que respeitam mudanças vindas de outros aparelhos. |
+| **Quadro infinito** | Formas, setas e texto em Rust/WASM; desfazer e refazer que respeitam mudanças vindas de outros aparelhos; diagramas que viram formas editáveis, esboçados de uma nota pelo modelo local ou colados em Mermaid. |
 | **IA local** | Opcional e toda neste computador: perguntas às notas respondidas com citações que abrem a nota de origem e tradução de notas que preserva a formatação (llama.cpp com Qwen3), e ditado e transcrição de áudio com o Whisper. Os modelos são baixados uma vez e conferidos por SHA-256. |
 | **Segurança** | Cofre SQLCipher, hierarquia de chaves com Argon2id e HKDF, frase de recuperação BIP39, senhas apagadas da memória (`zeroize`). |
 | **Sincronização** | Opcional, por WebSocket, com aparelhos vinculados por frase, lista e revogação de aparelhos e poda do histórico. |
@@ -220,6 +220,19 @@ Ficaram para uma próxima versão, de propósito:
 Um registro curto do que foi corrigido ou ajustado depois de cada versão, para
 quem precisa saber o que mudou sem ler os pull requests. Cada correção tem um
 teste que falha sem ela.
+
+### v0.7.0: diagrama no quadro a partir de uma nota
+
+**Ajustes**
+
+- Fase 7 do plano, primeira parte: o botão **Diagrama** (o ícone de árvore na barra do quadro infinito) põe um fluxograma no quadro como formas, setas e textos comuns. Depois cada peça se move, muda de cor e se apaga como qualquer desenho feito à mão.
+- O diagrama vem de uma nota de texto, esboçado pelo mesmo modelo Qwen3 de **Pergunte às notas**, no próprio computador, ou de um texto Mermaid colado (`flowchart` ou `graph`), que funciona sem modelo nenhum.
+- O modelo não desenha. Ele escreve algumas linhas de Mermaid, e o leitor do próprio quadro confere tudo antes de qualquer forma entrar. Se a resposta não serve, o app pede de novo uma vez, dizendo o motivo. Se a segunda também não serve, a janela diz isso e mostra o texto para corrigir à mão, em vez de inventar um desenho.
+- O diagrama inteiro entra num passo só: um Ctrl+Z tira tudo. As formas entram pelo mesmo caminho de qualquer edição, então ficam no histórico e sincronizam cifradas. A nota de origem não muda.
+- O leitor recusa, com a linha do problema quando há uma, texto que não é fluxograma, linha que ele não entende, rótulo comprido demais e diagrama grande demais para ler (mais de 60 caixas ou 120 setas).
+- Uma nota longa é lida só no começo (6 000 caracteres), e o aviso no fim diz isso.
+- O modelo continua fazendo uma coisa por vez: enquanto desenha, uma pergunta ou uma tradução é recusada com o motivo, e o contrário também. **Parar** interrompe o esboço, e sair do quadro no meio também para.
+- Limites conhecidos: só fluxogramas, não os outros tipos do Mermaid (sequência, classes, gráficos); molduras de subgrafo e estilos são ignorados; a arrumação é em camadas, na direção que o texto pede.
 
 ### v0.6.3: correções da revisão da tradução
 

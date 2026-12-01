@@ -9,6 +9,7 @@ import type {
   AskEvent,
   AskStatus,
   TranslateOutcome,
+  DiagramOutcome,
   ChatMessage,
   ChatSummary,
   Fact,
@@ -102,8 +103,8 @@ export const api = {
   memoryEdit: (id: string, text: string) => invoke<Fact>("memory_edit", { id, text }),
   memoryDelete: (id: string) => invoke<void>("memory_delete", { id }),
   /**
-   * Stops what holds the model; with a translation's `job`, only that
-   * translation, so a stop that arrives late never ends a newer question.
+   * Stops what holds the model; with a translation's or a diagram's `job`,
+   * only that one, so a stop that arrives late never ends a newer question.
    */
   askCancel: (job?: number) => invoke<void>("ask_cancel", { job: job ?? null }),
   /**
@@ -112,6 +113,8 @@ export const api = {
    */
   noteTranslate: (id: string, target: string, job?: number) =>
     invoke<TranslateOutcome>("note_translate", { id, target, job: job ?? null }),
+  /** Sketches a note as Mermaid for the board (see DiagramOutcome); `job` tags it, as above. */
+  noteDiagram: (id: string, job?: number) => invoke<DiagramOutcome>("note_diagram", { id, job: job ?? null }),
   onAsk: async (cb: (e: AskEvent) => void): Promise<() => void> =>
     listen<AskEvent>("pergunta", (e) => cb(e.payload)),
 

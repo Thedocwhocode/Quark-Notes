@@ -7,6 +7,17 @@ Este arquivo é o índice. O detalhe de cada correção, em linguagem simples e 
 motivo, fica na seção [Bugs e ajustes das versões](README.md#bugs-e-ajustes-das-versões)
 do README.
 
+## [v0.7.0] - 2026-12-01
+
+### Adicionado
+
+- Fase 7 do plano, parte A. `qn-canvas::mermaid` (`parse`, `layout`, `Problem` com `code()`/`line()`): lê fluxogramas Mermaid (`flowchart`/`graph`, direções TD/TB/BT/LR/RL, formas de caixa, losango, círculo e outras, setas com rótulo, linhas pontilhadas e grossas), ignora estilos, classes e molduras de subgrafo, recusa outros tipos de diagrama e qualquer linha que não entende com o número da linha, e limita o texto a 20 000 caracteres, 60 caixas, 120 setas e rótulos de 120 caracteres. O resultado é arrumado em camadas e vira retângulos, losangos, elipses, textos e setas presas às caixas.
+- `Editor::insert_mermaid` e `CanvasApp.insert_mermaid` (wasm): insere o diagrama selecionado, numa transação só do histórico, e as mudanças seguem pelo `take_changes`/`canvas_apply` até o Loro, como qualquer edição; um Ctrl+Z desfaz tudo.
+- `qn-ask::diagram` (`draw`, `Drawing`, `note_text`, `drawable`, `extract`): o modelo local recebe a nota (até 6 000 caracteres, cortada em fim de linha) e devolve um bloco Mermaid; `extract` tira `<think>` e acha o bloco; o leitor do quadro confere; uma resposta recusada volta uma vez com o motivo e o texto anterior; a segunda recusa vira `Failed`. Resposta limitada a 8 000 caracteres.
+- `Backend::note_diagram` e o comando `note_diagram(id)`: admitido sob o lock do cofre, divide o modelo com a pergunta e a tradução (`Job::Drawing`, código `model_busy_drawing`), recusa quadro (`diagram_only_text`) e nota sem palavras (`diagram_nothing`) antes de carregar o modelo, e devolve só o Mermaid e se a nota foi cortada (`DiagramOutcome`); nada é gravado no cofre por ele. Como a tradução da v0.6.3, leva a marca da janela (`note_diagram_as`, `job` no comando), e `ask_cancel_job` só para aquele esboço; a marca vem de um contador único para as duas janelas (`lib/jobs.ts`). Erro `diagram_failed` quando as duas respostas são recusadas.
+- `DiagramDialog` (botão **Diagrama** na barra do quadro), espaço de frases `diagram` e frases novas em `canvas` e `errors` nos quatro idiomas, `api.noteDiagram`, ícone `account_tree`.
+- Testes: `tests/diagram.rs` (nota vira fluxograma sem gravar nada, duas recusas, recusas antes do modelo, ocupado nos dois sentidos, Parar), testes de `mermaid.rs`, `editor.rs` e `diagram.rs`, `DiagramDialog.test.tsx` e o caminho colado em `CanvasEditor.test.tsx`.
+
 ## [v0.6.3] - 2026-12-01
 
 ### Corrigido

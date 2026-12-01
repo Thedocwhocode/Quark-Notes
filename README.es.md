@@ -223,6 +223,19 @@ Un registro breve de lo que se corrigió o ajustó después de cada versión, pa
 quien necesita saber qué cambió sin leer los pull requests. Cada corrección tiene una
 prueba que falla sin ella.
 
+### v0.7.0: un diagrama en la pizarra a partir de una nota
+
+**Ajustes**
+
+- Fase 7 del plan, primera parte: el botón **Diagrama** (el icono de árbol en la barra de la pizarra infinita) pone un diagrama de flujo en la pizarra como formas, flechas y textos comunes. Después cada pieza se mueve, cambia de color y se borra como cualquier dibujo hecho a mano.
+- El diagrama viene de una nota de texto, esbozado por el mismo modelo Qwen3 de **Pregunta a tus notas**, en tu propio ordenador, o de un texto Mermaid pegado (`flowchart` o `graph`), que funciona sin ningún modelo.
+- El modelo no dibuja. Escribe unas pocas líneas de Mermaid, y el lector de la propia pizarra las revisa antes de que entre ninguna forma. Si la respuesta no sirve, la app pide otra vez, una sola, diciendo el motivo. Si la segunda tampoco sirve, la ventana lo dice y muestra el texto para corregirlo a mano, en lugar de inventar un dibujo.
+- El diagrama entero entra en un solo paso: un Ctrl+Z lo quita todo. Las formas entran por el mismo camino que cualquier edición, así que quedan en el historial y se sincronizan cifradas. La nota de origen no cambia.
+- El lector rechaza, con la línea del problema cuando la hay, un texto que no es un diagrama de flujo, una línea que no entiende, una etiqueta demasiado larga y un diagrama demasiado grande para leerse (más de 60 cajas o 120 flechas).
+- De una nota larga solo se lee el comienzo (6000 caracteres), y el aviso del final lo dice.
+- El modelo sigue haciendo una cosa a la vez: mientras dibuja, una pregunta o una traducción se rechaza con el motivo, y al revés también. **Parar** interrumpe el esbozo, y salir de la pizarra a mitad también lo detiene.
+- Límites conocidos: solo diagramas de flujo, no los otros tipos de Mermaid (secuencia, clases, gráficos); los marcos de subgrafo y los estilos se ignoran; la disposición es por capas, en la dirección que pide el texto.
+
 ### v0.6.3: correcciones de la revisión de la traducción
 
 **Errores**
