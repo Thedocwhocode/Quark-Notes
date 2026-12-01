@@ -71,6 +71,10 @@ pub struct AskState {
     asking: Option<Arc<AtomicBool>>,
     last_used: Option<Instant>,
     error: Option<String>,
+    /// A model set aside by a removal cut short could not be put back (or
+    /// its stale copy deleted). Every read of the choice tries again until
+    /// it works, so a fault that clears later heals without a restart.
+    set_aside_stuck: bool,
     /// Bumped when the server must go (lock, removal, new choice), so a
     /// start that finishes late is thrown away.
     generation: u64,
@@ -209,6 +213,9 @@ fn set_aside_path(path: &std::path::Path) -> PathBuf {
     path.with_file_name(name)
 }
 
+/// What the window shows while a model set aside cannot be put back.
+const SET_ASIDE_STUCK: &str = "Um modelo ficou fora do lugar depois de uma remoção interrompida e ainda não voltou; tentarei de novo a cada abertura desta tela";
+
 /// Undoes a removal cut short: a model set aside whose place is empty goes
 /// back there; one whose place was filled again (downloaded anew) is the
 /// stale copy and is deleted.
@@ -265,12 +272,29 @@ impl Backend {
     /// The choice as `st` holds it, read from disk the first time. That
     /// first read also puts back any model a removal set aside and never
     /// finished with (the app closed in between), so a saved choice never
-    /// points at a file that is only sitting under another name.
+    /// points at a file that is only sitting under another name. If that
+    /// fails, the window is told and every later read tries again.
     fn settings_in<'a>(&self, st: &'a mut AskState) -> &'a Settings {
-        if st.settings.is_none() {
+        if st.settings.is_none() || st.set_aside_stuck {
             let dir = self.llm_dir();
+            // Every model gets its try; the last failure is the one shown.
+            let mut failed = None;
             for m in MODELS {
-                let _ = put_back_set_aside(&m.path(&dir));
+                if let Err(e) = put_back_set_aside(&m.path(&dir)) {
+                    failed = Some(e);
+                }
+            }
+            let was_stuck = st.set_aside_stuck;
+            st.set_aside_stuck = failed.is_some();
+            if let Some(e) = failed {
+                st.error = Some(format!("{SET_ASIDE_STUCK} ({e})"));
+            } else if was_stuck
+                && st
+                    .error
+                    .as_deref()
+                    .is_some_and(|m| m.starts_with(SET_ASIDE_STUCK))
+            {
+                st.error = None;
             }
         }
         st.settings.get_or_insert_with(|| {

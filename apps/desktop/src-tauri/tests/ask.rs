@@ -253,6 +253,34 @@ fn a_removal_cut_short_puts_the_model_back() {
 }
 
 #[test]
+fn a_set_aside_model_that_cannot_be_dealt_with_is_reported_and_retried() {
+    // A model downloaded again while a stale copy sat aside, but the stale
+    // copy cannot be deleted yet (here: a non-empty directory in its place).
+    let tmp = tempfile::tempdir().unwrap();
+    let models = tmp.path().join("modelos");
+    let file = models.join("llm/Qwen3-1.7B-Q8_0.gguf");
+    let aside = models.join("llm/Qwen3-1.7B-Q8_0.gguf.apagando");
+    std::fs::create_dir_all(aside.join("preso")).unwrap();
+    std::fs::write(&file, b"novo").unwrap();
+    let b = backend(tmp.path());
+    // The window is told, and the choice is still read.
+    let st = b.ask_status().unwrap();
+    assert!(
+        st.error
+            .as_deref()
+            .is_some_and(|e| e.contains("fora do lugar"))
+    );
+    assert!(aside.exists());
+    // Once the fault clears, the next read tries again and heals it.
+    std::fs::remove_dir_all(&aside).unwrap();
+    std::fs::write(&aside, b"velho").unwrap();
+    let st = b.ask_status().unwrap();
+    assert!(st.error.is_none());
+    assert!(!aside.exists());
+    assert_eq!(std::fs::read(&file).unwrap(), b"novo");
+}
+
+#[test]
 fn choices_made_at_once_end_on_the_same_model_on_disk_and_in_memory() {
     let tmp = tempfile::tempdir().unwrap();
     let b = backend(tmp.path());
