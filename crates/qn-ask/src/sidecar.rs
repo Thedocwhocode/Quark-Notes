@@ -109,6 +109,11 @@ impl LlamaServer {
         let token = new_token()?;
         let mut last = None;
         for _ in 0..PORT_TRIES {
+            // Asked before each spawn too: a start cancelled while the
+            // model file was being checked creates no process at all.
+            if !keep_going() {
+                return Err(AskError::Cancelled);
+            }
             let port = free_port()?;
             let server = Self::spawn(cfg, port, token.clone(), new_token()?)?;
             match server.wait_ready(cfg.load_timeout, &keep_going) {
@@ -241,6 +246,15 @@ impl LlamaServer {
         named && self.is_running()
     }
 
+    /// Kills the server's process now, even while others still hold this
+    /// value (an answer being written): the model and whatever passages it
+    /// still has in memory leave with it. Later requests fail at once.
+    pub fn stop(&self) {
+        let mut c = self.child.lock().unwrap_or_else(|p| p.into_inner());
+        let _ = c.kill();
+        let _ = c.wait();
+    }
+
     /// The server's process has ended.
     pub fn exited(&self) -> bool {
         !self.is_running()
@@ -280,9 +294,7 @@ impl LlamaServer {
 
 impl Drop for LlamaServer {
     fn drop(&mut self) {
-        let c = self.child.get_mut().unwrap_or_else(|p| p.into_inner());
-        let _ = c.kill();
-        let _ = c.wait();
+        self.stop();
     }
 }
 
@@ -459,6 +471,36 @@ mod tests {
         assert!(s.answers_to_its_name());
         assert!(s.is_running());
         drop(s);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn stop_kills_the_process_while_others_still_hold_the_server() {
+        let s = Arc::new(server_on(impostor("segredo"), "segredo"));
+        let held = Arc::clone(&s);
+        assert!(held.is_running());
+        s.stop();
+        assert!(
+            !held.is_running(),
+            "an answer holding it does not keep it alive"
+        );
+        s.stop();
+    }
+
+    #[test]
+    fn a_cancelled_start_spawns_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("srv");
+        let model = dir.path().join("m.gguf");
+        std::fs::write(&exe, b"").unwrap();
+        std::fs::write(&model, b"").unwrap();
+        // The program is not runnable: spawning it would be an error, so
+        // `Cancelled` shows the check came first.
+        let cfg = ServerConfig::new(exe, model, 1);
+        assert!(matches!(
+            LlamaServer::start(&cfg, || false),
+            Err(AskError::Cancelled)
+        ));
     }
 
     #[test]

@@ -75,49 +75,8 @@ pub struct AskState {
     /// started in: once that ends it may no longer read passages, start a
     /// server, or show the window anything.
     session: u64,
-    /// The model file last checked against its SHA-256 in this run, with
-    /// its [`FileStamp`], so the check (seconds for a few GB) runs once and
-    /// again only if the file changes.
-    verified: Option<(&'static str, FileStamp)>,
     reaper: bool,
     notifier: Option<AskNotifier>,
-}
-
-/// What tells a model file from a changed copy of it without reading it
-/// again. It uses the inode's change time (ctime), not the modification
-/// time: any write, or any call that sets the modification time back,
-/// moves the ctime to the present, and only the system clock can move it
-/// back. A file altered in place and given its old modification time
-/// still counts as changed, and so does one swapped in by rename (another
-/// inode). Think of the seal on a jar: whoever opens it can close the lid
-/// again, but not the seal.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct FileStamp {
-    len: u64,
-    dev: u64,
-    ino: u64,
-    ctime: i64,
-    ctime_nsec: i64,
-}
-
-/// The file's [`FileStamp`]. Only Unix keeps a change time the user cannot
-/// set; elsewhere there is none, so the model is checked again at every
-/// start.
-#[cfg(unix)]
-pub fn file_stamp(meta: &std::fs::Metadata) -> Option<FileStamp> {
-    use std::os::unix::fs::MetadataExt;
-    Some(FileStamp {
-        len: meta.len(),
-        dev: meta.dev(),
-        ino: meta.ino(),
-        ctime: meta.ctime(),
-        ctime_nsec: meta.ctime_nsec(),
-    })
-}
-
-#[cfg(not(unix))]
-pub fn file_stamp(_meta: &std::fs::Metadata) -> Option<FileStamp> {
-    None
 }
 
 /// What the window gets back when an answer ends: which sources the text
@@ -137,6 +96,20 @@ impl From<&Answer> for AskOutcome {
             cited: a.cited.clone(),
             not_found: a.not_found,
         }
+    }
+}
+
+impl AskState {
+    /// Lets the server go now: its process is killed here, not when the
+    /// last answer still holding the engine lets go of it, and a start
+    /// under way is thrown away (its `generation` no longer matches). Like
+    /// switching off the stove rather than waiting for the last pot to be
+    /// taken off it.
+    fn retire_engine(&mut self) {
+        if let Some(e) = self.engine.take() {
+            e.server.stop();
+        }
+        self.generation += 1;
     }
 }
 
@@ -284,8 +257,7 @@ impl Backend {
             })?;
         st.settings = Some(s);
         if changed {
-            st.engine = None;
-            st.generation += 1;
+            st.retire_engine();
         }
         Ok(())
     }
@@ -423,12 +395,6 @@ impl Backend {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => return Err(format!("Não consegui apagar o modelo: {e}")),
         }
-        {
-            let mut st = self.ask_state();
-            if st.verified.is_some_and(|(v, ..)| v == m.id) {
-                st.verified = None;
-            }
-        }
         if chosen {
             s.model = None;
             self.save_ask_settings(s)?;
@@ -439,8 +405,7 @@ impl Backend {
     /// Stops the server and the answer being written.
     pub fn ask_stop(&self) {
         let mut st = self.ask_state();
-        st.engine = None;
-        st.generation += 1;
+        st.retire_engine();
         if let Some(flag) = &st.asking {
             flag.store(true, Ordering::Relaxed);
         }
@@ -454,8 +419,7 @@ impl Backend {
     pub(crate) fn ask_end_session(&self) {
         let mut st = self.ask_state();
         st.session += 1;
-        st.engine = None;
-        st.generation += 1;
+        st.retire_engine();
         if let Some(flag) = &st.asking {
             flag.store(true, Ordering::Relaxed);
         }
@@ -497,8 +461,7 @@ impl Backend {
                 }
                 // The server died (out of memory, killed): start a new
                 // one rather than asking the dead one again.
-                st.engine = None;
-                st.generation += 1;
+                st.retire_engine();
             }
             if !st.starting {
                 st.starting = true;
@@ -543,6 +506,9 @@ impl Backend {
         if !m.is_installed(&dir) {
             return Err(ask_error(AskError::NotInstalled));
         }
+        // The file first: a damaged model is what the person can fix.
+        self.ask_notify(AskEvent::Carregando);
+        self.verify_model(m, &dir)?;
         let exe = llama_server_path()
             .ok_or("Esta instalação não trouxe o llama-server, que roda o modelo.")?;
         if !hardware::cpu_supported() {
@@ -552,8 +518,6 @@ impl Backend {
                     .into(),
             );
         }
-        self.ask_notify(AskEvent::Carregando);
-        self.verify_model(m, &dir)?;
         let cfg = ServerConfig::new(exe, m.path(&dir), hardware::threads(&hardware::measure()));
         let server = LlamaServer::start(&cfg, || {
             keep_going() && self.ask_state().generation == generation
@@ -563,18 +527,12 @@ impl Backend {
         Ok(Arc::new(Engine { llm, server }))
     }
 
-    /// Checks the model file against its pinned SHA-256 before it is
-    /// loaded, once per run and again whenever its [`FileStamp`] changes
-    /// (at every start where the system keeps no stamp).
+    /// Checks the model file against its pinned SHA-256 before every
+    /// start. No shortcut by size or file times: a copy altered within
+    /// the file system's timestamp tick would slip past one. The read
+    /// also warms the page cache the server then loads the model from.
     fn verify_model(&self, m: &'static LlmModel, dir: &std::path::Path) -> CmdResult<()> {
-        let meta = std::fs::metadata(m.path(dir)).map_err(|e| e.to_string())?;
-        let stamp = file_stamp(&meta).map(|s| (m.id, s));
-        if stamp.is_some() && self.ask_state().verified == stamp {
-            return Ok(());
-        }
-        m.file.verify(dir).map_err(ask_error)?;
-        self.ask_state().verified = stamp;
-        Ok(())
+        m.file.verify(dir).map_err(ask_error)
     }
 
     /// Lets the server go after [`IDLE`] without a question.
@@ -595,8 +553,7 @@ impl Backend {
                     let mut st = b.ask_state();
                     let idle = st.last_used.is_some_and(|t| t.elapsed() >= IDLE);
                     if st.engine.is_some() && st.asking.is_none() && idle {
-                        st.engine = None;
-                        st.generation += 1;
+                        st.retire_engine();
                     }
                 }
             })

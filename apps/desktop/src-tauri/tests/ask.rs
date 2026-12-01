@@ -206,31 +206,24 @@ fn choices_made_at_once_end_on_the_same_model_on_disk_and_in_memory() {
     assert!(saved.contains(&chosen), "{saved} vs {chosen}");
 }
 
-#[cfg(unix)]
 #[test]
-fn a_model_file_altered_with_its_old_time_put_back_is_checked_again() {
-    use quark_notes_desktop::ask::file_stamp;
-    use std::io::Write;
+fn a_model_file_that_does_not_match_its_checksum_is_refused_at_every_start() {
     let tmp = tempfile::tempdir().unwrap();
-    let path = tmp.path().join("modelo.gguf");
-    std::fs::write(&path, b"GGUF original").unwrap();
-    let before = std::fs::metadata(&path).unwrap();
-    let stamp = file_stamp(&before).unwrap();
-    assert_eq!(file_stamp(&std::fs::metadata(&path).unwrap()), Some(stamp));
-
-    // The kernel's clock for file times moves in ticks of a few ms.
-    std::thread::sleep(std::time::Duration::from_millis(50));
-    let mut f = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
-    f.write_all(b"GGUF trocado!").unwrap();
-    f.set_modified(before.modified().unwrap()).unwrap();
-    drop(f);
-
-    let after = std::fs::metadata(&path).unwrap();
-    assert_eq!(after.len(), before.len());
-    assert_eq!(after.modified().unwrap(), before.modified().unwrap());
-    assert_ne!(
-        file_stamp(&after),
-        Some(stamp),
-        "same size and time, new contents"
-    );
+    let b = backend(tmp.path());
+    let n = b.create_note(None, "doc").unwrap();
+    b.set_note_text(&n.id, "Consulta\nVoltar ao cardiologista em março")
+        .unwrap();
+    let llm = tmp.path().join("modelos/llm");
+    std::fs::create_dir_all(&llm).unwrap();
+    // The right size, so it counts as downloaded; zeros, so it is not the
+    // file the checksum names.
+    std::fs::File::create(llm.join("Qwen3-1.7B-Q8_0.gguf"))
+        .unwrap()
+        .set_len(1_834_426_016)
+        .unwrap();
+    b.ask_choose("qwen3-1.7b-q8_0").unwrap();
+    for _ in 0..2 {
+        let e = b.ask_question("cardiologista").unwrap_err();
+        assert!(e.contains("não confere"), "{e}");
+    }
 }
