@@ -105,6 +105,27 @@ fn a_note_keeps_its_formatting_through_the_real_model() {
     let server = LlamaServer::start(&cfg, || true).expect("servidor");
     let llm = RigLlm::connect(server.socket(), server.token(), server.peer_check()).unwrap();
 
+
+    // EXPERIMENTO TEMPORÁRIO: que pedido faz o modelo pequeno traduzir para o chinês.
+    {
+        let group = "Pressão arterial\nA pressão é medida em mmHg e a fórmula da média é ⟦1⟧.\nMedir com o paciente sentado e em repouso.\nRevisar o ⟦2⟧guia da sociedade⟦3⟧ antes da prova.\nRepetir a medida depois de cinco minutos.\nValores altos em consultório nem sempre indicam hipertensão.\n⟦4⟧ Medida ⟦5⟧ Valor ⟦6⟧\n⟦7⟧ Sistólica ⟦8⟧ 120 ⟦9⟧\nUse ⟦10⟧ sempre e veja ⟦11⟧ no fim.";
+        let zh_sys = "你是翻译。把用户的消息翻译成简体中文。\n规则：\n1. 只回复译文：不要解释、评论、引号或代码块。\n2. 行数必须完全相同。回复的第 n 行是消息第 n 行的译文。\n3. 像 ⟦1⟧ 这样的标记代表不能翻译的部分。每个标记原样保留一次，放在译文中合适的位置。\n4. 每一行都要翻译，包括标题和短行。名字和数字保持不变。";
+        for text in [group, "Pressão arterial"] {
+            for (name, sys, user) in [
+                ("A atual", qn_ask::translate::system(Target::ZhCn), text.to_owned()),
+                ("B pedido no usuário", qn_ask::translate::system(Target::ZhCn), format!("Translate into Simplified Chinese:\n\n{text}")),
+                ("C pedido em chinês no usuário", qn_ask::translate::system(Target::ZhCn), format!("翻译成简体中文：\n\n{text}")),
+                ("D sistema em chinês", zh_sys.to_owned(), text.to_owned()),
+                ("E sistema em chinês + pedido", zh_sys.to_owned(), format!("翻译成简体中文：\n\n{text}")),
+                ("F es atual", qn_ask::translate::system(Target::Es), text.to_owned()),
+            ] {
+                let mut reply = String::new();
+                let t = Instant::now();
+                llm.complete(&sys, &user, &mut |p| { reply.push_str(p); ControlFlow::Continue(()) }, &|| true).unwrap();
+                eprintln!("## {name} ({:.1} s):\n{reply:?}\n", t.elapsed().as_secs_f64());
+            }
+        }
+    }
     for target in [Target::En, Target::ZhCn] {
         let started = Instant::now();
         let traced = Traced {
