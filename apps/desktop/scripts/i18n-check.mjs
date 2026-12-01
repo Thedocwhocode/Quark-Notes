@@ -16,6 +16,7 @@ import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseAst } from "vite";
+import { templateKeyPattern } from "./i18n-keys.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const SRC = join(ROOT, "src");
@@ -139,7 +140,7 @@ for (const locale of LOCALES) {
 // ---- 2. The code ---------------------------------------------------------
 
 const used = new Set(); // "ns:key"
-const prefixes = []; // "ns:prefix" from template keys
+const patterns = []; // keys built from templates, as patterns (i18n-keys.mjs)
 
 function keyExists(full) {
   const i = full.indexOf(":");
@@ -215,7 +216,7 @@ for (const file of codeFiles) {
       } else if (a.type === "TemplateLiteral") {
         const head = a.quasis[0].value.cooked;
         if (!head.includes(":")) fail(`${rel}:${lineOf(a.start)}`, "chave montada precisa começar com \"espaço:\"");
-        else prefixes.push(head);
+        else patterns.push(templateKeyPattern(a.quasis.map((q) => q.value.cooked)));
         for (const q of a.quasis) skip.add(q);
       }
     }
@@ -280,7 +281,7 @@ used.add("errors:unknown");
 for (const [ns, keys] of baseKeys) {
   for (const key of keys) {
     const full = `${ns}:${key}`;
-    if (used.has(full) || prefixes.some((p) => full.startsWith(p))) continue;
+    if (used.has(full) || patterns.some((p) => p.test(full))) continue;
     fail(`locales/${BASE}/${ns}.json`, `"${key}" não é usada em lugar nenhum`);
   }
 }

@@ -231,6 +231,8 @@ prueba que falla sin ella.
 - "Recuerda que …" mostraba por un instante solo el dato, sin el "Lo recordaré:", hasta que terminaba de llegar la respuesta.
 - Una descarga de modelo que fallaba por la conexión o el disco aparecía como "Error interno"; ahora dice que fue la conexión o el disco. Un rol de compartir desconocido muestra qué valor se rechazó.
 - La verificación de traducciones también detecta textos en `label={abierto ? "Cerrar" : "Abrir"}`, en `{ label: "Guardar" }` y en más atributos, y revisa una por una las claves de las herramientas del tablero.
+- La verificación de traducciones dejaba pasar una frase sin uso cuando solo empezaba igual que una clave armada (como `ask:model_…`); ahora la clave entera debe coincidir, inicio y final.
+- La lista de notas creaba dos formateadores de fecha por nota en cada redibujado; ahora crea dos por idioma y los reutiliza.
 
 ### v0.5.0: el asistente recuerda
 

@@ -229,6 +229,8 @@ teste que falha sem ela.
 - "Lembre que …" mostrava por um instante só o fato, sem o "Vou lembrar disso:", até a resposta terminar de chegar.
 - Um download de modelo que falhava por conexão ou disco aparecia como "Erro interno"; agora diz que foi a conexão ou o disco. Um papel de compartilhamento desconhecido mostra qual foi o valor recusado.
 - A checagem de traduções também pega textos em `label={aberto ? "Fechar" : "Abrir"}`, em `{ label: "Salvar" }` e em mais atributos, e confere as chaves das ferramentas do quadro uma a uma.
+- A checagem de traduções deixava passar uma frase sem uso quando ela só começava igual a uma chave montada (como `ask:model_…`); agora a chave inteira precisa bater, começo e fim.
+- A lista de notas criava dois formatadores de data para cada nota a cada desenho da tela; agora cria dois por idioma e reaproveita.
 
 ### v0.5.0: o assistente lembra
 

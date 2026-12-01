@@ -30,6 +30,8 @@ do README.
 - Evento `AskEvent::Lembrado { fato }` no lugar de `Texto` para "Lembre que …": a janela mostra "Vou lembrar disso:" desde o início.
 - `download_cause` (voz, sentido, pergunta): soma de verificação vira `model_checksum`; o resto, `download_interrupted` com o detalhe, em vez de `internal`. `share_role_unknown` mostra `{{role}}`.
 - `i18n-check.mjs`: ramos de `?:`/`&&` em atributos de texto, `label:`/`title:` em objetos, mais atributos (`confirm`, `body`, `message`, `tooltip`…); chaves do quadro como `canvas:tool_*`, para a checagem de chave sem uso valer no espaço `canvas`.
+- Chave sem uso: uma chave montada vira um padrão com todas as partes fixas (`templateKeyPattern` em `scripts/i18n-keys.mjs`), não só o começo; `ask:model_${slug}_note` não cobre mais `ask:model_qualquer_coisa` (Kody).
+- `formatWhen` (lista de notas) reaproveita dois `Intl.DateTimeFormat` por idioma em vez de criar um por nota a cada desenho (Kody).
 
 ## [v0.5.0] - 2026-12-01
 

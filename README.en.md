@@ -231,6 +231,8 @@ test that fails without it.
 - "Remember that …" showed the bare fact for a moment, without "I'll remember that:", until the reply finished arriving.
 - A model download that failed because of the connection or the disk showed as "Internal error"; it now says it was the connection or the disk. An unknown sharing role shows which value was refused.
 - The translation check also catches text in `label={open ? "Close" : "Open"}`, in `{ label: "Save" }` and in more attributes, and checks the board tools' keys one by one.
+- The translation check let an unused phrase through when it merely started like a built key (such as `ask:model_…`); now the whole key must match, start and end.
+- The note list built two date formatters for every note on every redraw; it now builds two per language and reuses them.
 
 ### v0.5.0: the assistant remembers
 

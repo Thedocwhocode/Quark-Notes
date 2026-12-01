@@ -3,11 +3,28 @@ import { Divider, Icon, IconButton, List, ListItem, Menu, MenuItem, Tooltip } fr
 import type { Folder, NoteKind, NoteSummary } from "../lib/types";
 import { getLocale, useT, type Locale } from "../i18n";
 
+/** Two formatters per language, built once: the list formats a date for
+ * every note on every render, and building a formatter costs far more than
+ * using one. */
+const formatters = new Map<Locale, { time: Intl.DateTimeFormat; date: Intl.DateTimeFormat }>();
+function formattersFor(locale: Locale) {
+  let f = formatters.get(locale);
+  if (!f) {
+    f = {
+      time: new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit" }),
+      date: new Intl.DateTimeFormat(locale, { day: "2-digit", month: "short" }),
+    };
+    formatters.set(locale, f);
+  }
+  return f;
+}
+
 /** The hour for today, the day and month otherwise, in the app's language. */
 export function formatWhen(ms: number, now = Date.now(), locale: Locale = getLocale()): string {
   const d = new Date(ms);
   const today = new Date(now).toDateString() === d.toDateString();
-  return new Intl.DateTimeFormat(locale, today ? { hour: "2-digit", minute: "2-digit" } : { day: "2-digit", month: "short" }).format(d);
+  const f = formattersFor(locale);
+  return (today ? f.time : f.date).format(d);
 }
 
 /** Renders a search snippet, where the store marks hits with [ and ]. */
