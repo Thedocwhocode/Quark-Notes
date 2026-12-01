@@ -76,7 +76,7 @@
   "semantic_model_load_failed": "No pude cargar el modelo: {{detail}}",
   "semantic_model_failed": "El modelo de búsqueda por significado falló: {{detail}}",
   "semantic_model_delete_failed": "No pude borrar el modelo: {{detail}}",
-  "share_role_unknown": "Rol desconocido: usa lector o editor.",
+  "share_role_unknown": "Rol desconocido: {{role}}. Usa lector o editor.",
   "sync_unreachable": "No pude comunicarme con el servidor de sincronización ({{detail}}).",
   "sync_connection_dropped": "Se cayó la conexión con el servidor de sincronización.",
   "sync_timeout": "El servidor de sincronización no respondió.",
@@ -85,5 +85,7 @@
   "sync_stopped": "La sincronización está detenida.",
   "sync_offline": "Sin conexión con el servidor de sincronización ({{detail}}).",
   "sync_needed_to_share": "Activa la sincronización y conéctate al servidor para compartir.",
-  "link_phrase_unknown": "El servidor no conoce estas palabras. Abre Quark Notes en el otro dispositivo con la sincronización activada y vuelve a intentarlo."
+  "link_phrase_unknown": "El servidor no conoce estas palabras. Abre Quark Notes en el otro dispositivo con la sincronización activada y vuelve a intentarlo.",
+  "locale_save_failed": "No pude guardar el idioma elegido: {{detail}}",
+  "download_interrupted": "un fallo de conexión o de disco ({{detail}})"
 }

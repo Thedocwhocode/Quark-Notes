@@ -3,6 +3,7 @@
 
 pub mod ask;
 pub mod backend;
+pub mod locale;
 #[cfg(feature = "microfone")]
 mod mic;
 pub mod msg;
@@ -79,6 +80,15 @@ async fn change_password(
 #[tauri::command]
 async fn password_check(password: Secret) -> CmdResult<backend::PasswordCheckDto> {
     Ok(backend::password_check(password.expose()))
+}
+/// The interface language picked earlier, read before the window draws.
+#[tauri::command]
+async fn locale_get(b: B<'_>) -> CmdResult<Option<String>> {
+    blocking(&b, |b| Ok(b.locale())).await
+}
+#[tauri::command]
+async fn locale_set(b: B<'_>, locale: String) -> CmdResult<()> {
+    blocking(&b, move |b| b.set_locale(&locale)).await
 }
 #[tauri::command]
 async fn identity_fingerprint(b: B<'_>) -> CmdResult<String> {
@@ -461,6 +471,8 @@ pub fn run() {
             vault_lock,
             change_password,
             password_check,
+            locale_get,
+            locale_set,
             identity_fingerprint,
             folders_list,
             folder_create,

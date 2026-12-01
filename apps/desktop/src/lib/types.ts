@@ -183,7 +183,9 @@ export type AskEvent =
   | { tipo: "carregando" }
   | { tipo: "pronto" }
   | { tipo: "fontes"; fontes: AskSource[] }
-  | { tipo: "texto"; texto: string };
+  | { tipo: "texto"; texto: string }
+  /** A request to remember, already kept: `fato` is the fact alone. */
+  | { tipo: "lembrado"; fato: string };
 
 /** Pushed from Rust while dictating. */
 export type VoiceEvent =

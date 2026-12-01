@@ -437,6 +437,19 @@ describe("ask dialog", () => {
     await waitFor(() => expect(askQuestion).toHaveBeenLastCalledWith("E o forno?", "c-fresh"));
   });
 
+  it("shows a kept memory as one from the first moment, not as a bare answer", async () => {
+    const askQuestion = vi.fn(() => new Promise<never>(() => {}));
+    const { emit } = show(ready, { askQuestion });
+    fireEvent.input(await screen.findByShadowLabelText("Sua pergunta"), {
+      target: { value: "Lembre que moro em Campinas" },
+    });
+    fireEvent.click(screen.getByShadowRole("button", { name: "Perguntar" }));
+    emit({ tipo: "fontes", fontes: [] });
+    emit({ tipo: "lembrado", fato: "Moro em Campinas" });
+    // The reply has not come back yet, and the sentence is already whole.
+    expect(await screen.findByShadowText(t("ask:remembered", { fact: "Moro em Campinas" }))).toBeTruthy();
+  });
+
   it("says when an answer could not be kept in the conversation", async () => {
     const askQuestion = vi.fn().mockResolvedValue({ cited: [], not_found: false, conversation: "", remembered: true });
     show(ready, { askQuestion });

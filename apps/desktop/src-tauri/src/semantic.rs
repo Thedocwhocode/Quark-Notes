@@ -283,7 +283,7 @@ impl Backend {
                         true
                     }
                     Err(e) => {
-                        st.error = Some(Msg::new("download_failed").because(Msg::internal(e)));
+                        st.error = Some(Msg::new("download_failed").because(download_cause(e)));
                         false
                     }
                 }
@@ -327,5 +327,31 @@ impl Backend {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => saved,
             Err(e) => Err(Msg::new("semantic_model_delete_failed").with("detail", e)),
         }
+    }
+}
+
+/// Why a model download stopped: a file that does not match its pinned
+/// checksum, or the connection or the disk (with the library's words).
+fn download_cause(e: qn_semantic::SemanticError) -> Msg {
+    match e {
+        qn_semantic::SemanticError::Checksum { .. } => Msg::new("model_checksum"),
+        other => Msg::new("download_interrupted").with("detail", other),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_download_says_why_in_words_the_window_translates() {
+        let bad = download_cause(qn_semantic::SemanticError::Checksum {
+            file: "model.safetensors".into(),
+            got: "00".into(),
+        });
+        assert_eq!(bad.code, "model_checksum");
+        let net = download_cause(qn_semantic::SemanticError::Download("timed out".into()));
+        assert_eq!(net.code, "download_interrupted");
+        assert!(net.param("detail").is_some_and(|d| d.contains("timed out")));
     }
 }

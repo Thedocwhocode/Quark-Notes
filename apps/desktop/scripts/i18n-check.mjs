@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 // Checks the app's translations; fails the gate when:
 //   1. a phrase was left in the interface code instead of a key (JSX text,
-//      a text attribute such as label/title, or a sentence in a string);
+//      a text attribute such as label/title, even inside `a ? "x" : "y"`,
+//      a `label:` or `title:` handed in an object, or a sentence of two or
+//      more words in any other string);
 //   2. a key used in the code does not exist in Portuguese;
 //   3. a language is missing a key, has one Portuguese does not, or changed
 //      a `{{valor}}` of the phrase;
@@ -28,7 +30,15 @@ const TEXT_ATTRS = new Set([
   "label", "title", "placeholder", "aria-label", "aria-description", "alt",
   "headline", "supportingText", "supporting", "helperText", "helper", "errorText",
   "text", "confirmLabel", "cancelLabel", "description", "heading", "subtitle", "hint",
+  "confirm", "body", "message", "tooltip", "caption", "aria-roledescription", "aria-valuetext",
 ]);
+
+/** The string literals an `a ? "x" : "y"` or `a && "x"` can give. */
+function branches(node) {
+  if (node.type === "ConditionalExpression") return [...branches(node.consequent), ...branches(node.alternate)];
+  if (node.type === "LogicalExpression") return [...branches(node.left), ...branches(node.right)];
+  return node.type === "Literal" && typeof node.value === "string" ? [node] : [];
+}
 
 const problems = [];
 const fail = (where, what) => problems.push(`${where}: ${what}`);
@@ -187,7 +197,15 @@ for (const file of codeFiles) {
       if (node.source) skip.add(node.source);
     }
     if (node.type === "TSLiteralType" || node.type === "TSEnumMember" || node.type === "TSImportType") return false;
-    if (node.type === "Property" && !node.computed && node.key) skip.add(node.key);
+    if (node.type === "Property" && !node.computed && node.key) {
+      skip.add(node.key);
+      // { label: "Salvar" }: an object handed to a component as its text.
+      const name = node.key.type === "Identifier" ? node.key.name : node.key.value;
+      const v = node.value;
+      // A lowercase identifier ("text", "md-text-button") is a name, not text.
+      if (TEXT_ATTRS.has(name) && v?.type === "Literal" && typeof v.value === "string" && /\p{L}/u.test(v.value) && !/^[a-z0-9_.-]+$/.test(v.value) && !ignored(v.start))
+        fail(`${rel}:${lineOf(v.start)}`, `${name}: "${v.value.slice(0, 60)}" sem tradução`);
+    }
     if (node.type === "CallExpression" && isCallTo(node.callee, ["t", "tr"]) && node.arguments[0]) {
       const a = node.arguments[0];
       if (a.type === "Literal" && typeof a.value === "string") {
@@ -209,7 +227,14 @@ for (const file of codeFiles) {
       const name = node.name.type === "JSXIdentifier" ? node.name.name : "";
       let v = node.value;
       if (v.type === "JSXExpressionContainer") v = v.expression;
-      if (v.type === "Literal" && typeof v.value === "string") {
+      if (TEXT_ATTRS.has(name) && (v.type === "ConditionalExpression" || v.type === "LogicalExpression")) {
+        // label={open ? "Fechar" : "Abrir"}: each branch is read by a person.
+        for (const leaf of branches(v)) {
+          skip.add(leaf);
+          if (/\p{L}/u.test(leaf.value) && !ignored(leaf.start))
+            fail(`${rel}:${lineOf(leaf.start)}`, `${name}="${leaf.value.slice(0, 60)}" sem tradução`);
+        }
+      } else if (v.type === "Literal" && typeof v.value === "string") {
         skip.add(v);
         if (TEXT_ATTRS.has(name) && /\p{L}/u.test(v.value) && !ignored(v.start))
           fail(`${rel}:${lineOf(v.start)}`, `${name}="${v.value.slice(0, 60)}" sem tradução`);

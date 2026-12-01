@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, waitFor } from "@testing-library/react";
 import { screen } from "shadow-dom-testing-library";
 import { App } from "../App";
+import { setLocale } from "../i18n";
 import type { Api } from "../lib/api";
 import type { PasswordCheck } from "../lib/types";
 
@@ -71,6 +72,21 @@ describe("vault screens", () => {
     fireEvent.input(pw, { target: { value: "errada123" } });
     fireEvent.click(screen.getByShadowRole("button", { name: "Abrir" }));
     await waitFor(() => expect(screen.getByShadowText("Senha incorreta")).toBeTruthy());
+  });
+
+  it("puts the error in the language picked after it appeared", async () => {
+    const api = fakeApi({
+      vaultStatus: () => Promise.resolve("locked"),
+      vaultUnlock: () => Promise.reject({ code: "too_many_attempts_minutes", params: { count: 2 } }),
+    });
+    render(<App api={api} />);
+    const [pw] = await inputs(/senha/i);
+    fireEvent.input(pw, { target: { value: "errada123" } });
+    fireEvent.click(screen.getByShadowRole("button", { name: "Abrir" }));
+    // A count from Rust is a number: the plural form is picked, not the key.
+    expect(await screen.findByShadowText(/Espere 2 minutos/)).toBeTruthy();
+    act(() => setLocale("en"));
+    expect(await screen.findByShadowText(/Wait 2 minutes/)).toBeTruthy();
   });
 
   it("recovers with 24 words", async () => {

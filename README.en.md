@@ -223,6 +223,15 @@ test that fails without it.
 - A CI check (`pnpm lint`) fails when a phrase shows in the interface without a key, when a language has one key fewer than the others, or when Rust uses a message code without a phrase.
 - Known limits: the technical detail of some internal errors (a library's text, for example) stays in English inside the translated sentence. Weblate and LibreTranslate suggestions wait for the VPS step at the end of the plan. Note translation with the local model comes in the next version.
 
+**Fixes before merging** (PR review)
+
+- The security check blocked the language kept in the browser's storage, which sits in plain text on disk. The Rust core now keeps the choice, in a small file in the vault folder.
+- After several wrong passwords, the wait notice showed as a code (`errors:too_many_attempts_minutes`) instead of the sentence. The number of minutes went as text, so the window could not pick between "1 minute" and "2 minutes".
+- An error on the vault screen stayed in the old language when the language was switched right there; it now follows the switch.
+- "Remember that …" showed the bare fact for a moment, without "I'll remember that:", until the reply finished arriving.
+- A model download that failed because of the connection or the disk showed as "Internal error"; it now says it was the connection or the disk. An unknown sharing role shows which value was refused.
+- The translation check also catches text in `label={open ? "Close" : "Open"}`, in `{ label: "Save" }` and in more attributes, and checks the board tools' keys one by one.
+
 ### v0.5.0: the assistant remembers
 
 **Changes**

@@ -452,10 +452,12 @@ fn asking_to_remember_keeps_it_without_the_model_and_later_answers_read_it() {
     b.use_llm(Arc::new(llm));
     let heard = Arc::new(Mutex::new(String::new()));
     let h = Arc::clone(&heard);
-    b.set_ask_notifier(move |e| {
-        if let AskEvent::Texto { texto } = e {
-            h.lock().unwrap().push_str(&texto);
-        }
+    b.set_ask_notifier(move |e| match e {
+        AskEvent::Texto { texto } => h.lock().unwrap().push_str(&texto),
+        // Marked as a kept memory from the first event, so the window
+        // never shows the bare fact as if it were an answer.
+        AskEvent::Lembrado { fato } => h.lock().unwrap().push_str(&format!("lembrado: {fato}")),
+        _ => {}
     });
 
     let r = b
@@ -466,7 +468,7 @@ fn asking_to_remember_keeps_it_without_the_model_and_later_answers_read_it() {
     assert_eq!(fact.text, "Me chamo Luiz e prefiro respostas curtas");
     assert_eq!(
         *heard.lock().unwrap(),
-        "Me chamo Luiz e prefiro respostas curtas",
+        "lembrado: Me chamo Luiz e prefiro respostas curtas",
         "the fact alone: the window adds \"Vou lembrar disso:\" in its language"
     );
     assert_eq!(b.memory_list().unwrap(), vec![fact.clone()]);

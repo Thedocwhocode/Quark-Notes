@@ -3,6 +3,8 @@ import { act, renderHook } from "@testing-library/react";
 import {
   LOCALES,
   detectLocale,
+  keepLocaleWith,
+  restoreLocale,
   getLocale,
   hasKey,
   messageText,
@@ -23,14 +25,46 @@ describe("the four languages", () => {
     expect(detectLocale([])).toBe("en");
   });
 
-  it("remembers the choice and tells the page its language", () => {
-    setLocale("es");
-    expect(getLocale()).toBe("es");
-    expect(localStorage.getItem("qn.idioma")).toBe("es");
-    expect(document.documentElement.lang).toBe("es");
-    // Something that is not one of the four changes nothing.
-    setLocale("fr" as never);
-    expect(getLocale()).toBe("es");
+  it("hands the choice to its keeper and tells the page its language", async () => {
+    const saved: string[] = [];
+    keepLocaleWith(async (l) => {
+      saved.push(l);
+    });
+    try {
+      setLocale("es");
+      expect(getLocale()).toBe("es");
+      expect(saved).toEqual(["es"]);
+      expect(document.documentElement.lang).toBe("es");
+      // Something that is not one of the four changes nothing.
+      setLocale("fr" as never);
+      expect(getLocale()).toBe("es");
+      expect(saved).toEqual(["es"]);
+      // The web view keeps nothing of its own (scripts/seguranca).
+      expect(localStorage.length).toBe(0);
+      // A keeper that fails leaves the language switched for this session.
+      keepLocaleWith(() => Promise.reject(new Error("disco cheio")));
+      setLocale("en");
+      await Promise.resolve();
+      expect(getLocale()).toBe("en");
+    } finally {
+      keepLocaleWith(async () => undefined);
+    }
+  });
+
+  it("puts back a saved choice without saving it again", () => {
+    const saved: string[] = [];
+    keepLocaleWith(async (l) => {
+      saved.push(l);
+    });
+    restoreLocale("zh-CN");
+    expect(getLocale()).toBe("zh-CN");
+    expect(document.documentElement.lang).toBe("zh-CN");
+    // First launch (nothing saved) or a value from an unknown version.
+    restoreLocale(null);
+    restoreLocale("fr");
+    expect(getLocale()).toBe("zh-CN");
+    expect(saved).toEqual([]);
+    keepLocaleWith(async () => undefined);
   });
 
   it("fills in values and writes numbers the way each language does", () => {

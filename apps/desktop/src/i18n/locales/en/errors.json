@@ -76,7 +76,7 @@
   "semantic_model_load_failed": "Couldn't load the model: {{detail}}",
   "semantic_model_failed": "The search by meaning model failed: {{detail}}",
   "semantic_model_delete_failed": "Couldn't delete the model: {{detail}}",
-  "share_role_unknown": "Unknown role: use viewer or editor.",
+  "share_role_unknown": "Unknown role: {{role}}. Use viewer or editor.",
   "sync_unreachable": "Couldn't reach the sync server ({{detail}}).",
   "sync_connection_dropped": "The connection to the sync server dropped.",
   "sync_timeout": "The sync server didn't respond.",
@@ -85,5 +85,7 @@
   "sync_stopped": "Sync is stopped.",
   "sync_offline": "No connection to the sync server ({{detail}}).",
   "sync_needed_to_share": "Turn on sync and connect to the server to share.",
-  "link_phrase_unknown": "The server doesn't know these words. Open Quark Notes on the other device with sync on and try again."
+  "link_phrase_unknown": "The server doesn't know these words. Open Quark Notes on the other device with sync on and try again.",
+  "locale_save_failed": "Couldn't save the chosen language: {{detail}}",
+  "download_interrupted": "a connection or disk problem ({{detail}})"
 }

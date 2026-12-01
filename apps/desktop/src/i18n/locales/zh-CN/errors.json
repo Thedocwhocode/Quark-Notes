@@ -74,7 +74,7 @@
   "semantic_model_load_failed": "无法加载模型：{{detail}}",
   "semantic_model_failed": "语义搜索模型出错：{{detail}}",
   "semantic_model_delete_failed": "无法删除模型：{{detail}}",
-  "share_role_unknown": "未知角色：请使用只读或可编辑。",
+  "share_role_unknown": "未知角色：{{role}}。请使用只读或可编辑。",
   "sync_unreachable": "无法连接同步服务器（{{detail}}）。",
   "sync_connection_dropped": "与同步服务器的连接已断开。",
   "sync_timeout": "同步服务器没有响应。",
@@ -83,5 +83,7 @@
   "sync_stopped": "同步已停止。",
   "sync_offline": "未连接到同步服务器（{{detail}}）。",
   "sync_needed_to_share": "请开启同步并连接服务器后再共享。",
-  "link_phrase_unknown": "服务器不认识这些恢复词。请在另一台设备上打开 Quark Notes 并开启同步，然后重试。"
+  "link_phrase_unknown": "服务器不认识这些恢复词。请在另一台设备上打开 Quark Notes 并开启同步，然后重试。",
+  "locale_save_failed": "无法保存所选语言：{{detail}}",
+  "download_interrupted": "网络或磁盘出错（{{detail}}）"
 }

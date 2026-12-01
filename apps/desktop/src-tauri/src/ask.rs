@@ -43,6 +43,9 @@ pub enum AskEvent {
     Fontes { fontes: Vec<Source> },
     /// A piece of the answer.
     Texto { texto: String },
+    /// The question asked to remember something, now kept: the window
+    /// shows "Vou lembrar disso: …" in its own language at once.
+    Lembrado { fato: String },
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -266,6 +269,15 @@ pub struct AskStatus {
 
 fn find(id: &str) -> CmdResult<&'static LlmModel> {
     model::find(id).ok_or_else(|| Msg::new("model_unknown").with("id", id))
+}
+
+/// Why a model download stopped: a file that does not match its pinned
+/// checksum, or the connection or the disk (with the library's words).
+fn download_cause(e: AskError) -> Msg {
+    match e {
+        AskError::Checksum { .. } => Msg::new("model_checksum"),
+        other => Msg::new("download_interrupted").with("detail", other),
+    }
 }
 
 fn ask_error(e: AskError) -> Msg {
@@ -545,7 +557,7 @@ impl Backend {
             let error = match result {
                 Ok(()) => b.ask_choose(m.id).err(),
                 Err(AskError::Cancelled) => None,
-                Err(e) => Some(Msg::new("download_failed").because(ask_error(e))),
+                Err(e) => Some(Msg::new("download_failed").because(download_cause(e))),
             };
             let mut st = b.ask_state();
             if error.is_some() {
@@ -916,12 +928,7 @@ impl Backend {
             // The fact itself: the window adds "Vou lembrar disso:" in its language.
             let text = fact.text.clone();
             let shown = self.publish(session, AskEvent::Fontes { fontes: Vec::new() })
-                && self.publish(
-                    session,
-                    AskEvent::Texto {
-                        texto: text.clone(),
-                    },
-                );
+                && self.publish(session, AskEvent::Lembrado { fato: text.clone() });
             if !shown {
                 return Err(ended());
             }
@@ -1139,6 +1146,13 @@ impl Llm for Engine {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_failed_download_says_why_in_words_the_window_translates() {
+        let net = super::download_cause(super::AskError::Download("timed out".into()));
+        assert_eq!(net.code, "download_interrupted");
+        assert!(net.param("detail").is_some_and(|d| d.contains("timed out")));
+    }
+
     use super::*;
 
     #[test]

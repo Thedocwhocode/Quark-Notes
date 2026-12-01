@@ -244,6 +244,10 @@ export function AskDialog({
         setLoadingModel(false);
         setSources(e.fontes);
       } else if (e.tipo === "texto") setText((prev) => prev + e.texto);
+      else if (e.tipo === "lembrado") {
+        setText(e.fato);
+        setLiveRemembered(true);
+      }
     }).then((f) => {
       if (alive) off = f;
       else f();

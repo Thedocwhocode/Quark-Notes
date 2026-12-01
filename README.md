@@ -221,6 +221,15 @@ teste que falha sem ela.
 - Uma checagem na CI (`pnpm lint`) falha se uma frase aparecer na interface sem chave, se um idioma tiver uma chave a menos que os outros ou se o Rust usar um código de mensagem sem frase.
 - Limites conhecidos: o detalhe técnico de alguns erros internos (o texto de uma biblioteca, por exemplo) continua em inglês dentro da frase traduzida. O Weblate e as sugestões do LibreTranslate ficam para a etapa da VPS, no fim do plano. A tradução de notas com o modelo local vem na próxima versão.
 
+**Correções antes de mesclar** (revisão do PR)
+
+- A checagem de segurança barrou o idioma guardado no armazenamento do navegador, que fica em texto puro no disco. Agora quem guarda a escolha é o núcleo em Rust, num arquivo pequeno na pasta do cofre.
+- Depois de várias senhas erradas, o aviso de espera aparecia como um código (`errors:too_many_attempts_minutes`) em vez da frase. O número de minutos ia como texto, e a janela não conseguia escolher entre "1 minuto" e "2 minutos".
+- Um erro na tela do cofre continuava no idioma antigo quando se trocava o idioma ali mesmo; agora ele acompanha a troca.
+- "Lembre que …" mostrava por um instante só o fato, sem o "Vou lembrar disso:", até a resposta terminar de chegar.
+- Um download de modelo que falhava por conexão ou disco aparecia como "Erro interno"; agora diz que foi a conexão ou o disco. Um papel de compartilhamento desconhecido mostra qual foi o valor recusado.
+- A checagem de traduções também pega textos em `label={aberto ? "Fechar" : "Abrir"}`, em `{ label: "Salvar" }` e em mais atributos, e confere as chaves das ferramentas do quadro uma a uma.
+
 ### v0.5.0: o assistente lembra
 
 **Ajustes**

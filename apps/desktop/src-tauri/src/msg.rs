@@ -9,11 +9,30 @@ use std::fmt;
 
 use serde::Serialize;
 
+/// A value a sentence shows. A number goes to the window as a JSON number,
+/// so the phrase can pick its plural form ("1 minuto", "2 minutos") and
+/// write it the way the language does.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(untagged)]
+pub enum Value {
+    Text(String),
+    Number(u64),
+}
+
+impl fmt::Display for Value {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Value::Text(t) => f.write_str(t),
+            Value::Number(n) => write!(f, "{n}"),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Msg {
     pub code: &'static str,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    pub params: BTreeMap<&'static str, String>,
+    pub params: BTreeMap<&'static str, Value>,
     /// A message this one wraps, shown where the phrase has `{{cause}}`
     /// ("O download não terminou: {{cause}}").
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -37,7 +56,13 @@ impl Msg {
 
     /// Adds a value the sentence shows, e.g. a model's name or a file error.
     pub fn with(mut self, name: &'static str, value: impl fmt::Display) -> Self {
-        self.params.insert(name, value.to_string());
+        self.params.insert(name, Value::Text(value.to_string()));
+        self
+    }
+
+    /// Adds a number; as `count`, it picks the phrase's plural form.
+    pub fn number(mut self, name: &'static str, value: u64) -> Self {
+        self.params.insert(name, Value::Number(value));
         self
     }
 
@@ -47,9 +72,20 @@ impl Msg {
         Self::new("internal").with("detail", detail)
     }
 
-    /// The value of `name`, for tests and logs.
+    /// The text value of `name`, for tests and logs.
     pub fn param(&self, name: &str) -> Option<&str> {
-        self.params.get(name).map(String::as_str)
+        match self.params.get(name)? {
+            Value::Text(t) => Some(t),
+            Value::Number(_) => None,
+        }
+    }
+
+    /// The number value of `name`, for tests and logs.
+    pub fn number_param(&self, name: &str) -> Option<u64> {
+        match self.params.get(name)? {
+            Value::Number(n) => Some(*n),
+            Value::Text(_) => None,
+        }
     }
 }
 
@@ -90,5 +126,14 @@ mod tests {
             serde_json::to_value(&wrapped).unwrap(),
             serde_json::json!({ "code": "download_failed", "cause": { "code": "model_checksum" } })
         );
+        // A count is a number, not text: the window needs it to pick
+        // "1 minuto" or "2 minutos".
+        let wait = Msg::new("too_many_attempts_minutes").number("count", 2);
+        assert_eq!(
+            serde_json::to_value(&wait).unwrap(),
+            serde_json::json!({ "code": "too_many_attempts_minutes", "params": { "count": 2 } })
+        );
+        assert_eq!(wait.number_param("count"), Some(2));
+        assert_eq!(wait.to_string(), "too_many_attempts_minutes count=2");
     }
 }

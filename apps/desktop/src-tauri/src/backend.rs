@@ -61,9 +61,9 @@ pub fn user_error(e: CoreError) -> Msg {
         CoreError::WrongRecoveryPhrase => Msg::new("wrong_recovery_phrase"),
         CoreError::TooManyAttempts { seconds } => {
             if seconds < 60 {
-                Msg::new("too_many_attempts_seconds").with("count", seconds)
+                Msg::new("too_many_attempts_seconds").number("count", seconds)
             } else {
-                Msg::new("too_many_attempts_minutes").with("count", seconds.div_ceil(60))
+                Msg::new("too_many_attempts_minutes").number("count", seconds.div_ceil(60))
             }
         }
         CoreError::WeakPassword(why) => weak_password(why),

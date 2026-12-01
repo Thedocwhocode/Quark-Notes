@@ -40,7 +40,9 @@ export function CreateVault({ onDone, onLink }: { onDone: () => void; onLink?: (
   const [words, setWords] = useState<string[] | null>(null);
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  // The error itself, put into words at render, so it follows a change of
+  // language made with the picker on this same screen.
+  const [error, setError] = useState<unknown>(null);
 
   const check = usePasswordCheck(pw);
   const mismatch = pw2.length > 0 && pw !== pw2;
@@ -56,7 +58,7 @@ export function CreateVault({ onDone, onLink }: { onDone: () => void; onLink?: (
       setPw("");
       setPw2("");
     } catch (err) {
-      setError(errorText(err));
+      setError(err);
     } finally {
       setBusy(false);
     }
@@ -102,7 +104,7 @@ export function CreateVault({ onDone, onLink }: { onDone: () => void; onLink?: (
         <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
           <NewPasswordField autoFocus value={pw} onChange={setPw} check={check} />
           <PasswordField label={t("vault:repeat_password")} autoComplete="new-password" value={pw2} onValue={setPw2} error={mismatch} helperText={mismatch ? t("password:mismatch") : " "} />
-          {error && <Alert severity="error">{error}</Alert>}
+          {error != null && <Alert severity="error">{errorText(error)}</Alert>}
           <Button type="submit" variant="filled" disabled={!valid || busy}>
             {busy ? t("vault:creating") : t("vault:create")}
           </Button>
@@ -122,7 +124,9 @@ export function Unlock({ onDone, onRecover }: { onDone: () => void; onRecover: (
   const { t } = useT();
   const [pw, setPw] = useState("");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  // The error itself, put into words at render, so it follows a change of
+  // language made with the picker on this same screen.
+  const [error, setError] = useState<unknown>(null);
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -133,7 +137,7 @@ export function Unlock({ onDone, onRecover }: { onDone: () => void; onRecover: (
       setPw("");
       onDone();
     } catch (err) {
-      setError(errorText(err));
+      setError(err);
     } finally {
       setBusy(false);
     }
@@ -144,7 +148,7 @@ export function Unlock({ onDone, onRecover }: { onDone: () => void; onRecover: (
       <form onSubmit={submit}>
         <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
           <PasswordField label={t("password:label")} autoComplete="current-password" autoFocus value={pw} onValue={setPw} />
-          {error && <Alert severity="error">{error}</Alert>}
+          {error != null && <Alert severity="error">{errorText(error)}</Alert>}
           <Button type="submit" variant="filled" disabled={!pw || busy}>
             {busy ? t("vault:unlocking") : t("vault:unlock")}
           </Button>
@@ -163,7 +167,9 @@ export function Recover({ onDone, onCancel }: { onDone: () => void; onCancel: ()
   const [phrase, setPhrase] = useState("");
   const [pw, setPw] = useState("");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  // The error itself, put into words at render, so it follows a change of
+  // language made with the picker on this same screen.
+  const [error, setError] = useState<unknown>(null);
   const count = phrase.trim().split(/\s+/).filter(Boolean).length;
   const check = usePasswordCheck(pw);
 
@@ -177,7 +183,7 @@ export function Recover({ onDone, onCancel }: { onDone: () => void; onCancel: ()
       setPw("");
       onDone();
     } catch (err) {
-      setError(errorText(err));
+      setError(err);
     } finally {
       setBusy(false);
     }
@@ -189,7 +195,7 @@ export function Recover({ onDone, onCancel }: { onDone: () => void; onCancel: ()
         <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
           <TextField label={t("vault:words_label")} multiline rows={3} autoFocus mono value={phrase} onValue={setPhrase} helperText={t("vault:words_typed", { n: count })} spellCheck={false} autoComplete="off" />
           <NewPasswordField label={t("password:new_password")} value={pw} onChange={setPw} check={check} />
-          {error && <Alert severity="error">{error}</Alert>}
+          {error != null && <Alert severity="error">{errorText(error)}</Alert>}
           <Button type="submit" variant="filled" disabled={count !== 24 || !check?.ok || busy}>
             {busy ? t("vault:recovering") : t("vault:recover")}
           </Button>
@@ -207,7 +213,9 @@ export function LinkDevice({ onDone, onCancel }: { onDone: () => void; onCancel:
   const [phrase, setPhrase] = useState("");
   const [pw, setPw] = useState("");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  // The error itself, put into words at render, so it follows a change of
+  // language made with the picker on this same screen.
+  const [error, setError] = useState<unknown>(null);
   const count = phrase.trim().split(/\s+/).filter(Boolean).length;
   const serverOk = /^wss?:\/\/\S+$/.test(server.trim());
   const check = usePasswordCheck(pw);
@@ -222,7 +230,7 @@ export function LinkDevice({ onDone, onCancel }: { onDone: () => void; onCancel:
       setPw("");
       onDone();
     } catch (err) {
-      setError(errorText(err));
+      setError(err);
     } finally {
       setBusy(false);
     }
@@ -260,7 +268,7 @@ export function LinkDevice({ onDone, onCancel }: { onDone: () => void; onCancel:
             check={check}
             help={t("vault:link_help")}
           />
-          {error && <Alert severity="error">{error}</Alert>}
+          {error != null && <Alert severity="error">{errorText(error)}</Alert>}
           <Button type="submit" variant="filled" disabled={!serverOk || count !== 24 || !check?.ok || busy}>
             {busy ? t("vault:linking") : t("vault:link")}
           </Button>

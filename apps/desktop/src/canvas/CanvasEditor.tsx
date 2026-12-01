@@ -19,16 +19,16 @@ const diamond = <Icon name="crop_square" size={20} style={{ transform: "rotate(4
 
 /** The tools, with the translation key of their names and their shortcut keys. */
 export const TOOLS: { tool: Tool; name: string; keys: string[]; icon: ReactNode }[] = [
-  { tool: "hand", name: "tool_hand", keys: ["H"], icon: <Icon name="pan_tool" size={20} /> },
-  { tool: "select", name: "tool_select", keys: ["V", "1"], icon: <Icon name="near_me" size={20} style={{ transform: "scaleX(-1)" }} /> },
-  { tool: "rectangle", name: "tool_rectangle", keys: ["R", "2"], icon: <Icon name="crop_square" size={20} /> },
-  { tool: "diamond", name: "tool_diamond", keys: ["D", "3"], icon: diamond },
-  { tool: "ellipse", name: "tool_ellipse", keys: ["O", "4"], icon: <Icon name="radio_button_unchecked" size={20} /> },
-  { tool: "arrow", name: "tool_arrow", keys: ["A", "5"], icon: <Icon name="east" size={20} /> },
-  { tool: "line", name: "tool_line", keys: ["L", "6"], icon: <Icon name="horizontal_rule" size={20} /> },
-  { tool: "freedraw", name: "tool_freedraw", keys: ["P", "7"], icon: <Icon name="gesture" size={20} /> },
-  { tool: "text", name: "tool_text", keys: ["T", "8"], icon: <Icon name="text_fields" size={20} /> },
-  { tool: "eraser", name: "tool_eraser", keys: ["E", "0"], icon: <Icon name="ink_eraser" size={20} /> },
+  { tool: "hand", name: "hand", keys: ["H"], icon: <Icon name="pan_tool" size={20} /> },
+  { tool: "select", name: "select", keys: ["V", "1"], icon: <Icon name="near_me" size={20} style={{ transform: "scaleX(-1)" }} /> },
+  { tool: "rectangle", name: "rectangle", keys: ["R", "2"], icon: <Icon name="crop_square" size={20} /> },
+  { tool: "diamond", name: "diamond", keys: ["D", "3"], icon: diamond },
+  { tool: "ellipse", name: "ellipse", keys: ["O", "4"], icon: <Icon name="radio_button_unchecked" size={20} /> },
+  { tool: "arrow", name: "arrow", keys: ["A", "5"], icon: <Icon name="east" size={20} /> },
+  { tool: "line", name: "line", keys: ["L", "6"], icon: <Icon name="horizontal_rule" size={20} /> },
+  { tool: "freedraw", name: "freedraw", keys: ["P", "7"], icon: <Icon name="gesture" size={20} /> },
+  { tool: "text", name: "text", keys: ["T", "8"], icon: <Icon name="text_fields" size={20} /> },
+  { tool: "eraser", name: "eraser", keys: ["E", "0"], icon: <Icon name="ink_eraser" size={20} /> },
 ];
 
 const DARK_FILTER = "invert(93%) hue-rotate(180deg)";
@@ -408,7 +408,7 @@ export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, onShare }: 
             </Tooltip>
             <Divider vertical style={{ height: 20, margin: "0 2px", alignSelf: "center" }} />
             {TOOLS.map((tool) => {
-              const label = t(`canvas:${tool.name}`);
+              const label = t(`canvas:tool_${tool.name}`);
               const keys = tool.keys.length > 1 ? t("canvas:key_or", { first: tool.keys[0], second: tool.keys[1] }) : tool.keys[0];
               return (
                 <Tooltip key={tool.tool} title={t("canvas:with_shortcut", { label, keys })}>

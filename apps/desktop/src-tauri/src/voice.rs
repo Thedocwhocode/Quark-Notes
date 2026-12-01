@@ -486,7 +486,16 @@ fn download(
     dir: &std::path::Path,
     progress: impl FnMut(u64, u64),
 ) -> Result<(), Msg> {
-    model::download(&m.files(), dir, progress).map_err(Msg::internal)
+    model::download(&m.files(), dir, progress).map_err(download_cause)
+}
+
+/// Why a model download stopped: a file that does not match its pinned
+/// checksum, or the connection or the disk (with the library's words).
+fn download_cause(e: qn_voice::VoiceError) -> Msg {
+    match e {
+        qn_voice::VoiceError::Checksum { .. } => Msg::new("model_checksum"),
+        other => Msg::new("download_interrupted").with("detail", other),
+    }
 }
 
 fn load_whisper(
@@ -496,4 +505,21 @@ fn load_whisper(
     qn_voice::WhisperTranscriber::load(m.id, &dir.join(m.file.name), Some(&dir.join(VAD.name)))
         .map(|w| Arc::new(w) as Arc<dyn Transcriber>)
         .map_err(|e| Msg::new("voice_model_load_failed").with("detail", e))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_download_says_why_in_words_the_window_translates() {
+        let bad = download_cause(qn_voice::VoiceError::Checksum {
+            file: "ggml-base.bin".into(),
+            got: "00".into(),
+        });
+        assert_eq!(bad.code, "model_checksum");
+        let net = download_cause(qn_voice::VoiceError::Download("timed out".into()));
+        assert_eq!(net.code, "download_interrupted");
+        assert!(net.param("detail").is_some_and(|d| d.contains("timed out")));
+    }
 }

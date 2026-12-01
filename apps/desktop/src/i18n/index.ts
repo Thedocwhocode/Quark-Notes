@@ -34,8 +34,6 @@ for (const [path, dict] of Object.entries(files)) {
   (catalogs[m[1]] ??= {})[m[2]] = dict;
 }
 
-const STORAGE_KEY = "qn.idioma";
-
 /** The language the system prefers, among the four; English otherwise. */
 export function detectLocale(preferred: readonly string[] = typeof navigator !== "undefined" ? navigator.languages ?? [navigator.language] : []): Locale {
   for (const tag of preferred) {
@@ -52,17 +50,18 @@ function isLocale(v: unknown): v is Locale {
   return typeof v === "string" && (LOCALES as readonly string[]).includes(v);
 }
 
-function saved(): Locale | null {
-  try {
-    const v = localStorage.getItem(STORAGE_KEY);
-    return isLocale(v) ? v : null;
-  } catch {
-    return null;
-  }
-}
-
-let current: Locale = saved() ?? detectLocale();
+let current: Locale = detectLocale();
 const listeners = new Set<() => void>();
+
+/** Where a choice is kept. The web view stores nothing itself (browser
+ * storage sits in plain text on disk, and `scripts/seguranca` refuses it),
+ * so the app hands the choice to Rust, which writes it in the vault folder.
+ * Without a keeper (tests), the choice lasts until the app closes. */
+let keeper: ((locale: Locale) => Promise<unknown>) | null = null;
+
+export function keepLocaleWith(save: (locale: Locale) => Promise<unknown>): void {
+  keeper = save;
+}
 
 function applyDocumentLang(locale: Locale) {
   if (typeof document !== "undefined") document.documentElement.lang = locale;
@@ -73,18 +72,26 @@ export function getLocale(): Locale {
   return current;
 }
 
-/** Switches the whole interface at once and remembers the choice. */
-export function setLocale(locale: Locale): void {
-  if (!isLocale(locale)) return;
-  try {
-    localStorage.setItem(STORAGE_KEY, locale);
-  } catch {
-    // Without storage the choice lasts until the app closes.
-  }
+function apply(locale: Locale) {
   if (locale === current) return;
   current = locale;
   applyDocumentLang(locale);
   for (const l of listeners) l();
+}
+
+/** Switches the whole interface at once and remembers the choice. */
+export function setLocale(locale: Locale): void {
+  if (!isLocale(locale)) return;
+  apply(locale);
+  // A failed save keeps the language for this session only; the next
+  // launch follows the system again, which is still a working app.
+  keeper?.(locale).catch(() => undefined);
+}
+
+/** Puts back a choice saved in an earlier session, without saving it again.
+ * Anything that is not one of the four (nothing saved yet) changes nothing. */
+export function restoreLocale(saved: unknown): void {
+  if (isLocale(saved)) apply(saved);
 }
 
 function subscribe(listener: () => void): () => void {

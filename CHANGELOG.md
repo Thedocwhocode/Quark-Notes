@@ -11,7 +11,7 @@ do README.
 
 ### Adicionado
 
-- Fase 6 do plano, interface em quatro idiomas (pt-BR, en, es, zh-CN). Módulo próprio `apps/desktop/src/i18n` (`useT`, `t`, `tr`, `fmt`, `setLocale`), sem dependência nova: frases em JSON no formato i18next v4 (`locales/<idioma>/<espaço>.json`), `{{variável}}`, plurais por `Intl.PluralRules`, datas, números e listas por `Intl`. A escolha fica em `localStorage` (`qn.idioma`); sem ela, o idioma do sistema, ou inglês.
+- Fase 6 do plano, interface em quatro idiomas (pt-BR, en, es, zh-CN). Módulo próprio `apps/desktop/src/i18n` (`useT`, `t`, `tr`, `fmt`, `setLocale`), sem dependência nova: frases em JSON no formato i18next v4 (`locales/<idioma>/<espaço>.json`), `{{variável}}`, plurais por `Intl.PluralRules`, datas, números e listas por `Intl`. A escolha fica no Rust, em `idioma.json` na pasta do cofre (fora do banco cifrado) (comandos `locale_get` e `locale_set`, módulo `locale.rs`), porque o web view não guarda nada; sem ela, o idioma do sistema, ou inglês.
 - `LanguageMenu` (botão **Idioma**) na barra lateral e na tela do cofre; trocar re-renderiza a interface sem reiniciar e muda `document.documentElement.lang`.
 - `msg::Msg` no desktop (`code`, `params`, `cause`): erros e avisos do Rust saem como códigos estáveis, e `messageText` os traduz pelo espaço `errors`. Código sem frase vira `errors:unknown` com o detalhe.
 - `scripts/i18n-check.mjs` (`pnpm lint`, roda no `check.sh`): frase solta em JSX ou em atributo, chaves iguais nos quatro idiomas, mesmos `{{…}}`, chave sem uso e código do Rust sem frase.
@@ -21,6 +21,15 @@ do README.
 - `user_error`, `PasswordCheckDto` (`problem`, `hint`), `SyncInfo.error`, os erros de voz, microfone, modelos de sentido e Pergunte às notas passam a ser `Msg` em vez de frases em português. `qn-core::password` devolve a dica como código.
 - Nomes e notas dos modelos de voz e de pergunta vêm das frases pelo id do modelo, com o texto do Rust como reserva.
 - A resposta de "Lembre que …" volta só com o fato (`remembered`); a janela monta a frase.
+
+### Corrigido (revisão do PR #21)
+
+- O idioma não fica mais no `localStorage` (barrado pela regra `qn-webview-guarda-dados` do Semgrep): `keepLocaleWith` entrega a escolha ao Rust (`locale.rs`, `locale_get`/`locale_set`), e `restoreLocale` a aplica antes do primeiro quadro.
+- `Msg::number`: `count` vai como número JSON (`Value::Number`), então `too_many_attempts_*` escolhe a forma plural em vez de mostrar a chave.
+- `Vault.tsx` guarda o erro e o traduz ao desenhar, acompanhando a troca de idioma na mesma tela.
+- Evento `AskEvent::Lembrado { fato }` no lugar de `Texto` para "Lembre que …": a janela mostra "Vou lembrar disso:" desde o início.
+- `download_cause` (voz, sentido, pergunta): soma de verificação vira `model_checksum`; o resto, `download_interrupted` com o detalhe, em vez de `internal`. `share_role_unknown` mostra `{{role}}`.
+- `i18n-check.mjs`: ramos de `?:`/`&&` em atributos de texto, `label:`/`title:` em objetos, mais atributos (`confirm`, `body`, `message`, `tooltip`…); chaves do quadro como `canvas:tool_*`, para a checagem de chave sem uso valer no espaço `canvas`.
 
 ## [v0.5.0] - 2026-12-01
 

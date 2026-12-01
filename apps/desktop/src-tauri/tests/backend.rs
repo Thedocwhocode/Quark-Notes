@@ -183,7 +183,7 @@ fn password_change_asks_for_the_current_one_and_wrong_tries_wait() {
     }
     let wait = b.unlock("cavalo correto bateria grampo").unwrap_err();
     assert!(wait.code.starts_with("too_many_attempts_"), "{wait}");
-    assert!(wait.param("count").is_some(), "{wait}");
+    assert!(wait.number_param("count").is_some_and(|n| n > 0), "{wait}");
 }
 
 #[test]
@@ -193,4 +193,27 @@ fn the_meter_and_the_rule_agree() {
     assert!(weak.problem.is_some());
     let strong = quark_notes_desktop::backend::password_check("cavalo correto bateria grampo");
     assert!(strong.ok && strong.problem.is_none() && strong.hint.is_none() && strong.score >= 3);
+}
+
+#[test]
+fn the_interface_language_is_kept_on_disk_and_survives_a_restart() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("vault");
+    let b = backend(&dir);
+    // First launch: nothing saved, the window follows the system.
+    assert_eq!(b.locale(), None);
+    b.set_locale("zh-CN").unwrap();
+    assert_eq!(b.locale().as_deref(), Some("zh-CN"));
+    // A vault can still be created in the same folder.
+    b.create("pão de queijo às três da tarde").unwrap();
+    drop(b);
+
+    let b = backend(&dir);
+    assert_eq!(b.locale().as_deref(), Some("zh-CN"));
+    // Only the four languages the window has; the old choice stays.
+    assert_eq!(b.set_locale("fr").unwrap_err().code, "invalid_input");
+    assert_eq!(b.locale().as_deref(), Some("zh-CN"));
+    // A damaged file reads as "nothing saved", never as an error.
+    std::fs::write(dir.join("idioma.json"), b"{nope").unwrap();
+    assert_eq!(b.locale(), None);
 }
