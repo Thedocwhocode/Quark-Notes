@@ -139,6 +139,10 @@ impl LlamaServer {
                 Err(AskError::Server(why))
                     if why == NOT_OURS || (server.exited() && why.contains("bind")) =>
                 {
+                    // Our child may still be alive, holding a password the
+                    // program on its port has heard; whoever kept it (to
+                    // kill it on a lock) must not keep it running.
+                    server.stop();
                     last = Some(AskError::Server(why));
                 }
                 Err(e) => return Err(e),
