@@ -138,7 +138,7 @@ describe("sync in the window", () => {
       shareAccept,
       readNote: () =>
         Promise.resolve({ note, body: "# Pauta\n\nitem 1", version: "v0" }),
-      render: () => Promise.resolve({ html: "", diagnostics: [] } as never),
+      render: () => Promise.resolve({ html: "", css: "", diagnostics: [] } as never),
     });
     render(<App api={api} />);
     fireEvent.click(await screen.findByShadowText("Compartilhados comigo"));
@@ -271,7 +271,7 @@ describe("sync in the window", () => {
   it("opens a read-only note with a banner", async () => {
     const { api, push } = unlocked({
       readNote: () => Promise.resolve({ note, body: "# Pauta", version: "v0" }),
-      render: () => Promise.resolve({ html: "", diagnostics: [] } as never),
+      render: () => Promise.resolve({ html: "", css: "", diagnostics: [] } as never),
       noteWritable: () => Promise.resolve(false),
     });
     render(<App api={api} />);
