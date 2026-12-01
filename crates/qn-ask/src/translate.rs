@@ -21,8 +21,9 @@
 //! 4. A few lines go per call, so the model sees each sentence with its
 //!    neighbours; a line too long for one call is cut at sentence ends.
 //! 5. The reply is checked before it is used: the same number of lines,
-//!    every mark back exactly once on its own line, the same table bars,
-//!    and each link's opener still before its closer. A reply that fails is asked again
+//!    every mark back exactly once on its own line (and in its own table
+//!    cell), the same table bars, words wherever there were words, and
+//!    each link's opener still before its closer. A reply that fails is asked again
 //!    once, then line by line; a line that still fails stays in its own
 //!    language and is counted, so the window can say so. Nothing is lost
 //!    and no formula is silently broken.
@@ -225,7 +226,7 @@ pub fn translate(
                 let mut parts = Vec::new();
                 let mut failed = false;
                 for part in split_sentences(&protected.text, PIECE_CHARS) {
-                    match one(llm, &prompts, &part, &protected.pairs, keep_going)? {
+                    match one(llm, &prompts, &part, &protected, keep_going)? {
                         Some(t) => parts.push(t),
                         None => {
                             failed = true;
@@ -416,22 +417,53 @@ enum Step {
     /// Opens a block outside any quote and list indentation, which ends
     /// a list item's body.
     TopOpen,
+    /// Opens a block right after a list item's mark (`- ~~~rust`): the
+    /// block is part of the item, whose body goes on.
+    ItemOpen,
     /// Not part of a block.
     Text,
 }
 
+/// The column where a list item's words start when `content` opens one
+/// (`- `, `1. `, maybe indented), and the byte where they start.
+fn list_item(content: &str) -> Option<(usize, usize)> {
+    let lead = content.len() - content.trim_start_matches([' ', '\t']).len();
+    let rest = &content[lead..];
+    let b = rest.as_bytes();
+    let digits = b.iter().take_while(|c| c.is_ascii_digit()).count();
+    let mark = match b.first()? {
+        b'-' | b'*' | b'+' => 1,
+        _ if (1..=9).contains(&digits) && b.get(digits).is_some_and(|c| b".)".contains(c)) => {
+            digits + 1
+        }
+        _ => return None,
+    };
+    let gap = b[mark..].iter().take_while(|&&c| c == b' ').count();
+    if gap == 0 {
+        return None;
+    }
+    // Five spaces or more after the mark: the words start after one, and
+    // the rest is the item's indented code (CommonMark 5.2).
+    let gap = if gap > 4 { 1 } else { gap };
+    Some((indent_width(content) + mark + gap, lead + mark + gap))
+}
+
 /// Follows code and formula blocks line by line, inside quotes too: a
 /// fence opened after `> ` belongs to its quote, closes only at the same
-/// quote depth, and ends with the quote.
+/// quote depth, and ends with the quote. One opened right after a list
+/// item's mark belongs to the item: it ends when a line comes back left
+/// of the item's words, as the item does.
 #[derive(Default)]
 struct Blocks {
-    open: Option<(Kind, usize)>,
+    /// The block, its quote depth and the column of its list item's words
+    /// (0 outside a list item).
+    open: Option<(Kind, usize, usize)>,
 }
 
 impl Blocks {
     fn step(&mut self, line: &str) -> Step {
         let (depth, inner) = quote_split(line);
-        if let Some((kind, at)) = self.open {
+        if let Some((kind, at, column)) = self.open {
             if depth < at {
                 // The quote ended, and the block with it.
                 self.open = None;
@@ -441,15 +473,26 @@ impl Blocks {
                     _ if depth == at => inner,
                     _ => return Step::Block,
                 };
-                if kind.closed_by(content) {
+                if column > 0 && !content.trim().is_empty() && indent_width(content) < column {
+                    // The list item ended, and the block with it.
                     self.open = None;
+                } else {
+                    if kind.closed_by(content) {
+                        self.open = None;
+                    }
+                    return Step::Block;
                 }
-                return Step::Block;
             }
+        }
+        if let Some((column, at)) = list_item(inner)
+            && let Some(kind) = Kind::opened_by(&inner[at..])
+        {
+            self.open = Some((kind, depth, column));
+            return Step::ItemOpen;
         }
         match Kind::opened_by(inner) {
             Some(kind) => {
-                self.open = Some((kind, depth));
+                self.open = Some((kind, depth, 0));
                 if depth == 0 && indent_width(line) < 2 {
                     Step::TopOpen
                 } else {
@@ -461,10 +504,11 @@ impl Blocks {
     }
 
     /// The line that would close the block still open at the end, when it
-    /// sits outside any quote (a quoted one ends with its quote).
+    /// sits outside any quote (a quoted one ends with its quote), indented
+    /// to its list item's words when it belongs to one.
     fn closer(&self) -> Option<String> {
         match self.open {
-            Some((kind, 0)) => Some(kind.closer()),
+            Some((kind, 0, column)) => Some(format!("{}{}", " ".repeat(column), kind.closer())),
             _ => None,
         }
     }
@@ -634,6 +678,10 @@ fn plan(text: &str) -> Vec<Seg> {
                 in_body = false;
                 true
             }
+            Step::ItemOpen => {
+                in_body = true;
+                true
+            }
             Step::Text if t.is_empty() => true,
             Step::Text if is_block_call(t) => {
                 in_body = true;
@@ -725,6 +773,11 @@ impl Protected {
         has_words(&self.text)
     }
 
+    /// Mark `n` stands for a table bar.
+    fn is_bar(&self, n: usize) -> bool {
+        self.boxes.get(n.wrapping_sub(1)).is_some_and(|b| b == "|")
+    }
+
     /// The reply with each table cell padded as in the message: the
     /// model may drop or add the spaces next to a bar (`⟦7⟧收缩压 ⟦8⟧120`),
     /// which would leave `|收缩压 |120 |` in the note. Each cell keeps its
@@ -732,7 +785,7 @@ impl Protected {
     /// left empty keeps the message's spaces too. Lines without table
     /// bars come back as they went.
     fn pad_cells(&self, sent: &str, reply: &str) -> String {
-        let is_bar = |n: usize| self.boxes.get(n.wrapping_sub(1)).is_some_and(|b| b == "|");
+        let is_bar = |n: usize| self.is_bar(n);
         let sent_cells = cells(sent, &is_bar);
         if sent_cells.len() < 2 {
             return reply.to_owned();
@@ -1013,62 +1066,101 @@ impl Dollars {
     }
 }
 
-/// Where the `]` that closes the link text opened by the `[` at `open`
-/// is, when a `(…)` address follows it: escapes and code spans skipped,
-/// brackets nested.
-fn link_close(s: &str, open: usize) -> Option<usize> {
-    let b = s.as_bytes();
-    let mut depth = 0usize;
-    let mut j = open;
-    while j < b.len() {
-        match b[j] {
-            b'\\' => {
-                j += 2;
-                continue;
-            }
-            b'`' => {
-                let n = b[j..].iter().take_while(|&&c| c == b'`').count();
-                let fence = &s[j..j + n];
-                j = s[j + n..].find(fence).map_or(j + n, |k| j + n + k + n);
-                continue;
-            }
-            b'[' => depth += 1,
-            b']' => {
-                depth -= 1;
-                if depth == 0 {
-                    return (b.get(j + 1) == Some(&b'(') && paren_end(s, j + 1).is_some())
-                        .then_some(j);
-                }
-            }
-            _ => {}
-        }
-        j += 1;
-    }
-    None
+/// Where links close in one line, each found once, so a line of `[` with
+/// no `]` (or of `](` with no `)`) is read a few times and not again
+/// after every bracket.
+struct Brackets {
+    /// Just after the `)` that matches each `(` that has one.
+    parens: HashMap<usize, usize>,
+    /// The `]` that closes each `[` a scan has passed, if any.
+    closes: HashMap<usize, Option<usize>>,
 }
 
-/// Where the `)` matching the `(` at `open` ends (just after it).
-fn paren_end(s: &str, open: usize) -> Option<usize> {
-    let mut depth = 0usize;
-    for (k, c) in s[open..].char_indices() {
-        match c {
-            '(' => depth += 1,
-            ')' => {
-                depth -= 1;
-                if depth == 0 {
-                    return Some(open + k + 1);
+impl Brackets {
+    fn of(s: &str) -> Self {
+        let mut parens = HashMap::new();
+        let mut open = Vec::new();
+        for (k, c) in s.char_indices() {
+            match c {
+                '(' => open.push(k),
+                ')' => {
+                    if let Some(o) = open.pop() {
+                        parens.insert(o, k + 1);
+                    }
                 }
+                _ => {}
             }
-            _ => {}
+        }
+        Brackets {
+            parens,
+            closes: HashMap::new(),
         }
     }
-    None
+
+    /// Where the `)` matching the `(` at `open` ends (just after it).
+    fn paren_end(&self, open: usize) -> Option<usize> {
+        self.parens.get(&open).copied()
+    }
+
+    /// Where the `]` that closes the link text opened by the `[` at
+    /// `open` is, when a `(…)` address follows it: escapes and code spans
+    /// skipped, brackets nested.
+    fn link_close(&mut self, s: &str, open: usize) -> Option<usize> {
+        if !self.closes.contains_key(&open) {
+            self.scan(s, open);
+        }
+        let b = s.as_bytes();
+        self.closes
+            .get(&open)
+            .copied()
+            .flatten()
+            .filter(|&j| b.get(j + 1) == Some(&b'(') && self.paren_end(j + 1).is_some())
+    }
+
+    /// Reads from the `[` at `open` to the `]` that closes it, or to the
+    /// end, and notes where each `[` passed on the way closes. A scan from
+    /// a `[` passed here would read the same from there on, so it is not
+    /// done again.
+    fn scan(&mut self, s: &str, open: usize) {
+        let b = s.as_bytes();
+        let mut stack: Vec<usize> = Vec::new();
+        let mut j = open;
+        while j < b.len() {
+            match b[j] {
+                b'\\' => {
+                    j += 2;
+                    continue;
+                }
+                b'`' => {
+                    let n = b[j..].iter().take_while(|&&c| c == b'`').count();
+                    let fence = &s[j..j + n];
+                    j = s[j + n..].find(fence).map_or(j + n, |k| j + n + k + n);
+                    continue;
+                }
+                b'[' => stack.push(j),
+                b']' => {
+                    if let Some(o) = stack.pop() {
+                        self.closes.insert(o, Some(j));
+                        if stack.is_empty() {
+                            return;
+                        }
+                    }
+                }
+                _ => {}
+            }
+            j += 1;
+        }
+        for o in stack {
+            self.closes.insert(o, None);
+        }
+    }
 }
 
 /// The parts of `words` the model must not change, boxed and numbered.
 fn protect(words: &str, table: bool) -> Protected {
     let b = words.as_bytes();
     let dollars = Dollars::of(words);
+    let mut brackets = Brackets::of(words);
     let mut text = String::with_capacity(words.len());
     let mut boxes: Vec<String> = Vec::new();
     let mut pairs: Vec<Pair> = Vec::new();
@@ -1111,14 +1203,14 @@ fn protect(words: &str, table: bool) -> Protected {
             b'[' | b'!' => {
                 let at = if b[i] == b'!' { i + 1 } else { i };
                 (b.get(at) == Some(&b'['))
-                    .then(|| link_close(words, at))
+                    .then(|| brackets.link_close(words, at))
                     .flatten()
                     .map(|close| {
                         openers.push((boxes.len() + 1, at + 1, close));
                         at + 1
                     })
             }
-            b']' if b.get(i + 1) == Some(&b'(') => paren_end(words, i + 1),
+            b']' if b.get(i + 1) == Some(&b'(') => brackets.paren_end(i + 1),
             b'<' => {
                 let close = words[i..].find('>').map(|k| i + k + 1);
                 close.filter(|&e| is_tag(&words[i + 1..e - 1]))
@@ -1247,7 +1339,12 @@ fn marks(s: &str) -> Option<HashMap<usize, usize>> {
         }
         let after = &rest[i + '⟦'.len_utf8()..];
         let j = after.find('⟧')?;
-        let n: usize = after[..j].parse().ok()?;
+        // Only the way the marks are written: `⟦01⟧` or `⟦+1⟧` would read
+        // as 1 here but not where a mark is looked for by its text.
+        let n: usize = after[..j]
+            .parse()
+            .ok()
+            .filter(|n: &usize| n.to_string() == after[..j])?;
         *seen.entry(n).or_insert(0) += 1;
         rest = &after[j + '⟧'.len_utf8()..];
     }
@@ -1302,15 +1399,31 @@ fn links_hold(reply: &str, pairs: &[Pair]) -> bool {
     })
 }
 
+/// The marks of each table cell of `text`, in order (the whole line is
+/// one cell when it has no bars).
+fn cell_marks(text: &str, p: &Protected) -> Option<Vec<HashMap<usize, usize>>> {
+    cells(text, &|n| p.is_bar(n))
+        .into_iter()
+        .map(|(_, cell)| marks(cell))
+        .collect()
+}
+
 /// The reply keeps the message's shape: the same lines, each with the
-/// same marks and table bars as the line it translates, the links whole,
-/// and no line left empty.
-fn fits(sent: &str, reply: &str, pairs: &[Pair]) -> bool {
+/// same marks and table bars as the line it translates, each table cell
+/// with the same marks as before (code moved to the next cell would be
+/// in the wrong column), the links whole, no line left empty, and words
+/// wherever there were words (a reply of marks alone drops them).
+fn fits(sent: &str, reply: &str, p: &Protected) -> bool {
     reply.split('\n').count() == sent.split('\n').count()
         && sent.split('\n').zip(reply.split('\n')).all(|(s, r)| {
-            !r.trim().is_empty() && marks(r).is_some() && marks(r) == marks(s) && bars(r) == bars(s)
+            !r.trim().is_empty()
+                && (has_words(r) || !has_words(s))
+                && marks(r).is_some()
+                && marks(r) == marks(s)
+                && cell_marks(r, p) == cell_marks(s, p)
+                && bars(r) == bars(s)
         })
-        && links_hold(reply, pairs)
+        && links_hold(reply, &p.pairs)
 }
 
 /// One call. The translation of `sent` (marks still in), or `None` when
@@ -1320,7 +1433,7 @@ fn ask(
     llm: &dyn Llm,
     system: &str,
     sent: &str,
-    pairs: &[Pair],
+    p: &Protected,
     keep_going: &dyn Fn() -> bool,
     refuse_echo: bool,
 ) -> Result<Option<String>> {
@@ -1336,7 +1449,7 @@ fn ask(
             keep_going,
         )?;
         let reply = clean(&reply, sent);
-        if fits(sent, &reply, pairs) && !(refuse_echo && echoed(sent, &reply)) {
+        if fits(sent, &reply, p) && !(refuse_echo && echoed(sent, &reply)) {
             return Ok(Some(reply));
         }
     }
@@ -1349,13 +1462,11 @@ fn one(
     llm: &dyn Llm,
     prompts: &Prompts,
     sent: &str,
-    pairs: &[Pair],
+    p: &Protected,
     keep_going: &dyn Fn() -> bool,
 ) -> Result<Option<String>> {
-    match ask(llm, &prompts.plain, sent, pairs, keep_going, false)? {
-        Some(reply) if echoed(sent, &reply) => {
-            ask(llm, &prompts.insist, sent, pairs, keep_going, true)
-        }
+    match ask(llm, &prompts.plain, sent, p, keep_going, false)? {
+        Some(reply) if echoed(sent, &reply) => ask(llm, &prompts.insist, sent, p, keep_going, true),
         other => Ok(other),
     }
 }
@@ -1385,25 +1496,18 @@ fn translate_lines(
         boxes,
         pairs,
     };
-    let group: Option<Vec<String>> = ask(
-        llm,
-        &prompts.plain,
-        &all.text,
-        &all.pairs,
-        keep_going,
-        false,
-    )?
-    .map(|reply| reply.split('\n').map(str::to_owned).collect());
+    let group: Option<Vec<String>> = ask(llm, &prompts.plain, &all.text, &all, keep_going, false)?
+        .map(|reply| reply.split('\n').map(str::to_owned).collect());
     let mut words = Vec::with_capacity(lines.len());
     let mut kept = 0;
     for (i, (line, s)) in lines.iter().zip(&sent).enumerate() {
         let reply = match &group {
             Some(g) if !echoed(s, &g[i]) => Some(g[i].clone()),
             // Sent back unchanged: once more alone, and told so.
-            Some(_) => ask(llm, &prompts.insist, s, &all.pairs, keep_going, true)?,
+            Some(_) => ask(llm, &prompts.insist, s, &all, keep_going, true)?,
             // The group was this line, and it already had its two tries.
             None if lines.len() == 1 => None,
-            None => one(llm, prompts, s, &all.pairs, keep_going)?,
+            None => one(llm, prompts, s, &all, keep_going)?,
         };
         match reply {
             Some(r) => words.push(all.restore(&all.pad_cells(s, &r))),
@@ -1897,9 +2001,19 @@ mod tests {
     #[test]
     fn chinese_pieces_join_without_a_space() {
         let long = "这是一个句子。".repeat(200);
-        let llm = FnLlm::new(|s: &str| s.to_owned());
+        // Each piece comes back as different Chinese, so the pieces are
+        // used, not kept as they were, and the join is what is checked.
+        let calls = std::sync::atomic::AtomicUsize::new(0);
+        let llm = FnLlm::new(move |_: &str| {
+            let n = calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+            format!("第{n}段译文。")
+        });
         let out = translate(&llm, &long, Target::ZhCn, &mut |_, _| {}, &|| true).unwrap();
-        assert_eq!(out.text, long);
+        let pieces = llm.sent().len();
+        assert!(pieces >= 2, "{pieces}");
+        let joined: String = (1..=pieces).map(|n| format!("第{n}段译文。")).collect();
+        assert_eq!(out.text, joined);
+        assert_eq!(out.kept, 0);
     }
 
     #[test]
@@ -2224,5 +2338,77 @@ mod tests {
         assert_eq!(closing_line("texto\n```\nx\n```"), None);
         // A quoted fence ends with its quote.
         assert_eq!(closing_line("> ```\n> x"), None);
+    }
+
+    #[test]
+    fn a_fence_right_after_a_list_mark_belongs_to_the_item() {
+        let llm = FnLlm::new(upper);
+        let note = "- ~~~rust\n  let value = 1;\n  ~~~\n\nDepois";
+        let out = run(&llm, note);
+        assert_eq!(out.text, "- ~~~rust\n  let value = 1;\n  ~~~\n\nDEPOIS");
+        assert_eq!(llm.sent(), vec!["Depois".to_owned()]);
+        // A numbered item, and one whose fence is never closed: the item
+        // ends at the first line back at the margin, and the block with it.
+        let llm = FnLlm::new(upper);
+        let note = "1. ```\n   let x = 2;\nfora do item\n- item comum\n  continuação";
+        let out = run(&llm, note);
+        assert_eq!(
+            out.text,
+            "1. ```\n   let x = 2;\nFORA DO ITEM\n- ITEM COMUM\n  CONTINUAÇÃO"
+        );
+        assert!(!llm.sent().join("\n").contains("let x"));
+        // A block left open inside an item is closed at the item's place.
+        assert_eq!(closing_line("- ~~~\n  x"), Some("  ~~~".into()));
+    }
+
+    #[test]
+    fn a_mark_written_another_way_is_not_taken_for_the_same_mark() {
+        // `⟦01⟧` reads as 1 but is not the mark `⟦1⟧`: taken as one, it
+        // would turn the link inside out.
+        let llm = FnLlm::new(|_: &str| "See ⟦2⟧the site⟦01⟧".to_owned());
+        let out = run(&llm, "Veja [o site](u)");
+        assert_eq!((out.text.as_str(), out.kept), ("Veja [o site](u)", 1));
+        let llm = FnLlm::new(|s: &str| s.replace("⟦1⟧", "⟦+1⟧").to_uppercase());
+        let out = run(&llm, "olá `x`");
+        assert_eq!((out.text.as_str(), out.kept), ("olá `x`", 1));
+    }
+
+    #[test]
+    fn a_reply_of_marks_alone_for_a_line_with_words_is_not_used() {
+        let llm = FnLlm::new(|_: &str| "⟦1⟧".to_owned());
+        let out = run(&llm, "Veja `x`");
+        assert_eq!((out.text.as_str(), out.kept), ("Veja `x`", 1));
+    }
+
+    #[test]
+    fn a_reply_that_moves_code_to_another_table_cell_is_not_used() {
+        let llm = FnLlm::new(|_: &str| "⟦1⟧ dose ⟦3⟧ morning ⟦2⟧ ⟦4⟧".to_owned());
+        let out = run(&llm, "| dose `5mg` | manhã |");
+        assert_eq!((out.text.as_str(), out.kept), ("| dose `5mg` | manhã |", 1));
+        // Spaces and words may change inside a cell; its code stays there.
+        let llm = FnLlm::new(|_: &str| "⟦1⟧the dose ⟦2⟧⟦3⟧  morning⟦4⟧".to_owned());
+        let out = run(&llm, "| dose `5mg` | manhã |");
+        assert_eq!(
+            (out.text.as_str(), out.kept),
+            ("| the dose `5mg` | morning |", 0)
+        );
+    }
+
+    #[test]
+    fn a_line_full_of_open_brackets_is_read_once() {
+        let start = std::time::Instant::now();
+        let p = protect(&"[".repeat(50_000), false);
+        assert!(p.boxes.is_empty());
+        // Links that open an address never closed.
+        let p = protect(&"[a](".repeat(20_000), false);
+        assert!(p.boxes.is_empty());
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(2),
+            "{:?}",
+            start.elapsed()
+        );
+        // Escapes and code spans still hide a bracket.
+        let p = protect(r"[a \] `]` b](u)", false);
+        assert_eq!(p.boxes, vec!["[", r"\]", "`]`", "](u)"]);
     }
 }

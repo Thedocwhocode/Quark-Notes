@@ -52,10 +52,19 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
   const [catalog, setCatalog] = useState<CatalogEntry[]>([]);
   const [folders, setFolders] = useState<Folder[]>([]);
   const [place, setPlace] = useState<Place>({ kind: "all" });
+  // The place last picked, known at once (the state only after a render),
+  // so a list read for another place is never shown over it.
+  const placeRef = useRef(place);
+  const go = useCallback((p: Place) => {
+    placeRef.current = p;
+    setPlace(p);
+  }, []);
   const [notes, setNotes] = useState<NoteSummary[]>([]);
   const [snippets, setSnippets] = useState<Record<string, string>>({});
   const [byMeaning, setByMeaning] = useState<Record<string, boolean>>({});
   const [selected, setSelected] = useState<string | null>(null);
+  const selectedRef = useRef(selected);
+  selectedRef.current = selected;
   // Whether the person picked another note or place since work began.
   const stamp = useStamp(selected, place);
   const [dialog, setDialog] = useState<Dialog>(null);
@@ -84,33 +93,59 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
     api.folders().then(setFolders, fail);
   }, [api, fail]);
 
-  // Says whether the list could be read, so a caller can tell a fresh
-  // list from one that failed (the failure is already shown).
-  const loadNotes = useCallback(async (): Promise<boolean> => {
-    try {
-      if (place.kind === "search") {
-        const hits = await api.search(place.query);
-        setNotes(hits.map((h) => h.note));
-        setSnippets(
-          Object.fromEntries(hits.map((h) => [h.note.id, h.snippet])),
-        );
-        setByMeaning(
-          Object.fromEntries(hits.map((h) => [h.note.id, h.meaning])),
-        );
+  // Each read of a list is numbered, and the number of the last one shown
+  // is kept with its place, so a read that ends late never replaces a
+  // newer list or the list of a place picked since.
+  const reads = useRef(0);
+  const shown = useRef<{ read: number; place: Place | null }>({ read: 0, place: null });
+  // Reads the list of `at` (the place on screen by default). Says whether
+  // the list now shown is this one, or a newer one of the same place: a
+  // list that failed or was overtaken by another place's says no (a
+  // failure is already shown).
+  const loadNotes = useCallback(
+    async (at: Place = place): Promise<boolean> => {
+      const read = ++reads.current;
+      const show = (apply: () => void) => {
+        if (placeRef.current !== at) return false;
+        if (read < shown.current.read) return shown.current.place === at;
+        shown.current = { read, place: at };
+        apply();
         return true;
+      };
+      try {
+        if (at.kind === "search") {
+          const hits = await api.search(at.query);
+          return show(() => {
+            setNotes(hits.map((h) => h.note));
+            setSnippets(
+              Object.fromEntries(hits.map((h) => [h.note.id, h.snippet])),
+            );
+            setByMeaning(
+              Object.fromEntries(hits.map((h) => [h.note.id, h.meaning])),
+            );
+          });
+        }
+        const list =
+          at.kind === "trash"
+            ? await api.trashed()
+            : at.kind === "folder"
+              ? await api.notes(at.id)
+              : at.kind === "root"
+                ? await api.notes("")
+                : await api.notes(null);
+        return show(() => {
+          setSnippets({});
+          setByMeaning({});
+          setNotes(list);
+        });
+      } catch (e) {
+        // The failure of a place left behind is no longer news.
+        if (placeRef.current === at) fail(e);
+        return false;
       }
-      setSnippets({});
-      setByMeaning({});
-      if (place.kind === "trash") setNotes(await api.trashed());
-      else if (place.kind === "folder") setNotes(await api.notes(place.id));
-      else if (place.kind === "root") setNotes(await api.notes(""));
-      else setNotes(await api.notes(null));
-      return true;
-    } catch (e) {
-      fail(e);
-      return false;
-    }
-  }, [api, place, fail]);
+    },
+    [api, place, fail],
+  );
   useEffect(() => {
     void loadNotes();
   }, [loadNotes]);
@@ -270,7 +305,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
       <Sidebar
         folders={folders}
         place={place}
-        onPlace={(p) => setPlace(p)}
+        onPlace={go}
         onNewFolder={(parentId) => setDialog({ kind: "new-folder", parentId })}
         onRenameFolder={(folder) =>
           setDialog({ kind: "rename-folder", folder })
@@ -382,7 +417,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
             await api.deleteFolder(dialog.folder.id);
             setFolders(await api.folders());
             if (place.kind === "folder" && place.id === dialog.folder.id)
-              setPlace({ kind: "all" });
+              go({ kind: "all" });
             else await loadNotes();
           } catch (e) {
             fail(e);
@@ -439,7 +474,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
             if (left.length === 0) setInboxOpen(false);
           }, fail);
           if (accepted) {
-            setPlace({ kind: "all" });
+            go({ kind: "all" });
             setSelected(accepted);
             void loadNotes();
           }
@@ -451,7 +486,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         open={askOpen}
         onClose={() => setAskOpen(false)}
         onOpenNote={(id) => {
-          setPlace({ kind: "all" });
+          go({ kind: "all" });
           setSelected(id);
         }}
       />
@@ -481,9 +516,18 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
             });
           }
           else {
-            setPlace({ kind: "all" });
-            setSelected(id);
-            setNotice(doneNotice(t, kept, true));
+            // Opened only once the list of all notes is there: if it could
+            // not be read, the note is still made, and the notice says
+            // where it is rather than that it is open.
+            const all: Place = { kind: "all" };
+            const was = selectedRef.current;
+            go(all);
+            void loadNotes(all).then((listed) => {
+              const opened =
+                listed && placeRef.current === all && selectedRef.current === was;
+              if (opened) setSelected(id);
+              setNotice(doneNotice(t, kept, opened));
+            });
           }
         }}
       />

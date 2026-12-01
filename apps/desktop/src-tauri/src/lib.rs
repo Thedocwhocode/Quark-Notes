@@ -230,10 +230,16 @@ async fn ask_question(
     .await
 }
 #[tauri::command]
-async fn note_translate(b: B<'_>, id: String, target: String) -> CmdResult<ask::TranslateOutcome> {
+async fn note_translate(
+    b: B<'_>,
+    id: String,
+    target: String,
+    job: Option<u64>,
+) -> CmdResult<ask::TranslateOutcome> {
     // Only the new note's id crosses back: the progress came as events,
-    // which a lock cuts off.
-    blocking(&b, move |b| b.note_translate(&id, &target)).await
+    // which a lock cuts off. `job` is the window's tag for this one, so
+    // its stop reaches nothing else.
+    blocking(&b, move |b| b.note_translate_as(&id, &target, job)).await
 }
 #[tauri::command]
 async fn ask_conversations(b: B<'_>) -> CmdResult<Vec<qn_core::ChatSummary>> {
@@ -264,9 +270,14 @@ async fn memory_delete(b: B<'_>, id: String) -> CmdResult<()> {
     blocking(&b, move |b| b.memory_delete(&id)).await
 }
 #[tauri::command]
-async fn ask_cancel(b: B<'_>) -> CmdResult<()> {
-    blocking(&b, |b| {
-        b.ask_cancel();
+async fn ask_cancel(b: B<'_>, job: Option<u64>) -> CmdResult<()> {
+    // With a translation's tag, only that translation; without, whatever
+    // holds the model (the question "Pergunte às notas" is writing).
+    blocking(&b, move |b| {
+        match job {
+            Some(job) => b.ask_cancel_job(job),
+            None => b.ask_cancel(),
+        }
         Ok(())
     })
     .await

@@ -101,10 +101,17 @@ export const api = {
   memoryAdd: (text: string) => invoke<Fact>("memory_add", { text }),
   memoryEdit: (id: string, text: string) => invoke<Fact>("memory_edit", { id, text }),
   memoryDelete: (id: string) => invoke<void>("memory_delete", { id }),
-  askCancel: () => invoke<void>("ask_cancel"),
-  /** Translates a note into a new one (see TranslateOutcome); askCancel stops it. */
-  noteTranslate: (id: string, target: string) =>
-    invoke<TranslateOutcome>("note_translate", { id, target }),
+  /**
+   * Stops what holds the model; with a translation's `job`, only that
+   * translation, so a stop that arrives late never ends a newer question.
+   */
+  askCancel: (job?: number) => invoke<void>("ask_cancel", { job: job ?? null }),
+  /**
+   * Translates a note into a new one (see TranslateOutcome); `job` tags it,
+   * and askCancel(job) stops it.
+   */
+  noteTranslate: (id: string, target: string, job?: number) =>
+    invoke<TranslateOutcome>("note_translate", { id, target, job: job ?? null }),
   onAsk: async (cb: (e: AskEvent) => void): Promise<() => void> =>
     listen<AskEvent>("pergunta", (e) => cb(e.payload)),
 
