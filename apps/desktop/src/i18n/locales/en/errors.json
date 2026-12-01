@@ -104,5 +104,10 @@
   "tools_no_tasks": "The note asks for no action, so there are no tasks to list.",
   "tools_failed": "The model did not write a usable draft. Try again.",
   "tools_request_missing": "Write what the passage should say.",
-  "tools_request_too_long": "The request is too long: use at most {{max}} characters."
+  "tools_request_too_long": "The request is too long: use at most {{max}} characters.",
+  "model_busy_arranging": "The model is arranging the board. Wait for it to finish or stop the request.",
+  "board_too_many_shapes": "Too many shapes to arrange at once. Select up to 40 shapes and try again.",
+  "board_request_too_long": "The request is too long. Use up to 500 characters.",
+  "board_nothing": "Write what to do with the shapes, for example: connect data collection to analysis.",
+  "board_failed": "The model could not turn the request into valid actions. Try again with other words."
 }

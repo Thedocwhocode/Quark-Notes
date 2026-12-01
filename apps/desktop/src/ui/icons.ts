@@ -78,10 +78,12 @@ import verticalSplit from "@material-symbols/svg-400/outlined/vertical_split.svg
 import visibility from "@material-symbols/svg-400/outlined/visibility.svg?raw";
 import visibilityOff from "@material-symbols/svg-400/outlined/visibility_off.svg?raw";
 import wandStars from "@material-symbols/svg-400/outlined/wand_stars.svg?raw";
+import autoAwesomeMosaic from "@material-symbols/svg-400/outlined/auto_awesome_mosaic.svg?raw";
 import warning from "@material-symbols/svg-400/outlined/warning.svg?raw";
 
 export const icons = {
   "account_tree": accountTree,
+  "auto_awesome_mosaic": autoAwesomeMosaic,
   "add": add,
   "arrow_downward": arrowDownward,
   "arrow_upward": arrowUpward,

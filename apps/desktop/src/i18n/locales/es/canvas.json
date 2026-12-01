@@ -89,5 +89,9 @@
   "diagram": "Diagrama",
   "diagram_hint": "Diagrama a partir de una nota o de texto Mermaid",
   "diagram_done": "El diagrama está en la pizarra. Ctrl+Z lo deshace todo de una vez.",
-  "diagram_done_cut": "El diagrama está en la pizarra, hecho solo con el comienzo de la nota, que es larga. Ctrl+Z lo deshace todo de una vez."
+  "diagram_done_cut": "El diagrama está en la pizarra, hecho solo con el comienzo de la nota, que es larga. Ctrl+Z lo deshace todo de una vez.",
+  "arrange": "Organizar",
+  "arrange_hint": "Conectar, alinear o añadir formas con una petición en palabras",
+  "arrange_done_one": "{{count}} acción en la pizarra. Ctrl+Z la deshace.",
+  "arrange_done_other": "{{count}} acciones en la pizarra. Ctrl+Z las deshace todas de una vez."
 }

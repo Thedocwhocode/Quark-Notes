@@ -196,6 +196,15 @@ struct HistoryEntry {
     selection_after: Vec<String>,
 }
 
+/// A shape as the loose actions list it: the id of its outline (or of
+/// its text, for a lone text), what it is, and the words written in it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ShapeInfo {
+    pub id: String,
+    pub kind: &'static str,
+    pub label: String,
+}
+
 pub struct Editor {
     els: Vec<Element>,
     pub selection: Vec<String>,
@@ -1557,6 +1566,152 @@ impl Editor {
         self.dirty = true;
     }
 
+    /// The shapes the loose actions may name, in reading order (top to
+    /// bottom, then left to right): the ones picked, or every shape on the
+    /// board when none is. A group counts once, by its outline (a box and
+    /// its label are one shape); arrows, lines, freehand strokes and
+    /// locked shapes are left out, since an action would only bend or
+    /// break them.
+    pub fn shapes(&self) -> Vec<ShapeInfo> {
+        let pool: Vec<&Element> = if self.selection.is_empty() {
+            self.els.iter().collect()
+        } else {
+            let ids = self.expand_groups(self.selection.clone());
+            self.els.iter().filter(|e| ids.contains(&e.id)).collect()
+        };
+        let mut seen: HashSet<String> = HashSet::new();
+        let mut out: Vec<(Pt, ShapeInfo)> = Vec::new();
+        for e in &pool {
+            let key = e.group_ids.last().cloned().unwrap_or_else(|| e.id.clone());
+            if !seen.insert(key) {
+                continue;
+            }
+            if let Some(info) = self.unit_info(&e.id) {
+                out.push(info);
+            }
+        }
+        out.sort_by(|(a, _), (b, _)| a.y.total_cmp(&b.y).then(a.x.total_cmp(&b.x)));
+        out.into_iter().map(|(_, i)| i).collect()
+    }
+
+    /// The elements that move with `id`: its outermost group, or itself.
+    fn unit_of(&self, id: &str) -> Vec<Element> {
+        let ids = self.expand_groups(vec![id.to_owned()]);
+        self.els
+            .iter()
+            .filter(|e| ids.contains(&e.id))
+            .cloned()
+            .collect()
+    }
+
+    /// How the shape holding `id` is listed, with the top-left corner it
+    /// is sorted by; `None` when it is not a shape the actions may name.
+    fn unit_info(&self, id: &str) -> Option<(Pt, ShapeInfo)> {
+        let els = self.unit_of(id);
+        if els.is_empty() || els.iter().any(|e| e.locked || e.kind.is_linear()) {
+            return None;
+        }
+        let main = els
+            .iter()
+            .find(|e| e.kind.has_fill())
+            .or_else(|| els.first())?;
+        let kind = match main.kind {
+            Kind::Rectangle => "box",
+            Kind::Ellipse => "ellipse",
+            Kind::Diamond => "diamond",
+            _ => "text",
+        };
+        let label = els
+            .iter()
+            .filter_map(|e| e.text.as_deref())
+            .map(|t| t.split_whitespace().collect::<Vec<_>>().join(" "))
+            .filter(|t| !t.is_empty())
+            .collect::<Vec<_>>()
+            .join(" / ");
+        let corner = els
+            .iter()
+            .map(Element::world_bounds)
+            .reduce(Rect::union)?
+            .min;
+        Some((
+            corner,
+            ShapeInfo {
+                id: main.id.clone(),
+                kind,
+                label,
+            },
+        ))
+    }
+
+    /// Carries out loose actions (see [`crate::actions`]) on the shapes
+    /// `ids` names, in the order of the list they were numbered from, as
+    /// one step: a single Ctrl+Z takes every action back, and the changes
+    /// reach the vault (and sync) like any other edit. Nothing changes
+    /// when a line is refused, while a drag or a text edit is under way,
+    /// or when a shape on the list was deleted, locked or grouped into
+    /// another since. Returns how many actions were carried out.
+    pub fn apply_actions(
+        &mut self,
+        src: &str,
+        ids: &[String],
+    ) -> Result<usize, crate::actions::Problem> {
+        use crate::actions::{Problem, Unit, parse, plan};
+        if ids.len() > crate::actions::MAX_SHAPES {
+            return Err(Problem::Gone);
+        }
+        let actions = parse(src, ids.len())?;
+        if !matches!(self.gesture, Gesture::None)
+            || self.editing.is_some()
+            || !self.pending.is_empty()
+        {
+            return Err(Problem::Busy);
+        }
+        let mut units = Vec::with_capacity(ids.len());
+        let mut keys: HashSet<String> = HashSet::new();
+        for id in ids {
+            // Still there, still a shape, still listed by this id, and not
+            // the same shape twice under two numbers.
+            let (_, info) = self.unit_info(id).ok_or(Problem::Gone)?;
+            if &info.id != id {
+                return Err(Problem::Gone);
+            }
+            let els = self.unit_of(id);
+            let key = els[0]
+                .group_ids
+                .last()
+                .cloned()
+                .unwrap_or_else(|| id.clone());
+            if !keys.insert(key) {
+                return Err(Problem::Gone);
+            }
+            units.push(Unit { els });
+        }
+        // Ids drawn first: the plan borrows the measure, not the editor.
+        let wanted = 4 * actions.len();
+        let mut fresh: Vec<(String, u64)> = (0..wanted)
+            .map(|_| (self.new_id(), self.next() >> 33))
+            .collect();
+        fresh.reverse();
+        let mut take = || fresh.pop().expect("enough ids for the actions");
+        let at = self.view.world_rect().center();
+        let out = plan(&actions, units, &self.style, &*self.measure, &mut take, at);
+        let mut selection = Vec::with_capacity(out.len());
+        for e in out {
+            selection.push(e.id.clone());
+            self.put(e);
+        }
+        self.selection = selection;
+        self.tool = Tool::Select;
+        self.commit();
+        let fits = self
+            .selection_bounds()
+            .is_none_or(|b| self.view.world_rect().contains_rect(b));
+        if !fits {
+            self.zoom_to_fit(true);
+        }
+        Ok(actions.len())
+    }
+
     /// Applies the style panel to the selection (or to new elements only).
     pub fn set_style(&mut self, style: Style) {
         // Only the fields the user changed spread to the selection, so a
@@ -2645,5 +2800,91 @@ mod tests {
             .unwrap();
         assert!(ed.view.zoom < 1.0);
         assert!(ed.view.world_rect().contains_rect(b));
+    }
+
+    #[test]
+    fn the_shape_list_counts_a_group_once_and_leaves_out_lines_and_locked() {
+        let mut ed = Editor::new(21);
+        ed.insert_mermaid("flowchart TD\nA[Um] --> B{Dois?}")
+            .unwrap();
+        ed.clear_selection();
+        let loose = rect(&mut ed, (900.0, 900.0), (950.0, 950.0));
+        let locked = rect(&mut ed, (1000.0, 900.0), (1050.0, 950.0));
+        ed.selection = vec![locked.clone()];
+        ed.toggle_lock();
+        ed.clear_selection();
+        let list = ed.shapes();
+        // Two boxes with their labels and the loose box; the arrow and
+        // the locked box are not on the list.
+        let kinds: Vec<&str> = list.iter().map(|s| s.kind).collect();
+        assert_eq!(kinds, vec!["box", "diamond", "box"]);
+        assert_eq!(list[0].label, "Um");
+        assert_eq!(list[1].label, "Dois?");
+        assert_eq!(list[2].id, loose);
+        assert_eq!(list[2].label, "");
+        // With a pick, only what is picked.
+        ed.selection = vec![loose.clone()];
+        assert_eq!(ed.shapes().len(), 1);
+    }
+
+    #[test]
+    fn loose_actions_land_as_one_step_that_undo_takes_back() {
+        let mut ed = Editor::new(22);
+        let a = rect(&mut ed, (0.0, 0.0), (50.0, 50.0));
+        let b = rect(&mut ed, (100.0, 80.0), (150.0, 130.0));
+        ed.clear_selection();
+        ed.take_changes();
+        let ids = vec![a.clone(), b.clone()];
+        let n = ed
+            .apply_actions("align top 1 2\nadd box \"Novo\"\nconnect 1 3 \"sim\"", &ids)
+            .unwrap();
+        assert_eq!(n, 3);
+        assert_eq!(ed.get(&b).unwrap().y, ed.get(&a).unwrap().y);
+        // Two boxes, a new box and its label, an arrow and its label.
+        assert_eq!(ed.elements().len(), 6);
+        assert!(!ed.take_changes().is_empty());
+        ed.undo();
+        assert_eq!(ed.elements().len(), 2);
+        assert_eq!(ed.get(&b).unwrap().y, 80.0);
+        assert!(!ed.can_undo() || ed.can_redo());
+    }
+
+    #[test]
+    fn loose_actions_change_nothing_when_refused_busy_or_out_of_date() {
+        let mut ed = Editor::new(23);
+        let a = rect(&mut ed, (0.0, 0.0), (50.0, 50.0));
+        let b = rect(&mut ed, (100.0, 80.0), (150.0, 130.0));
+        ed.clear_selection();
+        ed.take_changes();
+        let ids = vec![a.clone(), b.clone()];
+        let err = ed
+            .apply_actions("align top 1 2\nconnect 1 9", &ids)
+            .unwrap_err();
+        assert_eq!(err.line(), Some(2));
+        assert_eq!(ed.get(&b).unwrap().y, 80.0);
+        // A text being typed: nothing moves.
+        ed.begin_text_edit(&a);
+        assert_eq!(
+            ed.apply_actions("align top 1 2", &ids),
+            Err(crate::actions::Problem::Busy)
+        );
+        ed.commit_text(&a, "");
+        ed.take_changes();
+        // A shape locked since the list was made: the numbers no longer
+        // point where they did.
+        ed.selection = vec![b.clone()];
+        ed.toggle_lock();
+        ed.clear_selection();
+        ed.take_changes();
+        assert_eq!(
+            ed.apply_actions("align top 1 2", &ids),
+            Err(crate::actions::Problem::Gone)
+        );
+        // The same shape under two numbers is refused too.
+        assert_eq!(
+            ed.apply_actions("align top 1 2", &[a.clone(), a.clone()]),
+            Err(crate::actions::Problem::Gone)
+        );
+        assert!(ed.take_changes().is_empty());
     }
 }

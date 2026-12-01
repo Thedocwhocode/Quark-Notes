@@ -104,5 +104,10 @@
   "tools_no_tasks": "A nota não pede nenhuma ação, então não há tarefas para listar.",
   "tools_failed": "O modelo não escreveu um rascunho que desse para usar. Tente de novo.",
   "tools_request_missing": "Escreva o que o trecho deve dizer.",
-  "tools_request_too_long": "O pedido é longo demais: use no máximo {{max}} caracteres."
+  "tools_request_too_long": "O pedido é longo demais: use no máximo {{max}} caracteres.",
+  "model_busy_arranging": "O modelo está organizando o quadro. Espere terminar ou pare o pedido.",
+  "board_too_many_shapes": "Formas demais para organizar de uma vez. Selecione até 40 formas e tente de novo.",
+  "board_request_too_long": "O pedido é longo demais. Use até 500 caracteres.",
+  "board_nothing": "Escreva o que fazer com as formas, por exemplo: ligue a coleta à análise.",
+  "board_failed": "O modelo não conseguiu transformar o pedido em ações válidas. Tente de novo com outras palavras."
 }

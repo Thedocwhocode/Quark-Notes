@@ -112,7 +112,7 @@ use, the notice reminds you to choose and download the model in Ask your notes.
 | Area | What already works |
 |---|---|
 | **Writing** | Quarkdown with live preview, button-driven editor (no syntax to memorize), catalog of 88 engine functions, folders, pinned notes, search, trash and a clean summary of each note in the list. |
-| **Infinite canvas** | Shapes, arrows and text in Rust/WASM; undo and redo that respect changes coming from other devices; diagrams that become editable shapes, sketched from a note by the local model or pasted as Mermaid. |
+| **Infinite canvas** | Shapes, arrows and text in Rust/WASM; undo and redo that respect changes coming from other devices; diagrams that become editable shapes, sketched from a note by the local model or pasted as Mermaid; and a request in words that the local model turns into actions (connect, align, space out, add shapes) the board checks before they land. |
 | **Local AI** | Optional and entirely on this computer: questions to your notes answered with citations that open the source note, note translation that keeps the formatting, and the editor's Assistant, which summarizes the note, lists its tasks and writes passages on request (llama.cpp with Qwen3), plus dictation and audio transcription with Whisper. Models are downloaded once and checked by SHA-256. |
 | **Security** | SQLCipher vault, key hierarchy with Argon2id and HKDF, BIP39 recovery phrase, passwords wiped from memory (`zeroize`). |
 | **Sync** | Optional, over WebSocket, with devices linked by phrase, device list and revocation, and history pruning. |
@@ -222,6 +222,17 @@ Left for a future version, on purpose:
 A short record of what was fixed or adjusted after each version, for
 anyone who needs to know what changed without reading the pull requests. Every fix has a
 test that fails without it.
+
+### v0.7.2: arrange the board with a request
+
+**Adjustments**
+
+- Phase 7 of the plan, third part: the **Arrange** button (the mosaic icon on the infinite board toolbar) takes a request in words, such as "connect collection to analysis and align everything left", and the same Qwen3 model as **Ask your notes**, on this computer, turns it into actions: connect two shapes with an arrow (with or without a label), align shapes on an edge or a center, space them evenly, and add boxes, ellipses or diamonds.
+- The request covers the shapes you picked or, with nothing picked, all of them; the window says which. Arrows, lines, freehand strokes and locked shapes are left out, and a box with its label counts as one shape.
+- The model does not touch the board. It sees only a numbered list of the shapes (the kind and the words of each) and writes a few lines of actions; the board itself checks every line against that list before anything changes. If a line does not work, the app asks once more with the reason; if the second answer does not work either, the window says so, with the line number, and nothing changes.
+- It all lands in one step: one Ctrl+Z takes every action back, and the change stays in the history and syncs encrypted like any edit. Arrows are drawn last, onto the shapes in their new places. If a listed shape is deleted or locked while the model thinks (say, by someone else's edit), nothing is applied and the window asks you to try again.
+- The model still does one thing at a time, and **Stop** ends the request; whatever arrives after Stop is dropped.
+- The local review before sending fixed two points: three window phrases had names the translation library would read as plurals; and a selection of only arrows showed "covers the 0 picked shapes" instead of saying that nothing there can be arranged.
 
 ### v0.7.1: a writing assistant in the editor
 

@@ -7,6 +7,22 @@ Este arquivo é o índice. O detalhe de cada correção, em linguagem simples e 
 motivo, fica na seção [Bugs e ajustes das versões](README.md#bugs-e-ajustes-das-versões)
 do README.
 
+## [v0.7.2] - 2026-12-01
+
+### Adicionado
+
+- Fase 7 do plano, parte C. `qn-canvas::actions` (`parse`, `Action`, `Problem` com `code()`/`line()`): uma linguagem curta de ações soltas para o quadro, uma por linha, sobre uma lista numerada de formas. `connect A B ["rótulo"]` (também com `->`, `→` ou `to`), `align left|center|right|top|middle|bottom A B…` (duas formas ou mais), `distribute horizontal|vertical A B C…` (três ou mais) e `add box|ellipse|diamond "rótulo"` (a forma nova ganha o próximo número, que só as linhas seguintes podem citar). Marcas de lista e aspas curvas são aceitas. Limites: 4 000 caracteres, 20 ações, 40 formas, rótulos de até 120 caracteres. Uma linha que não é ação, um número fora da lista, uma seta de uma forma para ela mesma e um alinhamento com formas de menos são recusados com o número da linha.
+- `Editor::shapes` e `Editor::apply_actions` (e `CanvasApp.shapes`/`apply_actions` no wasm): a lista sai em ordem de leitura (de cima para baixo, depois da esquerda para a direita), com as formas selecionadas ou, sem seleção, todas; um grupo conta uma vez (caixa e rótulo são uma forma) e setas, linhas, traços livres e formas travadas ficam de fora. As ações entram numa transação só do histórico: primeiro as formas novas (numa coluna à direita das formas listadas, ou no centro da vista com o quadro vazio), depois alinhar e espaçar na ordem escrita, por último as setas, que ligam as formas onde elas terminaram. Nada muda se uma linha é recusada, se há um arrasto ou um texto sendo editado (`actions_busy`), ou se uma forma da lista sumiu, foi travada ou entrou em outro grupo enquanto o modelo pensava (`actions_gone`).
+- `qn-ask::board` (`arrange`, `prompt`, `extract`, `Arranging`): o modelo local recebe só a lista numerada (o tipo de cada forma e as palavras nela, até 60 caracteres por forma) e o pedido da pessoa (até 500 caracteres), na última linha, e devolve as ações. `extract` tira `<think>`, pega o primeiro bloco cercado ou corta a prosa antes e depois das linhas de ação. O leitor do quadro confere; uma resposta recusada volta uma vez com o motivo; a segunda recusa vira `Failed`. Resposta limitada a 512 tokens e 4 000 bytes.
+- `Backend::board_arrange(_as)` e o comando `board_arrange(shapes, request, job)`: divide o modelo com a pergunta, a tradução, o diagrama e o assistente (`Job::Arranging`, código `model_busy_arranging`), recusa formas demais (`board_too_many_shapes`), pedido longo (`board_request_too_long`) e pedido sem palavras (`board_nothing`) antes de carregar o modelo, devolve só as ações (`BoardOutcome`) e não grava nada; é o quadro que as aplica, pelo próprio histórico. `board_failed` quando as duas respostas são recusadas. Marcado pela janela, como os outros trabalhos do modelo.
+- `ArrangeDialog` (botão **Organizar** na barra do quadro, ícone `auto_awesome_mosaic`): diz a que formas o pedido vale, pede as ações ao modelo, toma a lista de novo na hora de pedir (os números da resposta apontam para essa lista) e as aplica nas mesmas formas, na mesma ordem. Espaço de frases `arrange` e frases novas em `canvas` e `errors` nos quatro idiomas, `api.boardArrange`.
+- Testes: `tests/board.rs` (ações conferidas sem gravar nada, duas recusas, recusas antes do modelo, ocupado nos dois sentidos, Parar), testes de `actions.rs`, `editor.rs` e `board.rs`, `ArrangeDialog.test.tsx` e o caminho inteiro em `CanvasEditor.test.tsx`.
+
+### Corrigido (revisão local antes do envio)
+
+- As chaves de frase `too_many`, `actions_too_many` e `actions_too_few` terminavam como formas de plural (`_many`, `_few`) e o i18next as leria como plural; viraram `too_many_shapes`, `actions_too_many_lines` e `actions_too_few_shapes`, e a janela traduz os dois códigos do núcleo para elas.
+- A janela lê se há seleção do próprio quadro na hora de listar, não do último desenho da tela; e quando a seleção só tem setas, linhas ou formas travadas, diz que nada do que está selecionado pode ser organizado, em vez de "vale para as 0 formas selecionadas".
+
 ## [v0.7.1] - 2026-12-01
 
 ### Adicionado

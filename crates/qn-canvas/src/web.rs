@@ -285,6 +285,30 @@ impl CanvasApp {
         })
     }
 
+    /// The shapes loose actions may name, as JSON `[{id, kind, label}]`:
+    /// the ones picked, or every shape when none is.
+    pub fn shapes(&self) -> String {
+        serde_json::to_string(&self.ed.shapes()).unwrap_or_else(|_| "[]".into())
+    }
+
+    /// Carries out loose actions on the shapes `ids` (a JSON array, in the
+    /// order they were numbered), as one undo step. Returns how many
+    /// actions were carried out; on a bad line or an out-of-date list,
+    /// throws JSON `{"code": "...", "line": n|null}` and changes nothing.
+    pub fn apply_actions(&mut self, src: &str, ids: &str) -> Result<u32, JsValue> {
+        let fail = |p: crate::actions::Problem| {
+            JsValue::from_str(
+                &serde_json::json!({ "code": p.code(), "line": p.line() }).to_string(),
+            )
+        };
+        let ids: Vec<String> =
+            serde_json::from_str(ids).map_err(|_| fail(crate::actions::Problem::Gone))?;
+        self.ed
+            .apply_actions(src, &ids)
+            .map(|n| n as u32)
+            .map_err(fail)
+    }
+
     /// Whole scene as JSON, for export.
     pub fn elements(&self) -> String {
         serde_json::to_string(self.ed.elements()).unwrap_or_else(|_| "[]".into())

@@ -390,8 +390,15 @@ lista de tarefas e escreve um trecho a pedido, com o mesmo Qwen3 local. O núcle
 rascunho antes de mostrá-lo (tarefas só como linhas `- [ ]`, sem repetidas; blocos abertos
 fechados; uma nova tentativa com o motivo), e nada muda até a pessoa escolher: inserir na
 nota, como uma edição comum do editor que segue pelo Loro e sai com um Ctrl+Z, ou criar uma
-nota nova na mesma pasta, que nomeia a original. Faltam as ações soltas no quadro
-(conectar, alinhar) e a nuvem com a chave do usuário.
+nota nova na mesma pasta, que nomeia a original.
+
+**Andamento (v0.7.2):** o botão **Organizar** do quadro recebe um pedido em palavras
+("ligue a coleta à análise e alinhe tudo à esquerda") e o Qwen3 local o transforma em ações
+soltas: conectar, alinhar, espaçar e acrescentar formas. O modelo vê só uma lista numerada
+das formas; o núcleo confere cada linha contra essa lista antes de aplicar, recusa o que
+não entende com o número da linha (com uma nova tentativa que leva o motivo), e tudo entra
+numa transação só, pelo Loro: um Ctrl+Z desfaz e a mudança sincroniza cifrada. Falta a
+nuvem com a chave do usuário.
 
 ## Fase 8 · Portão de abertura
 

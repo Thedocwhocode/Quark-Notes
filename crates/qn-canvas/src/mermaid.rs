@@ -903,7 +903,7 @@ pub fn layout(
     out
 }
 
-fn text_element(
+pub(crate) fn text_element(
     text: &str,
     style: &Style,
     size: f64,
@@ -923,7 +923,7 @@ fn text_element(
 }
 
 /// The outline around a label of `w` by `h`.
-fn box_size(shape: Shape, w: f64, h: f64) -> Pt {
+pub(crate) fn box_size(shape: Shape, w: f64, h: f64) -> Pt {
     let (w, h) = (w + 2.0 * PAD_X, h + 2.0 * PAD_Y);
     match shape {
         Shape::Box => pt(w.max(MIN_W), h.max(MIN_H)),
@@ -1158,7 +1158,7 @@ fn place(dir: Direction, layers: &[Vec<usize>], sizes: &[Pt]) -> (Vec<Pt>, Frame
 }
 
 /// Where the line from the centre toward `toward` leaves the outline.
-fn boundary(shape: Shape, c: Pt, size: Pt, toward: Pt) -> Pt {
+pub(crate) fn boundary(shape: Shape, c: Pt, size: Pt, toward: Pt) -> Pt {
     let d = toward - c;
     if d.len() < 1e-9 {
         return c;
@@ -1296,7 +1296,7 @@ impl Router<'_> {
     }
 }
 
-fn arrow_element(points: &[Pt], e: &Edge, style: &Style, ids: &mut Ids<'_>) -> Element {
+pub(crate) fn arrow_element(points: &[Pt], e: &Edge, style: &Style, ids: &mut Ids<'_>) -> Element {
     let (id, seed) = ids();
     let origin = points[0];
     let mut arrow = Element::new(id, Kind::Arrow, origin, style, seed);
@@ -1323,7 +1323,7 @@ fn arrow_element(points: &[Pt], e: &Edge, style: &Style, ids: &mut Ids<'_>) -> E
 
 /// Where an arrow's label goes: halfway along its longest stretch, which
 /// for a routed arrow is the lane beside the boxes, never inside one.
-fn arrow_mid(a: &Element) -> Pt {
+pub(crate) fn arrow_mid(a: &Element) -> Pt {
     let pts = a.world_points();
     pts.windows(2)
         .max_by(|x, y| (x[1] - x[0]).len().total_cmp(&(y[1] - y[0]).len()))

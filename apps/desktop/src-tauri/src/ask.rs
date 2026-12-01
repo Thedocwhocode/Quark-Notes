@@ -75,6 +75,7 @@ enum Job {
     Translating,
     Drawing,
     Writing,
+    Arranging,
 }
 
 impl Job {
@@ -84,6 +85,7 @@ impl Job {
             Job::Translating => Msg::new("model_busy_translating"),
             Job::Drawing => Msg::new("model_busy_drawing"),
             Job::Writing => Msg::new("model_busy_writing"),
+            Job::Arranging => Msg::new("model_busy_arranging"),
             Job::Answering if other == Job::Answering => Msg::new("question_busy"),
             Job::Answering => Msg::new("model_busy_answering"),
         }
@@ -1468,6 +1470,121 @@ impl Backend {
         match drawing.map_err(ask_error)? {
             qn_ask::diagram::Drawing::Done { mermaid, cut } => Ok(DiagramOutcome { mermaid, cut }),
             qn_ask::diagram::Drawing::Failed { .. } => Err(Msg::new("diagram_failed")),
+        }
+    }
+}
+
+/// A shape on the board as the window lists it for "Organizar": what it
+/// is and the words in it. Ids stay in the window, which maps the model's
+/// numbers back to them.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct BoardShape {
+    pub kind: String,
+    pub label: String,
+}
+
+/// What the window gets back when the board is arranged: actions the
+/// canvas reader has already accepted for that list, which the window
+/// carries out through the drawing's own history (so Ctrl+Z takes them
+/// back). Nothing is written to the vault here.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct BoardOutcome {
+    pub actions: String,
+}
+
+impl Backend {
+    /// "Organizar o quadro": `request` carried out on `shapes` by the local
+    /// model as loose actions (connect, align, distribute, add), checked by
+    /// the same reader the canvas uses. Shares the model with questions,
+    /// translations, diagrams and the text tools, one at a time;
+    /// [`Backend::ask_cancel`] stops it.
+    pub fn board_arrange(
+        self: &Arc<Self>,
+        shapes: &[BoardShape],
+        request: &str,
+    ) -> CmdResult<BoardOutcome> {
+        self.board_arrange_as(shapes, request, None)
+    }
+
+    /// [`Backend::board_arrange`], tagged by the window, which
+    /// [`Backend::ask_cancel_job`] then stops while it holds the model.
+    pub fn board_arrange_as(
+        self: &Arc<Self>,
+        shapes: &[BoardShape],
+        request: &str,
+        tag: Option<u64>,
+    ) -> CmdResult<BoardOutcome> {
+        // Known without the model: nothing is loaded for these.
+        if shapes.len() > qn_canvas::actions::MAX_SHAPES {
+            return Err(Msg::new("board_too_many_shapes"));
+        }
+        if request.chars().count() > qn_ask::board::REQUEST_CHARS {
+            return Err(Msg::new("board_request_too_long"));
+        }
+        if !qn_ask::board::askable(request) {
+            return Err(Msg::new("board_nothing"));
+        }
+        let (cancelled, session) = {
+            let guard = self.lock_ws();
+            if guard.is_none() {
+                return Err(crate::backend::locked());
+            }
+            let mut st = self.ask_state();
+            if st.stopped_before_start(tag) {
+                return Err(Msg::new("question_cancelled"));
+            }
+            if st.asking.is_some() {
+                return Err(st.work.busy(Job::Arranging));
+            }
+            let flag = Arc::new(AtomicBool::new(false));
+            st.asking = Some(Arc::clone(&flag));
+            st.work = Job::Arranging;
+            st.tag = tag;
+            (flag, st.session)
+        };
+        let result = self.arrange_in(shapes, request, &cancelled, session);
+        let mut st = self.ask_state();
+        st.asking = None;
+        st.work = Job::Answering;
+        st.tag = None;
+        st.last_used = Some(Instant::now());
+        result
+    }
+
+    fn arrange_in(
+        self: &Arc<Self>,
+        shapes: &[BoardShape],
+        request: &str,
+        cancelled: &AtomicBool,
+        session: u64,
+    ) -> CmdResult<BoardOutcome> {
+        let keep_going = || !cancelled.load(Ordering::Relaxed);
+        let llm = self.engine(&keep_going, session, false)?;
+        let listed: Vec<qn_ask::board::Listed> = shapes
+            .iter()
+            .map(|s| qn_ask::board::Listed {
+                kind: s.kind.clone(),
+                label: s.label.clone(),
+            })
+            .collect();
+        let known = listed.len();
+        let check = |src: &str| {
+            qn_canvas::actions::parse(src, known)
+                .map(|_| ())
+                .map_err(|p| p.to_string())
+        };
+        let arranging = qn_ask::board::arrange(llm.as_ref(), &listed, request, &check, &keep_going);
+        if self.ask_state().session != session {
+            return Err(Msg::new("vault_was_locked"));
+        }
+        // A stop pressed as the reply came in still counts: nothing is
+        // handed to the board.
+        if cancelled.load(Ordering::Relaxed) {
+            return Err(ask_error(AskError::Cancelled));
+        }
+        match arranging.map_err(ask_error)? {
+            qn_ask::board::Arranging::Done { actions } => Ok(BoardOutcome { actions }),
+            qn_ask::board::Arranging::Failed { .. } => Err(Msg::new("board_failed")),
         }
     }
 }
