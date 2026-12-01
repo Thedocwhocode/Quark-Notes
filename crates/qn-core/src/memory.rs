@@ -665,6 +665,11 @@ mod tests {
         assert!(ws.start_chat_with(&pair).is_err());
         assert!(ws.chats().unwrap().is_empty());
         assert!(ws.store().notes_of_kind(Kind::Chat).unwrap().is_empty());
+        // Nor can the manifest be read again after that failure.
+        ws.fail_manifest_reload = true;
+        assert!(ws.start_chat_with(&pair).is_err());
+        assert!(ws.chats().unwrap().is_empty());
+        assert!(ws.store().notes_of_kind(Kind::Chat).unwrap().is_empty());
         ws.store()
             .run_sql_for_tests("DROP TRIGGER fail_manifest")
             .unwrap();
