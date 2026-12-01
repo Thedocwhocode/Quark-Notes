@@ -64,6 +64,17 @@ impl qn_ask::Llm for Replies {
         let _ = sink(reply);
         Ok(())
     }
+
+    fn complete_long(
+        &self,
+        _max_tokens: u64,
+        system: &str,
+        user: &str,
+        sink: &mut dyn FnMut(&str) -> std::ops::ControlFlow<()>,
+        keep_going: &dyn Fn() -> bool,
+    ) -> qn_ask::Result<()> {
+        self.complete(system, user, sink, keep_going)
+    }
 }
 
 #[test]
@@ -127,6 +138,17 @@ impl qn_ask::Llm for Waits {
             return Err(qn_ask::AskError::Cancelled);
         }
         Ok(())
+    }
+
+    fn complete_long(
+        &self,
+        _max_tokens: u64,
+        system: &str,
+        user: &str,
+        sink: &mut dyn FnMut(&str) -> std::ops::ControlFlow<()>,
+        keep_going: &dyn Fn() -> bool,
+    ) -> qn_ask::Result<()> {
+        self.complete(system, user, sink, keep_going)
     }
 }
 
@@ -244,4 +266,11 @@ fn a_stop_pressed_before_the_diagram_got_the_model_still_stops_it() {
     assert_eq!(b.note_diagram_as(&n.id, Some(6)).unwrap().mermaid, FLOW);
     b.ask_cancel_job(41);
     assert_eq!(b.note_diagram_as(&n.id, Some(42)).unwrap().mermaid, FLOW);
+    // That other job passing did not throw the stop away: job 41, coming
+    // in after it, is still stopped, and only then is the stop used up.
+    assert_eq!(
+        b.note_diagram_as(&n.id, Some(41)).unwrap_err().code,
+        "question_cancelled"
+    );
+    assert_eq!(b.note_diagram_as(&n.id, Some(41)).unwrap().mermaid, FLOW);
 }

@@ -138,8 +138,28 @@ describe("diagram dialog", () => {
     expect(insert).toHaveBeenCalledWith(FLOW);
   });
 
-  it("names a busy board in the window's words", () => {
+  it("names a busy board and an unclosed subgraph in the window's words", () => {
     expect(problemText(t, "diagram_busy", null)).toMatch(/ocupado/);
+    expect(problemText(t, "diagram_unclosed", 2)).toMatch(/^Linha 2: .*end/);
+  });
+
+  it("keeps the cut-note notice when a turned-down sketch is placed on a second try", async () => {
+    const noteDiagram = vi.fn((): Promise<DiagramOutcome> => Promise.resolve({ mermaid: FLOW, cut: true }));
+    let busy = true;
+    const { onDone } = show(noteDiagram, () =>
+      busy ? { ok: false, code: "diagram_busy", line: null } : { ok: true, count: 3 },
+    );
+    fireEvent.click(await drawButton());
+    expect(await screen.findByShadowText(/ocupado/)).toBeTruthy();
+    busy = false;
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Inserir" }));
+    expect(onDone).toHaveBeenCalledWith(3, true);
+    // Text pasted in fresh, after the field was emptied, says nothing of a note.
+    const field = screen.getByShadowLabelText("Texto Mermaid");
+    fireEvent.input(field, { target: { value: "" } });
+    fireEvent.input(field, { target: { value: FLOW } });
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Inserir" }));
+    expect(onDone).toHaveBeenLastCalledWith(3, false);
   });
 
   it("stops a sketch when it leaves the screen, and puts nothing on the board after", async () => {

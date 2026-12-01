@@ -102,6 +102,11 @@ pub enum Problem {
     /// The board is in the middle of something (a drag, a text being
     /// typed), so nothing was added. The text is fine; try again.
     Busy,
+    /// A `subgraph` that is never closed with `end`, and the line that
+    /// opened it: a reply cut off midway, most likely.
+    Unclosed {
+        line: usize,
+    },
 }
 
 impl Problem {
@@ -116,13 +121,16 @@ impl Problem {
             Problem::TooManyEdges => "diagram_too_many_edges",
             Problem::LabelTooLong { .. } => "diagram_label_too_long",
             Problem::Busy => "diagram_busy",
+            Problem::Unclosed { .. } => "diagram_unclosed",
         }
     }
 
     /// The line it is about, counted from 1, when there is one.
     pub fn line(&self) -> Option<usize> {
         match self {
-            Problem::Syntax { line, .. } | Problem::LabelTooLong { line } => Some(*line),
+            Problem::Syntax { line, .. }
+            | Problem::LabelTooLong { line }
+            | Problem::Unclosed { line } => Some(*line),
             _ => None,
         }
     }
@@ -133,7 +141,7 @@ impl fmt::Display for Problem {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Problem::Empty => write!(f, "it has no nodes"),
-            Problem::TooLong => write!(f, "it is longer than {MAX_INPUT} characters"),
+            Problem::TooLong => write!(f, "it is longer than {MAX_INPUT} bytes"),
             Problem::NotFlowchart(w) => {
                 write!(
                     f,
@@ -150,6 +158,9 @@ impl fmt::Display for Problem {
                 )
             }
             Problem::Busy => write!(f, "the board is busy"),
+            Problem::Unclosed { line } => {
+                write!(f, "the subgraph opened on line {line} has no `end`")
+            }
         }
     }
 }
@@ -202,12 +213,15 @@ pub fn parse(src: &str) -> Result<Diagram, Problem> {
     let mut p = Parser::default();
     let mut direction = Direction::Down;
     let mut header_seen = false;
-    let mut subgraphs = 0usize;
+    // Each open `subgraph`, by the line that opened it; and the names of
+    // all of them, which no arrow may point at (see below).
+    let mut open: Vec<usize> = Vec::new();
+    let mut groups: Vec<(String, usize)> = Vec::new();
     // Text copied from a page often comes in a ```mermaid fence, or with a
     // `---` block of settings on top. Both are passed over, and lines keep
     // their numbers.
     let mut before_first = true;
-    let mut fenced = false;
+    let mut fence: Option<(char, usize)> = None;
     let mut settings = false;
     for (n, raw) in src.lines().enumerate() {
         let line = n + 1;
@@ -219,14 +233,18 @@ pub fn parse(src: &str) -> Result<Diagram, Problem> {
         if trimmed.is_empty() || trimmed.starts_with("%%") {
             continue;
         }
-        if trimmed.starts_with("```") {
-            if before_first && !fenced {
-                fenced = true;
-                continue;
-            }
-            if fenced && trimmed == "```" {
-                break;
-            }
+        if before_first
+            && fence.is_none()
+            && let Some(f) = fence_open(trimmed)
+        {
+            fence = Some(f);
+            continue;
+        }
+        // Only the fence that matches the opening one ends the text: same
+        // mark, at least as long, nothing after it. A ``` line inside a
+        // ```` fence is still text, as in Markdown.
+        if fence.is_some_and(|f| fence_closes(trimmed, f)) {
+            break;
         }
         if before_first && trimmed == "---" {
             settings = true;
@@ -248,21 +266,48 @@ pub fn parse(src: &str) -> Result<Diagram, Problem> {
             }
             let word = first.trim_end_matches(':');
             if word == "subgraph" {
-                subgraphs += 1;
+                open.push(line);
+                if let Some(id) = subgraph_id(&stmt[first.len()..]) {
+                    groups.push((id.to_owned(), line));
+                }
                 continue;
             }
             if word == "end" {
                 // One `end` too many closes nothing: a mistake, not a box.
-                if subgraphs == 0 {
+                if open.pop().is_none() {
                     return Err(syntax(line, stmt));
                 }
-                subgraphs -= 1;
                 continue;
             }
             if IGNORED.contains(&word) {
                 continue;
             }
             p.statement(stmt, line)?;
+        }
+    }
+    // A subgraph still open at the end is a reply cut short, or a text
+    // copied in part: what is there is not the whole drawing.
+    if let Some(&line) = open.first() {
+        return Err(Problem::Unclosed { line });
+    }
+    // In Mermaid `S --> C` with `subgraph S` links the whole group. The
+    // board has no group to point at, and a lone box named S beside it
+    // would say something else, so the text is sent back instead.
+    for (id, _) in &groups {
+        if let Some(&k) = p.index.get(id) {
+            let line = p.seen[k].0;
+            return Err(Problem::Syntax {
+                line,
+                text: format!("{id} is a subgraph; link to the boxes inside it instead"),
+            });
+        }
+    }
+    // A box with no label of its own shows its id, and that text is held
+    // to the same limit as any label. Checked at the end, since a later
+    // definition may still give the box a short label.
+    for (node, &(_, label_line)) in p.nodes.iter().zip(&p.seen) {
+        if node.label.chars().count() > MAX_LABEL {
+            return Err(Problem::LabelTooLong { line: label_line });
         }
     }
     if p.nodes.is_empty() {
@@ -304,6 +349,36 @@ fn syntax(line: usize, stmt: &str) -> Problem {
     Problem::Syntax { line, text }
 }
 
+/// A line that opens a Markdown code fence: three or more ` or ~, then
+/// perhaps a word such as `mermaid`. The mark and how many of it.
+fn fence_open(line: &str) -> Option<(char, usize)> {
+    let mark = line.chars().next().filter(|c| matches!(c, '`' | '~'))?;
+    let n = line.chars().take_while(|&c| c == mark).count();
+    (n >= 3).then_some((mark, n))
+}
+
+/// Whether `line` closes a fence opened with `fence`: the same mark, at
+/// least as many of it, and nothing else.
+fn fence_closes(line: &str, (mark, n): (char, usize)) -> bool {
+    let t = line.trim();
+    t.chars().count() >= n && t.chars().all(|c| c == mark)
+}
+
+/// The name a `subgraph` line gives its group, when it gives one that an
+/// arrow could use: `subgraph S` or `subgraph S [Title]`. A title alone
+/// (`subgraph "Fase 1"`, `subgraph Fase um`) names no box anyone would
+/// write.
+fn subgraph_id(rest: &str) -> Option<&str> {
+    let rest = rest.trim_start();
+    let end = rest
+        .char_indices()
+        .find(|&(_, c)| !is_id_char(c))
+        .map_or(rest.len(), |(i, _)| i);
+    let (id, after) = rest.split_at(end);
+    let after = after.trim_start();
+    (!id.is_empty() && (after.is_empty() || after.starts_with('['))).then_some(id)
+}
+
 /// Splits a line at `;` outside labels and quotes.
 fn split_statements(line: &str) -> Vec<&str> {
     let mut out = Vec::new();
@@ -311,10 +386,15 @@ fn split_statements(line: &str) -> Vec<&str> {
     let mut quoted = false;
     let mut piped = false;
     let mut start = 0;
+    let mut prev = ' ';
     for (i, c) in line.char_indices() {
+        let after = std::mem::replace(&mut prev, c);
         match c {
             '"' => quoted = !quoted,
             '[' | '(' | '{' if !quoted => depth += 1,
+            // `A>flag; text]` opens with `>` right after the id. The `>`
+            // of an arrow (`-->`, `==>`) follows a dash or `=` instead.
+            '>' if !quoted && !piped && is_id_char(after) => depth += 1,
             // Never below zero: `A>flag]` closes a bracket it never opened.
             ']' | ')' | '}' if !quoted => depth = (depth - 1).max(0),
             // `-->|a; b|`: a label between bars keeps its semicolon.
@@ -335,6 +415,9 @@ struct Parser {
     nodes: Vec<Node>,
     edges: Vec<Edge>,
     index: HashMap<String, usize>,
+    /// For each box: the line it first appeared on, and the line its
+    /// label (or its id, standing in) came from.
+    seen: Vec<(usize, usize)>,
 }
 
 struct Link {
@@ -489,6 +572,7 @@ impl Parser {
                     label: id.clone(),
                     shape: Shape::Box,
                 });
+                self.seen.push((s.line, s.line));
                 self.index.insert(id, self.nodes.len() - 1);
                 self.nodes.len() - 1
             }
@@ -502,6 +586,7 @@ impl Parser {
                 label
             };
             self.nodes[at].shape = shape;
+            self.seen[at].1 = s.line;
         }
         Ok(at)
     }
@@ -763,6 +848,7 @@ pub fn layout(
         frame: &frame,
         straight: HashSet::new(),
         lanes: Vec::new(),
+        loops: HashMap::new(),
     };
     for e in &d.edges {
         let (gid, _) = ids();
@@ -1111,6 +1197,8 @@ struct Router<'a> {
     straight: HashSet<(usize, usize)>,
     /// For each lane beside the rows, the spans of rows it already carries.
     lanes: Vec<Vec<(usize, usize)>>,
+    /// How many loops each box already has on its side.
+    loops: HashMap<usize, usize>,
 }
 
 impl Router<'_> {
@@ -1127,12 +1215,21 @@ impl Router<'_> {
         let (cu, cv) = (self.centers[u], self.centers[v]);
         let (su, sv) = (self.sizes[u], self.sizes[v]);
         if u == v {
+            // A second loop on the same box goes around the first, wider
+            // and taller, like rings on a tree: none hides another, and
+            // each label sits on its own line.
+            let k = self.loops.entry(u).or_insert(0);
+            let (out, dy) = (
+                40.0 + 20.0 * *k as f64,
+                (su.y / 4.0 + 5.0 * *k as f64).min(su.y / 2.0 - 1.0),
+            );
+            *k += 1;
             let x = cu.x + su.x / 2.0;
             return vec![
-                pt(x + 4.0, cu.y - su.y / 4.0),
-                pt(x + 40.0, cu.y - su.y / 4.0),
-                pt(x + 40.0, cu.y + su.y / 4.0),
-                pt(x + 4.0, cu.y + su.y / 4.0),
+                pt(x + 4.0, cu.y - dy),
+                pt(x + out, cu.y - dy),
+                pt(x + out, cu.y + dy),
+                pt(x + 4.0, cu.y + dy),
             ];
         }
         let (ru, rv) = (self.rank[u], self.rank[v]);
@@ -1169,7 +1266,16 @@ impl Router<'_> {
             } else {
                 (au - hu, f.gap_before(ru), f.gap_after(rv), av + hv)
             };
-            let (g1, g2) = (g1 + nudge, g2 + nudge);
+            let (mut g1, mut g2) = (g1 + nudge, g2 + nudge);
+            // Next-row boxes already joined by a line: this second link
+            // leaves and comes back through the same band. Two crossings
+            // a little apart keep it from going out and back along one
+            // line, which would read as no arrow at all.
+            if (g1 - g2).abs() < 1e-6 {
+                let toward = if rv > ru { 1.0 } else { -1.0 };
+                g1 -= 8.0 * toward;
+                g2 += 8.0 * toward;
+            }
             vec![
                 (from, bu),
                 (g1, bu),
@@ -1504,6 +1610,17 @@ mod tests {
                 }
             }
         }
+        // No arrow goes back over its own track: a point it passes twice
+        // means a stretch walked out and back, which reads as no arrow.
+        for a in &arrows {
+            let pts = a.world_points();
+            for (i, p) in pts.iter().enumerate() {
+                assert!(
+                    pts[i + 1..].iter().all(|q| (*q - *p).len() > 1e-6),
+                    "{src:?}: an arrow passes {p:?} twice: {pts:?}"
+                );
+            }
+        }
         for (i, a) in arrows.iter().enumerate() {
             for b in &arrows[i + 1..] {
                 assert_ne!(
@@ -1544,6 +1661,12 @@ mod tests {
         readable("flowchart LR\nA --> B --> C\nC --> A\nB --> A");
         readable("flowchart BT\nA --> B --> C\nC -->|volta| A");
         readable("flowchart RL\nA --> B\nA --> B\nB --> A");
+        // The same link twice between next-row boxes, in each direction.
+        readable("flowchart TD\nA --> B\nA --> B");
+        readable("flowchart LR\nA --> B\nA --> B\nA --> B");
+        readable("flowchart BT\nA --> B\nA --> B");
+        // Two loops on one box, and their labels apart.
+        readable("flowchart TD\nA -->|um| A\nA -->|dois| A\nA --> B");
     }
 
     #[test]
@@ -1623,5 +1746,86 @@ mod tests {
         );
         let d = ok("flowchart TD\nA>flag] --> B[a;b]");
         assert_eq!(labels(&d), ["flag", "a;b"]);
+    }
+
+    #[test]
+    fn a_fence_ends_only_at_its_own_closing_line() {
+        let d = ok("````mermaid\nflowchart LR\nA --> B\n````");
+        assert_eq!(d.edges.len(), 1);
+        let d = ok("~~~mermaid\nflowchart TD\nA --> B\n~~~");
+        assert_eq!(labels(&d), ["A", "B"]);
+        // A ``` line inside a ```` fence is not its end: the drawing is not
+        // quietly cut to the boxes before it.
+        assert_eq!(
+            parse("````mermaid\nflowchart TD\nA --> B\n```\nC --> D\n````")
+                .unwrap_err()
+                .line(),
+            Some(4)
+        );
+    }
+
+    #[test]
+    fn a_subgraph_never_closed_is_refused_at_the_line_that_opened_it() {
+        assert_eq!(
+            parse("flowchart TD\nsubgraph S\nA --> B"),
+            Err(Problem::Unclosed { line: 2 })
+        );
+        assert_eq!(
+            parse("```mermaid\nflowchart TD\nA --> C\nsubgraph S\nA --> B\n```"),
+            Err(Problem::Unclosed { line: 4 })
+        );
+        assert_eq!(Problem::Unclosed { line: 2 }.code(), "diagram_unclosed");
+        assert_eq!(Problem::Unclosed { line: 2 }.line(), Some(2));
+        let d = ok("flowchart TD\nsubgraph S\nA --> B\nend\nB --> C");
+        assert_eq!(labels(&d), ["A", "B", "C"]);
+    }
+
+    #[test]
+    fn a_link_to_a_subgraph_is_refused_rather_than_drawn_to_a_lone_box() {
+        let e = parse("flowchart TD\nsubgraph S\nA --> B\nend\nS --> C").unwrap_err();
+        assert_eq!(e.line(), Some(5));
+        assert!(e.to_string().contains("subgraph"), "{e}");
+        // Named before the group is opened.
+        assert_eq!(
+            parse("flowchart TD\nC --> S\nsubgraph S [Etapa]\nA\nend")
+                .unwrap_err()
+                .line(),
+            Some(2)
+        );
+        // A title is not a name a box would use, and links inside a group
+        // are still read.
+        let d = ok("flowchart TD\nsubgraph Fase um\nFase --> B\nend");
+        assert_eq!(labels(&d), ["Fase", "B"]);
+        let d = ok("flowchart TD\nsubgraph \"Fase 1\"\nA --> B\nend");
+        assert_eq!(d.edges.len(), 1);
+    }
+
+    #[test]
+    fn a_flag_label_keeps_its_semicolon() {
+        let d = ok("flowchart TD\nA>sim; não] --> B");
+        assert_eq!(labels(&d), ["sim; não", "B"]);
+        // Arrows are not flags, and a semicolon after the flag still splits.
+        let d = ok("flowchart TD\nA-->B;B-->C");
+        assert_eq!(d.edges.len(), 2);
+        let d = ok("flowchart TD\nA>x] --> B; B ==> C");
+        assert_eq!(d.edges.len(), 2);
+    }
+
+    #[test]
+    fn a_label_taken_from_the_id_is_held_to_the_label_limit() {
+        let long = "a".repeat(MAX_LABEL + 1);
+        assert_eq!(
+            parse(&format!("flowchart TD\nX --> B\n{long} --> B")),
+            Err(Problem::LabelTooLong { line: 3 })
+        );
+        // An empty label leaves the id, and the line that gave it is named.
+        assert_eq!(
+            parse(&format!("flowchart TD\n{long}[curto] --> B\n{long}[\"\"]")),
+            Err(Problem::LabelTooLong { line: 3 })
+        );
+        // A long id with a short label of its own is fine, whenever the
+        // label comes.
+        let d = ok(&format!("flowchart TD\n{long} --> B\n{long}[curto]"));
+        assert_eq!(labels(&d), ["curto", "B"]);
     }
 }

@@ -53,6 +53,17 @@ impl Llm for Traced<'_> {
         ));
         out
     }
+
+    fn complete_long(
+        &self,
+        _max_tokens: u64,
+        system: &str,
+        user: &str,
+        sink: &mut dyn FnMut(&str) -> ControlFlow<()>,
+        keep_going: &dyn Fn() -> bool,
+    ) -> Result<()> {
+        self.complete(system, user, sink, keep_going)
+    }
 }
 
 const NOTE: &str = "# Pressão arterial\n\

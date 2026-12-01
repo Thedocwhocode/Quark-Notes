@@ -27,6 +27,7 @@ export function problemText(t: I18n["t"], code: string, line: number | null): st
     "diagram_too_many_edges",
     "diagram_label_too_long",
     "diagram_busy",
+    "diagram_unclosed",
   ];
   const what = known.includes(code) ? t(`diagram:${code}`) : t("diagram:diagram_unknown");
   return line == null ? what : t("diagram:at_line", { line, what });
@@ -68,6 +69,11 @@ export function DiagramDialog({
   // Set by "Parar": whatever the sketch brings back after that is dropped,
   // even if it was already on its way, so nothing lands after a stop.
   const stopped = useRef(false);
+  // The model's text, handed to the paste field when the board could not
+  // take it, came from a note it read only the start of: the notice goes
+  // with it while the field holds that text or a fix of it, and is dropped
+  // once the field is emptied for something else.
+  const cut = useRef(false);
   const stop = () => {
     stopped.current = true;
     void api.askCancel(job.current).catch(() => undefined);
@@ -147,6 +153,7 @@ export function DiagramDialog({
       if (!current() || stopped.current) return;
       if (!place(out.mermaid, out.cut)) {
         // Shown as text, so it can be fixed by hand and tried again.
+        cut.current = out.cut;
         setSource(out.mermaid);
         setMode("paste");
       }
@@ -164,7 +171,7 @@ export function DiagramDialog({
 
   const insert = () => {
     setError(null);
-    place(source, false);
+    if (place(source, cut.current)) cut.current = false;
   };
 
   return (
@@ -246,7 +253,10 @@ export function DiagramDialog({
           <TextField
             label={t("diagram:mermaid")}
             value={source}
-            onValue={setSource}
+            onValue={(v) => {
+              if (!v.trim()) cut.current = false;
+              setSource(v);
+            }}
             multiline
             rows={8}
             mono

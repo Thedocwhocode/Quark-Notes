@@ -27,6 +27,11 @@ pub trait Llm: Send + Sync {
     /// needs, up to about `max_tokens` tokens: a diagram is a few dozen
     /// short lines, and cut short it is no diagram at all. A model with
     /// no such limit of its own ignores it.
+    ///
+    /// No default on purpose: a wrapper that forwarded only `complete`
+    /// once dropped the budget without a word, like a relay runner who
+    /// passes on the baton but not the message. Every `Llm` now says
+    /// what it does with the budget.
     fn complete_long(
         &self,
         max_tokens: u64,
@@ -34,10 +39,7 @@ pub trait Llm: Send + Sync {
         user: &str,
         sink: &mut dyn FnMut(&str) -> ControlFlow<()>,
         keep_going: &dyn Fn() -> bool,
-    ) -> Result<()> {
-        let _ = max_tokens;
-        self.complete(system, user, sink, keep_going)
-    }
+    ) -> Result<()>;
 }
 
 /// A scripted model for tests: always answers `reply`, in small pieces.
@@ -84,6 +86,17 @@ impl Llm for ScriptedLlm {
             return Err(crate::AskError::Cancelled);
         }
         Ok(())
+    }
+
+    fn complete_long(
+        &self,
+        _max_tokens: u64,
+        system: &str,
+        user: &str,
+        sink: &mut dyn FnMut(&str) -> ControlFlow<()>,
+        keep_going: &dyn Fn() -> bool,
+    ) -> Result<()> {
+        self.complete(system, user, sink, keep_going)
     }
 }
 
@@ -453,24 +466,42 @@ mod tests {
             let (mut c, _) = l.accept().unwrap();
             c.set_read_timeout(Some(std::time::Duration::from_secs(5)))
                 .unwrap();
+            // Reads the whole request by its own framing: the head up to
+            // the blank line, then exactly Content-Length bytes of body. A
+            // read that happens to end mid-body is no reason to stop.
             let mut got = Vec::new();
             let mut buf = vec![0u8; 64 * 1024];
-            // Head and body may come in separate reads.
-            while !String::from_utf8_lossy(&got).contains("max_tokens") {
-                match c.read(&mut buf) {
-                    Ok(0) | Err(_) => break,
-                    Ok(n) => got.extend_from_slice(&buf[..n]),
+            let head_end = loop {
+                if let Some(i) = got.windows(4).position(|w| w == b"\r\n\r\n") {
+                    break i + 4;
                 }
+                let n = c.read(&mut buf).unwrap();
+                assert!(n > 0, "connection closed before the head ended");
+                got.extend_from_slice(&buf[..n]);
+            };
+            let head = String::from_utf8_lossy(&got[..head_end]).to_ascii_lowercase();
+            let len: usize = head
+                .lines()
+                .find_map(|l| l.strip_prefix("content-length:"))
+                .expect("the request says how long its body is")
+                .trim()
+                .parse()
+                .unwrap();
+            while got.len() < head_end + len {
+                let n = c.read(&mut buf).unwrap();
+                assert!(n > 0, "connection closed before the body ended");
+                got.extend_from_slice(&buf[..n]);
             }
             let _ = c.write_all(b"HTTP/1.1 500 X\r\nContent-Length: 0\r\n\r\n");
-            String::from_utf8_lossy(&got).into_owned()
+            got[head_end..head_end + len].to_vec()
         });
         let check = crate::sidecar::PeerCheck::only(std::process::id());
         let llm = super::RigLlm::connect(&sock, "senha", check).unwrap();
         let _ = llm.complete_long(1024, "s", "u", &mut |_| ControlFlow::Continue(()), &|| true);
-        let req = heard.join().unwrap();
-        let compact: String = req.chars().filter(|c| !c.is_whitespace()).collect();
-        assert!(compact.contains("\"max_tokens\":1024"), "{req}");
+        let body = heard.join().unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        // The number itself: a text search for 1024 would also pass 10240.
+        assert_eq!(json["max_tokens"].as_u64(), Some(1024), "{json}");
     }
 
     /// Stop ends the connection at once: the server, in the middle of an

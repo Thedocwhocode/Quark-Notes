@@ -18,9 +18,9 @@ use crate::{Llm, Result};
 /// keeps a small model on the subject; the window says when the note was
 /// cut.
 pub const NOTE_CHARS: usize = 6000;
-/// The longest reply kept: well past what a dozen nodes need, so a reply
+/// The longest reply kept, in bytes: well past what a dozen nodes need, so a reply
 /// that runs on is cut instead of growing without end.
-const REPLY_CHARS: usize = 8000;
+const REPLY_BYTES: usize = 8000;
 /// Room the model gets for its reply, in tokens: twice an answer's, since
 /// a flowchart cut off midway is rejected whole, and labels in some
 /// scripts take several tokens a character.
@@ -99,15 +99,29 @@ pub fn extract(reply: &str) -> String {
             None => text.truncate(start),
         }
     }
-    if let Some(open) = text.find("```") {
-        let after = &text[open + 3..];
-        // The rest of the opening line names the language ("mermaid").
-        let body_start = after.find('\n').map_or(after.len(), |i| i + 1);
-        let body = &after[body_start..];
-        let body = body.find("```").map_or(body, |end| &body[..end]);
-        return body.trim().to_owned();
-    }
     let lines: Vec<&str> = text.lines().collect();
+    // A fence opens on a line of its own (the rest of it names the
+    // language, "mermaid") and closes only on a line that is the same mark
+    // again, at least as long, and nothing else: three backticks inside a
+    // label are part of the label, as in Markdown.
+    let open = lines.iter().enumerate().find_map(|(i, l)| {
+        let t = l.trim_start();
+        let mark = t.chars().next().filter(|c| matches!(c, '`' | '~'))?;
+        let n = t.chars().take_while(|&c| c == mark).count();
+        (n >= 3).then_some((i, mark, n))
+    });
+    if let Some((at, mark, n)) = open {
+        let closes = |l: &&str| {
+            let t = l.trim();
+            t.chars().count() >= n && t.chars().all(|c| c == mark)
+        };
+        let body: Vec<&str> = lines[at + 1..]
+            .iter()
+            .take_while(|l| !closes(l))
+            .copied()
+            .collect();
+        return body.join("\n").trim().to_owned();
+    }
     let first = lines.iter().position(|l| {
         let l = l.trim_start().to_ascii_lowercase();
         l.starts_with("flowchart") || l.starts_with("graph")
@@ -156,7 +170,7 @@ fn ask(llm: &dyn Llm, user: &str, keep_going: &dyn Fn() -> bool) -> Result<Strin
         user,
         &mut |piece| {
             reply.push_str(piece);
-            if reply.len() > REPLY_CHARS {
+            if reply.len() > REPLY_BYTES {
                 full = true;
                 ControlFlow::Break(())
             } else {
@@ -249,6 +263,15 @@ mod tests {
     }
 
     #[test]
+    fn backticks_inside_a_label_do_not_end_the_block() {
+        let chart = "flowchart TD\nA[\"Use ``` aqui\"] --> B[Feito]";
+        assert_eq!(extract(&format!("```mermaid\n{chart}\n```")), chart);
+        // A longer fence, or tildes, close only on their own mark.
+        assert_eq!(extract(&format!("````mermaid\n{chart}\n````")), chart);
+        assert_eq!(extract(&format!("~~~mermaid\n{GOOD}\n~~~\nFim.")), GOOD);
+    }
+
+    #[test]
     fn an_unfenced_reply_starts_at_its_flowchart_line() {
         let reply = format!("Claro! Segue o diagrama.\n{GOOD}\n");
         assert_eq!(extract(&reply), GOOD);
@@ -321,7 +344,7 @@ mod tests {
         let Drawing::Done { mermaid, .. } = got else {
             panic!("a cut reply that still reads is used")
         };
-        assert!(mermaid.len() <= REPLY_CHARS + 8);
+        assert!(mermaid.len() <= REPLY_BYTES + 8);
     }
 
     #[test]

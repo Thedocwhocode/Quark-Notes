@@ -27,5 +27,6 @@
   "diagram_too_many_edges": "setas demais para um diagrama legível.",
   "diagram_label_too_long": "o texto de uma caixa ou seta é longo demais.",
   "diagram_busy": "o quadro está ocupado com outra edição; termine-a e tente de novo.",
+  "diagram_unclosed": "um subgrafo foi aberto aqui e não tem `end`.",
   "diagram_unknown": "não foi possível ler este diagrama."
 }

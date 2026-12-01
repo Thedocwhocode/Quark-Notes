@@ -259,12 +259,20 @@ fn merge_passages(first: Vec<Passage>, second: Vec<Passage>, max: usize) -> Vec<
 const EARLY_STOP: Duration = Duration::from_secs(5);
 
 impl AskState {
-    /// Whether the window stopped the job `tag` before it got here. Any
-    /// stop kept is used up by the next translation or diagram that comes
-    /// in, its own or not.
+    /// Whether the window stopped the job `tag` before it got here. A
+    /// stop is used up by its own job; another job that comes in first
+    /// passes and leaves it waiting, like a note on a desk addressed to a
+    /// colleague who has not arrived yet. An old one is thrown away.
     fn stopped_before_start(&mut self, tag: Option<u64>) -> bool {
-        match (self.early_stop.take(), tag) {
-            (Some((job, at)), Some(tag)) => job == tag && at.elapsed() < EARLY_STOP,
+        match self.early_stop {
+            Some((_, at)) if at.elapsed() >= EARLY_STOP => {
+                self.early_stop = None;
+                false
+            }
+            Some((job, _)) if Some(job) == tag => {
+                self.early_stop = None;
+                true
+            }
             _ => false,
         }
     }
@@ -1468,6 +1476,19 @@ impl Llm for Engine {
         keep_going: &dyn Fn() -> bool,
     ) -> qn_ask::Result<()> {
         self.llm.complete(system, user, sink, keep_going)
+    }
+
+    fn complete_long(
+        &self,
+        max_tokens: u64,
+        system: &str,
+        user: &str,
+        sink: &mut dyn FnMut(&str) -> std::ops::ControlFlow<()>,
+        keep_going: &dyn Fn() -> bool,
+    ) -> qn_ask::Result<()> {
+        // The diagram's larger budget goes through to the server.
+        self.llm
+            .complete_long(max_tokens, system, user, sink, keep_going)
     }
 }
 

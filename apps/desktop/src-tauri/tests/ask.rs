@@ -119,6 +119,17 @@ impl qn_ask::Llm for LockedMidway {
         }
         Ok(())
     }
+
+    fn complete_long(
+        &self,
+        _max_tokens: u64,
+        system: &str,
+        user: &str,
+        sink: &mut dyn FnMut(&str) -> std::ops::ControlFlow<()>,
+        keep_going: &dyn Fn() -> bool,
+    ) -> qn_ask::Result<()> {
+        self.complete(system, user, sink, keep_going)
+    }
 }
 
 #[test]
@@ -507,6 +518,17 @@ impl qn_ask::Llm for Capitals {
         }
         Ok(())
     }
+
+    fn complete_long(
+        &self,
+        _max_tokens: u64,
+        system: &str,
+        user: &str,
+        sink: &mut dyn FnMut(&str) -> std::ops::ControlFlow<()>,
+        keep_going: &dyn Fn() -> bool,
+    ) -> qn_ask::Result<()> {
+        self.complete(system, user, sink, keep_going)
+    }
 }
 
 #[test]
@@ -620,6 +642,17 @@ impl qn_ask::Llm for Waits {
             return Err(qn_ask::AskError::Cancelled);
         }
         Ok(())
+    }
+
+    fn complete_long(
+        &self,
+        _max_tokens: u64,
+        system: &str,
+        user: &str,
+        sink: &mut dyn FnMut(&str) -> std::ops::ControlFlow<()>,
+        keep_going: &dyn Fn() -> bool,
+    ) -> qn_ask::Result<()> {
+        self.complete(system, user, sink, keep_going)
     }
 }
 
@@ -781,6 +814,17 @@ impl qn_ask::Llm for StopsAtTheEnd {
         let _ = sink(&user.to_uppercase());
         self.b.upgrade().unwrap().ask_cancel();
         Ok(())
+    }
+
+    fn complete_long(
+        &self,
+        _max_tokens: u64,
+        system: &str,
+        user: &str,
+        sink: &mut dyn FnMut(&str) -> std::ops::ControlFlow<()>,
+        keep_going: &dyn Fn() -> bool,
+    ) -> qn_ask::Result<()> {
+        self.complete(system, user, sink, keep_going)
     }
 }
 
