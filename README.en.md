@@ -94,6 +94,17 @@ and synced through a local server.
 is locked and the share button disappears. The lock is not just visual: the core
 refuses the edit and the server refuses the write.
 
+| | |
+|:---:|:---:|
+| ![Choosing the language at sign-in](docs/screenshots/15-escolher-idioma.png) | ![The app in Simplified Chinese](docs/screenshots/16-app-em-chines.png) |
+| **Four languages.** The language button, on the unlock screen and in the sidebar, switches the interface between Portuguese, English, Spanish and Simplified Chinese without a restart. | **The app in Chinese.** The interface changes language; your notes stay as you wrote them. |
+
+![Translate note dialog](docs/screenshots/17-traduzir-nota.png)
+
+**Translate note.** The model on your own computer writes a new note in the chosen
+language, in the same folder, and the original stays as it is. Before the first
+use, the notice reminds you to choose and download the model in Ask your notes.
+
 ## Features
 
 ![Feature map](docs/diagrams/funcionalidades.png)
@@ -211,6 +222,12 @@ Left for a future version, on purpose:
 A short record of what was fixed or adjusted after each version, for
 anyone who needs to know what changed without reading the pull requests. Every fix has a
 test that fails without it.
+
+### v0.6.2: phase 6 screenshots
+
+**Adjustments**
+
+- Three new screenshots in "The app in action", taken in the real app: choosing the language at sign-in, the whole app in Simplified Chinese, and the translate note dialog. They close phase 6 of the plan.
 
 ### v0.6.1: note translation on the device
 

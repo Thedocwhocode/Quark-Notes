@@ -92,6 +92,17 @@ e sincronizados por um servidor local.
 fica travada e o botão de compartilhar some. O bloqueio não é só visual: o núcleo
 recusa a edição e o servidor recusa a escrita.
 
+| | |
+|:---:|:---:|
+| ![Escolha do idioma na entrada](docs/screenshots/15-escolher-idioma.png) | ![O app em chinês simplificado](docs/screenshots/16-app-em-chines.png) |
+| **Quatro idiomas.** O botão de idioma, na entrada e na barra lateral, troca a interface entre português, inglês, espanhol e chinês simplificado, sem reiniciar. | **O app em chinês.** A interface muda de idioma; as notas continuam como você as escreveu. |
+
+![Janela de traduzir nota](docs/screenshots/17-traduzir-nota.png)
+
+**Traduzir nota.** O modelo do próprio computador escreve uma nota nova no idioma
+escolhido, na mesma pasta, e a original fica como está. Antes do primeiro uso, o
+aviso lembra de escolher e baixar o modelo em Pergunte às notas.
+
 ## Funcionalidades
 
 ![Mapa de funcionalidades](docs/diagrams/funcionalidades.png)
@@ -209,6 +220,12 @@ Ficaram para uma próxima versão, de propósito:
 Um registro curto do que foi corrigido ou ajustado depois de cada versão, para
 quem precisa saber o que mudou sem ler os pull requests. Cada correção tem um
 teste que falha sem ela.
+
+### v0.6.2: capturas da fase 6
+
+**Ajustes**
+
+- Três capturas novas em "O app funcionando", feitas no app real: a escolha de idioma na entrada, o app inteiro em chinês simplificado e a janela de traduzir nota. Elas fecham a fase 6 do plano.
 
 ### v0.6.1: tradução de notas no aparelho
 
