@@ -249,7 +249,7 @@ com as notas citadas.
 2. Um assistente de primeira execução que mede RAM e GPU, sugere o modelo e baixa o
    GGUF com verificação SHA-256.
 3. Conectar pelo provedor `llamacpp` do Rig por um socket Unix numa pasta 0700 nova a
-   cada execução, conferindo o processo do outro lado em cada conexão, antes de enviar
+   cada execução, token entregue por pipe (fora do ambiente), memória do app fechada no Linux, conferindo o processo do outro lado em cada conexão, antes de enviar
    qualquer coisa, e um token gerado a cada execução.
 4. O pipeline determinístico descrito acima, com resposta em streaming e citações
    clicáveis.

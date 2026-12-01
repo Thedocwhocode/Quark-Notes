@@ -384,6 +384,9 @@ async fn engine_render(b: B<'_>, source: String, doctype: Option<String>) -> Cmd
 /// Starts the app. The vault lives in the OS data folder unless
 /// `QUARK_NOTES_DIR` points elsewhere (useful for development).
 pub fn run() {
+    // Before the vault key or any token exists: other programs of the same
+    // user cannot read this process's memory (Linux; a no-op elsewhere).
+    qn_ask::sidecar::harden_process();
     tauri::Builder::default()
         .setup(|app| {
             let dir: std::path::PathBuf = match std::env::var_os("QUARK_NOTES_DIR") {

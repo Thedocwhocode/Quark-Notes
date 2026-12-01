@@ -13,18 +13,21 @@
 //! connection meets the impostor, and the app hangs up before sending the
 //! token or a passage. Before the first question it also checks that the
 //! server knows the model name only that process was given and accepts
-//! the token generated at start. Token and name reach the server through its
-//! environment, which is emptied first, never on the command line where
-//! other programs could read them.
+//! the token generated at start, and turns away a wrong one. The token
+//! reaches the server through a pipe it reads once at start, so it never
+//! sits in the server's environment, where other programs of the same
+//! user could read it; the name goes through that environment, emptied
+//! first. Neither is ever on the command line, which every user can read.
 //!
 //! Think of a doorman hired for one evening: he works behind a door whose
 //! only key is in our pocket, we recognise his face before handing him
 //! anything, and he still asks for the password whispered when his shift
 //! began, and we look at his face again every time we open the door.
-//! A program running as the same user can still read the token from the
-//! server's environment or watch the app's memory where the system
-//! allows it; no channel closes that, but it cannot stand in for the
-//! server.
+//! On Linux the app also asks the system not to let other programs look
+//! into its own memory (see `harden_process`). What stays open is the
+//! server's memory, where the system allows one program to inspect
+//! another (Ubuntu does not, by default), and anything a program running
+//! as the user can do anyway: swap files, log keys. No app closes that.
 //!
 //! On Windows there is no such channel yet, so the server is not started
 //! there.
@@ -84,6 +87,11 @@ const MAX_SOCKET_PATH: usize = 100;
 /// The only variables of the app's environment the server inherits.
 #[cfg(unix)]
 const ENV_KEPT: &[&str] = &["TMPDIR"];
+
+/// Never a real token (those are long and random): a server that lets it
+/// in has no key at all.
+#[cfg(unix)]
+const WRONG_TOKEN: &str = "x";
 
 #[cfg_attr(not(unix), allow(dead_code))]
 pub struct LlamaServer {
@@ -254,7 +262,12 @@ impl LlamaServer {
             .arg("--offline")
             // Thinking out loud costs seconds and adds nothing to a cited answer.
             .args(["--reasoning", "off"])
-            .stdin(Stdio::null())
+            // The token comes down a pipe, read once at start: a pipe
+            // leaves nothing behind for other programs to read, where the
+            // environment stays readable in the system's process table
+            // for as long as the server runs.
+            .args(["--api-key-file", "/dev/stdin"])
+            .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::piped());
         // An empty environment: settings the user's shell may carry for
@@ -266,7 +279,6 @@ impl LlamaServer {
                 cmd.env(k, v);
             }
         }
-        cmd.env("LLAMA_API_KEY", token.as_str());
         cmd.env("LLAMA_ARG_ALIAS", name.as_str());
         let mut child = match cmd.spawn() {
             Ok(c) => c,
@@ -277,6 +289,14 @@ impl LlamaServer {
                 )));
             }
         };
+        // A few dozen bytes fit in the pipe whether or not the server is
+        // reading yet, and closing it ends the file. A server that could
+        // not read it holds no key and fails the check below, which
+        // refuses a server that answers a stranger.
+        if let Some(mut pipe) = child.stdin.take() {
+            let line = Zeroizing::new(format!("{}\n", token.as_str()));
+            let _ = pipe.write_all(line.as_bytes());
+        }
         let err = child.stderr.take();
         // Owned (and so killed on drop) before anything else can fail.
         let server = Self {
@@ -337,24 +357,20 @@ impl LlamaServer {
     }
 
     /// The program on our socket is the process we started, still running,
-    /// and knows the name only that process was given.
+    /// knows the name only that process was given, and turns away a wrong
+    /// token (so it did read the real one from its pipe).
     #[cfg(unix)]
     fn answers_to_its_name(&self) -> bool {
         let check = self.peer_check();
+        let Ok(stranger) = request(&self.socket, "/v1/models", Some((WRONG_TOKEN, &check))) else {
+            return false;
+        };
         let Ok(a) = request(&self.socket, "/v1/models", Some((&self.token, &check))) else {
             return false;
         };
-        if a.code != 200 {
-            return false;
-        }
-        let Ok(v) = serde_json::from_slice::<serde_json::Value>(&a.body) else {
-            return false;
-        };
-        let named = v["data"].as_array().is_some_and(|d| {
-            d.iter()
-                .any(|m| m["id"].as_str() == Some(self.name.as_str()))
-        });
-        named && self.is_our_child(a.peer)
+        knows_its_key_and_name(&stranger, &a, &self.name)
+            && self.is_our_child(stranger.peer)
+            && self.is_our_child(a.peer)
     }
 
     /// `peer` is our child's process, and it is still running.
@@ -529,6 +545,39 @@ fn request(
     }
     let (code, body) = parse_response(&all)?;
     Ok(Answer { code, body, peer })
+}
+
+/// A wrong token was turned away and the real one let in, with the name
+/// only our server was given. A server that read no key lets everyone in.
+#[cfg(unix)]
+fn knows_its_key_and_name(stranger: &Answer, a: &Answer, name: &str) -> bool {
+    if stranger.code != 401 || a.code != 200 {
+        return false;
+    }
+    let Ok(v) = serde_json::from_slice::<serde_json::Value>(&a.body) else {
+        return false;
+    };
+    v["data"]
+        .as_array()
+        .is_some_and(|d| d.iter().any(|m| m["id"].as_str() == Some(name)))
+}
+
+/// Asks the system to keep other programs, even ones running as the same
+/// user, out of this process's memory: no debugger can attach, its
+/// `/proc` entries (memory, environment) become root's, and a crash
+/// leaves no core file with the vault key or a token in it. Call it first
+/// thing at start. Returns whether the system took the request; only
+/// Linux has it. The server is a separate program and starts open again
+/// (every new program does), which is why its token comes down a pipe.
+pub fn harden_process() -> bool {
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    {
+        nix::sys::prctl::set_dumpable(false).is_ok()
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    {
+        false
+    }
 }
 
 /// The process listening on the other end of a connected Unix socket.
@@ -709,6 +758,39 @@ mod tests {
     }
 
     #[test]
+    fn a_server_that_lets_a_wrong_token_in_is_not_ours() {
+        let answer = |code, body: &[u8]| Answer {
+            code,
+            body: body.to_vec(),
+            peer: None,
+        };
+        let named = br#"{"data":[{"id":"segredo"}]}"#;
+        // Turns the stranger away, lets us in, knows the name.
+        assert!(knows_its_key_and_name(
+            &answer(401, b""),
+            &answer(200, named),
+            "segredo"
+        ));
+        // Read no key: lets everyone in.
+        assert!(!knows_its_key_and_name(
+            &answer(200, named),
+            &answer(200, named),
+            "segredo"
+        ));
+        // Refuses us too, or does not know the name.
+        assert!(!knows_its_key_and_name(
+            &answer(401, b""),
+            &answer(401, b""),
+            "segredo"
+        ));
+        assert!(!knows_its_key_and_name(
+            &answer(401, b""),
+            &answer(200, named),
+            "outro"
+        ));
+    }
+
+    #[test]
     fn only_our_running_child_counts_as_the_server() {
         let s = server_with(NAMED_SEGREDO, "segredo");
         let id = i32::try_from(s.child.lock().unwrap().id()).unwrap();
@@ -799,9 +881,10 @@ mod tests {
     fn the_server_gets_an_empty_environment_and_a_socket_in_a_closed_folder() {
         let dir = tempfile::tempdir().unwrap();
         let out = dir.path().join("visto");
-        // Writes down what it was given, then stands for a model loading.
+        // Writes down what it was given (its pipe first, which the app
+        // closes right after writing), then stands for a model loading.
         let script = format!(
-            "#!/bin/sh\nfor a in \"$@\"; do echo \"$a\"; done > '{o}.args'\n/usr/bin/env > '{o}.env'\nexec sleep 30\n",
+            "#!/bin/sh\ncat > '{o}.key'\nfor a in \"$@\"; do echo \"$a\"; done > '{o}.args'\n/usr/bin/env > '{o}.env'\nexec sleep 30\n",
             o = out.display()
         );
         let cfg = fake_server(dir.path(), &script);
@@ -814,18 +897,17 @@ mod tests {
 
         let env = std::fs::read_to_string(&env_file).unwrap();
         let keys: Vec<&str> = env.lines().filter_map(|l| l.split('=').next()).collect();
-        // Besides what the shell itself sets, only our two variables (and
-        // the temporary folder, if the app has one).
+        // Besides what the shell itself sets, only the name (and the
+        // temporary folder, if the app has one). The token is not there.
         let shell = ["PWD", "SHLVL", "_", "OLDPWD"];
         for k in &keys {
             assert!(
-                ENV_KEPT.contains(k)
-                    || shell.contains(k)
-                    || ["LLAMA_API_KEY", "LLAMA_ARG_ALIAS"].contains(k),
+                ENV_KEPT.contains(k) || shell.contains(k) || *k == "LLAMA_ARG_ALIAS",
                 "{k} chegou ao servidor"
             );
         }
-        assert!(keys.contains(&"LLAMA_API_KEY") && keys.contains(&"LLAMA_ARG_ALIAS"));
+        assert!(keys.contains(&"LLAMA_ARG_ALIAS"));
+        assert!(!env.contains("LLAMA_API_KEY"), "{env}");
         assert!(!env.contains("PATH="), "{env}");
 
         let args = std::fs::read_to_string(out.with_extension("args")).unwrap();
@@ -833,6 +915,14 @@ mod tests {
         let host = args[args.iter().position(|a| *a == "--host").unwrap() + 1];
         assert!(host.ends_with("/s.sock"), "{host}");
         assert!(!args.contains(&"--port"));
+        // The token came down the pipe, one line, and never as an argument.
+        let file = args[args.iter().position(|a| *a == "--api-key-file").unwrap() + 1];
+        assert_eq!(file, "/dev/stdin");
+        let key = std::fs::read_to_string(out.with_extension("key")).unwrap();
+        let token = key.strip_suffix('\n').unwrap();
+        assert!(token.len() >= 32 && !token.contains('\n'), "{key:?}");
+        assert!(!args.iter().any(|a| a.contains(token)));
+        assert!(!env.contains(token));
         // The folder was closed while it lived, and is gone after the stop.
         let folder = Path::new(host).parent().unwrap();
         assert!(!folder.exists(), "a pasta privada deveria ter sumido");

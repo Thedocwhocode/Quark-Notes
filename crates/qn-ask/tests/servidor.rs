@@ -36,6 +36,20 @@ fn post_without_token(socket: &Path) -> String {
     out
 }
 
+/// The process whose command line names `socket` (Linux only).
+#[cfg(target_os = "linux")]
+fn server_pid(socket: &Path) -> u32 {
+    let want = socket.as_os_str().as_encoded_bytes();
+    std::fs::read_dir("/proc")
+        .unwrap()
+        .filter_map(|e| e.ok()?.file_name().to_str()?.parse::<u32>().ok())
+        .find(|pid| {
+            std::fs::read(format!("/proc/{pid}/cmdline"))
+                .is_ok_and(|c| c.split(|b| *b == 0).any(|a| a == want))
+        })
+        .expect("processo do servidor")
+}
+
 #[test]
 fn the_server_answers_only_on_its_private_socket_with_its_token_and_stops_with_the_app() {
     let Some(cfg) = setup() else {
@@ -49,6 +63,18 @@ fn the_server_answers_only_on_its_private_socket_with_its_token_and_stops_with_t
     let folder = socket.parent().unwrap();
     let mode = std::fs::metadata(folder).unwrap().permissions().mode();
     assert_eq!(mode & 0o777, 0o700, "{}", folder.display());
+
+    // The token reached the server down a pipe: it is not in the
+    // environment that other programs of this user can read.
+    #[cfg(target_os = "linux")]
+    {
+        let environ = std::fs::read(format!("/proc/{}/environ", server_pid(&socket))).unwrap();
+        let token = server.token().as_bytes();
+        assert!(
+            !environ.windows(token.len()).any(|w| w == token),
+            "o token apareceu no ambiente do servidor"
+        );
+    }
 
     // Without the token, the API refuses.
     let refused = post_without_token(&socket);
