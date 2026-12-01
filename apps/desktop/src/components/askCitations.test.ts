@@ -37,4 +37,12 @@ describe("citation marks", () => {
     expect(splitCitations("Ver [1, 0].", 3)).toEqual([{ text: "Ver [1, 0]." }]);
     expect(splitCitations("Ver [2, 1-20].", 30)).toEqual([{ text: "Ver [2, 1-20]." }]);
   });
+
+  it("does not hang on numbers too big to count one by one", () => {
+    const huge = "[9007199254740992-9007199254740992]";
+    expect(splitCitations(huge, 3)).toEqual([{ text: huge }]);
+    expect(splitCitations("[9007199254740990-9007199254740991]", 3)).toEqual([
+      { text: "[9007199254740990-9007199254740991]" },
+    ]);
+  });
 });

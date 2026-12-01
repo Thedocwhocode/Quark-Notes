@@ -22,13 +22,15 @@ function numbersOf(inner: string, count: number): number[] {
   const all: number[] = [];
   for (const part of inner.split(/[,;]/)) {
     const range = part.split(/[-–]/).map((x) => Number(x.trim()));
-    if (!range.every((n) => Number.isInteger(n) && n >= 1)) return [];
+    // Safe integers only: past 2^53 a number no longer counts one by one.
+    if (!range.every((n) => Number.isSafeInteger(n) && n >= 1)) return [];
     if (range.length === 1) {
       all.push(range[0]);
     } else if (range.length === 2) {
       const [a, b] = range;
       if (b < a || b - a > MAX_RANGE) return [];
-      for (let n = a; n <= b; n++) all.push(n);
+      // Counted by offset, so the loop runs at most MAX_RANGE + 1 times.
+      for (let i = 0; i <= b - a; i++) all.push(a + i);
     } else {
       return [];
     }

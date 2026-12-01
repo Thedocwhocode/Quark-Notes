@@ -26,6 +26,8 @@ triple="$(rustc -vV | sed -n 's/^host: //p')"
 ext=""
 [[ "$triple" == *windows* ]] && ext=".exe"
 src="${LLAMA_SRC:-target/llama.cpp-$LLAMA_COMMIT}"
+# No trailing slash: "rm -rf link/" would empty the folder a link points to.
+while [[ "$src" == */ && "$src" != / ]]; do src="${src%/}"; done
 out="apps/desktop/src-tauri/binaries/llama-server-$triple$ext"
 
 # The source's own repository, or nothing. A cache can bring back the folder
@@ -44,9 +46,12 @@ if [[ "$(own_head)" != "$LLAMA_COMMIT" ]]; then
   # through LLAMA_SRC is someone's clone, with work that is not ours.
   target_dir="$(pwd -P)/target"
   mkdir -p "$(dirname "$src")"
-  real_src="$(cd "$(dirname "$src")" && pwd -P)/$(basename "$src")"
-  if [[ "$real_src" != "$target_dir"/* ]]; then
-    echo "$src is not at llama.cpp $LLAMA_COMMIT and is outside target/; leaving it untouched." >&2
+  name="$(basename "$src")"
+  real_src="$(cd "$(dirname "$src")" && pwd -P)/$name"
+  # The last part must be a plain folder name, not a link (whose target
+  # could be anywhere) and not "." or "..".
+  if [[ -L "$src" || "$name" == "." || "$name" == ".." || "$real_src" != "$target_dir"/* ]]; then
+    echo "$src is not at llama.cpp $LLAMA_COMMIT and is a link or outside target/; leaving it untouched." >&2
     exit 1
   fi
   rm -rf "$src"
