@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, waitFor } from "@testing-library/react";
+import { screen } from "shadow-dom-testing-library";
 import { EditorSelection, EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { ApiContext } from "../lib/context";
@@ -48,42 +49,42 @@ function setup(ready: boolean, extra: Partial<Api> = {}, disabled = false) {
 describe("voice buttons", () => {
   it("open the setup dialog when no model is ready", async () => {
     const { api, onSetup } = setup(false);
-    fireEvent.click(screen.getByRole("button", { name: "Ditar com o microfone" }));
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Ditar com o microfone" }));
     await waitFor(() => expect(onSetup).toHaveBeenCalled());
     expect(api.dictationStart).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Transcrever um arquivo de áudio" }));
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Transcrever um arquivo de áudio" }));
     await waitFor(() => expect(onSetup).toHaveBeenCalledTimes(2));
   });
 
   it("dictate phrase by phrase at the cursor and add the last piece on stop", async () => {
     const { view, api, push } = setup(true);
-    fireEvent.click(screen.getByRole("button", { name: "Ditar com o microfone" }));
-    const stop = await screen.findByRole("button", { name: "Parar o ditado" });
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Ditar com o microfone" }));
+    const stop = await screen.findByShadowRole("button", { name: "Parar o ditado" });
     expect(stop.getAttribute("aria-pressed")).toBe("true");
     expect(api.dictationStart).toHaveBeenCalled();
-    screen.getByText(/Gravando/);
+    screen.getByShadowText(/Gravando/);
 
     act(() => push({ kind: "text", text: "comprar pão" }));
     expect(view.state.doc.toString()).toBe("Notas: comprar pão");
 
     fireEvent.click(stop);
-    await screen.findByRole("button", { name: "Ditar com o microfone" });
+    await screen.findByShadowRole("button", { name: "Ditar com o microfone" });
     expect(view.state.doc.toString()).toBe("Notas: comprar pão e fim");
   });
 
   it("show a transcription error without stopping", async () => {
     const { push } = setup(true);
-    fireEvent.click(screen.getByRole("button", { name: "Ditar com o microfone" }));
-    await screen.findByRole("button", { name: "Parar o ditado" });
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Ditar com o microfone" }));
+    await screen.findByShadowRole("button", { name: "Parar o ditado" });
     act(() => push({ kind: "error", message: "A transcrição falhou: sem memória" }));
-    await screen.findByText("A transcrição falhou: sem memória");
-    screen.getByRole("button", { name: "Parar o ditado" });
+    await screen.findByShadowText("A transcrição falhou: sem memória");
+    await screen.findByShadowRole("button", { name: "Parar o ditado" });
   });
 
   it("transcribe an audio file into its own paragraph", async () => {
     const voiceTranscribe = vi.fn().mockResolvedValue("[00:00] bom dia");
     const { view } = setup(true, { voiceTranscribe });
-    const input = screen.getByTestId("arquivo-de-audio") as HTMLInputElement;
+    const input = screen.getByShadowTestId("arquivo-de-audio") as HTMLInputElement;
     const f = new File([new Uint8Array([1, 2, 3])], "Reunião.M4A", { type: "audio/mp4" });
     fireEvent.change(input, { target: { files: [f] } });
     await waitFor(() => expect(view.state.doc.toString()).toBe("Notas:\n\n[00:00] bom dia"));
@@ -93,28 +94,28 @@ describe("voice buttons", () => {
   it("refuse a file too large before reading it", async () => {
     const voiceTranscribe = vi.fn();
     setup(true, { voiceTranscribe });
-    const input = screen.getByTestId("arquivo-de-audio") as HTMLInputElement;
+    const input = screen.getByShadowTestId("arquivo-de-audio") as HTMLInputElement;
     const f = new File([new Uint8Array(1)], "longo.wav");
     Object.defineProperty(f, "size", { value: MAX_AUDIO_BYTES + 1 });
     fireEvent.change(input, { target: { files: [f] } });
-    await screen.findByText(/grande demais/);
+    await screen.findByShadowText(/grande demais/);
     expect(voiceTranscribe).not.toHaveBeenCalled();
   });
 
   it("leave recording even when the last piece fails", async () => {
     const dictationStop = vi.fn().mockRejectedValue("A transcrição falhou: sem memória");
     setup(true, { dictationStop });
-    fireEvent.click(screen.getByRole("button", { name: "Ditar com o microfone" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Parar o ditado" }));
-    await screen.findByText("A transcrição falhou: sem memória");
-    screen.getByRole("button", { name: "Ditar com o microfone" });
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Ditar com o microfone" }));
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Parar o ditado" }));
+    await screen.findByShadowText("A transcrição falhou: sem memória");
+    await screen.findByShadowRole("button", { name: "Ditar com o microfone" });
   });
 
   it("close the microphone when the note closes while it is opening", async () => {
     let opened: () => void = () => {};
     const dictationStart = vi.fn(() => new Promise<void>((r) => (opened = r)));
     const { api, unmount } = setup(true, { dictationStart });
-    fireEvent.click(screen.getByRole("button", { name: "Ditar com o microfone" }));
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Ditar com o microfone" }));
     await waitFor(() => expect(dictationStart).toHaveBeenCalled());
     unmount();
     await act(async () => opened());
@@ -123,12 +124,12 @@ describe("voice buttons", () => {
 
   it("keep dictated text out of a note that turned read-only", async () => {
     const { view, push, lock } = setup(true);
-    fireEvent.click(screen.getByRole("button", { name: "Ditar com o microfone" }));
-    await screen.findByRole("button", { name: "Parar o ditado" });
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Ditar com o microfone" }));
+    await screen.findByShadowRole("button", { name: "Parar o ditado" });
     lock();
     act(() => push({ kind: "text", text: "não entra" }));
     expect(view.state.doc.toString()).toBe("Notas:");
-    await screen.findByText(/não está aberta para edição/);
+    await screen.findByShadowText(/não está aberta para edição/);
   });
 });
 

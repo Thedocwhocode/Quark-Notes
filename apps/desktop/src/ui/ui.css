@@ -1,0 +1,194 @@
+/* Layout and tone helpers for the Material Web wrappers in src/ui.
+   Colors come only from the --md-sys-* tokens set by tokens.ts. */
+
+/* Destructive and accent tones, by remapping the component tokens. */
+.qn-tone-error {
+  --md-filled-button-container-color: var(--md-sys-color-error);
+  --md-filled-button-label-text-color: var(--md-sys-color-on-error);
+  --md-filled-button-icon-color: var(--md-sys-color-on-error);
+  --md-filled-button-hover-label-text-color: var(--md-sys-color-on-error);
+  --md-filled-button-focus-label-text-color: var(--md-sys-color-on-error);
+  --md-filled-button-pressed-label-text-color: var(--md-sys-color-on-error);
+  --md-filled-button-hover-state-layer-color: var(--md-sys-color-on-error);
+  --md-filled-button-pressed-state-layer-color: var(--md-sys-color-on-error);
+  --md-outlined-button-label-text-color: var(--md-sys-color-error);
+  --md-outlined-button-icon-color: var(--md-sys-color-error);
+  --md-outlined-button-hover-label-text-color: var(--md-sys-color-error);
+  --md-outlined-button-focus-label-text-color: var(--md-sys-color-error);
+  --md-outlined-button-pressed-label-text-color: var(--md-sys-color-error);
+  --md-text-button-label-text-color: var(--md-sys-color-error);
+  --md-text-button-icon-color: var(--md-sys-color-error);
+  --md-text-button-hover-label-text-color: var(--md-sys-color-error);
+  --md-text-button-focus-label-text-color: var(--md-sys-color-error);
+  --md-text-button-pressed-label-text-color: var(--md-sys-color-error);
+  --md-icon-button-icon-color: var(--md-sys-color-error);
+  --md-icon-button-hover-icon-color: var(--md-sys-color-error);
+  --md-icon-button-focus-icon-color: var(--md-sys-color-error);
+  --md-icon-button-pressed-icon-color: var(--md-sys-color-error);
+  --md-menu-item-label-text-color: var(--md-sys-color-error);
+  --md-menu-item-leading-icon-color: var(--md-sys-color-error);
+  --qn-chip-color: var(--md-sys-color-error);
+}
+.qn-tone-primary {
+  --md-icon-button-icon-color: var(--md-sys-color-primary);
+  --md-icon-button-hover-icon-color: var(--md-sys-color-primary);
+  --md-icon-button-focus-icon-color: var(--md-sys-color-primary);
+  --qn-chip-color: var(--md-sys-color-primary);
+}
+.qn-tone-success { --qn-chip-color: var(--qn-math); }
+.qn-tone-warning { --qn-chip-color: var(--qn-warning, #a86a00); }
+
+/* Buttons and fields, a little denser than Material's default for a desktop notes app. */
+md-filled-button, md-filled-tonal-button, md-outlined-button, md-text-button {
+  --md-filled-button-container-height: 36px;
+  --md-filled-tonal-button-container-height: 36px;
+  --md-outlined-button-container-height: 36px;
+  --md-text-button-container-height: 36px;
+  white-space: nowrap;
+}
+.qn-icon-small {
+  --md-icon-button-state-layer-height: 32px;
+  --md-icon-button-state-layer-width: 32px;
+  --md-icon-button-icon-size: 18px;
+  width: 32px;
+  height: 32px;
+}
+.qn-field { width: 100%; }
+.qn-mono-field { --md-outlined-text-field-input-text-font: var(--qn-mono); }
+md-icon svg { display: block; }
+
+/* Dialogs: widths of the old xs/sm/md sizes, full width up to that. */
+md-dialog { --md-dialog-container-color: var(--md-sys-color-surface-container-high); }
+md-dialog.qn-dialog-xs { width: min(444px, calc(100% - 48px)); max-width: none; }
+md-dialog.qn-dialog-sm { width: min(600px, calc(100% - 48px)); max-width: none; }
+md-dialog.qn-dialog-md { width: min(900px, calc(100% - 48px)); max-width: none; }
+.qn-dialog-content { display: flex; flex-direction: column; gap: 12px; font: var(--md-sys-typescale-body-medium-font, inherit); }
+md-menu { --md-menu-container-color: var(--md-sys-color-surface-container); min-width: 180px; }
+md-menu-item { --md-menu-item-one-line-container-height: 40px; }
+
+/* List rows: a state layer, ripple and focus ring on a plain element. */
+.qn-list { display: flex; flex-direction: column; gap: 2px; }
+.qn-list-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 40px;
+  padding: 6px 12px;
+  border-radius: var(--md-sys-shape-corner-medium, 12px);
+  color: var(--md-sys-color-on-surface);
+  cursor: pointer;
+  outline: none;
+  user-select: none;
+  font-size: 14px;
+}
+.qn-list-item.qn-dense { min-height: 32px; padding-block: 2px; gap: 8px; }
+.qn-list-item.qn-selected { background: var(--md-sys-color-secondary-container); color: var(--md-sys-color-on-secondary-container); }
+.qn-list-item[aria-disabled="true"] { opacity: 0.38; cursor: default; }
+.qn-list-item md-focus-ring { --md-focus-ring-shape: var(--md-sys-shape-corner-medium, 12px); }
+.qn-list-start { display: inline-flex; color: var(--md-sys-color-on-surface-variant); flex-shrink: 0; }
+.qn-selected .qn-list-start { color: inherit; }
+.qn-list-text { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.qn-list-headline { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qn-list-supporting { font-size: 12px; color: var(--md-sys-color-on-surface-variant); }
+.qn-list-end { display: inline-flex; margin-inline-start: auto; color: var(--md-sys-color-on-surface-variant); }
+
+/* Segmented buttons (M3 spec: 40px, outline, check on the chosen text segment). */
+.qn-segmented { display: inline-flex; border: 1px solid var(--md-sys-color-outline); border-radius: 999px; overflow: hidden; }
+.qn-segmented.qn-vertical { flex-direction: column; border-radius: var(--md-sys-shape-corner-large, 16px); }
+.qn-segment {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 40px;
+  height: 40px;
+  padding: 0 14px;
+  border: 0;
+  background: transparent;
+  color: var(--md-sys-color-on-surface);
+  font: 500 14px/20px var(--qn-sans);
+  cursor: pointer;
+  outline: none;
+}
+.qn-segmented.qn-dense .qn-segment { height: 32px; min-width: 32px; padding: 0 8px; }
+.qn-segment + .qn-segment { border-inline-start: 1px solid var(--md-sys-color-outline); }
+.qn-vertical .qn-segment + .qn-segment { border-inline-start: 0; border-block-start: 1px solid var(--md-sys-color-outline); }
+.qn-segment.qn-selected { background: var(--md-sys-color-secondary-container); color: var(--md-sys-color-on-secondary-container); }
+.qn-segment:disabled { opacity: 0.38; cursor: default; }
+
+/* Static chips (status labels). */
+.qn-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: var(--md-sys-shape-corner-small, 8px);
+  background: color-mix(in srgb, var(--qn-chip-color, var(--md-sys-color-on-surface-variant)) 14%, transparent);
+  color: var(--qn-chip-color, var(--md-sys-color-on-surface-variant));
+  font: 500 12px/16px var(--qn-sans);
+  white-space: nowrap;
+  vertical-align: middle;
+}
+.qn-chip.qn-outlined { background: transparent; border: 1px solid currentColor; }
+
+.qn-control-label { display: inline-flex; align-items: center; gap: 12px; font-size: 14px; color: var(--md-sys-color-on-surface); cursor: pointer; }
+
+md-linear-progress[class*="qn-tone-"], md-circular-progress[class*="qn-tone-"] {
+  --md-linear-progress-active-indicator-color: var(--qn-chip-color);
+  --md-circular-progress-active-indicator-color: var(--qn-chip-color);
+}
+md-linear-progress { width: 100%; border-radius: 2px; }
+md-divider.qn-divider-vertical { width: 1px; height: auto; align-self: stretch; margin: 6px 2px; background: var(--md-sys-color-outline-variant); }
+.qn-search-input { flex: 1; min-width: 0; padding: 6px 0; border: 0; outline: none; background: transparent; color: inherit; font: 14px/20px var(--qn-sans); }
+.qn-search-input::placeholder { color: var(--md-sys-color-on-surface-variant); }
+.qn-list-item.qn-note-item { display: block; padding: 10px 12px; }
+md-dialog [slot="actions"] { display: flex; align-items: center; gap: 8px; width: 100%; flex-wrap: wrap; }
+.qn-rows { display: flex; flex-direction: column; }
+.qn-row { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--md-sys-color-outline-variant); }
+.qn-row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; font-size: 14px; }
+.qn-row-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 12px; color: var(--md-sys-color-on-surface-variant); }
+.qn-inline-input { border: 0; border-bottom: 1px solid var(--md-sys-color-outline-variant); background: transparent; color: inherit; font: 650 15px/22px var(--qn-sans); padding: 2px 0; outline: none; max-width: 100%; }
+.qn-inline-input:focus { border-bottom: 2px solid var(--md-sys-color-primary); }
+md-outlined-select.qn-select-dense { --md-outlined-field-top-space: 6px; --md-outlined-field-bottom-space: 6px; --md-outlined-select-text-field-input-text-size: 13px; min-width: 150px; }
+.qn-list-slot { display: contents; }
+/* The microphone while dictating: a soft pulse, still when motion is reduced. */
+.qn-voice-recording { animation: qn-voz-pulso 1.6s ease-in-out infinite; border-radius: 50%; }
+@keyframes qn-voz-pulso {
+  0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--md-sys-color-error) 45%, transparent); }
+  50% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--md-sys-color-error) 0%, transparent); }
+}
+@media (prefers-reduced-motion: reduce) { .qn-voice-recording { animation: none; } }
+.qn-popover {
+  position: fixed; z-index: 1300; display: flex; flex-direction: column; overflow: hidden;
+  border-radius: var(--md-sys-shape-corner-medium, 12px);
+  background: var(--md-sys-color-surface-container);
+  color: var(--md-sys-color-on-surface);
+  --md-elevation-level: 2;
+}
+.qn-popover-head { padding: 10px 10px 6px; border-bottom: 1px solid var(--md-sys-color-outline-variant); }
+.qn-popover-search { display: flex; padding: 0 10px; border-radius: 8px; background: var(--md-sys-color-surface-container-highest); }
+.qn-popover-body { overflow-y: auto; padding: 0 4px 6px; }
+.qn-subheader { padding: 8px 12px 4px; font: 700 12px/18px var(--qn-sans); letter-spacing: 0.4px; text-transform: uppercase; color: var(--md-sys-color-on-surface-variant); }
+.qn-tab-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
+.qn-tab-chip {
+  position: relative; height: 28px; padding: 0 10px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--md-sys-color-outline); background: transparent; color: var(--md-sys-color-on-surface-variant);
+  font: 500 13px/1 var(--qn-sans);
+}
+.qn-tab-chip[aria-selected="true"] { border-color: transparent; background: var(--md-sys-color-secondary-container); color: var(--md-sys-color-on-secondary-container); }
+.qn-fn-name { display: flex; align-items: baseline; gap: 8px; font-weight: 600; }
+.qn-fn-name code { font-family: var(--qn-mono); font-size: 11px; font-weight: 400; color: var(--md-sys-color-on-surface-variant); }
+.qn-toolbar { display: flex; align-items: center; gap: 4px; padding: 4px 8px; min-height: 44px; border-bottom: 1px solid var(--md-sys-color-outline-variant); }
+.qn-toolbar-scroll { display: flex; align-items: center; gap: 2px; flex: 1; min-width: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+.qn-toolbar-scroll::-webkit-scrollbar { display: none; }
+.qn-heading-glyph { font: 800 15px/1 var(--qn-sans); width: 20px; text-align: center; }
+.qn-swatch {
+  width: 22px; height: 22px; padding: 0; cursor: pointer; border-radius: 5px;
+  border: 1px solid var(--md-sys-color-outline-variant);
+}
+.qn-swatch[aria-checked="true"] { border-color: var(--md-sys-color-primary); outline: 2px solid var(--md-sys-color-primary); outline-offset: 1px; }
+.qn-swatch:focus-visible { outline: 3px solid var(--md-sys-color-secondary); outline-offset: 2px; }
+.qn-tree-toggle{cursor:pointer}

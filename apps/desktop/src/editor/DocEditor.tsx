@@ -2,7 +2,8 @@
 // right. Every keystroke becomes a CRDT edit in Rust (through EditQueue);
 // the preview re-renders shortly after typing pauses.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Alert, Box, Chip, CircularProgress, Snackbar } from "@mui/material";
+import { Alert, Box, Snackbar } from "@mui/material";
+import { Chip, Progress } from "../ui";
 import {
   EditorState,
   Annotation,
@@ -175,6 +176,7 @@ export function DocEditor({
           doc: content.body,
           extensions: [
             lock.current.of(lockable(readOnlyRef.current)),
+            EditorView.contentAttributes.of({ "aria-label": "Texto da nota" }),
             history(),
             drawSelection(),
             highlightActiveLine(),
@@ -386,7 +388,7 @@ export function DocEditor({
               placeItems: "center",
             }}
           >
-            <CircularProgress size={24} />
+            <Progress kind="circular" size={24} aria-label="Carregando a nota" />
           </Box>
         )}
         <Box
@@ -440,19 +442,13 @@ export function DocEditor({
           }}
         >
           {engineDown && (
-            <Chip
-              size="small"
-              color="error"
-              variant="outlined"
-              label={`Visualização indisponível: ${engineDown}`}
-            />
+            <Chip tone="error" outlined label={`Visualização indisponível: ${engineDown}`} />
           )}
           {diagnostics.map((d, i) => (
             <Chip
               key={i}
-              size="small"
-              color={d.severity === "error" ? "error" : "warning"}
-              variant="outlined"
+              tone={d.severity === "error" ? "error" : "warning"}
+              outlined
               label={d.message}
               onClick={() => jump(d.start)}
             />

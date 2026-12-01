@@ -3,10 +3,8 @@
 // work only once a Whisper model is ready; until then they open the "Voz"
 // dialog. Text lands in the editor like typing, so it syncs and can be undone.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Alert, Box, CircularProgress, IconButton, Snackbar, Tooltip } from "@mui/material";
-import MicNoneOutlined from "@mui/icons-material/MicNoneOutlined";
-import StopRounded from "@mui/icons-material/StopRounded";
-import AudioFileOutlined from "@mui/icons-material/AudioFileOutlined";
+import { Alert, Box, Snackbar, Tooltip } from "@mui/material";
+import { IconButton, Progress } from "../ui";
 import type { EditorView } from "@codemirror/view";
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
@@ -159,33 +157,19 @@ export function VoiceButtons({
         <span>
           <IconButton
             size="small"
-            aria-label={micLabel}
-            aria-pressed={recording}
+            label={micLabel}
+            toggle
+            selected={recording}
+            variant={recording ? "filled" : "standard"}
+            tone={recording ? "error" : undefined}
+            className={recording ? "qn-voice-recording" : undefined}
             disabled={(disabled && !recording) || busy === "starting" || busy === "stopping" || busy === "transcribing"}
             onClick={() => void toggle()}
-            sx={
-              recording
-                ? {
-                    color: "error.contrastText",
-                    bgcolor: "error.main",
-                    "&:hover": { bgcolor: "error.dark" },
-                    animation: "qn-voz-pulso 1.6s ease-in-out infinite",
-                    "@keyframes qn-voz-pulso": {
-                      "0%, 100%": { boxShadow: "0 0 0 0 rgba(211,47,47,0.45)" },
-                      "50%": { boxShadow: "0 0 0 6px rgba(211,47,47,0)" },
-                    },
-                    "@media (prefers-reduced-motion: reduce)": { animation: "none" },
-                  }
-                : undefined
-            }
+            icon={busy === "starting" || busy === "stopping" ? undefined : recording ? "stop_fill" : "mic"}
           >
             {busy === "starting" || busy === "stopping" ? (
-              <CircularProgress size={16} aria-label="Aguarde" />
-            ) : recording ? (
-              <StopRounded sx={{ fontSize: 19 }} />
-            ) : (
-              <MicNoneOutlined sx={{ fontSize: 19 }} />
-            )}
+              <Progress kind="circular" size={16} aria-label="Aguarde" />
+            ) : undefined}
           </IconButton>
         </span>
       </Tooltip>
@@ -193,15 +177,12 @@ export function VoiceButtons({
         <span>
           <IconButton
             size="small"
-            aria-label="Transcrever um arquivo de áudio"
+            label="Transcrever um arquivo de áudio"
             disabled={disabled || recording || !!busy}
             onClick={() => void pick()}
+            icon={busy === "transcribing" ? undefined : "audio_file"}
           >
-            {busy === "transcribing" ? (
-              <CircularProgress size={16} aria-label="Transcrevendo" />
-            ) : (
-              <AudioFileOutlined sx={{ fontSize: 19 }} />
-            )}
+            {busy === "transcribing" ? <Progress kind="circular" size={16} aria-label="Transcrevendo" /> : undefined}
           </IconButton>
         </span>
       </Tooltip>

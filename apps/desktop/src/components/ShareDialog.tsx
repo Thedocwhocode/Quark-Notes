@@ -1,27 +1,8 @@
 // Shares one note with other people by their share codes, lists who already
 // has it and what each may do, and folds the server's copy of its history.
 import { useEffect, useState } from "react";
-import {
-  Alert,
-  Box,
-  Button,
-  Dialog,
-  DialogActions,
-  DialogContent,
-  DialogTitle,
-  IconButton,
-  List,
-  ListItem,
-  ListItemText,
-  MenuItem,
-  Select,
-  TextField,
-  ToggleButton,
-  ToggleButtonGroup,
-  Tooltip,
-  Typography,
-} from "@mui/material";
-import PersonRemoveOutlined from "@mui/icons-material/PersonRemoveOutlined";
+import { Alert, Box, Tooltip, Typography } from "@mui/material";
+import { Button, Dialog, IconButton, Segmented, Select, TextField } from "../ui";
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
 import type { Member, NoteSummary, Role } from "../lib/types";
@@ -92,9 +73,26 @@ export function ShareDialog({
   };
 
   return (
-    <Dialog open={!!note} onClose={onClose} maxWidth="sm" fullWidth>
-      <DialogTitle>Compartilhar “{note?.title || "Sem título"}”</DialogTitle>
-      <DialogContent sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
+    <Dialog
+      open={!!note}
+      onClose={onClose}
+      size="sm"
+      title={`Compartilhar “${note?.title || "Sem título"}”`}
+      contentStyle={{ gap: 16 }}
+      actions={
+        <>
+          <Tooltip title="Junta todo o histórico da nota no servidor em um só retrato cifrado. As alterações continuam iguais.">
+            <span>
+              <Button disabled={busy || !online} onClick={compact}>
+                Compactar histórico
+              </Button>
+            </span>
+          </Tooltip>
+          <Box sx={{ flex: 1 }} />
+          <Button onClick={onClose}>Fechar</Button>
+        </>
+      }
+    >
         <Typography sx={{ fontSize: 14, color: "text.secondary" }}>
           Cole o código de compartilhamento da pessoa (começa com qn1:). A chave
           da nota segue cifrada para ela; o servidor não consegue abri-la.
@@ -124,15 +122,14 @@ export function ShareDialog({
               label="Código da pessoa"
               placeholder="qn1:…"
               value={code}
-              onChange={(e) => setCode(e.target.value)}
-              size="small"
-              fullWidth
+              onValue={setCode}
               disabled={busy || !online}
             />
             <Button
               type="submit"
-              variant="contained"
+              variant="filled"
               disabled={busy || !online || !code.trim()}
+              style={{ alignSelf: "center" }}
             >
               Compartilhar
             </Button>
@@ -142,23 +139,17 @@ export function ShareDialog({
             label="Nome (só para você)"
             placeholder="Bia"
             value={name}
-            onChange={(e) => setName(e.target.value)}
-            size="small"
-            sx={{ flex: 1 }}
-            slotProps={{ htmlInput: { maxLength: 60 } }}
+            onValue={setName}
+            maxLength={60}
+            style={{ flex: 1 }}
             disabled={busy || !online}
           />
-          <ToggleButtonGroup
-            exclusive
-            size="small"
+          <Segmented<Role>
             value={role}
-            onChange={(_, v: Role | null) => v && setRole(v)}
+            onChange={setRole}
             aria-label="Papel de quem recebe"
-            disabled={busy || !online}
-          >
-            <ToggleButton value="editor">{ROLE_LABEL.editor}</ToggleButton>
-            <ToggleButton value="reader">{ROLE_LABEL.reader}</ToggleButton>
-          </ToggleButtonGroup>
+            options={(["editor", "reader"] as Role[]).map((r) => ({ value: r, text: ROLE_LABEL[r], disabled: busy || !online }))}
+          />
           </Box>
         </Box>
         <Box>
@@ -170,66 +161,40 @@ export function ShareDialog({
               Só você.
             </Typography>
           ) : (
-            <List dense>
+            <div role="list" className="qn-rows">
               {members.map((m) => (
-                <ListItem
-                  key={m.code}
-                  secondaryAction={
-                    <Box
-                      sx={{ display: "flex", alignItems: "center", gap: 0.5 }}
-                    >
-                      <Select
-                        size="small"
-                        value={m.role}
+                <div role="listitem" className="qn-row" key={m.code}>
+                  <div className="qn-row-main">
+                    <span>{m.name || "Sem nome"}</span>
+                    <span className="qn-row-meta">{`Impressão digital ${m.fingerprint}`}</span>
+                  </div>
+                  <Select<Role>
+                    dense
+                    value={m.role}
+                    disabled={busy || !online}
+                    aria-label={`Papel de ${m.name || m.fingerprint}`}
+                    options={(["editor", "reader"] as Role[]).map((r) => ({ value: r, label: ROLE_LABEL[r] }))}
+                    onChange={(r) => note && run(() => api.noteSetRole(note.id, m.code, r))}
+                  />
+                  <Tooltip title="Remover e trocar a chave da nota">
+                    <span>
+                      <IconButton
+                        label="Parar de compartilhar"
+                        icon="person_remove"
                         disabled={busy || !online}
-                        inputProps={{
-                          "aria-label": `Papel de ${m.name || m.fingerprint}`,
-                        }}
-                        onChange={(e) =>
+                        onClick={() =>
                           note &&
-                          run(() =>
-                            api.noteSetRole(
-                              note.id,
-                              m.code,
-                              e.target.value as Role,
-                            ),
+                          run(
+                            () => api.noteUnshare(note.id, m.code),
+                            "Pessoa removida. A nota ganhou uma chave nova, entregue só a quem continua com acesso.",
                           )
                         }
-                        sx={{ fontSize: 13 }}
-                      >
-                        <MenuItem value="editor">{ROLE_LABEL.editor}</MenuItem>
-                        <MenuItem value="reader">{ROLE_LABEL.reader}</MenuItem>
-                      </Select>
-                      <Tooltip title="Remover e trocar a chave da nota">
-                        <span>
-                          <IconButton
-                            edge="end"
-                            aria-label="Parar de compartilhar"
-                            disabled={busy || !online}
-                            onClick={() =>
-                              note &&
-                              run(
-                                () => api.noteUnshare(note.id, m.code),
-                                "Pessoa removida. A nota ganhou uma chave nova, entregue só a quem continua com acesso.",
-                              )
-                            }
-                          >
-                            <PersonRemoveOutlined fontSize="small" />
-                          </IconButton>
-                        </span>
-                      </Tooltip>
-                    </Box>
-                  }
-                >
-                  <ListItemText
-                    primary={m.name || "Sem nome"}
-                    secondary={`Impressão digital ${m.fingerprint}`}
-                    slotProps={{ secondary: { noWrap: true } }}
-                    sx={{ pr: 22 }}
-                  />
-                </ListItem>
+                      />
+                    </span>
+                  </Tooltip>
+                </div>
               ))}
-            </List>
+            </div>
           )}
           <Typography sx={{ fontSize: 12, color: "text.secondary" }}>
             Ao remover alguém, a nota troca de chave: a pessoa fica com a cópia
@@ -238,22 +203,6 @@ export function ShareDialog({
         </Box>
         {notice && <Alert severity="success">{notice}</Alert>}
         {error && <Alert severity="error">{error}</Alert>}
-      </DialogContent>
-      <DialogActions>
-        <Tooltip title="Junta todo o histórico da nota no servidor em um só retrato cifrado. As alterações continuam iguais.">
-          <span>
-            <Button
-              color="inherit"
-              disabled={busy || !online}
-              onClick={compact}
-            >
-              Compactar histórico
-            </Button>
-          </span>
-        </Tooltip>
-        <Box sx={{ flex: 1 }} />
-        <Button onClick={onClose}>Fechar</Button>
-      </DialogActions>
     </Dialog>
   );
 }

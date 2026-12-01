@@ -3,7 +3,8 @@
 // checked against pinned checksums, and the vectors it makes are stored
 // inside the encrypted vault. Nothing leaves the computer.
 import { useCallback, useEffect, useState } from "react";
-import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, LinearProgress, Stack, Switch, Typography } from "@mui/material";
+import { Alert, Stack, Typography } from "@mui/material";
+import { Button, Dialog, Progress, Switch } from "../ui";
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
 import type { SemanticStatus } from "../lib/types";
@@ -51,9 +52,27 @@ export function SemanticDialog({ open, onClose }: { open: boolean; onClose: () =
   const indexing = s?.ready && s.total > 0 && s.indexed < s.total;
 
   return (
-    <Dialog open={open} onClose={onClose} maxWidth="xs" fullWidth>
-      <DialogTitle>Busca por sentido</DialogTitle>
-      <DialogContent>
+    <Dialog
+      open={open}
+      onClose={onClose}
+      size="xs"
+      title="Busca por sentido"
+      actions={
+        <>
+          {s?.installed && (
+            <Button tone="error" onClick={() => act(api.semanticRemove())} disabled={!!downloading}>
+              Apagar o modelo
+            </Button>
+          )}
+          <Button onClick={onClose}>Fechar</Button>
+          {s && !s.installed && (
+            <Button variant="filled" onClick={() => act(api.semanticDownload())} disabled={!!downloading}>
+              {downloading ? "Baixando…" : "Baixar modelo"}
+            </Button>
+          )}
+        </>
+      }
+    >
         <Stack spacing={2} sx={{ pt: 1 }}>
           <Typography color="text.secondary" sx={{ fontSize: 14 }}>
             Encontra notas pelo que elas querem dizer: "hipertensão" acha a nota que fala em
@@ -71,14 +90,11 @@ export function SemanticDialog({ open, onClose }: { open: boolean; onClose: () =
               <Typography sx={{ fontSize: 14 }}>
                 Baixando: {megabytes(downloading[0])} de {megabytes(downloading[1])}
               </Typography>
-              <LinearProgress variant="determinate" value={downloading[1] ? (100 * downloading[0]) / downloading[1] : 0} />
+              <Progress aria-label="Download do modelo" value={downloading[1] ? downloading[0] / downloading[1] : 0} />
             </Stack>
           )}
           {s?.installed && (
-            <FormControlLabel
-              control={<Switch checked={s.enabled} onChange={(e) => act(api.semanticEnable(e.target.checked))} />}
-              label="Usar na barra de busca"
-            />
+            <Switch checked={s.enabled} onChange={(on) => act(api.semanticEnable(on))} label="Usar na barra de busca" />
           )}
           {s?.loading && <Typography sx={{ fontSize: 14 }}>Carregando o modelo…</Typography>}
           {indexing && (
@@ -86,7 +102,7 @@ export function SemanticDialog({ open, onClose }: { open: boolean; onClose: () =
               <Typography sx={{ fontSize: 14 }}>
                 Preparando as notas: {s.indexed} de {s.total}. Dá para continuar usando o app.
               </Typography>
-              <LinearProgress variant="determinate" value={(100 * s.indexed) / s.total} />
+              <Progress aria-label="Notas preparadas" value={s.indexed / s.total} />
             </Stack>
           )}
           {s?.ready && !indexing && <Typography sx={{ fontSize: 14 }}>Pronto: {s.indexed} notas preparadas.</Typography>}
@@ -94,20 +110,6 @@ export function SemanticDialog({ open, onClose }: { open: boolean; onClose: () =
             <Alert severity="error">{actionError ?? statusError ?? s?.error}</Alert>
           )}
         </Stack>
-      </DialogContent>
-      <DialogActions>
-        {s?.installed && (
-          <Button color="error" onClick={() => act(api.semanticRemove())} disabled={!!downloading}>
-            Apagar o modelo
-          </Button>
-        )}
-        <Button onClick={onClose}>Fechar</Button>
-        {s && !s.installed && (
-          <Button variant="contained" onClick={() => act(api.semanticDownload())} disabled={!!downloading}>
-            {downloading ? "Baixando…" : "Baixar modelo"}
-          </Button>
-        )}
-      </DialogActions>
     </Dialog>
   );
 }

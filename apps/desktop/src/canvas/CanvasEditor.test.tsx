@@ -1,5 +1,6 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, waitFor } from "@testing-library/react";
+import { screen } from "shadow-dom-testing-library";
 import { ApiContext } from "../lib/context";
 import type { Api } from "../lib/api";
 import type { CanvasState } from "./wasm";
@@ -136,7 +137,8 @@ async function setup() {
     </ApiContext.Provider>
   );
   const r = render(view(0));
-  await screen.findByRole("toolbar", { name: "Ferramentas" });
+  await screen.findByShadowRole("toolbar", { name: "Ferramentas" });
+  screen.getByShadowRole("application", { name: "Quadro" });
   return { api, onSummary, bump: (v: number) => r.rerender(view(v)) };
 }
 
@@ -159,12 +161,12 @@ describe("CanvasEditor", () => {
 
   it("switches tools from the toolbar and shows the style panel for shapes", async () => {
     await setup();
-    expect(screen.queryByLabelText("Estilo")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Retângulo" }));
+    expect(screen.queryByShadowLabelText("Estilo")).toBeNull();
+    fireEvent.click(screen.getByShadowRole("button", { name: "Retângulo" }));
     expect(calls).toContain("tool rectangle");
-    expect(await screen.findByLabelText("Estilo")).toBeTruthy();
-    expect(screen.getByRole("radiogroup", { name: "Cor de fundo" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("radio", { name: "Azul" }));
+    expect(await screen.findByShadowLabelText("Estilo")).toBeTruthy();
+    expect(screen.getByShadowRole("radiogroup", { name: "Cor de fundo" })).toBeTruthy();
+    fireEvent.click(screen.getByShadowRole("radio", { name: "Azul" }));
     expect(calls).toContain("style #1971c2");
   });
 
@@ -181,13 +183,13 @@ describe("CanvasEditor", () => {
 
   it("forwards shortcuts and the zoom and undo buttons", async () => {
     await setup();
-    const board = screen.getByLabelText("Quadro");
+    const board = screen.getByShadowLabelText("Quadro");
     fireEvent.keyDown(board, { key: "r" });
     expect(calls).toContain("key r");
-    fireEvent.click(screen.getByRole("button", { name: "Mais zoom" }));
-    fireEvent.click(screen.getByRole("button", { name: "Desfazer" }));
+    fireEvent.click(screen.getByShadowRole("button", { name: "Mais zoom" }));
+    fireEvent.click(screen.getByShadowRole("button", { name: "Desfazer" }));
     expect(calls).toEqual(expect.arrayContaining(["zoom true", "undo"]));
-    expect(screen.getByRole("button", { name: "Refazer" })).toHaveProperty("disabled", true);
+    expect(screen.getByShadowRole("button", { name: "Refazer" })).toHaveProperty("disabled", true);
     await act(async () => {});
   });
 });

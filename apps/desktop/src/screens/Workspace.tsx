@@ -7,13 +7,8 @@ import {
   lazy,
   Suspense,
 } from "react";
-import {
-  Alert,
-  Box,
-  CircularProgress,
-  Snackbar,
-  Typography,
-} from "@mui/material";
+import { Alert, Box, Snackbar, Typography } from "@mui/material";
+import { Progress } from "../ui";
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
 import { buildCatalog, type CatalogEntry } from "../lib/catalog";
@@ -239,7 +234,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
 
   const editorBody = (n: NoteSummary) =>
     n.kind === "canvas" ? (
-      <Suspense fallback={<CircularProgress size={24} sx={{ m: "auto" }} />}>
+      <Suspense fallback={<Progress kind="circular" size={24} aria-label="Carregando" style={{ margin: "auto" }} />}>
         <CanvasEditor
           key={n.id}
           noteId={n.id}

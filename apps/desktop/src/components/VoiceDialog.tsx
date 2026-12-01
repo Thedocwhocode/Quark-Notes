@@ -2,23 +2,8 @@
 // spoken language set. The model runs on this computer; each file is checked
 // against a pinned checksum before use, and no sound ever leaves the machine.
 import { useCallback, useEffect, useRef, useState } from "react";
-import {
-  Alert,
-  Box,
-  Button,
-  Dialog,
-  DialogActions,
-  DialogContent,
-  DialogTitle,
-  FormControl,
-  InputLabel,
-  LinearProgress,
-  MenuItem,
-  Select,
-  Stack,
-  Typography,
-} from "@mui/material";
-import CheckCircleOutlined from "@mui/icons-material/CheckCircleOutlined";
+import { Alert, Box, Stack, Typography } from "@mui/material";
+import { Button, Dialog, Icon, Progress, Select } from "../ui";
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
 import type { VoiceLanguage, VoiceModel, VoiceStatus } from "../lib/types";
@@ -63,11 +48,9 @@ function ModelRow({
           <Typography sx={{ fontWeight: 650 }}>
             {model.label}
             {inUse && (
-              <CheckCircleOutlined
-                color="primary"
-                sx={{ fontSize: 16, ml: 0.75, verticalAlign: "-3px" }}
-                aria-label="em uso"
-              />
+              <span role="img" aria-label="em uso" style={{ display: "inline-flex", marginLeft: 6, verticalAlign: "-3px", color: "var(--md-sys-color-primary)" }}>
+                <Icon name="check_circle" size={16} />
+              </span>
             )}
           </Typography>
           <Typography color="text.secondary" sx={{ fontSize: 13 }}>
@@ -75,17 +58,17 @@ function ModelRow({
           </Typography>
         </Box>
         {!model.installed && !downloading && (
-          <Button size="small" variant="outlined" disabled={busy} onClick={() => onAct(api.voiceDownload(model.id))}>
+          <Button variant="outlined" disabled={busy} onClick={() => onAct(api.voiceDownload(model.id))}>
             Baixar
           </Button>
         )}
         {model.installed && (!inUse || (!status.ready && !status.loading)) && (
-          <Button size="small" variant="outlined" disabled={busy} onClick={() => onAct(api.voiceChoose(model.id))}>
+          <Button variant="outlined" disabled={busy} onClick={() => onAct(api.voiceChoose(model.id))}>
             Usar
           </Button>
         )}
         {model.installed && (
-          <Button size="small" color="error" disabled={busy} onClick={() => onAct(api.voiceRemove(model.id))}>
+          <Button tone="error" disabled={busy} onClick={() => onAct(api.voiceRemove(model.id))}>
             Apagar
           </Button>
         )}
@@ -95,11 +78,7 @@ function ModelRow({
           <Typography sx={{ fontSize: 13 }}>
             Baixando: {megabytes(downloading[1])} de {megabytes(downloading[2])}
           </Typography>
-          <LinearProgress
-            variant="determinate"
-            value={downloading[2] ? (100 * downloading[1]) / downloading[2] : 0}
-            aria-label={`Download do modelo ${model.label}`}
-          />
+          <Progress value={downloading[2] ? downloading[1] / downloading[2] : 0} aria-label={`Download do modelo ${model.label}`} />
         </Stack>
       )}
     </Box>
@@ -149,9 +128,7 @@ export function VoiceDialog({ open, onClose }: { open: boolean; onClose: () => v
   const error = actionError ?? statusError ?? s?.error;
 
   return (
-    <Dialog open={open} onClose={onClose} maxWidth="sm" fullWidth>
-      <DialogTitle>Voz</DialogTitle>
-      <DialogContent>
+    <Dialog open={open} onClose={onClose} size="sm" title="Voz" actions={<Button onClick={onClose}>Fechar</Button>}>
         <Stack spacing={2} sx={{ pt: 1 }}>
           <Typography color="text.secondary" sx={{ fontSize: 14 }}>
             Dite notas pelo microfone ou transcreva um arquivo de áudio. O Whisper roda neste
@@ -166,21 +143,13 @@ export function VoiceDialog({ open, onClose }: { open: boolean; onClose: () => v
             {s?.models.map((m) => <ModelRow key={m.id} model={m} status={s} onAct={act} />)}
           </Stack>
           {s && (
-            <FormControl size="small" sx={{ maxWidth: 260 }}>
-              <InputLabel id="voz-idioma">Idioma da fala</InputLabel>
-              <Select
-                labelId="voz-idioma"
-                label="Idioma da fala"
-                value={s.language}
-                onChange={(e) => act(api.voiceLanguage(e.target.value as VoiceLanguage))}
-              >
-                {(Object.keys(LANGUAGE_LABELS) as VoiceLanguage[]).map((l) => (
-                  <MenuItem key={l} value={l}>
-                    {LANGUAGE_LABELS[l]}
-                  </MenuItem>
-                ))}
-              </Select>
-            </FormControl>
+            <Select<VoiceLanguage>
+              label="Idioma da fala"
+              value={s.language}
+              style={{ maxWidth: 260 }}
+              options={(Object.keys(LANGUAGE_LABELS) as VoiceLanguage[]).map((l) => ({ value: l, label: LANGUAGE_LABELS[l] }))}
+              onChange={(l) => act(api.voiceLanguage(l))}
+            />
           )}
           {s?.loading && <Typography sx={{ fontSize: 14 }}>Carregando o modelo…</Typography>}
           {s?.ready && (
@@ -191,10 +160,6 @@ export function VoiceDialog({ open, onClose }: { open: boolean; onClose: () => v
           )}
           {error && <Alert severity="error">{error}</Alert>}
         </Stack>
-      </DialogContent>
-      <DialogActions>
-        <Button onClick={onClose}>Fechar</Button>
-      </DialogActions>
     </Dialog>
   );
 }

@@ -1,24 +1,14 @@
 // Turns sync on or off and shows this vault's share code: the address
 // other people use to share a note with you.
 import { useEffect, useState } from "react";
-import {
-  Alert,
-  Box,
-  Button,
-  Chip,
-  Dialog,
-  DialogActions,
-  DialogContent,
-  DialogTitle,
-  IconButton,
-  TextField,
-  Tooltip,
-  Typography,
-} from "@mui/material";
-import ContentCopy from "@mui/icons-material/ContentCopy";
+import { Alert, Box, Tooltip, Typography } from "@mui/material";
+import { Button, Chip, Dialog, IconButton, TextField } from "../ui";
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
 import type { SyncInfo } from "../lib/types";
+
+/** The chip tone for each state color of `syncLabel`. */
+export const SYNC_TONE = { default: undefined, success: "success", warning: "warning", info: "primary" } as const;
 
 export function syncLabel(info: SyncInfo | null): {
   text: string;
@@ -96,12 +86,35 @@ export function SyncDialog({
   };
 
   return (
-    <Dialog open={open} onClose={onClose} maxWidth="sm" fullWidth>
-      <DialogTitle>Sincronização e compartilhamento</DialogTitle>
-      <DialogContent sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
+    <Dialog
+      open={open}
+      onClose={onClose}
+      size="sm"
+      title="Sincronização e compartilhamento"
+      contentStyle={{ gap: 16 }}
+      actions={
+        <>
+          {info?.enabled && (
+            <Button disabled={busy} onClick={() => run(() => api.syncDisable())}>
+              Desligar
+            </Button>
+          )}
+          {onTrust && <Button onClick={onTrust}>Contatos e aparelhos</Button>}
+          <Box sx={{ flex: 1 }} />
+          <Button onClick={onClose}>Fechar</Button>
+          <Button
+            variant="filled"
+            disabled={busy || !server.trim() || (info?.enabled && server.trim() === info.server)}
+            onClick={() => run(() => api.syncEnable(server.trim()))}
+          >
+            {info?.enabled ? "Trocar servidor" : "Ligar sincronização"}
+          </Button>
+        </>
+      }
+    >
         <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
           <Typography sx={{ fontSize: 14 }}>Estado:</Typography>
-          <Chip size="small" color={label.color} label={label.text} />
+          <Chip tone={SYNC_TONE[label.color]} label={label.text} />
         </Box>
         {info?.state === "offline" && info.error && (
           <Alert severity="warning">{info.error}</Alert>
@@ -115,9 +128,7 @@ export function SyncDialog({
           label="Endereço do servidor"
           placeholder="wss://sync.exemplo.com/v1/sync"
           value={server}
-          onChange={(e) => setServer(e.target.value)}
-          size="small"
-          fullWidth
+          onValue={setServer}
           disabled={busy}
         />
         <Box>
@@ -145,9 +156,7 @@ export function SyncDialog({
               {info?.share_code ?? "…"}
             </Box>
             <Tooltip title={copied ? "Copiado" : "Copiar"}>
-              <IconButton onClick={copy} aria-label="Copiar código">
-                <ContentCopy fontSize="small" />
-              </IconButton>
+              <IconButton onClick={copy} label="Copiar código" icon="content_copy" />
             </Tooltip>
           </Box>
           <Typography sx={{ fontSize: 13, mt: 1 }}>
@@ -155,36 +164,6 @@ export function SyncDialog({
           </Typography>
         </Box>
         {error && <Alert severity="error">{error}</Alert>}
-      </DialogContent>
-      <DialogActions>
-        {info?.enabled && (
-          <Button
-            color="inherit"
-            disabled={busy}
-            onClick={() => run(() => api.syncDisable())}
-          >
-            Desligar
-          </Button>
-        )}
-        {onTrust && (
-          <Button color="inherit" onClick={onTrust}>
-            Contatos e aparelhos
-          </Button>
-        )}
-        <Box sx={{ flex: 1 }} />
-        <Button onClick={onClose}>Fechar</Button>
-        <Button
-          variant="contained"
-          disabled={
-            busy ||
-            !server.trim() ||
-            (info?.enabled && server.trim() === info.server)
-          }
-          onClick={() => run(() => api.syncEnable(server.trim()))}
-        >
-          {info?.enabled ? "Trocar servidor" : "Ligar sincronização"}
-        </Button>
-      </DialogActions>
     </Dialog>
   );
 }

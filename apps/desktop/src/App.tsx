@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { CssBaseline, ThemeProvider, Box, CircularProgress } from "@mui/material";
+import { CssBaseline, ThemeProvider, Box } from "@mui/material";
 import { makeTheme } from "./theme";
+import { applyTokens, Progress } from "./ui";
 import type { Api } from "./lib/api";
 import { ApiContext } from "./lib/context";
 import type { VaultStatus } from "./lib/types";
@@ -28,6 +29,7 @@ export function App({ api }: { api: Api }) {
 
   useEffect(() => {
     document.documentElement.dataset.theme = dark ? "dark" : "light";
+    applyTokens(dark);
   }, [dark]);
 
   const refresh = useCallback(() => {
@@ -39,7 +41,7 @@ export function App({ api }: { api: Api }) {
   if (status === null) {
     screen = (
       <Box sx={{ height: "100%", display: "grid", placeItems: "center" }}>
-        <CircularProgress size={28} />
+        <Progress kind="circular" size={28} aria-label="Carregando" />
       </Box>
     );
   } else if (status === "none") {

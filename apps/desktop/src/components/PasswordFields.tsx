@@ -2,48 +2,53 @@
 // The strength meter asks Rust (`password_check`), so what the meter calls
 // strong is exactly what the vault accepts: one rule, one implementation.
 import { useEffect, useState } from "react";
-import {
-  IconButton,
-  InputAdornment,
-  LinearProgress,
-  Stack,
-  TextField,
-  type TextFieldProps,
-} from "@mui/material";
-import Visibility from "@mui/icons-material/Visibility";
-import VisibilityOff from "@mui/icons-material/VisibilityOff";
+import { Stack } from "@mui/material";
+import { IconButton, Progress, TextField } from "../ui";
 import { useApi } from "../lib/context";
 import type { PasswordCheck } from "../lib/types";
 
 export const MIN_PASSWORD = 12;
 
 /** A password box with a show/hide toggle (fewer typos, no paste-and-pray). */
-export function PasswordField({ autoComplete, ...props }: TextFieldProps & { autoComplete: "new-password" | "current-password" }) {
+export function PasswordField({
+  label,
+  value,
+  onValue,
+  autoComplete,
+  autoFocus,
+  error,
+  helperText,
+}: {
+  label: string;
+  value: string;
+  onValue: (v: string) => void;
+  autoComplete: "new-password" | "current-password";
+  autoFocus?: boolean;
+  error?: boolean;
+  helperText?: string;
+}) {
   const [shown, setShown] = useState(false);
   return (
     <TextField
-      {...props}
+      label={label}
+      value={value}
+      onValue={onValue}
       type={shown ? "text" : "password"}
       autoComplete={autoComplete}
-      slotProps={{
-        ...props.slotProps,
-        htmlInput: { spellCheck: false, autoCapitalize: "off", ...((props.slotProps?.htmlInput as object) ?? {}) },
-        input: {
-          endAdornment: (
-            <InputAdornment position="end">
-              <IconButton
-                size="small"
-                edge="end"
-                onClick={() => setShown((s) => !s)}
-                aria-label={shown ? "Esconder a senha" : "Mostrar a senha"}
-                aria-pressed={shown}
-              >
-                {shown ? <VisibilityOff fontSize="small" /> : <Visibility fontSize="small" />}
-              </IconButton>
-            </InputAdornment>
-          ),
-        },
-      }}
+      autoFocus={autoFocus}
+      spellCheck={false}
+      error={error}
+      helperText={helperText}
+      trailing={
+        <IconButton
+          size="small"
+          toggle
+          selected={shown}
+          icon={shown ? "visibility_off" : "visibility"}
+          onClick={() => setShown((s) => !s)}
+          label={shown ? "Esconder a senha" : "Mostrar a senha"}
+        />
+      }
     />
   );
 }
@@ -120,17 +125,15 @@ export function NewPasswordField({
         autoComplete="new-password"
         autoFocus={autoFocus}
         value={value}
-        onChange={(e) => onChange(e.target.value)}
+        onValue={onChange}
         error={refused}
         helperText={helperText}
       />
       {value && check && !check.unavailable && (
-        <LinearProgress
+        <Progress
           aria-label="Força da senha"
-          variant="determinate"
-          value={((check.score + 1) / 5) * 100}
-          color={check.ok ? "success" : check.score >= 2 ? "warning" : "error"}
-          sx={{ borderRadius: 1 }}
+          value={(check.score + 1) / 5}
+          tone={check.ok ? "success" : check.score >= 2 ? "warning" : "error"}
         />
       )}
     </Stack>

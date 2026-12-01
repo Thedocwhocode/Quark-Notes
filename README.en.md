@@ -212,6 +212,22 @@ A short record of what was fixed or adjusted after each version, for
 anyone who needs to know what changed without reading the pull requests. Every fix has a
 test that fails without it.
 
+### v0.4.1: Material Web, part 1
+
+**Adjustments**
+
+- Phase 12 of the plan, first part: the app's buttons, fields, windows, menus, lists, switches and tabs are now the official Material 3 components (Material Web), replacing MUI's. Light and dark colors come from the Material 3 rules, and icons are built into the app, with nothing downloaded.
+- Short notices, hover tips and the layout still use MUI; they change in part two, which also removes MUI from the project.
+
+**Bugs**
+
+- Screen readers now announce tabs as tabs, count list items, call the editor "Texto da nota" and the drawing board "Quadro". Before, some of these elements had no name or role.
+- The microphone and the drawing tools no longer look switched on when the action didn't happen (for example, when there is no voice model yet).
+- Enter in a one-line field sends its form again, as before the switch: unlocking the vault, creating it, renaming and changing the password. With the submit button off, Enter does nothing, and Enter on the show-password button only shows the password.
+- A switch, select, tab or filter that the app turns down goes back to the right state at once, instead of showing the option that was turned down.
+- The **Functions** panel puts the cursor in its search box from the very first opening, and picking a function leaves the cursor in the text, not on the button.
+- Folders with subfolders open and close from the keyboard: right arrow opens, left arrow closes, and screen readers say whether the folder is open.
+
 ### v0.4.0: ask your notes
 
 **Adjustments**

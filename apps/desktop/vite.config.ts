@@ -8,5 +8,12 @@ export default defineConfig({
   server: { port: 1420, strictPort: true },
   envPrefix: ["VITE_", "TAURI_ENV_"],
   build: { target: "es2022", sourcemap: false },
-  test: { environment: "jsdom", globals: false, setupFiles: ["src/test/setup.ts"] },
+  test: {
+    environment: "jsdom",
+    globals: false,
+    setupFiles: ["src/test/setup.ts"],
+    // This package's ESM files import each other without extensions, which
+    // Node refuses; letting Vite transform it resolves them as the build does.
+    server: { deps: { inline: ["@material/material-color-utilities"] } },
+  },
 });

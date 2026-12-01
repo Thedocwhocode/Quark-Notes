@@ -210,6 +210,22 @@ Um registro curto do que foi corrigido ou ajustado depois de cada versão, para
 quem precisa saber o que mudou sem ler os pull requests. Cada correção tem um
 teste que falha sem ela.
 
+### v0.4.1: Material Web, parte 1
+
+**Ajustes**
+
+- Fase 12 do plano, primeira parte: os botões, campos, janelas, menus, listas, chaves e abas do app agora são os componentes oficiais do Material 3 (Material Web), no lugar dos do MUI. As cores claras e escuras saem das regras do Material 3 e os ícones vão embutidos no app, sem baixar nada.
+- Avisos curtos, dicas de passar o mouse e o layout ainda usam o MUI; eles mudam na segunda parte, que também tira o MUI do projeto.
+
+**Bugs**
+
+- O leitor de tela agora anuncia as abas como abas, conta os itens das listas, chama o editor de "Texto da nota" e o quadro de desenho de "Quadro". Antes, alguns desses elementos não tinham nome ou papel.
+- O microfone e as ferramentas do quadro não ficam mais com cara de ligados quando a ação não aconteceu (por exemplo, quando ainda não há modelo de voz).
+- Enter num campo de uma linha volta a enviar o formulário, como antes da troca: desbloquear o cofre, criar o cofre, renomear e trocar a senha. Com o botão de enviar desligado, Enter não faz nada, e Enter no botão de mostrar a senha só mostra a senha.
+- Uma chave, um seletor, uma aba ou um filtro que o app recusa volta ao estado certo na hora, em vez de ficar mostrando a opção recusada.
+- O painel **Funções** põe o cursor na busca já na primeira vez que abre, e escolher uma função deixa o cursor no texto, não no botão.
+- As pastas com subpastas abrem e fecham pelo teclado: seta para a direita abre, seta para a esquerda fecha, e o leitor de tela diz se a pasta está aberta.
+
 ### v0.4.0: pergunte às notas
 
 **Ajustes**

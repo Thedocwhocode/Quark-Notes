@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Button, Dialog, DialogActions, DialogContent, DialogTitle, TextField } from "@mui/material";
+import { Button, Dialog, TextField } from "../ui";
 
 export interface NameDialogProps {
   open: boolean;
@@ -17,24 +17,24 @@ export function NameDialog({ open, title, initial = "", confirm, onClose, onSubm
   }, [open, initial]);
   const valid = name.trim().length > 0;
   return (
-    <Dialog open={open} onClose={onClose} maxWidth="xs" fullWidth>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (valid) onSubmit(name.trim());
-        }}
-      >
-        <DialogTitle>{title}</DialogTitle>
-        <DialogContent>
-          <TextField autoFocus fullWidth margin="dense" label="Nome" value={name} onChange={(e) => setName(e.target.value)} />
-        </DialogContent>
-        <DialogActions>
+    <Dialog
+      open={open}
+      onClose={onClose}
+      size="xs"
+      title={title}
+      onSubmit={() => {
+        if (valid) onSubmit(name.trim());
+      }}
+      actions={
+        <>
           <Button onClick={onClose}>Cancelar</Button>
-          <Button type="submit" variant="contained" disabled={!valid}>
+          <Button type="submit" variant="filled" disabled={!valid}>
             {confirm}
           </Button>
-        </DialogActions>
-      </form>
+        </>
+      }
+    >
+      <TextField autoFocus label="Nome" value={name} onValue={setName} />
     </Dialog>
   );
 }
@@ -50,15 +50,21 @@ export interface ConfirmDialogProps {
 
 export function ConfirmDialog({ open, title, body, confirm, onClose, onConfirm }: ConfirmDialogProps) {
   return (
-    <Dialog open={open} onClose={onClose} maxWidth="xs" fullWidth>
-      <DialogTitle>{title}</DialogTitle>
-      <DialogContent sx={{ fontSize: 14 }}>{body}</DialogContent>
-      <DialogActions>
-        <Button onClick={onClose}>Cancelar</Button>
-        <Button color="error" variant="contained" onClick={onConfirm}>
-          {confirm}
-        </Button>
-      </DialogActions>
+    <Dialog
+      open={open}
+      onClose={onClose}
+      size="xs"
+      title={title}
+      actions={
+        <>
+          <Button onClick={onClose}>Cancelar</Button>
+          <Button tone="error" variant="filled" onClick={onConfirm}>
+            {confirm}
+          </Button>
+        </>
+      }
+    >
+      {body}
     </Dialog>
   );
 }
