@@ -264,6 +264,10 @@ impl Workspace {
 
     /// The conversations, most recent first.
     pub fn chats(&self) -> Result<Vec<ChatSummary>> {
+        #[cfg(test)]
+        if self.fail_chat_list {
+            return Err(CoreError::Invalid("test: chat list".into()));
+        }
         Ok(self
             .store
             .notes_of_kind(NoteKind::Chat)?
@@ -316,12 +320,19 @@ impl Workspace {
             .add_chat_messages(&id, messages)
             .and_then(|added| self.mirror_note(&id).map(|()| added));
         match made {
+            // Kept and listed: the summary comes from what was kept, not
+            // from reading the list again, so a failing read cannot report
+            // as lost a conversation that exists (a second try would
+            // start another one).
             Ok(added) => {
-                let summary = self
-                    .chats()?
-                    .into_iter()
-                    .find(|c| c.id == id)
-                    .ok_or_else(|| CoreError::NotFound(format!("conversation {id}")))?;
+                let (title, excerpt) = crate::workspace::chat_title_and_excerpt(&added);
+                let summary = ChatSummary {
+                    id,
+                    title,
+                    excerpt,
+                    created_at: note.created_at,
+                    updated_at: now_ms(),
+                };
                 Ok((summary, added))
             }
             Err(e) => {
@@ -678,6 +689,27 @@ mod tests {
         assert!(ws.manifest.has_note(&chat.id));
         assert_eq!(ws.chats().unwrap().len(), 1);
         assert_eq!(ws.chat(&chat.id).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_new_conversation_is_kept_even_when_the_list_cannot_be_read_after() {
+        let (_d, mut ws) = ws();
+        let pair = [said(Role::User, "Oi?"), said(Role::Assistant, "Olá.")];
+        ws.fail_chat_list = true;
+        let (chat, added) = ws.start_chat_with(&pair).unwrap();
+        assert_eq!(added.len(), 2);
+        assert_eq!(
+            (chat.title.as_str(), chat.excerpt.as_str()),
+            ("Oi?", "Olá.")
+        );
+        ws.fail_chat_list = false;
+        let listed = ws.chats().unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, chat.id);
+        assert_eq!(
+            (listed[0].title.as_str(), listed[0].excerpt.as_str()),
+            ("Oi?", "Olá.")
+        );
     }
 
     #[test]

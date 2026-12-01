@@ -81,6 +81,9 @@ pub struct Workspace {
     /// Makes the next reading of the manifest from the store fail.
     #[cfg(test)]
     pub(crate) fail_manifest_reload: bool,
+    /// Makes listing the conversations fail.
+    #[cfg(test)]
+    pub(crate) fail_chat_list: bool,
     /// Passage vectors kept in memory after the first semantic search.
     pub(crate) vectors: Option<crate::semantic::VectorCache>,
 }
@@ -217,6 +220,8 @@ impl Workspace {
             manifest_stale: false,
             #[cfg(test)]
             fail_manifest_reload: false,
+            #[cfg(test)]
+            fail_chat_list: false,
             vectors: None,
         };
         if ws.store.meta("manifest_backfilled")?.is_none() {
@@ -826,15 +831,7 @@ impl Workspace {
             }
             NoteKind::Chat => {
                 let messages = crate::memory::chat_messages_of(self.doc(id)?);
-                let first = messages
-                    .iter()
-                    .find(|m| m.role == crate::memory::Role::User)
-                    .map(|m| one_line(&m.text, 80))
-                    .unwrap_or_default();
-                let last = messages
-                    .last()
-                    .map(|m| one_line(&m.text, EXCERPT_CHARS))
-                    .unwrap_or_default();
+                let (first, last) = chat_title_and_excerpt(&messages);
                 (first, last, String::new())
             }
         };
@@ -1214,6 +1211,21 @@ fn clean_name(name: &str) -> Result<String> {
 /// Markup a reader wouldn't see in the preview (list marks, emphasis,
 /// fences, table rules, block-call lines) stays out of the excerpt.
 /// `s` on one line, cut to `max` characters.
+/// A conversation's title (its first question) and excerpt (its last
+/// message), each on one line.
+pub(crate) fn chat_title_and_excerpt(messages: &[crate::memory::ChatMessage]) -> (String, String) {
+    let first = messages
+        .iter()
+        .find(|m| m.role == crate::memory::Role::User)
+        .map(|m| one_line(&m.text, 80))
+        .unwrap_or_default();
+    let last = messages
+        .last()
+        .map(|m| one_line(&m.text, EXCERPT_CHARS))
+        .unwrap_or_default();
+    (first, last)
+}
+
 pub(crate) fn one_line(s: &str, max: usize) -> String {
     let joined = s.split_whitespace().collect::<Vec<_>>().join(" ");
     if joined.chars().count() <= max {
