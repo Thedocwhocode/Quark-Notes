@@ -24,7 +24,18 @@ ext=""
 src="${LLAMA_SRC:-target/llama.cpp-$LLAMA_COMMIT}"
 out="apps/desktop/src-tauri/binaries/llama-server-$triple$ext"
 
-if [[ ! -d "$src/.git" ]]; then
+# The source's own repository, or nothing. A cache can bring back the folder
+# with a broken .git, and git would then quietly answer for the repository
+# around it (Quark Notes itself), so the commit check would compare the
+# wrong HEAD.
+own_head() {
+  [[ -d "$src/.git" ]] || return 0
+  local top
+  top="$(git -C "$src" rev-parse --show-toplevel 2>/dev/null)" || return 0
+  [[ "$(cd "$top" && pwd -P)" == "$(cd "$src" && pwd -P)" ]] || return 0
+  git -C "$src" rev-parse HEAD 2>/dev/null || true
+}
+if [[ "$(own_head)" != "$LLAMA_COMMIT" ]]; then
   rm -rf "$src"
   mkdir -p "$src"
   git -C "$src" init -q
@@ -32,7 +43,7 @@ if [[ ! -d "$src/.git" ]]; then
   git -C "$src" fetch -q --depth 1 origin "$LLAMA_COMMIT"
   git -C "$src" checkout -q FETCH_HEAD
 fi
-got="$(git -C "$src" rev-parse HEAD)"
+got="$(own_head)"
 [[ "$got" == "$LLAMA_COMMIT" ]] || { echo "llama.cpp is at $got, expected $LLAMA_COMMIT" >&2; exit 1; }
 
 flags=(-DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=OFF
