@@ -125,16 +125,20 @@ fn looks_like_action(line: &str) -> bool {
 }
 
 /// Whether `line` could be meant as an action, known or not: a first word
-/// in small letters followed by a shape number or a quoted label
-/// (`move 2`, `group 1 3`). Such a line is kept for the check to refuse,
-/// so a mistyped last action fails the reply instead of being dropped and
+/// of plain letters, in any case, followed by a shape number or a quoted
+/// label (`move 2`, `MOVE 2`, `group 1 3`), and not closed like a sentence
+/// (`.`, `!`, `?`, `:`). Such a line is kept for the check to refuse, so a
+/// mistyped last action fails the reply instead of being dropped and
 /// leaving the rest to pass as if it were all.
 fn could_be_action(line: &str) -> bool {
-    let t = unmarked(line);
+    let t = unmarked(line).trim_end();
+    if t.ends_with(['.', '!', '?', ':']) {
+        return false;
+    }
     let mut words = t.split_whitespace();
     let first_ok = words
         .next()
-        .is_some_and(|w| !w.is_empty() && w.chars().all(|c| c.is_ascii_lowercase()));
+        .is_some_and(|w| !w.is_empty() && w.chars().all(|c| c.is_ascii_alphabetic()));
     first_ok
         && (t.contains('"')
             || words.any(|w| {
@@ -398,6 +402,13 @@ mod tests {
         // Unfenced, with nothing after: `move 2` must reach the check, or
         // `connect 1 2` alone would pass as the whole answer.
         assert_eq!(extract("connect 1 2\nmove 2"), "connect 1 2\nmove 2");
+        assert_eq!(extract("connect 1 2\nMOVE 2"), "connect 1 2\nMOVE 2");
+        assert_eq!(extract("Move 2\nconnect 1 2"), "Move 2\nconnect 1 2");
+        // Sentences with a number around the actions still go.
+        assert_eq!(
+            extract("Here are 2 actions:\nconnect 1 2\nI linked 1 and 2."),
+            "connect 1 2"
+        );
         assert_eq!(
             extract("Here:\ngroup 1 2\nalign top 1 2\nThat is all."),
             "group 1 2\nalign top 1 2"

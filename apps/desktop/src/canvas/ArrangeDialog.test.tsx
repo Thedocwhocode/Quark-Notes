@@ -158,6 +158,22 @@ describe("arrange dialog", () => {
     expect(apply).not.toHaveBeenCalled();
   });
 
+  it("puts nothing on the board when the vault was locked while the model worked", async () => {
+    let fail: (e: unknown) => void = () => {};
+    const boardArrange = vi.fn(() => new Promise<BoardOutcome>((_, no) => (fail = no)));
+    const { apply, onDone, view } = show(boardArrange);
+    await ask();
+    // The vault locks with the window still open: the backend hands back
+    // no actions, and the window says why.
+    await act(async () => fail({ code: "vault_was_locked", params: {} }));
+    expect(await screen.findByShadowRole("alert")).toBeTruthy();
+    expect(apply).not.toHaveBeenCalled();
+    expect(onDone).not.toHaveBeenCalled();
+    // Then the screen goes, as it does on a lock: nothing more happens.
+    view.unmount();
+    expect(apply).not.toHaveBeenCalled();
+  });
+
   it("stops a request when it leaves the screen", async () => {
     let finish: (o: BoardOutcome) => void = () => {};
     const boardArrange = vi.fn(() => new Promise<BoardOutcome>((r) => (finish = r)));

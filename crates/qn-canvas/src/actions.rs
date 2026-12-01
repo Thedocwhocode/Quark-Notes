@@ -451,6 +451,9 @@ pub(crate) fn plan(
     // (written again).
     let mut named = vec![false; known];
     let mut moved = vec![false; known];
+    // Where each listed shape started: one that ends up there again after
+    // several actions is not written back either.
+    let start: Vec<Pt> = units.iter().map(|u| pt(u.els[0].x, u.els[0].y)).collect();
     let column = units.iter().map(Unit::bounds).reduce(Rect::union);
     let mut next_top = column.map(|b| b.min.y);
     for a in actions {
@@ -549,6 +552,12 @@ pub(crate) fn plan(
                 }
             }
             _ => {}
+        }
+    }
+    for (i, s) in start.iter().enumerate() {
+        let now = pt(units[i].els[0].x, units[i].els[0].y);
+        if moved[i] && (now.x - s.x).abs() < 1e-9 && (now.y - s.y).abs() < 1e-9 {
+            moved[i] = false;
         }
     }
     let mut picked: Vec<String> = units
@@ -806,6 +815,21 @@ mod tests {
     }
 
     #[test]
+    fn a_shape_moved_back_to_where_it_was_is_not_put() {
+        let got = plan_of(
+            "align left 1 2\nalign right 2 3",
+            vec![
+                unit("a", 0.0, 0.0, 40.0, 40.0),
+                unit("b", 100.0, 100.0, 40.0, 40.0),
+                unit("c", 100.0, 200.0, 40.0, 40.0),
+            ],
+        );
+        // `b` goes left to 0, then right back to 100: unchanged.
+        assert!(!got.put.iter().any(|e| e.id == "b"), "{:?}", got.put);
+        assert!(got.picked.iter().any(|i| i == "b"));
+    }
+
+    #[test]
     fn a_shape_named_but_not_moved_is_picked_but_not_put() {
         let got = plan_of(
             "align top 1 2\nconnect 1 2",
@@ -936,7 +960,17 @@ mod tests {
             flat.els[0].kind = kind;
             let mut wide = unit("b", 200.0, 100.0, 60.0, 0.0);
             wide.els[0].kind = kind;
-            let out = run("connect 1 2\nconnect 2 1", vec![flat, wide]);
+            // Diagonal, and level or plumb with the flat side, where the
+            // curved outline would read 0 / 0.
+            let mut level = unit("c", 200.0, 0.0, 60.0, 40.0);
+            level.els[0].kind = kind;
+            let mut plumb = unit("d", -10.0, 200.0, 20.0, 40.0);
+            plumb.els[0].kind = kind;
+            let out = run(
+                "connect 1 2\nconnect 2 1\nconnect 1 3\nconnect 1 4\nconnect 3 2",
+                vec![flat, wide, level, plumb],
+            );
+            assert_eq!(out.iter().filter(|e| e.kind == Kind::Arrow).count(), 5);
             for arrow in out.iter().filter(|e| e.kind == Kind::Arrow) {
                 for p in arrow.world_points() {
                     assert!(p.x.is_finite() && p.y.is_finite(), "{kind:?}: {p:?}");

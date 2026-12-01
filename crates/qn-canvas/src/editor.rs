@@ -1615,9 +1615,10 @@ impl Editor {
         // full board is listed in one pass rather than one per element.
         let units = self.units();
         let picked: Option<HashSet<&str>> = (!self.selection.is_empty()).then(|| {
-            self.selection
+            let chosen: HashSet<&str> = self.selection.iter().map(String::as_str).collect();
+            self.els
                 .iter()
-                .filter_map(|id| self.get(id))
+                .filter(|e| chosen.contains(e.id.as_str()))
                 .map(unit_key)
                 .collect()
         });
