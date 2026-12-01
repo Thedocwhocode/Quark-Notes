@@ -236,6 +236,7 @@ impl Workspace {
         // A row an older version kept as a text note is set right here,
         // not only when the manifest next changes.
         ws.retype_from_manifest()?;
+        ws.drop_unlisted_memories();
         Ok(ws)
     }
 
@@ -428,6 +429,20 @@ impl Workspace {
     // ------------------------------------------------------------------ notes
 
     pub fn create_note(&mut self, folder_id: Option<&str>, kind: NoteKind) -> Result<NoteSummary> {
+        let row = self.make_note(folder_id, kind)?;
+        // A note the manifest never heard of would stay on this device
+        // only, so when the manifest cannot take it, it is taken out.
+        if let Err(e) = self.mirror_note(&row.id) {
+            self.drop_unlisted(&row.id);
+            return Err(e);
+        }
+        Ok(row.into())
+    }
+
+    /// Makes a note on this device only: its row, its key and an empty
+    /// document. Until the manifest lists it, [`Self::drop_unlisted`]
+    /// takes it out again without touching the manifest.
+    pub(crate) fn make_note(&mut self, folder_id: Option<&str>, kind: NoteKind) -> Result<NoteRow> {
         if let Some(f) = folder_id {
             self.require_folder(f)?;
         }
@@ -447,12 +462,32 @@ impl Workspace {
         };
         let key = NoteKey::generate()?;
         let wrapped = key.wrap(&self.mk, &id)?;
-        self.store.put_note(&row)?;
-        self.store
-            .put_note_key(&id, wrapped.version, &serde_json::to_vec(&wrapped)?)?;
-        self.docs.insert(id.clone(), NoteDoc::new(self.peer)?);
-        self.mirror_note(&id)?;
-        Ok(row.into())
+        let wrapped = serde_json::to_vec(&wrapped).map(|w| (wrapped.version, w))?;
+        let made = self
+            .store
+            .put_note(&row)
+            .and_then(|()| self.store.put_note_key(&id, wrapped.0, &wrapped.1))
+            .map_err(CoreError::from)
+            .and_then(|()| NoteDoc::new(self.peer));
+        match made {
+            Ok(doc) => {
+                self.docs.insert(id, doc);
+                Ok(row)
+            }
+            Err(e) => {
+                self.drop_unlisted(&id);
+                Err(e)
+            }
+        }
+    }
+
+    /// Takes out a note the manifest does not list: its document, its
+    /// vectors and its row (with its key and history). Best effort; what
+    /// stays is wiped when the vault is next opened or synced.
+    pub(crate) fn drop_unlisted(&mut self, id: &str) {
+        self.docs.remove(id);
+        self.forget_vectors(id);
+        let _ = self.store.purge_note(id);
     }
 
     pub fn notes(&self, folder: Option<&str>) -> Result<Vec<NoteSummary>> {
@@ -1038,6 +1073,21 @@ impl Workspace {
     /// An older version of the app took a chat or a memory it did not
     /// know for a text note. Once the manifest says what it is, it leaves
     /// the notes, the search and the index of meanings.
+    /// Memories are always listed in the manifest (the edit and the new
+    /// memory reach it in one change), so a memory row it does not list was
+    /// left by a wipe that failed: the old wording of an edit, kept on this
+    /// device only. It is wiped here, best effort.
+    pub(crate) fn drop_unlisted_memories(&mut self) {
+        let Ok(rows) = self.store.notes_of_kind(NoteKind::Memory) else {
+            return;
+        };
+        for row in rows {
+            if !self.manifest.has_note(&row.id) {
+                self.drop_unlisted(&row.id);
+            }
+        }
+    }
+
     pub(crate) fn retype_from_manifest(&mut self) -> Result<()> {
         let mut retyped: Vec<String> = Vec::new();
         let notes = self.manifest.notes();

@@ -944,35 +944,19 @@ impl Backend {
             )
         };
 
-        // Kept in the conversation, under the same session check.
+        // Kept in the conversation, under the same session check. Keeping
+        // it is apart from the answer: an answer already shown, and a memory
+        // already saved, are not reported as failed when the conversation
+        // cannot be written (a second try would save the memory twice). An
+        // empty id tells the window this exchange was not kept.
         let conversation = {
             let mut guard = self.lock_ws();
             let ws = guard.as_mut().ok_or("O cofre está trancado.")?;
             if self.ask_state().session != session {
                 return Err(ended());
             }
-            let id = match conversation {
-                Some(id) if ws.chat(id).is_ok() => id.to_owned(),
-                _ => ws.start_chat().map_err(user_error)?.id,
-            };
-            let mut reply = ChatMessage::assistant(&stored_answer(&answer.text));
-            reply.sources = answer
-                .sources
-                .iter()
-                .map(|s| ChatSource {
-                    n: s.n,
-                    note_id: s.note_id.clone(),
-                    title: s.title.clone(),
-                    seq: s.seq,
-                })
-                .collect();
-            reply.cited = answer.cited.clone();
-            reply.not_found = answer.not_found;
-            reply.remembered = remembered.as_ref().map(|f| f.text.clone());
-            // Both or neither: a question is never kept without its answer.
-            ws.add_chat_messages(&id, &[ChatMessage::user(question), reply])
-                .map_err(user_error)?;
-            id
+            keep_exchange(ws, conversation, question, &answer, remembered.as_ref())
+                .unwrap_or_default()
         };
         self.poke();
         Ok(AskReply {
@@ -981,7 +965,47 @@ impl Backend {
             remembered,
         })
     }
+}
 
+/// Adds a question and its answer to the conversation (or to a new one when
+/// it is gone), and gives its id.
+fn keep_exchange(
+    ws: &mut qn_core::Workspace,
+    conversation: Option<&str>,
+    question: &str,
+    answer: &Answer,
+    remembered: Option<&Fact>,
+) -> qn_core::Result<String> {
+    let (id, fresh) = match conversation {
+        Some(id) if ws.chat(id).is_ok() => (id.to_owned(), false),
+        _ => (ws.start_chat()?.id, true),
+    };
+    let mut reply = ChatMessage::assistant(&stored_answer(&answer.text));
+    reply.sources = answer
+        .sources
+        .iter()
+        .map(|s| ChatSource {
+            n: s.n,
+            note_id: s.note_id.clone(),
+            title: s.title.clone(),
+            seq: s.seq,
+        })
+        .collect();
+    reply.cited = answer.cited.clone();
+    reply.not_found = answer.not_found;
+    reply.remembered = remembered.map(|f| f.text.clone());
+    // Both or neither: a question is never kept without its answer.
+    if let Err(e) = ws.add_chat_messages(&id, &[ChatMessage::user(question), reply]) {
+        // A conversation started for this exchange is not left empty.
+        if fresh {
+            let _ = ws.delete_chat(&id);
+        }
+        return Err(e);
+    }
+    Ok(id)
+}
+
+impl Backend {
     fn answer_question(
         self: &Arc<Self>,
         question: &str,
@@ -1118,6 +1142,33 @@ impl Llm for Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_memory_saved_is_reported_even_when_the_conversation_cannot_be_written() {
+        let tmp = tempfile::tempdir().unwrap();
+        let b = Arc::new(Backend::new(
+            tmp.path().join("vault"),
+            qn_engine_client::EngineClient::new(crate::backend::engine_path()),
+            qn_core::KdfParams::insecure_fast(),
+        ));
+        b.create("pão de queijo às três da tarde").unwrap();
+        b.lock_ws()
+            .as_ref()
+            .unwrap()
+            .store()
+            .run_sql_for_tests(
+                "CREATE TEMP TRIGGER fail_chat BEFORE INSERT ON note_updates \
+                 WHEN (SELECT kind FROM notes WHERE id = NEW.note_id) = 'chat' \
+                 BEGIN SELECT RAISE(ABORT, 'falha de teste'); END;",
+            )
+            .unwrap();
+        let r = b.ask_in("Lembre que moro em Campinas.", None).unwrap();
+        assert_eq!(r.remembered.unwrap().text, "Moro em Campinas");
+        // Not kept in a conversation, and no empty one left behind.
+        assert!(r.conversation.is_empty());
+        assert!(b.ask_conversations().unwrap().is_empty());
+        assert_eq!(b.memory_list().unwrap().len(), 1);
+    }
 
     #[test]
     fn a_reply_longer_than_the_vault_keeps_is_cut_to_fit() {

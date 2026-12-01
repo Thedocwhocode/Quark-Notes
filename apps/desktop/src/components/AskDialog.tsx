@@ -162,6 +162,9 @@ function AnswerText({
   );
 }
 
+/** Shown when an answer could not be added to the conversation. */
+export const NOT_KEPT = "A resposta não pôde ser guardada na conversa.";
+
 export function AskDialog({
   open,
   onClose,
@@ -288,8 +291,14 @@ export function AskDialog({
     [api],
   );
 
+  // The list of conversations takes its own numbers: only the latest read
+  // is shown, so one that started before a delete cannot bring the deleted
+  // conversation back. A read that is out of date gives null.
+  const lists = useRef(0);
   const loadConversations = useCallback(async () => {
+    const read = ++lists.current;
     const list = await api.askConversations();
+    if (read !== lists.current) return null;
     setConversations(list);
     return list;
   }, [api]);
@@ -308,7 +317,7 @@ export function AskDialog({
     const load = nextLoad();
     void loadConversations()
       .then((list) => {
-        if (load !== loads.current) return;
+        if (load !== loads.current || list === null) return;
         if (list.length > 0) return openConversation(list[0].id);
         // Nothing left (perhaps deleted on another device): nothing shown.
         setConversation(null);
@@ -332,8 +341,10 @@ export function AskDialog({
 
   const deleteConversation = async (id: string) => {
     try {
-      // A load of this conversation still on its way would bring it back.
+      // A load of this conversation still on its way would bring it back,
+      // and so would a read of the list that started before the delete.
       if (loading.current === id) nextLoad();
+      lists.current++;
       await api.askDeleteConversation(id);
       setDeleting(null);
       if (loading.current === id) nextLoad();
@@ -377,7 +388,7 @@ export function AskDialog({
       const done: Turn = { question: asked, text, sources };
       setHistory((h) => [...h, done]);
     }
-    nextLoad();
+    const load = nextLoad();
     setQuestion("");
     setAsked(q);
     setText("");
@@ -389,12 +400,23 @@ export function AskDialog({
       // The text and the sources came as events; the reply only says
       // which sources the text cites.
       const a = await api.askQuestion(q, conversation);
+      // The dialog moved to another conversation, or was closed and opened
+      // again, while this question ran: its reply belongs to the old one.
+      if (load !== loads.current) return;
       setText((t) => t.trim());
       setCited(a.cited);
-      if (a.conversation) setConversation(a.conversation);
+      if (a.conversation) {
+        // The conversation shown was gone (deleted on another device) and
+        // the answer started a new one: the turns above were the old one's.
+        if (conversation && a.conversation !== conversation) setHistory([]);
+        setConversation(a.conversation);
+      } else {
+        // Answered, but the conversation could not be written.
+        setActionError(NOT_KEPT);
+      }
     } catch (err) {
       const msg = errorText(err);
-      if (msg !== CANCELLED) setActionError(msg);
+      if (msg !== CANCELLED && load === loads.current) setActionError(msg);
     } finally {
       setAsking(false);
       setLoadingModel(false);

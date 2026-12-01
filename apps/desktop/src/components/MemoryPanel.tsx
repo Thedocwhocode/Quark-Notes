@@ -24,15 +24,23 @@ export function MemoryPanel({ onBack }: { onBack: () => void }) {
   // read that comes back under an older number would show a list from
   // before the change, so it is dropped.
   const reads = useRef(0);
-  const load = useCallback(async () => {
+  // Once the panel is closed, nothing that comes back is shown or read again.
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+  const load = useCallback(async (keepError = false) => {
     const read = ++reads.current;
     try {
       const f = await api.memoryList();
-      if (read !== reads.current) return;
+      if (!alive.current || read !== reads.current) return;
       setFacts(f);
-      setError(null);
+      if (!keepError) setError(null);
     } catch (e) {
-      if (read === reads.current) setError(errorText(e));
+      if (alive.current && read === reads.current) setError(errorText(e));
     }
   }, [api]);
 
@@ -45,14 +53,19 @@ export function MemoryPanel({ onBack }: { onBack: () => void }) {
     reads.current++;
     try {
       await p();
+      if (!alive.current) return true;
       setError(null);
       await load();
       return true;
     } catch (e) {
+      if (!alive.current) return false;
+      // The change failed, but it already dropped any read on its way,
+      // so the list is read again; the error stays on screen.
       setError(errorText(e));
+      await load(true);
       return false;
     } finally {
-      setBusy(false);
+      if (alive.current) setBusy(false);
     }
   };
 

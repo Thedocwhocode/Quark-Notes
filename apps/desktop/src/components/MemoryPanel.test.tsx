@@ -12,17 +12,54 @@ function show(start: Fact[], extra: Partial<Api> = {}) {
     memoryList: vi.fn(() => Promise.resolve(facts)),
     ...extra,
   } as unknown as Api;
-  render(
+  const { unmount } = render(
     <ApiContext.Provider value={api}>
       <MemoryPanel onBack={() => {}} />
     </ApiContext.Provider>,
   );
-  return { api, set: (f: Fact[]) => (facts = f) };
+  return { api, unmount, set: (f: Fact[]) => (facts = f) };
 }
 
 const fact = (id: string, text: string): Fact => ({ id, text, created_at: 1, updated_at: 1 });
 
 describe("memory panel", () => {
+  it("reads nothing more once closed while a change runs", async () => {
+    let finish: () => void = () => {};
+    const memoryAdd = vi.fn(
+      () => new Promise<Fact>((r) => (finish = () => r(fact("f1", "Me chame de Luiz")))),
+    );
+    const { api, unmount } = show([], { memoryAdd });
+    await screen.findByShadowText("Nenhuma lembrança ainda.");
+    fireEvent.input(screen.getByShadowLabelText("Nova lembrança"), { target: { value: "Me chame de Luiz" } });
+    fireEvent.click(screen.getByShadowRole("button", { name: "Lembrar" }));
+    await waitFor(() => expect(memoryAdd).toHaveBeenCalled());
+    unmount();
+    await act(async () => finish());
+    expect(api.memoryList).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows the list again when a change fails before the first read arrives", async () => {
+    const kept = [fact("f1", "Me chame de Luiz")];
+    let first = true;
+    const memoryList = vi.fn(() => {
+      if (first) {
+        first = false;
+        return new Promise<Fact[]>(() => {});
+      }
+      return Promise.resolve(kept);
+    });
+    const memoryAdd = vi.fn().mockRejectedValue("o cofre já guarda 100 lembranças");
+    show([], { memoryList, memoryAdd });
+    fireEvent.input(await screen.findByShadowLabelText("Nova lembrança"), {
+      target: { value: "Prefiro respostas curtas" },
+    });
+    fireEvent.click(screen.getByShadowRole("button", { name: "Lembrar" }));
+    await waitFor(() => expect(memoryAdd).toHaveBeenCalled());
+    const list = await screen.findByShadowRole("list", { name: "Lembranças" });
+    expect(within(list).getByShadowText("Me chame de Luiz")).toBeTruthy();
+    expect(await screen.findByShadowText(/100 lembranças/)).toBeTruthy();
+  });
+
   it("says when there is nothing yet and adds a memory", async () => {
     const memoryAdd = vi.fn().mockResolvedValue(fact("f1", "Prefiro respostas curtas"));
     const { set } = show([], { memoryAdd });

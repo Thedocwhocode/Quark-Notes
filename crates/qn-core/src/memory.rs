@@ -120,6 +120,17 @@ pub(crate) fn chat_messages_of(doc: &NoteDoc) -> Vec<ChatMessage> {
         .collect()
 }
 
+/// Keys for messages added together to a conversation. They sort by how
+/// many messages came before, then by the batch, then by place in the
+/// batch. Two devices that add an exchange at the same point before they
+/// sync both keep theirs, and each question stays next to its answer.
+pub(crate) fn message_keys(count: usize, n: usize) -> Vec<String> {
+    let batch = new_id();
+    (0..n)
+        .map(|i| format!("{count:06}-{batch}-{i:04}"))
+        .collect()
+}
+
 fn clean_fact(text: &str) -> Result<String> {
     let text = text.trim();
     if text.is_empty() {
@@ -152,7 +163,7 @@ impl Workspace {
 
     /// Everything the assistant remembers, newest first.
     pub fn facts(&mut self) -> Result<Vec<Fact>> {
-        let rows = self.store.notes_of_kind(NoteKind::Memory)?;
+        let rows = self.listed_memories()?;
         let mut out = Vec::with_capacity(rows.len());
         for row in rows {
             let text = self.doc(&row.id)?.text();
@@ -166,34 +177,55 @@ impl Workspace {
         Ok(out)
     }
 
+    /// Memory rows the manifest lists. A row it does not list is the old
+    /// wording of an edit whose wipe failed: it is no longer a memory.
+    fn listed_memories(&self) -> Result<Vec<qn_store::NoteRow>> {
+        let mut rows = self.store.notes_of_kind(NoteKind::Memory)?;
+        rows.retain(|r| self.manifest.has_note(&r.id));
+        Ok(rows)
+    }
+
     /// Remembers `text`.
     pub fn remember(&mut self, text: &str) -> Result<Fact> {
         let text = clean_fact(text)?;
-        if self.store.notes_of_kind(NoteKind::Memory)?.len() >= MAX_FACTS {
+        if self.listed_memories()?.len() >= MAX_FACTS {
             return Err(CoreError::Invalid(format!(
                 "the assistant keeps at most {MAX_FACTS} memories; forget one first"
             )));
         }
-        self.write_fact(text)
+        self.write_fact(text, None)
     }
 
     /// A new memory note holding `text` (already cleaned), or nothing.
-    fn write_fact(&mut self, text: String) -> Result<Fact> {
-        let note = self.create_note(None, NoteKind::Memory)?;
-        let row = match self.set_note_text(&note.id, &text) {
-            Ok(_) => self.store.note(&note.id)?,
+    /// Writes a memory in full on this device, then lists it in the
+    /// manifest, taking `replacing` out in the same change. Until that one
+    /// change is stored, a failure takes the new memory out without
+    /// another manifest write, so nothing is ever half-made or listed twice.
+    fn write_fact(&mut self, text: String, replacing: Option<&str>) -> Result<Fact> {
+        let note = self.make_note(None, NoteKind::Memory)?;
+        let made = self.set_note_text(&note.id, &text).and_then(|summary| {
+            let listed = self.manifest_note(&note.id)?;
+            self.write_manifest(|_, m| {
+                m.put_note(&listed)?;
+                match replacing {
+                    Some(old) => m.remove_note(old),
+                    None => Ok(()),
+                }
+            })?;
+            Ok(summary)
+        });
+        match made {
+            Ok(summary) => Ok(Fact {
+                id: note.id,
+                text,
+                created_at: summary.created_at,
+                updated_at: summary.updated_at,
+            }),
             Err(e) => {
-                // No half-made memory left behind.
-                let _ = self.erase(&note.id);
-                return Err(e);
+                self.drop_unlisted(&note.id);
+                Err(e)
             }
-        };
-        Ok(Fact {
-            id: row.id,
-            text,
-            created_at: row.created_at,
-            updated_at: row.updated_at,
-        })
+        }
     }
 
     /// Rewrites a memory. The old one is erased and a new one takes its
@@ -208,18 +240,14 @@ impl Workspace {
                 .find(|f| f.id == id)
                 .ok_or_else(|| CoreError::NotFound(format!("memory {id}")));
         }
-        // The new one first, so a failure leaves the old one in place.
+        // The new one is written and swapped for the old one in a single
+        // manifest change: a failure before it leaves the old one alone.
         // It replaces one already counted, so the limit does not apply.
-        let fact = self.write_fact(text)?;
-        // The edit is made once the old one leaves the manifest. Until
-        // then a failure takes the new one back; after it, the new one
-        // stays, and an old row that could not be wiped here can be
-        // forgotten again.
-        if let Err(e) = self.write_manifest(|_, m| m.remove_note(id)) {
-            let _ = self.erase(&fact.id);
-            return Err(e);
-        }
-        self.erase(id)?;
+        let fact = self.write_fact(text, Some(id))?;
+        // The edit is made. Wiping the old row is tidying: if it fails,
+        // the row is no longer listed, so it is not shown, and it is
+        // wiped when the vault is next opened (or synced).
+        let _ = self.erase(id);
         Ok(fact)
     }
 
@@ -297,11 +325,9 @@ impl Workspace {
         }
         self.ensure_writable(chat_id)?;
         let count = chat_messages_of(self.doc(chat_id)?).len();
+        let keys = message_keys(count, messages.len());
         let mut staged = Vec::with_capacity(messages.len());
-        for (i, message) in messages.iter().enumerate() {
-            // The count keeps the order; the random part keeps two
-            // devices writing at once from taking the same slot.
-            let key = format!("{:06}-{}", count + i, new_id());
+        for (key, message) in keys.into_iter().zip(messages) {
             let mut stored = message.clone();
             stored.id = String::new();
             staged.push((key, serde_json::to_string(&stored)?, stored));
@@ -411,6 +437,70 @@ mod tests {
     const FAIL_MANIFEST: &str = "CREATE TEMP TRIGGER fail_manifest BEFORE INSERT ON manifest_updates \
         BEGIN SELECT RAISE(ABORT, 'falha de teste'); END;";
 
+    fn said(role: Role, text: &str) -> ChatMessage {
+        ChatMessage {
+            id: String::new(),
+            role,
+            text: text.into(),
+            sources: vec![],
+            cited: vec![],
+            not_found: false,
+            remembered: None,
+            at: 0,
+        }
+    }
+
+    #[test]
+    fn exchanges_added_at_the_same_point_on_two_devices_stay_together() {
+        // Two devices hold the same empty conversation and each adds a
+        // question and its answer before they sync.
+        let base = NoteDoc::new(1).unwrap();
+        let other = NoteDoc::new(2).unwrap();
+        other.import(&base.export_all().unwrap()).unwrap();
+        let add = |doc: &NoteDoc, q: &str, a: &str| {
+            let puts: Vec<_> = message_keys(chat_messages_of(doc).len(), 2)
+                .into_iter()
+                .zip([said(Role::User, q), said(Role::Assistant, a)])
+                .map(|(k, m)| (k, serde_json::to_string(&m).unwrap()))
+                .collect();
+            doc.canvas_apply(&puts, &[]).unwrap();
+        };
+        add(&base, "Pergunta A", "Resposta A");
+        add(&other, "Pergunta B", "Resposta B");
+        base.import(&other.export_all().unwrap()).unwrap();
+        let texts: Vec<_> = chat_messages_of(&base)
+            .into_iter()
+            .map(|m| m.text)
+            .collect();
+        assert_eq!(texts.len(), 4);
+        let pairs: Vec<_> = texts.chunks(2).map(|c| c.join(" / ")).collect();
+        for pair in &pairs {
+            assert!(
+                pair == "Pergunta A / Resposta A" || pair == "Pergunta B / Resposta B",
+                "messages out of place: {texts:?}"
+            );
+        }
+        assert_ne!(pairs[0], pairs[1]);
+    }
+
+    #[test]
+    fn a_note_the_manifest_could_not_take_is_not_left_behind() {
+        let (d, mut ws) = ws();
+        ws.store().run_sql_for_tests(FAIL_MANIFEST).unwrap();
+        assert!(ws.remember("Nunca chegou ao manifesto").is_err());
+        assert!(ws.create_note(None, Kind::Doc).is_err());
+        ws.store()
+            .run_sql_for_tests("DROP TRIGGER fail_manifest")
+            .unwrap();
+        assert!(ws.facts().unwrap().is_empty());
+        assert!(ws.notes(None).unwrap().is_empty());
+        assert!(ws.docs.is_empty());
+        drop(ws);
+        let mut ws = Workspace::unlock(d.path(), "senha-de-teste-longa").unwrap();
+        assert!(ws.facts().unwrap().is_empty());
+        assert!(ws.notes(None).unwrap().is_empty());
+    }
+
     #[test]
     fn an_edit_that_fails_keeps_the_memory_it_was_replacing() {
         let (_d, mut ws) = ws();
@@ -459,27 +549,48 @@ mod tests {
     }
 
     #[test]
-    fn an_edit_that_fails_after_it_was_made_keeps_the_new_memory() {
-        let (_d, mut ws) = ws();
+    fn an_edit_whose_old_row_cannot_be_wiped_is_kept_and_shown_once() {
+        let (d, mut ws) = ws();
         let old = ws.remember("Moro em Campinas").unwrap();
-        // The old one leaves the manifest, then wiping its row fails.
+        // The swap reaches the manifest, then wiping the old row fails.
         ws.store().run_sql_for_tests(FAIL_WIPE).unwrap();
-        assert!(ws.edit_fact(&old.id, "Moro em São Paulo").is_err());
+        let new = ws.edit_fact(&old.id, "Moro em São Paulo").unwrap();
         ws.store()
             .run_sql_for_tests("DROP TRIGGER fail_wipe")
             .unwrap();
-        let new = ws
-            .facts()
-            .unwrap()
-            .into_iter()
-            .find(|f| f.text == "Moro em São Paulo")
-            .expect("the new memory stays");
+        let facts: Vec<_> = ws.facts().unwrap().into_iter().map(|f| f.id).collect();
+        assert_eq!(facts, std::slice::from_ref(&new.id));
         assert!(ws.manifest.has_note(&new.id));
         assert!(!ws.manifest.has_note(&old.id));
-        // The old row left behind can be forgotten again.
-        ws.forget_fact(&old.id).unwrap();
+        // The old wording is wiped for good on the next opening.
+        drop(ws);
+        let mut ws = Workspace::unlock(d.path(), "senha-de-teste-longa").unwrap();
+        assert!(ws.store().note(&old.id).is_err());
         let facts: Vec<_> = ws.facts().unwrap().into_iter().map(|f| f.text).collect();
         assert_eq!(facts, ["Moro em São Paulo"]);
+    }
+
+    #[test]
+    fn an_edit_reaches_the_manifest_in_one_change() {
+        let (_d, mut ws) = ws();
+        let old = ws.remember("Moro em Campinas").unwrap();
+        // The manifest takes one more change, and no other.
+        ws.store()
+            .run_sql_for_tests(
+                "CREATE TEMP TABLE temp_limit AS SELECT count(*) AS value FROM manifest_updates",
+            )
+            .unwrap();
+        ws.store()
+            .run_sql_for_tests(
+                "CREATE TEMP TRIGGER fail_second BEFORE INSERT ON manifest_updates \
+                 WHEN (SELECT count(*) FROM manifest_updates) > (SELECT value FROM temp_limit) \
+                 BEGIN SELECT RAISE(ABORT, 'falha de teste'); END;",
+            )
+            .unwrap();
+        let new = ws.edit_fact(&old.id, "Moro em São Paulo").unwrap();
+        let facts: Vec<_> = ws.facts().unwrap().into_iter().map(|f| f.id).collect();
+        assert_eq!(facts, [new.id]);
+        assert!(!ws.manifest.has_note(&old.id));
     }
 
     #[test]

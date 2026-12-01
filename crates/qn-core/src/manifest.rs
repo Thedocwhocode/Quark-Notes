@@ -191,7 +191,6 @@ impl Manifest {
         Ok(())
     }
 
-    #[cfg(test)]
     pub fn has_note(&self, id: &str) -> bool {
         self.doc.get_map("notes").get(id).is_some()
     }
