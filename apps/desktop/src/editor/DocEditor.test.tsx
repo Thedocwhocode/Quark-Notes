@@ -19,7 +19,7 @@ function setup(initial: string) {
       note: { id: "n1", title: "Pauta" },
       version: `local${++store.n}`,
     })),
-    render: vi.fn(async () => ({ html: "", diagnostics: [] })),
+    render: vi.fn(async () => ({ html: "", css: "", diagnostics: [] })),
   };
   const view = (remoteVersion: number) => (
     <ApiContext.Provider value={api as unknown as Api}>
