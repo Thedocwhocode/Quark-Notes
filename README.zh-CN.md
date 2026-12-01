@@ -20,7 +20,7 @@ _本文译自 v0.3.0 版葡萄牙语 README。如有出入，以葡萄牙语版�
 [![Rust](https://img.shields.io/badge/Rust-000000?style=flat-square&logo=rust&logoColor=white)](https://www.rust-lang.org)
 [![Tauri 2](https://img.shields.io/badge/Tauri-2-24c8db?style=flat-square&logo=tauri&logoColor=white)](https://tauri.app)
 [![React 19](https://img.shields.io/badge/React-19-087ea4?style=flat-square&logo=react&logoColor=white)](https://react.dev)
-[![Material UI](https://img.shields.io/badge/Material_UI-007fff?style=flat-square&logo=mui&logoColor=white)](https://mui.com)
+[![Material Web](https://img.shields.io/badge/Material_Web-6750a4?style=flat-square&logo=materialdesign&logoColor=white)](https://material-web.dev)
 [![CodeMirror 6](https://img.shields.io/badge/CodeMirror-6-d30707?style=flat-square)](https://codemirror.net)
 [![Loro CRDT](https://img.shields.io/badge/Loro-CRDT-ff7a00?style=flat-square)](https://loro.dev)
 [![SQLCipher](https://img.shields.io/badge/SQLCipher-003b57?style=flat-square&logo=sqlite&logoColor=white)](https://www.zetetic.net/sqlcipher/)
@@ -105,7 +105,7 @@ _本文译自 v0.3.0 版葡萄牙语 README。如有出入，以葡萄牙语版�
 
 | 组件 | 职责 |
 |---|---|
-| `apps/desktop` | Tauri 2 外壳，搭配 React 19、Material UI 和 CodeMirror 6 界面。 |
+| `apps/desktop` | Tauri 2 外壳，搭配 React 19、Material Web 和 CodeMirror 6 界面。 |
 | `qn-core` | 以 Loro 文档（CRDT）表示的笔记、保险库、联系人、角色，以及不含 I/O 的同步状态机。 |
 | `qn-crypto` | 密钥层级：Argon2id、HKDF、XChaCha20-Poly1305、X25519 和 Ed25519。 |
 | `qn-store` | 基于 SQLCipher 的本地持久化，带版本化迁移。 |
@@ -189,6 +189,18 @@ v0.1 留下了一份坦诚的“以后再做”清单。这个版本几乎全部
 
 这是一份简短的记录，列出每个版本发布后修复或调整的内容，方便想了解变化又不想翻阅 pull request 的人。每项修复都配有一个测试，没有这项修复时该测试就会失败。
 
+### v0.4.2 Material Web 第二部分
+
+**调整**
+
+- 计划第 12 阶段完成：MUI 和 Emotion 已从项目中移除。简短提示、鼠标悬停提示、警告框和邀请计数现在都是应用自己的组件，采用 Material 3 的配色和形状绘制；各界面的布局改用基于同一套设计令牌的普通 CSS。
+- 应用下载体积略有减小：压缩后的 JavaScript 与 CSS 合计从 517.9 kB 降至 510.4 kB。
+- 键盘焦点移到控件上时也会显示悬停提示，按 Esc 关闭；鼠标或焦点停留在简短提示上时，它会保持显示。
+
+**缺陷**
+
+- 有两个测试在模拟笔记渲染时缺少应用所需的样式字段。在 CI 中，如果模拟的响应在测试结束前到达，预览就会出错。现在这些测试会发送完整的响应。
+
 ### v0.4.1 Material Web 第一部分
 
 **调整**
@@ -231,7 +243,7 @@ v0.1 留下了一份坦诚的“以后再做”清单。这个版本几乎全部
 - 在 macOS 上，系统会请求麦克风权限，并附上说明这一用途的提示。
 - 第 11 阶段已加入[成熟度计划](docs/PLANO-DE-MATURIDADE.md#fase-11--modelos-tipos-de-nota-e-agentes-de-ia)（葡萄牙语）：页面模板（计划本、故事板、康奈尔笔记、看板等）、新的笔记类型（代码、表格、Mermaid、思维导图、仪表板）、写作中的 AI，以及供 Cursor、Claude Code 和 Codex 等智能体使用的 MCP 服务器和命令行工具。
 - 第 10 阶段（加密审计）加入了后量子准备，遵循 [CIRG 第 1 号声明](https://cirg.org/statements/1/) 的原则：共享信封采用 X25519 + ML-KEM-1024 混合方案，签名采用 Ed25519 + ML-DSA-87，每种格式都带算法标识，以便通过密钥纪元轮换更换方案，并保留另一类算法（SLH-DSA）作为备用。
-- 给参与开发的人准备的设计指南：[Material 3 Expressive](.claude/skills/material-expressive-skill/SKILL.md) skill（MIT 许可证）放在 `.claude/skills/` 中。当工作涉及界面时，Claude Code 会自动加载它，它为颜色、字体、形状、动效、状态和无障碍提供指导。由于本应用使用 MUI 9，它通过主题来落实，不更换组件库（[来源与用法](.claude/skills/material-expressive-skill/ORIGEM.md)，葡萄牙语）。
+- 给参与开发的人准备的设计指南：[Material 3 Expressive](.claude/skills/material-expressive-skill/SKILL.md) skill（MIT 许可证）放在 `.claude/skills/` 中。当工作涉及界面时，Claude Code 会自动加载它，它为颜色、字体、形状、动效、状态和无障碍提供指导。由于本应用使用 Material Web，它通过 `--md-sys-*` 设计令牌来落实（[来源与用法](.claude/skills/material-expressive-skill/ORIGEM.md)，葡萄牙语）。
 - 审查修正：光标位于段落末尾时，口述文字会成为单独一段；只读打开的笔记不会写入口述文字（应用会提示，而不是丢掉它）；口述时关闭笔记会停止录音；最后一段转写失败不会丢掉之前已转写的内容；连续两次切换模型时，旧的加载不会覆盖新的；中断的下载不会在磁盘上留下半个文件；有意说出的“音乐”或“笑声”会保留，只丢弃方括号里的声音标注；只有嗡嗡声或静音的文件会被拒绝，而不是变成编造的句子。
 - 语音引擎（whisper.cpp）现在按可移植的处理器基线（AVX2）编译，而不只针对编译它的那台机器；此前在较新机器上生成的应用，可能在较旧的电脑上因“非法指令”而崩溃，CI 中就发生过这种情况。
 
@@ -580,7 +592,7 @@ QUARK_NOTES_DIR=/tmp/qn-demo/ana pnpm --filter @quark/desktop tauri dev
 
 | 文件夹 | 内容 | 许可证 |
 |---|---|---|
-| `apps/desktop` | Tauri 2 + React 19 + Material UI + CodeMirror 6 应用 | 专有 |
+| `apps/desktop` | Tauri 2 + React 19 + Material Web + CodeMirror 6 应用 | 专有 |
 | `crates/` | Rust 核心：加密、SQLCipher 保险库、CRDT（Loro）、同步协议和服务器、引擎客户端、WASM 画板 | 专有 |
 | `engine/` | `qd-engine` 引擎，Quarkdown 的 Rust 重写版 | **GPL-3.0-only** |
 | `docs/diagrams` | HTML、SVG 和 PNG 格式的图表 | 专有 |

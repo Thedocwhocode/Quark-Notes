@@ -4,8 +4,7 @@
 // stores what changed in the encrypted vault.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
-import { Alert, Box, Paper, Tooltip, Typography, useTheme } from "@mui/material";
-import { Button, Divider, Icon, IconButton, Progress } from "../ui";
+import { Alert, Button, Divider, Icon, IconButton, Progress, Tooltip, useDark } from "../ui";
 import { useApi } from "../lib/context";
 import { ShareButton } from "../components/ShareButton";
 import { errorText } from "../lib/api";
@@ -40,8 +39,7 @@ const REMOTE_RETRY = 400;
 
 export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, onShare }: { noteId: string; onSummary: (n: NoteSummary) => void; remoteVersion?: number; onShare?: () => void }) {
   const api = useApi();
-  const theme = useTheme();
-  const dark = theme.palette.mode === "dark";
+  const dark = useDark();
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const textRef = useRef<HTMLTextAreaElement>(null);
@@ -327,31 +325,29 @@ export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, onShare }: 
 
   if (failed) {
     return (
-      <Box sx={{ m: "auto", maxWidth: 420, p: 3 }}>
+      <div style={{ margin: "auto", maxWidth: 420, padding: 24 }}>
         <Alert severity="error">
           O quadro não pôde ser aberto ({failed.replace(/\.+$/, "")}). Rode <code>./scripts/build-canvas.sh</code> e abra de novo.
         </Alert>
-      </Box>
+      </div>
     );
   }
 
   return (
-    <Box sx={{ position: "relative", flex: 1, minHeight: 0, overflow: "hidden", userSelect: "none", WebkitUserSelect: "none", bgcolor: dark ? "#121212" : "#fff" }}>
+    <div style={{ position: "relative", flex: 1, minHeight: 0, overflow: "hidden", userSelect: "none", WebkitUserSelect: "none", background: dark ? "#121212" : "#fff" }}>
       {onShare && (
-        <Paper variant="outlined" sx={{ position: "absolute", top: 12, right: 12, zIndex: 3, borderRadius: 2 }}>
+        <div className="qn-paper qn-outline" style={{ position: "absolute", top: 12, right: 12, zIndex: 3, borderRadius: 16 }}>
           <ShareButton onClick={onShare} />
-        </Paper>
+        </div>
       )}
-      <Box
+      <div style={{ position: "absolute", inset: 0, outline: "none", filter: dark ? DARK_FILTER : "none" }}
         ref={wrapRef}
         tabIndex={0}
         role="application"
         aria-roledescription="quadro"
         aria-label="Quadro"
         onKeyDown={onKeyDown}
-        onKeyUp={onKeyUp}
-        sx={{ position: "absolute", inset: 0, outline: "none", filter: dark ? DARK_FILTER : "none" }}
-      >
+        onKeyUp={onKeyUp}>
         <canvas
           ref={canvasRef}
           style={{ width: "100%", height: "100%", display: "block", touchAction: "none" }}
@@ -382,35 +378,20 @@ export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, onShare }: 
             }}
           />
         )}
-      </Box>
+      </div>
 
       {!ui && (
-        <Box sx={{ position: "absolute", inset: 0, display: "grid", placeItems: "center" }}>
+        <div style={{ position: "absolute", inset: 0, display: "grid", placeItems: "center" }}>
           <Progress kind="circular" size={24} aria-label="Carregando o desenho" />
-        </Box>
+        </div>
       )}
 
       {ui && (
         <>
-          <Paper
-            elevation={0}
+          <div className="qn-paper" style={{ position: "absolute", top: 12, left: "50%", transform: "translateX(-50%)", display: "flex", alignItems: "center", gap: 2, padding: 4, border: "1px solid var(--md-sys-color-outline-variant)", borderRadius: 20, boxShadow: "0 6px 24px rgba(0,0,0,0.08)" }}
+
             role="toolbar"
-            aria-label="Ferramentas"
-            sx={{
-              position: "absolute",
-              top: 12,
-              left: "50%",
-              transform: "translateX(-50%)",
-              display: "flex",
-              alignItems: "center",
-              gap: 0.25,
-              p: 0.5,
-              border: 1,
-              borderColor: "divider",
-              borderRadius: 2.5,
-              boxShadow: "0 6px 24px rgba(0,0,0,0.08)",
-            }}
-          >
+            aria-label="Ferramentas">
             <Tooltip title={ui.toolLocked ? "Manter ferramenta: ligado (Q)" : "Manter ferramenta após desenhar (Q)"}>
               <IconButton
                 toggle
@@ -439,9 +420,9 @@ export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, onShare }: 
                 </IconButton>
               </Tooltip>
             ))}
-          </Paper>
+          </div>
 
-          <Box sx={{ position: "absolute", top: 68, left: 12 }}>
+          <div style={{ position: "absolute", top: 68, left: 12 }}>
             <StylePanel
               state={ui}
               onStyle={(s: CanvasStyle) => run((app) => app.set_style(JSON.stringify(s)))}
@@ -450,10 +431,10 @@ export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, onShare }: 
               onDelete={() => run((app) => app.delete_selection())}
               onLock={() => run((app) => app.toggle_lock())}
             />
-          </Box>
+          </div>
 
-          <Box sx={{ position: "absolute", bottom: 12, left: 12, display: "flex", gap: 1 }}>
-            <Paper elevation={0} sx={{ display: "flex", alignItems: "center", border: 1, borderColor: "divider", borderRadius: 2 }}>
+          <div style={{ position: "absolute", bottom: 12, left: 12, display: "flex", gap: 8 }}>
+            <div className="qn-paper" style={{ display: "flex", alignItems: "center", border: "1px solid var(--md-sys-color-outline-variant)", borderRadius: 16 }}>
               <Tooltip title="Menos zoom (Ctrl −)">
                 <IconButton size="small" label="Menos zoom" icon="remove" onClick={() => run((app) => app.zoom_step(false))} />
               </Tooltip>
@@ -468,8 +449,8 @@ export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, onShare }: 
               <Tooltip title="Ver tudo (Shift 1)">
                 <IconButton size="small" label="Ver tudo" icon="fit_screen" onClick={() => run((app) => app.zoom_to_fit())} />
               </Tooltip>
-            </Paper>
-            <Paper elevation={0} sx={{ display: "flex", border: 1, borderColor: "divider", borderRadius: 2 }}>
+            </div>
+            <div className="qn-paper" style={{ display: "flex", border: "1px solid var(--md-sys-color-outline-variant)", borderRadius: 16 }}>
               <Tooltip title="Desfazer (Ctrl Z)">
                 <span>
                   <IconButton size="small" label="Desfazer" icon="undo" disabled={!ui.canUndo} onClick={() => run((app) => app.undo())} />
@@ -480,24 +461,22 @@ export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, onShare }: 
                   <IconButton size="small" label="Refazer" icon="redo" disabled={!ui.canRedo} onClick={() => run((app) => app.redo())} />
                 </span>
               </Tooltip>
-            </Paper>
-          </Box>
+            </div>
+          </div>
 
           {ui.empty && ui.tool === "select" && (
-            <Typography
-              sx={{ position: "absolute", top: "45%", left: 0, right: 0, textAlign: "center", color: "text.secondary", pointerEvents: "none", fontSize: 15 }}
-            >
+            <p className="qn-text" style={{ position: "absolute", top: "45%", left: 0, right: 0, textAlign: "center", color: "var(--md-sys-color-on-surface-variant)", pointerEvents: "none", fontSize: 15 }}>
               Escolha uma ferramenta acima ou dê dois cliques para escrever.
-            </Typography>
+            </p>
           )}
         </>
       )}
 
       {error && (
-        <Alert severity="error" onClose={() => setError(null)} sx={{ position: "absolute", bottom: 12, right: 12, maxWidth: 360 }}>
+        <Alert style={{ position: "absolute", bottom: 12, right: 12, maxWidth: 360 }} severity="error" onClose={() => setError(null)}>
           {error}
         </Alert>
       )}
-    </Box>
+    </div>
   );
 }

@@ -3,8 +3,7 @@
 // pointing at the note it came from. Nothing is sent anywhere; the first
 // use downloads one model, checked against a pinned checksum.
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { Alert, Box, Stack, Typography } from "@mui/material";
-import { Button, Chip, Dialog, Icon, List, ListItem, Progress, TextField } from "../ui";
+import { Alert, Button, Chip, Dialog, Icon, List, ListItem, Progress, TextField } from "../ui";
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
 import type { AskModel, AskSource, AskStatus } from "../lib/types";
@@ -33,21 +32,12 @@ function ModelRow({
   const recommended = status.recommended === model.id;
   const tight = status.ram > 0 && status.ram < model.min_ram;
   return (
-    <Box
+    <div style={{ border: `1px solid ${inUse ? "var(--md-sys-color-primary)" : "var(--md-sys-color-outline-variant)"}`, borderRadius: 24, paddingLeft: 16, paddingRight: 16, paddingTop: 12, paddingBottom: 12, background: inUse ? "color-mix(in srgb, var(--md-sys-color-on-surface) 8%, transparent)" : "transparent" }}
       role="group"
-      aria-label={model.label}
-      sx={{
-        border: 1,
-        borderColor: inUse ? "primary.main" : "divider",
-        borderRadius: 3,
-        px: 2,
-        py: 1.5,
-        bgcolor: inUse ? "action.selected" : "transparent",
-      }}
-    >
-      <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
-        <Box sx={{ flex: 1, minWidth: 0 }}>
-          <Typography sx={{ fontWeight: 650 }}>
+      aria-label={model.label}>
+      <div style={{ display: "flex", flexDirection: "row", gap: 8, alignItems: "center" }}>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <p className="qn-text" style={{ fontWeight: 650 }}>
             {model.label}
             {recommended && <Chip label="Recomendado" tone="primary" outlined style={{ marginLeft: 8 }} />}
             {inUse && (
@@ -59,16 +49,16 @@ function ModelRow({
                 <Icon name="check_circle" size={16} />
               </span>
             )}
-          </Typography>
-          <Typography color="text.secondary" sx={{ fontSize: 13 }}>
+          </p>
+          <p className="qn-text qn-muted" style={{ fontSize: 13 }}>
             {model.note} · {megabytes(model.bytes)} · pede {gigabytes(model.min_ram)} de memória
-          </Typography>
+          </p>
           {tight && (
-            <Typography color="warning.main" sx={{ fontSize: 13 }}>
+            <p className="qn-text" style={{ color: "var(--qn-warning)", fontSize: 13 }}>
               Este computador tem menos memória que isso; deve ficar lento.
-            </Typography>
+            </p>
           )}
-        </Box>
+        </div>
         {!model.installed && !downloading && (
           <Button variant="outlined" disabled={busy} onClick={() => onAct(api.askDownload(model.id))}>
             Baixar
@@ -89,19 +79,19 @@ function ModelRow({
             Apagar
           </Button>
         )}
-      </Stack>
+      </div>
       {downloading && (
-        <Stack spacing={0.5} sx={{ mt: 1 }}>
-          <Typography sx={{ fontSize: 13 }}>
+        <div style={{ display: "flex", flexDirection: "column", gap: 4, marginTop: 8 }}>
+          <p className="qn-text" style={{ fontSize: 13 }}>
             Baixando: {megabytes(downloading[1])} de {megabytes(downloading[2])}
-          </Typography>
+          </p>
           <Progress
             value={downloading[2] ? downloading[1] / downloading[2] : 0}
             aria-label={`Download do modelo ${model.label}`}
           />
-        </Stack>
+        </div>
       )}
-    </Box>
+    </div>
   );
 }
 
@@ -115,7 +105,7 @@ function AnswerText({
   onOpen: (s: AskSource) => void;
 }) {
   return (
-    <Typography component="div" sx={{ whiteSpace: "pre-wrap", lineHeight: 1.6 }} aria-live="polite">
+    <div className="qn-text" style={{ whiteSpace: "pre-wrap", lineHeight: 1.6 }}   aria-live="polite">
       {splitCitations(text, sources.length).map((p, i) =>
         "text" in p ? (
           <span key={i}>{p.text}</span>
@@ -134,7 +124,7 @@ function AnswerText({
           })
         ),
       )}
-    </Typography>
+    </div>
   );
 }
 
@@ -280,7 +270,7 @@ export function AskDialog({
         </>
       }
     >
-        <Stack spacing={2}>
+        <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
           {s && !s.server_found && (
             <Alert severity="warning">
               Esta instalação não trouxe o llama-server, o programa que roda o modelo. Instale a
@@ -295,30 +285,30 @@ export function AskDialog({
           )}
           {showModels && s && (
             <>
-              <Typography color="text.secondary" sx={{ fontSize: 14 }}>
+              <p className="qn-text qn-muted" style={{ fontSize: 14 }}>
                 Um modelo de linguagem roda neste computador e responde só com o que está nas suas
                 notas, dizendo de qual nota veio cada parte. Nada sai daqui. Baixe um modelo uma vez.
-              </Typography>
-              <Typography sx={{ fontSize: 14 }}>
+              </p>
+              <p className="qn-text" style={{ fontSize: 14 }}>
                 Este computador tem {gigabytes(s.ram)} de memória e {s.cpus}{" "}
                 {s.cpus === 1 ? "processador" : "processadores"}; o recomendado cabe nele com folga.
-              </Typography>
-              <Stack spacing={1}>
+              </p>
+              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                 {s.models.map((m) => (
                   <ModelRow key={m.id} model={m} status={s} onAct={act} />
                 ))}
-              </Stack>
+              </div>
               {usable && (
-                <Box>
+                <div>
                   <Button onClick={() => setManaging(false)}>Voltar às perguntas</Button>
-                </Box>
+                </div>
               )}
             </>
           )}
           {!showModels && s && (
             <>
-              <Box component="form" onSubmit={ask}>
-                <Stack direction="row" spacing={1} sx={{ alignItems: "flex-start" }}>
+              <form  onSubmit={ask}>
+                <div style={{ display: "flex", flexDirection: "row", gap: 8, alignItems: "flex-start" }}>
                   <TextField
                     autoFocus
                     label="Sua pergunta"
@@ -338,28 +328,28 @@ export function AskDialog({
                       Perguntar
                     </Button>
                   )}
-                </Stack>
-              </Box>
+                </div>
+              </form>
               {asking && loadingModel && (
-                <Stack spacing={0.5}>
-                  <Typography sx={{ fontSize: 14 }}>
+                <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                  <p className="qn-text" style={{ fontSize: 14 }}>
                     Carregando o modelo na memória. Só a primeira pergunta espera por isso.
-                  </Typography>
+                  </p>
                   <Progress aria-label="Carregando o modelo" />
-                </Stack>
+                </div>
               )}
               {asking && !loadingModel && !text && <Progress aria-label="Pensando" />}
               {asked && (text || cited) && (
-                <Box sx={{ border: 1, borderColor: "divider", borderRadius: 3, p: 2 }}>
-                  <Typography color="text.secondary" sx={{ fontSize: 13, mb: 1 }}>
+                <div style={{ border: "1px solid var(--md-sys-color-outline-variant)", borderRadius: 24, padding: 16 }}>
+                  <p className="qn-text qn-muted" style={{ fontSize: 13, marginBottom: 8 }}>
                     {asked}
-                  </Typography>
+                  </p>
                   <AnswerText text={text} sources={sources} onOpen={openSource} />
-                </Box>
+                </div>
               )}
               {sources.length > 0 && (
-                <Box>
-                  <Typography sx={{ fontWeight: 650, fontSize: 14 }}>Trechos lidos</Typography>
+                <div>
+                  <p className="qn-text" style={{ fontWeight: 650, fontSize: 14 }}>Trechos lidos</p>
                   <List dense aria-label="Trechos lidos">
                     {sources.map((src) => {
                       const used = !cited || cited.includes(src.n);
@@ -375,15 +365,15 @@ export function AskDialog({
                       );
                     })}
                   </List>
-                </Box>
+                </div>
               )}
-              <Typography color="text.secondary" sx={{ fontSize: 12 }}>
+              <p className="qn-text qn-muted" style={{ fontSize: 12 }}>
                 As respostas vêm só das suas notas, mas um modelo pode errar: confira nas fontes.
-              </Typography>
+              </p>
             </>
           )}
           {error && <Alert severity="error">{error}</Alert>}
-        </Stack>
+        </div>
     </Dialog>
   );
 }

@@ -2,8 +2,7 @@
 // mark after comparing fingerprints) and this account's devices, where a
 // lost one can be revoked.
 import { useCallback, useEffect, useState } from "react";
-import { Alert, Box, Typography } from "@mui/material";
-import { Button, Chip, Dialog, Switch, Tabs } from "../ui";
+import { Alert, Button, Chip, Dialog, Switch, Tabs } from "../ui";
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
 import type { Contact, DeviceView } from "../lib/types";
@@ -106,7 +105,7 @@ export function TrustDialog({
               Atualizar
             </Button>
           )}
-          <Box sx={{ flex: 1 }} />
+          <div style={{ flex: 1 }}/>
           <Button onClick={onClose}>Fechar</Button>
         </>
       }
@@ -114,16 +113,16 @@ export function TrustDialog({
         <Tabs value={tab === "contacts" ? 0 : 1} onChange={(i) => setTab(i === 0 ? "contacts" : "devices")} tabs={["Contatos", "Aparelhos"]} />
         {tab === "contacts" ? (
           <>
-            <Typography sx={{ fontSize: 14, color: "text.secondary" }}>
+            <p className="qn-text" style={{ fontSize: 14, color: "var(--md-sys-color-on-surface-variant)" }}>
               Quem já compartilhou com você ou recebeu algo seu. Compare a
               impressão digital com a pessoa (em pessoa ou por telefone) e
               marque como verificada: convites de quem não está verificado
               aparecem com um aviso.
-            </Typography>
+            </p>
             {contacts.length === 0 ? (
-              <Typography sx={{ fontSize: 14, py: 2 }}>
+              <p className="qn-text" style={{ fontSize: 14, paddingTop: 16, paddingBottom: 16 }}>
                 Nenhum contato ainda.
-              </Typography>
+              </p>
             ) : (
               <div role="list" className="qn-rows">
                 {contacts.map((c) => (
@@ -153,18 +152,18 @@ export function TrustDialog({
           </>
         ) : (
           <>
-            <Typography sx={{ fontSize: 14, color: "text.secondary" }}>
+            <p className="qn-text" style={{ fontSize: 14, color: "var(--md-sys-color-on-surface-variant)" }}>
               Cada computador ligado à sua conta tem a própria chave. Perdeu um?
               Revogue aqui: o servidor encerra as sessões dele e recusa novos
               logins. A revogação é assinada com a chave da sua identidade.
-            </Typography>
+            </p>
             {!online && (
               <Alert severity="info">
                 Conecte-se ao servidor de sincronização para ver seus aparelhos.
               </Alert>
             )}
             {online && !devices && (
-              <Typography sx={{ fontSize: 14, py: 2 }}>Carregando…</Typography>
+              <p className="qn-text" style={{ fontSize: 14, paddingTop: 16, paddingBottom: 16 }}>Carregando…</p>
             )}
             {devices && (
               <div role="list" className="qn-rows">

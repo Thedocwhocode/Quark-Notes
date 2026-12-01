@@ -45,3 +45,6 @@ body { background: var(--qn-paper); color: var(--qn-ink); font-family: var(--qn-
 ::-webkit-scrollbar-thumb { background: var(--qn-rule); border-radius: 10px; border: 3px solid transparent; background-clip: padding-box; }
 .qn-preview { height: 100%; overflow: auto; }
 .qn-words { font-family: var(--qn-mono); }
+:root { --qn-warning: #a86a00; --qn-success: #2e7d32; }
+:root[data-theme="dark"] { --qn-warning: #f0b45a; --qn-success: #7ccf86; }
+body { line-height: 1.5; }

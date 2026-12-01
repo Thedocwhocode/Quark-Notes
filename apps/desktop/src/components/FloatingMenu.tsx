@@ -1,9 +1,8 @@
 // Bear/Notion-style bubble over a selection: formatting and the inline
 // functions, one click each.
 import { useState } from "react";
-import { Paper, Tooltip } from "@mui/material";
 import type { EditorView } from "@codemirror/view";
-import { Divider, IconButton, Menu, MenuItem, type IconName } from "../ui";
+import { Divider, IconButton, Menu, MenuItem, Tooltip, type IconName } from "../ui";
 import type { CatalogEntry } from "../lib/catalog";
 import { insertFunction, insertTemplate, TEMPLATES, toggleWrap } from "../editor/commands";
 
@@ -26,12 +25,7 @@ export function FloatingMenu({ view, top, left, catalog }: FloatingMenuProps) {
   );
 
   return (
-    <Paper
-      elevation={8}
-      data-testid="floating-menu"
-      onMouseDown={keep}
-      sx={{ position: "absolute", top, left, transform: "translate(-50%, -100%)", zIndex: 20, display: "flex", alignItems: "center", px: 0.5, py: 0.25, borderRadius: 2, border: 1, borderColor: "divider" }}
-    >
+    <div data-testid="floating-menu" onMouseDown={keep} className="qn-floating-menu" style={{ top, left }}>
       {btn("Negrito", "format_bold", () => toggleWrap(view, "**"))}
       {btn("Itálico", "format_italic", () => toggleWrap(view, "*"))}
       {btn("Tachado", "format_strikethrough", () => toggleWrap(view, "~~"))}
@@ -58,6 +52,6 @@ export function FloatingMenu({ view, top, left, catalog }: FloatingMenuProps) {
           </MenuItem>
         ))}
       </Menu>
-    </Paper>
+    </div>
   );
 }

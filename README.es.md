@@ -21,7 +21,7 @@ con quien quieras, sin que el servidor pueda leer una sola línea.
 [![Rust](https://img.shields.io/badge/Rust-000000?style=flat-square&logo=rust&logoColor=white)](https://www.rust-lang.org)
 [![Tauri 2](https://img.shields.io/badge/Tauri-2-24c8db?style=flat-square&logo=tauri&logoColor=white)](https://tauri.app)
 [![React 19](https://img.shields.io/badge/React-19-087ea4?style=flat-square&logo=react&logoColor=white)](https://react.dev)
-[![Material UI](https://img.shields.io/badge/Material_UI-007fff?style=flat-square&logo=mui&logoColor=white)](https://mui.com)
+[![Material Web](https://img.shields.io/badge/Material_Web-6750a4?style=flat-square&logo=materialdesign&logoColor=white)](https://material-web.dev)
 [![CodeMirror 6](https://img.shields.io/badge/CodeMirror-6-d30707?style=flat-square)](https://codemirror.net)
 [![Loro CRDT](https://img.shields.io/badge/Loro-CRDT-ff7a00?style=flat-square)](https://loro.dev)
 [![SQLCipher](https://img.shields.io/badge/SQLCipher-003b57?style=flat-square&logo=sqlite&logoColor=white)](https://www.zetetic.net/sqlcipher/)
@@ -116,7 +116,7 @@ dispositivo, en Rust**. La interfaz React solo dibuja; el núcleo decide.
 
 | Pieza | Función |
 |---|---|
-| `apps/desktop` | Shell Tauri 2 con la interfaz React 19, Material UI y CodeMirror 6. |
+| `apps/desktop` | Shell Tauri 2 con la interfaz React 19, Material Web y CodeMirror 6. |
 | `qn-core` | Notas como documentos Loro (CRDT), bóveda, contactos, roles y la máquina de sincronización sin I/O. |
 | `qn-crypto` | Jerarquía de claves: Argon2id, HKDF, XChaCha20-Poly1305, X25519 y Ed25519. |
 | `qn-store` | Persistencia local en SQLCipher, con migraciones versionadas. |
@@ -212,6 +212,18 @@ Un registro breve de lo que se corrigió o ajustó después de cada versión, pa
 quien necesita saber qué cambió sin leer los pull requests. Cada corrección tiene una
 prueba que falla sin ella.
 
+### v0.4.2: Material Web, parte 2
+
+**Ajustes**
+
+- Fase 12 del plan, terminada: MUI y Emotion salieron del proyecto. Los avisos cortos, las ayudas al pasar el ratón, las alertas y el contador de invitaciones ahora son componentes propios, dibujados con los colores y formas de Material 3, y el diseño de las pantallas usa CSS simple sobre esos mismos tokens.
+- La app pesa un poco menos al descargarla: sumando JavaScript y CSS comprimidos, el paquete bajó de 517,9 kB a 510,4 kB.
+- Las ayudas al pasar el ratón también aparecen cuando el foco llega con el teclado y se cierran con Esc; el aviso corto espera mientras el ratón o el foco están sobre él.
+
+**Bugs**
+
+- Dos pruebas simulaban el renderizado de la nota sin el campo de estilos que la app espera. En el CI, cuando la respuesta simulada llegaba antes del final de la prueba, la vista previa fallaba. Las pruebas ahora envían la respuesta completa.
+
 ### v0.4.1: Material Web, parte 1
 
 **Ajustes**
@@ -254,7 +266,7 @@ prueba que falla sin ella.
 - En macOS, el sistema pide el permiso del micrófono con un aviso que explica este uso.
 - La fase 11 entró en el [plan de madurez](docs/PLANO-DE-MATURIDADE.md#fase-11--modelos-tipos-de-nota-e-agentes-de-ia) (en portugués): plantillas de página (planner, storyboard, Cornell, kanban y otras), nuevos tipos de nota (código, tabla, Mermaid, mapa mental, panel), IA en la escritura y un servidor MCP con CLI para agentes como Cursor, Claude Code y Codex.
 - La fase 10 (auditoría de la criptografía) incluye ahora la preparación poscuántica, según los principios de la [declaración 1 del CIRG](https://cirg.org/statements/1/): sobres de compartir híbridos X25519 + ML-KEM-1024, firmas Ed25519 + ML-DSA-87, un identificador de algoritmo en cada formato para cambiar de esquema por rotación de época, y una reserva de otra familia (SLH-DSA).
-- Guía de diseño para quien trabaja en la app: la skill [Material 3 Expressive](.claude/skills/material-expressive-skill/SKILL.md) (licencia MIT) está en `.claude/skills/`. Claude Code la carga solo cuando el trabajo toca la interfaz, y orienta colores, tipografía, forma, movimiento, estados y accesibilidad. Como la app usa MUI 9, entra por el tema, sin cambiar de biblioteca ([origen y uso](.claude/skills/material-expressive-skill/ORIGEM.md), en portugués).
+- Guía de diseño para quien trabaja en la app: la skill [Material 3 Expressive](.claude/skills/material-expressive-skill/SKILL.md) (licencia MIT) está en `.claude/skills/`. Claude Code la carga solo cuando el trabajo toca la interfaz, y orienta colores, tipografía, forma, movimiento, estados y accesibilidad. Como la app usa Material Web, entra por los tokens `--md-sys-*` ([origen y uso](.claude/skills/material-expressive-skill/ORIGEM.md), en portugués).
 - Correcciones de la revisión: el texto dictado entra en un párrafo propio cuando el cursor está al final de un bloque, y no entra en una nota abierta solo para lectura (la app avisa en vez de perderlo); cerrar la nota durante el dictado detiene la grabación; un fallo en el último fragmento ya no borra lo que se había transcrito; cambiar de modelo dos veces seguidas ya no deja ganar a una carga vieja; una descarga interrumpida no deja un archivo a medias en el disco; y "música" o "risas" dictadas a propósito se quedan en el texto, solo la nota de sonido entre corchetes se descarta; y un archivo que solo tiene zumbido o silencio se rechaza en vez de convertirse en una frase inventada.
 - El motor de voz (whisper.cpp) se compila ahora para una base de procesador portátil (AVX2) en vez de solo para la máquina que compila; antes, la app generada en una máquina más nueva podía cerrarse con "instrucción ilegal" en un ordenador más antiguo, como pasó en la CI.
 
@@ -644,7 +656,7 @@ app ni en el del servidor.
 
 | Carpeta | Qué es | Licencia |
 |---|---|---|
-| `apps/desktop` | App Tauri 2 + React 19 + Material UI + CodeMirror 6 | propietaria |
+| `apps/desktop` | App Tauri 2 + React 19 + Material Web + CodeMirror 6 | propietaria |
 | `crates/` | Núcleo en Rust: criptografía, bóveda SQLCipher, CRDT (Loro), protocolo y servidor de sync, cliente del motor, pizarra WASM | propietaria |
 | `engine/` | Motor `qd-engine`, reescritura de Quarkdown en Rust | **GPL-3.0-only** |
 | `docs/diagrams` | Diagramas en HTML, SVG y PNG | propietaria |

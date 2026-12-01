@@ -1,8 +1,7 @@
 // Style and arrange controls for the canvas: what the next shape looks like,
 // or what the selected shapes look like when something is selected.
-import { Box, Paper, Tooltip, Typography } from "@mui/material";
 import type { ReactNode } from "react";
-import { Divider, IconButton, Segmented, Slider, type IconName } from "../ui";
+import { Divider, IconButton, Segmented, Slider, Tooltip, type IconName } from "../ui";
 import type { Arrowhead, CanvasState, CanvasStyle, FillStyle, Kind, StrokeStyle, TextAlign, Tool } from "./wasm";
 
 // Open Color shades (MIT), readable on white and after the dark-mode inversion.
@@ -45,16 +44,16 @@ const FILLED: Kind[] = ["rectangle", "ellipse", "diamond"];
 
 function Section({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <Box sx={{ mb: 1.25 }}>
-      <Typography sx={{ fontSize: 11.5, fontWeight: 600, color: "text.secondary", mb: 0.5 }}>{label}</Typography>
+    <div style={{ marginBottom: 10 }}>
+      <p className="qn-text" style={{ fontSize: 11.5, fontWeight: 600, color: "var(--md-sys-color-on-surface-variant)", marginBottom: 4 }}>{label}</p>
       {children}
-    </Box>
+    </div>
   );
 }
 
 function Swatches({ colors, value, onPick, label }: { colors: string[]; value: string; onPick: (c: string) => void; label: string }) {
   return (
-    <Box role="radiogroup" aria-label={label} sx={{ display: "flex", gap: 0.5 }}>
+    <div style={{ display: "flex", gap: 4 }} role="radiogroup" aria-label={label}>
       {colors.map((c) => {
         const on = c.toLowerCase() === value.toLowerCase();
         return (
@@ -76,7 +75,7 @@ function Swatches({ colors, value, onPick, label }: { colors: string[]; value: s
           </Tooltip>
         );
       })}
-    </Box>
+    </div>
   );
 }
 
@@ -130,12 +129,10 @@ export function StylePanel({ state, ...a }: { state: CanvasState } & StyleAction
   const sketchy = kinds.some((k) => k !== "text" && k !== "freedraw");
 
   return (
-    <Paper
-      elevation={0}
+    <div className="qn-paper" style={{ padding: 12, width: 244, border: "1px solid var(--md-sys-color-outline-variant)", borderRadius: 20, boxShadow: "0 6px 24px rgba(0,0,0,0.08)" }}
+
       aria-label="Estilo"
-      onPointerDown={(e) => e.stopPropagation()}
-      sx={{ p: 1.5, width: 244, border: 1, borderColor: "divider", borderRadius: 2.5, boxShadow: "0 6px 24px rgba(0,0,0,0.08)" }}
-    >
+      onPointerDown={(e) => e.stopPropagation()}>
       <Section label="Traço">
         <Swatches label="Cor do traço" colors={STROKES} value={s.strokeColor} onPick={(c) => set({ strokeColor: c })} />
       </Section>
@@ -204,7 +201,7 @@ export function StylePanel({ state, ...a }: { state: CanvasState } & StyleAction
       )}
       {hasArrow && (
         <Section label="Pontas da seta">
-          <Box sx={{ display: "flex", gap: 0.75, flexWrap: "wrap" }}>
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
             <Choice<Arrowhead | "none">
               label="Início da seta"
               value={s.startArrowhead ?? "none"}
@@ -226,7 +223,7 @@ export function StylePanel({ state, ...a }: { state: CanvasState } & StyleAction
                 { value: "bar", label: "⊣" },
               ]}
             />
-          </Box>
+          </div>
         </Section>
       )}
       {hasText && (
@@ -284,7 +281,7 @@ export function StylePanel({ state, ...a }: { state: CanvasState } & StyleAction
       {state.selection > 0 && (
         <>
           <Divider style={{ margin: "8px 0" }} />
-          <Box sx={{ display: "flex", justifyContent: "space-between" }}>
+          <div style={{ display: "flex", justifyContent: "space-between" }}>
             {[
               { label: "Enviar para trás", icon: "flip_to_back" as IconName, run: () => a.onReorder(false, true) },
               { label: "Recuar", icon: "arrow_downward" as IconName, run: () => a.onReorder(false, false) },
@@ -298,9 +295,9 @@ export function StylePanel({ state, ...a }: { state: CanvasState } & StyleAction
                 <IconButton size="small" label={b.label} icon={b.icon} onClick={b.run} />
               </Tooltip>
             ))}
-          </Box>
+          </div>
         </>
       )}
-    </Paper>
+    </div>
   );
 }

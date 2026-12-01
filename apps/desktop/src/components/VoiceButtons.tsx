@@ -3,8 +3,7 @@
 // work only once a Whisper model is ready; until then they open the "Voz"
 // dialog. Text lands in the editor like typing, so it syncs and can be undone.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Alert, Box, Snackbar, Tooltip } from "@mui/material";
-import { IconButton, Progress } from "../ui";
+import { Alert, IconButton, Progress, Snackbar, Tooltip } from "../ui";
 import type { EditorView } from "@codemirror/view";
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
@@ -152,7 +151,7 @@ export function VoiceButtons({
 
   const micLabel = recording ? "Parar o ditado" : "Ditar com o microfone";
   return (
-    <Box sx={{ display: "flex", alignItems: "center", flexShrink: 0 }}>
+    <div className="qn-row-flex" style={{ gap: 0, flexShrink: 0 }}>
       <Tooltip title={micLabel}>
         <span>
           <IconButton
@@ -194,14 +193,14 @@ export function VoiceButtons({
         data-testid="arquivo-de-audio"
         onChange={(e) => void transcribe(e.target.files?.[0])}
       />
-      <Box role="status" aria-live="polite" sx={{ position: "absolute", width: 1, height: 1, overflow: "hidden", clip: "rect(0 0 0 0)" }}>
+      <div role="status" aria-live="polite" className="qn-sr-only">
         {recording ? "Gravando. Fale e o texto aparece na nota." : busy === "transcribing" ? "Transcrevendo o áudio." : ""}
-      </Box>
+      </div>
       <Snackbar open={!!error} autoHideDuration={6000} onClose={() => setError(null)}>
         <Alert severity="error" onClose={() => setError(null)} variant="filled">
           {error}
         </Alert>
       </Snackbar>
-    </Box>
+    </div>
   );
 }

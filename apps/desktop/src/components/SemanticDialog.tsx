@@ -3,8 +3,7 @@
 // checked against pinned checksums, and the vectors it makes are stored
 // inside the encrypted vault. Nothing leaves the computer.
 import { useCallback, useEffect, useState } from "react";
-import { Alert, Stack, Typography } from "@mui/material";
-import { Button, Dialog, Progress, Switch } from "../ui";
+import { Alert, Button, Dialog, Progress, Switch } from "../ui";
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
 import type { SemanticStatus } from "../lib/types";
@@ -73,43 +72,43 @@ export function SemanticDialog({ open, onClose }: { open: boolean; onClose: () =
         </>
       }
     >
-        <Stack spacing={2} sx={{ pt: 1 }}>
-          <Typography color="text.secondary" sx={{ fontSize: 14 }}>
+        <div style={{ display: "flex", flexDirection: "column", gap: 16, paddingTop: 8 }}>
+          <p className="qn-text qn-muted" style={{ fontSize: 14 }}>
             Encontra notas pelo que elas querem dizer: "hipertensão" acha a nota que fala em
             "pressão alta". O modelo roda neste computador e o que ele gera fica dentro do cofre
             cifrado. Nada sai daqui.
-          </Typography>
+          </p>
           {s && !s.installed && !downloading && (
-            <Typography sx={{ fontSize: 14 }}>
+            <p className="qn-text" style={{ fontSize: 14 }}>
               Precisa baixar o modelo uma vez ({megabytes(s.download_bytes)}). Cada arquivo é
               conferido antes de ser usado.
-            </Typography>
+            </p>
           )}
           {downloading && (
-            <Stack spacing={0.5}>
-              <Typography sx={{ fontSize: 14 }}>
+            <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+              <p className="qn-text" style={{ fontSize: 14 }}>
                 Baixando: {megabytes(downloading[0])} de {megabytes(downloading[1])}
-              </Typography>
+              </p>
               <Progress aria-label="Download do modelo" value={downloading[1] ? downloading[0] / downloading[1] : 0} />
-            </Stack>
+            </div>
           )}
           {s?.installed && (
             <Switch checked={s.enabled} onChange={(on) => act(api.semanticEnable(on))} label="Usar na barra de busca" />
           )}
-          {s?.loading && <Typography sx={{ fontSize: 14 }}>Carregando o modelo…</Typography>}
+          {s?.loading && <p className="qn-text" style={{ fontSize: 14 }}>Carregando o modelo…</p>}
           {indexing && (
-            <Stack spacing={0.5}>
-              <Typography sx={{ fontSize: 14 }}>
+            <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+              <p className="qn-text" style={{ fontSize: 14 }}>
                 Preparando as notas: {s.indexed} de {s.total}. Dá para continuar usando o app.
-              </Typography>
+              </p>
               <Progress aria-label="Notas preparadas" value={s.indexed / s.total} />
-            </Stack>
+            </div>
           )}
-          {s?.ready && !indexing && <Typography sx={{ fontSize: 14 }}>Pronto: {s.indexed} notas preparadas.</Typography>}
+          {s?.ready && !indexing && <p className="qn-text" style={{ fontSize: 14 }}>Pronto: {s.indexed} notas preparadas.</p>}
           {(actionError ?? statusError ?? s?.error) && (
             <Alert severity="error">{actionError ?? statusError ?? s?.error}</Alert>
           )}
-        </Stack>
+        </div>
     </Dialog>
   );
 }

@@ -1,8 +1,7 @@
 // Notes other people offered to share. Nothing enters the vault until it
 // is accepted here.
 import { useState } from "react";
-import { Alert, Box, Typography } from "@mui/material";
-import { Button, Chip, Dialog } from "../ui";
+import { Alert, Button, Chip, Dialog } from "../ui";
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
 import type { IncomingShare } from "../lib/types";
@@ -43,11 +42,11 @@ export function InboxDialog({
 
   return (
     <Dialog open={open} onClose={onClose} size="sm" title="Compartilhados com você" actions={<Button onClick={onClose}>Fechar</Button>}>
-      <Typography sx={{ fontSize: 14, color: "text.secondary" }}>
+      <p className="qn-text" style={{ fontSize: 14, color: "var(--md-sys-color-on-surface-variant)" }}>
         Antes de aceitar, confira com a pessoa se a impressão digital é a dela.
-      </Typography>
+      </p>
       {shares.length === 0 ? (
-        <Typography sx={{ fontSize: 14, py: 2 }}>Nenhum convite pendente.</Typography>
+        <p className="qn-text" style={{ fontSize: 14, paddingTop: 16, paddingBottom: 16 }}>Nenhum convite pendente.</p>
       ) : (
         <div role="list" className="qn-rows">
           {shares.map((s) => (
@@ -59,7 +58,7 @@ export function InboxDialog({
                     De: {s.from_name ? <b>{s.from_name}</b> : "pessoa sem nome"}
                     {" · "}impressão digital {s.from_fingerprint}
                   </span>
-                  <Box component="span" sx={{ display: "flex", gap: 0.5, flexWrap: "wrap" }}>
+                  <span style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
                     <Chip outlined label={s.role === "reader" ? "Só leitura" : "Pode editar"} />
                     {s.verified_sender ? (
                       <Chip tone="success" label="Pessoa verificada" />
@@ -68,17 +67,17 @@ export function InboxDialog({
                     ) : (
                       <Chip tone="warning" label="Pessoa nova: confira a impressão digital" />
                     )}
-                  </Box>
+                  </span>
                 </div>
               </div>
-              <Box sx={{ display: "flex", gap: 1, flexShrink: 0 }}>
+              <div style={{ display: "flex", gap: 8, flexShrink: 0 }}>
                 <Button disabled={busy} onClick={() => answer(s, false)}>
                   Recusar
                 </Button>
                 <Button variant="filled" disabled={busy} onClick={() => answer(s, true)}>
                   Aceitar
                 </Button>
-              </Box>
+              </div>
             </div>
           ))}
         </div>

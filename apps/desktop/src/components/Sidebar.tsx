@@ -1,6 +1,5 @@
 import { useMemo, useState, type MouseEvent } from "react";
-import { Badge, Box, Tooltip, Typography } from "@mui/material";
-import { Icon, IconButton, List, ListItem, Menu, MenuItem } from "../ui";
+import { Badge, Icon, IconButton, List, ListItem, Menu, MenuItem, Tooltip } from "../ui";
 import type { Folder, SyncInfo } from "../lib/types";
 import { syncLabel } from "./SyncDialog";
 
@@ -72,7 +71,7 @@ export function Sidebar({ folders, place, onPlace, onNewFolder, onRenameFolder, 
     const selected = place.kind === "folder" && place.id === id;
     const isOpen = open.has(id);
     return (
-      <Box key={id}>
+      <div key={id}>
         <ListItem
           dense
           selected={selected}
@@ -84,31 +83,30 @@ export function Sidebar({ folders, place, onPlace, onNewFolder, onRenameFolder, 
           }}
           start={
             <>
-              <Box
-                component="span"
+              <span style={{ width: 20, display: "inline-flex", visibility: node.children.length ? "visible" : "hidden" }}
+
                 onClick={(e) => {
                   e.stopPropagation();
                   toggle(id);
                 }}
-                sx={{ width: 20, display: "inline-flex", visibility: node.children.length ? "visible" : "hidden" }}
-                aria-label={isOpen ? "Recolher" : "Expandir"}
-              >
+
+                aria-label={isOpen ? "Recolher" : "Expandir"}>
                 <Icon name={isOpen ? "keyboard_arrow_down" : "chevron_right"} size={18} />
-              </Box>
+              </span>
               <Icon name={selected ? "folder_open" : "folder"} size={18} />
             </>
           }
           headline={node.folder.name}
         />
         {isOpen && node.children.map((c) => renderNode(c, depth + 1))}
-      </Box>
+      </div>
     );
   };
 
   return (
-    <Box sx={{ height: "100%", display: "flex", flexDirection: "column", bgcolor: "var(--qn-sidebar)", borderRight: 1, borderColor: "divider" }}>
-      <Box sx={{ display: "flex", alignItems: "center", px: 2, pt: 2, pb: 1 }}>
-        <Typography sx={{ fontWeight: 750, letterSpacing: "-0.02em", flex: 1 }}>Quark Notes</Typography>
+    <div style={{ height: "100%", display: "flex", flexDirection: "column", background: "var(--qn-sidebar)", borderRight: "1px solid var(--md-sys-color-outline-variant)" }}>
+      <div style={{ display: "flex", alignItems: "center", paddingLeft: 16, paddingRight: 16, paddingTop: 16, paddingBottom: 8 }}>
+        <p className="qn-text" style={{ fontWeight: 750, letterSpacing: "-0.02em", flex: 1 }}>Quark Notes</p>
         {onSemantic && (
           <Tooltip title="Busca por sentido">
             <IconButton size="small" onClick={onSemantic} label="Busca por sentido" icon="manage_search" />
@@ -132,15 +130,13 @@ export function Sidebar({ folders, place, onPlace, onNewFolder, onRenameFolder, 
         <Tooltip title="Trancar o cofre">
           <IconButton size="small" onClick={onLock} label="Trancar" icon="lock" />
         </Tooltip>
-      </Box>
-      <Box
-        component="form"
+      </div>
+      <form style={{ marginLeft: 12, marginRight: 12, marginBottom: 8, paddingLeft: 8, paddingRight: 8, display: "flex", alignItems: "center", gap: 4, borderRadius: 16, background: "color-mix(in srgb, var(--md-sys-color-on-surface) 6%, transparent)" }}
+
         onSubmit={(e) => {
           e.preventDefault();
           if (query.trim()) onPlace({ kind: "search", query: query.trim() });
-        }}
-        sx={{ mx: 1.5, mb: 1, px: 1, display: "flex", alignItems: "center", gap: 0.5, borderRadius: 2, bgcolor: "action.hover" }}
-      >
+        }}>
         <Icon name="search" size={18} style={{ color: "var(--md-sys-color-on-surface-variant)" }} />
         <input
           className="qn-search-input"
@@ -153,22 +149,22 @@ export function Sidebar({ folders, place, onPlace, onNewFolder, onRenameFolder, 
           }}
           aria-label="Buscar notas"
         />
-      </Box>
+      </form>
       <List dense style={{ padding: "0 8px" }}>
         <ListItem selected={place.kind === "all"} onClick={() => onPlace({ kind: "all" })} start={<Icon name="notes" />} headline="Todas as notas" />
       </List>
-      <Box sx={{ display: "flex", alignItems: "center", px: 2, mt: 1 }}>
-        <Typography variant="overline" sx={{ flex: 1, color: "text.secondary", fontSize: 11 }}>
+      <div style={{ display: "flex", alignItems: "center", paddingLeft: 16, paddingRight: 16, marginTop: 8 }}>
+        <p className="qn-caption" style={{ flex: 1, color: "var(--md-sys-color-on-surface-variant)", fontSize: 11 }}>
           Pastas
-        </Typography>
+        </p>
         <Tooltip title="Nova pasta">
           <IconButton size="small" onClick={() => onNewFolder(null)} label="Nova pasta" icon="create_new_folder" />
         </Tooltip>
-      </Box>
+      </div>
       <List dense style={{ padding: "0 8px", flex: 1, overflow: "auto" }}>
         {tree.map((n) => renderNode(n, 0))}
         {tree.length === 0 && (
-          <Typography sx={{ px: 2, py: 1, fontSize: 13, color: "text.secondary" }}>Nenhuma pasta ainda.</Typography>
+          <p className="qn-text" style={{ paddingLeft: 16, paddingRight: 16, paddingTop: 8, paddingBottom: 8, fontSize: 13, color: "var(--md-sys-color-on-surface-variant)" }}>Nenhuma pasta ainda.</p>
         )}
       </List>
       <List dense style={{ padding: "0 8px 8px" }}>
@@ -176,7 +172,7 @@ export function Sidebar({ folders, place, onPlace, onNewFolder, onRenameFolder, 
           <ListItem
             onClick={onInbox}
             start={
-              <Badge badgeContent={inboxCount} color="primary">
+              <Badge count={inboxCount} label={`${inboxCount} convites pendentes`}>
                 <Icon name="inbox" />
               </Badge>
             }
@@ -216,6 +212,6 @@ export function Sidebar({ folders, place, onPlace, onNewFolder, onRenameFolder, 
           Apagar pasta
         </MenuItem>
       </Menu>
-    </Box>
+    </div>
   );
 }

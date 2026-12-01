@@ -1,9 +1,8 @@
 // The top bar: common formatting as icons, then every Quarkdown function
 // behind one "Funções" panel with search and category tabs.
 import { useState, type ReactNode } from "react";
-import { Tooltip } from "@mui/material";
 import type { EditorView } from "@codemirror/view";
-import { Button, Divider, Icon, IconButton, List, ListItem, Popover, Segmented, type IconName } from "../ui";
+import { Button, Divider, Icon, IconButton, List, ListItem, Popover, Segmented, Tooltip, type IconName } from "../ui";
 import { CATEGORY_LABELS, groupByCategory, type CatalogEntry } from "../lib/catalog";
 import { BASIC_BLOCKS, BASIC_SECTION, basicMatches, insertFunction, insertTemplate, TEMPLATES, toggleLinePrefix, toggleWrap } from "../editor/commands";
 

@@ -1,8 +1,7 @@
 // Turns sync on or off and shows this vault's share code: the address
 // other people use to share a note with you.
 import { useEffect, useState } from "react";
-import { Alert, Box, Tooltip, Typography } from "@mui/material";
-import { Button, Chip, Dialog, IconButton, TextField } from "../ui";
+import { Alert, Button, Chip, Dialog, IconButton, TextField, Tooltip } from "../ui";
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
 import type { SyncInfo } from "../lib/types";
@@ -100,7 +99,7 @@ export function SyncDialog({
             </Button>
           )}
           {onTrust && <Button onClick={onTrust}>Contatos e aparelhos</Button>}
-          <Box sx={{ flex: 1 }} />
+          <div style={{ flex: 1 }}/>
           <Button onClick={onClose}>Fechar</Button>
           <Button
             variant="filled"
@@ -112,18 +111,18 @@ export function SyncDialog({
         </>
       }
     >
-        <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-          <Typography sx={{ fontSize: 14 }}>Estado:</Typography>
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <p className="qn-text" style={{ fontSize: 14 }}>Estado:</p>
           <Chip tone={SYNC_TONE[label.color]} label={label.text} />
-        </Box>
+        </div>
         {info?.state === "offline" && info.error && (
           <Alert severity="warning">{info.error}</Alert>
         )}
-        <Typography sx={{ fontSize: 14, color: "text.secondary" }}>
+        <p className="qn-text" style={{ fontSize: 14, color: "var(--md-sys-color-on-surface-variant)" }}>
           O servidor só recebe pacotes que já saem cifrados deste computador:
           ele não lê suas notas nem os títulos. Sem servidor, tudo continua
           funcionando offline.
-        </Typography>
+        </p>
         <TextField
           label="Endereço do servidor"
           placeholder="wss://sync.exemplo.com/v1/sync"
@@ -131,38 +130,29 @@ export function SyncDialog({
           onValue={setServer}
           disabled={busy}
         />
-        <Box>
-          <Typography sx={{ fontWeight: 650, fontSize: 14, mb: 0.5 }}>
+        <div>
+          <p className="qn-text" style={{ fontWeight: 650, fontSize: 14, marginBottom: 4 }}>
             Meu código de compartilhamento
-          </Typography>
-          <Typography sx={{ fontSize: 13, color: "text.secondary", mb: 1 }}>
+          </p>
+          <p className="qn-text" style={{ fontSize: 13, color: "var(--md-sys-color-on-surface-variant)", marginBottom: 8 }}>
             Envie este código a quem vai compartilhar uma nota com você. Confira
             a impressão digital por um canal confiável (em pessoa ou por
             telefone).
-          </Typography>
-          <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-            <Box
-              component="code"
-              data-testid="share-code"
-              sx={{
-                flex: 1,
-                fontSize: 12,
-                p: 1,
-                borderRadius: 1,
-                bgcolor: "action.hover",
-                overflowWrap: "anywhere",
-              }}
-            >
+          </p>
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <code style={{ flex: 1, fontSize: 12, padding: 8, borderRadius: 8, background: "color-mix(in srgb, var(--md-sys-color-on-surface) 6%, transparent)", overflowWrap: "anywhere" }}
+
+              data-testid="share-code">
               {info?.share_code ?? "…"}
-            </Box>
+            </code>
             <Tooltip title={copied ? "Copiado" : "Copiar"}>
               <IconButton onClick={copy} label="Copiar código" icon="content_copy" />
             </Tooltip>
-          </Box>
-          <Typography sx={{ fontSize: 13, mt: 1 }}>
+          </div>
+          <p className="qn-text" style={{ fontSize: 13, marginTop: 8 }}>
             Impressão digital: <b>{info?.fingerprint ?? "…"}</b>
-          </Typography>
-        </Box>
+          </p>
+        </div>
         {error && <Alert severity="error">{error}</Alert>}
     </Dialog>
   );

@@ -2,7 +2,6 @@
 // The strength meter asks Rust (`password_check`), so what the meter calls
 // strong is exactly what the vault accepts: one rule, one implementation.
 import { useEffect, useState } from "react";
-import { Stack } from "@mui/material";
 import { IconButton, Progress, TextField } from "../ui";
 import { useApi } from "../lib/context";
 import type { PasswordCheck } from "../lib/types";
@@ -119,7 +118,7 @@ export function NewPasswordField({
   // Field and meter share one block, so a long reason pushes the meter
   // down instead of running under it.
   return (
-    <Stack spacing={0.75}>
+    <div className="qn-stack-xs" style={{ gap: 6 }}>
       <PasswordField
         label={label}
         autoComplete="new-password"
@@ -136,6 +135,6 @@ export function NewPasswordField({
           tone={check.ok ? "success" : check.score >= 2 ? "warning" : "error"}
         />
       )}
-    </Stack>
+    </div>
   );
 }

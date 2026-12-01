@@ -1,6 +1,5 @@
 import { useState, type MouseEvent } from "react";
-import { Box, Tooltip, Typography } from "@mui/material";
-import { Divider, Icon, IconButton, List, ListItem, Menu, MenuItem } from "../ui";
+import { Divider, Icon, IconButton, List, ListItem, Menu, MenuItem, Tooltip } from "../ui";
 import type { Folder, NoteKind, NoteSummary } from "../lib/types";
 
 const fmt = new Intl.DateTimeFormat("pt-BR", { day: "2-digit", month: "short" });
@@ -18,9 +17,9 @@ function Snippet({ text }: { text: string }) {
     <>
       {parts.map((p, i) =>
         p.startsWith("[") && p.endsWith("]") ? (
-          <Box key={i} component="mark" sx={{ bgcolor: "var(--qn-mark)", color: "inherit", borderRadius: 0.5 }}>
+          <mark style={{ background: "var(--qn-mark)", color: "inherit", borderRadius: 4 }} key={i}>
             {p.slice(1, -1)}
-          </Box>
+          </mark>
         ) : (
           <span key={i}>{p}</span>
         ),
@@ -55,11 +54,11 @@ export function NoteList(props: NoteListProps) {
   const [moveMenu, setMoveMenu] = useState<{ el: HTMLElement; note: NoteSummary } | null>(null);
 
   return (
-    <Box sx={{ height: "100%", display: "flex", flexDirection: "column", bgcolor: "var(--qn-list)", borderRight: 1, borderColor: "divider" }}>
-      <Box sx={{ display: "flex", alignItems: "center", px: 2, pt: 2, pb: 1, gap: 0.5 }}>
-        <Typography sx={{ fontWeight: 700, flex: 1 }} noWrap>
+    <div style={{ height: "100%", display: "flex", flexDirection: "column", background: "var(--qn-list)", borderRight: "1px solid var(--md-sys-color-outline-variant)" }}>
+      <div style={{ display: "flex", alignItems: "center", paddingLeft: 16, paddingRight: 16, paddingTop: 16, paddingBottom: 8, gap: 4 }}>
+        <p className="qn-text" style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontWeight: 700, flex: 1 }}>
           {title}
-        </Typography>
+        </p>
         {canCreate && (
           <>
             <Tooltip title="Nova nota">
@@ -70,7 +69,7 @@ export function NoteList(props: NoteListProps) {
             </Tooltip>
           </>
         )}
-      </Box>
+      </div>
       <List style={{ flex: 1, overflow: "auto", padding: "0 8px" }}>
         {notes.map((n) => (
           <ListItem
@@ -84,30 +83,30 @@ export function NoteList(props: NoteListProps) {
             className="qn-note-item"
             data-testid="note-item"
           >
-            <Box sx={{ display: "flex", alignItems: "center", gap: 0.75, minWidth: 0 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
               {n.kind === "canvas" && <Icon name="gesture" size={15} style={{ color: "var(--md-sys-color-on-surface-variant)" }} />}
-              <Typography sx={{ fontWeight: 650, fontSize: 14, flex: 1 }} noWrap>
+              <p className="qn-text" style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontWeight: 650, fontSize: 14, flex: 1 }}>
                 {n.title || "Sem título"}
-              </Typography>
+              </p>
               {n.pinned && <Icon name="keep_fill" size={14} style={{ color: "var(--md-sys-color-primary)" }} />}
-            </Box>
-            <Typography sx={{ fontSize: 13, color: "text.secondary", display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden", mt: 0.25 }}>
-              <Box component="span" sx={{ color: "text.primary", opacity: 0.6, mr: 0.75 }}>
+            </div>
+            <p className="qn-text" style={{ fontSize: 13, color: "var(--md-sys-color-on-surface-variant)", display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden", marginTop: 2 }}>
+              <span style={{ color: "var(--md-sys-color-on-surface)", opacity: 0.6, marginRight: 6 }}>
                 {formatWhen(n.updated_at)}
-              </Box>
+              </span>
               {byMeaning?.[n.id] && (
-                <Box component="span" sx={{ color: "primary.main", fontWeight: 600, mr: 0.75 }}>
+                <span style={{ color: "var(--md-sys-color-primary)", fontWeight: 600, marginRight: 6 }}>
                   por sentido
-                </Box>
+                </span>
               )}
               {snippets?.[n.id] ? <Snippet text={snippets[n.id]} /> : n.excerpt}
-            </Typography>
+            </p>
           </ListItem>
         ))}
         {notes.length === 0 && (
-          <Typography sx={{ p: 3, textAlign: "center", fontSize: 14, color: "text.secondary" }}>
+          <p className="qn-text" style={{ padding: 24, textAlign: "center", fontSize: 14, color: "var(--md-sys-color-on-surface-variant)" }}>
             {inTrash ? "A lixeira está vazia." : "Nenhuma nota aqui."}
-          </Typography>
+          </p>
         )}
       </List>
       <Menu anchor={menu?.el} open={!!menu} onClose={() => setMenu(null)}>
@@ -147,6 +146,6 @@ export function NoteList(props: NoteListProps) {
           </MenuItem>
         ))}
       </Menu>
-    </Box>
+    </div>
   );
 }

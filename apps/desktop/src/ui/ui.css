@@ -191,3 +191,61 @@ md-outlined-select.qn-select-dense { --md-outlined-field-top-space: 6px; --md-ou
 }
 .qn-swatch[aria-checked="true"] { border-color: var(--md-sys-color-primary); outline: 2px solid var(--md-sys-color-primary); outline-offset: 1px; }
 .qn-swatch:focus-visible { outline: 3px solid var(--md-sys-color-secondary); outline-offset: 2px; }
+
+/* Alerts, snackbars, badges and tooltips (phase 12, part 2). */
+.qn-alert {
+  display: flex; align-items: flex-start; gap: 12px; padding: 8px 12px; border-radius: var(--md-sys-shape-corner-small, 8px);
+  font: 400 14px/20px var(--qn-sans);
+  --qn-alert-color: var(--md-sys-color-primary);
+  background: color-mix(in srgb, var(--qn-alert-color) 12%, var(--md-sys-color-surface));
+  color: var(--md-sys-color-on-surface);
+}
+.qn-alert-icon { display: inline-flex; padding-top: 0; color: var(--qn-alert-color); }
+.qn-alert-text { flex: 1; min-width: 0; padding: 0; align-self: center; }
+.qn-alert-close { margin: -6px -6px -6px 0; }
+.qn-alert-error { --qn-alert-color: var(--md-sys-color-error); }
+.qn-alert-warning { --qn-alert-color: var(--qn-warning, #a86a00); }
+.qn-alert-success { --qn-alert-color: var(--qn-success, #2e7d32); }
+.qn-alert-info { --qn-alert-color: var(--md-sys-color-primary); }
+.qn-alert-filled { background: var(--qn-alert-color); color: var(--md-sys-color-on-error); }
+.qn-alert-filled.qn-alert-warning, .qn-alert-filled.qn-alert-success { color: #fff; }
+.qn-alert-filled .qn-alert-icon { color: inherit; }
+.qn-alert-filled .qn-alert-close { --md-icon-button-icon-color: currentColor; color: inherit; }
+.qn-snackbar { position: fixed; left: 24px; bottom: 24px; z-index: 1400; max-width: min(560px, calc(100vw - 48px)); box-shadow: var(--qn-shadow-3, 0 6px 24px rgba(0,0,0,0.18)); border-radius: var(--md-sys-shape-corner-small, 8px); }
+.qn-badge-host { position: relative; display: inline-flex; }
+.qn-badge {
+  position: absolute; top: -6px; right: -8px; min-width: 16px; height: 16px; padding: 0 4px; box-sizing: border-box;
+  border-radius: 8px; background: var(--md-sys-color-error); color: var(--md-sys-color-on-error);
+  font: 600 11px/16px var(--qn-sans); text-align: center;
+}
+.qn-tooltip-anchor { display: inline-flex; }
+.qn-tooltip {
+  position: fixed; z-index: 1500; transform: translate(-50%, -100%); max-width: 260px; padding: 4px 8px; pointer-events: none;
+  border-radius: 4px; background: var(--md-sys-color-inverse-surface); color: var(--md-sys-color-inverse-on-surface);
+  font: 400 12px/16px var(--qn-sans);
+}
+.qn-tooltip.qn-below { transform: translate(-50%, 0); }
+/* Text and layout helpers that replace MUI's Typography, Stack and Paper. */
+.qn-text { margin: 0; font-size: 16px; line-height: 1.5; }
+.qn-small { margin: 0; font-size: 14px; line-height: 1.45; }
+.qn-caption { margin: 0; font-size: 12px; line-height: 1.4; }
+.qn-muted { color: var(--md-sys-color-on-surface-variant); }
+.qn-strong { font-weight: 650; }
+.qn-title { margin: 0; font-size: 20px; line-height: 1.3; font-weight: 650; letter-spacing: -0.01em; }
+.qn-headline { margin: 0; font-size: 24px; line-height: 1.25; font-weight: 700; letter-spacing: -0.01em; }
+.qn-stack { display: flex; flex-direction: column; gap: 16px; }
+.qn-stack-sm { display: flex; flex-direction: column; gap: 8px; }
+.qn-stack-xs { display: flex; flex-direction: column; gap: 4px; }
+.qn-row-flex { display: flex; align-items: center; gap: 8px; }
+.qn-grow { flex: 1; min-width: 0; }
+.qn-surface { background: var(--md-sys-color-surface-container-low); border: 1px solid var(--md-sys-color-outline-variant); border-radius: 20px; }
+.qn-outlined-box { border: 1px solid var(--md-sys-color-outline-variant); border-radius: 24px; padding: 16px; }
+.qn-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.qn-floating-menu {
+  position: absolute; transform: translate(-50%, -100%); z-index: 20; display: flex; align-items: center; padding: 2px 4px;
+  border-radius: 16px; border: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface-container); box-shadow: 0 5px 5px -3px rgba(0,0,0,.2), 0 8px 10px 1px rgba(0,0,0,.14), 0 3px 14px 2px rgba(0,0,0,.12);
+}
+.qn-editor-host .cm-editor{height:100%}
+.qn-paper{background:var(--md-sys-color-surface-container-low);color:var(--md-sys-color-on-surface)}
+.qn-outline{border:1px solid var(--md-sys-color-outline-variant)}

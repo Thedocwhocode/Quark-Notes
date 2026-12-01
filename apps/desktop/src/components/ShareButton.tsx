@@ -1,7 +1,6 @@
 // The visible way into sharing, beside a note's own toolbar (the list's
 // right-click menu has it too, but few people look there).
-import { Tooltip } from "@mui/material";
-import { IconButton } from "../ui";
+import { IconButton, Tooltip } from "../ui";
 
 export function ShareButton({ onClick }: { onClick: () => void }) {
   return (

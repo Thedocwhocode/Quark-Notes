@@ -19,7 +19,7 @@ com quem quiser, sem que o servidor consiga ler uma única linha.
 [![Rust](https://img.shields.io/badge/Rust-000000?style=flat-square&logo=rust&logoColor=white)](https://www.rust-lang.org)
 [![Tauri 2](https://img.shields.io/badge/Tauri-2-24c8db?style=flat-square&logo=tauri&logoColor=white)](https://tauri.app)
 [![React 19](https://img.shields.io/badge/React-19-087ea4?style=flat-square&logo=react&logoColor=white)](https://react.dev)
-[![Material UI](https://img.shields.io/badge/Material_UI-007fff?style=flat-square&logo=mui&logoColor=white)](https://mui.com)
+[![Material Web](https://img.shields.io/badge/Material_Web-6750a4?style=flat-square&logo=materialdesign&logoColor=white)](https://material-web.dev)
 [![CodeMirror 6](https://img.shields.io/badge/CodeMirror-6-d30707?style=flat-square)](https://codemirror.net)
 [![Loro CRDT](https://img.shields.io/badge/Loro-CRDT-ff7a00?style=flat-square)](https://loro.dev)
 [![SQLCipher](https://img.shields.io/badge/SQLCipher-003b57?style=flat-square&logo=sqlite&logoColor=white)](https://www.zetetic.net/sqlcipher/)
@@ -114,7 +114,7 @@ aparelho, em Rust**. A interface React só desenha; o núcleo decide.
 
 | Peça | Papel |
 |---|---|
-| `apps/desktop` | Shell Tauri 2 com a interface React 19, Material UI e CodeMirror 6. |
+| `apps/desktop` | Shell Tauri 2 com a interface React 19, Material Web e CodeMirror 6. |
 | `qn-core` | Notas como documentos Loro (CRDT), cofre, contatos, papéis e a máquina de sincronização sem I/O. |
 | `qn-crypto` | Hierarquia de chaves: Argon2id, HKDF, XChaCha20-Poly1305, X25519 e Ed25519. |
 | `qn-store` | Persistência local em SQLCipher, com migrações versionadas. |
@@ -210,6 +210,18 @@ Um registro curto do que foi corrigido ou ajustado depois de cada versão, para
 quem precisa saber o que mudou sem ler os pull requests. Cada correção tem um
 teste que falha sem ela.
 
+### v0.4.2: Material Web, parte 2
+
+**Ajustes**
+
+- Fase 12 do plano, concluída: o MUI e o Emotion saíram do projeto. Avisos curtos, dicas de passar o mouse, alertas e o contador de convites agora são componentes próprios, desenhados com as cores e formas do Material 3, e o layout das telas usa CSS simples sobre esses mesmos tokens.
+- O app ficou um pouco mais leve para baixar: somando JavaScript e CSS comprimidos, o pacote caiu de 517,9 kB para 510,4 kB.
+- As dicas de passar o mouse também aparecem quando o foco chega pelo teclado e somem com Esc; o aviso curto espera enquanto o mouse ou o foco está sobre ele.
+
+**Bugs**
+
+- Dois testes simulavam a renderização da nota sem o campo de estilos que o app espera. No CI, quando a resposta simulada chegava antes do fim do teste, a pré-visualização quebrava. Os testes agora mandam a resposta completa.
+
 ### v0.4.1: Material Web, parte 1
 
 **Ajustes**
@@ -252,7 +264,7 @@ teste que falha sem ela.
 - No macOS, o sistema pede a permissão do microfone com um aviso que explica esse uso.
 - A fase 11 entrou no [plano de maturidade](docs/PLANO-DE-MATURIDADE.md#fase-11--modelos-tipos-de-nota-e-agentes-de-ia): modelos de página (planner, storyboard, Cornell, kanban e outros), novos tipos de nota (código, tabela, Mermaid, mapa mental, painel), IA na escrita e um servidor MCP com CLI para agentes como Cursor, Claude Code e Codex.
 - A fase 10 (auditoria da criptografia) ganhou a preparação pós-quântica, pelos princípios da [declaração 1 do CIRG](https://cirg.org/statements/1/): envelopes de compartilhamento híbridos X25519 + ML-KEM-1024, assinaturas Ed25519 + ML-DSA-87, um identificador de algoritmo em cada formato para trocar de esquema por rotação de época, e uma reserva de outra família (SLH-DSA).
-- Guia de design para quem trabalha no app: a skill [Material 3 Expressive](.claude/skills/material-expressive-skill/SKILL.md) (licença MIT) fica em `.claude/skills/`. O Claude Code a carrega sozinho quando o trabalho mexe na interface, e ela orienta cores, tipografia, forma, movimento, estados e acessibilidade. Como o app usa MUI 9, ela entra pelo tema, sem trocar de biblioteca ([origem e uso](.claude/skills/material-expressive-skill/ORIGEM.md)).
+- Guia de design para quem trabalha no app: a skill [Material 3 Expressive](.claude/skills/material-expressive-skill/SKILL.md) (licença MIT) fica em `.claude/skills/`. O Claude Code a carrega sozinho quando o trabalho mexe na interface, e ela orienta cores, tipografia, forma, movimento, estados e acessibilidade. Como o app usa Material Web, ela entra pelos tokens `--md-sys-*` ([origem e uso](.claude/skills/material-expressive-skill/ORIGEM.md)).
 - Correções da revisão: o texto ditado entra num parágrafo próprio quando o cursor está no fim de um bloco, e não entra numa nota aberta só para leitura (o app avisa em vez de perdê-lo); fechar a nota durante o ditado para a gravação; uma falha no último trecho não apaga o que já tinha sido transcrito; trocar de modelo duas vezes rápido não deixa um carregamento velho vencer; um download interrompido não deixa arquivo pela metade no disco; e "música" ou "risos" ditados de propósito ficam no texto, só a nota de som entre colchetes some; e um arquivo que só tem zumbido ou silêncio é recusado em vez de virar uma frase inventada.
 - O motor de voz (whisper.cpp) passa a ser compilado para uma base portátil de processador (AVX2) em vez de só para a máquina que compila; antes, o app gerado numa máquina mais nova podia fechar com "instrução ilegal" num computador mais antigo, como aconteceu na CI.
 
@@ -642,7 +654,7 @@ app nem no do servidor.
 
 | Pasta | O que é | Licença |
 |---|---|---|
-| `apps/desktop` | App Tauri 2 + React 19 + Material UI + CodeMirror 6 | proprietária |
+| `apps/desktop` | App Tauri 2 + React 19 + Material Web + CodeMirror 6 | proprietária |
 | `crates/` | Núcleo em Rust: criptografia, cofre SQLCipher, CRDT (Loro), protocolo e servidor de sync, cliente do motor, quadro WASM | proprietária |
 | `engine/` | Motor `qd-engine`, reescrita do Quarkdown em Rust | **GPL-3.0-only** |
 | `docs/diagrams` | Diagramas em HTML, SVG e PNG | proprietária |

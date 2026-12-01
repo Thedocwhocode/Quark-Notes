@@ -1,8 +1,7 @@
 // Shares one note with other people by their share codes, lists who already
 // has it and what each may do, and folds the server's copy of its history.
 import { useEffect, useState } from "react";
-import { Alert, Box, Tooltip, Typography } from "@mui/material";
-import { Button, Dialog, IconButton, Segmented, Select, TextField } from "../ui";
+import { Alert, Button, Dialog, IconButton, Segmented, Select, TextField, Tooltip } from "../ui";
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
 import type { Member, NoteSummary, Role } from "../lib/types";
@@ -88,23 +87,23 @@ export function ShareDialog({
               </Button>
             </span>
           </Tooltip>
-          <Box sx={{ flex: 1 }} />
+          <div style={{ flex: 1 }}/>
           <Button onClick={onClose}>Fechar</Button>
         </>
       }
     >
-        <Typography sx={{ fontSize: 14, color: "text.secondary" }}>
+        <p className="qn-text" style={{ fontSize: 14, color: "var(--md-sys-color-on-surface-variant)" }}>
           Cole o código de compartilhamento da pessoa (começa com qn1:). A chave
           da nota segue cifrada para ela; o servidor não consegue abri-la.
-        </Typography>
+        </p>
         {!online && (
           <Alert severity="info">
             Compartilhar precisa de conexão com o servidor de sincronização.
           </Alert>
         )}
-        <Box
-          component="form"
-          sx={{ display: "flex", flexDirection: "column", gap: 1 }}
+        <form style={{ display: "flex", flexDirection: "column", gap: 8 }}
+
+
           onSubmit={(e) => {
             e.preventDefault();
             if (!note || !code.trim()) return;
@@ -115,9 +114,8 @@ export function ShareDialog({
               await api.contactName(c, name);
               return api.noteMembers(note.id);
             });
-          }}
-        >
-          <Box sx={{ display: "flex", gap: 1 }}>
+          }}>
+          <div style={{ display: "flex", gap: 8 }}>
             <TextField
               label="Código da pessoa"
               placeholder="qn1:…"
@@ -133,8 +131,8 @@ export function ShareDialog({
             >
               Compartilhar
             </Button>
-          </Box>
-          <Box sx={{ display: "flex", gap: 1, alignItems: "center" }}>
+          </div>
+          <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
           <TextField
             label="Nome (só para você)"
             placeholder="Bia"
@@ -150,16 +148,16 @@ export function ShareDialog({
             aria-label="Papel de quem recebe"
             options={(["editor", "reader"] as Role[]).map((r) => ({ value: r, text: ROLE_LABEL[r], disabled: busy || !online }))}
           />
-          </Box>
-        </Box>
-        <Box>
-          <Typography sx={{ fontWeight: 650, fontSize: 14 }}>
+          </div>
+        </form>
+        <div>
+          <p className="qn-text" style={{ fontWeight: 650, fontSize: 14 }}>
             Com acesso
-          </Typography>
+          </p>
           {members.length === 0 ? (
-            <Typography sx={{ fontSize: 13, color: "text.secondary", mt: 0.5 }}>
+            <p className="qn-text" style={{ fontSize: 13, color: "var(--md-sys-color-on-surface-variant)", marginTop: 4 }}>
               Só você.
-            </Typography>
+            </p>
           ) : (
             <div role="list" className="qn-rows">
               {members.map((m) => (
@@ -196,11 +194,11 @@ export function ShareDialog({
               ))}
             </div>
           )}
-          <Typography sx={{ fontSize: 12, color: "text.secondary" }}>
+          <p className="qn-text" style={{ fontSize: 12, color: "var(--md-sys-color-on-surface-variant)" }}>
             Ao remover alguém, a nota troca de chave: a pessoa fica com a cópia
             que já tinha, mas não lê nada escrito depois.
-          </Typography>
-        </Box>
+          </p>
+        </div>
         {notice && <Alert severity="success">{notice}</Alert>}
         {error && <Alert severity="error">{error}</Alert>}
     </Dialog>
