@@ -11,6 +11,11 @@ import { errorText } from "../lib/api";
 import { LOCALES, LOCALE_NAMES, isAppMessage, useT, type I18n, type Locale } from "../i18n";
 import type { AskStatus, NoteSummary } from "../lib/types";
 
+// The tag of the last translation started here. A stop names the
+// translation it is for, so one that arrives after that translation ended
+// cannot stop a question that took the model meanwhile.
+let lastJob = 0;
+
 /** The language a note is most likely wanted in: not the one the app is in. */
 export function defaultTarget(locale: Locale): Locale {
   return locale === "en" ? "pt-BR" : "en";
@@ -56,12 +61,15 @@ export function TranslateDialog({
   // nobody could see it or press "Parar" any more.
   const mounted = useRef(true);
   const busy = useRef(false);
+  // The tag of the translation this dialog has running.
+  const job = useRef(0);
+  const stop = () => void api.askCancel(job.current).catch(() => undefined);
 
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
-      if (busy.current) void api.askCancel().catch(() => undefined);
+      if (busy.current) void api.askCancel(job.current).catch(() => undefined);
     };
   }, [api]);
 
@@ -114,11 +122,12 @@ export function TranslateDialog({
     const mine = opening.current;
     const current = () => mounted.current && mine === opening.current;
     busy.current = true;
+    job.current = ++lastJob;
     setRunning(true);
     setError(null);
     setProgress(null);
     try {
-      const out = await api.noteTranslate(note.id, target);
+      const out = await api.noteTranslate(note.id, target, job.current);
       if (current()) onDone(out.note_id, out.kept);
     } catch (e) {
       // Stopped on purpose: nothing to report.
@@ -143,7 +152,7 @@ export function TranslateDialog({
       title={t("translate:title", { title: note?.title || t("translate:untitled") })}
       actions={
         running ? (
-          <Button variant="outlined" onClick={() => void api.askCancel().catch(() => undefined)}>
+          <Button variant="outlined" onClick={stop}>
             {t("translate:stop")}
           </Button>
         ) : (

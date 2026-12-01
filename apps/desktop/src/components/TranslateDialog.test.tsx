@@ -76,7 +76,7 @@ describe("translate dialog", () => {
     const go = await screen.findByShadowRole("button", { name: "Traduzir" });
     await waitFor(() => expect(go.hasAttribute("disabled")).toBe(false));
     fireEvent.click(go);
-    expect(noteTranslate).toHaveBeenCalledWith("n1", "en");
+    expect(noteTranslate).toHaveBeenCalledWith("n1", "en", expect.any(Number));
     emit({ tipo: "carregando" });
     expect(await screen.findByShadowText("Carregando o modelo…")).toBeTruthy();
     // The part being worked on is named, from the first: none done yet is
@@ -93,26 +93,36 @@ describe("translate dialog", () => {
 
   it("can be stopped, and stopping is not reported as an error", async () => {
     let fail: (e: unknown) => void = () => {};
-    const noteTranslate = vi.fn(() => new Promise<TranslateOutcome>((_, r) => (fail = r)));
+    const noteTranslate = vi.fn(
+      (_id: string, _target: string, _job?: number) => new Promise<TranslateOutcome>((_, r) => (fail = r)),
+    );
     const { api, onDone } = show(ready, noteTranslate);
     const go = await screen.findByShadowRole("button", { name: "Traduzir" });
     await waitFor(() => expect(go.hasAttribute("disabled")).toBe(false));
     fireEvent.click(go);
     fireEvent.click(await screen.findByShadowRole("button", { name: "Parar" }));
-    expect(api.askCancel).toHaveBeenCalled();
+    // The stop names this translation, so it cannot reach a question that
+    // took the model after the translation ended.
+    const job = noteTranslate.mock.calls[0][2];
+    expect(typeof job).toBe("number");
+    expect(api.askCancel).toHaveBeenCalledWith(job);
     await act(async () => fail({ code: "question_cancelled", params: {} }));
     expect(onDone).not.toHaveBeenCalled();
     expect(screen.queryByShadowText("Pergunta cancelada.")).toBeNull();
     // A real failure is shown in the app's words.
     const again = await screen.findByShadowRole("button", { name: "Traduzir" });
     fireEvent.click(again);
+    // Each translation has a tag of its own.
+    expect(noteTranslate.mock.calls[1][2]).not.toBe(job);
     await act(async () => fail({ code: "translate_failed", params: {} }));
     expect(await screen.findByShadowText(/Nenhuma nota nova foi criada/)).toBeTruthy();
   });
 
   it("stops the translation when it leaves the screen, and reports nothing after", async () => {
     let finish: (o: TranslateOutcome) => void = () => {};
-    const noteTranslate = vi.fn(() => new Promise<TranslateOutcome>((r) => (finish = r)));
+    const noteTranslate = vi.fn(
+      (_id: string, _target: string, _job?: number) => new Promise<TranslateOutcome>((r) => (finish = r)),
+    );
     const { api, onDone, view } = show(ready, noteTranslate);
     const go = await screen.findByShadowRole("button", { name: "Traduzir" });
     await waitFor(() => expect(go.hasAttribute("disabled")).toBe(false));
@@ -120,6 +130,7 @@ describe("translate dialog", () => {
     expect(api.askCancel).not.toHaveBeenCalled();
     view.unmount();
     expect(api.askCancel).toHaveBeenCalledTimes(1);
+    expect(api.askCancel).toHaveBeenCalledWith(noteTranslate.mock.calls[0][2]);
     await act(async () => finish({ note_id: "n2", kept: 0 }));
     expect(onDone).not.toHaveBeenCalled();
   });

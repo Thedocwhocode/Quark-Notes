@@ -223,6 +223,19 @@ A short record of what was fixed or adjusted after each version, for
 anyone who needs to know what changed without reading the pull requests. Every fix has a
 test that fails without it.
 
+### v0.6.3: fixes from the translation review
+
+**Bugs**
+
+- A code block opened right after a list item's mark (`- ~~~rust`) was not recognised: the code went to the model, the closing fence was read as an opening one, and the text after the block was left untranslated. Now the block belongs to the item and ends with it.
+- A mark the model wrote another way (`⟦01⟧` instead of `⟦1⟧`) passed the check and could turn a link inside out. Now only the exact mark counts.
+- A reply with only the protected parts and no words was accepted, and the line's text disappeared. Now it is refused, asked again and, if needed, the line stays in the original and is counted in the notice.
+- In a table, the model could move a cell's code into another cell while keeping the bars in place. Now each cell has to come back with its own protected parts; spaces and words inside it may change.
+- A line with tens of thousands of `[` and no `]` made translation very slow (16 seconds to prepare one line). Now it is read only a few times.
+- The test for joining Chinese pieces tested nothing: the test model sent the text back unchanged and the translation fell back to the original. Now each piece comes back different and the test checks the exact join, with no space.
+- If you switched folders while the list reloaded after a translation, the old list could cover the new folder. Now the list only shows if the place is still the same. Coming from a search, the notice only says the new note is open after the list of all notes has loaded.
+- The translate dialog's **Stop** could, in a moment right after the translation ended, cancel a new question asked in **Ask your notes**. Now it stops only the translation it started.
+
 ### v0.6.2: phase 6 screenshots
 
 **Adjustments**

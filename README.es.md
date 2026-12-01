@@ -223,6 +223,19 @@ Un registro breve de lo que se corrigió o ajustó después de cada versión, pa
 quien necesita saber qué cambió sin leer los pull requests. Cada corrección tiene una
 prueba que falla sin ella.
 
+### v0.6.3: correcciones de la revisión de la traducción
+
+**Errores**
+
+- Un bloque de código abierto justo después de la marca de un elemento de lista (`- ~~~rust`) no se reconocía: el código iba al modelo, el cierre se leía como apertura y el texto después del bloque quedaba sin traducir. Ahora el bloque pertenece al elemento y termina con él.
+- Una marca que el modelo escribía de otra forma (`⟦01⟧` en lugar de `⟦1⟧`) pasaba la comprobación y podía dar la vuelta a un enlace. Ahora solo vale la marca exacta.
+- Una respuesta solo con las partes protegidas, sin ninguna palabra, se aceptaba y el texto de la línea desaparecía. Ahora se rechaza, se pide de nuevo y, si hace falta, la línea queda en el original y entra en la cuenta del aviso.
+- En una tabla, el modelo podía llevar el código de una celda a otra manteniendo las barras en su sitio. Ahora cada celda tiene que volver con sus propias partes protegidas; los espacios y las palabras dentro de ella pueden cambiar.
+- Una línea con decenas de miles de `[` sin `]` hacía la traducción muy lenta (16 segundos para preparar una línea). Ahora se lee pocas veces.
+- La prueba de la unión de los trozos en chino no probaba nada: el modelo de prueba devolvía el texto igual y la traducción volvía al original. Ahora cada trozo vuelve distinto y la prueba comprueba la unión exacta, sin espacio.
+- Si cambiabas de carpeta mientras la lista se recargaba después de una traducción, la lista vieja podía tapar la carpeta nueva. Ahora la lista solo aparece si el lugar sigue siendo el mismo. Viniendo de una búsqueda, el aviso solo dice que abrió la nota nueva después de que cargó la lista de todas las notas.
+- El botón **Parar** de la ventana de traducción podía, en un instante justo después del fin de la traducción, cancelar una pregunta nueva hecha en **Pregunta a tus notas**. Ahora solo detiene la traducción que empezó.
+
 ### v0.6.2: capturas de la fase 6
 
 **Ajustes**

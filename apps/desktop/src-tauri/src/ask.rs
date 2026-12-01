@@ -79,6 +79,10 @@ pub struct AskState {
     asking: Option<Arc<AtomicBool>>,
     /// What holds `asking` is a translation, not a question.
     translating: bool,
+    /// The window's tag for the translation that holds `asking`, so the
+    /// stop it sends for that one never reaches a later job: a question
+    /// started just after the translation ended, before the window heard.
+    job: Option<u64>,
     last_used: Option<Instant>,
     error: Option<Msg>,
     /// A model set aside by a removal cut short could not be put back (or
@@ -1137,6 +1141,17 @@ impl Backend {
             flag.store(true, Ordering::Relaxed);
         }
     }
+
+    /// Stops the translation the window tagged `job`, and nothing else:
+    /// once it has ended, the model may already hold another job.
+    pub fn ask_cancel_job(&self, job: u64) {
+        let st = self.ask_state();
+        if st.job == Some(job)
+            && let Some(flag) = &st.asking
+        {
+            flag.store(true, Ordering::Relaxed);
+        }
+    }
 }
 
 /// What the window gets back when a translation ends: the new note and
@@ -1156,6 +1171,17 @@ impl Backend {
     /// naming the original. Shares the model with "Pergunte às notas": one
     /// of the two at a time, and [`Backend::ask_cancel`] stops either.
     pub fn note_translate(self: &Arc<Self>, id: &str, target: &str) -> CmdResult<TranslateOutcome> {
+        self.note_translate_as(id, target, None)
+    }
+
+    /// [`Backend::note_translate`], tagged `job` by the window, which
+    /// [`Backend::ask_cancel_job`] then stops while it holds the model.
+    pub fn note_translate_as(
+        self: &Arc<Self>,
+        id: &str,
+        target: &str,
+        job: Option<u64>,
+    ) -> CmdResult<TranslateOutcome> {
         let target = Target::parse(target)
             .ok_or_else(|| Msg::new("invalid_input").with("detail", target))?;
         let (cancelled, session) = {
@@ -1176,12 +1202,14 @@ impl Backend {
             let flag = Arc::new(AtomicBool::new(false));
             st.asking = Some(Arc::clone(&flag));
             st.translating = true;
+            st.job = job;
             (flag, st.session)
         };
         let result = self.translate_in(id, target, &cancelled, session);
         let mut st = self.ask_state();
         st.asking = None;
         st.translating = false;
+        st.job = None;
         st.last_used = Some(Instant::now());
         result
     }

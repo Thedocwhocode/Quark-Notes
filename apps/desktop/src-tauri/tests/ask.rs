@@ -803,3 +803,44 @@ fn a_stop_that_comes_after_the_last_reply_but_before_the_save_makes_no_note() {
     b.use_llm(Arc::new(Capitals));
     assert!(b.note_translate(&n.id, "en").is_ok());
 }
+
+#[test]
+fn a_stop_for_one_translation_reaches_no_other_job() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    let n = b.create_note(None, "doc").unwrap();
+    b.set_note_text(&n.id, "Consulta\nVoltar ao cardiologista em março")
+        .unwrap();
+    b.use_embedder(Arc::new(HashEmbedder::default()));
+    while b.index_step().unwrap() > 0 {}
+    let (on_start, go) = waiting_model(&b);
+
+    // A stop meant for another translation leaves this one running.
+    let b2 = Arc::clone(&b);
+    let id = n.id.clone();
+    let job = std::thread::spawn(move || b2.note_translate_as(&id, "en", Some(7)));
+    started(&on_start);
+    b.ask_cancel_job(8);
+    go.send(()).unwrap();
+    assert!(job.join().unwrap().is_ok());
+
+    // The stop for that translation, arriving after it ended, finds a
+    // question holding the model and leaves it be.
+    let b2 = Arc::clone(&b);
+    let job = std::thread::spawn(move || b2.ask_question("cardiologista"));
+    started(&on_start);
+    b.ask_cancel_job(7);
+    go.send(()).unwrap();
+    assert!(job.join().unwrap().is_ok());
+
+    // A translation's own stop still stops it, and leaves no note.
+    let before = b.notes(None).unwrap().len();
+    let b2 = Arc::clone(&b);
+    let id = n.id.clone();
+    let job = std::thread::spawn(move || b2.note_translate_as(&id, "es", Some(9)));
+    started(&on_start);
+    b.ask_cancel_job(9);
+    go.send(()).unwrap();
+    assert_eq!(job.join().unwrap().unwrap_err().code, "question_cancelled");
+    assert_eq!(b.notes(None).unwrap().len(), before);
+}

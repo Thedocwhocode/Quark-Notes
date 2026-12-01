@@ -221,6 +221,19 @@ Um registro curto do que foi corrigido ou ajustado depois de cada versão, para
 quem precisa saber o que mudou sem ler os pull requests. Cada correção tem um
 teste que falha sem ela.
 
+### v0.6.3: correções da revisão da tradução
+
+**Bugs**
+
+- Um bloco de código aberto logo depois da marca de um item de lista (`- ~~~rust`) não era reconhecido: o código ia para o modelo, o fechamento era lido como abertura e o texto depois do bloco ficava sem tradução. Agora o bloco pertence ao item e termina com ele.
+- Uma marca escrita de outro jeito pelo modelo (`⟦01⟧` no lugar de `⟦1⟧`) passava na conferência e podia virar um link do avesso. Agora só vale a marca exata.
+- Uma resposta só com as partes protegidas, sem nenhuma palavra, era aceita e o texto da linha sumia. Agora ela é recusada, pedida de novo e, se preciso, a linha fica no original e entra na conta do aviso.
+- Numa tabela, o modelo podia levar o código de uma célula para outra mantendo as barras no lugar. Agora cada célula precisa voltar com as suas partes protegidas; espaços e palavras dentro dela podem mudar.
+- Uma linha com dezenas de milhares de `[` sem `]` deixava a tradução muito lenta (16 segundos para preparar uma linha). Agora ela é lida poucas vezes.
+- O teste da junção dos pedaços em chinês não testava nada: o modelo de teste devolvia o texto igual e a tradução caía no original. Agora cada pedaço volta diferente e o teste confere a junção exata, sem espaço.
+- Se você trocasse de pasta enquanto a lista recarregava depois de uma tradução, a lista antiga podia cobrir a pasta nova. Agora a lista só aparece se o lugar ainda é o mesmo. Vindo de uma busca, o aviso só diz que abriu a nota nova depois que a lista de todas as notas carregou.
+- O **Parar** da janela de tradução podia, num instante logo depois do fim da tradução, cancelar uma pergunta nova feita em **Pergunte às notas**. Agora ele para só a tradução que começou.
+
 ### v0.6.2: capturas da fase 6
 
 **Ajustes**

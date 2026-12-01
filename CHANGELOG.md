@@ -7,6 +7,19 @@ Este arquivo é o índice. O detalhe de cada correção, em linguagem simples e 
 motivo, fica na seção [Bugs e ajustes das versões](README.md#bugs-e-ajustes-das-versões)
 do README.
 
+## [v0.6.3] - 2026-12-01
+
+### Corrigido
+
+- Revisão do CodeRabbit depois do PR #22. `Blocks` reconhece uma cerca de código ou fórmula logo depois da marca de um item de lista (`- ~~~rust`, `1. $$`) e a prende ao item: ela fecha no item e acaba quando uma linha volta para a esquerda das palavras do item (`list_item`, `Step::ItemOpen`); `closing_line` fecha uma cerca dessas recuada até o item. Antes, o código ia para o modelo, o fechamento era lido como abertura e o texto depois ficava sem tradução.
+- `marks` aceita só a marca escrita do jeito canônico: `⟦01⟧` ou `⟦+1⟧` liam como 1 na contagem, mas não onde o par do link é procurado pelo texto, e a restauração podia virar o link do avesso (`See ](u)the site[`).
+- `fits` recusa uma resposta só de marcas para uma linha que tinha palavras (o texto sumia com `kept = 0`); a resposta cai na nova tentativa e, se preciso, a linha fica no original e é contada.
+- `fits` compara as marcas de cada célula de tabela (`cell_marks`), não só o total da linha: código levado para outra célula muda de coluna e a resposta é recusada; espaços e palavras dentro da célula podem mudar. A conferência recebe o `Protected` inteiro (`ask`, `one`), que sabe quais marcas são barras (`Protected::is_bar`).
+- `Brackets` (índice de parênteses feito uma vez e varreduras de colchetes guardadas) substitui `link_close` e `paren_end`: uma linha com 50 000 `[` sem `]`, ou com `[a](` repetido, era relida a cada colchete (16 s no teste); agora é lida poucas vezes, com escapes e código em linha tratados como antes.
+- O teste de junção em chinês devolvia cada pedaço igual, então a tradução caía no original e o teste passava mesmo se a junção pusesse espaço; agora cada pedaço volta com um texto chinês diferente e o teste confere a junção exata e `kept == 0`.
+- Janela: `loadNotes` numera cada leitura da lista e só mostra o resultado se o lugar ainda é o mesmo (`placeRef`, atualizado na hora por `go`) e nenhuma leitura mais nova já foi mostrada; devolve se a lista na tela é a dela. Uma lista recarregada depois da tradução não cobre mais a pasta escolhida no meio. Vindo de uma busca, o aviso só diz que abriu a nota nova depois que a lista de todas as notas carregou; se falhar, diz que ela está na lista.
+- **Parar** na janela de tradução para só aquela tradução: o diálogo marca cada uma com um número (`job`), `note_translate` o recebe (`Backend::note_translate_as`) e `ask_cancel` com esse número (`Backend::ask_cancel_job`) só para o trabalho que ainda tem essa marca. Um **Parar** que chega depois de a tradução acabar não cancela mais uma pergunta que tomou o modelo nesse meio-tempo. Sem número, `ask_cancel` continua parando o que estiver rodando (o botão de **Pergunte às notas**).
+
 ## [v0.6.2] - 2026-12-01
 
 ### Adicionado
