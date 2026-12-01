@@ -41,22 +41,36 @@ pub struct Folder {
 pub enum NoteKind {
     Doc,
     Canvas,
+    /// A conversation with the assistant. Never listed with the notes.
+    Chat,
+    /// Something the assistant was asked to remember. Never listed with
+    /// the notes.
+    Memory,
 }
 
 impl NoteKind {
-    fn as_str(self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             Self::Doc => "doc",
             Self::Canvas => "canvas",
+            Self::Chat => "chat",
+            Self::Memory => "memory",
         }
     }
 
-    fn parse(s: &str) -> Self {
-        if s == "canvas" {
-            Self::Canvas
-        } else {
-            Self::Doc
+    /// Unknown kinds (from a newer version) read as text notes.
+    pub fn parse(s: &str) -> Self {
+        match s {
+            "canvas" => Self::Canvas,
+            "chat" => Self::Chat,
+            "memory" => Self::Memory,
+            _ => Self::Doc,
         }
+    }
+
+    /// Notes the user writes: listed, searched, shared and indexed.
+    pub fn is_note(self) -> bool {
+        matches!(self, Self::Doc | Self::Canvas)
     }
 }
 
@@ -251,17 +265,19 @@ impl Store {
     pub fn notes(&self, folder: Option<&str>) -> Result<Vec<NoteRow>> {
         let (sql, arg) = match folder {
             None => (
-                format!("{NOTE_SELECT} WHERE trashed_at IS NULL {NOTE_ORDER}"),
+                format!("{NOTE_SELECT} WHERE trashed_at IS NULL AND {NOTES_ONLY} {NOTE_ORDER}"),
                 None,
             ),
             Some("") => (
                 format!(
-                    "{NOTE_SELECT} WHERE trashed_at IS NULL AND folder_id IS NULL {NOTE_ORDER}"
+                    "{NOTE_SELECT} WHERE trashed_at IS NULL AND folder_id IS NULL AND {NOTES_ONLY} {NOTE_ORDER}"
                 ),
                 None,
             ),
             Some(f) => (
-                format!("{NOTE_SELECT} WHERE trashed_at IS NULL AND folder_id = ?1 {NOTE_ORDER}"),
+                format!(
+                    "{NOTE_SELECT} WHERE trashed_at IS NULL AND folder_id = ?1 AND {NOTES_ONLY} {NOTE_ORDER}"
+                ),
                 Some(f),
             ),
         };
@@ -279,9 +295,19 @@ impl Store {
 
     pub fn trashed(&self) -> Result<Vec<NoteRow>> {
         let mut st = self.conn.prepare(&format!(
-            "{NOTE_SELECT} WHERE trashed_at IS NOT NULL ORDER BY trashed_at DESC"
+            "{NOTE_SELECT} WHERE trashed_at IS NOT NULL AND {NOTES_ONLY} ORDER BY trashed_at DESC"
         ))?;
         let rows = st.query_map([], note_from_row)?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    /// The assistant's conversations or memories (never trashed), newest
+    /// first.
+    pub fn notes_of_kind(&self, kind: NoteKind) -> Result<Vec<NoteRow>> {
+        let mut st = self.conn.prepare(&format!(
+            "{NOTE_SELECT} WHERE kind = ?1 AND trashed_at IS NULL ORDER BY updated_at DESC, id DESC"
+        ))?;
+        let rows = st.query_map([kind.as_str()], note_from_row)?;
         Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
 
@@ -912,7 +938,7 @@ impl Store {
     pub fn semantic_pending(&self, model: &str, limit: u32) -> Result<Vec<(String, String)>> {
         let mut st = self.conn.prepare(
             "SELECT s.note_id, s.text_hash FROM note_semantic s JOIN notes n ON n.id = s.note_id
-             WHERE n.trashed_at IS NULL
+             WHERE n.trashed_at IS NULL AND n.kind IN ('doc', 'canvas')
                AND (s.indexed_hash IS NULL OR s.model IS NOT ?1 OR s.indexed_hash <> s.text_hash)
              ORDER BY n.updated_at DESC LIMIT ?2",
         )?;
@@ -1030,6 +1056,26 @@ impl Store {
         Ok(())
     }
 
+    /// Takes a note out of the word index and the passage vectors: the
+    /// assistant's conversations and memories are never searched.
+    /// Runs raw SQL against the open database. Only for tests that make a
+    /// write fail on purpose; never built into the app.
+    #[cfg(feature = "test-faults")]
+    pub fn run_sql_for_tests(&self, sql: &str) -> Result<()> {
+        self.conn.execute_batch(sql)?;
+        Ok(())
+    }
+
+    pub fn unindex(&self, note_id: &str) -> Result<()> {
+        self.conn
+            .execute("DELETE FROM notes_fts WHERE note_id = ?1", [note_id])?;
+        self.conn
+            .execute("DELETE FROM note_chunks WHERE note_id = ?1", [note_id])?;
+        self.conn
+            .execute("DELETE FROM note_semantic WHERE note_id = ?1", [note_id])?;
+        Ok(())
+    }
+
     /// Full-text search over titles and bodies (inside the encrypted file).
     /// Each word is matched as a prefix, so typing "quar" finds "quark".
     pub fn search(&self, query: &str, limit: u32) -> Result<Vec<(String, String)>> {
@@ -1050,7 +1096,7 @@ impl Store {
         let mut st = self.conn.prepare(
             "SELECT f.note_id, snippet(notes_fts, 2, '[', ']', '…', 12)
              FROM notes_fts f JOIN notes n ON n.id = f.note_id
-             WHERE notes_fts MATCH ?1 AND n.trashed_at IS NULL
+             WHERE notes_fts MATCH ?1 AND n.trashed_at IS NULL AND n.kind IN ('doc', 'canvas')
              ORDER BY bm25(notes_fts, 4.0, 1.0) LIMIT ?2",
         )?;
         let rows = st.query_map(params![fts, limit], |r| Ok((r.get(0)?, r.get(1)?)))?;
@@ -1100,6 +1146,8 @@ impl Store {
 
 const NOTE_SELECT: &str = "SELECT id, folder_id, kind, title, excerpt, pinned, created_at, updated_at, trashed_at, key_version FROM notes";
 const NOTE_ORDER: &str = "ORDER BY pinned DESC, updated_at DESC";
+/// Leaves out the assistant's conversations and memories.
+const NOTES_ONLY: &str = "kind IN ('doc', 'canvas')";
 
 fn note_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<NoteRow> {
     Ok(NoteRow {

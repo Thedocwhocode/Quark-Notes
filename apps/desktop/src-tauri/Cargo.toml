@@ -42,6 +42,8 @@ qn-sync-server = { path = "../../../crates/qn-sync-server" }
 axum = "0.8.9"
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "time"] }
 qn-crypto = { workspace = true, features = ["insecure-test-params"] }
+# Lets tests make a write fail on purpose (SQL triggers); never in the app.
+qn-store = { path = "../../../crates/qn-store", features = ["test-faults"] }
 tempfile.workspace = true
 
 [lints]

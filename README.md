@@ -210,6 +210,34 @@ Um registro curto do que foi corrigido ou ajustado depois de cada versão, para
 quem precisa saber o que mudou sem ler os pull requests. Cada correção tem um
 teste que falha sem ela.
 
+### v0.5.0: o assistente lembra
+
+**Ajustes**
+
+- Fase 5 do plano: **Pergunte às notas** virou uma conversa. Fechar o app e abrir de novo retoma a última conversa de onde parou, e uma pergunta como "e o exame?" é entendida pelo que veio antes. **Nova conversa** começa outra, e **Conversas** lista as guardadas, com a opção de apagar.
+- Escreva "Lembre que prefiro respostas curtas" e o assistente guarda isso sem chamar o modelo. Em **Lembranças** dá para ver, acrescentar, editar e esquecer cada uma. Ele segue as lembranças como preferências, mas nunca as cita como fonte: os fatos continuam vindo só das suas notas.
+- Conversas e lembranças moram no cofre, cifradas, e sincronizam como qualquer nota, mas não aparecem na lista de notas nem na busca, e não podem ser compartilhadas.
+- Esquecer é de verdade: a lembrança sai do banco (que sobrescreve o espaço apagado) e dos seus outros aparelhos. Editar troca por uma lembrança nova, para a frase antiga não ficar no histórico da nova.
+- O plano pedia a biblioteca `rig-memory`; ficou de fora, porque o cofre já guarda, cifra e sincroniza, e uma dependência a mais só repetiria isso.
+- Limites conhecidos: o servidor do Sync guarda as cópias cifradas antigas, que ele não consegue ler, até existir um "apagar no servidor" (fase 10). O histórico do manifesto também guarda a chave da lembrança antiga, protegida pela chave da sua conta; então quem tiver a chave da conta e essas cópias ainda consegue ler a frase antiga. Versões antigas do app mostram conversas e lembranças como notas de texto, então atualize todos os aparelhos.
+
+**Correções antes de mesclar** (revisão do PR)
+
+- Editar uma lembrança que falhasse no meio apagava a original. Agora a nova é gravada primeiro, e a antiga só sai depois.
+- Esquecer uma lembrança que falhasse ao avisar os outros aparelhos deixava ela viva neles e sem como tentar de novo aqui. Agora o aviso vai primeiro, e uma falha deixa a lembrança no lugar para tentar outra vez.
+- Uma lembrança ou conversa que um aparelho com versão antiga sincronizou como nota volta a ser lembrança ou conversa depois de atualizar, e sai da lista, da busca e do índice.
+- Uma pergunta nunca fica salva sem a resposta: as duas são gravadas juntas, e uma resposta longa demais é cortada no limite do cofre.
+- "Lembre que …" não grava mais no cofre aberto depois de um bloqueio que chegou no meio.
+- **Conversas** e **Lembranças** abrem mesmo sem um modelo baixado, para ler e apagar o que já está guardado.
+- Uma conversa que terminava de carregar depois de **Nova conversa** não toma mais o lugar da nova. Ao reabrir, uma conversa apagada em outro aparelho some da tela.
+- Em **Lembranças**, uma lista lida antes de uma mudança não esconde mais o que acabou de ser salvo, e uma falha ao esquecer mantém a pergunta aberta para tentar de novo.
+- Sem modelo, uma conversa guardada também abre para leitura, e apagar o modelo escolhido na tela de modelos não esconde mais **Conversas** e **Lembranças**. Apagar uma conversa enquanto ela ainda carregava não a traz de volta.
+- Uma conversa que falhasse ao gravar não mostra mais na tela mensagens que não ficaram guardadas. Uma lembrança que falhasse ao ser esquecida e fosse esquecida na segunda tentativa agora some também depois de reabrir o cofre. Isso vale mesmo quando reler o estado salvo também falha na primeira vez. Uma lembrança que uma versão antiga guardou como nota volta a ser lembrança ao abrir o cofre, sem esperar outra mudança. Uma edição de lembrança que já tinha chegado aos outros aparelhos e falhava ao limpar a antiga não apaga mais a nova. Uma edição ou conversa já salva não é mais dada como falha quando só a arrumação interna depois dela falha.
+- Editar uma lembrança agora troca a antiga pela nova de uma vez: uma falha no meio nunca deixa as duas na lista, e uma cópia antiga que sobrar some ao reabrir o cofre. Uma nota nova que não chegou aos outros aparelhos é desfeita, sem ficar só neste. Dois aparelhos que conversam ao mesmo tempo antes de sincronizar guardam as duas trocas, cada pergunta junto da sua resposta.
+- Se a conversa não puder ser gravada, a resposta e a lembrança salva continuam valendo e a tela avisa que a troca não ficou na conversa (antes, tentar de novo duplicava a lembrança). Uma lista de conversas antiga não traz de volta uma conversa apagada, uma resposta atrasada não troca a conversa aberta, e uma conversa apagada em outro aparelho sai da tela quando a resposta abre outra. Em **Lembranças**, uma mudança que falha ainda mostra a lista.
+- Uma conversa nova só aparece na lista (e chega aos outros aparelhos) depois que a pergunta e a resposta ficam guardadas, então uma falha nunca deixa uma conversa vazia para trás, e uma conversa já guardada não é dada como perdida só porque reler a lista falhou.
+- Uma pergunta como "Lembra que dia é a consulta?" vai para o modelo e não é mais guardada como lembrança. Uma resposta que não pôde ser guardada na conversa continua marcada assim quando sobe para o histórico. Se gravar uma mudança e reler o estado salvo falharem juntos, a tela continua mostrando o estado de antes, e uma edição que falhou assim não some com a lembrança.
+
 ### v0.4.3: capturas novas do README
 
 **Ajustes**
@@ -263,7 +291,7 @@ Estes apareceram enquanto as capturas eram feitas.
 
 - Fase 4 do plano: o botão **Pergunte às notas**, na barra lateral, responde perguntas com o que está nas suas notas, e cada parte da resposta traz um número, como [1], que abre a nota de onde veio. Quando as notas não têm a resposta, ele diz "Não encontrei isso nas suas notas." em vez de inventar.
 - Quem responde é um modelo de linguagem rodando neste computador (Qwen3, licença Apache-2.0), pelo llama-server do llama.cpp (MIT), que vai junto com o app. Na primeira vez, a janela mede a memória do computador, recomenda um de três modelos (Mínimo, Leve e Completo, de 1,8 GB a 5 GB) e baixa o escolhido de um commit fixado, conferindo o SHA-256 antes de usar.
-- O modelo nunca passeia pelo cofre: o app escolhe antes até seis trechos (cerca de 3 mil tokens), juntando a busca por palavra e a busca por sentido, e só esses trechos vão para o modelo. Notas na lixeira nunca entram, e uma nota longa não ocupa mais de três lugares.
+- O modelo nunca passeia pelo cofre: o app escolhe antes até seis trechos (cerca de 3 mil tokens), juntando a busca por palavra e a busca por sentido, e só esses trechos vão para o modelo, junto com as suas lembranças e as últimas trocas da conversa aberta. Notas na lixeira nunca entram, e uma nota longa não ocupa mais de três lugares.
 - O servidor do modelo não abre porta de rede nenhuma: ele atende num socket Unix, dentro de uma pasta nova a cada execução que só o seu usuário consegue abrir (0700). Antes da primeira pergunta, o app confere com o sistema operacional que quem atende ali é o próprio processo que ele iniciou, e toda chamada exige uma senha nova a cada execução, guardada só na memória (`zeroize`). Por enquanto, por isso, o recurso roda no Linux e no macOS. Ele sobe na primeira pergunta e sai depois de 10 minutos sem uso, ou na hora em que o cofre é trancado, levando junto os trechos que ainda tinha na memória.
 - A resposta aparece enquanto é escrita e pode ser interrompida com **Parar**. Abaixo dela ficam os trechos lidos, cada um levando à sua nota.
 - Por enquanto o llama-server que vai com o app usa só o processador. A versão que usa a placa de vídeo (Vulkan) fica como download opcional para depois.

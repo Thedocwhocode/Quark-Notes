@@ -15,6 +15,8 @@ const HEADER_FILE: &str = "vault.json";
 const DB_FILE: &str = "notes.db";
 /// Fold updates into a snapshot once a note has this many.
 const COMPACT_AFTER: usize = 200;
+#[cfg(test)]
+pub(crate) const COMPACT_AFTER_FOR_TESTS: usize = COMPACT_AFTER;
 const EXCERPT_CHARS: usize = 160;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -35,10 +37,7 @@ impl From<NoteRow> for NoteSummary {
         Self {
             id: r.id,
             folder_id: r.folder_id,
-            kind: match r.kind {
-                NoteKind::Doc => "doc",
-                NoteKind::Canvas => "canvas",
-            },
+            kind: r.kind.as_str(),
             title: r.title,
             excerpt: r.excerpt,
             pinned: r.pinned,
@@ -73,8 +72,18 @@ pub struct Workspace {
     pub(crate) identity: Identity,
     pub(crate) store: Store,
     peer: u64,
-    docs: HashMap<String, NoteDoc>,
+    pub(crate) docs: HashMap<String, NoteDoc>,
     pub(crate) manifest: Manifest,
+    /// The manifest in memory may hold a change that was never stored,
+    /// and reading it again from the store failed too. No change is made
+    /// until it has been read again.
+    manifest_stale: bool,
+    /// Makes the next reading of the manifest from the store fail.
+    #[cfg(test)]
+    pub(crate) fail_manifest_reload: bool,
+    /// Makes listing the conversations fail.
+    #[cfg(test)]
+    pub(crate) fail_chat_list: bool,
     /// Passage vectors kept in memory after the first semantic search.
     pub(crate) vectors: Option<crate::semantic::VectorCache>,
 }
@@ -198,13 +207,7 @@ impl Workspace {
             }
         };
         let identity = Identity::from_master(&mk);
-        let snapshot = store.meta("manifest_snapshot")?;
-        let updates: Vec<Vec<u8>> = store
-            .manifest_updates()?
-            .into_iter()
-            .map(|u| u.data)
-            .collect();
-        let manifest = Manifest::load(peer, snapshot.as_deref(), &updates)?;
+        let manifest = stored_manifest(&store, peer)?;
         let mut ws = Self {
             dir: dir.to_owned(),
             header,
@@ -214,6 +217,11 @@ impl Workspace {
             peer,
             docs: HashMap::new(),
             manifest,
+            manifest_stale: false,
+            #[cfg(test)]
+            fail_manifest_reload: false,
+            #[cfg(test)]
+            fail_chat_list: false,
             vectors: None,
         };
         if ws.store.meta("manifest_backfilled")?.is_none() {
@@ -230,6 +238,10 @@ impl Workspace {
             ws.store.set_meta("manifest_backfilled", b"1")?;
         }
         ws.backfill_text_hashes()?;
+        // A row an older version kept as a text note is set right here,
+        // not only when the manifest next changes.
+        ws.retype_from_manifest()?;
+        ws.drop_unlisted_memories();
         Ok(ws)
     }
 
@@ -422,6 +434,20 @@ impl Workspace {
     // ------------------------------------------------------------------ notes
 
     pub fn create_note(&mut self, folder_id: Option<&str>, kind: NoteKind) -> Result<NoteSummary> {
+        let row = self.make_note(folder_id, kind)?;
+        // A note the manifest never heard of would stay on this device
+        // only, so when the manifest cannot take it, it is taken out.
+        if let Err(e) = self.mirror_note(&row.id) {
+            self.drop_unlisted(&row.id);
+            return Err(e);
+        }
+        Ok(row.into())
+    }
+
+    /// Makes a note on this device only: its row, its key and an empty
+    /// document. Until the manifest lists it, [`Self::drop_unlisted`]
+    /// takes it out again without touching the manifest.
+    pub(crate) fn make_note(&mut self, folder_id: Option<&str>, kind: NoteKind) -> Result<NoteRow> {
         if let Some(f) = folder_id {
             self.require_folder(f)?;
         }
@@ -441,12 +467,32 @@ impl Workspace {
         };
         let key = NoteKey::generate()?;
         let wrapped = key.wrap(&self.mk, &id)?;
-        self.store.put_note(&row)?;
-        self.store
-            .put_note_key(&id, wrapped.version, &serde_json::to_vec(&wrapped)?)?;
-        self.docs.insert(id.clone(), NoteDoc::new(self.peer)?);
-        self.mirror_note(&id)?;
-        Ok(row.into())
+        let wrapped = serde_json::to_vec(&wrapped).map(|w| (wrapped.version, w))?;
+        let made = self
+            .store
+            .put_note(&row)
+            .and_then(|()| self.store.put_note_key(&id, wrapped.0, &wrapped.1))
+            .map_err(CoreError::from)
+            .and_then(|()| NoteDoc::new(self.peer));
+        match made {
+            Ok(doc) => {
+                self.docs.insert(id, doc);
+                Ok(row)
+            }
+            Err(e) => {
+                self.drop_unlisted(&id);
+                Err(e)
+            }
+        }
+    }
+
+    /// Takes out a note the manifest does not list: its document, its
+    /// vectors and its row (with its key and history). Best effort; what
+    /// stays is wiped when the vault is next opened or synced.
+    pub(crate) fn drop_unlisted(&mut self, id: &str) {
+        self.docs.remove(id);
+        self.forget_vectors(id);
+        let _ = self.store.purge_note(id);
     }
 
     pub fn notes(&self, folder: Option<&str>) -> Result<Vec<NoteSummary>> {
@@ -609,10 +655,22 @@ impl Workspace {
                 "move the note to the trash first".into(),
             ));
         }
+        self.erase_note(id)
+    }
+
+    /// Erases a note for good, here and (through the manifest) on the
+    /// account's other devices, without the trash step.
+    ///
+    /// The manifest goes first: if writing it fails, the note is still
+    /// here and the erase can be tried again; if purging fails after it,
+    /// the removal already reaches the other devices and the next try (or
+    /// the next projection of the manifest) finishes it here.
+    pub(crate) fn erase_note(&mut self, id: &str) -> Result<()> {
+        self.write_manifest(|_, m| m.remove_note(id))?;
         self.docs.remove(id);
-        self.store.purge_note(id)?;
         self.forget_vectors(id);
-        self.write_manifest(|_, m| m.remove_note(id))
+        self.store.purge_note(id)?;
+        Ok(())
     }
 
     pub fn search(&self, query: &str) -> Result<Vec<SearchHit>> {
@@ -686,7 +744,7 @@ impl Workspace {
 
     // --------------------------------------------------------------- internal
 
-    fn doc(&mut self, id: &str) -> Result<&NoteDoc> {
+    pub(crate) fn doc(&mut self, id: &str) -> Result<&NoteDoc> {
         if !self.docs.contains_key(id) {
             self.store.note(id)?;
             let snapshot = self.store.snapshot(id)?;
@@ -702,17 +760,43 @@ impl Workspace {
         Ok(self.docs.get(id).expect("inserted above"))
     }
 
-    fn after_change(&mut self, id: &str, update: Option<Vec<u8>>) -> Result<NoteSummary> {
-        let Some(update) = update else {
+    pub(crate) fn after_change(
+        &mut self,
+        id: &str,
+        update: Option<Vec<u8>>,
+    ) -> Result<NoteSummary> {
+        let Some(seq) = self.store_change(id, update)? else {
             return Ok(self.store.note(id)?.into());
         };
-        let seq = self
-            .store
-            .append_update(id, &update, false, None)?
-            .expect("a fresh random id is new");
         let summary = self.refresh_summary(id)?;
-        self.maybe_compact(id, seq)?;
+        // Folding old updates is only tidying, done again next time.
+        let _ = self.maybe_compact(id, seq);
         Ok(summary)
+    }
+
+    /// Stores a change to a note and nothing else; returns where it was
+    /// stored, or `None` when there was nothing to store.
+    pub(crate) fn store_change(
+        &mut self,
+        id: &str,
+        update: Option<Vec<u8>>,
+    ) -> Result<Option<i64>> {
+        let Some(update) = update else {
+            return Ok(None);
+        };
+        Ok(Some(
+            self.store
+                .append_update(id, &update, false, None)?
+                .expect("a fresh random id is new"),
+        ))
+    }
+
+    /// The title, the excerpt and the tidying that follow a stored change.
+    /// The change is kept whatever happens here, so nothing is reported:
+    /// the next change does them again.
+    pub(crate) fn after_stored_change(&mut self, id: &str, seq: i64) {
+        let _ = self.refresh_summary(id);
+        let _ = self.maybe_compact(id, seq);
     }
 
     fn refresh_summary(&mut self, id: &str) -> Result<NoteSummary> {
@@ -741,14 +825,28 @@ impl Workspace {
                     all.join("\n"),
                 )
             }
+            NoteKind::Memory => {
+                let body = self.doc(id)?.text();
+                (one_line(&body, 120), String::new(), String::new())
+            }
+            NoteKind::Chat => {
+                let messages = crate::memory::chat_messages_of(self.doc(id)?);
+                let (first, last) = chat_title_and_excerpt(&messages);
+                (first, last, String::new())
+            }
         };
         row.title = title;
         row.excerpt = excerpt;
         row.updated_at = now_ms();
         self.store.put_note(&row)?;
-        self.store.index_text(id, &row.title, &index_body)?;
-        self.store
-            .set_text_hash(id, &qn_semantic::chunk::text_hash(&row.title, &index_body))?;
+        if row.kind.is_note() {
+            self.store.index_text(id, &row.title, &index_body)?;
+            self.store
+                .set_text_hash(id, &qn_semantic::chunk::text_hash(&row.title, &index_body))?;
+        } else {
+            // Conversations and memories are never searched.
+            self.store.unindex(id)?;
+        }
         Ok(row.into())
     }
 
@@ -777,12 +875,57 @@ impl Workspace {
         &mut self,
         f: impl FnOnce(&Self, &Manifest) -> Result<()>,
     ) -> Result<()> {
-        let Some(update) = self.manifest.change(|m| f(self, m))? else {
-            return Ok(());
-        };
-        let id: [u8; 16] = qn_crypto::random_bytes()?;
-        self.store.append_manifest_update(&update, false, &id)?;
-        self.maybe_compact_manifest()
+        if self.manifest_stale {
+            self.reload_manifest()?;
+        }
+        // The change lands in memory before it is stored. When it cannot be
+        // stored, the manifest is read again from the store, so a second
+        // try makes the same change again instead of finding it done.
+        let before = self.manifest.frontiers();
+        let stored = self.manifest.change(|m| f(self, m)).and_then(|update| {
+            let Some(update) = update else {
+                return Ok(false);
+            };
+            let id: [u8; 16] = qn_crypto::random_bytes()?;
+            self.store.append_manifest_update(&update, false, &id)?;
+            Ok(true)
+        });
+        match stored {
+            // Once stored, the change is made. Folding old updates is only
+            // tidying: if it fails, the next change tries again, and the
+            // caller is not told the change failed.
+            Ok(true) => {
+                let _ = self.maybe_compact_manifest();
+                Ok(())
+            }
+            Ok(false) => Ok(()),
+            Err(e) => {
+                // If reading it again fails too, the next change reads it
+                // first; the first error is the one that matters here.
+                // Meanwhile the copy in memory goes back to how it was
+                // before this change, which is what the store still holds,
+                // so nothing reads a change that was never stored.
+                if self.reload_manifest().is_err()
+                    && let Ok(m) = self.manifest.at(self.peer, &before)
+                {
+                    self.manifest = m;
+                }
+                Err(e)
+            }
+        }
+    }
+
+    /// Reads the manifest again from the store; until that works, no
+    /// change is made to it.
+    fn reload_manifest(&mut self) -> Result<()> {
+        self.manifest_stale = true;
+        #[cfg(test)]
+        if std::mem::take(&mut self.fail_manifest_reload) {
+            return Err(CoreError::Invalid("test: manifest reload".into()));
+        }
+        self.manifest = stored_manifest(&self.store, self.peer)?;
+        self.manifest_stale = false;
+        Ok(())
     }
 
     fn maybe_compact_manifest(&mut self) -> Result<()> {
@@ -811,10 +954,7 @@ impl Workspace {
             .collect();
         Ok(ManifestNote {
             id: row.id,
-            kind: match row.kind {
-                NoteKind::Doc => "doc".into(),
-                NoteKind::Canvas => "canvas".into(),
-            },
+            kind: row.kind.as_str().into(),
             folder: row.folder_id,
             pinned: row.pinned,
             trashed: row.trashed_at,
@@ -877,11 +1017,7 @@ impl Workspace {
             }
             for n in &notes {
                 let folder = n.folder.clone().filter(|f| known_folders.contains(f));
-                let kind = if n.kind == "canvas" {
-                    NoteKind::Canvas
-                } else {
-                    NoteKind::Doc
-                };
+                let kind = NoteKind::parse(&n.kind);
                 let wrapped: WrappedNoteKey = match serde_json::from_str(&n.key) {
                     Ok(w) => w,
                     Err(_) => continue,
@@ -936,6 +1072,57 @@ impl Workspace {
                 self.forget_vectors(&id);
             }
         }
+        self.retype_from_manifest()
+    }
+
+    /// An older version of the app took a chat or a memory it did not
+    /// know for a text note. Once the manifest says what it is, it leaves
+    /// the notes, the search and the index of meanings.
+    /// Memories and conversations are always listed in the manifest (the
+    /// edit and the new memory reach it in one change; a new conversation
+    /// reaches it only once its first messages are kept), so a row of
+    /// theirs it does not list was left by a wipe that failed, kept on this
+    /// device only. It is wiped here, best effort.
+    pub(crate) fn drop_unlisted_memories(&mut self) {
+        for kind in [NoteKind::Memory, NoteKind::Chat] {
+            let Ok(rows) = self.store.notes_of_kind(kind) else {
+                continue;
+            };
+            for row in rows {
+                if !self.manifest.has_note(&row.id) {
+                    self.drop_unlisted(&row.id);
+                }
+            }
+        }
+    }
+
+    pub(crate) fn retype_from_manifest(&mut self) -> Result<()> {
+        let mut retyped: Vec<String> = Vec::new();
+        let notes = self.manifest.notes();
+        self.store.transaction(|st| {
+            for n in &notes {
+                let kind = NoteKind::parse(&n.kind);
+                if !matches!(kind, NoteKind::Chat | NoteKind::Memory) {
+                    continue;
+                }
+                let Ok(mut row) = st.note(&n.id) else {
+                    continue;
+                };
+                if row.kind != kind {
+                    row.kind = kind;
+                    st.put_note(&row)?;
+                    st.unindex(&n.id)?;
+                    retyped.push(n.id.clone());
+                }
+            }
+            Ok(())
+        })?;
+        for id in retyped {
+            self.forget_vectors(&id);
+            // The title of a chat or a memory is made differently; a
+            // body that cannot be read yet is fixed by the next change.
+            let _ = self.refresh_summary(&id);
+        }
         Ok(())
     }
 
@@ -988,6 +1175,18 @@ impl Workspace {
     }
 }
 
+/// The manifest as the store keeps it: the last snapshot and every
+/// update written after it.
+fn stored_manifest(store: &Store, peer: u64) -> Result<Manifest> {
+    let snapshot = store.meta("manifest_snapshot")?;
+    let updates: Vec<Vec<u8>> = store
+        .manifest_updates()?
+        .into_iter()
+        .map(|u| u.data)
+        .collect();
+    Manifest::load(peer, snapshot.as_deref(), &updates)
+}
+
 fn manifest_folder(f: &Folder) -> ManifestFolder {
     ManifestFolder {
         id: f.id.clone(),
@@ -1011,6 +1210,32 @@ fn clean_name(name: &str) -> Result<String> {
 /// the readable text that follows, flattened, up to [`EXCERPT_CHARS`].
 /// Markup a reader wouldn't see in the preview (list marks, emphasis,
 /// fences, table rules, block-call lines) stays out of the excerpt.
+/// `s` on one line, cut to `max` characters.
+/// A conversation's title (its first question) and excerpt (its last
+/// message), each on one line.
+pub(crate) fn chat_title_and_excerpt(messages: &[crate::memory::ChatMessage]) -> (String, String) {
+    let first = messages
+        .iter()
+        .find(|m| m.role == crate::memory::Role::User)
+        .map(|m| one_line(&m.text, 80))
+        .unwrap_or_default();
+    let last = messages
+        .last()
+        .map(|m| one_line(&m.text, EXCERPT_CHARS))
+        .unwrap_or_default();
+    (first, last)
+}
+
+pub(crate) fn one_line(s: &str, max: usize) -> String {
+    let joined = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    if joined.chars().count() <= max {
+        return joined;
+    }
+    let mut cut: String = joined.chars().take(max.saturating_sub(1)).collect();
+    cut.push('…');
+    cut
+}
+
 fn title_and_excerpt(body: &str) -> (String, String) {
     let mut lines = body.lines().map(str::trim).filter(|l| !l.is_empty());
     let title = lines

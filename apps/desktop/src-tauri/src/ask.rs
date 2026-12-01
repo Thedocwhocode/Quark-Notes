@@ -15,9 +15,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use qn_ask::model::{self, LlmModel, MODELS};
+use qn_ask::prompt::{Context, Turn};
 use qn_ask::sidecar::{LlamaServer, ServerConfig};
 use qn_ask::{Answer, AskError, Llm, RigLlm, Source, hardware};
-use qn_core::QueryVector;
+use qn_core::{ChatMessage, ChatSource, ChatSummary, Fact, Passage, QueryVector, Role};
 use serde::{Deserialize, Serialize};
 
 use crate::backend::{Backend, CmdResult, user_error};
@@ -95,6 +96,11 @@ pub struct AskState {
 pub struct AskOutcome {
     pub cited: Vec<usize>,
     pub not_found: bool,
+    /// The conversation the question and its answer were added to (empty
+    /// when they could not be kept).
+    pub conversation: String,
+    /// The question was a request to remember something, now kept.
+    pub remembered: bool,
 }
 
 impl From<&Answer> for AskOutcome {
@@ -102,8 +108,111 @@ impl From<&Answer> for AskOutcome {
         Self {
             cited: a.cited.clone(),
             not_found: a.not_found,
+            conversation: String::new(),
+            remembered: false,
         }
     }
+}
+
+/// An answer and where it was kept.
+#[derive(Clone, Debug)]
+pub struct AskReply {
+    pub answer: Answer,
+    pub conversation: String,
+    /// What a "lembre que …" question saved.
+    pub remembered: Option<Fact>,
+}
+
+impl From<&AskReply> for AskOutcome {
+    fn from(r: &AskReply) -> Self {
+        Self {
+            conversation: r.conversation.clone(),
+            remembered: r.remembered.is_some(),
+            ..Self::from(&r.answer)
+        }
+    }
+}
+
+/// The ways of asking to remember something, in the languages the app
+/// speaks. What follows is the thing to remember.
+const REMEMBER: &[&str] = &[
+    "lembre-se de que ",
+    "lembre-se que ",
+    "lembre que ",
+    "lembra que ",
+    "please remember that ",
+    "remember that ",
+    "recuerda que ",
+    "recuerde que ",
+];
+
+/// The answer as the conversation keeps it: whole when it fits, else cut
+/// at the vault's limit, so an unusually long reply never stops the
+/// exchange from being saved. The screen already showed it in full.
+pub fn stored_answer(text: &str) -> String {
+    let max = qn_core::MAX_MESSAGE_CHARS;
+    if text.chars().count() <= max {
+        return text.to_owned();
+    }
+    let mut cut: String = text.chars().take(max - 1).collect();
+    cut.push('…');
+    cut
+}
+
+/// The thing to remember, when `question` asks to remember it.
+pub fn remember_request(question: &str) -> Option<String> {
+    let q = question.trim();
+    // "Lembra que dia é a consulta?" asks something; it goes to the model.
+    if q.ends_with(['?', '？']) {
+        return None;
+    }
+    let lower = q.to_lowercase();
+    let prefix = REMEMBER.iter().find(|p| lower.starts_with(*p))?;
+    // The prefixes are ASCII, so the same byte count cuts the original.
+    let rest = q.get(prefix.len()..)?.trim();
+    let rest = rest.trim_end_matches(['.', '!']).trim();
+    let mut chars = rest.chars();
+    let first = chars.next()?;
+    Some(first.to_uppercase().chain(chars).collect())
+}
+
+/// The turns of a conversation, as the model reads them: each question
+/// with the answer that followed it.
+fn turns_of(messages: &[ChatMessage]) -> Vec<Turn> {
+    let mut out: Vec<Turn> = Vec::new();
+    let mut pending: Option<&str> = None;
+    for m in messages {
+        match m.role {
+            Role::User => pending = Some(&m.text),
+            Role::Assistant => {
+                if let Some(q) = pending.take()
+                    && m.remembered.is_none()
+                {
+                    out.push(Turn {
+                        question: q.to_owned(),
+                        answer: m.text.clone(),
+                    });
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Joins two rankings: the first one's passages, then the second's that
+/// are not already there, at most `max`.
+fn merge_passages(first: Vec<Passage>, second: Vec<Passage>, max: usize) -> Vec<Passage> {
+    let mut out = first;
+    for p in second {
+        if out.len() >= max {
+            break;
+        }
+        if !out.iter().any(|q| q.note_id == p.note_id && q.seq == p.seq) {
+            out.push(p);
+        }
+    }
+    out.truncate(max);
+    out
 }
 
 impl AskState {
@@ -724,9 +833,24 @@ impl Backend {
     /// piece by piece as [`AskEvent::Texto`]; [`Backend::ask_cancel`]
     /// stops it.
     pub fn ask_question(self: &Arc<Self>, question: &str) -> CmdResult<Answer> {
+        self.ask_in(question, None).map(|r| r.answer)
+    }
+
+    /// Asks `question` in a conversation (a new one when `conversation` is
+    /// none or no longer there), and keeps the question and its answer in
+    /// it. The model reads what the user asked to remember and the last
+    /// turns, so a follow-up like "e o exame?" is understood.
+    pub fn ask_in(
+        self: &Arc<Self>,
+        question: &str,
+        conversation: Option<&str>,
+    ) -> CmdResult<AskReply> {
         let question = question.trim();
         if question.is_empty() {
             return Err("Escreva uma pergunta.".into());
+        }
+        if question.chars().count() > qn_core::MAX_MESSAGE_CHARS {
+            return Err("A pergunta é longa demais.".into());
         }
         let (cancelled, session) = {
             // Admitted under the vault's own lock, which [`Backend::lock`]
@@ -746,16 +870,149 @@ impl Backend {
             st.asking = Some(Arc::clone(&flag));
             (flag, st.session)
         };
-        let result = self.answer_question(question, &cancelled, session);
+        let result = self.answer_in(question, conversation, &cancelled, session);
         let mut st = self.ask_state();
         st.asking = None;
         st.last_used = Some(Instant::now());
         result
     }
 
+    fn answer_in(
+        self: &Arc<Self>,
+        question: &str,
+        conversation: Option<&str>,
+        cancelled: &AtomicBool,
+        session: u64,
+    ) -> CmdResult<AskReply> {
+        let ended = || "O cofre foi trancado.".to_owned();
+        // The conversation so far and what to remember, read once.
+        let (history, facts) = {
+            let mut guard = self.lock_ws();
+            let ws = guard.as_mut().ok_or("O cofre está trancado.")?;
+            if self.ask_state().session != session {
+                return Err(ended());
+            }
+            let history = match conversation {
+                Some(id) => ws.chat(id).unwrap_or_default(),
+                None => Vec::new(),
+            };
+            let facts: Vec<String> = ws
+                .facts()
+                .map_err(user_error)?
+                .into_iter()
+                .map(|f| f.text)
+                .collect();
+            (history, facts)
+        };
+
+        let (answer, remembered) = if let Some(thing) = remember_request(question) {
+            // Kept without the model: it is the user's own sentence.
+            // The session check and the write under one guard: a lock
+            // between them could otherwise land the fact in the vault
+            // opened after it.
+            let fact = {
+                let mut guard = self.lock_ws();
+                let ws = guard.as_mut().ok_or("O cofre está trancado.")?;
+                if self.ask_state().session != session {
+                    return Err(ended());
+                }
+                ws.remember(&thing).map_err(user_error)?
+            };
+            self.poke();
+            let text = format!("Vou lembrar disso: {}", fact.text);
+            let shown = self.publish(session, AskEvent::Fontes { fontes: Vec::new() })
+                && self.publish(
+                    session,
+                    AskEvent::Texto {
+                        texto: text.clone(),
+                    },
+                );
+            if !shown {
+                return Err(ended());
+            }
+            let answer = Answer {
+                text,
+                sources: Vec::new(),
+                cited: Vec::new(),
+                not_found: false,
+            };
+            (answer, Some(fact))
+        } else {
+            let ctx = Context {
+                facts,
+                history: turns_of(&history),
+            };
+            (
+                self.answer_question(question, &ctx, cancelled, session)?,
+                None,
+            )
+        };
+
+        // Kept in the conversation, under the same session check. Keeping
+        // it is apart from the answer: an answer already shown, and a memory
+        // already saved, are not reported as failed when the conversation
+        // cannot be written (a second try would save the memory twice). An
+        // empty id tells the window this exchange was not kept.
+        let conversation = {
+            let mut guard = self.lock_ws();
+            let ws = guard.as_mut().ok_or("O cofre está trancado.")?;
+            if self.ask_state().session != session {
+                return Err(ended());
+            }
+            keep_exchange(ws, conversation, question, &answer, remembered.as_ref())
+                .unwrap_or_default()
+        };
+        self.poke();
+        Ok(AskReply {
+            answer,
+            conversation,
+            remembered,
+        })
+    }
+}
+
+/// Adds a question and its answer to the conversation (or to a new one when
+/// it is gone), and gives its id.
+fn keep_exchange(
+    ws: &mut qn_core::Workspace,
+    conversation: Option<&str>,
+    question: &str,
+    answer: &Answer,
+    remembered: Option<&Fact>,
+) -> qn_core::Result<String> {
+    let existing = conversation.filter(|id| ws.chat(id).is_ok());
+    let mut reply = ChatMessage::assistant(&stored_answer(&answer.text));
+    reply.sources = answer
+        .sources
+        .iter()
+        .map(|s| ChatSource {
+            n: s.n,
+            note_id: s.note_id.clone(),
+            title: s.title.clone(),
+            seq: s.seq,
+        })
+        .collect();
+    reply.cited = answer.cited.clone();
+    reply.not_found = answer.not_found;
+    reply.remembered = remembered.map(|f| f.text.clone());
+    // Both or neither: a question is never kept without its answer. A new
+    // conversation is only listed once both are kept, so a failure never
+    // leaves an empty one behind, here or on other devices.
+    let messages = [ChatMessage::user(question), reply];
+    match existing {
+        Some(id) => {
+            ws.add_chat_messages(id, &messages)?;
+            Ok(id.to_owned())
+        }
+        None => Ok(ws.start_chat_with(&messages)?.0.id),
+    }
+}
+
+impl Backend {
     fn answer_question(
         self: &Arc<Self>,
         question: &str,
+        ctx: &Context,
         cancelled: &AtomicBool,
         session: u64,
     ) -> CmdResult<Answer> {
@@ -777,7 +1034,17 @@ impl Backend {
                 vector: v,
                 window: e.score_window(),
             });
-            ws.ask_passages(question, meaning).map_err(user_error)?
+            let now = ws.ask_passages(question, meaning).map_err(user_error)?;
+            // A follow-up ("e o exame?") names little by itself: the
+            // previous question, read with it, finds the notes it is about.
+            match ctx.history.last() {
+                Some(t) => {
+                    let joined = format!("{} {question}", t.question);
+                    let before = ws.ask_passages(&joined, None).map_err(user_error)?;
+                    merge_passages(now, before, qn_core::MAX_PASSAGES)
+                }
+                None => now,
+            }
         };
         let llm: Arc<dyn Llm> = if passages.is_empty() {
             // Not asked: `answer` says "not in your notes" by itself.
@@ -804,9 +1071,10 @@ impl Backend {
         if !shown {
             return Err(ended());
         }
-        let answer = qn_ask::answer(
+        let answer = qn_ask::answer_with(
             question,
             passages,
+            ctx,
             llm.as_ref(),
             |piece| {
                 let texto = piece.to_owned();
@@ -822,6 +1090,36 @@ impl Backend {
             return Err(ended());
         }
         answer.map_err(ask_error)
+    }
+
+    // ------------------------------------------------- conversations, memories
+
+    pub fn ask_conversations(&self) -> CmdResult<Vec<ChatSummary>> {
+        self.with(|ws| ws.chats())
+    }
+
+    pub fn ask_conversation(&self, id: &str) -> CmdResult<Vec<ChatMessage>> {
+        self.with(|ws| ws.chat(id))
+    }
+
+    pub fn ask_delete_conversation(&self, id: &str) -> CmdResult<()> {
+        self.change(|ws| ws.delete_chat(id))
+    }
+
+    pub fn memory_list(&self) -> CmdResult<Vec<Fact>> {
+        self.with(|ws| ws.facts())
+    }
+
+    pub fn memory_add(&self, text: &str) -> CmdResult<Fact> {
+        self.change(|ws| ws.remember(text))
+    }
+
+    pub fn memory_edit(&self, id: &str, text: &str) -> CmdResult<Fact> {
+        self.change(|ws| ws.edit_fact(id, text))
+    }
+
+    pub fn memory_delete(&self, id: &str) -> CmdResult<()> {
+        self.change(|ws| ws.forget_fact(id))
     }
 
     /// Stops the answer being written.
@@ -841,5 +1139,137 @@ impl Llm for Engine {
         keep_going: &dyn Fn() -> bool,
     ) -> qn_ask::Result<()> {
         self.llm.complete(system, user, sink, keep_going)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_memory_saved_is_reported_even_when_the_conversation_cannot_be_written() {
+        let tmp = tempfile::tempdir().unwrap();
+        let b = Arc::new(Backend::new(
+            tmp.path().join("vault"),
+            qn_engine_client::EngineClient::new(crate::backend::engine_path()),
+            qn_core::KdfParams::insecure_fast(),
+        ));
+        b.create("pão de queijo às três da tarde").unwrap();
+        b.lock_ws()
+            .as_ref()
+            .unwrap()
+            .store()
+            .run_sql_for_tests(
+                "CREATE TEMP TRIGGER fail_chat BEFORE INSERT ON note_updates \
+                 WHEN (SELECT kind FROM notes WHERE id = NEW.note_id) = 'chat' \
+                 BEGIN SELECT RAISE(ABORT, 'falha de teste'); END;",
+            )
+            .unwrap();
+        let r = b.ask_in("Lembre que moro em Campinas.", None).unwrap();
+        assert_eq!(r.remembered.unwrap().text, "Moro em Campinas");
+        // Not kept in a conversation, and no empty one left behind.
+        assert!(r.conversation.is_empty());
+        assert!(b.ask_conversations().unwrap().is_empty());
+        assert_eq!(b.memory_list().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_conversation_that_cannot_be_kept_never_reaches_the_list() {
+        let tmp = tempfile::tempdir().unwrap();
+        let b = Arc::new(Backend::new(
+            tmp.path().join("vault"),
+            qn_engine_client::EngineClient::new(crate::backend::engine_path()),
+            qn_core::KdfParams::insecure_fast(),
+        ));
+        b.create("pão de queijo às três da tarde").unwrap();
+        // The messages cannot be kept, and the manifest takes only two more
+        // changes: one for the memory, one that a new conversation would
+        // use before its messages, and none to take it back out.
+        let guard = b.lock_ws();
+        let store = guard.as_ref().unwrap().store();
+        for sql in [
+            "CREATE TEMP TRIGGER fail_chat BEFORE INSERT ON note_updates \
+             WHEN (SELECT kind FROM notes WHERE id = NEW.note_id) = 'chat' \
+             BEGIN SELECT RAISE(ABORT, 'falha de teste'); END;",
+            "CREATE TEMP TABLE temp_limit AS SELECT count(*) + 2 AS value FROM manifest_updates",
+            "CREATE TEMP TRIGGER fail_later BEFORE INSERT ON manifest_updates \
+             WHEN (SELECT count(*) FROM manifest_updates) >= (SELECT value FROM temp_limit) \
+             BEGIN SELECT RAISE(ABORT, 'falha de teste'); END;",
+        ] {
+            store.run_sql_for_tests(sql).unwrap();
+        }
+        drop(guard);
+        let r = b.ask_in("Lembre que moro em Campinas.", None).unwrap();
+        assert!(r.remembered.is_some());
+        assert!(r.conversation.is_empty());
+        assert!(b.ask_conversations().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_reply_longer_than_the_vault_keeps_is_cut_to_fit() {
+        let max = qn_core::MAX_MESSAGE_CHARS;
+        assert_eq!(stored_answer("curta"), "curta");
+        let fits = "é".repeat(max);
+        assert_eq!(stored_answer(&fits), fits);
+        let long = stored_answer(&"é".repeat(max + 50));
+        assert_eq!(long.chars().count(), max);
+        assert!(long.ends_with('…'));
+    }
+
+    #[test]
+    fn asking_to_remember_is_read_in_the_app_s_languages() {
+        let r = |q: &str| remember_request(q);
+        assert_eq!(
+            r("lembre que moro em Campinas."),
+            Some("Moro em Campinas".into())
+        );
+        assert_eq!(
+            r("Lembre-se de que sou alérgico a camarão"),
+            Some("Sou alérgico a camarão".into())
+        );
+        assert_eq!(r("REMEMBER THAT I like tea!"), Some("I like tea".into()));
+        assert_eq!(r("recuerda que é ótimo"), Some("É ótimo".into()));
+        assert_eq!(r("lembre que   "), None);
+        assert_eq!(r("você lembra que dia é a consulta?"), None);
+        assert_eq!(r("Lembra que dia é a consulta?"), None);
+        assert_eq!(r("recuerda que hora es la cita ?  "), None);
+        assert_eq!(r("lembrete do médico"), None);
+    }
+
+    #[test]
+    fn a_remember_turn_is_left_out_of_the_history() {
+        let mut saved = ChatMessage::assistant("Vou lembrar disso: x");
+        saved.remembered = Some("x".into());
+        let turns = turns_of(&[
+            ChatMessage::user("lembre que x"),
+            saved,
+            ChatMessage::user("q"),
+            ChatMessage::assistant("a"),
+            ChatMessage::user("sem resposta"),
+        ]);
+        assert_eq!(
+            turns,
+            [Turn {
+                question: "q".into(),
+                answer: "a".into()
+            }]
+        );
+    }
+
+    #[test]
+    fn merged_passages_keep_the_first_ranking_and_drop_repeats() {
+        let p = |id: &str, seq: u32| Passage {
+            note_id: id.into(),
+            title: String::new(),
+            seq,
+            text: String::new(),
+        };
+        let out = merge_passages(
+            vec![p("a", 0), p("b", 1)],
+            vec![p("b", 1), p("c", 0), p("d", 0)],
+            3,
+        );
+        let keys: Vec<_> = out.iter().map(|p| (p.note_id.as_str(), p.seq)).collect();
+        assert_eq!(keys, [("a", 0), ("b", 1), ("c", 0)]);
     }
 }

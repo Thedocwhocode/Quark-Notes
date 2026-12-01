@@ -200,13 +200,46 @@ async fn ask_prepare(b: B<'_>) -> CmdResult<()> {
     blocking(&b, |b| b.ask_prepare()).await
 }
 #[tauri::command]
-async fn ask_question(b: B<'_>, question: String) -> CmdResult<ask::AskOutcome> {
+async fn ask_question(
+    b: B<'_>,
+    question: String,
+    conversation: Option<String>,
+) -> CmdResult<ask::AskOutcome> {
     // Only the citation numbers cross back: the text and the passages
     // arrived as events, which a lock cuts off.
     blocking(&b, move |b| {
-        b.ask_question(&question).map(|a| ask::AskOutcome::from(&a))
+        b.ask_in(&question, conversation.as_deref())
+            .map(|r| ask::AskOutcome::from(&r))
     })
     .await
+}
+#[tauri::command]
+async fn ask_conversations(b: B<'_>) -> CmdResult<Vec<qn_core::ChatSummary>> {
+    blocking(&b, |b| b.ask_conversations()).await
+}
+#[tauri::command]
+async fn ask_conversation(b: B<'_>, id: String) -> CmdResult<Vec<qn_core::ChatMessage>> {
+    blocking(&b, move |b| b.ask_conversation(&id)).await
+}
+#[tauri::command]
+async fn ask_delete_conversation(b: B<'_>, id: String) -> CmdResult<()> {
+    blocking(&b, move |b| b.ask_delete_conversation(&id)).await
+}
+#[tauri::command]
+async fn memory_list(b: B<'_>) -> CmdResult<Vec<qn_core::Fact>> {
+    blocking(&b, |b| b.memory_list()).await
+}
+#[tauri::command]
+async fn memory_add(b: B<'_>, text: String) -> CmdResult<qn_core::Fact> {
+    blocking(&b, move |b| b.memory_add(&text)).await
+}
+#[tauri::command]
+async fn memory_edit(b: B<'_>, id: String, text: String) -> CmdResult<qn_core::Fact> {
+    blocking(&b, move |b| b.memory_edit(&id, &text)).await
+}
+#[tauri::command]
+async fn memory_delete(b: B<'_>, id: String) -> CmdResult<()> {
+    blocking(&b, move |b| b.memory_delete(&id)).await
 }
 #[tauri::command]
 async fn ask_cancel(b: B<'_>) -> CmdResult<()> {
@@ -455,6 +488,13 @@ pub fn run() {
             ask_remove,
             ask_prepare,
             ask_question,
+            ask_conversations,
+            ask_conversation,
+            ask_delete_conversation,
+            memory_list,
+            memory_add,
+            memory_edit,
+            memory_delete,
             ask_cancel,
             voice_status,
             voice_download,

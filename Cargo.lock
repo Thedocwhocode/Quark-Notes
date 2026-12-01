@@ -4884,6 +4884,7 @@ dependencies = [
  "qn-crypto",
  "qn-engine-client",
  "qn-semantic",
+ "qn-store",
  "qn-sync-client",
  "qn-sync-server",
  "qn-voice",

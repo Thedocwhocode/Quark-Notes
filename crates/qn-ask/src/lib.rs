@@ -97,6 +97,26 @@ pub fn answer(
     question: &str,
     passages: Vec<Passage>,
     llm: &dyn Llm,
+    on_text: impl FnMut(&str) -> ControlFlow<()>,
+    keep_going: &dyn Fn() -> bool,
+) -> Result<Answer> {
+    answer_with(
+        question,
+        passages,
+        &prompt::Context::default(),
+        llm,
+        on_text,
+        keep_going,
+    )
+}
+
+/// [`answer`] with what the user asked to remember and the conversation so
+/// far. Neither is a source: with no passage the model is still not called.
+pub fn answer_with(
+    question: &str,
+    passages: Vec<Passage>,
+    ctx: &prompt::Context,
+    llm: &dyn Llm,
     mut on_text: impl FnMut(&str) -> ControlFlow<()>,
     keep_going: &dyn Fn() -> bool,
 ) -> Result<Answer> {
@@ -129,7 +149,7 @@ pub fn answer(
             text: s.text.clone(),
         })
         .collect();
-    let user = prompt::user_message(question, &as_passages);
+    let user = prompt::user_message_with(question, &as_passages, ctx);
     let mut text = String::new();
     llm.complete(
         prompt::SYSTEM,

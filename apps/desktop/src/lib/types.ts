@@ -131,6 +131,49 @@ export interface AskAnswer {
   cited: number[];
   /** The notes did not hold the answer. */
   not_found: boolean;
+  /** The conversation the question and its answer were kept in. */
+  conversation: string;
+  /** The question asked to remember something, now kept. */
+  remembered: boolean;
+}
+
+/** A conversation with the assistant, as the list shows it. */
+export interface ChatSummary {
+  id: string;
+  /** The first question, on one line. */
+  title: string;
+  /** The last message, on one line. */
+  excerpt: string;
+  created_at: number;
+  updated_at: number;
+}
+
+/** A note an earlier answer cited: its title, not the passage. */
+export interface ChatSource {
+  n: number;
+  note_id: string;
+  title: string;
+  seq: number;
+}
+
+export interface ChatMessage {
+  id: string;
+  role: "user" | "assistant";
+  text: string;
+  sources?: ChatSource[];
+  cited?: number[];
+  not_found?: boolean;
+  /** This answer kept a memory (its text). */
+  remembered?: string;
+  at: number;
+}
+
+/** Something the user asked the assistant to remember. */
+export interface Fact {
+  id: string;
+  text: string;
+  created_at: number;
+  updated_at: number;
 }
 
 /** Pushed from Rust while a question is answered. */

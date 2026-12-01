@@ -8,7 +8,7 @@
 //! time (one pins it, the other moves it) both keep their change. Only
 //! edits to the same property resolve by last writer.
 
-use loro::{LoroDoc, LoroMap, LoroValue, ValueOrContainer, VersionVector};
+use loro::{Frontiers, LoroDoc, LoroMap, LoroValue, ValueOrContainer, VersionVector};
 
 use crate::{CoreError, Result};
 
@@ -23,7 +23,8 @@ pub struct ManifestFolder {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ManifestNote {
     pub id: String,
-    /// `"doc"` or `"canvas"`.
+    /// `"doc"`, `"canvas"`, `"chat"` or `"memory"` (older versions read
+    /// a kind they do not know as `"doc"`).
     pub kind: String,
     pub folder: Option<String>,
     pub pinned: bool,
@@ -126,6 +127,20 @@ impl Manifest {
         Ok(Self { doc })
     }
 
+    /// Where the history stands now, to come back to with [`Manifest::at`].
+    pub fn frontiers(&self) -> Frontiers {
+        self.doc.oplog_frontiers()
+    }
+
+    /// The manifest as it was at `version`, without anything made after it.
+    pub fn at(&self, peer: u64, version: &Frontiers) -> Result<Self> {
+        let snapshot = self
+            .doc
+            .export(loro::ExportMode::snapshot_at(version))
+            .map_err(crdt)?;
+        Self::load(peer, Some(&snapshot), &[])
+    }
+
     fn version(&self) -> VersionVector {
         self.doc.oplog_vv()
     }
@@ -190,7 +205,6 @@ impl Manifest {
         Ok(())
     }
 
-    #[cfg(test)]
     pub fn has_note(&self, id: &str) -> bool {
         self.doc.get_map("notes").get(id).is_some()
     }

@@ -212,6 +212,34 @@ Un registro breve de lo que se corrigió o ajustó después de cada versión, pa
 quien necesita saber qué cambió sin leer los pull requests. Cada corrección tiene una
 prueba que falla sin ella.
 
+### v0.5.0: el asistente recuerda
+
+**Ajustes**
+
+- Fase 5 del plan: **Pergunte às notas** (Pregunta a tus notas) ahora es una conversación. Cerrar la app y abrirla de nuevo retoma la última conversación donde quedó, y una pregunta como "¿y el examen?" se entiende por lo que vino antes. **Nova conversa** (Nueva conversación) empieza otra, y **Conversas** (Conversaciones) lista las guardadas, con la opción de borrar.
+- Escribe "Recuerda que prefiero respuestas cortas" y el asistente lo guarda sin llamar al modelo. En **Lembranças** (Recuerdos) puedes ver, añadir, editar y olvidar cada uno. Sigue los recuerdos como preferencias, pero nunca los cita como fuente: los hechos siguen saliendo solo de tus notas.
+- Las conversaciones y los recuerdos viven en la bóveda, cifrados, y se sincronizan como cualquier nota, pero no aparecen en la lista de notas ni en la búsqueda, y no se pueden compartir.
+- Olvidar es de verdad: el recuerdo sale de la base de datos (que sobrescribe el espacio borrado) y de tus otros dispositivos. Editar lo cambia por un recuerdo nuevo, para que la frase antigua no quede en el historial del nuevo.
+- El plan pedía la biblioteca `rig-memory`; quedó fuera, porque la bóveda ya guarda, cifra y sincroniza, y una dependencia más solo repetiría eso.
+- Límites conocidos: el servidor de Sync guarda las copias cifradas antiguas, que no puede leer, hasta que exista un "borrar en el servidor" (fase 10). El historial del manifiesto también guarda la clave del recuerdo antiguo, protegida por la clave de tu cuenta; así que quien tenga la clave de la cuenta y esas copias todavía puede leer la frase antigua. Las versiones antiguas de la app muestran conversaciones y recuerdos como notas de texto, así que actualiza todos los dispositivos.
+
+**Correcciones antes de fusionar** (revisión del PR)
+
+- Editar un recuerdo que fallaba a mitad borraba el original. Ahora el nuevo se graba primero y el antiguo sale solo después.
+- Olvidar un recuerdo que fallaba al avisar a los otros dispositivos lo dejaba vivo en ellos y sin forma de reintentar aquí. Ahora el aviso va primero, y un fallo deja el recuerdo en su lugar para intentarlo otra vez.
+- Un recuerdo o una conversación que un dispositivo con versión antigua sincronizó como nota vuelve a ser recuerdo o conversación al actualizar, y sale de la lista, de la búsqueda y del índice.
+- Una pregunta nunca queda guardada sin su respuesta: las dos se graban juntas, y una respuesta demasiado larga se corta en el límite de la bóveda.
+- "Recuerda que …" ya no graba en la bóveda abierta después de un bloqueo que llegó a mitad.
+- **Conversas** y **Lembranças** se abren aunque no haya un modelo descargado, para leer y borrar lo que ya está guardado.
+- Una conversación que terminaba de cargar después de **Nova conversa** ya no ocupa el lugar de la nueva. Al reabrir, una conversación borrada en otro dispositivo desaparece de la pantalla.
+- En **Lembranças**, una lista leída antes de un cambio ya no oculta lo recién guardado, y un fallo al olvidar mantiene la pregunta abierta para intentarlo de nuevo.
+- Sin modelo, una conversación guardada también se abre para leerla, y borrar el modelo elegido en la pantalla de modelos ya no oculta **Conversas** y **Lembranças**. Borrar una conversación mientras aún cargaba ya no la trae de vuelta.
+- Una conversación que fallaba al guardar ya no muestra mensajes que no quedaron guardados. Un recuerdo que fallaba al olvidarse y se olvidaba en el segundo intento ahora también desaparece al reabrir la bóveda. Esto vale incluso cuando releer el estado guardado también falla la primera vez. Un recuerdo que una versión antigua guardó como nota vuelve a ser recuerdo al abrir la bóveda, sin esperar otro cambio. Una edición de recuerdo que ya había llegado a los otros dispositivos y fallaba al limpiar el antiguo ya no borra el nuevo. Una edición o conversación ya guardada ya no se informa como fallida cuando solo falla el orden interno posterior.
+- Editar un recuerdo ahora cambia el antiguo por el nuevo de una vez: un fallo a mitad nunca deja los dos en la lista, y una copia antigua que sobre desaparece al reabrir la bóveda. Una nota nueva que no llegó a los otros dispositivos se deshace, sin quedarse solo en este. Dos dispositivos que conversan a la vez antes de sincronizar guardan los dos intercambios, cada pregunta junto a su respuesta.
+- Si la conversación no se puede guardar, la respuesta y el recuerdo guardado siguen valiendo y la pantalla avisa que el intercambio no quedó en la conversación (antes, intentarlo de nuevo duplicaba el recuerdo). Una lista de conversaciones antigua ya no trae de vuelta una conversación borrada, una respuesta atrasada ya no cambia la conversación abierta, y una conversación borrada en otro dispositivo sale de la pantalla cuando la respuesta abre otra. En **Lembranças**, un cambio que falla igual muestra la lista.
+- Una conversación nueva solo aparece en la lista (y llega a los otros dispositivos) después de que la pregunta y la respuesta quedan guardadas, así que un fallo nunca deja una conversación vacía, y una conversación ya guardada no se da por perdida solo porque releer la lista falló.
+- Una pregunta como "Lembra que dia é a consulta?" va al modelo y ya no se guarda como recuerdo. Una respuesta que no se pudo guardar en la conversación sigue marcada así cuando sube al historial. Si guardar un cambio y releer el estado guardado fallan juntos, la pantalla sigue mostrando el estado anterior, y una edición que falló así ya no hace desaparecer el recuerdo.
+
 ### v0.4.3: capturas nuevas del README
 
 **Ajustes**
@@ -265,7 +293,7 @@ Estos aparecieron mientras se hacían las capturas.
 
 - Fase 4 del plan: el botón **Pergunte às notas** (Pregunta a tus notas), en la barra lateral, responde preguntas con lo que está en tus notas, y cada parte de la respuesta lleva un número, como [1], que abre la nota de donde salió. Cuando las notas no tienen la respuesta, lo dice en lugar de inventarla.
 - Responde un modelo de lenguaje que corre en esta computadora (Qwen3, licencia Apache-2.0), mediante el llama-server de llama.cpp (MIT), que viene con la app. La primera vez, la ventana mide la memoria de la computadora, recomienda uno de tres modelos (Mínimo, Ligero y Completo, de 1,8 GB a 5 GB) y descarga el elegido desde un commit fijado, comprobando su SHA-256 antes de usarlo.
-- El modelo nunca recorre la bóveda: la app elige antes hasta seis fragmentos (unos 3.000 tokens), uniendo la búsqueda por palabra y la búsqueda por sentido, y solo esos fragmentos llegan al modelo. Las notas en la papelera nunca entran, y una nota larga no ocupa más de tres lugares.
+- El modelo nunca recorre la bóveda: la app elige antes hasta seis fragmentos (unos 3.000 tokens), uniendo la búsqueda por palabra y la búsqueda por sentido, y solo esos fragmentos llegan al modelo, junto con tus recuerdos y los últimos intercambios de la conversación abierta. Las notas en la papelera nunca entran, y una nota larga no ocupa más de tres lugares.
 - El servidor del modelo no abre ningún puerto de red: atiende en un socket Unix, dentro de una carpeta nueva en cada ejecución que solo tu usuario puede abrir (0700). Antes de la primera pregunta, la app comprueba con el sistema operativo que quien atiende allí es el mismo proceso que ella inició, y toda llamada exige una contraseña nueva en cada ejecución, guardada solo en memoria (`zeroize`). Por ahora, por eso, la función corre en Linux y macOS. Arranca con la primera pregunta y se va tras 10 minutos sin uso, o en cuanto se cierra la bóveda, llevándose los fragmentos que aún tenía en memoria.
 - La respuesta aparece mientras se escribe y se puede interrumpir con **Parar**. Debajo quedan los fragmentos leídos, cada uno con el enlace a su nota.
 - Por ahora, el llama-server que viene con la app usa solo el procesador. La versión que usa la tarjeta gráfica (Vulkan) queda como descarga opcional para más adelante.

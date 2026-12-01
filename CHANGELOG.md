@@ -7,6 +7,44 @@ Este arquivo é o índice. O detalhe de cada correção, em linguagem simples e 
 motivo, fica na seção [Bugs e ajustes das versões](README.md#bugs-e-ajustes-das-versões)
 do README.
 
+## [v0.5.0] - 2026-12-01
+
+### Adicionado
+
+- Fase 5 do plano, memória do assistente. `NoteKind::Chat` e `NoteKind::Memory` em `qn-store`, fora de `notes()`, `trashed()`, da busca FTS, dos trechos e do índice de sentido (`unindex`). Versões antigas leem um tipo desconhecido como `doc`.
+- `qn-core::memory`: `remember`, `facts`, `edit_fact` (apaga a nota e cria outra), `forget_fact`, `start_chat`, `chat`, `chats`, `add_chat_message` (uma chave `NNNNNN-uuid` por mensagem no mapa CRDT) e `delete_chat`. `Workspace::erase_note` apaga sem passar pela lixeira, e `purge_note` passa a usá-lo.
+- `qn-ask::prompt::Context` e `answer_with`: lembranças (até 20) e as três últimas perguntas (respostas sem `[n]`, cortadas em 600 caracteres) vão antes dos trechos, com as regras 6 e 7 no `SYSTEM`. Sem trecho, o modelo continua sem ser chamado.
+- Desktop: `ask_question` recebe a conversa e devolve o id; comandos `ask_conversations`, `ask_conversation`, `ask_delete_conversation`, `memory_list`, `memory_add`, `memory_edit` e `memory_delete`. "Lembre que …" (e em inglês e espanhol) guarda sem chamar o modelo.
+- `AskDialog` mostra a conversa, retoma a última ao abrir e ganha **Nova conversa**, **Conversas** e **Lembranças** (`MemoryPanel`, com confirmação antes de esquecer).
+
+### Mudado
+
+- `share_note` recusa conversas e lembranças.
+
+### Corrigido (revisão do PR #20)
+
+- `edit_fact` grava a lembrança nova antes de apagar a antiga, e funciona com a lista cheia.
+- `erase_note` grava a remoção no manifesto antes de apagar a linha local, então uma falha deixa a nota para tentar de novo.
+- `project_manifest` corrige o tipo de uma linha guardada como `doc` por versão antiga quando o manifesto diz `chat` ou `memory`, e tira ela do FTS e dos vetores.
+- `add_chat_messages` grava pergunta e resposta juntas (tudo ou nada); a resposta é cortada em `MAX_MESSAGE_CHARS` antes de salvar.
+- "Lembre que …" confere a sessão e grava sob a mesma trava do cofre.
+- `AskDialog`: Conversas e Lembranças sem modelo; cargas de conversa antigas descartadas por geração; lista vazia ao reabrir limpa a tela.
+- `MemoryPanel`: leituras antigas da lista descartadas; falha ao esquecer mantém a confirmação.
+- `AskDialog`: histórico de uma conversa visível sem modelo; apagar o modelo escolhido sai da tela de modelos; excluir uma conversa ainda carregando descarta a carga, em qualquer ordem de conclusão.
+- `add_chat_messages` grava todas as mensagens numa só atualização e descarta a cópia em memória se a gravação falhar; `write_manifest` relê o manifesto do armazenamento quando não consegue gravar, para a nova tentativa refazer a mudança; ao abrir o cofre, `retype_from_manifest` corrige o tipo de conversas e lembranças guardadas como nota.
+- Se gravar o manifesto e relê-lo falharem juntos, `write_manifest` não faz nova mudança até conseguir reler (`manifest_stale`).
+- A compactação depois de uma mudança já gravada (no manifesto e nas notas) virou arrumação: se falhar, a mudança não é dada como perdida e a próxima tenta de novo. `add_chat_messages` dá as mensagens como guardadas assim que a atualização é gravada, mesmo se refazer o título falhar.
+- `edit_fact` troca a antiga pela nova numa única mudança do manifesto (`write_fact(text, Some(id))`): antes dela, uma falha tira a nova sem nova escrita no manifesto (`drop_unlisted`); depois dela, apagar a linha antiga é arrumação, e a edição retorna Ok mesmo se essa limpeza falhar (antes devolvia erro, e tentar de novo duplicava a lembrança). `facts()` e o limite contam só lembranças listadas no manifesto, e ao abrir o cofre `drop_unlisted_memories` apaga linhas de lembrança que ele não lista.
+- `create_note` desfaz a linha, a chave e o documento quando o manifesto não aceita a nota nova (`make_note` + `mirror_note`).
+- Chaves de mensagens de conversa: `{contagem}-{lote}-{posição}` (`message_keys`), então dois aparelhos que respondem no mesmo ponto antes de sincronizar guardam as duas trocas, cada pergunta junto da sua resposta.
+- `ask_in`: gravar na conversa é à parte da resposta (`keep_exchange`); se falhar, a resposta e a lembrança salva voltam com `conversation` vazio, e uma conversa recém-criada vazia é apagada. A janela avisa que a resposta não foi guardada na conversa.
+- `AskDialog`: a lista de conversas descarta leituras antigas (gerações próprias); a resposta de uma pergunta feita antes de trocar de conversa ou reabrir a janela é ignorada; quando a resposta abre uma conversa nova (a mostrada foi apagada em outro aparelho), as trocas antigas saem da tela.
+- `MemoryPanel`: uma mudança que falha relê a lista mantendo o erro; depois de fechado, nada mais é lido nem mostrado, e quem pediu a mudança não mexe mais na tela.
+- Conversa nova: `start_chat_with` grava as primeiras mensagens antes de listar a conversa no manifesto; uma falha a tira sem escrita no manifesto (`drop_unlisted`). `chats()` e `chat()` só mostram conversas listadas, e ao abrir o cofre linhas de conversa fora do manifesto são apagadas como as de lembrança. `keep_exchange` usa `start_chat_with` e não precisa mais apagar uma conversa vazia. O resumo devolvido é montado das mensagens guardadas (`chat_title_and_excerpt`, o mesmo cálculo do resumo da lista), sem reler a lista, então uma leitura que falha depois não dá como perdida uma conversa que existe.
+- `remember_request` devolve `None` para texto que termina em `?` ou `？`: "Lembra que dia é a consulta?" vai ao modelo. Na janela de perguntas, uma resposta não guardada leva `unsaved` ao subir para o histórico e mostra o aviso ali.
+- `write_manifest`: se gravar a mudança e reler o manifesto falharem juntos, a cópia em memória volta ao estado de antes da mudança (`Manifest::at`), o mesmo que o armazenamento guarda; `write_fact` só tira a lembrança nova se o manifesto não a lista.
+- `qn-store` ganha o recurso `test-faults` (só para testes) para simular falhas de gravação.
+
 ## [v0.4.3] - 2026-12-01
 
 ### Mudado

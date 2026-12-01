@@ -275,6 +275,26 @@ preferências.
 2. Tela para ver, editar e apagar o que o agente lembra.
 3. A memória sincroniza cifrada como qualquer nota, se o Sync estiver ligado.
 
+**Andamento (v0.5.0):** feito sem o `rig-memory`. O plano pedia o `AsyncStore` dele,
+mas o cofre já guarda, cifra e sincroniza notas, e uma dependência nova só para
+repetir isso traria outra camada de arquivos para proteger. As conversas e as
+lembranças viraram dois tipos novos de nota (`chat` e `memory`), fora da lista, da
+busca, do índice de vetores e do compartilhamento. Cada mensagem é um valor próprio
+no mapa CRDT da conversa, então dois aparelhos escrevendo na mesma conversa não se
+atropelam. Apagar uma lembrança apaga a nota do banco (com `secure_delete`), dos
+outros aparelhos pelo manifesto, e editar uma lembrança troca por uma nota nova,
+para o texto antigo não ficar no histórico de edições. O modelo lê as lembranças
+como preferências (nunca como fonte) e as três últimas perguntas da conversa, sem
+as marcas `[n]` antigas; a busca de trechos junta a pergunta anterior com a atual
+para entender "e o exame?". "Lembre que …" guarda a lembrança sem chamar o modelo.
+
+Ficou para depois: o servidor do Sync não tem mensagem de apagar, então as cópias
+cifradas de uma lembrança esquecida continuam lá (ilegíveis sem a chave), e o
+histórico do manifesto ainda guarda a chave da nota embrulhada pela chave da conta.
+Um "apagar no servidor" e a rotação dessa chave entram na fase 10. Versões antigas
+do app mostram conversas e lembranças como notas de texto; atualize todos os
+aparelhos.
+
 **Pronto quando:** fechar e abrir o app mantém a conversa, e apagar uma lembrança
 remove ela de verdade (inclusive do índice de vetores).
 
@@ -453,7 +473,15 @@ dá desempenho e segurança de memória sem coletor de lixo.
    `cargo audit` e `cargo deny` na CI para dependências com falha conhecida.
 6. **Playground no app:** uma tela que mostra, lado a lado, a nota como você a vê e o
    que o servidor recebe, para qualquer pessoa conferir com os próprios olhos.
-7. **Preparação pós-quântica**, pelos princípios da [declaração 1 do CIRG](https://cirg.org/statements/1/)
+7. **Apagar no servidor:** hoje uma nota apagada para sempre (ou uma lembrança
+   esquecida, da fase 5) some dos aparelhos, mas as cópias cifradas continuam no
+   servidor do Sync e o histórico do manifesto guarda a chave dela embrulhada. Entra
+   uma mensagem de apagar no protocolo, a compactação do manifesto descarta as chaves
+   de notas apagadas, e um teste próprio de apagamento confere que o servidor não tem
+   mais nenhuma cópia da nota e que o histórico do manifesto não guarda mais chave
+   embrulhada que a abra. O teste de "nada em claro" continua à parte, porque cópias
+   cifradas passariam nele sem terem sido apagadas.
+8. **Preparação pós-quântica**, pelos princípios da [declaração 1 do CIRG](https://cirg.org/statements/1/)
    (Cryptography Incident Review Group, 30/11/2026). A declaração avalia um ataque
    quântico novo contra reticulados estruturados, conclui que ele fica muito longe de
    quebrar o ML-KEM e o ML-DSA e recomenda seguir a migração com quatro cuidados, que
