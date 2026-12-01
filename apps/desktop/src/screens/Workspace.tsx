@@ -297,8 +297,40 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         onShare={canShare(n) ? () => setSharing(n) : undefined}
         onVoiceSetup={() => setVoiceOpen(true)}
         onTranslate={() => setTranslating(n)}
+        onNoteMade={(made) =>
+          showMade(made.id, made.folder_id, (opened) => (opened ? t("tools:made") : t("tools:made_listed")))
+        }
       />
     );
+
+  // A note made from another (a translation, an "Assistente" draft) sits in
+  // the original's folder. It is opened where the list already shows that
+  // folder, else from all notes. Picking another note or place meanwhile
+  // wins, and the notice then says where the new note is, not that it is
+  // open; a list that could not be read opens nothing either.
+  function showMade(id: string, folder: string | null, notice: (opened: boolean) => string) {
+    const shows =
+      place.kind === "all" ||
+      (place.kind === "folder" && place.id === folder) ||
+      (place.kind === "root" && folder === null);
+    if (shows) {
+      const still = stamp();
+      void loadNotes().then((listed) => {
+        const opened = listed && still();
+        if (opened) setSelected(id);
+        setNotice(notice(opened));
+      });
+    } else {
+      const all: Place = { kind: "all" };
+      const was = selectedRef.current;
+      go(all);
+      void loadNotes(all).then((listed) => {
+        const opened = listed && placeRef.current === all && selectedRef.current === was;
+        if (opened) setSelected(id);
+        setNotice(notice(opened));
+      });
+    }
+  }
 
   return (
     <div style={{ height: "100%", display: "grid", gridTemplateColumns: "240px 300px minmax(0, 1fr)", gridTemplateRows: "minmax(0, 1fr)" }}>
@@ -494,41 +526,9 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         note={translating}
         onClose={() => setTranslating(null)}
         onDone={(id, kept) => {
-          // The new note sits in the original's folder: stay where the list
-          // already shows that folder, else go to all notes to find it.
           const folder = translating?.folder_id ?? null;
-          const shows =
-            place.kind === "all" ||
-            (place.kind === "folder" && place.id === folder) ||
-            (place.kind === "root" && folder === null);
           setTranslating(null);
-          if (shows) {
-            // Picking another note or place meanwhile wins over this one,
-            // and the notice then says where the new note is, not that it
-            // is open.
-            const still = stamp();
-            void loadNotes().then((listed) => {
-              // A list that could not be read opens nothing: the note was
-              // still made, and the error says why the list is stale.
-              const opened = listed && still();
-              if (opened) setSelected(id);
-              setNotice(doneNotice(t, kept, opened));
-            });
-          }
-          else {
-            // Opened only once the list of all notes is there: if it could
-            // not be read, the note is still made, and the notice says
-            // where it is rather than that it is open.
-            const all: Place = { kind: "all" };
-            const was = selectedRef.current;
-            go(all);
-            void loadNotes(all).then((listed) => {
-              const opened =
-                listed && placeRef.current === all && selectedRef.current === was;
-              if (opened) setSelected(id);
-              setNotice(doneNotice(t, kept, opened));
-            });
-          }
+          showMade(id, folder, (opened) => doneNotice(t, kept, opened));
         }}
       />
       <ChangePasswordDialog

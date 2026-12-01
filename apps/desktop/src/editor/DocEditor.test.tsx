@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { screen as shadow } from "shadow-dom-testing-library";
 import { EditorView } from "@codemirror/view";
+import { undo } from "@codemirror/commands";
 import { ApiContext } from "../lib/context";
 import type { Api } from "../lib/api";
 import type { TextEdit } from "../lib/types";
@@ -12,7 +13,7 @@ function cm(): EditorView {
   return EditorView.findFromDOM(dom)!;
 }
 
-function setup(initial: string, onTranslate?: () => void) {
+function setup(initial: string, onTranslate?: () => void, onNoteMade?: () => void) {
   const store = { body: initial, version: "v0", n: 0 };
   const api = {
     readNote: vi.fn(async () => ({ note: { id: "n1" }, body: store.body, version: store.version })),
@@ -21,10 +22,14 @@ function setup(initial: string, onTranslate?: () => void) {
       version: `local${++store.n}`,
     })),
     render: vi.fn(async () => ({ html: "", css: "", diagnostics: [] })),
+    askStatus: vi.fn(async () => ({ chosen: "qwen3-4b", server_found: true, cpu_ok: true })),
+    noteTool: vi.fn(async () => ({ text: "- Ana envia o relatório.", cut: false })),
+    askCancel: vi.fn(async () => undefined),
+    onAsk: vi.fn(async () => () => undefined),
   };
   const view = (remoteVersion: number) => (
     <ApiContext.Provider value={api as unknown as Api}>
-      <DocEditor noteId="n1" catalog={[]} onSummary={() => undefined} initialMode="edit" remoteVersion={remoteVersion} onTranslate={onTranslate} />
+      <DocEditor noteId="n1" catalog={[]} onSummary={() => undefined} initialMode="edit" remoteVersion={remoteVersion} onTranslate={onTranslate} onNoteMade={onNoteMade} />
     </ApiContext.Provider>
   );
   const r = render(view(0));
@@ -84,5 +89,26 @@ describe("DocEditor", () => {
     expect(onTranslate).not.toHaveBeenCalled();
     await act(async () => answer());
     await waitFor(() => expect(onTranslate).toHaveBeenCalledTimes(1));
+  });
+
+  it("puts an assistant draft in as one edit that reaches the store and one undo takes out", async () => {
+    const { api } = setup("# Pauta\nitem 1\nitem 2", undefined, () => undefined);
+    await waitFor(() => expect(cm().state.doc.toString()).toContain("item 2"));
+    act(() => cm().dispatch({ selection: { anchor: 10 } }));
+    fireEvent.click(await shadow.findByShadowRole("button", { name: "Assistente" }));
+    const go = await shadow.findByShadowRole("button", { name: "Escrever" });
+    await waitFor(() => expect(go.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(go);
+    expect(api.noteTool).toHaveBeenCalledWith("n1", "summary", null, expect.any(Number));
+    fireEvent.click(await shadow.findByShadowRole("button", { name: "Inserir na nota" }));
+    const withDraft = "# Pauta\nitem 1\n\n- Ana envia o relatório.\n\nitem 2";
+    await waitFor(() => expect(cm().state.doc.toString()).toBe(withDraft));
+    await waitFor(() => expect(api.editNote).toHaveBeenCalledTimes(1));
+    expect(api.editNote.mock.calls[0][2]).toEqual([{ from: 14, to: 14, insert: "\n\n- Ana envia o relatório.\n" }]);
+    expect(await shadow.findByShadowText("Rascunho inserido na nota. Ctrl+Z desfaz.")).toBeTruthy();
+    // One undo takes the whole draft out, and the store hears of that too.
+    act(() => void undo(cm()));
+    expect(cm().state.doc.toString()).toBe("# Pauta\nitem 1\nitem 2");
+    await waitFor(() => expect(api.editNote).toHaveBeenCalledTimes(2));
   });
 });

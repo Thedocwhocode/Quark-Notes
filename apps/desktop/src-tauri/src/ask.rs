@@ -17,9 +17,12 @@ use std::time::{Duration, Instant};
 use qn_ask::model::{self, LlmModel, MODELS};
 use qn_ask::prompt::{Context, Turn};
 use qn_ask::sidecar::{LlamaServer, ServerConfig};
+use qn_ask::tools::{Tool, Writing};
 use qn_ask::translate::Target;
 use qn_ask::{Answer, AskError, Llm, RigLlm, Source, hardware};
-use qn_core::{ChatMessage, ChatSource, ChatSummary, Fact, NoteKind, Passage, QueryVector, Role};
+use qn_core::{
+    ChatMessage, ChatSource, ChatSummary, Fact, NoteKind, NoteSummary, Passage, QueryVector, Role,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::backend::{Backend, CmdResult, user_error};
@@ -71,6 +74,7 @@ enum Job {
     Answering,
     Translating,
     Drawing,
+    Writing,
 }
 
 impl Job {
@@ -79,6 +83,7 @@ impl Job {
         match self {
             Job::Translating => Msg::new("model_busy_translating"),
             Job::Drawing => Msg::new("model_busy_drawing"),
+            Job::Writing => Msg::new("model_busy_writing"),
             Job::Answering if other == Job::Answering => Msg::new("question_busy"),
             Job::Answering => Msg::new("model_busy_answering"),
         }
@@ -1467,6 +1472,197 @@ impl Backend {
     }
 }
 
+/// What the window gets back when a text tool has written its draft. Nothing
+/// is written to the vault here: the window shows the draft, and the person
+/// puts it in the note (an edit of the editor's own, which Ctrl+Z takes
+/// back) or asks for a new note with [`Backend::note_tool_save`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ToolOutcome {
+    pub text: String,
+    /// The model read only the start of a long note.
+    pub cut: bool,
+}
+
+/// The longest draft a new note is made from, in bytes: well past what a
+/// tool writes, so a window cannot hand in a book in its place.
+const DRAFT_BYTES: usize = 20_000;
+
+impl Backend {
+    /// "Assistente": the note `id` read by the local model with one of the
+    /// text tools (`summary`, `tasks`, `passage`); a passage also takes the
+    /// person's `request`. Shares the model with questions, translations
+    /// and diagrams, one at a time; [`Backend::ask_cancel`] stops it.
+    pub fn note_tool(
+        self: &Arc<Self>,
+        id: &str,
+        tool: &str,
+        request: Option<&str>,
+    ) -> CmdResult<ToolOutcome> {
+        self.note_tool_as(id, tool, request, None)
+    }
+
+    /// [`Backend::note_tool`], tagged by the window, which
+    /// [`Backend::ask_cancel_job`] then stops while it holds the model.
+    pub fn note_tool_as(
+        self: &Arc<Self>,
+        id: &str,
+        tool: &str,
+        request: Option<&str>,
+        tag: Option<u64>,
+    ) -> CmdResult<ToolOutcome> {
+        let tool =
+            Tool::parse(tool).ok_or_else(|| Msg::new("invalid_input").with("detail", tool))?;
+        // Known before the model is asked for: a passage needs words of the
+        // person's own, and no more than a request's worth.
+        let request = if tool.needs_request() {
+            match request.map(qn_ask::tools::request_line) {
+                Some(Some(line)) => Some(line),
+                Some(None) if request.is_some_and(|r| !r.trim().is_empty()) => {
+                    return Err(Msg::new("tools_request_too_long")
+                        .with("max", qn_ask::tools::REQUEST_CHARS));
+                }
+                _ => return Err(Msg::new("tools_request_missing")),
+            }
+        } else {
+            None
+        };
+        let (cancelled, session) = {
+            let guard = self.lock_ws();
+            if guard.is_none() {
+                return Err(crate::backend::locked());
+            }
+            let mut st = self.ask_state();
+            if st.stopped_before_start(tag) {
+                return Err(Msg::new("question_cancelled"));
+            }
+            if st.asking.is_some() {
+                return Err(st.work.busy(Job::Writing));
+            }
+            let flag = Arc::new(AtomicBool::new(false));
+            st.asking = Some(Arc::clone(&flag));
+            st.work = Job::Writing;
+            st.tag = tag;
+            (flag, st.session)
+        };
+        let result = self.tool_in(id, tool, request.as_deref(), &cancelled, session);
+        let mut st = self.ask_state();
+        st.asking = None;
+        st.work = Job::Answering;
+        st.tag = None;
+        st.last_used = Some(Instant::now());
+        result
+    }
+
+    fn tool_in(
+        self: &Arc<Self>,
+        id: &str,
+        tool: Tool,
+        request: Option<&str>,
+        cancelled: &AtomicBool,
+        session: u64,
+    ) -> CmdResult<ToolOutcome> {
+        let keep_going = || !cancelled.load(Ordering::Relaxed);
+        let ended = || Msg::new("vault_was_locked");
+        let note = {
+            let mut guard = self.lock_ws();
+            let ws = guard.as_mut().ok_or_else(crate::backend::locked)?;
+            if self.ask_state().session != session {
+                return Err(ended());
+            }
+            ws.read_note(id).map_err(user_error)?
+        };
+        if note.note.kind != NoteKind::Doc.as_str() {
+            return Err(Msg::new("tools_only_text"));
+        }
+        if note.note.trashed {
+            return Err(Msg::new("tools_in_trash"));
+        }
+        // Known without the model: a note with no words loads nothing.
+        if !qn_ask::diagram::drawable(&note.body) {
+            return Err(Msg::new("tools_nothing"));
+        }
+        let llm = self.engine(&keep_going, session, false)?;
+        // The title is the note's first line, already in the body.
+        let writing =
+            qn_ask::tools::write(llm.as_ref(), tool, "", &note.body, request, &keep_going);
+        if self.ask_state().session != session {
+            return Err(ended());
+        }
+        // A stop pressed as the reply came in still counts: no draft.
+        if cancelled.load(Ordering::Relaxed) {
+            return Err(ask_error(AskError::Cancelled));
+        }
+        match writing.map_err(ask_error)? {
+            Writing::Done { text, cut } => Ok(ToolOutcome { text, cut }),
+            Writing::Nothing => Err(Msg::new("tools_no_tasks")),
+            Writing::Failed { .. } => Err(Msg::new("tools_failed")),
+        }
+    }
+
+    /// A new note, in the folder of note `id`, made from a draft of `tool`
+    /// that the person chose to keep apart: a first line naming the tool
+    /// and the original, the draft, and a last line saying the local model
+    /// wrote it from that note. `locale` is the window's language, which
+    /// those two lines are written in. The original is not touched.
+    pub fn note_tool_save(
+        &self,
+        id: &str,
+        tool: &str,
+        text: &str,
+        locale: &str,
+    ) -> CmdResult<NoteSummary> {
+        let tool =
+            Tool::parse(tool).ok_or_else(|| Msg::new("invalid_input").with("detail", tool))?;
+        if !crate::locale::LOCALES.contains(&locale) {
+            return Err(Msg::new("invalid_input").with("detail", locale));
+        }
+        let text = text.trim();
+        if text.is_empty() || text.len() > DRAFT_BYTES {
+            return Err(Msg::new("invalid_input").with("detail", "draft"));
+        }
+        // A block the draft leaves open would swallow the closing lines.
+        let close = qn_ask::translate::closing_line(text)
+            .map(|c| format!("\n{c}"))
+            .unwrap_or_default();
+        let made = {
+            let mut guard = self.lock_ws();
+            let ws = guard.as_mut().ok_or_else(crate::backend::locked)?;
+            let source = ws.read_note(id).map_err(user_error)?;
+            // The window only offers the tools on an open text note; a
+            // hand-made call is held to the same, so no draft lands beside
+            // a board or in a folder the note was thrown out of.
+            if source.note.kind != NoteKind::Doc.as_str() {
+                return Err(Msg::new("tools_only_text"));
+            }
+            if source.note.trashed {
+                return Err(Msg::new("tools_in_trash"));
+            }
+            let title = &source.note.title;
+            let body = format!(
+                "{}\n\n{text}{close}\n\n---\n\n{}\n",
+                tool.heading(locale, title),
+                qn_ask::tools::footer(locale, title),
+            );
+            let made = ws
+                .create_note(source.note.folder_id.as_deref(), NoteKind::Doc)
+                .map_err(user_error)?;
+            match ws.set_note_text(&made.id, &body) {
+                Ok(summary) => Ok(summary),
+                Err(e) => {
+                    // An empty note would only confuse: it goes, as with a
+                    // translation that could not be written.
+                    let _ = ws
+                        .trash_note(&made.id)
+                        .and_then(|_| ws.purge_note(&made.id));
+                    Err(user_error(e))
+                }
+            }
+        };
+        self.poke();
+        made
+    }
+}
+
 impl Llm for Engine {
     fn complete(
         &self,
@@ -1485,7 +1681,7 @@ impl Llm for Engine {
         user: &str,
         sink: &mut dyn FnMut(&str) -> std::ops::ControlFlow<()>,
         keep_going: &dyn Fn() -> bool,
-    ) -> qn_ask::Result<()> {
+    ) -> qn_ask::Result<qn_ask::Ended> {
         // The diagram's larger budget goes through to the server.
         self.llm
             .complete_long(max_tokens, system, user, sink, keep_going)

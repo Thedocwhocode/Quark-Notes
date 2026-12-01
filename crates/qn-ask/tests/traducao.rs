@@ -61,8 +61,9 @@ impl Llm for Traced<'_> {
         user: &str,
         sink: &mut dyn FnMut(&str) -> ControlFlow<()>,
         keep_going: &dyn Fn() -> bool,
-    ) -> Result<()> {
-        self.complete(system, user, sink, keep_going)
+    ) -> Result<qn_ask::Ended> {
+        self.complete(system, user, sink, keep_going)?;
+        Ok(qn_ask::Ended::Whole)
     }
 }
 

@@ -113,7 +113,7 @@ primer uso, el aviso recuerda elegir y descargar el modelo en Pregunta a tus not
 |---|---|
 | **Escritura** | Quarkdown con vista previa en vivo, editor con botones (sin memorizar sintaxis), catálogo de 88 funciones del motor, carpetas, notas fijadas, búsqueda, papelera y resumen limpio de cada nota en la lista. |
 | **Pizarra infinita** | Formas, flechas y texto en Rust/WASM; deshacer y rehacer que respetan los cambios que llegan de otros dispositivos. |
-| **IA local** | Opcional y toda en esta computadora: preguntas a tus notas respondidas con citas que abren la nota de origen y traducción de notas que conserva el formato (llama.cpp con Qwen3), y dictado y transcripción de audio con Whisper. Los modelos se descargan una vez y se comprueban por SHA-256. |
+| **IA local** | Opcional y toda en esta computadora: preguntas a tus notas respondidas con citas que abren la nota de origen, traducción de notas que conserva el formato y el Asistente del editor, que resume la nota, lista las tareas y escribe fragmentos a pedido (llama.cpp con Qwen3), y dictado y transcripción de audio con Whisper. Los modelos se descargan una vez y se comprueban por SHA-256. |
 | **Seguridad** | Bóveda SQLCipher, jerarquía de claves con Argon2id y HKDF, frase de recuperación BIP39, contraseñas borradas de la memoria (`zeroize`). |
 | **Sincronización** | Opcional, por WebSocket, con dispositivos vinculados mediante frase, lista y revocación de dispositivos y poda del historial. |
 | **Uso compartido** | Por nota, con roles (lector y editor), contactos con nombre y verificación de huella digital, cambio de clave al quitar a alguien. |
@@ -222,6 +222,17 @@ Quedaron para una próxima versión, a propósito:
 Un registro breve de lo que se corrigió o ajustó después de cada versión, para
 quien necesita saber qué cambió sin leer los pull requests. Cada corrección tiene una
 prueba que falla sin ella.
+
+### v0.7.1: asistente de texto en el editor
+
+**Ajustes**
+
+- Fase 7 del plan, segunda parte: el botón **Asistente** (la varita en la barra del editor de texto) usa tres herramientas del mismo modelo Qwen3 de **Pregunta a tus notas**, en tu propia computadora: **Resumir** la nota en pocos puntos, armar una **Lista de tareas** con las acciones que pide y **Escribir un fragmento** a partir de un pedido tuyo de hasta 400 caracteres.
+- El modelo entrega un borrador, y nada cambia hasta que eliges adónde va. **Insertar en la nota** pone el texto después de la línea del cursor, separado por líneas en blanco y nunca dentro de un bloque de código o de fórmula; es una edición como cualquier otra, así que un Ctrl+Z lo quita todo y el cambio se sincroniza cifrado. **Nota nueva** crea una nota en la misma carpeta, con un título que dice de dónde vino y una última línea que avisa que la escribió el modelo local; la original queda como está.
+- El borrador pasa por una revisión antes de aparecer: la lista de tareas guarda solo las líneas de lista, todas con el formato `- [ ] tarea`, sin repetidas y con un máximo de 20; un resumen o fragmento sin palabras se pide de nuevo una vez, con el motivo; un bloque de código o de fórmula que el modelo dejó abierto se cierra, para que no se trague el resto de la nota. Si la nota no pide ninguna acción, la ventana lo dice en lugar de inventar tareas.
+- En una nota que solo puedes leer (compartida contigo como lector), el borrador puede volverse nota nueva, pero no entra en la nota.
+- El modelo sigue haciendo una cosa a la vez, y **Detener** interrumpe el borrador; lo que llegue después de Detener se descarta.
+- La revisión local antes del envío corrigió cuatro puntos: un borrador que el modelo no terminó por falta de espacio pierde la última línea, que podía estar a medias; el texto de la nota ya no puede hacerse pasar por tu petición; el borrador nunca entra en medio de una tabla, una cita, un elemento de lista o un bloque abierto dentro de ellos; y una nota en la papelera no recibe borrador.
 
 ### v0.7.0: un diagrama en la pizarra a partir de una nota
 

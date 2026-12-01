@@ -38,7 +38,9 @@ import {
   TEMPLATES,
   toggleWrap,
 } from "./commands";
-import { ShareButton, TranslateButton } from "../components/ShareButton";
+import { AssistantButton, ShareButton, TranslateButton } from "../components/ShareButton";
+import { ToolsDialog } from "../components/ToolsDialog";
+import { placeBlock } from "./insert";
 import { VoiceButtons } from "../components/VoiceButtons";
 import { FunctionBar, type ViewMode } from "../components/FunctionBar";
 import { FloatingMenu } from "../components/FloatingMenu";
@@ -70,6 +72,11 @@ export interface DocEditorProps {
   onVoiceSetup?: () => void;
   /** Opens "Traduzir nota"; no button without it. */
   onTranslate?: () => void;
+  /**
+   * A new note was made from an "Assistente" draft. No assistant button
+   * without it.
+   */
+  onNoteMade?: (made: NoteSummary) => void;
 }
 
 const lockable = (ro: boolean) => [
@@ -93,6 +100,7 @@ export function DocEditor({
   onShare,
   onVoiceSetup,
   onTranslate,
+  onNoteMade,
 }: DocEditorProps) {
   const api = useApi();
   const i18n = useT();
@@ -128,6 +136,8 @@ export function DocEditor({
     null,
   );
   const [error, setError] = useState<string | null>(null);
+  const [assisting, setAssisting] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
   const [engineDown, setEngineDown] = useState<string | null>(null);
 
   // Render with a short delay; a newer request makes older answers irrelevant.
@@ -361,6 +371,22 @@ export function DocEditor({
     view.focus();
   }, []);
 
+  // An "Assistente" draft goes in as one edit of the editor's own, after
+  // the cursor's line and outside any code block: it reaches the store like
+  // typing does, and one Ctrl+Z takes it out again.
+  const insertDraft = useCallback((text: string) => {
+    const view = viewRef.current;
+    if (!view) return;
+    const { from, insert } = placeBlock(view.state.doc.toString(), view.state.selection.main.head, text);
+    view.dispatch({
+      changes: { from, insert },
+      selection: { anchor: from + insert.trimEnd().length },
+      scrollIntoView: true,
+      userEvent: "input.assistant",
+    });
+    view.focus();
+  }, []);
+
   const diagnostics: Diagnostic[] = rendered?.diagnostics ?? [];
   const showEditor = mode !== "preview";
   const showPreview = mode !== "edit";
@@ -389,6 +415,17 @@ export function DocEditor({
                   const queue = queueRef.current;
                   if (queue) void queue.flush().then(onTranslate);
                   else onTranslate();
+                }}
+              />
+            )}
+            {onNoteMade && (
+              <AssistantButton
+                onClick={() => {
+                  // What was just typed reaches the store first, so the
+                  // model reads the note as it is on the screen.
+                  const queue = queueRef.current;
+                  if (queue) void queue.flush().then(() => setAssisting(true));
+                  else setAssisting(true);
                 }}
               />
             )}
@@ -445,6 +482,27 @@ export function DocEditor({
           ))}
         </div>
       )}
+      {onNoteMade && (
+        <ToolsDialog
+          noteId={assisting ? noteId : null}
+          canInsert={!readOnly}
+          onClose={() => setAssisting(false)}
+          onInsert={(text) => {
+            setAssisting(false);
+            insertDraft(text);
+            setNotice(t("tools:inserted"));
+          }}
+          onNoteMade={(made) => {
+            setAssisting(false);
+            onNoteMade(made);
+          }}
+        />
+      )}
+      <Snackbar open={!!notice} autoHideDuration={6000} onClose={() => setNotice(null)}>
+        <Alert severity="success" onClose={() => setNotice(null)} variant="filled">
+          {notice}
+        </Alert>
+      </Snackbar>
       <Snackbar
         open={!!error}
         autoHideDuration={6000}

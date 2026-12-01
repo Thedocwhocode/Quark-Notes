@@ -96,5 +96,13 @@
   "model_busy_drawing": "El modelo está dibujando un diagrama. Espera a que termine o detenlo.",
   "diagram_only_text": "Solo las notas de texto pueden convertirse en diagrama.",
   "diagram_nothing": "Esta nota no tiene texto para dibujar.",
-  "diagram_failed": "El modelo no pudo dibujar un diagrama de flujo válido de esta nota. Inténtalo de nuevo o pega el Mermaid a mano."
+  "diagram_failed": "El modelo no pudo dibujar un diagrama de flujo válido de esta nota. Inténtalo de nuevo o pega el Mermaid a mano.",
+  "model_busy_writing": "El modelo está escribiendo un borrador del asistente. Espera a que termine o detén el borrador.",
+  "tools_only_text": "El asistente solo lee notas de texto.",
+  "tools_nothing": "Esta nota no tiene palabras para que el asistente lea.",
+  "tools_in_trash": "Esta nota está en la papelera: restáurala para usar el asistente.",
+  "tools_no_tasks": "La nota no pide ninguna acción, así que no hay tareas que listar.",
+  "tools_failed": "El modelo no escribió un borrador utilizable. Inténtalo de nuevo.",
+  "tools_request_missing": "Escribe qué debe decir el fragmento.",
+  "tools_request_too_long": "La petición es demasiado larga: usa como máximo {{max}} caracteres."
 }

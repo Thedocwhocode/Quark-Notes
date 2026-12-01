@@ -184,7 +184,8 @@ fn ask(llm: &dyn Llm, user: &str, keep_going: &dyn Fn() -> bool) -> Result<Strin
         // decides whether that is enough.
         Err(crate::AskError::Cancelled) if full && keep_going() => Ok(reply),
         Err(e) => Err(e),
-        Ok(()) => Ok(reply),
+        // Cut or whole, the check decides whether the source is enough.
+        Ok(_) => Ok(reply),
     }
 }
 
@@ -240,9 +241,10 @@ mod tests {
             user: &str,
             sink: &mut dyn FnMut(&str) -> ControlFlow<()>,
             keep_going: &dyn Fn() -> bool,
-        ) -> Result<()> {
+        ) -> Result<crate::Ended> {
             self.budgets.lock().unwrap().push(max_tokens);
-            self.complete(system, user, sink, keep_going)
+            self.complete(system, user, sink, keep_going)?;
+            Ok(crate::Ended::Whole)
         }
     }
 

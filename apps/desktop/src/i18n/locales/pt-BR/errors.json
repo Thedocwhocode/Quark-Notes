@@ -96,5 +96,13 @@
   "model_busy_drawing": "O modelo está desenhando um diagrama. Espere terminar ou pare o desenho.",
   "diagram_only_text": "Só notas de texto podem virar diagrama.",
   "diagram_nothing": "Esta nota não tem texto para desenhar.",
-  "diagram_failed": "O modelo não conseguiu desenhar um fluxograma válido desta nota. Tente de novo ou cole o Mermaid à mão."
+  "diagram_failed": "O modelo não conseguiu desenhar um fluxograma válido desta nota. Tente de novo ou cole o Mermaid à mão.",
+  "model_busy_writing": "O modelo está escrevendo um rascunho do assistente. Espere terminar ou pare o rascunho.",
+  "tools_only_text": "O assistente lê só notas de texto.",
+  "tools_nothing": "Esta nota não tem palavras para o assistente ler.",
+  "tools_in_trash": "Esta nota está na lixeira: restaure-a para usar o assistente.",
+  "tools_no_tasks": "A nota não pede nenhuma ação, então não há tarefas para listar.",
+  "tools_failed": "O modelo não escreveu um rascunho que desse para usar. Tente de novo.",
+  "tools_request_missing": "Escreva o que o trecho deve dizer.",
+  "tools_request_too_long": "O pedido é longo demais: use no máximo {{max}} caracteres."
 }

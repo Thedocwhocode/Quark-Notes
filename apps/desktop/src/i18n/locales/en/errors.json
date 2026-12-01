@@ -96,5 +96,13 @@
   "model_busy_drawing": "The model is drawing a diagram. Wait for it to finish or stop it.",
   "diagram_only_text": "Only text notes can become a diagram.",
   "diagram_nothing": "This note has no text to draw.",
-  "diagram_failed": "The model could not draw a valid flowchart from this note. Try again or paste the Mermaid by hand."
+  "diagram_failed": "The model could not draw a valid flowchart from this note. Try again or paste the Mermaid by hand.",
+  "model_busy_writing": "The model is writing an assistant draft. Wait for it to finish or stop the draft.",
+  "tools_only_text": "The assistant reads text notes only.",
+  "tools_nothing": "This note has no words for the assistant to read.",
+  "tools_in_trash": "This note is in the trash: restore it to use the assistant.",
+  "tools_no_tasks": "The note asks for no action, so there are no tasks to list.",
+  "tools_failed": "The model did not write a usable draft. Try again.",
+  "tools_request_missing": "Write what the passage should say.",
+  "tools_request_too_long": "The request is too long: use at most {{max}} characters."
 }

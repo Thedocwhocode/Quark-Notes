@@ -94,5 +94,13 @@
   "model_busy_drawing": "模型正在绘制图表。请等它完成或停止绘制。",
   "diagram_only_text": "只有文本笔记可以生成图表。",
   "diagram_nothing": "这条笔记没有可绘制的文字。",
-  "diagram_failed": "模型无法根据这条笔记画出有效的流程图。请重试，或手动粘贴 Mermaid。"
+  "diagram_failed": "模型无法根据这条笔记画出有效的流程图。请重试，或手动粘贴 Mermaid。",
+  "model_busy_writing": "模型正在写助手草稿。请等待完成或停止草稿。",
+  "tools_only_text": "助手只读取文本笔记。",
+  "tools_nothing": "这篇笔记没有可供助手阅读的文字。",
+  "tools_in_trash": "这篇笔记在回收站中：请先恢复它再使用助手。",
+  "tools_no_tasks": "这篇笔记没有要求任何行动，因此没有任务可列。",
+  "tools_failed": "模型没有写出可用的草稿。请再试一次。",
+  "tools_request_missing": "请写下这段文字应该说什么。",
+  "tools_request_too_long": "请求太长：最多 {{max}} 个字符。"
 }

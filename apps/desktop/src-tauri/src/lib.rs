@@ -249,6 +249,32 @@ async fn note_diagram(b: B<'_>, id: String, job: Option<u64>) -> CmdResult<ask::
     blocking(&b, move |b| b.note_diagram_as(&id, job)).await
 }
 #[tauri::command]
+async fn note_tool(
+    b: B<'_>,
+    id: String,
+    tool: String,
+    request: Option<String>,
+    job: Option<u64>,
+) -> CmdResult<ask::ToolOutcome> {
+    // Only the draft crosses back; nothing is written until the window
+    // puts it in the note or asks for a new one. `job` is the window's tag
+    // for this one, so its stop reaches nothing else.
+    blocking(&b, move |b| {
+        b.note_tool_as(&id, &tool, request.as_deref(), job)
+    })
+    .await
+}
+#[tauri::command]
+async fn note_tool_save(
+    b: B<'_>,
+    id: String,
+    tool: String,
+    text: String,
+    locale: String,
+) -> CmdResult<NoteSummary> {
+    blocking(&b, move |b| b.note_tool_save(&id, &tool, &text, &locale)).await
+}
+#[tauri::command]
 async fn ask_conversations(b: B<'_>) -> CmdResult<Vec<qn_core::ChatSummary>> {
     blocking(&b, |b| b.ask_conversations()).await
 }
@@ -533,6 +559,8 @@ pub fn run() {
             ask_question,
             note_translate,
             note_diagram,
+            note_tool,
+            note_tool_save,
             ask_conversations,
             ask_conversation,
             ask_delete_conversation,
