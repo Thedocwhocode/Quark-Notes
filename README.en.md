@@ -234,7 +234,7 @@ test that fails without it.
 - The translation check let an unused phrase through when it merely started like a built key (such as `ask:model_…`); now the whole key must match, start and end.
 - The note list built two date formatters for every note on every redraw; it now builds two per language and reuses them.
 - If reading the saved language hung at launch, the window stayed blank; it now opens within 0.3 s, and the saved language applies when it arrives (unless you already picked another).
-- Two quick language switches could reach the disk out of order and leave the wrong language saved; they are now written one at a time, the last one winning, and a stuck write frees the line after 3 s.
+- Two quick language switches could reach the disk out of order and leave the wrong language saved; they are now written one at a time, the last one winning, and a stuck write frees the line after 3 s; if it still lands later, the newest choice is written again on top.
 - Pieces of an old question's answer that still arrived after closing and reopening the ask dialog were taken in by the new conversation; they are now dropped.
 
 ### v0.5.0: the assistant remembers

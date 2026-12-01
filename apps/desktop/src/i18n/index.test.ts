@@ -117,6 +117,37 @@ describe("the four languages", () => {
     }
   });
 
+  it("writes the newest choice again when a write given up on lands late", async () => {
+    vi.useFakeTimers();
+    const started: string[] = [];
+    const finish: Array<() => void> = [];
+    keepLocaleWith(
+      (l) =>
+        new Promise<void>((done) => {
+          started.push(l);
+          finish.push(done);
+        }),
+    );
+    try {
+      setLocale("es");
+      await vi.advanceTimersByTimeAsync(SAVE_TIMEOUT_MS);
+      setLocale("en");
+      expect(started).toEqual(["es", "en"]);
+      finish[1]();
+      await vi.advanceTimersByTimeAsync(0);
+      // The hung write of "es" lands only now, over "en" on disk.
+      finish[0]();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(started).toEqual(["es", "en", "en"]);
+      finish[2]();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(started).toEqual(["es", "en", "en"]);
+    } finally {
+      vi.useRealTimers();
+      keepLocaleWith(async () => undefined);
+    }
+  });
+
   it("goes on saving after a keeper that throws instead of failing its promise", () => {
     const started: string[] = [];
     keepLocaleWith((l) => {

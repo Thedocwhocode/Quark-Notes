@@ -89,8 +89,11 @@ let waiting: Locale | null = null;
 /** How long one save may hold the line: a write that never ends (a hung
  * disk) must not keep every later choice off the disk for the session. */
 export const SAVE_TIMEOUT_MS = 3000;
+/** The choice that must end up on disk: the most recent one. */
+let newest: Locale | null = null;
 function save(locale: Locale) {
   if (!keeper) return;
+  newest = locale;
   if (saving) {
     waiting = locale;
     return;
@@ -110,7 +113,15 @@ function save(locale: Locale) {
   try {
     keeper(locale)
       .catch(() => undefined)
-      .finally(release);
+      .finally(() => {
+        // A write the timeout gave up on may land after a newer one: then
+        // the newest choice is written once more, so it is the last on disk.
+        if (released) {
+          if (newest && newest !== locale) save(newest);
+          return;
+        }
+        release();
+      });
   } catch {
     // A keeper that throws before giving a promise frees the line too.
     release();
