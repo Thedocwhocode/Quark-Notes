@@ -1,0 +1,34 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const invoke = vi.fn();
+vi.mock("@tauri-apps/api/core", () => ({ invoke: (...args: unknown[]) => invoke(...args) }));
+
+describe("localeStore", () => {
+  beforeEach(() => {
+    invoke.mockReset();
+    vi.resetModules();
+  });
+
+  it("asks Rust for the page's number once and sends it with every choice", async () => {
+    invoke.mockImplementation(async (cmd: string) => (cmd === "locale_epoch" ? 7 : undefined));
+    const { localeStore } = await import("./api");
+    await Promise.all([localeStore.save("es", 1), localeStore.save("en", 2)]);
+    expect(invoke.mock.calls.filter(([c]) => c === "locale_epoch")).toHaveLength(1);
+    expect(invoke).toHaveBeenCalledWith("locale_set", { locale: "es", epoch: 7, seq: 1 });
+    expect(invoke).toHaveBeenCalledWith("locale_set", { locale: "en", epoch: 7, seq: 2 });
+  });
+
+  it("asks for the number again after a failed ask instead of failing every later save", async () => {
+    let fail = true;
+    invoke.mockImplementation(async (cmd: string) => {
+      if (cmd !== "locale_epoch") return undefined;
+      if (fail) throw new Error("sem ponte");
+      return 3;
+    });
+    const { localeStore } = await import("./api");
+    await expect(localeStore.save("es", 1)).rejects.toThrow("sem ponte");
+    fail = false;
+    await localeStore.save("en", 2);
+    expect(invoke).toHaveBeenCalledWith("locale_set", { locale: "en", epoch: 3, seq: 2 });
+  });
+});

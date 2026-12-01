@@ -234,7 +234,7 @@ prueba que falla sin ella.
 - La verificación de traducciones dejaba pasar una frase sin uso cuando solo empezaba igual que una clave armada (como `ask:model_…`); ahora la clave entera debe coincidir, inicio y final.
 - La lista de notas creaba dos formateadores de fecha por nota en cada redibujado; ahora crea dos por idioma y los reutiliza.
 - Si la lectura del idioma guardado se colgaba al abrir la app, la ventana quedaba en blanco; ahora abre en 0,3 s como máximo, y el idioma guardado se aplica cuando llega (salvo que ya hayas elegido otro).
-- Dos cambios rápidos de idioma podían llegar al disco en desorden y dejar guardado el idioma equivocado; ahora cada elección lleva un número que solo crece, y la app solo graba una elección más nueva que la última grabada, de una en una, así que una grabación atrasada nunca queda encima de tu elección más reciente.
+- Dos cambios rápidos de idioma podían llegar al disco en desorden y dejar guardado el idioma equivocado; ahora cada elección lleva un número de orden que no depende del reloj, y la app solo graba una elección más nueva que la última grabada, de una en una, así que una grabación atrasada nunca queda encima de tu elección más reciente, y una grabación que falla a medias no deja un archivo a medio escribir.
 - Trozos de la respuesta de una pregunta anterior que seguían llegando tras cerrar y reabrir la ventana de preguntas los tomaba la conversación nueva; ahora se descartan.
 
 ### v0.5.0: el asistente recuerda

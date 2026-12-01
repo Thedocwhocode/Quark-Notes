@@ -152,8 +152,10 @@ pub struct Backend {
     pub(crate) semantic: Mutex<crate::semantic::SemanticState>,
     pub(crate) voice: Mutex<crate::voice::VoiceState>,
     pub(crate) ask: Mutex<crate::ask::AskState>,
-    /// The number of the last language choice written (see `locale.rs`).
-    pub(crate) locale_seq: Mutex<u64>,
+    /// The page and place of the last language choice written, and the
+    /// last page number handed out (see `locale.rs`).
+    pub(crate) locale_seq: Mutex<(u64, u64)>,
+    pub(crate) locale_epoch: std::sync::atomic::AtomicU64,
 }
 
 impl Backend {
@@ -167,7 +169,8 @@ impl Backend {
             semantic: Mutex::new(Default::default()),
             voice: Mutex::new(Default::default()),
             ask: Mutex::new(Default::default()),
-            locale_seq: Mutex::new(0),
+            locale_seq: Mutex::new((0, 0)),
+            locale_epoch: std::sync::atomic::AtomicU64::new(0),
         }
     }
 

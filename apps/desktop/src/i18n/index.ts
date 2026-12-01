@@ -60,8 +60,8 @@ const listeners = new Set<() => void>();
 type Keeper = (locale: Locale, seq: number) => Promise<unknown>;
 let keeper: Keeper | null = null;
 
-/** `seq` grows with every choice; the keeper writes a choice only when its
- * `seq` is higher than the last one written (see `save`). */
+/** `seq` grows with every choice in this page; the keeper writes a choice
+ * only when it ranks above the last one written (see `save`). */
 export function keepLocaleWith(save: Keeper): void {
   keeper = save;
 }
@@ -82,18 +82,18 @@ function apply(locale: Locale) {
   for (const l of listeners) l();
 }
 
-/** Each choice goes to Rust at once, with a number that only grows. Rust
- * holds one lock over the whole write and keeps a choice only if its number
- * is higher than the last one written, so a slow, older write that lands
- * after a newer one is dropped there, never written over it. Nothing waits
- * here: a write that hangs keeps no later choice off the disk. A failed
- * save keeps the language for this session only; the next launch follows
- * the system again, which is still a working app. */
+/** Each choice goes to Rust at once, with a number that only grows inside
+ * this page; Rust ranks pages by a number of its own (see `localeStore`).
+ * Rust holds one lock over the whole write and keeps a choice only if it
+ * ranks above the last one written, so a slow, older write that lands after
+ * a newer one is dropped there, never written over it. The clock plays no
+ * part, so setting it back changes nothing. Nothing waits here: a write
+ * that hangs keeps no later choice off the disk. A failed save keeps the
+ * language for this session only; the next launch follows the system
+ * again, which is still a working app. */
 let lastSeq = 0;
 function nextSeq(): number {
-  // Higher than every number this page sent, and than the ones an earlier
-  // page sent in the same run of the app (a reload keeps Rust's count).
-  lastSeq = Math.max(Date.now(), lastSeq + 1);
+  lastSeq += 1;
   return lastSeq;
 }
 function save(locale: Locale) {

@@ -29,18 +29,30 @@ impl Backend {
             .then_some(saved.locale)
     }
 
-    /// Keeps the choice for the next launch. `seq` grows with every choice
-    /// the window makes; one lock covers the check and the whole write, so
-    /// a slow, older write that arrives after a newer one changes nothing,
-    /// and two writes never overlap on the file. A file written halfway
-    /// never replaces the old one: the new bytes go to a side file first and
-    /// take its place in one rename.
-    pub fn set_locale(&self, locale: &str, seq: u64) -> CmdResult<()> {
+    /// A new window page asks for its own number before it saves anything.
+    /// Each page gets a higher one than every page before it in this run of
+    /// the app, whatever the clock does, so a page loaded later always
+    /// outranks the one it replaced.
+    pub fn locale_epoch(&self) -> u64 {
+        self.locale_epoch
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            + 1
+    }
+
+    /// Keeps the choice for the next launch. A choice is ranked by its page
+    /// (`epoch`, from [`Backend::locale_epoch`]) and then by its place in
+    /// that page (`seq`, which grows with every choice the page makes). One
+    /// lock covers the check and the whole write, so a slow, older write
+    /// that arrives after a newer one changes nothing, and two writes never
+    /// overlap on the file. A file written halfway never replaces the old
+    /// one: the new bytes go to a side file first and take its place in one
+    /// rename; if any step fails, the side file is removed again.
+    pub fn set_locale(&self, locale: &str, epoch: u64, seq: u64) -> CmdResult<()> {
         if !LOCALES.contains(&locale) {
             return Err(Msg::new("invalid_input").with("detail", locale));
         }
         let mut last = self.locale_seq.lock().unwrap_or_else(|p| p.into_inner());
-        if seq <= *last {
+        if (epoch, seq) <= *last {
             return Ok(());
         }
         let bytes = serde_json::to_vec(&Saved {
@@ -48,11 +60,14 @@ impl Backend {
         })
         .map_err(Msg::internal)?;
         let side = self.dir().join(SIDE);
-        std::fs::create_dir_all(self.dir())
+        let saved = std::fs::create_dir_all(self.dir())
             .and_then(|()| std::fs::write(&side, bytes))
-            .and_then(|()| std::fs::rename(&side, self.dir().join(FILE)))
-            .map_err(|e| Msg::new("locale_save_failed").with("detail", e))?;
-        *last = seq;
+            .and_then(|()| std::fs::rename(&side, self.dir().join(FILE)));
+        if let Err(e) = saved {
+            let _ = std::fs::remove_file(&side);
+            return Err(Msg::new("locale_save_failed").with("detail", e));
+        }
+        *last = (epoch, seq);
         Ok(())
     }
 }

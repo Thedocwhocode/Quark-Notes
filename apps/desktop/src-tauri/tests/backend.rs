@@ -202,7 +202,7 @@ fn the_interface_language_is_kept_on_disk_and_survives_a_restart() {
     let b = backend(&dir);
     // First launch: nothing saved, the window follows the system.
     assert_eq!(b.locale(), None);
-    b.set_locale("zh-CN", 1).unwrap();
+    b.set_locale("zh-CN", 1, 1).unwrap();
     assert_eq!(b.locale().as_deref(), Some("zh-CN"));
     // A vault can still be created in the same folder.
     b.create("pão de queijo às três da tarde").unwrap();
@@ -211,10 +211,10 @@ fn the_interface_language_is_kept_on_disk_and_survives_a_restart() {
     let b = backend(&dir);
     assert_eq!(b.locale().as_deref(), Some("zh-CN"));
     // Only the four languages the window has; the old choice stays.
-    assert_eq!(b.set_locale("fr", 2).unwrap_err().code, "invalid_input");
+    assert_eq!(b.set_locale("fr", 1, 2).unwrap_err().code, "invalid_input");
     assert_eq!(b.locale().as_deref(), Some("zh-CN"));
     // No side file is left behind once a write is done.
-    b.set_locale("es", 3).unwrap();
+    b.set_locale("es", 1, 3).unwrap();
     assert!(!dir.join("idioma.json.novo").exists());
     // A damaged file reads as "nothing saved", never as an error.
     std::fs::write(dir.join("idioma.json"), b"{nope").unwrap();
@@ -226,15 +226,53 @@ fn an_older_language_choice_that_arrives_late_never_lands_over_a_newer_one() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join("vault");
     let b = backend(&dir);
-    b.set_locale("en", 20).unwrap();
+    let page = b.locale_epoch();
+    b.set_locale("en", page, 20).unwrap();
     // The write of an earlier choice reaches the disk only now.
-    b.set_locale("es", 10).unwrap();
+    b.set_locale("es", page, 10).unwrap();
     assert_eq!(b.locale().as_deref(), Some("en"));
     // A repeated number is not newer either.
-    b.set_locale("zh-CN", 20).unwrap();
+    b.set_locale("zh-CN", page, 20).unwrap();
     assert_eq!(b.locale().as_deref(), Some("en"));
-    b.set_locale("pt-BR", 21).unwrap();
+    b.set_locale("pt-BR", page, 21).unwrap();
     assert_eq!(b.locale().as_deref(), Some("pt-BR"));
+}
+
+#[test]
+fn a_reloaded_page_outranks_the_one_before_it_whatever_its_count() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("vault");
+    let b = backend(&dir);
+    let first = b.locale_epoch();
+    b.set_locale("en", first, 500).unwrap();
+    // The page is reloaded (the clock may even have been set back): its
+    // count starts over at 1, and its choices still win.
+    let second = b.locale_epoch();
+    assert!(second > first);
+    b.set_locale("es", second, 1).unwrap();
+    assert_eq!(b.locale().as_deref(), Some("es"));
+    // A late write from the old page changes nothing.
+    b.set_locale("zh-CN", first, 501).unwrap();
+    assert_eq!(b.locale().as_deref(), Some("es"));
+}
+
+#[test]
+fn a_language_write_that_fails_halfway_leaves_no_side_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("vault");
+    let b = backend(&dir);
+    // A folder where the file should be: the side file is written, then
+    // the rename over it fails.
+    std::fs::create_dir_all(dir.join("idioma.json").join("ocupado")).unwrap();
+    let page = b.locale_epoch();
+    let err = b.set_locale("es", page, 1).unwrap_err();
+    assert_eq!(err.code, "locale_save_failed");
+    assert!(!dir.join("idioma.json.novo").exists());
+    // The failed write does not count as written: the same choice goes
+    // through once the way is clear.
+    std::fs::remove_dir_all(dir.join("idioma.json")).unwrap();
+    b.set_locale("es", page, 1).unwrap();
+    assert_eq!(b.locale().as_deref(), Some("es"));
 }
 
 #[test]
@@ -248,7 +286,7 @@ fn many_language_writes_at_once_leave_the_newest_choice_on_disk() {
         .rev()
         .map(|seq| {
             let b = std::sync::Arc::clone(&b);
-            std::thread::spawn(move || b.set_locale(LOCALES[(seq % 4) as usize], seq).unwrap())
+            std::thread::spawn(move || b.set_locale(LOCALES[(seq % 4) as usize], 1, seq).unwrap())
         })
         .collect();
     for t in threads {

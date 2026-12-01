@@ -87,8 +87,12 @@ async fn locale_get(b: B<'_>) -> CmdResult<Option<String>> {
     blocking(&b, |b| Ok(b.locale())).await
 }
 #[tauri::command]
-async fn locale_set(b: B<'_>, locale: String, seq: u64) -> CmdResult<()> {
-    blocking(&b, move |b| b.set_locale(&locale, seq)).await
+async fn locale_epoch(b: B<'_>) -> CmdResult<u64> {
+    Ok(b.locale_epoch())
+}
+#[tauri::command]
+async fn locale_set(b: B<'_>, locale: String, epoch: u64, seq: u64) -> CmdResult<()> {
+    blocking(&b, move |b| b.set_locale(&locale, epoch, seq)).await
 }
 #[tauri::command]
 async fn identity_fingerprint(b: B<'_>) -> CmdResult<String> {
@@ -472,6 +476,7 @@ pub fn run() {
             change_password,
             password_check,
             locale_get,
+            locale_epoch,
             locale_set,
             identity_fingerprint,
             folders_list,

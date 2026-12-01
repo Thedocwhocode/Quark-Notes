@@ -91,18 +91,19 @@ describe("the four languages", () => {
     }
   });
 
-  it("numbers choices above the clock, so a reloaded page outranks the one before it", () => {
+  it("numbers choices by their order, not by the clock, so setting it back changes nothing", () => {
     vi.useFakeTimers();
     const seqs: number[] = [];
     keepLocaleWith(async (_l, seq) => {
       seqs.push(seq);
     });
     try {
-      vi.setSystemTime(5_000_000);
+      vi.setSystemTime(new Date("2030-01-01T00:00:00Z"));
       setLocale("es");
+      // The clock is corrected backwards by a year between two choices.
+      vi.setSystemTime(new Date("2029-01-01T00:00:00Z"));
       setLocale("en");
-      expect(seqs[0]).toBeGreaterThanOrEqual(5_000_000);
-      expect(seqs[1]).toBeGreaterThan(seqs[0]);
+      expect(seqs[1]).toBe(seqs[0] + 1);
     } finally {
       vi.useRealTimers();
       keepLocaleWith(async () => undefined);
