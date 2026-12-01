@@ -1,8 +1,6 @@
 import { useState, type MouseEvent } from "react";
-import { Box, IconButton, List, ListItemButton, Menu, MenuItem, Tooltip, Typography, Divider } from "@mui/material";
-import EditNoteOutlined from "@mui/icons-material/EditNoteOutlined";
-import GestureOutlined from "@mui/icons-material/GestureOutlined";
-import PushPin from "@mui/icons-material/PushPin";
+import { Box, Tooltip, Typography } from "@mui/material";
+import { Divider, Icon, IconButton, List, ListItem, Menu, MenuItem } from "../ui";
 import type { Folder, NoteKind, NoteSummary } from "../lib/types";
 
 const fmt = new Intl.DateTimeFormat("pt-BR", { day: "2-digit", month: "short" });
@@ -65,21 +63,17 @@ export function NoteList(props: NoteListProps) {
         {canCreate && (
           <>
             <Tooltip title="Nova nota">
-              <IconButton size="small" onClick={() => onCreate("doc")} aria-label="Nova nota">
-                <EditNoteOutlined fontSize="small" />
-              </IconButton>
+              <IconButton size="small" onClick={() => onCreate("doc")} label="Nova nota" icon="edit_note" />
             </Tooltip>
             <Tooltip title="Novo quadro (canvas)">
-              <IconButton size="small" onClick={() => onCreate("canvas")} aria-label="Novo quadro">
-                <GestureOutlined fontSize="small" />
-              </IconButton>
+              <IconButton size="small" onClick={() => onCreate("canvas")} label="Novo quadro" icon="gesture" />
             </Tooltip>
           </>
         )}
       </Box>
-      <List sx={{ flex: 1, overflow: "auto", px: 1, py: 0 }}>
+      <List style={{ flex: 1, overflow: "auto", padding: "0 8px" }}>
         {notes.map((n) => (
-          <ListItemButton
+          <ListItem
             key={n.id}
             selected={n.id === selectedId}
             onClick={() => onSelect(n.id)}
@@ -87,15 +81,15 @@ export function NoteList(props: NoteListProps) {
               e.preventDefault();
               setMenu({ el: e.currentTarget, note: n });
             }}
-            sx={{ display: "block", py: 1.25, px: 1.5, mb: 0.25, borderRadius: 2 }}
+            className="qn-note-item"
             data-testid="note-item"
           >
-            <Box sx={{ display: "flex", alignItems: "center", gap: 0.75 }}>
-              {n.kind === "canvas" && <GestureOutlined sx={{ fontSize: 15, color: "text.secondary" }} />}
+            <Box sx={{ display: "flex", alignItems: "center", gap: 0.75, minWidth: 0 }}>
+              {n.kind === "canvas" && <Icon name="gesture" size={15} style={{ color: "var(--md-sys-color-on-surface-variant)" }} />}
               <Typography sx={{ fontWeight: 650, fontSize: 14, flex: 1 }} noWrap>
                 {n.title || "Sem título"}
               </Typography>
-              {n.pinned && <PushPin sx={{ fontSize: 14, color: "primary.main" }} />}
+              {n.pinned && <Icon name="keep_fill" size={14} style={{ color: "var(--md-sys-color-primary)" }} />}
             </Box>
             <Typography sx={{ fontSize: 13, color: "text.secondary", display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden", mt: 0.25 }}>
               <Box component="span" sx={{ color: "text.primary", opacity: 0.6, mr: 0.75 }}>
@@ -108,7 +102,7 @@ export function NoteList(props: NoteListProps) {
               )}
               {snippets?.[n.id] ? <Snippet text={snippets[n.id]} /> : n.excerpt}
             </Typography>
-          </ListItemButton>
+          </ListItem>
         ))}
         {notes.length === 0 && (
           <Typography sx={{ p: 3, textAlign: "center", fontSize: 14, color: "text.secondary" }}>
@@ -116,12 +110,12 @@ export function NoteList(props: NoteListProps) {
           </Typography>
         )}
       </List>
-      <Menu anchorEl={menu?.el} open={!!menu} onClose={() => setMenu(null)}>
+      <Menu anchor={menu?.el} open={!!menu} onClose={() => setMenu(null)}>
         {menu && !inTrash && [
           <MenuItem key="pin" onClick={() => { props.onPin(menu.note); setMenu(null); }}>
             {menu.note.pinned ? "Desafixar" : "Fixar no topo"}
           </MenuItem>,
-          <MenuItem key="move" onClick={(e) => { setMoveMenu({ el: e.currentTarget, note: menu.note }); setMenu(null); }}>
+          <MenuItem key="move" onClick={() => { setMoveMenu({ el: menu.el, note: menu.note }); setMenu(null); }}>
             Mover para…
           </MenuItem>,
           ...(props.onShare
@@ -132,7 +126,7 @@ export function NoteList(props: NoteListProps) {
               ]
             : []),
           <Divider key="d" />,
-          <MenuItem key="trash" onClick={() => { props.onTrash(menu.note); setMenu(null); }} sx={{ color: "error.main" }}>
+          <MenuItem key="trash" onClick={() => { props.onTrash(menu.note); setMenu(null); }} tone="error">
             Mover para a lixeira
           </MenuItem>,
         ]}
@@ -140,12 +134,12 @@ export function NoteList(props: NoteListProps) {
           <MenuItem key="restore" onClick={() => { props.onRestore(menu.note); setMenu(null); }}>
             Restaurar
           </MenuItem>,
-          <MenuItem key="purge" onClick={() => { props.onPurge(menu.note); setMenu(null); }} sx={{ color: "error.main" }}>
+          <MenuItem key="purge" onClick={() => { props.onPurge(menu.note); setMenu(null); }} tone="error">
             Apagar para sempre
           </MenuItem>,
         ]}
       </Menu>
-      <Menu anchorEl={moveMenu?.el} open={!!moveMenu} onClose={() => setMoveMenu(null)}>
+      <Menu anchor={moveMenu?.el} open={!!moveMenu} onClose={() => setMoveMenu(null)}>
         <MenuItem onClick={() => { if (moveMenu) props.onMove(moveMenu.note, null); setMoveMenu(null); }}>Sem pasta</MenuItem>
         {folders.map((f) => (
           <MenuItem key={f.id} onClick={() => { if (moveMenu) props.onMove(moveMenu.note, f.id); setMoveMenu(null); }}>

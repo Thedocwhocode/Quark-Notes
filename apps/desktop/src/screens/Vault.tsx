@@ -1,19 +1,8 @@
 // The three doors into the vault. The password and the 24 words never
 // leave this device: they are handed to Rust, which derives the keys.
 import { useState, type FormEvent, type ReactNode } from "react";
-import {
-  Alert,
-  Box,
-  Button,
-  Checkbox,
-  FormControlLabel,
-  Link,
-  Paper,
-  Stack,
-  TextField,
-  Typography,
-} from "@mui/material";
-import LockOutlined from "@mui/icons-material/LockOutlined";
+import { Alert, Box, Paper, Stack, Typography } from "@mui/material";
+import { Button, Checkbox, Icon, TextField } from "../ui";
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
 import { NewPasswordField, PasswordField, usePasswordCheck } from "../components/PasswordFields";
@@ -24,7 +13,7 @@ function Shell({ title, subtitle, children }: { title: string; subtitle: string;
       <Paper variant="outlined" sx={{ width: "100%", maxWidth: 440, p: 4, borderRadius: 3 }}>
         <Stack direction="row" spacing={1.5} sx={{ alignItems: "center", mb: 2 }}>
           <Box sx={{ width: 36, height: 36, borderRadius: 2, bgcolor: "primary.main", color: "#fff", display: "grid", placeItems: "center" }}>
-            <LockOutlined fontSize="small" />
+            <Icon name="lock" />
           </Box>
           <Typography variant="h6">Quark Notes</Typography>
         </Stack>
@@ -89,13 +78,11 @@ export function CreateVault({ onDone, onLink }: { onDone: () => void; onLink?: (
         <Alert severity="warning" sx={{ mb: 2 }}>
           Anote em papel e guarde em lugar seguro. Não tire foto nem salve na nuvem.
         </Alert>
-        <FormControlLabel control={<Checkbox checked={saved} onChange={(e) => setSaved(e.target.checked)} />} label="Anotei as 24 palavras" />
+        <Checkbox checked={saved} onChange={setSaved} label="Anotei as 24 palavras" />
         <Button
-          fullWidth
-          variant="contained"
-          size="large"
+          variant="filled"
           disabled={!saved}
-          sx={{ mt: 2 }}
+          style={{ width: "100%", marginTop: 16 }}
           onClick={() => {
             setWords(null);
             onDone();
@@ -112,15 +99,15 @@ export function CreateVault({ onDone, onLink }: { onDone: () => void; onLink?: (
       <form onSubmit={submit}>
         <Stack spacing={2}>
           <NewPasswordField autoFocus value={pw} onChange={setPw} check={check} />
-          <PasswordField label="Repita a senha" autoComplete="new-password" value={pw2} onChange={(e) => setPw2(e.target.value)} error={mismatch} helperText={mismatch ? "As senhas não são iguais." : " "} />
+          <PasswordField label="Repita a senha" autoComplete="new-password" value={pw2} onValue={setPw2} error={mismatch} helperText={mismatch ? "As senhas não são iguais." : " "} />
           {error && <Alert severity="error">{error}</Alert>}
-          <Button type="submit" variant="contained" size="large" disabled={!valid || busy}>
+          <Button type="submit" variant="filled" disabled={!valid || busy}>
             {busy ? "Gerando chaves…" : "Criar cofre"}
           </Button>
           {onLink && (
-            <Link component="button" type="button" onClick={onLink} sx={{ alignSelf: "center", fontSize: 14 }}>
+            <Button onClick={onLink} style={{ alignSelf: "center" }}>
               Já uso o Quark Notes em outro aparelho
-            </Link>
+            </Button>
           )}
         </Stack>
       </form>
@@ -153,14 +140,14 @@ export function Unlock({ onDone, onRecover }: { onDone: () => void; onRecover: (
     <Shell title="Bem-vindo de volta" subtitle="Digite a senha para abrir o cofre.">
       <form onSubmit={submit}>
         <Stack spacing={2}>
-          <PasswordField label="Senha" autoComplete="current-password" autoFocus value={pw} onChange={(e) => setPw(e.target.value)} />
+          <PasswordField label="Senha" autoComplete="current-password" autoFocus value={pw} onValue={setPw} />
           {error && <Alert severity="error">{error}</Alert>}
-          <Button type="submit" variant="contained" size="large" disabled={!pw || busy}>
+          <Button type="submit" variant="filled" disabled={!pw || busy}>
             {busy ? "Abrindo…" : "Abrir"}
           </Button>
-          <Link component="button" type="button" onClick={onRecover} sx={{ alignSelf: "center", fontSize: 14 }}>
+          <Button onClick={onRecover} style={{ alignSelf: "center" }}>
             Esqueci a senha
-          </Link>
+          </Button>
         </Stack>
       </form>
     </Shell>
@@ -196,10 +183,10 @@ export function Recover({ onDone, onCancel }: { onDone: () => void; onCancel: ()
     <Shell title="Recuperar o cofre" subtitle="Digite as 24 palavras na ordem e escolha uma nova senha.">
       <form onSubmit={submit}>
         <Stack spacing={2}>
-          <TextField label="24 palavras" multiline minRows={3} autoFocus value={phrase} onChange={(e) => setPhrase(e.target.value)} helperText={`${count} de 24`} slotProps={{ htmlInput: { className: "qn-words", spellCheck: false, autoComplete: "off" } }} />
+          <TextField label="24 palavras" multiline rows={3} autoFocus mono value={phrase} onValue={setPhrase} helperText={`${count} de 24`} spellCheck={false} autoComplete="off" />
           <NewPasswordField label="Nova senha" value={pw} onChange={setPw} check={check} />
           {error && <Alert severity="error">{error}</Alert>}
-          <Button type="submit" variant="contained" size="large" disabled={count !== 24 || !check?.ok || busy}>
+          <Button type="submit" variant="filled" disabled={count !== 24 || !check?.ok || busy}>
             {busy ? "Recuperando…" : "Recuperar"}
           </Button>
           <Button onClick={onCancel}>Voltar</Button>
@@ -248,16 +235,18 @@ export function LinkDevice({ onDone, onCancel }: { onDone: () => void; onCancel:
             placeholder="wss://sync.exemplo.com/v1/sync"
             autoFocus
             value={server}
-            onChange={(e) => setServer(e.target.value)}
+            onValue={setServer}
           />
           <TextField
             label="24 palavras do cofre"
             multiline
-            minRows={3}
+            rows={3}
+            mono
             value={phrase}
-            onChange={(e) => setPhrase(e.target.value)}
+            onValue={setPhrase}
             helperText={`${count} de 24`}
-            slotProps={{ htmlInput: { className: "qn-words", spellCheck: false, autoComplete: "off" } }}
+            spellCheck={false}
+            autoComplete="off"
           />
           <NewPasswordField
             label="Senha para este aparelho"
@@ -267,7 +256,7 @@ export function LinkDevice({ onDone, onCancel }: { onDone: () => void; onCancel:
             help="Pelo menos 12 caracteres. Pode ser diferente da do outro aparelho."
           />
           {error && <Alert severity="error">{error}</Alert>}
-          <Button type="submit" variant="contained" size="large" disabled={!serverOk || count !== 24 || !check?.ok || busy}>
+          <Button type="submit" variant="filled" disabled={!serverOk || count !== 24 || !check?.ok || busy}>
             {busy ? "Buscando o cofre…" : "Vincular este aparelho"}
           </Button>
           <Button onClick={onCancel}>Voltar</Button>

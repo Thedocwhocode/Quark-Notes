@@ -1,12 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, waitFor } from "@testing-library/react";
+import { screen } from "shadow-dom-testing-library";
 import { ApiContext } from "../lib/context";
 import type { Api } from "../lib/api";
 import { ChangePasswordDialog } from "./ChangePasswordDialog";
 
 const STRONG = "cavalo correto bateria grampo";
 
-function setup(changePassword: Api["changePassword"]) {
+async function setup(changePassword: Api["changePassword"]) {
   const onChanged = vi.fn();
   const api = {
     changePassword,
@@ -17,17 +18,17 @@ function setup(changePassword: Api["changePassword"]) {
       <ChangePasswordDialog open onClose={() => {}} onChanged={onChanged} />
     </ApiContext.Provider>,
   );
-  const field = (label: string) => screen.getByLabelText(label, { selector: "input" });
-  fireEvent.change(field("Senha atual"), { target: { value: "a senha de antes" } });
-  fireEvent.change(field("Nova senha"), { target: { value: STRONG } });
-  fireEvent.change(field("Repita a nova senha"), { target: { value: STRONG } });
-  return { onChanged, button: screen.getByRole("button", { name: "Trocar senha" }) as HTMLButtonElement };
+  const field = (label: string) => screen.findByShadowLabelText(label, { selector: "input" });
+  fireEvent.input(await field("Senha atual"), { target: { value: "a senha de antes" } });
+  fireEvent.input(await field("Nova senha"), { target: { value: STRONG } });
+  fireEvent.input(await field("Repita a nova senha"), { target: { value: STRONG } });
+  return { onChanged, button: (await screen.findByShadowRole("button", { name: "Trocar senha" })) as HTMLButtonElement };
 }
 
 describe("change password", () => {
   it("sends the current password along with the new one", async () => {
     const changePassword = vi.fn().mockResolvedValue(undefined);
-    const { onChanged, button } = setup(changePassword);
+    const { onChanged, button } = await setup(changePassword);
     await waitFor(() => expect(button.disabled).toBe(false));
     fireEvent.click(button);
     await waitFor(() => expect(onChanged).toHaveBeenCalled());
@@ -36,10 +37,10 @@ describe("change password", () => {
 
   it("shows Rust's answer when the current password is wrong", async () => {
     const changePassword = vi.fn().mockRejectedValue("Senha incorreta.");
-    const { onChanged, button } = setup(changePassword);
+    const { onChanged, button } = await setup(changePassword);
     await waitFor(() => expect(button.disabled).toBe(false));
     fireEvent.click(button);
-    await screen.findByText("Senha incorreta.");
+    await screen.findByShadowText("Senha incorreta.");
     expect(onChanged).not.toHaveBeenCalled();
   });
 
@@ -55,15 +56,16 @@ describe("change password", () => {
         <ChangePasswordDialog open onClose={() => {}} onChanged={() => {}} />
       </ApiContext.Provider>,
     );
-    const field = (label: string) => screen.getByLabelText(label, { selector: "input" });
-    fireEvent.change(field("Senha atual"), { target: { value: "a senha de antes" } });
-    fireEvent.change(field("Nova senha"), { target: { value: STRONG } });
-    fireEvent.change(field("Repita a nova senha"), { target: { value: STRONG } });
-    const button = screen.getByRole("button", { name: "Trocar senha" }) as HTMLButtonElement;
-    await screen.findByText(/Não consegui avaliar a senha agora/);
-    expect(screen.queryByText("Boa senha.")).toBeNull();
+    const field = (label: string) => screen.findByShadowLabelText(label, { selector: "input" });
+    fireEvent.input(await field("Senha atual"), { target: { value: "a senha de antes" } });
+    fireEvent.input(await field("Nova senha"), { target: { value: STRONG } });
+    fireEvent.input(await field("Repita a nova senha"), { target: { value: STRONG } });
+    const button = (await screen.findByShadowRole("button", { name: "Trocar senha" })) as HTMLButtonElement;
+    // A text field shows its help twice: on screen and in a hidden live region.
+    await screen.findAllByShadowText(/Não consegui avaliar a senha agora/);
+    expect(screen.queryAllByShadowText("Boa senha.")).toHaveLength(0);
     expect(button.disabled).toBe(true);
-    await screen.findByText("Boa senha.", undefined, { timeout: 4000 });
+    await screen.findAllByShadowText("Boa senha.", undefined, { timeout: 4000 });
     expect(button.disabled).toBe(false);
   });
 });

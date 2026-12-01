@@ -3,24 +3,8 @@
 // pointing at the note it came from. Nothing is sent anywhere; the first
 // use downloads one model, checked against a pinned checksum.
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import {
-  Alert,
-  Box,
-  Button,
-  Chip,
-  Dialog,
-  DialogActions,
-  DialogContent,
-  DialogTitle,
-  LinearProgress,
-  List,
-  ListItemButton,
-  ListItemText,
-  Stack,
-  TextField,
-  Typography,
-} from "@mui/material";
-import CheckCircleOutlined from "@mui/icons-material/CheckCircleOutlined";
+import { Alert, Box, Stack, Typography } from "@mui/material";
+import { Button, Chip, Dialog, Icon, List, ListItem, Progress, TextField } from "../ui";
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
 import type { AskModel, AskSource, AskStatus } from "../lib/types";
@@ -65,13 +49,15 @@ function ModelRow({
         <Box sx={{ flex: 1, minWidth: 0 }}>
           <Typography sx={{ fontWeight: 650 }}>
             {model.label}
-            {recommended && <Chip size="small" label="Recomendado" color="primary" variant="outlined" sx={{ ml: 1 }} />}
+            {recommended && <Chip label="Recomendado" tone="primary" outlined style={{ marginLeft: 8 }} />}
             {inUse && (
-              <CheckCircleOutlined
-                color="primary"
-                sx={{ fontSize: 16, ml: 0.75, verticalAlign: "-3px" }}
+              <span
+                role="img"
                 aria-label="em uso"
-              />
+                style={{ color: "var(--md-sys-color-primary)", marginLeft: 6, verticalAlign: "-3px" }}
+              >
+                <Icon name="check_circle" size={16} />
+              </span>
             )}
           </Typography>
           <Typography color="text.secondary" sx={{ fontSize: 13 }}>
@@ -84,22 +70,22 @@ function ModelRow({
           )}
         </Box>
         {!model.installed && !downloading && (
-          <Button size="small" variant="outlined" disabled={busy} onClick={() => onAct(api.askDownload(model.id))}>
+          <Button variant="outlined" disabled={busy} onClick={() => onAct(api.askDownload(model.id))}>
             Baixar
           </Button>
         )}
         {downloading && (
-          <Button size="small" onClick={() => onAct(api.askCancelDownload())}>
+          <Button onClick={() => onAct(api.askCancelDownload())}>
             Cancelar
           </Button>
         )}
         {model.installed && !inUse && (
-          <Button size="small" variant="outlined" disabled={busy} onClick={() => onAct(api.askChoose(model.id))}>
+          <Button variant="outlined" disabled={busy} onClick={() => onAct(api.askChoose(model.id))}>
             Usar
           </Button>
         )}
         {model.installed && (
-          <Button size="small" color="error" disabled={busy} onClick={() => onAct(api.askRemove(model.id))}>
+          <Button tone="error" disabled={busy} onClick={() => onAct(api.askRemove(model.id))}>
             Apagar
           </Button>
         )}
@@ -109,9 +95,8 @@ function ModelRow({
           <Typography sx={{ fontSize: 13 }}>
             Baixando: {megabytes(downloading[1])} de {megabytes(downloading[2])}
           </Typography>
-          <LinearProgress
-            variant="determinate"
-            value={downloading[2] ? (100 * downloading[1]) / downloading[2] : 0}
+          <Progress
+            value={downloading[2] ? downloading[1] / downloading[2] : 0}
             aria-label={`Download do modelo ${model.label}`}
           />
         </Stack>
@@ -140,11 +125,10 @@ function AnswerText({
             return (
               <Chip
                 key={`${i}-${n}`}
-                size="small"
-                label={n}
+                label={String(n)}
                 onClick={() => onOpen(s)}
                 aria-label={`Fonte ${n}: ${s.title || "Sem título"}`}
-                sx={{ mx: 0.25, height: 20, fontSize: 12, verticalAlign: "1px" }}
+                style={{ margin: "0 2px", height: 20, fontSize: 12, verticalAlign: "1px" }}
               />
             );
           })
@@ -284,10 +268,19 @@ export function AskDialog({
   const showModels = !!s && (managing || !usable);
 
   return (
-    <Dialog open={open} onClose={onClose} maxWidth="md" fullWidth>
-      <DialogTitle>Pergunte às notas</DialogTitle>
-      <DialogContent>
-        <Stack spacing={2} sx={{ pt: 1 }}>
+    <Dialog
+      open={open}
+      onClose={onClose}
+      size="md"
+      title="Pergunte às notas"
+      actions={
+        <>
+          {usable && !showModels && <Button onClick={() => setManaging(true)}>Modelos</Button>}
+          <Button onClick={onClose}>Fechar</Button>
+        </>
+      }
+    >
+        <Stack spacing={2}>
           {s && !s.server_found && (
             <Alert severity="warning">
               Esta instalação não trouxe o llama-server, o programa que roda o modelo. Instale a
@@ -328,21 +321,20 @@ export function AskDialog({
                 <Stack direction="row" spacing={1} sx={{ alignItems: "flex-start" }}>
                   <TextField
                     autoFocus
-                    fullWidth
-                    size="small"
                     label="Sua pergunta"
                     placeholder="Quando é o retorno no cardiologista?"
                     value={question}
-                    onChange={(e) => setQuestion(e.target.value)}
+                    onValue={setQuestion}
                     disabled={asking}
-                    slotProps={{ htmlInput: { maxLength: 500 } }}
+                    maxLength={500}
+                    style={{ flex: 1 }}
                   />
                   {asking ? (
                     <Button variant="outlined" onClick={() => void api.askCancel()}>
                       Parar
                     </Button>
                   ) : (
-                    <Button type="submit" variant="contained" disabled={!question.trim() || !s.server_found || !s.cpu_ok}>
+                    <Button type="submit" variant="filled" disabled={!question.trim() || !s.server_found || !s.cpu_ok}>
                       Perguntar
                     </Button>
                   )}
@@ -353,10 +345,10 @@ export function AskDialog({
                   <Typography sx={{ fontSize: 14 }}>
                     Carregando o modelo na memória. Só a primeira pergunta espera por isso.
                   </Typography>
-                  <LinearProgress aria-label="Carregando o modelo" />
+                  <Progress aria-label="Carregando o modelo" />
                 </Stack>
               )}
-              {asking && !loadingModel && !text && <LinearProgress aria-label="Pensando" />}
+              {asking && !loadingModel && !text && <Progress aria-label="Pensando" />}
               {asked && (text || cited) && (
                 <Box sx={{ border: 1, borderColor: "divider", borderRadius: 3, p: 2 }}>
                   <Typography color="text.secondary" sx={{ fontSize: 13, mb: 1 }}>
@@ -368,17 +360,18 @@ export function AskDialog({
               {sources.length > 0 && (
                 <Box>
                   <Typography sx={{ fontWeight: 650, fontSize: 14 }}>Trechos lidos</Typography>
-                  <List dense disablePadding aria-label="Trechos lidos">
+                  <List dense aria-label="Trechos lidos">
                     {sources.map((src) => {
                       const used = !cited || cited.includes(src.n);
                       return (
-                        <ListItemButton key={src.n} onClick={() => openSource(src)} sx={{ borderRadius: 2, opacity: used ? 1 : 0.6 }}>
-                          <ListItemText
-                            primary={`[${src.n}] ${src.title || "Sem título"}`}
-                            secondary={src.text.length > 180 ? `${src.text.slice(0, 180)}…` : src.text}
-                            slotProps={{ secondary: { sx: { fontSize: 12 } } }}
-                          />
-                        </ListItemButton>
+                        <ListItem
+                          key={src.n}
+                          dense
+                          onClick={() => openSource(src)}
+                          style={{ opacity: used ? 1 : 0.6 }}
+                          headline={`[${src.n}] ${src.title || "Sem título"}`}
+                          supporting={src.text.length > 180 ? `${src.text.slice(0, 180)}…` : src.text}
+                        />
                       );
                     })}
                   </List>
@@ -391,11 +384,6 @@ export function AskDialog({
           )}
           {error && <Alert severity="error">{error}</Alert>}
         </Stack>
-      </DialogContent>
-      <DialogActions>
-        {usable && !showModels && <Button onClick={() => setManaging(true)}>Modelos</Button>}
-        <Button onClick={onClose}>Fechar</Button>
-      </DialogActions>
     </Dialog>
   );
 }

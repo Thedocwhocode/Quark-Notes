@@ -7,6 +7,24 @@ Este arquivo é o índice. O detalhe de cada correção, em linguagem simples e 
 motivo, fica na seção [Bugs e ajustes das versões](README.md#bugs-e-ajustes-das-versões)
 do README.
 
+## [v0.4.1] - 2026-12-01
+
+### Adicionado
+
+- Fase 12 do plano, parte 1: `src/ui`, uma camada fina de componentes React sobre o Material Web 2.5.0 (Button, IconButton, TextField, Dialog, Menu, List, Switch, Checkbox, Slider, Divider, Progress, Chip, Tabs, Segmented, Select e Popover), com os tokens do Material 3 (cores claro e escuro geradas pela material-color-utilities, tipo e forma) e os ícones Material Symbols embutidos como SVG, sem fonte de ícones e sem rede.
+- `shadow-dom-testing-library` nos testes, para achar os controles dentro do shadow DOM pelo papel e pelo nome acessível; `src/test/dialog.ts` devolve o diálogo aberto inteiro (conteúdo e moldura).
+
+### Mudado
+
+- Botões, campos, diálogos, menus, listas, chaves, barras de progresso, chips, abas, botões segmentados e seletores das 23 telas passam a ser os do Material Web. Tooltip, Snackbar, Alert e o layout (Box, Stack, Typography, Paper) continuam no MUI até a parte 2.
+- `@mui/icons-material` sai do projeto: nenhum arquivo o importa mais.
+- O painel **Funções** abre num Popover próprio, fora da barra, e o botão **Funções** abre e fecha o painel.
+
+### Corrigido
+
+- Acessibilidade (axe, sem a checagem de contraste, que o jsdom não faz): as abas ganharam o papel `tablist` no contêiner, as linhas de lista ficam em `listitem`, o quadro de desenho tem papel `application` e o editor de texto ganhou o nome "Texto da nota".
+- Um botão de alternância (o microfone, as ferramentas do quadro) não troca mais de estado sozinho quando a ação é recusada; quem manda é o estado do React.
+
 ## [v0.4.0] - 2026-12-01
 
 ### Adicionado

@@ -1,17 +1,8 @@
 // Style and arrange controls for the canvas: what the next shape looks like,
 // or what the selected shapes look like when something is selected.
-import { Box, Divider, IconButton, Paper, Slider, ToggleButton, ToggleButtonGroup, Tooltip, Typography } from "@mui/material";
-import FlipToFrontOutlined from "@mui/icons-material/FlipToFrontOutlined";
-import FlipToBackOutlined from "@mui/icons-material/FlipToBackOutlined";
-import ArrowUpwardOutlined from "@mui/icons-material/ArrowUpwardOutlined";
-import ArrowDownwardOutlined from "@mui/icons-material/ArrowDownwardOutlined";
-import ContentCopyOutlined from "@mui/icons-material/ContentCopyOutlined";
-import DeleteOutlineOutlined from "@mui/icons-material/DeleteOutlineOutlined";
-import LockOutlined from "@mui/icons-material/LockOutlined";
-import FormatAlignLeft from "@mui/icons-material/FormatAlignLeft";
-import FormatAlignCenter from "@mui/icons-material/FormatAlignCenter";
-import FormatAlignRight from "@mui/icons-material/FormatAlignRight";
+import { Box, Paper, Tooltip, Typography } from "@mui/material";
 import type { ReactNode } from "react";
+import { Divider, IconButton, Segmented, Slider, type IconName } from "../ui";
 import type { Arrowhead, CanvasState, CanvasStyle, FillStyle, Kind, StrokeStyle, TextAlign, Tool } from "./wasm";
 
 // Open Color shades (MIT), readable on white and after the dark-mode inversion.
@@ -68,23 +59,14 @@ function Swatches({ colors, value, onPick, label }: { colors: string[]; value: s
         const on = c.toLowerCase() === value.toLowerCase();
         return (
           <Tooltip key={c} title={COLOR_NAMES[c] ?? c}>
-            <Box
-              component="button"
+            <button
+              type="button"
               role="radio"
               aria-checked={on}
               aria-label={COLOR_NAMES[c] ?? c}
               onClick={() => onPick(c)}
-              sx={{
-                width: 22,
-                height: 22,
-                p: 0,
-                borderRadius: "5px",
-                cursor: "pointer",
-                border: "1px solid",
-                borderColor: on ? "primary.main" : "divider",
-                outline: on ? "2px solid" : "none",
-                outlineColor: "primary.main",
-                outlineOffset: 1,
+              className="qn-swatch"
+              style={{
                 background:
                   c === "transparent"
                     ? "repeating-conic-gradient(#ddd 0% 25%, #fff 0% 50%) 50% / 8px 8px"
@@ -105,25 +87,26 @@ function Choice<T extends string | number>({
   label,
 }: {
   value: T;
-  options: { value: T; label: string; icon?: ReactNode }[];
+  options: { value: T; label: string; icon?: IconName }[];
   onPick: (v: T) => void;
   label: string;
 }) {
+  // Segments carry string keys; numbers map back through the options list.
   return (
-    <ToggleButtonGroup
-      size="small"
-      exclusive
-      value={value}
+    <Segmented
+      dense
       aria-label={label}
-      onChange={(_, v: T | null) => v !== null && onPick(v)}
-      sx={{ "& .MuiToggleButton-root": { px: 1, py: 0.25, fontSize: 12, minWidth: 34 } }}
-    >
-      {options.map((o) => (
-        <ToggleButton key={String(o.value)} value={o.value} aria-label={o.label}>
-          {o.icon ? <Tooltip title={o.label}><Box sx={{ display: "flex" }}>{o.icon}</Box></Tooltip> : o.label}
-        </ToggleButton>
-      ))}
-    </ToggleButtonGroup>
+      value={String(value)}
+      onChange={(k) => {
+        const o = options.find((x) => String(x.value) === k);
+        if (o) onPick(o.value);
+      }}
+      options={options.map((o) =>
+        o.icon
+          ? { value: String(o.value), icon: o.icon, label: o.label, title: o.label }
+          : { value: String(o.value), text: o.label, label: o.label },
+      )}
+    />
   );
 }
 
@@ -279,9 +262,9 @@ export function StylePanel({ state, ...a }: { state: CanvasState } & StyleAction
               value={s.textAlign}
               onPick={(v) => set({ textAlign: v })}
               options={[
-                { value: "left", label: "Esquerda", icon: <FormatAlignLeft fontSize="small" /> },
-                { value: "center", label: "Centro", icon: <FormatAlignCenter fontSize="small" /> },
-                { value: "right", label: "Direita", icon: <FormatAlignRight fontSize="small" /> },
+                { value: "left", label: "Esquerda", icon: "format_align_left" },
+                { value: "center", label: "Centro", icon: "format_align_center" },
+                { value: "right", label: "Direita", icon: "format_align_right" },
               ]}
             />
           </Section>
@@ -289,33 +272,30 @@ export function StylePanel({ state, ...a }: { state: CanvasState } & StyleAction
       )}
       <Section label="Opacidade">
         <Slider
-          size="small"
           aria-label="Opacidade"
           min={10}
           max={100}
           step={10}
           value={s.opacity}
-          onChange={(_, v) => set({ opacity: v as number })}
-          sx={{ mx: 0.5, width: "calc(100% - 8px)" }}
+          onChange={(v) => set({ opacity: v })}
+          style={{ width: "100%" }}
         />
       </Section>
       {state.selection > 0 && (
         <>
-          <Divider sx={{ my: 1 }} />
+          <Divider style={{ margin: "8px 0" }} />
           <Box sx={{ display: "flex", justifyContent: "space-between" }}>
             {[
-              { label: "Enviar para trás", icon: <FlipToBackOutlined fontSize="small" />, run: () => a.onReorder(false, true) },
-              { label: "Recuar", icon: <ArrowDownwardOutlined fontSize="small" />, run: () => a.onReorder(false, false) },
-              { label: "Avançar", icon: <ArrowUpwardOutlined fontSize="small" />, run: () => a.onReorder(true, false) },
-              { label: "Trazer para frente", icon: <FlipToFrontOutlined fontSize="small" />, run: () => a.onReorder(true, true) },
-              { label: "Duplicar", icon: <ContentCopyOutlined fontSize="small" />, run: a.onDuplicate },
-              { label: "Travar", icon: <LockOutlined fontSize="small" />, run: a.onLock },
-              { label: "Apagar", icon: <DeleteOutlineOutlined fontSize="small" />, run: a.onDelete },
+              { label: "Enviar para trás", icon: "flip_to_back" as IconName, run: () => a.onReorder(false, true) },
+              { label: "Recuar", icon: "arrow_downward" as IconName, run: () => a.onReorder(false, false) },
+              { label: "Avançar", icon: "arrow_upward" as IconName, run: () => a.onReorder(true, false) },
+              { label: "Trazer para frente", icon: "flip_to_front" as IconName, run: () => a.onReorder(true, true) },
+              { label: "Duplicar", icon: "content_copy" as IconName, run: a.onDuplicate },
+              { label: "Travar", icon: "lock" as IconName, run: a.onLock },
+              { label: "Apagar", icon: "delete" as IconName, run: a.onDelete },
             ].map((b) => (
               <Tooltip key={b.label} title={b.label}>
-                <IconButton size="small" aria-label={b.label} onClick={b.run}>
-                  {b.icon}
-                </IconButton>
+                <IconButton size="small" label={b.label} icon={b.icon} onClick={b.run} />
               </Tooltip>
             ))}
           </Box>

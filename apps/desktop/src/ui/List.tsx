@@ -1,0 +1,118 @@
+import { Children } from "react";
+import type { CSSProperties, KeyboardEvent, MouseEvent, ReactNode } from "react";
+import "@material/web/ripple/ripple.js";
+import "@material/web/focus/md-focus-ring.js";
+
+export interface ListItemProps {
+  onClick?: (e: MouseEvent<HTMLElement>) => void;
+  onContextMenu?: (e: MouseEvent<HTMLElement>) => void;
+  selected?: boolean;
+  disabled?: boolean;
+  /** An icon or avatar at the start. */
+  start?: ReactNode;
+  /** The main line; `children` takes its place for a free layout. */
+  headline?: ReactNode;
+  supporting?: ReactNode;
+  end?: ReactNode;
+  children?: ReactNode;
+  dense?: boolean;
+  /** Extra indent in pixels (tree depth). */
+  indent?: number;
+  className?: string;
+  style?: CSSProperties;
+  "data-testid"?: string;
+  "aria-label"?: string;
+}
+
+/**
+ * A clickable list row: a Material state layer, ripple and focus ring on a
+ * plain element, so rows can hold their own small controls (a tree toggle)
+ * and keep a free layout. It answers Enter and Space like a button.
+ */
+export function ListItem({
+  onClick,
+  onContextMenu,
+  selected,
+  disabled,
+  start,
+  headline,
+  supporting,
+  end,
+  children,
+  dense,
+  indent,
+  className,
+  style,
+  ...rest
+}: ListItemProps) {
+  const classes = ["qn-list-item", dense ? "qn-dense" : "", selected ? "qn-selected" : "", className ?? ""]
+    .join(" ")
+    .trim();
+  return (
+    <div
+      {...rest}
+      role="button"
+      tabIndex={disabled ? -1 : 0}
+      aria-current={selected ? "true" : undefined}
+      aria-disabled={disabled ? "true" : undefined}
+      className={classes}
+      style={indent ? { paddingInlineStart: 8 + indent, ...style } : style}
+      onClick={(e) => {
+        if (!disabled) onClick?.(e);
+      }}
+      onContextMenu={onContextMenu}
+      onKeyDown={(e: KeyboardEvent<HTMLDivElement>) => {
+        if (disabled || e.target !== e.currentTarget) return;
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          e.currentTarget.click();
+        }
+      }}
+    >
+      <md-focus-ring />
+      <md-ripple disabled={disabled} />
+      {start && <span className="qn-list-start">{start}</span>}
+      {children ?? (
+        <span className="qn-list-text">
+          <span className="qn-list-headline">{headline}</span>
+          {supporting && <span className="qn-list-supporting">{supporting}</span>}
+        </span>
+      )}
+      {end && <span className="qn-list-end">{end}</span>}
+    </div>
+  );
+}
+
+/** A plain list container. */
+export function List({
+  children,
+  className,
+  style,
+  dense,
+  "aria-label": ariaLabel,
+}: {
+  children: ReactNode;
+  className?: string;
+  style?: CSSProperties;
+  dense?: boolean;
+  "aria-label"?: string;
+}) {
+  // Each row sits in its own listitem so a screen reader counts them and
+  // the list stays valid ARIA; the wrapper takes no box of its own.
+  return (
+    <div
+      role="list"
+      aria-label={ariaLabel}
+      className={["qn-list", dense ? "qn-dense" : "", className ?? ""].join(" ").trim()}
+      style={style}
+    >
+      {Children.map(children, (child) =>
+        child == null || child === false ? null : (
+          <div role="listitem" className="qn-list-slot">
+            {child}
+          </div>
+        ),
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,150 @@
+// The icons the app draws, from Material Symbols (outlined, weight 400,
+// Apache-2.0). Each is imported on its own so the build keeps only these.
+// Add one: import its file here and add it to `icons`.
+
+
+import add from "@material-symbols/svg-400/outlined/add.svg?raw";
+import arrowDownward from "@material-symbols/svg-400/outlined/arrow_downward.svg?raw";
+import arrowUpward from "@material-symbols/svg-400/outlined/arrow_upward.svg?raw";
+import audioFile from "@material-symbols/svg-400/outlined/audio_file.svg?raw";
+import borderColor from "@material-symbols/svg-400/outlined/border_color.svg?raw";
+import check from "@material-symbols/svg-400/outlined/check.svg?raw";
+import checkCircle from "@material-symbols/svg-400/outlined/check_circle.svg?raw";
+import checklist from "@material-symbols/svg-400/outlined/checklist.svg?raw";
+import chevronRight from "@material-symbols/svg-400/outlined/chevron_right.svg?raw";
+import close from "@material-symbols/svg-400/outlined/close.svg?raw";
+import cloud from "@material-symbols/svg-400/outlined/cloud.svg?raw";
+import cloudDone from "@material-symbols/svg-400/outlined/cloud_done.svg?raw";
+import cloudOff from "@material-symbols/svg-400/outlined/cloud_off.svg?raw";
+import cloudSync from "@material-symbols/svg-400/outlined/cloud_sync.svg?raw";
+import code from "@material-symbols/svg-400/outlined/code.svg?raw";
+import contentCopy from "@material-symbols/svg-400/outlined/content_copy.svg?raw";
+import createNewFolder from "@material-symbols/svg-400/outlined/create_new_folder.svg?raw";
+import cropSquare from "@material-symbols/svg-400/outlined/crop_square.svg?raw";
+import deleteIcon from "@material-symbols/svg-400/outlined/delete.svg?raw";
+import east from "@material-symbols/svg-400/outlined/east.svg?raw";
+import edit from "@material-symbols/svg-400/outlined/edit.svg?raw";
+import editNote from "@material-symbols/svg-400/outlined/edit_note.svg?raw";
+import fitScreen from "@material-symbols/svg-400/outlined/fit_screen.svg?raw";
+import flipToBack from "@material-symbols/svg-400/outlined/flip_to_back.svg?raw";
+import flipToFront from "@material-symbols/svg-400/outlined/flip_to_front.svg?raw";
+import folder from "@material-symbols/svg-400/outlined/folder.svg?raw";
+import folderOpen from "@material-symbols/svg-400/outlined/folder_open.svg?raw";
+import formatAlignCenter from "@material-symbols/svg-400/outlined/format_align_center.svg?raw";
+import formatAlignLeft from "@material-symbols/svg-400/outlined/format_align_left.svg?raw";
+import formatAlignRight from "@material-symbols/svg-400/outlined/format_align_right.svg?raw";
+import formatBold from "@material-symbols/svg-400/outlined/format_bold.svg?raw";
+import formatItalic from "@material-symbols/svg-400/outlined/format_italic.svg?raw";
+import formatListBulleted from "@material-symbols/svg-400/outlined/format_list_bulleted.svg?raw";
+import formatListNumbered from "@material-symbols/svg-400/outlined/format_list_numbered.svg?raw";
+import formatQuote from "@material-symbols/svg-400/outlined/format_quote.svg?raw";
+import formatStrikethrough from "@material-symbols/svg-400/outlined/format_strikethrough.svg?raw";
+import forum from "@material-symbols/svg-400/outlined/forum.svg?raw";
+import functionIcon from "@material-symbols/svg-400/outlined/function.svg?raw";
+import gesture from "@material-symbols/svg-400/outlined/gesture.svg?raw";
+import horizontalRule from "@material-symbols/svg-400/outlined/horizontal_rule.svg?raw";
+import image from "@material-symbols/svg-400/outlined/image.svg?raw";
+import inbox from "@material-symbols/svg-400/outlined/inbox.svg?raw";
+import inkEraser from "@material-symbols/svg-400/outlined/ink_eraser.svg?raw";
+import keepFill from "@material-symbols/svg-400/outlined/keep-fill.svg?raw";
+import key from "@material-symbols/svg-400/outlined/key.svg?raw";
+import keyboardArrowDown from "@material-symbols/svg-400/outlined/keyboard_arrow_down.svg?raw";
+import link from "@material-symbols/svg-400/outlined/link.svg?raw";
+import lock from "@material-symbols/svg-400/outlined/lock.svg?raw";
+import lockOpen from "@material-symbols/svg-400/outlined/lock_open.svg?raw";
+import manageSearch from "@material-symbols/svg-400/outlined/manage_search.svg?raw";
+import mic from "@material-symbols/svg-400/outlined/mic.svg?raw";
+import moreHoriz from "@material-symbols/svg-400/outlined/more_horiz.svg?raw";
+import nearMe from "@material-symbols/svg-400/outlined/near_me.svg?raw";
+import notes from "@material-symbols/svg-400/outlined/notes.svg?raw";
+import panTool from "@material-symbols/svg-400/outlined/pan_tool.svg?raw";
+import personAdd from "@material-symbols/svg-400/outlined/person_add.svg?raw";
+import personRemove from "@material-symbols/svg-400/outlined/person_remove.svg?raw";
+import radioButtonUnchecked from "@material-symbols/svg-400/outlined/radio_button_unchecked.svg?raw";
+import recordVoiceOver from "@material-symbols/svg-400/outlined/record_voice_over.svg?raw";
+import redo from "@material-symbols/svg-400/outlined/redo.svg?raw";
+import remove from "@material-symbols/svg-400/outlined/remove.svg?raw";
+import search from "@material-symbols/svg-400/outlined/search.svg?raw";
+import stopFill from "@material-symbols/svg-400/outlined/stop-fill.svg?raw";
+import tableChart from "@material-symbols/svg-400/outlined/table_chart.svg?raw";
+import textFields from "@material-symbols/svg-400/outlined/text_fields.svg?raw";
+import undo from "@material-symbols/svg-400/outlined/undo.svg?raw";
+import verticalSplit from "@material-symbols/svg-400/outlined/vertical_split.svg?raw";
+import visibility from "@material-symbols/svg-400/outlined/visibility.svg?raw";
+import visibilityOff from "@material-symbols/svg-400/outlined/visibility_off.svg?raw";
+import wandStars from "@material-symbols/svg-400/outlined/wand_stars.svg?raw";
+
+export const icons = {
+  "add": add,
+  "arrow_downward": arrowDownward,
+  "arrow_upward": arrowUpward,
+  "audio_file": audioFile,
+  "border_color": borderColor,
+  "check": check,
+  "check_circle": checkCircle,
+  "checklist": checklist,
+  "chevron_right": chevronRight,
+  "close": close,
+  "cloud": cloud,
+  "cloud_done": cloudDone,
+  "cloud_off": cloudOff,
+  "cloud_sync": cloudSync,
+  "code": code,
+  "content_copy": contentCopy,
+  "create_new_folder": createNewFolder,
+  "crop_square": cropSquare,
+  "delete": deleteIcon,
+  "east": east,
+  "edit": edit,
+  "edit_note": editNote,
+  "fit_screen": fitScreen,
+  "flip_to_back": flipToBack,
+  "flip_to_front": flipToFront,
+  "folder": folder,
+  "folder_open": folderOpen,
+  "format_align_center": formatAlignCenter,
+  "format_align_left": formatAlignLeft,
+  "format_align_right": formatAlignRight,
+  "format_bold": formatBold,
+  "format_italic": formatItalic,
+  "format_list_bulleted": formatListBulleted,
+  "format_list_numbered": formatListNumbered,
+  "format_quote": formatQuote,
+  "format_strikethrough": formatStrikethrough,
+  "forum": forum,
+  "function": functionIcon,
+  "gesture": gesture,
+  "horizontal_rule": horizontalRule,
+  "image": image,
+  "inbox": inbox,
+  "ink_eraser": inkEraser,
+  "keep_fill": keepFill,
+  "key": key,
+  "keyboard_arrow_down": keyboardArrowDown,
+  "link": link,
+  "lock": lock,
+  "lock_open": lockOpen,
+  "manage_search": manageSearch,
+  "mic": mic,
+  "more_horiz": moreHoriz,
+  "near_me": nearMe,
+  "notes": notes,
+  "pan_tool": panTool,
+  "person_add": personAdd,
+  "person_remove": personRemove,
+  "radio_button_unchecked": radioButtonUnchecked,
+  "record_voice_over": recordVoiceOver,
+  "redo": redo,
+  "remove": remove,
+  "search": search,
+  "stop_fill": stopFill,
+  "table_chart": tableChart,
+  "text_fields": textFields,
+  "undo": undo,
+  "vertical_split": verticalSplit,
+  "visibility": visibility,
+  "visibility_off": visibilityOff,
+  "wand_stars": wandStars,
+} as const;
+
+export type IconName = keyof typeof icons;

@@ -1,41 +1,9 @@
 // The top bar: common formatting as icons, then every Quarkdown function
 // behind one "Funções" panel with search and category tabs.
-import { useState, type ReactElement, type ReactNode } from "react";
-import {
-  Box,
-  Button,
-  Chip,
-  Divider,
-  IconButton,
-  InputBase,
-  List,
-  ListItemButton,
-  ListItemText,
-  ListSubheader,
-  Popover,
-  ToggleButton,
-  ToggleButtonGroup,
-  Tooltip,
-  Typography,
-} from "@mui/material";
+import { useState, type ReactNode } from "react";
+import { Tooltip } from "@mui/material";
 import type { EditorView } from "@codemirror/view";
-import FormatBold from "@mui/icons-material/FormatBold";
-import FormatItalic from "@mui/icons-material/FormatItalic";
-import StrikethroughS from "@mui/icons-material/StrikethroughS";
-import CodeIcon from "@mui/icons-material/Code";
-import LinkIcon from "@mui/icons-material/Link";
-import FormatQuote from "@mui/icons-material/FormatQuote";
-import FormatListBulleted from "@mui/icons-material/FormatListBulleted";
-import FormatListNumbered from "@mui/icons-material/FormatListNumbered";
-import ChecklistIcon from "@mui/icons-material/Checklist";
-import FunctionsIcon from "@mui/icons-material/Functions";
-import TableChartOutlined from "@mui/icons-material/TableChartOutlined";
-import ImageOutlined from "@mui/icons-material/ImageOutlined";
-import ExpandMore from "@mui/icons-material/ExpandMore";
-import AutoAwesomeOutlined from "@mui/icons-material/AutoAwesomeOutlined";
-import EditOutlined from "@mui/icons-material/EditOutlined";
-import VerticalSplitOutlined from "@mui/icons-material/VerticalSplitOutlined";
-import VisibilityOutlined from "@mui/icons-material/VisibilityOutlined";
+import { Button, Divider, Icon, IconButton, List, ListItem, Popover, Segmented, type IconName } from "../ui";
 import { CATEGORY_LABELS, groupByCategory, type CatalogEntry } from "../lib/catalog";
 import { BASIC_BLOCKS, BASIC_SECTION, basicMatches, insertFunction, insertTemplate, TEMPLATES, toggleLinePrefix, toggleWrap } from "../editor/commands";
 
@@ -43,28 +11,29 @@ export type ViewMode = "edit" | "split" | "preview";
 
 interface Quick {
   label: string;
-  icon: ReactElement;
+  /** An icon, or a short glyph for the headings. */
+  icon: IconName | { glyph: string };
   run: (v: EditorView) => void;
 }
 
 const QUICK: (Quick | "sep")[] = [
-  { label: "Título", icon: <Typography sx={{ fontWeight: 800, fontSize: 15, width: 20 }}>H1</Typography>, run: (v) => toggleLinePrefix(v, "# ") },
-  { label: "Subtítulo", icon: <Typography sx={{ fontWeight: 800, fontSize: 15, width: 20 }}>H2</Typography>, run: (v) => toggleLinePrefix(v, "## ") },
+  { label: "Título", icon: { glyph: "H1" }, run: (v) => toggleLinePrefix(v, "# ") },
+  { label: "Subtítulo", icon: { glyph: "H2" }, run: (v) => toggleLinePrefix(v, "## ") },
   "sep",
-  { label: "Negrito (Ctrl+B)", icon: <FormatBold fontSize="small" />, run: (v) => toggleWrap(v, "**") },
-  { label: "Itálico (Ctrl+I)", icon: <FormatItalic fontSize="small" />, run: (v) => toggleWrap(v, "*") },
-  { label: "Tachado", icon: <StrikethroughS fontSize="small" />, run: (v) => toggleWrap(v, "~~") },
-  { label: "Código (Ctrl+E)", icon: <CodeIcon fontSize="small" />, run: (v) => toggleWrap(v, "`") },
-  { label: "Link (Ctrl+K)", icon: <LinkIcon fontSize="small" />, run: (v) => insertTemplate(v, TEMPLATES.link) },
+  { label: "Negrito (Ctrl+B)", icon: "format_bold", run: (v) => toggleWrap(v, "**") },
+  { label: "Itálico (Ctrl+I)", icon: "format_italic", run: (v) => toggleWrap(v, "*") },
+  { label: "Tachado", icon: "format_strikethrough", run: (v) => toggleWrap(v, "~~") },
+  { label: "Código (Ctrl+E)", icon: "code", run: (v) => toggleWrap(v, "`") },
+  { label: "Link (Ctrl+K)", icon: "link", run: (v) => insertTemplate(v, TEMPLATES.link) },
   "sep",
-  { label: "Lista", icon: <FormatListBulleted fontSize="small" />, run: (v) => toggleLinePrefix(v, "- ") },
-  { label: "Lista numerada", icon: <FormatListNumbered fontSize="small" />, run: (v) => toggleLinePrefix(v, "1. ") },
-  { label: "Lista de tarefas", icon: <ChecklistIcon fontSize="small" />, run: (v) => toggleLinePrefix(v, "- [ ] ") },
-  { label: "Citação", icon: <FormatQuote fontSize="small" />, run: (v) => toggleLinePrefix(v, "> ") },
+  { label: "Lista", icon: "format_list_bulleted", run: (v) => toggleLinePrefix(v, "- ") },
+  { label: "Lista numerada", icon: "format_list_numbered", run: (v) => toggleLinePrefix(v, "1. ") },
+  { label: "Lista de tarefas", icon: "checklist", run: (v) => toggleLinePrefix(v, "- [ ] ") },
+  { label: "Citação", icon: "format_quote", run: (v) => toggleLinePrefix(v, "> ") },
   "sep",
-  { label: "Fórmula", icon: <FunctionsIcon fontSize="small" />, run: (v) => insertTemplate(v, TEMPLATES.math) },
-  { label: "Tabela", icon: <TableChartOutlined fontSize="small" />, run: (v) => insertTemplate(v, TEMPLATES.table, true) },
-  { label: "Imagem", icon: <ImageOutlined fontSize="small" />, run: (v) => insertTemplate(v, TEMPLATES.image) },
+  { label: "Fórmula", icon: "function", run: (v) => insertTemplate(v, TEMPLATES.math) },
+  { label: "Tabela", icon: "table_chart", run: (v) => insertTemplate(v, TEMPLATES.table, true) },
+  { label: "Imagem", icon: "image", run: (v) => insertTemplate(v, TEMPLATES.image) },
 ];
 
 export interface FunctionBarProps {
@@ -107,153 +76,136 @@ export function FunctionBar({ catalog, getView, mode, onMode, trailing, readOnly
   };
 
   return (
-    <Box
-      sx={{ display: "flex", alignItems: "center", gap: 0.5, px: 1, py: 0.5, borderBottom: 1, borderColor: "divider", minHeight: 44 }}
-      role="toolbar"
-      aria-label="Formatação e funções"
-    >
+    <div className="qn-toolbar" role="toolbar" aria-label="Formatação e funções">
       {/* Only the formatting scrolls when the pane is narrow; the view
           modes and the share button stay in reach at the right. */}
-      <Box sx={{ display: "flex", alignItems: "center", gap: 0.25, flex: 1, minWidth: 0, overflowX: "auto", overflowY: "hidden", scrollbarWidth: "none", "&::-webkit-scrollbar": { display: "none" } }}>
-      {QUICK.map((q, i) =>
-        q === "sep" ? (
-          <Divider key={i} orientation="vertical" flexItem sx={{ mx: 0.5, my: 1 }} />
-        ) : (
-          <Tooltip key={q.label} title={q.label}>
-            <span>
-              <IconButton size="small" onMouseDown={(e) => e.preventDefault()} onClick={() => run(q.run)} aria-label={q.label} disabled={locked}>
-                {q.icon}
-              </IconButton>
-            </span>
-          </Tooltip>
-        ),
-      )}
-      <Divider orientation="vertical" flexItem sx={{ mx: 0.5, my: 1 }} />
-      <Button
-        size="small"
-        variant="outlined"
-        color="inherit"
-        startIcon={<AutoAwesomeOutlined sx={{ fontSize: "16px !important" }} />}
-        endIcon={<ExpandMore sx={{ fontSize: "16px !important" }} />}
-        onMouseDown={(e) => e.preventDefault()}
-        onClick={(e) => open(e.currentTarget)}
-        disabled={locked}
-        sx={{ fontSize: 13, px: 1.25, minWidth: 0, flexShrink: 0, borderColor: "divider", whiteSpace: "nowrap" }}
-      >
-        Funções
-      </Button>
-      </Box>
-      <ToggleButtonGroup size="small" exclusive value={mode} onChange={(_, m) => m && onMode(m)} aria-label="Modo de visualização" sx={{ flexShrink: 0 }}>
-        <ToggleButton value="edit" aria-label="Editar">
-          <Tooltip title="Só o editor">
-            <EditOutlined sx={{ fontSize: 18 }} />
-          </Tooltip>
-        </ToggleButton>
-        <ToggleButton value="split" aria-label="Dividir">
-          <Tooltip title="Editor e visualização lado a lado">
-            <VerticalSplitOutlined sx={{ fontSize: 18 }} />
-          </Tooltip>
-        </ToggleButton>
-        <ToggleButton value="preview" aria-label="Visualizar">
-          <Tooltip title="Só a visualização">
-            <VisibilityOutlined sx={{ fontSize: 18 }} />
-          </Tooltip>
-        </ToggleButton>
-      </ToggleButtonGroup>
+      <div className="qn-toolbar-scroll">
+        {QUICK.map((q, i) =>
+          q === "sep" ? (
+            <Divider key={i} vertical style={{ margin: "8px 4px" }} />
+          ) : (
+            <Tooltip key={q.label} title={q.label}>
+              <span>
+                <IconButton
+                  size="small"
+                  label={q.label}
+                  icon={typeof q.icon === "string" ? q.icon : undefined}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => run(q.run)}
+                  disabled={locked}
+                >
+                  {typeof q.icon === "string" ? undefined : <span className="qn-heading-glyph">{q.icon.glyph}</span>}
+                </IconButton>
+              </span>
+            </Tooltip>
+          ),
+        )}
+        <Divider vertical style={{ margin: "8px 4px" }} />
+        <Button
+          variant="outlined"
+          icon="wand_stars"
+          aria-haspopup="dialog"
+          aria-expanded={!!anchor}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={(e) => (anchor ? setAnchor(null) : open(e.currentTarget))}
+          disabled={locked}
+          style={{ flexShrink: 0, whiteSpace: "nowrap" }}
+        >
+          Funções
+          <Icon name="keyboard_arrow_down" size={16} style={{ marginInlineStart: 2, verticalAlign: "middle" }} />
+        </Button>
+      </div>
+      <Segmented
+        dense
+        aria-label="Modo de visualização"
+        value={mode}
+        onChange={onMode}
+        style={{ flexShrink: 0 }}
+        options={[
+          { value: "edit", icon: "edit", label: "Editar", title: "Só o editor" },
+          { value: "split", icon: "vertical_split", label: "Dividir", title: "Editor e visualização lado a lado" },
+          { value: "preview", icon: "visibility", label: "Visualizar", title: "Só a visualização" },
+        ]}
+      />
       {trailing}
-      <Popover
-        anchorEl={anchor}
-        open={!!anchor}
-        onClose={() => setAnchor(null)}
-        anchorOrigin={{ vertical: "bottom", horizontal: "left" }}
-        slotProps={{ paper: { sx: { width: 420, maxHeight: 520, display: "flex", flexDirection: "column" } } }}
-      >
-        <Box sx={{ p: 1.25, pb: 0.75, borderBottom: 1, borderColor: "divider" }}>
-          <InputBase
-            autoFocus
-            placeholder="Buscar entre todas as funções…"
-            value={filter}
-            onChange={(e) => setFilter(e.target.value)}
-            inputProps={{ "aria-label": "Buscar funções" }}
-            sx={{ fontSize: 14, width: "100%", px: 1.25, py: 0.5, borderRadius: 1.5, bgcolor: "action.hover" }}
-          />
-          <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.5, mt: 1 }} role="tablist" aria-label="Categorias">
+      <Popover anchor={anchor} open={!!anchor} onClose={() => setAnchor(null)} aria-label="Funções" width={420} maxHeight={520}>
+        <div className="qn-popover-head">
+          <div className="qn-popover-search">
+            <input
+              autoFocus
+              className="qn-search-input"
+              placeholder="Buscar entre todas as funções…"
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+              aria-label="Buscar funções"
+            />
+          </div>
+          <div className="qn-tab-chips" role="tablist" aria-label="Categorias">
             {[["all", "Todas"] as const, ["basic", BASIC_SECTION] as const, ...groups.map(([c]) => [c, CATEGORY_LABELS[c] ?? c] as const)].map(([c, label]) => (
-              <Chip
+              <button
                 key={c}
+                type="button"
                 role="tab"
+                className="qn-tab-chip"
                 aria-selected={category === c}
-                label={label}
-                size="small"
-                color={category === c ? "primary" : "default"}
-                variant={category === c ? "filled" : "outlined"}
                 onClick={() => setCategory(c)}
-              />
+              >
+                <md-focus-ring />
+                <md-ripple />
+                {label}
+              </button>
             ))}
-          </Box>
-        </Box>
-        <List dense sx={{ overflowY: "auto", py: 0 }}>
+          </div>
+        </div>
+        <div className="qn-popover-body">
           {basics.length > 0 && (
-            <li>
-              <ul style={{ padding: 0 }}>
-                <ListSubheader sx={{ lineHeight: "30px", fontSize: 12, fontWeight: 700, letterSpacing: 0.4, textTransform: "uppercase" }}>
-                  {BASIC_SECTION}
-                </ListSubheader>
+            <>
+              <div className="qn-subheader" aria-hidden="true">
+                {BASIC_SECTION}
+              </div>
+              <List dense aria-label={BASIC_SECTION}>
                 {basics.map((b) => (
-                  <ListItemButton
+                  <ListItem
                     key={b.id}
+                    headline={<span className="qn-fn-name">{b.label}</span>}
+                    supporting={b.summaryPt}
                     onClick={() => {
                       setAnchor(null);
                       run(b.run);
                     }}
-                  >
-                    <ListItemText
-                      primary={b.label}
-                      secondary={b.summaryPt}
-                      slotProps={{ primary: { sx: { fontSize: 14, fontWeight: 600 } }, secondary: { sx: { fontSize: 12.5 } } }}
-                    />
-                  </ListItemButton>
+                  />
                 ))}
-              </ul>
-            </li>
+              </List>
+            </>
           )}
           {shownGroups.map(([c, entries]) => (
-            <li key={c}>
-              <ul style={{ padding: 0 }}>
-                <ListSubheader sx={{ lineHeight: "30px", fontSize: 12, fontWeight: 700, letterSpacing: 0.4, textTransform: "uppercase" }}>
-                  {CATEGORY_LABELS[c] ?? c}
-                </ListSubheader>
+            <div key={c}>
+              <div className="qn-subheader" aria-hidden="true">
+                {CATEGORY_LABELS[c] ?? c}
+              </div>
+              <List dense aria-label={CATEGORY_LABELS[c] ?? c}>
                 {entries.map((entry) => (
-                  <ListItemButton
+                  <ListItem
                     key={entry.name}
+                    headline={
+                      <span className="qn-fn-name">
+                        <span>{entry.label}</span>
+                        <code>.{entry.name}</code>
+                      </span>
+                    }
+                    supporting={entry.summaryPt}
                     onClick={() => {
                       setAnchor(null);
                       run((v) => insertFunction(v, entry));
                     }}
-                    sx={{ alignItems: "flex-start" }}
-                  >
-                    <ListItemText
-                      primary={
-                        <Box sx={{ display: "flex", alignItems: "baseline", gap: 1 }}>
-                          <span>{entry.label}</span>
-                          <Box component="code" sx={{ fontFamily: "var(--qn-mono)", fontSize: 11, color: "text.secondary" }}>
-                            .{entry.name}
-                          </Box>
-                        </Box>
-                      }
-                      secondary={entry.summaryPt}
-                      slotProps={{ primary: { sx: { fontSize: 14, fontWeight: 600 } }, secondary: { sx: { fontSize: 12.5 } } }}
-                    />
-                  </ListItemButton>
+                  />
                 ))}
-              </ul>
-            </li>
+              </List>
+            </div>
           ))}
-          {nothing && (
-            <Typography sx={{ p: 2, color: "text.secondary", fontSize: 14 }}>Nada encontrado.</Typography>
-          )}
-        </List>
+          {nothing && <p style={{ padding: 16, margin: 0, color: "var(--md-sys-color-on-surface-variant)", fontSize: 14 }}>Nada encontrado.</p>}
+        </div>
       </Popover>
-    </Box>
+    </div>
   );
 }

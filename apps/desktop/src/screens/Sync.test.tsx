@@ -1,12 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import {
-  act,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-  within,
-} from "@testing-library/react";
+import { act, fireEvent, render, waitFor } from "@testing-library/react";
+import { screen, within } from "shadow-dom-testing-library";
 import { App } from "../App";
 import type { Api } from "../lib/api";
 import type {
@@ -15,6 +9,7 @@ import type {
   SyncEvent,
   SyncInfo,
 } from "../lib/types";
+import { findDialog } from "../test/dialog";
 
 function fakeApi(overrides: Partial<Api>): Api {
   const notImpl = () => Promise.reject(new Error("not used"));
@@ -78,22 +73,22 @@ describe("sync in the window", () => {
       });
     const { api, push } = unlocked({ syncEnable });
     render(<App api={api} />);
-    fireEvent.click(await screen.findByText("Desligada"));
-    const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByTestId("share-code").textContent).toBe(
+    fireEvent.click(await screen.findByShadowText("Desligada"));
+    const dialog = await findDialog();
+    expect(within(dialog).getByShadowTestId("share-code").textContent).toBe(
       "qn1:abc",
     );
-    fireEvent.change(within(dialog).getByLabelText("Endereço do servidor"), {
+    fireEvent.input(await within(dialog).findByShadowLabelText("Endereço do servidor"), {
       target: { value: " wss://s/v1/sync " },
     });
     fireEvent.click(
-      within(dialog).getByRole("button", { name: "Ligar sincronização" }),
+      await within(dialog).findByShadowRole("button", { name: "Ligar sincronização" }),
     );
     await waitFor(() =>
       expect(syncEnable).toHaveBeenCalledWith("wss://s/v1/sync"),
     );
-    await within(dialog).findByText("Conectando…");
-    fireEvent.click(within(dialog).getByRole("button", { name: "Fechar" }));
+    await within(dialog).findByShadowText("Conectando…");
+    fireEvent.click(await within(dialog).findByShadowRole("button", { name: "Fechar" }));
     await push({
       kind: "status",
       ...off,
@@ -101,13 +96,13 @@ describe("sync in the window", () => {
       server: "wss://s/v1/sync",
       state: "online",
     });
-    await screen.findByText("Sincronizado");
+    await screen.findByShadowText("Sincronizado");
   });
 
   it("reloads the list and folders when another device changed them", async () => {
     const { api, notes, folders, push } = unlocked();
     render(<App api={api} />);
-    await screen.findByText("Pauta");
+    await screen.findByShadowText("Pauta");
     const n0 = notes.mock.calls.length;
     const f0 = folders.mock.calls.length;
     await push({
@@ -146,15 +141,15 @@ describe("sync in the window", () => {
       render: () => Promise.resolve({ html: "", diagnostics: [] } as never),
     });
     render(<App api={api} />);
-    fireEvent.click(await screen.findByText("Compartilhados comigo"));
-    const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByText(/EF56 7890/)).toBeTruthy();
-    expect(within(dialog).getByText("Só leitura")).toBeTruthy();
-    expect(within(dialog).getByText(/Pessoa nova/)).toBeTruthy();
-    fireEvent.click(within(dialog).getByRole("button", { name: "Aceitar" }));
+    fireEvent.click(await screen.findByShadowText("Compartilhados comigo"));
+    const dialog = await findDialog();
+    expect(within(dialog).getByShadowText(/EF56 7890/)).toBeTruthy();
+    expect(within(dialog).getByShadowText("Só leitura")).toBeTruthy();
+    expect(within(dialog).getByShadowText(/Pessoa nova/)).toBeTruthy();
+    fireEvent.click(await within(dialog).findByShadowRole("button", { name: "Aceitar" }));
     await waitFor(() => expect(shareAccept).toHaveBeenCalledWith(7));
     await waitFor(() =>
-      expect(screen.queryByText("Compartilhados comigo")).toBeNull(),
+      expect(screen.queryByShadowText("Compartilhados comigo")).toBeNull(),
     );
   });
 
@@ -169,7 +164,7 @@ describe("sync in the window", () => {
       noteMembers: () => Promise.resolve([]),
     });
     render(<App api={api} />);
-    const item = await screen.findByText("Pauta");
+    const item = await screen.findByShadowText("Pauta");
     await push({
       kind: "status",
       ...off,
@@ -177,21 +172,21 @@ describe("sync in the window", () => {
       server: "wss://s",
       state: "online",
     });
-    await screen.findByText("Sincronizado");
+    await screen.findByShadowText("Sincronizado");
     fireEvent.contextMenu(item);
-    fireEvent.click(await screen.findByText("Compartilhar…"));
-    const dialog = await screen.findByRole("dialog");
-    fireEvent.change(within(dialog).getByLabelText(/código/i), {
+    fireEvent.click(await screen.findByShadowText("Compartilhar…"));
+    const dialog = await findDialog();
+    fireEvent.input(await within(dialog).findByShadowLabelText(/código/i), {
       target: { value: "qn1:bia" },
     });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Só leitura" }));
+    fireEvent.click(await within(dialog).findByShadowRole("button", { name: "Só leitura" }));
     fireEvent.click(
-      within(dialog).getByRole("button", { name: "Compartilhar" }),
+      await within(dialog).findByShadowRole("button", { name: "Compartilhar" }),
     );
     await waitFor(() =>
       expect(noteShare).toHaveBeenCalledWith("n1", "qn1:bia", "reader"),
     );
-    await within(dialog).findByText(/1111 2222/);
+    await within(dialog).findByShadowText(/1111 2222/);
   });
 
   it("shares from the editor's button and names the person", async () => {
@@ -212,7 +207,7 @@ describe("sync in the window", () => {
         Promise.resolve({ html: "", css: "", diagnostics: [] } as never),
     });
     render(<App api={api} />);
-    fireEvent.click(await screen.findByText("Pauta"));
+    fireEvent.click(await screen.findByShadowText("Pauta"));
     await push({
       kind: "status",
       ...off,
@@ -221,23 +216,23 @@ describe("sync in the window", () => {
       state: "online",
     });
     fireEvent.click(
-      await screen.findByRole("button", { name: "Compartilhar esta nota" }),
+      await screen.findByShadowRole("button", { name: "Compartilhar esta nota" }),
     );
-    const dialog = await screen.findByRole("dialog");
-    fireEvent.change(within(dialog).getByLabelText(/código/i), {
+    const dialog = await findDialog();
+    fireEvent.input(await within(dialog).findByShadowLabelText(/código/i), {
       target: { value: "qn1:bia" },
     });
-    fireEvent.change(within(dialog).getByLabelText(/Nome/), {
+    fireEvent.input(await within(dialog).findByShadowLabelText(/Nome/), {
       target: { value: "Bia" },
     });
     fireEvent.click(
-      within(dialog).getByRole("button", { name: "Compartilhar" }),
+      await within(dialog).findByShadowRole("button", { name: "Compartilhar" }),
     );
     await waitFor(() =>
       expect(contactName).toHaveBeenCalledWith("qn1:bia", "Bia"),
     );
     expect(noteShare).toHaveBeenCalledWith("n1", "qn1:bia", "editor");
-    expect(await within(dialog).findByText("Bia")).toBeTruthy();
+    expect(await within(dialog).findByShadowText("Bia")).toBeTruthy();
   });
 
   it("names a contact in the contacts screen", async () => {
@@ -253,7 +248,7 @@ describe("sync in the window", () => {
         ]),
     });
     render(<App api={api} />);
-    await screen.findByText("Pauta");
+    await screen.findByShadowText("Pauta");
     await push({
       kind: "status",
       ...off,
@@ -261,12 +256,12 @@ describe("sync in the window", () => {
       server: "wss://s",
       state: "online",
     });
-    fireEvent.click(await screen.findByText("Sincronizado"));
+    fireEvent.click(await screen.findByShadowText("Sincronizado"));
     fireEvent.click(
-      await screen.findByRole("button", { name: "Contatos e aparelhos" }),
+      await screen.findByShadowRole("button", { name: "Contatos e aparelhos" }),
     );
-    const field = await screen.findByLabelText("Nome de EF56 7890");
-    fireEvent.change(field, { target: { value: "Ana" } });
+    const field = await screen.findByShadowLabelText("Nome de EF56 7890");
+    fireEvent.input(field, { target: { value: "Ana" } });
     fireEvent.blur(field);
     await waitFor(() =>
       expect(contactName).toHaveBeenCalledWith("qn1:ana", "Ana"),
@@ -280,7 +275,7 @@ describe("sync in the window", () => {
       noteWritable: () => Promise.resolve(false),
     });
     render(<App api={api} />);
-    fireEvent.click(await screen.findByText("Pauta"));
+    fireEvent.click(await screen.findByShadowText("Pauta"));
     await push({
       kind: "status",
       ...off,
@@ -288,11 +283,11 @@ describe("sync in the window", () => {
       server: "wss://s",
       state: "online",
     });
-    expect(await screen.findByText(/Somente leitura/)).toBeTruthy();
+    expect(await screen.findByShadowText(/Somente leitura/)).toBeTruthy();
     // A note you may only read is not yours to share or format.
-    expect(screen.queryByRole("button", { name: "Compartilhar esta nota" })).toBeNull();
+    expect(screen.queryByShadowRole("button", { name: "Compartilhar esta nota" })).toBeNull();
     expect(
-      (screen.getByRole("button", { name: "Negrito (Ctrl+B)" }) as HTMLButtonElement).disabled,
+      (screen.getByShadowRole("button", { name: "Negrito (Ctrl+B)" }) as HTMLButtonElement).disabled,
     ).toBe(true);
   });
 
@@ -314,7 +309,7 @@ describe("sync in the window", () => {
         ]),
     });
     render(<App api={api} />);
-    await screen.findByText("Pauta");
+    await screen.findByShadowText("Pauta");
     await push({
       kind: "status",
       ...off,
@@ -322,12 +317,12 @@ describe("sync in the window", () => {
       server: "wss://s",
       state: "online",
     });
-    fireEvent.click(await screen.findByText("Sincronizado"));
+    fireEvent.click(await screen.findByShadowText("Sincronizado"));
     fireEvent.click(
-      await screen.findByRole("button", { name: "Contatos e aparelhos" }),
+      await screen.findByShadowRole("button", { name: "Contatos e aparelhos" }),
     );
-    await screen.findByText(/EF56 7890/);
-    fireEvent.click(screen.getByRole("tab", { name: "Aparelhos" }));
+    await screen.findByShadowText(/EF56 7890/);
+    fireEvent.click(screen.getByShadowRole("tab", { name: "Aparelhos" }));
     await waitFor(() => expect(devicesList).toHaveBeenCalled());
     await push({
       kind: "changes",
@@ -352,8 +347,8 @@ describe("sync in the window", () => {
         },
       ],
     });
-    expect(await screen.findByText("Este computador")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Revogar" }));
+    expect(await screen.findByShadowText("Este computador")).toBeTruthy();
+    fireEvent.click(screen.getByShadowRole("button", { name: "Revogar" }));
     await waitFor(() =>
       expect(deviceRevoke).toHaveBeenCalledWith("bb".repeat(32)),
     );

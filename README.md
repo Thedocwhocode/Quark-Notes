@@ -210,6 +210,18 @@ Um registro curto do que foi corrigido ou ajustado depois de cada versão, para
 quem precisa saber o que mudou sem ler os pull requests. Cada correção tem um
 teste que falha sem ela.
 
+### v0.4.1: Material Web, parte 1
+
+**Ajustes**
+
+- Fase 12 do plano, primeira parte: os botões, campos, janelas, menus, listas, chaves e abas do app agora são os componentes oficiais do Material 3 (Material Web), no lugar dos do MUI. As cores claras e escuras saem das regras do Material 3 e os ícones vão embutidos no app, sem baixar nada.
+- Avisos curtos, dicas de passar o mouse e o layout ainda usam o MUI; eles mudam na segunda parte, que também tira o MUI do projeto.
+
+**Bugs**
+
+- O leitor de tela agora anuncia as abas como abas, conta os itens das listas, chama o editor de "Texto da nota" e o quadro de desenho de "Quadro". Antes, alguns desses elementos não tinham nome ou papel.
+- O microfone e as ferramentas do quadro não ficam mais com cara de ligados quando a ação não aconteceu (por exemplo, quando ainda não há modelo de voz).
+
 ### v0.4.0: pergunte às notas
 
 **Ajustes**

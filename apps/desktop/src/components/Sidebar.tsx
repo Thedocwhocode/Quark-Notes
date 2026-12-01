@@ -1,36 +1,6 @@
 import { useMemo, useState, type MouseEvent } from "react";
-import {
-  Badge,
-  Box,
-  IconButton,
-  InputBase,
-  List,
-  ListItemButton,
-  ListItemIcon,
-  ListItemText,
-  Menu,
-  MenuItem,
-  Tooltip,
-  Typography,
-} from "@mui/material";
-import NotesOutlined from "@mui/icons-material/NotesOutlined";
-import FolderOutlined from "@mui/icons-material/FolderOutlined";
-import FolderOpenOutlined from "@mui/icons-material/FolderOpenOutlined";
-import DeleteOutlined from "@mui/icons-material/DeleteOutlined";
-import Search from "@mui/icons-material/Search";
-import KeyOutlined from "@mui/icons-material/KeyOutlined";
-import LockOutlined from "@mui/icons-material/LockOutlined";
-import CreateNewFolderOutlined from "@mui/icons-material/CreateNewFolderOutlined";
-import ChevronRight from "@mui/icons-material/ChevronRight";
-import ExpandMore from "@mui/icons-material/ExpandMore";
-import CloudOutlined from "@mui/icons-material/CloudOutlined";
-import CloudOffOutlined from "@mui/icons-material/CloudOffOutlined";
-import CloudSyncOutlined from "@mui/icons-material/CloudSyncOutlined";
-import CloudDoneOutlined from "@mui/icons-material/CloudDoneOutlined";
-import InboxOutlined from "@mui/icons-material/InboxOutlined";
-import RecordVoiceOverOutlined from "@mui/icons-material/RecordVoiceOverOutlined";
-import ManageSearchOutlined from "@mui/icons-material/ManageSearchOutlined";
-import QuestionAnswerOutlined from "@mui/icons-material/QuestionAnswerOutlined";
+import { Badge, Box, Tooltip, Typography } from "@mui/material";
+import { Icon, IconButton, List, ListItem, Menu, MenuItem } from "../ui";
 import type { Folder, SyncInfo } from "../lib/types";
 import { syncLabel } from "./SyncDialog";
 
@@ -77,11 +47,10 @@ export interface SidebarProps {
 }
 
 function SyncIcon({ info }: { info: SyncInfo | null | undefined }) {
-  const sx = { fontSize: 19 };
-  if (!info || info.state === "off") return <CloudOutlined sx={sx} />;
-  if (info.state === "online") return <CloudDoneOutlined sx={sx} color="success" />;
-  if (info.state === "connecting") return <CloudSyncOutlined sx={sx} />;
-  return <CloudOffOutlined sx={sx} color="warning" />;
+  if (!info || info.state === "off") return <Icon name="cloud" />;
+  if (info.state === "online") return <Icon name="cloud_done" style={{ color: "var(--qn-math)" }} />;
+  if (info.state === "connecting") return <Icon name="cloud_sync" />;
+  return <Icon name="cloud_off" style={{ color: "var(--qn-warning, #a86a00)" }} />;
 }
 
 export function Sidebar({ folders, place, onPlace, onNewFolder, onRenameFolder, onDeleteFolder, onLock, onChangePassword, onSemantic, onAsk, onVoice, sync, inboxCount = 0, onSync, onInbox }: SidebarProps) {
@@ -104,32 +73,33 @@ export function Sidebar({ folders, place, onPlace, onNewFolder, onRenameFolder, 
     const isOpen = open.has(id);
     return (
       <Box key={id}>
-        <ListItemButton
+        <ListItem
           dense
           selected={selected}
+          indent={depth * 12}
           onClick={() => onPlace({ kind: "folder", id })}
           onContextMenu={(e: MouseEvent<HTMLElement>) => {
             e.preventDefault();
             setMenu({ el: e.currentTarget, folder: node.folder });
           }}
-          sx={{ pl: 1 + depth * 1.5, py: 0.25 }}
-        >
-          <Box
-            component="span"
-            onClick={(e) => {
-              e.stopPropagation();
-              toggle(id);
-            }}
-            sx={{ width: 20, display: "inline-flex", visibility: node.children.length ? "visible" : "hidden", color: "text.secondary" }}
-            aria-label={isOpen ? "Recolher" : "Expandir"}
-          >
-            {isOpen ? <ExpandMore sx={{ fontSize: 18 }} /> : <ChevronRight sx={{ fontSize: 18 }} />}
-          </Box>
-          <ListItemIcon sx={{ minWidth: 28 }}>
-            {selected ? <FolderOpenOutlined sx={{ fontSize: 18 }} color="primary" /> : <FolderOutlined sx={{ fontSize: 18 }} />}
-          </ListItemIcon>
-          <ListItemText primary={node.folder.name} slotProps={{ primary: { noWrap: true, sx: { fontSize: 14 } } }} />
-        </ListItemButton>
+          start={
+            <>
+              <Box
+                component="span"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  toggle(id);
+                }}
+                sx={{ width: 20, display: "inline-flex", visibility: node.children.length ? "visible" : "hidden" }}
+                aria-label={isOpen ? "Recolher" : "Expandir"}
+              >
+                <Icon name={isOpen ? "keyboard_arrow_down" : "chevron_right"} size={18} />
+              </Box>
+              <Icon name={selected ? "folder_open" : "folder"} size={18} />
+            </>
+          }
+          headline={node.folder.name}
+        />
         {isOpen && node.children.map((c) => renderNode(c, depth + 1))}
       </Box>
     );
@@ -141,36 +111,26 @@ export function Sidebar({ folders, place, onPlace, onNewFolder, onRenameFolder, 
         <Typography sx={{ fontWeight: 750, letterSpacing: "-0.02em", flex: 1 }}>Quark Notes</Typography>
         {onSemantic && (
           <Tooltip title="Busca por sentido">
-            <IconButton size="small" onClick={onSemantic} aria-label="Busca por sentido">
-              <ManageSearchOutlined fontSize="small" />
-            </IconButton>
+            <IconButton size="small" onClick={onSemantic} label="Busca por sentido" icon="manage_search" />
           </Tooltip>
         )}
         {onAsk && (
           <Tooltip title="Pergunte às notas">
-            <IconButton size="small" onClick={onAsk} aria-label="Pergunte às notas">
-              <QuestionAnswerOutlined fontSize="small" />
-            </IconButton>
+            <IconButton size="small" onClick={onAsk} label="Pergunte às notas" icon="forum" />
           </Tooltip>
         )}
         {onVoice && (
           <Tooltip title="Voz">
-            <IconButton size="small" onClick={onVoice} aria-label="Voz">
-              <RecordVoiceOverOutlined fontSize="small" />
-            </IconButton>
+            <IconButton size="small" onClick={onVoice} label="Voz" icon="record_voice_over" />
           </Tooltip>
         )}
         {onChangePassword && (
           <Tooltip title="Trocar a senha">
-            <IconButton size="small" onClick={onChangePassword} aria-label="Trocar a senha">
-              <KeyOutlined fontSize="small" />
-            </IconButton>
+            <IconButton size="small" onClick={onChangePassword} label="Trocar a senha" icon="key" />
           </Tooltip>
         )}
         <Tooltip title="Trancar o cofre">
-          <IconButton size="small" onClick={onLock} aria-label="Trancar">
-            <LockOutlined fontSize="small" />
-          </IconButton>
+          <IconButton size="small" onClick={onLock} label="Trancar" icon="lock" />
         </Tooltip>
       </Box>
       <Box
@@ -181,8 +141,9 @@ export function Sidebar({ folders, place, onPlace, onNewFolder, onRenameFolder, 
         }}
         sx={{ mx: 1.5, mb: 1, px: 1, display: "flex", alignItems: "center", gap: 0.5, borderRadius: 2, bgcolor: "action.hover" }}
       >
-        <Search sx={{ fontSize: 18, color: "text.secondary" }} />
-        <InputBase
+        <Icon name="search" size={18} style={{ color: "var(--md-sys-color-on-surface-variant)" }} />
+        <input
+          className="qn-search-input"
           placeholder="Buscar"
           value={query}
           onChange={(e) => {
@@ -190,61 +151,42 @@ export function Sidebar({ folders, place, onPlace, onNewFolder, onRenameFolder, 
             if (e.target.value.trim()) onPlace({ kind: "search", query: e.target.value.trim() });
             else if (place.kind === "search") onPlace({ kind: "all" });
           }}
-          sx={{ fontSize: 14, flex: 1, py: 0.5 }}
-          inputProps={{ "aria-label": "Buscar notas" }}
+          aria-label="Buscar notas"
         />
       </Box>
-      <List dense sx={{ px: 1 }}>
-        <ListItemButton selected={place.kind === "all"} onClick={() => onPlace({ kind: "all" })}>
-          <ListItemIcon sx={{ minWidth: 32 }}>
-            <NotesOutlined sx={{ fontSize: 19 }} />
-          </ListItemIcon>
-          <ListItemText primary="Todas as notas" slotProps={{ primary: { sx: { fontSize: 14 } } }} />
-        </ListItemButton>
+      <List dense style={{ padding: "0 8px" }}>
+        <ListItem selected={place.kind === "all"} onClick={() => onPlace({ kind: "all" })} start={<Icon name="notes" />} headline="Todas as notas" />
       </List>
       <Box sx={{ display: "flex", alignItems: "center", px: 2, mt: 1 }}>
         <Typography variant="overline" sx={{ flex: 1, color: "text.secondary", fontSize: 11 }}>
           Pastas
         </Typography>
         <Tooltip title="Nova pasta">
-          <IconButton size="small" onClick={() => onNewFolder(null)} aria-label="Nova pasta">
-            <CreateNewFolderOutlined sx={{ fontSize: 18 }} />
-          </IconButton>
+          <IconButton size="small" onClick={() => onNewFolder(null)} label="Nova pasta" icon="create_new_folder" />
         </Tooltip>
       </Box>
-      <List dense sx={{ px: 1, flex: 1, overflow: "auto" }}>
+      <List dense style={{ padding: "0 8px", flex: 1, overflow: "auto" }}>
         {tree.map((n) => renderNode(n, 0))}
         {tree.length === 0 && (
           <Typography sx={{ px: 2, py: 1, fontSize: 13, color: "text.secondary" }}>Nenhuma pasta ainda.</Typography>
         )}
       </List>
-      <List dense sx={{ px: 1, pb: 1 }}>
+      <List dense style={{ padding: "0 8px 8px" }}>
         {onInbox && inboxCount > 0 && (
-          <ListItemButton onClick={onInbox}>
-            <ListItemIcon sx={{ minWidth: 32 }}>
+          <ListItem
+            onClick={onInbox}
+            start={
               <Badge badgeContent={inboxCount} color="primary">
-                <InboxOutlined sx={{ fontSize: 19 }} />
+                <Icon name="inbox" />
               </Badge>
-            </ListItemIcon>
-            <ListItemText primary="Compartilhados comigo" slotProps={{ primary: { sx: { fontSize: 14 } } }} />
-          </ListItemButton>
+            }
+            headline="Compartilhados comigo"
+          />
         )}
-        {onSync && (
-          <ListItemButton onClick={onSync}>
-            <ListItemIcon sx={{ minWidth: 32 }}>
-              <SyncIcon info={sync} />
-            </ListItemIcon>
-            <ListItemText primary={syncLabel(sync ?? null).text} slotProps={{ primary: { noWrap: true, sx: { fontSize: 14 } } }} />
-          </ListItemButton>
-        )}
-        <ListItemButton selected={place.kind === "trash"} onClick={() => onPlace({ kind: "trash" })}>
-          <ListItemIcon sx={{ minWidth: 32 }}>
-            <DeleteOutlined sx={{ fontSize: 19 }} />
-          </ListItemIcon>
-          <ListItemText primary="Lixeira" slotProps={{ primary: { sx: { fontSize: 14 } } }} />
-        </ListItemButton>
+        {onSync && <ListItem onClick={onSync} start={<SyncIcon info={sync} />} headline={syncLabel(sync ?? null).text} />}
+        <ListItem selected={place.kind === "trash"} onClick={() => onPlace({ kind: "trash" })} start={<Icon name="delete" />} headline="Lixeira" />
       </List>
-      <Menu anchorEl={menu?.el} open={!!menu} onClose={() => setMenu(null)}>
+      <Menu anchor={menu?.el} open={!!menu} onClose={() => setMenu(null)}>
         <MenuItem
           onClick={() => {
             if (menu) {
@@ -269,7 +211,7 @@ export function Sidebar({ folders, place, onPlace, onNewFolder, onRenameFolder, 
             if (menu) onDeleteFolder(menu.folder);
             setMenu(null);
           }}
-          sx={{ color: "error.main" }}
+          tone="error"
         >
           Apagar pasta
         </MenuItem>

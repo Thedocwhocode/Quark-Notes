@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, waitFor } from "@testing-library/react";
+import { screen, within } from "shadow-dom-testing-library";
 import { ApiContext } from "../lib/context";
 import type { Api } from "../lib/api";
 import type { AskAnswer, AskEvent, AskStatus } from "../lib/types";
@@ -57,21 +58,21 @@ describe("ask dialog", () => {
   it("first offers the models, marking the one this computer suits", async () => {
     const askDownload = vi.fn().mockResolvedValue(undefined);
     show(base, { askDownload });
-    const row = await screen.findByRole("group", { name: "Leve" });
-    expect(within(row).getByText("Recomendado")).toBeTruthy();
-    expect(screen.getByText(/Este computador tem 8 GB de memória e 8 processadores/)).toBeTruthy();
+    const row = await screen.findByShadowRole("group", { name: "Leve" });
+    expect(within(row).getByShadowText("Recomendado")).toBeTruthy();
+    expect(screen.getByShadowText(/Este computador tem 8 GB de memória e 8 processadores/)).toBeTruthy();
     // The 16 GB model warns on an 8 GB computer.
-    within(screen.getByRole("group", { name: "Completo" })).getByText(/deve ficar lento/);
-    fireEvent.click(within(row).getByRole("button", { name: "Baixar" }));
+    within(screen.getByShadowRole("group", { name: "Completo" })).getByShadowText(/deve ficar lento/);
+    fireEvent.click(within(row).getByShadowRole("button", { name: "Baixar" }));
     await waitFor(() => expect(askDownload).toHaveBeenCalledWith("qwen3-4b"));
-    expect(screen.queryByLabelText("Sua pergunta")).toBeNull();
+    expect(screen.queryByShadowLabelText("Sua pergunta")).toBeNull();
   });
 
   it("shows the download and lets it be cancelled", async () => {
     const askCancelDownload = vi.fn().mockResolvedValue(undefined);
     show({ ...base, downloading: ["qwen3-4b", 1_000_000_000, 2_497_280_256] }, { askCancelDownload });
-    await screen.findByText("Baixando: 1.000 MB de 2.497 MB");
-    fireEvent.click(screen.getByRole("button", { name: "Cancelar" }));
+    await screen.findByShadowText("Baixando: 1.000 MB de 2.497 MB");
+    fireEvent.click(screen.getByShadowRole("button", { name: "Cancelar" }));
     await waitFor(() => expect(askCancelDownload).toHaveBeenCalled());
   });
 
@@ -82,14 +83,14 @@ describe("ask dialog", () => {
     const { api, emit } = show(ready, { askQuestion }, onOpenNote);
     await waitFor(() => expect(api.askPrepare).toHaveBeenCalled());
 
-    fireEvent.change(await screen.findByLabelText("Sua pergunta"), {
+    fireEvent.input(await screen.findByShadowLabelText("Sua pergunta"), {
       target: { value: "Quando volto ao cardiologista?" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Perguntar" }));
+    fireEvent.click(screen.getByShadowRole("button", { name: "Perguntar" }));
     await waitFor(() => expect(askQuestion).toHaveBeenCalledWith("Quando volto ao cardiologista?"));
 
     emit({ tipo: "carregando" });
-    await screen.findByText(/Carregando o modelo na memória/);
+    await screen.findByShadowText(/Carregando o modelo na memória/);
     const sources = [
       { n: 1, note_id: "n-cardio", title: "Consulta", seq: 0, text: "Voltar ao cardiologista em março" },
       { n: 2, note_id: "n-bolo", title: "Bolo", seq: 0, text: "Receita de bolo" },
@@ -97,14 +98,14 @@ describe("ask dialog", () => {
     emit({ tipo: "fontes", fontes: sources });
     emit({ tipo: "texto", texto: "Em março " });
     emit({ tipo: "texto", texto: "[1]." });
-    const chip = await screen.findByRole("button", { name: "Fonte 1: Consulta" });
-    expect(screen.queryByText(/Carregando o modelo/)).toBeNull();
-    expect(screen.getByRole("button", { name: "Parar" })).toBeTruthy();
+    const chip = await screen.findByShadowRole("button", { name: "Fonte 1: Consulta" });
+    expect(screen.queryByShadowText(/Carregando o modelo/)).toBeNull();
+    expect(screen.getByShadowRole("button", { name: "Parar" })).toBeTruthy();
 
     await act(async () => finish({ cited: [1], not_found: false }));
-    await screen.findByRole("button", { name: "Perguntar" });
-    const list = screen.getByRole("list", { name: "Trechos lidos" });
-    expect(within(list).getByText("[2] Bolo")).toBeTruthy();
+    await screen.findByShadowRole("button", { name: "Perguntar" });
+    const list = screen.getByShadowRole("list", { name: "Trechos lidos" });
+    expect(within(list).getByShadowText("[2] Bolo")).toBeTruthy();
 
     fireEvent.click(chip);
     expect(onOpenNote).toHaveBeenCalledWith("n-cardio");
@@ -115,35 +116,35 @@ describe("ask dialog", () => {
     const askQuestion = vi.fn(() => new Promise<AskAnswer>((_, r) => (fail = r)));
     const askCancel = vi.fn().mockResolvedValue(undefined);
     show(ready, { askQuestion, askCancel });
-    fireEvent.change(await screen.findByLabelText("Sua pergunta"), { target: { value: "senha?" } });
-    fireEvent.click(screen.getByRole("button", { name: "Perguntar" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Parar" }));
+    fireEvent.input(await screen.findByShadowLabelText("Sua pergunta"), { target: { value: "senha?" } });
+    fireEvent.click(screen.getByShadowRole("button", { name: "Perguntar" }));
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Parar" }));
     expect(askCancel).toHaveBeenCalled();
     await act(async () => fail("Pergunta cancelada."));
-    await screen.findByRole("button", { name: "Perguntar" });
-    expect(screen.queryByRole("alert")).toBeNull();
+    await screen.findByShadowRole("button", { name: "Perguntar" });
+    expect(screen.queryByShadowRole("alert")).toBeNull();
   });
 
   it("stops a running question when the dialog closes", async () => {
     const askQuestion = vi.fn(() => new Promise<never>(() => {}));
     const askCancel = vi.fn().mockResolvedValue(undefined);
     const { close } = show(ready, { askQuestion, askCancel });
-    fireEvent.change(await screen.findByLabelText("Sua pergunta"), { target: { value: "senha?" } });
-    fireEvent.click(screen.getByRole("button", { name: "Perguntar" }));
-    await screen.findByRole("button", { name: "Parar" });
+    fireEvent.input(await screen.findByShadowLabelText("Sua pergunta"), { target: { value: "senha?" } });
+    fireEvent.click(screen.getByShadowRole("button", { name: "Perguntar" }));
+    await screen.findByShadowRole("button", { name: "Parar" });
     close();
     await waitFor(() => expect(askCancel).toHaveBeenCalled());
   });
 
   it("says when the processor cannot run the model", async () => {
     show({ ...ready, cpu_ok: false });
-    await screen.findByText(/não tem as instruções \(AVX2\)/);
-    expect((screen.getByRole("button", { name: "Perguntar" }) as HTMLButtonElement).disabled).toBe(true);
+    await screen.findByShadowText(/não tem as instruções \(AVX2\)/);
+    expect((screen.getByShadowRole("button", { name: "Perguntar" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("says when this installation has no server to run the model", async () => {
     show({ ...ready, server_found: false });
-    await screen.findByText(/não trouxe o llama-server/);
-    expect((screen.getByRole("button", { name: "Perguntar" }) as HTMLButtonElement).disabled).toBe(true);
+    await screen.findByShadowText(/não trouxe o llama-server/);
+    expect((screen.getByShadowRole("button", { name: "Perguntar" }) as HTMLButtonElement).disabled).toBe(true);
   });
 });

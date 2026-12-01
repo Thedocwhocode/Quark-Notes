@@ -4,23 +4,8 @@
 // stores what changed in the encrypted vault.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
-import { Alert, Box, Button, CircularProgress, IconButton, Paper, ToggleButton, Tooltip, Typography, useTheme } from "@mui/material";
-import NearMeOutlined from "@mui/icons-material/NearMeOutlined";
-import PanToolOutlined from "@mui/icons-material/PanToolOutlined";
-import CropSquareOutlined from "@mui/icons-material/CropSquareOutlined";
-import RadioButtonUncheckedOutlined from "@mui/icons-material/RadioButtonUncheckedOutlined";
-import EastOutlined from "@mui/icons-material/EastOutlined";
-import HorizontalRuleOutlined from "@mui/icons-material/HorizontalRuleOutlined";
-import GestureOutlined from "@mui/icons-material/GestureOutlined";
-import TextFieldsOutlined from "@mui/icons-material/TextFieldsOutlined";
-import AutoFixNormalOutlined from "@mui/icons-material/AutoFixNormalOutlined";
-import LockOutlined from "@mui/icons-material/LockOutlined";
-import LockOpenOutlined from "@mui/icons-material/LockOpenOutlined";
-import UndoOutlined from "@mui/icons-material/UndoOutlined";
-import RedoOutlined from "@mui/icons-material/RedoOutlined";
-import AddOutlined from "@mui/icons-material/AddOutlined";
-import RemoveOutlined from "@mui/icons-material/RemoveOutlined";
-import FitScreenOutlined from "@mui/icons-material/FitScreenOutlined";
+import { Alert, Box, Paper, Tooltip, Typography, useTheme } from "@mui/material";
+import { Button, Divider, Icon, IconButton, Progress } from "../ui";
 import { useApi } from "../lib/context";
 import { ShareButton } from "../components/ShareButton";
 import { errorText } from "../lib/api";
@@ -30,19 +15,19 @@ import { StylePanel } from "./StylePanel";
 import { loadCanvasModule, randomSeed } from "./wasm";
 import type { CanvasApp, CanvasChange, CanvasState, CanvasStyle, TextEditInfo, Tool } from "./wasm";
 
-const diamond = <CropSquareOutlined fontSize="small" sx={{ transform: "rotate(45deg) scale(0.85)" }} />;
+const diamond = <Icon name="crop_square" size={20} style={{ transform: "rotate(45deg) scale(0.85)" }} />;
 
 export const TOOLS: { tool: Tool; label: string; key: string; icon: ReactNode }[] = [
-  { tool: "hand", label: "Mão", key: "H", icon: <PanToolOutlined fontSize="small" /> },
-  { tool: "select", label: "Seleção", key: "V ou 1", icon: <NearMeOutlined fontSize="small" sx={{ transform: "scaleX(-1)" }} /> },
-  { tool: "rectangle", label: "Retângulo", key: "R ou 2", icon: <CropSquareOutlined fontSize="small" /> },
+  { tool: "hand", label: "Mão", key: "H", icon: <Icon name="pan_tool" size={20} /> },
+  { tool: "select", label: "Seleção", key: "V ou 1", icon: <Icon name="near_me" size={20} style={{ transform: "scaleX(-1)" }} /> },
+  { tool: "rectangle", label: "Retângulo", key: "R ou 2", icon: <Icon name="crop_square" size={20} /> },
   { tool: "diamond", label: "Losango", key: "D ou 3", icon: diamond },
-  { tool: "ellipse", label: "Elipse", key: "O ou 4", icon: <RadioButtonUncheckedOutlined fontSize="small" /> },
-  { tool: "arrow", label: "Seta", key: "A ou 5", icon: <EastOutlined fontSize="small" /> },
-  { tool: "line", label: "Linha", key: "L ou 6", icon: <HorizontalRuleOutlined fontSize="small" /> },
-  { tool: "freedraw", label: "Desenho livre", key: "P ou 7", icon: <GestureOutlined fontSize="small" /> },
-  { tool: "text", label: "Texto", key: "T ou 8", icon: <TextFieldsOutlined fontSize="small" /> },
-  { tool: "eraser", label: "Borracha", key: "E ou 0", icon: <AutoFixNormalOutlined fontSize="small" /> },
+  { tool: "ellipse", label: "Elipse", key: "O ou 4", icon: <Icon name="radio_button_unchecked" size={20} /> },
+  { tool: "arrow", label: "Seta", key: "A ou 5", icon: <Icon name="east" size={20} /> },
+  { tool: "line", label: "Linha", key: "L ou 6", icon: <Icon name="horizontal_rule" size={20} /> },
+  { tool: "freedraw", label: "Desenho livre", key: "P ou 7", icon: <Icon name="gesture" size={20} /> },
+  { tool: "text", label: "Texto", key: "T ou 8", icon: <Icon name="text_fields" size={20} /> },
+  { tool: "eraser", label: "Borracha", key: "E ou 0", icon: <Icon name="ink_eraser" size={20} /> },
 ];
 
 const DARK_FILTER = "invert(93%) hue-rotate(180deg)";
@@ -360,6 +345,8 @@ export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, onShare }: 
       <Box
         ref={wrapRef}
         tabIndex={0}
+        role="application"
+        aria-roledescription="quadro"
         aria-label="Quadro"
         onKeyDown={onKeyDown}
         onKeyUp={onKeyUp}
@@ -399,7 +386,7 @@ export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, onShare }: 
 
       {!ui && (
         <Box sx={{ position: "absolute", inset: 0, display: "grid", placeItems: "center" }}>
-          <CircularProgress size={24} />
+          <Progress kind="circular" size={24} aria-label="Carregando o desenho" />
         </Box>
       )}
 
@@ -425,39 +412,31 @@ export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, onShare }: 
             }}
           >
             <Tooltip title={ui.toolLocked ? "Manter ferramenta: ligado (Q)" : "Manter ferramenta após desenhar (Q)"}>
-              <ToggleButton
-                value="lock"
-                size="small"
+              <IconButton
+                toggle
                 selected={ui.toolLocked}
-                aria-label="Manter ferramenta"
-                onChange={() => run((app) => app.set_tool_locked(!ui.toolLocked))}
-                sx={{ border: 0, borderRadius: 1.5, p: 0.75 }}
-              >
-                {ui.toolLocked ? <LockOutlined fontSize="small" /> : <LockOpenOutlined fontSize="small" />}
-              </ToggleButton>
+                variant={ui.toolLocked ? "tonal" : "standard"}
+                label="Manter ferramenta"
+                icon={ui.toolLocked ? "lock" : "lock_open"}
+                iconSize={20}
+                onClick={() => run((app) => app.set_tool_locked(!ui.toolLocked))}
+              />
             </Tooltip>
-            <Box sx={{ width: "1px", height: 20, bgcolor: "divider", mx: 0.25 }} />
+            <Divider vertical style={{ height: 20, margin: "0 2px", alignSelf: "center" }} />
             {TOOLS.map((t) => (
               <Tooltip key={t.tool} title={`${t.label} (${t.key})`}>
-                <ToggleButton
-                  value={t.tool}
-                  size="small"
+                <IconButton
+                  toggle
                   selected={ui.tool === t.tool}
-                  aria-label={t.label}
-                  onChange={() => {
+                  variant={ui.tool === t.tool ? "filled" : "standard"}
+                  label={t.label}
+                  onClick={() => {
                     run((app) => void app.set_tool(t.tool));
                     wrapRef.current?.focus();
                   }}
-                  sx={{
-                    border: 0,
-                    borderRadius: 1.5,
-                    p: 0.75,
-                    "&.Mui-selected": { bgcolor: "primary.main", color: "primary.contrastText" },
-                    "&.Mui-selected:hover": { bgcolor: "primary.dark" },
-                  }}
                 >
                   {t.icon}
-                </ToggleButton>
+                </IconButton>
               </Tooltip>
             ))}
           </Paper>
@@ -476,39 +455,29 @@ export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, onShare }: 
           <Box sx={{ position: "absolute", bottom: 12, left: 12, display: "flex", gap: 1 }}>
             <Paper elevation={0} sx={{ display: "flex", alignItems: "center", border: 1, borderColor: "divider", borderRadius: 2 }}>
               <Tooltip title="Menos zoom (Ctrl −)">
-                <IconButton size="small" aria-label="Menos zoom" onClick={() => run((app) => app.zoom_step(false))}>
-                  <RemoveOutlined fontSize="small" />
-                </IconButton>
+                <IconButton size="small" label="Menos zoom" icon="remove" onClick={() => run((app) => app.zoom_step(false))} />
               </Tooltip>
               <Tooltip title="Voltar a 100% (Ctrl 0)">
-                <Button size="small" aria-label="Zoom" onClick={() => run((app) => app.reset_zoom())} sx={{ minWidth: 56, color: "text.primary", fontVariantNumeric: "tabular-nums" }}>
+                <Button aria-label="Zoom" onClick={() => run((app) => app.reset_zoom())} style={{ minWidth: 56, fontVariantNumeric: "tabular-nums" }}>
                   {Math.round(ui.zoom * 100)}%
                 </Button>
               </Tooltip>
               <Tooltip title="Mais zoom (Ctrl +)">
-                <IconButton size="small" aria-label="Mais zoom" onClick={() => run((app) => app.zoom_step(true))}>
-                  <AddOutlined fontSize="small" />
-                </IconButton>
+                <IconButton size="small" label="Mais zoom" icon="add" onClick={() => run((app) => app.zoom_step(true))} />
               </Tooltip>
               <Tooltip title="Ver tudo (Shift 1)">
-                <IconButton size="small" aria-label="Ver tudo" onClick={() => run((app) => app.zoom_to_fit())}>
-                  <FitScreenOutlined fontSize="small" />
-                </IconButton>
+                <IconButton size="small" label="Ver tudo" icon="fit_screen" onClick={() => run((app) => app.zoom_to_fit())} />
               </Tooltip>
             </Paper>
             <Paper elevation={0} sx={{ display: "flex", border: 1, borderColor: "divider", borderRadius: 2 }}>
               <Tooltip title="Desfazer (Ctrl Z)">
                 <span>
-                  <IconButton size="small" aria-label="Desfazer" disabled={!ui.canUndo} onClick={() => run((app) => app.undo())}>
-                    <UndoOutlined fontSize="small" />
-                  </IconButton>
+                  <IconButton size="small" label="Desfazer" icon="undo" disabled={!ui.canUndo} onClick={() => run((app) => app.undo())} />
                 </span>
               </Tooltip>
               <Tooltip title="Refazer (Ctrl Shift Z)">
                 <span>
-                  <IconButton size="small" aria-label="Refazer" disabled={!ui.canRedo} onClick={() => run((app) => app.redo())}>
-                    <RedoOutlined fontSize="small" />
-                  </IconButton>
+                  <IconButton size="small" label="Refazer" icon="redo" disabled={!ui.canRedo} onClick={() => run((app) => app.redo())} />
                 </span>
               </Tooltip>
             </Paper>
