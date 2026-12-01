@@ -1,0 +1,106 @@
+import { describe, expect, it } from "vitest";
+import { act, renderHook } from "@testing-library/react";
+import {
+  LOCALES,
+  detectLocale,
+  getLocale,
+  hasKey,
+  messageText,
+  modelSlug,
+  setLocale,
+  showMessage,
+  t,
+  useT,
+} from ".";
+
+describe("the four languages", () => {
+  it("picks the system's language among the four, English otherwise", () => {
+    expect(detectLocale(["pt-PT"])).toBe("pt-BR");
+    expect(detectLocale(["es-MX", "en"])).toBe("es");
+    expect(detectLocale(["zh-TW"])).toBe("zh-CN");
+    expect(detectLocale(["fr-FR", "en-GB"])).toBe("en");
+    expect(detectLocale(["de"])).toBe("en");
+    expect(detectLocale([])).toBe("en");
+  });
+
+  it("remembers the choice and tells the page its language", () => {
+    setLocale("es");
+    expect(getLocale()).toBe("es");
+    expect(localStorage.getItem("qn.idioma")).toBe("es");
+    expect(document.documentElement.lang).toBe("es");
+    // Something that is not one of the four changes nothing.
+    setLocale("fr" as never);
+    expect(getLocale()).toBe("es");
+  });
+
+  it("fills in values and writes numbers the way each language does", () => {
+    setLocale("en");
+    expect(t("errors:model_unknown", { id: "qwen" })).toBe("Unknown model: qwen");
+    setLocale("pt-BR");
+    expect(t("errors:too_many_attempts_seconds", { count: 1500 })).toContain("1.500");
+    setLocale("en");
+    expect(t("errors:too_many_attempts_seconds", { count: 1500 })).toContain("1,500");
+  });
+
+  it("picks the plural form each language has", () => {
+    setLocale("pt-BR");
+    expect(t("errors:too_many_attempts_minutes", { count: 1 })).toContain("1 minuto ");
+    expect(t("errors:too_many_attempts_minutes", { count: 3 })).toContain("3 minutos");
+    setLocale("en");
+    expect(t("errors:too_many_attempts_minutes", { count: 1 })).toContain("1 minute ");
+    expect(t("errors:too_many_attempts_minutes", { count: 3 })).toContain("3 minutes");
+    // Chinese has one form: `_other` serves every count.
+    setLocale("zh-CN");
+    expect(t("errors:too_many_attempts_minutes", { count: 1 })).toContain("1 分钟");
+  });
+
+  it("shows the key itself when no language has the phrase", () => {
+    expect(t("notes:nao_existe")).toBe("notes:nao_existe");
+    expect(hasKey("notes:new_note")).toBe(true);
+    expect(hasKey("notes:nao_existe")).toBe(false);
+  });
+
+  it("re-renders a component when the language changes, without a reload", () => {
+    setLocale("pt-BR");
+    const { result } = renderHook(() => useT());
+    expect(result.current.t("notes:new_note")).toBe("Nova nota");
+    act(() => setLocale("zh-CN"));
+    expect(result.current.locale).toBe("zh-CN");
+    expect(result.current.t("notes:new_note")).toBe("新建笔记");
+  });
+
+  it("has every language listed in the picker", () => {
+    expect(LOCALES).toEqual(["pt-BR", "en", "es", "zh-CN"]);
+  });
+});
+
+describe("messages from Rust", () => {
+  it("turns a code and its values into a sentence in the current language", () => {
+    setLocale("pt-BR");
+    expect(messageText({ code: "wrong_password" })).toBe("Senha incorreta.");
+    expect(messageText({ code: "wrong_password" }, "en")).toBe("Wrong password.");
+  });
+
+  it("puts a wrapped message where the phrase says {{cause}}", () => {
+    const m = { code: "download_failed", cause: { code: "model_checksum" } };
+    expect(messageText(m, "en")).toBe(
+      "The download didn't finish: The model file doesn't match the original. Delete the model and download it again.",
+    );
+  });
+
+  it("still says something for a code this version does not know", () => {
+    const text = messageText({ code: "novo_codigo", params: { detail: "disk full" } }, "en");
+    expect(text).toContain("novo_codigo");
+    expect(text).toContain("disk full");
+  });
+
+  it("leaves a sentence that is already in words as it is", () => {
+    expect(showMessage("Falhou")).toBe("Falhou");
+    expect(showMessage({ code: "vault_locked" }, "es")).toBe("La bóveda está bloqueada.");
+  });
+
+  it("turns a model id into a key", () => {
+    expect(modelSlug("qwen3-1.7b-q8_0")).toBe("qwen3_1_7b_q8_0");
+    expect(hasKey(`ask:model_${modelSlug("qwen3-1.7b-q8_0")}_label`)).toBe(true);
+  });
+});

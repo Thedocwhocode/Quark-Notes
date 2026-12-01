@@ -6,14 +6,16 @@ import { useCallback, useEffect, useState } from "react";
 import { Alert, Button, Dialog, Progress, Switch } from "../ui";
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
+import { getLocale, useT, showMessage } from "../i18n";
 import type { SemanticStatus } from "../lib/types";
 
-export function megabytes(bytes: number): string {
-  return `${Math.round(bytes / 1_000_000).toLocaleString("pt-BR")} MB`;
+export function megabytes(bytes: number, locale: string = getLocale()): string {
+  return `${Math.round(bytes / 1_000_000).toLocaleString(locale)} MB`;
 }
 
 export function SemanticDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const api = useApi();
+  const { t, locale } = useT();
   const [status, setStatus] = useState<SemanticStatus | null>(null);
   // A failed button press stays until a later press works; a failed status
   // read clears as soon as one works.
@@ -33,8 +35,8 @@ export function SemanticDialog({ open, onClose }: { open: boolean; onClose: () =
   useEffect(() => {
     if (!open) return;
     refresh();
-    const t = setInterval(refresh, 1000);
-    return () => clearInterval(t);
+    const timer = setInterval(refresh, 1000);
+    return () => clearInterval(timer);
   }, [open, refresh]);
 
   const act = (p: Promise<void>) =>
@@ -55,18 +57,18 @@ export function SemanticDialog({ open, onClose }: { open: boolean; onClose: () =
       open={open}
       onClose={onClose}
       size="xs"
-      title="Busca por sentido"
+      title={t("semantic:title")}
       actions={
         <>
           {s?.installed && (
             <Button tone="error" onClick={() => act(api.semanticRemove())} disabled={!!downloading}>
-              Apagar o modelo
+              {t("semantic:delete_model")}
             </Button>
           )}
-          <Button onClick={onClose}>Fechar</Button>
+          <Button onClick={onClose}>{t("semantic:close")}</Button>
           {s && !s.installed && (
             <Button variant="filled" onClick={() => act(api.semanticDownload())} disabled={!!downloading}>
-              {downloading ? "Baixando…" : "Baixar modelo"}
+              {downloading ? t("semantic:downloading_button") : t("semantic:download_model")}
             </Button>
           )}
         </>
@@ -74,39 +76,36 @@ export function SemanticDialog({ open, onClose }: { open: boolean; onClose: () =
     >
         <div style={{ display: "flex", flexDirection: "column", gap: 16, paddingTop: 8 }}>
           <p className="qn-text qn-muted" style={{ fontSize: 14 }}>
-            Encontra notas pelo que elas querem dizer: "hipertensão" acha a nota que fala em
-            "pressão alta". O modelo roda neste computador e o que ele gera fica dentro do cofre
-            cifrado. Nada sai daqui.
+            {t("semantic:intro")}
           </p>
           {s && !s.installed && !downloading && (
             <p className="qn-text" style={{ fontSize: 14 }}>
-              Precisa baixar o modelo uma vez ({megabytes(s.download_bytes)}). Cada arquivo é
-              conferido antes de ser usado.
+              {t("semantic:needs_download", { size: megabytes(s.download_bytes, locale) })}
             </p>
           )}
           {downloading && (
             <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
               <p className="qn-text" style={{ fontSize: 14 }}>
-                Baixando: {megabytes(downloading[0])} de {megabytes(downloading[1])}
+                {t("semantic:downloading", { done: megabytes(downloading[0], locale), total: megabytes(downloading[1], locale) })}
               </p>
-              <Progress aria-label="Download do modelo" value={downloading[1] ? downloading[0] / downloading[1] : 0} />
+              <Progress aria-label={t("semantic:download_label")} value={downloading[1] ? downloading[0] / downloading[1] : 0} />
             </div>
           )}
           {s?.installed && (
-            <Switch checked={s.enabled} onChange={(on) => act(api.semanticEnable(on))} label="Usar na barra de busca" />
+            <Switch checked={s.enabled} onChange={(on) => act(api.semanticEnable(on))} label={t("semantic:use_in_search")} />
           )}
-          {s?.loading && <p className="qn-text" style={{ fontSize: 14 }}>Carregando o modelo…</p>}
+          {s?.loading && <p className="qn-text" style={{ fontSize: 14 }}>{t("semantic:loading")}</p>}
           {indexing && (
             <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
               <p className="qn-text" style={{ fontSize: 14 }}>
-                Preparando as notas: {s.indexed} de {s.total}. Dá para continuar usando o app.
+                {t("semantic:indexing", { done: s.indexed, total: s.total })}
               </p>
-              <Progress aria-label="Notas preparadas" value={s.indexed / s.total} />
+              <Progress aria-label={t("semantic:indexing_label")} value={s.indexed / s.total} />
             </div>
           )}
-          {s?.ready && !indexing && <p className="qn-text" style={{ fontSize: 14 }}>Pronto: {s.indexed} notas preparadas.</p>}
+          {s?.ready && !indexing && <p className="qn-text" style={{ fontSize: 14 }}>{t("semantic:ready", { count: s.indexed })}</p>}
           {(actionError ?? statusError ?? s?.error) && (
-            <Alert severity="error">{actionError ?? statusError ?? s?.error}</Alert>
+            <Alert severity="error">{showMessage((actionError ?? statusError ?? s?.error)!, locale)}</Alert>
           )}
         </div>
     </Dialog>

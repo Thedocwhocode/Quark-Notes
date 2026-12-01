@@ -1,0 +1,7 @@
+{
+  "save_failed": "No pude guardar el último cambio ({{error}}). La nota se volvió a cargar.",
+  "text_label": "Texto de la nota",
+  "placeholder": "Empieza a escribir… escribe / para insertar cualquier función",
+  "loading": "Cargando la nota",
+  "preview_down": "Vista previa no disponible: {{error}}"
+}

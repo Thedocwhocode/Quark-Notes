@@ -5,6 +5,7 @@ pub mod ask;
 pub mod backend;
 #[cfg(feature = "microfone")]
 mod mic;
+pub mod msg;
 pub mod semantic;
 pub mod sync;
 pub mod voice;
@@ -13,6 +14,7 @@ use std::sync::Arc;
 
 use ask::AskStatus;
 use backend::{Backend, CanvasElement, CmdResult, FolderDto, Secret};
+use msg::Msg;
 use qn_core::{Contact, KdfParams, NoteContent, NoteSummary, SearchHit, TextEdit};
 use qn_engine_client::{EngineClient, FunctionInfo, Rendered};
 use semantic::SemanticStatus;
@@ -30,7 +32,7 @@ async fn blocking<T: Send + 'static>(
     let backend = Arc::clone(b.inner());
     tauri::async_runtime::spawn_blocking(move || f(&backend))
         .await
-        .map_err(|e| e.to_string())?
+        .map_err(Msg::internal)?
 }
 
 #[tauri::command]
@@ -275,7 +277,7 @@ async fn voice_remove(b: B<'_>, id: String) -> CmdResult<()> {
 #[tauri::command]
 async fn voice_transcribe_audio(b: B<'_>, request: tauri::ipc::Request<'_>) -> CmdResult<String> {
     let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
-        return Err("O áudio precisa chegar como bytes.".into());
+        return Err(Msg::new("audio_not_bytes"));
     };
     let bytes = bytes.clone();
     let extension = request

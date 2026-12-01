@@ -5,11 +5,7 @@ import { Alert, Button, Dialog, IconButton, Segmented, Select, TextField, Toolti
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
 import type { Member, NoteSummary, Role } from "../lib/types";
-
-export const ROLE_LABEL: Record<Role, string> = {
-  editor: "Pode editar",
-  reader: "Só leitura",
-};
+import { useT } from "../i18n";
 
 export function ShareDialog({
   note,
@@ -21,6 +17,11 @@ export function ShareDialog({
   onClose: () => void;
 }) {
   const api = useApi();
+  const { t } = useT();
+  const roleLabel: Record<Role, string> = {
+    editor: t("share:role_editor"),
+    reader: t("share:role_reader"),
+  };
   const [code, setCode] = useState("");
   const [name, setName] = useState("");
   const [role, setRole] = useState<Role>("editor");
@@ -61,9 +62,7 @@ export function ShareDialog({
     setError(null);
     try {
       await api.noteCompact(note.id);
-      setNotice(
-        "Histórico compactado: o servidor guarda agora um só retrato cifrado da nota.",
-      );
+      setNotice(t("share:compacted"));
     } catch (e) {
       setError(errorText(e));
     } finally {
@@ -76,29 +75,28 @@ export function ShareDialog({
       open={!!note}
       onClose={onClose}
       size="sm"
-      title={`Compartilhar “${note?.title || "Sem título"}”`}
+      title={t("share:title", { title: note?.title || t("notes:untitled") })}
       contentStyle={{ gap: 16 }}
       actions={
         <>
-          <Tooltip title="Junta todo o histórico da nota no servidor em um só retrato cifrado. As alterações continuam iguais.">
+          <Tooltip title={t("share:compact_hint")}>
             <span>
               <Button disabled={busy || !online} onClick={compact}>
-                Compactar histórico
+                {t("share:compact")}
               </Button>
             </span>
           </Tooltip>
           <div style={{ flex: 1 }}/>
-          <Button onClick={onClose}>Fechar</Button>
+          <Button onClick={onClose}>{t("share:close")}</Button>
         </>
       }
     >
         <p className="qn-text" style={{ fontSize: 14, color: "var(--md-sys-color-on-surface-variant)" }}>
-          Cole o código de compartilhamento da pessoa (começa com qn1:). A chave
-          da nota segue cifrada para ela; o servidor não consegue abri-la.
+          {t("share:intro")}
         </p>
         {!online && (
           <Alert severity="info">
-            Compartilhar precisa de conexão com o servidor de sincronização.
+            {t("share:offline")}
           </Alert>
         )}
         <form style={{ display: "flex", flexDirection: "column", gap: 8 }}
@@ -117,8 +115,8 @@ export function ShareDialog({
           }}>
           <div style={{ display: "flex", gap: 8 }}>
             <TextField
-              label="Código da pessoa"
-              placeholder="qn1:…"
+              label={t("share:code_label")}
+              placeholder="qn1:…" // i18n-ignore: the code's own prefix
               value={code}
               onValue={setCode}
               disabled={busy || !online}
@@ -129,13 +127,13 @@ export function ShareDialog({
               disabled={busy || !online || !code.trim()}
               style={{ alignSelf: "center" }}
             >
-              Compartilhar
+              {t("share:submit")}
             </Button>
           </div>
           <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
           <TextField
-            label="Nome (só para você)"
-            placeholder="Bia"
+            label={t("share:name_label")}
+            placeholder={t("share:name_placeholder")}
             value={name}
             onValue={setName}
             maxLength={60}
@@ -145,46 +143,46 @@ export function ShareDialog({
           <Segmented<Role>
             value={role}
             onChange={setRole}
-            aria-label="Papel de quem recebe"
-            options={(["editor", "reader"] as Role[]).map((r) => ({ value: r, text: ROLE_LABEL[r], disabled: busy || !online }))}
+            aria-label={t("share:role_aria")}
+            options={(["editor", "reader"] as Role[]).map((r) => ({ value: r, text: roleLabel[r], disabled: busy || !online }))}
           />
           </div>
         </form>
         <div>
           <p className="qn-text" style={{ fontWeight: 650, fontSize: 14 }}>
-            Com acesso
+            {t("share:with_access")}
           </p>
           {members.length === 0 ? (
             <p className="qn-text" style={{ fontSize: 13, color: "var(--md-sys-color-on-surface-variant)", marginTop: 4 }}>
-              Só você.
+              {t("share:only_you")}
             </p>
           ) : (
             <div role="list" className="qn-rows">
               {members.map((m) => (
                 <div role="listitem" className="qn-row" key={m.code}>
                   <div className="qn-row-main">
-                    <span>{m.name || "Sem nome"}</span>
-                    <span className="qn-row-meta">{`Impressão digital ${m.fingerprint}`}</span>
+                    <span>{m.name || t("share:no_name")}</span>
+                    <span className="qn-row-meta">{t("share:fingerprint", { fingerprint: m.fingerprint })}</span>
                   </div>
                   <Select<Role>
                     dense
                     value={m.role}
                     disabled={busy || !online}
-                    aria-label={`Papel de ${m.name || m.fingerprint}`}
-                    options={(["editor", "reader"] as Role[]).map((r) => ({ value: r, label: ROLE_LABEL[r] }))}
+                    aria-label={t("share:member_role_aria", { name: m.name || m.fingerprint })}
+                    options={(["editor", "reader"] as Role[]).map((r) => ({ value: r, label: roleLabel[r] }))}
                     onChange={(r) => note && run(() => api.noteSetRole(note.id, m.code, r))}
                   />
-                  <Tooltip title="Remover e trocar a chave da nota">
+                  <Tooltip title={t("share:remove_hint")}>
                     <span>
                       <IconButton
-                        label="Parar de compartilhar"
+                        label={t("share:unshare")}
                         icon="person_remove"
                         disabled={busy || !online}
                         onClick={() =>
                           note &&
                           run(
                             () => api.noteUnshare(note.id, m.code),
-                            "Pessoa removida. A nota ganhou uma chave nova, entregue só a quem continua com acesso.",
+                            t("share:removed"),
                           )
                         }
                       />
@@ -195,8 +193,7 @@ export function ShareDialog({
             </div>
           )}
           <p className="qn-text" style={{ fontSize: 12, color: "var(--md-sys-color-on-surface-variant)" }}>
-            Ao remover alguém, a nota troca de chave: a pessoa fica com a cópia
-            que já tinha, mas não lê nada escrito depois.
+            {t("share:remove_note")}
           </p>
         </div>
         {notice && <Alert severity="success">{notice}</Alert>}

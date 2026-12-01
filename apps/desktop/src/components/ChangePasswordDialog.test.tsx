@@ -11,7 +11,7 @@ async function setup(changePassword: Api["changePassword"]) {
   const onChanged = vi.fn();
   const api = {
     changePassword,
-    passwordCheck: (pw: string) => Promise.resolve(pw.length >= 12 ? { score: 4, ok: true, message: null } : { score: 0, ok: false, message: "curta" }),
+    passwordCheck: (pw: string) => Promise.resolve(pw.length >= 12 ? { score: 4, ok: true, problem: null, hint: null } : { score: 0, ok: false, problem: { code: "password_too_short" }, hint: null }),
   } as unknown as Api;
   render(
     <ApiContext.Provider value={api}>
@@ -49,7 +49,7 @@ describe("change password", () => {
     let calls = 0;
     const api = {
       changePassword,
-      passwordCheck: () => (++calls === 1 ? Promise.reject(new Error("ipc")) : Promise.resolve({ score: 4, ok: true, message: null })),
+      passwordCheck: () => (++calls === 1 ? Promise.reject(new Error("ipc")) : Promise.resolve({ score: 4, ok: true, problem: null, hint: null })),
     } as unknown as Api;
     render(
       <ApiContext.Provider value={api}>

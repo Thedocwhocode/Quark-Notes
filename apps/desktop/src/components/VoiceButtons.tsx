@@ -8,6 +8,7 @@ import type { EditorView } from "@codemirror/view";
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
 import { insertDictation } from "../editor/commands";
+import { useT, showMessage, type AppMessage } from "../i18n";
 
 /** What the file picker offers; Rust decides what it can actually read. */
 export const AUDIO_ACCEPT = ".wav,.mp3,.m4a,.aac,.ogg,.oga,.flac,audio/*";
@@ -31,9 +32,10 @@ export function VoiceButtons({
   onSetup: () => void;
 }) {
   const api = useApi();
+  const { t, locale } = useT();
   const [recording, setRecording] = useState(false);
   const [busy, setBusy] = useState<null | "starting" | "stopping" | "transcribing">(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | AppMessage | null>(null);
   const file = useRef<HTMLInputElement>(null);
   const recordingRef = useRef(false);
   recordingRef.current = recording;
@@ -48,10 +50,10 @@ export function VoiceButtons({
       if (!text.trim()) return;
       const view = getView();
       if (!view || disabledRef.current || !insertDictation(view, text, block)) {
-        setError("A nota não está aberta para edição, então o texto ditado não entrou.");
+        setError(t("voice:not_editable"));
       }
     },
-    [getView],
+    [getView, t],
   );
 
   useEffect(() => {
@@ -133,7 +135,7 @@ export function VoiceButtons({
     if (file.current) file.current.value = "";
     if (!f) return;
     if (f.size > MAX_AUDIO_BYTES) {
-      setError("Esse arquivo é grande demais. O limite é de 500 MB, cerca de uma hora de áudio.");
+      setError(t("voice:too_large", { size: MAX_AUDIO_BYTES / 1_000_000 }));
       return;
     }
     setBusy("transcribing");
@@ -149,7 +151,7 @@ export function VoiceButtons({
     }
   };
 
-  const micLabel = recording ? "Parar o ditado" : "Ditar com o microfone";
+  const micLabel = recording ? t("voice:stop_dictation") : t("voice:dictate");
   return (
     <div className="qn-row-flex" style={{ gap: 0, flexShrink: 0 }}>
       <Tooltip title={micLabel}>
@@ -167,21 +169,21 @@ export function VoiceButtons({
             icon={busy === "starting" || busy === "stopping" ? undefined : recording ? "stop_fill" : "mic"}
           >
             {busy === "starting" || busy === "stopping" ? (
-              <Progress kind="circular" size={16} aria-label="Aguarde" />
+              <Progress kind="circular" size={16} aria-label={t("voice:wait")} />
             ) : undefined}
           </IconButton>
         </span>
       </Tooltip>
-      <Tooltip title="Transcrever um arquivo de áudio">
+      <Tooltip title={t("voice:transcribe_file")}>
         <span>
           <IconButton
             size="small"
-            label="Transcrever um arquivo de áudio"
+            label={t("voice:transcribe_file")}
             disabled={disabled || recording || !!busy}
             onClick={() => void pick()}
             icon={busy === "transcribing" ? undefined : "audio_file"}
           >
-            {busy === "transcribing" ? <Progress kind="circular" size={16} aria-label="Transcrevendo" /> : undefined}
+            {busy === "transcribing" ? <Progress kind="circular" size={16} aria-label={t("voice:transcribing_label")} /> : undefined}
           </IconButton>
         </span>
       </Tooltip>
@@ -194,11 +196,11 @@ export function VoiceButtons({
         onChange={(e) => void transcribe(e.target.files?.[0])}
       />
       <div role="status" aria-live="polite" className="qn-sr-only">
-        {recording ? "Gravando. Fale e o texto aparece na nota." : busy === "transcribing" ? "Transcrevendo o áudio." : ""}
+        {recording ? t("voice:recording_status") : busy === "transcribing" ? t("voice:transcribing_status") : ""}
       </div>
       <Snackbar open={!!error} autoHideDuration={6000} onClose={() => setError(null)}>
         <Alert severity="error" onClose={() => setError(null)} variant="filled">
-          {error}
+          {error && showMessage(error, locale)}
         </Alert>
       </Snackbar>
     </div>

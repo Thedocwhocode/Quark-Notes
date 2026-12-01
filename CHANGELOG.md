@@ -7,6 +7,21 @@ Este arquivo é o índice. O detalhe de cada correção, em linguagem simples e 
 motivo, fica na seção [Bugs e ajustes das versões](README.md#bugs-e-ajustes-das-versões)
 do README.
 
+## [v0.6.0] - 2026-12-01
+
+### Adicionado
+
+- Fase 6 do plano, interface em quatro idiomas (pt-BR, en, es, zh-CN). Módulo próprio `apps/desktop/src/i18n` (`useT`, `t`, `tr`, `fmt`, `setLocale`), sem dependência nova: frases em JSON no formato i18next v4 (`locales/<idioma>/<espaço>.json`), `{{variável}}`, plurais por `Intl.PluralRules`, datas, números e listas por `Intl`. A escolha fica em `localStorage` (`qn.idioma`); sem ela, o idioma do sistema, ou inglês.
+- `LanguageMenu` (botão **Idioma**) na barra lateral e na tela do cofre; trocar re-renderiza a interface sem reiniciar e muda `document.documentElement.lang`.
+- `msg::Msg` no desktop (`code`, `params`, `cause`): erros e avisos do Rust saem como códigos estáveis, e `messageText` os traduz pelo espaço `errors`. Código sem frase vira `errors:unknown` com o detalhe.
+- `scripts/i18n-check.mjs` (`pnpm lint`, roda no `check.sh`): frase solta em JSX ou em atributo, chaves iguais nos quatro idiomas, mesmos `{{…}}`, chave sem uso e código do Rust sem frase.
+
+### Mudado
+
+- `user_error`, `PasswordCheckDto` (`problem`, `hint`), `SyncInfo.error`, os erros de voz, microfone, modelos de sentido e Pergunte às notas passam a ser `Msg` em vez de frases em português. `qn-core::password` devolve a dica como código.
+- Nomes e notas dos modelos de voz e de pergunta vêm das frases pelo id do modelo, com o texto do Rust como reserva.
+- A resposta de "Lembre que …" volta só com o fato (`remembered`); a janela monta a frase.
+
 ## [v0.5.0] - 2026-12-01
 
 ### Adicionado

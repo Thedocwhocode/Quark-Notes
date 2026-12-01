@@ -6,6 +6,7 @@ import { Alert, Button, Chip, Dialog, Switch, Tabs } from "../ui";
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
 import type { Contact, DeviceView } from "../lib/types";
+import { useT } from "../i18n";
 
 export interface TrustDialogProps {
   open: boolean;
@@ -25,6 +26,7 @@ function ContactName({
   disabled: boolean;
   onSave: (name: string) => void;
 }) {
+  const { t } = useT();
   const [value, setValue] = useState(contact.name);
   // Follow a new saved name during render, not in an effect: an effect also runs
   // on mount and could wipe what was typed before it ran.
@@ -39,11 +41,11 @@ function ContactName({
   return (
     <input
       className="qn-inline-input"
-      placeholder="Dar um nome"
+      placeholder={t("trust:name_placeholder")}
       value={value}
       disabled={disabled}
       maxLength={60}
-      aria-label={`Nome de ${contact.fingerprint}`}
+      aria-label={t("trust:name_aria", { fingerprint: contact.fingerprint })}
       onChange={(e) => setValue(e.target.value)}
       onBlur={save}
       onKeyDown={(e) => {
@@ -53,15 +55,6 @@ function ContactName({
   );
 }
 
-function when(ms: number): string {
-  return ms > 0
-    ? new Date(ms).toLocaleString("pt-BR", {
-        dateStyle: "short",
-        timeStyle: "short",
-      })
-    : "nunca";
-}
-
 export function TrustDialog({
   open,
   online,
@@ -69,6 +62,14 @@ export function TrustDialog({
   onClose,
 }: TrustDialogProps) {
   const api = useApi();
+  const { t, fmt } = useT();
+  const when = (ms: number): string =>
+    ms > 0
+      ? fmt.date(ms, {
+          dateStyle: "short",
+          timeStyle: "short",
+        })
+      : t("trust:never");
   const [tab, setTab] = useState<"contacts" | "devices">("contacts");
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [busy, setBusy] = useState(false);
@@ -102,32 +103,29 @@ export function TrustDialog({
       open={open}
       onClose={onClose}
       size="sm"
-      title="Contatos e aparelhos"
+      title={t("trust:title")}
       contentStyle={{ minHeight: 300 }}
       actions={
         <>
           {tab === "devices" && (
             <Button disabled={!online} onClick={refreshDevices}>
-              Atualizar
+              {t("trust:refresh")}
             </Button>
           )}
           <div style={{ flex: 1 }}/>
-          <Button onClick={onClose}>Fechar</Button>
+          <Button onClick={onClose}>{t("trust:close")}</Button>
         </>
       }
     >
-        <Tabs value={tab === "contacts" ? 0 : 1} onChange={(i) => setTab(i === 0 ? "contacts" : "devices")} tabs={["Contatos", "Aparelhos"]} />
+        <Tabs value={tab === "contacts" ? 0 : 1} onChange={(i) => setTab(i === 0 ? "contacts" : "devices")} tabs={[t("trust:tab_contacts"), t("trust:tab_devices")]} />
         {tab === "contacts" ? (
           <>
             <p className="qn-text" style={{ fontSize: 14, color: "var(--md-sys-color-on-surface-variant)" }}>
-              Quem já compartilhou com você ou recebeu algo seu. Compare a
-              impressão digital com a pessoa (em pessoa ou por telefone) e
-              marque como verificada: convites de quem não está verificado
-              aparecem com um aviso.
+              {t("trust:contacts_intro")}
             </p>
             {contacts.length === 0 ? (
               <p className="qn-text" style={{ fontSize: 14, paddingTop: 16, paddingBottom: 16 }}>
-                Nenhum contato ainda.
+                {t("trust:no_contacts")}
               </p>
             ) : (
               <div role="list" className="qn-rows">
@@ -141,14 +139,14 @@ export function TrustDialog({
                       />
                       <div className="qn-row-meta">
                         <span>{c.fingerprint}</span>
-                        {c.verified ? <Chip tone="success" label="Verificada" /> : <Chip label="Não verificada" />}
-                        <span>desde {when(c.first_seen)}</span>
+                        {c.verified ? <Chip tone="success" label={t("trust:verified")} /> : <Chip label={t("trust:unverified")} />}
+                        <span>{t("trust:since", { date: when(c.first_seen) })}</span>
                       </div>
                     </div>
                     <Switch
                       checked={c.verified}
                       disabled={busy}
-                      aria-label={`Verificada: ${c.fingerprint}`}
+                      aria-label={t("trust:verified_aria", { fingerprint: c.fingerprint })}
                       onChange={(on) => act(async () => setContacts(await api.contactVerify(c.code, on)))}
                     />
                   </div>
@@ -159,17 +157,15 @@ export function TrustDialog({
         ) : (
           <>
             <p className="qn-text" style={{ fontSize: 14, color: "var(--md-sys-color-on-surface-variant)" }}>
-              Cada computador ligado à sua conta tem a própria chave. Perdeu um?
-              Revogue aqui: o servidor encerra as sessões dele e recusa novos
-              logins. A revogação é assinada com a chave da sua identidade.
+              {t("trust:devices_intro")}
             </p>
             {!online && (
               <Alert severity="info">
-                Conecte-se ao servidor de sincronização para ver seus aparelhos.
+                {t("trust:devices_offline")}
               </Alert>
             )}
             {online && !devices && (
-              <p className="qn-text" style={{ fontSize: 14, paddingTop: 16, paddingBottom: 16 }}>Carregando…</p>
+              <p className="qn-text" style={{ fontSize: 14, paddingTop: 16, paddingBottom: 16 }}>{t("trust:loading")}</p>
             )}
             {devices && (
               <div role="list" className="qn-rows">
@@ -177,15 +173,15 @@ export function TrustDialog({
                   <div role="listitem" className="qn-row" key={d.id}>
                     <div className="qn-row-main" style={{ opacity: d.revoked ? 0.6 : 1 }}>
                       <code>{d.id.slice(0, 16)}…</code>
-                      <div className="qn-row-meta">{`Ligado em ${when(d.created_at)} · visto ${when(d.last_seen)}`}</div>
+                      <div className="qn-row-meta">{t("trust:device_meta", { created: when(d.created_at), seen: when(d.last_seen) })}</div>
                     </div>
                     {d.this_device ? (
-                      <Chip tone="primary" label="Este computador" />
+                      <Chip tone="primary" label={t("trust:this_device")} />
                     ) : d.revoked ? (
-                      <Chip label="Revogado" />
+                      <Chip label={t("trust:revoked")} />
                     ) : (
                       <Button tone="error" disabled={busy || !online} onClick={() => act(() => api.deviceRevoke(d.id))}>
-                        Revogar
+                        {t("trust:revoke")}
                       </Button>
                     )}
                   </div>

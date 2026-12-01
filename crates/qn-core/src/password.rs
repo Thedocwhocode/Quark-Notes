@@ -81,8 +81,9 @@ pub struct PasswordCheck {
     pub ok: bool,
     /// The first rule it breaks, if any.
     pub problem: Option<WeakPassword>,
-    /// What makes it guessable, in Portuguese, when zxcvbn can tell.
-    pub hint: Option<String>,
+    /// What makes it guessable, as a stable code the window translates
+    /// (e.g. `"keyboard_rows"`), when zxcvbn can tell.
+    pub hint: Option<&'static str>,
 }
 
 /// Grades a candidate password.
@@ -109,10 +110,7 @@ pub fn check_password(password: &str) -> PasswordCheck {
     }
     let entropy = zxcvbn::zxcvbn(password, CONTEXT_WORDS);
     let score = u8::from(entropy.score());
-    let hint = entropy
-        .feedback()
-        .and_then(|f| f.warning())
-        .map(|w| hint_pt(w).to_owned());
+    let hint = entropy.feedback().and_then(|f| f.warning()).map(hint_code);
     let problem = if password.chars().count() < MIN_PASSWORD_CHARS {
         Some(WeakPassword::TooShort)
     } else if password.chars().all(|c| c.is_ascii_digit()) {
@@ -138,29 +136,23 @@ pub(crate) fn require_strong(password: &str) -> Result<()> {
     }
 }
 
-fn hint_pt(w: zxcvbn::feedback::Warning) -> &'static str {
+fn hint_code(w: zxcvbn::feedback::Warning) -> &'static str {
     use zxcvbn::feedback::Warning as W;
     match w {
-        W::StraightRowsOfKeysAreEasyToGuess => {
-            "Sequências do teclado, como qwerty, são fáceis de adivinhar."
-        }
-        W::ShortKeyboardPatternsAreEasyToGuess => {
-            "Padrões curtos do teclado são fáceis de adivinhar."
-        }
-        W::RepeatsLikeAaaAreEasyToGuess => "Repetições como \"aaa\" são fáceis de adivinhar.",
-        W::RepeatsLikeAbcAbcAreOnlySlightlyHarderToGuess => {
-            "Repetir um trecho, como \"abcabc\", quase não ajuda."
-        }
+        W::StraightRowsOfKeysAreEasyToGuess => "keyboard_rows",
+        W::ShortKeyboardPatternsAreEasyToGuess => "keyboard_pattern",
+        W::RepeatsLikeAaaAreEasyToGuess => "repeats",
+        W::RepeatsLikeAbcAbcAreOnlySlightlyHarderToGuess => "repeated_chunk",
         W::ThisIsATop10Password | W::ThisIsATop100Password | W::ThisIsACommonPassword => {
-            "Esta é uma das senhas mais usadas."
+            "common_password"
         }
-        W::ThisIsSimilarToACommonlyUsedPassword => "É parecida com uma senha muito usada.",
-        W::SequencesLikeAbcAreEasyToGuess => "Sequências como abc ou 6543 são fáceis de adivinhar.",
-        W::RecentYearsAreEasyToGuess => "Anos recentes são fáceis de adivinhar.",
-        W::AWordByItselfIsEasyToGuess => "Uma palavra sozinha é fácil de adivinhar.",
-        W::DatesAreOftenEasyToGuess => "Datas são fáceis de adivinhar.",
+        W::ThisIsSimilarToACommonlyUsedPassword => "similar_to_common",
+        W::SequencesLikeAbcAreEasyToGuess => "sequence",
+        W::RecentYearsAreEasyToGuess => "recent_years",
+        W::AWordByItselfIsEasyToGuess => "single_word",
+        W::DatesAreOftenEasyToGuess => "dates",
         W::NamesAndSurnamesByThemselvesAreEasyToGuess | W::CommonNamesAndSurnamesAreEasyToGuess => {
-            "Nomes e sobrenomes são fáceis de adivinhar."
+            "names"
         }
     }
 }
@@ -222,12 +214,9 @@ mod tests {
     }
 
     #[test]
-    fn a_guessable_password_says_why_in_portuguese() {
+    fn a_guessable_password_says_why_with_a_code() {
         let c = check_password("aaaaaaaaaaaa");
         assert!(!c.ok);
-        assert!(
-            c.hint.as_deref().is_some_and(|h| h.contains("Repetições")),
-            "{c:?}"
-        );
+        assert!(c.hint == Some("repeats"), "{c:?}");
     }
 }

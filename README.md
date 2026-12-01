@@ -210,6 +210,17 @@ Um registro curto do que foi corrigido ou ajustado depois de cada versão, para
 quem precisa saber o que mudou sem ler os pull requests. Cada correção tem um
 teste que falha sem ela.
 
+### v0.6.0: o app em quatro idiomas
+
+**Ajustes**
+
+- Fase 6 do plano, primeira parte: a interface inteira existe em português, inglês, espanhol e chinês simplificado. O botão **Idioma**, no alto da barra lateral e na tela do cofre, troca o idioma na hora, sem reiniciar, e o app lembra a escolha. Na primeira abertura ele segue o idioma do sistema, e cai no inglês se o sistema estiver num idioma que ainda não tem.
+- Datas, números e plurais seguem o idioma escolhido ("1 nota", "2 notas"; "1 note", "2 notes").
+- As mensagens que vêm do núcleo em Rust (erros de senha, de sincronização, de modelo, de microfone) agora saem como códigos, e a janela as põe em palavras no idioma da interface. Assim o Rust não precisa conhecer idiomas, e um idioma novo é só um arquivo de frases.
+- As frases ficam em arquivos JSON no formato do i18next (`apps/desktop/src/i18n/locales`), que plataformas de tradução como o Weblate leem sem conversão. O plano pedia a biblioteca `react-i18next`; ficou de fora, porque um módulo pequeno do próprio app faz o mesmo sem dependência nova.
+- Uma checagem na CI (`pnpm lint`) falha se uma frase aparecer na interface sem chave, se um idioma tiver uma chave a menos que os outros ou se o Rust usar um código de mensagem sem frase.
+- Limites conhecidos: o detalhe técnico de alguns erros internos (o texto de uma biblioteca, por exemplo) continua em inglês dentro da frase traduzida. O Weblate e as sugestões do LibreTranslate ficam para a etapa da VPS, no fim do plano. A tradução de notas com o modelo local vem na próxima versão.
+
 ### v0.5.0: o assistente lembra
 
 **Ajustes**

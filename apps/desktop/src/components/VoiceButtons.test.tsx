@@ -76,7 +76,7 @@ describe("voice buttons", () => {
     const { push } = setup(true);
     fireEvent.click(await screen.findByShadowRole("button", { name: "Ditar com o microfone" }));
     await screen.findByShadowRole("button", { name: "Parar o ditado" });
-    act(() => push({ kind: "error", message: "A transcrição falhou: sem memória" }));
+    act(() => push({ kind: "error", message: { code: "transcription_failed", params: { detail: "sem memória" } } }));
     await screen.findByShadowText("A transcrição falhou: sem memória");
     await screen.findByShadowRole("button", { name: "Parar o ditado" });
   });

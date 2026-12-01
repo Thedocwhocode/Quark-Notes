@@ -5,27 +5,29 @@ import { Alert, Button, Chip, Dialog, IconButton, TextField, Tooltip } from "../
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
 import type { SyncInfo } from "../lib/types";
+import { t as translate, useT, type I18n, messageText } from "../i18n";
 
 /** The chip tone for each state color of `syncLabel`. */
 export const SYNC_TONE = { default: undefined, success: "success", warning: "warning", info: "primary" } as const;
 
-export function syncLabel(info: SyncInfo | null): {
+/** Pass the `t` of `useT()` from a component, so the label follows a language change. */
+export function syncLabel(info: SyncInfo | null, t: I18n["t"] = translate): {
   text: string;
   color: "default" | "success" | "warning" | "info";
 } {
-  if (!info || !info.enabled) return { text: "Desligada", color: "default" };
+  if (!info || !info.enabled) return { text: t("sync:off"), color: "default" };
   switch (info.state) {
     case "online":
-      return { text: "Sincronizado", color: "success" };
+      return { text: t("sync:online"), color: "success" };
     case "offline":
       return {
         text: info.retry_in_secs
-          ? `Sem conexão (nova tentativa em ${info.retry_in_secs} s)`
-          : "Sem conexão",
+          ? t("sync:offline_retry", { secs: info.retry_in_secs })
+          : t("sync:offline"),
         color: "warning",
       };
     default:
-      return { text: "Conectando…", color: "info" };
+      return { text: t("sync:connecting"), color: "info" };
   }
 }
 
@@ -47,6 +49,7 @@ export function SyncDialog({
   onTrust,
 }: SyncDialogProps) {
   const api = useApi();
+  const { t, tr, locale } = useT();
   const [server, setServer] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -60,7 +63,7 @@ export function SyncDialog({
     }
   }, [open, info?.server]);
 
-  const label = syncLabel(info);
+  const label = syncLabel(info, t);
 
   const run = async (f: () => Promise<SyncInfo>) => {
     setBusy(true);
@@ -89,55 +92,51 @@ export function SyncDialog({
       open={open}
       onClose={onClose}
       size="sm"
-      title="Sincronização e compartilhamento"
+      title={t("sync:title")}
       contentStyle={{ gap: 16 }}
       actions={
         <>
           {info?.enabled && (
             <Button disabled={busy} onClick={() => run(() => api.syncDisable())}>
-              Desligar
+              {t("sync:disable")}
             </Button>
           )}
-          {onTrust && <Button onClick={onTrust}>Contatos e aparelhos</Button>}
+          {onTrust && <Button onClick={onTrust}>{t("sync:trust")}</Button>}
           <div style={{ flex: 1 }}/>
-          <Button onClick={onClose}>Fechar</Button>
+          <Button onClick={onClose}>{t("sync:close")}</Button>
           <Button
             variant="filled"
             disabled={busy || !server.trim() || (info?.enabled && server.trim() === info.server)}
             onClick={() => run(() => api.syncEnable(server.trim()))}
           >
-            {info?.enabled ? "Trocar servidor" : "Ligar sincronização"}
+            {info?.enabled ? t("sync:change_server") : t("sync:enable")}
           </Button>
         </>
       }
     >
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          <p className="qn-text" style={{ fontSize: 14 }}>Estado:</p>
+          <p className="qn-text" style={{ fontSize: 14 }}>{t("sync:state")}</p>
           <Chip tone={SYNC_TONE[label.color]} label={label.text} />
         </div>
         {info?.state === "offline" && info.error && (
-          <Alert severity="warning">{info.error}</Alert>
+          <Alert severity="warning">{messageText(info.error, locale)}</Alert>
         )}
         <p className="qn-text" style={{ fontSize: 14, color: "var(--md-sys-color-on-surface-variant)" }}>
-          O servidor só recebe pacotes que já saem cifrados deste computador:
-          ele não lê suas notas nem os títulos. Sem servidor, tudo continua
-          funcionando offline.
+          {t("sync:intro")}
         </p>
         <TextField
-          label="Endereço do servidor"
-          placeholder="wss://sync.exemplo.com/v1/sync"
+          label={t("sync:server_label")}
+          placeholder={t("sync:server_placeholder")}
           value={server}
           onValue={setServer}
           disabled={busy}
         />
         <div>
           <p className="qn-text" style={{ fontWeight: 650, fontSize: 14, marginBottom: 4 }}>
-            Meu código de compartilhamento
+            {t("sync:my_code")}
           </p>
           <p className="qn-text" style={{ fontSize: 13, color: "var(--md-sys-color-on-surface-variant)", marginBottom: 8 }}>
-            Envie este código a quem vai compartilhar uma nota com você. Confira
-            a impressão digital por um canal confiável (em pessoa ou por
-            telefone).
+            {t("sync:my_code_hint")}
           </p>
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
             <code style={{ flex: 1, fontSize: 12, padding: 8, borderRadius: 8, background: "color-mix(in srgb, var(--md-sys-color-on-surface) 6%, transparent)", overflowWrap: "anywhere" }}
@@ -145,12 +144,12 @@ export function SyncDialog({
               data-testid="share-code">
               {info?.share_code ?? "…"}
             </code>
-            <Tooltip title={copied ? "Copiado" : "Copiar"}>
-              <IconButton onClick={copy} label="Copiar código" icon="content_copy" />
+            <Tooltip title={copied ? t("sync:copied") : t("sync:copy")}>
+              <IconButton onClick={copy} label={t("sync:copy_code")} icon="content_copy" />
             </Tooltip>
           </div>
           <p className="qn-text" style={{ fontSize: 13, marginTop: 8 }}>
-            Impressão digital: <b>{info?.fingerprint ?? "…"}</b>
+            {tr("sync:fingerprint", { fingerprint: <b>{info?.fingerprint ?? "…"}</b> })}
           </p>
         </div>
         {error && <Alert severity="error">{error}</Alert>}

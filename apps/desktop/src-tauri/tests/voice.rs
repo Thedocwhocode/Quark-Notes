@@ -9,6 +9,7 @@ use qn_core::KdfParams;
 use qn_engine_client::EngineClient;
 use qn_voice::{CountingTranscriber, Transcriber};
 use quark_notes_desktop::backend::{Backend, engine_path};
+use quark_notes_desktop::msg::Msg;
 use quark_notes_desktop::voice::{Capture, Microphone, VoiceEvent};
 
 const RATE: u32 = 48_000;
@@ -45,9 +46,9 @@ impl Capture for RecordedCapture {
 }
 
 impl Microphone for RecordedMic {
-    fn open(&self, belt: Sender<Vec<f32>>) -> Result<Box<dyn Capture>, String> {
+    fn open(&self, belt: Sender<Vec<f32>>) -> Result<Box<dyn Capture>, Msg> {
         for block in self.0.chunks(RATE as usize / 100) {
-            belt.send(block.to_vec()).map_err(|e| e.to_string())?;
+            belt.send(block.to_vec()).map_err(Msg::internal)?;
         }
         Ok(Box::new(RecordedCapture(belt)))
     }
@@ -56,8 +57,8 @@ impl Microphone for RecordedMic {
 struct BrokenMic;
 
 impl Microphone for BrokenMic {
-    fn open(&self, _: Sender<Vec<f32>>) -> Result<Box<dyn Capture>, String> {
-        Err("nenhum microfone encontrado".into())
+    fn open(&self, _: Sender<Vec<f32>>) -> Result<Box<dyn Capture>, Msg> {
+        Err(Msg::new("mic_none"))
     }
 }
 
@@ -95,19 +96,11 @@ fn without_a_model_every_action_says_what_to_do() {
     assert_eq!(st.language, "pt");
 
     let err = b.dictation_start().unwrap_err();
-    assert!(err.contains("Baixe um modelo"), "{err}");
+    assert_eq!(err.code, "voice_model_missing", "{err}");
     let err = b.voice_transcribe(wav(&tone(1.0, 16_000), 16_000), Some("wav"));
-    assert!(err.unwrap_err().contains("Baixe um modelo"));
-    assert!(
-        b.voice_choose("small-q5_1")
-            .unwrap_err()
-            .contains("ainda não foi baixado")
-    );
-    assert!(
-        b.voice_choose("gigante")
-            .unwrap_err()
-            .contains("desconhecido")
-    );
+    assert_eq!(err.unwrap_err().code, "voice_model_missing");
+    assert!(b.voice_choose("small-q5_1").unwrap_err().code == "voice_model_not_downloaded");
+    assert!(b.voice_choose("gigante").unwrap_err().code == "voice_model_unknown");
     assert_eq!(
         b.dictation_stop().unwrap(),
         "",
@@ -144,11 +137,11 @@ fn an_audio_file_becomes_text_with_times_and_silence_is_refused() {
     let err = b
         .voice_transcribe(wav(&silence(2.0, 16_000), 16_000), Some("wav"))
         .unwrap_err();
-    assert!(err.contains("Não ouvi fala"), "{err}");
+    assert_eq!(err.code, "audio_no_speech", "{err}");
     let err = b
         .voice_transcribe(b"isto nao e audio".to_vec(), None)
         .unwrap_err();
-    assert!(err.contains("Não consegui ler o áudio"), "{err}");
+    assert_eq!(err.code, "audio_read_failed", "{err}");
 }
 
 #[test]
@@ -170,11 +163,7 @@ fn dictation_sends_each_phrase_as_it_ends_and_stop_returns_the_last() {
     b.dictation_start().unwrap();
     b.dictation_start().unwrap();
     assert!(b.voice_status().unwrap().recording);
-    assert!(
-        b.voice_remove("small-q5_1")
-            .unwrap_err()
-            .contains("Pare o ditado")
-    );
+    assert!(b.voice_remove("small-q5_1").unwrap_err().code == "voice_stop_dictation_first");
 
     let deadline = Instant::now() + Duration::from_secs(10);
     while heard.lock().unwrap().is_empty() {
@@ -204,15 +193,16 @@ fn a_missing_microphone_is_reported_and_nothing_is_left_recording() {
     let tmp = tempfile::tempdir().unwrap();
     let b = backend(tmp.path());
     b.use_transcriber(Arc::new(CountingTranscriber));
-    assert!(
-        b.dictation_start()
-            .unwrap_err()
-            .contains("não tem acesso ao microfone")
-    );
+    assert!(b.dictation_start().unwrap_err().code == "mic_unavailable");
 
     b.set_microphone(Arc::new(BrokenMic));
     let err = b.dictation_start().unwrap_err();
-    assert!(err.contains("nenhum microfone encontrado"), "{err}");
+    assert_eq!(err.code, "mic_open_failed", "{err}");
+    assert_eq!(
+        err.cause.as_deref().map(|c| c.code),
+        Some("mic_none"),
+        "{err}"
+    );
     assert!(!b.voice_status().unwrap().recording);
 }
 

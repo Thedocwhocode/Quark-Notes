@@ -3,7 +3,8 @@ import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { snippet } from "@codemirror/autocomplete";
 import fns from "../test/fixtures/functions.json";
-import { buildCatalog, groupByCategory, PT, snippetDefaultText, toCmSnippet, tokenize, wrapSelection } from "./catalog";
+import ptCatalog from "../i18n/locales/pt-BR/catalog.json";
+import { buildCatalog, catalogId, groupByCategory, hasCopy, snippetDefaultText, toCmSnippet, tokenize, wrapSelection } from "./catalog";
 import type { FunctionInfo } from "./types";
 
 const functions = fns as FunctionInfo[];
@@ -12,8 +13,9 @@ describe("catalog", () => {
   it("has Portuguese copy for every engine function, and no stale entries", () => {
     const names = functions.map((f) => f.name).sort();
     expect(names.length).toBe(88);
-    expect(names.filter((n) => !PT[n])).toEqual([]);
-    expect(Object.keys(PT).filter((n) => !names.includes(n))).toEqual([]);
+    expect(names.filter((n) => !hasCopy(n))).toEqual([]);
+    const described = Object.keys(ptCatalog).filter((k) => k.startsWith("fn_") && k.endsWith("_label")).map((k) => k.slice(3, -6));
+    expect(described.filter((id) => !names.map(catalogId).includes(id))).toEqual([]);
   });
 
   it("groups every function under a known category", () => {

@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import { Alert, Button, IconButton, List, ListItem, TextField } from "../ui";
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
+import { useT } from "../i18n";
 import type { Fact } from "../lib/types";
 
 /** The longest memory, as the vault takes it. */
@@ -13,6 +14,7 @@ export const MAX_FACT_CHARS = 500;
 
 export function MemoryPanel({ onBack }: { onBack: () => void }) {
   const api = useApi();
+  const { t } = useT();
   const [facts, setFacts] = useState<Fact[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
@@ -88,15 +90,13 @@ export function MemoryPanel({ onBack }: { onBack: () => void }) {
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
       <p className="qn-text qn-muted" style={{ fontSize: 14 }}>
-        O que você pediu para o assistente lembrar, como seu nome ou o jeito de responder. Ele segue
-        estas lembranças, mas nunca as usa como fonte: as respostas vêm só das suas notas. Para
-        acrescentar numa conversa, escreva “Lembre que …”.
+        {t("memory:intro")}
       </p>
       <form onSubmit={add}>
         <div style={{ display: "flex", flexDirection: "row", gap: 8, alignItems: "flex-start" }}>
           <TextField
-            label="Nova lembrança"
-            placeholder="Prefiro respostas curtas"
+            label={t("memory:new_label")}
+            placeholder={t("memory:new_placeholder")}
             value={draft}
             onValue={setDraft}
             maxLength={MAX_FACT_CHARS}
@@ -104,44 +104,44 @@ export function MemoryPanel({ onBack }: { onBack: () => void }) {
             style={{ flex: 1 }}
           />
           <Button type="submit" variant="filled" disabled={!draft.trim() || busy}>
-            Lembrar
+            {t("memory:remember")}
           </Button>
         </div>
       </form>
       {facts && facts.length === 0 && (
         <p className="qn-text qn-muted" style={{ fontSize: 14 }}>
-          Nenhuma lembrança ainda.
+          {t("memory:empty")}
         </p>
       )}
       {facts && facts.length > 0 && (
-        <List aria-label="Lembranças">
+        <List aria-label={t("memory:list_label")}>
           {facts.map((f) =>
             editing?.id === f.id ? (
               <form key={f.id} onSubmit={save} style={{ padding: "8px 16px" }}>
                 <div style={{ display: "flex", flexDirection: "row", gap: 8, alignItems: "flex-start" }}>
                   <TextField
                     autoFocus
-                    label="Lembrança"
+                    label={t("memory:item_label")}
                     value={editing.text}
                     onValue={(text) => setEditing({ id: f.id, text })}
                     maxLength={MAX_FACT_CHARS}
                     disabled={busy}
                     style={{ flex: 1 }}
                   />
-                  <Button onClick={() => setEditing(null)}>Cancelar</Button>
+                  <Button onClick={() => setEditing(null)}>{t("memory:cancel")}</Button>
                   <Button type="submit" variant="filled" disabled={!editing.text.trim() || busy}>
-                    Salvar
+                    {t("memory:save")}
                   </Button>
                 </div>
               </form>
             ) : forgetting === f.id ? (
               <ListItem
                 key={f.id}
-                headline={`Esquecer “${f.text}”?`}
-                supporting="Some deste e dos seus outros aparelhos, para sempre."
+                headline={t("memory:forget_confirm", { text: f.text })}
+                supporting={t("memory:forget_hint")}
                 end={
                   <div style={{ display: "flex", gap: 4 }}>
-                    <Button onClick={() => setForgetting(null)}>Cancelar</Button>
+                    <Button onClick={() => setForgetting(null)}>{t("memory:cancel")}</Button>
                     <Button
                       tone="error"
                       variant="filled"
@@ -153,7 +153,7 @@ export function MemoryPanel({ onBack }: { onBack: () => void }) {
                         })
                       }
                     >
-                      Esquecer
+                      {t("memory:forget")}
                     </Button>
                   </div>
                 }
@@ -166,7 +166,7 @@ export function MemoryPanel({ onBack }: { onBack: () => void }) {
                   <div style={{ display: "flex", gap: 0 }}>
                     <IconButton
                       icon="edit"
-                      label={`Editar “${f.text}”`}
+                      label={t("memory:edit_label", { text: f.text })}
                       disabled={busy}
                       onClick={() => {
                         setForgetting(null);
@@ -176,7 +176,7 @@ export function MemoryPanel({ onBack }: { onBack: () => void }) {
                     <IconButton
                       icon="delete"
                       tone="error"
-                      label={`Esquecer “${f.text}”`}
+                      label={t("memory:forget_label", { text: f.text })}
                       disabled={busy}
                       onClick={() => {
                         setEditing(null);
@@ -192,7 +192,7 @@ export function MemoryPanel({ onBack }: { onBack: () => void }) {
       )}
       {error && <Alert severity="error">{error}</Alert>}
       <div>
-        <Button onClick={onBack}>Voltar às perguntas</Button>
+        <Button onClick={onBack}>{t("memory:back")}</Button>
       </div>
     </div>
   );

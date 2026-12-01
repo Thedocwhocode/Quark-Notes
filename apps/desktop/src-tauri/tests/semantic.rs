@@ -98,7 +98,7 @@ fn a_preference_that_cannot_be_saved_is_reported_but_still_applies() {
     b.use_embedder(Arc::new(HashEmbedder::default()));
 
     let err = b.semantic_enable(false).unwrap_err();
-    assert!(err.contains("preferência"), "{err}");
+    assert_eq!(err.code, "semantic_settings_save_failed", "{err}");
     assert!(
         !b.semantic_status().unwrap().enabled,
         "off for this session"

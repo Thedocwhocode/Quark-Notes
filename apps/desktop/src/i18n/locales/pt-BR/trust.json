@@ -1,0 +1,23 @@
+{
+  "name_placeholder": "Dar um nome",
+  "name_aria": "Nome de {{fingerprint}}",
+  "never": "nunca",
+  "title": "Contatos e aparelhos",
+  "refresh": "Atualizar",
+  "close": "Fechar",
+  "tab_contacts": "Contatos",
+  "tab_devices": "Aparelhos",
+  "contacts_intro": "Quem já compartilhou com você ou recebeu algo seu. Compare a impressão digital com a pessoa (em pessoa ou por telefone) e marque como verificada: convites de quem não está verificado aparecem com um aviso.",
+  "no_contacts": "Nenhum contato ainda.",
+  "verified": "Verificada",
+  "unverified": "Não verificada",
+  "since": "desde {{date}}",
+  "verified_aria": "Verificada: {{fingerprint}}",
+  "devices_intro": "Cada computador ligado à sua conta tem a própria chave. Perdeu um? Revogue aqui: o servidor encerra as sessões dele e recusa novos logins. A revogação é assinada com a chave da sua identidade.",
+  "devices_offline": "Conecte-se ao servidor de sincronização para ver seus aparelhos.",
+  "loading": "Carregando…",
+  "device_meta": "Ligado em {{created}} · visto {{seen}}",
+  "this_device": "Este computador",
+  "revoked": "Revogado",
+  "revoke": "Revogar"
+}

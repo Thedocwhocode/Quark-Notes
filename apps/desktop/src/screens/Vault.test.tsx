@@ -17,10 +17,10 @@ const STRONG = "pão de queijo às três da tarde";
 const passwordCheck = (pw: string): Promise<PasswordCheck> =>
   Promise.resolve(
     pw.length < 12
-      ? { score: 0, ok: false, message: "A senha precisa de pelo menos 12 caracteres." }
+      ? { score: 0, ok: false, problem: { code: "password_too_short" }, hint: null }
       : pw.includes("senha")
-        ? { score: 1, ok: false, message: "Essa senha é fácil de adivinhar." }
-        : { score: 4, ok: true, message: null },
+        ? { score: 1, ok: false, problem: { code: "password_guessable" }, hint: null }
+        : { score: 4, ok: true, problem: null, hint: null },
   );
 
 const inputs = (label: string | RegExp) => screen.findAllByShadowLabelText(label, { selector: "input" });
@@ -99,10 +99,10 @@ describe("vault screens", () => {
     const [pw, pw2] = await inputs(/senha/i);
     fireEvent.input(pw, { target: { value: "minha senha forte" } });
     fireEvent.input(pw2, { target: { value: "minha senha forte" } });
-    await screen.findAllByShadowText("Essa senha é fácil de adivinhar.");
+    await screen.findAllByShadowText("Essa senha é fácil de adivinhar. Junte quatro ou mais palavras que não formem uma frase conhecida.");
     expect((screen.getByShadowRole("button", { name: "Criar cofre" }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.input(pw, { target: { value: "curta" } });
-    await screen.findAllByShadowText("A senha precisa de pelo menos 12 caracteres.");
+    await screen.findAllByShadowText("A senha precisa de pelo menos 12 caracteres. Uma frase longa é mais fácil de lembrar.");
     expect(vaultCreate).not.toHaveBeenCalled();
   });
 

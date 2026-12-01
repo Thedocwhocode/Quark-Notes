@@ -267,8 +267,8 @@ fn a_set_aside_model_that_cannot_be_dealt_with_is_reported_and_retried() {
     let st = b.ask_status().unwrap();
     assert!(
         st.error
-            .as_deref()
-            .is_some_and(|e| e.contains("fora do lugar"))
+            .as_ref()
+            .is_some_and(|e| e.code == "model_set_aside_stuck")
     );
     assert!(aside.exists());
     // Once the fault clears, the next read tries again and heals it.
@@ -299,8 +299,8 @@ fn a_folder_that_cannot_be_looked_into_is_not_taken_for_an_empty_one() {
     let st = b.ask_status().unwrap();
     assert!(
         st.error
-            .as_deref()
-            .is_some_and(|e| e.contains("fora do lugar"))
+            .as_ref()
+            .is_some_and(|e| e.code == "model_set_aside_stuck")
     );
     // Once the folder can be read, the next read finds the model set aside
     // and puts it back.
@@ -369,7 +369,7 @@ fn a_model_file_that_does_not_match_its_checksum_is_refused_at_every_start() {
     b.ask_choose("qwen3-1.7b-q8_0").unwrap();
     for _ in 0..2 {
         let e = b.ask_question("cardiologista").unwrap_err();
-        assert!(e.contains("não confere"), "{e}");
+        assert_eq!(e.code, "model_checksum", "{e}");
     }
 }
 
@@ -466,7 +466,8 @@ fn asking_to_remember_keeps_it_without_the_model_and_later_answers_read_it() {
     assert_eq!(fact.text, "Me chamo Luiz e prefiro respostas curtas");
     assert_eq!(
         *heard.lock().unwrap(),
-        "Vou lembrar disso: Me chamo Luiz e prefiro respostas curtas"
+        "Me chamo Luiz e prefiro respostas curtas",
+        "the fact alone: the window adds \"Vou lembrar disso:\" in its language"
     );
     assert_eq!(b.memory_list().unwrap(), vec![fact.clone()]);
 

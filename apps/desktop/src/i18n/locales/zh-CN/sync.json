@@ -1,0 +1,23 @@
+{
+  "off": "已关闭",
+  "online": "已同步",
+  "offline_retry": "无连接（{{secs}} 秒后重试）",
+  "offline": "无连接",
+  "connecting": "正在连接…",
+  "title": "同步与共享",
+  "disable": "关闭",
+  "trust": "联系人和设备",
+  "close": "关闭",
+  "change_server": "更换服务器",
+  "enable": "开启同步",
+  "state": "状态：",
+  "intro": "服务器只接收离开这台电脑前就已加密的数据包：它无法读取你的笔记和标题。没有服务器，一切也能离线使用。",
+  "server_label": "服务器地址",
+  "server_placeholder": "wss://sync.example.com/v1/sync",
+  "my_code": "我的共享码",
+  "my_code_hint": "把这个共享码发给要与你共享笔记的人。请通过可信渠道（当面或电话）核对指纹。",
+  "copied": "已复制",
+  "copy": "复制",
+  "copy_code": "复制共享码",
+  "fingerprint": "指纹：{{fingerprint}}"
+}

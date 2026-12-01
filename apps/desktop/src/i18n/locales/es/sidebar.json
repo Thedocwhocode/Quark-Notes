@@ -1,0 +1,22 @@
+{
+  "lock_vault": "Bloquear la bóveda",
+  "lock": "Bloquear",
+  "tools": "Herramientas",
+  "semantic": "Búsqueda por significado",
+  "ask": "Pregunta a tus notas",
+  "voice": "Voz",
+  "change_password": "Cambiar la contraseña",
+  "search": "Buscar",
+  "search_notes": "Buscar notas",
+  "all_notes": "Todas las notas",
+  "folders": "Carpetas",
+  "new_folder": "Nueva carpeta",
+  "no_folders": "Aún no hay carpetas.",
+  "pending_invites_one": "{{count}} invitación pendiente",
+  "pending_invites_other": "{{count}} invitaciones pendientes",
+  "shared_with_me": "Compartidos conmigo",
+  "trash": "Papelera",
+  "new_subfolder": "Nueva subcarpeta",
+  "rename": "Renombrar",
+  "delete_folder": "Eliminar carpeta"
+}

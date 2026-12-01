@@ -1,0 +1,23 @@
+{
+  "name_placeholder": "Add a name",
+  "name_aria": "Name for {{fingerprint}}",
+  "never": "never",
+  "title": "Contacts and devices",
+  "refresh": "Refresh",
+  "close": "Close",
+  "tab_contacts": "Contacts",
+  "tab_devices": "Devices",
+  "contacts_intro": "People who have shared with you or received something from you. Compare the fingerprint with the person (face to face or by phone) and mark them as verified: invites from people who aren’t verified show a warning.",
+  "no_contacts": "No contacts yet.",
+  "verified": "Verified",
+  "unverified": "Not verified",
+  "since": "since {{date}}",
+  "verified_aria": "Verified: {{fingerprint}}",
+  "devices_intro": "Each computer linked to your account has its own key. Lost one? Revoke it here: the server ends its sessions and refuses new sign-ins. The revocation is signed with your identity key.",
+  "devices_offline": "Connect to the sync server to see your devices.",
+  "loading": "Loading…",
+  "device_meta": "Linked {{created}} · last seen {{seen}}",
+  "this_device": "This computer",
+  "revoked": "Revoked",
+  "revoke": "Revoke"
+}

@@ -1,0 +1,16 @@
+{
+  "title": "Compartidos contigo",
+  "check_fingerprint": "Antes de aceptar, confirma con la persona que la huella digital es la suya.",
+  "none": "No hay invitaciones pendientes.",
+  "untitled": "Sin título",
+  "canvas_title": "{{title}} (tablero)",
+  "from": "De: {{name}} · huella digital {{fingerprint}}",
+  "unnamed": "persona sin nombre",
+  "reader": "Lector",
+  "editor": "Editor",
+  "verified": "Persona verificada",
+  "known": "Ya conocida",
+  "new_person": "Persona nueva: confirma la huella digital",
+  "decline": "Rechazar",
+  "accept": "Aceptar"
+}

@@ -1,0 +1,7 @@
+{
+  "save_failed": "Não consegui salvar a última alteração ({{error}}). A nota foi recarregada.",
+  "text_label": "Texto da nota",
+  "placeholder": "Comece a escrever… digite / para inserir qualquer função",
+  "loading": "Carregando a nota",
+  "preview_down": "Visualização indisponível: {{error}}"
+}

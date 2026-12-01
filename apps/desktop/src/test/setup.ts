@@ -1,8 +1,13 @@
-import { afterEach } from "vitest";
+import { afterEach, beforeEach } from "vitest";
 import { cleanup } from "@testing-library/react";
+import { setLocale } from "../i18n";
 
 // Without vitest globals, Testing Library cannot register its own cleanup.
 afterEach(() => cleanup());
+
+// Tests read the Portuguese phrases; jsdom would otherwise pick English
+// from its navigator. A test that checks another language sets it itself.
+beforeEach(() => setLocale("pt-BR"));
 
 // jsdom lacks a few layout APIs CodeMirror touches while measuring.
 const rect = { x: 0, y: 0, top: 0, left: 0, bottom: 0, right: 0, width: 0, height: 0, toJSON() {} };

@@ -9,6 +9,7 @@ import {
 } from "react";
 import { Alert, Progress, Snackbar } from "../ui";
 import { useApi } from "../lib/context";
+import * as i18n from "../i18n";
 import { errorText } from "../lib/api";
 import { buildCatalog, type CatalogEntry } from "../lib/catalog";
 import type {
@@ -45,6 +46,7 @@ type Dialog =
 
 export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
   const api = useApi();
+  const { t } = i18n.useT();
   const [catalog, setCatalog] = useState<CatalogEntry[]>([]);
   const [folders, setFolders] = useState<Folder[]>([]);
   const [place, setPlace] = useState<Place>({ kind: "all" });
@@ -142,7 +144,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
           });
         if (e.errors.length > 0)
           setError(
-            `Algumas alterações de outro aparelho não puderam ser lidas: ${e.errors[0]}`,
+            i18n.t("workspace:sync_unreadable", { detail: e.errors[0] }),
           );
       })
       .then(
@@ -187,14 +189,14 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
 
   const title =
     place.kind === "all"
-      ? "Todas as notas"
+      ? t("workspace:all_notes")
       : place.kind === "trash"
-        ? "Lixeira"
+        ? t("workspace:trash")
         : place.kind === "search"
-          ? `Busca: ${place.query}`
+          ? t("workspace:search_title", { query: place.query })
           : place.kind === "root"
-            ? "Sem pasta"
-            : (folders.find((f) => f.id === place.id)?.name ?? "Pasta");
+            ? t("workspace:no_folder")
+            : (folders.find((f) => f.id === place.id)?.name ?? t("workspace:folder"));
 
   const create = async (kind: NoteKind) => {
     try {
@@ -219,9 +221,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
     <>
       {readOnly[n.id] && (
         <Alert style={{ borderRadius: 0 }} severity="info">
-          Somente leitura: esta nota foi compartilhada com você como leitor, ou
-          o dono tirou seu acesso. Você vê a versão que tem, mas não pode
-          alterá-la.
+          {t("workspace:read_only")}
         </Alert>
       )}
       {editorBody(n)}
@@ -233,7 +233,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
 
   const editorBody = (n: NoteSummary) =>
     n.kind === "canvas" ? (
-      <Suspense fallback={<Progress kind="circular" size={24} aria-label="Carregando" style={{ margin: "auto" }} />}>
+      <Suspense fallback={<Progress kind="circular" size={24} aria-label={t("workspace:loading")} style={{ margin: "auto" }} />}>
         <CanvasEditor
           key={n.id}
           noteId={n.id}
@@ -315,13 +315,13 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
           <div style={{ margin: "auto", textAlign: "center", color: "var(--md-sys-color-on-surface-variant)", paddingLeft: 32, paddingRight: 32 }}>
             <p className="qn-text" style={{ fontWeight: 650, marginBottom: 4 }}>
               {place.kind === "trash"
-                ? "Notas na lixeira não podem ser editadas"
-                : "Nenhuma nota aberta"}
+                ? t("workspace:trash_no_edit")
+                : t("workspace:no_note_open")}
             </p>
             <p className="qn-text" style={{ fontSize: 14 }}>
               {place.kind === "trash"
-                ? "Restaure a nota para voltar a editá-la."
-                : "Escolha uma nota ou crie uma nova. Suas notas ficam cifradas neste computador."}
+                ? t("workspace:trash_restore_hint")
+                : t("workspace:empty_hint")}
             </p>
           </div>
         )}
@@ -329,8 +329,8 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
 
       <NameDialog
         open={dialog?.kind === "new-folder"}
-        title="Nova pasta"
-        confirm="Criar"
+        title={t("workspace:new_folder")}
+        confirm={t("workspace:create")}
         onClose={() => setDialog(null)}
         onSubmit={async (name) => {
           if (dialog?.kind !== "new-folder") return;
@@ -345,9 +345,9 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
       />
       <NameDialog
         open={dialog?.kind === "rename-folder"}
-        title="Renomear pasta"
+        title={t("workspace:rename_folder")}
         initial={dialog?.kind === "rename-folder" ? dialog.folder.name : ""}
-        confirm="Salvar"
+        confirm={t("workspace:save")}
         onClose={() => setDialog(null)}
         onSubmit={async (name) => {
           if (dialog?.kind !== "rename-folder") return;
@@ -362,9 +362,9 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
       />
       <ConfirmDialog
         open={dialog?.kind === "delete-folder"}
-        title="Apagar pasta?"
-        body="As notas e subpastas dela não são apagadas: as notas vão para “Sem pasta” e as subpastas sobem um nível."
-        confirm="Apagar pasta"
+        title={t("workspace:delete_folder_title")}
+        body={t("workspace:delete_folder_body")}
+        confirm={t("workspace:delete_folder")}
         onClose={() => setDialog(null)}
         onConfirm={async () => {
           if (dialog?.kind !== "delete-folder") return;
@@ -382,9 +382,9 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
       />
       <ConfirmDialog
         open={dialog?.kind === "purge"}
-        title="Apagar para sempre?"
-        body="A nota e todo o histórico dela serão apagados deste computador. Isso não pode ser desfeito."
-        confirm="Apagar"
+        title={t("workspace:purge_title")}
+        body={t("workspace:purge_body")}
+        confirm={t("workspace:purge")}
         onClose={() => setDialog(null)}
         onConfirm={async () => {
           if (dialog?.kind !== "purge") return;
@@ -450,7 +450,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         onClose={() => setPasswordOpen(false)}
         onChanged={() => {
           setPasswordOpen(false);
-          setNotice("Senha trocada. As 24 palavras continuam as mesmas.");
+          setNotice(t("workspace:password_changed"));
         }}
       />
       <Snackbar

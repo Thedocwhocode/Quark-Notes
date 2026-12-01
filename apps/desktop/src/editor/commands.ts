@@ -4,7 +4,8 @@
 import { snippet, type Completion, type CompletionContext, type CompletionResult } from "@codemirror/autocomplete";
 import { EditorSelection } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
-import { CATEGORY_LABELS, wrapSelection, type CatalogEntry } from "../lib/catalog";
+import * as i18n from "../i18n";
+import { categoryLabel, wrapSelection, type CatalogEntry } from "../lib/catalog";
 
 /** Inserts a catalog function where the cursor is. */
 export function insertFunction(view: EditorView, entry: CatalogEntry): void {
@@ -94,7 +95,7 @@ export function toggleLinePrefix(view: EditorView, prefix: string): void {
 export function insertTemplate(view: EditorView, template: string, block = false): void {
   const sel = view.state.selection.main;
   const selected = view.state.sliceDoc(sel.from, sel.to);
-  let t = template.replace("$SEL", selected.replace(/[{}]/g, (c) => "\\" + c) || "texto");
+  let t = template.replace("$SEL", selected.replace(/[{}]/g, (c) => "\\" + c) || i18n.t("commands:template_text"));
   let from = sel.from;
   let to = sel.to;
   if (block) {
@@ -154,17 +155,28 @@ export function insertDictation(view: EditorView, text: string, block = false): 
   return true;
 }
 
+/** Snippets for plain Markdown. Their placeholder words are read in the
+ * current language each time a template is used. */
 export const TEMPLATES = {
   link: "[${1:$SEL}](${2:https://})",
   math: "$ ${1:x^2} $",
   mathBlock: "$ ${1:E = mc^2} $",
-  table: "| ${1:Coluna} | ${2:Coluna} |\n|---|---|\n| ${3:valor} | ${4:valor} |",
-  image: "![${1:descrição}](${2:imagem.png})",
-  codeFence: "```${1:linguagem}\n${2:código}\n```",
+  get table() {
+    const column = i18n.t("commands:template_column");
+    const value = i18n.t("commands:template_value");
+    return `| \${1:${column}} | \${2:${column}} |\n|---|---|\n| \${3:${value}} | \${4:${value}} |`;
+  },
+  get image() {
+    return `![\${1:${i18n.t("commands:template_image_alt")}}](\${2:${i18n.t("commands:template_image_file")}})`;
+  },
+  get codeFence() {
+    return `\`\`\`\${1:${i18n.t("commands:template_language")}}\n\${2:${i18n.t("commands:template_code")}}\n\`\`\``;
+  },
   rule: "---",
 };
 
-/** Plain Markdown building blocks, offered next to the engine functions. */
+/** Plain Markdown building blocks, offered next to the engine functions.
+ * `label` and `summaryPt` are read in the current language on each access. */
 export interface BasicBlock {
   id: string;
   label: string;
@@ -172,23 +184,39 @@ export interface BasicBlock {
   run: (view: EditorView) => void;
 }
 
-export const BASIC_SECTION = "Básico";
+/** The name of the section that holds the basic blocks. */
+export function basicSectionLabel(t: (key: string) => string = i18n.t): string {
+  return t("commands:basic_section");
+}
+
+function basic(id: string, key: string, run: (view: EditorView) => void): BasicBlock {
+  return {
+    id,
+    get label() {
+      return i18n.t(`commands:block_${key}`);
+    },
+    get summaryPt() {
+      return i18n.t(`commands:block_${key}_summary`);
+    },
+    run,
+  };
+}
 
 export const BASIC_BLOCKS: BasicBlock[] = [
-  { id: "h1", label: "Título", summaryPt: "Título principal da seção.", run: (v) => toggleLinePrefix(v, "# ") },
-  { id: "h2", label: "Subtítulo", summaryPt: "Título de segundo nível.", run: (v) => toggleLinePrefix(v, "## ") },
-  { id: "h3", label: "Título menor", summaryPt: "Título de terceiro nível.", run: (v) => toggleLinePrefix(v, "### ") },
-  { id: "list", label: "Lista", summaryPt: "Lista com marcadores.", run: (v) => toggleLinePrefix(v, "- ") },
-  { id: "olist", label: "Lista numerada", summaryPt: "Lista com números.", run: (v) => toggleLinePrefix(v, "1. ") },
-  { id: "task", label: "Lista de tarefas", summaryPt: "Itens com caixa de seleção.", run: (v) => toggleLinePrefix(v, "- [ ] ") },
-  { id: "quote", label: "Citação", summaryPt: "Trecho citado, recuado.", run: (v) => toggleLinePrefix(v, "> ") },
-  { id: "table", label: "Tabela", summaryPt: "Tabela de duas colunas para começar.", run: (v) => insertTemplate(v, TEMPLATES.table, true) },
-  { id: "image", label: "Imagem", summaryPt: "Imagem com descrição.", run: (v) => insertTemplate(v, TEMPLATES.image) },
-  { id: "link", label: "Link", summaryPt: "Texto que leva a um endereço.", run: (v) => insertTemplate(v, TEMPLATES.link) },
-  { id: "math", label: "Fórmula na linha", summaryPt: "Fórmula matemática dentro do texto.", run: (v) => insertTemplate(v, TEMPLATES.math) },
-  { id: "mathBlock", label: "Fórmula em destaque", summaryPt: "Fórmula centralizada em linha própria.", run: (v) => insertTemplate(v, TEMPLATES.mathBlock, true) },
-  { id: "code", label: "Bloco de código", summaryPt: "Código com destaque de linguagem.", run: (v) => insertTemplate(v, TEMPLATES.codeFence, true) },
-  { id: "rule", label: "Linha divisória", summaryPt: "Separa partes do texto.", run: (v) => insertTemplate(v, TEMPLATES.rule, true) },
+  basic("h1", "h1", (v) => toggleLinePrefix(v, "# ")),
+  basic("h2", "h2", (v) => toggleLinePrefix(v, "## ")),
+  basic("h3", "h3", (v) => toggleLinePrefix(v, "### ")),
+  basic("list", "list", (v) => toggleLinePrefix(v, "- ")),
+  basic("olist", "olist", (v) => toggleLinePrefix(v, "1. ")),
+  basic("task", "task", (v) => toggleLinePrefix(v, "- [ ] ")),
+  basic("quote", "quote", (v) => toggleLinePrefix(v, "> ")),
+  basic("table", "table", (v) => insertTemplate(v, TEMPLATES.table, true)),
+  basic("image", "image", (v) => insertTemplate(v, TEMPLATES.image)),
+  basic("link", "link", (v) => insertTemplate(v, TEMPLATES.link)),
+  basic("math", "math", (v) => insertTemplate(v, TEMPLATES.math)),
+  basic("mathBlock", "math_block", (v) => insertTemplate(v, TEMPLATES.mathBlock, true)),
+  basic("code", "code", (v) => insertTemplate(v, TEMPLATES.codeFence, true)),
+  basic("rule", "rule", (v) => insertTemplate(v, TEMPLATES.rule, true)),
 ];
 
 export function basicMatches(block: BasicBlock, query: string): number {
@@ -220,7 +248,7 @@ function toCompletion(entry: CatalogEntry, rank: number): Completion {
     label: entry.label,
     detail: "." + entry.name,
     info: entry.summaryPt,
-    section: CATEGORY_LABELS[entry.category] ?? entry.category,
+    section: categoryLabel(entry.category),
     boost: rank,
     apply: (view, _c, from, to) => {
       view.dispatch({ changes: { from, to, insert: "" } });
@@ -231,7 +259,7 @@ function toCompletion(entry: CatalogEntry, rank: number): Completion {
   };
 }
 
-/** `/` at the start of a word opens the function menu, searchable in Portuguese. */
+/** `/` at the start of a word opens the function menu, searchable in the current language. */
 export function slashSource(getCatalog: () => CatalogEntry[]) {
   return (ctx: CompletionContext): CompletionResult | null => {
     const m = ctx.matchBefore(/(?:^|\s)\/[\p{L}\d]*$/u);
@@ -244,7 +272,7 @@ export function slashSource(getCatalog: () => CatalogEntry[]) {
       .map(([b, s]) => ({
         label: b.label,
         info: b.summaryPt,
-        section: { name: BASIC_SECTION, rank: -1 },
+        section: { name: basicSectionLabel(), rank: -1 },
         boost: s,
         apply: (view: EditorView, _c: Completion, f: number, t: number) => {
           view.dispatch({ changes: { from: f, to: t, insert: "" }, selection: EditorSelection.cursor(f) });

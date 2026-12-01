@@ -5,11 +5,13 @@
 import { useEffect, useState } from "react";
 import { Alert, Button, Dialog } from "../ui";
 import { useApi } from "../lib/context";
+import { useT } from "../i18n";
 import { errorText } from "../lib/api";
 import { NewPasswordField, PasswordField, usePasswordCheck } from "./PasswordFields";
 
 export function ChangePasswordDialog({ open, onClose, onChanged }: { open: boolean; onClose: () => void; onChanged: () => void }) {
   const api = useApi();
+  const { t } = useT();
   const [current, setCurrent] = useState("");
   const [pw, setPw] = useState("");
   const [pw2, setPw2] = useState("");
@@ -48,30 +50,30 @@ export function ChangePasswordDialog({ open, onClose, onChanged }: { open: boole
       open={open}
       onClose={busy ? undefined : onClose}
       size="xs"
-      title="Trocar a senha"
+      title={t("password:change_title")}
       onSubmit={submit}
       actions={
         <>
           <Button onClick={onClose} disabled={busy}>
-            Cancelar
+            {t("ui:cancel")}
           </Button>
           <Button type="submit" variant="filled" disabled={!valid || busy}>
-            {busy ? "Trocando…" : "Trocar senha"}
+            {busy ? t("password:changing") : t("password:change")}
           </Button>
         </>
       }
     >
       <div className="qn-stack">
-        <p className="qn-small qn-muted">Vale só para este aparelho. As 24 palavras continuam as mesmas.</p>
-        <PasswordField label="Senha atual" autoComplete="current-password" autoFocus value={current} onValue={setCurrent} />
-        <NewPasswordField label="Nova senha" value={pw} onChange={setPw} check={check} />
+        <p className="qn-small qn-muted">{t("password:device_only")}</p>
+        <PasswordField label={t("password:current")} autoComplete="current-password" autoFocus value={current} onValue={setCurrent} />
+        <NewPasswordField label={t("password:new_password")} value={pw} onChange={setPw} check={check} />
         <PasswordField
-          label="Repita a nova senha"
+          label={t("password:repeat_new")}
           autoComplete="new-password"
           value={pw2}
           onValue={setPw2}
           error={mismatch}
-          helperText={mismatch ? "As senhas não são iguais." : " "}
+          helperText={mismatch ? t("password:mismatch") : " "}
         />
         {error && <Alert severity="error">{error}</Alert>}
       </div>

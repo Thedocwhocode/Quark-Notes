@@ -84,7 +84,7 @@ describe("voice dialog", () => {
     const voiceChoose = vi.fn().mockResolvedValue(undefined);
     const installed = models.map((m) => ({ ...m, installed: m.id === "small-q5_1" }));
     show(
-      { ...base, models: installed, chosen: "small-q5_1", ready: false, loading: false, error: "Falhou" },
+      { ...base, models: installed, chosen: "small-q5_1", ready: false, loading: false, error: { code: "internal", params: { detail: "Falhou" } } },
       { voiceChoose },
     );
     const row = await screen.findByShadowRole("group", { name: "Equilibrado" });

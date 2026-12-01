@@ -1,0 +1,16 @@
+{
+  "title": "Shared with you",
+  "check_fingerprint": "Before accepting, check with the person that the fingerprint is theirs.",
+  "none": "No pending invitations.",
+  "untitled": "Untitled",
+  "canvas_title": "{{title}} (board)",
+  "from": "From: {{name}} · fingerprint {{fingerprint}}",
+  "unnamed": "unnamed person",
+  "reader": "Viewer",
+  "editor": "Editor",
+  "verified": "Verified person",
+  "known": "Already known",
+  "new_person": "New person: check the fingerprint",
+  "decline": "Decline",
+  "accept": "Accept"
+}

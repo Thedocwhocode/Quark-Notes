@@ -212,6 +212,17 @@ A short record of what was fixed or adjusted after each version, for
 anyone who needs to know what changed without reading the pull requests. Every fix has a
 test that fails without it.
 
+### v0.6.0: the app in four languages
+
+**Changes**
+
+- Phase 6 of the plan, first part: the whole interface now exists in Portuguese, English, Spanish and Simplified Chinese. The **Language** button, at the top of the sidebar and on the vault screen, switches the language at once, without a restart, and the app remembers the choice. On first launch it follows the system language, and falls back to English when the system uses a language it does not have yet.
+- Dates, numbers and plurals follow the chosen language ("1 note", "2 notes").
+- Messages that come from the Rust core (password, sync, model and microphone errors) now leave as codes, and the window puts them into words in the interface language. That way Rust does not need to know any language, and a new language is just a file of phrases.
+- The phrases live in JSON files in the i18next format (`apps/desktop/src/i18n/locales`), which translation platforms such as Weblate read without conversion. The plan asked for the `react-i18next` library; it was left out, because a small module of the app itself does the same without a new dependency.
+- A CI check (`pnpm lint`) fails when a phrase shows in the interface without a key, when a language has one key fewer than the others, or when Rust uses a message code without a phrase.
+- Known limits: the technical detail of some internal errors (a library's text, for example) stays in English inside the translated sentence. Weblate and LibreTranslate suggestions wait for the VPS step at the end of the plan. Note translation with the local model comes in the next version.
+
 ### v0.5.0: the assistant remembers
 
 **Changes**

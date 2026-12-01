@@ -1,0 +1,22 @@
+{
+  "lock_vault": "Trancar o cofre",
+  "lock": "Trancar",
+  "tools": "Ferramentas",
+  "semantic": "Busca por sentido",
+  "ask": "Pergunte às notas",
+  "voice": "Voz",
+  "change_password": "Trocar a senha",
+  "search": "Buscar",
+  "search_notes": "Buscar notas",
+  "all_notes": "Todas as notas",
+  "folders": "Pastas",
+  "new_folder": "Nova pasta",
+  "no_folders": "Nenhuma pasta ainda.",
+  "pending_invites_one": "{{count}} convite pendente",
+  "pending_invites_other": "{{count}} convites pendentes",
+  "shared_with_me": "Compartilhados comigo",
+  "trash": "Lixeira",
+  "new_subfolder": "Nova subpasta",
+  "rename": "Renomear",
+  "delete_folder": "Apagar pasta"
+}

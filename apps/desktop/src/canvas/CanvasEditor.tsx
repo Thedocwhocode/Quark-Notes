@@ -6,6 +6,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import type { CSSProperties, ReactNode } from "react";
 import { Alert, Button, Divider, Icon, IconButton, Progress, Tooltip, useDark } from "../ui";
 import { useApi } from "../lib/context";
+import { useT } from "../i18n";
 import { ShareButton } from "../components/ShareButton";
 import { errorText } from "../lib/api";
 import type { NoteSummary } from "../lib/types";
@@ -16,17 +17,18 @@ import type { CanvasApp, CanvasChange, CanvasState, CanvasStyle, TextEditInfo, T
 
 const diamond = <Icon name="crop_square" size={20} style={{ transform: "rotate(45deg) scale(0.85)" }} />;
 
-export const TOOLS: { tool: Tool; label: string; key: string; icon: ReactNode }[] = [
-  { tool: "hand", label: "Mão", key: "H", icon: <Icon name="pan_tool" size={20} /> },
-  { tool: "select", label: "Seleção", key: "V ou 1", icon: <Icon name="near_me" size={20} style={{ transform: "scaleX(-1)" }} /> },
-  { tool: "rectangle", label: "Retângulo", key: "R ou 2", icon: <Icon name="crop_square" size={20} /> },
-  { tool: "diamond", label: "Losango", key: "D ou 3", icon: diamond },
-  { tool: "ellipse", label: "Elipse", key: "O ou 4", icon: <Icon name="radio_button_unchecked" size={20} /> },
-  { tool: "arrow", label: "Seta", key: "A ou 5", icon: <Icon name="east" size={20} /> },
-  { tool: "line", label: "Linha", key: "L ou 6", icon: <Icon name="horizontal_rule" size={20} /> },
-  { tool: "freedraw", label: "Desenho livre", key: "P ou 7", icon: <Icon name="gesture" size={20} /> },
-  { tool: "text", label: "Texto", key: "T ou 8", icon: <Icon name="text_fields" size={20} /> },
-  { tool: "eraser", label: "Borracha", key: "E ou 0", icon: <Icon name="ink_eraser" size={20} /> },
+/** The tools, with the translation key of their names and their shortcut keys. */
+export const TOOLS: { tool: Tool; name: string; keys: string[]; icon: ReactNode }[] = [
+  { tool: "hand", name: "tool_hand", keys: ["H"], icon: <Icon name="pan_tool" size={20} /> },
+  { tool: "select", name: "tool_select", keys: ["V", "1"], icon: <Icon name="near_me" size={20} style={{ transform: "scaleX(-1)" }} /> },
+  { tool: "rectangle", name: "tool_rectangle", keys: ["R", "2"], icon: <Icon name="crop_square" size={20} /> },
+  { tool: "diamond", name: "tool_diamond", keys: ["D", "3"], icon: diamond },
+  { tool: "ellipse", name: "tool_ellipse", keys: ["O", "4"], icon: <Icon name="radio_button_unchecked" size={20} /> },
+  { tool: "arrow", name: "tool_arrow", keys: ["A", "5"], icon: <Icon name="east" size={20} /> },
+  { tool: "line", name: "tool_line", keys: ["L", "6"], icon: <Icon name="horizontal_rule" size={20} /> },
+  { tool: "freedraw", name: "tool_freedraw", keys: ["P", "7"], icon: <Icon name="gesture" size={20} /> },
+  { tool: "text", name: "tool_text", keys: ["T", "8"], icon: <Icon name="text_fields" size={20} /> },
+  { tool: "eraser", name: "tool_eraser", keys: ["E", "0"], icon: <Icon name="ink_eraser" size={20} /> },
 ];
 
 const DARK_FILTER = "invert(93%) hue-rotate(180deg)";
@@ -39,6 +41,7 @@ const REMOTE_RETRY = 400;
 
 export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, onShare }: { noteId: string; onSummary: (n: NoteSummary) => void; remoteVersion?: number; onShare?: () => void }) {
   const api = useApi();
+  const { t, tr } = useT();
   const dark = useDark();
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -283,9 +286,9 @@ export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, onShare }: 
   }, [text?.id]);
 
   const commitText = () => {
-    const t = textRef.current;
-    if (!text || !t) return;
-    const value = t.value;
+    const box = textRef.current;
+    if (!text || !box) return;
+    const value = box.value;
     setText(null);
     run((app) => app.commit_text(text.id, value));
     wrapRef.current?.focus();
@@ -327,7 +330,7 @@ export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, onShare }: 
     return (
       <div style={{ margin: "auto", maxWidth: 420, padding: 24 }}>
         <Alert severity="error">
-          O quadro não pôde ser aberto ({failed.replace(/\.+$/, "")}). Rode <code>./scripts/build-canvas.sh</code> e abra de novo.
+          {tr("canvas:open_failed", { detail: failed.replace(/\.+$/, ""), script: <code>{"./scripts/build-canvas.sh"}</code> })}
         </Alert>
       </div>
     );
@@ -344,8 +347,8 @@ export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, onShare }: 
         ref={wrapRef}
         tabIndex={0}
         role="application"
-        aria-roledescription="quadro"
-        aria-label="Quadro"
+        aria-roledescription={t("canvas:board_role")}
+        aria-label={t("canvas:board")}
         onKeyDown={onKeyDown}
         onKeyUp={onKeyUp}>
         <canvas
@@ -364,7 +367,7 @@ export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, onShare }: 
         {text && (
           <textarea
             ref={textRef}
-            aria-label="Texto do quadro"
+            aria-label={t("canvas:board_text")}
             spellCheck={false}
             style={textStyle}
             onInput={onTextInput}
@@ -382,7 +385,7 @@ export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, onShare }: 
 
       {!ui && (
         <div style={{ position: "absolute", inset: 0, display: "grid", placeItems: "center" }}>
-          <Progress kind="circular" size={24} aria-label="Carregando o desenho" />
+          <Progress kind="circular" size={24} aria-label={t("canvas:loading")} />
         </div>
       )}
 
@@ -391,35 +394,39 @@ export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, onShare }: 
           <div className="qn-paper" style={{ position: "absolute", top: 12, left: "50%", transform: "translateX(-50%)", display: "flex", alignItems: "center", gap: 2, padding: 4, border: "1px solid var(--md-sys-color-outline-variant)", borderRadius: 20, boxShadow: "0 6px 24px rgba(0,0,0,0.08)" }}
 
             role="toolbar"
-            aria-label="Ferramentas">
-            <Tooltip title={ui.toolLocked ? "Manter ferramenta: ligado (Q)" : "Manter ferramenta após desenhar (Q)"}>
+            aria-label={t("canvas:tools")}>
+            <Tooltip title={t("canvas:with_shortcut", { label: ui.toolLocked ? t("canvas:keep_tool_on") : t("canvas:keep_tool_hint"), keys: "Q" })}>
               <IconButton
                 toggle
                 selected={ui.toolLocked}
                 variant={ui.toolLocked ? "tonal" : "standard"}
-                label="Manter ferramenta"
+                label={t("canvas:keep_tool")}
                 icon={ui.toolLocked ? "lock" : "lock_open"}
                 iconSize={20}
                 onClick={() => run((app) => app.set_tool_locked(!ui.toolLocked))}
               />
             </Tooltip>
             <Divider vertical style={{ height: 20, margin: "0 2px", alignSelf: "center" }} />
-            {TOOLS.map((t) => (
-              <Tooltip key={t.tool} title={`${t.label} (${t.key})`}>
-                <IconButton
-                  toggle
-                  selected={ui.tool === t.tool}
-                  variant={ui.tool === t.tool ? "filled" : "standard"}
-                  label={t.label}
-                  onClick={() => {
-                    run((app) => void app.set_tool(t.tool));
-                    wrapRef.current?.focus();
-                  }}
-                >
-                  {t.icon}
-                </IconButton>
-              </Tooltip>
-            ))}
+            {TOOLS.map((tool) => {
+              const label = t(`canvas:${tool.name}`);
+              const keys = tool.keys.length > 1 ? t("canvas:key_or", { first: tool.keys[0], second: tool.keys[1] }) : tool.keys[0];
+              return (
+                <Tooltip key={tool.tool} title={t("canvas:with_shortcut", { label, keys })}>
+                  <IconButton
+                    toggle
+                    selected={ui.tool === tool.tool}
+                    variant={ui.tool === tool.tool ? "filled" : "standard"}
+                    label={label}
+                    onClick={() => {
+                      run((app) => void app.set_tool(tool.tool));
+                      wrapRef.current?.focus();
+                    }}
+                  >
+                    {tool.icon}
+                  </IconButton>
+                </Tooltip>
+              );
+            })}
           </div>
 
           <div style={{ position: "absolute", top: 68, left: 12 }}>
@@ -435,30 +442,31 @@ export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, onShare }: 
 
           <div style={{ position: "absolute", bottom: 12, left: 12, display: "flex", gap: 8 }}>
             <div className="qn-paper" style={{ display: "flex", alignItems: "center", border: "1px solid var(--md-sys-color-outline-variant)", borderRadius: 16 }}>
-              <Tooltip title="Menos zoom (Ctrl −)">
-                <IconButton size="small" label="Menos zoom" icon="remove" onClick={() => run((app) => app.zoom_step(false))} />
+              <Tooltip title={t("canvas:with_shortcut", { label: t("canvas:zoom_out"), keys: "Ctrl −" })}>
+                <IconButton size="small" label={t("canvas:zoom_out")} icon="remove" onClick={() => run((app) => app.zoom_step(false))} />
               </Tooltip>
-              <Tooltip title="Voltar a 100% (Ctrl 0)">
-                <Button aria-label="Zoom" onClick={() => run((app) => app.reset_zoom())} style={{ minWidth: 56, fontVariantNumeric: "tabular-nums" }}>
+              <Tooltip title={t("canvas:with_shortcut", { label: t("canvas:zoom_reset"), keys: "Ctrl 0" })}>
+                <Button aria-label={t("canvas:zoom")} onClick={() => run((app) => app.reset_zoom())} style={{ minWidth: 56, fontVariantNumeric: "tabular-nums" }}>
                   {Math.round(ui.zoom * 100)}%
                 </Button>
               </Tooltip>
-              <Tooltip title="Mais zoom (Ctrl +)">
-                <IconButton size="small" label="Mais zoom" icon="add" onClick={() => run((app) => app.zoom_step(true))} />
+              <Tooltip title={t("canvas:with_shortcut", { label: t("canvas:zoom_in"), keys: "Ctrl +" })}>
+                <IconButton size="small" label={t("canvas:zoom_in")} icon="add" onClick={() => run((app) => app.zoom_step(true))} />
               </Tooltip>
-              <Tooltip title="Ver tudo (Shift 1)">
-                <IconButton size="small" label="Ver tudo" icon="fit_screen" onClick={() => run((app) => app.zoom_to_fit())} />
+              <Tooltip title={t("canvas:with_shortcut", { label: t("canvas:zoom_fit"), keys: "Shift 1" })}>
+                <IconButton size="small" label={t("canvas:zoom_fit")} icon="fit_screen" onClick={() => run((app) => app.zoom_to_fit())} />
               </Tooltip>
             </div>
             <div className="qn-paper" style={{ display: "flex", border: "1px solid var(--md-sys-color-outline-variant)", borderRadius: 16 }}>
-              <Tooltip title="Desfazer (Ctrl Z)">
+              <Tooltip title={t("canvas:with_shortcut", { label: t("canvas:undo"), keys: "Ctrl Z" })}>
                 <span>
-                  <IconButton size="small" label="Desfazer" icon="undo" disabled={!ui.canUndo} onClick={() => run((app) => app.undo())} />
+                  <IconButton size="small" label={t("canvas:undo")} icon="undo" disabled={!ui.canUndo} onClick={() => run((app) => app.undo())} />
                 </span>
               </Tooltip>
-              <Tooltip title="Refazer (Ctrl Shift Z)">
+              {/* i18n-ignore: keyboard shortcut */}
+              <Tooltip title={t("canvas:with_shortcut", { label: t("canvas:redo"), keys: "Ctrl Shift Z" })}>
                 <span>
-                  <IconButton size="small" label="Refazer" icon="redo" disabled={!ui.canRedo} onClick={() => run((app) => app.redo())} />
+                  <IconButton size="small" label={t("canvas:redo")} icon="redo" disabled={!ui.canRedo} onClick={() => run((app) => app.redo())} />
                 </span>
               </Tooltip>
             </div>
@@ -466,7 +474,7 @@ export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, onShare }: 
 
           {ui.empty && ui.tool === "select" && (
             <p className="qn-text" style={{ position: "absolute", top: "45%", left: 0, right: 0, textAlign: "center", color: "var(--md-sys-color-on-surface-variant)", pointerEvents: "none", fontSize: 15 }}>
-              Escolha uma ferramenta acima ou dê dois cliques para escrever.
+              {t("canvas:empty_hint")}
             </p>
           )}
         </>

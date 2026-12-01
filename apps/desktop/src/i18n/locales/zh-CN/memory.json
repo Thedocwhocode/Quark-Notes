@@ -1,0 +1,17 @@
+{
+  "intro": "你让助手记住的内容，比如你的名字或回答方式。助手会遵循这些记忆，但绝不会把它们当作来源：回答只来自你的笔记。要在对话中添加，请写“Remember that …”。",
+  "new_label": "新记忆",
+  "new_placeholder": "我喜欢简短的回答",
+  "remember": "记住",
+  "empty": "还没有记忆。",
+  "list_label": "记忆",
+  "item_label": "记忆",
+  "cancel": "取消",
+  "save": "保存",
+  "forget_confirm": "忘记“{{text}}”？",
+  "forget_hint": "将从此设备和你的其他设备上永久消失。",
+  "forget": "忘记",
+  "edit_label": "编辑“{{text}}”",
+  "forget_label": "忘记“{{text}}”",
+  "back": "返回提问"
+}

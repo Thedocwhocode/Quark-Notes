@@ -47,6 +47,7 @@ import type { CatalogEntry } from "../lib/catalog";
 import type { Diagnostic, NoteSummary, Rendered } from "../lib/types";
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
+import { useT, type I18n } from "../i18n";
 
 /** Marks transactions that come from the store, so they are not sent back to it. */
 const fromStore = Annotation.define<boolean>();
@@ -74,6 +75,12 @@ const lockable = (ro: boolean) => [
   EditorView.editable.of(!ro),
 ];
 
+/** The editor's own phrases, swapped in place when the language changes. */
+const editorPhrases = (t: I18n["t"]) => [
+  EditorView.contentAttributes.of({ "aria-label": t("editor:text_label") }),
+  placeholder(t("editor:placeholder")),
+];
+
 export function DocEditor({
   noteId,
   catalog,
@@ -85,6 +92,11 @@ export function DocEditor({
   onVoiceSetup,
 }: DocEditorProps) {
   const api = useApi();
+  const i18n = useT();
+  const { t } = i18n;
+  // The editor is built once per note; it reads the current language here.
+  const i18nRef = useRef(i18n);
+  i18nRef.current = i18n;
   const host = useRef<HTMLDivElement>(null);
   const area = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
@@ -97,6 +109,7 @@ export function DocEditor({
   const summaryRef = useRef(onSummary);
   summaryRef.current = onSummary;
   const lock = useRef(new Compartment());
+  const phrases = useRef(new Compartment());
   const readOnlyRef = useRef(readOnly);
   readOnlyRef.current = readOnly;
   // Stable, so children that subscribe to events with it do not resubscribe
@@ -164,7 +177,7 @@ export function DocEditor({
           },
           (e) => {
             setError(
-              `Não consegui salvar a última alteração (${errorText(e)}). A nota foi recarregada.`,
+              i18nRef.current.t("editor:save_failed", { error: errorText(e) }),
             );
             void reload();
           },
@@ -175,16 +188,13 @@ export function DocEditor({
           doc: content.body,
           extensions: [
             lock.current.of(lockable(readOnlyRef.current)),
-            EditorView.contentAttributes.of({ "aria-label": "Texto da nota" }),
+            phrases.current.of(editorPhrases(i18nRef.current.t)),
             history(),
             drawSelection(),
             highlightActiveLine(),
             highlightSelectionMatches(),
             closeBrackets(),
             indentUnit.of("    "),
-            placeholder(
-              "Comece a escrever… digite / para inserir qualquer função",
-            ),
             autocompletion({
               override: [
                 slashSource(() => catalogRef.current),
@@ -334,6 +344,12 @@ export function DocEditor({
     });
   }, [readOnly, loaded]);
 
+  useEffect(() => {
+    viewRef.current?.dispatch({
+      effects: phrases.current.reconfigure(editorPhrases(t)),
+    });
+  }, [t, loaded]);
+
   const jump = useCallback((pos: number) => {
     const view = viewRef.current;
     if (!view) return;
@@ -371,7 +387,7 @@ export function DocEditor({
         ref={area}>
         {!loaded && (
           <div style={{ position: "absolute", inset: 0, display: "grid", placeItems: "center" }}>
-            <Progress kind="circular" size={24} aria-label="Carregando a nota" />
+            <Progress kind="circular" size={24} aria-label={t("editor:loading")} />
           </div>
         )}
         <div
@@ -402,7 +418,7 @@ export function DocEditor({
       {(diagnostics.length > 0 || engineDown) && (
         <div style={{ display: "flex", gap: 8, paddingLeft: 16, paddingRight: 16, paddingTop: 6, paddingBottom: 6, borderTop: "1px solid var(--md-sys-color-outline-variant)", overflowX: "auto" }}>
           {engineDown && (
-            <Chip tone="error" outlined label={`Visualização indisponível: ${engineDown}`} />
+            <Chip tone="error" outlined label={t("editor:preview_down", { error: engineDown })} />
           )}
           {diagnostics.map((d, i) => (
             <Chip

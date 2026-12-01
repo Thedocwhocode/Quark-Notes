@@ -4,7 +4,8 @@ import { screen, within } from "shadow-dom-testing-library";
 import { ApiContext } from "../lib/context";
 import type { Api } from "../lib/api";
 import type { AskAnswer, AskEvent, AskStatus, ChatMessage } from "../lib/types";
-import { AskDialog, NOT_KEPT, turnsOf } from "./AskDialog";
+import { AskDialog, turnsOf } from "./AskDialog";
+import { t } from "../i18n";
 
 const GiB = 1024 ** 3;
 const models = [
@@ -127,7 +128,7 @@ describe("ask dialog", () => {
     fireEvent.click(screen.getByShadowRole("button", { name: "Perguntar" }));
     fireEvent.click(await screen.findByShadowRole("button", { name: "Parar" }));
     expect(askCancel).toHaveBeenCalled();
-    await act(async () => fail("Pergunta cancelada."));
+    await act(async () => fail({ code: "question_cancelled" }));
     await screen.findByShadowRole("button", { name: "Perguntar" });
     expect(screen.queryByShadowRole("alert")).toBeNull();
   });
@@ -443,7 +444,7 @@ describe("ask dialog", () => {
       target: { value: "Lembre que moro em Campinas" },
     });
     fireEvent.click(screen.getByShadowRole("button", { name: "Perguntar" }));
-    expect(await screen.findByShadowText(NOT_KEPT)).toBeTruthy();
+    expect(await screen.findByShadowText(t("ask:not_kept"))).toBeTruthy();
   });
 
   it("keeps marking an answer that was not kept once it joins the thread", async () => {
@@ -455,12 +456,12 @@ describe("ask dialog", () => {
     fireEvent.input(await screen.findByShadowLabelText("Sua pergunta"), { target: { value: "Quando é o retorno?" } });
     fireEvent.click(screen.getByShadowRole("button", { name: "Perguntar" }));
     emit({ tipo: "texto", texto: "Em março." });
-    expect(await screen.findByShadowText(NOT_KEPT)).toBeTruthy();
+    expect(await screen.findByShadowText(t("ask:not_kept"))).toBeTruthy();
     fireEvent.input(screen.getByShadowLabelText("Sua pergunta"), { target: { value: "E o exame?" } });
     fireEvent.click(screen.getByShadowRole("button", { name: "Perguntar" }));
     await waitFor(() => expect(askQuestion).toHaveBeenCalledTimes(2));
     const log = await screen.findByShadowRole("log", { name: "Conversa" });
-    await waitFor(() => expect(within(log).getByShadowText(NOT_KEPT)).toBeTruthy());
+    await waitFor(() => expect(within(log).getByShadowText(t("ask:not_kept"))).toBeTruthy());
     expect(within(log).getByShadowText("Quando é o retorno?")).toBeTruthy();
   });
 

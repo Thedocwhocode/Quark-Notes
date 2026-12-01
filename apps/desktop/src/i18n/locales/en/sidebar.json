@@ -1,0 +1,22 @@
+{
+  "lock_vault": "Lock the vault",
+  "lock": "Lock",
+  "tools": "Tools",
+  "semantic": "Search by meaning",
+  "ask": "Ask your notes",
+  "voice": "Voice",
+  "change_password": "Change password",
+  "search": "Search",
+  "search_notes": "Search notes",
+  "all_notes": "All notes",
+  "folders": "Folders",
+  "new_folder": "New folder",
+  "no_folders": "No folders yet.",
+  "pending_invites_one": "{{count}} pending invitation",
+  "pending_invites_other": "{{count}} pending invitations",
+  "shared_with_me": "Shared with me",
+  "trash": "Trash",
+  "new_subfolder": "New subfolder",
+  "rename": "Rename",
+  "delete_folder": "Delete folder"
+}

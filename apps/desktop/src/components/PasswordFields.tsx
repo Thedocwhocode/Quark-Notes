@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { IconButton, Progress, TextField } from "../ui";
 import { useApi } from "../lib/context";
 import type { PasswordCheck } from "../lib/types";
+import { messageText, useT, type Locale } from "../i18n";
 
 export const MIN_PASSWORD = 12;
 
@@ -26,6 +27,7 @@ export function PasswordField({
   error?: boolean;
   helperText?: string;
 }) {
+  const { t } = useT();
   const [shown, setShown] = useState(false);
   return (
     <TextField
@@ -45,19 +47,23 @@ export function PasswordField({
           selected={shown}
           icon={shown ? "visibility_off" : "visibility"}
           onClick={() => setShown((s) => !s)}
-          label={shown ? "Esconder a senha" : "Mostrar a senha"}
+          label={shown ? t("password:hide") : t("password:show")}
         />
       }
     />
   );
 }
 
-/** What the meter shows while Rust cannot be asked. Never counts as ok. */
+/**
+ * What the meter shows while Rust cannot be asked. Never counts as ok; its
+ * sentence is picked at render time (`password:unavailable`).
+ */
 const UNAVAILABLE: PasswordCheck = {
   score: 0,
   ok: false,
   unavailable: true,
-  message: "Não consegui avaliar a senha agora. Tento de novo em instantes.",
+  problem: null,
+  hint: null,
 };
 const RETRY_MS = 2000;
 
@@ -98,12 +104,19 @@ export function usePasswordCheck(pw: string): PasswordCheck | null {
 }
 
 /** A new password: the box, the meter and the reason it is refused. */
+/** Why Rust refused the password: what makes it guessable first, then the rule. */
+function checkReason(check: PasswordCheck | null, locale: Locale): string | undefined {
+  if (!check?.problem) return undefined;
+  const rule = messageText(check.problem, locale);
+  return check.hint ? `${messageText(check.hint, locale)} ${rule}` : rule;
+}
+
 export function NewPasswordField({
   value,
   onChange,
   check,
-  label = "Senha",
-  help = "Pelo menos 12 caracteres. Uma frase longa, com palavras ao acaso, é o melhor.",
+  label,
+  help,
   autoFocus,
 }: {
   value: string;
@@ -113,14 +126,18 @@ export function NewPasswordField({
   help?: string;
   autoFocus?: boolean;
 }) {
+  const { t, locale } = useT();
+  const shownLabel = label ?? t("password:label");
+  const hint = help ?? t("password:help");
   const refused = !!value && !!check && !check.ok && !check.unavailable;
-  const helperText = !value ? help : check?.message ?? (check?.ok ? "Boa senha." : help);
+  const reason = check?.unavailable ? t("password:unavailable") : checkReason(check, locale);
+  const helperText = !value ? hint : reason ?? (check?.ok ? t("password:good") : hint);
   // Field and meter share one block, so a long reason pushes the meter
   // down instead of running under it.
   return (
     <div className="qn-stack-xs" style={{ gap: 6 }}>
       <PasswordField
-        label={label}
+        label={shownLabel}
         autoComplete="new-password"
         autoFocus={autoFocus}
         value={value}
@@ -130,7 +147,7 @@ export function NewPasswordField({
       />
       {value && check && !check.unavailable && (
         <Progress
-          aria-label="Força da senha"
+          aria-label={t("password:strength")}
           value={(check.score + 1) / 5}
           tone={check.ok ? "success" : check.score >= 2 ? "warning" : "error"}
         />

@@ -13,7 +13,9 @@ use qn_engine_client::{
 };
 use serde::{Deserialize, Serialize};
 
-pub type CmdResult<T> = Result<T, String>;
+pub use crate::msg::Msg;
+
+pub type CmdResult<T> = Result<T, Msg>;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct FolderDto {
@@ -40,7 +42,6 @@ pub struct CanvasElement {
     pub json: String,
 }
 
-/// Turns core errors into sentences for the person using the app.
 /// A password or recovery phrase from the window. Wiped from memory when
 /// dropped, so it does not linger in freed heap after the command returns.
 #[derive(serde::Deserialize, zeroize::Zeroize, zeroize::ZeroizeOnDrop)]
@@ -53,62 +54,47 @@ impl Secret {
     }
 }
 
-pub fn user_error(e: CoreError) -> String {
+/// Turns core errors into codes the window puts into words.
+pub fn user_error(e: CoreError) -> Msg {
     match e {
-        CoreError::WrongPassword => "Senha incorreta.".into(),
-        CoreError::WrongRecoveryPhrase => "Essas palavras não abrem este cofre. Confira a ordem e a grafia.".into(),
-        CoreError::TooManyAttempts { seconds } => format!(
-            "Muitas tentativas erradas. Espere {} e tente de novo.",
-            wait_text(seconds)
-        ),
-        CoreError::WeakPassword(why) => weak_password_text(why).into(),
-        CoreError::NoVault => "Ainda não há um cofre neste computador.".into(),
-        CoreError::VaultExists => "Já existe um cofre neste computador.".into(),
-        CoreError::StaleVault => {
-            "O arquivo do cofre é mais antigo do que um já aberto neste computador. Restaure a cópia mais recente.".into()
+        CoreError::WrongPassword => Msg::new("wrong_password"),
+        CoreError::WrongRecoveryPhrase => Msg::new("wrong_recovery_phrase"),
+        CoreError::TooManyAttempts { seconds } => {
+            if seconds < 60 {
+                Msg::new("too_many_attempts_seconds").with("count", seconds)
+            } else {
+                Msg::new("too_many_attempts_minutes").with("count", seconds.div_ceil(60))
+            }
         }
-        CoreError::NotFound(what) => format!("Não encontrado: {what}"),
-        CoreError::Invalid(why) => format!("Entrada inválida: {why}"),
-        CoreError::ReadOnly(_) => {
-            "Esta nota é somente leitura para você: o dono deu acesso de leitor, ou tirou seu acesso.".into()
-        }
-        other => format!("Erro interno: {other}"),
+        CoreError::WeakPassword(why) => weak_password(why),
+        CoreError::NoVault => Msg::new("no_vault"),
+        CoreError::VaultExists => Msg::new("vault_exists"),
+        CoreError::StaleVault => Msg::new("stale_vault"),
+        CoreError::NotFound(what) => Msg::new("not_found").with("detail", what),
+        CoreError::Invalid(why) => Msg::new("invalid_input").with("detail", why),
+        CoreError::ReadOnly(_) => Msg::new("read_only"),
+        other => Msg::internal(other),
     }
 }
 
-fn wait_text(seconds: u64) -> String {
-    if seconds < 60 {
-        format!("{seconds} s")
-    } else {
-        let min = seconds.div_ceil(60);
-        if min == 1 {
-            "1 minuto".into()
-        } else {
-            format!("{min} minutos")
-        }
-    }
-}
-
-pub fn weak_password_text(why: WeakPassword) -> &'static str {
-    match why {
-        WeakPassword::TooShort => {
-            "A senha precisa de pelo menos 12 caracteres. Uma frase longa é mais fácil de lembrar."
-        }
-        WeakPassword::TooLong => "A senha é longa demais.",
-        WeakPassword::OnlyDigits => "A senha não pode ter só números.",
-        WeakPassword::Guessable => {
-            "Essa senha é fácil de adivinhar. Junte quatro ou mais palavras que não formem uma frase conhecida."
-        }
-    }
+pub fn weak_password(why: WeakPassword) -> Msg {
+    Msg::new(match why {
+        WeakPassword::TooShort => "password_too_short",
+        WeakPassword::TooLong => "password_too_long",
+        WeakPassword::OnlyDigits => "password_only_digits",
+        WeakPassword::Guessable => "password_guessable",
+    })
 }
 
 /// The meter's view of a password: zxcvbn's score, whether it may be
-/// used and, when not, the sentence to show.
+/// used and, when not, why. `hint` says what makes it guessable, when
+/// zxcvbn can tell; the window shows it before `problem`.
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct PasswordCheckDto {
     pub score: u8,
     pub ok: bool,
-    pub message: Option<String>,
+    pub problem: Option<Msg>,
+    pub hint: Option<Msg>,
 }
 
 pub fn password_check(password: &str) -> PasswordCheckDto {
@@ -116,18 +102,38 @@ pub fn password_check(password: &str) -> PasswordCheckDto {
     PasswordCheckDto {
         score: c.score,
         ok: c.ok,
-        message: c.problem.map(|p| match (p, c.hint) {
-            (WeakPassword::Guessable, Some(hint)) => format!("{hint} {}", weak_password_text(p)),
-            (p, _) => weak_password_text(p).to_owned(),
-        }),
+        hint: match c.problem {
+            Some(WeakPassword::Guessable) => c.hint.map(password_hint),
+            _ => None,
+        },
+        problem: c.problem.map(weak_password),
     }
 }
 
-fn engine_error(e: EngineError) -> String {
-    format!("motor de renderização: {e}")
+fn password_hint(code: &'static str) -> Msg {
+    Msg::new(match code {
+        "keyboard_rows" => "password_hint_keyboard_rows",
+        "keyboard_pattern" => "password_hint_keyboard_pattern",
+        "repeats" => "password_hint_repeats",
+        "repeated_chunk" => "password_hint_repeated_chunk",
+        "common_password" => "password_hint_common_password",
+        "similar_to_common" => "password_hint_similar_to_common",
+        "sequence" => "password_hint_sequence",
+        "recent_years" => "password_hint_recent_years",
+        "single_word" => "password_hint_single_word",
+        "dates" => "password_hint_dates",
+        "names" => "password_hint_names",
+        _ => return Msg::new("password_guessable"),
+    })
 }
 
-const LOCKED: &str = "O cofre está trancado.";
+fn engine_error(e: EngineError) -> Msg {
+    Msg::new("engine").with("detail", e)
+}
+
+pub(crate) fn locked() -> Msg {
+    Msg::new("vault_locked")
+}
 
 /// What an edit returns: the note's summary and the version of the text
 /// the editor now shows.
@@ -181,7 +187,7 @@ impl Backend {
         f: impl FnOnce(&mut Workspace) -> qn_core::Result<T>,
     ) -> CmdResult<T> {
         let mut guard = self.lock_ws();
-        let ws = guard.as_mut().ok_or_else(|| LOCKED.to_string())?;
+        let ws = guard.as_mut().ok_or_else(locked)?;
         f(ws).map_err(user_error)
     }
 
@@ -284,7 +290,7 @@ impl Backend {
         let kind = match kind {
             "doc" => NoteKind::Doc,
             "canvas" => NoteKind::Canvas,
-            other => return Err(format!("Tipo de nota desconhecido: {other}")),
+            other => return Err(Msg::new("unknown_note_kind").with("kind", other)),
         };
         self.change(|ws| ws.create_note(folder_id, kind))
     }

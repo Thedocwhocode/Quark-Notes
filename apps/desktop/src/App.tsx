@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { applyTokens, DarkContext, Progress } from "./ui";
 import type { Api } from "./lib/api";
 import { ApiContext } from "./lib/context";
+import { useT } from "./i18n";
 import type { VaultStatus } from "./lib/types";
 import { CreateVault, LinkDevice, Recover, Unlock } from "./screens/Vault";
 import { WorkspaceScreen } from "./screens/Workspace";
@@ -19,6 +20,7 @@ function usePrefersDark(): boolean {
 }
 
 export function App({ api }: { api: Api }) {
+  const { t } = useT();
   const dark = usePrefersDark();
   const [status, setStatus] = useState<VaultStatus | null>(null);
   const [recovering, setRecovering] = useState(false);
@@ -38,7 +40,7 @@ export function App({ api }: { api: Api }) {
   if (status === null) {
     screen = (
       <div style={{ height: "100%", display: "grid", placeItems: "center" }}>
-        <Progress kind="circular" size={28} aria-label="Carregando" />
+        <Progress kind="circular" size={28} aria-label={t("app:loading")} />
       </div>
     );
   } else if (status === "none") {

@@ -95,7 +95,7 @@ async fn sync_starts_off_and_sharing_needs_it() {
         a.b.share_note(&n.id, &info.share_code, "editor")
             .await
             .unwrap_err();
-    assert!(err.contains("Ative a sincronização"), "{err}");
+    assert_eq!(err.code, "sync_needed_to_share", "{err}");
     assert!(a.b.incoming_shares().unwrap().is_empty());
     assert!(a.b.members(&n.id).unwrap().is_empty());
 }
@@ -237,13 +237,16 @@ async fn linking_explains_what_went_wrong() {
         )
         .await
         .unwrap_err();
-    assert!(err.contains("wss://"), "{err}");
+    assert!(
+        err.code == "invalid_input" && err.param("detail").is_some_and(|d| d.contains("wss://")),
+        "{err}"
+    );
     // A vault that never synced is not on the server.
     let err =
         b.b.link_device(&url, &words, "cavalo correto bateria grampo")
             .await
             .unwrap_err();
-    assert!(err.contains("não conhece"), "{err}");
+    assert_eq!(err.code, "link_phrase_unknown", "{err}");
     assert_eq!(b.b.status(), "none");
 }
 
@@ -258,7 +261,10 @@ async fn switching_servers_and_refusing_open_addresses() {
 
     // Plain ws:// to a public host would send the vault's traffic unprotected.
     let err = a.b.sync_enable("ws://exemplo.com/v1/sync").unwrap_err();
-    assert!(err.contains("wss://"), "{err}");
+    assert!(
+        err.code == "invalid_input" && err.param("detail").is_some_and(|d| d.contains("wss://")),
+        "{err}"
+    );
     assert_eq!(a.state(), "off");
 
     a.b.sync_enable(&one).unwrap();
@@ -290,7 +296,7 @@ async fn switching_servers_and_refusing_open_addresses() {
         b.b.link_device(&two, &words, "cavalo correto bateria grampo")
             .await
             .unwrap_err();
-    assert!(err.contains("já tem um cofre"), "{err}");
+    assert_eq!(err.code, "vault_exists_here", "{err}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -333,7 +339,7 @@ async fn a_reader_sees_but_cannot_edit_and_contacts_can_be_verified() {
     .await;
     assert!(!bia.b.note_writable(&note).unwrap());
     let err = bia.b.set_note_text(&note, "mudei").unwrap_err();
-    assert!(err.contains("somente leitura"), "{err}");
+    assert_eq!(err.code, "read_only", "{err}");
 
     let contacts = bia.b.contacts().unwrap();
     assert_eq!(contacts.len(), 1);

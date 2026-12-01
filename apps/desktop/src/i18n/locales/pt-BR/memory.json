@@ -1,0 +1,17 @@
+{
+  "intro": "O que você pediu para o assistente lembrar, como seu nome ou o jeito de responder. Ele segue estas lembranças, mas nunca as usa como fonte: as respostas vêm só das suas notas. Para acrescentar numa conversa, escreva “Lembre que …”.",
+  "new_label": "Nova lembrança",
+  "new_placeholder": "Prefiro respostas curtas",
+  "remember": "Lembrar",
+  "empty": "Nenhuma lembrança ainda.",
+  "list_label": "Lembranças",
+  "item_label": "Lembrança",
+  "cancel": "Cancelar",
+  "save": "Salvar",
+  "forget_confirm": "Esquecer “{{text}}”?",
+  "forget_hint": "Some deste e dos seus outros aparelhos, para sempre.",
+  "forget": "Esquecer",
+  "edit_label": "Editar “{{text}}”",
+  "forget_label": "Esquecer “{{text}}”",
+  "back": "Voltar às perguntas"
+}

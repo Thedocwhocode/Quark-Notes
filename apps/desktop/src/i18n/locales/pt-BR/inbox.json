@@ -1,0 +1,16 @@
+{
+  "title": "Compartilhados com você",
+  "check_fingerprint": "Antes de aceitar, confira com a pessoa se a impressão digital é a dela.",
+  "none": "Nenhum convite pendente.",
+  "untitled": "Sem título",
+  "canvas_title": "{{title}} (quadro)",
+  "from": "De: {{name}} · impressão digital {{fingerprint}}",
+  "unnamed": "pessoa sem nome",
+  "reader": "Só leitura",
+  "editor": "Pode editar",
+  "verified": "Pessoa verificada",
+  "known": "Já conhecida",
+  "new_person": "Pessoa nova: confira a impressão digital",
+  "decline": "Recusar",
+  "accept": "Aceitar"
+}

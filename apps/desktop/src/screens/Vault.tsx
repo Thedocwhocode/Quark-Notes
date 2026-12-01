@@ -3,8 +3,10 @@
 import { useState, type FormEvent, type ReactNode } from "react";
 import { Alert, Button, Checkbox, Icon, TextField } from "../ui";
 import { useApi } from "../lib/context";
+import { useT } from "../i18n";
 import { errorText } from "../lib/api";
 import { NewPasswordField, PasswordField, usePasswordCheck } from "../components/PasswordFields";
+import { LanguageMenu } from "../components/LanguagePicker";
 
 function Shell({ title, subtitle, children }: { title: string; subtitle: string; children: ReactNode }) {
   return (
@@ -14,7 +16,9 @@ function Shell({ title, subtitle, children }: { title: string; subtitle: string;
           <div style={{ width: 36, height: 36, borderRadius: 16, background: "var(--md-sys-color-primary)", color: "#fff", display: "grid", placeItems: "center" }}>
             <Icon name="lock" />
           </div>
-          <p className="qn-title">Quark Notes</p>
+          {/* i18n-ignore: the product name */}
+          <p className="qn-title" style={{ flex: 1 }}>Quark Notes</p>
+          <LanguageMenu />
         </div>
         <p className="qn-headline" style={{ marginBottom: 4 }}>
           {title}
@@ -30,6 +34,7 @@ function Shell({ title, subtitle, children }: { title: string; subtitle: string;
 
 export function CreateVault({ onDone, onLink }: { onDone: () => void; onLink?: () => void }) {
   const api = useApi();
+  const { t } = useT();
   const [pw, setPw] = useState("");
   const [pw2, setPw2] = useState("");
   const [words, setWords] = useState<string[] | null>(null);
@@ -59,7 +64,7 @@ export function CreateVault({ onDone, onLink }: { onDone: () => void; onLink?: (
 
   if (words) {
     return (
-      <Shell title="Suas 24 palavras" subtitle="É a única forma de recuperar o cofre se você esquecer a senha. Ninguém, nem nós, consegue recuperá-lo por você.">
+      <Shell title={t("vault:words_title")} subtitle={t("vault:words_subtitle")}>
         <div className="qn-words" style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 8, padding: 16, borderRadius: 16, background: "color-mix(in srgb, var(--md-sys-color-on-surface) 6%, transparent)", marginBottom: 16, fontSize: 14 }}
 
           data-testid="recovery-words">
@@ -73,9 +78,9 @@ export function CreateVault({ onDone, onLink }: { onDone: () => void; onLink?: (
           ))}
         </div>
         <Alert style={{ marginBottom: 16 }} severity="warning">
-          Anote em papel e guarde em lugar seguro. Não tire foto nem salve na nuvem.
+          {t("vault:words_warning")}
         </Alert>
-        <Checkbox checked={saved} onChange={setSaved} label="Anotei as 24 palavras" />
+        <Checkbox checked={saved} onChange={setSaved} label={t("vault:words_saved")} />
         <Button
           variant="filled"
           disabled={!saved}
@@ -85,25 +90,25 @@ export function CreateVault({ onDone, onLink }: { onDone: () => void; onLink?: (
             onDone();
           }}
         >
-          Abrir o cofre
+          {t("vault:open_vault")}
         </Button>
       </Shell>
     );
   }
 
   return (
-    <Shell title="Crie seu cofre" subtitle="Suas notas são cifradas neste computador com uma chave derivada desta senha.">
+    <Shell title={t("vault:create_title")} subtitle={t("vault:create_subtitle")}>
       <form onSubmit={submit}>
         <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
           <NewPasswordField autoFocus value={pw} onChange={setPw} check={check} />
-          <PasswordField label="Repita a senha" autoComplete="new-password" value={pw2} onValue={setPw2} error={mismatch} helperText={mismatch ? "As senhas não são iguais." : " "} />
+          <PasswordField label={t("vault:repeat_password")} autoComplete="new-password" value={pw2} onValue={setPw2} error={mismatch} helperText={mismatch ? t("password:mismatch") : " "} />
           {error && <Alert severity="error">{error}</Alert>}
           <Button type="submit" variant="filled" disabled={!valid || busy}>
-            {busy ? "Gerando chaves…" : "Criar cofre"}
+            {busy ? t("vault:creating") : t("vault:create")}
           </Button>
           {onLink && (
             <Button onClick={onLink} style={{ alignSelf: "center" }}>
-              Já uso o Quark Notes em outro aparelho
+              {t("vault:have_device")}
             </Button>
           )}
         </div>
@@ -114,6 +119,7 @@ export function CreateVault({ onDone, onLink }: { onDone: () => void; onLink?: (
 
 export function Unlock({ onDone, onRecover }: { onDone: () => void; onRecover: () => void }) {
   const api = useApi();
+  const { t } = useT();
   const [pw, setPw] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -134,16 +140,16 @@ export function Unlock({ onDone, onRecover }: { onDone: () => void; onRecover: (
   }
 
   return (
-    <Shell title="Bem-vindo de volta" subtitle="Digite a senha para abrir o cofre.">
+    <Shell title={t("vault:unlock_title")} subtitle={t("vault:unlock_subtitle")}>
       <form onSubmit={submit}>
         <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-          <PasswordField label="Senha" autoComplete="current-password" autoFocus value={pw} onValue={setPw} />
+          <PasswordField label={t("password:label")} autoComplete="current-password" autoFocus value={pw} onValue={setPw} />
           {error && <Alert severity="error">{error}</Alert>}
           <Button type="submit" variant="filled" disabled={!pw || busy}>
-            {busy ? "Abrindo…" : "Abrir"}
+            {busy ? t("vault:unlocking") : t("vault:unlock")}
           </Button>
           <Button onClick={onRecover} style={{ alignSelf: "center" }}>
-            Esqueci a senha
+            {t("vault:forgot")}
           </Button>
         </div>
       </form>
@@ -153,6 +159,7 @@ export function Unlock({ onDone, onRecover }: { onDone: () => void; onRecover: (
 
 export function Recover({ onDone, onCancel }: { onDone: () => void; onCancel: () => void }) {
   const api = useApi();
+  const { t } = useT();
   const [phrase, setPhrase] = useState("");
   const [pw, setPw] = useState("");
   const [busy, setBusy] = useState(false);
@@ -177,16 +184,16 @@ export function Recover({ onDone, onCancel }: { onDone: () => void; onCancel: ()
   }
 
   return (
-    <Shell title="Recuperar o cofre" subtitle="Digite as 24 palavras na ordem e escolha uma nova senha.">
+    <Shell title={t("vault:recover_title")} subtitle={t("vault:recover_subtitle")}>
       <form onSubmit={submit}>
         <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-          <TextField label="24 palavras" multiline rows={3} autoFocus mono value={phrase} onValue={setPhrase} helperText={`${count} de 24`} spellCheck={false} autoComplete="off" />
-          <NewPasswordField label="Nova senha" value={pw} onChange={setPw} check={check} />
+          <TextField label={t("vault:words_label")} multiline rows={3} autoFocus mono value={phrase} onValue={setPhrase} helperText={t("vault:words_typed", { n: count })} spellCheck={false} autoComplete="off" />
+          <NewPasswordField label={t("password:new_password")} value={pw} onChange={setPw} check={check} />
           {error && <Alert severity="error">{error}</Alert>}
           <Button type="submit" variant="filled" disabled={count !== 24 || !check?.ok || busy}>
-            {busy ? "Recuperando…" : "Recuperar"}
+            {busy ? t("vault:recovering") : t("vault:recover")}
           </Button>
-          <Button onClick={onCancel}>Voltar</Button>
+          <Button onClick={onCancel}>{t("vault:back")}</Button>
         </div>
       </form>
     </Shell>
@@ -195,6 +202,7 @@ export function Recover({ onDone, onCancel }: { onDone: () => void; onCancel: ()
 
 export function LinkDevice({ onDone, onCancel }: { onDone: () => void; onCancel: () => void }) {
   const api = useApi();
+  const { t } = useT();
   const [server, setServer] = useState("");
   const [phrase, setPhrase] = useState("");
   const [pw, setPw] = useState("");
@@ -222,41 +230,41 @@ export function LinkDevice({ onDone, onCancel }: { onDone: () => void; onCancel:
 
   return (
     <Shell
-      title="Usar um cofre que já existe"
-      subtitle="Traga suas notas de outro aparelho. Lá, a sincronização precisa estar ligada no mesmo servidor."
+      title={t("vault:link_title")}
+      subtitle={t("vault:link_subtitle")}
     >
       <form onSubmit={submit}>
         <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
           <TextField
-            label="Endereço do servidor"
-            placeholder="wss://sync.exemplo.com/v1/sync"
+            label={t("vault:server")}
+            placeholder={t("vault:server_placeholder")}
             autoFocus
             value={server}
             onValue={setServer}
           />
           <TextField
-            label="24 palavras do cofre"
+            label={t("vault:link_words")}
             multiline
             rows={3}
             mono
             value={phrase}
             onValue={setPhrase}
-            helperText={`${count} de 24`}
+            helperText={t("vault:words_typed", { n: count })}
             spellCheck={false}
             autoComplete="off"
           />
           <NewPasswordField
-            label="Senha para este aparelho"
+            label={t("vault:link_password")}
             value={pw}
             onChange={setPw}
             check={check}
-            help="Pelo menos 12 caracteres. Pode ser diferente da do outro aparelho."
+            help={t("vault:link_help")}
           />
           {error && <Alert severity="error">{error}</Alert>}
           <Button type="submit" variant="filled" disabled={!serverOk || count !== 24 || !check?.ok || busy}>
-            {busy ? "Buscando o cofre…" : "Vincular este aparelho"}
+            {busy ? t("vault:linking") : t("vault:link")}
           </Button>
-          <Button onClick={onCancel}>Voltar</Button>
+          <Button onClick={onCancel}>{t("vault:back")}</Button>
         </div>
       </form>
     </Shell>

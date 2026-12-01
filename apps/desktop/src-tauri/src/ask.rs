@@ -22,6 +22,7 @@ use qn_core::{ChatMessage, ChatSource, ChatSummary, Fact, Passage, QueryVector, 
 use serde::{Deserialize, Serialize};
 
 use crate::backend::{Backend, CmdResult, user_error};
+use crate::msg::Msg;
 
 const SETTINGS_FILE: &str = "perguntas.json";
 /// How long the server stays without a question.
@@ -71,7 +72,7 @@ pub struct AskState {
     stop_download: Arc<AtomicBool>,
     asking: Option<Arc<AtomicBool>>,
     last_used: Option<Instant>,
-    error: Option<String>,
+    error: Option<Msg>,
     /// A model set aside by a removal cut short could not be put back (or
     /// its stale copy deleted). Every read of the choice tries again until
     /// it works, so a fault that clears later heals without a restart.
@@ -260,23 +261,21 @@ pub struct AskStatus {
     pub starting: bool,
     pub downloading: Option<(String, u64, u64)>,
     pub asking: bool,
-    pub error: Option<String>,
+    pub error: Option<Msg>,
 }
 
 fn find(id: &str) -> CmdResult<&'static LlmModel> {
-    model::find(id).ok_or_else(|| format!("Modelo desconhecido: {id}"))
+    model::find(id).ok_or_else(|| Msg::new("model_unknown").with("id", id))
 }
 
-fn ask_error(e: AskError) -> String {
+fn ask_error(e: AskError) -> Msg {
     match e {
-        AskError::Cancelled => "Pergunta cancelada.".into(),
-        AskError::NotInstalled => "O modelo ainda não foi baixado.".into(),
-        AskError::Server(m) => format!("O modelo local não respondeu: {m}"),
-        AskError::Llm(m) => format!("O modelo local falhou ao responder: {m}"),
-        AskError::Checksum { .. } => "O arquivo do modelo não confere com o original. \
-            Apague o modelo e baixe de novo."
-            .into(),
-        other => other.to_string(),
+        AskError::Cancelled => Msg::new("question_cancelled"),
+        AskError::NotInstalled => Msg::new("model_not_downloaded"),
+        AskError::Server(m) => Msg::new("model_no_response").with("detail", m),
+        AskError::Llm(m) => Msg::new("model_failed").with("detail", m),
+        AskError::Checksum { .. } => Msg::new("model_checksum"),
+        other => Msg::internal(other),
     }
 }
 
@@ -323,7 +322,9 @@ fn set_aside_path(path: &std::path::Path) -> PathBuf {
 }
 
 /// What the window shows while a model set aside cannot be put back.
-const SET_ASIDE_STUCK: &str = "Um modelo ficou fora do lugar depois de uma remoção interrompida e ainda não voltou; tentarei de novo a cada abertura desta tela";
+fn set_aside_stuck(detail: impl std::fmt::Display) -> Msg {
+    Msg::new("model_set_aside_stuck").with("detail", detail)
+}
 
 /// Undoes a removal cut short: a model set aside whose place is empty goes
 /// back there; one whose place was filled again (downloaded anew) is the
@@ -407,12 +408,12 @@ impl Backend {
             let was_stuck = st.set_aside_stuck;
             st.set_aside_stuck = failed.is_some();
             if let Some(e) = failed {
-                st.error = Some(format!("{SET_ASIDE_STUCK} ({e})"));
+                st.error = Some(set_aside_stuck(e));
             } else if was_stuck
                 && st
                     .error
-                    .as_deref()
-                    .is_some_and(|m| m.starts_with(SET_ASIDE_STUCK))
+                    .as_ref()
+                    .is_some_and(|m| m.code == "model_set_aside_stuck")
             {
                 st.error = None;
             }
@@ -436,14 +437,14 @@ impl Backend {
     fn save_settings_in(&self, st: &mut AskState, s: Settings) -> CmdResult<()> {
         let changed = self.settings_in(st).model != s.model;
         let root = self.models_root();
-        let bytes = serde_json::to_vec(&s).map_err(|e| e.to_string())?;
+        let bytes = serde_json::to_vec(&s).map_err(Msg::internal)?;
         let tmp = root.join(format!("{SETTINGS_FILE}.tmp"));
         std::fs::create_dir_all(&root)
             .and_then(|()| std::fs::write(&tmp, bytes))
             .and_then(|()| std::fs::rename(&tmp, root.join(SETTINGS_FILE)))
             .map_err(|e| {
                 let _ = std::fs::remove_file(&tmp);
-                format!("Não consegui guardar a escolha do modelo: {e}")
+                Msg::new("model_choice_save_failed").with("detail", e)
             })?;
         st.settings = Some(s);
         if changed {
@@ -458,7 +459,7 @@ impl Backend {
     fn open_session(&self) -> CmdResult<u64> {
         let guard = self.lock_ws();
         if guard.is_none() {
-            return Err("O cofre está trancado.".into());
+            return Err(crate::backend::locked());
         }
         Ok(self.ask_state().session)
     }
@@ -515,7 +516,7 @@ impl Backend {
         let stop = {
             let mut st = self.ask_state();
             if st.downloading.is_some() {
-                return Err("Já há um modelo baixando.".into());
+                return Err(Msg::new("model_already_downloading"));
             }
             st.downloading = Some((m.id.to_owned(), 0, m.file.bytes));
             st.error = None;
@@ -544,7 +545,7 @@ impl Backend {
             let error = match result {
                 Ok(()) => b.ask_choose(m.id).err(),
                 Err(AskError::Cancelled) => None,
-                Err(e) => Some(format!("O download não terminou: {}", ask_error(e))),
+                Err(e) => Some(Msg::new("download_failed").because(ask_error(e))),
             };
             let mut st = b.ask_state();
             if error.is_some() {
@@ -571,7 +572,7 @@ impl Backend {
         // holds, so a removal cannot delete the file in between.
         let mut st = self.ask_state();
         if !m.is_installed(&self.llm_dir()) {
-            return Err("Esse modelo ainda não foi baixado.".into());
+            return Err(Msg::new("model_not_downloaded"));
         }
         // A change of model also drops a start of the old one still under
         // way, inside the same step that records the choice.
@@ -610,7 +611,7 @@ impl Backend {
         }
         let path = m.path(&self.llm_dir());
         let aside = set_aside_path(&path);
-        let gone = |e: std::io::Error| format!("Não consegui apagar o modelo: {e}");
+        let gone = |e: std::io::Error| Msg::new("model_delete_failed").with("detail", e);
         // A leftover from a removal cut short goes back first, so this
         // removal starts from the model where it belongs.
         put_back_set_aside(&path).map_err(gone)?;
@@ -624,9 +625,7 @@ impl Backend {
                 // The file could not come back: the choice must not point
                 // at a model that is no longer there.
                 st.settings = Some(Settings { model: None });
-                return Err(format!(
-                    "{e} O modelo ficou fora do lugar; baixe-o de novo."
-                ));
+                return Err(Msg::new("model_left_aside").because(e));
             }
             return Err(e);
         }
@@ -684,7 +683,7 @@ impl Backend {
         session: u64,
         record: bool,
     ) -> CmdResult<Arc<dyn Llm>> {
-        let ended = || "O cofre foi trancado.".to_owned();
+        let ended = || Msg::new("vault_was_locked");
         let generation = loop {
             let mut st = self.ask_state();
             if st.session != session {
@@ -732,7 +731,7 @@ impl Backend {
             return Err(ended());
         }
         if st.generation != generation {
-            return Err("O modelo foi trocado ou o cofre foi trancado.".into());
+            return Err(Msg::new("model_changed_or_locked"));
         }
         st.engine = Some(Arc::clone(&engine));
         st.last_used = Some(Instant::now());
@@ -755,7 +754,7 @@ impl Backend {
         let id = self
             .ask_settings()
             .model
-            .ok_or("Escolha e baixe um modelo antes de perguntar.")?;
+            .ok_or_else(|| Msg::new("model_none_chosen"))?;
         let m = find(&id)?;
         let dir = self.llm_dir();
         if !m.is_installed(&dir) {
@@ -764,14 +763,9 @@ impl Backend {
         // The file first: a damaged model is what the person can fix.
         self.ask_notify(AskEvent::Carregando);
         self.verify_model(m, &dir)?;
-        let exe = llama_server_path()
-            .ok_or("Esta instalação não trouxe o llama-server, que roda o modelo.")?;
+        let exe = llama_server_path().ok_or_else(|| Msg::new("llama_server_missing"))?;
         if !hardware::cpu_supported() {
-            return Err(
-                "Este processador não tem as instruções (AVX2) que o modelo local \
-                usa. Por enquanto, perguntar às notas precisa de um computador mais novo."
-                    .into(),
-            );
+            return Err(Msg::new("cpu_unsupported"));
         }
         let cfg = ServerConfig::new(exe, m.path(&dir), hardware::threads(&hardware::measure()));
         let server = LlamaServer::start_with(
@@ -847,10 +841,10 @@ impl Backend {
     ) -> CmdResult<AskReply> {
         let question = question.trim();
         if question.is_empty() {
-            return Err("Escreva uma pergunta.".into());
+            return Err(Msg::new("question_empty"));
         }
         if question.chars().count() > qn_core::MAX_MESSAGE_CHARS {
-            return Err("A pergunta é longa demais.".into());
+            return Err(Msg::new("question_too_long"));
         }
         let (cancelled, session) = {
             // Admitted under the vault's own lock, which [`Backend::lock`]
@@ -860,11 +854,11 @@ impl Backend {
             // the number of the session after the lock.
             let guard = self.lock_ws();
             if guard.is_none() {
-                return Err("O cofre está trancado.".into());
+                return Err(crate::backend::locked());
             }
             let mut st = self.ask_state();
             if st.asking.is_some() {
-                return Err("Ainda estou respondendo a pergunta anterior.".into());
+                return Err(Msg::new("question_busy"));
             }
             let flag = Arc::new(AtomicBool::new(false));
             st.asking = Some(Arc::clone(&flag));
@@ -884,11 +878,11 @@ impl Backend {
         cancelled: &AtomicBool,
         session: u64,
     ) -> CmdResult<AskReply> {
-        let ended = || "O cofre foi trancado.".to_owned();
+        let ended = || Msg::new("vault_was_locked");
         // The conversation so far and what to remember, read once.
         let (history, facts) = {
             let mut guard = self.lock_ws();
-            let ws = guard.as_mut().ok_or("O cofre está trancado.")?;
+            let ws = guard.as_mut().ok_or_else(crate::backend::locked)?;
             if self.ask_state().session != session {
                 return Err(ended());
             }
@@ -912,14 +906,15 @@ impl Backend {
             // opened after it.
             let fact = {
                 let mut guard = self.lock_ws();
-                let ws = guard.as_mut().ok_or("O cofre está trancado.")?;
+                let ws = guard.as_mut().ok_or_else(crate::backend::locked)?;
                 if self.ask_state().session != session {
                     return Err(ended());
                 }
                 ws.remember(&thing).map_err(user_error)?
             };
             self.poke();
-            let text = format!("Vou lembrar disso: {}", fact.text);
+            // The fact itself: the window adds "Vou lembrar disso:" in its language.
+            let text = fact.text.clone();
             let shown = self.publish(session, AskEvent::Fontes { fontes: Vec::new() })
                 && self.publish(
                     session,
@@ -955,7 +950,7 @@ impl Backend {
         // empty id tells the window this exchange was not kept.
         let conversation = {
             let mut guard = self.lock_ws();
-            let ws = guard.as_mut().ok_or("O cofre está trancado.")?;
+            let ws = guard.as_mut().ok_or_else(crate::backend::locked)?;
             if self.ask_state().session != session {
                 return Err(ended());
             }
@@ -1017,14 +1012,14 @@ impl Backend {
         session: u64,
     ) -> CmdResult<Answer> {
         let keep_going = || !cancelled.load(Ordering::Relaxed);
-        let ended = || "O cofre foi trancado.".to_owned();
+        let ended = || Msg::new("vault_was_locked");
         // The passages first: a locked vault or empty notes answer
         // without waking the model.
         let e = self.embedder();
         let qv = e.as_ref().and_then(|e| e.embed_query(question).ok());
         let passages = {
             let mut guard = self.lock_ws();
-            let ws = guard.as_mut().ok_or("O cofre está trancado.")?;
+            let ws = guard.as_mut().ok_or_else(crate::backend::locked)?;
             // Locked and unlocked again since the question was asked.
             if self.ask_state().session != session {
                 return Err(ended());
@@ -1238,7 +1233,7 @@ mod tests {
 
     #[test]
     fn a_remember_turn_is_left_out_of_the_history() {
-        let mut saved = ChatMessage::assistant("Vou lembrar disso: x");
+        let mut saved = ChatMessage::assistant("x");
         saved.remembered = Some("x".into());
         let turns = turns_of(&[
             ChatMessage::user("lembre que x"),

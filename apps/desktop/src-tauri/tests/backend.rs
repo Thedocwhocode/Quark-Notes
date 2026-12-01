@@ -18,12 +18,8 @@ fn vault_lifecycle_and_user_facing_errors() {
     let tmp = tempfile::tempdir().unwrap();
     let b = backend(tmp.path());
     assert_eq!(b.status(), "none");
-    assert!(b.folders().unwrap_err().contains("trancado"));
-    assert!(
-        b.create("curta")
-            .unwrap_err()
-            .starts_with("A senha precisa de pelo menos 12 caracteres")
-    );
+    assert_eq!(b.folders().unwrap_err().code, "vault_locked");
+    assert_eq!(b.create("curta").unwrap_err().code, "password_too_short");
 
     let words = b.create("pão de queijo às três da tarde").unwrap();
     assert_eq!(words.len(), 24);
@@ -31,7 +27,10 @@ fn vault_lifecycle_and_user_facing_errors() {
 
     b.lock();
     assert_eq!(b.status(), "locked");
-    assert_eq!(b.unlock("errada demais").unwrap_err(), "Senha incorreta.");
+    assert_eq!(
+        b.unlock("errada demais").unwrap_err().code,
+        "wrong_password"
+    );
     b.unlock("pão de queijo às três da tarde").unwrap();
 
     b.lock();
@@ -40,10 +39,11 @@ fn vault_lifecycle_and_user_facing_errors() {
     let mut wrong = words.clone();
     let other = (1..wrong.len()).find(|&i| wrong[i] != wrong[0]).unwrap();
     wrong.swap(0, other);
-    assert!(
+    assert_eq!(
         b.recover(&wrong.join(" "), "cavalo correto bateria grampo")
             .unwrap_err()
-            .contains("não abrem")
+            .code,
+        "wrong_recovery_phrase"
     );
     b.recover(&words.join(" "), "cavalo correto bateria grampo")
         .unwrap();
@@ -159,13 +159,15 @@ fn password_change_asks_for_the_current_one_and_wrong_tries_wait() {
     b.create("pão de queijo às três da tarde").unwrap();
     assert_eq!(
         b.change_password("não é esta", "cavalo correto bateria grampo")
-            .unwrap_err(),
-        "Senha incorreta."
+            .unwrap_err()
+            .code,
+        "wrong_password"
     );
-    assert!(
+    assert_eq!(
         b.change_password("pão de queijo às três da tarde", "qwertyuiop12")
             .unwrap_err()
-            .contains("fácil de adivinhar")
+            .code,
+        "password_guessable"
     );
     b.change_password(
         "pão de queijo às três da tarde",
@@ -174,20 +176,21 @@ fn password_change_asks_for_the_current_one_and_wrong_tries_wait() {
     .unwrap();
     b.lock();
     for _ in 0..qn_core::FREE_ATTEMPTS {
-        assert_eq!(b.unlock("errada demais").unwrap_err(), "Senha incorreta.");
+        assert_eq!(
+            b.unlock("errada demais").unwrap_err().code,
+            "wrong_password"
+        );
     }
     let wait = b.unlock("cavalo correto bateria grampo").unwrap_err();
-    assert!(
-        wait.starts_with("Muitas tentativas erradas. Espere"),
-        "{wait}"
-    );
+    assert!(wait.code.starts_with("too_many_attempts_"), "{wait}");
+    assert!(wait.param("count").is_some(), "{wait}");
 }
 
 #[test]
 fn the_meter_and_the_rule_agree() {
     let weak = quark_notes_desktop::backend::password_check("senhasenha12");
     assert!(!weak.ok);
-    assert!(weak.message.is_some());
+    assert!(weak.problem.is_some());
     let strong = quark_notes_desktop::backend::password_check("cavalo correto bateria grampo");
-    assert!(strong.ok && strong.message.is_none() && strong.score >= 3);
+    assert!(strong.ok && strong.problem.is_none() && strong.hint.is_none() && strong.score >= 3);
 }

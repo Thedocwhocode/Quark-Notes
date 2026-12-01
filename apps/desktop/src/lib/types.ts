@@ -1,3 +1,5 @@
+import type { AppMessage } from "../i18n";
+
 // Shapes returned by the Rust commands (src-tauri/src/commands.rs).
 
 export interface Folder {
@@ -52,7 +54,7 @@ export interface SemanticStatus {
   indexed: number;
   total: number;
   download_bytes: number;
-  error: string | null;
+  error: AppMessage | null;
 }
 
 export interface VoiceModel {
@@ -78,7 +80,7 @@ export interface VoiceStatus {
   recording: boolean;
   /** This build can use a microphone. */
   microphone: boolean;
-  error: string | null;
+  error: AppMessage | null;
 }
 
 export interface AskModel {
@@ -109,7 +111,7 @@ export interface AskStatus {
   /** [model, bytes done, bytes total] while downloading. */
   downloading: [string, number, number] | null;
   asking: boolean;
-  error: string | null;
+  error: AppMessage | null;
 }
 
 /** A passage the answer may cite: "[1]" is the first. */
@@ -186,7 +188,7 @@ export type AskEvent =
 /** Pushed from Rust while dictating. */
 export type VoiceEvent =
   | { kind: "text"; text: string }
-  | { kind: "error"; message: string };
+  | { kind: "error"; message: AppMessage };
 
 /** Offsets are UTF-16 (converted from the engine's bytes on the Rust side). */
 export interface Diagnostic {
@@ -241,7 +243,7 @@ export interface SyncInfo {
   enabled: boolean;
   server: string | null;
   state: SyncState;
-  error: string | null;
+  error: AppMessage | null;
   retry_in_secs: number | null;
   share_code: string;
   fingerprint: string;
@@ -310,8 +312,10 @@ export interface PasswordCheck {
   score: number;
   /** True when the password may be used for a vault. */
   ok: boolean;
-  /** Why it is refused, in Portuguese, or null when it is fine. */
-  message: string | null;
+  /** Why it is refused, or null when it is fine. */
+  problem: AppMessage | null;
+  /** What makes it guessable, when zxcvbn can tell; shown before `problem`. */
+  hint: AppMessage | null;
   /** Set by the UI when Rust could not be asked; such a check is never ok. */
   unavailable?: boolean;
 }
