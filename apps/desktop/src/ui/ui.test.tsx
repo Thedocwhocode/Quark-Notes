@@ -293,6 +293,24 @@ describe("Material Web wrappers", () => {
     expect(onKeyDown).toHaveBeenCalledTimes(1);
   });
 
+  it("a popover puts focus in its marked field on the first open", async () => {
+    function T() {
+      const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+      return (
+        <>
+          <button onClick={(e) => setAnchor(e.currentTarget)}>Abrir</button>
+          <Popover anchor={anchor} open={!!anchor} onClose={() => setAnchor(null)} aria-label="Painel">
+            <input data-autofocus aria-label="Buscar" />
+          </Popover>
+        </>
+      );
+    }
+    render(<T />);
+    fireEvent.click(screen.getByShadowRole("button", { name: "Abrir" }));
+    const search = await screen.findByShadowRole("textbox", { name: "Buscar" });
+    await waitFor(() => expect(document.activeElement).toBe(search));
+  });
+
   it("a popover leaves focus where the close put it", async () => {
     function T() {
       const [anchor, setAnchor] = useState<HTMLElement | null>(null);
