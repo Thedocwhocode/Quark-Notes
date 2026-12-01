@@ -235,7 +235,7 @@ test that fails without it.
 
 - Screen readers now announce tabs as tabs, count list items, call the editor "Texto da nota" and the drawing board "Quadro". Before, some of these elements had no name or role.
 - The microphone and the drawing tools no longer look switched on when the action didn't happen (for example, when there is no voice model yet).
-- Enter in a one-line field sends its form again, as before the switch: unlocking the vault, creating it, renaming and changing the password. With the submit button off, Enter does nothing.
+- Enter in a one-line field sends its form again, as before the switch: unlocking the vault, creating it, renaming and changing the password. With the submit button off, Enter does nothing, and Enter on the show-password button only shows the password.
 - A switch, select, tab or filter that the app turns down goes back to the right state at once, instead of showing the option that was turned down.
 - The **Functions** panel puts the cursor in its search box from the very first opening, and picking a function leaves the cursor in the text, not on the button.
 - Folders with subfolders open and close from the keyboard: right arrow opens, left arrow closes, and screen readers say whether the folder is open.
