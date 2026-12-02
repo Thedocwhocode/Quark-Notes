@@ -236,7 +236,7 @@ test that fails without it.
 **Adjustments**
 
 - An article note with a PDF shows the "Article record" above its text: title, authors, journal, year, DOI and study type. "Fill from the PDF" has the assistant's model read the first two pages and fill the empty fields.
-- The model does not make things up: only what the pages print is kept, and the window says what was left out for that reason. What the record already has is never replaced, and the note's text is only rewritten if you have not touched it yet.
+- The model does not make things up: only what the pages print is kept, and the window says what was left out for that reason. The DOI the model finds only goes on the record after you check it, because it may belong to a cited article. What the record already has is never replaced, and the note's text is only rewritten if you have not touched it yet.
 - With the cloud on, those two pages go to the cloud model, and the button says so first.
 - The DOI printed in the PDF, shown when you add the file, now goes on the record with "Add to the record", once you have checked it is the article's.
 - A DOI that does not look like one (such as "pending") counts as empty and can be filled; and sending the note to the trash while the model reads writes nothing to it.

@@ -13,7 +13,10 @@
 //!   given name the pages do not print is left off, and the family name
 //!   kept;
 //! - a year must be a four-digit year the pages print;
-//! - a DOI must be one of the DOIs the pages print;
+//! - a DOI must be one of the DOIs the pages print, and even then it is
+//!   only offered ([`Found::printed_doi`]): the first pages also print the
+//!   DOIs of the articles they cite, so the person confirms it is this
+//!   one before it goes on the record;
 //! - the kind of study is a choice from a fixed list, not a copy, so it is
 //!   kept when it is one of the list and dropped otherwise.
 //!
@@ -101,8 +104,12 @@ impl Study {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Found {
     /// Only the fields the model filled and the pages print: title,
-    /// authors, container (the journal), issued (the year) and DOI.
+    /// authors, container (the journal) and issued (the year). Never the
+    /// DOI: see `printed_doi`.
     pub reference: Reference,
+    /// The DOI the model picked, one the pages print. A cited article's
+    /// DOI is printed too, so it waits for the person to confirm it.
+    pub printed_doi: Option<String>,
     pub study: Option<Study>,
     /// The fields the model gave but the pages do not print, by their
     /// codes ("title", "authors", "journal", "year", "doi"), in that order.
@@ -234,7 +241,10 @@ pub fn check(reply: &str, pages: &str) -> std::result::Result<Found, String> {
     // word that holds its letters.
     let is_printed = |s: &str| {
         let f = fold(s);
-        if f.chars().count() >= SHORT {
+        // Chinese, Japanese and Korean print names with no space between
+        // family and given name ("李明"): a value in those scripts is looked
+        // for inside the text, at any length.
+        if f.chars().count() >= SHORT || (!f.is_empty() && f.chars().all(no_spaces)) {
             return printed.contains(&f);
         }
         let mine: Vec<String> = s
@@ -333,7 +343,7 @@ pub fn check(reply: &str, pages: &str) -> std::result::Result<Found, String> {
     if let Some(doi) = string(&map, "doi")? {
         let printed_dois = find_dois(pages);
         match normalize_doi(&doi) {
-            Some(d) if printed_dois.contains(&d) => r.doi = d,
+            Some(d) if printed_dois.contains(&d) => found.printed_doi = Some(d),
             _ => found.dropped.push("doi"),
         }
     }
@@ -341,6 +351,18 @@ pub fn check(reply: &str, pages: &str) -> std::result::Result<Found, String> {
     // A choice from the list, not a copy: kept when it is one of it.
     found.study = string(&map, "study_type")?.and_then(|s| Study::parse(&s));
     Ok(found)
+}
+
+/// Whether `c` belongs to a script written without spaces between words:
+/// Han, kana, Hangul.
+fn no_spaces(c: char) -> bool {
+    matches!(c as u32,
+        0x3040..=0x30FF       // hiragana, katakana
+        | 0x3400..=0x4DBF     // Han extension A
+        | 0x4E00..=0x9FFF     // Han
+        | 0xAC00..=0xD7AF     // Hangul syllables
+        | 0xF900..=0xFAFF     // Han compatibility
+        | 0x20000..=0x2FA1F) // Han extensions B and beyond
 }
 
 /// The value of `key` as a trimmed string, `None` for a missing, null or
@@ -444,7 +466,12 @@ mod tests {
         assert_eq!(f.reference.authors[1].given, "João");
         assert_eq!(f.reference.container, "Journal of Emergency Medicine");
         assert_eq!(f.reference.issued.map(|d| d.year), Some(2021));
-        assert_eq!(f.reference.doi, "10.1016/j.jemermed.2021.01.002");
+        // Printed, so offered; never written by the model.
+        assert_eq!(f.reference.doi, "");
+        assert_eq!(
+            f.printed_doi.as_deref(),
+            Some("10.1016/j.jemermed.2021.01.002")
+        );
         assert_eq!(f.study, Some(Study::Intervention));
         assert!(f.dropped.is_empty());
     }
@@ -462,16 +489,42 @@ mod tests {
         assert_eq!(f.reference.container, "");
         assert_eq!(f.reference.issued, None);
         assert_eq!(f.reference.doi, "");
+        assert_eq!(f.printed_doi, None);
         assert_eq!(f.study, None);
         assert_eq!(f.dropped, ["title", "authors", "journal", "year", "doi"]);
     }
 
     #[test]
-    fn a_doi_the_pages_cite_is_printed_and_so_kept_only_as_printed() {
+    fn a_doi_the_pages_cite_is_only_offered_for_the_person_to_confirm() {
         // The model may pick a cited DOI; it is printed, so the check
-        // cannot tell, but it is never one the pages do not print.
+        // cannot tell. It is offered, never put on the record.
         let f = ok(r#"{"doi": "10.1056/nejmoa0706386"}"#);
-        assert_eq!(f.reference.doi, "10.1056/nejmoa0706386");
+        assert_eq!(f.reference.doi, "");
+        assert_eq!(f.printed_doi.as_deref(), Some("10.1056/nejmoa0706386"));
+        assert!(f.dropped.is_empty());
+    }
+
+    #[test]
+    fn names_printed_without_spaces_are_found_inside_the_text() {
+        let pages = "急性心肌梗死后他汀类药物的随机试验\n李明，王芳\n中华心血管病杂志 2021";
+        let f = check(
+            r#"{"authors": [{"family": "李", "given": "明"}, {"family": "王", "given": "芳"},
+                {"family": "张", "given": "伟"}]}"#,
+            pages,
+        )
+        .unwrap();
+        let names: Vec<_> = f.reference.authors.iter().map(|n| n.display()).collect();
+        assert_eq!(f.reference.authors.len(), 2, "{names:?}");
+        assert_eq!(f.reference.authors[0].family, "李");
+        assert_eq!(f.reference.authors[0].given, "明");
+        assert_eq!(f.dropped, ["authors"]);
+        // A short Latin family name still has to be a whole word.
+        let f = check(
+            r#"{"authors": [{"family": "Li", "given": ""}]}"#,
+            "Ana Lima, Rui Costa",
+        )
+        .unwrap();
+        assert!(f.reference.authors.is_empty());
     }
 
     #[test]

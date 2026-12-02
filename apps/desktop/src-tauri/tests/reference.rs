@@ -166,18 +166,17 @@ fn the_model_fills_the_empty_fields_with_what_the_pages_print() {
     b.use_llm(Arc::new(llm));
 
     let out = b.reference_read_as(&id, None).unwrap();
-    assert_eq!(
-        out.set,
-        ["title", "authors", "journal", "year", "doi", "study"]
-    );
+    assert_eq!(out.set, ["title", "authors", "journal", "year", "study"]);
     assert_eq!(out.dropped, ["authors"]);
+    // The DOI the pages print may be a cited article's: offered, not written.
+    assert_eq!(out.doi_to_check.as_deref(), Some("10.5555/statins.2021"));
     let r = &out.reference;
     assert_eq!(r.title, "Statins after stroke: a randomised trial");
     assert!(!r.title_from_file);
     assert_eq!(r.authors, ["Maria Silva", "Joao Costa"]);
     assert_eq!(r.journal, "Journal of Vascular Tests");
     assert_eq!(r.year, Some(2021));
-    assert_eq!(r.doi, "10.5555/statins.2021");
+    assert_eq!(r.doi, "");
     assert_eq!(r.study.as_deref(), Some("intervention"));
     assert_eq!(b.reference_get(&id).unwrap().as_ref(), Some(r));
 
@@ -189,11 +188,19 @@ fn the_model_fills_the_empty_fields_with_what_the_pages_print() {
     assert!(body.starts_with("# Statins after stroke"), "{body}");
     assert!(body.contains("Maria Silva"), "{body}");
 
+    // The person confirms it.
+    let r = b
+        .reference_use_doi(&id, "10.5555/statins.2021")
+        .unwrap()
+        .reference;
+    assert_eq!(r.doi, "10.5555/statins.2021");
+
     // Read again with the record whole: the model is not asked.
     b.use_llm(Arc::new(Never));
     let again = b.reference_read_as(&id, None).unwrap();
     assert!(again.set.is_empty() && again.dropped.is_empty());
-    assert_eq!(&again.reference, r);
+    assert_eq!(again.doi_to_check, None);
+    assert_eq!(again.reference, r);
 }
 
 #[test]
@@ -393,6 +400,8 @@ fn a_doi_that_does_not_read_as_one_still_counts_as_missing() {
             "doi": "10.5555/statins.2021", "study_type": null}"#,
     )));
     let out = b.reference_read_as(&id, None).unwrap();
-    assert_eq!(out.set, ["doi"]);
-    assert_eq!(out.reference.doi, "10.5555/statins.2021");
+    // Read as missing, so the model was asked; what it found is offered.
+    assert!(out.set.is_empty());
+    assert_eq!(out.reference.doi, "pending");
+    assert_eq!(out.doi_to_check.as_deref(), Some("10.5555/statins.2021"));
 }

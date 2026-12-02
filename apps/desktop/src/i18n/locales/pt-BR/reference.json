@@ -36,6 +36,7 @@
   "study_systematic-review": "Revisão sistemática",
   "study_unlisted": "Outro",
   "use_doi": "Acrescentar à ficha",
+  "doi_to_check": "As páginas imprimem o DOI {{doi}}. Confira se é deste artigo, e não de um artigo citado, antes de acrescentar.",
   "doi_added": "O DOI {{doi}} foi acrescentado à ficha.",
   "doi_kept": "A ficha já tinha um DOI ({{doi}}); ele ficou como estava."
 }

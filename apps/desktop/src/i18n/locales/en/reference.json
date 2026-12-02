@@ -36,6 +36,7 @@
   "study_systematic-review": "Systematic review",
   "study_unlisted": "Other",
   "use_doi": "Add to the record",
+  "doi_to_check": "The pages print the DOI {{doi}}. Check that it is this article's, not a cited one's, before adding it.",
   "doi_added": "The DOI {{doi}} was added to the record.",
   "doi_kept": "The record already had a DOI ({{doi}}); it stayed as it was."
 }

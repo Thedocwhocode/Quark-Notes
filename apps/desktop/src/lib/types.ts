@@ -321,6 +321,11 @@ export interface ReferenceFilled {
   dropped: ReferenceField[];
   /** The record as it now is. */
   reference: ReferenceView;
+  /**
+   * A DOI the pages print that the model took for the article's, while the
+   * record has none. Never written: the person confirms it first.
+   */
+  doi_to_check: string | null;
 }
 
 export interface ToolOutcome {

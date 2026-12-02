@@ -145,6 +145,28 @@ impl NoteDoc {
         self.finish(&before)
     }
 
+    /// Writes one element and, when given, the whole body, as one change:
+    /// one stored update, so neither can be kept without the other.
+    pub fn canvas_put_and_text(
+        &self,
+        id: &str,
+        element_json: &str,
+        text: Option<&str>,
+    ) -> Result<Option<Vec<u8>>> {
+        let before = self.version();
+        self.doc
+            .get_map("elements")
+            .insert(id, element_json)
+            .map_err(crdt)?;
+        if let Some(text) = text {
+            self.doc
+                .get_text("body")
+                .update(text, UpdateOptions::default())
+                .map_err(crdt)?;
+        }
+        self.finish(&before)
+    }
+
     pub fn canvas_remove(&self, id: &str) -> Result<Option<Vec<u8>>> {
         let before = self.version();
         self.doc.get_map("elements").delete(id).map_err(crdt)?;

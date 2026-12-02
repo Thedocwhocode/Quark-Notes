@@ -36,6 +36,7 @@
   "study_systematic-review": "系统综述",
   "study_unlisted": "其他",
   "use_doi": "加入信息卡",
+  "doi_to_check": "页面上印有 DOI {{doi}}。添加前请确认它属于这篇文章，而不是被引用的文章。",
   "doi_added": "DOI {{doi}} 已加入信息卡。",
   "doi_kept": "信息卡已有 DOI（{{doi}}），保持不变。"
 }

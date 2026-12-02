@@ -79,12 +79,15 @@ export function ReferencePanel({
   noteId,
   version,
   readOnly,
+  models = 0,
   onChanged,
 }: {
   noteId: string;
   /** Bumped when the note's PDFs or text changed, so the record is read again. */
   version: number;
   readOnly?: boolean;
+  /** Bumped when a model may have been chosen or removed, so whether one can answer is read again. */
+  models?: number;
   /** The record (and maybe the note's text) changed: the editor and the list read it again. */
   onChanged: (noteId: string) => void;
 }) {
@@ -98,6 +101,8 @@ export function ReferencePanel({
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // A DOI the pages print, waiting for the person to say it is this article's.
+  const [toCheck, setToCheck] = useState<string | null>(null);
   const mounted = useRef(true);
   const busy = useRef(false);
   const job = useRef(0);
@@ -144,7 +149,7 @@ export function ReferencePanel({
     return () => {
       alive = false;
     };
-  }, [api, canFill]);
+  }, [api, canFill, models]);
 
   useEffect(() => {
     if (!running) return;
@@ -177,11 +182,13 @@ export function ReferencePanel({
     setRunning(true);
     setResult(null);
     setError(null);
+    setToCheck(null);
     try {
       const out = await api.referenceRead(noteId, job.current);
       if (!mounted.current || stopped.current) return;
       setRecord(out.reference);
       setResult(filledText(out, t, locale));
+      setToCheck(out.doi_to_check);
       if (out.set.length > 0) onChanged(noteId);
     } catch (e) {
       const cancelled = isAppMessage(e) && e.code === "question_cancelled";
@@ -192,6 +199,23 @@ export function ReferencePanel({
         setRunning(false);
         setLoading(false);
       }
+    }
+  };
+
+  const confirmDoi = async (doi: string) => {
+    setToCheck(null);
+    setError(null);
+    try {
+      const out = await api.referenceUseDoi(noteId, doi);
+      if (!mounted.current) return;
+      setRecord(out.reference);
+      const added = out.set.includes("doi");
+      setResult(
+        added ? t("reference:doi_added", { doi: out.reference.doi }) : t("reference:doi_kept", { doi: out.reference.doi }),
+      );
+      if (added) onChanged(noteId);
+    } catch (e) {
+      if (mounted.current) setError(errorText(e));
     }
   };
 
@@ -289,6 +313,16 @@ export function ReferencePanel({
       <div role="status" aria-live="polite">
         {result && <Alert severity="success">{result}</Alert>}
       </div>
+      {toCheck && !readOnly && (
+        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginTop: 4 }}>
+          <span className="qn-text" style={{ fontSize: 13, overflowWrap: "anywhere" }}>
+            {t("reference:doi_to_check", { doi: toCheck })}
+          </span>
+          <Button variant="outlined" onClick={() => void confirmDoi(toCheck)}>
+            {t("reference:use_doi")}
+          </Button>
+        </div>
+      )}
       {error && <Alert severity="error">{error}</Alert>}
     </section>
   );

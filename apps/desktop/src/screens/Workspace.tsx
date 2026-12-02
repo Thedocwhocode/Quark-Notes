@@ -94,6 +94,9 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
   const [semanticOpen, setSemanticOpen] = useState(false);
   const [voiceOpen, setVoiceOpen] = useState(false);
   const [askOpen, setAskOpen] = useState(false);
+  // Bumped each time the assistant's window closes: a model may have been
+  // chosen or removed there.
+  const [askClosed, setAskClosed] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
   const [devices, setDevices] = useState<DeviceView[] | null>(null);
   // Notes this vault may only read (shared as reader, or access removed).
@@ -313,6 +316,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
           noteId={n.id}
           version={(attached[n.id] ?? 0) + (remote[n.id] ?? 0)}
           readOnly={!!readOnly[n.id]}
+          models={askClosed}
           onChanged={recordChanged}
         />
       )}
@@ -625,7 +629,10 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
       <VoiceDialog open={voiceOpen} onClose={() => setVoiceOpen(false)} />
       <AskDialog
         open={askOpen}
-        onClose={() => setAskOpen(false)}
+        onClose={() => {
+          setAskOpen(false);
+          setAskClosed((c) => c + 1);
+        }}
         onOpenNote={(id) => {
           go({ kind: "all" });
           setSelected(id);

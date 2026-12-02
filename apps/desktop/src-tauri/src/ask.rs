@@ -1778,6 +1778,10 @@ pub struct ReferenceFilled {
     pub set: Vec<&'static str>,
     pub dropped: Vec<&'static str>,
     pub reference: ReferenceView,
+    /// For a reading, a DOI the pages print that the model took for the
+    /// article's, while the record has none: offered, never written, since
+    /// the first pages also print the DOIs of the articles they cite.
+    pub doi_to_check: Option<String>,
 }
 
 /// The longest draft a new note is made from, in bytes: well past what a
@@ -2008,6 +2012,7 @@ impl Backend {
             set,
             dropped,
             reference,
+            doi_to_check: None,
         })
     }
 
@@ -2050,6 +2055,7 @@ impl Backend {
             return Ok(ReferenceFilled {
                 set: Vec::new(),
                 dropped: Vec::new(),
+                doi_to_check: None,
                 reference: record,
             });
         }
@@ -2118,12 +2124,16 @@ impl Backend {
         match reading.map_err(ask_error)? {
             Reading::Done(found) => {
                 let found = *found;
-                self.fill(
+                let mut out = self.fill(
                     id,
                     &found.reference,
                     found.study.map(|s| s.code()),
                     found.dropped,
-                )
+                )?;
+                if out.reference.doi.trim().is_empty() || out.reference.doi_invalid {
+                    out.doi_to_check = found.printed_doi;
+                }
+                Ok(out)
             }
             Reading::NoText => Err(Msg::new("reference_no_text")),
             Reading::Failed { .. } => Err(Msg::new("reference_failed")),

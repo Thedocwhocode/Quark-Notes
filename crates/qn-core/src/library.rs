@@ -279,7 +279,13 @@ impl Workspace {
             set.push("doi");
         }
         if let Some(code) = study.map(str::trim).filter(|c| !c.is_empty())
-            && !r.extra.contains_key(STUDY_KEY)
+            // A null or empty value (kept from an imported file) is no
+            // kind of study.
+            && !r
+                .extra
+                .get(STUDY_KEY)
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(|s| !s.trim().is_empty())
         {
             r.extra
                 .insert(STUDY_KEY.into(), serde_json::Value::String(code.to_owned()));
@@ -289,10 +295,10 @@ impl Workspace {
             return Ok(set);
         }
         let untouched = self.read_note(id)?.body == reference_text(&old);
-        self.canvas_put(id, CSL_ELEMENT, &qn_cite::to_csl_item(&r))?;
-        if untouched {
-            self.set_note_text(id, &reference_text(&r))?;
-        }
+        // The record and its text in one stored change: a failure partway
+        // never leaves a new record under the old text.
+        let text = untouched.then(|| reference_text(&r));
+        self.canvas_put_with_text(id, CSL_ELEMENT, &qn_cite::to_csl_item(&r), text.as_deref())?;
         Ok(set)
     }
 
