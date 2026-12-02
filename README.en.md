@@ -238,6 +238,7 @@ test that fails without it.
 - Each folder's menu now has "Import references…" and "Export references…". Pick a file exported from Zotero, Mendeley or EndNote (BibTeX, RIS or CSL-JSON) and each article becomes a note in the folder, with its record kept apart from the text; what the vault already has is left out, and the app says how many were skipped. To export, pick the format and use "Copy" or "Save to Downloads"; a file with the same name is never overwritten.
 - One import takes up to 2000 references and 20 MB at a time. A larger file is refused before it is read, and a file saved in an encoding other than UTF-8 is refused with a request to export it again in UTF-8, so accents do not come in garbled.
 - Fixes from the review, before the PR was opened: a line break in a title or abstract no longer makes a fake heading or a list in the note, and a dot in the middle of a title (".csv") is not read as a command; if an import fails partway, no note is left behind; a new citation key does not repeat that of a reference in the trash; a CSL-JSON file saved by Windows Notepad is read; a file name that is too long or reserved on Windows (such as "CON") is adjusted, and a failed write leaves no half-written file.
+- Fix from the PR review: a "Copy" still waiting on the clipboard when the dialog was closed no longer shows "Copied" or an error the next time it opens.
 
 ### v0.9.0: reference library (phase 9, part A)
 

@@ -118,13 +118,14 @@ export function ReferencesDialog({
   }
 
   async function copy() {
+    const mine = opening.current;
     const text = await exported();
-    if (text === null) return;
+    if (text === null || mine !== opening.current) return;
     try {
       await navigator.clipboard.writeText(text);
-      setCopied(true);
+      if (mine === opening.current) setCopied(true);
     } catch {
-      setError(t("references:copy_failed"));
+      if (mine === opening.current) setError(t("references:copy_failed"));
     }
   }
 

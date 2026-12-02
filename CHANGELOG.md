@@ -22,6 +22,10 @@ do README.
 - `save_export`: nome comprido demais é cortado (150 bytes no máximo, sem partir uma letra), nome que o Windows reserva para um aparelho (CON, NUL, COM1, LPT1) ganha `_` na frente, e uma gravação que falha não deixa arquivo pela metade.
 - Na janela: arquivo acima de 20 MiB é recusado antes de ser lido, e arquivo que não está em UTF-8 é recusado com uma mensagem que pede para exportar de novo em UTF-8, em vez de entrar com os acentos trocados.
 
+### Corrigido (na revisão do PR)
+
+- `ReferencesDialog`: "Copiar" confere se a janela ainda é a mesma abertura antes de mostrar "Copiado" ou o erro da área de transferência (antes, fechar e abrir de novo enquanto a cópia esperava mostrava o resultado da abertura anterior).
+
 ### Alterado
 
 - `docs/PLANO-DE-MATURIDADE.md`: item 5 da fase 9 concluído.

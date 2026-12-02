@@ -236,6 +236,7 @@ teste que falha sem ela.
 - O menu de cada pasta ganhou "Importar referências…" e "Exportar referências…". Escolha um arquivo exportado do Zotero, do Mendeley ou do EndNote (BibTeX, RIS ou CSL-JSON) e cada artigo vira uma nota na pasta, com a ficha guardada à parte do texto; o que já está no cofre fica de fora e o app diz quantos foram pulados. Para exportar, escolha o formato e use "Copiar" ou "Salvar em Downloads"; um arquivo com o mesmo nome nunca é sobrescrito.
 - Uma importação aceita até 2000 referências e 20 MB por vez. Um arquivo maior é recusado antes de ser lido, e um arquivo salvo em outra codificação que não UTF-8 é recusado com o pedido de exportar de novo em UTF-8, para os acentos não entrarem trocados.
 - Correções da revisão, antes de abrir o PR: uma quebra de linha no título ou no resumo não cria mais um título falso nem uma lista na nota, e um ponto no meio do título (".csv") não é lido como comando; se a importação falhar no meio, nenhuma nota fica para trás; a chave de citação nova não repete a de uma referência na lixeira; um CSL-JSON salvo pelo Bloco de Notas do Windows é lido; um nome de arquivo comprido demais ou reservado no Windows (como "CON") é ajustado, e uma gravação que falha não deixa arquivo pela metade.
+- Correção da revisão do PR: um "Copiar" que ainda esperava a área de transferência quando a janela foi fechada não mostra mais "Copiado" nem erro na próxima vez que ela abre.
 
 ### v0.9.0: biblioteca de referências (fase 9, parte A)
 

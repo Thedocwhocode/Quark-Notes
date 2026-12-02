@@ -112,6 +112,28 @@ describe("references dialog", () => {
     expect(await screen.findByShadowText(t("references:copied"))).toBeTruthy();
   });
 
+  it("does not show a copy from an earlier opening in the next one", async () => {
+    let finish: () => void = () => {};
+    const writeText = vi.fn(() => new Promise<void>((r) => (finish = r)));
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    const exportReferences = vi.fn().mockResolvedValue("@article{a}");
+    const api = { exportReferences } as unknown as Api;
+    const view = (f: Folder | null) => (
+      <ApiContext.Provider value={api}>
+        <ReferencesDialog mode="export" folder={f} onClose={() => {}} onImported={() => {}} />
+      </ApiContext.Provider>
+    );
+    const { rerender } = render(view(folder));
+    fireEvent.click(screen.getByShadowText(t("references:copy")));
+    await waitFor(() => expect(writeText).toHaveBeenCalled());
+    // Closed and opened again while the clipboard was still busy.
+    rerender(view(null));
+    rerender(view(folder));
+    finish();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByShadowText(t("references:copied"))).toBeNull();
+  });
+
   it("saves the export to Downloads and says where", async () => {
     const saveReferences = vi.fn().mockResolvedValue("/home/ana/Downloads/Artigos (2).json");
     show("export", { saveReferences });
