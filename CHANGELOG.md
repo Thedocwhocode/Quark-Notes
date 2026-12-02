@@ -7,6 +7,24 @@ Este arquivo é o índice. O detalhe de cada correção, em linguagem simples e 
 motivo, fica na seção [Bugs e ajustes das versões](README.md#bugs-e-ajustes-das-versões)
 do README.
 
+## [v0.9.15] - 2026-12-02
+
+### Adicionado
+
+- Fase 9, item 6, primeira parte: capas de nota desenhadas pelo motor do Quarkdown. Quatro modelos embutidos (`cientifica`, `cientifica-faixa`, `nota`, `nota-cor`); um artigo importado ganha a capa científica sem precisar escolher, e uma nota comum fica sem capa até alguém escolher uma.
+- `qn_core::cover`: `CoverTemplate`, `CoverChoice` (padrão, sem capa, um modelo), `NoteCover`, `CoverContext` e `CoverRequest`, e `Workspace::{cover_templates, save_cover_template, delete_cover_template, note_cover, set_note_cover, cover_request}`. Os modelos escritos aqui (até 50, com nome de até 60 caracteres e até 16 KB de texto) e a escolha de cada nota ficam no manifesto Loro cifrado e sincronizam; apagar um modelo faz as notas que o usavam voltarem ao padrão, e a escolha fica guardada caso ele volte.
+- Os dados da nota (título, subtítulo, autores, revista, ano, tipo de estudo, DOI, data, pasta, cor e tinta da pasta) chegam ao motor como arquivos do pedido, lidos no modelo com `.read {campo}`. O motor escreve esses arquivos como texto puro, então um título com comandos do Quarkdown ou HTML aparece escrito e nunca é executado. Todo campo existe, mesmo vazio, para `.read` nunca falhar.
+- Comandos `cover_templates`, `cover_save`, `cover_delete`, `note_cover`, `note_cover_set`, `covers` (até 200 notas por chamada) e `cover_preview`. Os problemas de um modelo vêm com a posição contada como o editor conta (UTF-16).
+- A lista de notas mostra a miniatura da capa ao lado de cada nota que tem uma. Cada capa é guardada com a versão da nota de que foi desenhada, então só a nota que mudou é desenhada de novo; tudo é desenhado de novo quando mudam as cores das pastas, os modelos, as escolhas ou o idioma. A lixeira não mostra capas.
+- Botão "Capa" na barra da nota: a galeria com Padrão, Sem capa e cada modelo desenhado com os dados da própria nota; o editor de modelo com nome, tipo, o texto em Quarkdown, os campos que dá para ler, a prévia ao vivo e os problemas por linha e coluna; editar e apagar (com confirmação) os modelos próprios. Numa nota só de leitura, a escolha fica travada.
+- A miniatura fica numa *shadow root*, com o mesmo sanitizador e o mesmo filtro de CSS da prévia, e ainda tira todo endereço que leva para fora: uma imagem de fora some, um link fica só com o texto. Uma capa é desenhada só de olhar a lista, de um modelo que pode ter vindo de outro aparelho, então ela não carrega nada de fora mesmo onde a política de segurança da janela já bloquearia.
+
+### Corrigido (revisão local antes do PR)
+
+- O modelo de capa científica não desenhava: a faixa colorida do topo era um `.container` sem corpo, e o motor respondia "missing body". O teste novo, que desenha cada modelo embutido com os dados de um artigo, pegou o erro; agora a faixa tem um espaço como corpo.
+- A miniatura mostrava uma imagem de um endereço de fora que um modelo trouxesse; a janela bloqueia o carregamento, mas a capa não dependia mais só disso. Agora o endereço sai antes de a capa aparecer.
+- No editor de modelo, a linha e a coluna de um problema eram contadas no texto que estava na tela, e não no texto que tinha sido desenhado. Quem continuava digitando antes da prévia seguinte via a posição errada (por exemplo, "linha 3, coluna 9" quando o problema estava no começo da linha). Agora a prévia guarda o texto de que foi desenhada e conta nele.
+
 ## [v0.9.14] - 2026-12-02
 
 ### Adicionado

@@ -555,3 +555,49 @@ export interface PasswordCheck {
   /** Set by the UI when Rust could not be asked; such a check is never ok. */
   unavailable?: boolean;
 }
+
+/** What a cover is made for: an article (with its record) or any note. */
+export type CoverKind = "scientific" | "note";
+
+/** A cover template: the app's own (named by id in the window's language) or one the person wrote. */
+export interface CoverTemplate {
+  id: string;
+  /** Empty for the app's own. */
+  name: string;
+  kind: CoverKind;
+  source: string;
+  builtin: boolean;
+}
+
+/** What the person chose for a note's cover. */
+export type CoverChoice =
+  | { choice: "default" }
+  | { choice: "none" }
+  | { choice: "template"; template: string };
+
+export interface NoteCover {
+  choice: CoverChoice;
+  /** The template the cover is made from now; null when the note has none. */
+  template: string | null;
+}
+
+/** What only the window knows, sent with each drawing. */
+export interface CoverContext {
+  /** Kind of study code to its name in the window's language. */
+  study: Record<string, string>;
+  /** Palette name to #rrggbb. */
+  colors: Record<string, string>;
+  /** Minutes to add to UTC for the local time. */
+  tz_offset_min: number;
+}
+
+/** One note's cover, drawn by the engine. */
+export interface CoverRendered {
+  note_id: string;
+  /** Empty for a template being written. */
+  template: string;
+  kind: CoverKind;
+  html: string;
+  css: string;
+  diagnostics: Diagnostic[];
+}

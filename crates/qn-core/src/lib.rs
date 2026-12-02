@@ -8,6 +8,7 @@
 mod ask;
 mod attachment;
 mod cloud;
+mod cover;
 mod doc;
 mod error;
 pub mod folder_style;
@@ -26,6 +27,10 @@ mod workspace;
 pub use ask::{MAX_PASSAGES, Passage};
 pub use attachment::{AttachmentError, AttachmentInfo, MAX_ATTACHMENT_BYTES, PdfAdded};
 pub use cloud::{CloudChoice, MAX_CLOUD_KEY_BYTES, check_cloud_key};
+pub use cover::{
+    COVER_ELEMENT, COVER_FIELDS, CoverChoice, CoverContext, CoverKind, CoverRequest, CoverTemplate,
+    DEFAULT_SCIENTIFIC, MAX_COVER_NAME, MAX_COVER_SOURCE, MAX_COVER_TEMPLATES, NoteCover, ink_for,
+};
 pub use doc::{NoteDoc, TextEdit};
 pub use error::{CoreError, LeftNote, Result};
 pub use grobid::{GrobidServer, GrobidUrlProblem, MAX_GROBID_URL_BYTES, parse_grobid_url};

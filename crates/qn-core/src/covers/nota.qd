@@ -1,0 +1,12 @@
+.container fullwidth:{true} height:{100%} padding:{48px 40px} textalignment:{center}
+    .whitespace height:{140px}
+
+    .text {.uppercase {.read {pasta}}} size:{small} weight:{bold} color:{.read {cor}}
+
+    # .read {titulo}
+
+    .text {.read {subtitulo}} size:{medium} style:{italic}
+
+    .whitespace height:{24px}
+
+    .read {data}

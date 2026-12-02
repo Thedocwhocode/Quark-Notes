@@ -229,6 +229,18 @@ Um registro curto do que foi corrigido ou ajustado depois de cada versão, para
 quem precisa saber o que mudou sem ler os pull requests. Cada correção tem um
 teste que falha sem ela.
 
+### v0.9.15: capas de nota em Quarkdown (fase 9, item 6, primeira parte)
+
+**Ajustes**
+
+- Cada nota pode ter uma capa, desenhada pelo motor do Quarkdown com os dados dela. Um artigo importado já ganha a capa científica (título, autores, revista, ano, tipo de estudo e a cor da pasta); uma nota comum fica sem capa até você escolher uma.
+- A lista de notas mostra a miniatura da capa ao lado de cada nota. Só a nota que mudou tem a capa desenhada de novo.
+- O botão "Capa", na barra da nota, abre a galeria: Padrão, Sem capa e cada modelo já desenhado com os dados da própria nota. Quatro modelos vêm com o app (científica, científica com faixa, nota e nota colorida).
+- Você pode escrever o seu modelo em Quarkdown, com prévia ao vivo e os problemas mostrados por linha e coluna. Os campos da nota entram com `.read {titulo}`, `.read {autores}` e os outros listados no editor. Os modelos e a escolha de cada nota ficam no cofre cifrado e vão para os seus outros aparelhos.
+- Os dados da nota entram como texto puro: um título com comandos ou HTML aparece escrito e nunca é executado. A miniatura também não carrega nada de fora do app, nem uma imagem de um endereço que um modelo traga.
+- Ainda não: a capa como primeira página do PDF exportado (vem com a exportação da fase 11), a imagem na capa de nota comum e o ícone da pasta na capa científica.
+- Correções da revisão, antes de abrir o PR: o modelo científico não desenhava (a faixa colorida do topo não tinha conteúdo, e o motor recusava); a miniatura passou a tirar os endereços de fora em vez de depender só do bloqueio da janela; e, no editor, a linha e a coluna de um problema ficavam erradas enquanto você digitava antes da prévia seguinte.
+
 ### v0.9.14: plano das fases 15, 16 e 17, para mestrado, doutorado e artigos
 
 **Ajustes**

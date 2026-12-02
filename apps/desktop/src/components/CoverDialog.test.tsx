@@ -1,0 +1,208 @@
+import { describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, waitFor } from "@testing-library/react";
+import { screen } from "shadow-dom-testing-library";
+import { ApiContext } from "../lib/context";
+import type { Api } from "../lib/api";
+import type { CoverChoice, CoverRendered, CoverTemplate, NoteCover, NoteSummary } from "../lib/types";
+import { t } from "../i18n";
+import { CoverDialog, PREVIEW_DELAY_MS, lineCol } from "./CoverDialog";
+import { CoverThumb } from "./CoverThumb";
+import { NoteList } from "./NoteList";
+
+const cover = (over: Partial<CoverRendered> = {}): CoverRendered => ({
+  note_id: "n1",
+  template: "cientifica",
+  kind: "scientific",
+  html: "<h1>Metformina</h1>",
+  css: "",
+  diagnostics: [],
+  ...over,
+});
+
+const templates: CoverTemplate[] = [
+  { id: "cientifica", name: "", kind: "scientific", source: "# .read {titulo}", builtin: true },
+  { id: "nota", name: "", kind: "note", source: "# .read {titulo}", builtin: true },
+  { id: "u-1", name: "Pôster", kind: "note", source: "## .read {titulo}", builtin: false },
+];
+
+function api(over: Partial<Api> = {}) {
+  let choice: CoverChoice = { choice: "default" };
+  const base: Partial<Api> = {
+    coverTemplates: vi.fn(async () => templates),
+    noteCover: vi.fn(async (): Promise<NoteCover> => ({ choice, template: "cientifica" })),
+    noteCoverSet: vi.fn(async (_id: string, c: CoverChoice): Promise<NoteCover> => {
+      choice = c;
+      return { choice: c, template: c.choice === "template" ? c.template : null };
+    }),
+    coverPreview: vi.fn(async (_id: string, _ctx, o?: { template?: string }) => cover({ template: o?.template ?? "", html: `<p>${o?.template ?? "draft"}</p>` })),
+    coverSave: vi.fn(async (id: string | null, name: string, kind, source: string) => ({ id: id ?? "u-2", name, kind, source, builtin: false })),
+    coverDelete: vi.fn(async () => undefined),
+  };
+  return { ...base, ...over } as Partial<Api>;
+}
+
+function show(a: Partial<Api>, props: { readOnly?: boolean; noteId?: string | null } = {}) {
+  const onChanged = vi.fn();
+  const onClose = vi.fn();
+  const view = (noteId: string | null) => (
+    <ApiContext.Provider value={a as unknown as Api}>
+      <CoverDialog noteId={noteId} readOnly={props.readOnly} onClose={onClose} onChanged={onChanged} />
+    </ApiContext.Provider>
+  );
+  const r = render(view(props.noteId === undefined ? "n1" : props.noteId));
+  return { onChanged, onClose, reopen: (id: string | null) => r.rerender(view(id)) };
+}
+
+const option = (key: string) => screen.findByShadowTestId(`cover-option-${key}`, {}, { timeout: 5000 });
+
+describe("cover thumbnail", () => {
+  it("keeps scripts, handlers and outside images out of the page and the engine's CSS", () => {
+    render(
+      <CoverThumb
+        cover={cover({
+          html: '<h1 onclick="alert(1)">Título</h1><script>alert(2)</script><img src="https://x.test/a.png">',
+          css: ".qd-doc { background: url(https://x.test/track.png); color: red }",
+        })}
+        width={84}
+        label="Capa"
+      />,
+    );
+    const host = screen.getByShadowTestId("cover-thumb");
+    const page = host.shadowRoot!.querySelector(".qn-cover-page")!;
+    expect(page.textContent).toContain("Título");
+    expect(page.innerHTML).not.toContain("<script");
+    expect(page.innerHTML).not.toContain("onclick");
+    expect(page.innerHTML).not.toContain("x.test");
+    const styles = [...host.shadowRoot!.querySelectorAll("style")].map((s) => s.textContent).join("\n");
+    expect(styles).not.toContain("x.test");
+    // 84 of 420 is a fifth: the page keeps its proportions.
+    expect(host.style.height).toBe(`${Math.round(594 / 5)}px`);
+    expect(host.getAttribute("role")).toBe("img");
+  });
+});
+
+describe("cover in the note list", () => {
+  it("shows a cover only beside the notes that have one", () => {
+    const note = (id: string, title: string): NoteSummary => ({ id, folder_id: null, kind: "doc", title, excerpt: "", pinned: false, created_at: 0, updated_at: 0, trashed: false });
+    render(
+      <NoteList
+        title="Notas"
+        notes={[note("n1", "Artigo"), note("n2", "Ideias")]}
+        covers={{ n1: cover() }}
+        selectedId={null}
+        folders={[]}
+        inTrash={false}
+        canCreate
+        onSelect={() => undefined}
+        onCreate={() => undefined}
+        onPin={() => undefined}
+        onMove={() => undefined}
+        onTrash={() => undefined}
+        onRestore={() => undefined}
+        onPurge={() => undefined}
+      />,
+    );
+    expect(screen.getAllByShadowTestId("cover-thumb")).toHaveLength(1);
+  });
+});
+
+describe("cover dialog", () => {
+  it("draws every template with the note's data and keeps the one picked", async () => {
+    const a = api();
+    const { onChanged } = show(a);
+    await waitFor(() => expect(a.coverPreview).toHaveBeenCalledTimes(templates.length));
+    expect((await option("default")).getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByShadowRole("img", { name: t("cover:builtin_nota") })).toBeTruthy();
+    fireEvent.click(await option("nota"));
+    await waitFor(() => expect(a.noteCoverSet).toHaveBeenCalledWith("n1", { choice: "template", template: "nota" }));
+    await waitFor(async () => expect((await option("nota")).getAttribute("aria-checked")).toBe("true"));
+    expect(onChanged).toHaveBeenCalledTimes(1);
+    // Picking what is already chosen asks nothing.
+    fireEvent.click(await option("nota"));
+    expect(a.noteCoverSet).toHaveBeenCalledTimes(1);
+    fireEvent.click(await option("none"));
+    await waitFor(() => expect(a.noteCoverSet).toHaveBeenLastCalledWith("n1", { choice: "none" }));
+  });
+
+  it("does not change the choice of a read-only note", async () => {
+    const a = api();
+    show(a, { readOnly: true });
+    expect(await screen.findByShadowText(t("cover:read_only"))).toBeTruthy();
+    fireEvent.click(await option("nota"));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(a.noteCoverSet).not.toHaveBeenCalled();
+  });
+
+  it("writes a template with a live preview, shows its mistakes by line and column, and saves it", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const coverPreview = vi.fn(async (_id: string, _ctx, o?: { template?: string; source?: string }) =>
+        o?.source !== undefined
+          ? cover({ template: "", html: "<p>rascunho</p>", diagnostics: o.source.includes("nada") ? [{ severity: "error", message: "unknown field", start: o.source.indexOf(".read {nada}"), end: o.source.length }] : [] })
+          : cover({ template: o?.template ?? "" }),
+      );
+      const a = api({ coverPreview });
+      const { onChanged } = show(a);
+      await option("u-1");
+      fireEvent.click(screen.getByShadowText(t("cover:new")));
+      const source = await screen.findByShadowLabelText(t("cover:source"), { selector: "textarea" });
+      fireEvent.input(source, { target: { value: "# Título\n.read {nada}" } });
+      fireEvent.input(source, { target: { value: "# Título\n\n.read {nada}" } });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(PREVIEW_DELAY_MS + 10);
+      });
+      // Only the last text was drawn: the keys before it were let go.
+      const drafts = coverPreview.mock.calls.filter((c) => c[2]?.source !== undefined);
+      expect(drafts.map((c) => c[2]?.source)).toEqual(["# Título\n\n.read {nada}"]);
+      expect(await screen.findByShadowText(t("cover:problem_at", { line: 3, col: 1, message: "unknown field" }))).toBeTruthy();
+      // Typing on before the next drawing: the problem keeps its place in
+      // the text that was drawn, not a place in the text typed since.
+      fireEvent.input(source, { target: { value: "\n\n# Título\n\n.read {nada}" } });
+      expect(screen.getByShadowText(t("cover:problem_at", { line: 3, col: 1, message: "unknown field" }))).toBeTruthy();
+      const name = screen.getByShadowLabelText(t("cover:name"), { selector: "input" });
+      fireEvent.input(name, { target: { value: "Diário" } });
+      fireEvent.click(screen.getByShadowText(t("cover:save")));
+      await waitFor(() => expect(a.coverSave).toHaveBeenCalledWith(null, "Diário", "note", "\n\n# Título\n\n.read {nada}"));
+      await waitFor(() => expect(onChanged).toHaveBeenCalled());
+      expect(await screen.findByShadowText(t("cover:title"))).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("asks before deleting a template of yours, and the app's own have no delete", async () => {
+    const a = api();
+    const { onChanged } = show(a);
+    await option("u-1");
+    expect(screen.queryByShadowRole("button", { name: t("cover:delete_label", { name: t("cover:builtin_nota") }) })).toBeNull();
+    fireEvent.click(screen.getByShadowRole("button", { name: t("cover:delete_label", { name: "Pôster" }) }));
+    expect(a.coverDelete).not.toHaveBeenCalled();
+    expect(screen.getByShadowText(t("cover:delete_ask", { name: "Pôster" }))).toBeTruthy();
+    fireEvent.click(screen.getByShadowText(t("cover:delete")));
+    await waitFor(() => expect(a.coverDelete).toHaveBeenCalledWith("u-1"));
+    await waitFor(() => expect(onChanged).toHaveBeenCalled());
+  });
+
+  it("drops what a note left behind answers after another one opened", async () => {
+    let late: (c: NoteCover) => void = () => undefined;
+    const noteCover = vi.fn((id: string) =>
+      id === "old" ? new Promise<NoteCover>((r) => (late = r)) : Promise.resolve<NoteCover>({ choice: { choice: "none" }, template: null }),
+    );
+    const a = api({ noteCover });
+    const { reopen } = show(a, { noteId: "old" });
+    reopen("new");
+    await waitFor(async () => expect((await option("none")).getAttribute("aria-checked")).toBe("true"));
+    late({ choice: { choice: "template", template: "nota" }, template: "nota" });
+    await new Promise((r) => setTimeout(r, 20));
+    expect((await option("none")).getAttribute("aria-checked")).toBe("true");
+    expect((await option("nota")).getAttribute("aria-checked")).toBe("false");
+  });
+});
+
+describe("line and column", () => {
+  it("counts lines and columns from 1, in the editor's units", () => {
+    expect(lineCol("abc", 0)).toEqual({ line: 1, col: 1 });
+    expect(lineCol("çã\n.read", 3)).toEqual({ line: 2, col: 1 });
+    expect(lineCol("a\nbc", 99)).toEqual({ line: 2, col: 3 });
+  });
+});

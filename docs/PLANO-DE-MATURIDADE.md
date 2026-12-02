@@ -526,6 +526,16 @@ porque usa a busca da fase 2 e o modelo da fase 4.
    da pasta; a capa de nota comum mostra título, subtítulo, data e uma imagem. A capa
    aparece como miniatura na lista e como primeira página no PDF exportado. O app traz
    uma galeria de modelos, e qualquer um pode criar o seu.
+   *Feito (primeira parte), na v0.9.15:* quatro modelos embutidos (científica,
+   científica com faixa, nota e nota colorida), a miniatura na lista de notas, o botão
+   "Capa" na barra da nota com a galeria desenhada com os dados da própria nota, e o
+   editor de modelo com prévia ao vivo e os problemas por linha e coluna. Os dados da
+   nota chegam ao motor como arquivos lidos com `.read {campo}` e aparecem como texto
+   puro, nunca como comando; a miniatura não carrega nada de fora. Os modelos e a
+   escolha de cada nota ficam no manifesto cifrado e sincronizam. Ficam para depois: a
+   capa como primeira página do PDF exportado (junto com o item 5 da fase 11), a imagem
+   da capa de nota comum (quando a nota tiver imagens) e o ícone da pasta na capa
+   científica.
 7. **Ícones e cores nas pastas.** Ícones em SVG, embutidos no app e usados sem
    internet, de conjuntos abertos com licença conferida no npm em 30/11/2026:
    - Tabler Icons (MIT) e Phosphor (MIT): os conjuntos gerais, com temas de várias

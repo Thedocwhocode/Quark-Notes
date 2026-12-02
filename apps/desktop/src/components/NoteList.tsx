@@ -1,6 +1,7 @@
 import { useState, type MouseEvent } from "react";
 import { Divider, Icon, IconButton, List, ListItem, Menu, MenuItem, Tooltip } from "../ui";
-import type { Folder, NoteKind, NoteSummary } from "../lib/types";
+import type { CoverRendered, Folder, NoteKind, NoteSummary } from "../lib/types";
+import { CoverThumb } from "./CoverThumb";
 import { getLocale, useT, type Locale } from "../i18n";
 
 /** Two formatters per language, built once: the list formats a date for
@@ -53,6 +54,8 @@ export interface NoteListProps {
   byMeaning?: Record<string, boolean>;
   /** The page of the note's PDF its snippet comes from, when it comes from a PDF. */
   pdfPages?: Record<string, number>;
+  /** Each note's cover, drawn; a note without one shows none. */
+  covers?: Record<string, CoverRendered>;
   selectedId: string | null;
   folders: Folder[];
   inTrash: boolean;
@@ -71,7 +74,7 @@ export interface NoteListProps {
 }
 
 export function NoteList(props: NoteListProps) {
-  const { title, notes, snippets, byMeaning, pdfPages, selectedId, folders, inTrash, canCreate, onSelect, onCreate, library, onLibrary } = props;
+  const { title, notes, snippets, byMeaning, pdfPages, covers, selectedId, folders, inTrash, canCreate, onSelect, onCreate, library, onLibrary } = props;
   const { t, locale } = useT();
   const [menu, setMenu] = useState<{ el: HTMLElement; note: NoteSummary } | null>(null);
   const [moveMenu, setMoveMenu] = useState<{ el: HTMLElement; note: NoteSummary } | null>(null);
@@ -111,29 +114,34 @@ export function NoteList(props: NoteListProps) {
             className="qn-note-item"
             data-testid="note-item"
           >
-            <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
-              {n.kind === "canvas" && <Icon name="gesture" size={15} style={{ color: "var(--md-sys-color-on-surface-variant)" }} />}
-              <p className="qn-text" style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontWeight: 650, fontSize: 14, flex: 1 }}>
-                {n.title || t("notes:untitled")}
-              </p>
-              {n.pinned && <Icon name="keep_fill" size={14} style={{ color: "var(--md-sys-color-primary)" }} />}
+            <div style={{ display: "flex", gap: 10, minWidth: 0 }}>
+              {covers?.[n.id] && <CoverThumb cover={covers[n.id]} width={38} />}
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+                  {n.kind === "canvas" && <Icon name="gesture" size={15} style={{ color: "var(--md-sys-color-on-surface-variant)" }} />}
+                  <p className="qn-text" style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontWeight: 650, fontSize: 14, flex: 1 }}>
+                    {n.title || t("notes:untitled")}
+                  </p>
+                  {n.pinned && <Icon name="keep_fill" size={14} style={{ color: "var(--md-sys-color-primary)" }} />}
+                </div>
+                <p className="qn-text" style={{ fontSize: 13, color: "var(--md-sys-color-on-surface-variant)", display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden", marginTop: 2 }}>
+                  <span style={{ color: "var(--md-sys-color-on-surface)", opacity: 0.6, marginRight: 6 }}>
+                    {formatWhen(n.updated_at, Date.now(), locale)}
+                  </span>
+                  {byMeaning?.[n.id] && (
+                    <span style={{ color: "var(--md-sys-color-primary)", fontWeight: 600, marginRight: 6 }}>
+                      {t("notes:by_meaning")}
+                    </span>
+                  )}
+                  {pdfPages?.[n.id] && (
+                    <span style={{ color: "var(--md-sys-color-primary)", fontWeight: 600, marginRight: 6 }}>
+                      {t("notes:in_pdf_page", { page: pdfPages[n.id] })}
+                    </span>
+                  )}
+                  {snippets?.[n.id] ? <Snippet text={snippets[n.id]} /> : n.excerpt}
+                </p>
+              </div>
             </div>
-            <p className="qn-text" style={{ fontSize: 13, color: "var(--md-sys-color-on-surface-variant)", display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden", marginTop: 2 }}>
-              <span style={{ color: "var(--md-sys-color-on-surface)", opacity: 0.6, marginRight: 6 }}>
-                {formatWhen(n.updated_at, Date.now(), locale)}
-              </span>
-              {byMeaning?.[n.id] && (
-                <span style={{ color: "var(--md-sys-color-primary)", fontWeight: 600, marginRight: 6 }}>
-                  {t("notes:by_meaning")}
-                </span>
-              )}
-              {pdfPages?.[n.id] && (
-                <span style={{ color: "var(--md-sys-color-primary)", fontWeight: 600, marginRight: 6 }}>
-                  {t("notes:in_pdf_page", { page: pdfPages[n.id] })}
-                </span>
-              )}
-              {snippets?.[n.id] ? <Snippet text={snippets[n.id]} /> : n.excerpt}
-            </p>
           </ListItem>
         ))}
         {notes.length === 0 && (

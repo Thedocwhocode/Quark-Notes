@@ -25,6 +25,12 @@ import type {
   SummaryView,
   LookupService,
   ChatMessage,
+  CoverChoice,
+  CoverContext,
+  CoverKind,
+  CoverRendered,
+  CoverTemplate,
+  NoteCover,
   ChatSummary,
   Fact,
   CanvasElement,
@@ -137,6 +143,29 @@ export const api = {
   search: (query: string) => invoke<SearchHit[]>("search", { query }),
   /** The best passage of each note's PDFs for `query`, best first (the library's search). */
   pdfSearch: (query: string) => invoke<PdfHit[]>("pdf_search", { query }),
+  /** The cover templates: the app's own and the ones written here or on another device. */
+  coverTemplates: () => invoke<CoverTemplate[]>("cover_templates"),
+  /** Keeps a template the person wrote; a new one without `id`. */
+  coverSave: (id: string | null, name: string, kind: CoverKind, source: string) =>
+    invoke<CoverTemplate>("cover_save", { id, name, kind, source }),
+  coverDelete: (id: string) => invoke<void>("cover_delete", { id }),
+  noteCover: (id: string) => invoke<NoteCover>("note_cover", { id }),
+  noteCoverSet: (id: string, choice: CoverChoice) => invoke<NoteCover>("note_cover_set", { id, choice }),
+  /** The covers of up to 200 notes; a note without one is left out. */
+  covers: (ids: string[], ctx: CoverContext) => invoke<CoverRendered[]>("covers", { ids, ctx }),
+  /** A note's cover from a template, from one being written (`source`), or from its own. */
+  coverPreview: (
+    id: string,
+    ctx: CoverContext,
+    opts: { template?: string; source?: string; kind?: CoverKind } = {},
+  ) =>
+    invoke<CoverRendered | null>("cover_preview", {
+      id,
+      template: opts.template ?? null,
+      source: opts.source ?? null,
+      kind: opts.kind ?? null,
+      ctx,
+    }),
   semanticStatus: () => invoke<SemanticStatus>("semantic_status"),
   semanticDownload: () => invoke<void>("semantic_download"),
   semanticEnable: (on: boolean) => invoke<void>("semantic_enable", { on }),

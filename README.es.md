@@ -231,6 +231,18 @@ Un registro breve de lo que se corrigió o ajustó después de cada versión, pa
 quien necesita saber qué cambió sin leer los pull requests. Cada corrección tiene una
 prueba que falla sin ella.
 
+### v0.9.15: portadas de nota en Quarkdown (fase 9, punto 6, primera parte)
+
+**Ajustes**
+
+- Cada nota puede tener una portada, dibujada por el motor de Quarkdown con sus propios datos. Un artículo importado ya recibe la portada científica (título, autores, revista, año, tipo de estudio y el color de la carpeta); una nota común no tiene portada hasta que eliges una.
+- La lista de notas muestra la miniatura de la portada junto a cada nota. Solo la nota que cambió vuelve a dibujar su portada.
+- El botón "Portada", en la barra de la nota, abre la galería: Predeterminada, Sin portada y cada plantilla ya dibujada con los datos de la propia nota. La app trae cuatro plantillas (científica, científica con franja, nota y nota de color).
+- Puedes escribir tu propia plantilla en Quarkdown, con vista previa en vivo y los problemas mostrados por línea y columna. Los campos de la nota entran con `.read {titulo}`, `.read {autores}` y los demás que lista el editor. Las plantillas y la elección de cada nota quedan en la bóveda cifrada y llegan a tus otros dispositivos.
+- Los datos de la nota entran como texto plano: un título con comandos o HTML se ve tal cual y nunca se ejecuta. La miniatura tampoco carga nada de fuera de la app, ni siquiera una imagen de una dirección que traiga una plantilla.
+- Todavía no: la portada como primera página del PDF exportado (llega con la exportación de la fase 11), la imagen en la portada de nota común y el icono de la carpeta en la portada científica.
+- Correcciones de la revisión, antes de abrir el PR: la plantilla científica no se dibujaba (la franja de color de arriba no tenía contenido y el motor la rechazaba); la miniatura ahora quita las direcciones externas en lugar de depender solo del bloqueo de la ventana; y, en el editor, la línea y la columna de un problema salían mal mientras seguías escribiendo antes de la siguiente vista previa.
+
 ### v0.9.14: plan de las fases 15, 16 y 17, para maestría, doctorado y artículos
 
 **Ajustes**

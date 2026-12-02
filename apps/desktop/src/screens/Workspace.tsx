@@ -14,6 +14,7 @@ import { errorText } from "../lib/api";
 import { buildCatalog, type CatalogEntry } from "../lib/catalog";
 import { useStamp } from "../lib/stamp";
 import type {
+  CoverRendered,
   DeviceView,
   Folder,
   IncomingShare,
@@ -28,6 +29,8 @@ import { NameDialog, ConfirmDialog } from "../components/NameDialog";
 import { ReferencesDialog, type LeftNote } from "../components/ReferencesDialog";
 import { PdfDialog } from "../components/PdfDialog";
 import { AttachPdfButton, AttachmentsBar } from "../components/Attachments";
+import { CoverButton } from "../components/CoverDialog";
+import { COVERS_PER_CALL, coverContext } from "../lib/cover";
 import { ReferencePanel } from "../components/ReferencePanel";
 import { FolderStyleDialog } from "../components/FolderStyleDialog";
 import { DocEditor } from "../editor/DocEditor";
@@ -51,6 +54,14 @@ type Dialog =
   | { kind: "delete-folder"; folder: Folder }
   | { kind: "purge"; note: NoteSummary }
   | null;
+
+/** The covers drawn so far, and what they were drawn under. */
+interface CoverCache {
+  folders: Folder[] | null;
+  version: number;
+  t: unknown;
+  map: Map<string, { at: number; cover: CoverRendered | null }>;
+}
 
 export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
   const api = useApi();
@@ -190,6 +201,61 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
   // note's files do (a PDF attached here or synced from elsewhere): the
   // PDF column counts them.
   useEffect(() => setNotesVersion((v) => v + 1), [notes, attached]);
+
+  // Covers of the list's text notes, drawn by the engine. Each one is kept
+  // with the version of the note it was drawn from, so only notes changed
+  // since are drawn again; the whole cache goes when what every cover reads
+  // changes (the folders' colors, the templates and choices, the language).
+  const [covers, setCovers] = useState<Record<string, CoverRendered>>({});
+  const [coversVersion, setCoversVersion] = useState(0);
+  const coverCache = useRef<CoverCache>({ folders: null, version: -1, t: null, map: new Map() });
+  const coverRun = useRef(0);
+  useEffect(() => {
+    const run = ++coverRun.current;
+    if (place.kind === "trash") {
+      setCovers({});
+      return;
+    }
+    let cache = coverCache.current;
+    if (cache.folders !== folders || cache.version !== coversVersion || cache.t !== t) {
+      cache = { folders, version: coversVersion, t, map: new Map() };
+      coverCache.current = cache;
+    }
+    const docs = notes.filter((n) => n.kind === "doc");
+    const at = new Map(docs.map((n) => [n.id, n.updated_at]));
+    const show = () => {
+      if (run !== coverRun.current) return;
+      setCovers(
+        Object.fromEntries(
+          docs.flatMap((n) => {
+            const c = cache.map.get(n.id)?.cover;
+            return c ? [[n.id, c]] : [];
+          }),
+        ),
+      );
+    };
+    const missing = docs.filter((n) => cache.map.get(n.id)?.at !== n.updated_at).map((n) => n.id);
+    show();
+    if (missing.length === 0) return;
+    const ctx = coverContext(t);
+    void (async () => {
+      for (let i = 0; i < missing.length; i += COVERS_PER_CALL) {
+        const ids = missing.slice(i, i + COVERS_PER_CALL);
+        let drawn: CoverRendered[];
+        try {
+          drawn = await api.covers(ids, ctx);
+        } catch {
+          return; // the list stays without the covers it could not draw
+        }
+        // A newer run, or a cache let go meanwhile, is never written over.
+        if (run !== coverRun.current || cache !== coverCache.current) return;
+        const byId = new Map(drawn.map((c) => [c.note_id, c]));
+        for (const id of ids) cache.map.set(id, { at: at.get(id) ?? 0, cover: byId.get(id) ?? null });
+        show();
+      }
+    })();
+  }, [api, notes, folders, coversVersion, t, place.kind]);
+  const coversChanged = useCallback(() => setCoversVersion((v) => v + 1), []);
   // A note opened from anywhere (made, shared, picked) is shown, not
   // hidden behind the table.
   useEffect(() => {
@@ -375,15 +441,18 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
           showMade(made.id, made.folder_id, (opened) => (opened ? t("tools:made") : t("tools:made_listed")))
         }
         attach={
-          <AttachPdfButton
-            noteId={n.id}
-            disabled={!!readOnly[n.id]}
-            onDone={(r, text) => {
-              setAttached((m) => ({ ...m, [r.note.id]: (m[r.note.id] ?? 0) + 1 }));
-              setNotice(text);
-            }}
-            onError={setError}
-          />
+          <>
+            <CoverButton noteId={n.id} readOnly={!!readOnly[n.id]} onChanged={coversChanged} />
+            <AttachPdfButton
+              noteId={n.id}
+              disabled={!!readOnly[n.id]}
+              onDone={(r, text) => {
+                setAttached((m) => ({ ...m, [r.note.id]: (m[r.note.id] ?? 0) + 1 }));
+                setNotice(text);
+              }}
+              onError={setError}
+            />
+          </>
         }
       />
     );
@@ -447,6 +516,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
       <NoteList
         title={title}
         notes={notes}
+        covers={covers}
         snippets={snippets}
         byMeaning={byMeaning}
         pdfPages={pdfPages}
