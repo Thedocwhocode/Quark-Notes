@@ -465,6 +465,11 @@ porque usa a busca da fase 2 e o modelo da fase 4.
    DOI na ficha, pergunta antes de cada busca (mostra o DOI, avisa o que o serviço fica
    sabendo e deixa escolher o serviço); só o DOI sai, e a resposta só preenche campos
    vazios, descartada se falar de outro DOI.
+   *Feito:* o GROBID na v0.9.9, opcional. Com o endereço do servidor da pessoa (http só
+   neste computador; https em outra máquina, com pergunta antes de cada leitura), "Ler
+   com o GROBID" envia uma cópia das duas primeiras páginas, sem anotações nem
+   metadados, e com a consolidação no Crossref desligada; o que volta passa pelas
+   mesmas regras do modelo.
 3. **Resumo estruturado com o modelo certo para cada estudo.** O modelo primeiro
    classifica o desenho do estudo e depois escolhe o roteiro:
    - ensaio de intervenção: PICOT (população, intervenção, comparação, desfecho, tempo);

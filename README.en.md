@@ -231,6 +231,14 @@ A short record of what was fixed or adjusted after each version, for
 anyone who needs to know what changed without reading the pull requests. Every fix has a
 test that fails without it.
 
+### v0.9.9: reading the article with your own GROBID (phase 9, part H)
+
+**Changes**
+
+- If you run a GROBID server, enter its address under "GROBID server (optional)" when you open the article record. "Read with GROBID" then reads the PDF's first two pages and fills only the record's empty fields.
+- Only a copy of those two pages is sent, without your annotations or the file's metadata, and GROBID is told not to ask Crossref on its own. A server on this computer needs no question; one on another machine gets the pages only after you confirm, for every reading, and only over https.
+- What GROBID returns goes through the same filter as the model: only what the pages print is kept, and the DOI goes in only after you check it. The server's address stays on this device.
+
 ### v0.9.8: looking the DOI up in Crossref or OpenAlex, with your permission (phase 9, part G)
 
 **Adjustments**

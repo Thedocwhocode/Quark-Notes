@@ -231,6 +231,14 @@ Un registro breve de lo que se corrigió o ajustó después de cada versión, pa
 quien necesita saber qué cambió sin leer los pull requests. Cada corrección tiene una
 prueba que falla sin ella.
 
+### v0.9.9: leer el artículo con tu propio GROBID (fase 9, parte H)
+
+**Ajustes**
+
+- Si ejecutas un servidor GROBID, indica la dirección en "Servidor GROBID (opcional)" al abrir la ficha del artículo. Así, "Leer con GROBID" lee las dos primeras páginas del PDF y rellena solo los campos vacíos de la ficha.
+- Solo se envía una copia de esas dos páginas, sin tus anotaciones ni los metadatos del archivo, y a GROBID se le indica que no consulte Crossref por su cuenta. Un servidor en este ordenador no necesita pregunta; uno en otra máquina solo recibe las páginas después de que confirmes, en cada lectura, y solo por https.
+- Lo que devuelve GROBID pasa por el mismo filtro que el modelo: solo queda lo que las páginas traen impreso, y el DOI entra solo después de que lo revises. La dirección del servidor queda solo en este dispositivo.
+
 ### v0.9.8: buscar el DOI en Crossref o en OpenAlex, con tu permiso (fase 9, parte G)
 
 **Ajustes**

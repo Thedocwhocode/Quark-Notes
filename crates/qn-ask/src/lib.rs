@@ -25,6 +25,8 @@ pub mod cloud;
 pub mod diagram;
 #[cfg(feature = "consulta")]
 pub mod doi_lookup;
+#[cfg(feature = "consulta")]
+pub mod grobid;
 pub mod hardware;
 pub mod llm;
 pub mod metadata;

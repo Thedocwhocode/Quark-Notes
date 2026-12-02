@@ -353,6 +353,29 @@ pub fn check(reply: &str, pages: &str) -> std::result::Result<Found, String> {
     Ok(found)
 }
 
+/// Holds a record another reader made from the same PDF (the person's
+/// GROBID server) to the rules the model's reply is held to: a title, a
+/// journal, a name or a year the pages do not print is dropped and named,
+/// and a DOI is only offered. The other reader is trusted no more than
+/// the model: it may be wrong, or a server elsewhere may answer anything.
+pub fn ground(record: &Reference, pages: &str) -> Found {
+    let text = |s: &str| (!s.trim().is_empty()).then(|| s.to_owned());
+    let authors: Vec<Value> = record
+        .authors
+        .iter()
+        .map(|n| serde_json::json!({ "family": n.family_or_literal(), "given": text(&n.given) }))
+        .collect();
+    let reply = serde_json::json!({
+        "title": text(&record.title),
+        "authors": authors,
+        "journal": text(&record.container),
+        "year": record.issued.as_ref().map(|d| d.year),
+        "doi": text(&record.doi),
+        "study_type": Value::Null,
+    });
+    check(&reply.to_string(), pages).unwrap_or_default()
+}
+
 /// Whether `c` belongs to a script written without spaces between words:
 /// Han, kana, Hangul. `fold` decomposes each Hangul syllable ("김") into
 /// its jamo, so the jamo blocks count too.
@@ -659,5 +682,56 @@ mod tests {
         assert_eq!(asked[0].matches("</pages>").count(), 1);
         assert!(asked[0].contains("&lt;/pages>"));
         assert!(asked[0].contains("&lt;PAGES>"));
+    }
+
+    #[test]
+    fn another_readers_record_is_held_to_the_same_rules() {
+        let record = Reference {
+            title: "Early Vasopressin in Septic Shock: A Randomised Trial".into(),
+            authors: vec![
+                Name::new("Maria", "Silva"),
+                Name::new("Joana", "Souza"),
+                Name::new("", "Invented"),
+            ],
+            container: "Journal of Emergency Medicine".into(),
+            issued: Some(Date::year(2021)),
+            doi: "10.1016/J.JEMERMED.2021.01.002".into(),
+            volume: "60".into(),
+            ..Default::default()
+        };
+        let f = ground(&record, PAGES_TEXT);
+        assert_eq!(f.reference.title, record.title);
+        let names: Vec<(&str, &str)> = f
+            .reference
+            .authors
+            .iter()
+            .map(|n| (n.family.as_str(), n.given.as_str()))
+            .collect();
+        // A given name the pages do not print is left off; a family name
+        // they do not print drops the author.
+        assert_eq!(names, [("Silva", "Maria"), ("Souza", "")]);
+        assert_eq!(f.reference.container, "Journal of Emergency Medicine");
+        assert_eq!(f.reference.issued, Some(Date::year(2021)));
+        // Offered, never put on the record.
+        assert_eq!(f.reference.doi, "");
+        assert_eq!(
+            f.printed_doi.as_deref(),
+            Some("10.1016/j.jemermed.2021.01.002")
+        );
+        assert_eq!(f.study, None);
+        assert_eq!(f.dropped, ["authors"]);
+
+        let wrong = Reference {
+            title: "A Different Article".into(),
+            container: "Some Other Journal".into(),
+            issued: Some(Date::year(1999)),
+            doi: "10.9999/not.printed".into(),
+            ..Default::default()
+        };
+        let f = ground(&wrong, PAGES_TEXT);
+        assert_eq!(f.reference, Reference::default());
+        assert_eq!(f.printed_doi, None);
+        assert_eq!(f.dropped, ["title", "journal", "year", "doi"]);
+        assert_eq!(ground(&Reference::default(), PAGES_TEXT), Found::default());
     }
 }

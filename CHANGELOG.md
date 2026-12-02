@@ -7,6 +7,22 @@ Este arquivo é o índice. O detalhe de cada correção, em linguagem simples e 
 motivo, fica na seção [Bugs e ajustes das versões](README.md#bugs-e-ajustes-das-versões)
 do README.
 
+## [v0.9.9] - 2026-12-02
+
+### Adicionado
+
+- Fase 9, parte H: o GROBID como terceira camada da ficha do artigo, opcional. Quem roda o próprio servidor GROBID (Apache-2.0) informa o endereço em "Servidor GROBID (opcional)", ao abrir a ficha; com ele, "Ler com o GROBID" envia uma cópia das duas primeiras páginas do PDF e preenche só os campos vazios. Um servidor neste computador é usado na hora; um em outra máquina é nomeado numa pergunta antes de cada leitura ("Enviar para grobid.exemplo.org", "Agora não").
+- `qn_core::parse_grobid_url` e `Workspace::{grobid_server, set_grobid_server}`: o endereço só aceita http para este computador (`localhost`, `127.x.x.x`, `[::1]`); em outra máquina exige https. Usuário, senha, consulta (`?`), fragmento (`#`) e partes "." ou ".." no caminho são recusados, para o que foi digitado ser o lugar para onde as páginas vão. O endereço fica na tabela `meta` do cofre, cifrado e só neste aparelho, sem sincronizar.
+- `qn_cite::first_pages_pdf`: a cópia enviada tem só as primeiras páginas, sem anotações, ações, formulários, anexos embutidos, XMP, dicionário Info, sumário nem árvore de estrutura. Um PDF cifrado não gera cópia, e nada é enviado.
+- `qn_ask::grobid` (recurso `consulta`, que reaproveita o `ureq`; nenhuma dependência nova): um POST para `/api/processHeaderDocument` pedindo BibTeX, com `consolidateHeader=0` para o GROBID não consultar o Crossref por conta própria. Sem redirecionamentos, sem proxy para o servidor deste computador, resposta lida até 1 MiB e 90 segundos de limite.
+- `qn_ask::metadata::ground`: o que o GROBID devolve passa pelas mesmas regras do modelo. Só fica o que as páginas imprimem, um autor que elas não trazem cai, e o DOI só é oferecido ("Acrescentar à ficha"), nunca gravado direto.
+- Comandos `grobid_get`, `grobid_set` e `reference_grobid`. O último recebe o servidor que a pergunta nomeou e não envia nada se o configurado agora é outro (`grobid_server_changed`), se não há servidor, se a nota está na lixeira ou é só de leitura, se não tem PDF ou texto, ou se a ficha já tem título, autores, periódico, ano e DOI. Cada falha nomeia o servidor e não muda a ficha.
+
+### Corrigido (revisão local antes do PR)
+
+- A cópia das páginas levava o identificador do arquivo (`ID`, no trailer), que diria ao servidor de que arquivo ela veio, e ainda o XMP próprio de cada página e os dados privados do programa que fez o PDF (`PieceInfo`). Agora saem os três, com a miniatura e as contas de artigo das páginas, e o `Collection` de um portfólio.
+- Trocar ou esquecer o servidor enquanto a pergunta sobre o anterior estava aberta escondia o botão "Ler com o GROBID" até reabrir a nota. A pergunta agora some quando o servidor muda.
+
 ## [v0.9.8] - 2026-12-02
 
 ### Adicionado

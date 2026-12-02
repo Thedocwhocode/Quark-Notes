@@ -93,6 +93,86 @@ pub fn first_pages_text(bytes: &[u8], pages: u32, max_chars: usize) -> String {
         .unwrap_or_default()
 }
 
+/// What a copy of the first pages leaves out of the catalog: the XMP
+/// metadata, the outline and named destinations (they point at pages that
+/// are gone), embedded files and scripts (`Names`), form fields and what
+/// was typed in them, actions run on opening, the structure tree, the
+/// article threads, the private data of the program that made the file
+/// (`PieceInfo`) and a portfolio's list of files (`Collection`).
+const CUT_FROM_CATALOG: &[&[u8]] = &[
+    b"Metadata",
+    b"Outlines",
+    b"Names",
+    b"Dests",
+    b"AcroForm",
+    b"OpenAction",
+    b"AA",
+    b"StructTreeRoot",
+    b"Threads",
+    b"PieceInfo",
+    b"Collection",
+];
+
+/// What a copy leaves out of each page it keeps: the notes written on it
+/// (annotations), its actions, its own XMP, the private data of the
+/// program that made it, its thumbnail and its article beads.
+const CUT_FROM_PAGE: &[&[u8]] = &[b"Annots", b"AA", b"Metadata", b"PieceInfo", b"Thumb", b"B"];
+
+/// A copy of the PDF with only its first `pages` pages, for a reader that
+/// needs a file (GROBID), so the rest of the article stays here. The copy
+/// also leaves out the document information dictionary, the file's
+/// identifier (`ID`, which would tell the reader which file the copy came
+/// from), what [`CUT_FROM_CATALOG`] names, and on each kept page what
+/// [`CUT_FROM_PAGE`] names, the annotations among them, where notes
+/// someone wrote on the article live. `None` for a file that will
+/// not parse, an encrypted one (re-saving it is not safe), or one with no
+/// pages. Bounded the same way as [`read_pdf`].
+pub fn first_pages_pdf(bytes: &[u8], pages: u32) -> Option<Vec<u8>> {
+    std::panic::catch_unwind(|| cut_pages(bytes, pages, MAX_INFLATE_TOTAL))
+        .ok()
+        .flatten()
+}
+
+fn cut_pages(bytes: &[u8], pages: u32, total: usize) -> Option<Vec<u8>> {
+    if pages == 0 || names_encrypt(bytes) {
+        return None;
+    }
+    let options = load_options(bytes, total)?;
+    let mut doc = Document::load_mem_with_options(bytes, options).ok()?;
+    if doc.is_encrypted() {
+        return None;
+    }
+    let all = doc.get_pages();
+    if all.is_empty() {
+        return None;
+    }
+    let gone: Vec<u32> = all.keys().copied().filter(|n| *n > pages).collect();
+    if !gone.is_empty() {
+        doc.delete_pages(&gone);
+    }
+    let kept: Vec<ObjectId> = doc.get_pages().into_values().collect();
+    if kept.is_empty() {
+        return None;
+    }
+    for id in kept {
+        if let Ok(page) = doc.get_dictionary_mut(id) {
+            for key in CUT_FROM_PAGE {
+                page.remove(key);
+            }
+        }
+    }
+    doc.trailer.remove(b"Info");
+    doc.trailer.remove(b"ID");
+    let catalog = doc.catalog_mut().ok()?;
+    for key in CUT_FROM_CATALOG {
+        catalog.remove(key);
+    }
+    doc.prune_objects();
+    let mut out = Vec::new();
+    doc.save_to(&mut out).ok()?;
+    Some(out)
+}
+
 fn pages_text(bytes: &[u8], pages: u32, max_chars: usize, total: usize) -> String {
     let Some(options) = load_options(bytes, total) else {
         return String::new();
@@ -1249,6 +1329,130 @@ mod tests {
         assert!(text.starts_with(&short));
         assert_eq!(first_pages_text(&bytes, 0, 1000), "");
         assert_eq!(first_pages_text(b"not a pdf at all", 2, 1000), "");
+    }
+
+    /// A PDF of one page for each of `texts`, with an Info dictionary,
+    /// XMP, a note written on the first page, a form and an embedded file.
+    fn pages_pdf(texts: &[&str]) -> Vec<u8> {
+        let mut doc = Document::with_version("1.5");
+        let pages_id = doc.new_object_id();
+        let font_id = doc.add_object(dictionary! {
+            "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica",
+        });
+        let resources_id =
+            doc.add_object(dictionary! { "Font" => dictionary! { "F1" => font_id } });
+        let mut kids = Vec::new();
+        for (i, text) in texts.iter().enumerate() {
+            let content = Content {
+                operations: vec![
+                    Operation::new("BT", vec![]),
+                    Operation::new("Tf", vec!["F1".into(), 12.into()]),
+                    Operation::new("Td", vec![72.into(), 720.into()]),
+                    Operation::new("Tj", vec![Object::string_literal(*text)]),
+                    Operation::new("ET", vec![]),
+                ],
+            };
+            let content_id = doc.add_object(Stream::new(dictionary! {}, content.encode().unwrap()));
+            let mut page = dictionary! {
+                "Type" => "Page",
+                "Parent" => pages_id,
+                "Contents" => content_id,
+                "MediaBox" => vec![0.into(), 0.into(), 595.into(), 842.into()],
+            };
+            if i == 0 {
+                let note = doc.add_object(dictionary! {
+                    "Type" => "Annot", "Subtype" => "Text",
+                    "Contents" => Object::string_literal("my private margin note"),
+                    "Rect" => vec![0.into(), 0.into(), 10.into(), 10.into()],
+                });
+                page.set("Annots", vec![note.into()]);
+                let page_xmp = doc.add_object(Stream::new(
+                    dictionary! { "Type" => "Metadata", "Subtype" => "XML" },
+                    b"<x:xmpmeta>page xmp</x:xmpmeta>".to_vec(),
+                ));
+                page.set("Metadata", page_xmp);
+                page.set(
+                    "PieceInfo",
+                    dictionary! { "Maker" => dictionary! {
+                        "Private" => Object::string_literal("maker private data"),
+                    } },
+                );
+            }
+            kids.push(doc.add_object(page).into());
+        }
+        let count = kids.len() as i64;
+        doc.objects.insert(
+            pages_id,
+            Object::Dictionary(dictionary! {
+                "Type" => "Pages", "Kids" => kids, "Count" => count, "Resources" => resources_id,
+            }),
+        );
+        let xmp = doc.add_object(Stream::new(
+            dictionary! { "Type" => "Metadata", "Subtype" => "XML" },
+            b"<x:xmpmeta>secret xmp</x:xmpmeta>".to_vec(),
+        ));
+        let field = doc.add_object(dictionary! {
+            "FT" => "Tx", "T" => Object::string_literal("name"),
+            "V" => Object::string_literal("typed form value"),
+        });
+        let file = doc.add_object(Stream::new(
+            dictionary! { "Type" => "EmbeddedFile" },
+            b"embedded file body".to_vec(),
+        ));
+        let catalog = doc.add_object(dictionary! {
+            "Type" => "Catalog",
+            "Pages" => pages_id,
+            "Metadata" => xmp,
+            "AcroForm" => dictionary! { "Fields" => vec![field.into()] },
+            "Names" => dictionary! { "EmbeddedFiles" => dictionary! {
+                "Names" => vec![Object::string_literal("a.txt"), dictionary! { "EF" => dictionary! { "F" => file } }.into()],
+            } },
+        });
+        doc.trailer.set("Root", catalog);
+        let info =
+            doc.add_object(dictionary! { "Author" => Object::string_literal("ana.private") });
+        doc.trailer.set("Info", info);
+        let id = Object::string_literal("fileidentity42");
+        doc.trailer.set("ID", vec![id.clone(), id]);
+        let mut out = Vec::new();
+        doc.save_to(&mut out).unwrap();
+        out
+    }
+
+    #[test]
+    fn a_copy_of_the_first_pages_keeps_only_those_pages() {
+        let bytes = pages_pdf(&["Page one title", "Page two abstract", "Page three results"]);
+        let cut = first_pages_pdf(&bytes, 2).expect("a copy");
+        let doc = Document::load_mem(&cut).unwrap();
+        assert_eq!(doc.get_pages().len(), 2);
+        let text = first_pages_text(&cut, 5, 10_000);
+        assert!(text.contains("Page one title"), "{text:?}");
+        assert!(text.contains("Page two abstract"), "{text:?}");
+        assert!(!text.contains("Page three"), "{text:?}");
+        // Nothing of the rest rides along in the file's bytes either.
+        let raw = String::from_utf8_lossy(&cut);
+        for gone in [
+            "Page three results",
+            "my private margin note",
+            "secret xmp",
+            "typed form value",
+            "embedded file body",
+            "ana.private",
+            "page xmp",
+            "maker private data",
+            "fileidentity42",
+        ] {
+            assert!(!raw.contains(gone), "{gone} is still in the copy");
+        }
+        // A shorter file keeps all it has.
+        let one = first_pages_pdf(&pages_pdf(&["Only page"]), 2).unwrap();
+        assert_eq!(Document::load_mem(&one).unwrap().get_pages().len(), 1);
+    }
+
+    #[test]
+    fn no_copy_of_what_cannot_be_read() {
+        assert_eq!(first_pages_pdf(b"not a pdf at all", 2), None);
+        assert_eq!(first_pages_pdf(&pages_pdf(&["x"]), 0), None);
     }
 
     #[test]

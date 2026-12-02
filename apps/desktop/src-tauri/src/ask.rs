@@ -15,6 +15,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use qn_ask::doi_lookup::{LookupProblem, Service as LookupService};
+use qn_ask::grobid::GrobidProblem;
 use qn_ask::model::{self, LlmModel, MODELS};
 use qn_ask::prompt::{Context, Turn};
 use qn_ask::sidecar::{LlamaServer, ServerConfig};
@@ -22,7 +23,8 @@ use qn_ask::tools::{Tool, Writing};
 use qn_ask::translate::Target;
 use qn_ask::{Answer, AskError, CloudLlm, CloudProblem, Llm, RigLlm, Source, hardware};
 use qn_core::{
-    ChatMessage, ChatSource, ChatSummary, Fact, NoteKind, NoteSummary, Passage, QueryVector, Role,
+    ChatMessage, ChatSource, ChatSummary, Fact, GrobidServer, GrobidUrlProblem, NoteKind,
+    NoteSummary, Passage, QueryVector, Role,
 };
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
@@ -107,6 +109,12 @@ pub type CloudMaker = Arc<dyn Fn(Zeroizing<String>) -> Arc<dyn Llm> + Send + Syn
 pub type Finder =
     Arc<dyn Fn(LookupService, &str) -> Result<qn_cite::Reference, LookupProblem> + Send + Sync>;
 
+/// Reads a copy of a PDF's first pages with the person's GROBID server.
+/// The app's own is [`qn_ask::grobid::Grobid`]; tests put a stand-in here,
+/// so nothing leaves the machine while they run.
+pub type PageReader =
+    Arc<dyn Fn(&GrobidServer, &[u8]) -> Result<qn_cite::Reference, GrobidProblem> + Send + Sync>;
+
 #[derive(Default)]
 pub struct AskState {
     settings: Option<Settings>,
@@ -117,6 +125,8 @@ pub struct AskState {
     cloud_maker: Option<CloudMaker>,
     /// For tests: what answers in place of Crossref and OpenAlex.
     finder: Option<Finder>,
+    /// For tests: what answers in place of a GROBID server.
+    grobid: Option<PageReader>,
     starting: bool,
     /// The process of a start under way, kept here from the moment it is
     /// created so a lock can kill it before it has finished loading.
@@ -352,6 +362,32 @@ pub struct AskStatus {
     pub cloud: bool,
 }
 
+/// The GROBID server set on this device, as the window shows it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct GrobidView {
+    /// The address as kept: "http://localhost:8070".
+    pub url: String,
+    /// What the person is shown before the pages leave for another
+    /// machine: "grobid.example.org".
+    pub host: String,
+    /// On this computer: nothing crosses the network, nothing is asked.
+    pub local: bool,
+}
+
+impl GrobidView {
+    fn of(s: &GrobidServer) -> Self {
+        Self {
+            url: s.base.clone(),
+            host: s.host.clone(),
+            local: s.local,
+        }
+    }
+}
+
+/// How much of the first pages' text a reading by GROBID is held to: the
+/// two pages it read, whole.
+const GROUND_CHARS: usize = 40_000;
+
 /// What the window may know about the cloud: whether a key is kept and
 /// chosen, and which model it would talk to. Never the key.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -507,6 +543,18 @@ impl Backend {
         + 'static,
     ) {
         self.ask_state().finder = Some(Arc::new(find));
+    }
+
+    /// For tests: read the first pages with `read` instead of a GROBID
+    /// server.
+    pub fn use_grobid(
+        &self,
+        read: impl Fn(&GrobidServer, &[u8]) -> Result<qn_cite::Reference, GrobidProblem>
+        + Send
+        + Sync
+        + 'static,
+    ) {
+        self.ask_state().grobid = Some(Arc::new(read));
     }
 
     /// The cloud model, when the user switched the cloud on; `None` with
@@ -1785,6 +1833,18 @@ impl ReferenceView {
         }
     }
 
+    /// Whether every field GROBID could fill is already there (it knows no
+    /// kind of study).
+    fn has_header(&self) -> bool {
+        !self.title.is_empty()
+            && !self.title_from_file
+            && !self.authors.is_empty()
+            && !self.journal.is_empty()
+            && self.year.is_some()
+            && !self.doi.trim().is_empty()
+            && !self.doi_invalid
+    }
+
     /// Whether every field the model could fill is already there.
     fn complete(&self) -> bool {
         !self.title.is_empty()
@@ -2121,6 +2181,110 @@ impl Backend {
             reference,
             doi_to_check: None,
         })
+    }
+
+    /// The GROBID server set on this device, if any.
+    pub fn grobid_get(&self) -> CmdResult<Option<GrobidView>> {
+        let s = self.with(|ws| ws.grobid_server())?;
+        Ok(s.as_ref().map(GrobidView::of))
+    }
+
+    /// Keeps `url` as this device's GROBID server, or forgets it when `url`
+    /// is none or blank. Plain http only reaches this computer.
+    pub fn grobid_set(&self, url: Option<&str>) -> CmdResult<Option<GrobidView>> {
+        if let Some(u) = url.filter(|u| !u.trim().is_empty())
+            && let Err(p) = qn_core::parse_grobid_url(u)
+        {
+            return Err(Msg::new(match p {
+                GrobidUrlProblem::Invalid => "grobid_url_invalid",
+                GrobidUrlProblem::NeedsHttps => "grobid_url_needs_https",
+            }));
+        }
+        let s = self.with(|ws| ws.set_grobid_server(url))?;
+        Ok(s.as_ref().map(GrobidView::of))
+    }
+
+    /// Note `id`'s PDF read by the person's GROBID server, which fills the
+    /// fields of its record that are still empty, keeping only what the
+    /// pages print ([`qn_ask::metadata::ground`]). Only a copy of the first
+    /// two pages is sent ([`qn_cite::first_pages_pdf`]). For a server on
+    /// another computer the window asks first, every time, naming it;
+    /// `host` is the one it named, and nothing is sent when the server set
+    /// now is another.
+    pub fn reference_grobid(&self, id: &str, host: Option<&str>) -> CmdResult<ReferenceFilled> {
+        use qn_ask::metadata;
+        let (server, bytes) = {
+            let mut guard = self.lock_ws();
+            let ws = guard.as_mut().ok_or_else(crate::backend::locked)?;
+            if ws.read_note(id).map_err(user_error)?.note.trashed {
+                return Err(Msg::new("tools_in_trash"));
+            }
+            // A note shared to read only could not take the answer: the
+            // pages are not sent for nothing.
+            if !ws.is_writable(id).map_err(user_error)? {
+                return Err(Msg::new("read_only"));
+            }
+            let server = ws
+                .grobid_server()
+                .map_err(user_error)?
+                .ok_or_else(|| Msg::new("grobid_off"))?;
+            if !server.local
+                && host.map(str::to_ascii_lowercase).as_deref() != Some(server.host.as_str())
+            {
+                return Err(Msg::new("grobid_server_changed"));
+            }
+            let record = ws
+                .reference(id)
+                .map_err(user_error)?
+                .ok_or_else(|| Msg::new("reference_none"))?;
+            let pdf = ws
+                .attachments(id)
+                .map_err(user_error)?
+                .into_iter()
+                .next()
+                .ok_or_else(|| Msg::new("reference_no_pdf"))?;
+            let record = ReferenceView::of(&record);
+            if record.has_header() {
+                return Ok(ReferenceFilled {
+                    set: Vec::new(),
+                    dropped: Vec::new(),
+                    doi_to_check: None,
+                    reference: record,
+                });
+            }
+            let bytes = ws.attachment_file(&pdf.id).map_err(user_error)?.1;
+            (server, bytes)
+        };
+        let text = qn_cite::first_pages_text(&bytes, metadata::PAGES, GROUND_CHARS);
+        // A scan with no text layer: GROBID reads text too, so nothing is
+        // sent for it.
+        if qn_cite::fold(&text).is_empty() {
+            return Err(Msg::new("reference_no_text"));
+        }
+        let pages = qn_cite::first_pages_pdf(&bytes, metadata::PAGES)
+            .ok_or_else(|| Msg::new("reference_grobid_cannot_cut"))?;
+        drop(bytes);
+        // The vault stays usable while the server reads.
+        let reader = self.ask_state().grobid.clone();
+        let got = match reader {
+            Some(read) => read(&server, &pages),
+            None => qn_ask::grobid::Grobid::new(&server).header(&pages),
+        }
+        .map_err(|p| {
+            Msg::new(match p {
+                GrobidProblem::Unreachable => "reference_grobid_unreachable",
+                GrobidProblem::Busy => "reference_grobid_busy",
+                GrobidProblem::Nothing => "reference_grobid_nothing",
+                GrobidProblem::Unreadable => "reference_grobid_unreadable",
+            })
+            .with("server", &server.host)
+        })?;
+        let found = metadata::ground(&got, &text);
+        let mut out = self.fill(id, &found.reference, None, found.dropped)?;
+        if out.reference.doi.trim().is_empty() || out.reference.doi_invalid {
+            out.doi_to_check = found.printed_doi;
+        }
+        Ok(out)
     }
 
     /// The model reads the first pages of note `id`'s PDF and fills the

@@ -141,5 +141,14 @@
   "reference_lookup_unreachable": "无法连接 {{service}}（没有网络、被防火墙阻止，或服务暂时不可用）。什么都没有改动。",
   "reference_lookup_not_found": "{{service}} 没有这个 DOI 的文章。请核对 DOI，或试试另一个服务。",
   "reference_lookup_busy": "{{service}} 请求稍候：目前查询太多。请过一会儿再试。",
-  "reference_lookup_unreadable": "{{service}} 的回复无法读取，或不是这个 DOI 的记录。什么都没有改动。"
+  "reference_lookup_unreadable": "{{service}} 的回复无法读取，或不是这个 DOI 的记录。什么都没有改动。",
+  "grobid_url_invalid": "这个地址 GROBID 用不了。请使用类似 http://localhost:8070 的地址，不要带用户名、密码、? 或 #。",
+  "grobid_url_needs_https": "其他机器上的 GROBID 服务器需要 https，这样页面才不会未加密地经过网络。只有在这台电脑上才能用 http。",
+  "grobid_off": "这台设备上没有设置 GROBID 服务器。",
+  "grobid_server_changed": "提问之后 GROBID 服务器变了。什么都没有发送；请检查后再试。",
+  "reference_grobid_cannot_cut": "无法分出这个 PDF 的前几页。什么都没有发送。",
+  "reference_grobid_unreachable": "无法连接 {{server}} 上的 GROBID。请检查它是否在这个地址运行。什么都没有改动。",
+  "reference_grobid_busy": "{{server}} 上的 GROBID 正忙于处理其他文件。请稍后再试。",
+  "reference_grobid_nothing": "{{server}} 上的 GROBID 在这些页面里没有找到文章的标题信息。什么都没有改动。",
+  "reference_grobid_unreadable": "无法读取 {{server}} 上 GROBID 的回复。什么都没有改动。"
 }

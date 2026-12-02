@@ -17,6 +17,7 @@ import type {
   TextTool,
   ToolOutcome,
   ReferenceFilled,
+  GrobidView,
   ReferenceView,
   LookupService,
   ChatMessage,
@@ -190,6 +191,18 @@ export const api = {
   /** Sends the record's DOI to `service`, after the person said yes to that, and fills the empty fields. */
   referenceLookup: (id: string, service: LookupService, doi: string) =>
     invoke<ReferenceFilled>("reference_lookup", { id, service, doi }),
+  /** The GROBID server set on this device, or null. */
+  grobidGet: () => invoke<GrobidView | null>("grobid_get"),
+  /** Keeps the GROBID server's address (checked first), or forgets it with null. */
+  grobidSet: (url: string | null) => invoke<GrobidView | null>("grobid_set", { url }),
+  /**
+   * The person's GROBID server reads a copy of the PDF's first two pages and
+   * the record's empty fields are filled with what those pages print. For a
+   * server on another machine, `host` is the one the question named; Rust
+   * sends nothing if the server set now is another.
+   */
+  referenceGrobid: (id: string, host: string | null) =>
+    invoke<ReferenceFilled>("reference_grobid", { id, host }),
   onAsk: async (cb: (e: AskEvent) => void): Promise<() => void> =>
     listen<AskEvent>("pergunta", (e) => cb(e.payload)),
 

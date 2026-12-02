@@ -410,6 +410,27 @@ async fn reference_lookup(
 ) -> CmdResult<ask::ReferenceFilled> {
     blocking(&b, move |b| b.reference_lookup(&id, &service, &doi)).await
 }
+/// This device's GROBID server, if one is set.
+#[tauri::command]
+async fn grobid_get(b: B<'_>) -> CmdResult<Option<ask::GrobidView>> {
+    blocking(&b, move |b| b.grobid_get()).await
+}
+/// Keeps (or, with none, forgets) this device's GROBID server.
+#[tauri::command]
+async fn grobid_set(b: B<'_>, url: Option<String>) -> CmdResult<Option<ask::GrobidView>> {
+    blocking(&b, move |b| b.grobid_set(url.as_deref())).await
+}
+/// Reads the first pages of the note's PDF with the GROBID server and
+/// fills the record's empty fields; `host` is the server the window named
+/// when it asked (for one on another computer).
+#[tauri::command]
+async fn reference_grobid(
+    b: B<'_>,
+    id: String,
+    host: Option<String>,
+) -> CmdResult<ask::ReferenceFilled> {
+    blocking(&b, move |b| b.reference_grobid(&id, host.as_deref())).await
+}
 #[tauri::command]
 async fn note_tool_save(
     b: B<'_>,
@@ -720,6 +741,9 @@ pub fn run() {
             reference_read,
             reference_use_doi,
             reference_lookup,
+            reference_grobid,
+            grobid_get,
+            grobid_set,
             ask_conversations,
             ask_conversation,
             ask_delete_conversation,
