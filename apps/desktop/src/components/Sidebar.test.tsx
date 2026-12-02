@@ -4,10 +4,12 @@ import { screen } from "shadow-dom-testing-library";
 import { Sidebar } from "./Sidebar";
 import { getLocale } from "../i18n";
 import type { Folder } from "../lib/types";
+import { DarkContext } from "../ui";
+import { PALETTE } from "../lib/folderStyle";
 
 const folders: Folder[] = [
-  { id: "p", parent_id: null, name: "Pai", sort: 0 },
-  { id: "f", parent_id: "p", name: "Filha", sort: 0 },
+  { id: "p", parent_id: null, name: "Pai", sort: 0, icon: null, color: null },
+  { id: "f", parent_id: "p", name: "Filha", sort: 0, icon: null, color: null },
 ];
 
 function setup() {
@@ -80,6 +82,55 @@ describe("Sidebar header", () => {
     expect(screen.queryByRole("group", { name: "Ferramentas" })).toBeNull();
   });
 });
+
+describe("Sidebar folder icon and color", () => {
+  const styled: Folder[] = [
+    { id: "c", parent_id: null, name: "Cardio", sort: 0, icon: "tabler:heart", color: "red" },
+    { id: "o", parent_id: null, name: "Outra", sort: 1, icon: "tabler:no-such-icon", color: "#336699" },
+    { id: "n", parent_id: null, name: "Nova", sort: 2, icon: null, color: null },
+  ];
+  const draw = (dark: boolean, onFolderStyle = vi.fn()) =>
+    render(
+      <DarkContext.Provider value={dark}>
+        <Sidebar folders={styled} place={{ kind: "all" }} onPlace={vi.fn()} onNewFolder={vi.fn()} onRenameFolder={vi.fn()} onDeleteFolder={vi.fn()} onFolderStyle={onFolderStyle} onLock={vi.fn()} />
+      </DarkContext.Provider>,
+    );
+  const row = (name: string) => screen.getByRole("button", { name: new RegExp(name) });
+
+  for (const dark of [false, true]) {
+    it(`draws a folder's own icon in its color, in the ${dark ? "dark" : "light"} shade`, async () => {
+      const { unmount } = draw(dark);
+      const own = await waitFor(() => {
+        const el = row("Cardio").querySelector('[data-icon="tabler:heart"] svg') as SVGElement | null;
+        expect(el).not.toBeNull();
+        return el!;
+      });
+      expect(own.style.color).toBe(hexToRgb(PALETTE.red[dark ? "dark" : "light"]));
+      unmount();
+    });
+  }
+
+  it("falls back to the usual folder for an unknown icon, keeping the color", async () => {
+    draw(false);
+    await waitFor(() => expect(row("Cardio").querySelector("[data-icon]")).not.toBeNull());
+    expect(row("Outra").querySelector("[data-icon]")).toBeNull();
+    expect((row("Outra").querySelector(".qn-folder-icon") as HTMLElement).style.color).toBe("rgb(51, 102, 153)");
+    expect(row("Nova").querySelector("[data-icon]")).toBeNull();
+  });
+
+  it("opens the icon and color choice from the folder's menu", async () => {
+    const onFolderStyle = vi.fn();
+    draw(false, onFolderStyle);
+    fireEvent.contextMenu(row("Nova"));
+    fireEvent.click(await screen.findByShadowText("Ícone e cor…"));
+    expect(onFolderStyle).toHaveBeenCalledWith(styled[2]);
+  });
+});
+
+function hexToRgb(hex: string): string {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  return `rgb(${r}, ${g}, ${b})`;
+}
 
 describe("Sidebar language", () => {
   it("switches the whole interface to the language picked, at once", async () => {

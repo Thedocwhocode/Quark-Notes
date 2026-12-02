@@ -35,6 +35,10 @@ pub struct Folder {
     pub parent_id: Option<String>,
     pub name: String,
     pub sort: i64,
+    /// The folder's icon, as `set:name` (see `qn_core::folder_style`).
+    pub icon: Option<String>,
+    /// The folder's color: a palette name or `#rrggbb`.
+    pub color: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -184,23 +188,27 @@ impl Store {
 
     pub fn put_folder(&self, f: &Folder) -> Result<()> {
         self.conn.execute(
-            "INSERT INTO folders (id, parent_id, name, sort) VALUES (?1, ?2, ?3, ?4)
-             ON CONFLICT(id) DO UPDATE SET parent_id = ?2, name = ?3, sort = ?4",
-            params![f.id, f.parent_id, f.name, f.sort],
+            "INSERT INTO folders (id, parent_id, name, sort, icon, color)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT(id) DO UPDATE SET parent_id = ?2, name = ?3, sort = ?4,
+                icon = ?5, color = ?6",
+            params![f.id, f.parent_id, f.name, f.sort, f.icon, f.color],
         )?;
         Ok(())
     }
 
     pub fn folders(&self) -> Result<Vec<Folder>> {
-        let mut st = self
-            .conn
-            .prepare("SELECT id, parent_id, name, sort FROM folders ORDER BY sort, name")?;
+        let mut st = self.conn.prepare(
+            "SELECT id, parent_id, name, sort, icon, color FROM folders ORDER BY sort, name",
+        )?;
         let rows = st.query_map([], |r| {
             Ok(Folder {
                 id: r.get(0)?,
                 parent_id: r.get(1)?,
                 name: r.get(2)?,
                 sort: r.get(3)?,
+                icon: r.get(4)?,
+                color: r.get(5)?,
             })
         })?;
         Ok(rows.collect::<std::result::Result<_, _>>()?)

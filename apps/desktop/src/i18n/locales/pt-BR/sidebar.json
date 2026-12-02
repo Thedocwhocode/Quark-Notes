@@ -20,5 +20,6 @@
   "rename": "Renomear",
   "delete_folder": "Apagar pasta",
   "import_references": "Importar referências…",
-  "export_references": "Exportar referências…"
+  "export_references": "Exportar referências…",
+  "folder_style": "Ícone e cor…"
 }

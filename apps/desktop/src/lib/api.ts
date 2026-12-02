@@ -70,6 +70,9 @@ export const api = {
     invoke<Folder>("folder_rename", { id, name }),
   moveFolder: (id: string, parentId: string | null) =>
     invoke<Folder>("folder_move", { id, parentId }),
+  /** Sets a folder's icon (`set:name`) and color (palette name or #rrggbb); null takes either off. */
+  setFolderStyle: (id: string, icon: string | null, color: string | null) =>
+    invoke<Folder>("folder_set_style", { id, icon, color }),
   deleteFolder: (id: string) => invoke<void>("folder_delete", { id }),
 
   notes: (folder: string | null) =>

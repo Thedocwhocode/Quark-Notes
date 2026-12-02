@@ -25,6 +25,7 @@ import { Sidebar, type Place } from "../components/Sidebar";
 import { NoteList } from "../components/NoteList";
 import { NameDialog, ConfirmDialog } from "../components/NameDialog";
 import { ReferencesDialog, type LeftNote } from "../components/ReferencesDialog";
+import { FolderStyleDialog } from "../components/FolderStyleDialog";
 import { DocEditor } from "../editor/DocEditor";
 import { SyncDialog } from "../components/SyncDialog";
 import { ShareDialog } from "../components/ShareDialog";
@@ -74,6 +75,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
   // dialog, so after opening one the person can come back for the others;
   // a note leaves the list once it is moved to the trash.
   const [leftBehind, setLeftBehind] = useState<Record<string, LeftNote[]>>({});
+  const [styling, setStyling] = useState<Folder | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [sync, setSync] = useState<SyncInfo | null>(null);
   const [syncOpen, setSyncOpen] = useState(false);
@@ -351,6 +353,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         onDeleteFolder={(folder) =>
           setDialog({ kind: "delete-folder", folder })
         }
+        onFolderStyle={setStyling}
         onImportReferences={(folder) => setReferences({ mode: "import", folder })}
         onExportReferences={(folder) => setReferences({ mode: "export", folder })}
         onLock={lock}
@@ -482,6 +485,11 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
           }
           setDialog(null);
         }}
+      />
+      <FolderStyleDialog
+        folder={styling}
+        onClose={() => setStyling(null)}
+        onSaved={(f) => setFolders((list) => list.map((x) => (x.id === f.id ? f : x)))}
       />
       <ReferencesDialog
         mode={references?.mode ?? "import"}

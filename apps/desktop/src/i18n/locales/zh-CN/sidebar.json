@@ -19,5 +19,6 @@
   "rename": "重命名",
   "delete_folder": "删除文件夹",
   "import_references": "导入参考文献…",
-  "export_references": "导出参考文献…"
+  "export_references": "导出参考文献…",
+  "folder_style": "图标和颜色…"
 }

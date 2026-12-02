@@ -35,7 +35,7 @@ const note: NoteSummary = {
   trashed: false,
 };
 const made: NoteSummary = { ...note, id: "n2", title: "Agenda" };
-const folderB: Folder = { id: "fb", parent_id: null, name: "Pasta B", sort: 0 };
+const folderB: Folder = { id: "fb", parent_id: null, name: "Pasta B", sort: 0, icon: null, color: null };
 const inB: NoteSummary = { ...note, id: "nb", title: "Nota da pasta B", folder_id: "fb" };
 
 const ready = {

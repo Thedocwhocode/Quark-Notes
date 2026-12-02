@@ -9,6 +9,7 @@ mod ask;
 mod cloud;
 mod doc;
 mod error;
+pub mod folder_style;
 mod guard;
 mod library;
 mod manifest;

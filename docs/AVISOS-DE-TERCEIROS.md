@@ -1,0 +1,31 @@
+# Avisos de terceiros
+
+Obras de terceiros que vão dentro do Quark Notes além das bibliotecas de código.
+A lista completa das dependências, com versão e licença, está em
+[`LICENCAS.md`](LICENCAS.md); este arquivo dá os créditos do que é conteúdo, como os
+ícones, e diz onde o texto de cada licença acompanha o app.
+
+## Ícones das pastas (fase 9, parte C)
+
+Os ícones que se escolhem em "Ícone e cor…" vêm de quatro conjuntos abertos. Eles são
+lidos dos pacotes npm na hora do build, conferidos (só formas simples de SVG passam) e
+embutidos no app, que os usa sem internet. O texto inteiro da licença de cada conjunto,
+com o aviso de copyright, vai junto com os ícones dentro do app (o campo `license` de
+cada catálogo, gerado por `apps/desktop/scripts/folder-icons.mjs`), e a janela de escolha
+mostra o nome e a licença de cada conjunto.
+
+| Conjunto | Pacote | Licença | Copyright |
+|---|---|---|---|
+| [Tabler Icons](https://tabler.io/icons) | `@tabler/icons` | MIT | © 2020-2026 Paweł Kuna |
+| [Phosphor](https://phosphoricons.com) | `@phosphor-icons/core` | MIT | © 2023 Phosphor Icons |
+| [Lucide](https://lucide.dev) | `lucide-static` | ISC; os ícones derivados do Feather, MIT | © 2026 Lucide Icons and Contributors; © 2013-present Cole Bemis |
+| [Healthicons](https://healthicons.org) | `healthicons` | CC0 1.0 (domínio público) | não exige atribuição; o crédito fica aqui por cortesia |
+
+Os nomes dos ícones são os dos próprios conjuntos, em inglês. Alguns ícones do
+Healthicons têm `_` no nome; no app eles aparecem com `-` (por exemplo,
+`blister-pills-round-x16`), porque o cofre só guarda letras minúsculas, números e `-`.
+
+## Ícones da interface
+
+Os ícones dos botões do app são do [Material Symbols](https://fonts.google.com/icons)
+(`@material-symbols/svg-400`, Apache-2.0), listados em [`LICENCAS.md`](LICENCAS.md).

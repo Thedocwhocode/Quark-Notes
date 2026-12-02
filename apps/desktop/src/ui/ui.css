@@ -210,6 +210,32 @@ md-outlined-select.qn-select-dense { --md-outlined-field-top-space: 6px; --md-ou
 .qn-swatch[aria-checked="true"] { border-color: var(--md-sys-color-primary); outline: 2px solid var(--md-sys-color-primary); outline-offset: 1px; }
 .qn-swatch:focus-visible { outline: 3px solid var(--md-sys-color-secondary); outline-offset: 2px; }
 
+/* A folder's icon and color (phase 9, part C). */
+.qn-folder-preview { display: flex; align-items: center; gap: 12px; padding: 12px; border-radius: 12px; background: var(--qn-sidebar); }
+.qn-folder-preview .qn-caption { margin-left: auto; }
+.qn-dialog-section { margin: 4px 0 0; font: 600 13px/1.4 var(--qn-sans); color: var(--md-sys-color-on-surface-variant); }
+.qn-color-row, .qn-chip-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.qn-color-choice {
+  position: relative; width: 28px; height: 28px; padding: 0; cursor: pointer; border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: 1px solid var(--md-sys-color-outline-variant); background: transparent; color: var(--md-sys-color-on-surface-variant);
+}
+.qn-color-choice[aria-pressed="true"], .qn-color-free[data-pressed="true"] { outline: 2px solid var(--md-sys-color-on-surface); outline-offset: 2px; }
+.qn-color-choice:focus-visible, .qn-color-free:focus-within { outline: 3px solid var(--md-sys-color-secondary); outline-offset: 2px; }
+.qn-color-free { overflow: hidden; background: conic-gradient(#e53935, #fdd835, #43a047, #1e88e5, #8e24aa, #e53935); }
+.qn-color-free input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; border: 0; padding: 0; }
+.qn-icon-grid {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); gap: 4px;
+  max-height: 264px; overflow-y: auto; padding: 2px;
+}
+.qn-icon-choice {
+  height: 44px; display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
+  border-radius: 8px; border: 1px solid transparent; background: transparent; color: var(--md-sys-color-on-surface);
+}
+.qn-icon-choice:hover { background: color-mix(in srgb, var(--md-sys-color-on-surface) 8%, transparent); }
+.qn-icon-choice[aria-pressed="true"] { border-color: var(--md-sys-color-primary); background: color-mix(in srgb, var(--md-sys-color-primary) 12%, transparent); }
+.qn-icon-choice:focus-visible { outline: 3px solid var(--md-sys-color-secondary); outline-offset: 1px; }
+
 /* Alerts, snackbars, badges and tooltips (phase 12, part 2). */
 .qn-alert {
   display: flex; align-items: flex-start; gap: 12px; padding: 8px 12px; border-radius: var(--md-sys-shape-corner-small, 8px);

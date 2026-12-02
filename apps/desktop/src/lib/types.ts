@@ -7,6 +7,10 @@ export interface Folder {
   parent_id: string | null;
   name: string;
   sort: number;
+  /** `set:name`, as in `tabler:stethoscope`; null for the plain folder icon. */
+  icon: string | null;
+  /** A palette name (`red`, `teal`…) or `#rrggbb`; null for the theme's color. */
+  color: string | null;
 }
 
 export type NoteKind = "doc" | "canvas";

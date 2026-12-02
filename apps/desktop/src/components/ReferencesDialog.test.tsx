@@ -8,7 +8,7 @@ import type { Folder, ImportReport, NoteSummary } from "../lib/types";
 import { t } from "../i18n";
 import { MAX_IMPORT_BYTES, ReferencesDialog, exportName, type LeftNote } from "./ReferencesDialog";
 
-const folder: Folder = { id: "f1", parent_id: null, name: "Artigos", sort: 0 };
+const folder: Folder = { id: "f1", parent_id: null, name: "Artigos", sort: 0, icon: null, color: null };
 
 const note = (id: string): NoteSummary => ({
   id,

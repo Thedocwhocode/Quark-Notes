@@ -70,6 +70,8 @@ fn deleting_a_folder_never_loses_notes() {
         parent_id: parent.map(Into::into),
         name: id.into(),
         sort: 0,
+        icon: None,
+        color: None,
     };
     s.put_folder(&f("work", None)).unwrap();
     s.put_folder(&f("proj", Some("work"))).unwrap();
@@ -201,7 +203,9 @@ fn version_one_databases_migrate() {
         conn.execute_batch(&format!("PRAGMA key = \"x'{hex}'\";"))
             .unwrap();
         conn.execute_batch(
-            "CREATE TABLE notes (id TEXT PRIMARY KEY, folder_id TEXT, kind TEXT NOT NULL DEFAULT 'doc', title TEXT NOT NULL DEFAULT '', excerpt TEXT NOT NULL DEFAULT '', pinned INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, trashed_at INTEGER, key_version INTEGER NOT NULL DEFAULT 1);
+            "CREATE TABLE folders (id TEXT PRIMARY KEY, parent_id TEXT REFERENCES folders(id) ON DELETE SET NULL, name TEXT NOT NULL, sort INTEGER NOT NULL DEFAULT 0);
+             INSERT INTO folders (id, name) VALUES ('f', 'Antiga');
+             CREATE TABLE notes (id TEXT PRIMARY KEY, folder_id TEXT, kind TEXT NOT NULL DEFAULT 'doc', title TEXT NOT NULL DEFAULT '', excerpt TEXT NOT NULL DEFAULT '', pinned INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, trashed_at INTEGER, key_version INTEGER NOT NULL DEFAULT 1);
              CREATE TABLE note_updates (seq INTEGER PRIMARY KEY AUTOINCREMENT, note_id TEXT NOT NULL, data BLOB NOT NULL, synced INTEGER NOT NULL DEFAULT 0);
              INSERT INTO notes (id, created_at, updated_at) VALUES ('n', 1, 1);
              INSERT INTO note_updates (note_id, data) VALUES ('n', x'01');
@@ -215,6 +219,13 @@ fn version_one_databases_migrate() {
     assert_eq!(pending[0].1.update_id, None);
     let id = s.ensure_update_id(pending[0].1.seq).unwrap();
     assert_eq!(s.ensure_update_id(pending[0].1.seq).unwrap(), id);
+    // A folder from version 1 comes through with no icon or color.
+    let folders = s.folders().unwrap();
+    assert_eq!(folders.len(), 1);
+    assert_eq!(
+        (folders[0].icon.as_deref(), folders[0].color.as_deref()),
+        (None, None)
+    );
 }
 
 #[test]
@@ -425,4 +436,23 @@ fn note_kinds_round_trip_and_unknown_ones_read_as_text() {
     assert_eq!(NoteKind::parse("something-newer"), NoteKind::Doc);
     assert!(NoteKind::Doc.is_note() && NoteKind::Canvas.is_note());
     assert!(!NoteKind::Chat.is_note() && !NoteKind::Memory.is_note());
+}
+
+#[test]
+fn a_folder_keeps_its_icon_and_color() {
+    let s = mem();
+    let mut f = Folder {
+        id: "cardio".into(),
+        parent_id: None,
+        name: "Cardio".into(),
+        sort: 0,
+        icon: Some("health:heart-organ".into()),
+        color: Some("red".into()),
+    };
+    s.put_folder(&f).unwrap();
+    assert_eq!(s.folders().unwrap(), vec![f.clone()]);
+    f.icon = None;
+    f.color = Some("#1a2b3c".into());
+    s.put_folder(&f).unwrap();
+    assert_eq!(s.folders().unwrap(), vec![f]);
 }

@@ -229,6 +229,16 @@ Um registro curto do que foi corrigido ou ajustado depois de cada versão, para
 quem precisa saber o que mudou sem ler os pull requests. Cada correção tem um
 teste que falha sem ela.
 
+### v0.9.2: ícones e cores nas pastas (fase 9, parte C)
+
+**Ajustes**
+
+- O menu de cada pasta ganhou "Ícone e cor…". Há cerca de 10 mil ícones de quatro conjuntos abertos (Tabler, Phosphor, Lucide e Healthicons, este feito para a saúde), que funcionam sem internet. A busca é pelo nome do ícone, em inglês ("heart", "book"), ou por um dos 12 temas (saúde, estudo, ciência, trabalho e outros), e dá para filtrar por conjunto.
+- A cor vem de uma paleta de 11, com um tom para o tema claro e outro para o escuro, todos conferidos em contraste com a barra lateral; ou de uma cor livre, e o app avisa quando ela quase some na barra. "Voltar ao padrão" tira os dois.
+- O ícone e a cor ficam guardados com a pasta e chegam aos outros aparelhos do cofre. Um aparelho com uma versão antiga do app não apaga o ícone nem a cor quando mexe na pasta.
+- Os ícones são conferidos na hora de montar o app: só entram formas simples de desenho, nunca scripts, links ou imagens. Os créditos e as licenças dos conjuntos estão em [`docs/AVISOS-DE-TERCEIROS.md`](docs/AVISOS-DE-TERCEIROS.md), e o texto de cada licença vai junto com os ícones dentro do app.
+- Correções da revisão, antes de abrir o PR: se um dos conjuntos de ícones não abrir, a janela continua avisando que os outros ainda estão carregando; e um nome de cor que não é da paleta nunca é tomado por uma cor dela.
+
 ### v0.9.1: importar e exportar referências (fase 9, parte B)
 
 **Ajustes**

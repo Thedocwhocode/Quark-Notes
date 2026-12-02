@@ -8,6 +8,7 @@ use qn_crypto::{
 use qn_store::{Folder, NoteKind, NoteRow, Store};
 use serde::Serialize;
 
+use crate::folder_style;
 use crate::manifest::{Manifest, ManifestFolder, ManifestNote, sane_parents};
 use crate::{CoreError, NoteDoc, Result, TextEdit, new_id, now_ms};
 
@@ -350,6 +351,8 @@ impl Workspace {
             parent_id: parent_id.map(Into::into),
             name,
             sort,
+            icon: None,
+            color: None,
         };
         self.store.put_folder(&f)?;
         self.write_manifest(|_, m| m.put_folder(&manifest_folder(&f)))?;
@@ -359,6 +362,33 @@ impl Workspace {
     pub fn rename_folder(&mut self, id: &str, name: &str) -> Result<Folder> {
         let mut f = self.require_folder(id)?;
         f.name = clean_name(name)?;
+        self.store.put_folder(&f)?;
+        self.write_manifest(|_, m| m.put_folder(&manifest_folder(&f)))?;
+        Ok(f)
+    }
+
+    /// Sets a folder's icon and color (`None` takes either off). Both are
+    /// checked here, so a folder never stores something the window cannot
+    /// draw; they travel to the other devices in the manifest.
+    pub fn set_folder_style(
+        &mut self,
+        id: &str,
+        icon: Option<&str>,
+        color: Option<&str>,
+    ) -> Result<Folder> {
+        let mut f = self.require_folder(id)?;
+        if let Some(i) = icon
+            && !folder_style::valid_icon(i)
+        {
+            return Err(CoreError::Invalid(format!("not a folder icon: {i:?}")));
+        }
+        if let Some(c) = color
+            && !folder_style::valid_color(c)
+        {
+            return Err(CoreError::Invalid(format!("not a folder color: {c:?}")));
+        }
+        f.icon = icon.map(Into::into);
+        f.color = color.map(|c| c.to_ascii_lowercase());
         self.store.put_folder(&f)?;
         self.write_manifest(|_, m| m.put_folder(&manifest_folder(&f)))?;
         Ok(f)
@@ -1063,6 +1093,8 @@ impl Workspace {
                     parent_id: parent,
                     name: f.name.clone(),
                     sort: f.sort,
+                    icon: f.icon.clone().filter(|i| folder_style::valid_icon(i)),
+                    color: f.color.clone().filter(|c| folder_style::valid_color(c)),
                 })?;
             }
             for f in &folders {
@@ -1071,6 +1103,8 @@ impl Workspace {
                     parent_id: parents.get(&f.id).cloned().flatten(),
                     name: f.name.clone(),
                     sort: f.sort,
+                    icon: f.icon.clone().filter(|i| folder_style::valid_icon(i)),
+                    color: f.color.clone().filter(|c| folder_style::valid_color(c)),
                 })?;
             }
             for l in &local_folders {
@@ -1256,6 +1290,8 @@ fn manifest_folder(f: &Folder) -> ManifestFolder {
         name: f.name.clone(),
         parent: f.parent_id.clone(),
         sort: f.sort,
+        icon: f.icon.clone(),
+        color: f.color.clone(),
     }
 }
 
