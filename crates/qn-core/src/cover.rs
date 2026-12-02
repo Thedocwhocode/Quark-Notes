@@ -210,13 +210,19 @@ fn local_date(ms: i64, tz_offset_min: i32) -> String {
     format!("{year:04}-{month:02}-{day:02}")
 }
 
+/// One line of at most `MAX_FIELD_CHARS`. A longer one ends at the last
+/// whole word that fits, with "…", so a cover never shows half a word.
 fn clip(s: &str) -> String {
-    s.split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .chars()
-        .take(MAX_FIELD_CHARS)
-        .collect()
+    let joined = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    if joined.chars().count() <= MAX_FIELD_CHARS {
+        return joined;
+    }
+    let room: String = joined.chars().take(MAX_FIELD_CHARS - 1).collect();
+    let cut = match room.rfind(' ') {
+        Some(i) if i > 0 => room[..i].to_owned(),
+        _ => room,
+    };
+    format!("{cut}…")
 }
 
 /// A template from another device, when it is one this version can use.
@@ -514,7 +520,10 @@ impl Workspace {
         let mut put = |k: &str, v: &str| {
             f.insert(k.to_owned(), clip(v));
         };
-        put("titulo", &row.title);
+        // The list's title stops at 120 characters, often mid-word; a cover
+        // has room for the whole first line.
+        let title = crate::workspace::full_title(&self.doc(&row.id)?.text());
+        put("titulo", &title);
         put("data", &local_date(row.created_at, ctx.tz_offset_min));
         put("pasta", folder.as_ref().map_or("", |x| x.name.as_str()));
         put("tinta", ink_for(&color));
@@ -573,6 +582,42 @@ mod tests {
         assert_eq!(ink_for("#ffd54f"), "#1d1d1f");
         assert_eq!(ink_for("#ffffff"), "#1d1d1f");
         assert_eq!(ink_for("#000000"), "#ffffff");
+    }
+
+    /// A cover page is 420 × 594 px (the window draws it at that size and
+    /// scales it down), and a title can take five lines or more. So no
+    /// template of the app holds the title in a band of fixed height, which
+    /// cuts it off, and none spends more than a third of the page before it,
+    /// which pushes what follows it off the page.
+    #[test]
+    fn a_long_title_has_room_on_every_template_of_the_app() {
+        const PAGE_PX: u32 = 594;
+        let attr = |line: &str, name: &str| {
+            let key = format!(" {name}:{{");
+            line.find(&key).map(|i| {
+                let rest = &line[i + key.len()..];
+                rest[..rest.find('}').unwrap()].to_owned()
+            })
+        };
+        let px = |v: &str| {
+            let first = v.split_whitespace().next().unwrap_or("0");
+            first.trim_end_matches("px").parse::<u32>().unwrap()
+        };
+        for (id, _, source) in BUILTIN {
+            let (before, _) = source.split_once("# .read {titulo}").unwrap();
+            let mut space = 0;
+            for line in before.lines().map(str::trim_start) {
+                if line.starts_with(".container") {
+                    if let Some(h) = attr(line, "height") {
+                        assert_eq!(h, "100%", "{id}: the title is in a band of fixed height");
+                    }
+                    space += attr(line, "padding").map(|p| px(&p)).unwrap_or(0);
+                } else if line.starts_with(".whitespace") {
+                    space += px(&attr(line, "height").unwrap());
+                }
+            }
+            assert!(space <= PAGE_PX / 3, "{id}: {space}px before the title");
+        }
     }
 
     #[test]

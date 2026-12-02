@@ -111,6 +111,10 @@ use, the notice reminds you to choose and download the model in Ask your notes.
 | **Diagram on the board.** Paste a Mermaid flowchart, or ask for one from a note, and it becomes shapes you edit like any other. | **The result.** The diagram lands below what was already drawn, with the "ajustar" loop going around the boxes and each label beside its arrow. |
 | ![Arranging the board in plain words](docs/screenshots/20-organizar-quadro.png) | ![Text assistant on a note](docs/screenshots/21-assistente.png) |
 | **Arrange.** Say in your own words what to connect, align or add; it all goes in at once, and Ctrl+Z undoes it. | **Assistant.** Summarize, task list or write a passage: the draft only goes where you choose. |
+| ![Library of a folder's articles](docs/screenshots/22-biblioteca.png) | ![Article record open beside the text](docs/screenshots/23-ficha-do-artigo.png) |
+| **Library.** The folder's articles in a table, filtered by text, study type and year, with the PDF marked on each row. | **Article record.** Title, authors, journal, year, DOI and study type, filled in from the PDF or from the internet, with your permission. |
+| ![The note's cover gallery](docs/screenshots/24-galeria-de-capas.png) | ![Cover template editor with preview](docs/screenshots/25-editor-de-modelo.png) |
+| **Covers.** Each template is already drawn with the note's own data; the chosen cover becomes the thumbnail in the list. | **Your template.** Write the cover in Quarkdown and watch the live preview, with this note's data. |
 
 ## Features
 
@@ -230,6 +234,20 @@ Left for a future version, on purpose:
 A short record of what was fixed or adjusted after each version, for
 anyone who needs to know what changed without reading the pull requests. Every fix has a
 test that fails without it.
+
+### v0.9.16: phase 9 screenshots
+
+**Adjustments**
+
+- Four new screenshots in "The app in action", taken in the real app with the demo vault: a folder's library, the article record, the cover gallery and the template editor. They close phase 9 of the plan. The demo vault gained a Cardiology folder with six made-up articles, one of each study type, two with a PDF, plus icons and colors on the folders and a colored cover on the class note.
+- In the library, the title column now takes the space left over, and the other columns a share of the width. Before, in a narrow window, the title was squeezed to a few letters per line. The table has a minimum width and scrolls sideways when the window is narrower.
+- The library's "Study type" filter is now the same height as the fields beside it, with its name on top, like the others.
+- In the cover gallery, the chosen template is marked with the app's selection color, the same as the open note in the list. Before, it was a blue that clashed with the theme.
+
+**Fixed (local review before the PR)**
+
+- The "Scientific with band" and "Colored note" templates cut off a long title: in the first, the colored band had a fixed height and the title ran out below it; in the second, the space above the title pushed its end off the page. Now the band grows with the title, and the space above it is smaller.
+- When switching from one article to another, the article record repeated itself: each switch added one more "Article record" row above the text. The bug dated from v0.9.7 and only showed after opening several notes in a row.
 
 ### v0.9.15: note covers in Quarkdown (phase 9, item 6, first part)
 

@@ -111,6 +111,10 @@ primer uso, el aviso recuerda elegir y descargar el modelo en Pregunta a tus not
 | **Diagrama en la pizarra.** Pega un diagrama de flujo en Mermaid, o pide uno a partir de una nota, y se convierte en formas que editas como las demás. | **El resultado.** El diagrama entra debajo de lo que ya estaba dibujado, con la vuelta de "ajustar" rodeando las cajas y cada etiqueta al lado de su flecha. |
 | ![Organizar la pizarra con palabras](docs/screenshots/20-organizar-quadro.png) | ![Asistente de texto en la nota](docs/screenshots/21-assistente.png) |
 | **Organizar.** Di con tus palabras qué conectar, alinear o añadir; todo entra de una vez, y Ctrl+Z lo deshace. | **Asistente.** Resumir, lista de tareas o escribir un fragmento: el borrador solo entra donde elijas. |
+| ![Biblioteca de artículos de una carpeta](docs/screenshots/22-biblioteca.png) | ![Ficha del artículo abierta junto al texto](docs/screenshots/23-ficha-do-artigo.png) |
+| **Biblioteca.** Los artículos de la carpeta en una tabla, con filtro por texto, tipo de estudio y año, y el PDF marcado en cada fila. | **Ficha del artículo.** Título, autores, revista, año, DOI y tipo de estudio, rellenados desde el PDF o desde internet, con tu permiso. |
+| ![Galería de portadas de la nota](docs/screenshots/24-galeria-de-capas.png) | ![Editor de plantilla de portada con vista previa](docs/screenshots/25-editor-de-modelo.png) |
+| **Portadas.** Cada plantilla ya aparece dibujada con los datos de la propia nota; la portada elegida pasa a la miniatura de la lista. | **Tu plantilla.** Escribe la portada en Quarkdown y mira la vista previa en vivo, con los datos de esta nota. |
 
 ## Funcionalidades
 
@@ -230,6 +234,20 @@ Quedaron para una próxima versión, a propósito:
 Un registro breve de lo que se corrigió o ajustó después de cada versión, para
 quien necesita saber qué cambió sin leer los pull requests. Cada corrección tiene una
 prueba que falla sin ella.
+
+### v0.9.16: capturas de la fase 9
+
+**Ajustes**
+
+- Cuatro capturas nuevas en "La app en funcionamiento", hechas en la app real con la bóveda de demostración: la biblioteca de una carpeta, la ficha del artículo, la galería de portadas y el editor de plantilla. Cierran la fase 9 del plan. La bóveda de demostración ganó una carpeta Cardiología con seis artículos inventados, uno de cada tipo de estudio, dos con PDF, además de iconos y colores en las carpetas y una portada de color en la nota de clase.
+- En la biblioteca, la columna del título ahora ocupa el espacio que sobra, y las demás columnas una fracción del ancho. Antes, en una ventana estrecha, el título quedaba apretado en pocas letras por línea. La tabla tiene un ancho mínimo y se desplaza de lado cuando la ventana es más estrecha.
+- El filtro "Tipo de estudio" de la biblioteca quedó de la misma altura que los campos de al lado, con el nombre arriba, como los demás.
+- En la galería de portadas, la plantilla elegida se marca con el color de selección de la app, el mismo de la nota abierta en la lista. Antes era un azul que no combinaba con el tema.
+
+**Corregido (revisión local antes del PR)**
+
+- Las plantillas "Científica con franja" y "Nota de color" cortaban un título largo: en la primera, la franja de color tenía altura fija y el título salía por debajo; en la segunda, el espacio sobre el título empujaba su final fuera de la página. Ahora la franja crece con el título, y el espacio sobre él es menor.
+- Al pasar de un artículo a otro, la ficha del artículo se repetía: con cada cambio aparecía una fila "Ficha del artículo" más encima del texto. El error venía de la v0.9.7 y solo aparecía después de abrir varias notas seguidas.
 
 ### v0.9.15: portadas de nota en Quarkdown (fase 9, punto 6, primera parte)
 

@@ -558,6 +558,9 @@ ano e DOI saem certos sem ajuste manual; cada campo do resumo aponta a página d
 veio; uma biblioteca exportada em BibTeX abre no Zotero; e o ícone e a cor de uma pasta
 aparecem iguais em dois aparelhos.
 
+*Capturas:* na v0.9.16, as do README para a fase 9 (a biblioteca, a ficha do artigo, a
+galeria de capas e o editor de modelo), feitas com o cofre de demonstração.
+
 ## Fase 10 · Auditoria da criptografia ponta a ponta
 
 **Objetivo:** provar, com testes e não só com a arquitetura no papel, que nada do que

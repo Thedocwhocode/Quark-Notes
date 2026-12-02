@@ -5,7 +5,8 @@
 // A cover is drawn for every note in the list just by looking at it, from a
 // template that may have come from another device, so it also loads
 // nothing from outside: an address in it is dropped before it is shown,
-// even where the window's own rules would block it anyway.
+// even where the window's own rules would block it anyway. A long title
+// shrinks to fit, so it never pushes the rest of the cover off the page.
 import { useEffect, useRef } from "react";
 import { DOC_CSS } from "../preview/docStyles";
 import { safeEngineCss, sanitize } from "../preview/Preview";
@@ -31,6 +32,97 @@ export function coverHtml(html: string): string {
     }
   }
   return box.innerHTML;
+}
+
+/** The least a cover's headings shrink to, as a share of their own size. */
+export const FIT_MIN = 0.5;
+
+/**
+ * Shrinks the headings of a cover laid out on `page`, a tenth at a time,
+ * until its text fits the page, and returns the share they kept. A long
+ * title then stays whole and does not push what follows it (the authors,
+ * the journal, the date) off the bottom of the page. It stops at
+ * {@link FIT_MIN}, or when shrinking stops helping; a page that already
+ * fits is left as it is. When the page still spills over, its text is cut
+ * to the lines that fit, ending in "…": the title first, then what follows
+ * it, the tallest first, so the authors and the date are not hidden by the
+ * bottom of the page.
+ */
+export function fitCover(page: HTMLElement): number {
+  for (const b of page.querySelectorAll<HTMLElement>("[data-qn-lines]")) delete b.dataset.qnLines;
+  const heads = [...page.querySelectorAll<HTMLElement>("h1, h2, h3")];
+  for (const h of heads) h.style.fontSize = "";
+  const sizes = heads.map((h) => parseFloat(getComputedStyle(h).fontSize));
+  if (sizes.some((s) => !(s > 0))) return 1;
+  const shrink = (tenths: number) =>
+    heads.forEach((h, i) => (h.style.fontSize = tenths === 10 ? "" : `${(sizes[i] * tenths) / 10}px`));
+  let tenths = 10;
+  let height = page.scrollHeight;
+  let headsHelp = heads.length > 0;
+  while (height > page.clientHeight + 1 && tenths > FIT_MIN * 10 && headsHelp) {
+    shrink(tenths - 1);
+    const next = page.scrollHeight;
+    // What spills over is not the headings: shrinking them does not help,
+    // so they keep the size they had.
+    if (next >= height) {
+      shrink(tenths);
+      headsHelp = false;
+      break;
+    }
+    tenths -= 1;
+    height = next;
+  }
+  if (height > page.clientHeight + 1) clampText(page, height, headsHelp ? heads : [], headsHelp ? [] : heads);
+  return tenths / 10;
+}
+
+/** The most lines a block of text keeps when the cover does not fit. */
+export const CLAMP_MAX_LINES = 6;
+
+const TEXT_BLOCKS = "h1, h2, h3, h4, h5, h6, p, li";
+
+/**
+ * Cuts the cover's text to fewer and fewer lines until the page fits: the
+ * tallest of `titles` first, then every other block of text, the tallest
+ * first, each from {@link CLAMP_MAX_LINES} lines down to one; once it fits,
+ * the blocks cut before get back the lines there is room for. `skip` holds
+ * the headings that shrinking showed are not what spills over, which are
+ * left alone. When cutting does not help at all, every block is left whole.
+ */
+function clampText(page: HTMLElement, height: number, titles: HTMLElement[], skip: HTMLElement[]) {
+  const fits = () => page.scrollHeight <= page.clientHeight + 1;
+  const title = titles.length ? titles.reduce((a, b) => (b.scrollHeight > a.scrollHeight ? b : a)) : null;
+  const rest = [...page.querySelectorAll<HTMLElement>(TEXT_BLOCKS)]
+    .filter((b) => b !== title && !skip.includes(b) && !b.querySelector(TEXT_BLOCKS))
+    .map((b) => ({ b, tall: b.offsetHeight }))
+    .sort((x, y) => y.tall - x.tall)
+    .map((x) => x.b);
+  const order = title ? [title, ...rest] : rest;
+  // Once the page fits, the blocks cut before the last one get back the
+  // lines there is now room for, the title first.
+  const giveBack = (cut: HTMLElement[]) => {
+    for (const b of cut) {
+      for (let lines = Number(b.dataset.qnLines); lines < CLAMP_MAX_LINES; lines++) {
+        b.dataset.qnLines = String(lines + 1);
+        if (!fits()) {
+          b.dataset.qnLines = String(lines);
+          break;
+        }
+      }
+      // Room for all it kept: it may fit whole.
+      if (b.dataset.qnLines === String(CLAMP_MAX_LINES)) {
+        delete b.dataset.qnLines;
+        if (!fits()) b.dataset.qnLines = String(CLAMP_MAX_LINES);
+      }
+    }
+  };
+  for (const [i, b] of order.entries()) {
+    for (let lines = CLAMP_MAX_LINES; lines >= 1; lines--) {
+      b.dataset.qnLines = String(lines);
+      if (fits()) return giveBack(order.slice(0, i));
+    }
+  }
+  if (page.scrollHeight >= height) for (const b of order) delete b.dataset.qnLines;
 }
 
 export interface CoverThumbProps {
@@ -64,6 +156,9 @@ export function CoverThumb({ cover, width, label }: CoverThumbProps) {
     if (!page.current || !engineStyle.current) return;
     engineStyle.current.textContent = safeEngineCss(cover.css);
     page.current.innerHTML = coverHtml(cover.html);
+    // Laid out at its own size whatever the scale, so the fit holds at
+    // every width.
+    fitCover(page.current);
   }, [cover.html, cover.css]);
 
   useEffect(() => {

@@ -1503,13 +1503,20 @@ pub(crate) fn one_line(s: &str, max: usize) -> String {
     cut
 }
 
+/// A text note's first line as the reader sees it, whole: the list keeps
+/// the first 120 characters of it, a cover keeps the rest too.
+pub(crate) fn full_title(body: &str) -> String {
+    body.lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .map(|l| unescape(l.trim_start_matches('#').trim_start_matches('!').trim()))
+        .unwrap_or_default()
+}
+
 fn title_and_excerpt(body: &str) -> (String, String) {
     let mut lines = body.lines().map(str::trim).filter(|l| !l.is_empty());
-    let title = lines
-        .next()
-        .map(|l| unescape(l.trim_start_matches('#').trim_start_matches('!').trim()))
-        .unwrap_or_default();
-    let title: String = title.chars().take(120).collect();
+    lines.next();
+    let title: String = full_title(body).chars().take(120).collect();
     let mut words = Vec::new();
     let mut in_fence = false;
     for line in lines {

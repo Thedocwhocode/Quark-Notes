@@ -65,7 +65,20 @@ export const COVER_CSS = `
 .qn-cover-page .qd-doc, .qn-cover-page article {
   max-width: none; min-height: 0; height: 100%; margin: 0; padding: 0;
   box-shadow: none; background: transparent; font-size: 15px; line-height: 1.4;
+  /* The first block's top margin stays inside the page instead of pushing
+     the whole document 15px down past its bottom edge. */
+  display: flow-root;
 }
 .qn-cover-page .qd-container { box-sizing: border-box; }
+/* A title too long even at its least size keeps the lines that fit. */
+.qn-cover-page [data-qn-lines] {
+  display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden;
+}
+.qn-cover-page [data-qn-lines="1"] { -webkit-line-clamp: 1; }
+.qn-cover-page [data-qn-lines="2"] { -webkit-line-clamp: 2; }
+.qn-cover-page [data-qn-lines="3"] { -webkit-line-clamp: 3; }
+.qn-cover-page [data-qn-lines="4"] { -webkit-line-clamp: 4; }
+.qn-cover-page [data-qn-lines="5"] { -webkit-line-clamp: 5; }
+.qn-cover-page [data-qn-lines="6"] { -webkit-line-clamp: 6; }
 .qn-cover-page h1 { margin: .4em 0 .3em; }
 `;

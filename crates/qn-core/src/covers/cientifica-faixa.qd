@@ -1,4 +1,6 @@
-.container fullwidth:{true} height:{45%} padding:{40px 36px} background:{.read {cor}} foreground:{.read {tinta}}
+.container fullwidth:{true} padding:{40px 36px} background:{.read {cor}} foreground:{.read {tinta}}
+    .whitespace height:{120px}
+
     .text {.uppercase {.read {tipo}}} size:{small} weight:{bold}
 
     # .read {titulo}

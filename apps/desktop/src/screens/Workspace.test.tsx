@@ -440,3 +440,43 @@ describe("covers in the note list", () => {
     expect((await page()).textContent).toBe("nova");
   });
 });
+
+describe("an article's record beside the editor", () => {
+  it("stays one panel however often the person goes from one article to another", async () => {
+    // The record and the editor once shared the note's id as their key, so
+    // React kept the record of every article opened before and the panels
+    // piled up above the editor.
+    const record = {
+      title: "Pauta",
+      title_from_file: false,
+      authors: ["Ana Silva"],
+      journal: "BMJ",
+      year: 2020,
+      doi: "",
+      doi_invalid: false,
+      study: null,
+      volume: "",
+      issue: "",
+      pages: "",
+      publisher: "",
+    };
+    const both = [note, made];
+    const { api: base } = vault(() => Promise.resolve(both));
+    const api = fakeApi({
+      ...(base as unknown as Partial<Api>),
+      notes: () => Promise.resolve(both),
+      readNote: (id: string) => Promise.resolve({ note: id === "n2" ? made : note, body: "", version: "v0" }),
+      referenceGet: () => Promise.resolve(record),
+      summaryGet: () => Promise.resolve(null),
+      attachments: () => Promise.resolve([]),
+      grobidGet: () => Promise.resolve(null),
+    } as Partial<Api>);
+    render(<App api={api} />);
+    for (const title of ["Pauta", "Agenda", "Pauta", "Agenda"]) {
+      fireEvent.click((await screen.findAllByShadowText(title))[0]);
+      await waitFor(() => expect(screen.queryAllByShadowText("Ficha do artigo").length).toBeGreaterThan(0));
+      await act(async () => new Promise((r) => setTimeout(r, 20)));
+    }
+    expect(screen.getAllByShadowText("Ficha do artigo")).toHaveLength(1);
+  });
+});

@@ -131,6 +131,33 @@ fn the_note_s_data_reaches_the_engine_as_files_with_every_field_present() {
 }
 
 #[test]
+fn a_long_title_reaches_the_cover_whole_or_cut_at_a_word() {
+    let (_d, mut ws) = fresh();
+    // 139 characters: the list keeps 120 and cuts "da" off after the "d",
+    // the cover gets every word.
+    let long = format!("# {}", "Efeito da qualidade de vida ".repeat(5).trim());
+    let n = note(&mut ws, None, &format!("{long}\n\ntexto"));
+    let req = ws
+        .cover_request(&n, Some("nota-cor"), None, &ctx())
+        .unwrap()
+        .unwrap();
+    assert_eq!(req.files["titulo"], long.trim_start_matches("# "));
+    assert_eq!(ws.notes(None).unwrap()[0].title.chars().count(), 120);
+
+    // Past the cover's limit (400 characters) it ends at the last whole
+    // word, with "…".
+    let huge = "palavra ".repeat(80);
+    let n = note(&mut ws, None, &huge);
+    let req = ws
+        .cover_request(&n, Some("nota-cor"), None, &ctx())
+        .unwrap()
+        .unwrap();
+    let t = &req.files["titulo"];
+    assert!(t.chars().count() <= 400, "{}", t.chars().count());
+    assert!(t.ends_with("palavra…"), "{t}");
+}
+
+#[test]
 fn a_template_written_here_is_kept_changed_and_deleted_and_notes_fall_back() {
     let (_d, mut ws) = fresh();
     let plain = note(&mut ws, None, "# Diário\n\nHoje");
