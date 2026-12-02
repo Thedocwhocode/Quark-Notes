@@ -229,6 +229,19 @@ Um registro curto do que foi corrigido ou ajustado depois de cada versão, para
 quem precisa saber o que mudou sem ler os pull requests. Cada correção tem um
 teste que falha sem ela.
 
+### v0.9.6: PDFs nos outros aparelhos (fase 9, parte E)
+
+**Ajustes**
+
+- Um PDF anexado numa nota agora aparece nos outros aparelhos da sua conta, inteiro e conferido, e removê-lo num aparelho remove nos outros. Os PDFs guardados antes desta versão também vão.
+- O servidor nunca vê o arquivo nem o que permitiria reconhecê-lo: cada PDF vai em pedaços cifrados, sob um nome aleatório, e a impressão digital do arquivo usa uma chave que só os seus aparelhos têm. Quem tiver o mesmo PDF não consegue saber que você também tem.
+- Um arquivo que chega diferente do que saiu é descartado e você vê o aviso; o mesmo PDF guardado nos dois aparelhos não é baixado de novo.
+- Os PDFs de uma nota compartilhada ainda não chegam a quem recebeu o compartilhamento.
+
+**Bugs**
+
+- O servidor podia derrubar a conexão sempre no mesmo ponto quando um aparelho precisava receber muitas atualizações grandes de uma vez: tudo ia numa mensagem só, maior do que o limite. Agora vai em várias mensagens que cabem no limite.
+
 ### v0.9.5: DOI do texto e limite de memória do leitor de PDF (fase 9, parte D)
 
 **Bugs**

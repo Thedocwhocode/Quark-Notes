@@ -136,6 +136,18 @@ const MIGRATIONS: &[&str] = &[
         data BLOB NOT NULL,
         PRIMARY KEY (attachment_id, seq)
     );",
+    // 8: attachments travel to the account's other devices. `pushed` marks a
+    // piece the sync server has; `attachment_inbox` holds the sealed pieces
+    // of a file still on its way here, until all of them have come and the
+    // file opens as the one its device kept.
+    "ALTER TABLE attachment_pieces ADD COLUMN pushed INTEGER NOT NULL DEFAULT 0;
+    CREATE TABLE attachment_inbox (
+        attachment_id TEXT NOT NULL,
+        seq INTEGER NOT NULL,
+        total INTEGER NOT NULL,
+        data BLOB NOT NULL,
+        PRIMARY KEY (attachment_id, seq)
+    );",
 ];
 
 pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {

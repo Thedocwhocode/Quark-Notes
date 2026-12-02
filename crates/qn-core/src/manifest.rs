@@ -44,6 +44,27 @@ pub struct ManifestNote {
     pub old_keys: Vec<String>,
 }
 
+/// A file attached to a note, as the account's other devices learn of it.
+/// The file itself travels apart, as sealed pieces in a document of its own;
+/// this entry holds what opens and checks it there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ManifestAttachment {
+    pub id: String,
+    pub note: String,
+    pub name: String,
+    pub mime: String,
+    pub size: u64,
+    pub doi: Option<String>,
+    /// The file's key wrapped under the Master Key (JSON).
+    pub key: String,
+    /// The account's keyed name for the file (`AssetIndex::fingerprint`),
+    /// never its plain hash.
+    pub fingerprint: String,
+    /// How many sealed pieces the file has.
+    pub pieces: u32,
+    pub created: i64,
+}
+
 pub struct Manifest {
     doc: LoroDoc,
 }
@@ -214,6 +235,59 @@ impl Manifest {
 
     pub fn has_note(&self, id: &str) -> bool {
         self.doc.get_map("notes").get(id).is_some()
+    }
+
+    pub fn put_attachment(&self, a: &ManifestAttachment) -> Result<()> {
+        let m = self
+            .doc
+            .get_map("attachments")
+            .ensure_mergeable_map(&a.id)
+            .map_err(crdt)?;
+        set(&m, "note", LoroValue::from(a.note.as_str()))?;
+        set(&m, "name", LoroValue::from(a.name.as_str()))?;
+        set(&m, "mime", LoroValue::from(a.mime.as_str()))?;
+        set(&m, "size", LoroValue::from(a.size as i64))?;
+        set(&m, "doi", opt_str(&a.doi))?;
+        set(&m, "key", LoroValue::from(a.key.as_str()))?;
+        set(&m, "fingerprint", LoroValue::from(a.fingerprint.as_str()))?;
+        set(&m, "pieces", LoroValue::from(a.pieces as i64))?;
+        set(&m, "created", LoroValue::from(a.created))
+    }
+
+    pub fn remove_attachment(&self, id: &str) -> Result<()> {
+        let attachments = self.doc.get_map("attachments");
+        if attachments.get(id).is_some() {
+            attachments.delete(id).map_err(crdt)?;
+        }
+        Ok(())
+    }
+
+    /// Attachments with every required field present and sane numbers; a
+    /// half-written entry is skipped, never guessed at.
+    pub fn attachments(&self) -> Vec<ManifestAttachment> {
+        entries(self.doc.get_map("attachments").get_deep_value())
+            .into_iter()
+            .filter_map(|(id, f)| {
+                Some(ManifestAttachment {
+                    note: field_str(&f, "note")?,
+                    name: field_str(&f, "name")?,
+                    mime: field_str(&f, "mime")?,
+                    size: u64::try_from(field_i64(&f, "size")?).ok()?,
+                    doi: field_str(&f, "doi"),
+                    key: field_str(&f, "key")?,
+                    fingerprint: field_str(&f, "fingerprint")?,
+                    pieces: u32::try_from(field_i64(&f, "pieces")?)
+                        .ok()
+                        .filter(|&n| n > 0)?,
+                    created: field_i64(&f, "created").unwrap_or(0),
+                    id,
+                })
+            })
+            .collect()
+    }
+
+    pub fn attachment(&self, id: &str) -> Option<ManifestAttachment> {
+        self.attachments().into_iter().find(|a| a.id == id)
     }
 
     pub fn folders(&self) -> Vec<ManifestFolder> {
@@ -412,6 +486,64 @@ mod tests {
         }
         // Writing the same values again records nothing.
         assert!(a.change(|m| m.put_note(&a.notes()[0])).unwrap().is_none());
+    }
+
+    fn attachment(id: &str, note: &str) -> ManifestAttachment {
+        ManifestAttachment {
+            id: id.into(),
+            note: note.into(),
+            name: "artigo.pdf".into(),
+            mime: "application/pdf".into(),
+            size: 2_000_000,
+            doi: Some("10.1/x".into()),
+            key: "{}".into(),
+            fingerprint: "ab".repeat(32),
+            pieces: 2,
+            created: 5,
+        }
+    }
+
+    #[test]
+    fn attachments_travel_in_the_manifest_and_half_entries_are_skipped() {
+        let a = Manifest::load(1, None, &[]).unwrap();
+        let up = a
+            .change(|m| {
+                m.put_attachment(&attachment("a1", "n1"))?;
+                m.put_attachment(&attachment("a2", "n1"))
+            })
+            .unwrap()
+            .unwrap();
+        let b = Manifest::load(2, None, &[up]).unwrap();
+        assert_eq!(
+            b.attachments(),
+            vec![attachment("a1", "n1"), attachment("a2", "n1")]
+        );
+        assert_eq!(b.attachment("a2"), Some(attachment("a2", "n1")));
+        let gone = b.change(|m| m.remove_attachment("a1")).unwrap().unwrap();
+        a.import(&gone).unwrap();
+        assert_eq!(a.attachments(), vec![attachment("a2", "n1")]);
+        assert_eq!(a.attachment("a1"), None);
+        // An entry with no pieces, a negative size or no key is not read.
+        a.change(|m| {
+            let map = m
+                .doc
+                .get_map("attachments")
+                .ensure_mergeable_map("bad")
+                .unwrap();
+            for (k, v) in [
+                ("note", "n1"),
+                ("name", "x"),
+                ("mime", "y"),
+                ("fingerprint", "f"),
+            ] {
+                map.insert(k, v).unwrap();
+            }
+            map.insert("size", -1i64).unwrap();
+            map.insert("pieces", 0i64).unwrap();
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(a.attachments(), vec![attachment("a2", "n1")]);
     }
 
     #[test]

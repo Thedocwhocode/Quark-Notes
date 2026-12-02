@@ -442,8 +442,9 @@ porque usa a busca da fase 2 e o modelo da fase 4.
    duas vezes.
    *Feito:* na v0.9.3, com "Adicionar PDF…" no menu das pastas e "Anexar PDF" na nota;
    cada arquivo tem chave própria, embrulhada pela Master Key, e fica em pedaços de
-   1 MiB cifrados com o lugar de cada um. Falta levar os anexos aos outros aparelhos
-   (parte E), sem mandar o hash do arquivo ao servidor.
+   1 MiB cifrados com o lugar de cada um.
+   *Feito:* a parte E na v0.9.6. Os PDFs vão aos outros aparelhos da conta em pedaços
+   cifrados, sob nomes aleatórios e ids com chave; o hash do arquivo nunca sai do cofre.
 2. **Metadados em camadas, do mais barato ao mais caro:**
    - o DOI e os metadados que já vêm dentro do PDF;
    - o modelo local lê as primeiras páginas e devolve título, autores, revista, ano,

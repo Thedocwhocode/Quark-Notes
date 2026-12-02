@@ -238,6 +238,19 @@ impl Workspace {
             })?;
             ws.store.set_meta("manifest_backfilled", b"1")?;
         }
+        if ws.store.meta("attachments_backfilled")?.is_none() {
+            // Files kept before they travelled: list them, once, so the
+            // account's other devices get them too.
+            ws.write_manifest(|ws, m| {
+                for row in ws.store.all_attachments()? {
+                    if m.attachment(&row.id).is_none() {
+                        m.put_attachment(&ws.manifest_attachment(&row)?)?;
+                    }
+                }
+                Ok(())
+            })?;
+            ws.store.set_meta("attachments_backfilled", b"1")?;
+        }
         ws.backfill_text_hashes()?;
         ws.backfill_board_titles()?;
         // A row an older version kept as a text note is set right here,
@@ -714,10 +727,24 @@ impl Workspace {
     /// the removal already reaches the other devices and the next try (or
     /// the next projection of the manifest) finishes it here.
     pub(crate) fn erase_note(&mut self, id: &str) -> Result<()> {
-        self.write_manifest(|_, m| m.remove_note(id))?;
+        let mut files = Vec::new();
+        self.write_manifest(|_, m| {
+            m.remove_note(id)?;
+            // Its files go with it, everywhere.
+            for a in m.attachments() {
+                if a.note == id {
+                    m.remove_attachment(&a.id)?;
+                    files.push(a.id);
+                }
+            }
+            Ok(())
+        })?;
         self.docs.remove(id);
         self.forget_vectors(id);
         self.store.purge_note(id)?;
+        for f in files {
+            self.store.drop_inbox(&f)?;
+        }
         Ok(())
     }
 
@@ -1187,6 +1214,60 @@ impl Workspace {
             }
         }
         self.retype_from_manifest()
+    }
+
+    /// Makes the local files match the manifest after it changed on another
+    /// device: a file it no longer lists is erased here, what came for a
+    /// file it no longer lists is dropped, and a file whose pieces are all
+    /// here (and whose note now is) is kept. Returns the notes whose files
+    /// changed; a file that could not be kept is reported in `errors`.
+    pub(crate) fn project_attachments(
+        &mut self,
+        errors: &mut Vec<String>,
+    ) -> Result<std::collections::BTreeSet<String>> {
+        let listed: HashMap<String, crate::manifest::ManifestAttachment> = self
+            .manifest
+            .attachments()
+            .into_iter()
+            .map(|a| (a.id.clone(), a))
+            .collect();
+        let mut changed = std::collections::BTreeSet::new();
+        for row in self.store.all_attachments()? {
+            if !listed.contains_key(&row.id) {
+                self.store.delete_attachment(&row.id)?;
+                changed.insert(row.note_id);
+            }
+        }
+        for id in self.store.inbox_attachments()? {
+            match listed.get(&id) {
+                None => self.store.drop_inbox(&id)?,
+                Some(entry) => {
+                    if let Some(note) = self.finish_received(entry, errors)? {
+                        changed.insert(note);
+                    }
+                }
+            }
+        }
+        Ok(changed)
+    }
+
+    /// [`Workspace::finish_attachment`], with a damaged file reported in
+    /// `errors` instead of failing the whole sync step.
+    pub(crate) fn finish_received(
+        &mut self,
+        entry: &crate::manifest::ManifestAttachment,
+        errors: &mut Vec<String>,
+    ) -> Result<Option<String>> {
+        match self.finish_attachment(entry) {
+            Err(CoreError::Attachment(crate::attachment::AttachmentError::Damaged)) => {
+                errors.push(
+                    "an attached file from another device did not open as the file it should be and was not kept"
+                        .into(),
+                );
+                Ok(None)
+            }
+            other => other,
+        }
     }
 
     /// An older version of the app took a chat or a memory it did not

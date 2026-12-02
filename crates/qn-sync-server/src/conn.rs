@@ -14,9 +14,9 @@ use axum::extract::ws::{Message, WebSocket};
 use ed25519_dalek::{Signature, VerifyingKey};
 use futures_util::{SinkExt, StreamExt};
 use qn_sync_proto::{
-    AccountId, Auth, ClientMsg, DocId, ErrorCode, Fixed, Item, ItemKind, MAX_SMALL_BLOB,
-    MAX_UPDATE, PROTOCOL_VERSION, Role, ServerMsg, Sub, account_id, auth_transcript, decode,
-    device_cert_bytes, device_revoke_bytes, doc_id, encode,
+    AccountId, Auth, ClientMsg, DocId, ErrorCode, Fixed, Item, ItemKind, MAX_BASE, MAX_FRAME,
+    MAX_SMALL_BLOB, MAX_UPDATE, PROTOCOL_VERSION, Role, ServerMsg, Sub, account_id,
+    auth_transcript, decode, device_cert_bytes, device_revoke_bytes, doc_id, encode,
 };
 use serde_bytes::ByteBuf;
 use tokio::sync::{broadcast, mpsc};
@@ -34,8 +34,13 @@ const MAX_SUBSCRIPTIONS: usize = 10_000;
 const MAX_HEADER_FETCHES: u32 = 3;
 const MAX_PENDING_ENVELOPES: usize = 1_000;
 const MAX_STRIKES: u32 = 5;
-/// A base snapshot holds the whole note, so it may be larger than one edit.
-const MAX_BASE: usize = 4 * MAX_UPDATE;
+/// What one catch-up message may carry in items' data, so the frame stays
+/// under [`MAX_FRAME`]: an attachment's pieces are a megabyte each, and a
+/// page of them in one message could never be sent.
+const FRAME_BUDGET: usize = MAX_FRAME - 64 * 1024;
+/// What an item costs in a frame besides its data (sequence, kind, the
+/// byte string's header), counted generously.
+const ITEM_COST: usize = 64;
 
 /// What a request needs on a document.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -724,20 +729,14 @@ impl<R: Repo> Conn<R> {
             let full = page.len() as u32 == PAGE;
             if let Some((last, _, _)) = page.last() {
                 cursor = *last;
-                let items = page
-                    .into_iter()
-                    .map(|(seq, data, kind)| Item {
-                        seq,
-                        data: ByteBuf::from(data),
-                        kind,
+                for items in in_frames(page) {
+                    self.send(ServerMsg::Updates {
+                        doc,
+                        items,
+                        live: false,
                     })
-                    .collect();
-                self.send(ServerMsg::Updates {
-                    doc,
-                    items,
-                    live: false,
-                })
-                .await?;
+                    .await?;
+                }
             }
             if !full {
                 break;
@@ -801,5 +800,73 @@ impl<R: Repo> Conn<R> {
         });
         self.forwarders.insert(doc, handle);
         Ok(())
+    }
+}
+
+/// Splits a page of items into messages that each fit in a frame. An item
+/// too large to share a message goes alone; every item the server takes
+/// (at most [`MAX_BASE`]) fits alone.
+fn in_frames(page: Vec<(u64, Vec<u8>, ItemKind)>) -> Vec<Vec<Item>> {
+    let mut out: Vec<Vec<Item>> = Vec::new();
+    let mut current: Vec<Item> = Vec::new();
+    let mut used = 0usize;
+    for (seq, data, kind) in page {
+        let cost = data.len() + ITEM_COST;
+        if !current.is_empty() && used + cost > FRAME_BUDGET {
+            out.push(std::mem::take(&mut current));
+            used = 0;
+        }
+        used += cost;
+        current.push(Item {
+            seq,
+            data: ByteBuf::from(data),
+            kind,
+        });
+    }
+    if !current.is_empty() {
+        out.push(current);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use qn_sync_proto::{ServerMsg, encode};
+
+    fn page(sizes: &[usize]) -> Vec<(u64, Vec<u8>, ItemKind)> {
+        sizes
+            .iter()
+            .enumerate()
+            .map(|(i, &n)| (i as u64 + 1, vec![7u8; n], ItemKind::Data))
+            .collect()
+    }
+
+    #[test]
+    fn a_page_of_large_items_goes_out_in_frames_that_fit() {
+        let mib = 1024 * 1024;
+        for sizes in [
+            vec![mib; 40],
+            vec![MAX_UPDATE; 5],
+            vec![MAX_BASE, 10, MAX_BASE],
+            vec![10; 500],
+            vec![],
+        ] {
+            let frames = in_frames(page(&sizes));
+            let seqs: Vec<u64> = frames.iter().flatten().map(|i| i.seq).collect();
+            assert_eq!(seqs, (1..=sizes.len() as u64).collect::<Vec<_>>());
+            for items in frames {
+                assert!(!items.is_empty());
+                let m = ServerMsg::Updates {
+                    doc: Fixed([1; 16]),
+                    items,
+                    live: false,
+                };
+                let bytes = encode(&m).expect("every frame encodes");
+                assert!(bytes.len() <= MAX_FRAME);
+            }
+        }
+        // Small items still share one message.
+        assert_eq!(in_frames(page(&[10; 500])).len(), 1);
     }
 }

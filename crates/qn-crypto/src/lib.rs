@@ -27,7 +27,9 @@ mod sync;
 mod vault;
 
 pub use aead::{NONCE_LEN, TAG_LEN, open, seal};
-pub use asset::{ASSET_CHUNK, AssetKey, WrappedAssetKey, file_fingerprint};
+pub use asset::{
+    ASSET_CHUNK, AssetIndex, AssetKey, WrappedAssetKey, file_fingerprint, piece_blob, split_piece,
+};
 pub use epoch::KeyEpoch;
 pub use error::CryptoError;
 pub use identity::{Identity, PublicIdentity};

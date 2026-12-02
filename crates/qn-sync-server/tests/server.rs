@@ -637,6 +637,30 @@ async fn too_large(addr: SocketAddr) {
     a.expect_error(ErrorCode::TooLarge).await;
 }
 
+/// A document of megabyte items (an attachment's pieces) catches up whole:
+/// the server spreads a page over several messages that each fit a frame.
+async fn large_items_catch_up_in_frames_that_fit(addr: SocketAddr) {
+    let alice = User::new();
+    let (doc, sub) = alice.doc("pieces");
+    let mut a = Client::login(addr, &alice, &alice.device()).await;
+    a.subscribe(sub.clone()).await;
+    let piece = vec![9u8; 1024 * 1024 + 48];
+    for n in 0..24u8 {
+        assert!(matches!(
+            a.push(doc, n, &piece).await,
+            ServerMsg::Ack {
+                duplicate: false,
+                ..
+            }
+        ));
+    }
+    let mut b = Client::login(addr, &alice, &alice.device()).await;
+    let (items, head) = b.subscribe(sub).await;
+    assert_eq!(head, 24);
+    assert_eq!(items.len(), 24);
+    assert!(items.iter().all(|(_, d)| d == &piece));
+}
+
 async fn reader_role(addr: SocketAddr) {
     let alice = User::new();
     let bob = User::new();
@@ -913,6 +937,7 @@ mod mem {
         headers,
         concurrent_writers_keep_one_order,
         too_large,
+        large_items_catch_up_in_frames_that_fit,
         reader_role,
         reader_push_is_refused,
         key_epochs_and_compaction,
@@ -954,6 +979,7 @@ async fn database() {
     on_db(&url, headers).await;
     on_db(&url, concurrent_writers_keep_one_order).await;
     on_db(&url, too_large).await;
+    on_db(&url, large_items_catch_up_in_frames_that_fit).await;
     on_db(&url, reader_role).await;
     on_db(&url, reader_push_is_refused).await;
     on_db(&url, key_epochs_and_compaction).await;

@@ -47,6 +47,13 @@ pub fn doc_salt(note_id: &str) -> Salt {
     first16(tagged("doc-salt", &[note_id.as_bytes()]))
 }
 
+/// Salt of an attachment's document, from the attachment's id. The id is
+/// random, so the server learns nothing of the file from it; the file's own
+/// hash is never part of it.
+pub fn asset_salt(asset_id: &str) -> Salt {
+    first16(tagged("asset-salt", &[asset_id.as_bytes()]))
+}
+
 /// A document id is bound to its owner: the server recomputes it on create,
 /// so nobody can squat on another person's document.
 pub fn doc_id(owner: &AccountId, salt: &Salt) -> DocId {
@@ -99,6 +106,10 @@ mod tests {
         assert_ne!(s, MANIFEST_SALT);
         assert_ne!(doc_id(&a, &s), doc_id(&b, &s));
         assert_eq!(doc_id(&a, &s), doc_id(&a, &s));
+        // An attachment and a note with the same id never share a document.
+        assert_ne!(asset_salt("note-1"), doc_salt("note-1"));
+        assert_ne!(asset_salt("a1"), asset_salt("a2"));
+        assert_ne!(asset_salt("a1"), MANIFEST_SALT);
     }
 
     #[test]

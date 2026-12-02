@@ -652,3 +652,105 @@ async fn a_failed_share_or_fold_does_not_hold_back_edits() {
     .await;
     ana.stop().await;
 }
+
+/// A one-page PDF written by hand, `pad` bytes of comment making it as
+/// large as a test needs.
+fn hand_pdf(pad: usize) -> Vec<u8> {
+    let content = format!("% {}", "x".repeat(pad));
+    let objects = [
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R >>".to_string(),
+        format!(
+            "<< /Length {} >>\nstream\n{content}\nendstream",
+            content.len()
+        ),
+    ];
+    let mut out = b"%PDF-1.5\n".to_vec();
+    let mut offsets = Vec::new();
+    for (i, o) in objects.iter().enumerate() {
+        offsets.push(out.len());
+        out.extend(format!("{} 0 obj\n{o}\nendobj\n", i + 1).as_bytes());
+    }
+    let xref = out.len();
+    out.extend(format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).as_bytes());
+    for o in offsets {
+        out.extend(format!("{o:010} 00000 n \n").as_bytes());
+    }
+    out.extend(
+        format!(
+            "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n",
+            objects.len() + 1
+        )
+        .as_bytes(),
+    );
+    out
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_attached_pdf_reaches_the_other_device_whole_and_its_removal_too() {
+    let addr = serve().await;
+    let (mut a, phrase) = Dev::create();
+    // Kept before sync was turned on, in three pieces.
+    let first = hand_pdf(2 * 1024 * 1024 + 300);
+    let (note, att) = a.with(
+        |w| match w.add_pdf(None, "silva2021.pdf", &first).unwrap() {
+            qn_core::PdfAdded::Kept {
+                note, attachment, ..
+            } => (note.id, attachment.id),
+            other => panic!("expected Kept, got {other:?}"),
+        },
+    );
+    a.start(addr).await;
+    let mut b = Dev::link(addr, &phrase).await;
+    b.start(addr).await;
+    b.until("the PDF to arrive whole", |d| {
+        d.with(|w| {
+            w.attachment_file(&att)
+                .map(|(info, bytes)| info.note_id == note && bytes == first)
+                .unwrap_or(false)
+        })
+    })
+    .await;
+    assert!(
+        b.host
+            .events
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|e| matches!(e, Event::Changes(c) if c.attachments.contains(&note))),
+        "the window hears which note's files changed"
+    );
+
+    // One added on B while both are online travels back to A.
+    let second = hand_pdf(10);
+    let other = b.with(
+        |w| match w.attach_pdf(&note, "segundo.pdf", &second).unwrap() {
+            qn_core::PdfAdded::Kept { attachment, .. } => attachment.id,
+            other => panic!("expected Kept, got {other:?}"),
+        },
+    );
+    b.poke();
+    a.until("B's PDF", |d| {
+        d.with(|w| {
+            w.attachment_file(&other)
+                .map(|(_, bytes)| bytes == second)
+                .unwrap_or(false)
+        })
+    })
+    .await;
+
+    // Removing one on A removes it on B.
+    a.with(|w| w.remove_attachment(&att).unwrap());
+    a.poke();
+    b.until("the removal", |d| {
+        d.with(|w| {
+            let left = w.attachments(&note).unwrap();
+            left.len() == 1 && left[0].id == other
+        })
+    })
+    .await;
+
+    a.stop().await;
+    b.stop().await;
+}

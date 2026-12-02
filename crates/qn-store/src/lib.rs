@@ -1085,8 +1085,29 @@ impl Store {
 
     // ------------------------------------------------------------- attachments
 
-    /// Keeps an attachment and its sealed pieces, all or nothing.
+    /// Keeps an attachment and its sealed pieces, all or nothing. The pieces
+    /// are still to be sent to the sync server.
     pub fn put_attachment(&mut self, row: &AttachmentRow, pieces: &[Vec<u8>]) -> Result<()> {
+        self.insert_attachment(row, pieces, false)
+    }
+
+    /// Keeps an attachment that came from another device, all or nothing,
+    /// and drops what was waiting for it in the inbox. Its pieces are on the
+    /// server already.
+    pub fn put_received_attachment(
+        &mut self,
+        row: &AttachmentRow,
+        pieces: &[Vec<u8>],
+    ) -> Result<()> {
+        self.insert_attachment(row, pieces, true)
+    }
+
+    fn insert_attachment(
+        &mut self,
+        row: &AttachmentRow,
+        pieces: &[Vec<u8>],
+        pushed: bool,
+    ) -> Result<()> {
         self.transaction(|s| {
             s.conn.execute(
                 "INSERT INTO attachments (id, note_id, name, mime, size, sha256, doi, key, created_at)
@@ -1104,13 +1125,142 @@ impl Store {
                 ],
             )?;
             let mut st = s.conn.prepare(
-                "INSERT INTO attachment_pieces (attachment_id, seq, data) VALUES (?1, ?2, ?3)",
+                "INSERT INTO attachment_pieces (attachment_id, seq, data, pushed) VALUES (?1, ?2, ?3, ?4)",
             )?;
             for (i, p) in pieces.iter().enumerate() {
-                st.execute(params![row.id, i as i64, p])?;
+                st.execute(params![row.id, i as i64, p, pushed as i64])?;
+            }
+            if pushed {
+                s.conn.execute(
+                    "DELETE FROM attachment_inbox WHERE attachment_id = ?1",
+                    [&row.id],
+                )?;
             }
             Ok(())
         })
+    }
+
+    /// Every attachment, oldest first.
+    pub fn all_attachments(&self) -> Result<Vec<AttachmentRow>> {
+        let mut st = self
+            .conn
+            .prepare(&format!("{ATTACHMENT_SELECT} ORDER BY created_at, id"))?;
+        let rows = st.query_map([], attachment_from_row)?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    /// Pieces the sync server does not have yet, as `(attachment, place,
+    /// how many pieces the file has)`, files oldest first and each file's
+    /// pieces in order. The pieces themselves are read one at a time with
+    /// [`Store::attachment_piece`], so a look at what is left stays small.
+    pub fn unpushed_pieces(&self, limit: u32) -> Result<Vec<(String, u32, u32)>> {
+        let mut st = self.conn.prepare(
+            "SELECT p.attachment_id, p.seq,
+                    (SELECT COUNT(*) FROM attachment_pieces q WHERE q.attachment_id = p.attachment_id)
+             FROM attachment_pieces p JOIN attachments a ON a.id = p.attachment_id
+             WHERE p.pushed = 0
+             ORDER BY a.created_at, a.id, p.seq
+             LIMIT ?1",
+        )?;
+        let rows = st.query_map([limit as i64], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, i64>(1)? as u32,
+                r.get::<_, i64>(2)? as u32,
+            ))
+        })?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    /// One sealed piece of an attachment.
+    pub fn attachment_piece(&self, attachment_id: &str, seq: u32) -> Result<Vec<u8>> {
+        self.conn
+            .query_row(
+                "SELECT data FROM attachment_pieces WHERE attachment_id = ?1 AND seq = ?2",
+                params![attachment_id, seq as i64],
+                |r| r.get(0),
+            )
+            .optional()?
+            .ok_or_else(|| {
+                StoreError::NotFound(format!("piece {seq} of attachment {attachment_id}"))
+            })
+    }
+
+    /// Attachments with pieces the sync server does not have yet.
+    pub fn attachments_to_push(&self) -> Result<Vec<String>> {
+        let mut st = self.conn.prepare(
+            "SELECT DISTINCT attachment_id FROM attachment_pieces WHERE pushed = 0 ORDER BY attachment_id",
+        )?;
+        let rows = st.query_map([], |r| r.get(0))?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    /// The server has this piece now.
+    pub fn mark_piece_pushed(&self, attachment_id: &str, seq: u32) -> Result<()> {
+        self.conn.execute(
+            "UPDATE attachment_pieces SET pushed = 1 WHERE attachment_id = ?1 AND seq = ?2",
+            params![attachment_id, seq as i64],
+        )?;
+        Ok(())
+    }
+
+    /// Keeps a piece of a file on its way here. Returns `false` when that
+    /// piece was already kept.
+    pub fn put_inbox_piece(
+        &self,
+        attachment_id: &str,
+        seq: u32,
+        total: u32,
+        data: &[u8],
+    ) -> Result<bool> {
+        let n = self.conn.execute(
+            "INSERT OR IGNORE INTO attachment_inbox (attachment_id, seq, total, data) VALUES (?1, ?2, ?3, ?4)",
+            params![attachment_id, seq as i64, total as i64, data],
+        )?;
+        Ok(n > 0)
+    }
+
+    /// The pieces of a file on its way here, as `(place, how many pieces the
+    /// sender said the file has, sealed piece)`, in order.
+    pub fn inbox_pieces(&self, attachment_id: &str) -> Result<Vec<(u32, u32, Vec<u8>)>> {
+        let mut st = self.conn.prepare(
+            "SELECT seq, total, data FROM attachment_inbox WHERE attachment_id = ?1 ORDER BY seq",
+        )?;
+        let rows = st.query_map([attachment_id], |r| {
+            Ok((
+                r.get::<_, i64>(0)? as u32,
+                r.get::<_, i64>(1)? as u32,
+                r.get::<_, Vec<u8>>(2)?,
+            ))
+        })?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    /// How many pieces of a file on its way here are kept so far.
+    pub fn inbox_count(&self, attachment_id: &str) -> Result<u32> {
+        Ok(self.conn.query_row(
+            "SELECT COUNT(*) FROM attachment_inbox WHERE attachment_id = ?1",
+            [attachment_id],
+            |r| r.get::<_, i64>(0),
+        )? as u32)
+    }
+
+    /// Files with pieces waiting in the inbox.
+    pub fn inbox_attachments(&self) -> Result<Vec<String>> {
+        let mut st = self.conn.prepare(
+            "SELECT DISTINCT attachment_id FROM attachment_inbox ORDER BY attachment_id",
+        )?;
+        let rows = st.query_map([], |r| r.get(0))?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    /// Forgets what came of a file that will not be kept.
+    pub fn drop_inbox(&self, attachment_id: &str) -> Result<()> {
+        self.conn.execute(
+            "DELETE FROM attachment_inbox WHERE attachment_id = ?1",
+            [attachment_id],
+        )?;
+        Ok(())
     }
 
     pub fn attachment(&self, id: &str) -> Result<AttachmentRow> {
@@ -1253,7 +1403,9 @@ impl Store {
     pub fn clear_sync_state(&self) -> Result<()> {
         self.conn.execute_batch(
             "DELETE FROM sync_cursors;
-             DELETE FROM meta WHERE key IN ('sync_server_name', 'header_uploaded');",
+             DELETE FROM meta WHERE key IN ('sync_server_name', 'header_uploaded');
+             UPDATE attachment_pieces SET pushed = 0;
+             DELETE FROM attachment_inbox;",
         )?;
         Ok(())
     }
