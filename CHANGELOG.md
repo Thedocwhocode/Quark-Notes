@@ -7,6 +7,41 @@ Este arquivo é o índice. O detalhe de cada correção, em linguagem simples e 
 motivo, fica na seção [Bugs e ajustes das versões](README.md#bugs-e-ajustes-das-versões)
 do README.
 
+## [v0.9.3] - 2026-12-02
+
+### Adicionado
+
+- Fase 9, parte D: "Adicionar PDF…" no menu de cada pasta (`PdfDialog`) e "Anexar PDF" na barra da nota (`AttachPdfButton`). O PDF vai para a nota de referência que o cofre já tem para o artigo (mesmo DOI, ou mesmo título, ano e primeiro autor) ou para uma nota nova, feita com os dados lidos do arquivo; sem título dentro, a nota leva o nome do arquivo. A nota mostra seus PDFs numa linha acima do texto (`AttachmentsBar`), cada um com "Salvar cópia em Downloads" e "Remover" (com confirmação).
+- `qn-crypto`: `AssetKey` e `WrappedAssetKey`. Cada anexo tem chave própria, embrulhada pela Master Key com uma chave derivada só para anexos (`wrap/assets`); o arquivo é cifrado em pedaços de 1 MiB (`ASSET_CHUNK`), e os dados associados de cada pedaço levam o anexo, a versão da chave, o lugar do pedaço e o total, para um pedaço não ser trocado de lugar, cortado ou levado a outro arquivo. `file_fingerprint` (SHA-256).
+- `qn-store`: tabelas `attachments` e `attachment_pieces` (migração 7); o SHA-256 é único, e apagar a nota apaga seus anexos.
+- `qn-cite`: `read_pdf` e `looks_like_pdf`. Lê o DOI e a ficha do XMP (`prism:doi`, `dc:title`, `dc:creator` e outros), do dicionário Info e, por último, do texto das duas primeiras páginas, e diz de onde o DOI veio. Um PDF hostil não derruba o app: a descompressão tem limite (16 MiB por fluxo, 4 MiB de texto por página), cada campo tem no máximo 1000 caracteres e qualquer pânico do leitor vira "sem dados".
+- `qn-core`: `Workspace::add_pdf`, `attach_pdf`, `attachments`, `attachment_file` e `remove_attachment`; `AttachmentError` e o limite `MAX_ATTACHMENT_BYTES` (100 MiB). Ao abrir, o arquivo é conferido contra o SHA-256 e o tamanho guardados; um anexo que não confere é recusado, nunca entregue.
+- Comandos `pdf_add` (o arquivo vai como bytes crus, não como JSON; o nome e a pasta vão em cabeçalhos codificados), `attachments_list`, `attachment_save` e `attachment_remove`.
+
+### Corrigido (antes de abrir, na revisão local)
+
+- `save_pdf`: a cópia salva sempre termina em ".pdf" minúsculo, mesmo que o nome original fosse "leia-me.exe"; um nome sem letras nem números vira "artigo.pdf" em vez de "referencias.txt" ou "pdf".
+- `header_text`: um `%` seguido de algo que não é hexadecimal ("%+1") é recusado, em vez de lido como número pelo `from_str_radix`.
+- `attach_pdf` e `remove_attachment` recusam uma nota compartilhada só para leitura, e `add_pdf` não põe o PDF numa referência assim: faz uma nota própria.
+- Quando o arquivo ou o artigo já está numa nota que foi para a lixeira, o aviso diz isso e "Abrir nota" leva à lixeira; antes, o app dizia que o PDF já estava numa nota que nenhuma lista mostrava.
+- O nome guardado perde as marcas que viram a direção do texto (como U+202E, que faz "leia" + marca + "fdp.exe" aparecer como "leiaexe.pdf"); o título feito do nome tira ".pdf" em qualquer caixa (".Pdf").
+- Teste da barra lateral: a espera pelo ícone da pasta vai até 4 s, porque abrir o conjunto de ícones pela primeira vez passava de 1 s quando todos os testes rodavam juntos.
+
+### Corrigido (revisão do PR)
+
+- `read_pdf`: os fluxos de objetos (ObjStm) de um arquivo dividem um orçamento só, de 64 MiB; antes, o limite de 16 MiB valia para cada fluxo, e um arquivo com milhares de fluxos pequenos que se expandem muito podia usar memória sem fim. Cada fluxo é expandido uma vez, no filtro de leitura do `lopdf`, e o que passa do orçamento fica de fora, como num arquivo danificado. Num arquivo cifrado, que o `lopdf` lê sem o filtro, o orçamento é dividido pelo número de fluxos que o arquivo pode ter; abaixo de 64 KiB para cada um, o arquivo é guardado mas não lido. O nome `/Encrypt` é achado também escrito com `#xx`, como o `lopdf` lê nomes.
+- `read_pdf`: um DOI achado no texto das primeiras páginas só é usado quando é o único DOI ali; um segundo é, muito provavelmente, de um artigo citado. `find_dois` (novo) lista todos, cada um uma vez, e segue depois do fim de cada DOI achado, então uma sequência longa de DOIs sem espaço é lida uma vez só.
+- XMP: atributos com aspas simples (`prism:doi='…'`) são lidos; a marcação é recusada antes de as entidades serem lidas, então um `&lt;` no título fica como "<"; a busca do ";" de uma entidade olha no máximo 11 bytes, e uma sequência longa de "&" deixa de custar tempo quadrático.
+- `split_authors`: "Smith, John and Doe, Jane" vira dois autores; a regra da vírgula vale dentro de cada parte separada por " and ".
+- `AttachmentsBar`: enquanto um PDF é salvo ou removido, os botões de todas as linhas ficam travados; antes, uma ação começada em outra linha podia soltar a trava da primeira. Uma resposta que chega depois de a barra (ou o botão "Anexar PDF") sair da tela não avisa nada.
+- `PdfDialog`: quando a referência foi criada, o arquivo não pôde ser guardado e a nota não foi para a lixeira (`import_left_notes`), a janela diz qual nota sobrou, com "Abrir nota", e a lista da pasta é lida de novo; antes, aparecia a frase de uma importação de referências.
+- Textos: "Adicionar PDF" diz que nada é guardado quando a nota do artigo já tem um PDF dele; "PDF danificado" diz para removê-lo antes de anexá-lo de novo (o mesmo arquivo é recusado enquanto a cópia danificada está no cofre). Nos quatro idiomas.
+
+### Alterado
+
+- Dependência nova, aprovada: `lopdf` 0.47.0 (MIT), sem os recursos padrão; `docs/LICENCAS.md` regenerado.
+- `docs/PLANO-DE-MATURIDADE.md`: item 1 da fase 9 e a primeira camada do item 2 feitos.
+
 ## [v0.9.2] - 2026-12-02
 
 ### Adicionado

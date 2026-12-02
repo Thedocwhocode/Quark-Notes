@@ -21,5 +21,6 @@
   "delete_folder": "Eliminar carpeta",
   "import_references": "Importar referencias…",
   "export_references": "Exportar referencias…",
-  "folder_style": "Icono y color…"
+  "folder_style": "Icono y color…",
+  "add_pdf": "Añadir PDF…"
 }

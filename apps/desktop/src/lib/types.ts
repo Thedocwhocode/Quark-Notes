@@ -30,6 +30,39 @@ export interface NoteSummary {
 export type ReferenceFormat = "bibtex" | "ris" | "csl-json";
 
 /** What an import of references did. */
+/** A PDF kept in the vault, attached to a note. */
+export interface AttachmentInfo {
+  id: string;
+  note_id: string;
+  /** The file's name as it was added. */
+  name: string;
+  /** Its size in bytes. */
+  size: number;
+  doi: string | null;
+  created_at: number;
+}
+
+/** What adding a PDF did. */
+export type PdfAdded =
+  | {
+      outcome: "kept";
+      /** The note the PDF is attached to. */
+      note: NoteSummary;
+      attachment: AttachmentInfo;
+      /** Whether that note was made for this PDF. */
+      new_note: boolean;
+      /** Where the DOI was read, when one was. */
+      doi_from: "metadata" | "text" | null;
+    }
+  | {
+      outcome: "already_kept";
+      /** The note that already has this article. */
+      note: NoteSummary;
+      attachment: AttachmentInfo;
+      /** True for the very same file; false for the same DOI in another file. */
+      same_file: boolean;
+    };
+
 export interface ImportReport {
   /** The format the file was read as. */
   format: ReferenceFormat;

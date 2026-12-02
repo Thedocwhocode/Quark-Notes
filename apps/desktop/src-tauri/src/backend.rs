@@ -6,8 +6,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use qn_core::{
-    CoreError, ImportError, ImportReport, KdfParams, MAX_IMPORT_BYTES, MAX_IMPORT_REFS,
-    NoteContent, NoteKind, NoteSummary, TextEdit, WeakPassword, Workspace,
+    AttachmentError, AttachmentInfo, CoreError, ImportError, ImportReport, KdfParams,
+    MAX_ATTACHMENT_BYTES, MAX_IMPORT_BYTES, MAX_IMPORT_REFS, NoteContent, NoteKind, NoteSummary,
+    PdfAdded, TextEdit, WeakPassword, Workspace,
 };
 use qn_engine_client::{
     EngineClient, EngineError, FunctionInfo, RenderRequest, Rendered, byte_to_utf16,
@@ -79,6 +80,7 @@ pub fn user_error(e: CoreError) -> Msg {
         CoreError::Invalid(why) => Msg::new("invalid_input").with("detail", why),
         CoreError::ReadOnly(_) => Msg::new("read_only"),
         CoreError::Import(e) => import_error(e),
+        CoreError::Attachment(e) => attachment_error(e),
         CoreError::ImportLeftNotes { cause, left } => Msg::new("import_left_notes")
             .number("count", left.len() as u64)
             .about_notes(left.into_iter().map(|n| NoteRef {
@@ -100,6 +102,17 @@ fn import_error(e: ImportError) -> Msg {
             .number("max", MAX_IMPORT_REFS as u64),
         ImportError::Unreadable(why) => Msg::new("import_unreadable").with("detail", why),
         ImportError::UnknownExportFormat(f) => Msg::new("export_unknown_format").with("format", f),
+    }
+}
+
+fn attachment_error(e: AttachmentError) -> Msg {
+    match e {
+        AttachmentError::TooLarge => Msg::new("attachment_too_large")
+            .number("megabytes", (MAX_ATTACHMENT_BYTES / (1024 * 1024)) as u64),
+        AttachmentError::NotPdf => Msg::new("attachment_not_pdf"),
+        AttachmentError::WrongNote => Msg::new("attachment_wrong_note"),
+        AttachmentError::InTrash => Msg::new("attachment_in_trash"),
+        AttachmentError::Damaged => Msg::new("attachment_damaged"),
     }
 }
 
@@ -366,6 +379,31 @@ impl Backend {
         self.with(|ws| ws.export_references(folder, format))
     }
 
+    pub fn add_pdf(
+        &self,
+        folder_id: Option<&str>,
+        name: &str,
+        bytes: &[u8],
+    ) -> CmdResult<PdfAdded> {
+        self.change(|ws| ws.add_pdf(folder_id, name, bytes))
+    }
+
+    pub fn attach_pdf(&self, note_id: &str, name: &str, bytes: &[u8]) -> CmdResult<PdfAdded> {
+        self.change(|ws| ws.attach_pdf(note_id, name, bytes))
+    }
+
+    pub fn attachments(&self, note_id: &str) -> CmdResult<Vec<AttachmentInfo>> {
+        self.with(|ws| ws.attachments(note_id))
+    }
+
+    pub fn attachment_file(&self, id: &str) -> CmdResult<(AttachmentInfo, Vec<u8>)> {
+        self.with(|ws| ws.attachment_file(id))
+    }
+
+    pub fn remove_attachment(&self, id: &str) -> CmdResult<()> {
+        self.change(|ws| ws.remove_attachment(id))
+    }
+
     pub fn move_note(&self, id: &str, folder_id: Option<&str>) -> CmdResult<NoteSummary> {
         self.change(|ws| ws.rename_note_folder(id, folder_id))
     }
@@ -447,7 +485,56 @@ impl Backend {
 /// A write that fails leaves no half-written file behind.
 pub fn save_export(dir: &Path, name: &str, text: &str) -> CmdResult<PathBuf> {
     use std::io::Write;
-    save_export_with(dir, name, |f| f.write_all(text.as_bytes()))
+    save_export_with(dir, name, "referencias.txt", |f| {
+        f.write_all(text.as_bytes())
+    })
+}
+
+/// Saves a copy of an attached PDF, opened, under a name not taken in `dir`.
+/// The name always ends in ".pdf" (in lowercase, so two copies of one
+/// article clash alike on every system), so a file named to look like a
+/// program cannot be left in the Downloads folder.
+pub fn save_pdf(dir: &Path, name: &str, bytes: &[u8]) -> CmdResult<PathBuf> {
+    use std::io::Write;
+    let lower = name.to_ascii_lowercase();
+    let stem = if lower.ends_with(".pdf") {
+        &name[..name.len() - 4]
+    } else {
+        name
+    };
+    // A name with nothing but marks and dots would be cleaned down to the
+    // extension alone; it takes the PDF fallback instead.
+    let name = if !stem.chars().any(char::is_alphanumeric) {
+        "artigo.pdf".to_string()
+    } else {
+        format!("{stem}.pdf")
+    };
+    save_export_with(dir, &name, "artigo.pdf", |f| f.write_all(bytes))
+}
+
+/// A header the window sent URI-encoded (with `encodeURIComponent`), read
+/// back as text. No header is `None`; one that does not decode to UTF-8 is
+/// refused rather than read as something else.
+pub fn header_text(raw: Option<&[u8]>) -> CmdResult<Option<String>> {
+    let Some(raw) = raw else { return Ok(None) };
+    let bad = || Msg::new("invalid_input").with("detail", "header");
+    let mut out = Vec::with_capacity(raw.len());
+    let mut i = 0;
+    while i < raw.len() {
+        if raw[i] == b'%' {
+            let hex = raw.get(i + 1..i + 3).ok_or_else(bad)?;
+            if !hex.iter().all(u8::is_ascii_hexdigit) {
+                return Err(bad());
+            }
+            let hex = std::str::from_utf8(hex).map_err(|_| bad())?;
+            out.push(u8::from_str_radix(hex, 16).map_err(|_| bad())?);
+            i += 3;
+        } else {
+            out.push(raw[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).map(Some).map_err(|_| bad())
 }
 
 /// Longest stem kept, in bytes: well under the 255 that file systems take,
@@ -457,6 +544,7 @@ const MAX_STEM: usize = 150;
 fn save_export_with(
     dir: &Path,
     name: &str,
+    fallback: &str,
     write: impl Fn(&mut std::fs::File) -> std::io::Result<()>,
 ) -> CmdResult<PathBuf> {
     let clean: String = name
@@ -469,11 +557,7 @@ fn save_export_with(
         .trim()
         .trim_end_matches(['.', ' '])
         .trim_start_matches('.');
-    let clean = if clean.is_empty() {
-        "referencias.txt"
-    } else {
-        clean
-    };
+    let clean = if clean.is_empty() { fallback } else { clean };
     let (stem, ext) = match clean.rsplit_once('.') {
         Some((s, e)) if !s.is_empty() && e.len() <= 16 => (s, format!(".{e}")),
         _ => (clean, String::new()),
@@ -483,7 +567,8 @@ fn save_export_with(
         cut -= 1;
     }
     let stem = stem[..cut].trim_end_matches(['.', ' ']);
-    let stem = if stem.is_empty() { "referencias" } else { stem };
+    let fallback_stem = fallback.rsplit_once('.').map_or(fallback, |(s, _)| s);
+    let stem = if stem.is_empty() { fallback_stem } else { stem };
     let stem = if windows_device(stem) {
         format!("_{stem}")
     } else {
@@ -578,8 +663,8 @@ pub fn engine_path() -> PathBuf {
 
 #[cfg(test)]
 mod tests {
-    use super::{save_export, save_export_with, user_error};
-    use qn_core::{CoreError, LeftNote};
+    use super::{header_text, save_export, save_export_with, save_pdf, user_error};
+    use qn_core::{AttachmentError, CoreError, LeftNote};
 
     #[test]
     fn an_import_that_left_notes_says_how_many_and_why() {
@@ -675,11 +760,62 @@ mod tests {
     fn a_write_that_fails_leaves_no_file() {
         use std::io::Write;
         let dir = tempfile::tempdir().unwrap();
-        let r = save_export_with(dir.path(), "Artigos.bib", |f| {
+        let r = save_export_with(dir.path(), "Artigos.bib", "referencias.txt", |f| {
             f.write_all(b"metade")?;
             Err(std::io::Error::other("disco cheio"))
         });
         assert!(r.is_err());
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn a_saved_pdf_always_ends_in_pdf_and_never_overwrites() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = save_pdf(dir.path(), "Artigo.pdf", b"%PDF-1").unwrap();
+        let b = save_pdf(dir.path(), "Artigo.PDF", b"%PDF-2").unwrap();
+        assert_eq!(a.file_name().unwrap(), "Artigo.pdf");
+        assert_eq!(b.file_name().unwrap(), "Artigo (2).pdf");
+        assert_eq!(std::fs::read(&b).unwrap(), b"%PDF-2");
+        // A name made to pass for a program still lands as a PDF.
+        let c = save_pdf(dir.path(), "leia-me.exe", b"%PDF-3").unwrap();
+        assert_eq!(c.file_name().unwrap(), "leia-me.exe.pdf");
+        // Nothing usable in the name: the PDF fallback, not the references one.
+        let d = save_pdf(dir.path(), "???", b"%PDF-4").unwrap();
+        assert_eq!(d.file_name().unwrap(), "artigo.pdf");
+        let e = save_pdf(dir.path(), "../../fora.pdf", b"%PDF-5").unwrap();
+        assert_eq!(e.parent().unwrap(), dir.path());
+        let f = save_pdf(dir.path(), "..pdf", b"%PDF-6").unwrap();
+        assert_eq!(f.file_name().unwrap(), "artigo (2).pdf");
+    }
+
+    #[test]
+    fn each_attachment_refusal_has_its_own_message() {
+        let m = user_error(CoreError::Attachment(AttachmentError::TooLarge));
+        assert_eq!(m.code, "attachment_too_large");
+        assert_eq!(m.number_param("megabytes"), Some(100));
+        for (e, code) in [
+            (AttachmentError::NotPdf, "attachment_not_pdf"),
+            (AttachmentError::WrongNote, "attachment_wrong_note"),
+            (AttachmentError::InTrash, "attachment_in_trash"),
+            (AttachmentError::Damaged, "attachment_damaged"),
+        ] {
+            assert_eq!(user_error(CoreError::Attachment(e)).code, code);
+        }
+    }
+
+    #[test]
+    fn a_header_comes_back_as_the_window_encoded_it() {
+        assert_eq!(header_text(None).unwrap(), None);
+        assert_eq!(
+            header_text(Some(b"Sono%20e%20exerc%C3%ADcio.pdf"))
+                .unwrap()
+                .as_deref(),
+            Some("Sono e exercício.pdf")
+        );
+        assert!(header_text(Some(b"quebrado%2")).is_err());
+        assert!(header_text(Some(b"%zz")).is_err());
+        assert!(header_text(Some(b"%FF%FE")).is_err());
+        // "%+1" is not hex, though from_str_radix would take a sign.
+        assert!(header_text(Some(b"%+1")).is_err());
     }
 }

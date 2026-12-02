@@ -231,6 +231,18 @@ A short record of what was fixed or adjusted after each version, for
 anyone who needs to know what changed without reading the pull requests. Every fix has a
 test that fails without it.
 
+### v0.9.3: article PDFs in the vault (phase 9, part D)
+
+**Adjustments**
+
+- Each folder's menu gained "Add PDF…", and the note's bar gained "Attach PDF". The app reads the DOI and the article's details inside the PDF itself (its metadata or, failing that, the text of the first two pages) and puts the file on the reference note the vault already has for that article, or makes a new note from those details. The same file, or the same article, is never kept twice: the app says where it already is.
+- Each PDF is encrypted in the vault with a key of its own, stored wrapped by the master key, in 1 MB pieces that can't be reordered or cut without the app noticing. On opening, the file is checked; a damaged attachment is refused, never handed over.
+- The note shows its PDFs in a row above the text, with the size, "Save a copy to Downloads" and "Remove" (with confirmation). The limit is 100 MB per file, checked before the file is read.
+- A malformed or hostile PDF doesn't crash the app: reading has size limits and any failure becomes "no details".
+- For now the PDFs stay on this device only; taking them to the vault's other devices is the next part, without the server learning which file it is.
+- Review fixes, before opening the PR: a saved copy always ends in ".pdf", whatever the original name, and a name without letters or digits becomes "artigo.pdf"; a note shared read-only neither gains nor loses PDFs; a badly encoded file name is refused instead of read halfway; the name loses the invisible marks that can make one file look like another; and when the PDF is already on a note in the trash, the app says so and "Open note" goes to the trash.
+- PR review fixes: a PDF made of many pieces that each expand a lot has one memory ceiling for the whole file, encrypted or not; a DOI found in the text is used only when the first pages print just one, since a second is usually a cited article's; titles with "<" written as text and metadata in single quotes are read correctly; "Family, Given and Family, Given" becomes two authors; the PDF list holds every row while one is being saved or removed and reports nothing once closed; when the PDF could not be kept and the note made for it could not go to the trash, the app names the note that was left and offers to open it; and a damaged PDF asks to be removed before it is attached again.
+
 ### v0.9.2: folder icons and colors (phase 9, part C)
 
 **Changes**

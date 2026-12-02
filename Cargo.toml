@@ -30,6 +30,9 @@ uuid = { version = "1.29.3", features = ["v7", "serde"] }
 rusqlite = { version = "0.43.0", features = ["bundled-sqlcipher-vendored-openssl"] }
 loro = "1.19.1"
 tempfile = "3.27.0"
+# Reads the DOI and the details a PDF carries inside (phase 9). Without
+# its defaults: no clock, no threads, no image or font support.
+lopdf = { version = "0.47.0", default-features = false }
 qn-crypto = { path = "crates/qn-crypto" }
 qn-core = { path = "crates/qn-core" }
 

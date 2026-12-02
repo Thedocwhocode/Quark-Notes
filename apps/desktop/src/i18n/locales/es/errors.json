@@ -128,5 +128,11 @@
   "import_unreadable": "El archivo está dañado y no se importó: {{detail}}",
   "export_unknown_format": "Formato de exportación desconocido: {{format}}",
   "export_no_folder": "No encontré la carpeta Descargas de este equipo. Use \"Copiar\".",
-  "export_save_failed": "No se pudo guardar el archivo: {{detail}}"
+  "export_save_failed": "No se pudo guardar el archivo: {{detail}}",
+  "attachment_not_bytes": "El PDF tiene que llegar como bytes.",
+  "attachment_too_large": "El PDF supera los {{megabytes}} MB.",
+  "attachment_not_pdf": "Este archivo no es un PDF.",
+  "attachment_wrong_note": "Solo las notas de texto aceptan un PDF.",
+  "attachment_in_trash": "La nota está en la papelera. Restáurela antes de adjuntar.",
+  "attachment_damaged": "El PDF guardado no coincide con el original y no se abrió. Quítelo y adjúntelo de nuevo."
 }

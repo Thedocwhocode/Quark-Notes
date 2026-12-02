@@ -21,5 +21,6 @@
   "delete_folder": "Delete folder",
   "import_references": "Import references…",
   "export_references": "Export references…",
-  "folder_style": "Icon and color…"
+  "folder_style": "Icon and color…",
+  "add_pdf": "Add PDF…"
 }

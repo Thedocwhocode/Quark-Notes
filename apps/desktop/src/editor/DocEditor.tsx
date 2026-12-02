@@ -1,7 +1,7 @@
 // A note's editor: CodeMirror on the left, the engine's rendering on the
 // right. Every keystroke becomes a CRDT edit in Rust (through EditQueue);
 // the preview re-renders shortly after typing pauses.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Alert, Chip, Progress, Snackbar } from "../ui";
 import {
   EditorState,
@@ -77,6 +77,8 @@ export interface DocEditorProps {
    * without it.
    */
   onNoteMade?: (made: NoteSummary) => void;
+  /** A button for the note's attachments, shown beside the share button. */
+  attach?: ReactNode;
 }
 
 const lockable = (ro: boolean) => [
@@ -101,6 +103,7 @@ export function DocEditor({
   onVoiceSetup,
   onTranslate,
   onNoteMade,
+  attach,
 }: DocEditorProps) {
   const api = useApi();
   const i18n = useT();
@@ -438,6 +441,7 @@ export function DocEditor({
                 }}
               />
             )}
+            {attach}
             {onShare && <ShareButton onClick={onShare} />}
           </>
         }

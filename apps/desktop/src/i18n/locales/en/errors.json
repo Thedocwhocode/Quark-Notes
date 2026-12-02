@@ -128,5 +128,11 @@
   "import_unreadable": "The file is damaged and was not imported: {{detail}}",
   "export_unknown_format": "Unknown export format: {{format}}",
   "export_no_folder": "Could not find this computer's Downloads folder. Use \"Copy\".",
-  "export_save_failed": "Could not save the file: {{detail}}"
+  "export_save_failed": "Could not save the file: {{detail}}",
+  "attachment_not_bytes": "The PDF has to arrive as bytes.",
+  "attachment_too_large": "The PDF is over {{megabytes}} MB.",
+  "attachment_not_pdf": "This file is not a PDF.",
+  "attachment_wrong_note": "Only text notes take a PDF.",
+  "attachment_in_trash": "The note is in the trash. Restore it before attaching.",
+  "attachment_damaged": "The kept PDF does not match the original and was not opened. Remove it and attach it again."
 }

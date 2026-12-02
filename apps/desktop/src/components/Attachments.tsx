@@ -1,0 +1,226 @@
+// The PDFs kept with a note: a button beside the note's tools attaches one,
+// and a row above the text lists them, each with "Salvar cópia" (an opened
+// copy in the Downloads folder) and "Remover". The files stay sealed in the
+// vault; the window only ever holds the one being added.
+import { useEffect, useRef, useState } from "react";
+import { IconButton, Icon, Tooltip } from "../ui";
+import { useApi } from "../lib/context";
+import { errorText } from "../lib/api";
+import { useT } from "../i18n";
+import type { AttachmentInfo, PdfAdded } from "../lib/types";
+import { ConfirmDialog } from "./NameDialog";
+import { MAX_PDF_BYTES, PDF_ACCEPT, pdfOutcome } from "./PdfDialog";
+
+/** False once the component is gone, so a reply that comes after it was
+ * closed changes nothing and reports nothing. */
+function useAlive() {
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+  return alive;
+}
+
+/** A size in the units people read: KB under a megabyte, MB above. */
+export function sizeText(bytes: number, locale: string): string {
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024)).toLocaleString(locale)} KB`;
+  return `${(bytes / (1024 * 1024)).toLocaleString(locale, { maximumFractionDigits: 1 })} MB`;
+}
+
+/** "Anexar PDF", beside the note's other tools. */
+export function AttachPdfButton({
+  noteId,
+  disabled,
+  onDone,
+  onError,
+}: {
+  noteId: string;
+  disabled?: boolean;
+  /** Says what happened, in words, once the vault has the file. */
+  onDone: (r: PdfAdded, text: string) => void;
+  onError: (text: string) => void;
+}) {
+  const api = useApi();
+  const { t } = useT();
+  const file = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState(false);
+  const alive = useAlive();
+  // A reply that comes after another note was opened (the button stays)
+  // still says what it did: the file is in the vault either way. Once the
+  // button is gone it says nothing; the note's list reads the vault again
+  // when the note is opened.
+  async function attach(f: File | undefined) {
+    if (!f) return;
+    setBusy(true);
+    try {
+      if (f.size > MAX_PDF_BYTES) {
+        onError(t("errors:attachment_too_large", { megabytes: MAX_PDF_BYTES / (1024 * 1024) }));
+        return;
+      }
+      const bytes = new Uint8Array(await f.arrayBuffer());
+      if (!alive.current) return;
+      const r = await api.attachPdf(noteId, f.name, bytes);
+      if (alive.current) onDone(r, pdfOutcome(r, t));
+    } catch (e) {
+      if (alive.current) onError(errorText(e));
+    } finally {
+      if (alive.current) setBusy(false);
+      if (file.current) file.current.value = "";
+    }
+  }
+  const label = busy ? t("attachments:adding") : t("attachments:attach");
+  return (
+    <>
+      <Tooltip title={label}>
+        <IconButton
+          size="small"
+          label={label}
+          icon="attach_file"
+          disabled={disabled || busy}
+          onClick={() => file.current?.click()}
+          style={{ flexShrink: 0 }}
+        />
+      </Tooltip>
+      <input
+        ref={file}
+        type="file"
+        accept={PDF_ACCEPT}
+        hidden
+        data-testid="anexar-pdf"
+        onChange={(e) => void attach(e.target.files?.[0])}
+      />
+    </>
+  );
+}
+
+/** The note's PDFs, or nothing when it has none. */
+export function AttachmentsBar({
+  noteId,
+  version,
+  readOnly,
+  onNotice,
+  onError,
+}: {
+  noteId: string;
+  /** Bumped when a PDF was attached, so the list is read again. */
+  version: number;
+  readOnly?: boolean;
+  onNotice: (text: string) => void;
+  onError: (text: string) => void;
+}) {
+  const api = useApi();
+  const { t, locale } = useT();
+  const [list, setList] = useState<AttachmentInfo[]>([]);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [removing, setRemoving] = useState<AttachmentInfo | null>(null);
+  // Each read is numbered, so one that ends late (for a note closed since)
+  // never replaces the list of the note now open.
+  const reads = useRef(0);
+  const noteRef = useRef(noteId);
+  noteRef.current = noteId;
+  const alive = useAlive();
+
+  useEffect(() => {
+    const read = ++reads.current;
+    setList([]);
+    api.attachments(noteId).then(
+      (l) => {
+        if (alive.current && read === reads.current) setList(l);
+      },
+      (e) => {
+        if (alive.current && read === reads.current) onError(errorText(e));
+      },
+    );
+    // onError is a callback from the parent; reading again when it changes
+    // identity would only repeat the same read.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [api, noteId, version]);
+
+  async function save(a: AttachmentInfo) {
+    setBusy(a.id);
+    try {
+      const path = await api.saveAttachment(a.id);
+      if (alive.current) onNotice(t("attachments:saved", { path }));
+    } catch (e) {
+      if (alive.current) onError(errorText(e));
+    } finally {
+      if (alive.current) setBusy(null);
+    }
+  }
+
+  async function remove(a: AttachmentInfo) {
+    setBusy(a.id);
+    try {
+      await api.removeAttachment(a.id);
+      if (!alive.current) return;
+      if (noteRef.current === a.note_id) setList((l) => l.filter((x) => x.id !== a.id));
+      onNotice(t("attachments:removed", { name: a.name }));
+    } catch (e) {
+      if (alive.current) onError(errorText(e));
+    } finally {
+      if (alive.current) setBusy(null);
+    }
+  }
+
+  if (list.length === 0) return null;
+  return (
+    <>
+      <div
+        role="list"
+        aria-label={t("attachments:list_label")}
+        style={{ display: "flex", flexWrap: "wrap", gap: 8, padding: "6px 12px", borderBottom: "1px solid var(--md-sys-color-outline-variant)" }}
+      >
+        {list.map((a) => (
+          <div
+            role="listitem"
+            key={a.id}
+            style={{ display: "flex", alignItems: "center", gap: 4, padding: "2px 4px 2px 8px", borderRadius: 8, background: "var(--md-sys-color-surface-container)", minWidth: 0, maxWidth: "100%" }}
+          >
+            <Icon name="picture_as_pdf" size={18} />
+            <span className="qn-text" style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: 260 }} title={a.name}>
+              {a.name}
+            </span>
+            <span className="qn-text" style={{ fontSize: 12, color: "var(--md-sys-color-on-surface-variant)", whiteSpace: "nowrap" }}>
+              {sizeText(a.size, locale)}
+            </span>
+            <Tooltip title={t("attachments:save_copy")}>
+              <IconButton
+                size="small"
+                icon="download"
+                label={t("attachments:save_copy_label", { name: a.name })}
+                disabled={busy !== null}
+                onClick={() => void save(a)}
+              />
+            </Tooltip>
+            {!readOnly && (
+              <Tooltip title={t("attachments:remove")}>
+                <IconButton
+                  size="small"
+                  icon="delete"
+                  label={t("attachments:remove_label", { name: a.name })}
+                  disabled={busy !== null}
+                  onClick={() => setRemoving(a)}
+                />
+              </Tooltip>
+            )}
+          </div>
+        ))}
+      </div>
+      <ConfirmDialog
+        open={!!removing}
+        title={t("attachments:remove_title")}
+        body={t("attachments:remove_body", { name: removing?.name ?? "" })}
+        confirm={t("attachments:remove")}
+        onClose={() => setRemoving(null)}
+        onConfirm={async () => {
+          const a = removing;
+          setRemoving(null);
+          if (a) await remove(a);
+        }}
+      />
+    </>
+  );
+}

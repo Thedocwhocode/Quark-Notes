@@ -6,6 +6,7 @@
 //! the same note offline and merge later without conflicts.
 
 mod ask;
+mod attachment;
 mod cloud;
 mod doc;
 mod error;
@@ -20,6 +21,7 @@ mod sync;
 mod workspace;
 
 pub use ask::{MAX_PASSAGES, Passage};
+pub use attachment::{AttachmentError, AttachmentInfo, MAX_ATTACHMENT_BYTES, PdfAdded};
 pub use cloud::{CloudChoice, MAX_CLOUD_KEY_BYTES, check_cloud_key};
 pub use doc::{NoteDoc, TextEdit};
 pub use error::{CoreError, LeftNote, Result};
