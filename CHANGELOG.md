@@ -7,6 +7,13 @@ Este arquivo é o índice. O detalhe de cada correção, em linguagem simples e 
 motivo, fica na seção [Bugs e ajustes das versões](README.md#bugs-e-ajustes-das-versões)
 do README.
 
+## [v0.9.4] - 2026-12-02
+
+### Alterado
+
+- Ícones das pastas (fase 9, parte C): os catálogos agora levam só uma lista escolhida a dedo (`scripts/folder-icons-list.mjs`), não os conjuntos inteiros. São 664 ícones, cerca de 0,6 MB, no lugar de cerca de 10 mil ícones e 5,5 MB: Tabler 195, Phosphor 156, Lucide 160 e Healthicons 153 (a lista comum mais uma lista própria de saúde). Uma pasta cujo ícone saiu da lista continua mostrando o ícone de pasta de sempre, com a sua cor.
+- Teste novo, `folderIcons.test.ts`: as listas não repetem nomes, cada nome existe em algum conjunto (um erro de digitação falha o teste), cada conjunto leva só nomes escolhidos e fica entre 100 e 300 ícones. `folderStyle.test.ts` passou a conferir esses limites no lugar das contagens dos conjuntos inteiros.
+
 ## [v0.9.3] - 2026-12-02
 
 ### Adicionado

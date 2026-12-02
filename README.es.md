@@ -231,6 +231,14 @@ Un registro breve de lo que se corrigió o ajustó después de cada versión, pa
 quien necesita saber qué cambió sin leer los pull requests. Cada corrección tiene una
 prueba que falla sin ella.
 
+### v0.9.4: menos iconos, elegidos a mano (fase 9, parte C)
+
+**Ajustes**
+
+- La elección de icono de las carpetas ahora muestra una lista corta, elegida a mano y agrupada por tema (carpetas y archivos, marcas, personas, salud, estudio, trabajo, tecnología, arte, casa y viaje, naturaleza), en lugar de los cuatro conjuntos enteros. Son 664 iconos en lugar de unos 10 mil, y los dibujos de los iconos que lleva la app bajan de unos 5,5 MB a 0,6 MB.
+- Una carpeta que usaba un icono que salió de la lista no se queda sin nada: muestra el icono de carpeta de siempre, con el color que elegiste.
+- Una prueba comprueba que cada nombre de la lista existe de verdad en su conjunto, para que una errata no se convierta en un icono en blanco.
+
 ### v0.9.3: PDF de los artículos en la bóveda (fase 9, parte D)
 
 **Ajustes**
