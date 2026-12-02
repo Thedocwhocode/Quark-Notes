@@ -7,6 +7,21 @@ Este arquivo é o índice. O detalhe de cada correção, em linguagem simples e 
 motivo, fica na seção [Bugs e ajustes das versões](README.md#bugs-e-ajustes-das-versões)
 do README.
 
+## [v0.7.5] - 2026-12-02
+
+### Adicionado
+
+- Capturas da fase 7 em `docs/screenshots/` (18 a 21: colar Mermaid, diagrama no quadro, Organizar, Assistente), feitas no app real e inseridas nos quatro READMEs.
+
+### Corrigido
+
+- `qn-core::workspace`: o título e a prévia de um quadro vêm dos textos ordenados por posição (y, depois x, depois id), sem textos apagados nem vazios; o mais alto dá o nome. Antes valia a ordem do mapa de elementos, e colar um diagrama renomeava o quadro com o rótulo de uma seta.
+- `qn-canvas::editor`: `insert_mermaid` procura um lugar livre (`free_spot_for`): se o diagrama no centro da vista encostar em algo, ele entra abaixo de tudo, alinhado à esquerda, a 80 unidades de distância.
+- `qn-canvas::mermaid`: uma seta entre fileiras vizinhas cujas caixas são as de fora na sua fileira sai pela lateral e corre numa faixa por fora; os laços de uma caixa para ela mesma abrem espaço para o rótulo; o rótulo de cada seta vai ao lado do seu trecho mais longo (`beside`), do lado de fora das faixas. O teste de legibilidade passa a exigir que nenhum trecho de seta cruze um rótulo. A seta com rótulo criada pelo Organizar (`actions`) usa o mesmo posicionamento.
+- `qn-canvas::mermaid`: os rótulos das setas são postos depois de todas as setas (`place_label`): se uma linha qualquer, uma caixa ou outro rótulo estiver no caminho, o rótulo desliza pelo trecho, troca de lado ou vai para outro trecho; se nada couber, é quebrado em duas ou três linhas (`fold`). Cada faixa nova fica por fora das faixas das mesmas fileiras e dos rótulos delas (achado da revisão: o rótulo de uma seta de volta era cruzado pela faixa da seguinte).
+- `qn-core::workspace`: `backfill_board_titles` refaz uma vez, ao abrir o cofre, o título e o texto de busca dos quadros salvos com a regra antiga, sem mudar `updated_at`; um quadro que não puder ser lido naquela hora fica numa lista de pendentes e é tentado de novo na próxima abertura (achados da revisão).
+- `ui/Segmented`: o anel de foco (`md-focus-ring inward`) fica por dentro do botão, com os cantos externos arredondados, em vez de ser cortado pela borda do grupo.
+
 ## [v0.7.4] - 2026-12-02
 
 ### Adicionado

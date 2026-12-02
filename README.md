@@ -103,6 +103,13 @@ recusa a edição e o servidor recusa a escrita.
 escolhido, na mesma pasta, e a original fica como está. Antes do primeiro uso, o
 aviso lembra de escolher e baixar o modelo em Pergunte às notas.
 
+| | |
+|:---:|:---:|
+| ![Colar um fluxograma em Mermaid](docs/screenshots/18-colar-mermaid.png) | ![O diagrama no quadro, abaixo do que já havia](docs/screenshots/19-diagrama-no-quadro.png) |
+| **Diagrama no quadro.** Cole um fluxograma em Mermaid, ou peça um a partir de uma nota, e ele vira formas que você edita como as outras. | **O resultado.** O diagrama entra abaixo do que já estava desenhado, com a volta de "ajustar" contornando as caixas e cada rótulo ao lado da sua seta. |
+| ![Organizar o quadro com palavras](docs/screenshots/20-organizar-quadro.png) | ![Assistente de texto na nota](docs/screenshots/21-assistente.png) |
+| **Organizar.** Diga com suas palavras o que ligar, alinhar ou acrescentar; tudo entra de uma vez, e Ctrl+Z desfaz. | **Assistente.** Resumir, lista de tarefas ou escrever um trecho: o rascunho só entra onde você escolher. |
+
 ## Funcionalidades
 
 ![Mapa de funcionalidades](docs/diagrams/funcionalidades.png)
@@ -220,6 +227,16 @@ Ficaram para uma próxima versão, de propósito:
 Um registro curto do que foi corrigido ou ajustado depois de cada versão, para
 quem precisa saber o que mudou sem ler os pull requests. Cada correção tem um
 teste que falha sem ela.
+
+### v0.7.5: capturas da fase 7
+
+**Ajustes**
+
+- Quatro capturas novas em "O app funcionando", feitas no app real: colar um fluxograma em Mermaid, o diagrama no quadro, o **Organizar** e o assistente de texto. Elas fecham a fase 7 do plano.
+- O nome de um quadro na lista de notas agora vem do texto mais alto do quadro (o título), e não do texto acrescentado por último. Antes, colar um diagrama trocava o nome do quadro pelo rótulo de uma seta. Os quadros salvos antes desta versão ganham o nome certo (e a busca certa) uma vez, ao abrir o cofre, sem mudar de lugar na lista.
+- Um diagrama novo não cai mais em cima do que já está desenhado: se o centro da tela estiver ocupado, ele entra logo abaixo, alinhado à esquerda, e a tela vai até ele.
+- No diagrama em Mermaid, uma seta que volta a uma etapa anterior (como "ajustar" de Revisar para Rascunho) contorna as caixas por fora, e cada rótulo fica ao lado da sua seta, sem nenhuma linha passando por cima dele. Vale também para a seta com rótulo que o **Organizar** cria. Com várias setas voltando pelas mesmas etapas, cada nova faixa passa por fora do rótulo da anterior, e um rótulo comprido demais para caber entre as linhas é quebrado em duas ou três linhas.
+- O contorno azul que marca o botão em foco, nas opções lado a lado (como Resumir / Lista de tarefas / Escrever trecho), aparecia cortado numa lasca; agora fica inteiro, por dentro da borda arredondada.
 
 ### v0.7.4: nuvem com a sua chave, só se você ligar
 

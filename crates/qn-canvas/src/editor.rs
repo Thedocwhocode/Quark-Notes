@@ -1561,7 +1561,7 @@ impl Editor {
         fresh.reverse();
         let mut ids = || fresh.pop().expect("enough ids for the layout");
         let els = crate::mermaid::layout(&diagram, &self.style, &*self.measure, &mut ids);
-        let at = self.view.world_rect().center();
+        let at = self.free_spot_for(&els);
         let mut added = Vec::with_capacity(els.len());
         for mut e in els {
             e.x += at.x;
@@ -1586,6 +1586,31 @@ impl Editor {
             self.show_start(b, diagram.direction);
         }
         Ok(added.len())
+    }
+
+    /// Where a laid-out diagram goes: the middle of the view when that
+    /// spot is clear, or else just below everything already on the board,
+    /// so it never lands on top of the user's drawing. The view follows it
+    /// afterwards.
+    fn free_spot_for(&self, els: &[Element]) -> Pt {
+        let center = self.view.world_rect().center();
+        let Some(own) = els.iter().map(Element::world_bounds).reduce(Rect::union) else {
+            return center;
+        };
+        let moved = |r: Rect, by: Pt| Rect {
+            min: r.min + by,
+            max: r.max + by,
+        };
+        let taken: Vec<Rect> = self.els.iter().map(Element::world_bounds).collect();
+        if !taken.iter().any(|t| t.intersects(moved(own, center))) {
+            return center;
+        }
+        let all = taken
+            .into_iter()
+            .reduce(Rect::union)
+            .expect("something is in the way");
+        // Its top edge one gap below the lowest drawing, left edges lined up.
+        pt(all.min.x - own.min.x, all.max.y + 80.0 - own.min.y)
     }
 
     /// Scrolls so the end of `b` the flow starts from sits at the matching
@@ -2784,6 +2809,45 @@ mod tests {
         assert!(removed.iter().all(|c| matches!(c, Change::Remove(_))));
         ed.redo();
         assert_eq!(ed.elements().len(), 10);
+    }
+
+    #[test]
+    fn a_diagram_never_lands_on_top_of_what_is_already_drawn() {
+        let mut ed = Editor::new(12);
+        // A box right in the middle of the view, where a diagram would go.
+        let c = ed.view.world_rect().center();
+        let mine = rect(&mut ed, (c.x - 60.0, c.y - 40.0), (c.x + 60.0, c.y + 40.0));
+        let other = rect(
+            &mut ed,
+            (c.x - 300.0, c.y + 100.0),
+            (c.x - 200.0, c.y + 150.0),
+        );
+        ed.take_changes();
+        ed.insert_mermaid("flowchart LR\nA[Ideia] --> B[Rascunho]\nB --> C{Revisar}")
+            .unwrap();
+        let taken = [&mine, &other]
+            .into_iter()
+            .map(|id| ed.get(id).unwrap().world_bounds())
+            .reduce(Rect::union)
+            .unwrap();
+        let diagram = ed
+            .selection
+            .iter()
+            .filter_map(|id| ed.get(id))
+            .map(Element::world_bounds)
+            .reduce(Rect::union)
+            .unwrap();
+        assert!(!diagram.intersects(taken), "{diagram:?} over {taken:?}");
+        assert!(diagram.min.y > taken.max.y, "below what is there");
+        assert!(
+            (diagram.min.x - taken.min.x).abs() < 1.0,
+            "lined up on the left"
+        );
+        // And the view moves to show it.
+        assert!(ed.view.world_rect().contains_rect(diagram));
+        // One Ctrl+Z still takes the whole diagram back.
+        ed.undo();
+        assert_eq!(ed.elements().len(), 2);
     }
 
     #[test]

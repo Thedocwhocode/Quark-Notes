@@ -848,23 +848,77 @@ pub fn layout(
         frame: &frame,
         straight: HashSet::new(),
         lanes: Vec::new(),
+        runs: Vec::new(),
         loops: HashMap::new(),
     };
     for e in &d.edges {
         let (gid, _) = ids();
-        let points = router.route(e);
+        let label = e
+            .label
+            .as_ref()
+            .map(|l| text_element(l, style, style.font_size * 0.8, measure, ids));
+        let points = router.route(e, label.as_ref().map(|t| pt(t.width, t.height)));
         let mut arrow = arrow_element(&points, e, style, ids);
-        if let Some(label) = &e.label {
-            let mut t = text_element(label, style, style.font_size * 0.8, measure, ids);
-            let mid = arrow_mid(&arrow);
-            t.x = mid.x - t.width / 2.0;
-            t.y = mid.y - t.height / 2.0;
+        if let Some(mut t) = label {
+            if e.from == e.to {
+                // Just outside the far side of its own ring.
+                let far = (points[1] + points[2]) * 0.5;
+                let at = pt(far.x + t.width / 2.0 + 4.0, far.y);
+                t.x = at.x - t.width / 2.0;
+                t.y = at.y - t.height / 2.0;
+            }
             arrow.group_ids = vec![gid.clone()];
             t.group_ids = vec![gid];
-            edge_labels.push(t);
+            edge_labels.push((arrows.len(), e.from == e.to, t));
         }
         arrows.push(arrow);
     }
+    // Labels go on once every arrow is in place, so each can be put where
+    // no line runs through it, not only its own.
+    let boxes: Vec<Rect> = centers
+        .iter()
+        .zip(&sizes)
+        .map(|(c, s)| Rect::from_points(*c - *s * 0.5, *c + *s * 0.5))
+        .collect();
+    let mut placed: Vec<Rect> = edge_labels
+        .iter()
+        .filter(|(_, ring, _)| *ring)
+        .map(|(_, _, t)| t.world_bounds())
+        .collect();
+    let edge_labels: Vec<Element> = edge_labels
+        .into_iter()
+        .map(|(k, ring, mut t)| {
+            if !ring {
+                let place = |w: f64, h: f64| {
+                    place_label(&arrows[k], w, h, &frame, &arrows, &boxes, &placed)
+                };
+                let mut at = place(t.width, t.height);
+                // A label too long for any clear spot is folded onto two or
+                // three lines, which fits between lines a single one cannot.
+                if at.is_err() {
+                    let text = t.text.clone().unwrap_or_default();
+                    let size = t.font_size.unwrap_or(style.font_size);
+                    let font = t.font();
+                    for lines in 2..=3 {
+                        let Some(folded) = fold(&text, lines, &|l| measure(&font, l)) else {
+                            break;
+                        };
+                        let (w, h) = text_size(&folded, size, &|l| measure(&font, l));
+                        if let Ok(c) = place(w, h) {
+                            (t.text, t.width, t.height) = (Some(folded), w, h);
+                            at = Ok(c);
+                            break;
+                        }
+                    }
+                }
+                let at = at.unwrap_or_else(|first| first);
+                t.x = at.x - t.width / 2.0;
+                t.y = at.y - t.height / 2.0;
+                placed.push(t.world_bounds());
+            }
+            t
+        })
+        .collect();
     let mut shapes = Vec::with_capacity(n);
     for (k, node) in d.nodes.iter().enumerate() {
         let (gid, _) = ids();
@@ -1100,6 +1154,25 @@ impl Frame {
         if self.across() { s.x } else { s.y }
     }
 
+    fn cross(&self, s: Pt) -> f64 {
+        if self.across() { s.y } else { s.x }
+    }
+
+    /// The page direction of the side the lanes run on, across the flow.
+    fn lane_side(&self) -> Pt {
+        if self.across() {
+            pt(0.0, 1.0)
+        } else {
+            pt(1.0, 0.0)
+        }
+    }
+
+    /// Whether `p` lies past every box, out where the lanes run.
+    fn in_lanes(&self, p: Pt) -> bool {
+        let widest = self.rows.iter().map(|r| r.half).fold(0.0, f64::max);
+        self.flow_of(p).1 > widest + 1.0
+    }
+
     /// Middle of the empty band just before row `r`.
     fn gap_before(&self, r: usize) -> f64 {
         self.rows[r].start - RANK_GAP / 2.0
@@ -1111,13 +1184,14 @@ impl Frame {
     }
 
     /// Past the widest box of rows `lo..=hi`, where a line can run along
-    /// the flow without crossing any of them.
-    fn lane(&self, lo: usize, hi: usize, k: usize) -> f64 {
+    /// the flow without crossing any of them: the first lane. Each further
+    /// lane goes out from there (see `Router::route`).
+    fn lane(&self, lo: usize, hi: usize) -> f64 {
         let half = self.rows[lo..=hi]
             .iter()
             .map(|r| r.half)
             .fold(0.0, f64::max);
-        half + 30.0 + 24.0 * k as f64
+        half + 30.0
     }
 }
 
@@ -1208,8 +1282,12 @@ struct Router<'a> {
     straight: HashSet<(usize, usize)>,
     /// For each lane beside the rows, the spans of rows it already carries.
     lanes: Vec<Vec<(usize, usize)>>,
-    /// How many loops each box already has on its side.
-    loops: HashMap<usize, usize>,
+    /// Every arrow already run along a lane: its rows, how far out the
+    /// lane is, and how much room its label takes past the lane.
+    runs: Vec<(usize, usize, f64, f64)>,
+    /// For each box with loops: how many it has, and how far past its
+    /// side the last one reaches, label included.
+    loops: HashMap<usize, (usize, f64)>,
 }
 
 impl Router<'_> {
@@ -1221,20 +1299,22 @@ impl Router<'_> {
     /// corridor around the desks of an office: it never crosses a box and
     /// never lies on top of another arrow. A box pointing at itself gets a
     /// small loop.
-    fn route(&mut self, e: &Edge) -> Vec<Pt> {
+    fn route(&mut self, e: &Edge, label: Option<Pt>) -> Vec<Pt> {
+        let label_w = label.map_or(0.0, |l| l.x);
         let (u, v) = (e.from, e.to);
         let (cu, cv) = (self.centers[u], self.centers[v]);
         let (su, sv) = (self.sizes[u], self.sizes[v]);
         if u == v {
-            // A second loop on the same box goes around the first, wider
-            // and taller, like rings on a tree: none hides another, and
-            // each label sits on its own line.
-            let k = self.loops.entry(u).or_insert(0);
+            // A second loop on the same box goes around the first and its
+            // label, wider and taller, like rings on a tree: none hides
+            // another, and no ring runs through a label.
+            let (k, reach) = self.loops.entry(u).or_insert((0, 0.0));
             let (out, dy) = (
-                40.0 + 20.0 * *k as f64,
+                if *k == 0 { 40.0 } else { *reach + 20.0 },
                 (su.y / 4.0 + 5.0 * *k as f64).min(su.y / 2.0 - 1.0),
             );
             *k += 1;
+            *reach = out + if label_w > 0.0 { label_w + 8.0 } else { 0.0 };
             let x = cu.x + su.x / 2.0;
             return vec![
                 pt(x + 4.0, cu.y - dy),
@@ -1264,14 +1344,51 @@ impl Router<'_> {
         self.lanes[k].push((lo, hi));
         // Arrows in the same band are kept a little apart.
         let nudge = ((k % 3) as f64 - 1.0) * 10.0;
+        // Out past every lane that carries one of these rows, and past the
+        // label that lane's arrow has on its outer side, so no later arrow
+        // runs through an earlier label.
+        let room = label.map_or(0.0, |l| f.cross(l) + 4.0);
+        let mut lane_at = || {
+            let out = self
+                .runs
+                .iter()
+                .filter(|&&(a, b, _, _)| !(b < lo || hi < a))
+                .map(|&(_, _, at, r)| at + 24.0 + r)
+                .fold(f.lane(lo, hi), f64::max);
+            self.runs.push((lo, hi, out, room));
+            out
+        };
         let (au, bu) = f.flow_of(cu);
         let (av, bv) = f.flow_of(cv);
         let (hu, hv) = (f.along(su) / 2.0 + 6.0, f.along(sv) / 2.0 + 6.0);
+        // A second link between neighbouring rows (most often a step back,
+        // like "adjust" returning to the draft) once squeezed into the one
+        // band between them as a thin U that hid its own label. When both
+        // boxes are the outermost of their rows it runs under them instead,
+        // along the lane, where its label has room.
+        let neighbours = ru.abs_diff(rv) == 1;
+        let outermost = |w: usize| {
+            let bw = f.flow_of(self.centers[w]).1;
+            (0..self.centers.len())
+                .filter(|&o| o != w && self.rank[o] == self.rank[w])
+                .all(|o| f.flow_of(self.centers[o]).1 < bw)
+        };
+        if neighbours && outermost(u) && outermost(v) {
+            let lane = lane_at();
+            let (du, dv) = (f.cross(su) / 2.0 + 6.0, f.cross(sv) / 2.0 + 6.0);
+            let path = [
+                (au + nudge, bu + du),
+                (au + nudge, lane),
+                (av + nudge, lane),
+                (av + nudge, bv + dv),
+            ];
+            return path.into_iter().map(|(a, b)| f.page_at(a, b)).collect();
+        }
         let path: Vec<(f64, f64)> = if ru == rv {
             let g = f.gap_after(ru) + nudge;
             vec![(au + hu, bu), (g, bu), (g, bv), (av + hv, bv)]
         } else {
-            let lane = f.lane(lo, hi, k);
+            let lane = lane_at();
             let (from, g1, g2, to) = if rv > ru {
                 (au + hu, f.gap_after(ru), f.gap_before(rv), av - hv)
             } else {
@@ -1330,6 +1447,162 @@ pub(crate) fn arrow_element(points: &[Pt], e: &Edge, style: &Style, ids: &mut Id
         Line::Thick => arrow.stroke_width = style.stroke_width * 2.0,
     }
     arrow
+}
+
+/// Where a diagram arrow's label goes (`Ok`), or, when no spot is clear,
+/// the plain one beside its longest stretch (`Err`) (see [`beside`]). Out on a lane it sits on the far side, away from the
+/// boxes; anywhere else on the side opposite the lanes, so it cannot meet
+/// one. When another arrow's line, a box or a label already placed is in
+/// the way there, it tries further along that stretch, then the other
+/// side, then the arrow's other stretches, longest first, and takes the
+/// first spot that is clear, like finding a free seat in a row.
+fn place_label(
+    a: &Element,
+    w: f64,
+    h: f64,
+    frame: &Frame,
+    arrows: &[Element],
+    boxes: &[Rect],
+    placed: &[Rect],
+) -> Result<Pt, Pt> {
+    let side = frame.lane_side();
+    let toward = if frame.in_lanes(arrow_mid(a)) {
+        side
+    } else {
+        side * -1.0
+    };
+    let first = beside(a, w, h, toward);
+    let clear = |c: Pt| -> bool {
+        let r = Rect::from_points(
+            c - pt(w / 2.0 + 2.0, h / 2.0 + 2.0),
+            c + pt(w / 2.0 + 2.0, h / 2.0 + 2.0),
+        );
+        boxes.iter().all(|b| !b.intersects(r))
+            && placed.iter().all(|p| !p.intersects(r))
+            && arrows.iter().all(|x| {
+                x.world_points()
+                    .windows(2)
+                    .all(|s| !segment_hits(s[0], s[1], r))
+            })
+    };
+    if clear(first) {
+        return Ok(first);
+    }
+    let pts = a.world_points();
+    let mut segs: Vec<(Pt, Pt)> = pts.windows(2).map(|s| (s[0], s[1])).collect();
+    segs.sort_by(|x, y| (y.1 - y.0).len().total_cmp(&(x.1 - x.0).len()));
+    for (p, q) in segs {
+        let d = q - p;
+        let len = d.len();
+        if len < 1e-6 {
+            continue;
+        }
+        for dir in [toward, toward * -1.0] {
+            let mut n = pt(-d.y / len, d.x / len);
+            if n.x * dir.x + n.y * dir.y < 0.0 {
+                n = n * -1.0;
+            }
+            let off = (n.x.abs() * w + n.y.abs() * h) / 2.0 + 4.0;
+            // From the middle outward, a few units at a time.
+            let steps = (len / 4.0).floor() as i64 + 1;
+            for i in 0..=steps {
+                let shift = (i + 1) / 2 * if i % 2 == 0 { 1 } else { -1 };
+                let t = 0.5 + shift as f64 * 4.0 / len;
+                if !(0.0..=1.0).contains(&t) {
+                    continue;
+                }
+                let c = p + d * t + n * off;
+                if clear(c) {
+                    return Ok(c);
+                }
+            }
+        }
+    }
+    Err(first)
+}
+
+/// `text` broken at spaces into `lines` lines of about the same width, or
+/// `None` when it has too few words for that many lines.
+fn fold(text: &str, lines: usize, measure: &dyn Fn(&str) -> f64) -> Option<String> {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    if words.len() < lines {
+        return None;
+    }
+    let target = measure(text) / lines as f64;
+    let mut out: Vec<String> = Vec::new();
+    let mut line = String::new();
+    for (i, w) in words.iter().enumerate() {
+        let left = words.len() - i;
+        let open = lines - out.len();
+        let next = if line.is_empty() {
+            (*w).to_string()
+        } else {
+            format!("{line} {w}")
+        };
+        // Close the line when adding the word would pass the target, or
+        // when every line still to come needs one of the words left.
+        let past =
+            measure(&next) > target && (measure(&next) - target) >= (target - measure(&line));
+        if !line.is_empty() && open > 1 && (past || left < open) {
+            out.push(std::mem::replace(&mut line, (*w).to_string()));
+        } else {
+            line = next;
+        }
+    }
+    out.push(line);
+    Some(out.join("\n"))
+}
+
+/// Whether the segment from `p` to `q` passes through the rectangle.
+fn segment_hits(p: Pt, q: Pt, r: Rect) -> bool {
+    let (mut t0, mut t1) = (0.0f64, 1.0f64);
+    let d = q - p;
+    for (den, num) in [
+        (-d.x, p.x - r.min.x),
+        (d.x, r.max.x - p.x),
+        (-d.y, p.y - r.min.y),
+        (d.y, r.max.y - p.y),
+    ] {
+        if den.abs() < 1e-12 {
+            if num < 0.0 {
+                return false;
+            }
+        } else {
+            let t = num / den;
+            if den < 0.0 {
+                t0 = t0.max(t);
+            } else {
+                t1 = t1.min(t);
+            }
+        }
+    }
+    t0 < t1
+}
+
+/// The centre for a `w` by `h` label next to the middle of the arrow's
+/// longest stretch, on the side `toward` points to, never on the line
+/// itself, which would cross out the words.
+pub(crate) fn beside(a: &Element, w: f64, h: f64, toward: Pt) -> Pt {
+    let pts = a.world_points();
+    let Some(seg) = pts
+        .windows(2)
+        .max_by(|x, y| (x[1] - x[0]).len().total_cmp(&(y[1] - y[0]).len()))
+    else {
+        return a.origin();
+    };
+    let mid = (seg[0] + seg[1]) * 0.5;
+    let d = seg[1] - seg[0];
+    let len = d.len();
+    if len < 1e-6 {
+        return mid;
+    }
+    let mut n = pt(-d.y / len, d.x / len);
+    if n.x * toward.x + n.y * toward.y < 0.0 {
+        n = n * -1.0;
+    }
+    // Far enough that the label's box clears the line, plus a little air.
+    let clear = (n.x.abs() * w + n.y.abs() * h) / 2.0 + 4.0;
+    mid + n * clear
 }
 
 /// Where an arrow's label goes: halfway along its longest stretch, which
@@ -1658,6 +1931,16 @@ mod tests {
                     e.text
                 );
             }
+            // No line runs through a label's words, its own included.
+            for a in &arrows {
+                for w in a.world_points().windows(2) {
+                    assert!(
+                        !crosses(w[0], w[1], e.world_bounds()),
+                        "{src:?}: a line crosses the label {:?}",
+                        e.text
+                    );
+                }
+            }
         }
     }
 
@@ -1676,8 +1959,40 @@ mod tests {
         readable("flowchart TD\nA --> B\nA --> B");
         readable("flowchart LR\nA --> B\nA --> B\nA --> B");
         readable("flowchart BT\nA --> B\nA --> B");
+        // A step back to the box just before, both ways round: it runs
+        // under the boxes with its label beside it, not squeezed between.
+        readable(
+            "flowchart LR\n  A[Ideia] --> B[Rascunho]\n  B --> C{Revisar}\n  C -->|ok| D[Publicar]\n  C -->|ajustar| B",
+        );
+        readable("flowchart TD\nA --> B -->|sim| C\nC -->|refazer| B");
         // Two loops on one box, and their labels apart.
         readable("flowchart TD\nA -->|um| A\nA -->|dois| A\nA --> B");
+        // A labelled step back, then another along the same rows: the
+        // second lane goes out past the first one's label, in every
+        // direction, with a short label and a long one.
+        for dir in ["TD", "LR", "BT", "RL"] {
+            readable(&format!(
+                "flowchart {dir}\nA --> B\nB -->|first| A\nB --> A"
+            ));
+            readable(&format!(
+                "flowchart {dir}\nA --> B --> C\nC -->|um rótulo bem comprido| A\nB -->|de volta| A\nC --> A"
+            ));
+        }
+    }
+
+    #[test]
+    fn a_long_label_folds_into_lines_of_about_the_same_width() {
+        let m = |l: &str| l.chars().count() as f64;
+        assert_eq!(
+            fold("um rótulo bem comprido", 2, &m).as_deref(),
+            Some("um rótulo\nbem comprido")
+        );
+        assert_eq!(fold("a b c", 3, &m).as_deref(), Some("a\nb\nc"));
+        assert_eq!(fold("palavra", 2, &m), None);
+        assert_eq!(
+            fold("uma duas três quatro cinco seis", 3, &m).as_deref(),
+            Some("uma duas\ntrês quatro\ncinco seis")
+        );
     }
 
     #[test]

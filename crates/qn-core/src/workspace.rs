@@ -238,6 +238,7 @@ impl Workspace {
             ws.store.set_meta("manifest_backfilled", b"1")?;
         }
         ws.backfill_text_hashes()?;
+        ws.backfill_board_titles()?;
         // A row an older version kept as a text note is set right here,
         // not only when the manifest next changes.
         ws.retype_from_manifest()?;
@@ -800,6 +801,52 @@ impl Workspace {
     }
 
     fn refresh_summary(&mut self, id: &str) -> Result<NoteSummary> {
+        self.summarize(id, true)
+    }
+
+    /// Boards saved before v0.7.5 took their title from the first element
+    /// in id order, which could be an arrow's label or a deleted text. Their
+    /// titles and search text are made again once, with the current rule,
+    /// without moving them in the list: nothing in them changed.
+    fn backfill_board_titles(&mut self) -> Result<()> {
+        // The meta value is "1" once every board is done; until then it is
+        // the ids still to do, one per line. A board that cannot be read
+        // now (its data damaged or not all here yet) stays on the list and
+        // is tried again on the next open, so no board keeps the old title
+        // just because the first try failed.
+        const KEY: &str = "board_titles_v2";
+        const DONE: &[u8] = b"1";
+        let todo: Vec<String> = match self.store.meta(KEY)? {
+            Some(v) if v == DONE => return Ok(()),
+            Some(v) => String::from_utf8_lossy(&v)
+                .lines()
+                .filter(|l| !l.is_empty())
+                .map(str::to_owned)
+                .collect(),
+            None => self.store.all_note_ids()?,
+        };
+        let mut left = Vec::new();
+        for id in todo {
+            let Ok(row) = self.store.note(&id) else {
+                continue;
+            };
+            if row.kind == NoteKind::Canvas && self.summarize(&id, false).is_err() {
+                // A failed load must not be cached as if it were the board.
+                self.docs.remove(&id);
+                left.push(id);
+            }
+        }
+        if left.is_empty() {
+            self.store.set_meta(KEY, DONE)?;
+        } else {
+            self.store.set_meta(KEY, left.join("\n").as_bytes())?;
+        }
+        Ok(())
+    }
+
+    /// Recomputes a note's title, excerpt and search text. `touch` marks it
+    /// as changed now; without it, it keeps its place in the list.
+    fn summarize(&mut self, id: &str, touch: bool) -> Result<NoteSummary> {
         let mut row = self.store.note(id)?;
         let (title, excerpt, index_body) = match row.kind {
             NoteKind::Doc => {
@@ -808,17 +855,11 @@ impl Workspace {
                 (t, e, body)
             }
             NoteKind::Canvas => {
-                let texts = self
-                    .doc(id)?
-                    .canvas_elements()
-                    .into_iter()
-                    .filter_map(|(_, j)| {
-                        serde_json::from_str::<serde_json::Value>(&j)
-                            .ok()
-                            .and_then(|v| v.get("text").and_then(|t| t.as_str()).map(str::to_owned))
-                    });
-                let all: Vec<String> = texts.collect();
-                let title = all.first().cloned().unwrap_or_default();
+                let all = board_texts(&self.doc(id)?.canvas_elements());
+                let title = all
+                    .first()
+                    .and_then(|t| t.lines().map(str::trim).find(|l| !l.is_empty()))
+                    .unwrap_or_default();
                 (
                     title.chars().take(80).collect(),
                     String::new(),
@@ -837,7 +878,9 @@ impl Workspace {
         };
         row.title = title;
         row.excerpt = excerpt;
-        row.updated_at = now_ms();
+        if touch {
+            row.updated_at = now_ms();
+        }
         self.store.put_note(&row)?;
         if row.kind.is_note() {
             self.store.index_text(id, &row.title, &index_body)?;
@@ -1224,6 +1267,38 @@ pub(crate) fn chat_title_and_excerpt(messages: &[crate::memory::ChatMessage]) ->
         .map(|m| one_line(&m.text, EXCERPT_CHARS))
         .unwrap_or_default();
     (first, last)
+}
+
+/// The live texts on a board in reading order: top to bottom, then left
+/// to right. The first one names the board, so the name follows what the
+/// user sees at the top and never the random ids the elements carry.
+fn board_texts(elements: &[(String, String)]) -> Vec<String> {
+    let num = |v: &serde_json::Value, k: &str| {
+        v.get(k)
+            .and_then(serde_json::Value::as_f64)
+            .filter(|n| n.is_finite())
+            .unwrap_or(0.0)
+    };
+    let mut found: Vec<(f64, f64, &str, String)> = elements
+        .iter()
+        .filter_map(|(id, json)| {
+            let v: serde_json::Value = serde_json::from_str(json).ok()?;
+            if v.get("isDeleted").and_then(serde_json::Value::as_bool) == Some(true) {
+                return None;
+            }
+            let text = v.get("text")?.as_str()?;
+            if text.trim().is_empty() {
+                return None;
+            }
+            Some((num(&v, "y"), num(&v, "x"), id.as_str(), text.to_owned()))
+        })
+        .collect();
+    found.sort_by(|a, b| {
+        a.0.total_cmp(&b.0)
+            .then(a.1.total_cmp(&b.1))
+            .then(a.2.cmp(b.2))
+    });
+    found.into_iter().map(|(_, _, _, t)| t).collect()
 }
 
 pub(crate) fn one_line(s: &str, max: usize) -> String {

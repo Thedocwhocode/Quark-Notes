@@ -124,6 +124,15 @@ md-menu-item { --md-menu-item-one-line-container-height: 40px; }
 .qn-segmented.qn-dense .qn-segment { height: 32px; min-width: 32px; padding: 0 8px; }
 .qn-segment + .qn-segment { border-inline-start: 1px solid var(--md-sys-color-outline); }
 .qn-vertical .qn-segment + .qn-segment { border-inline-start: 0; border-block-start: 1px solid var(--md-sys-color-outline); }
+/* The row clips its rounded ends, so the ring is drawn inside each segment,
+   following the pill at the two ends. */
+.qn-segment md-focus-ring { --md-focus-ring-shape: 0; }
+.qn-segmented:not(.qn-vertical) .qn-segment:first-child md-focus-ring {
+  --md-focus-ring-shape-start-start: 999px; --md-focus-ring-shape-end-start: 999px;
+}
+.qn-segmented:not(.qn-vertical) .qn-segment:last-child md-focus-ring {
+  --md-focus-ring-shape-start-end: 999px; --md-focus-ring-shape-end-end: 999px;
+}
 .qn-segment.qn-selected { background: var(--qn-selected); color: var(--qn-on-selected); }
 .qn-segment:disabled { opacity: 0.38; cursor: default; }
 

@@ -86,7 +86,7 @@ declare module "react" {
       "md-primary-tab": El<{ active?: boolean; disabled?: boolean }>;
       "md-secondary-tab": El<{ active?: boolean; disabled?: boolean }>;
       "md-elevation": El;
-      "md-focus-ring": El;
+      "md-focus-ring": El<{ inward?: boolean }>;
       "md-ripple": El<{ disabled?: boolean }>;
     }
   }

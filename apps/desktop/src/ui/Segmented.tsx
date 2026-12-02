@@ -51,7 +51,7 @@ export function Segmented<T extends string>({ value, onChange, options, dense, v
               if (!on) onChange(o.value);
             }}
           >
-            <md-focus-ring />
+            <md-focus-ring inward />
             <md-ripple />
             {on && !o.icon && <Icon name="check" size={18} />}
             {o.icon && <Icon name={o.icon} size={dense ? 18 : 20} />}

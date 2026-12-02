@@ -87,6 +87,17 @@ describe("Material Web wrappers", () => {
     await waitFor(() => expect(screen.getByTestId("state").textContent).toBe("true-true-b-1"));
   });
 
+  it("draws a segment's focus ring inside the rounded outline, where nothing clips it", () => {
+    // The row clips its pill shape; a ring drawn outside the segment showed
+    // only as a stray blue sliver beside the first one.
+    const { container } = render(
+      <Segmented aria-label="Modo" value="a" onChange={() => {}} options={[{ value: "a", text: "A" }, { value: "b", text: "B" }]} />,
+    );
+    const rings = Array.from(container.querySelectorAll("md-focus-ring"));
+    expect(rings).toHaveLength(2);
+    for (const ring of rings) expect((ring as HTMLElement & { inward?: boolean }).inward).toBe(true);
+  });
+
   it("opens a menu at its anchor and closes it after a pick", async () => {
     const onPick = vi.fn();
     function T() {

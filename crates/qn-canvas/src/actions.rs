@@ -591,9 +591,11 @@ pub(crate) fn plan(
         let mut arrow = mermaid::arrow_element(&points, &edge, style, ids);
         if let Some(label) = label {
             let mut t = mermaid::text_element(label, style, style.font_size * 0.8, measure, ids);
-            let mid = mermaid::arrow_mid(&arrow);
-            t.x = mid.x - t.width / 2.0;
-            t.y = mid.y - t.height / 2.0;
+            // Above the line (left of it when it runs up and down), so the
+            // line never crosses out the words.
+            let at = mermaid::beside(&arrow, t.width, t.height, pt(-0.5, -1.0));
+            t.x = at.x - t.width / 2.0;
+            t.y = at.y - t.height / 2.0;
             arrow.group_ids = vec![gid.clone()];
             t.group_ids = vec![gid];
             picked.push(arrow.id.clone());
@@ -993,6 +995,14 @@ mod tests {
         assert_eq!(text.text.as_deref(), Some("sim"));
         assert!(!arrow.group_ids.is_empty());
         assert_eq!(arrow.group_ids, text.group_ids);
+        // Beside the line, not on it: the words are not crossed out.
+        let words = text.world_bounds().inflate(-1.0);
+        let pts = arrow.world_points();
+        let (p, q) = (pts[0], pts[pts.len() - 1]);
+        assert!(
+            (0..=20).all(|i| !words.contains(p + (q - p) * (i as f64 / 20.0))),
+            "{words:?} on the line {p:?}-{q:?}"
+        );
         // Shapes that did not move are not handed back.
         assert!(!out.iter().any(|e| e.id == "a" || e.id == "b"));
     }
