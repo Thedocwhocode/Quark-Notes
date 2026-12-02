@@ -16,6 +16,15 @@ do README.
 - `qn_cite::from_crossref` e `qn_cite::from_openalex` traduzem as respostas para a ficha (CSL-JSON): título sem as marcas do XML do editor ("<i>", "&amp;"), autores (pessoas e organizações), periódico, data com ano plausível, volume, número, páginas e editora. Uma resposta sobre outro DOI é descartada inteira, para nada cair na ficha errada.
 - `Workspace::fill_reference` também preenche volume, número, páginas e editora, só quando vazios. O painel mostra esses campos quando existem, sem mudar a contagem "x de 6".
 - Comando `reference_lookup`: recebe o DOI que a janela mostrou na pergunta e não envia nada se o DOI da ficha já é outro (`reference_doi_changed`), se a nota está na lixeira ou é só de leitura. Cada falha diz o que houve (sem conexão, DOI desconhecido, serviço pedindo pausa, resposta que não serve) e não muda nada.
+
+### Corrigido (revisão do PR)
+
+- O DOI da ficha é conferido de novo na mesma trava que grava: se mudou enquanto o serviço respondia (sincronização, edição), nada do outro artigo é gravado.
+- Fechar o painel durante a consulta, a confirmação do DOI ou a leitura pelo modelo não deixa mais a lista e o editor com a versão antiga da nota.
+- Os redirecionamentos dividem um só limite de 20 segundos para a busca inteira, corpo da resposta incluído.
+- Títulos: referências numéricas como "&#x03B2;" viram "β" (lidas uma vez só, "&amp;lt;" continua "&lt;"), e comparações como "x<y and z>w" não são mais tomadas por marcação; só tags inteiras de HTML ou com prefixo (jats:, mml:) são retiradas.
+- A mensagem de resposta ilegível passa a dizer também que a resposta pode não ter sido lida, nos 4 idiomas.
+
 ## [v0.9.7] - 2026-12-02
 
 ### Adicionado

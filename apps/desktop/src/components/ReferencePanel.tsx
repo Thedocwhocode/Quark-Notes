@@ -228,9 +228,10 @@ export function ReferencePanel({
     const read = ++reads.current;
     try {
       const out = await api.referenceRead(noteId, job.current);
-      if (!mounted.current || stopped.current) return;
-      // The record changed either way: the list and the editor read it again.
+      // The record changed either way, even with the panel closed by now:
+      // the list and the editor read it again.
       if (out.set.length > 0) onChanged(noteId);
+      if (!mounted.current || stopped.current) return;
       if (read !== reads.current) return;
       setRecord(out.reference);
       setResult(filledText(out, t, locale));
@@ -253,9 +254,9 @@ export function ReferencePanel({
     const read = ++reads.current;
     try {
       const out = await api.referenceUseDoi(noteId, doi);
-      if (!mounted.current) return;
       const added = out.set.includes("doi");
       if (added) onChanged(noteId);
+      if (!mounted.current) return;
       if (read !== reads.current) return;
       setRecord(out.reference);
       setResult(
@@ -275,8 +276,8 @@ export function ReferencePanel({
     try {
       // The DOI the question showed: Rust sends nothing if the record's is another by now.
       const out = await api.referenceLookup(noteId, service, record.doi);
-      if (!mounted.current) return;
       if (out.set.length > 0) onChanged(noteId);
+      if (!mounted.current) return;
       if (read !== reads.current) return;
       setRecord(out.reference);
       setResult(lookedUpText(out, service, t, locale));

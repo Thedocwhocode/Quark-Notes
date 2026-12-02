@@ -15,14 +15,15 @@
 //! DOI that was sent. Like the cloud model it reuses the `ureq` client
 //! that downloads the models, so the lookup adds no crate to the build.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use qn_cite::Reference;
 use serde_json::Value;
 
 const CROSSREF: &str = "https://api.crossref.org/works/";
 const OPENALEX: &str = "https://api.openalex.org/works/doi:";
-/// Longest wait for a whole reply: a registry answers in a second or two.
+/// Longest wait for a whole lookup, redirects and the reply's body
+/// included: a registry answers in a second or two.
 const TIMEOUT: Duration = Duration::from_secs(20);
 /// Largest reply read. A work's record is a few kilobytes; Crossref's
 /// longest (thousands of references listed) stay well under this.
@@ -81,6 +82,7 @@ pub struct Lookup {
     agent: ureq::Agent,
     crossref: String,
     openalex: String,
+    timeout: Duration,
 }
 
 impl Default for Lookup {
@@ -104,7 +106,6 @@ impl Lookup {
             // A redirect could carry the DOI to another host; one on the
             // same service is followed by hand below.
             .max_redirects(0)
-            .timeout_global(Some(TIMEOUT))
             .user_agent(concat!("QuarkNotes/", env!("CARGO_PKG_VERSION")))
             .accept("application/json");
         if !https_only {
@@ -114,7 +115,15 @@ impl Lookup {
             agent: config.build().into(),
             crossref: crossref.to_owned(),
             openalex: openalex.to_owned(),
+            timeout: TIMEOUT,
         }
+    }
+
+    /// For tests: a shorter wait for the whole lookup.
+    #[doc(hidden)]
+    pub fn within(mut self, timeout: Duration) -> Self {
+        self.timeout = timeout;
+        self
     }
 
     /// What `service` records for `doi`.
@@ -140,10 +149,20 @@ impl Lookup {
     fn get(&self, base: &str, url: &str) -> Result<String, LookupProblem> {
         let home = origin(base).ok_or(LookupProblem::Unreachable)?;
         let mut url = url.to_owned();
+        // One budget for the whole lookup: each request (and its body) gets
+        // what is left of it, so redirects cannot stretch the wait.
+        let deadline = Instant::now() + self.timeout;
         for _ in 0..3 {
+            let left = deadline
+                .checked_duration_since(Instant::now())
+                .filter(|d| !d.is_zero())
+                .ok_or(LookupProblem::Unreachable)?;
             let mut resp = self
                 .agent
                 .get(&url)
+                .config()
+                .timeout_global(Some(left))
+                .build()
                 .call()
                 .map_err(|_| LookupProblem::Unreachable)?;
             match resp.status().as_u16() {
@@ -226,6 +245,11 @@ mod tests {
     /// of `replies` (status line and headers, then body), and hands back
     /// each request's first line and headers.
     fn serve(replies: Vec<(String, String)>) -> (String, Receiver<String>) {
+        serve_after(replies, Duration::ZERO)
+    }
+
+    /// Like [`serve`], each reply sent `delay` after its request.
+    fn serve_after(replies: Vec<(String, String)>, delay: Duration) -> (String, Receiver<String>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
         let (tx, rx) = channel();
@@ -244,6 +268,7 @@ mod tests {
                     request.push_str(&line);
                 }
                 let _ = tx.send(request);
+                thread::sleep(delay);
                 let _ = write!(
                     c,
                     "{head}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -353,6 +378,30 @@ mod tests {
             LookupProblem::Unreadable
         );
         assert_eq!(seen.iter().count(), 1, "nothing is sent to the other host");
+    }
+
+    #[test]
+    fn redirects_share_one_wait() {
+        // Each answer comes well within the wait; the two together do not.
+        let (base, _seen) = serve_after(
+            vec![
+                (
+                    "HTTP/1.1 301 Moved\r\nLocation: /works/10.5555/a%23b".into(),
+                    String::new(),
+                ),
+                ok(WORK),
+            ],
+            Duration::from_millis(800),
+        );
+        let started = Instant::now();
+        assert_eq!(
+            lookup(&base)
+                .within(Duration::from_millis(1300))
+                .find(Service::Crossref, "10.5555/a#b")
+                .unwrap_err(),
+            LookupProblem::Unreachable
+        );
+        assert!(started.elapsed() < Duration::from_millis(1550));
     }
 
     #[test]

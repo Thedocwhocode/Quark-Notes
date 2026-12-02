@@ -144,5 +144,5 @@
   "reference_lookup_unreachable": "Could not reach {{service}} (no internet, a firewall, or the service is down). Nothing was changed.",
   "reference_lookup_not_found": "{{service}} knows no article with this DOI. Check the DOI or try the other service.",
   "reference_lookup_busy": "{{service}} asked for a pause: too many lookups for now. Try again in a little while.",
-  "reference_lookup_unreadable": "{{service}}'s answer was not a record of this DOI. Nothing was changed."
+  "reference_lookup_unreadable": "{{service}}'s answer could not be read, or was not a record of this DOI. Nothing was changed."
 }

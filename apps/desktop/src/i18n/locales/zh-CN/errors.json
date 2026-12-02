@@ -141,5 +141,5 @@
   "reference_lookup_unreachable": "无法连接 {{service}}（没有网络、被防火墙阻止，或服务暂时不可用）。什么都没有改动。",
   "reference_lookup_not_found": "{{service}} 没有这个 DOI 的文章。请核对 DOI，或试试另一个服务。",
   "reference_lookup_busy": "{{service}} 请求稍候：目前查询太多。请过一会儿再试。",
-  "reference_lookup_unreadable": "{{service}} 的回复不是这个 DOI 的记录。什么都没有改动。"
+  "reference_lookup_unreadable": "{{service}} 的回复无法读取，或不是这个 DOI 的记录。什么都没有改动。"
 }

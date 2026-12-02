@@ -245,7 +245,9 @@ describe("article record panel", () => {
     expect(api.askCancel).toHaveBeenCalledWith(job);
     finish({ set: ["title"], dropped: [], reference: whole, doi_to_check: null });
     await waitFor(() => expect(screen.queryByShadowText(t("reference:reading"))).toBeNull());
-    expect(onChanged).not.toHaveBeenCalled();
+    // The stop came too late to keep Rust from writing: the list and the
+    // editor read the note again, but the panel shows nothing of it.
+    expect(onChanged).toHaveBeenCalledTimes(1);
     expect(screen.queryByShadowText(t("reference:filled", { fields: "título" }))).toBeNull();
   });
 
@@ -331,6 +333,32 @@ describe("article record panel", () => {
     await waitFor(() => expect(screen.queryByShadowText(t("reference:looking", { service: "Crossref" }))).toBeNull());
     expect(screen.getByShadowText("Newer title from a sync")).toBeTruthy();
     expect(screen.queryByShadowText(t("reference:looked_up", { service: "Crossref", fields: "volume" }))).toBeNull();
+  });
+
+  it("has the note read again when a lookup or a DOI ends after the panel closed", async () => {
+    let finish: (r: ReferenceFilled) => void = () => {};
+    const referenceLookup = vi.fn(() => new Promise<ReferenceFilled>((r) => (finish = r)));
+    const looked = panel({ referenceLookup }, { record: whole });
+    fireEvent.click(await screen.findByShadowRole("button", { name: t("reference:lookup") }));
+    fireEvent.click(await screen.findByShadowRole("button", { name: t("reference:lookup_in", { service: "Crossref" }) }));
+    expect(await screen.findByShadowText(t("reference:looking", { service: "Crossref" }))).toBeTruthy();
+    looked.view.unmount();
+    finish({ set: ["volume"], dropped: [], reference: { ...whole, volume: "12" }, doi_to_check: null });
+    await waitFor(() => expect(looked.onChanged).toHaveBeenCalledWith("n1"));
+
+    const referenceRead = vi.fn().mockResolvedValue({
+      set: [],
+      dropped: [],
+      reference: { ...whole, doi: "" },
+      doi_to_check: "10.5555/statins.2021",
+    });
+    const referenceUseDoi = vi.fn(() => new Promise<ReferenceFilled>((r) => (finish = r)));
+    const confirmed = panel({ referenceRead, referenceUseDoi });
+    fireEvent.click(await fillButton());
+    fireEvent.click(await screen.findByShadowRole("button", { name: t("reference:use_doi") }));
+    confirmed.view.unmount();
+    finish({ set: ["doi"], dropped: [], reference: whole, doi_to_check: null });
+    await waitFor(() => expect(confirmed.onChanged).toHaveBeenCalledWith("n1"));
   });
 
   it("says when the record was already whole or the model found nothing new", () => {

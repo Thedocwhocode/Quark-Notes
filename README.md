@@ -236,6 +236,7 @@ teste que falha sem ela.
 - Com um DOI na ficha do artigo, "Buscar na internet" procura o artigo no Crossref ou no OpenAlex e preenche só os campos vazios, agora incluindo volume, número, páginas e editora.
 - Antes de cada busca, a ficha pergunta: mostra o DOI que vai sair, avisa que o serviço fica sabendo qual artigo você está lendo e deixa você escolher o serviço. Só o DOI é enviado, sem e-mail nem outro dado da nota, e a pergunta volta toda vez.
 - Se o DOI da ficha mudar entre a pergunta e o clique, nada é enviado. Uma resposta sobre outro DOI é descartada, e cada falha (sem internet, DOI desconhecido, serviço pedindo pausa) é explicada sem mexer na ficha.
+- Correções da revisão: o DOI é conferido de novo na hora de gravar, fechar o painel durante a busca não deixa a nota desatualizada na lista, os redirecionamentos dividem um só limite de tempo, e títulos com "&#x03B2;" ou "x<y" aparecem certos.
 
 ### v0.9.7: ficha do artigo preenchida pelo PDF (fase 9, parte F)
 

@@ -2064,7 +2064,10 @@ impl Backend {
             })
             .with("service", service.name())
         })?;
-        self.fill(id, &found, None, Vec::new())
+        // Checked again under the lock that fills: a DOI changed while the
+        // service answered (sync, an edit) does not take another article's
+        // details.
+        self.fill_for(id, &found, None, Vec::new(), Some(&shown))
     }
 
     /// Fills the record and reads it back, telling sync when it changed.
@@ -2075,6 +2078,19 @@ impl Backend {
         study: Option<&str>,
         dropped: Vec<&'static str>,
     ) -> CmdResult<ReferenceFilled> {
+        self.fill_for(id, found, study, dropped, None)
+    }
+
+    /// [`Self::fill`], only while the record's DOI is still `doi` when one
+    /// is given.
+    fn fill_for(
+        &self,
+        id: &str,
+        found: &qn_cite::Reference,
+        study: Option<&str>,
+        dropped: Vec<&'static str>,
+        doi: Option<&str>,
+    ) -> CmdResult<ReferenceFilled> {
         let (set, r) = {
             let mut guard = self.lock_ws();
             let ws = guard.as_mut().ok_or_else(crate::backend::locked)?;
@@ -2082,6 +2098,12 @@ impl Backend {
             // is not filled.
             if ws.read_note(id).map_err(user_error)?.note.trashed {
                 return Err(Msg::new("tools_in_trash"));
+            }
+            if let Some(doi) = doi {
+                let now = ws.reference(id).map_err(user_error)?;
+                if now.and_then(|r| qn_cite::normalize_doi(&r.doi)).as_deref() != Some(doi) {
+                    return Err(Msg::new("reference_doi_changed"));
+                }
             }
             let set = ws.fill_reference(id, found, study).map_err(user_error)?;
             (set, ws.reference(id).map_err(user_error)?)

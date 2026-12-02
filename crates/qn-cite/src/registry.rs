@@ -171,27 +171,127 @@ fn text(v: Option<&Value>) -> String {
         }
     }
     out.push_str(rest);
-    let out = out
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'")
-        .replace("&apos;", "'")
-        .replace("&nbsp;", " ")
-        .replace("&amp;", "&");
-    out.split_whitespace().collect::<Vec<_>>().join(" ")
+    decode(&out)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
-/// Whether `inner`, between "<" and ">", reads as markup: "i", "/sub",
-/// "jats:italic", "span class=\"x\"", never "65 years and ".
+/// Character references read once, left to right, so "&amp;lt;" stays
+/// "&lt;": the named ones a publisher's XML uses and the numeric ones
+/// ("&#946;", "&#x03B2;"). Anything else, an external entity included,
+/// stays as it is written.
+fn decode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(start) = rest.find('&') {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 1..];
+        let found = after
+            .char_indices()
+            .take(12)
+            .find(|&(_, c)| c == ';')
+            .and_then(|(end, _)| reference(&after[..end]).map(|c| (end, c)));
+        match found {
+            Some((end, c)) => {
+                out.push(c);
+                rest = &after[end + 1..];
+            }
+            None => {
+                out.push('&');
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The character `name` (between "&" and ";") stands for, if it is one a
+/// title may hold: no NUL, no control characters but blanks.
+fn reference(name: &str) -> Option<char> {
+    let c = match name {
+        "lt" => '<',
+        "gt" => '>',
+        "quot" => '"',
+        "apos" => '\'',
+        "amp" => '&',
+        "nbsp" => ' ',
+        _ => {
+            let num = name.strip_prefix('#')?;
+            let code = match num.strip_prefix(['x', 'X']) {
+                Some(hex) if !hex.is_empty() && hex.chars().all(|c| c.is_ascii_hexdigit()) => {
+                    u32::from_str_radix(hex, 16).ok()?
+                }
+                Some(_) => return None,
+                None if !num.is_empty() && num.chars().all(|c| c.is_ascii_digit()) => {
+                    num.parse().ok()?
+                }
+                None => return None,
+            };
+            char::from_u32(code)?
+        }
+    };
+    (!c.is_control() || c.is_whitespace()).then_some(c)
+}
+
+/// Whether `inner`, between "<" and ">", is a whole tag of the markup
+/// registries keep: an HTML inline element ("i", "/sub", "span
+/// class=\"x\"") or one with a namespace ("jats:italic", "mml:mi"), with
+/// only quoted attributes. Never "65 years and " nor "y and z", a
+/// comparison in the text.
 fn is_tag(inner: &str) -> bool {
-    let name = inner.strip_prefix('/').unwrap_or(inner);
+    const HTML: &[&str] = &[
+        "a", "b", "br", "div", "em", "font", "i", "p", "sc", "small", "span", "strong", "sub",
+        "sup", "tt", "u",
+    ];
+    let (closing, body) = match inner.strip_prefix('/') {
+        Some(b) => (true, b),
+        None => (false, inner),
+    };
+    let body = body.strip_suffix('/').unwrap_or(body);
+    let end = body.find(char::is_whitespace).unwrap_or(body.len());
+    let (name, mut attrs) = body.split_at(end);
     let mut chars = name.chars();
-    chars.next().is_some_and(|c| c.is_ascii_alphabetic())
-        && chars
-            .take_while(|c| !c.is_whitespace() && *c != '/')
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, ':' | '-' | '_'))
-        && !inner.contains('<')
+    let named = chars.next().is_some_and(|c| c.is_ascii_alphabetic())
+        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, ':' | '-' | '_' | '.'));
+    let known = name.contains(':') || HTML.contains(&name.to_ascii_lowercase().as_str());
+    if !named || !known || inner.contains('<') {
+        return false;
+    }
+    // Attributes: name="value" or name='value', apart by blanks; a closing
+    // tag has none.
+    loop {
+        attrs = attrs.trim_start();
+        if attrs.is_empty() {
+            return true;
+        }
+        if closing {
+            return false;
+        }
+        let Some(eq) = attrs.find('=') else {
+            return false;
+        };
+        let key = &attrs[..eq];
+        if key.is_empty()
+            || !key
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, ':' | '-' | '_' | '.'))
+        {
+            return false;
+        }
+        let value = &attrs[eq + 1..];
+        let Some(quote) = value.chars().next().filter(|q| matches!(q, '"' | '\'')) else {
+            return false;
+        };
+        let Some(close) = value[1..].find(quote) else {
+            return false;
+        };
+        attrs = &value[close + 2..];
+        if !attrs.is_empty() && !attrs.starts_with(char::is_whitespace) {
+            return false;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -262,6 +362,49 @@ mod tests {
         body["message"]["title"] = json!(["Doses of <5 mg"]);
         let r = from_crossref(&body, "10.5555/statins.2021").unwrap();
         assert_eq!(r.title, "Doses of <5 mg", "an unclosed sign keeps the rest");
+    }
+
+    #[test]
+    fn a_comparison_that_starts_with_a_letter_is_kept() {
+        let mut body = crossref();
+        for (raw, want) in [
+            ("Bounds with x<y and z>w", "Bounds with x<y and z>w"),
+            ("When x<y>w holds", "When x<y>w holds"),
+            // An unquoted attribute is no XML: that "tag" is text.
+            ("A <b class=x>bold</b> claim", "A <b class=x>bold claim"),
+            (
+                "<span class=\"t\" lang='en'>A</span> <i>B</i><br/> <mml:mi>x</mml:mi>",
+                "A B x",
+            ),
+        ] {
+            body["message"]["title"] = json!([raw]);
+            let r = from_crossref(&body, "10.5555/statins.2021").unwrap();
+            assert_eq!(r.title, want, "{raw}");
+        }
+    }
+
+    #[test]
+    fn character_references_are_read_once() {
+        let mut body = crossref();
+        for (raw, want) in [
+            ("A &#x03B2;-blocker &#946; trial", "A β-blocker β trial"),
+            (
+                "Tom &amp; Jerry &amp;lt;3 &amp;#39;",
+                "Tom & Jerry &lt;3 &#39;",
+            ),
+            (
+                "&lt;i&gt; &quot;q&quot; it&apos;s it&#39;s",
+                "<i> \"q\" it's it's",
+            ),
+            (
+                "Kept: &foo; &#xZZ; &#0; &#x1; &#1114112; & alone",
+                "Kept: &foo; &#xZZ; &#0; &#x1; &#1114112; & alone",
+            ),
+        ] {
+            body["message"]["title"] = json!([raw]);
+            let r = from_crossref(&body, "10.5555/statins.2021").unwrap();
+            assert_eq!(r.title, want, "{raw}");
+        }
     }
 
     #[test]

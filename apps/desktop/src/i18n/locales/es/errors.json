@@ -144,5 +144,5 @@
   "reference_lookup_unreachable": "No se pudo contactar con {{service}} (sin internet, un cortafuegos o el servicio caído). No se cambió nada.",
   "reference_lookup_not_found": "{{service}} no conoce ningún artículo con este DOI. Revisa el DOI o prueba el otro servicio.",
   "reference_lookup_busy": "{{service}} pidió una pausa: demasiadas búsquedas por ahora. Inténtalo de nuevo en un rato.",
-  "reference_lookup_unreadable": "La respuesta de {{service}} no era una ficha de este DOI. No se cambió nada."
+  "reference_lookup_unreadable": "La respuesta de {{service}} no se pudo leer o no era una ficha de este DOI. No se cambió nada."
 }

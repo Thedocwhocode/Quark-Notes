@@ -516,6 +516,42 @@ fn nothing_is_sent_unless_it_is_the_doi_the_person_saw_on_a_note_that_can_take_i
 }
 
 #[test]
+fn a_doi_changed_while_the_service_answers_takes_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    let id = reference_note(&b, "statins_trial.pdf", &pdf(PAGE));
+    b.reference_use_doi(&id, "10.5555/statins.2021").unwrap();
+    // While the service answers, the record is written with another DOI
+    // (sync from another device, an edit).
+    let weak = Arc::downgrade(&b);
+    let note = id.clone();
+    b.use_finder(move |_, _| {
+        let other = qn_cite::Reference {
+            title: "Another article".into(),
+            doi: "10.5555/another".into(),
+            ..Default::default()
+        };
+        weak.upgrade()
+            .unwrap()
+            .canvas_put(&note, "csl", &qn_cite::to_csl_item(&other))
+            .unwrap();
+        Ok(registry_record())
+    });
+
+    let err = b
+        .reference_lookup(&id, "crossref", "10.5555/statins.2021")
+        .unwrap_err();
+    assert_eq!(err.code, "reference_doi_changed");
+    let r = b.reference_get(&id).unwrap().unwrap();
+    assert_eq!(r.doi, "10.5555/another");
+    assert_eq!(
+        (r.volume.as_str(), r.pages.as_str(), r.publisher.as_str()),
+        ("", "", ""),
+        "nothing of the first article was written"
+    );
+}
+
+#[test]
 fn a_lookup_that_brings_nothing_says_why_and_changes_nothing() {
     let tmp = tempfile::tempdir().unwrap();
     let b = backend(tmp.path());
