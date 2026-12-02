@@ -75,6 +75,17 @@ class FakeApp {
     ]);
     return 2;
   }
+  shapes() {
+    return JSON.stringify([
+      { id: "a", kind: "ellipse", label: "Coleta", members: ["a", "a-t"] },
+      { id: "b", kind: "box", label: "Análise", members: ["b"] },
+    ]);
+  }
+  apply_actions(src: string, listed: string) {
+    calls.push(`actions ${src} ${listed}`);
+    changes = JSON.stringify([{ op: "put", id: "x1", element: { id: "x1", type: "arrow" } }]);
+    return 1;
+  }
   reload_stored(json: string) {
     if (busyNow) return false;
     calls.push(`reload ${json}`);
@@ -99,7 +110,13 @@ function fakeApi() {
     ]),
     canvasApply: vi.fn(async () => ({ id: "n1", title: "Quadro" })),
     notes: vi.fn(async () => []),
-    askStatus: vi.fn(async () => ({ chosen: null, server_found: false, cpu_ok: true })),
+    askStatus: vi.fn(async (): Promise<{ chosen: string | null; server_found: boolean; cpu_ok: boolean }> => ({
+      chosen: null,
+      server_found: false,
+      cpu_ok: true,
+    })),
+    boardArrange: vi.fn(async () => ({ actions: "connect 1 2" })),
+    askCancel: vi.fn(async () => undefined),
     onAsk: vi.fn(async () => () => {}),
   };
 }
@@ -218,6 +235,29 @@ describe("CanvasEditor", () => {
       [],
     );
     expect(await screen.findByShadowText("Diagrama no quadro. Ctrl+Z desfaz tudo de uma vez.")).toBeTruthy();
+  });
+
+  it("carries the model's actions out on the listed shapes as one stored batch", async () => {
+    const { api } = await setup();
+    api.askStatus.mockResolvedValue({ chosen: "qwen3-4b", server_found: true, cpu_ok: true });
+    fireEvent.click(screen.getByShadowRole("button", { name: "Organizar" }));
+    expect(await screen.findByShadowText("Nada selecionado: vale para as 2 formas do quadro.")).toBeTruthy();
+    fireEvent.input(await screen.findByShadowLabelText("O que fazer"), { target: { value: "ligue as duas" } });
+    const go = (await screen.findAllByShadowRole("button", { name: "Organizar" })).at(-1)!;
+    await waitFor(() => expect(go.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(go);
+    await waitFor(() => expect(api.canvasApply).toHaveBeenCalledTimes(1));
+    expect(api.boardArrange).toHaveBeenCalledWith(
+      [
+        { kind: "ellipse", label: "Coleta" },
+        { kind: "box", label: "Análise" },
+      ],
+      "ligue as duas",
+      expect.any(Number),
+    );
+    expect(calls).toContain('actions connect 1 2 [{"id":"a","members":["a","a-t"]},{"id":"b","members":["b"]}]');
+    expect(api.canvasApply).toHaveBeenCalledWith("n1", [{ id: "x1", json: '{"id":"x1","type":"arrow"}' }], []);
+    expect(await screen.findByShadowText("1 ação no quadro. Ctrl+Z desfaz.")).toBeTruthy();
   });
 
   it("forwards shortcuts and the zoom and undo buttons", async () => {

@@ -903,7 +903,7 @@ pub fn layout(
     out
 }
 
-fn text_element(
+pub(crate) fn text_element(
     text: &str,
     style: &Style,
     size: f64,
@@ -923,7 +923,7 @@ fn text_element(
 }
 
 /// The outline around a label of `w` by `h`.
-fn box_size(shape: Shape, w: f64, h: f64) -> Pt {
+pub(crate) fn box_size(shape: Shape, w: f64, h: f64) -> Pt {
     let (w, h) = (w + 2.0 * PAD_X, h + 2.0 * PAD_Y);
     match shape {
         Shape::Box => pt(w.max(MIN_W), h.max(MIN_H)),
@@ -1158,12 +1158,24 @@ fn place(dir: Direction, layers: &[Vec<usize>], sizes: &[Pt]) -> (Vec<Pt>, Frame
 }
 
 /// Where the line from the centre toward `toward` leaves the outline.
-fn boundary(shape: Shape, c: Pt, size: Pt, toward: Pt) -> Pt {
+pub(crate) fn boundary(shape: Shape, c: Pt, size: Pt, toward: Pt) -> Pt {
+    boundary_gap(shape, c, size, toward, 6.0)
+}
+
+/// [`boundary`] with `gap` units of air instead of the usual six. A shape
+/// with no width or no height (a flat ellipse or diamond) is met as the
+/// line it is, where the curved outlines would divide by zero.
+pub(crate) fn boundary_gap(shape: Shape, c: Pt, size: Pt, toward: Pt, gap: f64) -> Pt {
     let d = toward - c;
     if d.len() < 1e-9 {
         return c;
     }
-    let (hw, hh) = (size.x / 2.0, size.y / 2.0);
+    let (hw, hh) = (size.x.abs() / 2.0, size.y.abs() / 2.0);
+    let shape = if hw < 1e-9 || hh < 1e-9 {
+        Shape::Box
+    } else {
+        shape
+    };
     let t = match shape {
         Shape::Box => {
             let tx = if d.x.abs() > 1e-9 {
@@ -1182,8 +1194,7 @@ fn boundary(shape: Shape, c: Pt, size: Pt, toward: Pt) -> Pt {
         Shape::Diamond => 1.0 / (d.x.abs() / hw + d.y.abs() / hh),
     };
     // A little air between the arrow and the outline.
-    let gap = 6.0 / d.len();
-    c + d * (t + gap)
+    c + d * (t + gap / d.len())
 }
 
 /// Works out where each arrow runs.
@@ -1296,7 +1307,7 @@ impl Router<'_> {
     }
 }
 
-fn arrow_element(points: &[Pt], e: &Edge, style: &Style, ids: &mut Ids<'_>) -> Element {
+pub(crate) fn arrow_element(points: &[Pt], e: &Edge, style: &Style, ids: &mut Ids<'_>) -> Element {
     let (id, seed) = ids();
     let origin = points[0];
     let mut arrow = Element::new(id, Kind::Arrow, origin, style, seed);
@@ -1323,7 +1334,7 @@ fn arrow_element(points: &[Pt], e: &Edge, style: &Style, ids: &mut Ids<'_>) -> E
 
 /// Where an arrow's label goes: halfway along its longest stretch, which
 /// for a routed arrow is the lane beside the boxes, never inside one.
-fn arrow_mid(a: &Element) -> Pt {
+pub(crate) fn arrow_mid(a: &Element) -> Pt {
     let pts = a.world_points();
     pts.windows(2)
         .max_by(|x, y| (x[1] - x[0]).len().total_cmp(&(y[1] - y[0]).len()))

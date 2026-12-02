@@ -110,7 +110,7 @@ aviso lembra de escolher e baixar o modelo em Pergunte às notas.
 | Área | O que já funciona |
 |---|---|
 | **Escrita** | Quarkdown com prévia ao vivo, editor por botões (sem decorar sintaxe), catálogo de 88 funções do motor, pastas, notas fixadas, busca por palavra e por sentido (modelo local, opcional), lixeira e resumo limpo de cada nota na lista. |
-| **Quadro infinito** | Formas, setas e texto em Rust/WASM; desfazer e refazer que respeitam mudanças vindas de outros aparelhos; diagramas que viram formas editáveis, esboçados de uma nota pelo modelo local ou colados em Mermaid. |
+| **Quadro infinito** | Formas, setas e texto em Rust/WASM; desfazer e refazer que respeitam mudanças vindas de outros aparelhos; diagramas que viram formas editáveis, esboçados de uma nota pelo modelo local ou colados em Mermaid; e um pedido em palavras que o modelo local transforma em ações (ligar, alinhar, espaçar, acrescentar formas) conferidas pelo quadro antes de entrar. |
 | **IA local** | Opcional e toda neste computador: perguntas às notas respondidas com citações que abrem a nota de origem, tradução de notas que preserva a formatação e o Assistente do editor, que resume a nota, lista as tarefas e escreve trechos a pedido (llama.cpp com Qwen3), e ditado e transcrição de áudio com o Whisper. Os modelos são baixados uma vez e conferidos por SHA-256. |
 | **Segurança** | Cofre SQLCipher, hierarquia de chaves com Argon2id e HKDF, frase de recuperação BIP39, senhas apagadas da memória (`zeroize`). |
 | **Sincronização** | Opcional, por WebSocket, com aparelhos vinculados por frase, lista e revogação de aparelhos e poda do histórico. |
@@ -220,6 +220,19 @@ Ficaram para uma próxima versão, de propósito:
 Um registro curto do que foi corrigido ou ajustado depois de cada versão, para
 quem precisa saber o que mudou sem ler os pull requests. Cada correção tem um
 teste que falha sem ela.
+
+### v0.7.2: organizar o quadro com um pedido
+
+**Ajustes**
+
+- Fase 7 do plano, terceira parte: o botão **Organizar** (o ícone de mosaico na barra do quadro infinito) recebe um pedido em palavras, como "ligue a coleta à análise e alinhe tudo à esquerda", e o mesmo modelo Qwen3 de **Pergunte às notas**, no próprio computador, o transforma em ações: ligar duas formas com uma seta (com ou sem rótulo), alinhar formas por uma borda ou pelo centro, espaçá-las por igual e acrescentar caixas, elipses ou losangos.
+- O pedido vale para as formas selecionadas ou, sem seleção, para todas; a janela diz qual dos dois. Setas, linhas, traços livres e formas travadas ficam de fora, e uma caixa com o seu rótulo conta como uma forma só.
+- O modelo não mexe no quadro. Ele vê só uma lista numerada das formas (o tipo e as palavras de cada uma) e escreve algumas linhas de ação; o próprio quadro confere cada linha contra essa lista antes de qualquer coisa mudar. Se uma linha não serve, o app pede de novo uma vez, dizendo o motivo; se a segunda também não serve, a janela diz que o modelo não conseguiu transformar o pedido em ações, e nada muda.
+- Tudo entra num passo só: um Ctrl+Z desfaz todas as ações, e a mudança fica no histórico e sincroniza cifrada como qualquer edição. As setas são ligadas por último, nas formas já no lugar novo. Se uma forma da lista some ou é travada enquanto o modelo pensa (por exemplo, numa edição de outra pessoa), nada é aplicado e a janela pede para tentar de novo.
+- O modelo continua fazendo uma coisa por vez, e **Parar** interrompe o pedido; o que chegar depois do Parar é descartado.
+- A revisão local antes do envio corrigiu dois pontos: três frases da janela tinham nomes que a biblioteca de traduções leria como plural; e uma seleção feita só de setas mostrava "vale para as 0 formas selecionadas", em vez de dizer que nada ali pode ser organizado.
+- A revisão do PR corrigiu mais alguns pontos antes de mesclar. Uma resposta do modelo cortada pelo tamanho não é mais usada pela metade: o app pede de novo. Uma linha de ação digitada errado no fim da resposta não some mais em silêncio, e a resposta inteira é recusada. O texto escrito com duplo clique numa caixa agora fica preso a ela (andam juntos e contam como uma forma). Se uma forma da lista ganhar ou perder um elemento enquanto o modelo pensa, nada é aplicado. Distribuir formas largas demais as põe lado a lado em vez de sobrepor, setas entre formas muito próximas não saem mais ao contrário, e formas que não se moveram não são gravadas de novo no histórico.
+- A segunda leva da revisão do PR corrigiu mais dois pontos. Uma linha de ação digitada errado com um ponto ou uma exclamação no fim (como `MOVE 2.`), ou curta com uma palavra depois do número (como `move 2 right`), também faz a resposta ser recusada, em vez de sumir. E uma resposta do modelo que chega logo depois de você trancar o cofre é descartada, em vez de entrar no quadro.
 
 ### v0.7.1: assistente de texto no editor
 

@@ -13,6 +13,7 @@ import type { NoteSummary } from "../lib/types";
 import { Persister } from "./persist";
 import { StylePanel } from "./StylePanel";
 import { DiagramDialog, type InsertResult } from "./DiagramDialog";
+import { ArrangeDialog, type ListedShape, type ListedUnit } from "./ArrangeDialog";
 import { loadCanvasModule, randomSeed } from "./wasm";
 import type { CanvasApp, CanvasChange, CanvasState, CanvasStyle, TextEditInfo, Tool } from "./wasm";
 
@@ -54,6 +55,7 @@ export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, onShare }: 
   const [error, setError] = useState<string | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [diagramOpen, setDiagramOpen] = useState(false);
+  const [arrangeOpen, setArrangeOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const stateJson = useRef("");
 
@@ -92,6 +94,41 @@ export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, onShare }: 
       if (!app) return { ok: false, code: "", line: null };
       try {
         const count = app.insert_mermaid(src);
+        sync();
+        return { ok: true, count };
+      } catch (e) {
+        try {
+          const p = JSON.parse(String(e)) as { code?: string; line?: number | null };
+          return { ok: false, code: p.code ?? "", line: p.line ?? null };
+        } catch {
+          return { ok: false, code: "", line: null };
+        }
+      }
+    },
+    [sync],
+  );
+
+  // The shapes "Organizar" may name: the ones picked, or all of them. Both
+  // come from the board itself at this moment, not from the last render.
+  const listShapes = useCallback((): { shapes: ListedShape[]; picked: boolean } => {
+    const app = appRef.current;
+    if (!app) return { shapes: [], picked: false };
+    try {
+      const now = JSON.parse(app.state()) as CanvasState;
+      return { shapes: JSON.parse(app.shapes()) as ListedShape[], picked: now.selection > 0 };
+    } catch {
+      return { shapes: [], picked: false };
+    }
+  }, []);
+
+  // Loose actions onto the board, as one undo step. The reader's
+  // complaint comes back as JSON, for the dialog to put in words.
+  const applyActions = useCallback(
+    (actions: string, shapes: ListedUnit[]): InsertResult => {
+      const app = appRef.current;
+      if (!app) return { ok: false, code: "", line: null };
+      try {
+        const count = app.apply_actions(actions, JSON.stringify(shapes));
         sync();
         return { ok: true, count };
       } catch (e) {
@@ -456,6 +493,9 @@ export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, onShare }: 
             <Tooltip title={t("canvas:diagram_hint")}>
               <IconButton label={t("canvas:diagram")} icon="account_tree" iconSize={20} onClick={() => setDiagramOpen(true)} />
             </Tooltip>
+            <Tooltip title={t("canvas:arrange_hint")}>
+              <IconButton label={t("canvas:arrange")} icon="auto_awesome_mosaic" iconSize={20} onClick={() => setArrangeOpen(true)} />
+            </Tooltip>
           </div>
 
           <div style={{ position: "absolute", top: 68, left: 12 }}>
@@ -520,6 +560,20 @@ export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, onShare }: 
         onDone={(_count, cut) => {
           setDiagramOpen(false);
           setNotice(cut ? t("canvas:diagram_done_cut") : t("canvas:diagram_done"));
+          wrapRef.current?.focus();
+        }}
+      />
+      <ArrangeDialog
+        open={arrangeOpen}
+        list={listShapes}
+        onClose={() => {
+          setArrangeOpen(false);
+          wrapRef.current?.focus();
+        }}
+        onApply={applyActions}
+        onDone={(count) => {
+          setArrangeOpen(false);
+          setNotice(t("canvas:arrange_done", { count }));
           wrapRef.current?.focus();
         }}
       />

@@ -249,6 +249,18 @@ async fn note_diagram(b: B<'_>, id: String, job: Option<u64>) -> CmdResult<ask::
     blocking(&b, move |b| b.note_diagram_as(&id, job)).await
 }
 #[tauri::command]
+async fn board_arrange(
+    b: B<'_>,
+    shapes: Vec<ask::BoardShape>,
+    request: String,
+    job: Option<u64>,
+) -> CmdResult<ask::BoardOutcome> {
+    // Only the list's kinds and words come in, and only checked actions go
+    // back; the board carries them out through its own history. `job` is
+    // the window's tag for this one, so its stop reaches nothing else.
+    blocking(&b, move |b| b.board_arrange_as(&shapes, &request, job)).await
+}
+#[tauri::command]
 async fn note_tool(
     b: B<'_>,
     id: String,
@@ -559,6 +571,7 @@ pub fn run() {
             ask_question,
             note_translate,
             note_diagram,
+            board_arrange,
             note_tool,
             note_tool_save,
             ask_conversations,

@@ -89,5 +89,9 @@
   "diagram": "Diagrama",
   "diagram_hint": "Diagrama a partir de uma nota ou de texto Mermaid",
   "diagram_done": "Diagrama no quadro. Ctrl+Z desfaz tudo de uma vez.",
-  "diagram_done_cut": "Diagrama no quadro, feito só com o começo da nota, que é longa. Ctrl+Z desfaz tudo de uma vez."
+  "diagram_done_cut": "Diagrama no quadro, feito só com o começo da nota, que é longa. Ctrl+Z desfaz tudo de uma vez.",
+  "arrange": "Organizar",
+  "arrange_hint": "Ligar, alinhar ou acrescentar formas com um pedido em palavras",
+  "arrange_done_one": "{{count}} ação no quadro. Ctrl+Z desfaz.",
+  "arrange_done_other": "{{count}} ações no quadro. Ctrl+Z desfaz tudo de uma vez."
 }

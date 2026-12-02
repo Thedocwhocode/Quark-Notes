@@ -89,5 +89,8 @@
   "diagram": "图表",
   "diagram_hint": "根据笔记或 Mermaid 文本生成图表",
   "diagram_done": "图表已放到白板上。按 Ctrl+Z 可一次全部撤销。",
-  "diagram_done_cut": "图表已放到白板上；笔记较长，只根据开头部分生成。按 Ctrl+Z 可一次全部撤销。"
+  "diagram_done_cut": "图表已放到白板上；笔记较长，只根据开头部分生成。按 Ctrl+Z 可一次全部撤销。",
+  "arrange": "整理",
+  "arrange_hint": "用一句话连接、对齐或添加形状",
+  "arrange_done_other": "白板上已完成 {{count}} 项操作。按 Ctrl+Z 可一次全部撤销。"
 }

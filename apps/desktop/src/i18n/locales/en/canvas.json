@@ -89,5 +89,9 @@
   "diagram": "Diagram",
   "diagram_hint": "Diagram from a note or from Mermaid text",
   "diagram_done": "The diagram is on the board. Ctrl+Z takes it all back at once.",
-  "diagram_done_cut": "The diagram is on the board, made from the start of the note only, as it is long. Ctrl+Z takes it all back at once."
+  "diagram_done_cut": "The diagram is on the board, made from the start of the note only, as it is long. Ctrl+Z takes it all back at once.",
+  "arrange": "Arrange",
+  "arrange_hint": "Connect, align or add shapes with a request in words",
+  "arrange_done_one": "{{count}} action on the board. Ctrl+Z undoes it.",
+  "arrange_done_other": "{{count}} actions on the board. Ctrl+Z undoes them all at once."
 }

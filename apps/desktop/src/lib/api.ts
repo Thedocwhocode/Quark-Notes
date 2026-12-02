@@ -4,12 +4,15 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { isAppMessage, messageText } from "../i18n";
+import { vaultLocks } from "./session";
 import type {
   AskAnswer,
   AskEvent,
   AskStatus,
   TranslateOutcome,
   DiagramOutcome,
+  BoardShape,
+  BoardOutcome,
   TextTool,
   ToolOutcome,
   ChatMessage,
@@ -46,7 +49,10 @@ export const api = {
   vaultUnlock: (password: string) => invoke<void>("vault_unlock", { password }),
   vaultRecover: (phrase: string, newPassword: string) =>
     invoke<void>("vault_recover", { phrase, newPassword }),
-  vaultLock: () => invoke<void>("vault_lock"),
+  vaultLock: () => {
+    vaultLocks.mark();
+    return invoke<void>("vault_lock");
+  },
   changePassword: (currentPassword: string, newPassword: string) =>
     invoke<void>("change_password", { currentPassword, newPassword }),
   /** Grades a candidate password with the same rule Rust applies on save. */
@@ -117,6 +123,8 @@ export const api = {
     invoke<TranslateOutcome>("note_translate", { id, target, job: job ?? null }),
   /** Sketches a note as Mermaid for the board (see DiagramOutcome); `job` tags it, as above. */
   noteDiagram: (id: string, job?: number) => invoke<DiagramOutcome>("note_diagram", { id, job: job ?? null }),
+  boardArrange: (shapes: BoardShape[], request: string, job?: number) =>
+    invoke<BoardOutcome>("board_arrange", { shapes, request, job: job ?? null }),
   /** A text tool's draft of a note (see ToolOutcome); `job` tags it, as above. Writes nothing. */
   noteTool: (id: string, tool: TextTool, request: string | null, job?: number) =>
     invoke<ToolOutcome>("note_tool", { id, tool, request, job: job ?? null }),

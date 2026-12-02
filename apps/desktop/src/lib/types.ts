@@ -199,6 +199,17 @@ export interface TranslateOutcome {
 }
 
 /** A flowchart the model sketched from a note, already checked by the canvas reader. */
+/** A shape on the board as "Organizar" lists it: what it is and the words in it. */
+export interface BoardShape {
+  kind: string;
+  label: string;
+}
+
+export interface BoardOutcome {
+  /** Loose actions the canvas reader accepted for the list sent. */
+  actions: string;
+}
+
 export interface DiagramOutcome {
   mermaid: string;
   /** The model read only the start of a long note. */

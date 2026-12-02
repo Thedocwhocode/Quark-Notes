@@ -102,5 +102,10 @@
   "tools_no_tasks": "这篇笔记没有要求任何行动，因此没有任务可列。",
   "tools_failed": "模型没有写出可用的草稿。请再试一次。",
   "tools_request_missing": "请写下这段文字应该说什么。",
-  "tools_request_too_long": "请求太长：最多 {{max}} 个字符。"
+  "tools_request_too_long": "请求太长：最多 {{max}} 个字符。",
+  "model_busy_arranging": "模型正在整理白板。请等待完成或停止该请求。",
+  "board_too_many_shapes": "一次要整理的形状太多。请最多选择 40 个形状后重试。",
+  "board_request_too_long": "请求太长。请不超过 500 个字符。",
+  "board_nothing": "请写下要对这些形状做什么，例如：把数据收集连到分析。",
+  "board_failed": "模型无法把请求变成有效的操作。请换个说法再试。"
 }

@@ -32,3 +32,28 @@ describe("localeStore", () => {
     expect(invoke).toHaveBeenCalledWith("locale_set", { locale: "en", epoch: 3, seq: 2 });
   });
 });
+
+describe("vaultLock", () => {
+  beforeEach(() => {
+    invoke.mockReset();
+    vi.resetModules();
+  });
+
+  it("counts the lock before the vault answers", async () => {
+    let answer: () => void = () => {};
+    const { api } = await import("./api");
+    const { vaultLocks } = await import("./session");
+    const before = vaultLocks.now();
+    // What the count was at the moment the call crossed into Rust.
+    let atInvoke = -1;
+    invoke.mockImplementation(() => {
+      atInvoke = vaultLocks.now();
+      return new Promise<void>((r) => (answer = r));
+    });
+    const locking = api.vaultLock();
+    expect(invoke).toHaveBeenCalledWith("vault_lock");
+    expect(atInvoke).toBe(before + 1);
+    answer();
+    await locking;
+  });
+});

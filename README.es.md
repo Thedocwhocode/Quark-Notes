@@ -112,7 +112,7 @@ primer uso, el aviso recuerda elegir y descargar el modelo en Pregunta a tus not
 | Área | Lo que ya funciona |
 |---|---|
 | **Escritura** | Quarkdown con vista previa en vivo, editor con botones (sin memorizar sintaxis), catálogo de 88 funciones del motor, carpetas, notas fijadas, búsqueda, papelera y resumen limpio de cada nota en la lista. |
-| **Pizarra infinita** | Formas, flechas y texto en Rust/WASM; deshacer y rehacer que respetan los cambios que llegan de otros dispositivos. |
+| **Pizarra infinita** | Formas, flechas y texto en Rust/WASM; deshacer y rehacer que respetan los cambios que llegan de otros dispositivos; diagramas que se vuelven formas editables, esbozados de una nota por el modelo local o pegados en Mermaid; y una petición en palabras que el modelo local convierte en acciones (unir, alinear, espaciar, añadir formas) que la pizarra comprueba antes de aplicarlas. |
 | **IA local** | Opcional y toda en esta computadora: preguntas a tus notas respondidas con citas que abren la nota de origen, traducción de notas que conserva el formato y el Asistente del editor, que resume la nota, lista las tareas y escribe fragmentos a pedido (llama.cpp con Qwen3), y dictado y transcripción de audio con Whisper. Los modelos se descargan una vez y se comprueban por SHA-256. |
 | **Seguridad** | Bóveda SQLCipher, jerarquía de claves con Argon2id y HKDF, frase de recuperación BIP39, contraseñas borradas de la memoria (`zeroize`). |
 | **Sincronización** | Opcional, por WebSocket, con dispositivos vinculados mediante frase, lista y revocación de dispositivos y poda del historial. |
@@ -222,6 +222,19 @@ Quedaron para una próxima versión, a propósito:
 Un registro breve de lo que se corrigió o ajustó después de cada versión, para
 quien necesita saber qué cambió sin leer los pull requests. Cada corrección tiene una
 prueba que falla sin ella.
+
+### v0.7.2: organizar la pizarra con una petición
+
+**Ajustes**
+
+- Fase 7 del plan, tercera parte: el botón **Organizar** (el icono de mosaico en la barra de la pizarra infinita) recibe una petición en palabras, como "une la recogida con el análisis y alinea todo a la izquierda", y el mismo modelo Qwen3 de **Pregunta a tus notas**, en tu propio ordenador, la convierte en acciones: unir dos formas con una flecha (con o sin etiqueta), alinear formas por un borde o por el centro, espaciarlas por igual y añadir cajas, elipses o rombos.
+- La petición vale para las formas seleccionadas o, sin selección, para todas; la ventana dice cuál de las dos. Flechas, líneas, trazos libres y formas bloqueadas quedan fuera, y una caja con su etiqueta cuenta como una sola forma.
+- El modelo no toca la pizarra. Solo ve una lista numerada de las formas (el tipo y las palabras de cada una) y escribe unas pocas líneas de acciones; la propia pizarra comprueba cada línea contra esa lista antes de que nada cambie. Si una línea no sirve, la app vuelve a pedir una vez, con el motivo; si la segunda tampoco sirve, la ventana dice que el modelo no logró convertir la petición en acciones, y nada cambia.
+- Todo entra en un solo paso: un Ctrl+Z deshace todas las acciones, y el cambio queda en el historial y se sincroniza cifrado como cualquier edición. Las flechas se trazan al final, sobre las formas ya en su nuevo lugar. Si una forma de la lista desaparece o se bloquea mientras el modelo piensa (por ejemplo, por una edición de otra persona), no se aplica nada y la ventana pide intentarlo de nuevo.
+- El modelo sigue haciendo una cosa a la vez, y **Parar** interrumpe la petición; lo que llegue después de Parar se descarta.
+- La revisión local antes del envío corrigió dos puntos: tres frases de la ventana tenían nombres que la biblioteca de traducciones leería como plural; y una selección hecha solo de flechas mostraba "vale para las 0 formas seleccionadas", en vez de decir que nada de eso se puede organizar.
+- La revisión del PR corrigió algunos puntos más antes de fusionar. Una respuesta del modelo cortada por longitud ya no se usa a medias: la app vuelve a pedir. Una acción mal escrita al final de la respuesta ya no desaparece en silencio; se rechaza la respuesta entera. El texto escrito con doble clic en una caja ahora queda unido a ella (se mueven juntos y cuentan como una forma). Si una forma de la lista gana o pierde un elemento mientras el modelo piensa, no se aplica nada. Distribuir formas demasiado anchas para el espacio las pone una junto a otra en vez de superponerlas, las flechas entre formas muy cercanas ya no salen al revés, y las formas que no se movieron no se vuelven a grabar en el historial.
+- La segunda tanda de la revisión del PR corrigió dos puntos más. Una línea de acción mal escrita con un punto o una exclamación al final (como `MOVE 2.`), o corta con una palabra después del número (como `move 2 right`), también hace que se rechace la respuesta, en lugar de desaparecer. Y una respuesta del modelo que llega justo después de cerrar la bóveda se descarta, en lugar de entrar en la pizarra.
 
 ### v0.7.1: asistente de texto en el editor
 

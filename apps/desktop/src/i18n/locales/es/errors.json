@@ -104,5 +104,10 @@
   "tools_no_tasks": "La nota no pide ninguna acción, así que no hay tareas que listar.",
   "tools_failed": "El modelo no escribió un borrador utilizable. Inténtalo de nuevo.",
   "tools_request_missing": "Escribe qué debe decir el fragmento.",
-  "tools_request_too_long": "La petición es demasiado larga: usa como máximo {{max}} caracteres."
+  "tools_request_too_long": "La petición es demasiado larga: usa como máximo {{max}} caracteres.",
+  "model_busy_arranging": "El modelo está organizando la pizarra. Espera a que termine o detén la petición.",
+  "board_too_many_shapes": "Demasiadas formas para organizar de una vez. Selecciona hasta 40 formas e inténtalo de nuevo.",
+  "board_request_too_long": "La petición es demasiado larga. Usa hasta 500 caracteres.",
+  "board_nothing": "Escribe qué hacer con las formas, por ejemplo: conecta la recogida con el análisis.",
+  "board_failed": "El modelo no pudo convertir la petición en acciones válidas. Inténtalo de nuevo con otras palabras."
 }

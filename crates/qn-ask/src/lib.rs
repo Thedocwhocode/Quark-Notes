@@ -18,6 +18,7 @@
 //! with a per-run token; [`model`] downloads
 //! and checks its weights and [`hardware`] suggests which ones.
 
+pub mod board;
 pub mod cite;
 pub mod diagram;
 pub mod hardware;
