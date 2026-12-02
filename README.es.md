@@ -231,6 +231,14 @@ Un registro breve de lo que se corrigió o ajustó después de cada versión, pa
 quien necesita saber qué cambió sin leer los pull requests. Cada corrección tiene una
 prueba que falla sin ella.
 
+### v0.9.10: plan de la fase 14, defensa de los archivos subidos a la nube
+
+**Ajustes**
+
+- El [plan de madurez](docs/PLANO-DE-MATURIDADE.md) ganó la fase 14, para una versión en la nube: un archivo subido no puede tomar el control del servidor, alcanzar la base de datos, los secretos o la red interna, modificar la plataforma ni servir para sacar datos de ella.
+- La base es que el servidor nunca abre los archivos: llegan cifrados, y un archivo con trampa solo daña a quien lo abre. Por eso la fase reúne cuotas por cuenta, un contenedor sin privilegios y sin salida a internet, pruebas que intentan leer archivos de otra cuenta y, en el dispositivo de quien recibe, la lectura del PDF en un proceso aparte, la copia limpia y un antivirus local opcional.
+- Solo documentación: ningún código de la app cambió en esta versión.
+
 ### v0.9.9: leer el artículo con tu propio GROBID (fase 9, parte H)
 
 **Ajustes**

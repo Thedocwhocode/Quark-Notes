@@ -231,6 +231,14 @@ A short record of what was fixed or adjusted after each version, for
 anyone who needs to know what changed without reading the pull requests. Every fix has a
 test that fails without it.
 
+### v0.9.10: phase 14 plan, defending files uploaded to the cloud
+
+**Changes**
+
+- The [maturity plan](docs/PLANO-DE-MATURIDADE.md) gained phase 14, for a cloud version: an uploaded file cannot take over the server, reach the database, the secrets or the internal network, change the platform or be used to pull data out of it.
+- The foundation is that the server never opens files: they arrive encrypted, and a booby-trapped file only harms whoever opens it. So the phase brings per-account quotas, a container with no privileges and no way out to the internet, tests that try to read another account's files and, on the receiving device, PDF reading in a separate process, a clean copy and an optional local antivirus scan.
+- Documentation only: no app code changed in this version.
+
 ### v0.9.9: reading the article with your own GROBID (phase 9, part H)
 
 **Changes**
