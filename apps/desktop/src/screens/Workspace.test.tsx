@@ -2,8 +2,9 @@ import { describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, waitFor } from "@testing-library/react";
 import { screen, within } from "shadow-dom-testing-library";
 import { App } from "../App";
+import { withSummary } from "./Workspace";
 import type { Api } from "../lib/api";
-import type { AskStatus, Folder, NoteSummary, SyncInfo } from "../lib/types";
+import type { AskEvent, AskStatus, Folder, NoteSummary, SyncEvent, SyncInfo } from "../lib/types";
 import { findDialog } from "../test/dialog";
 
 function fakeApi(overrides: Partial<Api>): Api {
@@ -215,5 +216,141 @@ describe("notes an import could not trash", () => {
     const open = screen.getAllByShadowRole("button", { name: /^Abrir “/ });
     expect(open).toHaveLength(2);
     expect(screen.getByShadowRole("button", { name: "Abrir “Sem título”" })).toBeTruthy();
+  });
+});
+
+describe("the library view in the workspace", () => {
+  const inside: NoteSummary = { ...note, id: "nc", title: "Artigo da subpasta", folder_id: "fc" };
+  const folderC: Folder = { ...folderB, id: "fc", parent_id: "fb", name: "Pasta C" };
+  const reference = {
+    title: "Artigo da subpasta",
+    title_from_file: false,
+    authors: ["Ana Silva"],
+    journal: "BMJ",
+    year: 2020,
+    doi: "",
+    doi_invalid: false,
+    study: null,
+    volume: "",
+    issue: "",
+    pages: "",
+    publisher: "",
+  };
+
+  function library() {
+    const { api: base } = vault(() => Promise.resolve([note]));
+    const libraryList = vi.fn(() => Promise.resolve([{ note: inside, reference, pdfs: 1 }]));
+    const readNote = vi.fn((id: string) =>
+      Promise.resolve({ note: id === "nc" ? inside : note, body: "", version: "v0" }),
+    );
+    const api = fakeApi({
+      ...base,
+      folders: () => Promise.resolve([folderB, folderC]),
+      libraryList,
+      readNote,
+      trashed: () => Promise.resolve([]),
+    } as Partial<Api>);
+    return { api, libraryList, readNote };
+  }
+
+  it("shows a folder's articles in place of the editor, and opens one from a folder inside it", async () => {
+    const { api, libraryList, readNote } = library();
+    render(<App api={api} />);
+    fireEvent.click(await screen.findByShadowText("Pasta B"));
+    expect(await screen.findByShadowText("Nota da pasta B")).toBeTruthy();
+    const toggle = await screen.findByShadowRole("button", { name: "Ver como biblioteca" });
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(toggle);
+    await waitFor(() => expect(libraryList).toHaveBeenCalledWith("fb"));
+    expect(await screen.findByShadowText("Biblioteca: Pasta B")).toBeTruthy();
+    expect(screen.getByShadowRole("button", { name: "Ver como biblioteca" }).getAttribute("aria-pressed")).toBe("true");
+
+    // The article is in folder C, inside B: not in the list beside the table.
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Artigo da subpasta" }));
+    await waitFor(() => expect(readNote).toHaveBeenCalledWith("nc"));
+    await waitFor(() => expect(screen.queryByShadowText("Biblioteca: Pasta B")).toBeNull());
+  });
+
+  it("hides the table when a note is picked in the list, and has no toggle in the trash", async () => {
+    const { api } = library();
+    render(<App api={api} />);
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Ver como biblioteca" }));
+    expect(await screen.findByShadowText(/^Biblioteca: /)).toBeTruthy();
+    fireEvent.click(await screen.findByShadowText("Pauta"));
+    await waitFor(() => expect(screen.queryByShadowText(/^Biblioteca: /)).toBeNull());
+
+    fireEvent.click(await screen.findByShadowText("Lixeira"));
+    await waitFor(() => expect(screen.queryByShadowRole("button", { name: "Ver como biblioteca" })).toBeNull());
+  });
+
+  it("counts again the PDFs a sync brought, though no note changed", async () => {
+    const { api: base, libraryList } = library();
+    let emit: (e: SyncEvent) => void = () => undefined;
+    const api = fakeApi({
+      ...(base as unknown as Partial<Api>),
+      onSync: (cb: (e: SyncEvent) => void) => {
+        emit = cb;
+        return Promise.resolve(() => undefined);
+      },
+    } as Partial<Api>);
+    render(<App api={api} />);
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Ver como biblioteca" }));
+    expect(await screen.findByShadowRole("button", { name: "Artigo da subpasta" })).toBeTruthy();
+    await waitFor(() => expect(screen.queryByShadowLabelText("Lendo os artigos…")).toBeNull());
+    const before = libraryList.mock.calls.length;
+    act(() => emit({ kind: "changes", notes: [], tree: false, shares: false, errors: [], attachments: ["nc"] }));
+    await waitFor(() => expect(libraryList.mock.calls.length).toBeGreaterThan(before));
+  });
+
+  it("closes the table when Ask opens the note already selected", async () => {
+    const { api: base } = library();
+    let emit: (e: AskEvent) => void = () => undefined;
+    const api = fakeApi({
+      ...(base as unknown as Partial<Api>),
+      askStatus: () =>
+        Promise.resolve({
+          ...ready,
+          models: [{ id: "qwen3-4b", label: "Leve", note: "", bytes: 1, min_ram: 0, installed: true }],
+        } as AskStatus),
+      askPrepare: () => Promise.resolve(),
+      askConversations: () => Promise.resolve([]),
+      askConversation: () => Promise.resolve([]),
+      cloudStatus: () => Promise.resolve({ has_key: false, on: false, model: "m" }),
+      onAsk: (cb: (e: AskEvent) => void) => {
+        emit = cb;
+        return Promise.resolve(() => undefined);
+      },
+      askQuestion: () => Promise.resolve({ cited: [1], not_found: false, conversation: "c1", remembered: false }),
+    } as Partial<Api>);
+    render(<App api={api} />);
+    fireEvent.click(await screen.findByShadowText("Pauta"));
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Ver como biblioteca" }));
+    expect(await screen.findByShadowText(/^Biblioteca: /)).toBeTruthy();
+
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Pergunte às notas" }));
+    fireEvent.input(await screen.findByShadowLabelText("Sua pergunta"), { target: { value: "Quando?" } });
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Perguntar" }));
+    act(() => emit({ tipo: "fontes", fontes: [{ n: 1, note_id: "n1", title: "Pauta", seq: 0, text: "Consulta" }] }));
+    act(() => emit({ tipo: "texto", texto: "Em março [1]." }));
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Fonte 1: Pauta" }));
+    await waitFor(() => expect(screen.queryByShadowText(/^Biblioteca: /)).toBeNull());
+  });
+});
+
+describe("an edited note's summary", () => {
+  const a: NoteSummary = { ...note, id: "a", title: "A" };
+  const b: NoteSummary = { ...note, id: "b", title: "B" };
+  const p: NoteSummary = { ...note, id: "p", title: "P", pinned: true };
+
+  it("moves the note to the top of its group", () => {
+    const list = [p, a, b];
+    expect(withSummary(list, { ...b, title: "B2" }).map((n) => n.title)).toEqual(["P", "B2", "A"]);
+    expect(withSummary(list, { ...a, pinned: true }).map((n) => n.id)).toEqual(["a", "p", "b"]);
+  });
+
+  it("leaves out a note the list does not show", () => {
+    const list = [a, b];
+    const elsewhere: NoteSummary = { ...note, id: "nc", folder_id: "fc" };
+    expect(withSummary(list, elsewhere)).toBe(list);
   });
 });

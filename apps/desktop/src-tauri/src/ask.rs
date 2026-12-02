@@ -1786,6 +1786,15 @@ pub struct ToolOutcome {
     pub cut: bool,
 }
 
+/// One article of the library view: its note, its record and how many
+/// PDFs it has.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct LibraryRow {
+    pub note: qn_core::NoteSummary,
+    pub reference: ReferenceView,
+    pub pdfs: usize,
+}
+
 /// A note's article record, as the reference panel shows it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct ReferenceView {
@@ -2053,6 +2062,20 @@ impl Backend {
         };
         self.poke();
         made
+    }
+
+    /// The library view of `folder` and the folders inside it (`Some("")`
+    /// for the notes outside any folder, `None` for the whole vault).
+    pub fn library_list(&self, folder: Option<&str>) -> CmdResult<Vec<LibraryRow>> {
+        let rows = self.with(|ws| ws.library(folder))?;
+        Ok(rows
+            .into_iter()
+            .map(|e| LibraryRow {
+                reference: ReferenceView::of(&e.reference),
+                note: e.note,
+                pdfs: e.pdfs,
+            })
+            .collect())
     }
 
     /// Note `id`'s article record, or none when the note has none.

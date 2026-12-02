@@ -23,6 +23,7 @@ import type {
 } from "../lib/types";
 import { Sidebar, type Place } from "../components/Sidebar";
 import { NoteList } from "../components/NoteList";
+import { LibraryView } from "../components/LibraryView";
 import { NameDialog, ConfirmDialog } from "../components/NameDialog";
 import { ReferencesDialog, type LeftNote } from "../components/ReferencesDialog";
 import { PdfDialog } from "../components/PdfDialog";
@@ -68,6 +69,15 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
   const [snippets, setSnippets] = useState<Record<string, string>>({});
   const [byMeaning, setByMeaning] = useState<Record<string, boolean>>({});
   const [selected, setSelected] = useState<string | null>(null);
+  // The library view: a table of the place's articles in place of the
+  // editor. It is for a folder, the notes outside folders or all notes,
+  // not the trash or a search; opening a note puts the editor back.
+  const [library, setLibrary] = useState(false);
+  const libraryFolder: string | null | undefined =
+    place.kind === "all" ? null : place.kind === "root" ? "" : place.kind === "folder" ? place.id : undefined;
+  const showLibrary = library && libraryFolder !== undefined;
+  // Bumped whenever the list of notes changes, so the table is read again.
+  const [notesVersion, setNotesVersion] = useState(0);
   const selectedRef = useRef(selected);
   selectedRef.current = selected;
   // Whether the person picked another note or place since work began.
@@ -168,6 +178,15 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
   useEffect(() => {
     void loadNotes();
   }, [loadNotes]);
+  // The library reads its rows again when the list changes, and when a
+  // note's files do (a PDF attached here or synced from elsewhere): the
+  // PDF column counts them.
+  useEffect(() => setNotesVersion((v) => v + 1), [notes, attached]);
+  // A note opened from anywhere (made, shared, picked) is shown, not
+  // hidden behind the table.
+  useEffect(() => {
+    if (selected) setLibrary(false);
+  }, [selected]);
 
   // Sync: status for the sidebar, and a refresh of whatever another device
   // or a collaborator changed.
@@ -256,12 +275,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
 
   // Keep the list in step with edits (title, excerpt, order) without reloading it.
   const onSummary = useCallback((n: NoteSummary) => {
-    setNotes((list) => {
-      const rest = list.filter((x) => x.id !== n.id);
-      const pinned = rest.filter((x) => x.pinned);
-      const others = rest.filter((x) => !x.pinned);
-      return n.pinned ? [n, ...pinned, ...others] : [...pinned, n, ...others];
-    });
+    setNotes((list) => withSummary(list, n));
   }, []);
 
   const title =
@@ -431,8 +445,13 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         folders={folders}
         inTrash={place.kind === "trash"}
         canCreate={place.kind !== "trash" && place.kind !== "search"}
-        onSelect={setSelected}
+        onSelect={(id) => {
+          setSelected(id);
+          setLibrary(false);
+        }}
         onCreate={create}
+        library={showLibrary}
+        onLibrary={libraryFolder !== undefined ? () => setLibrary((on) => !on) : undefined}
         onPin={(n) =>
           api.pinNote(n.id, !n.pinned).then(() => loadNotes(), fail)
         }
@@ -454,7 +473,22 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         onPurge={(note) => setDialog({ kind: "purge", note })}
       />
       <div style={{ minWidth: 0, height: "100%", display: "flex", flexDirection: "column", background: "var(--md-sys-color-surface-container-low)" }}>
-        {openNote && place.kind !== "trash" ? (
+        {showLibrary ? (
+          <LibraryView
+            title={title}
+            folder={libraryFolder}
+            folders={folders}
+            version={notesVersion}
+            onOpen={(n) => {
+              // An article of a folder inside this one is not in the list
+              // beside the table, so it is opened from its own summary.
+              setSelected(n.id);
+              setOpenNote(n);
+              setLibrary(false);
+            }}
+            onClose={() => setLibrary(false)}
+          />
+        ) : openNote && place.kind !== "trash" ? (
           editorFor(openNote)
         ) : (
           <div style={{ margin: "auto", textAlign: "center", color: "var(--md-sys-color-on-surface-variant)", paddingLeft: 32, paddingRight: 32 }}>
@@ -569,6 +603,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
           setReferences(null);
           go({ kind: "all" });
           setSelected(id);
+          setLibrary(false);
           if (others > 0) setNotice(t("references:left_notes_still", { count: others }));
         }}
       />
@@ -585,6 +620,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
           setAddingPdf(null);
           go(trashed ? { kind: "trash" } : { kind: "all" });
           setSelected(id);
+          setLibrary(false);
         }}
       />
       <SyncDialog
@@ -621,6 +657,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
           if (accepted) {
             go({ kind: "all" });
             setSelected(accepted);
+            setLibrary(false);
             void loadNotes();
           }
         }}
@@ -636,6 +673,9 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         onOpenNote={(id) => {
           go({ kind: "all" });
           setSelected(id);
+          // The note may be the one already selected, which the effect on
+          // `selected` would not see.
+          setLibrary(false);
         }}
       />
       <TranslateDialog
@@ -678,6 +718,20 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
 }
 
 /** The lists of notes left by imports, without the note `id`. */
+/**
+ * The list with an edited note's new summary in place, moved to the top of
+ * its pinned or unpinned group. A note the list does not show (one opened
+ * from the library, out of a folder inside this one, or left open from
+ * another place) stays out of it, as a reload would leave it.
+ */
+export function withSummary(list: NoteSummary[], n: NoteSummary): NoteSummary[] {
+  if (!list.some((x) => x.id === n.id)) return list;
+  const rest = list.filter((x) => x.id !== n.id);
+  const pinned = rest.filter((x) => x.pinned);
+  const others = rest.filter((x) => !x.pinned);
+  return n.pinned ? [n, ...pinned, ...others] : [...pinned, n, ...others];
+}
+
 function withoutNote(lists: Record<string, LeftNote[]>, id: string): Record<string, LeftNote[]> {
   let changed = false;
   const out: Record<string, LeftNote[]> = {};

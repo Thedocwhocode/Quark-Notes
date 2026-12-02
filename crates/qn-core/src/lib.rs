@@ -30,8 +30,8 @@ pub use error::{CoreError, LeftNote, Result};
 pub use grobid::{GrobidServer, GrobidUrlProblem, MAX_GROBID_URL_BYTES, parse_grobid_url};
 pub use guard::{FREE_ATTEMPTS, wait_after};
 pub use library::{
-    CSL_ELEMENT, ImportError, ImportReport, MAX_IMPORT_BYTES, MAX_IMPORT_REFS, STUDY_KEY,
-    TITLE_FROM_FILE,
+    CSL_ELEMENT, ImportError, ImportReport, LibraryEntry, MAX_IMPORT_BYTES, MAX_IMPORT_REFS,
+    STUDY_KEY, TITLE_FROM_FILE,
 };
 pub use memory::{
     ChatMessage, ChatSource, ChatSummary, Fact, MAX_FACT_CHARS, MAX_FACTS, MAX_MESSAGE_CHARS, Role,

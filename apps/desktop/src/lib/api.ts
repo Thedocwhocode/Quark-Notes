@@ -19,6 +19,7 @@ import type {
   ReferenceFilled,
   GrobidView,
   ReferenceView,
+  LibraryRow,
   Outline,
   SummaryMade,
   SummaryView,
@@ -181,6 +182,12 @@ export const api = {
   /** A new note beside `id` made from a draft, its first and last lines in `locale`. */
   noteToolSave: (id: string, tool: TextTool, text: string, locale: string) =>
     invoke<NoteSummary>("note_tool_save", { id, tool, text, locale }),
+  /**
+   * The articles of the library view: the notes with a record in `folder`
+   * and in the folders inside it ("" for the notes outside any folder,
+   * null for the whole vault).
+   */
+  libraryList: (folder: string | null) => invoke<LibraryRow[]>("library_list", { folder }),
   /** The note's article record, or null when it has none. */
   referenceGet: (id: string) => invoke<ReferenceView | null>("reference_get", { id }),
   /**

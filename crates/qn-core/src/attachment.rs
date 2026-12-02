@@ -1634,4 +1634,24 @@ mod tests {
                 .contains(&doc_id(&w.account(), &asset_salt(&other.id)))
         );
     }
+
+    #[test]
+    fn the_library_counts_each_articles_pdfs() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = ws(d.path());
+        let f = w.create_folder("Artigos", None).unwrap();
+        let (note, _, _) = kept(
+            w.add_pdf(Some(&f.id), "a.pdf", &pdf("Insulin", None, "a"))
+                .unwrap(),
+        );
+        kept(
+            w.attach_pdf(&note.id, "b.pdf", &pdf("", None, "b"))
+                .unwrap(),
+        );
+        let rows = w.library(Some(&f.id)).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].note.id, note.id);
+        assert_eq!(rows[0].pdfs, 2);
+        assert_eq!(rows[0].reference.title, "Insulin");
+    }
 }

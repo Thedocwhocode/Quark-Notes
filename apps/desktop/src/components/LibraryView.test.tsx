@@ -1,0 +1,306 @@
+import { describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, waitFor } from "@testing-library/react";
+import { screen } from "shadow-dom-testing-library";
+import { ApiContext } from "../lib/context";
+import type { Api } from "../lib/api";
+import type { Folder, LibraryRow, ReferenceView, StudyType } from "../lib/types";
+import { t } from "../i18n";
+import { LibraryView, authorsText, filterRows, fold, sortRows, type LibraryFilter } from "./LibraryView";
+
+function row(id: string, r: Partial<ReferenceView>, extra: { folder?: string | null; pdfs?: number } = {}): LibraryRow {
+  return {
+    note: {
+      id,
+      folder_id: extra.folder ?? null,
+      kind: "doc",
+      title: r.title ?? id,
+      excerpt: "",
+      pinned: false,
+      created_at: 0,
+      updated_at: 0,
+      trashed: false,
+    },
+    reference: {
+      title: "",
+      title_from_file: false,
+      authors: [],
+      journal: "",
+      year: null,
+      doi: "",
+      doi_invalid: false,
+      study: null,
+      volume: "",
+      issue: "",
+      pages: "",
+      publisher: "",
+      ...r,
+    },
+    pdfs: extra.pdfs ?? 0,
+  };
+}
+
+const ROWS: LibraryRow[] = [
+  row("a", { title: "Vasopressina precoce no choque", authors: ["Ana Silva", "Bruno Costa", "Caio Lima"], journal: "Critical Care", year: 2021, study: "intervention", doi: "10.1/vaso" }, { pdfs: 1 }),
+  row("b", { title: "Ação da telessaúde rural", authors: ["Dora Reis"], journal: "BMJ", year: 2019, study: "qualitative" }),
+  row("c", { title: "Biomarcadores na sepse", authors: ["Eva Nunes", "Fábio Rocha"], journal: "", year: null, study: null }, { pdfs: 2 }),
+];
+
+const ALL: LibraryFilter = { text: "", study: "all", from: "", to: "" };
+const label = (s: StudyType) => s;
+const ids = (rows: LibraryRow[]) => rows.map((r) => r.note.id);
+
+describe("library helpers", () => {
+  it("folds accents and case", () => {
+    expect(fold("Ação TELESSAÚDE")).toBe("acao telessaude");
+  });
+
+  it("filters by every word, the kind of study and the years", () => {
+    expect(ids(filterRows(ROWS, ALL))).toEqual(["a", "b", "c"]);
+    expect(ids(filterRows(ROWS, { ...ALL, text: "acao rural" }))).toEqual(["b"]);
+    expect(ids(filterRows(ROWS, { ...ALL, text: "silva care" }))).toEqual(["a"]);
+    expect(ids(filterRows(ROWS, { ...ALL, text: "10.1/vaso" }))).toEqual(["a"]);
+    expect(ids(filterRows(ROWS, { ...ALL, text: "silva bmj" }))).toEqual([]);
+    expect(ids(filterRows(ROWS, { ...ALL, study: "qualitative" }))).toEqual(["b"]);
+    expect(ids(filterRows(ROWS, { ...ALL, study: "none" }))).toEqual(["c"]);
+    // A year bound leaves out the articles without a year.
+    expect(ids(filterRows(ROWS, { ...ALL, from: "2020" }))).toEqual(["a"]);
+    expect(ids(filterRows(ROWS, { ...ALL, to: "2020" }))).toEqual(["b"]);
+    expect(ids(filterRows(ROWS, { ...ALL, from: "2019", to: "2021" }))).toEqual(["a", "b"]);
+    // A year that does not read as one sets no bound.
+    expect(ids(filterRows(ROWS, { ...ALL, from: "abc" }))).toEqual(["a", "b", "c"]);
+  });
+
+  it("sorts with the missing values last, whichever way", () => {
+    expect(ids(sortRows(ROWS, { key: "year", dir: -1 }, "pt-BR", label))).toEqual(["a", "b", "c"]);
+    expect(ids(sortRows(ROWS, { key: "year", dir: 1 }, "pt-BR", label))).toEqual(["b", "a", "c"]);
+    expect(ids(sortRows(ROWS, { key: "journal", dir: 1 }, "pt-BR", label))).toEqual(["b", "a", "c"]);
+    expect(ids(sortRows(ROWS, { key: "journal", dir: -1 }, "pt-BR", label))).toEqual(["a", "b", "c"]);
+    expect(ids(sortRows(ROWS, { key: "title", dir: 1 }, "pt-BR", label))).toEqual(["b", "c", "a"]);
+    expect(ids(sortRows(ROWS, { key: "authors", dir: -1 }, "pt-BR", label))).toEqual(["c", "b", "a"]);
+    expect(ids(sortRows(ROWS, { key: "study", dir: 1 }, "pt-BR", label))).toEqual(["a", "b", "c"]);
+  });
+
+  it("leaves an invalid DOI out of the words it searches", () => {
+    const bad = [row("x", { title: "Um", doi: "nao-e-doi", doi_invalid: true }), row("y", { title: "Dois", doi: "10.2/ok" })];
+    expect(ids(filterRows(bad, { ...ALL, text: "nao-e-doi" }))).toEqual([]);
+    expect(ids(filterRows(bad, { ...ALL, text: "10.2/ok" }))).toEqual(["y"]);
+  });
+
+  it("sorts by the PDF count, 0 included, and by the folder's name", () => {
+    const names: Record<string, string> = { f1: "Sepse", f2: "Choque" };
+    const folderLabel = (id: string | null) => (id ? (names[id] ?? "") : "Sem pasta");
+    const rows = [
+      row("a", { title: "Um" }, { folder: "f1", pdfs: 1 }),
+      row("b", { title: "Dois" }, { folder: "f2", pdfs: 0 }),
+      row("c", { title: "Três" }, { folder: null, pdfs: 3 }),
+      // A folder no longer listed has no name, so it goes last.
+      row("d", { title: "Quatro" }, { folder: "gone", pdfs: 0 }),
+    ];
+    expect(ids(sortRows(rows, { key: "pdfs", dir: -1 }, "pt-BR", label, folderLabel))).toEqual(["c", "a", "b", "d"]);
+    expect(ids(sortRows(rows, { key: "pdfs", dir: 1 }, "pt-BR", label, folderLabel))).toEqual(["b", "d", "a", "c"]);
+    expect(ids(sortRows(rows, { key: "folder", dir: 1 }, "pt-BR", label, folderLabel))).toEqual(["b", "c", "a", "d"]);
+    expect(ids(sortRows(rows, { key: "folder", dir: -1 }, "pt-BR", label, folderLabel))).toEqual(["a", "c", "b", "d"]);
+  });
+
+  it("breaks ties by the title", () => {
+    const tie = [row("z", { title: "Zeta", year: 2020 }), row("y", { title: "Alfa", year: 2020 })];
+    expect(ids(sortRows(tie, { key: "year", dir: -1 }, "pt-BR", label))).toEqual(["y", "z"]);
+    expect(ids(sortRows(tie, { key: "year", dir: 1 }, "pt-BR", label))).toEqual(["y", "z"]);
+  });
+
+  it("shortens long author lists", () => {
+    expect(authorsText([], t)).toBe("");
+    expect(authorsText(["Ana Silva"], t)).toBe("Ana Silva");
+    expect(authorsText(["Ana Silva", "Bruno Costa"], t)).toBe("Ana Silva e Bruno Costa");
+    expect(authorsText(["Ana Silva", "Bruno Costa", "Caio Lima"], t)).toBe("Ana Silva et al.");
+  });
+});
+
+const FOLDERS: Folder[] = [{ id: "f1", name: "Sepse", parent_id: null } as Folder, { id: "f2", name: "Choque", parent_id: "f1" } as Folder];
+
+function view(libraryList: Api["libraryList"], { folder = "f1" as string | null, version = 0 } = {}) {
+  const onOpen = vi.fn();
+  const onClose = vi.fn();
+  const api = { libraryList } as unknown as Api;
+  const props = { title: "Sepse", folders: FOLDERS, onOpen, onClose };
+  const v = render(
+    <ApiContext.Provider value={api}>
+      <LibraryView {...props} folder={folder} version={version} />
+    </ApiContext.Provider>,
+  );
+  const again = (next: { folder?: string | null; version?: number }) =>
+    v.rerender(
+      <ApiContext.Provider value={api}>
+        <LibraryView {...props} folder={next.folder === undefined ? folder : next.folder} version={next.version ?? version} />
+      </ApiContext.Provider>,
+    );
+  return { ...v, onOpen, onClose, again };
+}
+
+const titles = () => screen.queryAllByTestId("library-row").map((tr) => tr.querySelector("button")?.textContent);
+
+/** Picks `value` in the study select (jsdom has no menu to pick from). */
+async function pick(container: HTMLElement, value: string) {
+  const el = container.querySelector("md-outlined-select") as HTMLElement & { value: string; updateComplete: Promise<boolean> };
+  await el.updateComplete;
+  let current = value;
+  Object.defineProperty(el, "value", { configurable: true, get: () => current, set: (v: string) => (current = v) });
+  act(() => {
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  delete (el as { value?: string }).value;
+}
+
+describe("library view", () => {
+  it("lists the folder's articles, newest first, and opens one by its title", async () => {
+    const libraryList = vi.fn().mockResolvedValue(ROWS);
+    const v = view(libraryList);
+    await waitFor(() => expect(titles()).toHaveLength(3));
+    expect(libraryList).toHaveBeenCalledWith("f1");
+    expect(titles()).toEqual(["Vasopressina precoce no choque", "Ação da telessaúde rural", "Biomarcadores na sepse"]);
+    expect(screen.getByRole("heading").textContent).toBe("Biblioteca: Sepse");
+    expect(screen.getByRole("status").textContent).toBe("3 artigos");
+    const first = screen.getAllByTestId("library-row")[0];
+    expect(first.textContent).toContain("Ana Silva et al.");
+    expect(first.textContent).toContain("Intervenção (ensaio)");
+    expect(screen.getByRole("img", { name: "1 PDF" })).toBeTruthy();
+    expect(screen.getByRole("img", { name: "2 PDFs" })).toBeTruthy();
+    // One folder only: no folder column.
+    expect(screen.queryByRole("columnheader", { name: "Pasta" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Ação da telessaúde rural" }));
+    expect(v.onOpen).toHaveBeenCalledWith(ROWS[1].note);
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Fechar a biblioteca" }));
+    expect(v.onClose).toHaveBeenCalled();
+  });
+
+  it("sorts by a column, and turns the order round on a second click", async () => {
+    view(vi.fn().mockResolvedValue(ROWS));
+    await waitFor(() => expect(titles()).toHaveLength(3));
+    const header = (name: string) => screen.getByRole("columnheader", { name });
+    expect(header("Ano").getAttribute("aria-sort")).toBe("descending");
+    fireEvent.click(screen.getByRole("button", { name: "Título" }));
+    expect(header("Título").getAttribute("aria-sort")).toBe("ascending");
+    expect(header("Ano").getAttribute("aria-sort")).toBe("none");
+    expect(titles()).toEqual(["Ação da telessaúde rural", "Biomarcadores na sepse", "Vasopressina precoce no choque"]);
+    fireEvent.click(screen.getByRole("button", { name: "Título" }));
+    expect(header("Título").getAttribute("aria-sort")).toBe("descending");
+    expect(titles()).toEqual(["Vasopressina precoce no choque", "Biomarcadores na sepse", "Ação da telessaúde rural"]);
+  });
+
+  it("filters by words, kind of study and years, and says how many pass", async () => {
+    const v = view(vi.fn().mockResolvedValue(ROWS));
+    await waitFor(() => expect(titles()).toHaveLength(3));
+    fireEvent.input(await screen.findByShadowLabelText("Filtrar por título, autor, periódico ou DOI"), { target: { value: "sepse" } });
+    await waitFor(() => expect(titles()).toEqual(["Biomarcadores na sepse"]));
+    expect(screen.getByRole("status").textContent).toBe("1 de 3 artigos");
+
+    fireEvent.input(await screen.findByShadowLabelText("Filtrar por título, autor, periódico ou DOI"), { target: { value: "" } });
+    await pick(v.container, "qualitative");
+    await waitFor(() => expect(titles()).toEqual(["Ação da telessaúde rural"]));
+
+    await pick(v.container, "all");
+    fireEvent.input(await screen.findByShadowLabelText("Ano, de"), { target: { value: "2020" } });
+    await waitFor(() => expect(titles()).toEqual(["Vasopressina precoce no choque"]));
+    fireEvent.input(await screen.findByShadowLabelText("Ano, até"), { target: { value: "2019" } });
+    await waitFor(() => expect(titles()).toEqual([]));
+    expect(screen.getByText("Nenhum artigo passa por esses filtros.")).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toBe("0 de 3 artigos");
+  });
+
+  it("shows the folder column when the articles sit in more than one folder", async () => {
+    const rows = [row("a", { title: "Um" }, { folder: "f1" }), row("b", { title: "Dois" }, { folder: "f2" }), row("c", { title: "Três" })];
+    view(vi.fn().mockResolvedValue(rows), { folder: null });
+    await waitFor(() => expect(titles()).toHaveLength(3));
+    expect(screen.getByRole("columnheader", { name: "Pasta" })).toBeTruthy();
+    const cells = screen.getAllByTestId("library-row").map((tr) => tr.textContent ?? "");
+    expect(cells.find((c) => c.startsWith("Um"))).toContain("Sepse");
+    expect(cells.find((c) => c.startsWith("Dois"))).toContain("Choque");
+    expect(cells.find((c) => c.startsWith("Três"))).toContain("Sem pasta");
+
+    // The folder and PDF columns sort too.
+    const header = (name: string) => screen.getByRole("columnheader", { name });
+    fireEvent.click(screen.getByRole("button", { name: "Pasta" }));
+    expect(header("Pasta").getAttribute("aria-sort")).toBe("ascending");
+    expect(titles()).toEqual(["Dois", "Três", "Um"]);
+  });
+
+  it("goes back to the newest first when the folder it was sorted by has no column", async () => {
+    const many = [row("a", { title: "Um", year: 2019 }, { folder: "f1" }), row("b", { title: "Dois", year: 2020 }, { folder: "f2" })];
+    const one = [row("c", { title: "Antigo", year: 2010 }, { folder: "f2" }), row("d", { title: "Novo", year: 2024 }, { folder: "f2" })];
+    const libraryList = vi.fn((folder: string | null) => Promise.resolve(folder === null ? many : one));
+    const v = view(libraryList, { folder: null });
+    await waitFor(() => expect(titles()).toHaveLength(2));
+    fireEvent.click(screen.getByRole("button", { name: "Pasta" }));
+    expect(titles()).toEqual(["Dois", "Um"]);
+    v.again({ folder: "f2" });
+    await waitFor(() => expect(titles()).toEqual(["Novo", "Antigo"]));
+    expect(screen.getByRole("columnheader", { name: "Ano" }).getAttribute("aria-sort")).toBe("descending");
+  });
+
+  it("sorts by the number of PDFs, most first", async () => {
+    view(vi.fn().mockResolvedValue(ROWS));
+    await waitFor(() => expect(titles()).toHaveLength(3));
+    fireEvent.click(screen.getByRole("button", { name: "PDF" }));
+    expect(screen.getByRole("columnheader", { name: "PDF" }).getAttribute("aria-sort")).toBe("descending");
+    expect(titles()).toEqual(["Biomarcadores na sepse", "Vasopressina precoce no choque", "Ação da telessaúde rural"]);
+    fireEvent.click(screen.getByRole("button", { name: "PDF" }));
+    expect(titles()).toEqual(["Ação da telessaúde rural", "Vasopressina precoce no choque", "Biomarcadores na sepse"]);
+  });
+
+  it("says when the place has no articles, and shows a failure", async () => {
+    const v = view(vi.fn().mockResolvedValue([]));
+    expect(await screen.findByText(/Nenhum artigo aqui ainda/)).toBeTruthy();
+    v.unmount();
+    view(vi.fn().mockRejectedValue({ code: "locked", message: "x" }));
+    expect(await screen.findByShadowRole("alert")).toBeTruthy();
+  });
+
+  it("reads the table again when the notes change, and never shows a late read over a newer one", async () => {
+    let first!: (rows: LibraryRow[]) => void;
+    const libraryList = vi
+      .fn()
+      .mockImplementationOnce(() => new Promise<LibraryRow[]>((r) => (first = r)))
+      .mockResolvedValueOnce([ROWS[1]]);
+    const v = view(libraryList);
+    v.again({ version: 1 });
+    await waitFor(() => expect(titles()).toEqual(["Ação da telessaúde rural"]));
+    await act(async () => first(ROWS));
+    expect(titles()).toEqual(["Ação da telessaúde rural"]);
+    expect(libraryList).toHaveBeenCalledTimes(2);
+  });
+
+  it("starts another folder with the whole table, not the filter of the last one", async () => {
+    const libraryList = vi.fn().mockResolvedValue(ROWS);
+    const v = view(libraryList);
+    await waitFor(() => expect(titles()).toHaveLength(3));
+    fireEvent.input(await screen.findByShadowLabelText("Filtrar por título, autor, periódico ou DOI"), { target: { value: "sepse" } });
+    await waitFor(() => expect(titles()).toHaveLength(1));
+    v.again({ folder: "f2" });
+    await waitFor(() => expect(libraryList).toHaveBeenLastCalledWith("f2"));
+    await waitFor(() => expect(titles()).toHaveLength(3));
+  });
+
+  it("drops the last folder's failure while another one is read", async () => {
+    const libraryList = vi
+      .fn()
+      .mockRejectedValueOnce({ code: "locked", message: "x" })
+      .mockImplementationOnce(() => new Promise<LibraryRow[]>(() => undefined));
+    const v = view(libraryList);
+    expect(await screen.findByShadowRole("alert")).toBeTruthy();
+    v.again({ folder: "f2" });
+    await waitFor(() => expect(screen.queryByShadowRole("alert")).toBeNull());
+    expect(screen.getAllByShadowLabelText("Lendo os artigos…").length).toBeGreaterThan(0);
+  });
+
+  it("ignores a read that ends after the table was closed", async () => {
+    let finish!: (rows: LibraryRow[]) => void;
+    const libraryList = vi.fn(() => new Promise<LibraryRow[]>((r) => (finish = r)));
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const v = view(libraryList);
+    v.unmount();
+    await act(async () => finish(ROWS));
+    expect(errors).not.toHaveBeenCalled();
+    errors.mockRestore();
+  });
+});
