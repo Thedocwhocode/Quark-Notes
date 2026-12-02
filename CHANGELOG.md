@@ -25,6 +25,11 @@ do README.
 - `cientifica-faixa.qd` e `nota-cor.qd` cortavam um título comprido: o primeiro prendia o título numa faixa de altura fixa (45% da página), e o segundo gastava 248 px, mais de um terço da página, antes dele. A faixa agora cresce com o título, e o espaço antes dele caiu para 160 e 168 px. O teste novo `a_long_title_has_room_on_every_template_of_the_app` confere, em cada modelo embutido, que nenhum container acima do título tem altura fixa e que o espaço acima dele não passa de um terço da página.
 - A ficha do artigo se repetia a cada troca de nota: o painel e o editor, irmãos no mesmo pai, tinham a mesma `key` (o id da nota), e o React guardava os painéis antigos. O painel agora usa `record:<id>`. O erro vinha da v0.9.7; o teste novo troca de nota quatro vezes e espera uma ficha só.
 
+### Corrigido (revisão do CodeRabbit no PR #48)
+
+- Um título muito comprido ainda empurrava autores, periódico, ano e DOI para fora da capa, porque a faixa que cresce com o título não tem limite. A miniatura agora mede a página depois de desenhar e, se algo sai por baixo, diminui os títulos (`h1`, `h2`, `h3`) de 10% em 10%, até a metade do tamanho, e para quando diminuir não ajuda mais (a sobra vem de outra coisa). Ao conferir isso, apareceu uma segunda causa: a margem do primeiro bloco atravessava o documento e o descia 15 px, de modo que toda capa parecia passar da página. `.qd-doc` agora usa `display: flow-root`. Os testes de `CoverDialog.test.tsx` conferem que o título encolhe até caber, que uma capa que já cabe fica como está, que a redução para na metade e que uma sobra que não vem do título não mexe em nada.
+- A capa de uma nota comum mostrava o título da lista, que para em 120 caracteres, muitas vezes no meio de uma palavra ("a qualidade de v"). A capa agora recebe a primeira linha inteira; acima de 400 caracteres, ela termina na última palavra inteira, com "…". O teste novo `a_long_title_reaches_the_cover_whole_or_cut_at_a_word` confere os dois casos.
+
 ## [v0.9.15] - 2026-12-02
 
 ### Adicionado

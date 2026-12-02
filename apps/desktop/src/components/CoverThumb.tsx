@@ -5,7 +5,8 @@
 // A cover is drawn for every note in the list just by looking at it, from a
 // template that may have come from another device, so it also loads
 // nothing from outside: an address in it is dropped before it is shown,
-// even where the window's own rules would block it anyway.
+// even where the window's own rules would block it anyway. A long title
+// shrinks to fit, so it never pushes the rest of the cover off the page.
 import { useEffect, useRef } from "react";
 import { DOC_CSS } from "../preview/docStyles";
 import { safeEngineCss, sanitize } from "../preview/Preview";
@@ -31,6 +32,41 @@ export function coverHtml(html: string): string {
     }
   }
   return box.innerHTML;
+}
+
+/** The least a cover's headings shrink to, as a share of their own size. */
+export const FIT_MIN = 0.5;
+
+/**
+ * Shrinks the headings of a cover laid out on `page`, a tenth at a time,
+ * until its text fits the page, and returns the share they kept. A long
+ * title then stays whole and does not push what follows it (the authors,
+ * the journal, the date) off the bottom of the page. It stops at
+ * {@link FIT_MIN}, or when shrinking stops helping; a page that already
+ * fits, or has no headings, is left as it is.
+ */
+export function fitCover(page: HTMLElement): number {
+  const heads = [...page.querySelectorAll<HTMLElement>("h1, h2, h3")];
+  for (const h of heads) h.style.fontSize = "";
+  const sizes = heads.map((h) => parseFloat(getComputedStyle(h).fontSize));
+  if (heads.length === 0 || sizes.some((s) => !(s > 0))) return 1;
+  const shrink = (tenths: number) =>
+    heads.forEach((h, i) => (h.style.fontSize = tenths === 10 ? "" : `${(sizes[i] * tenths) / 10}px`));
+  let tenths = 10;
+  let height = page.scrollHeight;
+  while (height > page.clientHeight + 1 && tenths > FIT_MIN * 10) {
+    shrink(tenths - 1);
+    const next = page.scrollHeight;
+    // What spills over is not the headings: shrinking them does not help,
+    // so they keep the size they had.
+    if (next >= height) {
+      shrink(tenths);
+      break;
+    }
+    tenths -= 1;
+    height = next;
+  }
+  return tenths / 10;
 }
 
 export interface CoverThumbProps {
@@ -64,6 +100,9 @@ export function CoverThumb({ cover, width, label }: CoverThumbProps) {
     if (!page.current || !engineStyle.current) return;
     engineStyle.current.textContent = safeEngineCss(cover.css);
     page.current.innerHTML = coverHtml(cover.html);
+    // Laid out at its own size whatever the scale, so the fit holds at
+    // every width.
+    fitCover(page.current);
   }, [cover.html, cover.css]);
 
   useEffect(() => {

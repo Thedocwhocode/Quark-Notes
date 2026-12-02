@@ -210,13 +210,19 @@ fn local_date(ms: i64, tz_offset_min: i32) -> String {
     format!("{year:04}-{month:02}-{day:02}")
 }
 
+/// One line of at most `MAX_FIELD_CHARS`. A longer one ends at the last
+/// whole word that fits, with "…", so a cover never shows half a word.
 fn clip(s: &str) -> String {
-    s.split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .chars()
-        .take(MAX_FIELD_CHARS)
-        .collect()
+    let joined = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    if joined.chars().count() <= MAX_FIELD_CHARS {
+        return joined;
+    }
+    let room: String = joined.chars().take(MAX_FIELD_CHARS - 1).collect();
+    let cut = match room.rfind(' ') {
+        Some(i) if i > 0 => room[..i].to_owned(),
+        _ => room,
+    };
+    format!("{cut}…")
 }
 
 /// A template from another device, when it is one this version can use.
@@ -514,7 +520,10 @@ impl Workspace {
         let mut put = |k: &str, v: &str| {
             f.insert(k.to_owned(), clip(v));
         };
-        put("titulo", &row.title);
+        // The list's title stops at 120 characters, often mid-word; a cover
+        // has room for the whole first line.
+        let title = crate::workspace::full_title(&self.doc(&row.id)?.text());
+        put("titulo", &title);
         put("data", &local_date(row.created_at, ctx.tz_offset_min));
         put("pasta", folder.as_ref().map_or("", |x| x.name.as_str()));
         put("tinta", ink_for(&color));

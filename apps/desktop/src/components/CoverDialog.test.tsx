@@ -6,7 +6,8 @@ import type { Api } from "../lib/api";
 import type { CoverChoice, CoverRendered, CoverTemplate, NoteCover, NoteSummary } from "../lib/types";
 import { t } from "../i18n";
 import { CoverDialog, PREVIEW_DELAY_MS, lineCol } from "./CoverDialog";
-import { CoverThumb } from "./CoverThumb";
+import { CoverThumb, FIT_MIN } from "./CoverThumb";
+import { COVER_CSS } from "../lib/cover";
 import { NoteList } from "./NoteList";
 
 const cover = (over: Partial<CoverRendered> = {}): CoverRendered => ({
@@ -78,6 +79,75 @@ describe("cover thumbnail", () => {
     // 84 of 420 is a fifth: the page keeps its proportions.
     expect(host.style.height).toBe(`${Math.round(594 / 5)}px`);
     expect(host.getAttribute("role")).toBe("img");
+  });
+});
+
+describe("a long title on a cover", () => {
+  // jsdom lays nothing out: the page's height is made to follow the size
+  // of its heading, 32px at first, as a browser's would.
+  function layout(textAt: (px: number) => number) {
+    const size = (page: Element) => {
+      const h = page.querySelector<HTMLElement>("h1");
+      return h?.style.fontSize ? parseFloat(h.style.fontSize) : 32;
+    };
+    const spies = [
+      vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(function (this: HTMLElement) {
+        return this.classList.contains("qn-cover-page") ? textAt(size(this)) : 0;
+      }),
+      vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(function (this: HTMLElement) {
+        return this.classList.contains("qn-cover-page") ? 594 : 0;
+      }),
+      vi.spyOn(window, "getComputedStyle").mockImplementation(() => ({ fontSize: "32px" }) as CSSStyleDeclaration),
+    ];
+    return () => spies.forEach((s) => s.mockRestore());
+  }
+  const heading = () => screen.getByShadowTestId("cover-page").querySelector("h1")!;
+
+  it("shrinks the title until the authors and the rest stay on the page", () => {
+    // 400px of the rest, and ten lines of title: 720px at 32px, too tall.
+    const restore = layout((px) => 400 + px * 10);
+    try {
+      render(<CoverThumb cover={cover({ html: "<h1>Título comprido</h1><p>Ana Silva</p>" })} width={120} />);
+      // 400 + 19.2 × 10 = 592 fits; 22.4px (624) did not.
+      expect(heading().style.fontSize).toBe("19.2px");
+    } finally {
+      restore();
+    }
+  });
+
+  it("leaves a cover that fits as it is, and shrinks no further than its least", () => {
+    const restore = layout(() => 500);
+    try {
+      render(<CoverThumb cover={cover({ html: "<h1>Curto</h1>" })} width={120} />);
+      expect(heading().style.fontSize).toBe("");
+    } finally {
+      restore();
+    }
+    // Still too tall at half the size: it stops there.
+    const restore2 = layout((px) => 600 + px * 20);
+    try {
+      render(<CoverThumb cover={cover({ note_id: "n2", html: "<h1>Sem fim</h1>" })} width={120} />);
+      const all = screen.getAllByShadowTestId("cover-page");
+      expect(all[all.length - 1].querySelector("h1")!.style.fontSize).toBe(`${32 * FIT_MIN}px`);
+    } finally {
+      restore2();
+    }
+  });
+
+  it("keeps the title's size when what spills over is something else", () => {
+    const restore = layout(() => 700);
+    try {
+      render(<CoverThumb cover={cover({ html: "<h1>Título</h1><p>muitas linhas</p>" })} width={120} />);
+      expect(heading().style.fontSize).toBe("");
+    } finally {
+      restore();
+    }
+  });
+
+  it("keeps the first block's margin inside the page", () => {
+    // Without it the document is pushed 15px down, its bottom passes the
+    // page's, and every cover reads as spilling over.
+    expect(COVER_CSS).toMatch(/\.qn-cover-page \.qd-doc[^}]*display: flow-root/);
   });
 });
 
