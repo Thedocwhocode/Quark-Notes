@@ -234,7 +234,7 @@ teste que falha sem ela.
 **Ajustes**
 
 - O [plano de maturidade](docs/PLANO-DE-MATURIDADE.md) ganhou a fase 14, para uma versão em nuvem: um arquivo enviado não pode tomar o controle do servidor, alcançar o banco, os segredos ou a rede interna, modificar a plataforma nem servir para tirar dados de lá.
-- A base é que o servidor nunca abre os arquivos: eles chegam cifrados, e um arquivo com armadilha só faz mal a quem o abre. Por isso a fase junta cotas por conta, um contêiner sem privilégios e sem saída para a internet, testes que tentam ler arquivos de outra conta e, no aparelho de quem recebe, a leitura do PDF num processo separado, a cópia limpa e um antivírus local opcional.
+- A base é que o servidor nunca abre os arquivos: eles chegam cifrados. O risco fica no aparelho de quem abre, onde um arquivo com armadilha que tome o aparelho age com as chaves e as permissões daquela conta, inclusive em notas compartilhadas em que ela é editora; a cifra não impede isso. Por isso a fase junta cotas por conta, um contêiner sem privilégios e sem saída para a internet, testes que tentam ler arquivos de outra conta e, no aparelho de quem recebe, a leitura do PDF num processo separado e isolado, a cópia limpa e um antivírus local opcional.
 - Só documentação: nenhum código do app mudou nesta versão.
 
 ### v0.9.9: ler o artigo com o seu próprio GROBID (fase 9, parte H)

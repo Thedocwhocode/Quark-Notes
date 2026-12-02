@@ -926,8 +926,14 @@ de existir uma versão em nuvem para o público.
 As notas e os anexos chegam ao servidor cifrados ponta a ponta, com chaves que ele não
 tem. Por isso a defesa principal é uma regra: **o servidor nunca interpreta o conteúdo
 de um arquivo**. Não descompacta, não lê como PDF, não gera prévia, não procura vírus,
-não executa. Um arquivo malicioso só faz mal a quem o interpreta, e no servidor
-ninguém interpreta.
+não executa. Um arquivo malicioso só age onde é interpretado, e no servidor ninguém
+interpreta.
+
+Isso não quer dizer que ele só atinja quem o abre. Onde ele é aberto, no aparelho, um
+arquivo que tome o controle do aparelho age com as chaves e as permissões daquela
+conta, inclusive escrevendo em notas compartilhadas em que ela é editora. A cifra
+impede o servidor de ler o arquivo, não esse efeito; as cotas e o leitor de PDF
+isolado (itens 2 e 8) reduzem o risco, sem eliminá-lo.
 
 O preço é que o servidor também não consegue examinar o arquivo. A verificação contra
 malware, então, acontece onde o arquivo é decifrado: no aparelho de quem o recebe.
@@ -943,6 +949,7 @@ malware, então, acontece onde o arquivo é decifrado: no aparelho de quem o rec
 | A integridade dos arquivos | trocar, cortar ou reordenar pedaços, voltar um arquivo a uma versão antiga ou apagá-lo | item 6 |
 | Os dados guardados | copiar o banco ou baixar tudo com um aparelho roubado | itens 6 e 7 |
 | Quem recebe o arquivo | um PDF com armadilha, compartilhado por alguém ou por uma conta invadida | item 8 |
+| As notas de outras pessoas | um aparelho tomado por um arquivo escreve, com o papel de editor daquela conta, nas notas compartilhadas com ela | itens 5, 8 e 10 |
 
 ### O que já existe (v0.9.9)
 
@@ -993,10 +1000,13 @@ malware, então, acontece onde o arquivo é decifrado: no aparelho de quem o rec
    - contêiner com usuário sem privilégio, sistema de arquivos só de leitura, imagem
      sem shell, todas as *capabilities* retiradas, `no-new-privileges`, perfil
      seccomp padrão e limites de memória, CPU e processos;
-   - saída de rede bloqueada, menos para o Postgres: um servidor invadido não alcança
-     a internet, a rede interna nem o endereço de metadados da nuvem
-     (`169.254.169.254`), o que corta tanto a extração quanto o ataque a outros
-     serviços (SSRF);
+   - saída de rede bloqueada, menos para o Postgres: um servidor invadido não abre
+     conexões para a internet, a rede interna nem o endereço de metadados da nuvem
+     (`169.254.169.254`), o que corta o ataque a outros serviços (SSRF) e a saída por
+     um canal novo. Não corta a saída pela conexão que os clientes já abriram com o
+     Sync: por ela, um processo invadido pode devolver o que o seu papel no Postgres
+     lê. O que ele lê é texto cifrado e metadados, e essa via é limitada pelos itens 6
+     (cifra e enchimento), 7 (limite de download) e 10 (alertas);
    - Postgres só na rede interna, com um papel que enxerga apenas as tabelas do Sync:
      sem superusuário, sem `CREATE EXTENSION`, sem `COPY ... PROGRAM` e sem ler
      arquivos do servidor;
@@ -1008,9 +1018,23 @@ malware, então, acontece onde o arquivo é decifrado: no aparelho de quem o rec
    conta, e todos devem falhar.
 6. **Integridade e dados roubados.** A cifra dos pedaços já impede trocar, mover,
    cortar ou adulterar um pedaço sem ser notado. Falta perceber um arquivo inteiro
-   trocado por uma versão antiga e válida, ou apagado: um manifesto assinado com a
-   chave da época, conferido no aparelho, entra junto com a auditoria da fase 10. Quem rouba o banco leva só texto
-   cifrado; para que esse roubo não seja aberto anos depois por um computador
+   trocado por uma versão antiga e válida, ou apagado. Um manifesto assinado sozinho
+   não basta: ele prova quem o assinou, não que é o mais recente, e o servidor pode
+   devolver um arquivo antigo junto com o manifesto antigo que o acompanhava, ou
+   omitir um arquivo e a sua linha. Por isso, junto com a auditoria da fase 10:
+   - o manifesto da conta lista cada item (nota e anexo) com a sua versão e o hash do
+     seu conteúdo cifrado, e leva um contador que só cresce, assinado com a chave da
+     época por um aparelho da conta;
+   - cada aparelho guarda, no cofre, o contador e o hash do último manifesto que
+     aceitou, e recusa um manifesto com contador menor, ou com o mesmo contador e
+     outro hash, avisando a pessoa em vez de sincronizar;
+   - o aparelho compara o que recebe com a lista do manifesto: um item listado que o
+     servidor não entrega, ou entrega numa versão anterior, é dado como retido e
+     avisado, nunca tomado como apagado;
+   - um aparelho novo recebe o contador atual de um aparelho já confiável no mesmo
+     passo em que recebe as chaves (fase 10), e não do servidor.
+
+   Quem rouba o banco leva só texto cifrado; para que esse roubo não seja aberto anos depois por um computador
    quântico ("guardar agora, decifrar depois"), vale a migração dos envelopes para
    X25519 com ML-KEM-1024 da fase 10, pela [declaração 1 do CIRG](https://cirg.org/statements/1/).
    O que o banco ainda revela (tamanhos e horários) diminui com o último pedaço
@@ -1022,6 +1046,15 @@ malware, então, acontece onde o arquivo é decifrado: no aparelho de quem o rec
 8. **A sala de inspeção, no aparelho.**
    - O PDF é lido num processo separado do app, com tempo e memória limitados, como
      já acontece com o modelo local: uma falha no leitor derruba só esse processo.
+   - Esse processo é isolado em cada sistema: sem rede, sem acesso aos arquivos da
+     pessoa nem ao cofre, e recebendo só os bytes daquele PDF pelo canal com o app, de
+     que devolve só o texto e os campos pedidos. O mecanismo fica em aberto (no Linux,
+     namespaces, Landlock e seccomp; no macOS, a App Sandbox; no Windows, um
+     AppContainer ou um token restrito), mas o nível é esse.
+   - Enquanto um sistema não tiver esse isolamento, nele um PDF que veio de outra
+     pessoa não é lido pelo app: fica guardado e pode ser salvo com aviso, mas não tem
+     texto extraído, ficha nem resumo. Os PDFs que a própria pessoa anexou seguem como
+     hoje.
    - "Salvar cópia" de um arquivo que veio de outra pessoa oferece, por padrão, a
      cópia limpa (sem scripts, ações de abertura, formulários nem anexos embutidos),
      com o arquivo original como opção avisada.
@@ -1031,8 +1064,12 @@ malware, então, acontece onde o arquivo é decifrado: no aparelho de quem o rec
    - Arquivos compartilhados por outra pessoa mostram quem os mandou e nunca abrem
      sozinhos.
    - Verificação opcional com o antivírus que já está no computador (ClamAV pelo
-     `clamd` local, ou o Microsoft Defender no Windows) antes de salvar a cópia. O
-     arquivo não sai do aparelho, e a ligação é escrita por nós, sem dependência nova.
+     `clamd` local, ou o Microsoft Defender no Windows) antes de salvar a cópia, com a
+     ligação escrita por nós, sem dependência nova. Pelo ClamAV, o arquivo não sai do
+     aparelho. Pelo Defender, pode sair: conforme o envio de amostras e a proteção na
+     nuvem estiverem ligados, o Defender manda o arquivo à Microsoft para análise.
+     Por isso o app lê essa configuração antes; se o Defender puder enviar amostras,
+     diz isso com essas palavras e só verifica com o sim da pessoa, a cada vez.
 9. **Se a nuvem um dia processar arquivos** (um GROBID hospedado, uma prévia, a IA na
    nuvem): cada arquivo é lido numa caixa de areia descartável (gVisor ou uma microVM
    Firecracker), sem rede, sem segredos, sem privilégio e com tempo máximo, uma caixa
@@ -1054,7 +1091,7 @@ malware, então, acontece onde o arquivo é decifrado: no aparelho de quem o rec
 3. Fuzzing do leitor do protocolo (depois da aprovação do `cargo-fuzz`).
 4. Endurecimento do deploy (imagem, contêiner, rede e papel do Postgres), junto com o
    Dokploy.
-5. A sala de inspeção no aparelho: leitura em processo separado, cópia limpa, nome
+5. A sala de inspeção no aparelho: leitura em processo separado e isolado, cópia limpa, nome
    limpo e a marca de quem mandou.
 6. Antivírus local opcional.
 7. Alertas, roteiro de incidente e backup imutável.
@@ -1063,7 +1100,9 @@ malware, então, acontece onde o arquivo é decifrado: no aparelho de quem o rec
 **Pronto quando:** uma bateria de arquivos e quadros hostis (bombas de descompressão,
 PDF com script e ações de abertura, arquivo poliglota, tamanho declarado gigante,
 identificadores forjados, envio além da cota) roda contra o servidor e o app, e o
-servidor continua de pé, não grava além da cota e nunca toca o conteúdo; a inspeção
+servidor continua de pé, não grava além da cota e nunca toca o conteúdo; o processo
+que lê PDFs, em cada sistema em que lê PDFs de outras pessoas, comprovadamente não
+abre conexão de rede nem lê um arquivo além do que recebeu; a inspeção
 do contêiner mostra usuário sem privilégio, disco só de leitura, nenhuma capability e
 nenhuma saída de rede além do Postgres; e a lista de verificação de upload de
 arquivos da OWASP está conferida item a item.
@@ -1079,8 +1118,9 @@ leitura do PDF em processo separado, nos três sistemas operacionais.
 - **Falso positivo do antivírus:** um artigo legítimo marcado como suspeito. A pessoa
   vê o aviso e decide; o app não apaga nada sozinho.
 - **Caixa de areia em três sistemas:** isolar um processo é diferente no Linux, no
-  macOS e no Windows. Começa com limites de tempo e memória, que valem nos três, e o
-  isolamento mais forte entra sistema por sistema.
+  macOS e no Windows, e limites de tempo e memória não impedem um leitor tomado de agir
+  com as permissões da pessoa. Por isso o isolamento entra sistema por sistema, e até
+  ele chegar a um sistema, ali o app não lê PDFs que vieram de outras pessoas.
 - **Dependências novas:** `cargo-fuzz` e qualquer biblioteca de isolamento entram só
   com aprovação e licença conferida.
 
