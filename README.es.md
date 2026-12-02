@@ -231,6 +231,19 @@ Un registro breve de lo que se corrigió o ajustó después de cada versión, pa
 quien necesita saber qué cambió sin leer los pull requests. Cada corrección tiene una
 prueba que falla sin ella.
 
+### v0.9.6: los PDF en tus otros dispositivos (fase 9, parte E)
+
+**Ajustes**
+
+- Un PDF adjunto a una nota ahora aparece en los otros dispositivos de tu cuenta, entero y comprobado, y quitarlo en un dispositivo lo quita en los demás. Los PDF guardados antes de esta versión también viajan.
+- El servidor nunca ve el contenido del archivo ni su huella: cada PDF viaja en trozos cifrados, con un nombre aleatorio, y la huella usa una clave que solo tienen tus dispositivos, así que nadie puede comparar tu archivo con una copia conocida por ella. El servidor sí ve cuántos trozos son, el tamaño de cada uno y cuándo suben; un PDF de tamaño muy particular podría reconocerse por eso.
+- Un archivo que llega distinto de como salió se descarta y ves un aviso; el mismo PDF guardado en los dos dispositivos no se descarga otra vez.
+- Los PDF de una nota compartida todavía no llegan a quienes la recibieron.
+
+**Bugs**
+
+- El servidor podía cortar la conexión siempre en el mismo punto cuando un dispositivo tenía que recibir muchas actualizaciones grandes de una vez: todo iba en un solo mensaje, mayor que el límite. Ahora va en varios mensajes que caben en el límite.
+
 ### v0.9.5: DOI del texto y límite de memoria del lector de PDF (fase 9, parte D)
 
 **Bugs**

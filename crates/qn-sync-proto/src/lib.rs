@@ -15,7 +15,7 @@ mod msg;
 
 pub use bytes::Fixed;
 pub use ids::{
-    AccountId, DocId, MANIFEST_SALT, Salt, UpdateId, account_id, auth_transcript,
+    AccountId, DocId, MANIFEST_SALT, Salt, UpdateId, account_id, asset_salt, auth_transcript,
     device_cert_bytes, device_revoke_bytes, doc_id, doc_salt,
 };
 pub use msg::{Auth, ClientMsg, DeviceInfo, ErrorCode, Item, ItemKind, Role, ServerMsg, Sub};
@@ -28,6 +28,10 @@ pub const PROTOCOL_VERSION: u16 = 2;
 pub const MAX_FRAME: usize = 16 * 1024 * 1024;
 /// Largest single update a client may push.
 pub const MAX_UPDATE: usize = 8 * 1024 * 1024;
+/// Largest base (a sealed snapshot that replaces a document's edits). It
+/// leaves room in a frame for the message around it, so a base the server
+/// takes is one it can also hand out.
+pub const MAX_BASE: usize = MAX_FRAME - 64 * 1024;
 /// Largest share envelope or vault header.
 pub const MAX_SMALL_BLOB: usize = 64 * 1024;
 

@@ -231,6 +231,19 @@ A short record of what was fixed or adjusted after each version, for
 anyone who needs to know what changed without reading the pull requests. Every fix has a
 test that fails without it.
 
+### v0.9.6: PDFs on your other devices (phase 9, part E)
+
+**Adjustments**
+
+- A PDF attached to a note now shows up on your account's other devices, whole and checked, and removing it on one device removes it on the others. PDFs kept before this version go too.
+- The server never sees the file's contents or its fingerprint: each PDF travels as encrypted pieces under a random name, and the fingerprint uses a key only your devices have, so no one can match your file against a known copy by it. The server still sees how many pieces there are, the size of each and when they go up; a PDF of a very distinctive size could be recognised that way.
+- A file that arrives different from how it left is thrown away and you see a warning; the same PDF kept on both devices is not downloaded again.
+- The PDFs on a shared note do not reach the people it was shared with yet.
+
+**Bugs**
+
+- The server could drop the connection at the same point every time a device had many large updates to catch up on: they all went in one message, larger than the limit. They now go in several messages that fit.
+
 ### v0.9.5: DOI from the text and the PDF reader's memory limit (phase 9, part D)
 
 **Bugs**

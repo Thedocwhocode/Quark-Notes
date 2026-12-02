@@ -363,6 +363,8 @@ export interface SyncChanges {
   errors: string[];
   /** This account's devices, when the server just listed them. */
   devices?: DeviceView[] | null;
+  /** Notes whose attached files changed (one came, or was removed). */
+  attachments: string[];
 }
 
 export type Role = "editor" | "reader";

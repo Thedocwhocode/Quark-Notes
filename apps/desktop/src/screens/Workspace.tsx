@@ -199,6 +199,14 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
             for (const id of e.notes) n[id] = (n[id] ?? 0) + 1;
             return n;
           });
+        // A file that came from another device, or was removed there: the
+        // note's list of attachments is read again.
+        if (e.attachments.length > 0)
+          setAttached((m) => {
+            const n = { ...m };
+            for (const id of e.attachments) n[id] = (n[id] ?? 0) + 1;
+            return n;
+          });
         if (e.errors.length > 0)
           setError(
             i18n.t("workspace:sync_unreadable", { detail: e.errors[0] }),

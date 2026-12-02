@@ -15,10 +15,11 @@
 //! details.
 
 use qn_cite::{DoiSource, normalize_doi};
-use qn_crypto::{AssetKey, WrappedAssetKey, file_fingerprint};
+use qn_crypto::{ASSET_CHUNK, AssetKey, NONCE_LEN, TAG_LEN, WrappedAssetKey, file_fingerprint};
 use qn_store::{AttachmentRow, NoteKind};
 use serde::Serialize;
 
+use crate::manifest::ManifestAttachment;
 use crate::{CoreError, LeftNote, NoteSummary, Result, Workspace, new_id, now_ms};
 
 /// The largest file kept as an attachment.
@@ -26,6 +27,22 @@ pub const MAX_ATTACHMENT_BYTES: usize = 100 * 1024 * 1024;
 
 /// The longest file name kept (in characters).
 const MAX_NAME: usize = 200;
+
+/// The most pieces a file the vault takes is sealed in.
+pub(crate) const MAX_PIECES: u32 = (MAX_ATTACHMENT_BYTES / ASSET_CHUNK) as u32 + 1;
+
+/// The largest sealed piece: a full piece of the file, its nonce and tag.
+pub(crate) const MAX_SEALED_PIECE: usize = ASSET_CHUNK + NONCE_LEN + TAG_LEN;
+
+/// How many pieces a file of `size` bytes is sealed in (an empty file is
+/// one empty piece).
+pub(crate) fn piece_count(size: u64) -> u32 {
+    if size == 0 {
+        1
+    } else {
+        u32::try_from(size.div_ceil(ASSET_CHUNK as u64)).unwrap_or(u32::MAX)
+    }
+}
 
 /// Why a file was refused before anything was kept.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -230,12 +247,127 @@ impl Workspace {
         Ok((row.into(), bytes))
     }
 
-    /// Erases an attachment for good.
+    /// Erases an attachment for good, here and (through the manifest) on
+    /// the account's other devices. The manifest goes first, as for a
+    /// note: if it cannot be written the file is still here and the
+    /// removal can be tried again. If the file then cannot be erased here,
+    /// the manifest takes it back, so the other devices do not erase a
+    /// file this one still keeps.
     pub fn remove_attachment(&mut self, id: &str) -> Result<()> {
         let row = self.store.attachment(id)?;
         self.ensure_writable(&row.note_id)?;
-        self.store.delete_attachment(id)?;
+        let entry = self.manifest_attachment(&row)?;
+        self.write_manifest(|_, m| m.remove_attachment(id))?;
+        if let Err(e) = self.store.delete_attachment(id) {
+            // If putting the entry back fails too, that error goes up
+            // instead; the state still converges, because the next
+            // projection of the manifest erases a local file it does not
+            // list (`project_attachments`), here as on the other devices.
+            self.write_manifest(|_, m| m.put_attachment(&entry))?;
+            return Err(e.into());
+        }
         Ok(())
+    }
+
+    /// What the manifest says of a kept file, for the account's other
+    /// devices: its wrapped key and a fingerprint that takes a key, never
+    /// the plain SHA-256.
+    pub(crate) fn manifest_attachment(&self, row: &AttachmentRow) -> Result<ManifestAttachment> {
+        let key = String::from_utf8(row.key.clone()).map_err(|_| AttachmentError::Damaged)?;
+        Ok(ManifestAttachment {
+            id: row.id.clone(),
+            note: row.note_id.clone(),
+            name: row.name.clone(),
+            mime: row.mime.clone(),
+            size: row.size,
+            doi: row.doi.clone(),
+            key,
+            fingerprint: self.mk.asset_index().fingerprint(&row.sha256),
+            pieces: piece_count(row.size),
+            created: row.created_at,
+        })
+    }
+
+    /// Keeps a file whose sealed pieces came from another device, once all
+    /// of them are here and its note is. Returns the note when the file
+    /// was kept.
+    ///
+    /// The file is opened and checked before it is kept: its key must be
+    /// the one wrapped for this file, the pieces must open in their places
+    /// (each one names the file, its place and how many pieces there are),
+    /// and the file must have the size and the keyed fingerprint the
+    /// manifest gives, and be a PDF. A file that fails is dropped and
+    /// reported as [`AttachmentError::Damaged`]. The same file kept here
+    /// already (under another id) is not kept twice.
+    pub(crate) fn finish_attachment(
+        &mut self,
+        entry: &ManifestAttachment,
+    ) -> Result<Option<String>> {
+        if self.store.attachment(&entry.id).is_ok() {
+            self.store.drop_inbox(&entry.id)?;
+            return Ok(None);
+        }
+        // Counted first: the pieces are read only once they are all here.
+        if self.store.inbox_count(&entry.id)? < entry.pieces
+            || self.store.note(&entry.note).is_err()
+        {
+            return Ok(None);
+        }
+        let pieces = self.store.inbox_pieces(&entry.id)?;
+        let damaged = |ws: &Self| -> Result<Option<String>> {
+            ws.store.drop_inbox(&entry.id)?;
+            Err(AttachmentError::Damaged.into())
+        };
+        let in_place = pieces
+            .iter()
+            .enumerate()
+            .all(|(i, (seq, total, _))| *seq as usize == i && *total == entry.pieces);
+        if !in_place || pieces.len() != entry.pieces as usize {
+            return damaged(self);
+        }
+        let Ok(wrapped) = serde_json::from_str::<WrappedAssetKey>(&entry.key) else {
+            return damaged(self);
+        };
+        if wrapped.asset_id != entry.id {
+            return damaged(self);
+        }
+        let Ok(key) = wrapped.unwrap(&self.mk) else {
+            return damaged(self);
+        };
+        let sealed: Vec<Vec<u8>> = pieces.into_iter().map(|(_, _, p)| p).collect();
+        let Ok(bytes) = key.open_file(&entry.id, &sealed) else {
+            return damaged(self);
+        };
+        let sha256 = file_fingerprint(&bytes);
+        if bytes.len() as u64 != entry.size
+            || self.mk.asset_index().fingerprint(&sha256) != entry.fingerprint
+            || check_pdf(&bytes).is_err()
+        {
+            return damaged(self);
+        }
+        if self.store.attachment_by_sha256(&sha256)?.is_some() {
+            // Not kept twice. Its pieces are fetched again from the start
+            // if the copy kept here goes away while this one stays listed.
+            // The cursor goes back first: if that fails, the pieces stay in
+            // the inbox and the next session tries again.
+            let (doc, _) = self.asset_doc(&entry.id);
+            self.store.reset_cursor(&doc.0)?;
+            self.store.drop_inbox(&entry.id)?;
+            return Ok(None);
+        }
+        let row = AttachmentRow {
+            id: entry.id.clone(),
+            note_id: entry.note.clone(),
+            name: clean_name(&entry.name),
+            mime: "application/pdf".into(),
+            size: entry.size,
+            sha256,
+            doi: entry.doi.as_deref().and_then(normalize_doi),
+            key: entry.key.as_bytes().to_vec(),
+            created_at: entry.created,
+        };
+        self.store.put_received_attachment(&row, &sealed)?;
+        Ok(Some(entry.note.clone()))
     }
 
     /// What the vault already keeps for this file (`doi` = `None`) or for
@@ -278,6 +410,16 @@ impl Workspace {
             created_at: now_ms(),
         };
         self.store.put_attachment(&row, &pieces)?;
+        // The account's other devices learn of it through the manifest. If
+        // that cannot be written, the file is not kept either, so it is
+        // never here without being listed there.
+        let listed = self
+            .manifest_attachment(&row)
+            .and_then(|entry| self.write_manifest(|_, m| m.put_attachment(&entry)));
+        if let Err(e) = listed {
+            let _ = self.store.delete_attachment(&row.id);
+            return Err(e);
+        }
         Ok(row.into())
     }
 }
@@ -768,6 +910,30 @@ mod tests {
     }
 
     #[test]
+    fn a_file_that_cannot_be_erased_here_stays_on_the_list_for_the_other_devices() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = ws(d.path());
+        let (note, att, _) = kept(w.add_pdf(None, "a.pdf", &pdf("", None, "a")).unwrap());
+        w.store()
+            .run_sql_for_tests(
+                "CREATE TEMP TRIGGER fail_erase BEFORE DELETE ON attachments \
+                 BEGIN SELECT RAISE(ABORT, 'falha de teste'); END;",
+            )
+            .unwrap();
+        assert!(w.remove_attachment(&att.id).is_err());
+        assert_eq!(count(&w, &note.id), 1);
+        assert!(w.manifest.attachment(&att.id).is_some());
+
+        // Once the file can be erased, removing it works as usual.
+        w.store()
+            .run_sql_for_tests("DROP TRIGGER fail_erase")
+            .unwrap();
+        w.remove_attachment(&att.id).unwrap();
+        assert_eq!(count(&w, &note.id), 0);
+        assert!(w.manifest.attachment(&att.id).is_none());
+    }
+
+    #[test]
     fn removing_an_attachment_or_erasing_its_note_drops_the_file() {
         let d = tempfile::tempdir().unwrap();
         let mut w = ws(d.path());
@@ -809,5 +975,438 @@ mod tests {
         // A name that would show as "...fdp.exe" loses the mark that turns it.
         assert_eq!(clean_name("leia\u{202E}fdp.exe"), "leiafdp.exe");
         assert_eq!(clean_name("a\u{2067}b\u{2069}\u{200F}.pdf"), "ab.pdf");
+    }
+
+    // ------------------------------------------------------------- sync
+
+    use crate::SyncSession;
+    use qn_sync_proto::{ClientMsg, Fixed, Item, ItemKind, ServerMsg, asset_salt, doc_id};
+    use serde_bytes::ByteBuf;
+
+    /// A PDF big enough for `pieces` sealed pieces.
+    fn big_pdf(title: &str, pieces: usize) -> Vec<u8> {
+        let bytes = pdf(title, None, &"x".repeat((pieces - 1) * ASSET_CHUNK + 10));
+        assert_eq!(piece_count(bytes.len() as u64) as usize, pieces);
+        bytes
+    }
+
+    fn sha_of(w: &Workspace, id: &str) -> String {
+        w.store.attachment(id).unwrap().sha256
+    }
+
+    /// The pieces this poll sends for one file, as `(update id, blob)`.
+    fn pushes(out: &[ClientMsg], doc: qn_sync_proto::DocId) -> Vec<([u8; 16], Vec<u8>)> {
+        out.iter()
+            .filter_map(|m| match m {
+                ClientMsg::Push {
+                    doc: d,
+                    update,
+                    data,
+                    kind: ItemKind::Data,
+                } if *d == doc => Some((update.0, data.to_vec())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn contains(hay: &[u8], needle: &[u8]) -> bool {
+        hay.windows(needle.len()).any(|w| w == needle)
+    }
+
+    #[test]
+    fn a_kept_file_is_listed_for_the_other_devices_without_its_plain_hash() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = ws(d.path());
+        let (note, att, _) = kept(w.add_pdf(None, "a.pdf", &big_pdf("Listed", 3)).unwrap());
+        let sha = sha_of(&w, &att.id);
+        let entry = w.manifest.attachment(&att.id).unwrap();
+        assert_eq!(entry.note, note.id);
+        assert_eq!(entry.pieces, 3);
+        assert_eq!(entry.size, att.size);
+        assert_ne!(entry.fingerprint, sha);
+        assert_eq!(entry.fingerprint, w.mk.asset_index().fingerprint(&sha));
+        let wrapped: WrappedAssetKey = serde_json::from_str(&entry.key).unwrap();
+        assert_eq!(wrapped.asset_id, att.id);
+        // Not even the sealed manifest holds the plain hash.
+        for u in w.store.unsynced_manifest(10_000).unwrap() {
+            assert!(!contains(&u.data, sha.as_bytes()));
+        }
+
+        // Removing the file removes it from the list too.
+        w.remove_attachment(&att.id).unwrap();
+        assert!(w.manifest.attachment(&att.id).is_none());
+
+        // Erasing a note takes its files off the list with it.
+        let (note, att, _) = kept(w.add_pdf(None, "b.pdf", &pdf("Erased", None, "b")).unwrap());
+        assert!(w.manifest.attachment(&att.id).is_some());
+        w.trash_note(&note.id).unwrap();
+        w.purge_note(&note.id).unwrap();
+        assert!(w.manifest.attachment(&att.id).is_none());
+    }
+
+    #[test]
+    fn files_kept_before_they_travelled_are_listed_once_on_open() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = ws(d.path());
+        let (_, att, _) = kept(w.add_pdf(None, "a.pdf", &pdf("Old", None, "a")).unwrap());
+        // As a vault from before: the file is here, the list knows nothing.
+        w.write_manifest(|_, m| m.remove_attachment(&att.id))
+            .unwrap();
+        w.store.delete_meta("attachments_backfilled").unwrap();
+        drop(w);
+        let w = Workspace::unlock(d.path(), PASSWORD).unwrap();
+        assert!(w.manifest.attachment(&att.id).is_some());
+        assert_eq!(w.attachment_file(&att.id).unwrap().0.id, att.id);
+    }
+
+    #[test]
+    fn pieces_go_up_a_few_at_a_time_under_keyed_names() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = ws(d.path());
+        let (_, att, _) = kept(w.add_pdf(None, "a.pdf", &big_pdf("Six", 6)).unwrap());
+        let sha = sha_of(&w, &att.id);
+        let raw_sha: Vec<u8> = (0..32)
+            .map(|i| u8::from_str_radix(&sha[2 * i..2 * i + 2], 16).unwrap())
+            .collect();
+        let doc = doc_id(&w.account(), &asset_salt(&att.id));
+        let mut s = SyncSession::ready_for_tests();
+        let out = w.sync_poll(&mut s).unwrap();
+        assert!(out.iter().any(|m| matches!(m, ClientMsg::Subscribe { docs }
+            if docs.iter().any(|d| d.doc == doc && d.salt == Some(asset_salt(&att.id))))));
+        let first = pushes(&out, doc);
+        assert_eq!(first.len(), 4, "only a few pieces at once");
+        let index = w.mk.asset_index();
+        for (i, (id, blob)) in first.iter().enumerate() {
+            assert_eq!(*id, index.piece_id(&att.id, i as u32));
+            let (place, total, _) = qn_crypto::split_piece(blob).unwrap();
+            assert_eq!((place, total), (i as u32, 6));
+            assert!(!contains(blob, sha.as_bytes()) && !contains(blob, &raw_sha));
+        }
+        // A second poll sends nothing more while those are on their way.
+        assert!(pushes(&w.sync_poll(&mut s).unwrap(), doc).is_empty());
+
+        // Each answer frees a slot for the next piece, until all are up.
+        let mut sent = first.len();
+        let mut queue: Vec<[u8; 16]> = first.iter().map(|(id, _)| *id).collect();
+        let mut seq = 0;
+        while let Some(id) = queue.pop() {
+            seq += 1;
+            let out = w
+                .sync_handle(
+                    &mut s,
+                    ServerMsg::Ack {
+                        doc,
+                        update: Fixed(id),
+                        seq,
+                        duplicate: false,
+                    },
+                )
+                .unwrap();
+            for (id, _) in pushes(&out, doc) {
+                sent += 1;
+                queue.push(id);
+            }
+        }
+        assert_eq!(sent, 6);
+        assert!(w.store.unpushed_pieces(100).unwrap().is_empty());
+        // What this device sent is not fetched back on the next connection.
+        assert_eq!(w.store.cursor(&doc.0).unwrap(), 6);
+
+        // A new connection does not follow a file that is all up.
+        let s = {
+            let mut s = SyncSession::ready_for_tests();
+            w.sync_poll(&mut s).unwrap();
+            s
+        };
+        assert!(!s.followed_for_tests().contains(&doc));
+    }
+
+    /// Takes the file off this device as if it had never come, keeping it
+    /// in the manifest, and returns its sealed pieces as the server would
+    /// send them.
+    fn send_back(w: &mut Workspace, id: &str) -> Vec<Item> {
+        let pieces = w.store.attachment_pieces(id).unwrap();
+        let total = pieces.len() as u32;
+        w.store.delete_attachment(id).unwrap();
+        pieces
+            .iter()
+            .enumerate()
+            .map(|(i, p)| Item {
+                seq: i as u64 + 1,
+                data: ByteBuf::from(qn_crypto::piece_blob(i as u32, total, p)),
+                kind: ItemKind::Data,
+            })
+            .collect()
+    }
+
+    fn follow(w: &mut Workspace, id: &str) -> (SyncSession, qn_sync_proto::DocId) {
+        let doc = doc_id(&w.account(), &asset_salt(id));
+        let mut s = SyncSession::ready_for_tests();
+        w.sync_poll(&mut s).unwrap();
+        assert!(s.followed_for_tests().contains(&doc));
+        (s, doc)
+    }
+
+    fn deliver(
+        w: &mut Workspace,
+        s: &mut SyncSession,
+        doc: qn_sync_proto::DocId,
+        items: Vec<Item>,
+    ) {
+        w.sync_handle(
+            s,
+            ServerMsg::Updates {
+                doc,
+                items,
+                live: false,
+            },
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn a_file_that_comes_in_pieces_is_kept_once_all_are_here() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = ws(d.path());
+        let bytes = big_pdf("Arrives", 3);
+        let (note, att, _) = kept(w.add_pdf(None, "a.pdf", &bytes).unwrap());
+        let mut items = send_back(&mut w, &att.id);
+        let (mut s, doc) = follow(&mut w, &att.id);
+        let last = items.pop().unwrap();
+        deliver(&mut w, &mut s, doc, items);
+        assert!(
+            w.store.attachment(&att.id).is_err(),
+            "waits for every piece"
+        );
+        assert!(s.take_changes().attachments.is_empty());
+        deliver(&mut w, &mut s, doc, vec![last]);
+        let changes = s.take_changes();
+        assert!(changes.errors.is_empty(), "{:?}", changes.errors);
+        assert!(changes.attachments.contains(&note.id));
+        let (info, back) = w.attachment_file(&att.id).unwrap();
+        assert_eq!(back, bytes);
+        assert_eq!(info.name, "a.pdf");
+        // Its pieces are on the server already, and the inbox is empty.
+        assert!(w.store.unpushed_pieces(10).unwrap().is_empty());
+        assert!(w.store.inbox_attachments().unwrap().is_empty());
+    }
+
+    #[test]
+    fn pieces_out_of_place_or_from_another_file_are_never_kept() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = ws(d.path());
+        let (_, att, _) = kept(w.add_pdf(None, "a.pdf", &big_pdf("Moved", 2)).unwrap());
+        let mut items = send_back(&mut w, &att.id);
+        // The two pieces swap places.
+        let a = qn_crypto::split_piece(&items[0].data).unwrap().2.to_vec();
+        let b = qn_crypto::split_piece(&items[1].data).unwrap().2.to_vec();
+        items[0].data = ByteBuf::from(qn_crypto::piece_blob(0, 2, &b));
+        items[1].data = ByteBuf::from(qn_crypto::piece_blob(1, 2, &a));
+        let (mut s, doc) = follow(&mut w, &att.id);
+        deliver(&mut w, &mut s, doc, items);
+        let changes = s.take_changes();
+        assert_eq!(changes.errors.len(), 1, "{:?}", changes.errors);
+        assert!(changes.attachments.is_empty());
+        assert!(w.store.attachment(&att.id).is_err());
+        assert!(w.store.inbox_attachments().unwrap().is_empty());
+
+        // A piece claiming another count, or too big, is skipped.
+        let d2 = tempfile::tempdir().unwrap();
+        let mut w = ws(d2.path());
+        let (_, att, _) = kept(w.add_pdf(None, "b.pdf", &pdf("Count", None, "c")).unwrap());
+        let items = send_back(&mut w, &att.id);
+        let sealed = qn_crypto::split_piece(&items[0].data).unwrap().2.to_vec();
+        let (mut s, doc) = follow(&mut w, &att.id);
+        let bad = vec![
+            Item {
+                seq: 1,
+                data: ByteBuf::from(qn_crypto::piece_blob(0, 2, &sealed)),
+                kind: ItemKind::Data,
+            },
+            Item {
+                seq: 2,
+                data: ByteBuf::from(qn_crypto::piece_blob(
+                    0,
+                    1,
+                    &std::iter::repeat_n(0u8, MAX_SEALED_PIECE + 1).collect::<Vec<_>>(),
+                )),
+                kind: ItemKind::Data,
+            },
+        ];
+        deliver(&mut w, &mut s, doc, bad);
+        let errors = s.take_changes().errors;
+        assert_eq!(errors.len(), 2, "{errors:?}");
+        // Each was turned away as a piece, before anything was opened.
+        assert!(
+            errors
+                .iter()
+                .all(|e| e.contains("a piece of an attached file")),
+            "{errors:?}"
+        );
+        assert!(w.store.inbox_attachments().unwrap().is_empty());
+        // The real piece still makes the file.
+        deliver(
+            &mut w,
+            &mut s,
+            doc,
+            vec![Item {
+                seq: 3,
+                data: ByteBuf::from(qn_crypto::piece_blob(0, 1, &sealed)),
+                kind: ItemKind::Data,
+            }],
+        );
+        assert!(w.store.attachment(&att.id).is_ok());
+    }
+
+    #[test]
+    fn a_file_dropped_as_a_twin_comes_again_once_its_twin_is_removed() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = ws(d.path());
+        let bytes = pdf("Twins", None, "t");
+        let (_, first, _) = kept(w.add_pdf(None, "a.pdf", &bytes).unwrap());
+        let items = send_back(&mut w, &first.id);
+        let (mut s, doc) = follow(&mut w, &first.id);
+        // Meanwhile the same file is kept here under another id.
+        let (_, twin, _) = kept(w.add_pdf(None, "b.pdf", &bytes).unwrap());
+        deliver(&mut w, &mut s, doc, items.clone());
+        assert!(s.take_changes().errors.is_empty());
+        assert!(w.store.attachment(&first.id).is_err(), "not kept twice");
+        assert_eq!(w.store.cursor(&doc.0).unwrap(), 0);
+
+        // The twin goes away; the first file is still listed and comes again.
+        w.remove_attachment(&twin.id).unwrap();
+        let (mut s, doc) = follow(&mut w, &first.id);
+        deliver(&mut w, &mut s, doc, items);
+        let changes = s.take_changes();
+        assert!(changes.errors.is_empty(), "{:?}", changes.errors);
+        let (_, back) = w.attachment_file(&first.id).unwrap();
+        assert_eq!(back, bytes);
+    }
+
+    #[test]
+    fn a_twin_whose_cursor_cannot_go_back_stays_in_the_inbox() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = ws(d.path());
+        let bytes = pdf("Twins", None, "t");
+        let (_, first, _) = kept(w.add_pdf(None, "a.pdf", &bytes).unwrap());
+        let items = send_back(&mut w, &first.id);
+        let (mut s, doc) = follow(&mut w, &first.id);
+        kept(w.add_pdf(None, "b.pdf", &bytes).unwrap());
+        // Putting the cursor back fails once every piece is here.
+        w.store
+            .run_sql_for_tests(
+                "CREATE TEMP TRIGGER fail_reset BEFORE DELETE ON sync_cursors \
+                 BEGIN SELECT RAISE(ABORT, 'falha de teste'); END;",
+            )
+            .unwrap();
+        assert!(
+            w.sync_handle(
+                &mut s,
+                ServerMsg::Updates {
+                    doc,
+                    items,
+                    live: false,
+                },
+            )
+            .is_err()
+        );
+        // The pieces are still here, so nothing is lost.
+        assert!(w.store.inbox_attachments().unwrap().contains(&first.id));
+        w.store
+            .run_sql_for_tests("DROP TRIGGER fail_reset")
+            .unwrap();
+
+        // The next session finishes the drop: cursor back, inbox empty.
+        let mut s = SyncSession::ready_for_tests();
+        w.sync_poll(&mut s).unwrap();
+        let changes = s.take_changes();
+        assert!(changes.errors.is_empty(), "{:?}", changes.errors);
+        assert_eq!(w.store.cursor(&doc.0).unwrap(), 0);
+        assert!(w.store.inbox_attachments().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_file_whose_pieces_all_came_is_kept_when_the_next_session_starts() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = ws(d.path());
+        let bytes = big_pdf("Stopped", 2);
+        let (note, att, _) = kept(w.add_pdf(None, "a.pdf", &bytes).unwrap());
+        let items = send_back(&mut w, &att.id);
+        let (mut s, doc) = follow(&mut w, &att.id);
+        // Keeping the file fails after the last piece came in.
+        w.store
+            .run_sql_for_tests(
+                "CREATE TEMP TRIGGER fail_keep BEFORE INSERT ON attachments \
+                 BEGIN SELECT RAISE(ABORT, 'falha de teste'); END;",
+            )
+            .unwrap();
+        assert!(
+            w.sync_handle(
+                &mut s,
+                ServerMsg::Updates {
+                    doc,
+                    items,
+                    live: false,
+                },
+            )
+            .is_err()
+        );
+        assert!(w.store.attachment(&att.id).is_err());
+        assert_eq!(w.store.cursor(&doc.0).unwrap(), 2);
+        w.store.run_sql_for_tests("DROP TRIGGER fail_keep").unwrap();
+
+        // No piece comes again, but the next session keeps the file.
+        let mut s = SyncSession::ready_for_tests();
+        w.sync_poll(&mut s).unwrap();
+        let changes = s.take_changes();
+        assert!(changes.errors.is_empty(), "{:?}", changes.errors);
+        assert!(changes.attachments.contains(&note.id));
+        let (_, back) = w.attachment_file(&att.id).unwrap();
+        assert_eq!(back, bytes);
+        assert!(w.store.inbox_attachments().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_note_erased_on_another_device_is_reported_for_its_files() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = ws(d.path());
+        let (note, _, _) = kept(w.add_pdf(None, "a.pdf", &pdf("Gone", None, "g")).unwrap());
+        w.write_manifest(|_, m| m.remove_note(&note.id)).unwrap();
+        let erased = w.project_manifest().unwrap();
+        assert!(erased.contains(&note.id));
+        assert!(w.store.note(&note.id).is_err());
+    }
+
+    #[test]
+    fn a_file_the_list_drops_is_erased_and_the_same_file_is_not_fetched_twice() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = ws(d.path());
+        let (note, att, _) = kept(
+            w.add_pdf(None, "a.pdf", &pdf("Dropped", None, "a"))
+                .unwrap(),
+        );
+        // Another device removed it.
+        w.write_manifest(|_, m| m.remove_attachment(&att.id))
+            .unwrap();
+        w.store.put_inbox_piece("left-over", 0, 1, b"x").unwrap();
+        let mut errors = Vec::new();
+        let changed = w.project_attachments(&mut errors).unwrap();
+        assert!(errors.is_empty());
+        assert!(changed.contains(&note.id));
+        assert!(w.store.attachment(&att.id).is_err());
+        assert!(w.store.inbox_attachments().unwrap().is_empty());
+
+        // The same file listed under another id, as another device kept it:
+        // this device has it already, so it is not followed.
+        let (_, att, _) = kept(w.add_pdf(None, "b.pdf", &pdf("Twice", None, "b")).unwrap());
+        let mut other = w.manifest.attachment(&att.id).unwrap();
+        other.id = new_id();
+        w.write_manifest(|_, m| m.put_attachment(&other)).unwrap();
+        let mut s = SyncSession::ready_for_tests();
+        w.sync_poll(&mut s).unwrap();
+        assert!(
+            !s.followed_for_tests()
+                .contains(&doc_id(&w.account(), &asset_salt(&other.id)))
+        );
     }
 }

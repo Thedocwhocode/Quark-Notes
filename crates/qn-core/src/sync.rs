@@ -15,11 +15,12 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use qn_crypto::{
     ContentKind, DeviceKey, KeyEpoch, NoteKey, PublicIdentity, RecoveryPhrase, ShareEnvelope,
-    Vault, VaultHeader, WrappedNoteKey, open_share, seal_share, split_update,
+    Vault, VaultHeader, WrappedNoteKey, open_share, piece_blob, seal_share, split_piece,
+    split_update,
 };
 use qn_sync_proto::{
     AccountId, Auth, ClientMsg, DeviceInfo, DocId, ErrorCode, Fixed, Item, ItemKind, MANIFEST_SALT,
-    PROTOCOL_VERSION, Role, ServerMsg, Sub, account_id, doc_id, doc_salt,
+    PROTOCOL_VERSION, Role, ServerMsg, Sub, account_id, asset_salt, doc_id, doc_salt,
 };
 use serde::{Deserialize, Serialize};
 use serde_bytes::ByteBuf;
@@ -30,6 +31,11 @@ use crate::{CoreError, Result, Workspace, now_ms};
 const PUSH_BATCH: u32 = 256;
 /// How many pages of edits one poll looks through at most.
 const MAX_PUSH_PAGES: u32 = 64;
+/// How many pieces of attached files are on their way at once. Each is
+/// up to a mebibyte, so a few keep the line busy without filling it.
+const PIECES_IN_FLIGHT: usize = 4;
+/// How many pieces still to send one poll looks through at most.
+const PIECE_SCAN: u32 = 64;
 
 const SHARE_CODE_PREFIX: &str = "qn1:";
 
@@ -165,6 +171,9 @@ struct ShareMeta {
 enum Target {
     Manifest,
     Note(String),
+    /// An attached file, by its id: one document per file, holding its
+    /// sealed pieces.
+    Attachment(String),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -187,6 +196,8 @@ pub struct SyncChanges {
     pub errors: Vec<String>,
     /// This account's devices, when the server just listed them.
     pub devices: Option<Vec<DeviceView>>,
+    /// Notes whose attached files changed (one came, or was removed).
+    pub attachments: BTreeSet<String>,
 }
 
 impl SyncChanges {
@@ -196,6 +207,7 @@ impl SyncChanges {
             && !self.shares
             && self.errors.is_empty()
             && self.devices.is_none()
+            && self.attachments.is_empty()
     }
 }
 
@@ -204,9 +216,15 @@ pub struct SyncSession {
     phase: Phase,
     targets: HashMap<DocId, Target>,
     in_flight: HashSet<[u8; 16]>,
+    /// Pieces of attached files on their way, by update id.
+    pieces: HashMap<[u8; 16], (String, u32)>,
     /// Documents waiting for a key this device does not have yet. They are
     /// followed again once a key arrives (manifest or key epoch).
     parked: HashSet<DocId>,
+    /// Whether the files whose pieces were all here when the session began
+    /// have been looked at (a step that stopped before keeping them, or a
+    /// note that came since).
+    inbox_checked: bool,
     changes: SyncChanges,
 }
 
@@ -224,6 +242,7 @@ impl SyncSession {
             match m {
                 ClientMsg::Push { update, .. } => {
                     self.in_flight.remove(&update.0);
+                    self.pieces.remove(&update.0);
                 }
                 ClientMsg::Subscribe { docs } => {
                     for sub in docs {
@@ -240,13 +259,31 @@ impl SyncSession {
             phase: Phase::AwaitChallenge,
             targets: HashMap::new(),
             in_flight: HashSet::new(),
+            pieces: HashMap::new(),
             parked: HashSet::new(),
+            inbox_checked: false,
             changes: SyncChanges::default(),
         }
     }
 
     pub fn is_ready(&self) -> bool {
         self.phase == Phase::Ready
+    }
+
+    /// A session past the handshake, for tests that drive sync without a
+    /// server.
+    #[cfg(test)]
+    pub(crate) fn ready_for_tests() -> Self {
+        Self {
+            phase: Phase::Ready,
+            ..Self::new()
+        }
+    }
+
+    /// The documents this session follows, for tests.
+    #[cfg(test)]
+    pub(crate) fn followed_for_tests(&self) -> Vec<DocId> {
+        self.targets.keys().copied().collect()
     }
 
     /// Takes the changes collected so far.
@@ -347,8 +384,14 @@ impl Workspace {
         })
     }
 
-    /// Every document this account should follow: the manifest and each
-    /// note that is ours or was shared with us.
+    pub(crate) fn asset_doc(&self, attachment_id: &str) -> (DocId, qn_sync_proto::Salt) {
+        let salt = asset_salt(attachment_id);
+        (doc_id(&self.account(), &salt), salt)
+    }
+
+    /// Every document this account should follow: the manifest, each note
+    /// that is ours or was shared with us, and each attached file that has
+    /// pieces to send or is still to come here.
     fn all_targets(&self) -> Result<Vec<(DocId, Target, Option<qn_sync_proto::Salt>)>> {
         let mut out = vec![(self.manifest_doc(), Target::Manifest, Some(MANIFEST_SALT))];
         let shared: HashMap<String, [u8; 16]> = self.store.shared_notes()?.into_iter().collect();
@@ -358,6 +401,31 @@ impl Workspace {
                 Some(owner) => out.push((doc_id(&Fixed(*owner), &salt), Target::Note(n), None)),
                 None => out.push((doc_id(&self.account(), &salt), Target::Note(n), Some(salt))),
             }
+        }
+        let mut files: BTreeSet<String> = self.store.attachments_to_push()?.into_iter().collect();
+        let listed = self.manifest.attachments();
+        if !listed.is_empty() {
+            // A file is fetched only when this device has its note and has
+            // neither that file nor the same file kept under another id.
+            let index = self.mk.asset_index();
+            let mut here = HashSet::new();
+            let mut same = HashSet::new();
+            for row in self.store.all_attachments()? {
+                same.insert(index.fingerprint(&row.sha256));
+                here.insert(row.id);
+            }
+            for a in listed {
+                if !here.contains(&a.id)
+                    && !same.contains(&a.fingerprint)
+                    && self.store.note(&a.note).is_ok()
+                {
+                    files.insert(a.id);
+                }
+            }
+        }
+        for id in files {
+            let (doc, salt) = self.asset_doc(&id);
+            out.push((doc, Target::Attachment(id), Some(salt)));
         }
         Ok(out)
     }
@@ -428,7 +496,17 @@ impl Workspace {
                 out.extend(self.sync_poll(s)?);
                 Ok(out)
             }
-            ServerMsg::Ack { update, .. } => {
+            ServerMsg::Ack { update, seq, .. } => {
+                if let Some((file, place)) = s.pieces.remove(&update.0) {
+                    self.store.mark_piece_pushed(&file, place)?;
+                    // This device holds the whole file, so nothing in its
+                    // document is news here: the cursor moves past what was
+                    // sent, and a later connection does not fetch it back.
+                    let (doc, _) = self.asset_doc(&file);
+                    self.store.advance_cursor(&doc.0, seq)?;
+                    // A slot is free: send the next piece.
+                    return self.sync_poll(s);
+                }
                 self.store.mark_pushed(&update.0)?;
                 self.store.drop_outbox(&update.0)?;
                 if s.in_flight.remove(&update.0) {
@@ -514,6 +592,11 @@ impl Workspace {
     pub fn sync_poll(&mut self, s: &mut SyncSession) -> Result<Vec<ClientMsg>> {
         if !s.is_ready() {
             return Ok(vec![]);
+        }
+        if !s.inbox_checked {
+            s.inbox_checked = true;
+            let files = self.finish_inbox(&mut s.changes.errors)?;
+            s.changes.attachments.extend(files);
         }
         let mut out = Vec::new();
         let mut subs = Vec::new();
@@ -625,7 +708,41 @@ impl Workspace {
                 break;
             }
         }
+        self.push_pieces(s, &mut out)?;
         Ok(out)
+    }
+
+    /// Sends the next pieces of attached files, oldest file first, keeping
+    /// at most [`PIECES_IN_FLIGHT`] on their way. A piece's update id is a
+    /// hash that takes a key, of the file and the place, so a piece sent
+    /// again (after a lost connection) is the same update to the server.
+    fn push_pieces(&mut self, s: &mut SyncSession, out: &mut Vec<ClientMsg>) -> Result<()> {
+        if s.pieces.len() >= PIECES_IN_FLIGHT {
+            return Ok(());
+        }
+        let index = self.mk.asset_index();
+        for (file, seq, total) in self.store.unpushed_pieces(PIECE_SCAN)? {
+            if s.pieces.len() >= PIECES_IN_FLIGHT {
+                break;
+            }
+            let (doc, _) = self.asset_doc(&file);
+            if !s.targets.contains_key(&doc) {
+                continue;
+            }
+            let id = index.piece_id(&file, seq);
+            if s.pieces.contains_key(&id) {
+                continue;
+            }
+            let sealed = self.store.attachment_piece(&file, seq)?;
+            s.pieces.insert(id, (file, seq));
+            out.push(ClientMsg::Push {
+                doc,
+                update: Fixed(id),
+                data: ByteBuf::from(piece_blob(seq, total, &sealed)),
+                kind: ItemKind::Data,
+            });
+        }
+        Ok(())
     }
 
     fn receive(
@@ -637,6 +754,15 @@ impl Workspace {
     ) -> Result<()> {
         let mut cursor = self.store.cursor(&doc.0)?;
         let mut manifest_changed = false;
+        // For a file's pieces: what the manifest says of the file, read
+        // once, and whether it is already kept here.
+        let file = match target {
+            Target::Attachment(id) => Some((
+                self.manifest.attachment(id),
+                self.store.attachment(id).is_ok(),
+            )),
+            _ => None,
+        };
         for item in items {
             if item.seq <= cursor {
                 continue;
@@ -694,17 +820,60 @@ impl Workspace {
                         s.changes.tree = true;
                     }
                 }
+                (Target::Attachment(_), ItemKind::Data) => {
+                    if let Some((Some(entry), false)) = &file
+                        && !self.take_piece(entry, &item.data)?
+                    {
+                        s.changes.errors.push(
+                            "a piece of an attached file was not what it should be and was skipped"
+                                .into(),
+                        );
+                    }
+                }
+                (Target::Attachment(_), ItemKind::KeyEpoch | ItemKind::Base) => {}
             }
             cursor = item.seq;
         }
         self.store.advance_cursor(&doc.0, cursor)?;
+        if let Some((Some(entry), false)) = &file
+            && let Some(note) = self.finish_received(entry, &mut s.changes.errors)?
+        {
+            s.changes.attachments.insert(note);
+        }
         if manifest_changed {
-            self.project_manifest()?;
+            // A note erased here takes its files with it, so the window
+            // reads its list of files again too.
+            let erased = self.project_manifest()?;
+            s.changes.attachments.extend(erased);
+            let files = self.project_attachments(&mut s.changes.errors)?;
+            s.changes.attachments.extend(files);
             s.changes.tree = true;
             // New keys may have come with it.
             s.unpark();
         }
         Ok(())
+    }
+
+    /// Keeps one piece of a file on its way here. Returns `false` for a
+    /// piece that does not fit the file the manifest describes (its place,
+    /// its count or its size), which is not kept.
+    fn take_piece(
+        &mut self,
+        entry: &crate::manifest::ManifestAttachment,
+        blob: &[u8],
+    ) -> Result<bool> {
+        let Ok((index, total, sealed)) = split_piece(blob) else {
+            return Ok(false);
+        };
+        if total != entry.pieces
+            || total > crate::attachment::MAX_PIECES
+            || sealed.len() > crate::attachment::MAX_SEALED_PIECE
+        {
+            return Ok(false);
+        }
+        self.store
+            .put_inbox_piece(&entry.id, index, total, sealed)?;
+        Ok(true)
     }
 
     fn newest_key_version(&self, note_id: &str) -> Result<u32> {

@@ -111,9 +111,28 @@ describe("sync in the window", () => {
       tree: true,
       shares: false,
       errors: [],
+      attachments: [],
     });
     await waitFor(() => expect(notes.mock.calls.length).toBeGreaterThan(n0));
     expect(folders.mock.calls.length).toBeGreaterThan(f0);
+  });
+
+  it("reads a note's attachments again when a file came from another device", async () => {
+    const attachments = vi.fn().mockResolvedValue([]);
+    const { api, push } = unlocked({ attachments });
+    render(<App api={api} />);
+    fireEvent.click(await screen.findByShadowText("Pauta"));
+    await waitFor(() => expect(attachments).toHaveBeenCalledWith("n1"));
+    const before = attachments.mock.calls.length;
+    await push({
+      kind: "changes",
+      notes: [],
+      tree: false,
+      shares: false,
+      errors: [],
+      attachments: ["n1"],
+    });
+    await waitFor(() => expect(attachments.mock.calls.length).toBeGreaterThan(before));
   });
 
   it("lists invitations and opens the note once accepted", async () => {
@@ -330,6 +349,7 @@ describe("sync in the window", () => {
       tree: false,
       shares: false,
       errors: [],
+      attachments: [],
       devices: [
         {
           id: "aa".repeat(32),

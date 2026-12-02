@@ -7,6 +7,19 @@ Este arquivo é o índice. O detalhe de cada correção, em linguagem simples e 
 motivo, fica na seção [Bugs e ajustes das versões](README.md#bugs-e-ajustes-das-versões)
 do README.
 
+## [v0.9.6] - 2026-12-02
+
+### Adicionado
+
+- Fase 9, parte E: os PDFs anexados vão para os outros aparelhos da conta. Cada anexo é um documento próprio no servidor de sincronização, de nome aleatório (`asset_salt` do id do anexo), com os pedaços cifrados como itens; cada pedaço sobe com o seu lugar e o total (`piece_blob`), e os dados associados do pedaço já ligam anexo, versão da chave, lugar e total. O id de cada pedaço é um HMAC com chave derivada da Master Key (`AssetIndex::piece_id`), e reenviar um pedaço depois de uma queda é a mesma atualização para o servidor. No máximo 4 pedaços (de até 1 MiB) ficam a caminho ao mesmo tempo. Como o aparelho que envia tem o arquivo inteiro, a confirmação de cada pedaço avança o cursor daquele documento, e uma conexão seguinte não baixa de volta o que ele mesmo enviou. Os PDFs de uma nota compartilhada ainda não chegam a quem recebeu o compartilhamento: a chave do anexo vai só no manifesto de quem anexou.
+- O manifesto ganhou a raiz `attachments`: nota, nome, tipo, tamanho, DOI, a chave embrulhada e uma impressão digital com chave (`AssetIndex::fingerprint`, HMAC do SHA-256). O SHA-256 puro nunca sai do cofre, nem dentro do manifesto cifrado; o servidor só vê nomes aleatórios, ids de HMAC e texto cifrado, além do número de pedaços, o tamanho de cada um e a hora em que sobem (um PDF de tamanho muito particular pode ser reconhecido por isso). Guardar, remover e apagar a nota atualizam o manifesto; um cofre de antes desta versão lista seus anexos uma vez ao abrir.
+- Ao chegar, os pedaços esperam numa caixa de entrada (`attachment_inbox`, migração 8). Quando todos estão lá e a nota existe, o arquivo é aberto e conferido (chave embrulhada para aquele anexo, cada pedaço no seu lugar, tamanho, impressão digital com chave e PDF de fato) antes de ser guardado; um arquivo que não confere é descartado e o erro aparece. O mesmo arquivo guardado com outro id não é baixado de novo; o cursor desse anexo volta ao início antes de os pedaços saírem da caixa de entrada (se voltar o cursor falhar, os pedaços ficam e a próxima sessão tenta de novo), e se a cópia guardada aqui for removida enquanto ele continua listado, os pedaços dele vêm de novo. Um anexo removido em outro aparelho some aqui. Um arquivo cujos pedaços já chegaram todos é guardado também no começo de cada sessão de sincronização, para o caso de o passo ter parado entre o último pedaço e a gravação. Uma nota apagada em outro aparelho entra em `SyncChanges.attachments`, para a janela não mostrar anexos que já sumiram.
+- `SyncChanges.attachments`: as notas cujos anexos mudaram, para a janela ler a lista de novo.
+
+### Corrigido
+
+- Servidor de sincronização: a página de recuperação ia num quadro só, com até 500 itens; itens grandes passavam do limite de 16 MiB, o quadro não podia ser codificado e a conexão caía sempre no mesmo ponto. Agora cada página é dividida em quadros que cabem no limite (`in_frames`). O teto de uma base compactada (`MAX_BASE`) passou ao protocolo, abaixo do limite do quadro; antes era 32 MiB, maior do que um quadro pode levar.
+
 ## [v0.9.5] - 2026-12-02
 
 ### Corrigido

@@ -156,6 +156,12 @@ fn cursors_only_move_forward() {
     s.advance_cursor(&doc, 5).unwrap();
     s.advance_cursor(&doc, 2).unwrap();
     assert_eq!(s.cursor(&doc).unwrap(), 5);
+    // Only a reset takes it back to the start, and only for that document.
+    let other = [4u8; 16];
+    s.advance_cursor(&other, 7).unwrap();
+    s.reset_cursor(&doc).unwrap();
+    assert_eq!(s.cursor(&doc).unwrap(), 0);
+    assert_eq!(s.cursor(&other).unwrap(), 7);
 }
 
 #[test]
@@ -516,4 +522,63 @@ fn deleting_an_attachment_drops_its_pieces() {
     s.delete_attachment("a1").unwrap();
     assert!(s.attachments("n1").unwrap().is_empty());
     assert!(s.attachment_pieces("a1").unwrap().is_empty());
+}
+
+#[test]
+fn pieces_go_up_once_and_a_received_file_waits_in_the_inbox_until_kept() {
+    let mut s = mem();
+    s.put_note(&note("n1", None, 1)).unwrap();
+    s.put_attachment(
+        &attachment("a1", "n1", "h1", None, 1),
+        &[b"x".to_vec(), b"y".to_vec()],
+    )
+    .unwrap();
+    assert_eq!(s.attachments_to_push().unwrap(), vec!["a1".to_string()]);
+    assert_eq!(
+        s.unpushed_pieces(10).unwrap(),
+        vec![("a1".to_string(), 0, 2), ("a1".to_string(), 1, 2)]
+    );
+    assert_eq!(s.attachment_piece("a1", 1).unwrap(), b"y".to_vec());
+    assert!(s.attachment_piece("a1", 2).is_err());
+    assert_eq!(s.unpushed_pieces(1).unwrap().len(), 1);
+    s.mark_piece_pushed("a1", 0).unwrap();
+    assert_eq!(
+        s.unpushed_pieces(10).unwrap(),
+        vec![("a1".to_string(), 1, 2)]
+    );
+    s.mark_piece_pushed("a1", 1).unwrap();
+    assert!(s.unpushed_pieces(10).unwrap().is_empty());
+    assert!(s.attachments_to_push().unwrap().is_empty());
+
+    // Moving to another server: everything goes up again.
+    s.put_inbox_piece("b1", 0, 1, b"z").unwrap();
+    s.clear_sync_state().unwrap();
+    assert_eq!(s.unpushed_pieces(10).unwrap().len(), 2);
+    assert!(s.inbox_attachments().unwrap().is_empty());
+
+    // A file from another device: pieces wait, once each, until it is kept.
+    assert!(s.put_inbox_piece("b1", 1, 2, b"q").unwrap());
+    assert!(!s.put_inbox_piece("b1", 1, 2, b"other").unwrap());
+    assert_eq!(s.inbox_count("b1").unwrap(), 1);
+    assert!(s.put_inbox_piece("b1", 0, 2, b"p").unwrap());
+    assert_eq!(s.inbox_count("b1").unwrap(), 2);
+    assert_eq!(
+        s.inbox_pieces("b1").unwrap(),
+        vec![(0, 2, b"p".to_vec()), (1, 2, b"q".to_vec())]
+    );
+    assert_eq!(s.inbox_attachments().unwrap(), vec!["b1".to_string()]);
+    s.put_received_attachment(
+        &attachment("b1", "n1", "h2", None, 2),
+        &[b"p".to_vec(), b"q".to_vec()],
+    )
+    .unwrap();
+    assert!(s.inbox_pieces("b1").unwrap().is_empty());
+    assert_eq!(s.inbox_count("b1").unwrap(), 0);
+    // Its pieces are on the server already.
+    assert!(!s.attachments_to_push().unwrap().contains(&"b1".to_string()));
+    assert_eq!(s.all_attachments().unwrap().len(), 2);
+
+    s.put_inbox_piece("c1", 0, 1, b"r").unwrap();
+    s.drop_inbox("c1").unwrap();
+    assert!(s.inbox_attachments().unwrap().is_empty());
 }
