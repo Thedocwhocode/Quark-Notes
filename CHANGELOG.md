@@ -7,6 +7,14 @@ Este arquivo é o índice. O detalhe de cada correção, em linguagem simples e 
 motivo, fica na seção [Bugs e ajustes das versões](README.md#bugs-e-ajustes-das-versões)
 do README.
 
+## [v0.9.5] - 2026-12-02
+
+### Corrigido
+
+- PDF dos artigos (fase 9, parte D): um DOI que as primeiras páginas imprimem não é mais tomado como o DOI do artigo, porque pode ser de um artigo citado. Antes, um PDF cujas primeiras páginas traziam só o DOI de um artigo citado era recusado como repetido (se o cofre já tinha o PDF do citado), ou guardava o DOI errado e passava a barrar os PDFs do citado. Agora só o DOI dos metadados do PDF serve para reconhecer o artigo e fica guardado; o impresso volta à parte (`PdfDetails::printed_doi`, `printed_doi` no resultado) só quando os metadados do PDF não têm DOI e as primeiras páginas trazem exatamente um DOI distinto, e a janela o mostra para a pessoa conferir e acrescentar à ficha quando o PDF foi guardado; num resultado de "já está no cofre" ele não aparece.
+- Leitor de PDF: o `lopdf` abre sozinho um fluxo de objetos quando o `/Length` de um fluxo está guardado nele, antes do filtro que desconta o orçamento, e o guarda até o fim da leitura. Antes de ler, o arquivo é medido: cada fluxo que o `lopdf` poderia abrir assim (todo `obj` seguido de um fluxo com `/First`, em qualquer ponto do arquivo, com o dicionário lido como o `lopdf` lê) é inflado como o `lopdf` faria, e um que não dá para medir conta o máximo de um fluxo (16 MiB). Se juntos cabem num segundo teto de 64 MiB, o limite de cada fluxo fica o de sempre; só se passam, o teto é dividido entre quantos o `lopdf` pode abrir (no máximo o número de objetos distintos usados como `/Length`, e no máximo o número desses fluxos). Assim um PDF comum com muitos `/Length` guardados à parte não perde mais os seus fluxos de objetos nem as tabelas de referência maiores que a fatia, o que fazia a leitura inteira falhar. As passadas sobre o arquivo antes do `lopdf` são lineares: um comentário cheio de `/Length` é lido uma vez só, não uma vez por nome, mesmo quando a busca por uma referência segue por outros comentários depois dele (o leitor lembra as últimas sequências de comentários que leu, não só a última linha); e a contagem ou a medição que passar de algumas passadas pelo arquivo para e fica com o limite mais estrito (sem a contagem, o teto é dividido por todos os fluxos que o arquivo pode ter). Um arquivo sem `/Length` guardado à parte lê como antes.
+- `find_dois` guarda os DOIs já vistos num conjunto, e a busca no texto das primeiras páginas termina a página em que acha o segundo DOI distinto e não lê outra.
+
 ## [v0.9.4] - 2026-12-02
 
 ### Alterado

@@ -6,6 +6,8 @@
 //! or synced apart from the note's text. The vault never keeps the same
 //! article twice: a file it already holds (same SHA-256) or an article it
 //! already has a PDF for (same DOI) is recognised and nothing new is kept.
+//! Only a DOI the file's metadata gives is used to match: one the first
+//! pages print may be an article they cite, so it is only shown.
 //!
 //! The PDF's own details (DOI, title, authors, journal) are read with
 //! `qn_cite::read_pdf`. Adding a PDF to a folder puts it on the reference
@@ -78,9 +80,12 @@ pub enum PdfAdded {
         /// The note was made for this PDF (otherwise the vault already had
         /// the article's reference).
         new_note: bool,
-        /// Where the DOI came from: "metadata" or "text" (the first
-        /// pages), when the file had one.
+        /// Where the DOI came from ("metadata"), when the file had one.
         doi_from: Option<&'static str>,
+        /// The one DOI the first pages print, when the metadata gave none:
+        /// shown for the person to check, never kept or matched, since it
+        /// may be an article those pages cite.
+        printed_doi: Option<String>,
     },
     /// Nothing was kept: the vault already has this file (`same_file`) or
     /// another PDF of the same article, on `note`.
@@ -116,6 +121,7 @@ impl Workspace {
             return Ok(found);
         }
         let doi_from = details.doi_source.map(doi_source_name);
+        let printed_doi = details.printed_doi;
 
         let mut r = details.reference;
         if let Some(fp) = r.fingerprint()
@@ -135,6 +141,7 @@ impl Workspace {
                 attachment,
                 new_note: false,
                 doi_from,
+                printed_doi,
             });
         }
 
@@ -148,6 +155,7 @@ impl Workspace {
                 attachment,
                 new_note: true,
                 doi_from,
+                printed_doi,
             }),
             // The reference was made for this file alone; without it, it
             // goes to the trash, or is named as left in the folder.
@@ -188,6 +196,7 @@ impl Workspace {
             attachment,
             new_note: false,
             doi_from: details.doi_source.map(doi_source_name),
+            printed_doi: details.printed_doi,
         })
     }
 
@@ -286,7 +295,6 @@ fn check_pdf(bytes: &[u8]) -> Result<()> {
 fn doi_source_name(s: DoiSource) -> &'static str {
     match s {
         DoiSource::Metadata => "metadata",
-        DoiSource::Text => "text",
     }
 }
 
@@ -336,6 +344,7 @@ fn title_from_name(name: &str) -> String {
 mod tests {
     use super::*;
     use crate::KdfParams;
+    use lopdf::content::{Content, Operation};
     use lopdf::{Document, Object, Stream, dictionary};
 
     const PASSWORD: &str = "senha-de-teste-longa";
@@ -390,6 +399,43 @@ mod tests {
             catalog.set("Metadata", id);
         }
         let catalog_id = doc.add_object(catalog);
+        doc.trailer.set("Root", catalog_id);
+        let mut out = Vec::new();
+        doc.save_to(&mut out).unwrap();
+        out
+    }
+
+    /// A one-page PDF with no metadata that prints `text`.
+    fn pdf_printing(text: &str) -> Vec<u8> {
+        let mut doc = Document::with_version("1.5");
+        let pages_id = doc.new_object_id();
+        let font_id = doc.add_object(dictionary! {
+            "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica",
+        });
+        let content = Content {
+            operations: vec![
+                Operation::new("BT", vec![]),
+                Operation::new("Tf", vec!["F1".into(), 12.into()]),
+                Operation::new("Td", vec![72.into(), 720.into()]),
+                Operation::new("Tj", vec![Object::string_literal(text)]),
+                Operation::new("ET", vec![]),
+            ],
+        };
+        let content_id = doc.add_object(Stream::new(dictionary! {}, content.encode().unwrap()));
+        let page_id = doc.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages_id,
+            "Contents" => content_id,
+            "MediaBox" => vec![0.into(), 0.into(), 595.into(), 842.into()],
+        });
+        doc.objects.insert(
+            pages_id,
+            Object::Dictionary(dictionary! {
+                "Type" => "Pages", "Kids" => vec![page_id.into()], "Count" => 1,
+                "Resources" => dictionary! { "Font" => dictionary! { "F1" => font_id } },
+            }),
+        );
+        let catalog_id = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
         doc.trailer.set("Root", catalog_id);
         let mut out = Vec::new();
         doc.save_to(&mut out).unwrap();
@@ -497,6 +543,63 @@ mod tests {
         assert_eq!(count(&w, &note.id), 1);
         assert_eq!(count(&w, &other.id), 0);
         assert_eq!(w.notes(None).unwrap().len(), notes_before + 1);
+    }
+
+    #[test]
+    fn a_doi_printed_on_the_page_is_shown_but_never_matched_or_kept() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = ws(d.path());
+        // The vault has the PDF of an article the new one cites.
+        let cited = pdf("The cited article", Some("10.1000/cited"), "a");
+        let (cited_note, _, _) = kept(w.add_pdf(None, "cited.pdf", &cited).unwrap());
+
+        let citing = pdf_printing("As shown before (doi:10.1000/cited).");
+        let PdfAdded::Kept {
+            note,
+            attachment,
+            new_note,
+            doi_from,
+            printed_doi,
+        } = w.add_pdf(None, "citing.pdf", &citing).unwrap()
+        else {
+            panic!("a PDF that only cites the kept article is kept too")
+        };
+        assert!(new_note);
+        assert_ne!(note.id, cited_note.id);
+        assert_eq!(doi_from, None);
+        assert_eq!(printed_doi.as_deref(), Some("10.1000/cited"));
+        assert_eq!(attachment.doi, None);
+        assert_eq!(w.reference(&note.id).unwrap().unwrap().doi, "");
+
+        // Another file of the cited article still finds the cited one.
+        let again = pdf("The cited article", Some("10.1000/cited"), "b");
+        match w.add_pdf(None, "again.pdf", &again).unwrap() {
+            PdfAdded::AlreadyKept {
+                note: n, same_file, ..
+            } => {
+                assert!(!same_file);
+                assert_eq!(n.id, cited_note.id);
+            }
+            other => panic!("{other:?}"),
+        }
+        // Attaching to a note works the same way.
+        let other = w.create_note(None, NoteKind::Doc).unwrap();
+        let PdfAdded::Kept {
+            attachment,
+            printed_doi,
+            ..
+        } = w
+            .attach_pdf(
+                &other.id,
+                "c.pdf",
+                &pdf_printing("See doi:10.1000/cited, p. 3"),
+            )
+            .unwrap()
+        else {
+            panic!("attached")
+        };
+        assert_eq!(attachment.doi, None);
+        assert_eq!(printed_doi.as_deref(), Some("10.1000/cited"));
     }
 
     #[test]

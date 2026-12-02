@@ -9,7 +9,7 @@
   "kept_new_note": "已为“{{title}}”创建笔记，并保存了 PDF。",
   "kept_on_note": "PDF 已保存到“{{title}}”。",
   "doi_from_metadata": "DOI 来自 PDF 的元数据。",
-  "doi_from_text": "DOI 是在 PDF 正文中找到的，请核对文献信息。",
+  "doi_printed": "PDF 正文中出现了 DOI {{doi}}。它可能属于被引用的文章，因此没有写入文献信息：如果它属于本文，请手动添加。",
   "already_same_file": "这个文件已在保险库中，位于“{{title}}”。",
   "already_same_article": "这篇文章已在保险库中，位于“{{title}}”，是另一个文件。没有重复保存。",
   "already_in_trash": "该笔记在回收站中：恢复它即可查看 PDF，或清空回收站后重新保存。",

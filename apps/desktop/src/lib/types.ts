@@ -52,7 +52,11 @@ export type PdfAdded =
       /** Whether that note was made for this PDF. */
       new_note: boolean;
       /** Where the DOI was read, when one was. */
-      doi_from: "metadata" | "text" | null;
+      doi_from: "metadata" | null;
+      /** The one DOI the first pages print, when the metadata gave none:
+       * shown for the person to check, never kept, since it may be an
+       * article those pages cite. */
+      printed_doi: string | null;
     }
   | {
       outcome: "already_kept";
