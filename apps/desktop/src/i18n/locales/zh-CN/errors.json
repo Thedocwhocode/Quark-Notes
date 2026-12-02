@@ -121,7 +121,7 @@
   "import_too_large": "文件超过 {{megabytes}} MB。请每次导出较小的文献集。",
   "import_unknown_format": "此文件不是 BibTeX、RIS 或 CSL-JSON。",
   "import_over_limit": "文件包含 {{count}} 条参考文献；一次导入最多 {{max}} 条。请分批导入。",
-  "import_left_notes_other": "导入已中止（{{cause}}），它创建的 {{count}} 条笔记无法移到废纸篓，请手动删除。",
+  "import_left_notes_other": "导入已中止（{{cause}}），它创建的 {{count}} 条笔记无法移到废纸篓：{{notes}}。请手动删除。",
   "import_unreadable": "文件已损坏，未导入：{{detail}}",
   "export_unknown_format": "未知的导出格式：{{format}}",
   "export_no_folder": "找不到这台电脑的“下载”文件夹。请使用“复制”。",

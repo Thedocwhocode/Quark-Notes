@@ -29,7 +29,7 @@ pub enum CoreError {
     #[error("{cause} ({} notes made by the import could not be moved to the trash)", left.len())]
     ImportLeftNotes {
         cause: Box<CoreError>,
-        left: Vec<String>,
+        left: Vec<LeftNote>,
     },
     #[error(transparent)]
     Crypto(#[from] qn_crypto::CryptoError),
@@ -44,3 +44,11 @@ pub enum CoreError {
 }
 
 pub type Result<T> = std::result::Result<T, CoreError>;
+
+/// A note an import made and could not move to the trash: the person is
+/// told its title, so they know which one to delete.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LeftNote {
+    pub id: String,
+    pub title: String,
+}

@@ -11,7 +11,7 @@ use qn_cite::{Format, Reference};
 use qn_store::NoteKind;
 use serde::Serialize;
 
-use crate::{CoreError, NoteSummary, Result, Workspace};
+use crate::{CoreError, LeftNote, NoteSummary, Result, Workspace};
 
 /// Where a note keeps its reference record.
 pub const CSL_ELEMENT: &str = "csl";
@@ -84,10 +84,15 @@ impl Workspace {
         let duplicates = total - fresh.len();
 
         // A CSL "citation-key" is the reference's key: BibTeX export writes
-        // it, so it is the one kept unique across the vault.
+        // it, so it is the one kept unique across the vault. A key BibTeX
+        // cannot read ("a 1") is dropped here and made anew below, so the
+        // export does not have to make one that could clash.
         for r in &mut fresh {
             if let Some(key) = r.citation_key() {
                 r.id = key.to_string();
+            }
+            if qn_cite::unreadable_key(&r.id) {
+                r.id.clear();
             }
         }
         // The vault's keys go first, so a new key never takes one of them;
@@ -120,9 +125,10 @@ impl Workspace {
             &fresh,
             |ws, r| ws.make_reference_note(folder_id, r),
             |ws, note| {
-                ws.trash_note(&note.id)
-                    .map(|_| ())
-                    .map_err(|_| note.id.clone())
+                ws.trash_note(&note.id).map(|_| ()).map_err(|_| LeftNote {
+                    id: note.id.clone(),
+                    title: note.title.clone(),
+                })
             },
         )?;
         Ok(ImportReport {
@@ -221,7 +227,13 @@ impl Workspace {
             // When even that fails, the error says the note is still there.
             Err(e) => match self.trash_note(&note.id) {
                 Ok(_) => Err(e),
-                Err(_) => Err(left_notes(e, vec![note.id.clone()])),
+                Err(_) => Err(left_notes(
+                    e,
+                    vec![LeftNote {
+                        id: note.id.clone(),
+                        title: r.title.clone(),
+                    }],
+                )),
             },
         }
     }
@@ -246,14 +258,14 @@ fn all_or_none<T, N>(
     ws: &mut Workspace,
     items: &[T],
     mut make: impl FnMut(&mut Workspace, &T) -> Result<N>,
-    mut undo: impl FnMut(&mut Workspace, &N) -> std::result::Result<(), String>,
+    mut undo: impl FnMut(&mut Workspace, &N) -> std::result::Result<(), LeftNote>,
 ) -> Result<Vec<N>> {
     let mut made = Vec::with_capacity(items.len());
     for item in items {
         match make(ws, item) {
             Ok(n) => made.push(n),
             Err(e) => {
-                let left: Vec<String> = made
+                let left: Vec<LeftNote> = made
                     .iter()
                     .rev()
                     .filter_map(|n| undo(ws, n).err())
@@ -266,7 +278,7 @@ fn all_or_none<T, N>(
 }
 
 /// `e`, with the notes in `left` named as still in the folder.
-fn left_notes(e: CoreError, mut left: Vec<String>) -> CoreError {
+fn left_notes(e: CoreError, mut left: Vec<LeftNote>) -> CoreError {
     if left.is_empty() {
         return e;
     }
@@ -625,6 +637,26 @@ mod tests {
     }
 
     #[test]
+    fn an_id_bibtex_cannot_read_gets_a_vault_key_that_stays_unique() {
+        let (_d, mut ws) = ws();
+        let a = ws.create_folder("A", None).unwrap();
+        let b = ws.create_folder("B", None).unwrap();
+        ws.import_references(Some(&a.id), r#"[{"id":"a 1","title":"Alpha one"}]"#)
+            .unwrap();
+        ws.import_references(Some(&b.id), r#"[{"id":"b 2","title":"Alpha two"}]"#)
+            .unwrap();
+        let key = |ws: &mut Workspace, f: &str| {
+            let out = ws.export_references(Some(f), "bibtex").unwrap();
+            qn_cite::from_bibtex(&out).unwrap()[0].id.clone()
+        };
+        let (ka, kb) = (key(&mut ws, &a.id), key(&mut ws, &b.id));
+        assert_ne!(ka, kb);
+        for (_, r) in ws.references(None).unwrap() {
+            assert!(!qn_cite::unreadable_key(&r.id), "{}", r.id);
+        }
+    }
+
+    #[test]
     fn notes_an_undo_could_not_trash_are_named_in_the_error() {
         let (_d, mut ws) = ws();
         let made = all_or_none(
@@ -639,7 +671,10 @@ mod tests {
             },
             |_, &n| {
                 if n == 1 {
-                    Err(format!("nota-{n}"))
+                    Err(LeftNote {
+                        id: format!("nota-{n}"),
+                        title: "Primeira".into(),
+                    })
                 } else {
                     Ok(())
                 }
@@ -648,7 +683,11 @@ mod tests {
         match made {
             Err(crate::CoreError::ImportLeftNotes { cause, left }) => {
                 assert!(matches!(*cause, crate::CoreError::NotFound(_)));
-                assert_eq!(left, ["nota-1"]);
+                assert_eq!(left.len(), 1);
+                assert_eq!(
+                    (left[0].id.as_str(), left[0].title.as_str()),
+                    ("nota-1", "Primeira")
+                );
             }
             other => panic!("{other:?}"),
         }
@@ -656,13 +695,23 @@ mod tests {
         let e = left_notes(
             crate::CoreError::ImportLeftNotes {
                 cause: Box::new(crate::CoreError::Crdt("x".into())),
-                left: vec!["nova".into()],
+                left: vec![LeftNote {
+                    id: "nova".into(),
+                    title: "Nova".into(),
+                }],
             },
-            vec!["velha".into()],
+            vec![LeftNote {
+                id: "velha".into(),
+                title: "Velha".into(),
+            }],
         );
-        assert!(
-            matches!(e, crate::CoreError::ImportLeftNotes { ref left, .. } if left == &["nova", "velha"])
-        );
+        match e {
+            crate::CoreError::ImportLeftNotes { left, .. } => {
+                let ids: Vec<&str> = left.iter().map(|n| n.id.as_str()).collect();
+                assert_eq!(ids, ["nova", "velha"]);
+            }
+            other => panic!("{other:?}"),
+        }
     }
 
     #[test]
@@ -690,7 +739,7 @@ mod tests {
             &mut ws,
             &[1, 2],
             |_, &n| Ok(n * 10),
-            |_, _: &i32| -> std::result::Result<(), String> { panic!("nothing to undo") },
+            |_, _: &i32| -> std::result::Result<(), LeftNote> { panic!("nothing to undo") },
         );
         assert_eq!(all.unwrap(), [10, 20]);
     }

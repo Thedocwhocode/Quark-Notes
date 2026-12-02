@@ -21,7 +21,7 @@ mod workspace;
 pub use ask::{MAX_PASSAGES, Passage};
 pub use cloud::{CloudChoice, MAX_CLOUD_KEY_BYTES, check_cloud_key};
 pub use doc::{NoteDoc, TextEdit};
-pub use error::{CoreError, Result};
+pub use error::{CoreError, LeftNote, Result};
 pub use guard::{FREE_ATTEMPTS, wait_after};
 pub use library::{CSL_ELEMENT, ImportError, ImportReport, MAX_IMPORT_BYTES, MAX_IMPORT_REFS};
 pub use memory::{

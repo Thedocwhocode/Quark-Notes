@@ -82,15 +82,17 @@ pub fn detect(text: &str) -> Option<Format> {
     if first.starts_with('[') || first.starts_with('{') {
         return Some(Format::CslJson);
     }
-    // RIS: the first line shaped like a tag ("XX  - ") is TY, however
-    // many header lines a database put above it, as `from_ris` skips
-    // them; a BibTeX entry seen first means the file is BibTeX.
+    // RIS: the first line `from_ris` reads as a tag is TY, however many
+    // header lines a database put above it, as `from_ris` skips them; the
+    // same reading is used, so a file found to be RIS is one it can read.
+    // A BibTeX entry seen first means the file is BibTeX.
+    let strict = ris::strict(text);
     for line in text.lines() {
-        let l = line.trim().trim_start_matches('\u{feff}');
-        if bibtex_entry(l.as_bytes()) {
+        let l = ris::clean(line);
+        if bibtex_entry(l.trim().as_bytes()) {
             break;
         }
-        if let Some(tag) = ris_tag(l) {
+        if let Some((tag, _)) = ris::tagged(l, strict) {
             if tag == "TY" {
                 return Some(Format::Ris);
             }
@@ -115,19 +117,8 @@ fn bibtex_entry(b: &[u8]) -> bool {
     name > 0 && matches!(rest, Some(b'{' | b'('))
 }
 
-/// The tag of a line shaped like a RIS field ("TY  - JOUR", "ER -").
-fn ris_tag(l: &str) -> Option<&str> {
-    let b = l.as_bytes();
-    (b.len() >= 3
-        && b[0].is_ascii_uppercase()
-        && b[1].is_ascii_alphanumeric()
-        && b[2] == b' '
-        && l[2..].trim_start().starts_with('-'))
-    .then(|| &l[..2])
-}
-
 /// A key with characters BibTeX cannot read in a citation key.
-pub(crate) fn unreadable_key(id: &str) -> bool {
+pub fn unreadable_key(id: &str) -> bool {
     id.contains(|c: char| {
         c.is_whitespace()
             || matches!(
@@ -979,5 +970,10 @@ mod tests {
         assert_eq!(detect(bib), Some(Format::Bibtex));
         // A field line before TY is not a RIS file's start.
         assert_eq!(detect("AB  - resumo\nTY  - JOUR\nER  - \n"), None);
+        // A header line that only looks like a loose tag is skipped, as
+        // `from_ris` skips it.
+        let loose = "UK - based database\nTY  - JOUR\nTI  - Test\nER  -\n";
+        assert_eq!(detect(loose), Some(Format::Ris));
+        assert_eq!(read(loose).unwrap()[0].title, "Test");
     }
 }

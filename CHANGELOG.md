@@ -31,6 +31,9 @@ do README.
 - `qn-cite::detect`: o RIS é reconhecido pela primeira etiqueta, em qualquer linha, e uma linha "TY  -" dentro de um BibTeX não o torna RIS (antes só as primeiras linhas eram olhadas).
 - `qn-core::workspace`: o ponto de chamada sai antes de ler os escapes, então `\.csv` aparece como ".csv" no trecho.
 - `backend::windows_device`: COM e LPT com 0 ou com ¹ ² ³, e CONIN$ e CONOUT$, também são nomes reservados.
+- `qn-cite::detect`: usa a mesma leitura de etiquetas de `from_ris` (`ris::tagged`, `ris::strict`, `ris::clean`), então um cabeçalho como "UK - based database" antes do TY não impede o reconhecimento (antes, `detect` recusava um arquivo que `from_ris` lia).
+- `qn-core::library`: um id que o BibTeX não lê ("a 1") é descartado na importação e ganha uma chave nova, única no cofre (antes, dois desses ids em pastas diferentes exportavam a mesma chave gerada); `qn_cite::unreadable_key` passa a ser público.
+- `ImportLeftNotes` leva título e id de cada nota que ficou (`LeftNote`), e a mensagem `errors:import_left_notes` as nomeia (até 5 títulos, de até 60 caracteres; uma nota sem título vai pelo id).
 
 ### Alterado
 
