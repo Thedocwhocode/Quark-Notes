@@ -27,7 +27,7 @@
 //! panic in the parser is caught and treated the same way.
 
 use std::cell::Cell;
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use lopdf::content::{Content, Operation};
 use lopdf::{Dictionary, Document, LoadOptions, Object, ObjectId, Stream, StringFormat};
@@ -228,35 +228,114 @@ fn note_space_of(doc: &Document, dict: &Dictionary, used: &mut Used) {
     }
 }
 
-/// Adds to `used` every resource that `ops` names.
-fn names_used(ops: &[Operation], used: &mut Used) {
-    // Every content stream starts painting in `DeviceGray` (the initial
-    // color is black in it), so its default gray applies to it.
-    used.entry(b"ColorSpace")
-        .or_default()
-        .insert(b"DefaultGray".to_vec());
-    let device = |used: &mut Used, name: &[u8]| {
-        note_devices(None, &Object::Name(name.to_vec()), used, 0);
+/// The pseudo-kind in [`Used`] for the default spaces that a form or a
+/// Type 3 glyph drawn here inherits with the color it is drawn in. It is
+/// no resource kind, so it never reaches a copied dictionary.
+const INHERIT: &[u8] = b" inherit";
+
+/// The default spaces of the initial graphics state: its colors are black
+/// in `DeviceGray`.
+fn initial() -> BTreeSet<Vec<u8>> {
+    BTreeSet::from([b"DefaultGray".to_vec()])
+}
+
+/// What a color in the graphics state paints with, for its default space.
+#[derive(Clone, Copy)]
+enum Paint {
+    /// A device space, whose default (`DefaultGray`, ...) applies.
+    Device(&'static [u8]),
+    /// The color the stream started in, still unchanged.
+    Inherited,
+    /// A named space; the resource scan follows what it is based on.
+    Named,
+}
+
+/// Adds to `used` every resource that `ops` names, and the default color
+/// spaces of what they paint: those apply without being named, so they
+/// stay only when something kept is painted in their device space. The
+/// stream starts painting in colors whose default spaces are `inherited`:
+/// a page, a tiling pattern or a soft mask starts in the initial graphics
+/// state, black in `DeviceGray` ([`initial`]); a form or a Type 3 glyph
+/// keeps the colors it is drawn with (none when it draws with its
+/// caller's resources, whose scan already noted them).
+fn names_used(ops: &[Operation], used: &mut Used, inherited: &BTreeSet<Vec<u8>>) {
+    // Fill, stroke and text rendering mode, saved by `q` and put back by `Q`.
+    let mut state = (Paint::Inherited, Paint::Inherited, 0i64);
+    let mut saved = Vec::new();
+    let paint = |used: &mut Used, with: Paint, kinds: &[&'static [u8]]| {
+        let names: Vec<Vec<u8>> = match with {
+            Paint::Device(name) => vec![name.to_vec()],
+            Paint::Inherited => inherited.iter().cloned().collect(),
+            Paint::Named => Vec::new(),
+        };
+        for kind in kinds {
+            used.entry(kind).or_default().extend(names.iter().cloned());
+        }
     };
+    let device = |name: &[u8]| match default_for(name) {
+        Some(default) => Paint::Device(default),
+        None => Paint::Named,
+    };
+    const HERE: &[&[u8]] = &[b"ColorSpace"];
+    const PASSED: &[&[u8]] = &[b"ColorSpace", INHERIT];
     for op in ops {
         let o = &op.operands;
         match op.operator.as_str() {
-            "rg" | "RG" => device(used, b"DeviceRGB"),
-            "k" | "K" => device(used, b"DeviceCMYK"),
-            "Do" => note(used, b"XObject", o.last()),
+            "q" => saved.push(state),
+            "Q" => state = saved.pop().unwrap_or(state),
+            "g" => state.0 = device(b"DeviceGray"),
+            "G" => state.1 = device(b"DeviceGray"),
+            "rg" => state.0 = device(b"DeviceRGB"),
+            "RG" => state.1 = device(b"DeviceRGB"),
+            "k" => state.0 = device(b"DeviceCMYK"),
+            "K" => state.1 = device(b"DeviceCMYK"),
+            "cs" | "CS" => {
+                note(used, b"ColorSpace", o.first());
+                let set = match o.first() {
+                    Some(Object::Name(name)) => device(name),
+                    _ => Paint::Named,
+                };
+                if op.operator == "cs" {
+                    state.0 = set;
+                } else {
+                    state.1 = set;
+                }
+            }
+            "Tr" => state.2 = o.first().and_then(|n| n.as_i64().ok()).unwrap_or(0),
+            "f" | "F" | "f*" => paint(used, state.0, HERE),
+            "S" | "s" => paint(used, state.1, HERE),
+            "B" | "B*" | "b" | "b*" => {
+                paint(used, state.0, HERE);
+                paint(used, state.1, HERE);
+            }
+            "Tj" | "TJ" | "'" | "\"" => {
+                // A Type 3 glyph is drawn in the text's colors.
+                if matches!(state.2, 0 | 2 | 4 | 6) {
+                    paint(used, state.0, PASSED);
+                }
+                if matches!(state.2, 1 | 2 | 5 | 6) {
+                    paint(used, state.1, PASSED);
+                }
+            }
+            "Do" => {
+                note(used, b"XObject", o.last());
+                // A form keeps both colors; an image mask paints the fill.
+                paint(used, state.0, PASSED);
+                paint(used, state.1, PASSED);
+            }
             "Tf" => note(used, b"Font", o.first()),
             "gs" => note(used, b"ExtGState", o.first()),
             "sh" => note(used, b"Shading", o.first()),
-            "cs" | "CS" => {
-                note(used, b"ColorSpace", o.first());
-                if let Some(space) = o.first() {
-                    note_devices(None, space, used, 0);
-                }
-            }
             "scn" | "SCN" => note(used, b"Pattern", o.last()),
             "BDC" | "DP" => note(used, b"Properties", o.get(1)),
             "BI" => {
                 if let Some(Object::Stream(image)) = o.first() {
+                    let mask = [&b"IM"[..], b"ImageMask"]
+                        .iter()
+                        .any(|k| image.dict.get(k).and_then(Object::as_bool).unwrap_or(false));
+                    if mask {
+                        paint(used, state.0, HERE);
+                    }
                     let cs = image
                         .dict
                         .get(b"CS")
@@ -337,30 +416,57 @@ fn glyph_ops(doc: &Document, font: &Dictionary) -> Option<Vec<Operation>> {
     Some(ops)
 }
 
+/// The streams cut by themselves (with resources of their own), each with
+/// the default spaces of the colors it starts in, and the default spaces
+/// each was already read with.
+struct Own {
+    todo: Vec<(ObjectId, BTreeSet<Vec<u8>>)>,
+    seen: HashMap<ObjectId, BTreeSet<Vec<u8>>>,
+}
+
+impl Own {
+    /// Reads `id` (again) when it starts in a color not read with yet.
+    fn add(&mut self, id: ObjectId, starts: &BTreeSet<Vec<u8>>) {
+        let fresh = !self.seen.contains_key(&id);
+        let known = self.seen.entry(id).or_default();
+        if fresh || !starts.is_subset(known) {
+            known.extend(starts.iter().cloned());
+            let all = known.clone();
+            self.todo.retain(|(i, _)| *i != id);
+            self.todo.push((id, all));
+        }
+    }
+}
+
 /// Follows what draws with resources of its own among what `used` names in
 /// `resources`: forms, tiling patterns, the masks of graphics states and
 /// Type 3 fonts. One with resources of its own goes to `own` (it is cut by
 /// itself); one without draws with these, so what it names is added to
-/// `used`.
+/// `used`. A form or a glyph starts in the colors it is drawn in (noted
+/// under [`INHERIT`]); a tiling pattern or a mask in the initial ones.
 fn follow(
     doc: &Document,
     resources: &Dictionary,
     used: &mut Used,
-    own: &mut Vec<ObjectId>,
-    seen: &mut HashSet<ObjectId>,
+    own: &mut Own,
     inert: &mut Vec<ObjectId>,
 ) -> Option<()> {
     let kind = |k: &[u8]| resources.get(k).ok().and_then(|o| dict_of(doc, o));
-    let mut done: HashSet<ObjectId> = HashSet::new();
+    let mut done: HashSet<(ObjectId, bool)> = HashSet::new();
+    // Found with resources of their own, and whether each starts in the
+    // initial colors; given their colors once all of `used` is known.
+    let mut cut: Vec<(ObjectId, bool)> = Vec::new();
+    let none = BTreeSet::new();
+    let gray = initial();
     loop {
         let mut next = Vec::new();
-        for k in [&b"XObject"[..], &b"Pattern"[..]] {
+        for (k, initial) in [(&b"XObject"[..], false), (&b"Pattern"[..], true)] {
             let (Some(names), Some(all)) = (used.get(k), kind(k)) else {
                 continue;
             };
             for name in names {
                 if let Ok(Object::Reference(id)) = all.get(name) {
-                    next.push(*id);
+                    next.push((*id, initial));
                 }
             }
         }
@@ -372,21 +478,21 @@ fn follow(
                     .and_then(|o| dict_of(doc, o))
                     .and_then(|gs| gs.get(b"SMask").ok().and_then(|o| dict_of(doc, o)));
                 if let Some(Ok(Object::Reference(id))) = mask.as_ref().map(|m| m.get(b"G")) {
-                    next.push(*id);
+                    next.push((*id, true));
                 }
             }
         }
         if let (Some(names), Some(all)) = (used.get(&b"Font"[..]), kind(b"Font")) {
             for name in names {
                 match all.get(name) {
-                    Ok(Object::Reference(id)) => next.push(*id),
+                    Ok(Object::Reference(id)) => next.push((*id, false)),
                     // A Type 3 font written in place cannot be cut by itself.
                     Ok(Object::Dictionary(font)) if is_type3(font) => return None,
                     _ => {}
                 }
             }
         }
-        next.retain(|id| done.insert(*id));
+        next.retain(|item| done.insert(*item));
         if next.is_empty() {
             // The named color spaces and shadings in use may paint in a
             // device space whose default then applies too.
@@ -407,12 +513,16 @@ fn follow(
                     }
                 }
             }
+            let passed = used.get(INHERIT).cloned().unwrap_or_default();
+            for (id, initial) in cut {
+                own.add(id, if initial { &gray } else { &passed });
+            }
             return Some(());
         }
         if done.len() > MAX_FORMS {
             return None;
         }
-        for id in next {
+        for (id, initial) in next {
             let (has_own, ops) = match doc.get_object(id) {
                 Ok(Object::Stream(stream)) if draws(&stream.dict) => {
                     (stream.dict.has(b"Resources"), None)
@@ -431,9 +541,7 @@ fn follow(
                 _ => continue,
             };
             if has_own {
-                if seen.insert(id) {
-                    own.push(id);
-                }
+                cut.push((id, initial));
                 continue;
             }
             let ops = match (ops, doc.get_object(id)) {
@@ -441,7 +549,9 @@ fn follow(
                 (None, Ok(Object::Stream(stream))) => stream_ops(stream)?,
                 _ => continue,
             };
-            names_used(&ops, used);
+            // Drawn with these resources: a form or a glyph paints in the
+            // colors its caller noted already.
+            names_used(&ops, used, if initial { &gray } else { &none });
         }
     }
 }
@@ -480,20 +590,27 @@ fn only_used(doc: &Document, resources: &Dictionary, used: &Used) -> Dictionary 
 /// form will not decode: then nothing shows what the copy would carry, so
 /// no copy is made.
 fn keep_used_resources(doc: &mut Document, kept: &[ObjectId]) -> Option<()> {
-    let mut seen = HashSet::new();
-    let mut own = Vec::new();
+    let mut own = Own {
+        todo: Vec::new(),
+        seen: HashMap::new(),
+    };
     let mut inert = Vec::new();
     let mut pages = Vec::new();
     for &page in kept {
         let resources = page_resources(doc, page).unwrap_or_default();
         let content = doc.get_page_content_with_limit(page, MAX_PAGE_TEXT).ok()?;
         let mut used = Used::new();
-        names_used(&Content::decode(&content).ok()?.operations, &mut used);
-        follow(doc, &resources, &mut used, &mut own, &mut seen, &mut inert)?;
+        names_used(
+            &Content::decode(&content).ok()?.operations,
+            &mut used,
+            &initial(),
+        );
+        follow(doc, &resources, &mut used, &mut own, &mut inert)?;
         pages.push((page, only_used(doc, &resources, &used)));
     }
-    let mut forms = Vec::new();
-    while let Some(id) = own.pop() {
+    // A stream read again (with more colors) replaces its first reading.
+    let mut forms = HashMap::new();
+    while let Some((id, starts)) = own.todo.pop() {
         let (dict, ops) = match doc.get_object(id) {
             Ok(Object::Stream(stream)) => (&stream.dict, stream_ops(stream)?),
             Ok(Object::Dictionary(font)) => (font, glyph_ops(doc, font)?),
@@ -505,12 +622,12 @@ fn keep_used_resources(doc: &mut Document, kept: &[ObjectId]) -> Option<()> {
             .and_then(|o| dict_of(doc, o))
             .unwrap_or_default();
         let mut used = Used::new();
-        names_used(&ops, &mut used);
-        follow(doc, &resources, &mut used, &mut own, &mut seen, &mut inert)?;
-        if seen.len() > MAX_FORMS {
+        names_used(&ops, &mut used, &starts);
+        follow(doc, &resources, &mut used, &mut own, &mut inert)?;
+        if own.seen.len() > MAX_FORMS {
             return None;
         }
-        forms.push((id, only_used(doc, &resources, &used)));
+        forms.insert(id, only_used(doc, &resources, &used));
     }
     let mut tree = HashSet::new();
     for &(page, _) in &pages {
@@ -1791,8 +1908,13 @@ mod tests {
             "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica",
         });
         let resources_id = doc.new_object_id();
+        // Everything is painted in CMYK (fill and stroke), so the default
+        // gray space is used only by the third page's gray image.
         let text_ops = |text: &str| {
+            let black = || vec![0.into(), 0.into(), 0.into(), 1.into()];
             vec![
+                Operation::new("k", black()),
+                Operation::new("K", black()),
                 Operation::new("BT", vec![]),
                 Operation::new("Tf", vec!["F1".into(), 12.into()]),
                 Operation::new("Td", vec![72.into(), 720.into()]),
@@ -1828,7 +1950,7 @@ mod tests {
         let first_jpeg = doc.add_object(Stream::new(
             dictionary! {
                 "Type" => "XObject", "Subtype" => "Image", "Width" => 1, "Height" => 1,
-                "ColorSpace" => "DeviceGray", "BitsPerComponent" => 8,
+                "ColorSpace" => "DeviceCMYK", "BitsPerComponent" => 8,
                 "Filter" => "DCTDecode", "Resources" => resources_id,
             },
             b"jpegpayload1".to_vec(),
@@ -1841,6 +1963,7 @@ mod tests {
         };
         let rgb_profile = profile(&mut doc, 3, "rgbprofile3");
         let cmyk_profile = profile(&mut doc, 4, "cmykprofile1");
+        let gray_profile = profile(&mut doc, 1, "grayprofile3");
         // A soft mask (drawn on the first page) and a Type 3 font (on the
         // second) that draw with the shared dictionary too.
         let mask_form = form(&mut doc, "mask group", Some(resources_id));
@@ -1862,16 +1985,14 @@ mod tests {
                     "Fx1" => first_form, "Fx3" => third_form, "Im3" => third_image,
                     "Im1" => first_jpeg,
                 },
-                // `DefaultGray` recolors the first page's gray JPEG and
-                // `DefaultCMYK` its `k` painting, without being named;
-                // `CS3` and the RGB painting (`DefaultRGB`) are only on
-                // the third page.
+                // `DefaultCMYK` recolors what the first pages paint,
+                // without being named; `CS3`, the RGB painting
+                // (`DefaultRGB`) and the gray image (`DefaultGray`) are
+                // only on the third page.
                 "ColorSpace" => dictionary! {
                     "DefaultRGB" => vec!["ICCBased".into(), rgb_profile.into()],
                     "DefaultCMYK" => vec!["ICCBased".into(), cmyk_profile.into()],
-                    "DefaultGray" => vec!["CalGray".into(), dictionary! {
-                        "WhitePoint" => vec![Object::Real(0.9505), 1.into(), Object::Real(1.089)],
-                    }.into()],
+                    "DefaultGray" => vec!["ICCBased".into(), gray_profile.into()],
                     "CS3" => vec!["CalRGB".into(), dictionary! {
                         "WhitePoint" => vec![Object::Real(0.9505), 1.into(), Object::Real(1.089)],
                         "Gamma" => vec![Object::Real(1.8), Object::Real(1.8), Object::Real(1.8)],
@@ -1902,10 +2023,6 @@ mod tests {
                 operations.push(Operation::new("gs", vec!["GS1".into()]));
                 operations.push(Operation::new("Do", vec!["Fx1".into()]));
                 operations.push(Operation::new("Do", vec!["Im1".into()]));
-                operations.push(Operation::new(
-                    "k",
-                    vec![0.into(), 0.into(), 0.into(), 1.into()],
-                ));
             }
             if i == 1 {
                 operations.push(Operation::new("BT", vec![]));
@@ -2019,8 +2136,10 @@ mod tests {
             // Drawn only on the third page, from resources the pages share.
             "third page secret drawing",
             "imagepayload3",
-            // The default RGB space applies only to the third page's RGB.
+            // The default RGB and gray spaces apply only to the third
+            // page's RGB painting and gray image.
             "rgbprofile3",
+            "grayprofile3",
         ] {
             assert!(!raw.contains(gone), "{gone} is still in the copy");
         }
@@ -2036,10 +2155,10 @@ mod tests {
         let resources = first.get(b"Resources").unwrap().as_dict().unwrap();
         let xobjects = resources.get(b"XObject").unwrap().as_dict().unwrap();
         assert!(xobjects.has(b"Fx1") && xobjects.has(b"Im1") && !xobjects.has(b"Fx3"));
-        // The default gray space that recolors the JPEG stays; the color
-        // space set only on the third page does not.
+        // The default CMYK space that recolors what the kept pages paint
+        // stays; the spaces used only on the third page do not.
         let spaces = resources.get(b"ColorSpace").unwrap().as_dict().unwrap();
-        assert!(spaces.has(b"DefaultGray") && !spaces.has(b"CS3"));
+        assert!(!spaces.has(b"DefaultGray") && !spaces.has(b"CS3"));
         assert!(spaces.has(b"DefaultCMYK") && !spaces.has(b"DefaultRGB"));
         assert!(raw.contains("cmykprofile1"), "the first page lost its CMYK");
         assert!(
@@ -2053,6 +2172,92 @@ mod tests {
         // A shorter file keeps all it has.
         let one = first_pages_pdf(&pages_pdf(&["Only page"]), 2).unwrap();
         assert_eq!(Document::load_mem(&one).unwrap().get_pages().len(), 1);
+    }
+
+    /// Two pages that share one resource dictionary with an ICC default
+    /// gray space ("pagegray"), the first page drawing `first`. `Fx` is a
+    /// form with resources of its own, a default RGB ("formrgb") and a
+    /// default gray ("formgray"), that paints a square in whatever colors
+    /// it is drawn in.
+    fn gray_pdf(first: &str) -> Vec<u8> {
+        let mut doc = Document::with_version("1.5");
+        let pages_id = doc.new_object_id();
+        let icc = |doc: &mut Document, n: i64, body: &str| -> Object {
+            let id = doc.add_object(Stream::new(
+                dictionary! { "N" => n },
+                body.as_bytes().to_vec(),
+            ));
+            vec!["ICCBased".into(), id.into()].into()
+        };
+        let form_spaces = dictionary! {
+            "DefaultRGB" => icc(&mut doc, 3, "formrgb"),
+            "DefaultGray" => icc(&mut doc, 1, "formgray"),
+        };
+        let form = doc.add_object(Stream::new(
+            dictionary! {
+                "Type" => "XObject", "Subtype" => "Form",
+                "BBox" => vec![0.into(), 0.into(), 1.into(), 1.into()],
+                "Resources" => dictionary! { "ColorSpace" => form_spaces },
+            },
+            b"0 0 1 1 re f".to_vec(),
+        ));
+        let page_gray = icc(&mut doc, 1, "pagegray");
+        let resources = dictionary! {
+            "ColorSpace" => dictionary! { "DefaultGray" => page_gray },
+            "XObject" => dictionary! { "Fx" => form },
+        };
+        let mut kids = Vec::new();
+        for content in [first, "0 0 1 1 re f"] {
+            let content = doc.add_object(Stream::new(dictionary! {}, content.as_bytes().to_vec()));
+            kids.push(
+                doc.add_object(dictionary! {
+                    "Type" => "Page", "Parent" => pages_id, "Contents" => content,
+                    "MediaBox" => vec![0.into(), 0.into(), 10.into(), 10.into()],
+                })
+                .into(),
+            );
+        }
+        doc.objects.insert(
+            pages_id,
+            Object::Dictionary(dictionary! {
+                "Type" => "Pages", "Kids" => kids, "Count" => 2, "Resources" => resources,
+            }),
+        );
+        let catalog = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
+        doc.trailer.set("Root", catalog);
+        let mut out = Vec::new();
+        doc.save_to(&mut out).unwrap();
+        out
+    }
+
+    #[test]
+    fn the_default_gray_goes_only_where_a_kept_page_paints_in_gray() {
+        let kept = |first: &str| {
+            let cut = first_pages_pdf(&gray_pdf(first), 1).expect("a copy");
+            String::from_utf8_lossy(&cut).into_owned()
+        };
+        // Painted in the initial black, which is gray: the default stays.
+        assert!(kept("0 0 10 10 re f").contains("pagegray"));
+        // `Q` puts the gray back; a stroke left gray paints in gray too.
+        assert!(kept("q 1 0 0 rg Q 0 0 10 10 re f").contains("pagegray"));
+        assert!(kept("1 0 0 rg 0 0 10 10 re B").contains("pagegray"));
+        assert!(kept("1 0 0 RG 0 0 10 10 re b").contains("pagegray"));
+        // Switched to RGB before anything is painted, or painting
+        // nothing: the default gray used only by the other page stays out.
+        for rgb in [
+            "1 0 0 rg 0 0 10 10 re f",
+            "1 0 0 RG 0 0 10 10 re S",
+            "0 0 10 10 re n",
+        ] {
+            assert!(!kept(rgb).contains("pagegray"), "{rgb}");
+        }
+        // A form with resources of its own paints in the colors it is drawn
+        // in: its own default RGB applies, its default gray does not.
+        let drawn = kept("1 0 0 rg 1 0 0 RG /Fx Do");
+        assert!(drawn.contains("formrgb") && !drawn.contains("formgray"));
+        assert!(!drawn.contains("pagegray"));
+        let drawn = kept("/Fx Do");
+        assert!(drawn.contains("formgray") && !drawn.contains("formrgb"));
     }
 
     #[test]
