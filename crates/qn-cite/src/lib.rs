@@ -322,17 +322,54 @@ pub fn assign_keys(refs: &mut [Reference]) {
 
 /// Splits a keyword list: on ";" when one stands outside braces (so a
 /// keyword may hold a comma), otherwise on ",". A keyword in braces is one
-/// keyword whatever it holds ("{alpha; beta}, gamma").
+/// keyword whatever it holds ("{alpha; beta}, gamma"). "\{", "\}" and
+/// "\\" stand for a literal brace and backslash, as `join_keywords`
+/// writes them.
 pub(crate) fn split_keywords(s: &str) -> Vec<String> {
     split_grouped(s)
         .into_iter()
-        .map(|k| strip_group(k).trim().to_string())
+        .map(|k| unescape_braces(strip_group(k).trim()))
         .filter(|k| !k.is_empty())
         .collect()
 }
 
+/// A keyword's braces and the backslashes that could be read as escaping
+/// one, escaped, so a brace that does not pair up cannot change where the
+/// list splits ("alpha{; beta" stays one keyword).
+fn escape_braces(k: &str) -> String {
+    let mut out = String::with_capacity(k.len());
+    let mut chars = k.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '{' | '}' => out.push('\\'),
+            '\\' if matches!(chars.peek(), None | Some('{' | '}' | '\\')) => out.push('\\'),
+            _ => {}
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// The other half of `escape_braces`; any other backslash stays.
+fn unescape_braces(k: &str) -> String {
+    let mut out = String::with_capacity(k.len());
+    let mut chars = k.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\\'
+            && let Some(&next @ ('{' | '}' | '\\')) = chars.peek()
+        {
+            out.push(next);
+            chars.next();
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
 /// The pieces of a keyword list, braces kept, split as `split_keywords`
-/// says. "\{" and "\}" are escaped braces and do not count; when the
+/// says. "\{" and "\}" are escaped braces and do not count (nor does a
+/// brace after "\\", an escaped backslash); when the
 /// braces do not pair up, they are plain text and split nothing apart.
 pub(crate) fn split_grouped(s: &str) -> Vec<&str> {
     // Depth before each byte, or None when the braces do not pair up.
@@ -344,7 +381,7 @@ pub(crate) fn split_grouped(s: &str) -> Vec<&str> {
         while i < b.len() {
             depths.push(depth);
             match b[i] {
-                b'\\' if matches!(b.get(i + 1), Some(b'{' | b'}')) => {
+                b'\\' if matches!(b.get(i + 1), Some(b'{' | b'}' | b'\\')) => {
                     depths.push(depth);
                     i += 1;
                 }
@@ -395,7 +432,7 @@ fn balanced(s: &str) -> bool {
     let mut i = 0;
     while i < b.len() {
         match b[i] {
-            b'\\' if matches!(b.get(i + 1), Some(b'{' | b'}')) => i += 1,
+            b'\\' if matches!(b.get(i + 1), Some(b'{' | b'}' | b'\\')) => i += 1,
             b'{' => depth += 1,
             b'}' => depth -= 1,
             _ => {}
@@ -410,7 +447,7 @@ fn balanced(s: &str) -> bool {
 
 /// The other half of `split_keywords`.
 pub(crate) fn join_keywords(keywords: &[String]) -> String {
-    join_grouped(keywords, str::to_string)
+    join_grouped(keywords, escape_braces)
 }
 
 /// Joins keywords so `split_keywords` gives them back: ", " when none holds
@@ -695,12 +732,17 @@ mod tests {
 
     #[test]
     fn keywords_with_semicolons_and_braces_survive() {
-        let cases: [&[&str]; 5] = [
+        let cases: [&[&str]; 9] = [
             &["alpha; beta", "gamma"],
             &["alpha; beta", "gamma, delta"],
             &["só, uma"],
             &["{x}", "y"],
             &["a"],
+            // A brace with no pair, and backslashes next to braces.
+            &["alpha{; beta", "gamma"],
+            &["a}, b", "c{"],
+            &["C:\\{dir}\\", "x\\"],
+            &["C:\\Users", "y"],
         ];
         for k in cases {
             let k: Vec<String> = k.iter().map(|s| s.to_string()).collect();
