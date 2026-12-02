@@ -340,6 +340,9 @@ async fn a_reader_sees_but_cannot_edit_and_contacts_can_be_verified() {
     assert!(!bia.b.note_writable(&note).unwrap());
     let err = bia.b.set_note_text(&note, "mudei").unwrap_err();
     assert_eq!(err.code, "read_only", "{err}");
+    // Nor does the model fill a record on a note shared to read only.
+    let err = bia.b.reference_read_as(&note, None).unwrap_err();
+    assert_eq!(err.code, "read_only", "{err}");
 
     let contacts = bia.b.contacts().unwrap();
     assert_eq!(contacts.len(), 1);

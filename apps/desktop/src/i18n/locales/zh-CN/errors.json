@@ -131,5 +131,10 @@
   "attachment_not_pdf": "这个文件不是 PDF。",
   "attachment_wrong_note": "只有文本笔记可以附加 PDF。",
   "attachment_in_trash": "笔记在回收站中。请先恢复再附加。",
-  "attachment_damaged": "保存的 PDF 与原文件不一致，未打开。请先移除它，再重新附加。"
+  "attachment_damaged": "保存的 PDF 与原文件不一致，未打开。请先移除它，再重新附加。",
+  "model_busy_reading": "模型正在为信息卡读取 PDF。请等待完成或停止读取。",
+  "reference_none": "这条笔记没有文章信息卡。",
+  "reference_no_pdf": "这条笔记没有可读取的 PDF。请附上文章的 PDF 后重试。",
+  "reference_no_text": "PDF 的前几页没有可读取的文字（可能是扫描图片）。请手动填写信息卡。",
+  "reference_failed": "模型两次都没有返回可以核对的信息卡。没有做任何更改。"
 }

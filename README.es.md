@@ -231,6 +231,16 @@ Un registro breve de lo que se corrigió o ajustó después de cada versión, pa
 quien necesita saber qué cambió sin leer los pull requests. Cada corrección tiene una
 prueba que falla sin ella.
 
+### v0.9.7: la ficha del artículo rellenada desde el PDF (fase 9, parte F)
+
+**Ajustes**
+
+- Una nota de artículo con PDF muestra, encima del texto, la "Ficha del artículo": título, autores, revista, año, DOI y tipo de estudio. "Rellenar desde el PDF" hace que el modelo del asistente lea las dos primeras páginas y rellene los campos vacíos.
+- El modelo no inventa: solo se queda lo que las páginas traen impreso, y la ventana dice qué quedó fuera por eso. Lo que la ficha ya tiene nunca se cambia, y el texto de la nota solo se reescribe si aún no lo has tocado.
+- Con la nube activada, esas dos páginas van al modelo de la nube, y el botón lo avisa antes.
+- El DOI impreso en el PDF, que aparece al añadir el archivo, ahora va a la ficha con "Añadir a la ficha", después de que compruebes que es del artículo.
+- Un DOI que no parece un DOI (como "pendiente") cuenta como vacío y se puede rellenar; y mandar la nota a la papelera mientras el modelo lee no guarda nada en ella.
+
 ### v0.9.6: los PDF en tus otros dispositivos (fase 9, parte E)
 
 **Ajustes**

@@ -18,7 +18,7 @@ pub use bibtex::{from_bibtex, to_bibtex};
 pub use csl::{from_csl_json, to_csl_item, to_csl_json};
 pub use doi::{find_doi, find_dois, normalize_doi};
 pub use name::Name;
-pub use pdf::{DoiSource, PdfDetails, looks_like_pdf, read_pdf};
+pub use pdf::{DoiSource, PdfDetails, first_pages_text, looks_like_pdf, read_pdf};
 pub use ris::{from_ris, to_ris};
 
 use serde_json::{Map, Value};
@@ -73,6 +73,16 @@ impl Format {
             Format::CslJson => "json",
         }
     }
+}
+
+/// Text as it is compared: letters and digits only, accents and case
+/// set aside ("Ação Rápida" and "acao rapida" fold the same). Used to tell
+/// whether two titles are one, and whether a value is printed in a text.
+pub fn fold(s: &str) -> String {
+    s.nfkd()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
 }
 
 /// Which format a file is in, from its text, so the person does not have
@@ -362,12 +372,6 @@ impl Reference {
         if let Some(doi) = normalize_doi(&self.doi) {
             return Some(format!("doi:{doi}"));
         }
-        let fold = |s: &str| -> String {
-            s.nfkd()
-                .filter(|c| c.is_alphanumeric())
-                .flat_map(char::to_lowercase)
-                .collect()
-        };
         let title = fold(&self.title);
         if title.is_empty() {
             return None;

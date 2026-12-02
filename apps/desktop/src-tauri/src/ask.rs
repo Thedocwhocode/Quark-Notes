@@ -77,6 +77,7 @@ enum Job {
     Drawing,
     Writing,
     Arranging,
+    Reading,
 }
 
 impl Job {
@@ -87,6 +88,7 @@ impl Job {
             Job::Drawing => Msg::new("model_busy_drawing"),
             Job::Writing => Msg::new("model_busy_writing"),
             Job::Arranging => Msg::new("model_busy_arranging"),
+            Job::Reading => Msg::new("model_busy_reading"),
             Job::Answering if other == Job::Answering => Msg::new("question_busy"),
             Job::Answering => Msg::new("model_busy_answering"),
         }
@@ -1714,6 +1716,70 @@ pub struct ToolOutcome {
     pub cut: bool,
 }
 
+/// A note's article record, as the reference panel shows it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ReferenceView {
+    pub title: String,
+    /// The title is only the PDF's file name, waiting for the real one.
+    pub title_from_file: bool,
+    /// Each author as the note's text writes them ("Ana Silva").
+    pub authors: Vec<String>,
+    /// The journal, book or proceedings.
+    pub journal: String,
+    pub year: Option<i32>,
+    pub doi: String,
+    /// The DOI field holds something that does not read as a DOI
+    /// ("pending"): it counts as empty, and a reading may fill it.
+    pub doi_invalid: bool,
+    /// The kind of study, by code ("intervention"), once known.
+    pub study: Option<String>,
+}
+
+impl ReferenceView {
+    fn of(r: &qn_cite::Reference) -> Self {
+        Self {
+            title: r.title.trim().to_owned(),
+            title_from_file: r.extra.get(qn_core::TITLE_FROM_FILE)
+                == Some(&serde_json::Value::Bool(true)),
+            authors: r.authors.iter().map(|n| n.display()).collect(),
+            journal: r.container.trim().to_owned(),
+            year: r.issued.map(|d| d.year),
+            doi: r.doi.clone(),
+            doi_invalid: !r.doi.trim().is_empty() && qn_cite::normalize_doi(&r.doi).is_none(),
+            study: r
+                .extra
+                .get(qn_core::STUDY_KEY)
+                .and_then(|v| v.as_str())
+                .and_then(qn_ask::metadata::Study::parse)
+                .map(|s| s.code().to_owned()),
+        }
+    }
+
+    /// Whether every field the model could fill is already there.
+    fn complete(&self) -> bool {
+        !self.title.is_empty()
+            && !self.title_from_file
+            && !self.authors.is_empty()
+            && !self.journal.is_empty()
+            && self.year.is_some()
+            // A DOI that does not read as one is filled as if empty.
+            && !self.doi.trim().is_empty()
+            && !self.doi_invalid
+            && self.study.is_some()
+    }
+}
+
+/// What filling a record did: the fields set and, for a reading, the
+/// values the model gave that the pages do not print, both by code
+/// ("title", "authors", "journal", "year", "doi", "study"), and the record
+/// as it now is.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ReferenceFilled {
+    pub set: Vec<&'static str>,
+    pub dropped: Vec<&'static str>,
+    pub reference: ReferenceView,
+}
+
 /// The longest draft a new note is made from, in bytes: well past what a
 /// tool writes, so a window cannot hand in a book in its place.
 const DRAFT_BYTES: usize = 20_000;
@@ -1891,6 +1957,177 @@ impl Backend {
         };
         self.poke();
         made
+    }
+
+    /// Note `id`'s article record, or none when the note has none.
+    pub fn reference_get(&self, id: &str) -> CmdResult<Option<ReferenceView>> {
+        let r = self.with(|ws| ws.reference(id))?;
+        Ok(r.as_ref().map(ReferenceView::of))
+    }
+
+    /// Puts `doi`, the one the window showed as printed in the PDF, on
+    /// note `id`'s record when the record has none yet. A DOI the record
+    /// already has is kept.
+    pub fn reference_use_doi(&self, id: &str, doi: &str) -> CmdResult<ReferenceFilled> {
+        let doi = qn_cite::normalize_doi(doi)
+            .ok_or_else(|| Msg::new("invalid_input").with("detail", "doi"))?;
+        let found = qn_cite::Reference {
+            doi,
+            ..Default::default()
+        };
+        self.fill(id, &found, None, Vec::new())
+    }
+
+    /// Fills the record and reads it back, telling sync when it changed.
+    fn fill(
+        &self,
+        id: &str,
+        found: &qn_cite::Reference,
+        study: Option<&str>,
+        dropped: Vec<&'static str>,
+    ) -> CmdResult<ReferenceFilled> {
+        let (set, r) = {
+            let mut guard = self.lock_ws();
+            let ws = guard.as_mut().ok_or_else(crate::backend::locked)?;
+            // Sent to the trash while the model read its PDF: a note there
+            // is not filled.
+            if ws.read_note(id).map_err(user_error)?.note.trashed {
+                return Err(Msg::new("tools_in_trash"));
+            }
+            let set = ws.fill_reference(id, found, study).map_err(user_error)?;
+            (set, ws.reference(id).map_err(user_error)?)
+        };
+        if !set.is_empty() {
+            self.poke();
+        }
+        let reference = r
+            .as_ref()
+            .map(ReferenceView::of)
+            .ok_or_else(|| Msg::new("reference_none"))?;
+        Ok(ReferenceFilled {
+            set,
+            dropped,
+            reference,
+        })
+    }
+
+    /// The model reads the first pages of note `id`'s PDF and fills the
+    /// fields of its record that are still empty, keeping only what the
+    /// pages print ([`qn_ask::metadata`]). One job at a time, like the
+    /// text tools; `tag` is the window's, which
+    /// [`Backend::ask_cancel_job`] then stops.
+    pub fn reference_read_as(
+        self: &Arc<Self>,
+        id: &str,
+        tag: Option<u64>,
+    ) -> CmdResult<ReferenceFilled> {
+        // Known before the model is asked for.
+        let (record, pdf) = {
+            let mut guard = self.lock_ws();
+            let ws = guard.as_mut().ok_or_else(crate::backend::locked)?;
+            let note = ws.read_note(id).map_err(user_error)?;
+            if note.note.trashed {
+                return Err(Msg::new("tools_in_trash"));
+            }
+            // A note shared to read only: the record cannot take what the
+            // model finds, so the model is not asked.
+            if !ws.is_writable(id).map_err(user_error)? {
+                return Err(Msg::new("read_only"));
+            }
+            let record = ws
+                .reference(id)
+                .map_err(user_error)?
+                .ok_or_else(|| Msg::new("reference_none"))?;
+            let pdf = ws
+                .attachments(id)
+                .map_err(user_error)?
+                .into_iter()
+                .next()
+                .ok_or_else(|| Msg::new("reference_no_pdf"))?;
+            (ReferenceView::of(&record), pdf)
+        };
+        if record.complete() {
+            return Ok(ReferenceFilled {
+                set: Vec::new(),
+                dropped: Vec::new(),
+                reference: record,
+            });
+        }
+        let (cancelled, session) = {
+            let guard = self.lock_ws();
+            if guard.is_none() {
+                return Err(crate::backend::locked());
+            }
+            let mut st = self.ask_state();
+            if st.stopped_before_start(tag) {
+                return Err(Msg::new("question_cancelled"));
+            }
+            if st.asking.is_some() {
+                return Err(st.work.busy(Job::Reading));
+            }
+            let flag = Arc::new(AtomicBool::new(false));
+            st.asking = Some(Arc::clone(&flag));
+            st.work = Job::Reading;
+            st.tag = tag;
+            (flag, st.session)
+        };
+        let result = self.read_in(id, &pdf.id, &cancelled, session);
+        let mut st = self.ask_state();
+        st.asking = None;
+        st.work = Job::Answering;
+        st.tag = None;
+        st.last_used = Some(Instant::now());
+        result
+    }
+
+    fn read_in(
+        self: &Arc<Self>,
+        id: &str,
+        pdf: &str,
+        cancelled: &AtomicBool,
+        session: u64,
+    ) -> CmdResult<ReferenceFilled> {
+        use qn_ask::metadata::{self, Reading};
+        let keep_going = || !cancelled.load(Ordering::Relaxed);
+        let ended = || Msg::new("vault_was_locked");
+        let bytes = {
+            let mut guard = self.lock_ws();
+            let ws = guard.as_mut().ok_or_else(crate::backend::locked)?;
+            if self.ask_state().session != session {
+                return Err(ended());
+            }
+            ws.attachment_file(pdf).map_err(user_error)?.1
+        };
+        let text = qn_cite::first_pages_text(&bytes, metadata::PAGES, metadata::TEXT_CHARS);
+        drop(bytes);
+        // A scan with no text layer: nothing for the model, which is not
+        // started for it.
+        if qn_cite::fold(&text).is_empty() {
+            return Err(Msg::new("reference_no_text"));
+        }
+        let llm = self.engine(&keep_going, session, false)?;
+        let reading = metadata::read(llm.as_ref(), &text, &keep_going);
+        if self.ask_state().session != session {
+            return Err(ended());
+        }
+        // A stop pressed as the reply came in still counts: nothing is
+        // written.
+        if cancelled.load(Ordering::Relaxed) {
+            return Err(ask_error(AskError::Cancelled));
+        }
+        match reading.map_err(ask_error)? {
+            Reading::Done(found) => {
+                let found = *found;
+                self.fill(
+                    id,
+                    &found.reference,
+                    found.study.map(|s| s.code()),
+                    found.dropped,
+                )
+            }
+            Reading::NoText => Err(Msg::new("reference_no_text")),
+            Reading::Failed { .. } => Err(Msg::new("reference_failed")),
+        }
     }
 }
 

@@ -134,5 +134,10 @@
   "attachment_not_pdf": "Este arquivo não é um PDF.",
   "attachment_wrong_note": "Só notas de texto recebem PDF.",
   "attachment_in_trash": "A nota está na lixeira. Restaure-a antes de anexar.",
-  "attachment_damaged": "O PDF guardado não confere com o original e não foi aberto. Remova-o e anexe-o de novo."
+  "attachment_damaged": "O PDF guardado não confere com o original e não foi aberto. Remova-o e anexe-o de novo.",
+  "model_busy_reading": "O modelo está lendo o PDF de uma ficha. Espere terminar ou pare a leitura.",
+  "reference_none": "Esta nota não tem ficha de artigo.",
+  "reference_no_pdf": "Esta nota não tem PDF para ler. Anexe o PDF do artigo e tente de novo.",
+  "reference_no_text": "As primeiras páginas do PDF não têm texto para ler (talvez seja uma imagem escaneada). Preencha a ficha à mão.",
+  "reference_failed": "O modelo não devolveu uma ficha que desse para conferir, nem na segunda tentativa. Nada foi mudado."
 }

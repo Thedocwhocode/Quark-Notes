@@ -15,6 +15,14 @@ use crate::{CoreError, LeftNote, NoteSummary, Result, Workspace};
 
 /// Where a note keeps its reference record.
 pub const CSL_ELEMENT: &str = "csl";
+/// A key of the record: the title was the PDF's file name, for want of one
+/// inside the file, so a title found later takes its place. Left out of
+/// what an export writes.
+pub const TITLE_FROM_FILE: &str = "quark-title-from-file";
+/// A key of the record: the kind of study, as a code the app knows
+/// ("intervention", "observational", "diagnostic", "qualitative",
+/// "scoping-review", "systematic-review", "other").
+pub const STUDY_KEY: &str = "quark-study-type";
 /// The largest file an import reads.
 pub const MAX_IMPORT_BYTES: usize = 20 * 1024 * 1024;
 /// The most references one import adds, so a huge file cannot freeze the
@@ -176,7 +184,10 @@ impl Workspace {
         let refs: Vec<Reference> = self
             .references(folder)?
             .into_iter()
-            .map(|(_, r)| r)
+            .map(|(_, mut r)| {
+                r.extra.remove(TITLE_FROM_FILE);
+                r
+            })
             .collect();
         Ok(qn_cite::write(&refs, format))
     }
@@ -216,6 +227,73 @@ impl Workspace {
         Ok(json
             .and_then(|j| qn_cite::from_csl_json(&j).ok())
             .and_then(|mut v| (v.len() == 1).then(|| v.remove(0))))
+    }
+
+    /// Fills the fields of the note's record that are still empty with
+    /// what `found` has: title (also one that was only the PDF's file
+    /// name), authors, journal, year and DOI, and the kind of study. A
+    /// field the record already has is never changed, whoever filled it.
+    /// Hands back the fields set, by code ("title", "authors", "journal",
+    /// "year", "doi", "study"), in that order.
+    ///
+    /// The note's text was written from the record when the note was made;
+    /// while it is still exactly that text, it is written again from the
+    /// filled record. Once the person has changed it, it is theirs and
+    /// stays as it is.
+    pub fn fill_reference(
+        &mut self,
+        id: &str,
+        found: &Reference,
+        study: Option<&str>,
+    ) -> Result<Vec<&'static str>> {
+        self.ensure_writable(id)?;
+        let old = self
+            .reference(id)?
+            .ok_or_else(|| CoreError::NotFound(format!("reference record of note {id}")))?;
+        let mut r = old.clone();
+        let mut set = Vec::new();
+        let from_file = r.extra.get(TITLE_FROM_FILE) == Some(&serde_json::Value::Bool(true));
+        if !found.title.trim().is_empty() && (r.title.trim().is_empty() || from_file) {
+            r.title = found.title.trim().to_owned();
+            r.extra.remove(TITLE_FROM_FILE);
+            set.push("title");
+        }
+        if r.authors.is_empty() && !found.authors.is_empty() {
+            r.authors = found.authors.clone();
+            set.push("authors");
+        }
+        if r.container.trim().is_empty() && !found.container.trim().is_empty() {
+            r.container = found.container.trim().to_owned();
+            set.push("journal");
+        }
+        if r.issued.is_none()
+            && let Some(d) = found.issued
+        {
+            r.issued = Some(d);
+            set.push("year");
+        }
+        if qn_cite::normalize_doi(&r.doi).is_none()
+            && let Some(d) = qn_cite::normalize_doi(&found.doi)
+        {
+            r.doi = d;
+            set.push("doi");
+        }
+        if let Some(code) = study.map(str::trim).filter(|c| !c.is_empty())
+            && !r.extra.contains_key(STUDY_KEY)
+        {
+            r.extra
+                .insert(STUDY_KEY.into(), serde_json::Value::String(code.to_owned()));
+            set.push("study");
+        }
+        if set.is_empty() {
+            return Ok(set);
+        }
+        let untouched = self.read_note(id)?.body == reference_text(&old);
+        self.canvas_put(id, CSL_ELEMENT, &qn_cite::to_csl_item(&r))?;
+        if untouched {
+            self.set_note_text(id, &reference_text(&r))?;
+        }
+        Ok(set)
     }
 
     /// The citation keys of the references in the trash.

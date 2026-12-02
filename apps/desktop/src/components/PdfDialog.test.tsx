@@ -34,12 +34,20 @@ function show(extra: Partial<Api>) {
   const onAdded = vi.fn();
   const onChanged = vi.fn();
   const onOpenNote = vi.fn();
+  const onRecordChanged = vi.fn();
   render(
     <ApiContext.Provider value={extra as unknown as Api}>
-      <PdfDialog folder={folder} onClose={() => {}} onAdded={onAdded} onChanged={onChanged} onOpenNote={onOpenNote} />
+      <PdfDialog
+        folder={folder}
+        onClose={() => {}}
+        onAdded={onAdded}
+        onChanged={onChanged}
+        onOpenNote={onOpenNote}
+        onRecordChanged={onRecordChanged}
+      />
     </ApiContext.Provider>,
   );
-  return { onAdded, onChanged, onOpenNote };
+  return { onAdded, onChanged, onOpenNote, onRecordChanged };
 }
 
 function pick(size?: number) {
@@ -160,5 +168,78 @@ describe("pdfOutcome", () => {
     expect(
       pdfOutcome({ outcome: "already_kept", note: note("n1", "A"), attachment, same_file: true }, t),
     ).toBe(t("attachments:already_same_file", { title: "A" }));
+  });
+
+  it("puts the printed DOI on the record only when the person adds it", async () => {
+    const printed: PdfAdded = {
+      outcome: "kept",
+      note: note("n1", "estatinas"),
+      attachment,
+      new_note: true,
+      doi_from: null,
+      printed_doi: "10.5555/stat",
+    };
+    const view = {
+      title: "estatinas",
+      title_from_file: true,
+      authors: [],
+      journal: "",
+      year: null,
+      doi: "10.5555/stat",
+      doi_invalid: false,
+      study: null,
+    };
+    const referenceUseDoi = vi.fn().mockResolvedValue({ set: ["doi"], dropped: [], reference: view });
+    const { onRecordChanged } = show({ addPdf: vi.fn().mockResolvedValue(printed), referenceUseDoi });
+    pick();
+    const add = await screen.findByShadowRole("button", { name: t("reference:use_doi") });
+    expect(referenceUseDoi).not.toHaveBeenCalled();
+    fireEvent.click(add);
+    expect(await screen.findByShadowText(t("reference:doi_added", { doi: "10.5555/stat" }))).toBeTruthy();
+    expect(referenceUseDoi).toHaveBeenCalledWith("n1", "10.5555/stat");
+    expect(onRecordChanged).toHaveBeenCalledWith("n1");
+    expect(screen.queryByShadowRole("button", { name: t("reference:use_doi") })).toBeNull();
+  });
+
+  it("keeps a DOI the record already has and says so", async () => {
+    const printed: PdfAdded = {
+      outcome: "kept",
+      note: note("n1", "estatinas"),
+      attachment,
+      new_note: false,
+      doi_from: null,
+      printed_doi: "10.1000/cited",
+    };
+    const view = {
+      title: "Estatinas",
+      title_from_file: false,
+      authors: [],
+      journal: "",
+      year: null,
+      doi: "10.5555/stat",
+      doi_invalid: false,
+      study: null,
+    };
+    const referenceUseDoi = vi.fn().mockResolvedValue({ set: [], dropped: [], reference: view });
+    const { onRecordChanged } = show({ addPdf: vi.fn().mockResolvedValue(printed), referenceUseDoi });
+    pick();
+    fireEvent.click(await screen.findByShadowRole("button", { name: t("reference:use_doi") }));
+    expect(await screen.findByShadowText(t("reference:doi_kept", { doi: "10.5555/stat" }))).toBeTruthy();
+    expect(onRecordChanged).not.toHaveBeenCalled();
+  });
+
+  it("offers no DOI to add when the metadata gave one", async () => {
+    const r: PdfAdded = {
+      outcome: "kept",
+      note: note("n1"),
+      attachment,
+      new_note: true,
+      doi_from: "metadata",
+      printed_doi: null,
+    };
+    show({ addPdf: vi.fn().mockResolvedValue(r) });
+    pick();
+    expect(await screen.findByShadowText(pdfOutcome(r, t))).toBeTruthy();
+    expect(screen.queryByShadowRole("button", { name: t("reference:use_doi") })).toBeNull();
   });
 });

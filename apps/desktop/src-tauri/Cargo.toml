@@ -31,6 +31,8 @@ cpal = { version = "=0.18.2", optional = true }
 qn-ask = { path = "../../../crates/qn-ask", features = ["llm", "baixar", "nuvem"] }
 # Only its Mermaid reader, to check what the model sketched for the canvas.
 qn-canvas = { path = "../../../crates/qn-canvas" }
+# The article record's fields, for the reference panel.
+qn-cite = { path = "../../../crates/qn-cite" }
 qn-engine-client = { path = "../../../crates/qn-engine-client" }
 qn-sync-client = { path = "../../../crates/qn-sync-client" }
 tokio = { version = "1.54.1", features = ["rt"] }
@@ -47,6 +49,8 @@ qn-crypto = { workspace = true, features = ["insecure-test-params"] }
 # Lets tests make a write fail on purpose (SQL triggers); never in the app.
 qn-store = { path = "../../../crates/qn-store", features = ["test-faults"] }
 tempfile.workspace = true
+# To make the PDFs the reference tests read.
+lopdf.workspace = true
 
 [lints]
 workspace = true

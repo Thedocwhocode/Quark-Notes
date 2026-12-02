@@ -229,6 +229,16 @@ Um registro curto do que foi corrigido ou ajustado depois de cada versão, para
 quem precisa saber o que mudou sem ler os pull requests. Cada correção tem um
 teste que falha sem ela.
 
+### v0.9.7: ficha do artigo preenchida pelo PDF (fase 9, parte F)
+
+**Ajustes**
+
+- Uma nota de artigo com PDF mostra, acima do texto, a "Ficha do artigo": título, autores, periódico, ano, DOI e tipo de estudo. "Preencher pelo PDF" faz o modelo do assistente ler as duas primeiras páginas e preencher os campos vazios.
+- O modelo não inventa: só fica o que as páginas trazem impresso, e a janela diz o que ficou de fora por isso. O que a ficha já tem nunca é trocado, e o texto da nota só é reescrito se você ainda não mexeu nele.
+- Com a nuvem ligada, essas duas páginas vão para o modelo da nuvem, e o botão avisa antes.
+- O DOI impresso no PDF, que aparece ao adicionar o arquivo, agora vai para a ficha com "Acrescentar à ficha", depois que você confere que é do artigo.
+- Um DOI que não parece um DOI (como "pendente") conta como vazio e pode ser preenchido; e mandar a nota para a lixeira enquanto o modelo lê não grava nada nela.
+
 ### v0.9.6: PDFs nos outros aparelhos (fase 9, parte E)
 
 **Ajustes**

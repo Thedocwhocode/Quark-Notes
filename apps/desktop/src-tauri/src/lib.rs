@@ -382,6 +382,23 @@ async fn note_tool(
     })
     .await
 }
+/// The article record of a reference note, for the panel beside its PDF.
+#[tauri::command]
+async fn reference_get(b: B<'_>, id: String) -> CmdResult<Option<ask::ReferenceView>> {
+    blocking(&b, move |b| b.reference_get(&id)).await
+}
+/// The model reads the first pages of the note's PDF and fills the empty
+/// fields of its record with what those pages print. `job` is the
+/// window's tag for this one, so its stop reaches nothing else.
+#[tauri::command]
+async fn reference_read(b: B<'_>, id: String, job: Option<u64>) -> CmdResult<ask::ReferenceFilled> {
+    blocking(&b, move |b| b.reference_read_as(&id, job)).await
+}
+/// Puts the DOI printed in the PDF on the record, when it has none.
+#[tauri::command]
+async fn reference_use_doi(b: B<'_>, id: String, doi: String) -> CmdResult<ask::ReferenceFilled> {
+    blocking(&b, move |b| b.reference_use_doi(&id, &doi)).await
+}
 #[tauri::command]
 async fn note_tool_save(
     b: B<'_>,
@@ -688,6 +705,9 @@ pub fn run() {
             board_arrange,
             note_tool,
             note_tool_save,
+            reference_get,
+            reference_read,
+            reference_use_doi,
             ask_conversations,
             ask_conversation,
             ask_delete_conversation,

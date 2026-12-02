@@ -84,6 +84,39 @@ pub fn read_pdf(bytes: &[u8]) -> PdfDetails {
     read_bounded(bytes, MAX_INFLATE_TOTAL)
 }
 
+/// The text of the first `pages` pages, as the reader finds it, for a
+/// model to read: at most `max_chars` characters. Never fails: a file that
+/// will not parse, or an encrypted one that will not open without its
+/// password, gives an empty string. Bounded the same way as [`read_pdf`].
+pub fn first_pages_text(bytes: &[u8], pages: u32, max_chars: usize) -> String {
+    std::panic::catch_unwind(|| pages_text(bytes, pages, max_chars, MAX_INFLATE_TOTAL))
+        .unwrap_or_default()
+}
+
+fn pages_text(bytes: &[u8], pages: u32, max_chars: usize, total: usize) -> String {
+    let Some(options) = load_options(bytes, total) else {
+        return String::new();
+    };
+    let Ok(doc) = Document::load_mem_with_options(bytes, options) else {
+        return String::new();
+    };
+    let mut out = String::new();
+    let mut count = 0;
+    for p in doc.get_pages().keys().copied().take(pages as usize) {
+        let Ok(text) = doc.extract_text_with_limit(&[p], MAX_PAGE_TEXT) else {
+            continue;
+        };
+        for c in text.chars() {
+            if count == max_chars {
+                return out;
+            }
+            out.push(c);
+            count += 1;
+        }
+    }
+    out
+}
+
 /// [`read_pdf`] with the budget for all the object streams together.
 fn read_bounded(bytes: &[u8], total: usize) -> PdfDetails {
     std::panic::catch_unwind(|| read_inner(bytes, total)).unwrap_or_default()
@@ -1204,6 +1237,18 @@ mod tests {
         assert_eq!(d.printed_doi.as_deref(), Some("10.1093/nar/gkab123"));
         assert_eq!(d.reference.doi, "");
         assert_eq!(d.doi_source, None);
+    }
+
+    #[test]
+    fn the_first_pages_text_is_read_and_cut_at_the_limit() {
+        let bytes = pdf(&[], None, "Statins after a stroke: a randomised trial");
+        let text = first_pages_text(&bytes, 2, 1000);
+        assert!(text.contains("Statins after a stroke"), "{text:?}");
+        let short = first_pages_text(&bytes, 2, 7);
+        assert_eq!(short.chars().count(), 7);
+        assert!(text.starts_with(&short));
+        assert_eq!(first_pages_text(&bytes, 0, 1000), "");
+        assert_eq!(first_pages_text(b"not a pdf at all", 2, 1000), "");
     }
 
     #[test]

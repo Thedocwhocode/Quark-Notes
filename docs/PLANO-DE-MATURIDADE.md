@@ -458,6 +458,9 @@ porque usa a busca da fase 2 e o modelo da fase 4.
    entendem.
    *Feito:* a primeira camada na v0.9.3 (XMP, dicionário Info e o DOI no texto das duas
    primeiras páginas, lidos com o `lopdf`).
+   *Feito:* a segunda camada na v0.9.7. "Preencher pelo PDF", na linha "Ficha do artigo"
+   da nota, faz o modelo ler as duas primeiras páginas; o núcleo confere o JSON e só
+   guarda o que as páginas imprimem, e só nos campos vazios da ficha.
 3. **Resumo estruturado com o modelo certo para cada estudo.** O modelo primeiro
    classifica o desenho do estudo e depois escolhe o roteiro:
    - ensaio de intervenção: PICOT (população, intervenção, comparação, desfecho, tempo);
