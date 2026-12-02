@@ -156,6 +156,12 @@ fn cursors_only_move_forward() {
     s.advance_cursor(&doc, 5).unwrap();
     s.advance_cursor(&doc, 2).unwrap();
     assert_eq!(s.cursor(&doc).unwrap(), 5);
+    // Only a reset takes it back to the start, and only for that document.
+    let other = [4u8; 16];
+    s.advance_cursor(&other, 7).unwrap();
+    s.reset_cursor(&doc).unwrap();
+    assert_eq!(s.cursor(&doc).unwrap(), 0);
+    assert_eq!(s.cursor(&other).unwrap(), 7);
 }
 
 #[test]

@@ -221,6 +221,10 @@ pub struct SyncSession {
     /// Documents waiting for a key this device does not have yet. They are
     /// followed again once a key arrives (manifest or key epoch).
     parked: HashSet<DocId>,
+    /// Whether the files whose pieces were all here when the session began
+    /// have been looked at (a step that stopped before keeping them, or a
+    /// note that came since).
+    inbox_checked: bool,
     changes: SyncChanges,
 }
 
@@ -257,6 +261,7 @@ impl SyncSession {
             in_flight: HashSet::new(),
             pieces: HashMap::new(),
             parked: HashSet::new(),
+            inbox_checked: false,
             changes: SyncChanges::default(),
         }
     }
@@ -379,7 +384,7 @@ impl Workspace {
         })
     }
 
-    fn asset_doc(&self, attachment_id: &str) -> (DocId, qn_sync_proto::Salt) {
+    pub(crate) fn asset_doc(&self, attachment_id: &str) -> (DocId, qn_sync_proto::Salt) {
         let salt = asset_salt(attachment_id);
         (doc_id(&self.account(), &salt), salt)
     }
@@ -587,6 +592,11 @@ impl Workspace {
     pub fn sync_poll(&mut self, s: &mut SyncSession) -> Result<Vec<ClientMsg>> {
         if !s.is_ready() {
             return Ok(vec![]);
+        }
+        if !s.inbox_checked {
+            s.inbox_checked = true;
+            let files = self.finish_inbox(&mut s.changes.errors)?;
+            s.changes.attachments.extend(files);
         }
         let mut out = Vec::new();
         let mut subs = Vec::new();
@@ -831,7 +841,10 @@ impl Workspace {
             s.changes.attachments.insert(note);
         }
         if manifest_changed {
-            self.project_manifest()?;
+            // A note erased here takes its files with it, so the window
+            // reads its list of files again too.
+            let erased = self.project_manifest()?;
+            s.changes.attachments.extend(erased);
             let files = self.project_attachments(&mut s.changes.errors)?;
             s.changes.attachments.extend(files);
             s.changes.tree = true;

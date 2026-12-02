@@ -1113,7 +1113,7 @@ impl Workspace {
 
     /// Makes the local tables match the manifest after it changed on
     /// another device. Nothing here is written back to the manifest.
-    pub(crate) fn project_manifest(&mut self) -> Result<()> {
+    pub(crate) fn project_manifest(&mut self) -> Result<std::collections::BTreeSet<String>> {
         let folders = self.manifest.folders();
         let parents: HashMap<String, Option<String>> = sane_parents(&folders).into_iter().collect();
         let notes = self.manifest.notes();
@@ -1207,13 +1207,16 @@ impl Workspace {
             }
             Ok(())
         })?;
+        let mut erased = std::collections::BTreeSet::new();
         for id in local_notes {
             if !manifest_notes.contains(id.as_str()) {
                 self.docs.remove(&id);
                 self.forget_vectors(&id);
+                erased.insert(id);
             }
         }
-        self.retype_from_manifest()
+        self.retype_from_manifest()?;
+        Ok(erased)
     }
 
     /// Makes the local files match the manifest after it changed on another
@@ -1238,11 +1241,26 @@ impl Workspace {
                 changed.insert(row.note_id);
             }
         }
+        changed.extend(self.finish_inbox(errors)?);
+        Ok(changed)
+    }
+
+    /// Keeps each file whose pieces are all in the inbox (and whose note is
+    /// here), and drops what came for a file the manifest no longer lists.
+    /// Runs when the manifest changes and once per sync session, so a step
+    /// that stopped after the last piece came and before the file was kept
+    /// is finished without waiting for another device. Returns the notes
+    /// whose files changed.
+    pub(crate) fn finish_inbox(
+        &mut self,
+        errors: &mut Vec<String>,
+    ) -> Result<std::collections::BTreeSet<String>> {
+        let mut changed = std::collections::BTreeSet::new();
         for id in self.store.inbox_attachments()? {
-            match listed.get(&id) {
+            match self.manifest.attachment(&id) {
                 None => self.store.drop_inbox(&id)?,
                 Some(entry) => {
-                    if let Some(note) = self.finish_received(entry, errors)? {
+                    if let Some(note) = self.finish_received(&entry, errors)? {
                         changed.insert(note);
                     }
                 }

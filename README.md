@@ -234,7 +234,7 @@ teste que falha sem ela.
 **Ajustes**
 
 - Um PDF anexado numa nota agora aparece nos outros aparelhos da sua conta, inteiro e conferido, e removê-lo num aparelho remove nos outros. Os PDFs guardados antes desta versão também vão.
-- O servidor nunca vê o arquivo nem o que permitiria reconhecê-lo: cada PDF vai em pedaços cifrados, sob um nome aleatório, e a impressão digital do arquivo usa uma chave que só os seus aparelhos têm. Quem tiver o mesmo PDF não consegue saber que você também tem.
+- O servidor nunca vê o conteúdo do arquivo nem a sua impressão digital: cada PDF vai em pedaços cifrados, sob um nome aleatório, e a impressão digital usa uma chave que só os seus aparelhos têm, então ninguém compara o seu arquivo com uma cópia conhecida por ela. O servidor ainda vê quantos pedaços são, o tamanho de cada um e quando sobem; um PDF de tamanho muito particular pode ser reconhecido por isso.
 - Um arquivo que chega diferente do que saiu é descartado e você vê o aviso; o mesmo PDF guardado nos dois aparelhos não é baixado de novo.
 - Os PDFs de uma nota compartilhada ainda não chegam a quem recebeu o compartilhamento.
 

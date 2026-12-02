@@ -236,7 +236,7 @@ prueba que falla sin ella.
 **Ajustes**
 
 - Un PDF adjunto a una nota ahora aparece en los otros dispositivos de tu cuenta, entero y comprobado, y quitarlo en un dispositivo lo quita en los demás. Los PDF guardados antes de esta versión también viajan.
-- El servidor nunca ve el archivo ni nada que le permita reconocerlo: cada PDF viaja en trozos cifrados, con un nombre aleatorio, y la huella del archivo usa una clave que solo tienen tus dispositivos. Quien tenga el mismo PDF no puede saber que tú también lo tienes.
+- El servidor nunca ve el contenido del archivo ni su huella: cada PDF viaja en trozos cifrados, con un nombre aleatorio, y la huella usa una clave que solo tienen tus dispositivos, así que nadie puede comparar tu archivo con una copia conocida por ella. El servidor sí ve cuántos trozos son, el tamaño de cada uno y cuándo suben; un PDF de tamaño muy particular podría reconocerse por eso.
 - Un archivo que llega distinto de como salió se descarta y ves un aviso; el mismo PDF guardado en los dos dispositivos no se descarga otra vez.
 - Los PDF de una nota compartida todavía no llegan a quienes la recibieron.
 

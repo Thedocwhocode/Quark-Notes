@@ -569,6 +569,14 @@ impl Store {
         Ok(())
     }
 
+    /// Forgets one document's cursor, so the next subscription asks for it
+    /// from the start.
+    pub fn reset_cursor(&self, doc: &[u8; 16]) -> Result<()> {
+        self.conn
+            .execute("DELETE FROM sync_cursors WHERE doc = ?1", [doc.as_slice()])?;
+        Ok(())
+    }
+
     /// Notes owned by another account, with that account's id.
     pub fn shared_notes(&self) -> Result<Vec<(String, [u8; 16])>> {
         let mut st = self

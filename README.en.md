@@ -236,7 +236,7 @@ test that fails without it.
 **Adjustments**
 
 - A PDF attached to a note now shows up on your account's other devices, whole and checked, and removing it on one device removes it on the others. PDFs kept before this version go too.
-- The server never sees the file or anything that would let it recognise it: each PDF travels as encrypted pieces under a random name, and the file's fingerprint uses a key only your devices have. Someone who holds the same PDF cannot tell that you have it too.
+- The server never sees the file's contents or its fingerprint: each PDF travels as encrypted pieces under a random name, and the fingerprint uses a key only your devices have, so no one can match your file against a known copy by it. The server still sees how many pieces there are, the size of each and when they go up; a PDF of a very distinctive size could be recognised that way.
 - A file that arrives different from how it left is thrown away and you see a warning; the same PDF kept on both devices is not downloaded again.
 - The PDFs on a shared note do not reach the people it was shared with yet.
 

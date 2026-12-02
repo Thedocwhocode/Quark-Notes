@@ -346,7 +346,11 @@ impl Workspace {
             return damaged(self);
         }
         if self.store.attachment_by_sha256(&sha256)?.is_some() {
+            // Not kept twice. Its pieces are fetched again from the start
+            // if the copy kept here goes away while this one stays listed.
             self.store.drop_inbox(&entry.id)?;
+            let (doc, _) = self.asset_doc(&entry.id);
+            self.store.reset_cursor(&doc.0)?;
             return Ok(None);
         }
         let row = AttachmentRow {
@@ -1250,6 +1254,83 @@ mod tests {
             }],
         );
         assert!(w.store.attachment(&att.id).is_ok());
+    }
+
+    #[test]
+    fn a_file_dropped_as_a_twin_comes_again_once_its_twin_is_removed() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = ws(d.path());
+        let bytes = pdf("Twins", None, "t");
+        let (_, first, _) = kept(w.add_pdf(None, "a.pdf", &bytes).unwrap());
+        let items = send_back(&mut w, &first.id);
+        let (mut s, doc) = follow(&mut w, &first.id);
+        // Meanwhile the same file is kept here under another id.
+        let (_, twin, _) = kept(w.add_pdf(None, "b.pdf", &bytes).unwrap());
+        deliver(&mut w, &mut s, doc, items.clone());
+        assert!(s.take_changes().errors.is_empty());
+        assert!(w.store.attachment(&first.id).is_err(), "not kept twice");
+        assert_eq!(w.store.cursor(&doc.0).unwrap(), 0);
+
+        // The twin goes away; the first file is still listed and comes again.
+        w.remove_attachment(&twin.id).unwrap();
+        let (mut s, doc) = follow(&mut w, &first.id);
+        deliver(&mut w, &mut s, doc, items);
+        let changes = s.take_changes();
+        assert!(changes.errors.is_empty(), "{:?}", changes.errors);
+        let (_, back) = w.attachment_file(&first.id).unwrap();
+        assert_eq!(back, bytes);
+    }
+
+    #[test]
+    fn a_file_whose_pieces_all_came_is_kept_when_the_next_session_starts() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = ws(d.path());
+        let bytes = big_pdf("Stopped", 2);
+        let (note, att, _) = kept(w.add_pdf(None, "a.pdf", &bytes).unwrap());
+        let items = send_back(&mut w, &att.id);
+        let (mut s, doc) = follow(&mut w, &att.id);
+        // Keeping the file fails after the last piece came in.
+        w.store
+            .run_sql_for_tests(
+                "CREATE TEMP TRIGGER fail_keep BEFORE INSERT ON attachments \
+                 BEGIN SELECT RAISE(ABORT, 'falha de teste'); END;",
+            )
+            .unwrap();
+        assert!(
+            w.sync_handle(
+                &mut s,
+                ServerMsg::Updates {
+                    doc,
+                    items,
+                    live: false,
+                },
+            )
+            .is_err()
+        );
+        assert!(w.store.attachment(&att.id).is_err());
+        assert_eq!(w.store.cursor(&doc.0).unwrap(), 2);
+        w.store.run_sql_for_tests("DROP TRIGGER fail_keep").unwrap();
+
+        // No piece comes again, but the next session keeps the file.
+        let mut s = SyncSession::ready_for_tests();
+        w.sync_poll(&mut s).unwrap();
+        let changes = s.take_changes();
+        assert!(changes.errors.is_empty(), "{:?}", changes.errors);
+        assert!(changes.attachments.contains(&note.id));
+        let (_, back) = w.attachment_file(&att.id).unwrap();
+        assert_eq!(back, bytes);
+        assert!(w.store.inbox_attachments().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_note_erased_on_another_device_is_reported_for_its_files() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = ws(d.path());
+        let (note, _, _) = kept(w.add_pdf(None, "a.pdf", &pdf("Gone", None, "g")).unwrap());
+        w.write_manifest(|_, m| m.remove_note(&note.id)).unwrap();
+        let erased = w.project_manifest().unwrap();
+        assert!(erased.contains(&note.id));
+        assert!(w.store.note(&note.id).is_err());
     }
 
     #[test]
