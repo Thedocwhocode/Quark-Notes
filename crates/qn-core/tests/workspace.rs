@@ -206,6 +206,61 @@ fn a_board_is_named_by_its_topmost_text_whatever_is_added_later() {
 }
 
 #[test]
+fn boards_saved_under_the_old_title_rule_are_renamed_once_on_open() {
+    // A board saved before v0.7.5 kept the title (and search text) the old
+    // rule gave it, here a deleted text. Opening the vault makes both
+    // again, once, without moving the board up the list.
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ws, _) = Workspace::create(dir.path(), PW, FAST).unwrap();
+    let id = ws.create_note(None, NoteKind::Canvas).unwrap().id;
+    ws.canvas_apply(
+        &id,
+        &[
+            (
+                "zz-title".to_owned(),
+                r#"{"type":"text","x":0,"y":10,"text":"Como os dados andam"}"#.to_owned(),
+            ),
+            (
+                "aa-gone".to_owned(),
+                r#"{"type":"text","x":0,"y":0,"text":"Apagado","isDeleted":true}"#.to_owned(),
+            ),
+        ],
+        &[],
+    )
+    .unwrap();
+    let st = ws.store();
+    let mut row = st.note(&id).unwrap();
+    row.title = "Apagado".into();
+    row.updated_at = 1_000;
+    st.put_note(&row).unwrap();
+    st.index_text(&id, "Apagado", "Apagado\nComo os dados andam")
+        .unwrap();
+    st.delete_meta("board_titles_v2").unwrap();
+    drop(ws);
+
+    let ws = Workspace::unlock(dir.path(), PW).unwrap();
+    let s = ws
+        .notes(None)
+        .unwrap()
+        .into_iter()
+        .find(|n| n.id == id)
+        .unwrap();
+    assert_eq!(s.title, "Como os dados andam");
+    assert_eq!(s.updated_at, 1_000, "the board keeps its place in the list");
+    assert!(ws.search("apagado").unwrap().is_empty());
+    assert_eq!(ws.search("dados").unwrap().len(), 1);
+
+    // Once only: a later open leaves titles alone.
+    let st = ws.store();
+    let mut row = st.note(&id).unwrap();
+    row.title = "Outro".into();
+    st.put_note(&row).unwrap();
+    drop(ws);
+    let ws = Workspace::unlock(dir.path(), PW).unwrap();
+    assert_eq!(ws.store().note(&id).unwrap().title, "Outro");
+}
+
+#[test]
 fn canvas_batches_are_one_change_and_reject_bad_json() {
     let (_d, mut ws) = fresh();
     let id = ws.create_note(None, NoteKind::Canvas).unwrap().id;

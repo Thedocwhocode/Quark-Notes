@@ -235,9 +235,9 @@ test that fails without it.
 **Adjustments**
 
 - Four new screenshots in "The app in action", taken in the real app: pasting a Mermaid flowchart, the diagram on the board, **Arrange** and the text assistant. They close phase 7 of the plan.
-- A board's name in the note list now comes from its topmost text (the title), not from the text added last. Before, pasting a diagram replaced the board's name with an arrow label.
+- A board's name in the note list now comes from its topmost text (the title), not from the text added last. Before, pasting a diagram replaced the board's name with an arrow label. Boards saved before this version get the right name (and the right search text) once, when the vault opens, without moving in the list.
 - A new diagram no longer lands on top of what is already drawn: if the middle of the screen is taken, it goes right below, aligned to the left, and the view moves to it.
-- In a Mermaid diagram, an arrow that goes back to an earlier step (like "ajustar" from Revisar to Rascunho) goes around the boxes, and each label sits beside its arrow with no line crossing it. The same holds for the labelled arrow that **Arrange** creates.
+- In a Mermaid diagram, an arrow that goes back to an earlier step (like "ajustar" from Revisar to Rascunho) goes around the boxes, and each label sits beside its arrow with no line crossing it. The same holds for the labelled arrow that **Arrange** creates. With several arrows going back over the same steps, each new lane runs outside the previous one's label, and a label too long to fit between the lines is broken into two or three lines.
 - The blue outline that marks the focused button in side-by-side options (like Summarize / Task list / Write a passage) showed as a clipped sliver; it is now whole, inside the rounded border.
 
 ### v0.7.4: the cloud with your own key, only if you turn it on

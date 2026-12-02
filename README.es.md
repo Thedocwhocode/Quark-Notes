@@ -235,9 +235,9 @@ prueba que falla sin ella.
 **Ajustes**
 
 - Cuatro capturas nuevas en "La app en funcionamiento", hechas en la app real: pegar un diagrama de flujo en Mermaid, el diagrama en la pizarra, **Organizar** y el asistente de texto. Cierran la fase 7 del plan.
-- El nombre de una pizarra en la lista de notas ahora sale de su texto más alto (el título), y no del último texto añadido. Antes, pegar un diagrama cambiaba el nombre de la pizarra por la etiqueta de una flecha.
+- El nombre de una pizarra en la lista de notas ahora sale de su texto más alto (el título), y no del último texto añadido. Antes, pegar un diagrama cambiaba el nombre de la pizarra por la etiqueta de una flecha. Las pizarras guardadas antes de esta versión reciben el nombre correcto (y la búsqueda correcta) una vez, al abrir la bóveda, sin cambiar de lugar en la lista.
 - Un diagrama nuevo ya no cae encima de lo que ya está dibujado: si el centro de la pantalla está ocupado, entra justo debajo, alineado a la izquierda, y la vista va hasta él.
-- En un diagrama Mermaid, una flecha que vuelve a un paso anterior (como "ajustar" de Revisar a Rascunho) rodea las cajas por fuera, y cada etiqueta queda al lado de su flecha, sin ninguna línea encima. Vale también para la flecha con etiqueta que crea **Organizar**.
+- En un diagrama Mermaid, una flecha que vuelve a un paso anterior (como "ajustar" de Revisar a Rascunho) rodea las cajas por fuera, y cada etiqueta queda al lado de su flecha, sin ninguna línea encima. Vale también para la flecha con etiqueta que crea **Organizar**. Con varias flechas que vuelven por los mismos pasos, cada carril nuevo pasa por fuera de la etiqueta del anterior, y una etiqueta demasiado larga para caber entre las líneas se divide en dos o tres líneas.
 - El contorno azul que marca el botón con el foco, en las opciones lado a lado (como Resumir / Lista de tareas / Escribir un fragmento), aparecía recortado en una astilla; ahora queda entero, por dentro del borde redondeado.
 
 ### v0.7.4: la nube con tu propia clave, solo si la enciendes

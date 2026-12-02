@@ -233,9 +233,9 @@ teste que falha sem ela.
 **Ajustes**
 
 - Quatro capturas novas em "O app funcionando", feitas no app real: colar um fluxograma em Mermaid, o diagrama no quadro, o **Organizar** e o assistente de texto. Elas fecham a fase 7 do plano.
-- O nome de um quadro na lista de notas agora vem do texto mais alto do quadro (o título), e não do texto acrescentado por último. Antes, colar um diagrama trocava o nome do quadro pelo rótulo de uma seta.
+- O nome de um quadro na lista de notas agora vem do texto mais alto do quadro (o título), e não do texto acrescentado por último. Antes, colar um diagrama trocava o nome do quadro pelo rótulo de uma seta. Os quadros salvos antes desta versão ganham o nome certo (e a busca certa) uma vez, ao abrir o cofre, sem mudar de lugar na lista.
 - Um diagrama novo não cai mais em cima do que já está desenhado: se o centro da tela estiver ocupado, ele entra logo abaixo, alinhado à esquerda, e a tela vai até ele.
-- No diagrama em Mermaid, uma seta que volta a uma etapa anterior (como "ajustar" de Revisar para Rascunho) contorna as caixas por fora, e cada rótulo fica ao lado da sua seta, sem nenhuma linha passando por cima dele. Vale também para a seta com rótulo que o **Organizar** cria.
+- No diagrama em Mermaid, uma seta que volta a uma etapa anterior (como "ajustar" de Revisar para Rascunho) contorna as caixas por fora, e cada rótulo fica ao lado da sua seta, sem nenhuma linha passando por cima dele. Vale também para a seta com rótulo que o **Organizar** cria. Com várias setas voltando pelas mesmas etapas, cada nova faixa passa por fora do rótulo da anterior, e um rótulo comprido demais para caber entre as linhas é quebrado em duas ou três linhas.
 - O contorno azul que marca o botão em foco, nas opções lado a lado (como Resumir / Lista de tarefas / Escrever trecho), aparecia cortado numa lasca; agora fica inteiro, por dentro da borda arredondada.
 
 ### v0.7.4: nuvem com a sua chave, só se você ligar

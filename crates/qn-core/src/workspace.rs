@@ -238,6 +238,7 @@ impl Workspace {
             ws.store.set_meta("manifest_backfilled", b"1")?;
         }
         ws.backfill_text_hashes()?;
+        ws.backfill_board_titles()?;
         // A row an older version kept as a text note is set right here,
         // not only when the manifest next changes.
         ws.retype_from_manifest()?;
@@ -800,6 +801,35 @@ impl Workspace {
     }
 
     fn refresh_summary(&mut self, id: &str) -> Result<NoteSummary> {
+        self.summarize(id, true)
+    }
+
+    /// Boards saved before v0.7.5 took their title from the first element
+    /// in id order, which could be an arrow's label or a deleted text. Their
+    /// titles and search text are made again once, with the current rule,
+    /// without moving them in the list: nothing in them changed.
+    fn backfill_board_titles(&mut self) -> Result<()> {
+        const DONE: &str = "board_titles_v2";
+        if self.store.meta(DONE)?.is_some() {
+            return Ok(());
+        }
+        for id in self.store.all_note_ids()? {
+            let Ok(row) = self.store.note(&id) else {
+                continue;
+            };
+            if row.kind == NoteKind::Canvas {
+                // A board whose content cannot be read here (a share still
+                // without its key) is fixed by its next change.
+                let _ = self.summarize(&id, false);
+            }
+        }
+        self.store.set_meta(DONE, b"1")?;
+        Ok(())
+    }
+
+    /// Recomputes a note's title, excerpt and search text. `touch` marks it
+    /// as changed now; without it, it keeps its place in the list.
+    fn summarize(&mut self, id: &str, touch: bool) -> Result<NoteSummary> {
         let mut row = self.store.note(id)?;
         let (title, excerpt, index_body) = match row.kind {
             NoteKind::Doc => {
@@ -831,7 +861,9 @@ impl Workspace {
         };
         row.title = title;
         row.excerpt = excerpt;
-        row.updated_at = now_ms();
+        if touch {
+            row.updated_at = now_ms();
+        }
         self.store.put_note(&row)?;
         if row.kind.is_note() {
             self.store.index_text(id, &row.title, &index_body)?;
