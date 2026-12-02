@@ -156,20 +156,48 @@ fn load_options(bytes: &[u8], total: usize) -> Option<LoadOptions> {
 /// - any other shares `total` out among as many as `lopdf` can open: no
 ///   more than the distinct objects named as a `/Length`, nor than the
 ///   streams that could be object streams.
+///
+/// A pass that takes more work than a few passes over the file stops, and
+/// its count is taken as unknown: then the streams the file could have, at
+/// most, stand in for it, which only makes the limit stricter.
 fn each_stream_limit(bytes: &[u8], total: usize) -> usize {
     let mut scan = Scan::new(bytes);
-    let lengths = indirect_lengths(&mut scan);
-    if lengths == 0 {
+    let bound = work_bound(&scan);
+    let lengths = indirect_lengths(&mut scan, bound);
+    if lengths == Some(0) {
         return MAX_INFLATE;
     }
-    let opened = match length_streams(&mut scan, total) {
-        Some((_, inflated)) if inflated <= total => return MAX_INFLATE,
-        Some((count, _)) => count.min(lengths),
-        None => lengths,
+    let measured = length_streams(&mut scan, total);
+    share_out(total, lengths, measured, || count_streams(bytes))
+}
+
+/// The limit on each stream, from how many distinct objects are named as a
+/// `/Length` and what the streams that could hold them inflate to (each
+/// `None` when the pass that counts it stopped), with `all_streams` as the
+/// count when neither is known.
+fn share_out(
+    total: usize,
+    lengths: Option<usize>,
+    measured: Option<(usize, usize)>,
+    all_streams: impl FnOnce() -> usize,
+) -> usize {
+    let opened = match (measured, lengths) {
+        (Some((_, inflated)), _) if inflated <= total => return MAX_INFLATE,
+        (Some((count, _)), lengths) => lengths.map_or(count, |l| count.min(l)),
+        (None, Some(lengths)) => lengths,
+        (None, None) => all_streams(),
     };
     total
         .checked_div(opened)
         .map_or(MAX_INFLATE, |share| share.min(MAX_INFLATE))
+}
+
+/// Where a pass that starts now stops: after a few passes' worth of work
+/// over the file.
+fn work_bound(scan: &Scan) -> usize {
+    scan.steps
+        .saturating_add(scan.bytes.len().saturating_mul(4))
+        .saturating_add(1 << 20)
 }
 
 /// How many distinct objects the file names as a `/Length` (the name
@@ -177,19 +205,20 @@ fn each_stream_limit(bytes: &[u8], total: usize) -> usize {
 /// white space and comments between as `lopdf` reads them). A stream's
 /// dictionary is never inside a compressed stream, so a file that is not
 /// encrypted has each one in plain sight; one counted that is not a
-/// stream's length only makes the limit stricter.
-fn indirect_lengths(scan: &mut Scan) -> usize {
+/// stream's length only makes the limit stricter. `None` once the work
+/// passes `bound`.
+fn indirect_lengths(scan: &mut Scan, bound: usize) -> Option<usize> {
     let bytes = scan.bytes;
     let mut targets = std::collections::HashSet::new();
-    each_name(bytes, |name, end| {
+    let stopped = each_name(bytes, |name, end| {
         if name == b"Length"
             && let Some(target) = scan.reference(end)
         {
             targets.insert(target);
         }
-        false
+        scan.steps > bound
     });
-    targets.len()
+    (!stopped).then_some(targets.len())
 }
 
 /// What the streams `lopdf` could open as object streams, to read a
@@ -206,10 +235,7 @@ fn indirect_lengths(scan: &mut Scan) -> usize {
 /// few passes over it.
 fn length_streams(scan: &mut Scan, total: usize) -> Option<(usize, usize)> {
     let bytes = scan.bytes;
-    let bound = scan
-        .steps
-        .saturating_add(bytes.len().saturating_mul(4))
-        .saturating_add(1 << 20);
+    let bound = work_bound(scan);
     let (mut count, mut inflated) = (0usize, 0usize);
     let mut from = 0;
     while let Some(found) = bytes[from..].windows(3).position(|w| w == b"obj") {
@@ -291,19 +317,32 @@ struct Scan<'a> {
     bytes: &'a [u8],
     /// The bytes looked at so far.
     steps: usize,
-    /// The last comment read: from its `%` to where its line ends. Any `%`
-    /// in that span starts a comment that ends there too, so a pass that
-    /// comes back into it (from a name written inside the comment) jumps to
-    /// the end at once and never reads the same line twice.
-    comment: (usize, usize),
+    /// The last few runs of comments (and the white space between them)
+    /// read: from the first `%` to where the run ends. Any `%` inside a run
+    /// is in one of its comments, so white space and comments from there
+    /// end where the run ends; a pass that comes back into one (from a name
+    /// written inside a comment) jumps to its end at once and never reads
+    /// the same lines twice. A look for a reference crosses three runs at
+    /// most, so the last four cover the ones a later look comes back into.
+    runs: [(usize, usize); RUNS],
+    /// The next of `runs` to replace.
+    next_run: usize,
+    /// Where the comment with no end of line starts, the last line of the
+    /// file, once one was read: a `%` from there on is no comment either.
+    open_comment: usize,
 }
+
+/// How many runs of comments [`Scan`] remembers.
+const RUNS: usize = 4;
 
 impl<'a> Scan<'a> {
     fn new(bytes: &'a [u8]) -> Self {
         Scan {
             bytes,
             steps: 0,
-            comment: (0, 0),
+            runs: [(0, 0); RUNS],
+            next_run: 0,
+            open_comment: usize::MAX,
         }
     }
 
@@ -312,30 +351,36 @@ impl<'a> Scan<'a> {
     /// `lopdf`, so it is not skipped.
     fn space(&mut self, mut i: usize) -> usize {
         let bytes = self.bytes;
-        loop {
+        let mut first = None;
+        let end = loop {
             let blanks = bytes[i..].iter().take_while(|&&c| is_white(c)).count();
             self.steps += blanks;
             i += blanks;
-            if bytes.get(i) != Some(&b'%') {
-                return i;
+            if bytes.get(i) != Some(&b'%') || i >= self.open_comment {
+                break i;
             }
-            let (from, to) = self.comment;
-            let end = if from <= i && i < to {
-                to
-            } else {
-                let run = bytes[i..]
-                    .iter()
-                    .position(|c| b"\r\n".contains(c))
-                    .unwrap_or(bytes.len() - i);
-                self.steps += run;
-                self.comment = (i, i + run);
-                i + run
-            };
-            if end == bytes.len() {
-                return i;
+            // The end of a run is where white space and comments end, so
+            // nothing more is skipped from there.
+            if let Some(&(_, to)) = self.runs.iter().find(|&&(from, to)| from <= i && i < to) {
+                break to;
             }
-            i = end;
+            first.get_or_insert(i);
+            let run = bytes[i..]
+                .iter()
+                .position(|c| b"\r\n".contains(c))
+                .unwrap_or(bytes.len() - i);
+            self.steps += run;
+            if i + run == bytes.len() {
+                self.open_comment = self.open_comment.min(i);
+                break i;
+            }
+            i += run;
+        };
+        if let Some(from) = first.filter(|&from| from < end) {
+            self.runs[self.next_run] = (from, end);
+            self.next_run = (self.next_run + 1) % RUNS;
         }
+        end
     }
 
     /// The value of the digits at `i`, or `None` past `u64`, and the index
@@ -1263,7 +1308,7 @@ mod tests {
 
     #[test]
     fn lengths_kept_elsewhere_are_counted_however_they_are_written() {
-        let lengths = |bytes: &[u8]| indirect_lengths(&mut Scan::new(bytes));
+        let lengths = |bytes: &[u8]| indirect_lengths(&mut Scan::new(bytes), usize::MAX).unwrap();
         let bytes = b"<</Length 5 0 R>> <</Len#67th 6 0 R>> <</Length %c\n 7\n0 R>> \
             <</Length 5 0 R>> <</Length 12>> <</LengthX 8 0 R>> <</Length 9 0>>";
         // 5, 6 and 7; 5 again is the same object, and the rest are no
@@ -1278,20 +1323,65 @@ mod tests {
     fn a_comment_full_of_lengths_is_read_in_one_pass() {
         // Each name inside the comment starts a look for a reference that
         // runs into the same comment; read anew each time, the comment
-        // would be read once per name.
-        let mut bytes = b"%".to_vec();
-        for _ in 0..5000 {
-            bytes.extend_from_slice(b" /Length %");
+        // would be read once per name. So would it when the look goes on
+        // into more comments after it (and keeps the last one read), when
+        // it finds a number there and crosses another comment before the
+        // next, and when the comment is the last line, with no end of line.
+        let lengths = |n: usize| " /Length %".repeat(n);
+        let files = [
+            format!("%{}\n1 0 obj\n", lengths(5000)),
+            format!("%{}\n%later\n1 0 obj\n", lengths(5000)),
+            format!("%{}\n%{}\n%later\n1 0 obj\n", lengths(3000), lengths(3000)),
+            format!("%{}\n5 %x\n0 %y\nobj\n", lengths(5000)),
+            format!("1 0 obj\n%{}", lengths(5000)),
+        ];
+        for file in files {
+            let bytes = file.as_bytes();
+            let mut scan = Scan::new(bytes);
+            let bound = work_bound(&scan);
+            assert_eq!(
+                indirect_lengths(&mut scan, bound),
+                Some(0),
+                "{}",
+                &file[..40]
+            );
+            assert!(
+                scan.steps <= 4 * bytes.len(),
+                "{} steps for {} bytes: {}",
+                scan.steps,
+                bytes.len(),
+                &file[..40]
+            );
         }
-        bytes.extend_from_slice(b"\n1 0 obj\n");
+    }
+
+    #[test]
+    fn a_pass_that_takes_too_long_stops_and_the_limit_gets_stricter() {
+        // Past its bound the count of lengths is unknown, never too small.
+        let bytes = lengths_elsewhere(10);
         let mut scan = Scan::new(&bytes);
-        assert_eq!(indirect_lengths(&mut scan), 0);
-        assert!(
-            scan.steps <= 4 * bytes.len(),
-            "{} steps for {} bytes",
-            scan.steps,
-            bytes.len()
+        assert_eq!(indirect_lengths(&mut scan, 0), None);
+        let mut scan = Scan::new(&bytes);
+        let bound = work_bound(&scan);
+        assert_eq!(indirect_lengths(&mut scan, bound), Some(10));
+
+        let total = MAX_LENGTH_INFLATE_TOTAL;
+        // Measured under the budget, the usual limit stands either way.
+        assert_eq!(share_out(total, None, Some((5, total)), || 1), MAX_INFLATE);
+        // Too much to measure: the count of lengths, or else every stream.
+        assert_eq!(share_out(total, Some(8), None, || 1000), total / 8);
+        assert_eq!(share_out(total, None, None, || 1000), total / 1000);
+        // Measured over the budget: the fewer of the two counts.
+        assert_eq!(
+            share_out(total, None, Some((7, total + 1)), || 1),
+            total / 7
         );
+        assert_eq!(
+            share_out(total, Some(9), Some((20, total + 1)), || 1),
+            total / 9
+        );
+        // Nothing to share out among: the usual limit.
+        assert_eq!(share_out(total, None, None, || 0), MAX_INFLATE);
     }
 
     /// `n` lines that name a different object as a `/Length` each.
@@ -1353,7 +1443,10 @@ mod tests {
                 .build(),
         )
         .unwrap();
-        assert_eq!(indirect_lengths(&mut Scan::new(&bytes)), 1000);
+        assert_eq!(
+            indirect_lengths(&mut Scan::new(&bytes), usize::MAX),
+            Some(1000)
+        );
         assert_eq!(
             each_stream_limit(&bytes, MAX_LENGTH_INFLATE_TOTAL),
             MAX_INFLATE
