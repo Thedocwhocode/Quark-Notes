@@ -7,14 +7,19 @@
 //!    and its date), which publishers fill in;
 //! 2. the document information dictionary (Title, Author, Subject,
 //!    Keywords, and a `doi` key some publishers add);
-//! 3. the text of the first two pages, for a DOI printed on the article,
-//!    taken only when those pages print one DOI and no other (a second one
-//!    is most likely an article they cite).
+//! 3. the text of the first two pages, for a DOI printed there. That one
+//!    is never taken as the article's DOI, since it may belong to an
+//!    article the pages cite: it is handed back apart, as `printed_doi`,
+//!    for the person to check, and only when those pages print one DOI and
+//!    no other.
 //!
 //! The file comes from anywhere, so the reader is bounded: each stream
 //! inflates to a few megabytes at most, and all the object streams of a
 //! file share one budget, so a file made of many small streams that each
-//! inflate a lot cannot use memory without end. A document that will not
+//! inflate a lot cannot use memory without end. `lopdf` also opens an
+//! object stream on its own when a stream's `/Length` is kept in one; those
+//! share a second budget, by a limit on each stream that the file's count
+//! of such lengths divides out. A document that will not
 //! parse gives nothing (never an error the person has to understand), and a
 //! panic in the parser is caught and treated the same way.
 
@@ -31,6 +36,9 @@ const MAX_INFLATE_TOTAL: usize = 64 * 1024 * 1024;
 /// An encrypted file shares [`MAX_INFLATE_TOTAL`] out among its streams;
 /// below this much for each, it is not read at all.
 const MIN_ENCRYPTED_INFLATE: usize = 64 * 1024;
+/// The most the object streams that `lopdf` opens to read a `/Length` may
+/// inflate to, together (see [`load_options`]).
+const MAX_LENGTH_INFLATE_TOTAL: usize = 64 * 1024 * 1024;
 /// The most one page's text may inflate to.
 const MAX_PAGE_TEXT: usize = 4 * 1024 * 1024;
 /// How many leading pages are searched for a printed DOI.
@@ -38,11 +46,11 @@ const DOI_PAGES: u32 = 2;
 /// The longest a title or name read from the file may be.
 const MAX_FIELD: usize = 1000;
 
-/// Where the DOI was found, so the window can say how sure it is.
+/// Where the article's DOI was found.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DoiSource {
+    /// The XMP metadata or the document information dictionary.
     Metadata,
-    Text,
 }
 
 /// What [`read_pdf`] found. `reference` is empty where the file says
@@ -52,6 +60,10 @@ pub enum DoiSource {
 pub struct PdfDetails {
     pub reference: Reference,
     pub doi_source: Option<DoiSource>,
+    /// The one DOI the first pages print, when the metadata gave none. It
+    /// is not in `reference`: it may be the DOI of an article those pages
+    /// cite, so it is never used to match or kept as the article's own.
+    pub printed_doi: Option<String>,
     /// The file is encrypted (it has an owner or user password): its
     /// details may be unreadable, but it is still kept.
     pub encrypted: bool,
@@ -121,10 +133,83 @@ fn load_options(bytes: &[u8], total: usize) -> Option<LoadOptions> {
     }
     BUDGET.with(|b| b.set(total));
     Some(LoadOptions {
-        max_decompressed_size: Some(MAX_INFLATE),
+        max_decompressed_size: Some(each_stream_limit(bytes, MAX_LENGTH_INFLATE_TOTAL)),
         filter: Some(spend_budget),
         ..LoadOptions::default()
     })
+}
+
+/// The limit on each stream `lopdf` inflates while it loads a file that
+/// is not encrypted.
+///
+/// To read a stream whose `/Length` is a reference to an object kept in an
+/// object stream, `lopdf` opens that object stream itself, before the
+/// filter sees anything, and keeps it until the file is read. Each such
+/// object stream is opened once, and is reached only through one of those
+/// references, so there are at most as many as there are distinct objects
+/// named as a `/Length`. Sharing `total` out among them bounds what they
+/// can use together; a file with none keeps the usual limit.
+fn each_stream_limit(bytes: &[u8], total: usize) -> usize {
+    total
+        .checked_div(indirect_lengths(bytes))
+        .map_or(MAX_INFLATE, |share| share.min(MAX_INFLATE))
+}
+
+/// How many distinct objects the file names as a `/Length` (the name
+/// written plainly or with `#xx` escapes, then a reference `N G R`, with
+/// white space and comments between as `lopdf` reads them). A stream's
+/// dictionary is never inside a compressed stream, so a file that is not
+/// encrypted has each one in plain sight; one counted that is not a
+/// stream's length only makes the limit stricter.
+fn indirect_lengths(bytes: &[u8]) -> usize {
+    let mut targets = std::collections::HashSet::new();
+    each_name(bytes, |name, end| {
+        if name == b"Length"
+            && let Some(target) = reference_at(bytes, end)
+        {
+            targets.insert(target);
+        }
+        false
+    });
+    targets.len()
+}
+
+/// The object number of a reference `N G R` at `at`, after white space and
+/// comments.
+fn reference_at(bytes: &[u8], at: usize) -> Option<u64> {
+    let mut i = skip_space(bytes, at);
+    let digits = |i: usize| bytes[i..].iter().take_while(|c| c.is_ascii_digit()).count();
+    let n = digits(i);
+    if n == 0 {
+        return None;
+    }
+    // A number too long for u64 is still a reference to count; it stands
+    // for itself by its last digits.
+    let number = bytes[i..i + n].iter().fold(0u64, |acc, &d| {
+        acc.wrapping_mul(10).wrapping_add(u64::from(d - b'0'))
+    });
+    i = skip_space(bytes, i + n);
+    let g = digits(i);
+    if g == 0 {
+        return None;
+    }
+    i = skip_space(bytes, i + g);
+    (bytes.get(i) == Some(&b'R')).then_some(number)
+}
+
+/// The index after the white space and comments that start at `i`.
+fn skip_space(bytes: &[u8], mut i: usize) -> usize {
+    loop {
+        while i < bytes.len() && b" \t\n\r\0\x0C".contains(&bytes[i]) {
+            i += 1;
+        }
+        if bytes.get(i) != Some(&b'%') {
+            return i;
+        }
+        while i < bytes.len() && !b"\r\n".contains(&bytes[i]) {
+            i += 1;
+        }
+    }
 }
 
 /// True when the file has a name that reads `/Encrypt`, written plainly or
@@ -132,7 +217,14 @@ fn load_options(bytes: &[u8], total: usize) -> Option<LoadOptions> {
 /// encrypted has it in its trailer, which is never inside a compressed
 /// stream; a name elsewhere only makes the reading more careful.
 fn names_encrypt(bytes: &[u8]) -> bool {
-    const WANT: &[u8] = b"Encrypt";
+    each_name(bytes, |name, _| name == b"Encrypt")
+}
+
+/// Hands each short name in the file (`/` and up to [`SHORT_NAME`] bytes,
+/// read as `lopdf` reads names, `#xx` escapes and all) to `found`, with the
+/// index just after it; a longer name is skipped. Stops when `found`
+/// returns true, and says whether it did.
+fn each_name(bytes: &[u8], mut found: impl FnMut(&[u8], usize) -> bool) -> bool {
     let regular = |c: u8| !b" \t\n\r\0\x0C()<>[]{}/%".contains(&c);
     let hex = |c: u8| (c as char).to_digit(16).map(|d| d as u8);
     let mut i = 0;
@@ -142,35 +234,40 @@ fn names_encrypt(bytes: &[u8]) -> bool {
             continue;
         }
         i += 1;
-        let mut name = Vec::with_capacity(WANT.len() + 1);
-        while i < bytes.len() && name.len() <= WANT.len() {
+        let mut name = Vec::with_capacity(SHORT_NAME + 1);
+        while i < bytes.len() {
             let c = bytes[i];
-            if c == b'#' {
+            let byte = if c == b'#' {
                 match (
                     bytes.get(i + 1).and_then(|&h| hex(h)),
                     bytes.get(i + 2).and_then(|&l| hex(l)),
                 ) {
                     (Some(h), Some(l)) => {
-                        name.push(h << 4 | l);
                         i += 3;
+                        h << 4 | l
                     }
                     _ => break,
                 }
             } else if regular(c) {
-                name.push(c);
                 i += 1;
+                c
             } else {
                 break;
+            };
+            // Past the longest name looked for, the rest is only read over.
+            if name.len() <= SHORT_NAME {
+                name.push(byte);
             }
         }
-        // The loop reads one byte past seven, so a name equal to WANT has
-        // ended there.
-        if name == WANT {
+        if name.len() <= SHORT_NAME && found(&name, i) {
             return true;
         }
     }
     false
 }
+
+/// The longest name [`each_name`] hands on: enough for the ones looked for.
+const SHORT_NAME: usize = 16;
 
 /// How many streams the file could have, at most: every "stream" keyword
 /// that is not part of "endstream".
@@ -277,22 +374,25 @@ fn read_inner(bytes: &[u8], total: usize) -> PdfDetails {
             .copied()
             .take(DOI_PAGES as usize)
             .collect();
-        // The article's own DOI, printed in its header or footer, is
-        // taken only when it is the one DOI there: the first pages can also
-        // cite other articles by DOI, and one of those is not this one.
+        // A DOI the first pages print may be this article's or one they
+        // cite, and nothing in the file tells the two apart: it is handed
+        // back apart, for the person to check, and only when it is the one
+        // DOI there. The search stops at the second.
         let mut found: Vec<String> = Vec::new();
-        for p in pages {
+        'pages: for p in pages {
             if let Ok(text) = doc.extract_text_with_limit(&[p], MAX_PAGE_TEXT) {
                 for doi in find_dois(&text) {
                     if !found.contains(&doi) {
                         found.push(doi);
+                        if found.len() > 1 {
+                            break 'pages;
+                        }
                     }
                 }
             }
         }
         if let [doi] = found.as_slice() {
-            r.doi = doi.clone();
-            out.doi_source = Some(DoiSource::Text);
+            out.printed_doi = Some(doi.clone());
         }
     }
     out
@@ -640,14 +740,16 @@ mod tests {
     }
 
     #[test]
-    fn a_doi_printed_on_the_first_page_is_found() {
+    fn a_doi_printed_on_the_first_page_is_handed_back_apart() {
+        // It may be an article the page cites: never the article's own DOI.
         let d = read_pdf(&pdf(
             &[],
             None,
             "Received 2020. https://doi.org/10.1093/nar/gkab123.",
         ));
-        assert_eq!(d.doi_source, Some(DoiSource::Text));
-        assert_eq!(d.reference.doi, "10.1093/nar/gkab123");
+        assert_eq!(d.printed_doi.as_deref(), Some("10.1093/nar/gkab123"));
+        assert_eq!(d.reference.doi, "");
+        assert_eq!(d.doi_source, None);
     }
 
     #[test]
@@ -726,16 +828,59 @@ mod tests {
             None,
             "doi:10.1093/nar/gkab123 ... as shown before (doi:10.1038/s41586-020-2649-2).",
         ));
+        assert_eq!(d.printed_doi, None);
         assert_eq!(d.reference.doi, "");
-        assert_eq!(d.doi_source, None);
         // The same one printed twice is still one.
         let d = read_pdf(&pdf(
             &[],
             None,
             "https://doi.org/10.1093/nar/gkab123 doi:10.1093/NAR/gkab123",
         ));
-        assert_eq!(d.reference.doi, "10.1093/nar/gkab123");
-        assert_eq!(d.doi_source, Some(DoiSource::Text));
+        assert_eq!(d.printed_doi.as_deref(), Some("10.1093/nar/gkab123"));
+        assert_eq!(d.reference.doi, "");
+    }
+
+    #[test]
+    fn a_metadata_doi_leaves_the_printed_one_unread() {
+        let d = read_pdf(&pdf(
+            &[("doi", "10.1000/own")],
+            None,
+            "References: doi:10.1038/s41586-020-2649-2",
+        ));
+        assert_eq!(d.reference.doi, "10.1000/own");
+        assert_eq!(d.doi_source, Some(DoiSource::Metadata));
+        assert_eq!(d.printed_doi, None);
+    }
+
+    #[test]
+    fn lengths_kept_elsewhere_are_counted_however_they_are_written() {
+        let bytes = b"<</Length 5 0 R>> <</Len#67th 6 0 R>> <</Length %c\n 7\n0 R>> \
+            <</Length 5 0 R>> <</Length 12>> <</LengthX 8 0 R>> <</Length 9 0>>";
+        // 5, 6 and 7; 5 again is the same object, and the rest are no
+        // references to a length.
+        assert_eq!(indirect_lengths(bytes), 3);
+        assert_eq!(indirect_lengths(b"<</Length 12 /Filter /FlateDecode>>"), 0);
+    }
+
+    #[test]
+    fn lengths_kept_elsewhere_share_out_the_limit_on_each_stream() {
+        let plain = pdf(&[("Title", "A trial of statins")], None, "");
+        assert_eq!(
+            each_stream_limit(&plain, MAX_LENGTH_INFLATE_TOTAL),
+            MAX_INFLATE
+        );
+        let mut many = plain.clone();
+        for n in 0..1000 {
+            many.extend_from_slice(format!("<</Length {} 0 R>>\n", 100_000 + n).as_bytes());
+        }
+        let each = MAX_LENGTH_INFLATE_TOTAL / 1000;
+        assert_eq!(each_stream_limit(&many, MAX_LENGTH_INFLATE_TOTAL), each);
+        let Some(options) = load_options(&many, MAX_INFLATE_TOTAL) else {
+            panic!("a file that is not encrypted is read")
+        };
+        assert_eq!(options.max_decompressed_size, Some(each));
+        // A file without them is read as before.
+        assert_eq!(read_pdf(&plain).reference.title, "A trial of statins");
     }
 
     #[test]

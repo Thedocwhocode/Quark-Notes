@@ -52,9 +52,10 @@ pub fn find_doi(text: &str) -> Option<String> {
 /// Every DOI in `text`, canonical, each once, in the order they come. Read
 /// as [`find_doi`] reads the first.
 pub fn find_dois(text: &str) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
     let mut all: Vec<String> = Vec::new();
     each_doi(text, |doi| {
-        if !all.contains(&doi) {
+        if seen.insert(doi.clone()) {
             all.push(doi);
         }
         true
@@ -169,6 +170,15 @@ fn trim_end(suffix: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn many_distinct_dois_are_read_in_one_pass() {
+        let text: String = (0..50_000).map(|n| format!("doi:10.1000/a{n} ")).collect();
+        let all = find_dois(&text);
+        assert_eq!(all.len(), 50_000);
+        assert_eq!(all[0], "10.1000/a0");
+        assert_eq!(all[49_999], "10.1000/a49999");
+    }
 
     #[test]
     fn canonical_form() {

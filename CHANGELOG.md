@@ -7,6 +7,14 @@ Este arquivo é o índice. O detalhe de cada correção, em linguagem simples e 
 motivo, fica na seção [Bugs e ajustes das versões](README.md#bugs-e-ajustes-das-versões)
 do README.
 
+## [v0.9.5] - 2026-12-02
+
+### Corrigido
+
+- PDF dos artigos (fase 9, parte D): um DOI que as primeiras páginas imprimem não é mais tomado como o DOI do artigo, porque pode ser de um artigo citado. Antes, um PDF cujas primeiras páginas traziam só o DOI de um artigo citado era recusado como repetido (se o cofre já tinha o PDF do citado), ou guardava o DOI errado e passava a barrar os PDFs do citado. Agora só o DOI dos metadados do PDF serve para reconhecer o artigo e fica guardado; o impresso volta à parte (`PdfDetails::printed_doi`, `printed_doi` no resultado) e a janela o mostra para a pessoa conferir e acrescentar à ficha.
+- Leitor de PDF: o `lopdf` abre sozinho um fluxo de objetos quando o `/Length` de um fluxo está guardado nele, antes do filtro que desconta o orçamento, e o guarda até o fim da leitura. Esses fluxos agora dividem um segundo teto de 64 MiB: o limite de cada fluxo é esse teto dividido pelo número de objetos distintos que o arquivo usa como `/Length` (contados com escapes `#xx` e comentários, como o `lopdf` lê). Um arquivo sem isso lê como antes.
+- `find_dois` guarda os DOIs já vistos num conjunto, e a busca no texto das primeiras páginas para no segundo DOI distinto.
+
 ## [v0.9.3] - 2026-12-02
 
 ### Adicionado

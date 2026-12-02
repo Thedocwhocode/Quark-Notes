@@ -155,6 +155,7 @@ describe("attach button", () => {
       attachment: att("a1"),
       new_note: false,
       doi_from: null,
+      printed_doi: null,
     };
     const attachPdf = vi.fn().mockResolvedValue(r);
     const { onDone } = button({ attachPdf });
@@ -174,7 +175,7 @@ describe("attach button", () => {
     pick();
     await waitFor(() => expect(attachPdf).toHaveBeenCalledTimes(1));
     first.view.unmount();
-    await act(async () => done({ outcome: "kept", note: { id: "n1", title: "Nota", trashed: false }, attachment: att("a1"), new_note: false, doi_from: null }));
+    await act(async () => done({ outcome: "kept", note: { id: "n1", title: "Nota", trashed: false }, attachment: att("a1"), new_note: false, doi_from: null, printed_doi: null }));
     expect(first.onDone).not.toHaveBeenCalled();
     const second = button({ attachPdf });
     pick();

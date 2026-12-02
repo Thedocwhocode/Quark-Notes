@@ -231,6 +231,14 @@ Un registro breve de lo que se corrigió o ajustó después de cada versión, pa
 quien necesita saber qué cambió sin leer los pull requests. Cada corrección tiene una
 prueba que falla sin ella.
 
+### v0.9.5: DOI del texto y límite de memoria del lector de PDF (fase 9, parte D)
+
+**Bugs**
+
+- Un PDF cuyas primeras páginas traían solo el DOI de un artículo citado podía rechazarse como repetido, si la bóveda ya tenía el PDF del citado, o quedarse con el DOI equivocado y bloquear después los PDF del citado. Ahora el DOI impreso en el texto nunca se toma como el del artículo: solo el DOI de los datos del PDF reconoce el artículo y se guarda. El impreso aparece en el mensaje, para que lo compruebes y lo agregues a la ficha si es del artículo.
+- Un PDF armado a propósito podía hacer que el lector gastara memoria más allá del límite, guardando la longitud de muchos flujos dentro de flujos comprimidos. Ese camino ahora tiene un límite propio, repartido entre esos flujos; un PDF común se lee como antes.
+- Un texto con decenas de miles de DOI distintos se lee en una sola pasada, y la búsqueda en las primeras páginas se detiene en el segundo DOI.
+
 ### v0.9.3: PDF de los artículos en la bóveda (fase 9, parte D)
 
 **Ajustes**

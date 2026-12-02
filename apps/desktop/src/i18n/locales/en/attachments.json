@@ -9,7 +9,7 @@
   "kept_new_note": "Note made for “{{title}}”, with the PDF kept.",
   "kept_on_note": "PDF kept on “{{title}}”.",
   "doi_from_metadata": "The DOI came from the PDF's details.",
-  "doi_from_text": "The DOI was found in the PDF's text; check the record.",
+  "doi_printed": "The PDF's text shows the DOI {{doi}}. It may belong to a cited article, so it wasn't put on the record: if it is this article's, add it.",
   "already_same_file": "This file is already in the vault, on “{{title}}”.",
   "already_same_article": "This article is already in the vault, on “{{title}}”, in another file. Nothing new was kept.",
   "already_in_trash": "That note is in the trash: restore it to see the PDF, or empty the trash to keep it again.",

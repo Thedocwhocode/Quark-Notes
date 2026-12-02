@@ -231,6 +231,14 @@ A short record of what was fixed or adjusted after each version, for
 anyone who needs to know what changed without reading the pull requests. Every fix has a
 test that fails without it.
 
+### v0.9.5: DOI from the text and the PDF reader's memory limit (phase 9, part D)
+
+**Bugs**
+
+- A PDF whose first pages printed only a cited article's DOI could be refused as a duplicate, if the vault already had the cited article's PDF, or keep the wrong DOI and then block the cited article's PDFs. Now a DOI printed in the text is never taken as the article's: only the DOI in the PDF's details recognises the article and is kept. The printed one shows in the message, for you to check and add to the record if it is the article's.
+- A PDF built on purpose could make the reader use memory past its limit, by keeping many streams' lengths inside compressed streams. That path now has a limit of its own, shared among those streams; an ordinary PDF reads as before.
+- A text with tens of thousands of different DOIs is read in one pass, and the search in the first pages stops at the second DOI.
+
 ### v0.9.3: article PDFs in the vault (phase 9, part D)
 
 **Adjustments**

@@ -29,7 +29,7 @@ export function pdfOutcome(r: PdfAdded, t: (key: string, vars?: Vars) => string)
   }
   const main = r.new_note ? t("attachments:kept_new_note", { title }) : t("attachments:kept_on_note", { title });
   if (r.doi_from === "metadata") return `${main} ${t("attachments:doi_from_metadata")}`;
-  if (r.doi_from === "text") return `${main} ${t("attachments:doi_from_text")}`;
+  if (r.printed_doi) return `${main} ${t("attachments:doi_printed", { doi: r.printed_doi })}`;
   return main;
 }
 

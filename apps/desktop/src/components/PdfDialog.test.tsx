@@ -86,6 +86,7 @@ describe("PDF dialog", () => {
       attachment,
       new_note: true,
       doi_from: "metadata",
+      printed_doi: null,
     };
     const addPdf = vi.fn().mockResolvedValue(r);
     const { onAdded, onOpenNote } = show({ addPdf });
@@ -144,11 +145,18 @@ describe("PDF dialog", () => {
 describe("pdfOutcome", () => {
   it("names a note without a title as untitled and says where the DOI came from", () => {
     const text = pdfOutcome(
-      { outcome: "kept", note: note("n1", "  "), attachment, new_note: false, doi_from: "text" },
+      { outcome: "kept", note: note("n1", "  "), attachment, new_note: false, doi_from: "metadata", printed_doi: null },
       t,
     );
     expect(text).toContain(`“${t("notes:untitled")}”`);
-    expect(text).toContain(t("attachments:doi_from_text"));
+    expect(text).toContain(t("attachments:doi_from_metadata"));
+    // A DOI only printed on the page is shown for the person to check.
+    const printed = pdfOutcome(
+      { outcome: "kept", note: note("n1", "A"), attachment, new_note: true, doi_from: null, printed_doi: "10.1000/x" },
+      t,
+    );
+    expect(printed).toContain(t("attachments:doi_printed", { doi: "10.1000/x" }));
+    expect(printed).toContain("10.1000/x");
     expect(
       pdfOutcome({ outcome: "already_kept", note: note("n1", "A"), attachment, same_file: true }, t),
     ).toBe(t("attachments:already_same_file", { title: "A" }));
