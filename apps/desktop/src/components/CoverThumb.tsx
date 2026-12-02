@@ -43,11 +43,16 @@ export const FIT_MIN = 0.5;
  * title then stays whole and does not push what follows it (the authors,
  * the journal, the date) off the bottom of the page. It stops at
  * {@link FIT_MIN}, or when shrinking stops helping; a page that already
- * fits, or has no headings, is left as it is.
+ * fits, or has no headings, is left as it is. A title still too long at
+ * the least size keeps only the lines that fit, ending in "…", so what
+ * follows it is never cut off.
  */
 export function fitCover(page: HTMLElement): number {
   const heads = [...page.querySelectorAll<HTMLElement>("h1, h2, h3")];
-  for (const h of heads) h.style.fontSize = "";
+  for (const h of heads) {
+    h.style.fontSize = "";
+    delete h.dataset.qnLines;
+  }
   const sizes = heads.map((h) => parseFloat(getComputedStyle(h).fontSize));
   if (heads.length === 0 || sizes.some((s) => !(s > 0))) return 1;
   const shrink = (tenths: number) =>
@@ -66,7 +71,24 @@ export function fitCover(page: HTMLElement): number {
     tenths -= 1;
     height = next;
   }
+  if (height > page.clientHeight + 1 && tenths <= FIT_MIN * 10) clampTitle(page, heads, height);
   return tenths / 10;
+}
+
+/** The most lines a title keeps when it does not fit even at its least size. */
+export const CLAMP_MAX_LINES = 6;
+
+/** Cuts the tallest heading, the title, to fewer and fewer lines until the
+ * page fits; when cutting it does not help, it is left whole. */
+function clampTitle(page: HTMLElement, heads: HTMLElement[], height: number) {
+  const title = heads.reduce((a, b) => (b.scrollHeight > a.scrollHeight ? b : a));
+  let now = height;
+  for (let lines = CLAMP_MAX_LINES; lines >= 1; lines--) {
+    title.dataset.qnLines = String(lines);
+    now = page.scrollHeight;
+    if (now <= page.clientHeight + 1) return;
+  }
+  if (now >= height) delete title.dataset.qnLines;
 }
 
 export interface CoverThumbProps {

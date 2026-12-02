@@ -6,7 +6,7 @@ import type { Api } from "../lib/api";
 import type { CoverChoice, CoverRendered, CoverTemplate, NoteCover, NoteSummary } from "../lib/types";
 import { t } from "../i18n";
 import { CoverDialog, PREVIEW_DELAY_MS, lineCol } from "./CoverDialog";
-import { CoverThumb, FIT_MIN } from "./CoverThumb";
+import { CLAMP_MAX_LINES, CoverThumb, FIT_MIN } from "./CoverThumb";
 import { COVER_CSS } from "../lib/cover";
 import { NoteList } from "./NoteList";
 
@@ -84,15 +84,20 @@ describe("cover thumbnail", () => {
 
 describe("a long title on a cover", () => {
   // jsdom lays nothing out: the page's height is made to follow the size
-  // of its heading, 32px at first, as a browser's would.
-  function layout(textAt: (px: number) => number) {
+  // of its heading, 32px at first, and the lines it is cut to, as a
+  // browser's would.
+  function layout(textAt: (px: number, lines: number) => number) {
     const size = (page: Element) => {
       const h = page.querySelector<HTMLElement>("h1");
       return h?.style.fontSize ? parseFloat(h.style.fontSize) : 32;
     };
+    const lines = (page: Element) => {
+      const n = page.querySelector<HTMLElement>("h1")?.dataset.qnLines;
+      return n ? Number(n) : Infinity;
+    };
     const spies = [
       vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(function (this: HTMLElement) {
-        return this.classList.contains("qn-cover-page") ? textAt(size(this)) : 0;
+        return this.classList.contains("qn-cover-page") ? textAt(size(this), lines(this)) : 0;
       }),
       vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(function (this: HTMLElement) {
         return this.classList.contains("qn-cover-page") ? 594 : 0;
@@ -128,17 +133,37 @@ describe("a long title on a cover", () => {
     try {
       render(<CoverThumb cover={cover({ note_id: "n2", html: "<h1>Sem fim</h1>" })} width={120} />);
       const all = screen.getAllByShadowTestId("cover-page");
-      expect(all[all.length - 1].querySelector("h1")!.style.fontSize).toBe(`${32 * FIT_MIN}px`);
+      const h = all[all.length - 1].querySelector("h1")!;
+      expect(h.style.fontSize).toBe(`${32 * FIT_MIN}px`);
+      // Cutting its lines does not help either, so it stays whole.
+      expect(h.dataset.qnLines).toBeUndefined();
     } finally {
       restore2();
     }
   });
 
-  it("keeps the title's size when what spills over is something else", () => {
+  it("cuts a title too long even at its least size to the lines that fit", () => {
+    // 500px of the rest and twenty lines of title: at 16px, 820px. Six
+    // lines take 596px, still over; five take 580px and fit.
+    const restore = layout((px, lines) => 500 + px * Math.min(lines, 20));
+    try {
+      render(<CoverThumb cover={cover({ html: "<h1>Título sem fim</h1><p>Ana Silva</p>" })} width={120} />);
+      expect(heading().style.fontSize).toBe(`${32 * FIT_MIN}px`);
+      expect(heading().dataset.qnLines).toBe("5");
+    } finally {
+      restore();
+    }
+    expect(COVER_CSS).toMatch(/\[data-qn-lines="5"\] \{ -webkit-line-clamp: 5; \}/);
+    expect(CLAMP_MAX_LINES).toBe(6);
+    for (let n = 1; n <= CLAMP_MAX_LINES; n++) expect(COVER_CSS).toContain(`[data-qn-lines="${n}"]`);
+  });
+
+  it("keeps the title's size and lines when what spills over is something else", () => {
     const restore = layout(() => 700);
     try {
       render(<CoverThumb cover={cover({ html: "<h1>Título</h1><p>muitas linhas</p>" })} width={120} />);
       expect(heading().style.fontSize).toBe("");
+      expect(heading().dataset.qnLines).toBeUndefined();
     } finally {
       restore();
     }
