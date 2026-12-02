@@ -31,6 +31,7 @@ do README.
 
 - A cópia das primeiras páginas ainda podia levar arquivos anexados ao documento ou a uma página pela chave `AF` (arquivos associados), que não passa por `Names`. Agora `AF` sai do catálogo e de cada página mantida.
 - Quando as páginas compartilham um mesmo dicionário de recursos (herdado da árvore de páginas, como muitos programas fazem), um formulário ou uma imagem desenhados só na página três continuavam na cópia, porque ainda eram citados nesse dicionário. Agora cada página mantida, e cada formulário, padrão, máscara ou fonte Type 3 com que ela desenha, fica só com os recursos que o seu conteúdo usa. Uma página cujo desenho não se lê não leva recurso nenhum, e um formulário que não se lê impede a cópia: nada é enviado.
+- A poda de recursos tratava qualquer `XObject` como formulário e tentava ler seu conteúdo. Uma imagem JPEG (`DCTDecode`) numa página mantida, que o leitor de PDF não descompacta, impedia a cópia e a leitura pelo GROBID não acontecia. Agora só formulários e padrões de ladrilho são lidos como desenho; imagens, padrões de sombreado e fontes comuns ficam como estão, e uma chave `Resources` avulsa num deles sai, para não manter alcançável o dicionário compartilhado.
 
 ## [v0.9.8] - 2026-12-02
 

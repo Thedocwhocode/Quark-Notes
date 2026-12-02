@@ -211,6 +211,19 @@ fn stream_ops(stream: &Stream) -> Option<Vec<Operation>> {
     Some(Content::decode(&data).ok()?.operations)
 }
 
+/// Whether `dict` belongs to something drawn by operators of its own: a
+/// form (a mask group is one too) or a tiling pattern. An image, a shading
+/// pattern or an ordinary font is data, never read as drawing.
+fn draws(dict: &Dictionary) -> bool {
+    dict.get(b"Subtype")
+        .and_then(Object::as_name)
+        .is_ok_and(|n| n == b"Form")
+        || dict
+            .get(b"PatternType")
+            .and_then(Object::as_i64)
+            .is_ok_and(|n| n == 1)
+}
+
 /// Whether `font` is a Type 3 font, whose glyphs are drawn by content
 /// streams of its own (`CharProcs`).
 fn is_type3(font: &Dictionary) -> bool {
@@ -246,6 +259,7 @@ fn follow(
     used: &mut Used,
     own: &mut Vec<ObjectId>,
     seen: &mut HashSet<ObjectId>,
+    inert: &mut Vec<ObjectId>,
 ) -> Option<()> {
     let kind = |k: &[u8]| resources.get(k).ok().and_then(|o| dict_of(doc, o));
     let mut done: HashSet<ObjectId> = HashSet::new();
@@ -292,9 +306,18 @@ fn follow(
         }
         for id in next {
             let (has_own, ops) = match doc.get_object(id) {
-                Ok(Object::Stream(stream)) => (stream.dict.has(b"Resources"), None),
+                Ok(Object::Stream(stream)) if draws(&stream.dict) => {
+                    (stream.dict.has(b"Resources"), None)
+                }
                 Ok(Object::Dictionary(font)) if is_type3(font) => {
                     (font.has(b"Resources"), Some(font))
+                }
+                // An image (a JPEG among them) or a shading pattern names
+                // no resources; a `Resources` key on one would only keep
+                // the shared dictionary reachable, so it goes.
+                Ok(Object::Stream(_) | Object::Dictionary(_)) => {
+                    inert.push(id);
+                    continue;
                 }
                 _ => continue,
             };
@@ -350,13 +373,14 @@ fn only_used(doc: &Document, resources: &Dictionary, used: &Used) -> Dictionary 
 fn keep_used_resources(doc: &mut Document, kept: &[ObjectId]) -> Option<()> {
     let mut seen = HashSet::new();
     let mut own = Vec::new();
+    let mut inert = Vec::new();
     let mut pages = Vec::new();
     for &page in kept {
         let resources = page_resources(doc, page).unwrap_or_default();
         let content = doc.get_page_content_with_limit(page, MAX_PAGE_TEXT).ok()?;
         let mut used = Used::new();
         names_used(&Content::decode(&content).ok()?.operations, &mut used);
-        follow(doc, &resources, &mut used, &mut own, &mut seen)?;
+        follow(doc, &resources, &mut used, &mut own, &mut seen, &mut inert)?;
         pages.push((page, only_used(doc, &resources, &used)));
     }
     let mut forms = Vec::new();
@@ -373,7 +397,7 @@ fn keep_used_resources(doc: &mut Document, kept: &[ObjectId]) -> Option<()> {
             .unwrap_or_default();
         let mut used = Used::new();
         names_used(&ops, &mut used);
-        follow(doc, &resources, &mut used, &mut own, &mut seen)?;
+        follow(doc, &resources, &mut used, &mut own, &mut seen, &mut inert)?;
         if seen.len() > MAX_FORMS {
             return None;
         }
@@ -411,6 +435,17 @@ fn keep_used_resources(doc: &mut Document, kept: &[ObjectId]) -> Option<()> {
         match doc.get_object_mut(id) {
             Ok(Object::Stream(stream)) => stream.dict.set("Resources", resources),
             Ok(Object::Dictionary(font)) => font.set("Resources", resources),
+            _ => {}
+        }
+    }
+    for id in inert {
+        match doc.get_object_mut(id) {
+            Ok(Object::Stream(stream)) => {
+                stream.dict.remove(b"Resources");
+            }
+            Ok(Object::Dictionary(dict)) => {
+                dict.remove(b"Resources");
+            }
             _ => {}
         }
     }
@@ -1678,6 +1713,17 @@ mod tests {
             },
             b"imagepayload3".to_vec(),
         ));
+        // A JPEG drawn on the first page, which the reader of the copy
+        // cannot inflate, with a stray `Resources` key to the shared
+        // dictionary.
+        let first_jpeg = doc.add_object(Stream::new(
+            dictionary! {
+                "Type" => "XObject", "Subtype" => "Image", "Width" => 1, "Height" => 1,
+                "ColorSpace" => "DeviceGray", "BitsPerComponent" => 8,
+                "Filter" => "DCTDecode", "Resources" => resources_id,
+            },
+            b"jpegpayload1".to_vec(),
+        ));
         // A soft mask (drawn on the first page) and a Type 3 font (on the
         // second) that draw with the shared dictionary too.
         let mask_form = form(&mut doc, "mask group", Some(resources_id));
@@ -1697,6 +1743,7 @@ mod tests {
                 "Font" => dictionary! { "F1" => font_id, "F3" => type3 },
                 "XObject" => dictionary! {
                     "Fx1" => first_form, "Fx3" => third_form, "Im3" => third_image,
+                    "Im1" => first_jpeg,
                 },
                 "ExtGState" => dictionary! {
                     "GS1" => dictionary! { "SMask" => dictionary! {
@@ -1722,6 +1769,7 @@ mod tests {
             if i == 0 {
                 operations.push(Operation::new("gs", vec!["GS1".into()]));
                 operations.push(Operation::new("Do", vec!["Fx1".into()]));
+                operations.push(Operation::new("Do", vec!["Im1".into()]));
             }
             if i == 1 {
                 operations.push(Operation::new("BT", vec![]));
@@ -1842,11 +1890,12 @@ mod tests {
             "the first page lost its form"
         );
         assert!(raw.contains("mask group"), "the first page lost its mask");
+        assert!(raw.contains("jpegpayload1"), "the first page lost its JPEG");
         let pages = doc.get_pages();
         let first = doc.get_dictionary(pages[&1]).unwrap();
         let resources = first.get(b"Resources").unwrap().as_dict().unwrap();
         let xobjects = resources.get(b"XObject").unwrap().as_dict().unwrap();
-        assert!(xobjects.has(b"Fx1") && !xobjects.has(b"Fx3"));
+        assert!(xobjects.has(b"Fx1") && xobjects.has(b"Im1") && !xobjects.has(b"Fx3"));
         assert!(
             resources
                 .get(b"Font")
