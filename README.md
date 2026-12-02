@@ -229,6 +229,15 @@ Um registro curto do que foi corrigido ou ajustado depois de cada versão, para
 quem precisa saber o que mudou sem ler os pull requests. Cada correção tem um
 teste que falha sem ela.
 
+### v0.9.11: resumo estruturado do artigo (fase 9, item 3)
+
+**Ajustes**
+
+- Abaixo da ficha do artigo, "Resumir pelo PDF" faz o modelo do assistente ler o começo do PDF (até quatro páginas, cerca de 8 mil caracteres) e montar um resumo no roteiro que o tipo de estudo pede: PICOT para ensaios, PECO para estudos observacionais, PIRD para diagnóstico, SPIDER para qualitativos, PCC para revisões de escopo, e objetivo, método, resultados e conclusão para o resto. Se a ficha ainda não tem o tipo de estudo, o modelo classifica antes e anota na ficha; você também pode escolher o roteiro.
+- Cada campo mostra a página e o trecho de onde veio. O app confere o trecho nas páginas e, ao redor dele, os números (pelo valor: 31,5 não vira 3,15), pelo menos metade das palavras e se a frase diz "não" onde o artigo diz "não"; o que não confere fica como "não encontrado", nunca inventado.
+- Qualquer campo pode ser corrigido, com quebras de linha. Uma nova leitura no mesmo roteiro mantém o que você corrigiu, inclusive uma correção feita em outro aparelho antes de sincronizar; trocar de roteiro recomeça, e o app pergunta antes de descartar as suas correções.
+- Correções da revisão, antes de abrir o PR: um número com a vírgula no lugar errado (3,15 em vez de 31,5) ou uma frase que diz o contrário do artigo não passam mais; resumir de novo sem escolher o roteiro não troca de roteiro nem apaga correções; uma correção feita em outro aparelho não se perde; e uma sincronização no meio da leitura não descarta o resumo que chegou.
+
 ### v0.9.10: plano da fase 14, defesa dos arquivos enviados à nuvem
 
 **Ajustes**

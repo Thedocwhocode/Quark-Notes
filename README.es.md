@@ -231,6 +231,15 @@ Un registro breve de lo que se corrigió o ajustó después de cada versión, pa
 quien necesita saber qué cambió sin leer los pull requests. Cada corrección tiene una
 prueba que falla sin ella.
 
+### v0.9.11: resumen estructurado del artículo (fase 9, punto 3)
+
+**Ajustes**
+
+- Debajo de la ficha del artículo, "Resumir desde el PDF" hace que el modelo del asistente lea el comienzo del PDF (hasta cuatro páginas, unos 8 mil caracteres) y arme un resumen con el esquema que pide el tipo de estudio: PICOT para ensayos, PECO para estudios observacionales, PIRD para diagnóstico, SPIDER para cualitativos, PCC para revisiones de alcance, y objetivo, método, resultados y conclusión para el resto. Si la ficha aún no tiene el tipo de estudio, el modelo lo clasifica antes y lo anota en la ficha; también puedes elegir el esquema.
+- Cada campo muestra la página y el fragmento de donde salió. La app comprueba el fragmento en las páginas y, a su alrededor, los números (por su valor: 31,5 no se vuelve 3,15), al menos la mitad de las palabras y que el campo diga "no" donde el artículo lo dice; lo que no coincide queda como "no se encontró", nunca inventado.
+- Cualquier campo se puede corregir, con saltos de línea. Una nueva lectura con el mismo esquema mantiene lo que corregiste, incluso una corrección hecha en otro dispositivo antes de sincronizar; cambiar de esquema empieza de cero, y la app pregunta antes de descartar tus correcciones.
+- Correcciones de la revisión, antes de abrir el PR: un número con la coma en el lugar equivocado (3,15 en vez de 31,5) o un campo que dice lo contrario del artículo ya no pasan; resumir de nuevo sin elegir el esquema ya no cambia de esquema ni borra correcciones; una corrección hecha en otro dispositivo no se pierde; y una sincronización durante la lectura ya no descarta el resumen que llegó.
+
 ### v0.9.10: plan de la fase 14, defensa de los archivos subidos a la nube
 
 **Ajustes**

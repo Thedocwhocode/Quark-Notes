@@ -81,6 +81,7 @@ enum Job {
     Writing,
     Arranging,
     Reading,
+    Summarizing,
 }
 
 impl Job {
@@ -92,6 +93,7 @@ impl Job {
             Job::Writing => Msg::new("model_busy_writing"),
             Job::Arranging => Msg::new("model_busy_arranging"),
             Job::Reading => Msg::new("model_busy_reading"),
+            Job::Summarizing => Msg::new("model_busy_summarizing"),
             Job::Answering if other == Job::Answering => Msg::new("question_busy"),
             Job::Answering => Msg::new("model_busy_answering"),
         }
@@ -2409,6 +2411,239 @@ impl Backend {
             Reading::NoText => Err(Msg::new("reference_no_text")),
             Reading::Failed { .. } => Err(Msg::new("reference_failed")),
         }
+    }
+}
+
+/// A note's structured summary as the window shows it: the outline by its
+/// code ("picot") and one field per key, in the outline's order.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct SummaryView {
+    pub outline: String,
+    pub fields: Vec<qn_core::SummaryField>,
+}
+
+impl SummaryView {
+    fn of(s: &qn_core::Summary) -> Self {
+        Self {
+            outline: s.outline.code().to_owned(),
+            fields: s.fields.clone(),
+        }
+    }
+}
+
+/// What a reading of the PDF into a summary came to: the summary as kept,
+/// the keys whose text the pages did not back up, the keys the person had
+/// corrected and that stayed as they were, and the kind of study when the
+/// model was asked it (it also went on the record if the record had none).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct SummaryMade {
+    pub summary: SummaryView,
+    pub dropped: Vec<&'static str>,
+    pub kept_yours: Vec<String>,
+    pub study: Option<String>,
+}
+
+impl Backend {
+    /// The structured summary of note `id`, if it has one.
+    pub fn summary_get(&self, id: &str) -> CmdResult<Option<SummaryView>> {
+        let s = self.with(|ws| ws.summary(id))?;
+        Ok(s.as_ref().map(SummaryView::of))
+    }
+
+    /// The person's correction of one field of note `id`'s summary.
+    pub fn summary_correct(&self, id: &str, key: &str, text: &str) -> CmdResult<SummaryView> {
+        if text.len() > DRAFT_BYTES {
+            return Err(Msg::new("invalid_input").with("detail", "text"));
+        }
+        let s = {
+            let mut guard = self.lock_ws();
+            let ws = guard.as_mut().ok_or_else(crate::backend::locked)?;
+            if ws.read_note(id).map_err(user_error)?.note.trashed {
+                return Err(Msg::new("tools_in_trash"));
+            }
+            match ws.correct_summary(id, key, text) {
+                Err(qn_core::CoreError::NotFound(_)) => return Err(Msg::new("summary_none")),
+                r => r.map_err(user_error)?,
+            }
+        };
+        self.poke();
+        Ok(SummaryView::of(&s))
+    }
+
+    /// "Resumir pelo PDF": the local model reads the first pages of note
+    /// `id`'s PDF into a structured summary. The outline is `outline` when
+    /// the window names one; otherwise the one for the kind of study on
+    /// the record; otherwise the model is asked the kind of study first.
+    /// Shares the model with the other tools, one at a time; `tag` is the
+    /// window's, which [`Backend::ask_cancel_job`] then stops.
+    pub fn summary_make_as(
+        self: &Arc<Self>,
+        id: &str,
+        outline: Option<&str>,
+        tag: Option<u64>,
+    ) -> CmdResult<SummaryMade> {
+        let chosen = match outline {
+            Some(code) => Some(
+                qn_core::Outline::parse(code)
+                    .ok_or_else(|| Msg::new("invalid_input").with("detail", "outline"))?,
+            ),
+            None => None,
+        };
+        let (study, pdf, had) = {
+            let mut guard = self.lock_ws();
+            let ws = guard.as_mut().ok_or_else(crate::backend::locked)?;
+            let note = ws.read_note(id).map_err(user_error)?;
+            if note.note.trashed {
+                return Err(Msg::new("tools_in_trash"));
+            }
+            if !ws.is_writable(id).map_err(user_error)? {
+                return Err(Msg::new("read_only"));
+            }
+            let record = ws
+                .reference(id)
+                .map_err(user_error)?
+                .ok_or_else(|| Msg::new("reference_none"))?;
+            let pdf = ws
+                .attachments(id)
+                .map_err(user_error)?
+                .into_iter()
+                .next()
+                .ok_or_else(|| Msg::new("reference_no_pdf"))?;
+            // With no outline asked for, a summary already there keeps its
+            // own, so the person's corrections are never thrown away
+            // without the window asking first (a window that has not read
+            // the summary yet asks for none).
+            let had = ws.summary(id).map_err(user_error)?.map(|s| s.outline);
+            (ReferenceView::of(&record).study, pdf, had)
+        };
+        let outline = chosen.or(had).or_else(|| {
+            study
+                .as_deref()
+                .map(|s| qn_core::Outline::for_study(Some(s)))
+        });
+        let (cancelled, session) = {
+            let guard = self.lock_ws();
+            if guard.is_none() {
+                return Err(crate::backend::locked());
+            }
+            let mut st = self.ask_state();
+            if st.stopped_before_start(tag) {
+                return Err(Msg::new("question_cancelled"));
+            }
+            if st.asking.is_some() {
+                return Err(st.work.busy(Job::Summarizing));
+            }
+            let flag = Arc::new(AtomicBool::new(false));
+            st.asking = Some(Arc::clone(&flag));
+            st.work = Job::Summarizing;
+            st.tag = tag;
+            (flag, st.session)
+        };
+        let result = self.summarize_in(id, &pdf.id, outline, &cancelled, session);
+        let mut st = self.ask_state();
+        st.asking = None;
+        st.work = Job::Answering;
+        st.tag = None;
+        st.last_used = Some(Instant::now());
+        result
+    }
+
+    fn summarize_in(
+        self: &Arc<Self>,
+        id: &str,
+        pdf: &str,
+        outline: Option<qn_core::Outline>,
+        cancelled: &AtomicBool,
+        session: u64,
+    ) -> CmdResult<SummaryMade> {
+        use qn_ask::summary::{self, Summarizing};
+        let keep_going = || !cancelled.load(Ordering::Relaxed);
+        let ended = || Msg::new("vault_was_locked");
+        let bytes = {
+            let mut guard = self.lock_ws();
+            let ws = guard.as_mut().ok_or_else(crate::backend::locked)?;
+            if self.ask_state().session != session {
+                return Err(ended());
+            }
+            ws.attachment_file(pdf).map_err(user_error)?.1
+        };
+        let pages = qn_cite::first_pages_texts(&bytes, summary::PAGES, summary::TEXT_CHARS);
+        drop(bytes);
+        // A scan with no text layer: the model is not started for it.
+        if pages.iter().all(|(_, t)| qn_cite::fold(t).is_empty()) {
+            return Err(Msg::new("summary_no_text"));
+        }
+        let llm = self.engine(&keep_going, session, false)?;
+        let mut classified = None;
+        let outline = match outline {
+            Some(o) => o,
+            None => {
+                let study = summary::classify(llm.as_ref(), &pages, &keep_going);
+                if self.ask_state().session != session {
+                    return Err(ended());
+                }
+                if cancelled.load(Ordering::Relaxed) {
+                    return Err(ask_error(AskError::Cancelled));
+                }
+                classified = study.map_err(ask_error)?;
+                qn_core::Outline::for_study(classified.map(|s| s.code()))
+            }
+        };
+        let reading = summary::read(llm.as_ref(), &pages, outline, &keep_going);
+        if self.ask_state().session != session {
+            return Err(ended());
+        }
+        // A stop pressed as the reply came in still counts: nothing is
+        // written.
+        if cancelled.load(Ordering::Relaxed) {
+            return Err(ask_error(AskError::Cancelled));
+        }
+        let read = match reading.map_err(ask_error)? {
+            Summarizing::Done(read) => *read,
+            Summarizing::NoText => return Err(Msg::new("summary_no_text")),
+            Summarizing::Failed { .. } => return Err(Msg::new("summary_failed")),
+        };
+        let kept = {
+            let mut guard = self.lock_ws();
+            let ws = guard.as_mut().ok_or_else(crate::backend::locked)?;
+            // Sent to the trash while the model read its PDF: a note there
+            // is not written.
+            if ws.read_note(id).map_err(user_error)?.note.trashed {
+                return Err(Msg::new("tools_in_trash"));
+            }
+            if let Some(study) = classified {
+                // The record's kind of study, when it has none yet; one the
+                // person set is kept, and then the window is not told of
+                // one the record does not show.
+                let set = ws
+                    .fill_reference(id, &qn_cite::Reference::default(), Some(study.code()))
+                    .map_err(user_error)?;
+                if !set.contains(&"study") {
+                    classified = None;
+                }
+            }
+            ws.keep_summary(id, &read.summary).map_err(user_error)?
+        };
+        self.poke();
+        let kept_yours = kept
+            .fields
+            .iter()
+            .filter(|f| f.by_person)
+            .map(|f| f.key.clone())
+            .collect();
+        // A field the person corrected stays theirs: the model's text for
+        // it was not kept, so it is not named as dropped either.
+        let dropped = read
+            .dropped
+            .into_iter()
+            .filter(|k| kept.field(k).is_none_or(|f| !f.by_person))
+            .collect();
+        Ok(SummaryMade {
+            summary: SummaryView::of(&kept),
+            dropped,
+            kept_yours,
+            study: classified.map(|s| s.code().to_owned()),
+        })
     }
 }
 

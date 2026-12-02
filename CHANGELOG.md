@@ -7,6 +7,28 @@ Este arquivo é o índice. O detalhe de cada correção, em linguagem simples e 
 motivo, fica na seção [Bugs e ajustes das versões](README.md#bugs-e-ajustes-das-versões)
 do README.
 
+## [v0.9.11] - 2026-12-02
+
+### Adicionado
+
+- Fase 9, item 3: o resumo estruturado do artigo, numa linha "Resumo estruturado" abaixo da ficha. "Resumir pelo PDF" faz o modelo do assistente ler o começo do PDF (até quatro páginas, cerca de 8 mil caracteres no total) e preencher os campos do roteiro que o tipo de estudo pede: PICOT (intervenção e revisão sistemática), PECO (observacional), PIRD (diagnóstico), SPIDER (qualitativo), PCC (revisão de escopo) ou objetivo, método, resultados e conclusão (os demais). A pessoa também pode escolher o roteiro.
+- Sem tipo de estudo na ficha, o modelo classifica o desenho antes, a partir da lista fechada da ficha, e o tipo entra na ficha (só se o campo estava vazio).
+- `qn_core::{Outline, Summary, SummaryField}` e `Workspace::{summary, keep_summary, correct_summary}`: o resumo fica na nota, ao lado do texto, sincronizado cifrado com ela, com um campo por item do roteiro, na ordem. Cada campo guarda a página e o trecho de onde veio; textos são cortados em 600 caracteres e trechos em 400. A leitura e a correção de cada campo são entradas separadas (`summary/<roteiro>/read/<campo>` e `summary/<roteiro>/mine/<campo>`), então uma correção feita em outro aparelho sobrevive a uma leitura feita aqui antes da sincronização. A correção guarda as quebras de linha.
+- `qn_ask::summary`: cada campo é conferido nas páginas antes de ficar. O trecho citado precisa estar impresso numa delas (a página informada pelo modelo é trocada pela primeira que o traz, se ele errou). Ao redor do trecho (600 caracteres de cada lado), todo número do campo precisa aparecer com o mesmo valor (31,5 e 31.5 batem; 3,15 não; "1,000" vale mil ou um), pelo menos metade das palavras também, e o campo precisa negar o que o trecho nega ("não", "sem", "not", "never", "sin", "不"…; "no" só conta fora do português). Um campo que falha fica vazio, como "não encontrado", e a janela diz quais foram deixados de fora. Uma resposta ilegível é pedida de novo uma vez, com o motivo; na segunda, nada é gravado.
+- Correções da pessoa: cada campo tem "Corrigir", e o texto dela fica marcado "(corrigido por você)". Uma nova leitura no mesmo roteiro mantém o que foi corrigido; trocar de roteiro recomeça, e o painel pergunta antes de descartar ("Resumir e descartar", "Manter como está").
+- Comandos `summary_get`, `summary_make` e `summary_correct`. A leitura divide o modelo com as outras ferramentas, uma de cada vez (`model_busy_summarizing`), para com "Parar" sem gravar, e não começa em nota na lixeira, só de leitura, sem ficha, sem PDF ou com PDF sem texto (`summary_no_text`).
+- `qn_cite::first_pages_texts`: o texto das primeiras páginas separado por página, para cada campo dizer de qual veio.
+- `qn_cite::fold_with_offsets`: a mesma dobra de `fold` (sem acentos, pontuação nem maiúsculas), com a posição de cada letra no texto original, para achar o trecho na página e ler o que está ao redor dele.
+
+### Corrigido (revisão local antes do PR)
+
+- Um número com a vírgula deslocada passava (3,15 contra 31,5 impresso), porque a conferência comparava só os dígitos. Agora compara o valor, e um "1,000" ambíguo vale mil ou um.
+- Um campo que dizia o contrário do trecho passava ("reduziu a mortalidade" contra "não reduziu a mortalidade"), e números e palavras podiam vir de qualquer parte das páginas. Agora são conferidos ao redor do trecho, e a negação precisa ser a mesma.
+- "Resumir pelo PDF" sem roteiro escolhido, com um resumo de outro roteiro já na nota, trocava de roteiro pela classificação e apagava as correções sem perguntar. Agora segue o roteiro que já está lá.
+- O painel anunciava que o tipo de estudo entrou na ficha mesmo quando ele já estava lá.
+- O resumo inteiro era uma entrada só: uma leitura feita aqui antes de sincronizar apagava a correção feita em outro aparelho. Agora cada campo tem a sua leitura e a sua correção.
+- Uma sincronização da nota no meio da leitura fazia o painel jogar fora o resumo que acabara de chegar; e as quebras de linha da correção sumiam. Os dois foram corrigidos.
+
 ## [v0.9.10] - 2026-12-02
 
 ### Adicionado

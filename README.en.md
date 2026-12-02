@@ -231,6 +231,15 @@ A short record of what was fixed or adjusted after each version, for
 anyone who needs to know what changed without reading the pull requests. Every fix has a
 test that fails without it.
 
+### v0.9.11: structured summary of the article (phase 9, item 3)
+
+**Changes**
+
+- Below the article record, "Summarize from PDF" has the assistant's model read the start of the PDF (up to four pages, about 8,000 characters) and build a summary in the outline the kind of study calls for: PICOT for trials, PECO for observational studies, PIRD for diagnostic ones, SPIDER for qualitative ones, PCC for scoping reviews, and objective, method, results and conclusion for everything else. If the record has no kind of study yet, the model sorts it first and notes it on the record; you can also pick the outline.
+- Each field shows the page and the passage it came from. The app checks the passage against the pages and, around it, the numbers (by value: 31.5 does not become 3.15), at least half of the words, and that the field says "not" where the article does; whatever does not check out is marked "not found", never made up.
+- Any field can be corrected, line breaks included. A new reading in the same outline keeps what you corrected, even a correction made on another device before it synced; switching outlines starts over, and the app asks before discarding your corrections.
+- Fixes from the review, before opening the PR: a number with its decimal mark in the wrong place (3.15 instead of 31.5) or a field that says the opposite of the article no longer gets through; summarizing again without picking an outline no longer switches outlines or wipes corrections; a correction made on another device is not lost; and a sync during the reading no longer discards the summary that arrived.
+
 ### v0.9.10: phase 14 plan, defending files uploaded to the cloud
 
 **Changes**

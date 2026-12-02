@@ -15,9 +15,13 @@
 // fills the empty fields with what Rust finds the pages print. A server on
 // this computer is used straight away; one on another machine is named in
 // a question first, every time.
+//
+// Under the record, the note's structured summary (SummaryPanel). The
+// record and the summary share the model, one job at a time.
 import { useEffect, useRef, useState } from "react";
 import { Alert, Button, Icon, IconButton, Progress, Tooltip } from "../ui";
 import { GrobidPanel } from "./GrobidPanel";
+import { SummaryPanel } from "./SummaryPanel";
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
 import { canAsk, nextJob } from "../lib/jobs";
@@ -171,6 +175,10 @@ export function ReferencePanel({
   const [grobidAsking, setGrobidAsking] = useState(false);
   // A GROBID reading is under way.
   const [grobidReading, setGrobidReading] = useState(false);
+  // The summary under the record is being read from the PDF.
+  const [summarizing, setSummarizing] = useState(false);
+  // Bumped when the summary's reading put the kind of study on the record.
+  const [refreshed, setRefreshed] = useState(0);
   const mounted = useRef(true);
   const busy = useRef(false);
   const job = useRef(0);
@@ -204,7 +212,7 @@ export function ReferencePanel({
         if (current()) setRecord(null);
       },
     );
-  }, [api, noteId, version]);
+  }, [api, noteId, version, refreshed]);
 
   useEffect(() => {
     let alive = true;
@@ -218,9 +226,11 @@ export function ReferencePanel({
   }, [api]);
 
   const canFill = !!record && hasPdf && !readOnly && !FIELDS.every((f) => has(record, f));
+  const canSummarize = !!record && hasPdf && !readOnly;
+  const needsModel = canFill || canSummarize;
 
   useEffect(() => {
-    if (!canFill) return;
+    if (!needsModel) return;
     let alive = true;
     api.askStatus().then(
       (s) => alive && setStatus(s),
@@ -229,7 +239,7 @@ export function ReferencePanel({
     return () => {
       alive = false;
     };
-  }, [api, canFill, models]);
+  }, [api, needsModel, models]);
 
   useEffect(() => {
     if (!running) return;
@@ -257,7 +267,7 @@ export function ReferencePanel({
   const filled = FIELDS.filter((f) => has(record, f)).length;
   const canGrobid = !!grobid && hasPdf && !readOnly && !HEADER.every((f) => has(record, f));
   // One job on the record at a time.
-  const idle = !running && !looking && !grobidReading;
+  const idle = !running && !looking && !grobidReading && !summarizing;
 
   const fill = async () => {
     busy.current = true;
@@ -557,6 +567,20 @@ export function ReferencePanel({
         </div>
       )}
       {error && <Alert severity="error">{error}</Alert>}
+      <SummaryPanel
+        noteId={noteId}
+        version={version}
+        readOnly={readOnly}
+        canRead={hasPdf}
+        noModel={!status || noModel}
+        cloud={!!status?.cloud}
+        disabled={!idle && !summarizing}
+        onRunning={setSummarizing}
+        onStudy={() => {
+          onChanged(noteId);
+          setRefreshed((n) => n + 1);
+        }}
+      />
     </section>
   );
 }

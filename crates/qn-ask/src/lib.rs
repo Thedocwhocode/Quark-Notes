@@ -33,6 +33,7 @@ pub mod metadata;
 pub mod model;
 pub mod prompt;
 pub mod sidecar;
+pub mod summary;
 pub mod tools;
 pub mod translate;
 
@@ -45,7 +46,7 @@ use serde::Serialize;
 pub use cloud::{CLOUD_MODEL, CloudLlm};
 #[cfg(feature = "llm")]
 pub use llm::RigLlm;
-pub use llm::{Ended, Llm, ScriptedLlm};
+pub use llm::{Ended, Llm, ScriptedLlm, ScriptedReplies};
 
 #[derive(Debug, thiserror::Error)]
 pub enum AskError {

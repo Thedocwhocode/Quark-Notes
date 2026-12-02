@@ -379,7 +379,7 @@ pub fn ground(record: &Reference, pages: &str) -> Found {
 /// Whether `c` belongs to a script written without spaces between words:
 /// Han, kana, Hangul. `fold` decomposes each Hangul syllable ("김") into
 /// its jamo, so the jamo blocks count too.
-fn no_spaces(c: char) -> bool {
+pub(crate) fn no_spaces(c: char) -> bool {
     matches!(c as u32,
         0x1100..=0x11FF       // Hangul jamo
         | 0x3040..=0x30FF     // hiragana, katakana

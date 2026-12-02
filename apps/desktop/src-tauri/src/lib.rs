@@ -410,6 +410,32 @@ async fn reference_lookup(
 ) -> CmdResult<ask::ReferenceFilled> {
     blocking(&b, move |b| b.reference_lookup(&id, &service, &doi)).await
 }
+/// The structured summary of a reference note, if it has one.
+#[tauri::command]
+async fn summary_get(b: B<'_>, id: String) -> CmdResult<Option<ask::SummaryView>> {
+    blocking(&b, move |b| b.summary_get(&id)).await
+}
+/// The model reads the first pages of the note's PDF into a structured
+/// summary, in `outline` (by code) or the one the kind of study calls for.
+#[tauri::command]
+async fn summary_make(
+    b: B<'_>,
+    id: String,
+    outline: Option<String>,
+    job: Option<u64>,
+) -> CmdResult<ask::SummaryMade> {
+    blocking(&b, move |b| b.summary_make_as(&id, outline.as_deref(), job)).await
+}
+/// The person's correction of one field of the note's summary.
+#[tauri::command]
+async fn summary_correct(
+    b: B<'_>,
+    id: String,
+    key: String,
+    text: String,
+) -> CmdResult<ask::SummaryView> {
+    blocking(&b, move |b| b.summary_correct(&id, &key, &text)).await
+}
 /// This device's GROBID server, if one is set.
 #[tauri::command]
 async fn grobid_get(b: B<'_>) -> CmdResult<Option<ask::GrobidView>> {
@@ -742,6 +768,9 @@ pub fn run() {
             reference_use_doi,
             reference_lookup,
             reference_grobid,
+            summary_get,
+            summary_make,
+            summary_correct,
             grobid_get,
             grobid_set,
             ask_conversations,

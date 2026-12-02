@@ -19,7 +19,10 @@ pub use bibtex::{from_bibtex, to_bibtex};
 pub use csl::{from_csl_json, to_csl_item, to_csl_json};
 pub use doi::{find_doi, find_dois, normalize_doi};
 pub use name::Name;
-pub use pdf::{DoiSource, PdfDetails, first_pages_pdf, first_pages_text, looks_like_pdf, read_pdf};
+pub use pdf::{
+    DoiSource, PdfDetails, first_pages_pdf, first_pages_text, first_pages_texts, looks_like_pdf,
+    read_pdf,
+};
 pub use registry::{from_crossref, from_openalex};
 pub use ris::{from_ris, to_ris};
 
@@ -85,6 +88,26 @@ pub fn fold(s: &str) -> String {
         .filter(|c| c.is_alphanumeric())
         .flat_map(char::to_lowercase)
         .collect()
+}
+
+/// [`fold`], with where each byte of the folded text came from: the byte
+/// offset, in `s`, of the character that gave it. So a value found in the
+/// folded text can be found again in `s`, to read what is printed around
+/// it.
+pub fn fold_with_offsets(s: &str) -> (String, Vec<usize>) {
+    let mut folded = String::new();
+    let mut from = Vec::new();
+    for (at, c) in s.char_indices() {
+        for d in c
+            .nfkd()
+            .filter(|c| c.is_alphanumeric())
+            .flat_map(char::to_lowercase)
+        {
+            folded.push(d);
+            from.extend(std::iter::repeat_n(at, d.len_utf8()));
+        }
+    }
+    (folded, from)
 }
 
 /// Which format a file is in, from its text, so the person does not have
@@ -682,6 +705,21 @@ pub fn dedupe(refs: Vec<Reference>) -> (Vec<Reference>, usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn folding_with_offsets_finds_the_value_again_in_the_text() {
+        for s in ["Ação Rápida, ﬁnal", "本研究纳入 200 名", "", "--"] {
+            let (folded, from) = fold_with_offsets(s);
+            assert_eq!(folded, fold(s));
+            assert_eq!(from.len(), folded.len());
+        }
+        let s = "Ver: Ação Rápida!";
+        let (folded, from) = fold_with_offsets(s);
+        let at = folded.find("acaorapida").unwrap();
+        let end = at + "acaorapida".len() - 1;
+        assert_eq!(&s[from[at]..], "Ação Rápida!");
+        assert_eq!(&s[from[end]..], "a!");
+    }
 
     #[test]
     fn a_csl_json_file_saved_with_a_byte_order_mark_is_read() {
