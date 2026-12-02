@@ -43,52 +43,86 @@ export const FIT_MIN = 0.5;
  * title then stays whole and does not push what follows it (the authors,
  * the journal, the date) off the bottom of the page. It stops at
  * {@link FIT_MIN}, or when shrinking stops helping; a page that already
- * fits, or has no headings, is left as it is. A title still too long at
- * the least size keeps only the lines that fit, ending in "…", so what
- * follows it is never cut off.
+ * fits is left as it is. When the page still spills over, its text is cut
+ * to the lines that fit, ending in "…": the title first, then what follows
+ * it, the tallest first, so the authors and the date are not hidden by the
+ * bottom of the page.
  */
 export function fitCover(page: HTMLElement): number {
+  for (const b of page.querySelectorAll<HTMLElement>("[data-qn-lines]")) delete b.dataset.qnLines;
   const heads = [...page.querySelectorAll<HTMLElement>("h1, h2, h3")];
-  for (const h of heads) {
-    h.style.fontSize = "";
-    delete h.dataset.qnLines;
-  }
+  for (const h of heads) h.style.fontSize = "";
   const sizes = heads.map((h) => parseFloat(getComputedStyle(h).fontSize));
-  if (heads.length === 0 || sizes.some((s) => !(s > 0))) return 1;
+  if (sizes.some((s) => !(s > 0))) return 1;
   const shrink = (tenths: number) =>
     heads.forEach((h, i) => (h.style.fontSize = tenths === 10 ? "" : `${(sizes[i] * tenths) / 10}px`));
   let tenths = 10;
   let height = page.scrollHeight;
-  while (height > page.clientHeight + 1 && tenths > FIT_MIN * 10) {
+  let headsHelp = heads.length > 0;
+  while (height > page.clientHeight + 1 && tenths > FIT_MIN * 10 && headsHelp) {
     shrink(tenths - 1);
     const next = page.scrollHeight;
     // What spills over is not the headings: shrinking them does not help,
     // so they keep the size they had.
     if (next >= height) {
       shrink(tenths);
+      headsHelp = false;
       break;
     }
     tenths -= 1;
     height = next;
   }
-  if (height > page.clientHeight + 1 && tenths <= FIT_MIN * 10) clampTitle(page, heads, height);
+  if (height > page.clientHeight + 1) clampText(page, height, headsHelp ? heads : [], headsHelp ? [] : heads);
   return tenths / 10;
 }
 
-/** The most lines a title keeps when it does not fit even at its least size. */
+/** The most lines a block of text keeps when the cover does not fit. */
 export const CLAMP_MAX_LINES = 6;
 
-/** Cuts the tallest heading, the title, to fewer and fewer lines until the
- * page fits; when cutting it does not help, it is left whole. */
-function clampTitle(page: HTMLElement, heads: HTMLElement[], height: number) {
-  const title = heads.reduce((a, b) => (b.scrollHeight > a.scrollHeight ? b : a));
-  let now = height;
-  for (let lines = CLAMP_MAX_LINES; lines >= 1; lines--) {
-    title.dataset.qnLines = String(lines);
-    now = page.scrollHeight;
-    if (now <= page.clientHeight + 1) return;
+const TEXT_BLOCKS = "h1, h2, h3, h4, h5, h6, p, li";
+
+/**
+ * Cuts the cover's text to fewer and fewer lines until the page fits: the
+ * tallest of `titles` first, then every other block of text, the tallest
+ * first, each from {@link CLAMP_MAX_LINES} lines down to one; once it fits,
+ * the blocks cut before get back the lines there is room for. `skip` holds
+ * the headings that shrinking showed are not what spills over, which are
+ * left alone. When cutting does not help at all, every block is left whole.
+ */
+function clampText(page: HTMLElement, height: number, titles: HTMLElement[], skip: HTMLElement[]) {
+  const fits = () => page.scrollHeight <= page.clientHeight + 1;
+  const title = titles.length ? titles.reduce((a, b) => (b.scrollHeight > a.scrollHeight ? b : a)) : null;
+  const rest = [...page.querySelectorAll<HTMLElement>(TEXT_BLOCKS)]
+    .filter((b) => b !== title && !skip.includes(b) && !b.querySelector(TEXT_BLOCKS))
+    .map((b) => ({ b, tall: b.offsetHeight }))
+    .sort((x, y) => y.tall - x.tall)
+    .map((x) => x.b);
+  const order = title ? [title, ...rest] : rest;
+  // Once the page fits, the blocks cut before the last one get back the
+  // lines there is now room for, the title first.
+  const giveBack = (cut: HTMLElement[]) => {
+    for (const b of cut) {
+      for (let lines = Number(b.dataset.qnLines); lines < CLAMP_MAX_LINES; lines++) {
+        b.dataset.qnLines = String(lines + 1);
+        if (!fits()) {
+          b.dataset.qnLines = String(lines);
+          break;
+        }
+      }
+      // Room for all it kept: it may fit whole.
+      if (b.dataset.qnLines === String(CLAMP_MAX_LINES)) {
+        delete b.dataset.qnLines;
+        if (!fits()) b.dataset.qnLines = String(CLAMP_MAX_LINES);
+      }
+    }
+  };
+  for (const [i, b] of order.entries()) {
+    for (let lines = CLAMP_MAX_LINES; lines >= 1; lines--) {
+      b.dataset.qnLines = String(lines);
+      if (fits()) return giveBack(order.slice(0, i));
+    }
   }
-  if (now >= height) delete title.dataset.qnLines;
+  if (page.scrollHeight >= height) for (const b of order) delete b.dataset.qnLines;
 }
 
 export interface CoverThumbProps {

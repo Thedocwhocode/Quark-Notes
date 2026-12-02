@@ -84,20 +84,20 @@ describe("cover thumbnail", () => {
 
 describe("a long title on a cover", () => {
   // jsdom lays nothing out: the page's height is made to follow the size
-  // of its heading, 32px at first, and the lines it is cut to, as a
-  // browser's would.
-  function layout(textAt: (px: number, lines: number) => number) {
+  // of its heading, 32px at first, and the lines it and the first
+  // paragraph are cut to, as a browser's would.
+  function layout(textAt: (px: number, lines: number, paraLines: number) => number) {
     const size = (page: Element) => {
       const h = page.querySelector<HTMLElement>("h1");
       return h?.style.fontSize ? parseFloat(h.style.fontSize) : 32;
     };
-    const lines = (page: Element) => {
-      const n = page.querySelector<HTMLElement>("h1")?.dataset.qnLines;
+    const lines = (page: Element, sel = "h1") => {
+      const n = page.querySelector<HTMLElement>(sel)?.dataset.qnLines;
       return n ? Number(n) : Infinity;
     };
     const spies = [
       vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(function (this: HTMLElement) {
-        return this.classList.contains("qn-cover-page") ? textAt(size(this), lines(this)) : 0;
+        return this.classList.contains("qn-cover-page") ? textAt(size(this), lines(this), lines(this, "p")) : 0;
       }),
       vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(function (this: HTMLElement) {
         return this.classList.contains("qn-cover-page") ? 594 : 0;
@@ -158,12 +158,45 @@ describe("a long title on a cover", () => {
     for (let n = 1; n <= CLAMP_MAX_LINES; n++) expect(COVER_CSS).toContain(`[data-qn-lines="${n}"]`);
   });
 
+  it("cuts what follows the title too when one line of title is not enough", () => {
+    // 400px of the rest, twenty lines of title and fifteen of subtitle at
+    // 40px each. At 16px and one line of title: 1016px. Cutting the
+    // subtitle to four lines makes 576px, which fits; five make 616px.
+    // Then the title gets back a line (592px); a third would be 608px.
+    const restore = layout((px, lines, para) => 400 + px * Math.min(lines, 20) + 40 * Math.min(para, 15));
+    try {
+      render(<CoverThumb cover={cover({ html: "<h1>Título sem fim</h1><p>Subtítulo sem fim</p>" })} width={120} />);
+      const page = screen.getByShadowTestId("cover-page");
+      expect(heading().dataset.qnLines).toBe("2");
+      expect(page.querySelector<HTMLElement>("p")!.dataset.qnLines).toBe("4");
+    } finally {
+      restore();
+    }
+  });
+
+  it("gives the title back all its lines when, the rest cut, it fits whole", () => {
+    // Eight lines of title and fifteen of subtitle. The subtitle cut to six
+    // lines makes room for the whole title at 16px: 200 + 128 + 240 = 568px.
+    const restore = layout((px, lines, para) => 200 + px * Math.min(lines, 8) + 40 * Math.min(para, 15));
+    try {
+      render(<CoverThumb cover={cover({ html: "<h1>Título comprido</h1><p>Subtítulo sem fim</p>" })} width={120} />);
+      const page = screen.getByShadowTestId("cover-page");
+      expect(heading().dataset.qnLines).toBeUndefined();
+      expect(page.querySelector<HTMLElement>("p")!.dataset.qnLines).toBe(String(CLAMP_MAX_LINES));
+    } finally {
+      restore();
+    }
+  });
+
   it("keeps the title's size and lines when what spills over is something else", () => {
     const restore = layout(() => 700);
     try {
       render(<CoverThumb cover={cover({ html: "<h1>Título</h1><p>muitas linhas</p>" })} width={120} />);
       expect(heading().style.fontSize).toBe("");
       expect(heading().dataset.qnLines).toBeUndefined();
+      // Cutting the paragraph does not help either, so it stays whole.
+      const p = screen.getByShadowTestId("cover-page").querySelector<HTMLElement>("p")!;
+      expect(p.dataset.qnLines).toBeUndefined();
     } finally {
       restore();
     }
