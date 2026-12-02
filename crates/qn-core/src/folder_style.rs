@@ -81,6 +81,42 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_change_the_manifest_cannot_take_is_undone_here_too() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = ws(d.path());
+        let top = w.create_folder("Clínica", None).unwrap();
+        let f = w.create_folder("Cardio", None).unwrap();
+        let styled = w
+            .set_folder_style(&f.id, Some("tabler:heart"), Some("red"))
+            .unwrap();
+        w.store()
+            .run_sql_for_tests(
+                "CREATE TEMP TRIGGER fail_manifest BEFORE INSERT ON manifest_updates \
+                 BEGIN SELECT RAISE(ABORT, 'falha de teste'); END;",
+            )
+            .unwrap();
+        assert!(
+            w.set_folder_style(&f.id, Some("health:heart-organ"), Some("blue"))
+                .is_err()
+        );
+        assert!(w.rename_folder(&f.id, "Cardiologia").is_err());
+        assert!(w.move_folder(&f.id, Some(&top.id)).is_err());
+        assert!(w.create_folder("Nunca chegou", None).is_err());
+        let kept = |w: &Workspace| {
+            let all = w.folders().unwrap();
+            assert_eq!(all.len(), 2, "{all:?}");
+            assert_eq!(all.iter().find(|x| x.id == f.id), Some(&styled));
+        };
+        kept(&w);
+        w.store()
+            .run_sql_for_tests("DROP TRIGGER fail_manifest")
+            .unwrap();
+        drop(w);
+        let w = Workspace::unlock(d.path(), "senha-de-teste-longa").unwrap();
+        kept(&w);
+    }
+
+    #[test]
     fn the_style_reaches_another_device_and_a_bad_one_is_dropped() {
         let (da, db) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let (mut a, mut b) = (ws(da.path()), ws(db.path()));

@@ -22,6 +22,10 @@ do README.
 - `FolderStyleDialog`: quando um conjunto de ícones falha, a janela continua dizendo "Abrindo os ícones…" enquanto os outros ainda carregam, em vez de anunciar a busca como terminada.
 - Migração 6: o teste de um cofre da versão 1 agora tem a tabela `folders`, e confere que a pasta antiga ganha ícone e cor vazios.
 
+### Corrigido (na revisão do PR)
+
+- `Workspace::create_folder`, `rename_folder`, `move_folder` e `set_folder_style`: quando o manifesto não grava a mudança, o store volta a como estava (a pasta nova sai), em vez de ficar com uma pasta, um nome, um lugar ou um estilo que os outros aparelhos não recebem (`save_folder`).
+
 ### Alterado
 
 - Dependências novas, aprovadas: `@tabler/icons` 3.52.0 (MIT), `@phosphor-icons/core` 2.1.1 (MIT), `lucide-static` 1.73.0 (ISC) e `healthicons` 3.1.0 (CC0-1.0); `docs/LICENCAS.md` regenerado.
