@@ -238,6 +238,7 @@ test that fails without it.
 - If you run a GROBID server, enter its address under "GROBID server (optional)" when you open the article record. "Read with GROBID" then reads the PDF's first two pages and fills only the record's empty fields.
 - Only a copy of those two pages is sent, without your annotations or the file's metadata, and GROBID is told not to ask Crossref on its own. A server on this computer needs no question; one on another machine gets the pages only after you confirm, for every reading, and only over https.
 - What GROBID returns goes through the same filter as the model: only what the pages print is kept, and the DOI goes in only after you check it. The server's address stays on this device.
+- Review fixes: the copy no longer carries anything drawn only on the pages left out (through shared resources or Type 3 font glyphs), drops associated files, XMP and private data from every object, and keeps the color profiles the pages sent need. When it cannot tell what the copy would carry, no copy is made and nothing is sent.
 
 ### v0.9.8: looking the DOI up in Crossref or OpenAlex, with your permission (phase 9, part G)
 

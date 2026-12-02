@@ -238,6 +238,7 @@ prueba que falla sin ella.
 - Si ejecutas un servidor GROBID, indica la dirección en "Servidor GROBID (opcional)" al abrir la ficha del artículo. Así, "Leer con GROBID" lee las dos primeras páginas del PDF y rellena solo los campos vacíos de la ficha.
 - Solo se envía una copia de esas dos páginas, sin tus anotaciones ni los metadatos del archivo, y a GROBID se le indica que no consulte Crossref por su cuenta. Un servidor en este ordenador no necesita pregunta; uno en otra máquina solo recibe las páginas después de que confirmes, en cada lectura, y solo por https.
 - Lo que devuelve GROBID pasa por el mismo filtro que el modelo: solo queda lo que las páginas traen impreso, y el DOI entra solo después de que lo revises. La dirección del servidor queda solo en este dispositivo.
+- Correcciones de la revisión: la copia ya no lleva nada dibujado solo en las páginas que quedan fuera (ni por recursos compartidos ni por glifos de fuentes Type 3), quita archivos asociados, XMP y datos privados de cualquier objeto, y conserva los perfiles de color que necesitan las páginas enviadas. Cuando no se puede saber qué llevaría la copia, no se hace y no se envía nada.
 
 ### v0.9.8: buscar el DOI en Crossref o en OpenAlex, con tu permiso (fase 9, parte G)
 
