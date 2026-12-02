@@ -234,6 +234,7 @@ prueba que falla sin ella.
 - El modelo sigue haciendo una cosa a la vez, y **Parar** interrumpe la petición; lo que llegue después de Parar se descarta.
 - La revisión local antes del envío corrigió dos puntos: tres frases de la ventana tenían nombres que la biblioteca de traducciones leería como plural; y una selección hecha solo de flechas mostraba "vale para las 0 formas seleccionadas", en vez de decir que nada de eso se puede organizar.
 - La revisión del PR corrigió algunos puntos más antes de fusionar. Una respuesta del modelo cortada por longitud ya no se usa a medias: la app vuelve a pedir. Una acción mal escrita al final de la respuesta ya no desaparece en silencio; se rechaza la respuesta entera. El texto escrito con doble clic en una caja ahora queda unido a ella (se mueven juntos y cuentan como una forma). Si una forma de la lista gana o pierde un elemento mientras el modelo piensa, no se aplica nada. Distribuir formas demasiado anchas para el espacio las pone una junto a otra en vez de superponerlas, las flechas entre formas muy cercanas ya no salen al revés, y las formas que no se movieron no se vuelven a grabar en el historial.
+- La segunda tanda de la revisión del PR corrigió dos puntos más. Una línea de acción mal escrita con un punto o una exclamación al final (como `MOVE 2.`) también hace que se rechace la respuesta, en lugar de desaparecer. Y una respuesta del modelo que llega justo después de cerrar la bóveda se descarta, en lugar de entrar en la pizarra.
 
 ### v0.7.1: asistente de texto en el editor
 

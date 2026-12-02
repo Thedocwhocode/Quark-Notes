@@ -232,6 +232,7 @@ teste que falha sem ela.
 - O modelo continua fazendo uma coisa por vez, e **Parar** interrompe o pedido; o que chegar depois do Parar é descartado.
 - A revisão local antes do envio corrigiu dois pontos: três frases da janela tinham nomes que a biblioteca de traduções leria como plural; e uma seleção feita só de setas mostrava "vale para as 0 formas selecionadas", em vez de dizer que nada ali pode ser organizado.
 - A revisão do PR corrigiu mais alguns pontos antes de mesclar. Uma resposta do modelo cortada pelo tamanho não é mais usada pela metade: o app pede de novo. Uma linha de ação digitada errado no fim da resposta não some mais em silêncio, e a resposta inteira é recusada. O texto escrito com duplo clique numa caixa agora fica preso a ela (andam juntos e contam como uma forma). Se uma forma da lista ganhar ou perder um elemento enquanto o modelo pensa, nada é aplicado. Distribuir formas largas demais as põe lado a lado em vez de sobrepor, setas entre formas muito próximas não saem mais ao contrário, e formas que não se moveram não são gravadas de novo no histórico.
+- A segunda leva da revisão do PR corrigiu mais dois pontos. Uma linha de ação digitada errado com um ponto ou uma exclamação no fim (como `MOVE 2.`) também faz a resposta ser recusada, em vez de sumir. E uma resposta do modelo que chega logo depois de você trancar o cofre é descartada, em vez de entrar no quadro.
 
 ### v0.7.1: assistente de texto no editor
 

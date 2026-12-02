@@ -3,6 +3,7 @@ import { act, fireEvent, render, waitFor } from "@testing-library/react";
 import { screen } from "shadow-dom-testing-library";
 import { ApiContext } from "../lib/context";
 import type { Api } from "../lib/api";
+import { vaultLocks } from "../lib/session";
 import type { AskStatus, BoardOutcome } from "../lib/types";
 import { t } from "../i18n";
 import { ArrangeDialog, actionsProblemText, MAX_SHAPES, type ListedShape, type ListedUnit } from "./ArrangeDialog";
@@ -183,6 +184,19 @@ describe("arrange dialog", () => {
     expect(api.askCancel).toHaveBeenCalledWith((boardArrange.mock.calls[0] as unknown[])[2]);
     await act(async () => finish({ actions: "connect 1 2" }));
     expect(apply).not.toHaveBeenCalled();
+  });
+
+  it("puts nothing on the board when the answer arrives after a lock was asked for", async () => {
+    let finish: (o: BoardOutcome) => void = () => {};
+    const boardArrange = vi.fn(() => new Promise<BoardOutcome>((r) => (finish = r)));
+    const { apply, onDone } = show(boardArrange);
+    await ask();
+    // The backend answered before the lock; the answer reaches the window
+    // after the lock was asked for and before the screen goes away.
+    vaultLocks.mark();
+    await act(async () => finish({ actions: "connect 1 2" }));
+    expect(apply).not.toHaveBeenCalled();
+    expect(onDone).not.toHaveBeenCalled();
   });
 
   it("asks nothing without a model, with too many shapes or with a request too long", async () => {

@@ -234,6 +234,7 @@ test that fails without it.
 - The model still does one thing at a time, and **Stop** ends the request; whatever arrives after Stop is dropped.
 - The local review before sending fixed two points: three window phrases had names the translation library would read as plurals; and a selection of only arrows showed "covers the 0 picked shapes" instead of saying that nothing there can be arranged.
 - The PR review fixed a few more points before merging. A model answer cut off for length is no longer used halfway: the app asks again. A mistyped action at the end of the answer no longer vanishes quietly; the whole answer is refused. Text typed by double-clicking a box now sticks to it (they move together and count as one shape). If a listed shape gains or loses an element while the model thinks, nothing is applied. Distributing shapes too wide for the space sets them side by side instead of overlapping, arrows between very close shapes no longer point backwards, and shapes that did not move are not written to the history again.
+- The second batch of PR review fixed two more points. An action line typed wrong with a full stop or exclamation mark at the end (such as `MOVE 2.`) also makes the reply be turned down, instead of vanishing. And a model reply that arrives just after you lock the vault is dropped, instead of landing on the board.
 
 ### v0.7.1: a writing assistant in the editor
 

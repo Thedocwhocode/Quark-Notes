@@ -125,26 +125,40 @@ fn looks_like_action(line: &str) -> bool {
 }
 
 /// Whether `line` could be meant as an action, known or not: a first word
-/// of plain letters, in any case, followed by a shape number or a quoted
-/// label (`move 2`, `MOVE 2`, `group 1 3`), and not closed like a sentence
-/// (`.`, `!`, `?`, `:`). Such a line is kept for the check to refuse, so a
-/// mistyped last action fails the reply instead of being dropped and
-/// leaving the rest to pass as if it were all.
+/// of plain letters, in any case, followed by a quoted label or by mostly
+/// shape numbers (`move 2`, `MOVE 2.`, `group 1 3`). A heading closed by `:`
+/// and a sentence that is mostly words are not. Such a line is kept for the
+/// check to refuse, so a mistyped last action fails the reply instead of
+/// being dropped and leaving the rest to pass as if it were all.
 fn could_be_action(line: &str) -> bool {
     let t = unmarked(line).trim_end();
-    if t.ends_with(['.', '!', '?', ':']) {
+    // A heading such as "Steps:" introduces the actions; it is never one.
+    if t.ends_with(':') {
         return false;
     }
+    // A full stop after a command ("MOVE 2.") does not make it prose.
+    let t = t.trim_end_matches(['.', '!', '?', ';']);
     let mut words = t.split_whitespace();
     let first_ok = words
         .next()
         .is_some_and(|w| !w.is_empty() && w.chars().all(|c| c.is_ascii_alphabetic()));
-    first_ok
-        && (t.contains('"')
-            || words.any(|w| {
-                let w = w.trim_matches(|c: char| !c.is_ascii_alphanumeric());
-                !w.is_empty() && w.chars().all(|c| c.is_ascii_digit())
-            }))
+    if !first_ok {
+        return false;
+    }
+    if t.contains('"') {
+        return true;
+    }
+    // Command-shaped: after the first word, mostly shape numbers. A sentence
+    // with a number in it ("I linked 1 and 2") is mostly words.
+    let rest: Vec<&str> = words.collect();
+    let numbers = rest
+        .iter()
+        .filter(|w| {
+            let w = w.trim_matches(|c: char| !c.is_ascii_alphanumeric());
+            !w.is_empty() && w.chars().all(|c| c.is_ascii_digit())
+        })
+        .count();
+    numbers > 0 && numbers * 2 > rest.len()
 }
 
 /// The actions in a reply: the first fenced block if there is one, else
@@ -404,9 +418,19 @@ mod tests {
         assert_eq!(extract("connect 1 2\nmove 2"), "connect 1 2\nmove 2");
         assert_eq!(extract("connect 1 2\nMOVE 2"), "connect 1 2\nMOVE 2");
         assert_eq!(extract("Move 2\nconnect 1 2"), "Move 2\nconnect 1 2");
+        // A full stop after a mistyped command does not hide it.
+        assert_eq!(extract("connect 1 2\nMOVE 2."), "connect 1 2\nMOVE 2.");
+        assert_eq!(
+            extract("connect 1 2\nalgn left 1 2!"),
+            "connect 1 2\nalgn left 1 2!"
+        );
         // Sentences with a number around the actions still go.
         assert_eq!(
             extract("Here are 2 actions:\nconnect 1 2\nI linked 1 and 2."),
+            "connect 1 2"
+        );
+        assert_eq!(
+            extract("Step 1:\nconnect 1 2\nI moved 3 shapes."),
             "connect 1 2"
         );
         assert_eq!(

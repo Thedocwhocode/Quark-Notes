@@ -4,6 +4,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { isAppMessage, messageText } from "../i18n";
+import { vaultLocks } from "./session";
 import type {
   AskAnswer,
   AskEvent,
@@ -48,7 +49,10 @@ export const api = {
   vaultUnlock: (password: string) => invoke<void>("vault_unlock", { password }),
   vaultRecover: (phrase: string, newPassword: string) =>
     invoke<void>("vault_recover", { phrase, newPassword }),
-  vaultLock: () => invoke<void>("vault_lock"),
+  vaultLock: () => {
+    vaultLocks.mark();
+    return invoke<void>("vault_lock");
+  },
   changePassword: (currentPassword: string, newPassword: string) =>
     invoke<void>("change_password", { currentPassword, newPassword }),
   /** Grades a candidate password with the same rule Rust applies on save. */

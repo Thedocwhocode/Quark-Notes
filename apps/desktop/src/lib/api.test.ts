@@ -32,3 +32,23 @@ describe("localeStore", () => {
     expect(invoke).toHaveBeenCalledWith("locale_set", { locale: "en", epoch: 3, seq: 2 });
   });
 });
+
+describe("vaultLock", () => {
+  beforeEach(() => {
+    invoke.mockReset();
+    vi.resetModules();
+  });
+
+  it("counts the lock before the vault answers", async () => {
+    let answer: () => void = () => {};
+    invoke.mockImplementation(() => new Promise<void>((r) => (answer = r)));
+    const { api } = await import("./api");
+    const { vaultLocks } = await import("./session");
+    const before = vaultLocks.now();
+    const locking = api.vaultLock();
+    expect(vaultLocks.now()).toBe(before + 1);
+    expect(invoke).toHaveBeenCalledWith("vault_lock");
+    answer();
+    await locking;
+  });
+});

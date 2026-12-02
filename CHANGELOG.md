@@ -32,6 +32,8 @@ do README.
 - `Editor`: o texto escrito com duplo clique numa forma fica no grupo dela, então os dois andam juntos e contam como uma forma só; um texto solto continua sozinho. `shapes()` monta o índice de grupos e o conjunto da seleção uma vez, em vez de uma busca por elemento. Cada forma da lista leva os elementos que tinha (`members`), e `apply_actions` recusa (`actions_gone`) se algum entrou ou saiu do grupo enquanto o modelo pensava, por exemplo um rótulo vindo da sincronização.
 - `Backend::board_arrange_as`: a conferência de cofre trancado e de Parar acontece na mesma trava que libera o modelo, sem janela entre as duas.
 - Os READMEs prometiam o número da linha quando a segunda resposta também falha; a janela diz que o modelo não conseguiu, sem linha, e o texto agora diz isso.
+- `extract`, de novo: uma linha de ação digitada errado com pontuação no fim (`MOVE 2.`, `algn left 1 2!`) também fica para o leitor recusar; a regra agora olha se, depois da primeira palavra, a maioria dos termos são números de forma, e não se a linha termina em ponto. Um título que termina em `:` e uma frase que é quase toda palavra continuam saindo.
+- `ArrangeDialog`: uma resposta que chega depois de um pedido para trancar o cofre não entra mais no quadro, mesmo antes de a tela sair. `lib/session.ts` conta os pedidos de trancar (`vaultLocks`), `api.vaultLock` marca o pedido antes de chamar o Rust, e a janela compara a contagem de quando pediu com a de quando a resposta chegou.
 
 ## [v0.7.1] - 2026-12-01
 

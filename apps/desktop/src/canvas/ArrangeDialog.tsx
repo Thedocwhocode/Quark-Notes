@@ -10,6 +10,7 @@ import { Alert, Button, Dialog, Progress, TextField } from "../ui";
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
 import { nextJob } from "../lib/jobs";
+import { vaultLocks } from "../lib/session";
 import { isAppMessage, useT, type I18n } from "../i18n";
 import type { AskStatus } from "../lib/types";
 import type { InsertResult } from "./DiagramDialog";
@@ -152,7 +153,10 @@ export function ArrangeDialog({
     setSeen(now);
     if (now.shapes.length > MAX_SHAPES) return;
     const mine = opening.current;
-    const current = () => mounted.current && mine === opening.current;
+    const locks = vaultLocks.now();
+    // Asked to lock meanwhile: the answer is for a vault that is closing.
+    const current = () =>
+      mounted.current && mine === opening.current && locks === vaultLocks.now();
     busy.current = true;
     stopped.current = false;
     job.current = nextJob();
