@@ -223,6 +223,19 @@ A short record of what was fixed or adjusted after each version, for
 anyone who needs to know what changed without reading the pull requests. Every fix has a
 test that fails without it.
 
+### v0.7.4: the cloud with your own key, only if you turn it on
+
+**Adjustments**
+
+- Phase 7 of the plan, last part: **Ask your notes → Models** has a new section, **Cloud, with your own key**. You paste an Anthropic API key and, if you want, turn on **Answer from the cloud**. Questions, translation, diagrams, the text assistant and the board's **Arrange** are then answered by the `claude-opus-5-5` model in the cloud, billed to your Anthropic account. Without a key, or with the key saved and the cloud off, everything stays on your computer, as before.
+- Only what each feature already sent the local model leaves the computer: the question and the note passages picked for it, the text to translate or rewrite, the list of shapes on the board. It goes over an encrypted connection (HTTPS), straight to Anthropic, with no account name and no other notes. Search by meaning stays on the device.
+- The key is kept encrypted in this device's vault, like the sync key: it goes away with the vault's password and does not go to your other devices. The window never reads it back, and **Forget the key** erases the key and turns the cloud off at once. A key pasted with spaces or a line break is accepted; anything that does not start with `sk-ant-` is turned down right away, and the old key stays.
+- When Anthropic says no, the window says why in plain words: key turned down, no credit, key not allowed, too many requests, service busy, no connection, or the model chose not to answer. A reply cut off on the way is treated as a failure, not as an answer.
+- Requests go with Anthropic's fallback on: if the main model declines a request under Anthropic's safety rules, another Anthropic model may answer instead, on the same account.
+- No new dependency: the cloud uses the same HTTP client that already downloaded the models. The tests talk to a fake server on the computer itself; nothing reaches Anthropic while they run.
+- The phase 13 plan now says plainly that an encrypted short link hides its destination from the server only if the server delivers the page that opens the link unaltered; the choice of defense (a page with a checked hash, opening it in the app itself, or another) is left to the shortener's PR. The README's plan section also counts fourteen phases, 0 to 13, instead of eleven.
+- The cloud panel no longer goes back to an old state when a late read arrives after a newer change (for example, showing the kept key right after you asked to forget it), and touches nothing if the window closes in the middle of a change.
+
 ### v0.7.3: phase 13 plan, everyday tools
 
 **Adjustments**
@@ -633,8 +646,8 @@ Quarto (reference for programmable documents, no sync): [repository](https://git
 ## Next steps
 
 The full path until the app is mature enough to be opened up is in the
-[maturity plan](docs/PLANO-DE-MATURIDADE.md), in eleven phases that each
-deliver something that works on its own. After it comes the **Scientific** tab: an
+[maturity plan](docs/PLANO-DE-MATURIDADE.md), in fourteen phases (0 to 13) that each
+deliver something that works on its own. One of them, phase 9, brings the **Scientific** tab: an
 article library where the local AI fills in the metadata and a structured summary
 (PICOT or another suitable framework), with folders customized by icons and colors
 and covers made in Quarkdown.
@@ -653,7 +666,7 @@ syncs encrypted like any other edit.
 
 ### 1. Agents with Rig
 
-- **[`rig`](https://github.com/0xPlaygrounds/rig) 0.47** as the orchestrator: agents with typed tools, streaming and more than 20 providers, among them **Ollama** and **llama.cpp** for local models and Anthropic for those who opt for the cloud.
+- **[`rig`](https://github.com/0xPlaygrounds/rig) 0.47** as the orchestrator: agents with typed tools, streaming and more than 20 providers, among them **Ollama** and **llama.cpp** for local models. The optional cloud (Anthropic, with the person's own key) talks to the API directly, through the same HTTP client as the downloads.
 - The agent's tools are Rust functions from the core itself (read a note, insert a passage, create an element on the canvas, search), not free access to the disk.
 - An **MCP** server (`rig-rmcp`, on top of `rmcp`) so that external agents can use the vault, always with the permission of whoever has the vault open.
 - Noted caution: Rig is still pre-1.0 and breaks its API between versions, so it sits behind a trait of our own.

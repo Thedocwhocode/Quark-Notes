@@ -1,0 +1,13 @@
+{
+  "title": "Cloud, with your own key",
+  "intro": "If you prefer, answers can come from an Anthropic model in the cloud ({{model}}), paid for with your own key. It stays off until you turn it on.",
+  "what_leaves": "With the cloud on, only what each feature uses leaves this computer, over an encrypted connection: the question and the note passages, the text to translate or rewrite, the shapes on the board. Each request is billed to your Anthropic account. If the model declines a request, Anthropic may answer with another of its models.",
+  "key_stays": "The key is kept encrypted in this device's vault and does not go to your other devices.",
+  "key_label": "Anthropic API key",
+  "key_hint": "It starts with sk-ant-. You can create one in the Anthropic Console.",
+  "save_key": "Save key",
+  "key_kept": "A key is saved on this device.",
+  "use": "Answer from the cloud",
+  "forget": "Forget the key",
+  "on_notice": "Answers come from Anthropic's cloud, with your key."
+}

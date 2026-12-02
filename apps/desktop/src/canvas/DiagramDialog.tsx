@@ -7,7 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import { Alert, Button, Dialog, Progress, Segmented, Select, TextField } from "../ui";
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
-import { nextJob } from "../lib/jobs";
+import { canAsk, nextJob } from "../lib/jobs";
 import { isAppMessage, useT, type I18n } from "../i18n";
 import type { AskStatus, NoteSummary } from "../lib/types";
 
@@ -127,7 +127,7 @@ export function DiagramDialog({
     };
   }, [api, open]);
 
-  const noModel = !!status && (!status.chosen || !status.server_found || !status.cpu_ok);
+  const noModel = !!status && !canAsk(status);
 
   const place = (mermaid: string, cut: boolean): boolean => {
     const r = onInsert(mermaid);

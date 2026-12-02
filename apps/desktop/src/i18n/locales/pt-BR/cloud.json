@@ -1,0 +1,13 @@
+{
+  "title": "Nuvem, com a sua chave",
+  "intro": "Se preferir, as respostas podem vir de um modelo da Anthropic na nuvem ({{model}}), pago pela sua própria chave. Fica desligado até você ligar.",
+  "what_leaves": "Com a nuvem ligada, sai deste computador, por conexão cifrada, só o que cada função usa: a pergunta e os trechos das notas, o texto a traduzir ou reescrever, as formas do quadro. Cada pedido é cobrado na sua conta da Anthropic. Se o modelo recusar um pedido, a Anthropic pode responder com outro modelo dela.",
+  "key_stays": "A chave fica cifrada no cofre deste aparelho e não vai para os seus outros aparelhos.",
+  "key_label": "Chave da API da Anthropic",
+  "key_hint": "Começa com sk-ant-. Você cria uma no Console da Anthropic.",
+  "save_key": "Guardar chave",
+  "key_kept": "Há uma chave guardada neste aparelho.",
+  "use": "Responder pela nuvem",
+  "forget": "Esquecer a chave",
+  "on_notice": "As respostas vêm da nuvem da Anthropic, com a sua chave."
+}

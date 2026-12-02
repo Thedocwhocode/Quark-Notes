@@ -112,6 +112,18 @@ export interface AskStatus {
   downloading: [string, number, number] | null;
   asking: boolean;
   error: AppMessage | null;
+  /** The user chose the cloud: every job answers there, with their key. */
+  cloud: boolean;
+}
+
+/** The cloud as the window may know it: never the key itself. */
+export interface CloudStatus {
+  /** A key is kept, encrypted, in this device's vault. */
+  has_key: boolean;
+  /** The user chose the cloud over the model on this computer. */
+  on: boolean;
+  /** The model the cloud answers with. */
+  model: string;
 }
 
 /** A passage the answer may cite: "[1]" is the first. */

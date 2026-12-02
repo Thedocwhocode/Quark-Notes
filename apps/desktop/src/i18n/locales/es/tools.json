@@ -2,7 +2,7 @@
   "button": "Asistente",
   "title": "Asistente",
   "intro": "El modelo de este ordenador lee la nota y escribe un borrador. Nada cambia hasta que elijas adónde va: a la nota, donde Ctrl+Z lo deshace, o a una nota nueva junto a esta.",
-  "no_model": "Para usar el asistente, elige y descarga un modelo en Pregunta a tus notas.",
+  "no_model": "Para usar el asistente, elige y descarga un modelo, o enciende la nube, en Pregunta a tus notas.",
   "tool_label": "Qué hacer",
   "tool_summary": "Resumir",
   "tool_tasks": "Lista de tareas",

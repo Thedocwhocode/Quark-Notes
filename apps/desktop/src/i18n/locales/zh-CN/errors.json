@@ -107,5 +107,15 @@
   "board_too_many_shapes": "一次要整理的形状太多。请最多选择 40 个形状后重试。",
   "board_request_too_long": "请求太长。请不超过 500 个字符。",
   "board_nothing": "请写下要对这些形状做什么，例如：把数据收集连到分析。",
-  "board_failed": "模型无法把请求变成有效的操作。请换个说法再试。"
+  "board_failed": "模型无法把请求变成有效的操作。请换个说法再试。",
+  "cloud_key_invalid": "这看起来不像 Anthropic 密钥（它以 sk-ant- 开头）。",
+  "cloud_key_missing": "请先保存密钥，再打开云端。",
+  "cloud_key_rejected": "Anthropic 拒绝了这个密钥。请检查它是否正确且有效，或保存另一个。",
+  "cloud_no_credit": "这个密钥的 Anthropic 账户已没有余额。",
+  "cloud_not_allowed": "这个密钥无权使用此模型。",
+  "cloud_rate_limited": "请求过于频繁。请稍等片刻再试。",
+  "cloud_busy": "Anthropic 现在很忙。请稍后再试。",
+  "cloud_refused": "云端模型选择不回答这个请求。",
+  "cloud_unreachable": "无法连接到 Anthropic。请检查网络连接。",
+  "cloud_failed": "云端返回了意外的内容。请再试一次。"
 }

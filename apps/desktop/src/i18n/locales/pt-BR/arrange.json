@@ -7,7 +7,7 @@
   "scope_all_other": "Nada selecionado: vale para as {{count}} formas do quadro.",
   "scope_empty": "O quadro está vazio: o pedido só pode acrescentar formas.",
   "scope_picked_none": "Nada do que está selecionado pode ser organizado (setas, linhas e formas travadas ficam de fora): o pedido só pode acrescentar formas.",
-  "no_model": "Para organizar o quadro, escolha e baixe um modelo em Pergunte às notas.",
+  "no_model": "Para organizar o quadro, escolha e baixe um modelo, ou ligue a nuvem, em Pergunte às notas.",
   "too_many_shapes": "Formas demais de uma vez. Selecione até {{max}} formas e abra de novo.",
   "request": "O que fazer",
   "placeholder": "Ligue a coleta à análise e alinhe tudo à esquerda",

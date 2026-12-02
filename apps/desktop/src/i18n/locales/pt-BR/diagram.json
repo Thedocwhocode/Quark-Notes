@@ -4,7 +4,7 @@
   "from_note": "De uma nota",
   "from_mermaid": "Colar Mermaid",
   "note_intro": "O modelo deste computador lê a nota e desenha as ideias principais como um fluxograma. Cada caixa, seta e texto pode ser movido e editado depois.",
-  "no_model": "Para desenhar a partir de uma nota, escolha e baixe um modelo em Pergunte às notas. Colar Mermaid funciona sem modelo.",
+  "no_model": "Para desenhar a partir de uma nota, escolha e baixe um modelo, ou ligue a nuvem, em Pergunte às notas. Colar Mermaid funciona sem modelo.",
   "no_notes": "Ainda não há notas de texto para desenhar.",
   "note": "Nota",
   "untitled": "Sem título",

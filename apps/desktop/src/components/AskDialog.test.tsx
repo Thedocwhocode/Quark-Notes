@@ -27,6 +27,7 @@ const base: AskStatus = {
   downloading: null,
   asking: false,
   error: null,
+  cloud: false,
 };
 
 const ready: AskStatus = {
@@ -42,6 +43,7 @@ function show(status: AskStatus, extra: Partial<Api> = {}, onOpenNote = vi.fn())
     askPrepare: vi.fn().mockResolvedValue(undefined),
     askConversations: vi.fn().mockResolvedValue([]),
     askConversation: vi.fn().mockResolvedValue([]),
+    cloudStatus: vi.fn().mockResolvedValue({ has_key: false, on: false, model: "claude-opus-5-5" }),
     onAsk: (cb: (e: AskEvent) => void) => {
       emit = cb;
       return Promise.resolve(() => {});
@@ -142,6 +144,29 @@ describe("ask dialog", () => {
     await screen.findByShadowRole("button", { name: "Parar" });
     close();
     await waitFor(() => expect(askCancel).toHaveBeenCalled());
+  });
+
+  it("asks through the cloud without a model on this computer, and says so", async () => {
+    const askQuestion = vi.fn().mockResolvedValue({ conversation: "c1", cited: [], not_found: true, remembered: false });
+    const askPrepare = vi.fn().mockResolvedValue(undefined);
+    // No model, no server, an old processor: the cloud needs none of them.
+    show({ ...base, server_found: false, cpu_ok: false, cloud: true, ready: true }, { askQuestion, askPrepare });
+    const field = await screen.findByShadowLabelText("Sua pergunta");
+    expect(screen.getByShadowText("As respostas vêm da nuvem da Anthropic, com a sua chave.")).toBeTruthy();
+    expect(screen.queryByShadowText(/llama-server/)).toBeNull();
+    expect(screen.queryByShadowText(/AVX2/)).toBeNull();
+    fireEvent.input(field, { target: { value: "Quando é o retorno?" } });
+    const go = screen.getByShadowRole("button", { name: "Perguntar" });
+    await waitFor(() => expect(go.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(go);
+    await waitFor(() => expect(askQuestion).toHaveBeenCalled());
+    // Nothing to warm up on this computer.
+    expect(askPrepare).not.toHaveBeenCalled();
+  });
+
+  it("offers the cloud beside the models", async () => {
+    show(base);
+    expect(await screen.findByShadowRole("region", { name: "Nuvem, com a sua chave" })).toBeTruthy();
   });
 
   it("says when the processor cannot run the model", async () => {

@@ -109,5 +109,15 @@
   "board_too_many_shapes": "Formas demais para organizar de uma vez. Selecione até 40 formas e tente de novo.",
   "board_request_too_long": "O pedido é longo demais. Use até 500 caracteres.",
   "board_nothing": "Escreva o que fazer com as formas, por exemplo: ligue a coleta à análise.",
-  "board_failed": "O modelo não conseguiu transformar o pedido em ações válidas. Tente de novo com outras palavras."
+  "board_failed": "O modelo não conseguiu transformar o pedido em ações válidas. Tente de novo com outras palavras.",
+  "cloud_key_invalid": "Isso não parece uma chave da Anthropic (ela começa com sk-ant-).",
+  "cloud_key_missing": "Guarde uma chave antes de ligar a nuvem.",
+  "cloud_key_rejected": "A Anthropic recusou a chave. Confira se ela está certa e ativa, ou guarde outra.",
+  "cloud_no_credit": "A conta dessa chave está sem crédito na Anthropic.",
+  "cloud_not_allowed": "Essa chave não tem permissão para usar este modelo.",
+  "cloud_rate_limited": "Muitos pedidos seguidos. Espere um pouco e tente de novo.",
+  "cloud_busy": "A Anthropic está ocupada agora. Tente de novo em instantes.",
+  "cloud_refused": "O modelo da nuvem preferiu não responder a esse pedido.",
+  "cloud_unreachable": "Não consegui falar com a Anthropic. Confira a conexão.",
+  "cloud_failed": "A nuvem respondeu algo inesperado. Tente de novo."
 }

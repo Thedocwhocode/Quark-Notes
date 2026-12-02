@@ -9,6 +9,7 @@ import type {
   AskAnswer,
   AskEvent,
   AskStatus,
+  CloudStatus,
   TranslateOutcome,
   DiagramOutcome,
   BoardShape,
@@ -94,6 +95,11 @@ export const api = {
   semanticRemove: () => invoke<void>("semantic_remove"),
 
   askStatus: () => invoke<AskStatus>("ask_status"),
+  cloudStatus: () => invoke<CloudStatus>("cloud_status"),
+  /** Keeps the key in the vault; it never comes back to the window. */
+  cloudSetKey: (key: string) => invoke<void>("cloud_set_key", { key }),
+  cloudForgetKey: () => invoke<void>("cloud_forget_key"),
+  cloudUse: (on: boolean) => invoke<void>("cloud_use", { on }),
   askDownload: (id: string) => invoke<void>("ask_download", { id }),
   askCancelDownload: () => invoke<void>("ask_cancel_download"),
   askChoose: (id: string) => invoke<void>("ask_choose", { id }),

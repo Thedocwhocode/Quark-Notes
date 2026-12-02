@@ -8,7 +8,7 @@ import { useEffect, useRef, useState } from "react";
 import { Alert, Button, Dialog, Progress, Segmented, TextField } from "../ui";
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
-import { nextJob } from "../lib/jobs";
+import { canAsk, nextJob } from "../lib/jobs";
 import { isAppMessage, useT } from "../i18n";
 import type { AskStatus, NoteSummary, TextTool } from "../lib/types";
 
@@ -99,7 +99,7 @@ export function ToolsDialog({
     };
   }, [api, open]);
 
-  const noModel = !!status && (!status.chosen || !status.server_found || !status.cpu_ok);
+  const noModel = !!status && !canAsk(status);
   const requestText = request.trim();
   const requestTooLong = [...requestText].length > REQUEST_CHARS;
   const needsRequest = tool === "passage";

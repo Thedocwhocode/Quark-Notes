@@ -404,6 +404,16 @@ não entende com o número da linha (com uma nova tentativa que leva o motivo), 
 numa transação só, pelo Loro: um Ctrl+Z desfaz e a mudança sincroniza cifrada. Falta a
 nuvem com a chave do usuário.
 
+**Andamento (v0.7.4):** a nuvem entrou por escolha explícita, com a chave da própria
+pessoa. A chave da API da Anthropic fica cifrada no cofre do aparelho, fora da
+sincronização, e só é lida com a nuvem ligada; a janela nunca a vê de volta. Ligada, as
+cinco funções do modelo (perguntas, tradução, diagrama, assistente e Organizar) respondem
+pelo `claude-opus-5-5`, mandando só o que já mandavam ao modelo local, por HTTPS. O cliente
+fala HTTP direto com a API, pelo `ureq` que já baixava os modelos, em vez do provedor do
+`rig`, que traria cerca de 25 crates novos (entre eles uma biblioteca de criptografia em C).
+Os testes usam um servidor falso local. Com isso os quatro itens da fase estão feitos;
+faltam os prints novos do README, que precisam do app rodando com um modelo baixado.
+
 ## Fase 8 · Portão de abertura
 
 **Objetivo:** uma lista objetiva do que precisa estar verdadeiro antes de abrir o
@@ -801,8 +811,10 @@ Notes é proprietário, então a regra é de sala limpa:
    - **Cifrado:** o destino é cifrado no aparelho e o servidor guarda só o envelope; a
      chave vai depois do `#` do link curto, parte que o navegador nunca manda ao
      servidor. Uma página pequena abre o envelope no navegador de quem clica e só
-     então redireciona. O link fica um pouco mais longo, mas o servidor não sabe para
-     onde ele leva, como no resto do Sync. A chave tem 256 bits e a cifra é simétrica,
+     então redireciona. O link fica um pouco mais longo, e o servidor que só guarda o
+     envelope não sabe para onde ele leva. Essa garantia depende de o servidor entregar
+     a página sem alteração: é ela que lê a chave e abre o envelope, então uma página
+     adulterada poderia mandar os dois de volta (ver Riscos). A chave tem 256 bits e a cifra é simétrica,
      o que já resiste a um computador quântico (o algoritmo de Grover só reduz a força
      pela metade), em linha com a [declaração 1 do CIRG](https://cirg.org/statements/1/)
      usada na fase 10.
@@ -831,7 +843,8 @@ Postgres), na VPS da fase 0, com domínio próprio.
 **Pronto quando:** dá para planejar o dia inteiro no app (tarefas com data e
 repetição, blocos na grade, pomodoros ligados às tarefas) sem internet; o que foi
 planejado sincroniza cifrado com outro aparelho; um QR code sai sem rede; e um link
-curto cifrado abre no navegador de outra pessoa sem que o servidor saiba o destino.
+curto cifrado abre no navegador de outra pessoa sem que o servidor saiba o destino,
+contanto que ele entregue a página de abertura sem alteração.
 
 **Custo estimado:** alto, a maior fase desde a 4. O planejador é quase um produto
 dentro do produto; por isso o núcleo vem primeiro e cada aba é um PR.
@@ -845,6 +858,14 @@ dentro do produto; por isso o núcleo vem primeiro e cada aba é um PR.
   o domínio entra em listas de bloqueio. Só aparelhos vinculados a um cofre criam
   links, com limite por dia, validade e apagamento; o modo cifrado impede o servidor
   de ler o destino, então a defesa é o limite de criação, não a leitura.
+- **Confiança na página do link cifrado:** a página que decifra o destino vem do
+  próprio `qn-link`. Um servidor que guarda e encaminha não aprende o destino, mas um
+  servidor que altera a página entregue aprende, porque o código adulterado lê a chave
+  do `#` e pode mandá-la de volta. Diferente do resto do Sync, em que o código que
+  decifra vem instalado no app, aqui a pessoa que clica confia no servidor. A defesa
+  fica em aberto até o PR 7: página estática com hash publicado e conferido, abrir o
+  link pelo próprio Quark Notes quando ele estiver instalado, ou outra opção; a tela
+  que cria o link cifrado diz essa premissa com palavras simples.
 - **Escopo:** gerenciadores de tarefas crescem sem fim. O que não está na lista acima
   (e-mail para tarefa, CalDAV, importar de outros apps, integrações) fica para depois.
 - **Dependências novas:** lembretes do sistema e QR code pedem bibliotecas novas

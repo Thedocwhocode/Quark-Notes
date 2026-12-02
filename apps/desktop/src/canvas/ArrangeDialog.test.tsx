@@ -22,6 +22,7 @@ const ready = {
   downloading: null,
   asking: false,
   error: null,
+  cloud: false,
 } as AskStatus;
 
 const two: ListedShape[] = [
@@ -74,6 +75,23 @@ describe("arrange dialog", () => {
     expect(actionsProblemText(t, "actions_too_many", null)).toBe("ações demais de uma vez; peça menos coisas.");
     expect(actionsProblemText(t, "actions_too_few", 1)).toMatch(/^Linha 1: faltam formas/);
     expect(actionsProblemText(t, "something_new", null)).toBe("não foi possível ler as ações.");
+  });
+
+  it("arranges through the cloud when no model is chosen here", async () => {
+    const boardArrange = vi.fn().mockResolvedValue({ actions: "connect 1 2" } satisfies BoardOutcome);
+    show(boardArrange, { status: { ...ready, chosen: null, server_found: false, cloud: true } });
+    await ask();
+    await waitFor(() => expect(boardArrange).toHaveBeenCalled());
+    expect(screen.queryByShadowText(/ou ligue a nuvem/)).toBeNull();
+  });
+
+  it("points to the models or the cloud when neither is ready", async () => {
+    show(vi.fn(), { status: { ...ready, chosen: null } });
+    expect(
+      await screen.findByShadowText(
+        "Para organizar o quadro, escolha e baixe um modelo, ou ligue a nuvem, em Pergunte às notas.",
+      ),
+    ).toBeTruthy();
   });
 
   it("says which shapes the request covers", async () => {

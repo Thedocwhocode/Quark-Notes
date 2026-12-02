@@ -3,7 +3,7 @@
   "title": "Translate “{{title}}”",
   "untitled": "Untitled",
   "intro": "The model on this computer writes a new note in the chosen language, in the same folder, and leaves the original as it is. Headings, lists, formulas, code and link addresses are kept.",
-  "no_model": "To translate, choose and download a model in Ask your notes.",
+  "no_model": "To translate, choose and download a model, or turn on the cloud, in Ask your notes.",
   "target": "Translate into",
   "submit": "Translate",
   "close": "Close",
