@@ -452,6 +452,11 @@ impl Backend {
         self.change(|ws| ws.canvas_apply(id, &puts, &removes))
     }
 
+    /// One request to the engine, as it is.
+    pub(crate) fn render_request(&self, req: &RenderRequest) -> CmdResult<Rendered> {
+        self.engine.render(req).map_err(engine_error)
+    }
+
     pub fn functions(&self) -> CmdResult<Vec<FunctionInfo>> {
         self.engine.functions().map_err(engine_error)
     }

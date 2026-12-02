@@ -231,6 +231,18 @@ A short record of what was fixed or adjusted after each version, for
 anyone who needs to know what changed without reading the pull requests. Every fix has a
 test that fails without it.
 
+### v0.9.15: note covers in Quarkdown (phase 9, item 6, first part)
+
+**Changes**
+
+- Each note can have a cover, drawn by the Quarkdown engine from the note's own data. An imported article gets the scientific cover right away (title, authors, journal, year, study type and the folder's color); a plain note has no cover until you pick one.
+- The note list shows the cover thumbnail beside each note. Only the note that changed has its cover drawn again.
+- The "Cover" button in the note's toolbar opens the gallery: Default, No cover and each template already drawn with the note's own data. Four templates come with the app (scientific, scientific with band, note and colored note).
+- You can write your own template in Quarkdown, with a live preview and problems shown by line and column. The note's fields come in with `.read {titulo}`, `.read {autores}` and the others listed in the editor. Templates and each note's choice are kept in the encrypted vault and go to your other devices.
+- The note's data comes in as plain text: a title with commands or HTML shows as written and never runs. The thumbnail also loads nothing from outside the app, not even an image from an address a template brings.
+- Not yet: the cover as the first page of the exported PDF (it comes with the export in phase 11), the image on the plain-note cover and the folder icon on the scientific cover.
+- Fixes from the review, before opening the PR: the scientific template did not draw (the colored band at the top had no content, and the engine refused it); the thumbnail now removes outside addresses instead of relying only on the window's block; and, in the editor, a problem's line and column were wrong while you kept typing before the next preview.
+
 ### v0.9.14: phases 15, 16 and 17 plan, for master's, PhD and paper writing
 
 **Changes**

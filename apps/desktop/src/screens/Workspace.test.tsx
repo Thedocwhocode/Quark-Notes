@@ -377,3 +377,66 @@ describe("a search that finds a note by its PDF", () => {
     await waitFor(() => expect(screen.queryByShadowText("no PDF, p. 2")).toBeNull());
   });
 });
+
+describe("covers in the note list", () => {
+  const other: NoteSummary = { ...note, id: "n3", title: "Ideias soltas" };
+  const drawn = (id: string, html: string) => ({ note_id: id, template: "cientifica", kind: "scientific" as const, html, css: "", diagnostics: [] });
+
+  it("draws each note's cover once per version, and again only for the note that changed", async () => {
+    let list = [note, other];
+    let emit: (e: SyncEvent) => void = () => undefined;
+    const covers = vi.fn((ids: string[]) => Promise.resolve(ids.filter((id) => id === "n1").map((id) => drawn(id, `<p>v${list[0].updated_at}</p>`))));
+    const { api: base } = vault(() => Promise.resolve(list));
+    const api = fakeApi({
+      ...(base as unknown as Partial<Api>),
+      notes: () => Promise.resolve(list),
+      covers,
+      onSync: (cb: (e: SyncEvent) => void) => {
+        emit = cb;
+        return Promise.resolve(() => undefined);
+      },
+    } as Partial<Api>);
+    render(<App api={api} />);
+    await waitFor(() => expect(screen.getAllByShadowTestId("cover-thumb")).toHaveLength(1));
+    expect(covers).toHaveBeenCalledTimes(1);
+    expect(covers.mock.calls[0][0]).toEqual(["n1", "n3"]);
+
+    // The same list read again draws nothing; a note changed elsewhere is
+    // the only one drawn again.
+    list = [{ ...note, updated_at: 2 }, other];
+    act(() => emit({ kind: "changes", notes: ["n1"], tree: false, shares: false, errors: [], attachments: [] }));
+    await waitFor(() => expect(covers).toHaveBeenCalledTimes(2));
+    expect(covers.mock.calls[1][0]).toEqual(["n1"]);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(covers).toHaveBeenCalledTimes(2);
+  });
+
+  it("never shows covers a slower, older drawing brings after a newer one", async () => {
+    let list = [note];
+    let emit: (e: SyncEvent) => void = () => undefined;
+    let first: (c: ReturnType<typeof drawn>[]) => void = () => undefined;
+    const covers = vi
+      .fn()
+      .mockImplementationOnce(() => new Promise((r) => (first = r)))
+      .mockImplementation(() => Promise.resolve([drawn("n1", "<p>nova</p>")]));
+    const { api: base } = vault(() => Promise.resolve(list));
+    const api = fakeApi({
+      ...(base as unknown as Partial<Api>),
+      notes: () => Promise.resolve(list),
+      covers,
+      onSync: (cb: (e: SyncEvent) => void) => {
+        emit = cb;
+        return Promise.resolve(() => undefined);
+      },
+    } as Partial<Api>);
+    render(<App api={api} />);
+    await waitFor(() => expect(covers).toHaveBeenCalledTimes(1));
+    list = [{ ...note, updated_at: 2 }];
+    act(() => emit({ kind: "changes", notes: ["n1"], tree: false, shares: false, errors: [], attachments: [] }));
+    await waitFor(() => expect(covers).toHaveBeenCalledTimes(2));
+    const page = async () => (await screen.findByShadowTestId("cover-thumb")).shadowRoot!.querySelector(".qn-cover-page")!;
+    await waitFor(async () => expect((await page()).textContent).toBe("nova"));
+    await act(async () => first([drawn("n1", "<p>velha</p>")]));
+    expect((await page()).textContent).toBe("nova");
+  });
+});

@@ -65,6 +65,19 @@ pub struct ManifestAttachment {
     pub created: i64,
 }
 
+/// A cover template someone wrote, as the account's devices share it. The
+/// built-in ones live in the app and are never listed here.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ManifestCover {
+    pub id: String,
+    pub name: String,
+    /// `"scientific"` or `"note"`.
+    pub kind: String,
+    /// The template, in Quarkdown.
+    pub source: String,
+    pub created: i64,
+}
+
 pub struct Manifest {
     doc: LoroDoc,
 }
@@ -279,6 +292,43 @@ impl Manifest {
                     pieces: u32::try_from(field_i64(&f, "pieces")?)
                         .ok()
                         .filter(|&n| n > 0)?,
+                    created: field_i64(&f, "created").unwrap_or(0),
+                    id,
+                })
+            })
+            .collect()
+    }
+
+    pub fn put_cover(&self, c: &ManifestCover) -> Result<()> {
+        let m = self
+            .doc
+            .get_map("covers")
+            .ensure_mergeable_map(&c.id)
+            .map_err(crdt)?;
+        set(&m, "name", LoroValue::from(c.name.as_str()))?;
+        set(&m, "kind", LoroValue::from(c.kind.as_str()))?;
+        set(&m, "source", LoroValue::from(c.source.as_str()))?;
+        set(&m, "created", LoroValue::from(c.created))
+    }
+
+    pub fn remove_cover(&self, id: &str) -> Result<()> {
+        let covers = self.doc.get_map("covers");
+        if covers.get(id).is_some() {
+            covers.delete(id).map_err(crdt)?;
+        }
+        Ok(())
+    }
+
+    /// Cover templates with every field present. Whether each one is sane
+    /// (its kind, its size) is for `crate::cover` to judge.
+    pub fn covers(&self) -> Vec<ManifestCover> {
+        entries(self.doc.get_map("covers").get_deep_value())
+            .into_iter()
+            .filter_map(|(id, f)| {
+                Some(ManifestCover {
+                    name: field_str(&f, "name")?,
+                    kind: field_str(&f, "kind")?,
+                    source: field_str(&f, "source")?,
                     created: field_i64(&f, "created").unwrap_or(0),
                     id,
                 })
@@ -619,5 +669,26 @@ mod tests {
         let mut reversed = fs.clone();
         reversed.reverse();
         assert_eq!(sane_parents(&reversed), p);
+    }
+    #[test]
+    fn cover_templates_travel_in_the_manifest_and_go_when_deleted() {
+        let a = Manifest::load(1, None, &[]).unwrap();
+        let cover = ManifestCover {
+            id: "u-1".into(),
+            name: "Pôster".into(),
+            kind: "note".into(),
+            source: "# .read {titulo}".into(),
+            created: 7,
+        };
+        let up = a.change(|m| m.put_cover(&cover)).unwrap().unwrap();
+        let b = Manifest::load(2, None, &[up]).unwrap();
+        assert_eq!(b.covers(), vec![cover.clone()]);
+        // A snapshot (what compaction keeps and a new device downloads)
+        // still has it.
+        let c = Manifest::load(3, Some(&b.snapshot().unwrap()), &[]).unwrap();
+        assert_eq!(c.covers(), vec![cover]);
+        let gone = c.change(|m| m.remove_cover("u-1")).unwrap().unwrap();
+        a.import(&gone).unwrap();
+        assert!(a.covers().is_empty());
     }
 }

@@ -82,7 +82,7 @@ pub struct Workspace {
     /// The manifest in memory may hold a change that was never stored,
     /// and reading it again from the store failed too. No change is made
     /// until it has been read again.
-    manifest_stale: bool,
+    pub(crate) manifest_stale: bool,
     /// Makes the next reading of the manifest from the store fail.
     #[cfg(test)]
     pub(crate) fail_manifest_reload: bool,
@@ -1074,7 +1074,7 @@ impl Workspace {
 
     /// Reads the manifest again from the store; until that works, no
     /// change is made to it.
-    fn reload_manifest(&mut self) -> Result<()> {
+    pub(crate) fn reload_manifest(&mut self) -> Result<()> {
         self.manifest_stale = true;
         #[cfg(test)]
         if std::mem::take(&mut self.fail_manifest_reload) {

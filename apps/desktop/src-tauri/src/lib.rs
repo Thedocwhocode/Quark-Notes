@@ -3,6 +3,7 @@
 
 pub mod ask;
 pub mod backend;
+pub mod cover;
 pub mod locale;
 #[cfg(feature = "microfone")]
 mod mic;
@@ -259,6 +260,69 @@ async fn note_purge(b: B<'_>, id: String) -> CmdResult<()> {
 #[tauri::command]
 async fn search(b: B<'_>, query: String) -> CmdResult<Vec<SearchHit>> {
     blocking(&b, move |b| b.search(&query)).await
+}
+/// The cover templates: the app's, then the account's.
+#[tauri::command]
+async fn cover_templates(b: B<'_>) -> CmdResult<Vec<qn_core::CoverTemplate>> {
+    blocking(&b, |b| b.cover_templates()).await
+}
+/// Keeps a template the person wrote: a new one without `id`.
+#[tauri::command]
+async fn cover_save(
+    b: B<'_>,
+    id: Option<String>,
+    name: String,
+    kind: qn_core::CoverKind,
+    source: String,
+) -> CmdResult<qn_core::CoverTemplate> {
+    blocking(&b, move |b| {
+        b.cover_save(id.as_deref(), &name, kind, &source)
+    })
+    .await
+}
+#[tauri::command]
+async fn cover_delete(b: B<'_>, id: String) -> CmdResult<()> {
+    blocking(&b, move |b| b.cover_delete(&id)).await
+}
+#[tauri::command]
+async fn note_cover(b: B<'_>, id: String) -> CmdResult<qn_core::NoteCover> {
+    blocking(&b, move |b| b.note_cover(&id)).await
+}
+#[tauri::command]
+async fn note_cover_set(
+    b: B<'_>,
+    id: String,
+    choice: qn_core::CoverChoice,
+) -> CmdResult<qn_core::NoteCover> {
+    blocking(&b, move |b| b.note_cover_set(&id, &choice)).await
+}
+/// The covers of the notes of the list, drawn by the engine.
+#[tauri::command]
+async fn covers(
+    b: B<'_>,
+    ids: Vec<String>,
+    ctx: qn_core::CoverContext,
+) -> CmdResult<Vec<cover::CoverRendered>> {
+    blocking(&b, move |b| b.covers(&ids, &ctx)).await
+}
+/// One note's cover from a template of the gallery, or from one being
+/// written (`source` and `kind`), which is never kept.
+#[tauri::command]
+async fn cover_preview(
+    b: B<'_>,
+    id: String,
+    template: Option<String>,
+    source: Option<String>,
+    kind: Option<qn_core::CoverKind>,
+    ctx: qn_core::CoverContext,
+) -> CmdResult<Option<cover::CoverRendered>> {
+    blocking(&b, move |b| {
+        let source = source
+            .as_deref()
+            .map(|s| (s, kind.unwrap_or(qn_core::CoverKind::Note)));
+        b.cover_preview(&id, template.as_deref(), source, &ctx)
+    })
+    .await
 }
 /// The library's search inside the PDFs of the notes.
 #[tauri::command]
@@ -754,6 +818,13 @@ pub fn run() {
             note_purge,
             search,
             pdf_search,
+            cover_templates,
+            cover_save,
+            cover_delete,
+            note_cover,
+            note_cover_set,
+            covers,
+            cover_preview,
             semantic_status,
             semantic_download,
             semantic_enable,

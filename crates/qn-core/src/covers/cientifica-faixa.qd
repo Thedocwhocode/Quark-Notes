@@ -1,0 +1,15 @@
+.container fullwidth:{true} height:{45%} padding:{40px 36px} background:{.read {cor}} foreground:{.read {tinta}}
+    .text {.uppercase {.read {tipo}}} size:{small} weight:{bold}
+
+    # .read {titulo}
+
+.container fullwidth:{true} padding:{28px 36px}
+    .text {.read {subtitulo}} style:{italic}
+
+    **.read {autores}**
+
+    .read {revista}
+
+    .read {ano}
+
+    .text {.read {doi}} size:{small}
