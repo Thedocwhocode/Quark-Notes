@@ -28,7 +28,7 @@ na `main` sem passar pelo portão**.
 
 ## Ambiente de desenvolvimento
 
-Os pré-requisitos e os comandos estão em [Como rodar](README.md#como-rodar). Em
+Os pré-requisitos e os comandos estão em [Como rodar](docs/COMO-RODAR.md). Em
 resumo: Rust estável com o alvo `wasm32-unknown-unknown`, Node 22+ com pnpm e as
 bibliotecas do WebKitGTK no Linux.
 
@@ -122,11 +122,12 @@ inclua o arquivo no PR. Um modelo novo precisa da licença revisada na tabela
 1. Crie um branch a partir da `main` com um nome descritivo, por exemplo
    `fix/girar-frase` ou `feat/busca-semantica`.
 2. Faça a mudança com testes. Bug corrigido ganha um teste que falhava antes.
-3. **Atualize o README.** Toda mudança de comportamento ganha uma entrada em
-   [Bugs e ajustes das versões](README.md#bugs-e-ajustes-das-versões), com a
-   versão no título e uma linha por correção, em português simples.
-   Acrescente também uma linha curta no [`CHANGELOG.md`](CHANGELOG.md), que é o
-   índice das versões.
+3. **Atualize o CHANGELOG.** Toda mudança de comportamento ganha uma entrada no
+   [`CHANGELOG.md`](CHANGELOG.md), com a versão no título: primeiro a seção "Em
+   linguagem simples", uma linha por correção, sem jargão; depois as seções
+   técnicas (Adicionado, Mudado, Corrigido). O README é a vitrine do projeto:
+   mude-o só quando uma funcionalidade nova merecer aparecer lá, e leve a
+   mudança às três traduções.
 4. Rode `./scripts/check.sh` até ficar verde.
 5. Abra o PR preenchendo o modelo. A CI (portão, Postgres, pgrust, TruffleHog,
    Semgrep e Trivy) precisa ficar verde.
@@ -141,7 +142,7 @@ inclua o arquivo no PR. Um modelo novo precisa da licença revisada na tabela
 | Commits | [Conventional Commits](https://www.conventionalcommits.org/pt-br/): `feat:`, `fix:`, `docs:`, `test:`, `refactor:`, `chore:`. Assunto curto, no imperativo ou descritivo, em português. |
 | Rust | `cargo fmt` e `cargo clippy -- -D warnings` sem avisos. Sem `unwrap()` em caminho de produção que lide com entrada externa. |
 | Frontend | TypeScript estrito, componentes MUI, testes com Vitest e Testing Library. |
-| Versões | A entrada do README usa `vX.Y.Z`; o que muda no formato do cofre ou do protocolo exige versão nova e migração. |
+| Versões | A entrada do CHANGELOG usa `vX.Y.Z`; o que muda no formato do cofre ou do protocolo exige versão nova e migração. |
 
 ## Regras de segurança que não se negociam
 

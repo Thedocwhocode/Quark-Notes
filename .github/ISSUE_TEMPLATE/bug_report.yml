@@ -36,8 +36,8 @@ body:
     id: versao
     attributes:
       label: Versão
-      description: A última entrada de "Bugs e ajustes das versões" no README, ou o commit.
-      placeholder: v0.2.7
+      description: A última entrada do CHANGELOG que você tem, ou o commit.
+      placeholder: v0.9.16
     validations:
       required: true
   - type: dropdown
