@@ -233,9 +233,9 @@ teste que falha sem ela.
 
 **Bugs**
 
-- Um PDF cujas primeiras páginas traziam só o DOI de um artigo citado podia ser recusado como repetido, se o cofre já tinha o PDF do citado, ou ficar com o DOI errado e passar a barrar os PDFs do citado. Agora o DOI impresso no texto nunca é tomado como o do artigo: só o DOI dos dados do PDF reconhece o artigo e fica guardado. O impresso aparece na mensagem, para você conferir e acrescentar à ficha se for do artigo.
-- Um PDF montado de propósito podia fazer o leitor gastar memória além do teto, guardando o tamanho de muitos fluxos dentro de fluxos comprimidos. Esse caminho agora tem um teto próprio, dividido entre esses fluxos; um PDF comum lê como antes.
-- Um texto com dezenas de milhares de DOIs diferentes é lido numa passada só, e a busca nas primeiras páginas para no segundo DOI.
+- Um PDF cujas primeiras páginas traziam só o DOI de um artigo citado podia ser recusado como repetido, se o cofre já tinha o PDF do citado, ou ficar com o DOI errado e passar a barrar os PDFs do citado. Agora o DOI impresso no texto nunca é tomado como o do artigo: só o DOI dos dados do PDF reconhece o artigo e fica guardado. O impresso aparece na mensagem, para você conferir e acrescentar à ficha se for do artigo, mas só quando os dados do PDF não trazem DOI e as primeiras páginas imprimem um único DOI; quando o PDF já estava no cofre, ele não aparece.
+- Um PDF montado de propósito podia fazer o leitor gastar memória além do teto, guardando o tamanho de muitos fluxos dentro de fluxos comprimidos. Esse caminho agora é medido antes da leitura e só ganha um teto próprio, dividido entre esses fluxos, quando juntos passariam de 64 MiB; um PDF comum, mesmo com muitos tamanhos guardados à parte, lê como antes, e a medição nunca demora mais que algumas passadas pelo arquivo.
+- Um texto com dezenas de milhares de DOIs diferentes é lido numa passada só, e a busca nas primeiras páginas termina a página em que acha o segundo DOI e não lê outra.
 
 ### v0.9.4: menos ícones, escolhidos a dedo (fase 9, parte C)
 

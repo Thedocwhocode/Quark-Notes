@@ -17,15 +17,18 @@
 //! inflates to a few megabytes at most, and all the object streams of a
 //! file share one budget, so a file made of many small streams that each
 //! inflate a lot cannot use memory without end. `lopdf` also opens an
-//! object stream on its own when a stream's `/Length` is kept in one; those
-//! share a second budget, by a limit on each stream that the file's count
-//! of such lengths divides out. A document that will not
+//! object stream on its own when a stream's `/Length` is kept in one; the
+//! streams it could open that way are measured before the file is read,
+//! and only when together they could inflate past a second budget is the
+//! limit on each stream lowered, to that budget shared out among them. The
+//! passes made over the file before `lopdf` reads it stay linear in its
+//! size, or stop at a bound and take the stricter limit. A document that will not
 //! parse gives nothing (never an error the person has to understand), and a
 //! panic in the parser is caught and treated the same way.
 
 use std::cell::Cell;
 
-use lopdf::{Document, LoadOptions, Object, ObjectId};
+use lopdf::{Dictionary, Document, LoadOptions, Object, ObjectId, Stream, StringFormat};
 
 use crate::{Date, Name, Reference, find_doi, find_dois, normalize_doi};
 
@@ -144,14 +147,28 @@ fn load_options(bytes: &[u8], total: usize) -> Option<LoadOptions> {
 ///
 /// To read a stream whose `/Length` is a reference to an object kept in an
 /// object stream, `lopdf` opens that object stream itself, before the
-/// filter sees anything, and keeps it until the file is read. Each such
-/// object stream is opened once, and is reached only through one of those
-/// references, so there are at most as many as there are distinct objects
-/// named as a `/Length`. Sharing `total` out among them bounds what they
-/// can use together; a file with none keeps the usual limit.
+/// filter sees anything, and keeps it until the file is read. The same
+/// limit also bounds the object streams the filter hands on and the
+/// cross-reference streams, so it is lowered only when it has to be:
+/// - a file that names no object as a `/Length` keeps the usual limit;
+/// - so does one whose streams that could be opened that way inflate to
+///   `total` at most, all of them together, as measured here;
+/// - any other shares `total` out among as many as `lopdf` can open: no
+///   more than the distinct objects named as a `/Length`, nor than the
+///   streams that could be object streams.
 fn each_stream_limit(bytes: &[u8], total: usize) -> usize {
+    let mut scan = Scan::new(bytes);
+    let lengths = indirect_lengths(&mut scan);
+    if lengths == 0 {
+        return MAX_INFLATE;
+    }
+    let opened = match length_streams(&mut scan, total) {
+        Some((_, inflated)) if inflated <= total => return MAX_INFLATE,
+        Some((count, _)) => count.min(lengths),
+        None => lengths,
+    };
     total
-        .checked_div(indirect_lengths(bytes))
+        .checked_div(opened)
         .map_or(MAX_INFLATE, |share| share.min(MAX_INFLATE))
 }
 
@@ -161,11 +178,12 @@ fn each_stream_limit(bytes: &[u8], total: usize) -> usize {
 /// dictionary is never inside a compressed stream, so a file that is not
 /// encrypted has each one in plain sight; one counted that is not a
 /// stream's length only makes the limit stricter.
-fn indirect_lengths(bytes: &[u8]) -> usize {
+fn indirect_lengths(scan: &mut Scan) -> usize {
+    let bytes = scan.bytes;
     let mut targets = std::collections::HashSet::new();
     each_name(bytes, |name, end| {
         if name == b"Length"
-            && let Some(target) = reference_at(bytes, end)
+            && let Some(target) = scan.reference(end)
         {
             targets.insert(target);
         }
@@ -174,40 +192,431 @@ fn indirect_lengths(bytes: &[u8]) -> usize {
     targets.len()
 }
 
-/// The object number of a reference `N G R` at `at`, after white space and
-/// comments.
-fn reference_at(bytes: &[u8], at: usize) -> Option<u64> {
-    let mut i = skip_space(bytes, at);
-    let digits = |i: usize| bytes[i..].iter().take_while(|c| c.is_ascii_digit()).count();
-    let n = digits(i);
-    if n == 0 {
-        return None;
+/// What the streams `lopdf` could open as object streams, to read a
+/// `/Length` kept in one, inflate to: how many such streams the file could
+/// have, and their size inflated, added up until the sum passes `total`.
+///
+/// `lopdf` reads such a stream wherever the cross-reference table points,
+/// so every `obj` keyword in the file is looked at, even inside another
+/// object, and the ones followed by a stream whose dictionary has a
+/// `/First` are counted. A stream whose `/Length` is written in it and
+/// ends at its `endstream` is inflated here as `lopdf` would inflate it; any
+/// other, and any dictionary not read here, counts the most one stream may
+/// inflate to. `None` when the file takes more work to read this way than a
+/// few passes over it.
+fn length_streams(scan: &mut Scan, total: usize) -> Option<(usize, usize)> {
+    let bytes = scan.bytes;
+    let bound = scan
+        .steps
+        .saturating_add(bytes.len().saturating_mul(4))
+        .saturating_add(1 << 20);
+    let (mut count, mut inflated) = (0usize, 0usize);
+    let mut from = 0;
+    while let Some(found) = bytes[from..].windows(3).position(|w| w == b"obj") {
+        let start = scan.space(from + found + 3);
+        from += found + 3;
+        if !bytes[start..].starts_with(b"<<") {
+            continue;
+        }
+        let read = scan.dictionary(start, NESTING);
+        if scan.steps > bound {
+            return None;
+        }
+        let Some((dict, end)) = read else {
+            count += 1;
+            inflated = inflated.saturating_add(MAX_INFLATE);
+            continue;
+        };
+        let Some(data) = scan.stream_keyword(end) else {
+            continue;
+        };
+        if !dict.has(b"First") {
+            continue;
+        }
+        count += 1;
+        if inflated > total {
+            continue;
+        }
+        let Some(length) = exact_length(bytes, &dict, data) else {
+            inflated = inflated.saturating_add(MAX_INFLATE);
+            continue;
+        };
+        scan.steps += length;
+        if scan.steps > bound {
+            return None;
+        }
+        let limit = MAX_INFLATE.min(total - inflated);
+        let stream = Stream::new(dict, bytes[data..data + length].to_vec());
+        // One that fails is counted as more than it may take, as if it
+        // were too big: the reading only gets stricter.
+        inflated += stream
+            .get_plain_content_with_limit(limit)
+            .map_or(limit + 1, |plain| plain.len());
     }
-    // A number too long for u64 is still a reference to count; it stands
-    // for itself by its last digits.
-    let number = bytes[i..i + n].iter().fold(0u64, |acc, &d| {
-        acc.wrapping_mul(10).wrapping_add(u64::from(d - b'0'))
-    });
-    i = skip_space(bytes, i + n);
-    let g = digits(i);
-    if g == 0 {
-        return None;
-    }
-    i = skip_space(bytes, i + g);
-    (bytes.get(i) == Some(&b'R')).then_some(number)
+    Some((count, inflated))
 }
 
-/// The index after the white space and comments that start at `i`.
-fn skip_space(bytes: &[u8], mut i: usize) -> usize {
-    loop {
-        while i < bytes.len() && b" \t\n\r\0\x0C".contains(&bytes[i]) {
-            i += 1;
+/// The length of a stream whose data starts at `data`, when its dictionary
+/// writes it as a number and the data ends there at `endstream` (after an
+/// optional end of line), as `lopdf` takes it.
+fn exact_length(bytes: &[u8], dict: &Dictionary, data: usize) -> Option<usize> {
+    let Ok(Object::Integer(length)) = dict.get(b"Length") else {
+        return None;
+    };
+    let length = usize::try_from(*length).ok()?;
+    let rest = bytes.get(data.checked_add(length)?..)?;
+    let rest = match rest {
+        [b'\r', b'\n', after @ ..] | [b'\n' | b'\r', after @ ..] => after,
+        _ => rest,
+    };
+    rest.starts_with(b"endstream").then_some(length)
+}
+
+/// How deep `lopdf` reads arrays and dictionaries inside each other, and
+/// parentheses inside a string.
+const NESTING: usize = 100;
+
+fn is_white(c: u8) -> bool {
+    b" \t\n\r\0\x0C".contains(&c)
+}
+
+fn is_regular(c: u8) -> bool {
+    !is_white(c) && !b"()<>[]{}/%".contains(&c)
+}
+
+/// Reads a file's tokens the way `lopdf` does, for the passes made over it
+/// before `lopdf` loads it, and counts the bytes it looks at, so that a pass
+/// can stop at a bound.
+struct Scan<'a> {
+    bytes: &'a [u8],
+    /// The bytes looked at so far.
+    steps: usize,
+    /// The last comment read: from its `%` to where its line ends. Any `%`
+    /// in that span starts a comment that ends there too, so a pass that
+    /// comes back into it (from a name written inside the comment) jumps to
+    /// the end at once and never reads the same line twice.
+    comment: (usize, usize),
+}
+
+impl<'a> Scan<'a> {
+    fn new(bytes: &'a [u8]) -> Self {
+        Scan {
+            bytes,
+            steps: 0,
+            comment: (0, 0),
         }
-        if bytes.get(i) != Some(&b'%') {
-            return i;
+    }
+
+    /// The index after the white space and comments at `i`. A comment runs
+    /// to its end of line; one with no end of line is no comment to
+    /// `lopdf`, so it is not skipped.
+    fn space(&mut self, mut i: usize) -> usize {
+        let bytes = self.bytes;
+        loop {
+            let blanks = bytes[i..].iter().take_while(|&&c| is_white(c)).count();
+            self.steps += blanks;
+            i += blanks;
+            if bytes.get(i) != Some(&b'%') {
+                return i;
+            }
+            let (from, to) = self.comment;
+            let end = if from <= i && i < to {
+                to
+            } else {
+                let run = bytes[i..]
+                    .iter()
+                    .position(|c| b"\r\n".contains(c))
+                    .unwrap_or(bytes.len() - i);
+                self.steps += run;
+                self.comment = (i, i + run);
+                i + run
+            };
+            if end == bytes.len() {
+                return i;
+            }
+            i = end;
         }
-        while i < bytes.len() && !b"\r\n".contains(&bytes[i]) {
-            i += 1;
+    }
+
+    /// The value of the digits at `i`, or `None` past `u64`, and the index
+    /// after them.
+    fn unsigned(&mut self, i: usize) -> Option<(u64, usize)> {
+        let n = self.bytes[i..]
+            .iter()
+            .take_while(|c| c.is_ascii_digit())
+            .count();
+        self.steps += n;
+        let value = self.bytes[i..i + n].iter().try_fold(0u64, |v, &d| {
+            v.checked_mul(10)?.checked_add(u64::from(d - b'0'))
+        });
+        value.filter(|_| n > 0).map(|v| (v, i + n))
+    }
+
+    /// The object number of a reference `N G R` at `at`, after white space
+    /// and comments. A number too long for `u64` still stands for itself,
+    /// by its last digits, so the reference is counted all the same.
+    fn reference(&mut self, at: usize) -> Option<u64> {
+        let i = self.space(at);
+        let n = self.bytes[i..]
+            .iter()
+            .take_while(|c| c.is_ascii_digit())
+            .count();
+        if n == 0 {
+            return None;
+        }
+        self.steps += n;
+        let number = self.bytes[i..i + n].iter().fold(0u64, |acc, &d| {
+            acc.wrapping_mul(10).wrapping_add(u64::from(d - b'0'))
+        });
+        let i = self.space(i + n);
+        let g = self.bytes[i..]
+            .iter()
+            .take_while(|c| c.is_ascii_digit())
+            .count();
+        if g == 0 {
+            return None;
+        }
+        self.steps += g;
+        let i = self.space(i + g);
+        (self.bytes.get(i) == Some(&b'R')).then_some(number)
+    }
+
+    /// `stream` and its end of line after a dictionary that ends at `i`, and
+    /// the index where the stream's data starts.
+    fn stream_keyword(&mut self, i: usize) -> Option<usize> {
+        let i = self.space(i);
+        if !self.bytes[i..].starts_with(b"stream") {
+            return None;
+        }
+        let mut j = i + 6;
+        while matches!(self.bytes.get(j), Some(b' ' | b'\t')) {
+            j += 1;
+        }
+        self.steps += j - i;
+        match &self.bytes[j..] {
+            [b'\r', b'\n', ..] => Some(j + 2),
+            [b'\n' | b'\r', ..] => Some(j + 1),
+            _ => None,
+        }
+    }
+
+    /// A dictionary at `i`, `<<` to `>>`, and the index after it. Strings
+    /// in it are read over and kept empty: only names, numbers and how they
+    /// nest decide how a stream is inflated.
+    fn dictionary(&mut self, i: usize, depth: usize) -> Option<(Dictionary, usize)> {
+        if !self.bytes[i..].starts_with(b"<<") {
+            return None;
+        }
+        self.steps += 2;
+        let mut i = self.space(i + 2);
+        let mut dict = Dictionary::new();
+        loop {
+            if self.bytes[i..].starts_with(b">>") {
+                self.steps += 2;
+                return Some((dict, i + 2));
+            }
+            let (key, j) = self.name(i)?;
+            let j = self.space(j);
+            let (value, j) = self.object(j, depth)?;
+            dict.set(key, value);
+            i = j;
+        }
+    }
+
+    /// An object inside a dictionary or an array, with the white space and
+    /// comments after it.
+    fn object(&mut self, i: usize, depth: usize) -> Option<(Object, usize)> {
+        let depth = depth.checked_sub(1)?;
+        let (object, j) = match *self.bytes.get(i)? {
+            b'n' => self.keyword(i, b"null", Object::Null)?,
+            b't' => self.keyword(i, b"true", Object::Boolean(true))?,
+            b'f' => self.keyword(i, b"false", Object::Boolean(false))?,
+            b'0'..=b'9' => self.reference_object(i).or_else(|| self.number(i))?,
+            b'+' | b'-' | b'.' => self.number(i)?,
+            b'/' => self.name(i).map(|(name, j)| (Object::Name(name), j))?,
+            b'(' => (
+                Object::String(Vec::new(), StringFormat::Literal),
+                self.literal_string(i)?,
+            ),
+            b'<' => match self.hex_string(i) {
+                Some(j) => (Object::String(Vec::new(), StringFormat::Hexadecimal), j),
+                None => self
+                    .dictionary(i, depth)
+                    .map(|(dict, j)| (Object::Dictionary(dict), j))?,
+            },
+            b'[' => self.array(i, depth)?,
+            _ => return None,
+        };
+        Some((object, self.space(j)))
+    }
+
+    fn keyword(&mut self, i: usize, word: &[u8], object: Object) -> Option<(Object, usize)> {
+        self.steps += word.len();
+        self.bytes[i..]
+            .starts_with(word)
+            .then_some((object, i + word.len()))
+    }
+
+    fn reference_object(&mut self, i: usize) -> Option<(Object, usize)> {
+        let (number, j) = self.unsigned(i)?;
+        let j = self.space(j);
+        let (generation, j) = self.unsigned(j)?;
+        let j = self.space(j);
+        let id = (u32::try_from(number).ok()?, u16::try_from(generation).ok()?);
+        (self.bytes.get(j) == Some(&b'R')).then_some((Object::Reference(id), j + 1))
+    }
+
+    /// A real (`1.5`, `.5`, `1.`, with a sign or not, and the stray minus
+    /// signs some writers put in the fraction, which are left out) or else
+    /// an integer that fits `i64`.
+    fn number(&mut self, i: usize) -> Option<(Object, usize)> {
+        let bytes = self.bytes;
+        let run =
+            |k: usize, keep: fn(u8) -> bool| bytes[k..].iter().take_while(|&&c| keep(c)).count();
+        let negative = bytes.get(i) == Some(&b'-');
+        let start = i + usize::from(matches!(bytes.get(i), Some(b'+' | b'-')));
+        let whole = run(start, |c| c.is_ascii_digit());
+        let point = start + whole;
+        if bytes.get(point) == Some(&b'.') {
+            let fraction = run(point + 1, |c| c.is_ascii_digit());
+            if whole > 0 || fraction > 0 {
+                let digits_end = point + 1 + fraction;
+                let end = digits_end + run(digits_end, |c| c == b'-' || c.is_ascii_digit());
+                self.steps += end - i;
+                let text = &bytes[i..end];
+                let kept: Vec<u8> = if bytes[digits_end..end].contains(&b'-') {
+                    let mut kept = vec![text[0]];
+                    kept.extend(text[1..].iter().filter(|&&c| c != b'-'));
+                    kept
+                } else {
+                    text.to_vec()
+                };
+                if let Some(value) = std::str::from_utf8(&kept)
+                    .ok()
+                    .and_then(|s| s.parse::<f32>().ok())
+                {
+                    return Some((Object::Real(value), end));
+                }
+            }
+        }
+        if whole == 0 {
+            return None;
+        }
+        self.steps += point - i;
+        let magnitude = bytes[start..point].iter().try_fold(0u64, |v, &d| {
+            v.checked_mul(10)?.checked_add(u64::from(d - b'0'))
+        })?;
+        let value = if negative {
+            0i64.checked_sub_unsigned(magnitude)?
+        } else {
+            i64::try_from(magnitude).ok()?
+        };
+        Some((Object::Integer(value), point))
+    }
+
+    /// A name at `i`, `#xx` escapes read, and the index after it. A `#`
+    /// that is not followed by two hexadecimal digits ends the name.
+    fn name(&mut self, i: usize) -> Option<(Vec<u8>, usize)> {
+        let bytes = self.bytes;
+        if bytes.get(i) != Some(&b'/') {
+            return None;
+        }
+        let hex = |c: Option<&u8>| c.and_then(|&c| (c as char).to_digit(16)).map(|d| d as u8);
+        let mut j = i + 1;
+        let mut name = Vec::new();
+        loop {
+            let run = bytes[j..]
+                .iter()
+                .position(|&c| c == b'#' || !is_regular(c))
+                .unwrap_or(bytes.len() - j);
+            name.extend_from_slice(&bytes[j..j + run]);
+            j += run;
+            match (bytes.get(j), hex(bytes.get(j + 1)), hex(bytes.get(j + 2))) {
+                (Some(b'#'), Some(high), Some(low)) => {
+                    name.push(high << 4 | low);
+                    j += 3;
+                }
+                _ => break,
+            }
+        }
+        self.steps += j - i;
+        Some((name, j))
+    }
+
+    /// A string in parentheses at `i`, with its escapes and its balanced
+    /// parentheses, and the index after it.
+    fn literal_string(&mut self, i: usize) -> Option<usize> {
+        let bytes = self.bytes;
+        let mut j = i + 1;
+        let mut open = 1usize;
+        let found = loop {
+            match bytes.get(j) {
+                None => break None,
+                Some(b'\\') => {
+                    j += match &bytes[j + 1..] {
+                        [] => break None,
+                        [b'\r', b'\n', ..] => 3,
+                        [first, ..] if (b'0'..=b'7').contains(first) => {
+                            1 + bytes[j + 1..]
+                                .iter()
+                                .take(3)
+                                .take_while(|c| (b'0'..=b'7').contains(c))
+                                .count()
+                        }
+                        _ => 2,
+                    };
+                }
+                Some(b'(') => {
+                    if open > NESTING {
+                        break None;
+                    }
+                    open += 1;
+                    j += 1;
+                }
+                Some(b')') => {
+                    open -= 1;
+                    j += 1;
+                    if open == 0 {
+                        break Some(j);
+                    }
+                }
+                Some(_) => j += 1,
+            }
+        };
+        self.steps += j - i;
+        found
+    }
+
+    /// A hexadecimal string at `i`, and the index after it.
+    fn hex_string(&mut self, i: usize) -> Option<usize> {
+        let bytes = self.bytes;
+        let j = i
+            + 1
+            + bytes[i + 1..]
+                .iter()
+                .take_while(|&&c| is_white(c) || c.is_ascii_hexdigit())
+                .count();
+        self.steps += j - i;
+        (bytes.get(j) == Some(&b'>')).then_some(j + 1)
+    }
+
+    /// An array at `i`, `[` to `]`, and the index after it. `lopdf` asks
+    /// for its first element even when there is none, so at the deepest
+    /// level even an empty array is not read.
+    fn array(&mut self, i: usize, depth: usize) -> Option<(Object, usize)> {
+        if depth == 0 {
+            return None;
+        }
+        let mut j = self.space(i + 1);
+        let mut items = Vec::new();
+        loop {
+            if self.bytes.get(j) == Some(&b']') {
+                self.steps += 1;
+                return Some((Object::Array(items), j + 1));
+            }
+            let (item, k) = self.object(j, depth)?;
+            items.push(item);
+            j = k;
         }
     }
 }
@@ -854,33 +1263,158 @@ mod tests {
 
     #[test]
     fn lengths_kept_elsewhere_are_counted_however_they_are_written() {
+        let lengths = |bytes: &[u8]| indirect_lengths(&mut Scan::new(bytes));
         let bytes = b"<</Length 5 0 R>> <</Len#67th 6 0 R>> <</Length %c\n 7\n0 R>> \
             <</Length 5 0 R>> <</Length 12>> <</LengthX 8 0 R>> <</Length 9 0>>";
         // 5, 6 and 7; 5 again is the same object, and the rest are no
         // references to a length.
-        assert_eq!(indirect_lengths(bytes), 3);
-        assert_eq!(indirect_lengths(b"<</Length 12 /Filter /FlateDecode>>"), 0);
+        assert_eq!(lengths(bytes), 3);
+        assert_eq!(lengths(b"<</Length 12 /Filter /FlateDecode>>"), 0);
+        // A comment between the parts, and after it, leaves it a reference.
+        assert_eq!(lengths(b"/Length %a\n 4 %b\r 0 %c\r\n R"), 1);
     }
 
     #[test]
-    fn lengths_kept_elsewhere_share_out_the_limit_on_each_stream() {
+    fn a_comment_full_of_lengths_is_read_in_one_pass() {
+        // Each name inside the comment starts a look for a reference that
+        // runs into the same comment; read anew each time, the comment
+        // would be read once per name.
+        let mut bytes = b"%".to_vec();
+        for _ in 0..5000 {
+            bytes.extend_from_slice(b" /Length %");
+        }
+        bytes.extend_from_slice(b"\n1 0 obj\n");
+        let mut scan = Scan::new(&bytes);
+        assert_eq!(indirect_lengths(&mut scan), 0);
+        assert!(
+            scan.steps <= 4 * bytes.len(),
+            "{} steps for {} bytes",
+            scan.steps,
+            bytes.len()
+        );
+    }
+
+    /// `n` lines that name a different object as a `/Length` each.
+    fn lengths_elsewhere(n: usize) -> Vec<u8> {
+        let mut out = Vec::new();
+        for k in 0..n {
+            out.extend_from_slice(format!("<</Length {} 0 R>>\n", 100_000 + k).as_bytes());
+        }
+        out
+    }
+
+    /// An object stream `n 0 obj` holding `plain` bytes, deflated, with its
+    /// `/Length` written as `length` (the real one when `None`).
+    fn object_stream(n: usize, plain: usize, length: Option<&str>) -> Vec<u8> {
+        let mut s = Stream::new(dictionary! {}, vec![b' '; plain]);
+        s.compress().unwrap();
+        let length = length.map_or(s.content.len().to_string(), str::to_string);
+        let mut out = format!(
+            "{n} 0 obj\n<</Type/ObjStm/N 1/First 4/Filter/FlateDecode/Length {length}>>stream\n"
+        )
+        .into_bytes();
+        out.extend_from_slice(&s.content);
+        out.extend_from_slice(b"\nendstream\nendobj\n");
+        out
+    }
+
+    #[test]
+    fn lengths_kept_elsewhere_keep_the_limit_when_no_object_stream_could_hold_them() {
         let plain = pdf(&[("Title", "A trial of statins")], None, "");
         assert_eq!(
             each_stream_limit(&plain, MAX_LENGTH_INFLATE_TOTAL),
             MAX_INFLATE
         );
+        // Lengths kept elsewhere, but no stream that `lopdf` could open as
+        // an object stream to read them.
         let mut many = plain.clone();
-        for n in 0..1000 {
-            many.extend_from_slice(format!("<</Length {} 0 R>>\n", 100_000 + n).as_bytes());
-        }
-        let each = MAX_LENGTH_INFLATE_TOTAL / 1000;
-        assert_eq!(each_stream_limit(&many, MAX_LENGTH_INFLATE_TOTAL), each);
-        let Some(options) = load_options(&many, MAX_INFLATE_TOTAL) else {
-            panic!("a file that is not encrypted is read")
-        };
-        assert_eq!(options.max_decompressed_size, Some(each));
-        // A file without them is read as before.
+        many.extend(lengths_elsewhere(1000));
+        assert_eq!(
+            each_stream_limit(&many, MAX_LENGTH_INFLATE_TOTAL),
+            MAX_INFLATE
+        );
         assert_eq!(read_pdf(&plain).reference.title, "A trial of statins");
+    }
+
+    #[test]
+    fn an_ordinary_object_stream_is_read_beside_many_lengths_kept_elsewhere() {
+        // An object stream that inflates past 64 KiB, beside a thousand
+        // objects named as a `/Length`: sharing the limit out among those
+        // would have refused the stream and, with it, the whole file.
+        let mut doc = document(&[("Title", "A trial of statins")], None, "");
+        doc.add_object(Object::Array((0..20_000).map(Object::Integer).collect()));
+        doc.add_object(Stream::new(dictionary! {}, lengths_elsewhere(1000)));
+        let mut bytes = Vec::new();
+        doc.save_with_options(
+            &mut bytes,
+            lopdf::SaveOptions::builder()
+                .use_object_streams(true)
+                .use_xref_streams(true)
+                .build(),
+        )
+        .unwrap();
+        assert_eq!(indirect_lengths(&mut Scan::new(&bytes)), 1000);
+        assert_eq!(
+            each_stream_limit(&bytes, MAX_LENGTH_INFLATE_TOTAL),
+            MAX_INFLATE
+        );
+        assert_eq!(read_pdf(&bytes).reference.title, "A trial of statins");
+    }
+
+    #[test]
+    fn object_streams_too_big_together_share_out_the_limit() {
+        let total = MAX_LENGTH_INFLATE_TOTAL;
+        let file = |streams: &[Vec<u8>]| {
+            let mut out = b"%PDF-1.5\n".to_vec();
+            streams.iter().for_each(|s| out.extend_from_slice(s));
+            out.extend(lengths_elsewhere(1000));
+            out
+        };
+        // Five that inflate to 1 MiB each fit together: the usual limit.
+        let small: Vec<_> = (1..=5).map(|n| object_stream(n, 1 << 20, None)).collect();
+        assert_eq!(each_stream_limit(&file(&small), total), MAX_INFLATE);
+        // Five of 15 MiB do not: each gets a fifth of the budget.
+        let big: Vec<_> = (1..=5).map(|n| object_stream(n, 15 << 20, None)).collect();
+        assert_eq!(each_stream_limit(&file(&big), total), total / 5);
+        // A length kept elsewhere is not known here, so the stream counts
+        // the most it may inflate to: four fit, five do not.
+        let unknown = |k: usize| -> Vec<_> {
+            (1..=k)
+                .map(|n| object_stream(n, 1 << 10, Some("900 0 R")))
+                .collect()
+        };
+        assert_eq!(each_stream_limit(&file(&unknown(4)), total), MAX_INFLATE);
+        assert_eq!(each_stream_limit(&file(&unknown(5)), total), total / 5);
+        // Fewer distinct lengths than streams: shared among the lengths.
+        let mut two = file(&big)[..].to_vec();
+        two.truncate(two.len() - lengths_elsewhere(1000).len());
+        two.extend(lengths_elsewhere(2));
+        assert_eq!(each_stream_limit(&two, total), MAX_INFLATE.min(total / 2));
+    }
+
+    #[test]
+    fn a_stream_dictionary_is_read_as_lopdf_reads_it() {
+        let measure = |bytes: &[u8]| length_streams(&mut Scan::new(bytes), 1 << 20);
+        // `>>` and `/First` inside a string, a comment, a hexadecimal string
+        // and nested objects do not end the dictionary or name a key.
+        let quoted = b"1 0 obj <</Note (a >> and /First \\) (here)) /Sub <</A [1 2.5 -.5 <41 42> \
+            true null 3 0 R]>> % /First >>\n /Length 5>>stream\nhello\nendstream endobj";
+        assert_eq!(measure(quoted), Some((0, 0)));
+        // With a `/First`, however it is written, it is measured exactly.
+        let named =
+            b"1 0 obj <</Note (a >> \\)) /Fir#73t 2 /Length 5>>stream\r\nhello\r\nendstream";
+        assert_eq!(measure(named), Some((1, 5)));
+        // A dictionary not read here counts the most a stream may take.
+        let odd = b"1 0 obj <</First 2 /Length 5 /Odd {}>>stream\nhello\nendstream";
+        assert_eq!(measure(odd), Some((1, MAX_INFLATE)));
+        // A `/Length` that does not end at `endstream` too.
+        let off = b"1 0 obj <</First 2 /Length 3>>stream\nhello\nendstream";
+        assert_eq!(measure(off), Some((1, MAX_INFLATE)));
+        // Not a stream, or an `obj` not followed by a dictionary: nothing.
+        assert_eq!(
+            measure(b"1 0 obj <</First 2>> endobj 2 0 obj 7 endobj"),
+            Some((0, 0))
+        );
     }
 
     #[test]

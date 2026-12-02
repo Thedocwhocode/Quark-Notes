@@ -235,9 +235,9 @@ prueba que falla sin ella.
 
 **Bugs**
 
-- Un PDF cuyas primeras páginas traían solo el DOI de un artículo citado podía rechazarse como repetido, si la bóveda ya tenía el PDF del citado, o quedarse con el DOI equivocado y bloquear después los PDF del citado. Ahora el DOI impreso en el texto nunca se toma como el del artículo: solo el DOI de los datos del PDF reconoce el artículo y se guarda. El impreso aparece en el mensaje, para que lo compruebes y lo agregues a la ficha si es del artículo.
-- Un PDF armado a propósito podía hacer que el lector gastara memoria más allá del límite, guardando la longitud de muchos flujos dentro de flujos comprimidos. Ese camino ahora tiene un límite propio, repartido entre esos flujos; un PDF común se lee como antes.
-- Un texto con decenas de miles de DOI distintos se lee en una sola pasada, y la búsqueda en las primeras páginas se detiene en el segundo DOI.
+- Un PDF cuyas primeras páginas traían solo el DOI de un artículo citado podía rechazarse como repetido, si la bóveda ya tenía el PDF del citado, o quedarse con el DOI equivocado y bloquear después los PDF del citado. Ahora el DOI impreso en el texto nunca se toma como el del artículo: solo el DOI de los datos del PDF reconoce el artículo y se guarda. El impreso aparece en el mensaje, para que lo compruebes y lo agregues a la ficha si es del artículo, pero solo cuando los datos del PDF no traen DOI y las primeras páginas imprimen un único DOI; cuando el PDF ya estaba en la bóveda, no aparece.
+- Un PDF armado a propósito podía hacer que el lector gastara memoria más allá del límite, guardando la longitud de muchos flujos dentro de flujos comprimidos. Ese camino ahora se mide antes de leer y solo recibe un límite propio, repartido entre esos flujos, cuando juntos pasarían de 64 MiB; un PDF común, aun con muchas longitudes guardadas aparte, se lee como antes, y la medición nunca tarda más que unas pocas pasadas por el archivo.
+- Un texto con decenas de miles de DOI distintos se lee en una sola pasada, y la búsqueda en las primeras páginas termina la página donde encuentra el segundo DOI y no lee otra.
 
 ### v0.9.4: menos iconos, elegidos a mano (fase 9, parte C)
 
