@@ -2,7 +2,7 @@
   "button": "Assistant",
   "title": "Assistant",
   "intro": "The model on this computer reads the note and writes a draft. Nothing changes until you choose where it goes: into the note, where Ctrl+Z undoes it, or into a new note beside this one.",
-  "no_model": "To use the assistant, choose and download a model in Ask your notes.",
+  "no_model": "To use the assistant, choose and download a model, or turn on the cloud, in Ask your notes.",
   "tool_label": "What to do",
   "tool_summary": "Summarize",
   "tool_tasks": "Task list",

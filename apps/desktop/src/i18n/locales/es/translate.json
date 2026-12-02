@@ -3,7 +3,7 @@
   "title": "Traducir «{{title}}»",
   "untitled": "Sin título",
   "intro": "El modelo de esta computadora escribe una nota nueva en el idioma elegido, en la misma carpeta, y deja la original como está. Se conservan títulos, listas, fórmulas, código y direcciones de enlaces.",
-  "no_model": "Para traducir, elige y descarga un modelo en Pregunta a tus notas.",
+  "no_model": "Para traducir, elige y descarga un modelo, o enciende la nube, en Pregunta a tus notas.",
   "target": "Traducir al",
   "submit": "Traducir",
   "close": "Cerrar",

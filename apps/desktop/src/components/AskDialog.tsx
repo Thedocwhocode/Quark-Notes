@@ -16,6 +16,7 @@ import type { AskModel, AskSource, AskStatus, ChatMessage, ChatSummary } from ".
 import { megabytes } from "./SemanticDialog";
 import { splitCitations } from "./askCitations";
 import { MemoryPanel } from "./MemoryPanel";
+import { CloudPanel } from "./CloudPanel";
 
 /** What a citation needs to show and open its note. */
 type Cited = Pick<AskSource, "n" | "note_id" | "title">;
@@ -268,7 +269,9 @@ export function AskDialog({
     if (!open && asking) void api.askCancel().catch(() => undefined);
   }, [api, open, asking]);
 
-  const usable = !!status?.chosen && !!status.models.find((m) => m.id === status.chosen)?.installed;
+  // The cloud, once chosen, answers in place of a model here.
+  const usable =
+    !!status?.cloud || (!!status?.chosen && !!status.models.find((m) => m.id === status.chosen)?.installed);
   // Removing the chosen model while managing would hide the way back and
   // the conversations: without a usable model there is nothing to manage
   // from, so the screen returns to the plain list of models.
@@ -392,12 +395,12 @@ export function AskDialog({
   // Warm the model up while the question is typed.
   const prepared = useRef(false);
   useEffect(() => {
-    if (open && usable && status?.server_found && status.cpu_ok && !prepared.current) {
+    if (open && usable && !status?.cloud && status?.server_found && status.cpu_ok && !prepared.current) {
       prepared.current = true;
       void api.askPrepare().catch(() => undefined);
     }
     if (!open) prepared.current = false;
-  }, [api, open, usable, status?.server_found, status?.cpu_ok]);
+  }, [api, open, usable, status?.cloud, status?.server_found, status?.cpu_ok]);
 
   const act = (p: Promise<void>) =>
     p.then(
@@ -512,12 +515,12 @@ export function AskDialog({
       }
     >
         <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-          {s && !s.server_found && (
+          {s && !s.cloud && !s.server_found && (
             <Alert severity="warning">
               {t("ask:no_server")}
             </Alert>
           )}
-          {s && s.server_found && !s.cpu_ok && (
+          {s && !s.cloud && s.server_found && !s.cpu_ok && (
             <Alert severity="warning">
               {t("ask:no_avx2")}
             </Alert>
@@ -535,6 +538,7 @@ export function AskDialog({
                   <ModelRow key={m.id} model={m} status={s} onAct={act} />
                 ))}
               </div>
+              <CloudPanel onChanged={refresh} disabled={s.asking} />
               {usable && (
                 <div>
                   <Button onClick={() => setManaging(false)}>{t("ask:back")}</Button>
@@ -646,7 +650,7 @@ export function AskDialog({
                       {t("ask:stop")}
                     </Button>
                   ) : (
-                    <Button type="submit" variant="filled" disabled={!question.trim() || !s.server_found || !s.cpu_ok}>
+                    <Button type="submit" variant="filled" disabled={!question.trim() || !(s.cloud || (s.server_found && s.cpu_ok))}>
                       {t("ask:ask")}
                     </Button>
                   )}
@@ -696,6 +700,11 @@ export function AskDialog({
               <p className="qn-text qn-muted" style={{ fontSize: 12 }}>
                 {t("ask:disclaimer")}
               </p>
+              {s.cloud && (
+                <p className="qn-text qn-muted" style={{ fontSize: 12 }}>
+                  {t("cloud:on_notice")}
+                </p>
+              )}
             </>
           )}
           {error && <Alert severity="error">{showMessage(error, locale)}</Alert>}

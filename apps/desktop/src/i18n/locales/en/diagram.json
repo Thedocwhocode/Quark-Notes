@@ -4,7 +4,7 @@
   "from_note": "From a note",
   "from_mermaid": "Paste Mermaid",
   "note_intro": "The model on this computer reads the note and draws its main ideas as a flowchart. Every box, arrow and text can be moved and edited afterwards.",
-  "no_model": "To draw from a note, choose and download a model in Ask your notes. Pasting Mermaid works without a model.",
+  "no_model": "To draw from a note, choose and download a model, or turn on the cloud, in Ask your notes. Pasting Mermaid works without a model.",
   "no_notes": "There are no text notes to draw from yet.",
   "note": "Note",
   "untitled": "Untitled",

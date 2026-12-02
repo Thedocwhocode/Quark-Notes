@@ -19,11 +19,12 @@ use qn_ask::prompt::{Context, Turn};
 use qn_ask::sidecar::{LlamaServer, ServerConfig};
 use qn_ask::tools::{Tool, Writing};
 use qn_ask::translate::Target;
-use qn_ask::{Answer, AskError, Llm, RigLlm, Source, hardware};
+use qn_ask::{Answer, AskError, CloudLlm, CloudProblem, Llm, RigLlm, Source, hardware};
 use qn_core::{
     ChatMessage, ChatSource, ChatSummary, Fact, NoteKind, NoteSummary, Passage, QueryVector, Role,
 };
 use serde::{Deserialize, Serialize};
+use zeroize::Zeroizing;
 
 use crate::backend::{Backend, CmdResult, user_error};
 use crate::msg::Msg;
@@ -92,12 +93,19 @@ impl Job {
     }
 }
 
+/// Builds the cloud model from the user's key. The app's own is
+/// [`CloudLlm::new`]; tests put a stand-in here, so nothing leaves the
+/// machine while they run.
+pub type CloudMaker = Arc<dyn Fn(Zeroizing<String>) -> Arc<dyn Llm> + Send + Sync>;
+
 #[derive(Default)]
 pub struct AskState {
     settings: Option<Settings>,
     engine: Option<Arc<Engine>>,
     /// For tests: a model that needs no server.
     stand_in: Option<Arc<dyn Llm>>,
+    /// For tests: what answers in place of Anthropic when the cloud is on.
+    cloud_maker: Option<CloudMaker>,
     starting: bool,
     /// The process of a start under way, kept here from the moment it is
     /// created so a lock can kill it before it has finished loading.
@@ -329,6 +337,17 @@ pub struct AskStatus {
     pub downloading: Option<(String, u64, u64)>,
     pub asking: bool,
     pub error: Option<Msg>,
+    /// The user chose the cloud: every job answers there, with their key.
+    pub cloud: bool,
+}
+
+/// What the window may know about the cloud: whether a key is kept and
+/// chosen, and which model it would talk to. Never the key.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct CloudStatus {
+    pub has_key: bool,
+    pub on: bool,
+    pub model: &'static str,
 }
 
 fn find(id: &str) -> CmdResult<&'static LlmModel> {
@@ -351,6 +370,16 @@ fn ask_error(e: AskError) -> Msg {
         AskError::Server(m) => Msg::new("model_no_response").with("detail", m),
         AskError::Llm(m) => Msg::new("model_failed").with("detail", m),
         AskError::Checksum { .. } => Msg::new("model_checksum"),
+        AskError::Cloud(p) => Msg::new(match p {
+            CloudProblem::KeyRejected => "cloud_key_rejected",
+            CloudProblem::NoCredit => "cloud_no_credit",
+            CloudProblem::NotAllowed => "cloud_not_allowed",
+            CloudProblem::RateLimited => "cloud_rate_limited",
+            CloudProblem::Busy => "cloud_busy",
+            CloudProblem::Refused => "cloud_refused",
+            CloudProblem::Unreachable => "cloud_unreachable",
+            CloudProblem::Unexpected => "cloud_failed",
+        }),
         other => Msg::internal(other),
     }
 }
@@ -447,6 +476,76 @@ impl Backend {
     /// For tests: answer with `llm` instead of a llama-server.
     pub fn use_llm(&self, llm: Arc<dyn Llm>) {
         self.ask_state().stand_in = Some(llm);
+    }
+
+    /// For tests: build the cloud model with `make` instead of reaching
+    /// Anthropic.
+    pub fn use_cloud_maker(
+        &self,
+        make: impl Fn(Zeroizing<String>) -> Arc<dyn Llm> + Send + Sync + 'static,
+    ) {
+        self.ask_state().cloud_maker = Some(Arc::new(make));
+    }
+
+    /// The cloud model, when the user switched the cloud on; `None` with
+    /// the cloud off, no key, or the vault locked. The vault is read
+    /// first and let go before the model's own state is touched (the
+    /// order every caller keeps), and the key is held only as long as the
+    /// model that uses it.
+    fn cloud_llm(&self) -> CmdResult<Option<Arc<dyn Llm>>> {
+        let key = {
+            let guard = self.lock_ws();
+            let Some(ws) = guard.as_ref() else {
+                return Ok(None);
+            };
+            ws.cloud_key().map_err(user_error)?
+        };
+        let Some(key) = key else {
+            return Ok(None);
+        };
+        let make = self.ask_state().cloud_maker.clone();
+        Ok(Some(match make {
+            Some(make) => make(key),
+            None => Arc::new(CloudLlm::new(key)),
+        }))
+    }
+
+    fn cloud_choice(&self) -> CmdResult<qn_core::CloudChoice> {
+        self.with(|ws| ws.cloud_choice())
+    }
+
+    pub fn cloud_status(&self) -> CmdResult<CloudStatus> {
+        let c = self.cloud_choice()?;
+        Ok(CloudStatus {
+            has_key: c.has_key,
+            on: c.on,
+            model: qn_ask::CLOUD_MODEL,
+        })
+    }
+
+    /// Keeps the user's key, encrypted in the vault on this device. It
+    /// does not switch the cloud on: that is a choice of its own.
+    pub fn cloud_set_key(&self, key: Zeroizing<String>) -> CmdResult<()> {
+        // A copy brings spaces and line breaks along at either end.
+        let key = Zeroizing::new(key.trim().to_owned());
+        if !qn_core::check_cloud_key(&key) {
+            return Err(Msg::new("cloud_key_invalid"));
+        }
+        self.with(|ws| ws.set_cloud_key(&key))
+    }
+
+    /// Erases the key and switches the cloud off.
+    pub fn cloud_forget_key(&self) -> CmdResult<()> {
+        self.with(|ws| ws.forget_cloud_key())
+    }
+
+    /// Switches the cloud on or off. A job already running keeps the
+    /// model it started with; the next one follows the new choice.
+    pub fn cloud_use(&self, on: bool) -> CmdResult<()> {
+        if on && !self.cloud_choice()?.has_key {
+            return Err(Msg::new("cloud_key_missing"));
+        }
+        self.with(|ws| ws.set_cloud_on(on))
     }
 
     /// GGUF files sit beside the other models, outside the vault.
@@ -548,6 +647,10 @@ impl Backend {
     }
 
     pub fn ask_status(&self) -> CmdResult<AskStatus> {
+        let cloud = match self.lock_ws().as_ref() {
+            Some(ws) => ws.cloud_choice().map_err(user_error)?.on,
+            None => false,
+        };
         let dir = self.llm_dir();
         let machine = hardware::measure();
         let chosen = self.ask_settings().model;
@@ -570,11 +673,12 @@ impl Backend {
             chosen,
             server_found: st.stand_in.is_some() || llama_server_path().is_some(),
             cpu_ok: st.stand_in.is_some() || hardware::cpu_supported(),
-            ready: st.stand_in.is_some() || st.engine.is_some(),
+            ready: cloud || st.stand_in.is_some() || st.engine.is_some(),
             starting: st.starting,
             downloading: st.downloading.clone(),
             asking: st.asking.is_some(),
             error: st.error.clone(),
+            cloud,
         })
     }
 
@@ -753,6 +857,13 @@ impl Backend {
         record: bool,
     ) -> CmdResult<Arc<dyn Llm>> {
         let ended = || Msg::new("vault_was_locked");
+        // The user's choice of the cloud comes before any model here.
+        if let Some(llm) = self.cloud_llm()? {
+            if self.ask_state().session != session {
+                return Err(ended());
+            }
+            return Ok(llm);
+        }
         let generation = loop {
             let mut st = self.ask_state();
             if st.session != session {

@@ -4,7 +4,7 @@
   "from_note": "De una nota",
   "from_mermaid": "Pegar Mermaid",
   "note_intro": "El modelo de este ordenador lee la nota y dibuja sus ideas principales como un diagrama de flujo. Cada caja, flecha y texto se puede mover y editar después.",
-  "no_model": "Para dibujar a partir de una nota, elige y descarga un modelo en Pregunta a tus notas. Pegar Mermaid funciona sin modelo.",
+  "no_model": "Para dibujar a partir de una nota, elige y descarga un modelo, o enciende la nube, en Pregunta a tus notas. Pegar Mermaid funciona sin modelo.",
   "no_notes": "Todavía no hay notas de texto para dibujar.",
   "note": "Nota",
   "untitled": "Sin título",

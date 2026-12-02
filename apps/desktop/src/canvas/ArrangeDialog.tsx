@@ -9,7 +9,7 @@ import { useEffect, useRef, useState } from "react";
 import { Alert, Button, Dialog, Progress, TextField } from "../ui";
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
-import { nextJob } from "../lib/jobs";
+import { canAsk, nextJob } from "../lib/jobs";
 import { vaultLocks } from "../lib/session";
 import { isAppMessage, useT, type I18n } from "../i18n";
 import type { AskStatus } from "../lib/types";
@@ -142,7 +142,7 @@ export function ArrangeDialog({
     };
   }, [api, open]);
 
-  const noModel = !!status && (!status.chosen || !status.server_found || !status.cpu_ok);
+  const noModel = !!status && !canAsk(status);
   const tooMany = seen.shapes.length > MAX_SHAPES;
   const tooLong = [...request].length > MAX_REQUEST;
 

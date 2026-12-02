@@ -19,6 +19,8 @@ llm = [
 ]
 # Downloading the model files on demand, checked against pinned SHA-256s.
 baixar = ["dep:ureq"]
+# A model in the cloud, with the user's own key, over the same HTTP client.
+nuvem = ["dep:ureq"]
 
 [dependencies]
 qn-core.workspace = true

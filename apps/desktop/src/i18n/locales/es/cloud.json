@@ -1,0 +1,13 @@
+{
+  "title": "Nube, con tu propia clave",
+  "intro": "Si lo prefieres, las respuestas pueden venir de un modelo de Anthropic en la nube ({{model}}), pagado con tu propia clave. Queda apagado hasta que lo enciendas.",
+  "what_leaves": "Con la nube encendida, solo sale de este equipo, por una conexión cifrada, lo que usa cada función: la pregunta y los fragmentos de las notas, el texto a traducir o reescribir, las formas de la pizarra. Cada solicitud se cobra en tu cuenta de Anthropic. Si el modelo rechaza una solicitud, Anthropic puede responder con otro de sus modelos.",
+  "key_stays": "La clave se guarda cifrada en la bóveda de este dispositivo y no pasa a tus otros dispositivos.",
+  "key_label": "Clave de la API de Anthropic",
+  "key_hint": "Empieza con sk-ant-. Puedes crear una en la Consola de Anthropic.",
+  "save_key": "Guardar clave",
+  "key_kept": "Hay una clave guardada en este dispositivo.",
+  "use": "Responder desde la nube",
+  "forget": "Olvidar la clave",
+  "on_notice": "Las respuestas vienen de la nube de Anthropic, con tu clave."
+}

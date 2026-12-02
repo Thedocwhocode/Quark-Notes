@@ -26,6 +26,7 @@ const ready = {
   downloading: null,
   asking: false,
   error: null,
+  cloud: false,
 } as AskStatus;
 
 const FLOW = "flowchart TD\n  A[Consulta] --> B[Alta]";

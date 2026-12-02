@@ -221,6 +221,17 @@ Um registro curto do que foi corrigido ou ajustado depois de cada versão, para
 quem precisa saber o que mudou sem ler os pull requests. Cada correção tem um
 teste que falha sem ela.
 
+### v0.7.4: nuvem com a sua chave, só se você ligar
+
+**Ajustes**
+
+- Fase 7 do plano, última parte: em **Pergunte às notas → Modelos** há uma seção nova, **Nuvem, com a sua chave**. Você cola uma chave da API da Anthropic e, se quiser, liga **Responder pela nuvem**. Aí as perguntas, a tradução, o diagrama, o assistente de texto e o **Organizar** do quadro passam a ser respondidos pelo modelo `claude-opus-5-5`, na nuvem, pago pela sua conta da Anthropic. Sem chave, ou com a chave guardada e a nuvem desligada, tudo continua no seu computador, como antes.
+- Sai do computador só o que cada função já mandava ao modelo local: a pergunta e os trechos das notas escolhidos para ela, o texto a traduzir ou reescrever, a lista de formas do quadro. Vai por conexão cifrada (HTTPS), direto para a Anthropic, sem nome de conta, sem outras notas. A busca por sentido continua no aparelho.
+- A chave fica cifrada no cofre deste aparelho, como a chave de sincronização: some com a senha do cofre e não vai para os seus outros aparelhos. A janela nunca a lê de volta, e **Esquecer a chave** apaga a chave e desliga a nuvem de uma vez. Uma chave colada com espaços ou quebra de linha é aceita; algo que não começa com `sk-ant-` é recusado na hora, e a chave antiga fica.
+- Quando a Anthropic diz não, a janela diz por quê em palavras: chave recusada, conta sem crédito, chave sem permissão, pedidos demais, serviço ocupado, sem conexão ou o modelo preferiu não responder. Uma resposta cortada no meio do caminho é tratada como falha, não como resposta.
+- Os pedidos vão com o recurso de reserva da Anthropic ligado: se o modelo principal recusar um pedido pelas regras de segurança dela, outro modelo da Anthropic pode responder no lugar, na mesma conta.
+- Nenhuma dependência nova: a nuvem usa o mesmo cliente HTTP que já baixava os modelos. Os testes falam com um servidor falso no próprio computador; nada chega à Anthropic durante os testes.
+
 ### v0.7.3: plano da fase 13, o dia a dia
 
 **Ajustes**
@@ -651,7 +662,7 @@ sincroniza cifrada como qualquer outra edição.
 
 ### 1. Agentes com Rig
 
-- **[`rig`](https://github.com/0xPlaygrounds/rig) 0.47** como orquestrador: agentes com ferramentas tipadas, streaming e mais de 20 provedores, entre eles **Ollama** e **llama.cpp** para modelos locais e Anthropic para quem optar pela nuvem.
+- **[`rig`](https://github.com/0xPlaygrounds/rig) 0.47** como orquestrador: agentes com ferramentas tipadas, streaming e mais de 20 provedores, entre eles **Ollama** e **llama.cpp** para modelos locais. A nuvem opcional (Anthropic, com a chave da própria pessoa) fala direto com a API, pelo mesmo cliente HTTP dos downloads.
 - As ferramentas do agente são funções Rust do próprio núcleo (ler nota, inserir trecho, criar elemento no quadro, buscar), e não acesso livre ao disco.
 - Um servidor **MCP** (`rig-rmcp`, sobre o `rmcp`) para que agentes externos usem o cofre, sempre com a permissão de quem está com o cofre aberto.
 - Cuidado registrado: o Rig ainda é pré-1.0 e quebra API entre versões, então ele fica atrás de uma trait nossa.

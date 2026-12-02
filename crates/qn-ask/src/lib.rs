@@ -20,6 +20,8 @@
 
 pub mod board;
 pub mod cite;
+#[cfg(feature = "nuvem")]
+pub mod cloud;
 pub mod diagram;
 pub mod hardware;
 pub mod llm;
@@ -34,6 +36,8 @@ use std::ops::ControlFlow;
 use qn_core::Passage;
 use serde::Serialize;
 
+#[cfg(feature = "nuvem")]
+pub use cloud::{CLOUD_MODEL, CloudLlm};
 #[cfg(feature = "llm")]
 pub use llm::RigLlm;
 pub use llm::{Ended, Llm, ScriptedLlm};
@@ -54,6 +58,32 @@ pub enum AskError {
     Llm(String),
     #[error("cancelled")]
     Cancelled,
+    #[error("cloud: {0:?}")]
+    Cloud(CloudProblem),
+}
+
+/// Why the model in the cloud did not answer, in words the window can
+/// turn into advice: a key to check, credit to add, a moment to wait.
+/// Always compiled, so the window can name these with or without the
+/// cloud built in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CloudProblem {
+    /// Anthropic turned the key down (wrong, revoked or expired).
+    KeyRejected,
+    /// The account behind the key has no credit left.
+    NoCredit,
+    /// The key may not use this model.
+    NotAllowed,
+    /// Too many requests for now.
+    RateLimited,
+    /// Anthropic is busy or had a fault on its side.
+    Busy,
+    /// The model declined to answer this request.
+    Refused,
+    /// No connection, or it broke before the reply ended.
+    Unreachable,
+    /// Anything else the API said that the app does not know.
+    Unexpected,
 }
 
 pub type Result<T> = std::result::Result<T, AskError>;

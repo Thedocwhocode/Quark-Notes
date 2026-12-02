@@ -7,7 +7,7 @@
   "scope_all_other": "Nada seleccionado: vale para las {{count}} formas de la pizarra.",
   "scope_empty": "La pizarra está vacía: la petición solo puede añadir formas.",
   "scope_picked_none": "Nada de lo seleccionado se puede organizar (flechas, líneas y formas bloqueadas quedan fuera): la petición solo puede añadir formas.",
-  "no_model": "Para organizar la pizarra, elige y descarga un modelo en Pregunta a tus notas.",
+  "no_model": "Para organizar la pizarra, elige y descarga un modelo, o enciende la nube, en Pregunta a tus notas.",
   "too_many_shapes": "Demasiadas formas a la vez. Selecciona hasta {{max}} formas y vuelve a abrir.",
   "request": "Qué hacer",
   "placeholder": "Conecta la recogida con el análisis y alinea todo a la izquierda",

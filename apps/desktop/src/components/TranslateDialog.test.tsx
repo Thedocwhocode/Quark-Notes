@@ -32,6 +32,7 @@ const ready = {
   downloading: null,
   asking: false,
   error: null,
+  cloud: false,
 } as AskStatus;
 
 function show(status: AskStatus, noteTranslate: Api["noteTranslate"], extra: Partial<Api> = {}) {
@@ -144,7 +145,7 @@ describe("translate dialog", () => {
 
   it("points to the model download when none is chosen", async () => {
     show({ ...ready, chosen: null }, vi.fn());
-    expect(await screen.findByShadowText(/escolha e baixe um modelo em Pergunte às notas/)).toBeTruthy();
+    expect(await screen.findByShadowText(/escolha e baixe um modelo, ou ligue a nuvem, em Pergunte às notas/)).toBeTruthy();
     expect(screen.getByShadowRole("button", { name: "Traduzir" }).hasAttribute("disabled")).toBe(true);
   });
 });

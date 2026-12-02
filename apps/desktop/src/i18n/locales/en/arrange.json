@@ -7,7 +7,7 @@
   "scope_all_other": "Nothing selected: applies to the {{count}} shapes on the board.",
   "scope_empty": "The board is empty: the request can only add shapes.",
   "scope_picked_none": "Nothing you picked can be arranged (arrows, lines and locked shapes are left out): the request can only add shapes.",
-  "no_model": "To arrange the board, choose and download a model in Ask your notes.",
+  "no_model": "To arrange the board, choose and download a model, or turn on the cloud, in Ask your notes.",
   "too_many_shapes": "Too many shapes at once. Select up to {{max}} shapes and open this again.",
   "request": "What to do",
   "placeholder": "Connect data collection to analysis and align everything to the left",

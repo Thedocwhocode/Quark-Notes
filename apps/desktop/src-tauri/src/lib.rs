@@ -192,6 +192,23 @@ async fn ask_status(b: B<'_>) -> CmdResult<AskStatus> {
     blocking(&b, |b| b.ask_status()).await
 }
 #[tauri::command]
+async fn cloud_status(b: B<'_>) -> CmdResult<ask::CloudStatus> {
+    blocking(&b, |b| b.cloud_status()).await
+}
+#[tauri::command]
+async fn cloud_set_key(b: B<'_>, key: String) -> CmdResult<()> {
+    let key = zeroize::Zeroizing::new(key);
+    blocking(&b, move |b| b.cloud_set_key(key)).await
+}
+#[tauri::command]
+async fn cloud_forget_key(b: B<'_>) -> CmdResult<()> {
+    blocking(&b, |b| b.cloud_forget_key()).await
+}
+#[tauri::command]
+async fn cloud_use(b: B<'_>, on: bool) -> CmdResult<()> {
+    blocking(&b, move |b| b.cloud_use(on)).await
+}
+#[tauri::command]
 async fn ask_download(b: B<'_>, id: String) -> CmdResult<()> {
     blocking(&b, move |b| b.ask_download(&id)).await
 }
@@ -563,6 +580,10 @@ pub fn run() {
             semantic_enable,
             semantic_remove,
             ask_status,
+            cloud_status,
+            cloud_set_key,
+            cloud_forget_key,
+            cloud_use,
             ask_download,
             ask_cancel_download,
             ask_choose,

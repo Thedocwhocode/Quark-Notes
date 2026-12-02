@@ -6,6 +6,7 @@
 //! the same note offline and merge later without conflicts.
 
 mod ask;
+mod cloud;
 mod doc;
 mod error;
 mod guard;
@@ -17,6 +18,7 @@ mod sync;
 mod workspace;
 
 pub use ask::{MAX_PASSAGES, Passage};
+pub use cloud::{CloudChoice, MAX_CLOUD_KEY_BYTES, check_cloud_key};
 pub use doc::{NoteDoc, TextEdit};
 pub use error::{CoreError, Result};
 pub use guard::{FREE_ATTEMPTS, wait_after};

@@ -404,6 +404,16 @@ não entende com o número da linha (com uma nova tentativa que leva o motivo), 
 numa transação só, pelo Loro: um Ctrl+Z desfaz e a mudança sincroniza cifrada. Falta a
 nuvem com a chave do usuário.
 
+**Andamento (v0.7.4):** a nuvem entrou por escolha explícita, com a chave da própria
+pessoa. A chave da API da Anthropic fica cifrada no cofre do aparelho, fora da
+sincronização, e só é lida com a nuvem ligada; a janela nunca a vê de volta. Ligada, as
+cinco funções do modelo (perguntas, tradução, diagrama, assistente e Organizar) respondem
+pelo `claude-opus-5-5`, mandando só o que já mandavam ao modelo local, por HTTPS. O cliente
+fala HTTP direto com a API, pelo `ureq` que já baixava os modelos, em vez do provedor do
+`rig`, que traria cerca de 25 crates novos (entre eles uma biblioteca de criptografia em C).
+Os testes usam um servidor falso local. Com isso os quatro itens da fase estão feitos;
+faltam os prints novos do README, que precisam do app rodando com um modelo baixado.
+
 ## Fase 8 · Portão de abertura
 
 **Objetivo:** uma lista objetiva do que precisa estar verdadeiro antes de abrir o

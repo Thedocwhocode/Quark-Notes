@@ -7,6 +7,16 @@ Este arquivo é o índice. O detalhe de cada correção, em linguagem simples e 
 motivo, fica na seção [Bugs e ajustes das versões](README.md#bugs-e-ajustes-das-versões)
 do README.
 
+## [v0.7.4] - 2026-12-02
+
+### Adicionado
+
+- Fase 7 do plano, parte final: a nuvem por escolha explícita, com a chave do próprio usuário. `qn-core::cloud`: a chave da Anthropic e a escolha de usá-la ficam na tabela `meta` do cofre (SQLCipher, sob a Master Key, por aparelho e fora da sincronização). `Workspace::cloud_key` só devolve a chave com a nuvem ligada, em `Zeroizing`; `set_cloud_key` confere o formato (`sk-ant-`, só ASCII visível, de 20 a 256 bytes) e não liga nada; `set_cloud_on(true)` exige chave; `forget_cloud_key` apaga a chave e a escolha.
+- `qn-ask::cloud` (recurso `nuvem`): `CloudLlm`, que implementa `Llm` falando HTTP direto com a API de Mensagens da Anthropic, pelo `ureq` que já baixava os modelos (nenhuma dependência nova). Modelo `claude-opus-5-5`, `stream: true`, recurso de reserva (`fallbacks: "default"`, beta `server-side-fallback-2026-07-01`), só HTTPS, `Debug` que esconde a chave. O corpo é lido numa thread à parte e o Parar é conferido a cada 200 ms; largar o receptor fecha a conexão. Só `text_delta` chega à resposta (o raciocínio fica de fora); `max_tokens` e `model_context_window_exceeded` viram `Ended::Cut`; `refusal` é erro mesmo depois de texto; corpo que termina sem `message_stop` é `Unreachable`. `complete_long` soma 16 000 tokens ao limite pedido, porque o raciocínio conta no `max_tokens`. `AskError::Cloud(CloudProblem)` com `KeyRejected`, `NoCredit`, `NotAllowed`, `RateLimited`, `Busy`, `Refused`, `Unreachable` e `Unexpected`, a partir do status HTTP ou do evento `error` do stream.
+- Desktop: `Backend::engine` usa a nuvem antes de qualquer modelo local quando ela está ligada, então as cinco funções do modelo a seguem sem mudar. Comandos `cloud_status` (nunca devolve a chave), `cloud_set_key`, `cloud_forget_key` e `cloud_use`; códigos `cloud_key_invalid`, `cloud_key_missing` e os oito de `CloudProblem`. `AskStatus.cloud`. `Backend::use_cloud_maker` para os testes trocarem a Anthropic por um substituto.
+- Janela: `CloudPanel` na tela de modelos de **Pergunte às notas** (o que sai do computador, onde fica a chave, campo de senha que se limpa ao guardar, interruptor e **Esquecer a chave**); aviso na conversa com a nuvem ligada; `canAsk` em `lib/jobs.ts` substitui a mesma conta repetida em Traduzir, Assistente, Diagrama e Organizar, que passam a funcionar com a nuvem e sem modelo local. Espaço de frases `cloud`, dez erros novos e os avisos de "sem modelo" mencionando a nuvem, nos quatro idiomas.
+- Testes: `qn-core/tests/cloud.rs` (a chave nunca aparece em claro em nenhum arquivo do cofre, nem depois de trancar), sete testes do cliente contra um servidor falso local (texto em pedaços, cabeçalhos e corpo, corte, recusa, status e evento de erro, stream interrompido, Parar antes e durante, só HTTPS), `src-tauri/tests/cloud.rs` (cada função segue a escolha, a chave só sai com a nuvem ligada, a janela nunca lê a chave, cofre trancado, esquecer a chave, cada problema vira o seu código), `CloudPanel.test.tsx` e casos novos em `AskDialog.test.tsx` e `ArrangeDialog.test.tsx`.
+
 ## [v0.7.3] - 2026-12-02
 
 ### Adicionado

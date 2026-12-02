@@ -2,7 +2,7 @@
   "button": "Assistente",
   "title": "Assistente",
   "intro": "O modelo deste computador lê a nota e escreve um rascunho. Nada muda até você escolher onde ele vai: na nota, onde Ctrl+Z desfaz, ou numa nota nova ao lado desta.",
-  "no_model": "Para usar o assistente, escolha e baixe um modelo em Pergunte às notas.",
+  "no_model": "Para usar o assistente, escolha e baixe um modelo, ou ligue a nuvem, em Pergunte às notas.",
   "tool_label": "O que fazer",
   "tool_summary": "Resumir",
   "tool_tasks": "Lista de tarefas",

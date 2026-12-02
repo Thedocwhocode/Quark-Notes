@@ -51,6 +51,7 @@ const ready = {
   downloading: null,
   asking: false,
   error: null,
+  cloud: false,
 } as AskStatus;
 
 /**

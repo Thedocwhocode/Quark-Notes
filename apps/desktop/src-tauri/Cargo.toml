@@ -28,7 +28,7 @@ qn-core.workspace = true
 qn-semantic = { path = "../../../crates/qn-semantic", features = ["modelo", "baixar"] }
 qn-voice = { path = "../../../crates/qn-voice", features = ["whisper", "baixar", "arquivos"] }
 cpal = { version = "=0.18.2", optional = true }
-qn-ask = { path = "../../../crates/qn-ask", features = ["llm", "baixar"] }
+qn-ask = { path = "../../../crates/qn-ask", features = ["llm", "baixar", "nuvem"] }
 # Only its Mermaid reader, to check what the model sketched for the canvas.
 qn-canvas = { path = "../../../crates/qn-canvas" }
 qn-engine-client = { path = "../../../crates/qn-engine-client" }

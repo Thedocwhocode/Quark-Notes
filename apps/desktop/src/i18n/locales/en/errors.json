@@ -109,5 +109,15 @@
   "board_too_many_shapes": "Too many shapes to arrange at once. Select up to 40 shapes and try again.",
   "board_request_too_long": "The request is too long. Use up to 500 characters.",
   "board_nothing": "Write what to do with the shapes, for example: connect data collection to analysis.",
-  "board_failed": "The model could not turn the request into valid actions. Try again with other words."
+  "board_failed": "The model could not turn the request into valid actions. Try again with other words.",
+  "cloud_key_invalid": "That does not look like an Anthropic key (it starts with sk-ant-).",
+  "cloud_key_missing": "Save a key before turning the cloud on.",
+  "cloud_key_rejected": "Anthropic turned the key down. Check that it is right and active, or save another.",
+  "cloud_no_credit": "This key's account has no credit left at Anthropic.",
+  "cloud_not_allowed": "This key may not use this model.",
+  "cloud_rate_limited": "Too many requests in a row. Wait a moment and try again.",
+  "cloud_busy": "Anthropic is busy right now. Try again in a moment.",
+  "cloud_refused": "The cloud model chose not to answer this request.",
+  "cloud_unreachable": "Could not reach Anthropic. Check the connection.",
+  "cloud_failed": "The cloud sent back something unexpected. Try again."
 }
