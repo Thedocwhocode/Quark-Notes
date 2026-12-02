@@ -467,9 +467,12 @@ porque usa a busca da fase 2 e o modelo da fase 4.
    vista de biblioteca sobre elas, com colunas (autor, ano, revista, tipo de estudo),
    filtros e busca semântica dentro dos artigos.
 5. **Entrada e saída.** Importar uma biblioteca do Zotero pelos formatos de exportação
-   dele (BibTeX, RIS ou CSL-JSON) e exportar as referências nos mesmos formatos, com o
-   citation-js (MIT). O código do Zotero é AGPL e não entra no app; só os formatos
-   abertos.
+   dele (BibTeX, RIS ou CSL-JSON) e exportar as referências nos mesmos formatos. A
+   leitura e a escrita ficam em Rust, no crate `qn-cite`, sem dependência nova; o
+   citation-js (MIT), que estava previsto, ficou dispensado. O código do Zotero é AGPL e
+   não entra no app; só os formatos abertos.
+   *Feito na v0.9.0:* a conversão dos três formatos, o DOI e a deduplicação. Falta a
+   importação e a exportação pela interface.
 6. **Capas em Quarkdown.** Uma capa é um modelo do motor que recebe os dados da nota.
    A capa científica mostra título, autores, revista, ano, tipo de estudo, ícone e cor
    da pasta; a capa de nota comum mostra título, subtítulo, data e uma imagem. A capa

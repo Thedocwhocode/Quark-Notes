@@ -140,6 +140,7 @@ dispositivo, en Rust**. La interfaz React solo dibuja; el núcleo decide.
 | `qn-store` | Persistencia local en SQLCipher, con migraciones versionadas. |
 | `qn-semantic` | Búsqueda por sentido: fragmentos, vectores del modelo local (candle), comparación y fusión con la búsqueda por palabras. |
 | `qn-voice` | Voz local: remuestreo a 16 kHz, cortes en las pausas, Whisper con detección de voz, lectura de archivos de audio y limpieza de frases inventadas. |
+| `qn-cite` | Referencias de la pestaña Científico: ficha en CSL-JSON, DOI, claves de cita y lectura y escritura de BibTeX, RIS y CSL-JSON. |
 | `qn-canvas` | Pizarra infinita en Rust, compilada a WebAssembly. |
 | `qn-sync-proto` / `qn-sync-client` | Formato de los mensajes y cliente WebSocket con reconexión. |
 | `qn-sync-server` | Relay axum que ordena y reenvía blobs cifrados, sobre Postgres o pgrust. |
@@ -229,6 +230,18 @@ Quedaron para una próxima versión, a propósito:
 Un registro breve de lo que se corrigió o ajustó después de cada versión, para
 quien necesita saber qué cambió sin leer los pull requests. Cada corrección tiene una
 prueba que falla sin ella.
+
+### v0.9.0: biblioteca de referencias (fase 9, parte A)
+
+**Ajustes**
+
+- Comienzo de la fase 9, la pestaña Científico: un módulo nuevo lee y escribe las referencias en los tres formatos que exportan Zotero, Mendeley y EndNote (BibTeX, RIS y CSL-JSON). Los acentos escritos al estilo de LaTeX (`{\'e}`) se convierten en letras normales, y los meses, editores, páginas y palabras clave pasan de un formato a otro sin perderse. Todavía no hay botón de importar en la interfaz; eso llega en las próximas partes.
+- El mismo artículo no entra dos veces: la app reconoce el duplicado por el DOI o, sin DOI, por el título, el año y el primer autor; una referencia sin título ni DOI nunca se toma por otra. El DOI se encuentra en medio de un texto y se escribe siempre igual, venga como `https://doi.org/...`, `doi:` o solo el número.
+- Cada referencia recibe una clave de cita con el patrón de los gestores (apellido, año y primera palabra del título, como `silva2024memoria`), con `a`, `b`, `c` al final cuando dos coinciden. Una clave que ya está en la lista nunca la toma una clave nueva.
+- Ida y vuelta: CSL-JSON lo guarda todo, y BibTeX y RIS guardan lo que tienen campo para guardar; un tipo que no conocen sale como el más cercano (una nota de revista se vuelve artículo). En CSL-JSON quedan el tipo exacto (nota de periódico, entrada de enciclopedia, entrada de blog), las partículas y el sufijo de los nombres ("de Gaulle", "King Jr.") y la fecha tal como se escribió; en BibTeX quedan nota, edición, serie, capítulo, fecha de acceso, PMID, tesis de maestría, siglas en mayúsculas (`{DNA}`) y los párrafos del resumen; RIS acepta los archivos irregulares que exportan los sitios (encabezado suelto, `ER -`, varios ISSN, línea cortada). Un mes inválido nunca rompe la exportación, y un archivo con acentos anidados en exceso no congela la app.
+- Una fecha que no es fecha ("en prensa") y el día de una fecha completa vuelven tal como estaban, en los tres formatos. RIS reconoce patente, software, mapa, video y otros tipos, une varias notas en una y ya no confunde una línea de resumen que empieza como "CT - guiada" con un campo. Las iniciales sin punto ("Silva, J R") ya no se leen como sufijo, y un `\{` suelto en un resumen no estropea el resto del archivo.
+- Tercera revisión, antes de fusionar: una cadena de `@string` que se duplica en cada paso se detiene con un error en lugar de llenar la memoria; un `\{` en un nombre ya no une a dos autores; `day` completa una fecha que ya tiene mes, también en RIS; una tesis de maestría con tipo propio ("Dissertação") sigue siendo de maestría; la clave de cita del CSL pasa a ser la clave de BibTeX; una referencia con solo la clave ya no desaparece al exportar; la fecha de acceso escrita como texto vuelve; las palabras clave con `;` y `,` a la vez sobreviven, y una llave sin pareja ("alpha{; beta") ya no parte la palabra en dos en CSL-JSON, sin tocar las barras invertidas que escribió otro programa (`\\servidor\carpeta`); un DOI como "N/A" ya no une artículos distintos y `%2F` en un enlace ya no oculta el DOI; RIS lee `TY-JOUR` sin espacio, avisa cuando el archivo no tiene ningún registro, guarda la página cuando solo está la final, escribe la edición en una sola línea, devuelve "en prensa" en el año y marca la institución con coma en el nombre ("Johnson & Johnson, Inc.,") como hace EndNote; las opciones de cada nombre en CSL (orden fijo, coma antes del sufijo) quedan con el nombre correcto.
+- Todo está escrito en Rust, sin ninguna dependencia nueva; la biblioteca de JavaScript que preveía el plan ya no hace falta.
 
 ### v0.8.0: umbral de apertura
 

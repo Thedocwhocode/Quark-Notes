@@ -4729,6 +4729,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "qn-cite"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "thiserror 2.0.21",
+ "unicode-normalization",
+]
+
+[[package]]
 name = "qn-core"
 version = "0.1.0"
 dependencies = [
