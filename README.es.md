@@ -235,10 +235,11 @@ prueba que falla sin ella.
 
 **Ajustes**
 
-- En la lista de notas, "Ver como biblioteca" muestra los artículos de la carpeta elegida, y de las carpetas dentro de ella, en una tabla en lugar del editor: título, autores, año, revista, tipo de estudio y PDF. También funciona para las notas sin carpeta y para todas las notas; entonces aparece la columna de la carpeta.
-- Haz clic en el nombre de una columna para ordenar por ella, y otra vez para invertir. Los filtros buscan palabras en el título, los autores, la revista y el DOI (sin importar los acentos), por tipo de estudio y por intervalo de años. Al hacer clic en el título se abre el artículo.
+- En la lista de notas, "Ver como biblioteca" muestra los artículos de la carpeta elegida, y de las carpetas dentro de ella, en una tabla en lugar del editor: título, autores, año, revista, tipo de estudio y PDF. También funciona para las notas sin carpeta y para todas las notas. La columna de la carpeta aparece solo cuando los artículos vienen de más de una carpeta; las notas sin carpeta cuentan como un grupo.
+- Haz clic en el nombre de cualquier columna, incluidas la carpeta y los PDF, para ordenar por ella, y otra vez para invertir. Los filtros buscan palabras en el título, los autores, la revista y el DOI (sin importar los acentos), por tipo de estudio y por intervalo de años. Al hacer clic en el título se abre el artículo.
 - La búsqueda por significado dentro de los PDF llega en la próxima versión.
 - Correcciones de la revisión, antes de abrir el PR: un artículo de una subcarpeta ahora se abre desde la tabla; editar una nota que no está en la lista ya no la agrega a ella; y el error de una carpeta ya no queda en pantalla mientras otra carga.
+- Correcciones de la revisión de Kody y CodeRabbit en el PR #44: una lectura que termina después de cerrar la tabla se ignora; un DOI inválido ya no cuenta en el filtro; el número de PDF se actualiza cuando un PDF llega por sincronización o se agrega; y abrir desde el asistente la nota ya seleccionada cierra la tabla.
 
 ### v0.9.11: resumen estructurado del artículo (fase 9, punto 3)
 

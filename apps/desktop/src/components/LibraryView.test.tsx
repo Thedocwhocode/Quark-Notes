@@ -80,6 +80,28 @@ describe("library helpers", () => {
     expect(ids(sortRows(ROWS, { key: "study", dir: 1 }, "pt-BR", label))).toEqual(["a", "b", "c"]);
   });
 
+  it("leaves an invalid DOI out of the words it searches", () => {
+    const bad = [row("x", { title: "Um", doi: "nao-e-doi", doi_invalid: true }), row("y", { title: "Dois", doi: "10.2/ok" })];
+    expect(ids(filterRows(bad, { ...ALL, text: "nao-e-doi" }))).toEqual([]);
+    expect(ids(filterRows(bad, { ...ALL, text: "10.2/ok" }))).toEqual(["y"]);
+  });
+
+  it("sorts by the PDF count, 0 included, and by the folder's name", () => {
+    const names: Record<string, string> = { f1: "Sepse", f2: "Choque" };
+    const folderLabel = (id: string | null) => (id ? (names[id] ?? "") : "Sem pasta");
+    const rows = [
+      row("a", { title: "Um" }, { folder: "f1", pdfs: 1 }),
+      row("b", { title: "Dois" }, { folder: "f2", pdfs: 0 }),
+      row("c", { title: "Três" }, { folder: null, pdfs: 3 }),
+      // A folder no longer listed has no name, so it goes last.
+      row("d", { title: "Quatro" }, { folder: "gone", pdfs: 0 }),
+    ];
+    expect(ids(sortRows(rows, { key: "pdfs", dir: -1 }, "pt-BR", label, folderLabel))).toEqual(["c", "a", "b", "d"]);
+    expect(ids(sortRows(rows, { key: "pdfs", dir: 1 }, "pt-BR", label, folderLabel))).toEqual(["b", "d", "a", "c"]);
+    expect(ids(sortRows(rows, { key: "folder", dir: 1 }, "pt-BR", label, folderLabel))).toEqual(["b", "c", "a", "d"]);
+    expect(ids(sortRows(rows, { key: "folder", dir: -1 }, "pt-BR", label, folderLabel))).toEqual(["a", "c", "b", "d"]);
+  });
+
   it("breaks ties by the title", () => {
     const tie = [row("z", { title: "Zeta", year: 2020 }), row("y", { title: "Alfa", year: 2020 })];
     expect(ids(sortRows(tie, { key: "year", dir: -1 }, "pt-BR", label))).toEqual(["y", "z"]);
@@ -195,6 +217,35 @@ describe("library view", () => {
     expect(cells.find((c) => c.startsWith("Um"))).toContain("Sepse");
     expect(cells.find((c) => c.startsWith("Dois"))).toContain("Choque");
     expect(cells.find((c) => c.startsWith("Três"))).toContain("Sem pasta");
+
+    // The folder and PDF columns sort too.
+    const header = (name: string) => screen.getByRole("columnheader", { name });
+    fireEvent.click(screen.getByRole("button", { name: "Pasta" }));
+    expect(header("Pasta").getAttribute("aria-sort")).toBe("ascending");
+    expect(titles()).toEqual(["Dois", "Três", "Um"]);
+  });
+
+  it("goes back to the newest first when the folder it was sorted by has no column", async () => {
+    const many = [row("a", { title: "Um", year: 2019 }, { folder: "f1" }), row("b", { title: "Dois", year: 2020 }, { folder: "f2" })];
+    const one = [row("c", { title: "Antigo", year: 2010 }, { folder: "f2" }), row("d", { title: "Novo", year: 2024 }, { folder: "f2" })];
+    const libraryList = vi.fn((folder: string | null) => Promise.resolve(folder === null ? many : one));
+    const v = view(libraryList, { folder: null });
+    await waitFor(() => expect(titles()).toHaveLength(2));
+    fireEvent.click(screen.getByRole("button", { name: "Pasta" }));
+    expect(titles()).toEqual(["Dois", "Um"]);
+    v.again({ folder: "f2" });
+    await waitFor(() => expect(titles()).toEqual(["Novo", "Antigo"]));
+    expect(screen.getByRole("columnheader", { name: "Ano" }).getAttribute("aria-sort")).toBe("descending");
+  });
+
+  it("sorts by the number of PDFs, most first", async () => {
+    view(vi.fn().mockResolvedValue(ROWS));
+    await waitFor(() => expect(titles()).toHaveLength(3));
+    fireEvent.click(screen.getByRole("button", { name: "PDF" }));
+    expect(screen.getByRole("columnheader", { name: "PDF" }).getAttribute("aria-sort")).toBe("descending");
+    expect(titles()).toEqual(["Biomarcadores na sepse", "Vasopressina precoce no choque", "Ação da telessaúde rural"]);
+    fireEvent.click(screen.getByRole("button", { name: "PDF" }));
+    expect(titles()).toEqual(["Ação da telessaúde rural", "Vasopressina precoce no choque", "Biomarcadores na sepse"]);
   });
 
   it("says when the place has no articles, and shows a failure", async () => {
@@ -240,5 +291,16 @@ describe("library view", () => {
     v.again({ folder: "f2" });
     await waitFor(() => expect(screen.queryByShadowRole("alert")).toBeNull());
     expect(screen.getAllByShadowLabelText("Lendo os artigos…").length).toBeGreaterThan(0);
+  });
+
+  it("ignores a read that ends after the table was closed", async () => {
+    let finish!: (rows: LibraryRow[]) => void;
+    const libraryList = vi.fn(() => new Promise<LibraryRow[]>((r) => (finish = r)));
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const v = view(libraryList);
+    v.unmount();
+    await act(async () => finish(ROWS));
+    expect(errors).not.toHaveBeenCalled();
+    errors.mockRestore();
   });
 });

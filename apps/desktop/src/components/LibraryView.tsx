@@ -11,7 +11,7 @@ import { errorText } from "../lib/api";
 import { useT, type Locale, type Vars } from "../i18n";
 import type { Folder, LibraryRow, NoteSummary, StudyType } from "../lib/types";
 
-export type LibraryKey = "title" | "authors" | "year" | "journal" | "study";
+export type LibraryKey = "title" | "authors" | "year" | "journal" | "study" | "folder" | "pdfs";
 export interface LibrarySort {
   key: LibraryKey;
   /** 1 for ascending, -1 for descending. */
@@ -52,7 +52,8 @@ export function filterRows(rows: LibraryRow[], f: LibraryFilter): LibraryRow[] {
       if (to !== null && r.year > to) return false;
     }
     if (words.length > 0) {
-      const hay = fold([r.title, r.authors.join(" "), r.journal, r.doi].join(" "));
+      // An invalid DOI counts as no DOI, as it does on the reference card.
+      const hay = fold([r.title, r.authors.join(" "), r.journal, r.doi_invalid ? "" : r.doi].join(" "));
       if (!words.every((w) => hay.includes(w))) return false;
     }
     return true;
@@ -62,8 +63,17 @@ export function filterRows(rows: LibraryRow[], f: LibraryFilter): LibraryRow[] {
 /**
  * The rows sorted by `sort`. A row without the value goes last whichever
  * way the column is sorted, and rows that tie keep the title's order.
+ * `folderLabel` names a row's folder (the notes outside any folder have a
+ * name too, so they sort as a group); the PDF count sorts as a number, 0
+ * included.
  */
-export function sortRows(rows: LibraryRow[], sort: LibrarySort, locale: Locale, studyLabel: (s: StudyType) => string): LibraryRow[] {
+export function sortRows(
+  rows: LibraryRow[],
+  sort: LibrarySort,
+  locale: Locale,
+  studyLabel: (s: StudyType) => string,
+  folderLabel: (folderId: string | null) => string = () => "",
+): LibraryRow[] {
   const text = (a: string, b: string) => a.localeCompare(b, locale, { sensitivity: "base", numeric: true });
   const value = (row: LibraryRow): string | number | null => {
     const r = row.reference;
@@ -78,6 +88,10 @@ export function sortRows(rows: LibraryRow[], sort: LibrarySort, locale: Locale, 
         return r.journal || null;
       case "study":
         return r.study ? studyLabel(r.study) : null;
+      case "folder":
+        return folderLabel(row.note.folder_id) || null;
+      case "pdfs":
+        return row.pdfs;
     }
   };
   return rows
@@ -137,6 +151,10 @@ export function LibraryView({ title, folder, folders, version, onOpen, onClose }
         if (read === reads.current) setError(errorText(e));
       },
     );
+    // Leaving the screen, or another place or version, voids this read.
+    return () => {
+      reads.current++;
+    };
   }, [api, folder, version]);
 
   // Another place starts with the whole table again, not a filter it
@@ -148,23 +166,30 @@ export function LibraryView({ title, folder, folders, version, onOpen, onClose }
   }, [folder]);
 
   const studyLabel = (s: StudyType) => t(`reference:study_${s === "other" ? "unlisted" : s}`);
-  const shown = useMemo(
-    () => (rows ? sortRows(filterRows(rows, filter), sort, locale, studyLabel) : []),
-    // studyLabel follows the language, as `locale` does.
-    [rows, filter, sort, locale],
-  );
   const folderName = useMemo(() => new Map(folders.map((f) => [f.id, f.name])), [folders]);
+  const folderLabel = (id: string | null) => (id ? (folderName.get(id) ?? "") : t("notes:no_folder"));
   const manyFolders = useMemo(() => new Set((rows ?? []).map((r) => r.note.folder_id ?? "")).size > 1, [rows]);
+  // Sorted by the folder, then shown a place with one folder only: the
+  // column is gone, so the table goes back to the newest first.
+  const order: LibrarySort = sort.key === "folder" && !manyFolders ? { key: "year", dir: -1 } : sort;
+  const shown = useMemo(
+    () => (rows ? sortRows(filterRows(rows, filter), order, locale, studyLabel, folderLabel) : []),
+    // studyLabel and folderLabel follow the language, as `locale` does.
+    [rows, filter, order.key, order.dir, locale, folderName],
+  );
 
-  const columns: { key: LibraryKey; label: string; width?: number }[] = [
+  const columns: { key: LibraryKey; label: string; width?: number; center?: boolean }[] = [
     { key: "title", label: t("library:col_title") },
     { key: "authors", label: t("library:col_authors"), width: 160 },
     { key: "year", label: t("library:col_year"), width: 72 },
     { key: "journal", label: t("library:col_journal"), width: 160 },
     { key: "study", label: t("library:col_study"), width: 150 },
+    ...(manyFolders ? [{ key: "folder" as const, label: t("library:col_folder"), width: 130 }] : []),
+    { key: "pdfs", label: t("library:col_pdf"), width: 64, center: true },
   ];
+  // Numbers start with the largest (newest year, most PDFs); words with A.
   const by = (key: LibraryKey) =>
-    setSort((s) => (s.key === key ? { key, dir: s.dir === 1 ? -1 : 1 } : { key, dir: key === "year" ? -1 : 1 }));
+    setSort(order.key === key ? { key, dir: order.dir === 1 ? -1 : 1 } : { key, dir: key === "year" || key === "pdfs" ? -1 : 1 });
   const cell = { padding: "8px 10px", borderBottom: "1px solid var(--md-sys-color-outline-variant)", verticalAlign: "top" as const, fontSize: 13 };
   const filtered = rows !== null && (filter.text.trim() !== "" || filter.study !== "all" || filter.from.trim() !== "" || filter.to.trim() !== "");
 
@@ -228,28 +253,31 @@ export function LibraryView({ title, folder, folders, version, onOpen, onClose }
                     <th
                       key={c.key}
                       scope="col"
-                      aria-sort={sort.key === c.key ? (sort.dir === 1 ? "ascending" : "descending") : "none"}
-                      style={{ ...cell, width: c.width, textAlign: "left", position: "sticky", top: 0, background: "var(--md-sys-color-surface-container-low)", fontWeight: 650, padding: 0 }}
+                      aria-sort={order.key === c.key ? (order.dir === 1 ? "ascending" : "descending") : "none"}
+                      style={{ ...cell, width: c.width, textAlign: c.center ? "center" : "left", position: "sticky", top: 0, background: "var(--md-sys-color-surface-container-low)", fontWeight: 650, padding: 0 }}
                     >
                       <button
                         type="button"
                         className="qn-text"
                         onClick={() => by(c.key)}
-                        style={{ all: "unset", cursor: "pointer", display: "flex", alignItems: "center", gap: 4, padding: "8px 10px", width: "100%", boxSizing: "border-box", fontWeight: 650 }}
+                        style={{
+                          all: "unset",
+                          cursor: "pointer",
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: c.center ? "center" : "flex-start",
+                          gap: 4,
+                          padding: "8px 10px",
+                          width: "100%",
+                          boxSizing: "border-box",
+                          fontWeight: 650,
+                        }}
                       >
                         {c.label}
-                        {sort.key === c.key && <Icon name={sort.dir === 1 ? "arrow_upward" : "arrow_downward"} size={14} />}
+                        {order.key === c.key && <Icon name={order.dir === 1 ? "arrow_upward" : "arrow_downward"} size={14} />}
                       </button>
                     </th>
                   ))}
-                  {manyFolders && (
-                    <th scope="col" style={{ ...cell, width: 130, textAlign: "left", position: "sticky", top: 0, background: "var(--md-sys-color-surface-container-low)", fontWeight: 650 }}>
-                      {t("library:col_folder")}
-                    </th>
-                  )}
-                  <th scope="col" style={{ ...cell, width: 56, textAlign: "center", position: "sticky", top: 0, background: "var(--md-sys-color-surface-container-low)", fontWeight: 650 }}>
-                    {t("library:col_pdf")}
-                  </th>
                 </tr>
               </thead>
               <tbody>
@@ -279,7 +307,7 @@ export function LibraryView({ title, folder, folders, version, onOpen, onClose }
                     </td>
                     {manyFolders && (
                       <td className="qn-text" style={{ ...cell, overflowWrap: "anywhere" }}>
-                        {note.folder_id ? (folderName.get(note.folder_id) ?? "") : t("notes:no_folder")}
+                        {folderLabel(note.folder_id)}
                       </td>
                     )}
                     <td className="qn-text" style={{ ...cell, textAlign: "center" }}>

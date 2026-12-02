@@ -4,7 +4,7 @@ import { screen, within } from "shadow-dom-testing-library";
 import { App } from "../App";
 import { withSummary } from "./Workspace";
 import type { Api } from "../lib/api";
-import type { AskStatus, Folder, NoteSummary, SyncInfo } from "../lib/types";
+import type { AskEvent, AskStatus, Folder, NoteSummary, SyncEvent, SyncInfo } from "../lib/types";
 import { findDialog } from "../test/dialog";
 
 function fakeApi(overrides: Partial<Api>): Api {
@@ -281,6 +281,59 @@ describe("the library view in the workspace", () => {
 
     fireEvent.click(await screen.findByShadowText("Lixeira"));
     await waitFor(() => expect(screen.queryByShadowRole("button", { name: "Ver como biblioteca" })).toBeNull());
+  });
+
+  it("counts again the PDFs a sync brought, though no note changed", async () => {
+    const { api: base, libraryList } = library();
+    let emit: (e: SyncEvent) => void = () => undefined;
+    const api = fakeApi({
+      ...(base as unknown as Partial<Api>),
+      onSync: (cb: (e: SyncEvent) => void) => {
+        emit = cb;
+        return Promise.resolve(() => undefined);
+      },
+    } as Partial<Api>);
+    render(<App api={api} />);
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Ver como biblioteca" }));
+    expect(await screen.findByShadowRole("button", { name: "Artigo da subpasta" })).toBeTruthy();
+    await waitFor(() => expect(screen.queryByShadowLabelText("Lendo os artigos…")).toBeNull());
+    const before = libraryList.mock.calls.length;
+    act(() => emit({ kind: "changes", notes: [], tree: false, shares: false, errors: [], attachments: ["nc"] }));
+    await waitFor(() => expect(libraryList.mock.calls.length).toBeGreaterThan(before));
+  });
+
+  it("closes the table when Ask opens the note already selected", async () => {
+    const { api: base } = library();
+    let emit: (e: AskEvent) => void = () => undefined;
+    const api = fakeApi({
+      ...(base as unknown as Partial<Api>),
+      askStatus: () =>
+        Promise.resolve({
+          ...ready,
+          models: [{ id: "qwen3-4b", label: "Leve", note: "", bytes: 1, min_ram: 0, installed: true }],
+        } as AskStatus),
+      askPrepare: () => Promise.resolve(),
+      askConversations: () => Promise.resolve([]),
+      askConversation: () => Promise.resolve([]),
+      cloudStatus: () => Promise.resolve({ has_key: false, on: false, model: "m" }),
+      onAsk: (cb: (e: AskEvent) => void) => {
+        emit = cb;
+        return Promise.resolve(() => undefined);
+      },
+      askQuestion: () => Promise.resolve({ cited: [1], not_found: false, conversation: "c1", remembered: false }),
+    } as Partial<Api>);
+    render(<App api={api} />);
+    fireEvent.click(await screen.findByShadowText("Pauta"));
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Ver como biblioteca" }));
+    expect(await screen.findByShadowText(/^Biblioteca: /)).toBeTruthy();
+
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Pergunte às notas" }));
+    fireEvent.input(await screen.findByShadowLabelText("Sua pergunta"), { target: { value: "Quando?" } });
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Perguntar" }));
+    act(() => emit({ tipo: "fontes", fontes: [{ n: 1, note_id: "n1", title: "Pauta", seq: 0, text: "Consulta" }] }));
+    act(() => emit({ tipo: "texto", texto: "Em março [1]." }));
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Fonte 1: Pauta" }));
+    await waitFor(() => expect(screen.queryByShadowText(/^Biblioteca: /)).toBeNull());
   });
 });
 

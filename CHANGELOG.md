@@ -12,7 +12,7 @@ do README.
 ### Adicionado
 
 - Fase 9, item 4, primeira parte: a vista de biblioteca. Na lista de notas, o botão "Ver como biblioteca" troca o editor por uma tabela com os artigos do lugar escolhido (uma pasta com as pastas dentro dela, as notas sem pasta ou todas as notas): título, autores, ano, periódico, tipo de estudo e PDFs, mais a pasta quando os artigos estão em mais de uma. Não aparece na lixeira nem numa busca.
-- Ordenação por qualquer coluna (um segundo clique inverte; o padrão é o ano, do mais novo ao mais antigo). O que falta numa coluna fica por último nos dois sentidos, e o empate segue a ordem do título.
+- Ordenação por qualquer coluna, inclusive a pasta e a quantidade de PDFs (um segundo clique inverte; o padrão é o ano, do mais novo ao mais antigo). O que falta numa coluna fica por último nos dois sentidos, e o empate segue a ordem do título.
 - Filtros por palavras (todas precisam aparecer no título, nos autores, no periódico ou no DOI, sem diferença de acentos ou maiúsculas), por tipo de estudo (inclusive "sem tipo de estudo") e por intervalo de anos; um artigo sem ano fica de fora quando há limite de ano. A contagem diz quantos passam ("1 de 3 artigos").
 - Clicar no título abre a nota do artigo, mesmo quando ela está numa subpasta e não aparece na lista ao lado.
 - `qn_core::LibraryEntry` e `Workspace::library`: os artigos (notas de texto com ficha) de uma pasta e das pastas dentro dela, com a ficha e quantos PDFs cada um tem. A árvore de pastas é percorrida com proteção contra ciclos, a lixeira fica de fora, e uma pasta que não existe dá `not_found`.
@@ -24,6 +24,19 @@ do README.
 - Um artigo de uma subpasta, aberto pela tabela, não abria: o editor procurava a nota só na lista da pasta escolhida. Agora abre pelo próprio resumo da nota.
 - Editar uma nota que a lista ao lado não mostra (aberta pela tabela, ou deixada aberta ao trocar de pasta) a colocava nessa lista até a próxima leitura. Agora a lista só atualiza as notas que já mostra.
 - O erro de leitura de uma pasta continuava na tela enquanto a tabela de outra pasta carregava.
+- Com a nova ordenação pela pasta (pedida na revisão do CodeRabbit), trocar para um lugar com uma pasta só deixava a tabela ordenada por uma coluna que some. Agora ela volta ao padrão, o ano do mais novo ao mais antigo.
+
+### Corrigido (revisão do Kody no PR #44)
+
+- Uma leitura da tabela que terminasse depois de a tabela fechar ainda tentava atualizá-la. Agora fechar a tabela, ou trocar de lugar, anula a leitura em andamento.
+
+### Corrigido (revisão do CodeRabbit no PR #44)
+
+- Um DOI inválido entrava nas palavras do filtro, embora a ficha o trate como vazio. Agora fica de fora.
+- Um PDF que chegava por sincronização, sem outra mudança nas notas, ou que era adicionado a uma nota já existente, não atualizava a contagem de PDFs da tabela aberta. Agora a tabela lê de novo quando os anexos de uma nota mudam.
+- As colunas da pasta e dos PDFs não tinham ordenação. Agora têm: a pasta pelo nome (as notas sem pasta formam um grupo) e os PDFs pela quantidade, começando pela maior.
+- Abrir pelo assistente de perguntas a nota que já estava selecionada deixava a tabela na tela. O mesmo valia para as outras janelas que abrem uma nota. Agora todas fecham a tabela.
+- O README dizia que a coluna da pasta aparece sempre que a vista abrange as notas sem pasta ou todas as notas. Agora diz a regra certa: ela aparece só quando os artigos vêm de mais de uma pasta.
 
 ## [v0.9.11] - 2026-12-02
 

@@ -178,7 +178,10 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
   useEffect(() => {
     void loadNotes();
   }, [loadNotes]);
-  useEffect(() => setNotesVersion((v) => v + 1), [notes]);
+  // The library reads its rows again when the list changes, and when a
+  // note's files do (a PDF attached here or synced from elsewhere): the
+  // PDF column counts them.
+  useEffect(() => setNotesVersion((v) => v + 1), [notes, attached]);
   // A note opened from anywhere (made, shared, picked) is shown, not
   // hidden behind the table.
   useEffect(() => {
@@ -600,6 +603,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
           setReferences(null);
           go({ kind: "all" });
           setSelected(id);
+          setLibrary(false);
           if (others > 0) setNotice(t("references:left_notes_still", { count: others }));
         }}
       />
@@ -616,6 +620,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
           setAddingPdf(null);
           go(trashed ? { kind: "trash" } : { kind: "all" });
           setSelected(id);
+          setLibrary(false);
         }}
       />
       <SyncDialog
@@ -652,6 +657,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
           if (accepted) {
             go({ kind: "all" });
             setSelected(accepted);
+            setLibrary(false);
             void loadNotes();
           }
         }}
@@ -667,6 +673,9 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         onOpenNote={(id) => {
           go({ kind: "all" });
           setSelected(id);
+          // The note may be the one already selected, which the effect on
+          // `selected` would not see.
+          setLibrary(false);
         }}
       />
       <TranslateDialog
