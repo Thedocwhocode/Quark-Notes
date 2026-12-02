@@ -7,6 +7,13 @@ Este arquivo é o índice. O detalhe de cada correção, em linguagem simples e 
 motivo, fica na seção [Bugs e ajustes das versões](README.md#bugs-e-ajustes-das-versões)
 do README.
 
+## [v0.9.10] - 2026-12-02
+
+### Adicionado
+
+- Fase 14 no plano de maturidade (`docs/PLANO-DE-MATURIDADE.md`): defesa dos arquivos enviados a uma versão em nuvem. A regra central é que o servidor nunca interpreta o conteúdo de um arquivo (os anexos chegam cifrados ponta a ponta), a ser conferida por um teste no CI que ainda não existe; entram cotas por conta e limpeza de pedaços órfãos, fuzzing do leitor do protocolo, isolamento do contêiner com a saída de rede bloqueada e um papel mínimo no Postgres, testes de autorização com identificadores forjados, manifesto assinado com contador guardado em cada aparelho contra versões antigas e arquivos omitidos, limites contra extração por aparelho roubado, a inspeção no aparelho (leitura do PDF em processo separado e isolado, sem rede nem acesso aos arquivos da pessoa, cópia limpa, nome de arquivo limpo, antivírus local opcional), a caixa de areia caso a nuvem um dia processe arquivos, e detecção e resposta com backup imutável.
+- Só documentação: nenhum código do app mudou nesta versão.
+
 ## [v0.9.9] - 2026-12-02
 
 ### Adicionado

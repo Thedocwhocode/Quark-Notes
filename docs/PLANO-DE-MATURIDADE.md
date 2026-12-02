@@ -32,6 +32,7 @@ ser verificado.
 - [Fase 11 · Modelos, tipos de nota e agentes de IA](#fase-11--modelos-tipos-de-nota-e-agentes-de-ia)
 - [Fase 12 · Interface em Material 3 com o Material Web](#fase-12--interface-em-material-3-com-o-material-web)
 - [Fase 13 · Dia a dia: planejador, pomodoro, tarefas e ferramentas](#fase-13--dia-a-dia-planejador-pomodoro-tarefas-e-ferramentas)
+- [Fase 14 · Defesa dos arquivos enviados à nuvem](#fase-14--defesa-dos-arquivos-enviados-à-nuvem)
 - [Requisitos para rodar](#requisitos-para-rodar)
 - [Custo do Sync](#custo-do-sync)
 - [Riscos e decisões em aberto](#riscos-e-decisões-em-aberto)
@@ -71,6 +72,7 @@ segue o mesmo princípio: o áudio é transcrito no próprio aparelho.
 | 11 | Modelos de página, novos tipos de nota, IA na escrita, servidor MCP e CLI para agentes | fase 2; fase 4 para a IA na escrita | o mesmo da fase 4 para a IA |
 | 12 | Interface migrada do MUI para o Material Web, os componentes oficiais do Material 3 | nada | nenhum |
 | 13 | Dia a dia: planejador, tarefas, pomodoro, QR code e encurtador de link | nada para o núcleo; fase 0 para o encurtador; fase 4 para a ajuda opcional do modelo | nenhum |
+| 14 | Defesa dos arquivos enviados à nuvem: o servidor não interpreta, cotas, isolamento, inspeção no aparelho | fase 0 para o deploy; fase 10 para o manifesto e os envelopes híbridos | nenhum |
 
 As fases 0 a 3 são independentes e podem andar em paralelo. Cada uma entrega algo
 que funciona sozinho: se o trabalho parasse em qualquer fase, o produto já seria
@@ -79,6 +81,9 @@ abertura. A fase 10 vem depois da 9, porque cada fase anterior abre um caminho n
 por onde um dado pode sair do aparelho, e a auditoria precisa olhar todos eles juntos.
 A fase 13 traz o planejamento do dia para dentro do app; também fica fora do portão de
 abertura, e o encurtador de link espera a VPS da fase 0.
+A fase 14 prepara uma versão em nuvem: o que endurece o servidor (cotas, autorização,
+isolamento do processo) entra junto com o deploy no Dokploy, e o resto antes de
+qualquer versão em nuvem aberta ao público.
 
 ## Arquitetura da IA e da voz locais
 
@@ -901,6 +906,224 @@ dentro do produto; por isso o núcleo vem primeiro e cada aba é um PR.
   (o plugin de notificação do Tauri e uma biblioteca de QR em Rust); cada uma entra só
   com aprovação e licença conferida.
 
+## Fase 14 · Defesa dos arquivos enviados à nuvem
+
+**Objetivo:** numa versão em nuvem do Quark Notes (o Sync de hoje, numa VPS aberta ao
+público, ou um serviço hospedado no futuro), um arquivo enviado não consegue tomar o
+controle do servidor, alcançar um recurso restrito da plataforma, modificá-la, tirar
+dados de lá nem atacar outras pessoas por ela. Escrita em 02/12/2026, a pedido, antes
+de existir uma versão em nuvem para o público.
+
+> **Analogia.** O servidor é uma agência dos Correios que recebe caixas lacradas. Ela
+> não abre nenhuma: pesa, confere se o remetente ainda tem cota, guarda num cofre sem
+> porta para os escritórios e entrega só a quem tem o comprovante. Uma caixa com uma
+> armadilha dentro não machuca a agência, porque ninguém ali a abre. O perigo fica em
+> quem abre a caixa, na casa do destinatário; por isso a casa ganha uma sala de
+> inspeção, onde a caixa é aberta longe do resto.
+
+### A premissa que já protege, e o que ela custa
+
+As notas e os anexos chegam ao servidor cifrados ponta a ponta, com chaves que ele não
+tem. Por isso a defesa principal é uma regra: **o servidor nunca interpreta o conteúdo
+de um arquivo**. Não descompacta, não lê como PDF, não gera prévia, não procura vírus,
+não executa. Um arquivo malicioso só age onde é interpretado, e no servidor ninguém
+interpreta.
+
+Isso não quer dizer que ele só atinja quem o abre. Onde ele é aberto, no aparelho, um
+arquivo que tome o controle do aparelho age com as chaves e as permissões daquela
+conta, inclusive escrevendo em notas compartilhadas em que ela é editora. A cifra
+impede o servidor de ler o arquivo, não esse efeito; as cotas e o leitor de PDF
+isolado (itens 2 e 8) reduzem o risco, sem eliminá-lo.
+
+O preço é que o servidor também não consegue examinar o arquivo. A verificação contra
+malware, então, acontece onde o arquivo é decifrado: no aparelho de quem o recebe.
+
+### Onde um arquivo pode atacar
+
+| Alvo | Como o ataque viria | Defesa nesta fase |
+|---|---|---|
+| O processo do servidor | um quadro malformado que derruba o leitor do protocolo ou o faz reservar memória demais | itens 1, 3 e 4 |
+| O disco e o banco | pedaços enviados até encher o disco, ou pedaços órfãos que nunca saem | item 2 |
+| Recursos restritos | sair do servidor para o banco, os segredos, a rede interna ou o endereço de metadados da nuvem | item 4 |
+| A conta de outra pessoa | pedir, trocar ou apagar pedaços de outra conta forjando o identificador | item 5 |
+| A integridade dos arquivos | trocar, cortar ou reordenar pedaços, voltar um arquivo a uma versão antiga ou apagá-lo | item 6 |
+| Os dados guardados | copiar o banco ou baixar tudo com um aparelho roubado | itens 6 e 7 |
+| Quem recebe o arquivo | um PDF com armadilha, compartilhado por alguém ou por uma conta invadida | item 8 |
+| As notas de outras pessoas | um aparelho tomado por um arquivo escreve, com o papel de editor daquela conta, nas notas compartilhadas com ela | itens 5, 8 e 10 |
+
+### O que já existe (v0.9.9)
+
+- O servidor guarda e repassa envelopes lacrados; o anexo vai em pedaços de 1 MiB
+  cifrados com XChaCha20-Poly1305, e cada pedaço leva consigo o arquivo, a versão da
+  chave, a sua posição e quantos pedaços existem: um pedaço trocado de lugar, movido
+  para outro arquivo, um arquivo cortado ou completado com pedaços de outra cópia não
+  abre.
+- O protocolo tem tetos antes de ler: quadro de até 16 MiB, atualização de até 8 MiB,
+  blob pequeno de até 64 KiB, e uma conexão que erra cinco vezes é fechada.
+- Limites por endereço de IP para conexões, logins que falham, contas novas e
+  consultas de link, escritos no código e não em variável de ambiente.
+- No aparelho: o PDF entra até 100 MB, é reconhecido pelos bytes do começo e não pela
+  extensão, e é lido em Rust (`lopdf`) com teto de descompressão e com uma falha do
+  leitor contida (`catch_unwind`). O app não desenha PDFs; a janela roda com uma CSP
+  que proíbe `iframe`, `object` e scripts de fora.
+- A cópia das primeiras páginas mandada ao GROBID já sai sem scripts, ações de
+  abertura, formulários, anexos embutidos e metadados.
+
+### O que entra
+
+1. **A regra "o servidor não interpreta", escrita e conferida.**
+   - Nenhum código do servidor descompacta, analisa, converte ou mostra um pedaço; ele
+     só confere tamanho, dono e posição.
+   - Um teste no CI falha se o `qn-sync-server` passar a depender de um leitor de
+     formato de arquivo (PDF, imagem, ZIP, Office, descompressão), porque essa
+     dependência seria o primeiro passo para interpretar.
+   - Nenhum pedaço vira arquivo no disco com nome vindo do cliente: tudo fica no
+     Postgres (ou num object storage) sob identificadores conferidos em formato e
+     tamanho, o que fecha a porta para nomes com `../` ou caracteres de controle.
+   - Não existe rota HTTP que devolva um arquivo; os pedaços só saem pela conexão
+     autenticada do Sync. Se um dia existir download pelo navegador, ele sai de um
+     domínio separado, com `Content-Type: application/octet-stream`,
+     `Content-Disposition: attachment`, `X-Content-Type-Options: nosniff` e
+     `Content-Security-Policy: sandbox`, para que nada seja aberto como página.
+2. **Cotas por conta.** Hoje os limites são por IP; faltam limites por conta. Entram
+   teto de espaço guardado, de número de pedaços e de bytes enviados por dia, conferidos
+   antes de gravar; uma conta no limite recebe um erro claro, e a janela diz quanto
+   resta. Pedaços órfãos (de um envio interrompido ou de um anexo apagado) são limpos
+   depois de um prazo, e um alarme avisa quando o disco do servidor passa de um nível.
+   Isso também impede que o Sync vire hospedagem gratuita de arquivos de terceiros.
+3. **Leitor do protocolo à prova de entradas hostis.** Fuzzing do decodificador de
+   quadros e de cada mensagem, com o tamanho declarado conferido antes de qualquer
+   reserva de memória, tempo máximo por mensagem e o número de pedaços de um anexo
+   conferido contra o teto de 100 MB. A ferramenta (`cargo-fuzz`) é de
+   desenvolvimento, não vai no app, e entra só com aprovação.
+4. **Isolamento do processo no deploy**, junto com o Dokploy (fase 0):
+   - contêiner com usuário sem privilégio, sistema de arquivos só de leitura, imagem
+     sem shell, todas as *capabilities* retiradas, `no-new-privileges`, perfil
+     seccomp padrão e limites de memória, CPU e processos;
+   - saída de rede bloqueada, menos para o Postgres: um servidor invadido não abre
+     conexões para a internet, a rede interna nem o endereço de metadados da nuvem
+     (`169.254.169.254`), o que corta o ataque a outros serviços (SSRF) e a saída por
+     um canal novo. Não corta a saída pela conexão que os clientes já abriram com o
+     Sync: por ela, um processo invadido pode devolver o que o seu papel no Postgres
+     lê. O que ele lê é texto cifrado e metadados, e essa via é limitada pelos itens 6
+     (cifra e enchimento), 7 (limite de download) e 10 (alertas);
+   - Postgres só na rede interna, com um papel que enxerga apenas as tabelas do Sync:
+     sem superusuário, sem `CREATE EXTENSION`, sem `COPY ... PROGRAM` e sem ler
+     arquivos do servidor;
+   - segredos pelo OpenBao, nunca no repositório nem na imagem; métricas e saúde só na
+     rede interna, fora da porta pública.
+5. **Autorização em cada pedido.** Cada pedido de pedaço, de documento ou de envelope
+   confere se o aparelho tem acesso àquele item, e quem só lê não escreve nem apaga.
+   Testes tentam, com identificadores forjados, ler, trocar e apagar itens de outra
+   conta, e todos devem falhar.
+6. **Integridade e dados roubados.** A cifra dos pedaços já impede trocar, mover,
+   cortar ou adulterar um pedaço sem ser notado. Falta perceber um arquivo inteiro
+   trocado por uma versão antiga e válida, ou apagado. Um manifesto assinado sozinho
+   não basta: ele prova quem o assinou, não que é o mais recente, e o servidor pode
+   devolver um arquivo antigo junto com o manifesto antigo que o acompanhava, ou
+   omitir um arquivo e a sua linha. Por isso, junto com a auditoria da fase 10:
+   - o manifesto da conta lista cada item (nota e anexo) com a sua versão e o hash do
+     seu conteúdo cifrado, e leva um contador que só cresce, assinado com a chave da
+     época por um aparelho da conta;
+   - cada aparelho guarda, no cofre, o contador e o hash do último manifesto que
+     aceitou, e recusa um manifesto com contador menor, ou com o mesmo contador e
+     outro hash, avisando a pessoa em vez de sincronizar;
+   - o aparelho compara o que recebe com a lista do manifesto: um item listado que o
+     servidor não entrega, ou entrega numa versão anterior, é dado como retido e
+     avisado, nunca tomado como apagado;
+   - um aparelho novo recebe o contador atual de um aparelho já confiável no mesmo
+     passo em que recebe as chaves (fase 10), e não do servidor.
+
+   Quem rouba o banco leva só texto cifrado; para que esse roubo não seja aberto anos depois por um computador
+   quântico ("guardar agora, decifrar depois"), vale a migração dos envelopes para
+   X25519 com ML-KEM-1024 da fase 10, pela [declaração 1 do CIRG](https://cirg.org/statements/1/).
+   O que o banco ainda revela (tamanhos e horários) diminui com o último pedaço
+   completado até um tamanho padrão.
+7. **Extração por um aparelho roubado.** Limite de download por conta, aviso quando um
+   aparelho novo baixa tudo de uma vez, e revogação de aparelho que corta o acesso na
+   hora. Os registros do servidor nunca levam conteúdo, chave nem identificador
+   completo.
+8. **A sala de inspeção, no aparelho.**
+   - O PDF é lido num processo separado do app, com tempo e memória limitados, como
+     já acontece com o modelo local: uma falha no leitor derruba só esse processo.
+   - Esse processo é isolado em cada sistema: sem rede, sem acesso aos arquivos da
+     pessoa nem ao cofre, e recebendo só os bytes daquele PDF pelo canal com o app, de
+     que devolve só o texto e os campos pedidos. O mecanismo fica em aberto (no Linux,
+     namespaces, Landlock e seccomp; no macOS, a App Sandbox; no Windows, um
+     AppContainer ou um token restrito), mas o nível é esse.
+   - Enquanto um sistema não tiver esse isolamento, nele um PDF que veio de outra
+     pessoa não é lido pelo app: fica guardado e pode ser salvo com aviso, mas não tem
+     texto extraído, ficha nem resumo. Os PDFs que a própria pessoa anexou seguem como
+     hoje.
+   - "Salvar cópia" de um arquivo que veio de outra pessoa oferece, por padrão, a
+     cópia limpa (sem scripts, ações de abertura, formulários nem anexos embutidos),
+     com o arquivo original como opção avisada.
+   - O nome salvo é limpo: sem barras, sem nomes reservados do Windows, sem extensão
+     dupla (`artigo.pdf.exe`) e sem o caractere que inverte o sentido do texto e
+     disfarça a extensão.
+   - Arquivos compartilhados por outra pessoa mostram quem os mandou e nunca abrem
+     sozinhos.
+   - Verificação opcional com o antivírus que já está no computador (ClamAV pelo
+     `clamd` local, ou o Microsoft Defender no Windows) antes de salvar a cópia, com a
+     ligação escrita por nós, sem dependência nova. Pelo ClamAV, o arquivo não sai do
+     aparelho. Pelo Defender, pode sair: conforme o envio de amostras e a proteção na
+     nuvem estiverem ligados, o Defender manda o arquivo à Microsoft para análise.
+     Por isso o app lê essa configuração antes; se o Defender puder enviar amostras,
+     diz isso com essas palavras e só verifica com o sim da pessoa, a cada vez.
+9. **Se a nuvem um dia processar arquivos** (um GROBID hospedado, uma prévia, a IA na
+   nuvem): cada arquivo é lido numa caixa de areia descartável (gVisor ou uma microVM
+   Firecracker), sem rede, sem segredos, sem privilégio e com tempo máximo, uma caixa
+   por arquivo, destruída depois. O que sai dela é tratado como opinião, conferido
+   como já fazemos com o modelo e o GROBID. Essa caixa roda longe do Sync, e como o
+   arquivo deixaria de ser ponta a ponta, só vai com a permissão da pessoa a cada
+   arquivo, como a busca no Crossref.
+10. **Detecção e resposta.** Alertas para picos de login recusado, cotas estouradas e
+    conexões fechadas por erro; um registro de eventos de segurança sem conteúdo; um
+    roteiro de incidente escrito antes de precisar; e backup imutável, fora do
+    servidor, com restauração testada, para que nem um ataque que apague o banco leve
+    os dados.
+
+### Entregas, em PRs separados
+
+1. Cotas por conta e limpeza de pedaços órfãos, com testes.
+2. Testes de autorização com identificadores forjados e a trava no CI contra leitores
+   de formato no servidor.
+3. Fuzzing do leitor do protocolo (depois da aprovação do `cargo-fuzz`).
+4. Endurecimento do deploy (imagem, contêiner, rede e papel do Postgres), junto com o
+   Dokploy.
+5. A sala de inspeção no aparelho: leitura em processo separado e isolado, cópia limpa, nome
+   limpo e a marca de quem mandou.
+6. Antivírus local opcional.
+7. Alertas, roteiro de incidente e backup imutável.
+8. A caixa de areia da nuvem, só se a nuvem passar a processar arquivos.
+
+**Pronto quando:** uma bateria de arquivos e quadros hostis (bombas de descompressão,
+PDF com script e ações de abertura, arquivo poliglota, tamanho declarado gigante,
+identificadores forjados, envio além da cota) roda contra o servidor e o app, e o
+servidor continua de pé, não grava além da cota e nunca toca o conteúdo; o processo
+que lê PDFs, em cada sistema em que lê PDFs de outras pessoas, comprovadamente não
+abre conexão de rede nem lê um arquivo além do que recebeu; a inspeção
+do contêiner mostra usuário sem privilégio, disco só de leitura, nenhuma capability e
+nenhuma saída de rede além do Postgres; e a lista de verificação de upload de
+arquivos da OWASP está conferida item a item.
+
+**Custo estimado:** médio. A maior parte é teste e configuração; o trabalho grande é a
+leitura do PDF em processo separado, nos três sistemas operacionais.
+
+### Riscos
+
+- **O servidor não vê malware.** É a troca da cifra ponta a ponta: a nuvem não pode
+  barrar um arquivo infectado. A defesa fica no aparelho, e a tela diz isso com
+  palavras simples a quem recebe um arquivo compartilhado.
+- **Falso positivo do antivírus:** um artigo legítimo marcado como suspeito. A pessoa
+  vê o aviso e decide; o app não apaga nada sozinho.
+- **Caixa de areia em três sistemas:** isolar um processo é diferente no Linux, no
+  macOS e no Windows, e limites de tempo e memória não impedem um leitor tomado de agir
+  com as permissões da pessoa. Por isso o isolamento entra sistema por sistema, e até
+  ele chegar a um sistema, ali o app não lê PDFs que vieram de outras pessoas.
+- **Dependências novas:** `cargo-fuzz` e qualquer biblioteca de isolamento entram só
+  com aprovação e licença conferida.
+
 ## Requisitos para rodar
 
 O app se adapta à máquina, como um carro que liga o modo econômico sozinho: na
@@ -1036,6 +1259,7 @@ máquina do usuário.
 - Hetzner Cloud após o reajuste de 15/06/2026: trackvps.com e aihostinglab.com (checados
   contra a API da Hetzner em 05/11/2026).
 - Cloudflare R2: developers.cloudflare.com/r2/pricing.
+- OWASP File Upload Cheat Sheet: cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html.
 - Hostinger VPS: hostinger.com/pricing/vps-hosting.
 - Azure Artifact Signing e assinatura no Windows: learn.microsoft.com.
 - Fase 11: repositórios do Alexandrie, Trilium, AppFlowy e AFFiNE no GitHub (licenças
