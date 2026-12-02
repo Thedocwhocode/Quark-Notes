@@ -229,6 +229,14 @@ Um registro curto do que foi corrigido ou ajustado depois de cada versão, para
 quem precisa saber o que mudou sem ler os pull requests. Cada correção tem um
 teste que falha sem ela.
 
+### v0.9.4: menos ícones, escolhidos a dedo (fase 9, parte C)
+
+**Ajustes**
+
+- A escolha de ícone das pastas agora mostra uma lista curta, escolhida a dedo e agrupada por tema (pastas e arquivos, marcações, pessoas, saúde, estudo, trabalho, tecnologia, arte, casa e viagem, natureza), em vez dos quatro conjuntos inteiros. São 664 ícones no lugar de cerca de 10 mil, e os desenhos dos ícones que o app carrega caem de cerca de 5,5 MB para 0,6 MB.
+- Uma pasta que usava um ícone que saiu da lista não fica sem nada: mostra o ícone de pasta de sempre, com a cor que você escolheu.
+- Um teste confere que cada nome da lista existe de fato no conjunto, para um erro de digitação não virar um ícone em branco.
+
 ### v0.9.3: PDF dos artigos no cofre (fase 9, parte D)
 
 **Ajustes**

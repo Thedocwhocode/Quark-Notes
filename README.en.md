@@ -231,6 +231,14 @@ A short record of what was fixed or adjusted after each version, for
 anyone who needs to know what changed without reading the pull requests. Every fix has a
 test that fails without it.
 
+### v0.9.4: fewer icons, picked by hand (phase 9, part C)
+
+**Adjustments**
+
+- The folder icon picker now shows a short, hand-picked list grouped by theme (folders and files, marks, people, health, study, work, tech, art, home and travel, nature), instead of the four whole sets. That's 664 icons instead of about 10 thousand, and the icon drawings the app carries drop from about 5.5 MB to 0.6 MB.
+- A folder that used an icon that left the list isn't left blank: it shows the usual folder icon, in the color you chose.
+- A test checks that every name on the list really exists in its set, so a typo can't turn into a blank icon.
+
 ### v0.9.3: article PDFs in the vault (phase 9, part D)
 
 **Adjustments**

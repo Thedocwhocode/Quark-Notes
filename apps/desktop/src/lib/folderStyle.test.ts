@@ -83,10 +83,11 @@ describe("folder icon catalogs", () => {
   it("carries the four sets, each sorted, named as the vault takes them and made of plain shapes only", async () => {
     const sets: IconCatalog[] = await all();
     const counts = Object.fromEntries(sets.map((c) => [c.set, c.icons.length]));
-    expect(counts.tabler).toBeGreaterThan(4000);
-    expect(counts.phosphor).toBeGreaterThan(1000);
-    expect(counts.lucide).toBeGreaterThan(1500);
-    expect(counts.health).toBeGreaterThan(500);
+    // The short list chosen in scripts/folder-icons-list.mjs, never whole sets.
+    for (const set of ["tabler", "phosphor", "lucide", "health"]) {
+      expect(counts[set], set).toBeGreaterThan(100);
+      expect(counts[set], set).toBeLessThanOrEqual(300);
+    }
     for (const c of sets) {
       expect(Object.keys(c.root).every((k) => ATTRS.has(k))).toBe(true);
       // The notice travels with the icons.
