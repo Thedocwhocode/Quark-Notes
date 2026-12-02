@@ -5,7 +5,7 @@ import { ApiContext } from "../lib/context";
 import type { Api } from "../lib/api";
 import type { Folder, LibraryRow, PdfHit, ReferenceView, StudyType } from "../lib/types";
 import { t } from "../i18n";
-import { LibraryView, authorsText, filterRows, fold, sortRows, type LibraryFilter } from "./LibraryView";
+import { LIBRARY_TITLE_MIN, LibraryView, authorsText, filterRows, fold, sortRows, type LibraryFilter } from "./LibraryView";
 
 function row(id: string, r: Partial<ReferenceView>, extra: { folder?: string | null; pdfs?: number } = {}): LibraryRow {
   return {
@@ -237,6 +237,41 @@ describe("library view", () => {
     fireEvent.click(screen.getByRole("button", { name: "Pasta" }));
     expect(header("Pasta").getAttribute("aria-sort")).toBe("ascending");
     expect(titles()).toEqual(["Dois", "Três", "Um"]);
+  });
+
+  it("keeps room for the title at the table's least width, with and without the folder column", async () => {
+    // jsdom lays nothing out, so the title's width is worked out from the
+    // headers: the table's least width, less the fixed columns and the
+    // shares of the others.
+    const titleAtLeast = () => {
+      const table = screen.getByRole("table");
+      const least = parseFloat(table.style.minWidth);
+      expect(least).toBeGreaterThan(0);
+      let left = least;
+      for (const th of screen.getAllByRole("columnheader").slice(1)) {
+        const w = th.style.width;
+        left -= w.endsWith("%") ? (least * parseFloat(w)) / 100 : parseFloat(w);
+      }
+      expect(screen.getAllByRole("columnheader")[0].style.width).toBe("");
+      return left;
+    };
+    const one = view(vi.fn().mockResolvedValue(ROWS));
+    await waitFor(() => expect(titles()).toHaveLength(3));
+    expect(titleAtLeast()).toBeGreaterThanOrEqual(LIBRARY_TITLE_MIN);
+    one.unmount();
+    const rows = [row("a", { title: "Um" }, { folder: "f1" }), row("b", { title: "Dois" }, { folder: "f2" })];
+    view(vi.fn().mockResolvedValue(rows), { folder: null });
+    await waitFor(() => expect(titles()).toHaveLength(2));
+    expect(screen.getByRole("columnheader", { name: "Pasta" })).toBeTruthy();
+    expect(titleAtLeast()).toBeGreaterThanOrEqual(LIBRARY_TITLE_MIN);
+  });
+
+  it("lines the kind of study up with the fields beside it, with a label of its own", async () => {
+    const v = view(vi.fn().mockResolvedValue(ROWS));
+    await waitFor(() => expect(titles()).toHaveLength(3));
+    const select = v.container.querySelector("md-outlined-select") as HTMLElement & { label: string };
+    expect(select.classList.contains("qn-select-dense")).toBe(false);
+    expect(select.label).toBe("Tipo de estudo");
   });
 
   it("goes back to the newest first when the folder it was sorted by has no column", async () => {

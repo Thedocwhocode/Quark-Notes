@@ -575,6 +575,42 @@ mod tests {
         assert_eq!(ink_for("#000000"), "#ffffff");
     }
 
+    /// A cover page is 420 × 594 px (the window draws it at that size and
+    /// scales it down), and a title can take five lines or more. So no
+    /// template of the app holds the title in a band of fixed height, which
+    /// cuts it off, and none spends more than a third of the page before it,
+    /// which pushes what follows it off the page.
+    #[test]
+    fn a_long_title_has_room_on_every_template_of_the_app() {
+        const PAGE_PX: u32 = 594;
+        let attr = |line: &str, name: &str| {
+            let key = format!(" {name}:{{");
+            line.find(&key).map(|i| {
+                let rest = &line[i + key.len()..];
+                rest[..rest.find('}').unwrap()].to_owned()
+            })
+        };
+        let px = |v: &str| {
+            let first = v.split_whitespace().next().unwrap_or("0");
+            first.trim_end_matches("px").parse::<u32>().unwrap()
+        };
+        for (id, _, source) in BUILTIN {
+            let (before, _) = source.split_once("# .read {titulo}").unwrap();
+            let mut space = 0;
+            for line in before.lines().map(str::trim_start) {
+                if line.starts_with(".container") {
+                    if let Some(h) = attr(line, "height") {
+                        assert_eq!(h, "100%", "{id}: the title is in a band of fixed height");
+                    }
+                    space += attr(line, "padding").map(|p| px(&p)).unwrap_or(0);
+                } else if line.starts_with(".whitespace") {
+                    space += px(&attr(line, "height").unwrap());
+                }
+            }
+            assert!(space <= PAGE_PX / 3, "{id}: {space}px before the title");
+        }
+    }
+
     #[test]
     fn a_template_from_another_device_is_used_only_when_sane() {
         let ok = ManifestCover {

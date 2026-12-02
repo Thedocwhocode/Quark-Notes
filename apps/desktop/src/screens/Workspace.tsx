@@ -400,7 +400,9 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
       )}
       {n.kind === "doc" && (
         <ReferencePanel
-          key={n.id}
+          // Not the bare id: the editor below is keyed by it, and two
+          // siblings with one key make React keep old panels on screen.
+          key={`record:${n.id}`}
           noteId={n.id}
           version={(attached[n.id] ?? 0) + (remote[n.id] ?? 0)}
           readOnly={!!readOnly[n.id]}

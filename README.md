@@ -109,6 +109,10 @@ aviso lembra de escolher e baixar o modelo em Pergunte às notas.
 | **Diagrama no quadro.** Cole um fluxograma em Mermaid, ou peça um a partir de uma nota, e ele vira formas que você edita como as outras. | **O resultado.** O diagrama entra abaixo do que já estava desenhado, com a volta de "ajustar" contornando as caixas e cada rótulo ao lado da sua seta. |
 | ![Organizar o quadro com palavras](docs/screenshots/20-organizar-quadro.png) | ![Assistente de texto na nota](docs/screenshots/21-assistente.png) |
 | **Organizar.** Diga com suas palavras o que ligar, alinhar ou acrescentar; tudo entra de uma vez, e Ctrl+Z desfaz. | **Assistente.** Resumir, lista de tarefas ou escrever um trecho: o rascunho só entra onde você escolher. |
+| ![Biblioteca de artigos de uma pasta](docs/screenshots/22-biblioteca.png) | ![Ficha do artigo aberta ao lado do texto](docs/screenshots/23-ficha-do-artigo.png) |
+| **Biblioteca.** Os artigos da pasta numa tabela, com filtro por texto, tipo de estudo e ano, e o PDF marcado em cada linha. | **Ficha do artigo.** Título, autores, revista, ano, DOI e tipo de estudo, preenchidos pelo PDF ou pela internet, com a sua permissão. |
+| ![Galeria de capas da nota](docs/screenshots/24-galeria-de-capas.png) | ![Editor de modelo de capa com prévia](docs/screenshots/25-editor-de-modelo.png) |
+| **Capas.** Cada modelo já aparece desenhado com os dados da própria nota; a capa escolhida vai para a miniatura da lista. | **Seu modelo.** Escreva a capa em Quarkdown e veja a prévia ao vivo, com os dados desta nota. |
 
 ## Funcionalidades
 
@@ -228,6 +232,20 @@ Ficaram para uma próxima versão, de propósito:
 Um registro curto do que foi corrigido ou ajustado depois de cada versão, para
 quem precisa saber o que mudou sem ler os pull requests. Cada correção tem um
 teste que falha sem ela.
+
+### v0.9.16: capturas da fase 9
+
+**Ajustes**
+
+- Quatro capturas novas em "O app funcionando", feitas no app real com o cofre de demonstração: a biblioteca de uma pasta, a ficha do artigo, a galeria de capas e o editor de modelo. Elas fecham a fase 9 do plano. O cofre de demonstração ganhou uma pasta Cardiologia com seis artigos inventados, um de cada tipo de estudo, dois com PDF, além de ícones e cores nas pastas e uma capa colorida na nota de aula.
+- Na biblioteca, a coluna do título agora fica com o espaço que sobra, e as outras colunas com uma fração da largura. Antes, numa janela estreita, o título ficava espremido em poucas letras por linha. A tabela tem uma largura mínima e rola para o lado quando a janela é menor que ela.
+- O filtro "Tipo de estudo" da biblioteca ficou da mesma altura dos campos ao lado, com o nome em cima, como os outros.
+- Na galeria de capas, o modelo escolhido é marcado com a cor de seleção do app, a mesma da nota aberta na lista. Antes era um azul que não combinava com o tema.
+
+**Corrigido (revisão local antes do PR)**
+
+- Os modelos "Científica com faixa" e "Nota colorida" cortavam um título comprido: na primeira, a faixa colorida tinha altura fixa e o título saía por baixo dela; na segunda, o espaço acima do título empurrava o fim dele para fora da página. Agora a faixa cresce com o título, e o espaço acima dele é menor.
+- Ao trocar de um artigo para outro, a ficha do artigo se repetia: a cada troca aparecia mais uma linha "Ficha do artigo" acima do texto. O erro vinha da v0.9.7 e só aparecia depois de abrir várias notas seguidas.
 
 ### v0.9.15: capas de nota em Quarkdown (fase 9, item 6, primeira parte)
 

@@ -112,6 +112,9 @@ describe("cover dialog", () => {
     const { onChanged } = show(a);
     await waitFor(() => expect(a.coverPreview).toHaveBeenCalledTimes(templates.length));
     expect((await option("default")).getAttribute("aria-checked")).toBe("true");
+    // The chosen one wears the app's selected look, the others none.
+    expect((await option("default")).style.background).toBe("var(--qn-selected)");
+    expect((await option("nota")).style.background).not.toBe("var(--qn-selected)");
     expect(screen.getByShadowRole("img", { name: t("cover:builtin_nota") })).toBeTruthy();
     fireEvent.click(await option("nota"));
     await waitFor(() => expect(a.noteCoverSet).toHaveBeenCalledWith("n1", { choice: "template", template: "nota" }));

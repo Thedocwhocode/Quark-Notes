@@ -48,6 +48,12 @@ function year(s: string): number | null {
 /** The pause after the last key before the PDFs are searched, in ms. */
 export const PDF_SEARCH_DELAY = 250;
 
+/** The table's least width, in px, without and with the folder column: the
+ *  title keeps at least {@link LIBRARY_TITLE_MIN} of it. */
+export const LIBRARY_MIN_WIDTH = 680;
+export const LIBRARY_MIN_WIDTH_FOLDERS = 760;
+export const LIBRARY_TITLE_MIN = 200;
+
 /**
  * The rows that pass the filter, in the order they came. `inPdfs` holds
  * the notes whose PDFs hold the words typed: those pass the words too,
@@ -246,15 +252,19 @@ export function LibraryView({ title, folder, folders, version, onOpen, onClose }
     // studyLabel and folderLabel follow the language, as `locale` does.
   }, [rows, filter, byWords, byMeaning, order.key, order.dir, locale, folderName]);
 
-  const columns: { key: LibraryKey; label: string; width?: number; center?: boolean }[] = [
+  // The other words columns take shares of the table and the numbers a fixed
+  // width; the title has what is left. Below its least width the table
+  // scrolls sideways instead of squeezing the title into a letter a line.
+  const columns: { key: LibraryKey; label: string; width?: number | string; center?: boolean }[] = [
     { key: "title", label: t("library:col_title") },
-    { key: "authors", label: t("library:col_authors"), width: 160 },
-    { key: "year", label: t("library:col_year"), width: 72 },
-    { key: "journal", label: t("library:col_journal"), width: 160 },
-    { key: "study", label: t("library:col_study"), width: 150 },
-    ...(manyFolders ? [{ key: "folder" as const, label: t("library:col_folder"), width: 130 }] : []),
-    { key: "pdfs", label: t("library:col_pdf"), width: 64, center: true },
+    { key: "authors", label: t("library:col_authors"), width: manyFolders ? "15%" : "18%" },
+    { key: "year", label: t("library:col_year"), width: 64 },
+    { key: "journal", label: t("library:col_journal"), width: manyFolders ? "15%" : "18%" },
+    { key: "study", label: t("library:col_study"), width: manyFolders ? "14%" : "16%" },
+    ...(manyFolders ? [{ key: "folder" as const, label: t("library:col_folder"), width: "13%" }] : []),
+    { key: "pdfs", label: t("library:col_pdf"), width: 56, center: true },
   ];
+  const tableMinWidth = manyFolders ? LIBRARY_MIN_WIDTH_FOLDERS : LIBRARY_MIN_WIDTH;
   // Numbers start with the largest (newest year, most PDFs); words with A.
   const by = (key: LibraryKey) =>
     setSort(order.key === key ? { key, dir: order.dir === 1 ? -1 : 1 } : { key, dir: key === "year" || key === "pdfs" ? -1 : 1 });
@@ -281,8 +291,7 @@ export function LibraryView({ title, folder, folders, version, onOpen, onClose }
           style={{ flex: "1 1 220px", minWidth: 180 }}
         />
         <Select<StudyFilter>
-          dense
-          aria-label={t("library:col_study")}
+          label={t("library:col_study")}
           value={filter.study}
           onChange={(study) => setFilter((f) => ({ ...f, study }))}
           options={[
@@ -315,7 +324,7 @@ export function LibraryView({ title, folder, folders, version, onOpen, onClose }
             {meaningOnly ? ` · ${t("library:meaning_only")}` : ""}
           </p>
           <div style={{ flex: 1, overflow: "auto", padding: "0 16px 16px" }}>
-            <table style={{ width: "100%", borderCollapse: "collapse", tableLayout: "fixed" }}>
+            <table style={{ width: "100%", minWidth: tableMinWidth, borderCollapse: "collapse", tableLayout: "fixed" }}>
               <thead>
                 <tr>
                   {columns.map((c) => (

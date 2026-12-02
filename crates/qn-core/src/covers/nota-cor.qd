@@ -1,5 +1,5 @@
 .container fullwidth:{true} height:{100%} padding:{48px 40px} background:{.read {cor}} foreground:{.read {tinta}}
-    .whitespace height:{200px}
+    .whitespace height:{120px}
 
     # .read {titulo}
 

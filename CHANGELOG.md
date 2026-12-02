@@ -7,6 +7,24 @@ Este arquivo é o índice. O detalhe de cada correção, em linguagem simples e 
 motivo, fica na seção [Bugs e ajustes das versões](README.md#bugs-e-ajustes-das-versões)
 do README.
 
+## [v0.9.16] - 2026-12-02
+
+### Adicionado
+
+- Capturas da fase 9 nos quatro READMEs, em "O app funcionando": `22-biblioteca.png`, `23-ficha-do-artigo.png`, `24-galeria-de-capas.png` e `25-editor-de-modelo.png`, feitas no app real com o cofre de demonstração.
+- O cofre de demonstração (`examples/demo_vault.rs`) ganhou os dados da fase 9: ícones e cores nas pastas, uma pasta Cardiologia com seis artigos inventados em CSL-JSON (um de cada tipo de estudo, sem DOI real), dois PDFs gerados na hora e anexados, a capa `nota-cor` na nota de aula e um modelo de capa próprio ("Pôster").
+
+### Mudado
+
+- Biblioteca: o título não tem mais largura fixa e fica com o espaço que sobra; autores, periódico, tipo de estudo e pasta têm uma fração da largura. A tabela tem largura mínima (680 px, ou 760 px com a coluna da pasta) e rola para o lado abaixo disso, sempre com pelo menos 200 px para o título.
+- Biblioteca: o filtro "Tipo de estudo" deixou de ser o seletor compacto e usa o rótulo flutuante, da mesma altura que os campos de texto e de ano ao lado.
+- Galeria de capas: o modelo escolhido usa `--qn-selected` e `--qn-on-selected`, as cores de seleção do app, em vez de `secondary-container`, que no tema era um azul fora da paleta.
+
+### Corrigido (revisão local antes do PR)
+
+- `cientifica-faixa.qd` e `nota-cor.qd` cortavam um título comprido: o primeiro prendia o título numa faixa de altura fixa (45% da página), e o segundo gastava 248 px, mais de um terço da página, antes dele. A faixa agora cresce com o título, e o espaço antes dele caiu para 160 e 168 px. O teste novo `a_long_title_has_room_on_every_template_of_the_app` confere, em cada modelo embutido, que nenhum container acima do título tem altura fixa e que o espaço acima dele não passa de um terço da página.
+- A ficha do artigo se repetia a cada troca de nota: o painel e o editor, irmãos no mesmo pai, tinham a mesma `key` (o id da nota), e o React guardava os painéis antigos. O painel agora usa `record:<id>`. O erro vinha da v0.9.7; o teste novo troca de nota quatro vezes e espera uma ficha só.
+
 ## [v0.9.15] - 2026-12-02
 
 ### Adicionado

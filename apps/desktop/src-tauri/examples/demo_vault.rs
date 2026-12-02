@@ -9,8 +9,12 @@
 //! It makes four vaults under the given folder, all with the password
 //! `quark-demo-2026` and synced through `ws://127.0.0.1:8787/v1/sync`:
 //!
-//! - `ana`: folders, a rich Quarkdown note, a whiteboard, a pinned list,
-//!   and a meeting note shared with Bia (reader) and Caio (editor).
+//! - `ana`: folders with icons and colors, a rich Quarkdown note, a
+//!   whiteboard, a pinned list, a meeting note shared with Bia (reader) and
+//!   Caio (editor), and a "Cardiologia" folder of imported articles (each
+//!   with its kind of study, two with a PDF) for the library view and the
+//!   covers; the lesson note has a cover chosen, and one template of her
+//!   own sits beside the app's.
 //! - `ana-laptop`: a second device of Ana's account (for the device list).
 //! - `bia`: her own notes and Ana's invite, still unanswered.
 //! - `caio`: accepted Ana's invite.
@@ -92,6 +96,107 @@ const MEETING: &str = r#"# Ata da reunião de produto
 
 const GROCERIES: &str = "# Lista de compras\n\n- [ ] café\n- [ ] pão\n- [x] frutas\n- [ ] queijo\n";
 
+// The "Cardiologia" articles, as CSL-JSON with the kind of study the app
+// keeps. Made up for the screenshots: no such papers exist, and the DOIs
+// use the prefix kept for examples.
+const ARTICLES: &str = r#"[
+  {"id": "silva2024", "type": "article-journal",
+   "title": "Metformina e mortalidade cardiovascular em idosos com diabetes tipo 2: ensaio clínico randomizado",
+   "author": [{"family": "Silva", "given": "Ana"}, {"family": "Costa", "given": "Bruno"}, {"family": "Moura", "given": "Clara"}],
+   "container-title": "Revista Brasileira de Cardiologia Clínica",
+   "issued": {"date-parts": [[2024]]}, "DOI": "10.5555/demo.2024.017",
+   "quark-study-type": "intervention"},
+  {"id": "oliveira2023", "type": "article-journal",
+   "title": "Insuficiência cardíaca com fração de ejeção preservada: revisão sistemática e metanálise",
+   "author": [{"family": "Oliveira", "given": "Marina"}, {"family": "Santos", "given": "Rafael"}],
+   "container-title": "Arquivos de Medicina Cardiovascular",
+   "issued": {"date-parts": [[2023]]}, "DOI": "10.5555/demo.2023.204",
+   "quark-study-type": "systematic-review"},
+  {"id": "pereira2022", "type": "article-journal",
+   "title": "Hipertensão resistente na atenção primária: coorte de dez anos",
+   "author": [{"family": "Pereira", "given": "João"}, {"family": "Almeida", "given": "Carla"}],
+   "container-title": "Revista de Atenção Primária",
+   "issued": {"date-parts": [[2022]]},
+   "quark-study-type": "observational"},
+  {"id": "rocha2025", "type": "article-journal",
+   "title": "Acurácia do NT-proBNP no diagnóstico de insuficiência cardíaca na emergência",
+   "author": [{"family": "Rocha", "given": "Fernanda"}, {"family": "Mendes", "given": "Lucas"}],
+   "container-title": "Emergência e Diagnóstico",
+   "issued": {"date-parts": [[2025]]}, "DOI": "10.5555/demo.2025.031",
+   "quark-study-type": "diagnostic"},
+  {"id": "nunes2021", "type": "article-journal",
+   "title": "A vida com fibrilação atrial em anticoagulação: estudo qualitativo",
+   "author": [{"family": "Nunes", "given": "Tatiana"}],
+   "container-title": "Revista de Enfermagem Cardiovascular",
+   "issued": {"date-parts": [[2021]]},
+   "quark-study-type": "qualitative"},
+  {"id": "araujo2020", "type": "article-journal",
+   "title": "Reabilitação cardíaca depois do infarto: revisão de escopo",
+   "author": [{"family": "Araújo", "given": "Diego"}, {"family": "Freitas", "given": "Gabriela"}],
+   "container-title": "Cadernos de Reabilitação",
+   "issued": {"date-parts": [[2020]]},
+   "quark-study-type": "scoping-review"}
+]"#;
+
+// A template of Ana's own, for the cover gallery.
+const POSTER: &str = "# .read {titulo}\n\n.read {autores}\n\n.read {revista}, .read {ano}\n";
+
+/// A small PDF with one page per item of `pages`, each a few lines of text.
+fn pdf(pages: &[&[&str]]) -> Vec<u8> {
+    use lopdf::content::{Content, Operation};
+    use lopdf::{Document, Object, Stream, dictionary};
+    let mut doc = Document::with_version("1.5");
+    let pages_id = doc.new_object_id();
+    let font = doc.add_object(dictionary! {
+        "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica",
+        "Encoding" => "WinAnsiEncoding",
+    });
+    let resources = doc.add_object(dictionary! { "Font" => dictionary! { "F1" => font } });
+    let mut kids: Vec<Object> = Vec::new();
+    for lines in pages {
+        let mut ops = vec![
+            Operation::new("BT", vec![]),
+            Operation::new("Tf", vec!["F1".into(), 12.into()]),
+            Operation::new("TL", vec![18.into()]),
+            Operation::new("Td", vec![72.into(), 760.into()]),
+        ];
+        for line in lines.iter() {
+            // WinAnsi: Latin-1 covers the accents used here; anything past
+            // it would come out garbled, so it stops the demo instead.
+            let bytes: Vec<u8> = line
+                .chars()
+                .map(|c| u8::try_from(u32::from(c)).expect("Latin-1 text only"))
+                .collect();
+            ops.push(Operation::new(
+                "Tj",
+                vec![Object::String(bytes, lopdf::StringFormat::Literal)],
+            ));
+            ops.push(Operation::new("T*", vec![]));
+        }
+        ops.push(Operation::new("ET", vec![]));
+        let content = doc.add_object(Stream::new(
+            dictionary! {},
+            Content { operations: ops }.encode().unwrap(),
+        ));
+        let page = doc.add_object(dictionary! {
+            "Type" => "Page", "Parent" => pages_id, "Contents" => content,
+            "Resources" => resources,
+            "MediaBox" => vec![0.into(), 0.into(), 595.into(), 842.into()],
+        });
+        kids.push(page.into());
+    }
+    let count = kids.len() as i64;
+    doc.objects.insert(
+        pages_id,
+        Object::Dictionary(dictionary! { "Type" => "Pages", "Kids" => kids, "Count" => count }),
+    );
+    let catalog = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
+    doc.trailer.set("Root", catalog);
+    let mut out = Vec::new();
+    doc.save_to(&mut out).unwrap();
+    out
+}
+
 fn backend(dir: std::path::PathBuf) -> Arc<Backend> {
     Arc::new(Backend::new(
         dir,
@@ -164,6 +269,57 @@ fn whiteboard() -> Vec<(String, String)> {
     ]
 }
 
+/// Phase 9: folder icons and colors, the articles of "Cardiologia" with
+/// their PDFs, a cover chosen for the lesson and a template of Ana's own.
+fn phase_9(ana: &Backend, research: &str, classes: &str, personal: &str, lesson: &str) {
+    ana.set_folder_style(research, Some("lucide:microscope"), Some("blue"))
+        .unwrap();
+    ana.set_folder_style(classes, Some("lucide:book-open"), Some("green"))
+        .unwrap();
+    ana.set_folder_style(personal, Some("lucide:heart"), Some("amber"))
+        .unwrap();
+    let cardio = ana.create_folder("Cardiologia", None).unwrap();
+    ana.set_folder_style(&cardio.id, Some("health:heart-organ"), Some("red"))
+        .unwrap();
+    let report = ana.import_references(Some(&cardio.id), ARTICLES).unwrap();
+    assert_eq!(report.added.len(), 6, "{report:?}");
+    let trial = &report.added[0].id;
+    ana.attach_pdf(
+        trial,
+        "Silva 2024 - metformina.pdf",
+        &pdf(&[
+            &[
+                "Metformina e mortalidade cardiovascular em idosos",
+                "com diabetes tipo 2: ensaio clínico randomizado",
+                "",
+                "Resumo. Objetivo: avaliar se a metformina reduz a",
+                "mortalidade cardiovascular em idosos. Métodos: 1.240",
+                "participantes sorteados para metformina ou placebo,",
+                "seguidos por quatro anos.",
+            ],
+            &[
+                "Resultados. A mortalidade cardiovascular foi menor no",
+                "grupo da metformina (razão de riscos 0,82).",
+                "Conclusão: o benefício foi maior acima dos 75 anos.",
+            ],
+        ]),
+    )
+    .unwrap();
+    ana.attach_pdf(
+        &report.added[1].id,
+        "Oliveira 2023 - ICFEp.pdf",
+        &pdf(&[&[
+            "Insuficiência cardíaca com fração de ejeção preservada",
+            "Revisão sistemática e metanálise de 38 ensaios.",
+        ]]),
+    )
+    .unwrap();
+    ana.note_cover_set(lesson, &qn_core::CoverChoice::Template("nota-cor".into()))
+        .unwrap();
+    ana.cover_save(None, "Pôster", qn_core::CoverKind::Scientific, POSTER)
+        .unwrap();
+}
+
 #[tokio::main]
 async fn main() {
     // The first argument is just where to write the demo vault; nothing here
@@ -183,8 +339,8 @@ async fn main() {
     let personal = ana.create_folder("Pessoal", None).unwrap();
     let n = ana.create_note(Some(&research.id), "doc").unwrap();
     ana.set_note_text(&n.id, RESEARCH).unwrap();
-    let n = ana.create_note(Some(&classes.id), "doc").unwrap();
-    ana.set_note_text(&n.id, LESSON).unwrap();
+    let lesson = ana.create_note(Some(&classes.id), "doc").unwrap();
+    ana.set_note_text(&lesson.id, LESSON).unwrap();
     let n = ana.create_note(Some(&personal.id), "doc").unwrap();
     ana.set_note_text(&n.id, GROCERIES).unwrap();
     ana.pin_note(&n.id, true).unwrap();
@@ -194,6 +350,7 @@ async fn main() {
     }
     let meeting = ana.create_note(None, "doc").unwrap();
     ana.set_note_text(&meeting.id, MEETING).unwrap();
+    phase_9(&ana, &research.id, &classes.id, &personal.id, &lesson.id);
     ana.sync_enable(SERVER).unwrap();
     until("ana online", || online(&ana)).await;
 

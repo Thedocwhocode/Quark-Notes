@@ -249,7 +249,9 @@ export function CoverDialog({
         borderRadius: 10,
         cursor: readOnly ? "default" : "pointer",
         outline: selected ? "2px solid var(--md-sys-color-primary)" : "1px solid var(--md-sys-color-outline-variant)",
-        background: selected ? "var(--md-sys-color-secondary-container)" : "transparent",
+        // The app's own selected look, as in the lists and the segments.
+        background: selected ? "var(--qn-selected)" : "transparent",
+        color: selected ? "var(--qn-on-selected)" : undefined,
       }}
     >
       {body}
