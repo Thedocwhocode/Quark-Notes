@@ -14,7 +14,7 @@ Everything is encrypted on the device. The server only carries sealed envelopes.
 
 [![ci](https://github.com/Thedocwhocode/Quark-Notes/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Thedocwhocode/Quark-Notes/actions/workflows/ci.yml)
 [![security](https://github.com/Thedocwhocode/Quark-Notes/actions/workflows/seguranca.yml/badge.svg?branch=main)](https://github.com/Thedocwhocode/Quark-Notes/actions/workflows/seguranca.yml)
-[![version](https://img.shields.io/badge/version-v0.9.17-3949ab?style=flat-square)](CHANGELOG.md)
+[![version](https://img.shields.io/badge/version-v0.9.17-3949ab?style=flat-square)](CHANGELOG.en.md)
 [![license](https://img.shields.io/badge/license-proprietary-555555?style=flat-square)](#licenses)
 [![engine](https://img.shields.io/badge/engine-GPL--3.0-2e7d32?style=flat-square)](engine/LICENSE)
 [![zero knowledge](https://img.shields.io/badge/zero-knowledge-c62828?style=flat-square&logo=letsencrypt&logoColor=white)](docs/SEGURANCA.en.md)
@@ -27,7 +27,7 @@ Everything is encrypted on the device. The server only carries sealed envelopes.
 [![SQLCipher](https://img.shields.io/badge/SQLCipher-003b57?style=flat-square&logo=sqlite&logoColor=white)](https://www.zetetic.net/sqlcipher/)
 [![WebAssembly](https://img.shields.io/badge/WebAssembly-654ff0?style=flat-square&logo=webassembly&logoColor=white)](https://webassembly.org)
 
-**[See the app](#write-documents-not-just-text) · [Get started](#start-in-four-commands) · [Security](docs/SEGURANCA.en.md) · [What's new](CHANGELOG.md) · [Contributing](#contributing)**
+**[See the app](#write-documents-not-just-text) · [Get started](#start-in-four-commands) · [Security](docs/SEGURANCA.en.md) · [What's new](CHANGELOG.en.md) · [Contributing](#contributing)**
 
 ![Editor with live preview](docs/screenshots/02-editor-e-previa.png)
 
@@ -205,7 +205,7 @@ phases, each delivering something that works on its own. The next ones bring an
 audit of the cryptography, AI models and agents, a day planner and, finally,
 tools for master's degrees, PhDs and papers: ABNT references, literature reviews
 and thesis assembly. What changes in each version is in the
-**[CHANGELOG](CHANGELOG.md)** (in Portuguese).
+**[CHANGELOG](CHANGELOG.en.md)**.
 
 ## Start in four commands
 
@@ -231,7 +231,7 @@ sync server and the local AI are in **[How to run](docs/COMO-RODAR.en.md)**.
 | Building, running, testing and the no-regression gate | [How to run](docs/COMO-RODAR.en.md) |
 | The comparison with 15 apps, with sources | [Comparison](docs/COMPARACAO.en.md) |
 | The AI, voice and canvas ideas under study | [Next steps](docs/PROXIMOS-PASSOS.en.md) |
-| What changed in each version, and why | [CHANGELOG](CHANGELOG.md) |
+| What changed in each version, and why | [CHANGELOG](CHANGELOG.en.md) |
 
 ## Contributing
 

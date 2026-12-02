@@ -25,9 +25,11 @@ que no pudimos confirmar.
 | Craft | P | ? | ? | S | N | N | N | S | ? |
 | Typst (web) | N | N | N | N | S | P (on-premises de pago) | P (compilador) | ? | ? |
 
-**Lo que muestra la tabla.** Solo Anytype y Logseq reúnen offline, E2EE que cubre el
-uso compartido y sync propio. Ninguno de los quince suma eso a un documento
-programable y a una pizarra nativa, y ahí es donde se posiciona Quark Notes. Otro
+**Lo que muestra la tabla.** Solo Anytype, Logseq y Joplin reúnen offline, E2EE que
+cubre el uso compartido y sync propio (en Logseq el uso compartido aún está en beta, y
+Joplin no tiene edición en tiempo real). Ninguno de los otros catorce suma eso a un
+documento programable y a una pizarra nativa, y ahí es donde se posiciona Quark Notes.
+Otro
 diferencial es la granularidad: Anytype comparte el espacio completo, mientras que
 aquí cada nota tiene su clave, sus miembros y sus roles.
 

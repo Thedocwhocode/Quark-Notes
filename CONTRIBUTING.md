@@ -127,7 +127,8 @@ inclua o arquivo no PR. Um modelo novo precisa da licença revisada na tabela
    linguagem simples", uma linha por correção, sem jargão; depois as seções
    técnicas (Adicionado, Mudado, Corrigido). O README é a vitrine do projeto:
    mude-o só quando uma funcionalidade nova merecer aparecer lá, e leve a
-   mudança às três traduções.
+   mudança às três traduções. A seção "Em linguagem simples" também vai para
+   `CHANGELOG.en.md`, `CHANGELOG.es.md` e `CHANGELOG.zh-CN.md`.
 4. Rode `./scripts/check.sh` até ficar verde.
 5. Abra o PR preenchendo o modelo. A CI (portão, Postgres, pgrust, TruffleHog,
    Semgrep e Trivy) precisa ficar verde.

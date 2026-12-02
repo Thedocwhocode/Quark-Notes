@@ -13,7 +13,7 @@ _本文译自 v0.9.17 版葡萄牙语 README。如有出入，以葡萄牙语版
 
 [![ci](https://github.com/Thedocwhocode/Quark-Notes/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Thedocwhocode/Quark-Notes/actions/workflows/ci.yml)
 [![安全](https://github.com/Thedocwhocode/Quark-Notes/actions/workflows/seguranca.yml/badge.svg?branch=main)](https://github.com/Thedocwhocode/Quark-Notes/actions/workflows/seguranca.yml)
-[![版本](https://img.shields.io/badge/%E7%89%88%E6%9C%AC-v0.9.17-3949ab?style=flat-square)](CHANGELOG.md)
+[![版本](https://img.shields.io/badge/%E7%89%88%E6%9C%AC-v0.9.17-3949ab?style=flat-square)](CHANGELOG.zh-CN.md)
 [![许可证](https://img.shields.io/badge/%E8%AE%B8%E5%8F%AF%E8%AF%81-%E4%B8%93%E6%9C%89-555555?style=flat-square)](#许可证)
 [![引擎](https://img.shields.io/badge/%E5%BC%95%E6%93%8E-GPL--3.0-2e7d32?style=flat-square)](engine/LICENSE)
 [![零知识](https://img.shields.io/badge/%E9%9B%B6%E7%9F%A5%E8%AF%86-c62828?style=flat-square&logo=letsencrypt&logoColor=white)](docs/SEGURANCA.zh-CN.md)
@@ -26,7 +26,7 @@ _本文译自 v0.9.17 版葡萄牙语 README。如有出入，以葡萄牙语版
 [![SQLCipher](https://img.shields.io/badge/SQLCipher-003b57?style=flat-square&logo=sqlite&logoColor=white)](https://www.zetetic.net/sqlcipher/)
 [![WebAssembly](https://img.shields.io/badge/WebAssembly-654ff0?style=flat-square&logo=webassembly&logoColor=white)](https://webassembly.org)
 
-**[看看应用](#写文档而不只是文字) · [马上开始](#四条命令即可开始) · [安全](docs/SEGURANCA.zh-CN.md) · [更新内容](CHANGELOG.md) · [参与贡献](#参与贡献)**
+**[看看应用](#写文档而不只是文字) · [马上开始](#四条命令即可开始) · [安全](docs/SEGURANCA.zh-CN.md) · [更新内容](CHANGELOG.zh-CN.md) · [参与贡献](#参与贡献)**
 
 ![带实时预览的编辑器](docs/screenshots/02-editor-e-previa.png)
 
@@ -178,7 +178,7 @@ _本文译自 v0.9.17 版葡萄牙语 README。如有出入，以葡萄牙语版
 
 ![成熟度计划各阶段](docs/diagrams/plano-maturidade.png)
 
-[成熟度计划](docs/PLANO-DE-MATURIDADE.md)（葡萄牙语）共十八个阶段，每个阶段都交付可独立使用的功能。接下来是密码学审计、AI 模型与智能体、每日规划器，最后是面向硕士、博士和论文写作的工具：ABNT 参考文献、文献综述和学位论文排版。每个版本的变化记录在 **[CHANGELOG](CHANGELOG.md)**（葡萄牙语）中。
+[成熟度计划](docs/PLANO-DE-MATURIDADE.md)（葡萄牙语）共十八个阶段，每个阶段都交付可独立使用的功能。接下来是密码学审计、AI 模型与智能体、每日规划器，最后是面向硕士、博士和论文写作的工具：ABNT 参考文献、文献综述和学位论文排版。每个版本的变化记录在 **[更新日志](CHANGELOG.zh-CN.md)** 中。
 
 ## 四条命令即可开始
 
@@ -202,7 +202,7 @@ pnpm --filter @quark/desktop tauri dev
 | 编译、运行、测试和防回归关卡 | [如何运行](docs/COMO-RODAR.zh-CN.md) |
 | 与 15 款应用的对比及来源 | [对比](docs/COMPARACAO.zh-CN.md) |
 | 正在研究的 AI、语音和画板设想 | [下一步](docs/PROXIMOS-PASSOS.zh-CN.md) |
-| 每个版本改了什么、为什么改 | [CHANGELOG](CHANGELOG.md) |
+| 每个版本改了什么、为什么改 | [更新日志](CHANGELOG.zh-CN.md) |
 
 ## 参与贡献
 

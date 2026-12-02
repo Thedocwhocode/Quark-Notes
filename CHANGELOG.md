@@ -1,5 +1,7 @@
 # Changelog
 
+**Português · [English](CHANGELOG.en.md) · [Español](CHANGELOG.es.md) · [简体中文](CHANGELOG.zh-CN.md)**
+
 Todas as mudanças relevantes do Quark Notes ficam registradas aqui, da mais nova
 para a mais antiga. O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/).
 
@@ -14,9 +16,9 @@ com os nomes dos arquivos e das funções. Cada correção tem um teste que falh
 #### Ajustes
 
 - O README virou a vitrine do projeto: abre com o que o Quark Notes faz e por que é diferente, mostra cada parte do app com as capturas (documentos e capas, quadro, IA local, biblioteca científica, compartilhamento, segurança e idiomas) e termina com quatro comandos para começar. Ficou com cerca de um quarto do tamanho.
-- As notas de cada versão, que se acumulavam no README, agora moram só aqui no CHANGELOG, na seção "Em linguagem simples" de cada versão. Nada se perdeu: o texto das versões v0.2 a v0.9.16 veio inteiro para cá.
+- As notas de cada versão, que se acumulavam no README, agora moram só aqui no CHANGELOG, na seção "Em linguagem simples" de cada versão. Nada se perdeu: o texto das versões v0.2 a v0.9.16 veio inteiro para cá, e as notas que já estavam traduzidas foram para `CHANGELOG.en.md`, `CHANGELOG.es.md` e `CHANGELOG.zh-CN.md`, que cada README traduzido agora indica.
 - As partes longas do README foram para páginas próprias, nos quatro idiomas: arquitetura, segurança, como rodar, comparação com outros apps e próximos passos.
-- A comparação com outros apps passa a dizer que a IA e a voz do Quark Notes já funcionam no aparelho; antes ainda dizia "planejado".
+- A comparação com outros apps passa a dizer que a IA e a voz do Quark Notes já funcionam no aparelho; antes ainda dizia "planejado". O resumo abaixo da tabela também foi corrigido: o Joplin, que já aparecia na tabela com compartilhamento cifrado, entra entre os apps que juntam offline, E2EE no compartilhamento e sync próprio.
 - O guia de contribuição, o modelo de pull request e o formulário de bug passam a pedir a entrada no CHANGELOG, não mais no README.
 - Só documentação: nenhum código do app mudou nesta versão.
 
@@ -25,8 +27,10 @@ com os nomes dos arquivos e das funções. Cada correção tem um teste que falh
 - `README.md`, `README.en.md`, `README.es.md` e `README.zh-CN.md` reescritos como página de apresentação, com o selo de versão apontando para o `CHANGELOG.md` (antes mostrava v0.3.0). As traduções passam a dizer que vêm do README em português na v0.9.17.
 - Seções movidas para `docs/` (cada uma em `.md`, `.en.md`, `.es.md` e `.zh-CN.md`): `ARQUITETURA` (arquitetura, sincronização e estrutura do repositório), `SEGURANCA` (modelo de segurança e verificação de segurança, com o teste de penetração), `COMO-RODAR`, `COMPARACAO` e `PROXIMOS-PASSOS`.
 - `CHANGELOG.md`: cada versão ganhou a seção "Em linguagem simples" com as notas que estavam no README; links internos que apontavam para seções do README passam a apontar para `README.md#contribuir` e `docs/SEGURANCA.md`.
-- `docs/COMPARACAO*.md`: as colunas IA e Voz da linha do Quark Notes passam de "planejado" para "S (no aparelho)".
-- `CONTRIBUTING.md`, `SECURITY.md`, `SUPPORT.md`, `.github/pull_request_template.md` e `.github/ISSUE_TEMPLATE/bug_report.yml`: referências às seções antigas do README trocadas pelo CHANGELOG e pelas páginas de `docs/`.
+- `docs/COMPARACAO*.md`: as colunas IA e Voz da linha do Quark Notes passam de "planejado" para "S (no aparelho)"; o parágrafo "O que a tabela mostra" passa a citar o Joplin e a dizer "os outros catorze".
+- `CHANGELOG.en.md`, `CHANGELOG.es.md` e `CHANGELOG.zh-CN.md` (novos): as notas por versão que já estavam traduzidas nos READMEs inglês, espanhol e chinês, com a entrada da v0.9.17 traduzida; links para seções que saíram dos READMEs passam a apontar para `docs/SEGURANCA.*.md` e para a seção de contribuição de cada README.
+- `.github/workflows/traducoes.yml`: o aviso de tradução atrasada passa a vigiar também o `CHANGELOG.md`.
+- `CONTRIBUTING.md` (o passo 3 pede também a tradução da seção "Em linguagem simples"), `SECURITY.md`, `SUPPORT.md`, `.github/pull_request_template.md` e `.github/ISSUE_TEMPLATE/bug_report.yml`: referências às seções antigas do README trocadas pelo CHANGELOG e pelas páginas de `docs/`.
 - Só documentação: nenhum código do app mudou nesta versão.
 
 ## [v0.9.16] - 2026-12-02

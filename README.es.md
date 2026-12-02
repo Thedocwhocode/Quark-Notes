@@ -14,7 +14,7 @@ computadora. Todo se cifra en el dispositivo. El servidor solo lleva sobres sell
 
 [![ci](https://github.com/Thedocwhocode/Quark-Notes/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Thedocwhocode/Quark-Notes/actions/workflows/ci.yml)
 [![seguridad](https://github.com/Thedocwhocode/Quark-Notes/actions/workflows/seguranca.yml/badge.svg?branch=main)](https://github.com/Thedocwhocode/Quark-Notes/actions/workflows/seguranca.yml)
-[![versión](https://img.shields.io/badge/versi%C3%B3n-v0.9.17-3949ab?style=flat-square)](CHANGELOG.md)
+[![versión](https://img.shields.io/badge/versi%C3%B3n-v0.9.17-3949ab?style=flat-square)](CHANGELOG.es.md)
 [![licencia](https://img.shields.io/badge/licencia-propietaria-555555?style=flat-square)](#licencias)
 [![motor](https://img.shields.io/badge/motor-GPL--3.0-2e7d32?style=flat-square)](engine/LICENSE)
 [![conocimiento cero](https://img.shields.io/badge/conocimiento-cero-c62828?style=flat-square&logo=letsencrypt&logoColor=white)](docs/SEGURANCA.es.md)
@@ -27,7 +27,7 @@ computadora. Todo se cifra en el dispositivo. El servidor solo lleva sobres sell
 [![SQLCipher](https://img.shields.io/badge/SQLCipher-003b57?style=flat-square&logo=sqlite&logoColor=white)](https://www.zetetic.net/sqlcipher/)
 [![WebAssembly](https://img.shields.io/badge/WebAssembly-654ff0?style=flat-square&logo=webassembly&logoColor=white)](https://webassembly.org)
 
-**[Mira la app](#escribe-documentos-no-solo-texto) · [Empieza ya](#empieza-con-cuatro-comandos) · [Seguridad](docs/SEGURANCA.es.md) · [Novedades](CHANGELOG.md) · [Contribuir](#contribuir)**
+**[Mira la app](#escribe-documentos-no-solo-texto) · [Empieza ya](#empieza-con-cuatro-comandos) · [Seguridad](docs/SEGURANCA.es.md) · [Novedades](CHANGELOG.es.md) · [Contribuir](#contribuir)**
 
 ![Editor con vista previa en vivo](docs/screenshots/02-editor-e-previa.png)
 
@@ -204,7 +204,7 @@ fases, cada una entregando algo que funciona por sí solo. Las próximas traen l
 auditoría de la criptografía, modelos y agentes de IA, un planificador del día y,
 por último, herramientas para maestría, doctorado y artículos: referencias en
 ABNT, revisión de literatura y armado de tesis. Lo que cambia en cada versión está
-en el **[CHANGELOG](CHANGELOG.md)** (en portugués).
+en el **[CHANGELOG](CHANGELOG.es.md)**.
 
 ## Empieza con cuatro comandos
 
@@ -230,7 +230,7 @@ servidor de sincronización y la IA local están en **[Cómo ejecutar](docs/COMO
 | Compilar, ejecutar, probar y la compuerta de no regresión | [Cómo ejecutar](docs/COMO-RODAR.es.md) |
 | La comparación con 15 apps, con fuentes | [Comparación](docs/COMPARACAO.es.md) |
 | Las ideas de IA, voz y pizarra en estudio | [Próximos pasos](docs/PROXIMOS-PASSOS.es.md) |
-| Lo que cambió en cada versión, con el motivo | [CHANGELOG](CHANGELOG.md) |
+| Lo que cambió en cada versión, con el motivo | [CHANGELOG](CHANGELOG.es.md) |
 
 ## Contribuir
 
