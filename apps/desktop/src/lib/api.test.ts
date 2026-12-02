@@ -41,13 +41,18 @@ describe("vaultLock", () => {
 
   it("counts the lock before the vault answers", async () => {
     let answer: () => void = () => {};
-    invoke.mockImplementation(() => new Promise<void>((r) => (answer = r)));
     const { api } = await import("./api");
     const { vaultLocks } = await import("./session");
     const before = vaultLocks.now();
+    // What the count was at the moment the call crossed into Rust.
+    let atInvoke = -1;
+    invoke.mockImplementation(() => {
+      atInvoke = vaultLocks.now();
+      return new Promise<void>((r) => (answer = r));
+    });
     const locking = api.vaultLock();
-    expect(vaultLocks.now()).toBe(before + 1);
     expect(invoke).toHaveBeenCalledWith("vault_lock");
+    expect(atInvoke).toBe(before + 1);
     answer();
     await locking;
   });
