@@ -23,13 +23,22 @@ const note = (id: string): NoteSummary => ({
 
 function show(mode: "import" | "export", extra: Partial<Api>) {
   const onImported = vi.fn();
+  const onOpenNote = vi.fn();
+  const onChanged = vi.fn();
   const api = extra as unknown as Api;
   const view = render(
     <ApiContext.Provider value={api}>
-      <ReferencesDialog mode={mode} folder={folder} onClose={() => {}} onImported={onImported} />
+      <ReferencesDialog
+        mode={mode}
+        folder={folder}
+        onClose={() => {}}
+        onImported={onImported}
+        onOpenNote={onOpenNote}
+        onChanged={onChanged}
+      />
     </ApiContext.Provider>,
   );
-  return { onImported, view };
+  return { onImported, onOpenNote, onChanged, view };
 }
 
 function pick(content: string | Uint8Array, size?: number) {
@@ -61,6 +70,28 @@ describe("references dialog", () => {
     pick("TY  - JOUR\nER  - \n");
     expect(await screen.findByShadowText(/Nada novo/)).toBeTruthy();
     expect(onImported).not.toHaveBeenCalled();
+  });
+
+  it("lists every note an import could not trash, each with a way to open it", async () => {
+    const notes = Array.from({ length: 7 }, (_, i) => ({ id: `n${i}`, title: i === 6 ? "" : "Mesmo título" }));
+    const importReferences = vi.fn().mockRejectedValue({
+      code: "import_left_notes",
+      params: { count: 7 },
+      cause: { code: "not_found", params: { detail: "pasta" } },
+      notes,
+    });
+    const { onOpenNote, onChanged } = show("import", { importReferences });
+    pick("@article{a, title={A}}");
+    expect(await screen.findByShadowText(/listadas abaixo/)).toBeTruthy();
+    // The folder's list is refreshed, as the notes are still there.
+    expect(onChanged).toHaveBeenCalled();
+    fireEvent.click(screen.getByShadowText(t("references:left_notes", { count: 7 })));
+    const open = screen.getAllByShadowRole("button", { name: /^Abrir “/ });
+    expect(open).toHaveLength(7);
+    // A note whose text was never written has no title yet.
+    expect(screen.getByShadowRole("button", { name: `Abrir “${t("notes:untitled")}”` })).toBeTruthy();
+    fireEvent.click(open[6]);
+    expect(onOpenNote).toHaveBeenCalledWith("n6");
   });
 
   it("shows the reason a file was refused", async () => {

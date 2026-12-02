@@ -19,5 +19,9 @@
   "close": "Close",
   "cancel": "Cancel",
   "saved": "Saved to {{path}}.",
-  "not_utf8": "The file is not in UTF-8. Export it again with the UTF-8 (Unicode) encoding."
+  "not_utf8": "The file is not in UTF-8. Export it again with the UTF-8 (Unicode) encoding.",
+  "left_notes_one": "See the note that was left",
+  "left_notes_other": "See the {{count}} notes that were left",
+  "open_note": "Open",
+  "open_note_label": "Open “{{title}}”"
 }

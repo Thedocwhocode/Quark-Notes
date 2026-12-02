@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use qn_core::{
-    CoreError, ImportError, ImportReport, KdfParams, LeftNote, MAX_IMPORT_BYTES, MAX_IMPORT_REFS,
+    CoreError, ImportError, ImportReport, KdfParams, MAX_IMPORT_BYTES, MAX_IMPORT_REFS,
     NoteContent, NoteKind, NoteSummary, TextEdit, WeakPassword, Workspace,
 };
 use qn_engine_client::{
@@ -14,7 +14,7 @@ use qn_engine_client::{
 };
 use serde::{Deserialize, Serialize};
 
-pub use crate::msg::Msg;
+pub use crate::msg::{Msg, NoteRef};
 
 pub type CmdResult<T> = Result<T, Msg>;
 
@@ -77,37 +77,13 @@ pub fn user_error(e: CoreError) -> Msg {
         CoreError::Import(e) => import_error(e),
         CoreError::ImportLeftNotes { cause, left } => Msg::new("import_left_notes")
             .number("count", left.len() as u64)
-            .with("notes", left_note_names(&left))
+            .about_notes(left.into_iter().map(|n| NoteRef {
+                id: n.id,
+                title: n.title,
+            }))
             .because(user_error(*cause)),
         other => Msg::internal(other),
     }
-}
-
-/// How many notes the message names, and how long a title it shows: an
-/// import of thousands must not turn the error into a wall of text.
-const LEFT_NOTES_NAMED: usize = 5;
-const LEFT_TITLE_CHARS: usize = 60;
-
-/// The notes an import left in the folder, by title so the person can
-/// find them; a note with no title goes by its id. The count says how
-/// many there are, so a list cut short ends with "…".
-fn left_note_names(left: &[LeftNote]) -> String {
-    let mut names: Vec<String> = left
-        .iter()
-        .take(LEFT_NOTES_NAMED)
-        .map(|n| match n.title.trim() {
-            "" => n.id.clone(),
-            t if t.chars().count() > LEFT_TITLE_CHARS => {
-                let cut: String = t.chars().take(LEFT_TITLE_CHARS).collect();
-                format!("“{}…”", cut.trim_end())
-            }
-            t => format!("“{t}”"),
-        })
-        .collect();
-    if left.len() > LEFT_NOTES_NAMED {
-        names.push("…".into());
-    }
-    names.join(", ")
 }
 
 fn import_error(e: ImportError) -> Msg {
@@ -609,26 +585,27 @@ mod tests {
         });
         assert_eq!(m.code, "import_left_notes");
         assert_eq!(m.number_param("count"), Some(2));
-        // The titles say which notes to look for; a note with no title
-        // goes by its id.
-        assert_eq!(m.param("notes"), Some("“Sono e exercício”, b"));
         assert_eq!(m.cause.as_deref().map(|c| c.code), Some("not_found"));
-        // Thousands of notes, or a very long title, do not make the
-        // message a wall of text.
+        // Every note goes to the window, with its id to open it and its
+        // title as it is (the window says "Sem título" for a blank one).
+        let ids: Vec<&str> = m.notes.iter().map(|n| n.id.as_str()).collect();
+        assert_eq!(ids, ["a", "b"]);
+        assert_eq!(m.notes[0].title, "Sono e exercício");
+        // However many there are: none is left out.
         let many = user_error(CoreError::ImportLeftNotes {
             cause: Box::new(CoreError::NotFound("pasta".into())),
             left: (0..2000)
                 .map(|i| LeftNote {
                     id: format!("n{i}"),
-                    title: "título ".repeat(30),
+                    title: "Mesmo título".into(),
                 })
                 .collect(),
         });
-        let notes = many.param("notes").unwrap();
-        assert_eq!(notes.matches('“').count(), 5);
-        assert!(notes.ends_with(", …"), "{notes}");
-        assert!(notes.chars().count() < 400, "{notes}");
+        assert_eq!(many.notes.len(), 2000);
+        assert_eq!(many.notes[1999].id, "n1999");
         assert_eq!(many.number_param("count"), Some(2000));
+        let json = serde_json::to_value(&many).unwrap();
+        assert_eq!(json["notes"][1999]["id"], "n1999");
     }
 
     #[test]

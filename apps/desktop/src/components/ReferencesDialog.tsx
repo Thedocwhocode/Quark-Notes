@@ -8,7 +8,7 @@ import { useEffect, useRef, useState } from "react";
 import { Alert, Button, Dialog, Segmented } from "../ui";
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
-import { useT } from "../i18n";
+import { isAppMessage, useT } from "../i18n";
 import type { Folder, ImportReport, ReferenceFormat } from "../lib/types";
 
 /** What the file picker offers; Rust tells the format from the text. */
@@ -34,6 +34,8 @@ export function ReferencesDialog({
   folder,
   onClose,
   onImported,
+  onOpenNote,
+  onChanged,
 }: {
   mode: "import" | "export";
   /** The folder; the dialog is open while it is set. */
@@ -41,6 +43,10 @@ export function ReferencesDialog({
   onClose: () => void;
   /** After an import that added notes, so the list can show them. */
   onImported: (report: ImportReport) => void;
+  /** Opens a note the dialog names (one an import could not trash). */
+  onOpenNote?: (id: string) => void;
+  /** After an import that failed but left notes in the folder. */
+  onChanged?: () => void;
 }) {
   const api = useApi();
   const { t } = useT();
@@ -48,6 +54,9 @@ export function ReferencesDialog({
   const file = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // The notes a failed import could not move to the trash: all of them,
+  // so the person can open and delete each one.
+  const [left, setLeft] = useState<{ id: string; title: string }[]>([]);
   const [report, setReport] = useState<ImportReport | null>(null);
   const [format, setFormat] = useState<ReferenceFormat>("bibtex");
   const [copied, setCopied] = useState(false);
@@ -61,6 +70,7 @@ export function ReferencesDialog({
     opening.current += 1;
     setBusy(false);
     setError(null);
+    setLeft([]);
     setReport(null);
     setCopied(false);
     setSaved(null);
@@ -71,6 +81,7 @@ export function ReferencesDialog({
     const mine = opening.current;
     setBusy(true);
     setError(null);
+    setLeft([]);
     setReport(null);
     try {
       // Too big a file is refused before it is read into memory at all.
@@ -92,7 +103,12 @@ export function ReferencesDialog({
       setReport(r);
       if (r.added.length > 0) onImported(r);
     } catch (e) {
-      if (mine === opening.current) setError(errorText(e));
+      const notes = isAppMessage(e) ? (e.notes ?? []) : [];
+      if (notes.length > 0) onChanged?.();
+      if (mine === opening.current) {
+        setError(errorText(e));
+        setLeft(notes);
+      }
     } finally {
       if (mine === opening.current) setBusy(false);
       if (file.current) file.current.value = "";
@@ -221,6 +237,30 @@ export function ReferencesDialog({
         </>
       )}
       {error && <Alert severity="error">{error}</Alert>}
+      {left.length > 0 && (
+        <details className="qn-left-notes">
+          <summary>{t("references:left_notes", { count: left.length })}</summary>
+          <ul>
+            {left.map((n) => {
+              const title = n.title.trim() || t("notes:untitled");
+              return (
+                <li key={n.id}>
+                  <span>{title}</span>
+                  {onOpenNote && (
+                    <Button
+                      variant="text"
+                      aria-label={t("references:open_note_label", { title })}
+                      onClick={() => onOpenNote(n.id)}
+                    >
+                      {t("references:open_note")}
+                    </Button>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </details>
+      )}
       <div role="status" aria-live="polite" className="qn-sr-only">
         {busy ? (mode === "import" ? t("references:importing") : t("references:exporting")) : ""}
       </div>

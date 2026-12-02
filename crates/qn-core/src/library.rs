@@ -125,10 +125,9 @@ impl Workspace {
             &fresh,
             |ws, r| ws.make_reference_note(folder_id, r),
             |ws, note| {
-                ws.trash_note(&note.id).map(|_| ()).map_err(|_| LeftNote {
-                    id: note.id.clone(),
-                    title: note.title.clone(),
-                })
+                ws.trash_note(&note.id)
+                    .map(|_| ())
+                    .map_err(|_| LeftNote::from(note))
             },
         )?;
         Ok(ImportReport {
@@ -215,27 +214,37 @@ impl Workspace {
         r: &Reference,
     ) -> Result<NoteSummary> {
         let note = self.create_note(folder_id, NoteKind::Doc)?;
-        let made = self
-            .doc(&note.id)
-            .and_then(|d| d.canvas_put(CSL_ELEMENT, &qn_cite::to_csl_item(r)))
-            .and_then(|update| self.store_change(&note.id, update))
-            .and_then(|_| self.set_note_text(&note.id, &reference_text(r)));
-        match made {
-            Ok(n) => Ok(n),
-            // A note without its record would look imported and export as
-            // nothing; it goes to the trash, where it can still be seen.
-            // When even that fails, the error says the note is still there.
-            Err(e) => match self.trash_note(&note.id) {
-                Ok(_) => Err(e),
-                Err(_) => Err(left_notes(
-                    e,
-                    vec![LeftNote {
-                        id: note.id.clone(),
-                        title: r.title.clone(),
-                    }],
-                )),
+        fill_or_trash(
+            self,
+            &note,
+            |ws, id| {
+                ws.doc(id)
+                    .and_then(|d| d.canvas_put(CSL_ELEMENT, &qn_cite::to_csl_item(r)))
+                    .and_then(|update| ws.store_change(id, update))
+                    .and_then(|_| ws.set_note_text(id, &reference_text(r)))
             },
-        }
+            |ws, id| ws.trash_note(id).map(|_| ()),
+        )
+    }
+}
+
+/// Fills a note just made; when that fails, the note goes to the trash,
+/// since a note without its record would look imported and export as
+/// nothing. When even that fails, the error names the note as it is in
+/// the folder now: with its own title, which may still be empty, as the
+/// text was never written.
+fn fill_or_trash(
+    ws: &mut Workspace,
+    note: &NoteSummary,
+    fill: impl FnOnce(&mut Workspace, &str) -> Result<NoteSummary>,
+    trash: impl FnOnce(&mut Workspace, &str) -> Result<()>,
+) -> Result<NoteSummary> {
+    match fill(ws, &note.id) {
+        Ok(n) => Ok(n),
+        Err(e) => match trash(ws, &note.id) {
+            Ok(()) => Err(e),
+            Err(_) => Err(left_notes(e, vec![LeftNote::from(note)])),
+        },
     }
 }
 
@@ -654,6 +663,41 @@ mod tests {
         for (_, r) in ws.references(None).unwrap() {
             assert!(!qn_cite::unreadable_key(&r.id), "{}", r.id);
         }
+    }
+
+    #[test]
+    fn a_note_whose_text_was_never_written_is_named_as_it_is_in_the_folder() {
+        let (_d, mut ws) = ws();
+        let note = ws.create_note(None, NoteKind::Doc).unwrap();
+        // The fill fails before the reference's text is written, and the
+        // trash fails too: the note stays, still without a title.
+        let made = fill_or_trash(
+            &mut ws,
+            &note,
+            |_, _| Err(crate::CoreError::Crdt("falhou".into())),
+            |_, _| Err(crate::CoreError::NotFound("lixeira".into())),
+        );
+        let stored = ws
+            .notes(None)
+            .unwrap()
+            .into_iter()
+            .find(|n| n.id == note.id)
+            .unwrap();
+        match made {
+            Err(crate::CoreError::ImportLeftNotes { cause, left }) => {
+                assert!(matches!(*cause, crate::CoreError::Crdt(_)));
+                assert_eq!(left, [LeftNote::from(&stored)]);
+            }
+            other => panic!("{other:?}"),
+        }
+        // When the trash works, only the fill's error comes back.
+        let made = fill_or_trash(
+            &mut ws,
+            &note,
+            |_, _| Err(crate::CoreError::Crdt("falhou".into())),
+            |_, _| Ok(()),
+        );
+        assert!(matches!(made, Err(crate::CoreError::Crdt(_))));
     }
 
     #[test]

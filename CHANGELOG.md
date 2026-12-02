@@ -33,7 +33,7 @@ do README.
 - `backend::windows_device`: COM e LPT com 0 ou com ¹ ² ³, e CONIN$ e CONOUT$, também são nomes reservados.
 - `qn-cite::detect`: usa a mesma leitura de etiquetas de `from_ris` (`ris::tagged`, `ris::strict`, `ris::clean`), então um cabeçalho como "UK - based database" antes do TY não impede o reconhecimento (antes, `detect` recusava um arquivo que `from_ris` lia).
 - `qn-core::library`: um id que o BibTeX não lê ("a 1") é descartado na importação e ganha uma chave nova, única no cofre (antes, dois desses ids em pastas diferentes exportavam a mesma chave gerada); `qn_cite::unreadable_key` passa a ser público.
-- `ImportLeftNotes` leva título e id de cada nota que ficou (`LeftNote`), e a mensagem `errors:import_left_notes` as nomeia (até 5 títulos, de até 60 caracteres; uma nota sem título vai pelo id).
+- `ImportLeftNotes` leva título e id de cada nota que ficou (`LeftNote`, com o título que a nota tem de fato: vazio se o texto nunca foi gravado). `Msg` ganhou `notes` (`NoteRef`), e o diálogo de importação lista todas essas notas, cada uma com "Abrir"; a lista da pasta é recarregada. O preenchimento da nota importada passou para `fill_or_trash`.
 
 ### Alterado
 

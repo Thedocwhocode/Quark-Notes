@@ -17,5 +17,8 @@
   "close": "关闭",
   "cancel": "取消",
   "saved": "已保存到 {{path}}。",
-  "not_utf8": "该文件不是 UTF-8 编码。请选择 UTF-8（Unicode）编码重新导出。"
+  "not_utf8": "该文件不是 UTF-8 编码。请选择 UTF-8（Unicode）编码重新导出。",
+  "left_notes_other": "查看留下的 {{count}} 条笔记",
+  "open_note": "打开",
+  "open_note_label": "打开“{{title}}”"
 }

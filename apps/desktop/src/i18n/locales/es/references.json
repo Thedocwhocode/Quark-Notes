@@ -19,5 +19,9 @@
   "close": "Cerrar",
   "cancel": "Cancelar",
   "saved": "Guardado en {{path}}.",
-  "not_utf8": "El archivo no está en UTF-8. Expórtelo de nuevo con la codificación UTF-8 (Unicode)."
+  "not_utf8": "El archivo no está en UTF-8. Expórtelo de nuevo con la codificación UTF-8 (Unicode).",
+  "left_notes_one": "Ver la nota que quedó",
+  "left_notes_other": "Ver las {{count}} notas que quedaron",
+  "open_note": "Abrir",
+  "open_note_label": "Abrir «{{title}}»"
 }

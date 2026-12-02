@@ -483,6 +483,12 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         folder={references?.folder ?? null}
         onClose={() => setReferences(null)}
         onImported={() => void loadNotes()}
+        onChanged={() => void loadNotes()}
+        onOpenNote={(id) => {
+          setReferences(null);
+          go({ kind: "all" });
+          setSelected(id);
+        }}
       />
       <SyncDialog
         open={syncOpen}

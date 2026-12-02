@@ -52,3 +52,12 @@ pub struct LeftNote {
     pub id: String,
     pub title: String,
 }
+
+impl From<&crate::NoteSummary> for LeftNote {
+    fn from(n: &crate::NoteSummary) -> Self {
+        Self {
+            id: n.id.clone(),
+            title: n.title.clone(),
+        }
+    }
+}
