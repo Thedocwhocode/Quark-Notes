@@ -2,7 +2,7 @@
 // address is checked in Rust (plain http only for this computer; nothing
 // rides along in it) and kept in the vault on this device alone, never
 // synced. Nothing is sent from here: the record panel's button does that.
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Alert, Button, TextField } from "../ui";
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
@@ -25,18 +25,29 @@ export function GrobidPanel({
   const [url, setUrl] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // These settings close with the record panel, which can happen while the
+  // vault is still keeping the address.
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
 
   const act = async (value: string | null) => {
     setBusy(true);
     setError(null);
     try {
       const kept = await api.grobidSet(value);
+      // The record panel outlives these settings and its button needs the
+      // server the vault now holds, so it hears of it even once they close.
       onChanged(kept);
-      setUrl("");
+      if (alive.current) setUrl("");
     } catch (e) {
-      setError(errorText(e));
+      if (alive.current) setError(errorText(e));
     } finally {
-      setBusy(false);
+      if (alive.current) setBusy(false);
     }
   };
 

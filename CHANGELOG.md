@@ -23,6 +23,10 @@ do README.
 - A cópia das páginas levava o identificador do arquivo (`ID`, no trailer), que diria ao servidor de que arquivo ela veio, e ainda o XMP próprio de cada página e os dados privados do programa que fez o PDF (`PieceInfo`). Agora saem os três, com a miniatura e as contas de artigo das páginas, e o `Collection` de um portfólio.
 - Trocar ou esquecer o servidor enquanto a pergunta sobre o anterior estava aberta escondia o botão "Ler com o GROBID" até reabrir a nota. A pergunta agora some quando o servidor muda.
 
+### Corrigido (revisão do Kody no PR #41)
+
+- Fechar a ficha enquanto o cofre ainda guardava o endereço do GROBID deixava os campos do painel serem atualizados depois de ele sair da tela. Agora só a ficha, que continua aberta, fica sabendo do servidor guardado (e o botão "Ler com o GROBID" aparece); o painel fechado não é mais tocado.
+
 ## [v0.9.8] - 2026-12-02
 
 ### Adicionado

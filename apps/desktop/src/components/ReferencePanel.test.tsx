@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, waitFor } from "@testing-library/react";
 import { screen } from "shadow-dom-testing-library";
 import { ApiContext } from "../lib/context";
 import type { Api } from "../lib/api";
@@ -482,6 +482,25 @@ describe("article record panel", () => {
       await waitFor(() => expect(screen.queryByShadowText(t("reference:grobid_reading"))).toBeNull());
       expect(screen.getByShadowText("Newer title from a sync")).toBeTruthy();
       expect(screen.queryByShadowText(grobidText(readByGrobid, t, "pt-BR"))).toBeNull();
+    });
+
+    it("still hears of a server kept after the settings were closed mid-save", async () => {
+      let keep: (s: GrobidView | null) => void = () => {};
+      const grobidSet = vi.fn(() => new Promise<GrobidView | null>((r) => (keep = r)));
+      panel({ grobidSet });
+      fireEvent.click(await screen.findByShadowRole("button", { name: t("reference:show") }));
+      const field = await screen.findByShadowLabelText(t("reference:grobid_url_label"));
+      fireEvent.input(field, { target: { value: "http://localhost:8070" } });
+      fireEvent.click(screen.getByShadowRole("button", { name: t("reference:grobid_save") }));
+      await waitFor(() => expect(grobidSet).toHaveBeenCalled());
+      // The record panel closes, and the settings with it, before the vault answers.
+      const toggle = new RegExp(`^(${t("reference:show")}|${t("reference:hide")})$`);
+      fireEvent.click(screen.getByShadowRole("button", { name: toggle }));
+      await waitFor(() => expect(screen.queryByShadowLabelText(t("reference:grobid_url_label"))).toBeNull());
+      expect(screen.queryByShadowLabelText(t("reference:grobid_url_label"))).toBeNull();
+      await act(async () => keep(local));
+      // The reading button, which lives outside the settings, follows the vault.
+      expect(await button()).toBeTruthy();
     });
 
     it("keeps and forgets the server's address, showing why one is turned down", async () => {
