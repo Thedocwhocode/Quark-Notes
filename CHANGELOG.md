@@ -28,6 +28,7 @@ do README.
 - (CodeRabbit) Escolher um modelo na janela do assistente não liberava o botão "Preencher pelo PDF" até trocar de nota. O painel lê de novo se há modelo sempre que essa janela fecha.
 - (CodeRabbit) Um sobrenome coreano de uma sílaba ("김") ainda caía: ao comparar, cada sílaba Hangul é decomposta nas suas letras (jamo), que não contavam como escrita sem espaço. Agora contam.
 - (Kody) Uma confirmação de DOI ou um preenchimento que terminasse depois de a ficha ser lida de novo (por exemplo, por uma sincronização) trocava a ficha nova pela antiga. Cada resposta agora é numerada e a atrasada é descartada; a lista e o editor ainda são avisados de que a ficha mudou.
+- (CI) O teste `a_reply_that_ran_out_of_room_says_so` falhava às vezes: o servidor de mentira tratava como erro o "broken pipe" quando o app desligava logo depois de receber o fim da resposta, antes dos últimos pedaços. Agora essas escritas finais não derrubam o teste; o que o app recebeu continua conferido do lado dele. Sob carga, a falha aparecia em 72 de 960 execuções antes e em nenhuma depois.
 
 ## [v0.9.6] - 2026-12-02
 
