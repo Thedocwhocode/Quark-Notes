@@ -408,6 +408,15 @@ mod tests {
     }
 
     #[test]
+    fn backslashes_in_another_programs_keywords_are_kept() {
+        let input = r#"[{"title":"X","keyword":"\\\\server\\share, C:\\"}]"#;
+        let refs = from_csl_json(input).unwrap();
+        assert_eq!(refs[0].keywords, ["\\\\server\\share", "C:\\"]);
+        let out: Value = serde_json::from_str(&to_csl_json(&refs)).unwrap();
+        assert_eq!(out[0]["keyword"], "\\\\server\\share, C:\\");
+    }
+
+    #[test]
     fn a_changed_date_is_written_as_the_new_date() {
         let mut refs = from_csl_json(r#"[{"title":"X","issued":{"raw":"c2019"}}]"#).unwrap();
         assert!(to_csl_json(&refs).contains("c2019"));

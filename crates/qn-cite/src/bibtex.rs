@@ -975,7 +975,10 @@ pub fn to_bibtex(refs: &[Reference]) -> String {
         field("isbn", encode(&r.isbn));
         field("issn", encode(&r.issn));
         field("abstract", encode_paragraphs(&r.abstract_));
-        field("keywords", crate::join_grouped(&r.keywords, encode));
+        field(
+            "keywords",
+            crate::join_grouped(&r.keywords, |k, _| encode(k)),
+        );
         field("langid", encode(&r.language));
         let text = |k: &str| r.extra.get(k).and_then(|v| v.as_str()).unwrap_or("");
         for (bib, csl) in EXTRA {
