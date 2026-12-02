@@ -126,10 +126,14 @@ fn looks_like_action(line: &str) -> bool {
 
 /// Whether `line` could be meant as an action, known or not: a first word
 /// of plain letters, in any case, followed by a quoted label or by mostly
-/// shape numbers (`move 2`, `MOVE 2.`, `group 1 3`). A heading closed by `:`
-/// and a sentence that is mostly words are not. Such a line is kept for the
-/// check to refuse, so a mistyped last action fails the reply instead of
-/// being dropped and leaving the rest to pass as if it were all.
+/// shape numbers (`move 2`, `MOVE 2.`, `group 1 3`); or a short line of up
+/// to five words with a shape number whose first word is written the way
+/// the actions are, all small or all capitals (`move 2 right`). A heading
+/// closed by `:` and a sentence that is mostly words are not. Such a line is
+/// kept for the check to refuse, so a mistyped last action fails the reply
+/// instead of being dropped and leaving the rest to pass as if it were all.
+/// When in doubt the line is kept: a refusal costs one more try, a dropped
+/// action costs a board that does less than was asked.
 fn could_be_action(line: &str) -> bool {
     let t = unmarked(line).trim_end();
     // A heading such as "Steps:" introduces the actions; it is never one.
@@ -139,12 +143,12 @@ fn could_be_action(line: &str) -> bool {
     // A full stop after a command ("MOVE 2.") does not make it prose.
     let t = t.trim_end_matches(['.', '!', '?', ';']);
     let mut words = t.split_whitespace();
-    let first_ok = words
+    let Some(first) = words
         .next()
-        .is_some_and(|w| !w.is_empty() && w.chars().all(|c| c.is_ascii_alphabetic()));
-    if !first_ok {
+        .filter(|w| w.chars().all(|c| c.is_ascii_alphabetic()))
+    else {
         return false;
-    }
+    };
     if t.contains('"') {
         return true;
     }
@@ -158,7 +162,16 @@ fn could_be_action(line: &str) -> bool {
             !w.is_empty() && w.chars().all(|c| c.is_ascii_digit())
         })
         .count();
-    numbers > 0 && numbers * 2 > rest.len()
+    if numbers > 0 && numbers * 2 > rest.len() {
+        return true;
+    }
+    // Short and written like a command: the actions are all small letters,
+    // so a mistyped one is too, or all capitals. A sentence starts with a
+    // capital ("Moved 3 shapes") or with "I".
+    let command_case = first.len() > 1
+        && (first.chars().all(|c| c.is_ascii_lowercase())
+            || first.chars().all(|c| c.is_ascii_uppercase()));
+    numbers > 0 && command_case && rest.len() <= 4
 }
 
 /// The actions in a reply: the first fenced block if there is one, else
@@ -424,6 +437,15 @@ mod tests {
             extract("connect 1 2\nalgn left 1 2!"),
             "connect 1 2\nalgn left 1 2!"
         );
+        // A short command with a word after the number is kept too.
+        assert_eq!(
+            extract("connect 1 2\nmove 2 right"),
+            "connect 1 2\nmove 2 right"
+        );
+        assert_eq!(
+            extract("connect 1 2\nSHIFT 2 up 40."),
+            "connect 1 2\nSHIFT 2 up 40."
+        );
         // Sentences with a number around the actions still go.
         assert_eq!(
             extract("Here are 2 actions:\nconnect 1 2\nI linked 1 and 2."),
@@ -431,6 +453,10 @@ mod tests {
         );
         assert_eq!(
             extract("Step 1:\nconnect 1 2\nI moved 3 shapes."),
+            "connect 1 2"
+        );
+        assert_eq!(
+            extract("connect 1 2\nMoved 2 to the right of 1."),
             "connect 1 2"
         );
         assert_eq!(
