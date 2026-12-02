@@ -46,6 +46,15 @@ pub enum ImportError {
     UnknownExportFormat(String),
 }
 
+/// One article of the library view.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LibraryEntry {
+    pub note: NoteSummary,
+    pub reference: Reference,
+    /// How many PDFs the note has.
+    pub pdfs: usize,
+}
+
 /// What an import did.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct ImportReport {
@@ -211,6 +220,64 @@ impl Workspace {
             if let Some(r) = self.reference(&id)? {
                 out.push((id, r));
             }
+        }
+        Ok(out)
+    }
+
+    /// The articles of the library view: the notes with a reference record
+    /// in `folder` and in every folder inside it (`Some("")` for the notes
+    /// outside any folder, `None` for the whole vault), with how many PDFs
+    /// each one has. Notes in the trash are left out; the order is the
+    /// list's, the window sorts by its own columns.
+    pub fn library(&mut self, folder: Option<&str>) -> Result<Vec<LibraryEntry>> {
+        let rows = match folder.filter(|f| !f.is_empty()) {
+            None => self.store.notes(folder)?,
+            Some(top) => {
+                self.require_folder(top)?;
+                let inside = self.folder_and_inside(top)?;
+                let mut rows = Vec::new();
+                for f in &inside {
+                    rows.extend(self.store.notes(Some(f))?);
+                }
+                rows
+            }
+        };
+        let mut out = Vec::new();
+        for row in rows.into_iter().filter(|n| n.kind == NoteKind::Doc) {
+            let Some(reference) = self.reference(&row.id)? else {
+                continue;
+            };
+            let pdfs = self
+                .store
+                .attachments(&row.id)?
+                .iter()
+                .filter(|a| a.mime == "application/pdf")
+                .count();
+            out.push(LibraryEntry {
+                note: row.into(),
+                reference,
+                pdfs,
+            });
+        }
+        Ok(out)
+    }
+
+    /// `top` and the ids of every folder inside it, at any depth, `top`
+    /// first. A folder seen twice (a cycle a bad sync could leave) is
+    /// taken once.
+    fn folder_and_inside(&self, top: &str) -> Result<Vec<String>> {
+        let folders = self.store.folders()?;
+        let mut out = vec![top.to_owned()];
+        let mut seen: std::collections::HashSet<String> = out.iter().cloned().collect();
+        let mut i = 0;
+        while i < out.len() {
+            let parent = out[i].clone();
+            for f in &folders {
+                if f.parent_id.as_deref() == Some(parent.as_str()) && seen.insert(f.id.clone()) {
+                    out.push(f.id.clone());
+                }
+            }
+            i += 1;
         }
         Ok(out)
     }
@@ -922,5 +989,71 @@ mod tests {
         assert!(ws.docs.is_empty());
         ws.import_references(None, BIB).unwrap();
         assert!(ws.docs.len() <= 2, "only the new notes, at most");
+    }
+
+    #[test]
+    fn the_library_lists_the_articles_of_a_folder_and_of_the_folders_inside_it() {
+        let (_d, mut ws) = ws();
+        let top = ws.create_folder("Artigos", None).unwrap();
+        let inner = ws.create_folder("Sono", Some(&top.id)).unwrap();
+        let deeper = ws.create_folder("Crianças", Some(&inner.id)).unwrap();
+        let other = ws.create_folder("Outros", None).unwrap();
+        ws.import_references(Some(&top.id), BIB).unwrap();
+        let deep = ws
+            .import_references(
+                Some(&deeper.id),
+                "@article{rocha2020, author = {Rocha, Clara}, title = {Sono infantil}, year = {2020}}\n",
+            )
+            .unwrap();
+        ws.import_references(
+            Some(&other.id),
+            "@article{melo2018, author = {Melo, Davi}, title = {Fora}, year = {2018}}\n",
+        )
+        .unwrap();
+        let outside = ws
+            .import_references(
+                None,
+                "@article{nunes2017, author = {Nunes, Eva}, title = {Solta}, year = {2017}}\n",
+            )
+            .unwrap();
+        // A plain note is not an article.
+        ws.create_note(Some(&top.id), NoteKind::Doc).unwrap();
+
+        let titles = |rows: Vec<LibraryEntry>| {
+            let mut t: Vec<String> = rows.into_iter().map(|r| r.reference.title).collect();
+            t.sort();
+            t
+        };
+        assert_eq!(
+            titles(ws.library(Some(&top.id)).unwrap()),
+            ["Manual", "Sono e exercício", "Sono infantil"]
+        );
+        assert_eq!(
+            titles(ws.library(Some(&inner.id)).unwrap()),
+            ["Sono infantil"]
+        );
+        assert_eq!(titles(ws.library(Some("")).unwrap()), ["Solta"]);
+        assert_eq!(ws.library(None).unwrap().len(), 5);
+        let row = ws
+            .library(Some(&deeper.id))
+            .unwrap()
+            .into_iter()
+            .next()
+            .unwrap();
+        assert_eq!(row.note.folder_id.as_deref(), Some(deeper.id.as_str()));
+        assert_eq!(row.pdfs, 0);
+
+        // The trash is not part of the library.
+        ws.trash_note(&deep.added[0].id).unwrap();
+        ws.trash_note(&outside.added[0].id).unwrap();
+        assert_eq!(
+            titles(ws.library(Some(&inner.id)).unwrap()),
+            Vec::<String>::new()
+        );
+        assert_eq!(ws.library(None).unwrap().len(), 3);
+        assert!(matches!(
+            ws.library(Some("no-such-folder")),
+            Err(CoreError::NotFound(_))
+        ));
     }
 }

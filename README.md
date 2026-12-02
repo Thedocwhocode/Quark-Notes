@@ -229,6 +229,15 @@ Um registro curto do que foi corrigido ou ajustado depois de cada versão, para
 quem precisa saber o que mudou sem ler os pull requests. Cada correção tem um
 teste que falha sem ela.
 
+### v0.9.12: vista de biblioteca (fase 9, item 4, primeira parte)
+
+**Ajustes**
+
+- Na lista de notas, "Ver como biblioteca" mostra os artigos da pasta escolhida, e das pastas dentro dela, numa tabela no lugar do editor: título, autores, ano, periódico, tipo de estudo e PDFs. Funciona também para as notas sem pasta e para todas as notas; aí aparece a coluna da pasta.
+- Clique no nome de uma coluna para ordenar por ela, e de novo para inverter. Os filtros procuram palavras no título, nos autores, no periódico e no DOI (sem diferença de acentos), por tipo de estudo e por intervalo de anos. Clicar no título abre o artigo.
+- A busca por sentido dentro dos PDFs vem na próxima versão.
+- Correções da revisão, antes de abrir o PR: um artigo de uma subpasta agora abre pela tabela; editar uma nota que não está na lista não a coloca mais nela; e o erro de uma pasta não fica na tela enquanto outra carrega.
+
 ### v0.9.11: resumo estruturado do artigo (fase 9, item 3)
 
 **Ajustes**

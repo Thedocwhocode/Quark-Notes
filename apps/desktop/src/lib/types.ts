@@ -341,6 +341,13 @@ export interface ReferenceView {
   publisher: string;
 }
 
+/** One article of the library view: its note, its record and how many PDFs it has. */
+export interface LibraryRow {
+  note: NoteSummary;
+  reference: ReferenceView;
+  pdfs: number;
+}
+
 /** What filling the record did. */
 export interface ReferenceFilled {
   /** The fields set, in order. */

@@ -496,6 +496,13 @@ porque usa a busca da fase 2 e o modelo da fase 4.
 4. **Organização.** As pastas e subpastas já existem no cofre; a aba Científico é uma
    vista de biblioteca sobre elas, com colunas (autor, ano, revista, tipo de estudo),
    filtros e busca semântica dentro dos artigos.
+   *Feito (primeira parte):* na v0.9.12, a vista de biblioteca. Não há uma aba à parte: o
+   botão "Ver como biblioteca", na lista de notas, troca o editor por uma tabela com os
+   artigos da pasta escolhida e das pastas dentro dela (ou das notas sem pasta, ou de
+   todas), com título, autores, ano, periódico, tipo de estudo e PDFs, ordenação por
+   qualquer coluna e filtros por palavras, tipo de estudo e anos. A busca semântica
+   dentro dos artigos fica para a segunda parte: hoje o índice por sentido cobre só o
+   título e o texto da nota, não o texto dos PDFs.
 5. **Entrada e saída.** Importar uma biblioteca do Zotero pelos formatos de exportação
    dele (BibTeX, RIS ou CSL-JSON) e exportar as referências nos mesmos formatos. A
    leitura e a escrita ficam em Rust, no crate `qn-cite`, sem dependência nova; o

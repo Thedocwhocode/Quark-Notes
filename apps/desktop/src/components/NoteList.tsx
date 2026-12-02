@@ -63,10 +63,13 @@ export interface NoteListProps {
   onTrash: (n: NoteSummary) => void;
   onRestore: (n: NoteSummary) => void;
   onPurge: (n: NoteSummary) => void;
+  /** Whether the library view of this place is on; the toggle shows only with `onLibrary`. */
+  library?: boolean;
+  onLibrary?: () => void;
 }
 
 export function NoteList(props: NoteListProps) {
-  const { title, notes, snippets, byMeaning, selectedId, folders, inTrash, canCreate, onSelect, onCreate } = props;
+  const { title, notes, snippets, byMeaning, selectedId, folders, inTrash, canCreate, onSelect, onCreate, library, onLibrary } = props;
   const { t, locale } = useT();
   const [menu, setMenu] = useState<{ el: HTMLElement; note: NoteSummary } | null>(null);
   const [moveMenu, setMoveMenu] = useState<{ el: HTMLElement; note: NoteSummary } | null>(null);
@@ -77,6 +80,11 @@ export function NoteList(props: NoteListProps) {
         <p className="qn-text" style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontWeight: 700, flex: 1 }}>
           {title}
         </p>
+        {onLibrary && (
+          <Tooltip title={t("library:show")}>
+            <IconButton size="small" toggle selected={!!library} onClick={onLibrary} label={t("library:show")} icon="table_chart" />
+          </Tooltip>
+        )}
         {canCreate && (
           <>
             <Tooltip title={t("notes:new_note")}>

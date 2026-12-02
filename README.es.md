@@ -231,6 +231,15 @@ Un registro breve de lo que se corrigió o ajustó después de cada versión, pa
 quien necesita saber qué cambió sin leer los pull requests. Cada corrección tiene una
 prueba que falla sin ella.
 
+### v0.9.12: vista de biblioteca (fase 9, punto 4, primera parte)
+
+**Ajustes**
+
+- En la lista de notas, "Ver como biblioteca" muestra los artículos de la carpeta elegida, y de las carpetas dentro de ella, en una tabla en lugar del editor: título, autores, año, revista, tipo de estudio y PDF. También funciona para las notas sin carpeta y para todas las notas; entonces aparece la columna de la carpeta.
+- Haz clic en el nombre de una columna para ordenar por ella, y otra vez para invertir. Los filtros buscan palabras en el título, los autores, la revista y el DOI (sin importar los acentos), por tipo de estudio y por intervalo de años. Al hacer clic en el título se abre el artículo.
+- La búsqueda por significado dentro de los PDF llega en la próxima versión.
+- Correcciones de la revisión, antes de abrir el PR: un artículo de una subcarpeta ahora se abre desde la tabla; editar una nota que no está en la lista ya no la agrega a ella; y el error de una carpeta ya no queda en pantalla mientras otra carga.
+
 ### v0.9.11: resumen estructurado del artículo (fase 9, punto 3)
 
 **Ajustes**

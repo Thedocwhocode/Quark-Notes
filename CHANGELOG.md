@@ -7,6 +7,24 @@ Este arquivo é o índice. O detalhe de cada correção, em linguagem simples e 
 motivo, fica na seção [Bugs e ajustes das versões](README.md#bugs-e-ajustes-das-versões)
 do README.
 
+## [v0.9.12] - 2026-12-02
+
+### Adicionado
+
+- Fase 9, item 4, primeira parte: a vista de biblioteca. Na lista de notas, o botão "Ver como biblioteca" troca o editor por uma tabela com os artigos do lugar escolhido (uma pasta com as pastas dentro dela, as notas sem pasta ou todas as notas): título, autores, ano, periódico, tipo de estudo e PDFs, mais a pasta quando os artigos estão em mais de uma. Não aparece na lixeira nem numa busca.
+- Ordenação por qualquer coluna (um segundo clique inverte; o padrão é o ano, do mais novo ao mais antigo). O que falta numa coluna fica por último nos dois sentidos, e o empate segue a ordem do título.
+- Filtros por palavras (todas precisam aparecer no título, nos autores, no periódico ou no DOI, sem diferença de acentos ou maiúsculas), por tipo de estudo (inclusive "sem tipo de estudo") e por intervalo de anos; um artigo sem ano fica de fora quando há limite de ano. A contagem diz quantos passam ("1 de 3 artigos").
+- Clicar no título abre a nota do artigo, mesmo quando ela está numa subpasta e não aparece na lista ao lado.
+- `qn_core::LibraryEntry` e `Workspace::library`: os artigos (notas de texto com ficha) de uma pasta e das pastas dentro dela, com a ficha e quantos PDFs cada um tem. A árvore de pastas é percorrida com proteção contra ciclos, a lixeira fica de fora, e uma pasta que não existe dá `not_found`.
+- Comando `library_list`, que devolve a ficha no mesmo formato da ficha do artigo.
+- A busca por sentido dentro do texto dos PDFs, a segunda parte do item 4, vem na próxima versão.
+
+### Corrigido (revisão local antes do PR)
+
+- Um artigo de uma subpasta, aberto pela tabela, não abria: o editor procurava a nota só na lista da pasta escolhida. Agora abre pelo próprio resumo da nota.
+- Editar uma nota que a lista ao lado não mostra (aberta pela tabela, ou deixada aberta ao trocar de pasta) a colocava nessa lista até a próxima leitura. Agora a lista só atualiza as notas que já mostra.
+- O erro de leitura de uma pasta continuava na tela enquanto a tabela de outra pasta carregava.
+
 ## [v0.9.11] - 2026-12-02
 
 ### Adicionado

@@ -1,0 +1,307 @@
+// The library view: the articles of a folder, and of the folders inside
+// it, as a table with the columns a reference manager has (title, authors,
+// year, journal, kind of study, PDFs). The person sorts by any column,
+// filters by words, kind of study and years, and opens an article's note
+// by its title. Rust lists the articles; sorting and filtering happen
+// here, on what was listed, like the cards of a drawer spread on a table.
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Alert, Icon, IconButton, Progress, Select, TextField, Tooltip } from "../ui";
+import { useApi } from "../lib/context";
+import { errorText } from "../lib/api";
+import { useT, type Locale, type Vars } from "../i18n";
+import type { Folder, LibraryRow, NoteSummary, StudyType } from "../lib/types";
+
+export type LibraryKey = "title" | "authors" | "year" | "journal" | "study";
+export interface LibrarySort {
+  key: LibraryKey;
+  /** 1 for ascending, -1 for descending. */
+  dir: 1 | -1;
+}
+export type StudyFilter = "all" | "none" | StudyType;
+export interface LibraryFilter {
+  text: string;
+  study: StudyFilter;
+  /** Years as typed; an empty or unreadable one sets no bound. */
+  from: string;
+  to: string;
+}
+
+const STUDIES: StudyType[] = ["intervention", "observational", "diagnostic", "qualitative", "scoping-review", "systematic-review", "other"];
+
+/** Lower case, without accents, so "Ação" matches "acao". */
+export function fold(s: string): string {
+  return s.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase();
+}
+
+function year(s: string): number | null {
+  const t = s.trim();
+  if (!/^\d{1,4}$/.test(t)) return null;
+  return Number(t);
+}
+
+/** The rows that pass the filter, in the order they came. */
+export function filterRows(rows: LibraryRow[], f: LibraryFilter): LibraryRow[] {
+  const words = fold(f.text).split(/\s+/).filter(Boolean);
+  const from = year(f.from);
+  const to = year(f.to);
+  return rows.filter(({ reference: r }) => {
+    if (f.study === "none" ? r.study !== null : f.study !== "all" && r.study !== f.study) return false;
+    if (from !== null || to !== null) {
+      if (r.year === null) return false;
+      if (from !== null && r.year < from) return false;
+      if (to !== null && r.year > to) return false;
+    }
+    if (words.length > 0) {
+      const hay = fold([r.title, r.authors.join(" "), r.journal, r.doi].join(" "));
+      if (!words.every((w) => hay.includes(w))) return false;
+    }
+    return true;
+  });
+}
+
+/**
+ * The rows sorted by `sort`. A row without the value goes last whichever
+ * way the column is sorted, and rows that tie keep the title's order.
+ */
+export function sortRows(rows: LibraryRow[], sort: LibrarySort, locale: Locale, studyLabel: (s: StudyType) => string): LibraryRow[] {
+  const text = (a: string, b: string) => a.localeCompare(b, locale, { sensitivity: "base", numeric: true });
+  const value = (row: LibraryRow): string | number | null => {
+    const r = row.reference;
+    switch (sort.key) {
+      case "title":
+        return r.title || null;
+      case "authors":
+        return r.authors[0] ?? null;
+      case "year":
+        return r.year;
+      case "journal":
+        return r.journal || null;
+      case "study":
+        return r.study ? studyLabel(r.study) : null;
+    }
+  };
+  return rows
+    .map((row) => ({ row, v: value(row) }))
+    .sort((a, b) => {
+      if (a.v === null || b.v === null) {
+        if (a.v !== b.v) return a.v === null ? 1 : -1;
+      } else {
+        const c = typeof a.v === "number" && typeof b.v === "number" ? a.v - b.v : text(String(a.v), String(b.v));
+        if (c !== 0) return c * sort.dir;
+      }
+      return text(a.row.reference.title, b.row.reference.title) || a.row.note.id.localeCompare(b.row.note.id);
+    })
+    .map((x) => x.row);
+}
+
+/** "Ana Silva", "Ana Silva e Bruno Costa" or "Ana Silva et al.", with the names as the record writes them. */
+export function authorsText(authors: string[], t: (k: string, o?: Vars) => string): string {
+  if (authors.length === 0) return "";
+  if (authors.length === 1) return authors[0];
+  if (authors.length === 2) return t("library:two_authors", { first: authors[0], second: authors[1] });
+  return t("library:et_al", { first: authors[0] });
+}
+
+export interface LibraryViewProps {
+  /** The place's name, for the heading. */
+  title: string;
+  /** The folder whose articles are shown, with the folders inside it; "" for the notes outside any folder, null for all. */
+  folder: string | null;
+  folders: Folder[];
+  /** Changes whenever the list of notes was read again, so the table is too. */
+  version: number;
+  /** Opens an article's note; it may sit in a folder inside this one, outside the list beside the table. */
+  onOpen: (note: NoteSummary) => void;
+  onClose: () => void;
+}
+
+export function LibraryView({ title, folder, folders, version, onOpen, onClose }: LibraryViewProps) {
+  const api = useApi();
+  const { t, locale } = useT();
+  const [rows, setRows] = useState<LibraryRow[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [filter, setFilter] = useState<LibraryFilter>({ text: "", study: "all", from: "", to: "" });
+  const [sort, setSort] = useState<LibrarySort>({ key: "year", dir: -1 });
+  // Each read is numbered, so one that ends late never replaces a newer one.
+  const reads = useRef(0);
+
+  useEffect(() => {
+    const read = ++reads.current;
+    api.libraryList(folder).then(
+      (list) => {
+        if (read !== reads.current) return;
+        setRows(list);
+        setError(null);
+      },
+      (e) => {
+        if (read === reads.current) setError(errorText(e));
+      },
+    );
+  }, [api, folder, version]);
+
+  // Another place starts with the whole table again, not a filter it
+  // would hide behind.
+  useEffect(() => {
+    setRows(null);
+    setError(null);
+    setFilter({ text: "", study: "all", from: "", to: "" });
+  }, [folder]);
+
+  const studyLabel = (s: StudyType) => t(`reference:study_${s === "other" ? "unlisted" : s}`);
+  const shown = useMemo(
+    () => (rows ? sortRows(filterRows(rows, filter), sort, locale, studyLabel) : []),
+    // studyLabel follows the language, as `locale` does.
+    [rows, filter, sort, locale],
+  );
+  const folderName = useMemo(() => new Map(folders.map((f) => [f.id, f.name])), [folders]);
+  const manyFolders = useMemo(() => new Set((rows ?? []).map((r) => r.note.folder_id ?? "")).size > 1, [rows]);
+
+  const columns: { key: LibraryKey; label: string; width?: number }[] = [
+    { key: "title", label: t("library:col_title") },
+    { key: "authors", label: t("library:col_authors"), width: 160 },
+    { key: "year", label: t("library:col_year"), width: 72 },
+    { key: "journal", label: t("library:col_journal"), width: 160 },
+    { key: "study", label: t("library:col_study"), width: 150 },
+  ];
+  const by = (key: LibraryKey) =>
+    setSort((s) => (s.key === key ? { key, dir: s.dir === 1 ? -1 : 1 } : { key, dir: key === "year" ? -1 : 1 }));
+  const cell = { padding: "8px 10px", borderBottom: "1px solid var(--md-sys-color-outline-variant)", verticalAlign: "top" as const, fontSize: 13 };
+  const filtered = rows !== null && (filter.text.trim() !== "" || filter.study !== "all" || filter.from.trim() !== "" || filter.to.trim() !== "");
+
+  return (
+    <section aria-label={t("library:title", { place: title })} style={{ height: "100%", display: "flex", flexDirection: "column", minWidth: 0 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "16px 16px 8px" }}>
+        <Icon name="table_chart" style={{ color: "var(--md-sys-color-primary)" }} />
+        <h2 className="qn-text" style={{ margin: 0, fontSize: 16, fontWeight: 700, flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+          {t("library:title", { place: title })}
+        </h2>
+        <Tooltip title={t("library:close")}>
+          <IconButton size="small" icon="close" label={t("library:close")} onClick={onClose} />
+        </Tooltip>
+      </div>
+      <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, padding: "0 16px 8px" }}>
+        <TextField
+          type="search"
+          label={t("library:filter")}
+          value={filter.text}
+          onValue={(text) => setFilter((f) => ({ ...f, text }))}
+          style={{ flex: "1 1 220px", minWidth: 180 }}
+        />
+        <Select<StudyFilter>
+          dense
+          aria-label={t("library:col_study")}
+          value={filter.study}
+          onChange={(study) => setFilter((f) => ({ ...f, study }))}
+          options={[
+            { value: "all", label: t("library:study_all") },
+            ...STUDIES.map((s) => ({ value: s, label: studyLabel(s) })),
+            { value: "none", label: t("library:study_none") },
+          ]}
+          style={{ minWidth: 190 }}
+        />
+        <TextField type="number" label={t("library:year_from")} value={filter.from} onValue={(from) => setFilter((f) => ({ ...f, from }))} style={{ width: 96 }} />
+        <TextField type="number" label={t("library:year_to")} value={filter.to} onValue={(to) => setFilter((f) => ({ ...f, to }))} style={{ width: 96 }} />
+      </div>
+      {error && (
+        <Alert severity="error" style={{ margin: "0 16px 8px" }}>
+          {error}
+        </Alert>
+      )}
+      {rows === null && !error ? (
+        <div style={{ margin: "auto" }}>
+          <Progress kind="circular" size={28} aria-label={t("library:loading")} />
+        </div>
+      ) : rows !== null && rows.length === 0 ? (
+        <p className="qn-text" style={{ margin: "auto", padding: 24, textAlign: "center", fontSize: 14, color: "var(--md-sys-color-on-surface-variant)" }}>
+          {t("library:empty")}
+        </p>
+      ) : rows !== null ? (
+        <>
+          <p className="qn-text" role="status" style={{ margin: "0 16px 4px", fontSize: 12, color: "var(--md-sys-color-on-surface-variant)" }}>
+            {filtered ? t("library:count_filtered", { shown: shown.length, total: rows.length }) : t("library:count", { count: rows.length })}
+          </p>
+          <div style={{ flex: 1, overflow: "auto", padding: "0 16px 16px" }}>
+            <table style={{ width: "100%", borderCollapse: "collapse", tableLayout: "fixed" }}>
+              <thead>
+                <tr>
+                  {columns.map((c) => (
+                    <th
+                      key={c.key}
+                      scope="col"
+                      aria-sort={sort.key === c.key ? (sort.dir === 1 ? "ascending" : "descending") : "none"}
+                      style={{ ...cell, width: c.width, textAlign: "left", position: "sticky", top: 0, background: "var(--md-sys-color-surface-container-low)", fontWeight: 650, padding: 0 }}
+                    >
+                      <button
+                        type="button"
+                        className="qn-text"
+                        onClick={() => by(c.key)}
+                        style={{ all: "unset", cursor: "pointer", display: "flex", alignItems: "center", gap: 4, padding: "8px 10px", width: "100%", boxSizing: "border-box", fontWeight: 650 }}
+                      >
+                        {c.label}
+                        {sort.key === c.key && <Icon name={sort.dir === 1 ? "arrow_upward" : "arrow_downward"} size={14} />}
+                      </button>
+                    </th>
+                  ))}
+                  {manyFolders && (
+                    <th scope="col" style={{ ...cell, width: 130, textAlign: "left", position: "sticky", top: 0, background: "var(--md-sys-color-surface-container-low)", fontWeight: 650 }}>
+                      {t("library:col_folder")}
+                    </th>
+                  )}
+                  <th scope="col" style={{ ...cell, width: 56, textAlign: "center", position: "sticky", top: 0, background: "var(--md-sys-color-surface-container-low)", fontWeight: 650 }}>
+                    {t("library:col_pdf")}
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {shown.map(({ note, reference: r, pdfs }) => (
+                  <tr key={note.id} data-testid="library-row">
+                    <td style={cell}>
+                      <button
+                        type="button"
+                        className="qn-text"
+                        onClick={() => onOpen(note)}
+                        style={{ all: "unset", cursor: "pointer", fontWeight: 600, color: "var(--md-sys-color-primary)", overflowWrap: "anywhere" }}
+                      >
+                        {r.title || note.title || t("notes:untitled")}
+                      </button>
+                    </td>
+                    <td className="qn-text" style={{ ...cell, overflowWrap: "anywhere" }} title={r.authors.join("; ")}>
+                      {authorsText(r.authors, t)}
+                    </td>
+                    <td className="qn-text" style={cell}>
+                      {r.year ?? ""}
+                    </td>
+                    <td className="qn-text" style={{ ...cell, overflowWrap: "anywhere" }}>
+                      {r.journal}
+                    </td>
+                    <td className="qn-text" style={cell}>
+                      {r.study ? studyLabel(r.study) : ""}
+                    </td>
+                    {manyFolders && (
+                      <td className="qn-text" style={{ ...cell, overflowWrap: "anywhere" }}>
+                        {note.folder_id ? (folderName.get(note.folder_id) ?? "") : t("notes:no_folder")}
+                      </td>
+                    )}
+                    <td className="qn-text" style={{ ...cell, textAlign: "center" }}>
+                      {pdfs > 0 && (
+                        <span role="img" aria-label={t("library:pdfs", { count: pdfs })} title={t("library:pdfs", { count: pdfs })}>
+                          <Icon name="picture_as_pdf" size={16} style={{ color: "var(--md-sys-color-primary)" }} />
+                          {pdfs > 1 ? <span style={{ fontSize: 11, marginLeft: 2 }}>{pdfs}</span> : null}
+                        </span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {shown.length === 0 && (
+              <p className="qn-text" style={{ padding: 24, textAlign: "center", fontSize: 14, color: "var(--md-sys-color-on-surface-variant)" }}>
+                {t("library:no_match")}
+              </p>
+            )}
+          </div>
+        </>
+      ) : null}
+    </section>
+  );
+}

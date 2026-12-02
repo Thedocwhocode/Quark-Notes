@@ -813,3 +813,52 @@ fn the_grobid_address_is_checked_before_it_is_kept() {
     assert_eq!(b.grobid_set(Some("  ")).unwrap(), None);
     assert_eq!(b.grobid_get().unwrap(), None);
 }
+
+#[test]
+fn the_library_shows_each_article_with_its_record_and_its_pdfs() {
+    let d = tempfile::tempdir().unwrap();
+    let b = backend(d.path());
+    let top = b.create_folder("Artigos", None).unwrap();
+    let inner = b.create_folder("AVC", Some(&top.id)).unwrap();
+    b.import_references(
+        Some(&inner.id),
+        "@article{silva2021, title={Statins after stroke}, author={Silva, Maria and Costa, Rui}, \
+         journal={Stroke}, year={2021}, doi={10.1000/xyz}}",
+    )
+    .unwrap();
+    let id = b.notes(Some(&inner.id)).unwrap()[0].id.clone();
+    let (_, csl) = b
+        .canvas_elements(&id)
+        .unwrap()
+        .into_iter()
+        .map(|e| (e.id, e.json))
+        .find(|(k, _)| k == qn_core::CSL_ELEMENT)
+        .unwrap();
+    let mut csl: serde_json::Value = serde_json::from_str(&csl).unwrap();
+    csl[qn_core::STUDY_KEY] = "intervention".into();
+    b.canvas_put(&id, qn_core::CSL_ELEMENT, &csl.to_string())
+        .unwrap();
+    let with_pdf = reference_note(&b, "scan.pdf", &pdf(&["Aspirin trial"]));
+
+    let rows = b.library_list(Some(&top.id)).unwrap();
+    assert_eq!(rows.len(), 1);
+    let row = &rows[0];
+    assert_eq!(row.note.id, id);
+    assert_eq!(row.note.folder_id.as_deref(), Some(inner.id.as_str()));
+    assert_eq!(row.reference.title, "Statins after stroke");
+    assert_eq!(row.reference.authors, ["Maria Silva", "Rui Costa"]);
+    assert_eq!(row.reference.journal, "Stroke");
+    assert_eq!(row.reference.year, Some(2021));
+    assert_eq!(row.reference.study.as_deref(), Some("intervention"));
+    assert_eq!(row.pdfs, 0);
+
+    let all = b.library_list(None).unwrap();
+    assert_eq!(all.len(), 2);
+    let pdf_row = all.iter().find(|r| r.note.id == with_pdf).unwrap();
+    assert_eq!(pdf_row.pdfs, 1);
+    assert_eq!(b.library_list(Some("")).unwrap().len(), 1);
+    assert_eq!(
+        b.library_list(Some("no-such-folder")).unwrap_err().code,
+        "not_found"
+    );
+}

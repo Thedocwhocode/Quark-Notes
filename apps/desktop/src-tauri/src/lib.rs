@@ -382,6 +382,11 @@ async fn note_tool(
     })
     .await
 }
+/// The articles of the library view, with the folders inside `folder`.
+#[tauri::command]
+async fn library_list(b: B<'_>, folder: Option<String>) -> CmdResult<Vec<ask::LibraryRow>> {
+    blocking(&b, move |b| b.library_list(folder.as_deref())).await
+}
 /// The article record of a reference note, for the panel beside its PDF.
 #[tauri::command]
 async fn reference_get(b: B<'_>, id: String) -> CmdResult<Option<ask::ReferenceView>> {
@@ -763,6 +768,7 @@ pub fn run() {
             board_arrange,
             note_tool,
             note_tool_save,
+            library_list,
             reference_get,
             reference_read,
             reference_use_doi,

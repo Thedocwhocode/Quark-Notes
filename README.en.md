@@ -231,6 +231,15 @@ A short record of what was fixed or adjusted after each version, for
 anyone who needs to know what changed without reading the pull requests. Every fix has a
 test that fails without it.
 
+### v0.9.12: library view (phase 9, item 4, first part)
+
+**Changes**
+
+- In the note list, "View as library" shows the articles of the chosen folder, and of the folders inside it, as a table in place of the editor: title, authors, year, journal, study type and PDFs. It also works for the notes outside any folder and for all notes; then a folder column appears.
+- Click a column's name to sort by it, and again to reverse. The filters look for words in the title, authors, journal and DOI (accents don't matter), by study type and by a range of years. Clicking a title opens the article.
+- Semantic search inside the PDFs comes in the next version.
+- Fixes from the review, before the PR was opened: an article in a subfolder now opens from the table; editing a note that isn't in the list no longer puts it there; and one folder's error no longer stays on screen while another loads.
+
 ### v0.9.11: structured summary of the article (phase 9, item 3)
 
 **Changes**
