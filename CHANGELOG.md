@@ -7,6 +7,32 @@ Este arquivo é o índice. O detalhe de cada correção, em linguagem simples e 
 motivo, fica na seção [Bugs e ajustes das versões](README.md#bugs-e-ajustes-das-versões)
 do README.
 
+## [v0.9.2] - 2026-12-02
+
+### Adicionado
+
+- Fase 9, parte C: "Ícone e cor…" no menu de cada pasta (`FolderStyleDialog`). Ícones de quatro conjuntos abertos (Tabler, Phosphor, Lucide e Healthicons, 10.137 ao todo), achados pelo nome ou por 12 temas, com filtro por conjunto; 11 cores de paleta, cada uma com um tom para o tema claro e outro para o escuro, e uma cor livre (`input type=color`), com aviso quando ela quase some na barra lateral. A barra lateral desenha o ícone e a cor de cada pasta (`FolderIcon`).
+- Build: `scripts/folder-icons.mjs`, um plugin do Vite que lê os SVG dos pacotes e serve cada conjunto como um módulo virtual (`virtual:folder-icons/<conjunto>`), carregado só quando a janela pede. Só passam formas simples (`path`, `circle`, `rect`, `line`, `polyline`, `polygon`, `ellipse`, `g`) com atributos de desenho; um ícone com qualquer outra coisa fica de fora. Os ícones viram dados e são desenhados como elementos SVG do React, sem HTML em texto. O texto da licença de cada conjunto vai junto com os ícones.
+- `qn-store`: colunas `icon` e `color` na tabela `folders` (migração 6). `qn-core`: `folder_style` (`valid_icon`, `valid_color`, a paleta), `Workspace::set_folder_style`, e o ícone e a cor no manifesto sincronizado; uma versão antiga do app que regrava a pasta não apaga o ícone nem a cor, e um valor que esta versão não aceita, vindo de outro aparelho, é ignorado. Comando `folder_set_style`.
+- `docs/AVISOS-DE-TERCEIROS.md`, com os créditos dos conjuntos de ícones.
+
+### Corrigido (antes de abrir, na revisão local)
+
+- `folderColor`: um nome que todo objeto tem (`constructor`, `toString`) não é mais tomado por cor da paleta (`isPaletteName`, com `Object.hasOwn`).
+- `FolderStyleDialog`: quando um conjunto de ícones falha, a janela continua dizendo "Abrindo os ícones…" enquanto os outros ainda carregam, em vez de anunciar a busca como terminada.
+- Migração 6: o teste de um cofre da versão 1 agora tem a tabela `folders`, e confere que a pasta antiga ganha ícone e cor vazios.
+
+### Corrigido (na revisão do PR)
+
+- `Workspace::create_folder`, `rename_folder`, `move_folder` e `set_folder_style`: quando o manifesto não grava a mudança, o store volta a como estava (a pasta nova sai), em vez de ficar com uma pasta, um nome, um lugar ou um estilo que os outros aparelhos não recebem (`save_folder`).
+- `FolderStyleDialog`: enquanto o salvamento está a caminho, as cores, a cor livre e os ícones ficam desativados, para o que é salvo ser o que a janela mostra; voltam se o salvamento falhar.
+- `FolderIcon`: uma pasta cujo conjunto de ícones falhou ao abrir passa a mostrar o ícone assim que outra tentativa do mesmo conjunto dá certo, sem precisar remontar a linha (`onSetLoaded`).
+
+### Alterado
+
+- Dependências novas, aprovadas: `@tabler/icons` 3.52.0 (MIT), `@phosphor-icons/core` 2.1.1 (MIT), `lucide-static` 1.73.0 (ISC) e `healthicons` 3.1.0 (CC0-1.0); `docs/LICENCAS.md` regenerado.
+- `docs/PLANO-DE-MATURIDADE.md`: item 7 da fase 9 concluído.
+
 ## [v0.9.1] - 2026-12-02
 
 ### Adicionado

@@ -115,6 +115,18 @@ async fn folder_move(b: B<'_>, id: String, parent_id: Option<String>) -> CmdResu
     blocking(&b, move |b| b.move_folder(&id, parent_id.as_deref())).await
 }
 #[tauri::command]
+async fn folder_set_style(
+    b: B<'_>,
+    id: String,
+    icon: Option<String>,
+    color: Option<String>,
+) -> CmdResult<FolderDto> {
+    blocking(&b, move |b| {
+        b.set_folder_style(&id, icon.as_deref(), color.as_deref())
+    })
+    .await
+}
+#[tauri::command]
 async fn folder_delete(b: B<'_>, id: String) -> CmdResult<()> {
     blocking(&b, move |b| b.delete_folder(&id)).await
 }
@@ -597,6 +609,7 @@ pub fn run() {
             folder_create,
             folder_rename,
             folder_move,
+            folder_set_style,
             folder_delete,
             notes_list,
             notes_trashed,

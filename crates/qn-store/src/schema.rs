@@ -110,6 +110,9 @@ const MIGRATIONS: &[&str] = &[
         vec BLOB NOT NULL,
         PRIMARY KEY (note_id, seq)
     );",
+    // 6: a folder's icon (`set:name`) and color (palette name or #rrggbb).
+    "ALTER TABLE folders ADD COLUMN icon TEXT;
+    ALTER TABLE folders ADD COLUMN color TEXT;",
 ];
 
 pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {

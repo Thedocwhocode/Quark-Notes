@@ -18,6 +18,11 @@ pub struct ManifestFolder {
     pub name: String,
     pub parent: Option<String>,
     pub sort: i64,
+    /// `set:name`; a version that does not know icons leaves the field as
+    /// it is when it writes the folder.
+    pub icon: Option<String>,
+    /// A palette name or `#rrggbb`.
+    pub color: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -167,7 +172,9 @@ impl Manifest {
             .map_err(crdt)?;
         set(&m, "name", LoroValue::from(f.name.as_str()))?;
         set(&m, "parent", opt_str(&f.parent))?;
-        set(&m, "sort", LoroValue::from(f.sort))
+        set(&m, "sort", LoroValue::from(f.sort))?;
+        set(&m, "icon", opt_str(&f.icon))?;
+        set(&m, "color", opt_str(&f.color))
     }
 
     pub fn remove_folder(&self, id: &str) -> Result<()> {
@@ -217,6 +224,8 @@ impl Manifest {
                     name: field_str(&f, "name")?,
                     parent: field_str(&f, "parent"),
                     sort: field_i64(&f, "sort").unwrap_or(0),
+                    icon: field_str(&f, "icon"),
+                    color: field_str(&f, "color"),
                     id,
                 })
             })
@@ -321,7 +330,39 @@ mod tests {
             name: id.to_uppercase(),
             parent: parent.map(Into::into),
             sort: 0,
+            icon: None,
+            color: None,
         }
+    }
+
+    #[test]
+    fn a_version_that_does_not_know_icons_keeps_them_when_it_writes_the_folder() {
+        let m = Manifest::load(1, None, &[]).unwrap();
+        let mut f = folder("a", None);
+        f.icon = Some("lucide:book".into());
+        f.color = Some("teal".into());
+        m.change(|m| m.put_folder(&f)).unwrap();
+        // What an older version writes when it renames the folder: only the
+        // fields it knows.
+        let older = Manifest::load(2, Some(&m.snapshot().unwrap()), &[]).unwrap();
+        let up = older
+            .change(|o| {
+                let map = o
+                    .doc
+                    .get_map("folders")
+                    .ensure_mergeable_map("a")
+                    .map_err(crdt)?;
+                set(&map, "name", LoroValue::from("Renomeada"))?;
+                set(&map, "parent", LoroValue::Null)?;
+                set(&map, "sort", LoroValue::from(0))
+            })
+            .unwrap()
+            .unwrap();
+        m.import(&up).unwrap();
+        let got = &m.folders()[0];
+        assert_eq!(got.name, "Renomeada");
+        assert_eq!(got.icon.as_deref(), Some("lucide:book"));
+        assert_eq!(got.color.as_deref(), Some("teal"));
     }
 
     fn note(id: &str) -> ManifestNote {

@@ -24,6 +24,8 @@ pub struct FolderDto {
     pub parent_id: Option<String>,
     pub name: String,
     pub sort: i64,
+    pub icon: Option<String>,
+    pub color: Option<String>,
 }
 
 impl From<qn_core::Folder> for FolderDto {
@@ -33,6 +35,8 @@ impl From<qn_core::Folder> for FolderDto {
             parent_id: f.parent_id,
             name: f.name,
             sort: f.sort,
+            icon: f.icon,
+            color: f.color,
         }
     }
 }
@@ -300,6 +304,15 @@ impl Backend {
 
     pub fn move_folder(&self, id: &str, parent_id: Option<&str>) -> CmdResult<FolderDto> {
         self.change(|ws| ws.move_folder(id, parent_id).map(Into::into))
+    }
+
+    pub fn set_folder_style(
+        &self,
+        id: &str,
+        icon: Option<&str>,
+        color: Option<&str>,
+    ) -> CmdResult<FolderDto> {
+        self.change(|ws| ws.set_folder_style(id, icon, color).map(Into::into))
     }
 
     pub fn delete_folder(&self, id: &str) -> CmdResult<()> {

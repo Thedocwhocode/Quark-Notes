@@ -4,6 +4,7 @@ import type { Folder, SyncInfo } from "../lib/types";
 import { syncLabel } from "./SyncDialog";
 import { LanguageMenu } from "./LanguagePicker";
 import { getLocale, useT } from "../i18n";
+import { FolderIcon } from "./FolderIcon";
 
 export type Place = { kind: "all" } | { kind: "root" } | { kind: "folder"; id: string } | { kind: "trash" } | { kind: "search"; query: string };
 
@@ -35,6 +36,8 @@ export interface SidebarProps {
   onNewFolder: (parentId: string | null) => void;
   onRenameFolder: (f: Folder) => void;
   onDeleteFolder: (f: Folder) => void;
+  /** "Ícone e cor…" in a folder's menu. */
+  onFolderStyle?: (f: Folder) => void;
   /** "Importar referências" and "Exportar referências" in a folder's menu. */
   onImportReferences?: (f: Folder) => void;
   onExportReferences?: (f: Folder) => void;
@@ -57,7 +60,7 @@ function SyncIcon({ info }: { info: SyncInfo | null | undefined }) {
   return <Icon name="cloud_off" style={{ color: "var(--qn-warning, #a86a00)" }} />;
 }
 
-export function Sidebar({ folders, place, onPlace, onNewFolder, onRenameFolder, onDeleteFolder, onImportReferences, onExportReferences, onLock, onChangePassword, onSemantic, onAsk, onVoice, sync, inboxCount = 0, onSync, onInbox }: SidebarProps) {
+export function Sidebar({ folders, place, onPlace, onNewFolder, onRenameFolder, onDeleteFolder, onFolderStyle, onImportReferences, onExportReferences, onLock, onChangePassword, onSemantic, onAsk, onVoice, sync, inboxCount = 0, onSync, onInbox }: SidebarProps) {
   const { t, locale } = useT();
   const tree = useMemo(() => buildTree(folders, locale), [folders, locale]);
   const [open, setOpen] = useState<Set<string>>(new Set());
@@ -110,7 +113,7 @@ export function Sidebar({ folders, place, onPlace, onNewFolder, onRenameFolder, 
               >
                 <Icon name={isOpen ? "keyboard_arrow_down" : "chevron_right"} size={18} />
               </span>
-              <Icon name={selected ? "folder_open" : "folder"} size={18} />
+              <FolderIcon icon={node.folder.icon} color={node.folder.color} open={selected} size={18} />
             </>
           }
           headline={node.folder.name}
@@ -229,6 +232,16 @@ export function Sidebar({ folders, place, onPlace, onNewFolder, onRenameFolder, 
         >
           {t("sidebar:rename")}
         </MenuItem>
+        {onFolderStyle && (
+          <MenuItem
+            onClick={() => {
+              if (menu) onFolderStyle(menu.folder);
+              setMenu(null);
+            }}
+          >
+            {t("sidebar:folder_style")}
+          </MenuItem>
+        )}
         {onImportReferences && (
           <MenuItem
             onClick={() => {

@@ -8,6 +8,7 @@ use qn_crypto::{
 use qn_store::{Folder, NoteKind, NoteRow, Store};
 use serde::Serialize;
 
+use crate::folder_style;
 use crate::manifest::{Manifest, ManifestFolder, ManifestNote, sane_parents};
 use crate::{CoreError, NoteDoc, Result, TextEdit, new_id, now_ms};
 
@@ -350,23 +351,52 @@ impl Workspace {
             parent_id: parent_id.map(Into::into),
             name,
             sort,
+            icon: None,
+            color: None,
         };
-        self.store.put_folder(&f)?;
-        self.write_manifest(|_, m| m.put_folder(&manifest_folder(&f)))?;
+        self.save_folder(&f, None)?;
         Ok(f)
     }
 
     pub fn rename_folder(&mut self, id: &str, name: &str) -> Result<Folder> {
-        let mut f = self.require_folder(id)?;
+        let before = self.require_folder(id)?;
+        let mut f = before.clone();
         f.name = clean_name(name)?;
-        self.store.put_folder(&f)?;
-        self.write_manifest(|_, m| m.put_folder(&manifest_folder(&f)))?;
+        self.save_folder(&f, Some(&before))?;
+        Ok(f)
+    }
+
+    /// Sets a folder's icon and color (`None` takes either off). Both are
+    /// checked here, so a folder never stores something the window cannot
+    /// draw; they travel to the other devices in the manifest.
+    pub fn set_folder_style(
+        &mut self,
+        id: &str,
+        icon: Option<&str>,
+        color: Option<&str>,
+    ) -> Result<Folder> {
+        let before = self.require_folder(id)?;
+        let mut f = before.clone();
+        if let Some(i) = icon
+            && !folder_style::valid_icon(i)
+        {
+            return Err(CoreError::Invalid(format!("not a folder icon: {i:?}")));
+        }
+        if let Some(c) = color
+            && !folder_style::valid_color(c)
+        {
+            return Err(CoreError::Invalid(format!("not a folder color: {c:?}")));
+        }
+        f.icon = icon.map(Into::into);
+        f.color = color.map(|c| c.to_ascii_lowercase());
+        self.save_folder(&f, Some(&before))?;
         Ok(f)
     }
 
     /// Moves a folder under another (or to the root). Refuses cycles.
     pub fn move_folder(&mut self, id: &str, parent_id: Option<&str>) -> Result<Folder> {
-        let mut f = self.require_folder(id)?;
+        let before = self.require_folder(id)?;
+        let mut f = before.clone();
         if let Some(p) = parent_id {
             let all = self.store.folders()?;
             let mut cursor = Some(p.to_owned());
@@ -384,8 +414,7 @@ impl Workspace {
             self.require_folder(p)?;
         }
         f.parent_id = parent_id.map(Into::into);
-        self.store.put_folder(&f)?;
-        self.write_manifest(|_, m| m.put_folder(&manifest_folder(&f)))?;
+        self.save_folder(&f, Some(&before))?;
         Ok(f)
     }
 
@@ -422,6 +451,24 @@ impl Workspace {
             }
             m.remove_folder(id)
         })
+    }
+
+    /// Writes a folder to the store and then to the manifest. When the
+    /// manifest cannot take it, the store goes back to `before` (a new
+    /// folder is taken out), so this device never keeps a folder, a name,
+    /// a place or a style the other devices will not hear of.
+    fn save_folder(&mut self, f: &Folder, before: Option<&Folder>) -> Result<()> {
+        self.store.put_folder(f)?;
+        if let Err(e) = self.write_manifest(|_, m| m.put_folder(&manifest_folder(f))) {
+            // The manifest's error is the one that matters; if the store
+            // cannot go back either, the next sync reads the manifest again.
+            let _ = match before {
+                Some(b) => self.store.put_folder(b),
+                None => self.store.delete_folder(&f.id),
+            };
+            return Err(e);
+        }
+        Ok(())
     }
 
     pub(crate) fn require_folder(&self, id: &str) -> Result<Folder> {
@@ -1063,6 +1110,8 @@ impl Workspace {
                     parent_id: parent,
                     name: f.name.clone(),
                     sort: f.sort,
+                    icon: f.icon.clone().filter(|i| folder_style::valid_icon(i)),
+                    color: f.color.clone().filter(|c| folder_style::valid_color(c)),
                 })?;
             }
             for f in &folders {
@@ -1071,6 +1120,8 @@ impl Workspace {
                     parent_id: parents.get(&f.id).cloned().flatten(),
                     name: f.name.clone(),
                     sort: f.sort,
+                    icon: f.icon.clone().filter(|i| folder_style::valid_icon(i)),
+                    color: f.color.clone().filter(|c| folder_style::valid_color(c)),
                 })?;
             }
             for l in &local_folders {
@@ -1256,6 +1307,8 @@ fn manifest_folder(f: &Folder) -> ManifestFolder {
         name: f.name.clone(),
         parent: f.parent_id.clone(),
         sort: f.sort,
+        icon: f.icon.clone(),
+        color: f.color.clone(),
     }
 }
 

@@ -231,6 +231,18 @@ A short record of what was fixed or adjusted after each version, for
 anyone who needs to know what changed without reading the pull requests. Every fix has a
 test that fails without it.
 
+### v0.9.2: folder icons and colors (phase 9, part C)
+
+**Changes**
+
+- Each folder's menu has a new "Icon and color…". There are about 10,000 icons from four open sets (Tabler, Phosphor, Lucide and Healthicons, the last made for health care), all working offline. Search by the icon's English name ("heart", "book") or by one of 12 themes (health, study, science, work and more), and filter by set.
+- The color comes from a palette of 11, each with one shade for the light theme and one for the dark, all checked for contrast against the sidebar; or from any color you like, with a warning when it would hardly show in the sidebar. "Back to default" removes both.
+- The icon and color are kept with the folder and reach the vault's other devices. A device with an older version of the app does not erase them when it changes the folder.
+- The icons are checked when the app is built: only plain drawing shapes get in, never scripts, links or images. The sets' credits and licenses are in [`docs/AVISOS-DE-TERCEIROS.md`](docs/AVISOS-DE-TERCEIROS.md), and each license's text ships with the icons inside the app.
+- Fixes from the review, before the PR was opened: if one icon set fails to open, the dialog keeps saying the others are still loading; and a color name that is not in the palette is never taken for one of its colors.
+- Fix from the PR review: when the record that carries folders to the other devices cannot save a change (a new folder, a name, a place, an icon or a color), the change is undone on this device too. Before, this device kept it and the others never got it.
+- Two more fixes from the PR review: while the icon and color are being saved, the choice is locked, so what is saved is what the dialog shows; and a folder whose icon set did not open the first time shows its icon as soon as the set opens, without closing and reopening the sidebar.
+
 ### v0.9.1: importing and exporting references (phase 9, part B)
 
 **Changes**

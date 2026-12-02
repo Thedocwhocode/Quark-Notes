@@ -20,5 +20,6 @@
   "rename": "Renombrar",
   "delete_folder": "Eliminar carpeta",
   "import_references": "Importar referencias…",
-  "export_references": "Exportar referencias…"
+  "export_references": "Exportar referencias…",
+  "folder_style": "Icono y color…"
 }

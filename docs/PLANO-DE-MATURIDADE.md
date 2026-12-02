@@ -489,6 +489,9 @@ porque usa a busca da fase 2 e o modelo da fase 4.
    em contraste nos temas claro e escuro, mais uma cor livre. Ícone e cor ficam
    guardados cifrados junto com a pasta e sincronizam como o resto. Os créditos dos
    conjuntos ficam num arquivo de avisos de terceiros.
+   *Feito:* na v0.9.2, com "Ícone e cor…" no menu das pastas, os 4 conjuntos (cerca de
+   10 mil ícones, conferidos no build), 12 temas, 11 cores da paleta e a cor livre, e os
+   créditos em [`AVISOS-DE-TERCEIROS.md`](AVISOS-DE-TERCEIROS.md).
 
 **Pronto quando:** em 9 de cada 10 artigos de um conjunto de teste, título, autores,
 ano e DOI saem certos sem ajuste manual; cada campo do resumo aponta a página de onde

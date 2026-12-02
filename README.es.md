@@ -231,6 +231,18 @@ Un registro breve de lo que se corrigió o ajustó después de cada versión, pa
 quien necesita saber qué cambió sin leer los pull requests. Cada corrección tiene una
 prueba que falla sin ella.
 
+### v0.9.2: iconos y colores en las carpetas (fase 9, parte C)
+
+**Ajustes**
+
+- El menú de cada carpeta tiene "Icono y color…". Hay unos 10 mil iconos de cuatro conjuntos abiertos (Tabler, Phosphor, Lucide y Healthicons, este hecho para la salud), que funcionan sin internet. Se buscan por el nombre del icono, en inglés ("heart", "book"), o por uno de 12 temas (salud, estudio, ciencia, trabajo y otros), y se pueden filtrar por conjunto.
+- El color sale de una paleta de 11, con un tono para el tema claro y otro para el oscuro, todos comprobados en contraste con la barra lateral; o de un color libre, y la app avisa cuando casi no se ve en la barra. "Volver al predeterminado" quita los dos.
+- El icono y el color se guardan con la carpeta y llegan a los otros dispositivos de la bóveda. Un dispositivo con una versión antigua de la app no los borra cuando cambia la carpeta.
+- Los iconos se comprueban al compilar la app: solo entran formas de dibujo simples, nunca scripts, enlaces ni imágenes. Los créditos y las licencias de los conjuntos están en [`docs/AVISOS-DE-TERCEIROS.md`](docs/AVISOS-DE-TERCEIROS.md), y el texto de cada licencia va con los iconos dentro de la app.
+- Correcciones de la revisión, antes de abrir el PR: si uno de los conjuntos de iconos no se abre, la ventana sigue avisando que los demás todavía están cargando; y un nombre de color que no es de la paleta nunca se toma por uno de sus colores.
+- Corrección de la revisión del PR: cuando el registro que lleva las carpetas a los otros dispositivos no logra guardar un cambio (carpeta nueva, nombre, lugar, icono o color), el cambio se deshace también en este dispositivo. Antes, este dispositivo se quedaba con el cambio y los otros nunca lo recibían.
+- Dos correcciones más de la revisión del PR: mientras el icono y el color se guardan, la elección queda bloqueada, para que lo guardado sea lo que muestra la ventana; y una carpeta cuyo conjunto de iconos no abrió a la primera muestra su icono en cuanto el conjunto abre, sin cerrar y abrir la barra lateral.
+
 ### v0.9.1: importar y exportar referencias (fase 9, parte B)
 
 **Ajustes**
