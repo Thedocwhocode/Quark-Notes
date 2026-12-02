@@ -7,6 +7,13 @@ Este arquivo é o índice. O detalhe de cada correção, em linguagem simples e 
 motivo, fica na seção [Bugs e ajustes das versões](README.md#bugs-e-ajustes-das-versões)
 do README.
 
+## [v0.7.3] - 2026-12-02
+
+### Adicionado
+
+- Fase 13 no plano de maturidade (`docs/PLANO-DE-MATURIDADE.md`): planejador do dia, tarefas, pomodoro, gerador de QR code e encurtador de link (público ou cifrado, com a chave depois do `#`). A inspiração é o OpenTodo, que é AGPL-3.0; a fase segue sala limpa: só as funções e o jeito de usar, descritos com palavras nossas, sem copiar código, texto, ícone, tela ou esquema. Núcleo `qn-planner` em Rust, dados no cofre e no Sync cifrado, sete PRs em ordem, riscos de licença, abuso do encurtador, escopo e dependências novas.
+- Só documentação: nenhum código do app mudou nesta versão.
+
 ## [v0.7.2] - 2026-12-01
 
 ### Adicionado
