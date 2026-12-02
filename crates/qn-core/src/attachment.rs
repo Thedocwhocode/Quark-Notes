@@ -259,6 +259,10 @@ impl Workspace {
         let entry = self.manifest_attachment(&row)?;
         self.write_manifest(|_, m| m.remove_attachment(id))?;
         if let Err(e) = self.store.delete_attachment(id) {
+            // If putting the entry back fails too, that error goes up
+            // instead; the state still converges, because the next
+            // projection of the manifest erases a local file it does not
+            // list (`project_attachments`), here as on the other devices.
             self.write_manifest(|_, m| m.put_attachment(&entry))?;
             return Err(e.into());
         }
