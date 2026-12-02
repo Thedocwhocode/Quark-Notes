@@ -461,6 +461,10 @@ porque usa a busca da fase 2 e o modelo da fase 4.
    *Feito:* a segunda camada na v0.9.7. "Preencher pelo PDF", na linha "Ficha do artigo"
    da nota, faz o modelo ler as duas primeiras páginas; o núcleo confere o JSON e só
    guarda o que as páginas imprimem, e só nos campos vazios da ficha.
+   *Feito:* a consulta ao Crossref e ao OpenAlex na v0.9.8. "Buscar na internet", com um
+   DOI na ficha, pergunta antes de cada busca (mostra o DOI, avisa o que o serviço fica
+   sabendo e deixa escolher o serviço); só o DOI sai, e a resposta só preenche campos
+   vazios, descartada se falar de outro DOI.
 3. **Resumo estruturado com o modelo certo para cada estudo.** O modelo primeiro
    classifica o desenho do estudo e depois escolhe o roteiro:
    - ensaio de intervenção: PICOT (população, intervenção, comparação, desfecho, tempo);

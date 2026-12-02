@@ -5,7 +5,7 @@ import { ApiContext } from "../lib/context";
 import type { Api } from "../lib/api";
 import type { AskStatus, AttachmentInfo, ReferenceFilled, ReferenceView } from "../lib/types";
 import { t } from "../i18n";
-import { ReferencePanel, filledText } from "./ReferencePanel";
+import { ReferencePanel, filledText, lookedUpText } from "./ReferencePanel";
 
 const ready = {
   models: [],
@@ -32,6 +32,10 @@ const fromFile: ReferenceView = {
   doi: "",
   doi_invalid: false,
   study: null,
+  volume: "",
+  issue: "",
+  pages: "",
+  publisher: "",
 };
 
 const whole: ReferenceView = {
@@ -43,6 +47,10 @@ const whole: ReferenceView = {
   doi: "10.5555/statins.2021",
   doi_invalid: false,
   study: "intervention",
+  volume: "",
+  issue: "",
+  pages: "",
+  publisher: "",
 };
 
 const pdf: AttachmentInfo = { id: "a1", note_id: "n1", name: "statins_trial.pdf", size: 1000, doi: null, created_at: 0 };
@@ -248,6 +256,81 @@ describe("article record panel", () => {
     const job = (referenceRead.mock.calls[0] as unknown[])[1];
     view.unmount();
     expect(api.askCancel).toHaveBeenCalledWith(job);
+  });
+
+  it("asks before every lookup, naming the DOI, and sends nothing until a service is chosen", async () => {
+    const referenceLookup = vi.fn().mockResolvedValue({
+      set: ["volume", "pages"],
+      dropped: [],
+      reference: { ...whole, volume: "12", pages: "101-110" },
+      doi_to_check: null,
+    });
+    const { onChanged } = panel({ referenceLookup }, { record: whole });
+    const ask = t("reference:lookup_ask", { doi: "10.5555/statins.2021" });
+    fireEvent.click(await screen.findByShadowRole("button", { name: t("reference:lookup") }));
+    expect(await screen.findByShadowText(ask)).toBeTruthy();
+    fireEvent.click(screen.getByShadowRole("button", { name: t("reference:lookup_cancel") }));
+    expect(screen.queryByShadowText(ask)).toBeNull();
+    expect(referenceLookup).not.toHaveBeenCalled();
+
+    fireEvent.click(await screen.findByShadowRole("button", { name: t("reference:lookup") }));
+    fireEvent.click(await screen.findByShadowRole("button", { name: t("reference:lookup_in", { service: "Crossref" }) }));
+    expect(referenceLookup).toHaveBeenCalledWith("n1", "crossref", "10.5555/statins.2021");
+    expect(
+      await screen.findByShadowText(t("reference:looked_up", { service: "Crossref", fields: "volume e páginas" })),
+    ).toBeTruthy();
+    expect(onChanged).toHaveBeenCalledWith("n1");
+    expect(screen.queryByShadowText(ask)).toBeNull();
+    // What a registry filled shows in the record, beside the counted fields.
+    fireEvent.click(screen.getByShadowRole("button", { name: t("reference:show") }));
+    expect(await screen.findByShadowText("101-110")).toBeTruthy();
+    expect(screen.queryByShadowText(t("reference:field_issue"))).toBeNull();
+    expect(screen.getByShadowText(t("reference:summary", { filled: 6, total: 6 }))).toBeTruthy();
+
+    // Issue and publisher are still empty: the next lookup asks again.
+    fireEvent.click(screen.getByShadowRole("button", { name: t("reference:lookup") }));
+    expect(await screen.findByShadowText(ask)).toBeTruthy();
+    expect(referenceLookup).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers no lookup without a DOI, on a note to read only, or with nothing a registry could add", async () => {
+    const full = { ...whole, volume: "12", issue: "3", pages: "101-110", publisher: "Vascular Press" };
+    for (const opts of [{ record: fromFile }, { record: whole, readOnly: true }, { record: full }]) {
+      const { view, api } = panel({}, opts);
+      await waitFor(() => expect(api.referenceGet).toHaveBeenCalled());
+      expect(await screen.findByShadowText(t("reference:title"))).toBeTruthy();
+      expect(screen.queryByShadowRole("button", { name: t("reference:lookup") })).toBeNull();
+      view.unmount();
+    }
+  });
+
+  it("shows why a lookup failed, and that nothing new came", async () => {
+    const referenceLookup = vi.fn().mockRejectedValue({ code: "reference_lookup_busy", params: { service: "OpenAlex" } });
+    panel({ referenceLookup }, { record: whole });
+    fireEvent.click(await screen.findByShadowRole("button", { name: t("reference:lookup") }));
+    fireEvent.click(await screen.findByShadowRole("button", { name: t("reference:lookup_in", { service: "OpenAlex" }) }));
+    expect(await screen.findByShadowText(t("errors:reference_lookup_busy", { service: "OpenAlex" }))).toBeTruthy();
+    expect(
+      lookedUpText({ set: [], dropped: [], reference: whole, doi_to_check: null }, "openalex", t, "pt-BR"),
+    ).toBe(t("reference:lookup_nothing_new", { service: "OpenAlex" }));
+  });
+
+  it("drops a lookup that ends after the record was read again", async () => {
+    let finish: (r: ReferenceFilled) => void = () => {};
+    const referenceLookup = vi.fn(() => new Promise<ReferenceFilled>((r) => (finish = r)));
+    const { api, onChanged, view, ui } = panel({ referenceLookup }, { record: whole });
+    fireEvent.click(await screen.findByShadowRole("button", { name: t("reference:lookup") }));
+    fireEvent.click(await screen.findByShadowRole("button", { name: t("reference:lookup_in", { service: "Crossref" }) }));
+    expect(await screen.findByShadowText(t("reference:looking", { service: "Crossref" }))).toBeTruthy();
+    vi.mocked(api.referenceGet).mockResolvedValue({ ...whole, title: "Newer title from a sync" });
+    view.rerender(ui(0, 1));
+    fireEvent.click(screen.getByShadowRole("button", { name: t("reference:show") }));
+    expect(await screen.findByShadowText("Newer title from a sync")).toBeTruthy();
+    finish({ set: ["volume"], dropped: [], reference: { ...whole, volume: "12" }, doi_to_check: null });
+    await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.queryByShadowText(t("reference:looking", { service: "Crossref" }))).toBeNull());
+    expect(screen.getByShadowText("Newer title from a sync")).toBeTruthy();
+    expect(screen.queryByShadowText(t("reference:looked_up", { service: "Crossref", fields: "volume" }))).toBeNull();
   });
 
   it("says when the record was already whole or the model found nothing new", () => {

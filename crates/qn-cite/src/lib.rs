@@ -12,6 +12,7 @@ mod csl;
 mod doi;
 mod name;
 mod pdf;
+mod registry;
 mod ris;
 
 pub use bibtex::{from_bibtex, to_bibtex};
@@ -19,6 +20,7 @@ pub use csl::{from_csl_json, to_csl_item, to_csl_json};
 pub use doi::{find_doi, find_dois, normalize_doi};
 pub use name::Name;
 pub use pdf::{DoiSource, PdfDetails, first_pages_text, looks_like_pdf, read_pdf};
+pub use registry::{from_crossref, from_openalex};
 pub use ris::{from_ris, to_ris};
 
 use serde_json::{Map, Value};

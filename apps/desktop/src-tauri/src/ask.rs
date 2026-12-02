@@ -14,6 +14,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use qn_ask::doi_lookup::{LookupProblem, Service as LookupService};
 use qn_ask::model::{self, LlmModel, MODELS};
 use qn_ask::prompt::{Context, Turn};
 use qn_ask::sidecar::{LlamaServer, ServerConfig};
@@ -100,6 +101,12 @@ impl Job {
 /// machine while they run.
 pub type CloudMaker = Arc<dyn Fn(Zeroizing<String>) -> Arc<dyn Llm> + Send + Sync>;
 
+/// Looks a DOI up in Crossref or OpenAlex. The app's own is
+/// [`qn_ask::doi_lookup::Lookup`]; tests put a stand-in here, so nothing
+/// leaves the machine while they run.
+pub type Finder =
+    Arc<dyn Fn(LookupService, &str) -> Result<qn_cite::Reference, LookupProblem> + Send + Sync>;
+
 #[derive(Default)]
 pub struct AskState {
     settings: Option<Settings>,
@@ -108,6 +115,8 @@ pub struct AskState {
     stand_in: Option<Arc<dyn Llm>>,
     /// For tests: what answers in place of Anthropic when the cloud is on.
     cloud_maker: Option<CloudMaker>,
+    /// For tests: what answers in place of Crossref and OpenAlex.
+    finder: Option<Finder>,
     starting: bool,
     /// The process of a start under way, kept here from the moment it is
     /// created so a lock can kill it before it has finished loading.
@@ -487,6 +496,17 @@ impl Backend {
         make: impl Fn(Zeroizing<String>) -> Arc<dyn Llm> + Send + Sync + 'static,
     ) {
         self.ask_state().cloud_maker = Some(Arc::new(make));
+    }
+
+    /// For tests: answer DOI lookups with `find` instead of the internet.
+    pub fn use_finder(
+        &self,
+        find: impl Fn(LookupService, &str) -> Result<qn_cite::Reference, LookupProblem>
+        + Send
+        + Sync
+        + 'static,
+    ) {
+        self.ask_state().finder = Some(Arc::new(find));
     }
 
     /// The cloud model, when the user switched the cloud on; `None` with
@@ -1733,6 +1753,12 @@ pub struct ReferenceView {
     pub doi_invalid: bool,
     /// The kind of study, by code ("intervention"), once known.
     pub study: Option<String>,
+    /// The details a registry fills (Crossref, OpenAlex); the model never
+    /// reads them from the pages.
+    pub volume: String,
+    pub issue: String,
+    pub pages: String,
+    pub publisher: String,
 }
 
 impl ReferenceView {
@@ -1752,6 +1778,10 @@ impl ReferenceView {
                 .and_then(|v| v.as_str())
                 .and_then(qn_ask::metadata::Study::parse)
                 .map(|s| s.code().to_owned()),
+            volume: r.volume.trim().to_owned(),
+            issue: r.issue.trim().to_owned(),
+            pages: r.pages.trim().to_owned(),
+            publisher: r.publisher.trim().to_owned(),
         }
     }
 
@@ -1979,6 +2009,61 @@ impl Backend {
             doi,
             ..Default::default()
         };
+        self.fill(id, &found, None, Vec::new())
+    }
+
+    /// Looks note `id`'s DOI up in `service` ("crossref" or "openalex")
+    /// and fills the fields of its record that are still empty with what
+    /// the service records for it. The window calls this only after the
+    /// person said yes to sending that DOI to that service, every time;
+    /// `doi` is the one the window showed them. When the record's DOI is
+    /// no longer that one (changed elsewhere meanwhile), nothing is sent,
+    /// since that is not what they agreed to.
+    pub fn reference_lookup(
+        &self,
+        id: &str,
+        service: &str,
+        doi: &str,
+    ) -> CmdResult<ReferenceFilled> {
+        let service = LookupService::parse(service)
+            .ok_or_else(|| Msg::new("invalid_input").with("detail", service))?;
+        let shown = qn_cite::normalize_doi(doi)
+            .ok_or_else(|| Msg::new("invalid_input").with("detail", "doi"))?;
+        {
+            let mut guard = self.lock_ws();
+            let ws = guard.as_mut().ok_or_else(crate::backend::locked)?;
+            if ws.read_note(id).map_err(user_error)?.note.trashed {
+                return Err(Msg::new("tools_in_trash"));
+            }
+            // A note shared to read only could not take the answer: the
+            // DOI is not sent for nothing.
+            if !ws.is_writable(id).map_err(user_error)? {
+                return Err(Msg::new("read_only"));
+            }
+            let record = ws
+                .reference(id)
+                .map_err(user_error)?
+                .ok_or_else(|| Msg::new("reference_none"))?;
+            if qn_cite::normalize_doi(&record.doi).as_deref() != Some(shown.as_str()) {
+                return Err(Msg::new("reference_doi_changed"));
+            }
+        }
+        // The vault stays usable while the service answers.
+        let finder = self.ask_state().finder.clone();
+        let found = match finder {
+            Some(find) => find(service, &shown),
+            None => qn_ask::doi_lookup::Lookup::new().find(service, &shown),
+        }
+        .map_err(|p| {
+            Msg::new(match p {
+                LookupProblem::BadDoi => "invalid_input",
+                LookupProblem::Unreachable => "reference_lookup_unreachable",
+                LookupProblem::NotFound => "reference_lookup_not_found",
+                LookupProblem::Busy => "reference_lookup_busy",
+                LookupProblem::Unreadable => "reference_lookup_unreadable",
+            })
+            .with("service", service.name())
+        })?;
         self.fill(id, &found, None, Vec::new())
     }
 

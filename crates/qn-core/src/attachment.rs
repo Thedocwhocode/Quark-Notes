@@ -1466,6 +1466,41 @@ mod tests {
     }
 
     #[test]
+    fn a_registrys_details_fill_only_the_empty_ones() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = ws(d.path());
+        let (note, _, _) = kept(
+            w.add_pdf(None, "scan_042.pdf", &pdf("", None, "s"))
+                .unwrap(),
+        );
+        let mut first = qn_cite::Reference {
+            volume: "12".into(),
+            pages: "  ".into(),
+            ..qn_cite::Reference::default()
+        };
+        assert_eq!(
+            w.fill_reference(&note.id, &first, None).unwrap(),
+            ["volume"]
+        );
+        first = qn_cite::Reference {
+            volume: "99".into(),
+            issue: " 3 ".into(),
+            pages: "101-110".into(),
+            publisher: "Cardio Press".into(),
+            ..qn_cite::Reference::default()
+        };
+        assert_eq!(
+            w.fill_reference(&note.id, &first, None).unwrap(),
+            ["issue", "pages", "publisher"]
+        );
+        let r = w.reference(&note.id).unwrap().unwrap();
+        assert_eq!(r.volume, "12", "a volume already there stays");
+        assert_eq!(r.issue, "3");
+        assert_eq!(r.pages, "101-110");
+        assert_eq!(r.publisher, "Cardio Press");
+    }
+
+    #[test]
     fn what_the_record_has_stays_and_a_text_the_person_changed_is_theirs() {
         let d = tempfile::tempdir().unwrap();
         let mut w = ws(d.path());

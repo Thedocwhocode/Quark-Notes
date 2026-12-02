@@ -139,5 +139,10 @@
   "reference_none": "Esta nota no tiene ficha de artículo.",
   "reference_no_pdf": "Esta nota no tiene PDF que leer. Adjunta el PDF del artículo e inténtalo de nuevo.",
   "reference_no_text": "Las primeras páginas del PDF no tienen texto que leer (quizá sea una imagen escaneada). Rellena la ficha a mano.",
-  "reference_failed": "El modelo no devolvió una ficha que se pudiera comprobar, ni en el segundo intento. No se cambió nada."
+  "reference_failed": "El modelo no devolvió una ficha que se pudiera comprobar, ni en el segundo intento. No se cambió nada.",
+  "reference_doi_changed": "El DOI de la ficha cambió desde que dijiste que sí. No se envió nada; revisa el DOI y busca de nuevo.",
+  "reference_lookup_unreachable": "No se pudo contactar con {{service}} (sin internet, un cortafuegos o el servicio caído). No se cambió nada.",
+  "reference_lookup_not_found": "{{service}} no conoce ningún artículo con este DOI. Revisa el DOI o prueba el otro servicio.",
+  "reference_lookup_busy": "{{service}} pidió una pausa: demasiadas búsquedas por ahora. Inténtalo de nuevo en un rato.",
+  "reference_lookup_unreadable": "La respuesta de {{service}} no era una ficha de este DOI. No se cambió nada."
 }

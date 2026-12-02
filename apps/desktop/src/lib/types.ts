@@ -296,7 +296,20 @@ export type StudyType =
   | "other";
 
 /** A field of the article record, by code. */
-export type ReferenceField = "title" | "authors" | "journal" | "year" | "doi" | "study";
+export type ReferenceField =
+  | "title"
+  | "authors"
+  | "journal"
+  | "year"
+  | "doi"
+  | "study"
+  | "volume"
+  | "issue"
+  | "pages"
+  | "publisher";
+
+/** Where a DOI can be looked up, with the person's yes each time. */
+export type LookupService = "crossref" | "openalex";
 
 /** A reference note's article record, as the panel shows it. */
 export interface ReferenceView {
@@ -311,6 +324,11 @@ export interface ReferenceView {
   /** The DOI field holds something that does not read as a DOI: it counts as empty. */
   doi_invalid: boolean;
   study: StudyType | null;
+  /** What a registry fills (Crossref, OpenAlex); the model never reads these. */
+  volume: string;
+  issue: string;
+  pages: string;
+  publisher: string;
 }
 
 /** What filling the record did. */

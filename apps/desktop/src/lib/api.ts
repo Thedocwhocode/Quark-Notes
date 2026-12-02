@@ -18,6 +18,7 @@ import type {
   ToolOutcome,
   ReferenceFilled,
   ReferenceView,
+  LookupService,
   ChatMessage,
   ChatSummary,
   Fact,
@@ -186,6 +187,9 @@ export const api = {
   referenceRead: (id: string, job?: number) => invoke<ReferenceFilled>("reference_read", { id, job: job ?? null }),
   /** Puts the DOI the PDF prints on the record, when it has none yet. */
   referenceUseDoi: (id: string, doi: string) => invoke<ReferenceFilled>("reference_use_doi", { id, doi }),
+  /** Sends the record's DOI to `service`, after the person said yes to that, and fills the empty fields. */
+  referenceLookup: (id: string, service: LookupService, doi: string) =>
+    invoke<ReferenceFilled>("reference_lookup", { id, service, doi }),
   onAsk: async (cb: (e: AskEvent) => void): Promise<() => void> =>
     listen<AskEvent>("pergunta", (e) => cb(e.payload)),
 

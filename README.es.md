@@ -231,6 +231,14 @@ Un registro breve de lo que se corrigió o ajustó después de cada versión, pa
 quien necesita saber qué cambió sin leer los pull requests. Cada corrección tiene una
 prueba que falla sin ella.
 
+### v0.9.8: buscar el DOI en Crossref o en OpenAlex, con tu permiso (fase 9, parte G)
+
+**Ajustes**
+
+- Con un DOI en la ficha del artículo, "Buscar en internet" busca el artículo en Crossref o en OpenAlex y rellena solo los campos vacíos, ahora también volumen, número, páginas y editorial.
+- Antes de cada búsqueda la ficha pregunta: muestra el DOI que va a salir, avisa de que el servicio sabrá qué artículo estás leyendo y te deja elegir el servicio. Solo se envía el DOI, sin correo ni otro dato de la nota, y la pregunta vuelve cada vez.
+- Si el DOI de la ficha cambia entre la pregunta y el clic, no se envía nada. Una respuesta sobre otro DOI se descarta, y cada fallo (sin internet, DOI desconocido, el servicio pidiendo una pausa) se explica sin tocar la ficha.
+
 ### v0.9.7: la ficha del artículo rellenada desde el PDF (fase 9, parte F)
 
 **Ajustes**
