@@ -157,16 +157,102 @@ fn note(used: &mut Used, kind: &'static [u8], operand: Option<&Object>) {
     }
 }
 
+/// The default space that recolors what is painted in device space
+/// `name` (`G`, `RGB` and `CMYK` are an inline image's short names).
+fn default_for(name: &[u8]) -> Option<&'static [u8]> {
+    match name {
+        b"DeviceGray" | b"G" => Some(b"DefaultGray"),
+        b"DeviceRGB" | b"RGB" => Some(b"DefaultRGB"),
+        b"DeviceCMYK" | b"CMYK" => Some(b"DefaultCMYK"),
+        _ => None,
+    }
+}
+
+/// Notes, as used, the default spaces (`DefaultGray`, `DefaultRGB`,
+/// `DefaultCMYK`) that apply to color space `space`: a device family it
+/// names, as itself or as the base of an `Indexed`, `Separation`, `DeviceN`
+/// or `Pattern` space. Those apply without being named by the content, so
+/// they stay only when what is kept paints in that device space.
+fn note_devices(doc: Option<&Document>, space: &Object, used: &mut Used, depth: u8) {
+    match space {
+        Object::Name(name) => {
+            if let Some(default) = default_for(name) {
+                used.entry(b"ColorSpace")
+                    .or_default()
+                    .insert(default.to_vec());
+            }
+        }
+        Object::Array(items) if depth < 4 => {
+            for item in items {
+                note_devices(doc, item, used, depth + 1);
+            }
+        }
+        Object::Reference(id) if depth < 4 => {
+            if let Some(Ok(found @ (Object::Name(_) | Object::Array(_)))) =
+                doc.map(|d| d.get_object(*id))
+            {
+                note_devices(doc, found, used, depth + 1);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The dictionary of a dictionary or of a stream, in place or behind a
+/// reference (a shading can be either).
+fn dict_or_stream(doc: &Document, obj: &Object) -> Option<Dictionary> {
+    let obj = match obj {
+        Object::Reference(id) => doc.get_object(*id).ok()?,
+        other => other,
+    };
+    match obj {
+        Object::Dictionary(d) => Some(d.clone()),
+        Object::Stream(s) => Some(s.dict.clone()),
+        _ => None,
+    }
+}
+
+/// Notes the default spaces that an image, a shading or a shading
+/// pattern paints with, from its `ColorSpace`.
+fn note_space_of(doc: &Document, dict: &Dictionary, used: &mut Used) {
+    if let Ok(space) = dict.get(b"ColorSpace") {
+        note_devices(Some(doc), space, used, 0);
+    }
+    if let Some(shading) = dict
+        .get(b"Shading")
+        .ok()
+        .and_then(|o| dict_or_stream(doc, o))
+        && let Ok(space) = shading.get(b"ColorSpace")
+    {
+        note_devices(Some(doc), space, used, 0);
+    }
+}
+
 /// Adds to `used` every resource that `ops` names.
 fn names_used(ops: &[Operation], used: &mut Used) {
+    // Every content stream starts painting in `DeviceGray` (the initial
+    // color is black in it), so its default gray applies to it.
+    used.entry(b"ColorSpace")
+        .or_default()
+        .insert(b"DefaultGray".to_vec());
+    let device = |used: &mut Used, name: &[u8]| {
+        note_devices(None, &Object::Name(name.to_vec()), used, 0);
+    };
     for op in ops {
         let o = &op.operands;
         match op.operator.as_str() {
+            "rg" | "RG" => device(used, b"DeviceRGB"),
+            "k" | "K" => device(used, b"DeviceCMYK"),
             "Do" => note(used, b"XObject", o.last()),
             "Tf" => note(used, b"Font", o.first()),
             "gs" => note(used, b"ExtGState", o.first()),
             "sh" => note(used, b"Shading", o.first()),
-            "cs" | "CS" => note(used, b"ColorSpace", o.first()),
+            "cs" | "CS" => {
+                note(used, b"ColorSpace", o.first());
+                if let Some(space) = o.first() {
+                    note_devices(None, space, used, 0);
+                }
+            }
             "scn" | "SCN" => note(used, b"Pattern", o.last()),
             "BDC" | "DP" => note(used, b"Properties", o.get(1)),
             "BI" => {
@@ -175,7 +261,10 @@ fn names_used(ops: &[Operation], used: &mut Used) {
                         .dict
                         .get(b"CS")
                         .or_else(|_| image.dict.get(b"ColorSpace"));
-                    note(used, b"ColorSpace", cs.ok());
+                    note(used, b"ColorSpace", cs.as_ref().ok().copied());
+                    if let Ok(space) = cs {
+                        note_devices(None, space, used, 0);
+                    }
                 }
             }
             _ => {}
@@ -299,6 +388,25 @@ fn follow(
         }
         next.retain(|id| done.insert(*id));
         if next.is_empty() {
+            // The named color spaces and shadings in use may paint in a
+            // device space whose default then applies too.
+            for k in [&b"ColorSpace"[..], &b"Shading"[..]] {
+                let (Some(names), Some(all)) = (used.get(k).cloned(), kind(k)) else {
+                    continue;
+                };
+                for name in names {
+                    let Ok(value) = all.get(&name) else {
+                        continue;
+                    };
+                    if k == b"Shading" {
+                        if let Some(shading) = dict_or_stream(doc, value) {
+                            note_space_of(doc, &shading, used);
+                        }
+                    } else {
+                        note_devices(Some(doc), value, used, 0);
+                    }
+                }
+            }
             return Some(());
         }
         if done.len() > MAX_FORMS {
@@ -315,7 +423,8 @@ fn follow(
                 // An image (a JPEG among them) or a shading pattern names
                 // no resources; a `Resources` key on one would only keep
                 // the shared dictionary reachable, so it goes.
-                Ok(Object::Stream(_) | Object::Dictionary(_)) => {
+                Ok(Object::Stream(Stream { dict, .. }) | Object::Dictionary(dict)) => {
+                    note_space_of(doc, dict, used);
                     inert.push(id);
                     continue;
                 }
@@ -339,27 +448,21 @@ fn follow(
 
 /// Only the resources that `used` names, so nothing drawn on a page that
 /// is gone rides along in a dictionary the kept pages share with it.
-/// Color spaces that apply without being named: a `DefaultGray`,
-/// `DefaultRGB` or `DefaultCMYK` in the resources recolors whatever the
-/// content paints in that device space (an image in `DeviceGray`, a `g`
-/// operator), so a page keeps them as long as it keeps its color spaces.
-const DEFAULT_SPACES: [&[u8]; 3] = [b"DefaultGray", b"DefaultRGB", b"DefaultCMYK"];
-
 fn only_used(doc: &Document, resources: &Dictionary, used: &Used) -> Dictionary {
     let mut out = Dictionary::new();
     if let Ok(procs) = resources.get(b"ProcSet") {
         out.set("ProcSet", procs.clone());
     }
-    let none = BTreeSet::new();
     for kind in RESOURCE_KINDS {
-        let names = used.get(kind).unwrap_or(&none);
+        let Some(names) = used.get(kind) else {
+            continue;
+        };
         let Some(all) = resources.get(kind).ok().and_then(|o| dict_of(doc, o)) else {
             continue;
         };
         let mut kept = Dictionary::new();
         for (name, value) in all.iter() {
-            let implicit = kind == b"ColorSpace" && DEFAULT_SPACES.contains(&name.as_slice());
-            if implicit || names.contains(name) {
+            if names.contains(name) {
                 kept.set(name.clone(), value.clone());
             }
         }
@@ -1730,6 +1833,14 @@ mod tests {
             },
             b"jpegpayload1".to_vec(),
         ));
+        let profile = |doc: &mut Document, n: i64, body: &str| {
+            doc.add_object(Stream::new(
+                dictionary! { "N" => n },
+                body.as_bytes().to_vec(),
+            ))
+        };
+        let rgb_profile = profile(&mut doc, 3, "rgbprofile3");
+        let cmyk_profile = profile(&mut doc, 4, "cmykprofile1");
         // A soft mask (drawn on the first page) and a Type 3 font (on the
         // second) that draw with the shared dictionary too.
         let mask_form = form(&mut doc, "mask group", Some(resources_id));
@@ -1751,9 +1862,13 @@ mod tests {
                     "Fx1" => first_form, "Fx3" => third_form, "Im3" => third_image,
                     "Im1" => first_jpeg,
                 },
-                // `DefaultGray` recolors the first page's gray JPEG without
-                // being named; `CS3` is set only on the third page.
+                // `DefaultGray` recolors the first page's gray JPEG and
+                // `DefaultCMYK` its `k` painting, without being named;
+                // `CS3` and the RGB painting (`DefaultRGB`) are only on
+                // the third page.
                 "ColorSpace" => dictionary! {
+                    "DefaultRGB" => vec!["ICCBased".into(), rgb_profile.into()],
+                    "DefaultCMYK" => vec!["ICCBased".into(), cmyk_profile.into()],
                     "DefaultGray" => vec!["CalGray".into(), dictionary! {
                         "WhitePoint" => vec![Object::Real(0.9505), 1.into(), Object::Real(1.089)],
                     }.into()],
@@ -1787,6 +1902,10 @@ mod tests {
                 operations.push(Operation::new("gs", vec!["GS1".into()]));
                 operations.push(Operation::new("Do", vec!["Fx1".into()]));
                 operations.push(Operation::new("Do", vec!["Im1".into()]));
+                operations.push(Operation::new(
+                    "k",
+                    vec![0.into(), 0.into(), 0.into(), 1.into()],
+                ));
             }
             if i == 1 {
                 operations.push(Operation::new("BT", vec![]));
@@ -1796,6 +1915,7 @@ mod tests {
             }
             if i >= 2 {
                 operations.push(Operation::new("cs", vec!["CS3".into()]));
+                operations.push(Operation::new("rg", vec![1.into(), 0.into(), 0.into()]));
                 operations.push(Operation::new("Do", vec!["Fx3".into()]));
                 operations.push(Operation::new("Do", vec!["Im3".into()]));
             }
@@ -1899,6 +2019,8 @@ mod tests {
             // Drawn only on the third page, from resources the pages share.
             "third page secret drawing",
             "imagepayload3",
+            // The default RGB space applies only to the third page's RGB.
+            "rgbprofile3",
         ] {
             assert!(!raw.contains(gone), "{gone} is still in the copy");
         }
@@ -1918,6 +2040,8 @@ mod tests {
         // space set only on the third page does not.
         let spaces = resources.get(b"ColorSpace").unwrap().as_dict().unwrap();
         assert!(spaces.has(b"DefaultGray") && !spaces.has(b"CS3"));
+        assert!(spaces.has(b"DefaultCMYK") && !spaces.has(b"DefaultRGB"));
+        assert!(raw.contains("cmykprofile1"), "the first page lost its CMYK");
         assert!(
             resources
                 .get(b"Font")
