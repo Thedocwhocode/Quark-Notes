@@ -562,9 +562,10 @@ fn array_of(doc: &Document, obj: &Object) -> Option<Vec<Object>> {
 }
 
 /// The names of the glyphs that `codes` show in Type 3 font `font`, read
-/// from its encoding's `Differences`. `None` when the encoding cannot tell
-/// (missing, malformed, or leaning on a base encoding): then which glyphs
-/// are shown is unknown.
+/// from its encoding's `Differences`. A code the encoding leaves out shows
+/// `.notdef`. `None` when the encoding cannot tell (missing, malformed,
+/// leaning on a base encoding, or naming one code twice, which readers
+/// settle differently): then which glyphs are shown is unknown.
 fn glyph_names(
     doc: &Document,
     font: &Dictionary,
@@ -578,19 +579,30 @@ fn glyph_names(
     if encoding.has(b"BaseEncoding") {
         return None;
     }
+    let mut map: HashMap<i64, Vec<u8>> = HashMap::new();
     let mut code: Option<i64> = None;
     for item in array_of(doc, encoding.get(b"Differences").ok()?)? {
         match item {
             Object::Integer(n) => code = Some(n),
             Object::Name(name) => {
                 let c = code?;
-                if u8::try_from(c).is_ok_and(|b| codes.contains(&vec![b])) {
-                    names.insert(name);
+                if map.insert(c, name).is_some() {
+                    return None;
                 }
                 code = Some(c.saturating_add(1));
             }
             _ => return None,
         }
+    }
+    for shown in codes {
+        let &[b] = shown.as_slice() else {
+            return None;
+        };
+        names.insert(
+            map.get(&i64::from(b))
+                .cloned()
+                .unwrap_or_else(|| b".notdef".to_vec()),
+        );
     }
     Some(names)
 }
@@ -2692,6 +2704,10 @@ mod tests {
     /// ("glyphrgb") and a form ("glyphsecret") that glyph `c` alone draws.
     /// Glyph `a` fills in RGB, glyph `b` in whatever color it starts in.
     fn type3_pdf(first: &str) -> Vec<u8> {
+        type3_pdf_with(first, vec![97.into(), "a".into(), "b".into(), "c".into()])
+    }
+
+    fn type3_pdf_with(first: &str, differences: Vec<Object>) -> Vec<u8> {
         let mut doc = Document::with_version("1.5");
         let pages_id = doc.new_object_id();
         let icc = |doc: &mut Document, n: i64, body: &str| -> Object {
@@ -2715,16 +2731,15 @@ mod tests {
         let a = glyph(&mut doc, "1 0 d0 1 0 0 rg 0 0 1 1 re f");
         let b = glyph(&mut doc, "1 0 d0 0 0 1 1 re f");
         let c = glyph(&mut doc, "1 0 d0 /glyphc BMC /Gx Do EMC");
+        let notdef = glyph(&mut doc, "1 0 d0 /glyphnotdef BMC EMC");
         let type3 = doc.add_object(dictionary! {
             "Type" => "Font", "Subtype" => "Type3",
             "FontBBox" => vec![0.into(), 0.into(), 1.into(), 1.into()],
             "FontMatrix" => vec![1.into(), 0.into(), 0.into(), 1.into(), 0.into(), 0.into()],
-            "CharProcs" => dictionary! { "a" => a, "b" => b, "c" => c },
-            "Encoding" => dictionary! {
-                "Differences" => vec![97.into(), "a".into(), "b".into(), "c".into()],
-            },
-            "FirstChar" => 97, "LastChar" => 99,
-            "Widths" => vec![1.into(), 1.into(), 1.into()],
+            "CharProcs" => dictionary! { "a" => a, "b" => b, "c" => c, ".notdef" => notdef },
+            "Encoding" => dictionary! { "Differences" => differences },
+            "FirstChar" => 97, "LastChar" => 100,
+            "Widths" => vec![1.into(), 1.into(), 1.into(), 1.into()],
             "Resources" => dictionary! {
                 "ColorSpace" => dictionary! { "DefaultGray" => gray, "DefaultRGB" => rgb },
                 "XObject" => dictionary! { "Gx" => secret },
@@ -2801,6 +2816,20 @@ mod tests {
         // back): which glyphs it shows cannot be told, so no copy.
         assert_eq!(copy("BT (ab) Tj ET"), None);
         assert_eq!(copy("q BT /T3 1 Tf ET Q BT (ab) Tj ET"), None);
+        // A code the encoding leaves out shows `.notdef`, which goes along;
+        // `a` and `b`, not shown, stay behind.
+        let cut = copy("BT /T3 1 Tf (d) Tj ET").unwrap();
+        assert_eq!(glyphs(&cut), [b".notdef".to_vec()]);
+        let raw = String::from_utf8_lossy(&cut);
+        assert!(raw.contains("glyphnotdef") && !raw.contains("glyphrgb"));
+        // One code named twice: readers differ on which glyph it shows,
+        // so no copy, whichever code the kept page shows.
+        let twice = |first: &str| {
+            let diffs = vec![97.into(), "a".into(), 97.into(), "b".into(), "c".into()];
+            first_pages_pdf(&type3_pdf_with(first, diffs), 1)
+        };
+        assert_eq!(twice("BT /T3 1 Tf (a) Tj ET"), None);
+        assert_eq!(twice("BT /T3 1 Tf (b) Tj ET"), None);
     }
 
     #[test]
