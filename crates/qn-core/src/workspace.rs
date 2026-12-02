@@ -809,21 +809,38 @@ impl Workspace {
     /// titles and search text are made again once, with the current rule,
     /// without moving them in the list: nothing in them changed.
     fn backfill_board_titles(&mut self) -> Result<()> {
-        const DONE: &str = "board_titles_v2";
-        if self.store.meta(DONE)?.is_some() {
-            return Ok(());
-        }
-        for id in self.store.all_note_ids()? {
+        // The meta value is "1" once every board is done; until then it is
+        // the ids still to do, one per line. A board that cannot be read
+        // now (its data damaged or not all here yet) stays on the list and
+        // is tried again on the next open, so no board keeps the old title
+        // just because the first try failed.
+        const KEY: &str = "board_titles_v2";
+        const DONE: &[u8] = b"1";
+        let todo: Vec<String> = match self.store.meta(KEY)? {
+            Some(v) if v == DONE => return Ok(()),
+            Some(v) => String::from_utf8_lossy(&v)
+                .lines()
+                .filter(|l| !l.is_empty())
+                .map(str::to_owned)
+                .collect(),
+            None => self.store.all_note_ids()?,
+        };
+        let mut left = Vec::new();
+        for id in todo {
             let Ok(row) = self.store.note(&id) else {
                 continue;
             };
-            if row.kind == NoteKind::Canvas {
-                // A board whose content cannot be read here (a share still
-                // without its key) is fixed by its next change.
-                let _ = self.summarize(&id, false);
+            if row.kind == NoteKind::Canvas && self.summarize(&id, false).is_err() {
+                // A failed load must not be cached as if it were the board.
+                self.docs.remove(&id);
+                left.push(id);
             }
         }
-        self.store.set_meta(DONE, b"1")?;
+        if left.is_empty() {
+            self.store.set_meta(KEY, DONE)?;
+        } else {
+            self.store.set_meta(KEY, left.join("\n").as_bytes())?;
+        }
         Ok(())
     }
 

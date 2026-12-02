@@ -261,6 +261,67 @@ fn boards_saved_under_the_old_title_rule_are_renamed_once_on_open() {
 }
 
 #[test]
+fn a_board_that_cannot_be_read_on_open_is_renamed_on_a_later_open() {
+    // If a board cannot be loaded when the vault opens, it keeps its turn:
+    // the others are fixed now and it is tried again next time.
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ws, _) = Workspace::create(dir.path(), PW, FAST).unwrap();
+    let text = |t: &str| format!(r#"{{"type":"text","x":0,"y":0,"text":"{t}"}}"#);
+    let broken = ws.create_note(None, NoteKind::Canvas).unwrap().id;
+    ws.canvas_apply(&broken, &[("t".to_owned(), text("Quadro estragado"))], &[])
+        .unwrap();
+    let fine = ws.create_note(None, NoteKind::Canvas).unwrap().id;
+    ws.canvas_apply(&fine, &[("t".to_owned(), text("Quadro bom"))], &[])
+        .unwrap();
+    let st = ws.store();
+    let updates: Vec<Vec<u8>> = st
+        .updates(&broken)
+        .unwrap()
+        .into_iter()
+        .map(|u| u.data)
+        .collect();
+    let good = NoteDoc::load(1, None, &updates)
+        .unwrap()
+        .snapshot()
+        .unwrap();
+    for id in [&broken, &fine] {
+        let mut row = st.note(id).unwrap();
+        row.title = "Velho".into();
+        st.put_note(&row).unwrap();
+    }
+    // Damage the stored board: loading it fails until it is repaired.
+    st.compact(&broken, b"not a snapshot", -1).unwrap();
+    st.delete_meta("board_titles_v2").unwrap();
+    drop(ws);
+
+    let title = |ws: &Workspace, id: &str| {
+        ws.notes(None)
+            .unwrap()
+            .into_iter()
+            .find(|n| n.id == id)
+            .unwrap()
+            .title
+    };
+    let ws = Workspace::unlock(dir.path(), PW).unwrap();
+    assert_eq!(title(&ws, &fine), "Quadro bom");
+    assert_eq!(title(&ws, &broken), "Velho");
+    assert_eq!(
+        ws.store().meta("board_titles_v2").unwrap().as_deref(),
+        Some(broken.as_bytes()),
+        "only the board that failed is left to do"
+    );
+    ws.store().compact(&broken, &good, -1).unwrap();
+    drop(ws);
+
+    let ws = Workspace::unlock(dir.path(), PW).unwrap();
+    assert_eq!(title(&ws, &broken), "Quadro estragado");
+    assert_eq!(
+        ws.store().meta("board_titles_v2").unwrap().as_deref(),
+        Some(&b"1"[..])
+    );
+}
+
+#[test]
 fn canvas_batches_are_one_change_and_reject_bad_json() {
     let (_d, mut ws) = fresh();
     let id = ws.create_note(None, NoteKind::Canvas).unwrap().id;
