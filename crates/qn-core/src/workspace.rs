@@ -808,17 +808,11 @@ impl Workspace {
                 (t, e, body)
             }
             NoteKind::Canvas => {
-                let texts = self
-                    .doc(id)?
-                    .canvas_elements()
-                    .into_iter()
-                    .filter_map(|(_, j)| {
-                        serde_json::from_str::<serde_json::Value>(&j)
-                            .ok()
-                            .and_then(|v| v.get("text").and_then(|t| t.as_str()).map(str::to_owned))
-                    });
-                let all: Vec<String> = texts.collect();
-                let title = all.first().cloned().unwrap_or_default();
+                let all = board_texts(&self.doc(id)?.canvas_elements());
+                let title = all
+                    .first()
+                    .and_then(|t| t.lines().map(str::trim).find(|l| !l.is_empty()))
+                    .unwrap_or_default();
                 (
                     title.chars().take(80).collect(),
                     String::new(),
@@ -1224,6 +1218,38 @@ pub(crate) fn chat_title_and_excerpt(messages: &[crate::memory::ChatMessage]) ->
         .map(|m| one_line(&m.text, EXCERPT_CHARS))
         .unwrap_or_default();
     (first, last)
+}
+
+/// The live texts on a board in reading order: top to bottom, then left
+/// to right. The first one names the board, so the name follows what the
+/// user sees at the top and never the random ids the elements carry.
+fn board_texts(elements: &[(String, String)]) -> Vec<String> {
+    let num = |v: &serde_json::Value, k: &str| {
+        v.get(k)
+            .and_then(serde_json::Value::as_f64)
+            .filter(|n| n.is_finite())
+            .unwrap_or(0.0)
+    };
+    let mut found: Vec<(f64, f64, &str, String)> = elements
+        .iter()
+        .filter_map(|(id, json)| {
+            let v: serde_json::Value = serde_json::from_str(json).ok()?;
+            if v.get("isDeleted").and_then(serde_json::Value::as_bool) == Some(true) {
+                return None;
+            }
+            let text = v.get("text")?.as_str()?;
+            if text.trim().is_empty() {
+                return None;
+            }
+            Some((num(&v, "y"), num(&v, "x"), id.as_str(), text.to_owned()))
+        })
+        .collect();
+    found.sort_by(|a, b| {
+        a.0.total_cmp(&b.0)
+            .then(a.1.total_cmp(&b.1))
+            .then(a.2.cmp(b.2))
+    });
+    found.into_iter().map(|(_, _, _, t)| t).collect()
 }
 
 pub(crate) fn one_line(s: &str, max: usize) -> String {

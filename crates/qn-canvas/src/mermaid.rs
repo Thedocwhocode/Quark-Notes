@@ -852,13 +852,22 @@ pub fn layout(
     };
     for e in &d.edges {
         let (gid, _) = ids();
-        let points = router.route(e);
+        let label = e
+            .label
+            .as_ref()
+            .map(|l| text_element(l, style, style.font_size * 0.8, measure, ids));
+        let points = router.route(e, label.as_ref().map_or(0.0, |t| t.width));
         let mut arrow = arrow_element(&points, e, style, ids);
-        if let Some(label) = &e.label {
-            let mut t = text_element(label, style, style.font_size * 0.8, measure, ids);
-            let mid = arrow_mid(&arrow);
-            t.x = mid.x - t.width / 2.0;
-            t.y = mid.y - t.height / 2.0;
+        if let Some(mut t) = label {
+            let at = if e.from == e.to {
+                // Just outside the far side of its own ring.
+                let far = (points[1] + points[2]) * 0.5;
+                pt(far.x + t.width / 2.0 + 4.0, far.y)
+            } else {
+                label_beside(&arrow, t.width, t.height, &frame)
+            };
+            t.x = at.x - t.width / 2.0;
+            t.y = at.y - t.height / 2.0;
             arrow.group_ids = vec![gid.clone()];
             t.group_ids = vec![gid];
             edge_labels.push(t);
@@ -1100,6 +1109,25 @@ impl Frame {
         if self.across() { s.x } else { s.y }
     }
 
+    fn cross(&self, s: Pt) -> f64 {
+        if self.across() { s.y } else { s.x }
+    }
+
+    /// The page direction of the side the lanes run on, across the flow.
+    fn lane_side(&self) -> Pt {
+        if self.across() {
+            pt(0.0, 1.0)
+        } else {
+            pt(1.0, 0.0)
+        }
+    }
+
+    /// Whether `p` lies past every box, out where the lanes run.
+    fn in_lanes(&self, p: Pt) -> bool {
+        let widest = self.rows.iter().map(|r| r.half).fold(0.0, f64::max);
+        self.flow_of(p).1 > widest + 1.0
+    }
+
     /// Middle of the empty band just before row `r`.
     fn gap_before(&self, r: usize) -> f64 {
         self.rows[r].start - RANK_GAP / 2.0
@@ -1208,8 +1236,9 @@ struct Router<'a> {
     straight: HashSet<(usize, usize)>,
     /// For each lane beside the rows, the spans of rows it already carries.
     lanes: Vec<Vec<(usize, usize)>>,
-    /// How many loops each box already has on its side.
-    loops: HashMap<usize, usize>,
+    /// For each box with loops: how many it has, and how far past its
+    /// side the last one reaches, label included.
+    loops: HashMap<usize, (usize, f64)>,
 }
 
 impl Router<'_> {
@@ -1221,20 +1250,21 @@ impl Router<'_> {
     /// corridor around the desks of an office: it never crosses a box and
     /// never lies on top of another arrow. A box pointing at itself gets a
     /// small loop.
-    fn route(&mut self, e: &Edge) -> Vec<Pt> {
+    fn route(&mut self, e: &Edge, label_w: f64) -> Vec<Pt> {
         let (u, v) = (e.from, e.to);
         let (cu, cv) = (self.centers[u], self.centers[v]);
         let (su, sv) = (self.sizes[u], self.sizes[v]);
         if u == v {
-            // A second loop on the same box goes around the first, wider
-            // and taller, like rings on a tree: none hides another, and
-            // each label sits on its own line.
-            let k = self.loops.entry(u).or_insert(0);
+            // A second loop on the same box goes around the first and its
+            // label, wider and taller, like rings on a tree: none hides
+            // another, and no ring runs through a label.
+            let (k, reach) = self.loops.entry(u).or_insert((0, 0.0));
             let (out, dy) = (
-                40.0 + 20.0 * *k as f64,
+                if *k == 0 { 40.0 } else { *reach + 20.0 },
                 (su.y / 4.0 + 5.0 * *k as f64).min(su.y / 2.0 - 1.0),
             );
             *k += 1;
+            *reach = out + if label_w > 0.0 { label_w + 8.0 } else { 0.0 };
             let x = cu.x + su.x / 2.0;
             return vec![
                 pt(x + 4.0, cu.y - dy),
@@ -1267,6 +1297,29 @@ impl Router<'_> {
         let (au, bu) = f.flow_of(cu);
         let (av, bv) = f.flow_of(cv);
         let (hu, hv) = (f.along(su) / 2.0 + 6.0, f.along(sv) / 2.0 + 6.0);
+        // A second link between neighbouring rows (most often a step back,
+        // like "adjust" returning to the draft) once squeezed into the one
+        // band between them as a thin U that hid its own label. When both
+        // boxes are the outermost of their rows it runs under them instead,
+        // along the lane, where its label has room.
+        let neighbours = ru.abs_diff(rv) == 1;
+        let outermost = |w: usize| {
+            let bw = f.flow_of(self.centers[w]).1;
+            (0..self.centers.len())
+                .filter(|&o| o != w && self.rank[o] == self.rank[w])
+                .all(|o| f.flow_of(self.centers[o]).1 < bw)
+        };
+        if neighbours && outermost(u) && outermost(v) {
+            let lane = f.lane(lo, hi, k);
+            let (du, dv) = (f.cross(su) / 2.0 + 6.0, f.cross(sv) / 2.0 + 6.0);
+            let path = [
+                (au + nudge, bu + du),
+                (au + nudge, lane),
+                (av + nudge, lane),
+                (av + nudge, bv + dv),
+            ];
+            return path.into_iter().map(|(a, b)| f.page_at(a, b)).collect();
+        }
         let path: Vec<(f64, f64)> = if ru == rv {
             let g = f.gap_after(ru) + nudge;
             vec![(au + hu, bu), (g, bu), (g, bv), (av + hv, bv)]
@@ -1330,6 +1383,47 @@ pub(crate) fn arrow_element(points: &[Pt], e: &Edge, style: &Style, ids: &mut Id
         Line::Thick => arrow.stroke_width = style.stroke_width * 2.0,
     }
     arrow
+}
+
+/// Where a diagram arrow's label goes: beside its longest stretch (see
+/// [`beside`]). Out on a lane it sits on the far side, away from the
+/// boxes; anywhere else on the side opposite the lanes, so it cannot meet
+/// one.
+fn label_beside(a: &Element, w: f64, h: f64, frame: &Frame) -> Pt {
+    let side = frame.lane_side();
+    let mid = arrow_mid(a);
+    let toward = if frame.in_lanes(mid) {
+        side
+    } else {
+        side * -1.0
+    };
+    beside(a, w, h, toward)
+}
+
+/// The centre for a `w` by `h` label next to the middle of the arrow's
+/// longest stretch, on the side `toward` points to, never on the line
+/// itself, which would cross out the words.
+pub(crate) fn beside(a: &Element, w: f64, h: f64, toward: Pt) -> Pt {
+    let pts = a.world_points();
+    let Some(seg) = pts
+        .windows(2)
+        .max_by(|x, y| (x[1] - x[0]).len().total_cmp(&(y[1] - y[0]).len()))
+    else {
+        return a.origin();
+    };
+    let mid = (seg[0] + seg[1]) * 0.5;
+    let d = seg[1] - seg[0];
+    let len = d.len();
+    if len < 1e-6 {
+        return mid;
+    }
+    let mut n = pt(-d.y / len, d.x / len);
+    if n.x * toward.x + n.y * toward.y < 0.0 {
+        n = n * -1.0;
+    }
+    // Far enough that the label's box clears the line, plus a little air.
+    let clear = (n.x.abs() * w + n.y.abs() * h) / 2.0 + 4.0;
+    mid + n * clear
 }
 
 /// Where an arrow's label goes: halfway along its longest stretch, which
@@ -1658,6 +1752,16 @@ mod tests {
                     e.text
                 );
             }
+            // No line runs through a label's words, its own included.
+            for a in &arrows {
+                for w in a.world_points().windows(2) {
+                    assert!(
+                        !crosses(w[0], w[1], e.world_bounds()),
+                        "{src:?}: a line crosses the label {:?}",
+                        e.text
+                    );
+                }
+            }
         }
     }
 
@@ -1676,6 +1780,12 @@ mod tests {
         readable("flowchart TD\nA --> B\nA --> B");
         readable("flowchart LR\nA --> B\nA --> B\nA --> B");
         readable("flowchart BT\nA --> B\nA --> B");
+        // A step back to the box just before, both ways round: it runs
+        // under the boxes with its label beside it, not squeezed between.
+        readable(
+            "flowchart LR\n  A[Ideia] --> B[Rascunho]\n  B --> C{Revisar}\n  C -->|ok| D[Publicar]\n  C -->|ajustar| B",
+        );
+        readable("flowchart TD\nA --> B -->|sim| C\nC -->|refazer| B");
         // Two loops on one box, and their labels apart.
         readable("flowchart TD\nA -->|um| A\nA -->|dois| A\nA --> B");
     }

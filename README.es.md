@@ -105,6 +105,13 @@ rechaza la edición y el servidor rechaza la escritura.
 idioma elegido, en la misma carpeta, y la original queda como está. Antes del
 primer uso, el aviso recuerda elegir y descargar el modelo en Pregunta a tus notas.
 
+| | |
+|:---:|:---:|
+| ![Pegar un diagrama de flujo en Mermaid](docs/screenshots/18-colar-mermaid.png) | ![El diagrama en la pizarra, debajo de lo que ya había](docs/screenshots/19-diagrama-no-quadro.png) |
+| **Diagrama en la pizarra.** Pega un diagrama de flujo en Mermaid, o pide uno a partir de una nota, y se convierte en formas que editas como las demás. | **El resultado.** El diagrama entra debajo de lo que ya estaba dibujado, con la vuelta de "ajustar" rodeando las cajas y cada etiqueta al lado de su flecha. |
+| ![Organizar la pizarra con palabras](docs/screenshots/20-organizar-quadro.png) | ![Asistente de texto en la nota](docs/screenshots/21-assistente.png) |
+| **Organizar.** Di con tus palabras qué conectar, alinear o añadir; todo entra de una vez, y Ctrl+Z lo deshace. | **Asistente.** Resumir, lista de tareas o escribir un fragmento: el borrador solo entra donde elijas. |
+
 ## Funcionalidades
 
 ![Mapa de funcionalidades](docs/diagrams/funcionalidades.png)
@@ -222,6 +229,16 @@ Quedaron para una próxima versión, a propósito:
 Un registro breve de lo que se corrigió o ajustó después de cada versión, para
 quien necesita saber qué cambió sin leer los pull requests. Cada corrección tiene una
 prueba que falla sin ella.
+
+### v0.7.5: capturas de la fase 7
+
+**Ajustes**
+
+- Cuatro capturas nuevas en "La app en funcionamiento", hechas en la app real: pegar un diagrama de flujo en Mermaid, el diagrama en la pizarra, **Organizar** y el asistente de texto. Cierran la fase 7 del plan.
+- El nombre de una pizarra en la lista de notas ahora sale de su texto más alto (el título), y no del último texto añadido. Antes, pegar un diagrama cambiaba el nombre de la pizarra por la etiqueta de una flecha.
+- Un diagrama nuevo ya no cae encima de lo que ya está dibujado: si el centro de la pantalla está ocupado, entra justo debajo, alineado a la izquierda, y la vista va hasta él.
+- En un diagrama Mermaid, una flecha que vuelve a un paso anterior (como "ajustar" de Revisar a Rascunho) rodea las cajas por fuera, y cada etiqueta queda al lado de su flecha, sin ninguna línea encima. Vale también para la flecha con etiqueta que crea **Organizar**.
+- El contorno azul que marca el botón con el foco, en las opciones lado a lado (como Resumir / Lista de tareas / Escribir un fragmento), aparecía recortado en una astilla; ahora queda entero, por dentro del borde redondeado.
 
 ### v0.7.4: la nube con tu propia clave, solo si la enciendes
 

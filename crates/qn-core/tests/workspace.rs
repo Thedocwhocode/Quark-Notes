@@ -155,6 +155,57 @@ fn canvas_notes_store_elements() {
 }
 
 #[test]
+fn a_board_is_named_by_its_topmost_text_whatever_is_added_later() {
+    // Inserting a diagram once renamed the board after a box label whose
+    // random id happened to sort first. The name now follows reading
+    // order: the text nearest the top, then the left.
+    let (_d, mut ws) = fresh();
+    let id = ws.create_note(None, NoteKind::Canvas).unwrap().id;
+    ws.canvas_put(
+        &id,
+        "zz-title",
+        r#"{"type":"text","x":40,"y":10,"text":"Como os dados andam\nversão 2"}"#,
+    )
+    .unwrap();
+    let s = ws
+        .canvas_apply(
+            &id,
+            &[
+                (
+                    "aa-label".to_owned(),
+                    r#"{"type":"text","x":0,"y":400,"text":"Publicar"}"#.to_owned(),
+                ),
+                (
+                    "ab-gone".to_owned(),
+                    r#"{"type":"text","x":0,"y":0,"text":"Apagado","isDeleted":true}"#.to_owned(),
+                ),
+                (
+                    "ac-blank".to_owned(),
+                    r#"{"type":"text","x":0,"y":-50,"text":"   "}"#.to_owned(),
+                ),
+            ],
+            &[],
+        )
+        .unwrap();
+    assert_eq!(s.title, "Como os dados andam");
+    assert!(
+        ws.search("apagado").unwrap().is_empty(),
+        "a deleted text is not searched"
+    );
+    assert_eq!(ws.search("publicar").unwrap().len(), 1);
+
+    // Same height: the one further left reads first.
+    let s = ws
+        .canvas_put(
+            &id,
+            "zy-left",
+            r#"{"type":"text","x":0,"y":10,"text":"Mapa"}"#,
+        )
+        .unwrap();
+    assert_eq!(s.title, "Mapa");
+}
+
+#[test]
 fn canvas_batches_are_one_change_and_reject_bad_json() {
     let (_d, mut ws) = fresh();
     let id = ws.create_note(None, NoteKind::Canvas).unwrap().id;
