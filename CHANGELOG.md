@@ -7,6 +7,19 @@ Este arquivo é o índice. O detalhe de cada correção, em linguagem simples e 
 motivo, fica na seção [Bugs e ajustes das versões](README.md#bugs-e-ajustes-das-versões)
 do README.
 
+## [v0.8.0] - 2026-12-02
+
+### Adicionado
+
+- Fase 8 do plano, o portão de abertura: `docs/PORTAO-DE-ABERTURA.md` diz, para cada um dos sete critérios, se já é verdade, qual é a prova e o que falta (4 de 7 cumpridos; faltam os 30 dias de sync na VPS, a medição em três máquinas e a decisão sobre a licença do app).
+- `scripts/licencas.py` (só biblioteca padrão do Python) e `scripts/licencas_test.py`: leem as dependências dos dois workspaces Rust (`cargo metadata`), as do frontend que vão para o app (`pnpm licenses list --prod`) e os modelos dos `model.rs`, e geram `docs/LICENCAS.md`. Política: permissivas liberadas, MPL-2.0 marcada, GPL/LGPL/AGPL só no motor, sem licença ou desconhecida recusada. `--check` falha com licença recusada, modelo novo sem revisão ou arquivo desatualizado.
+- `scripts/check.sh`: passo "Licenças" depois do frontend, com os testes da política e o `--check`.
+- `CONTRIBUTING.md`: seção "IA local em modo de desenvolvimento" (compilar o llama-server, onde ficam os modelos num cofre de teste, variáveis dos testes com modelos reais, nuvem só com servidor falso).
+
+### Alterado
+
+- `docs/PLANO-DE-MATURIDADE.md`: itens 2, 3, 4 e 6 da fase 8 marcados como cumpridos.
+
 ## [v0.7.5] - 2026-12-02
 
 ### Adicionado

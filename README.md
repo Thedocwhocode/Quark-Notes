@@ -228,6 +228,14 @@ Um registro curto do que foi corrigido ou ajustado depois de cada versão, para
 quem precisa saber o que mudou sem ler os pull requests. Cada correção tem um
 teste que falha sem ela.
 
+### v0.8.0: portão de abertura
+
+**Ajustes**
+
+- Fase 8 do plano: [`docs/PORTAO-DE-ABERTURA.md`](docs/PORTAO-DE-ABERTURA.md) diz, para cada critério antes de abrir o projeto, se já é verdade, qual é a prova e o que falta. Hoje são 4 de 7: segurança, idiomas, guia da IA local e licenças. Faltam os 30 dias de sync na VPS, a medição em três computadores e a decisão sobre a licença do app, que é do mantenedor.
+- Nova lista de licenças em [`docs/LICENCAS.md`](docs/LICENCAS.md): os modelos que o app baixa (Qwen3 em Apache-2.0; multilingual-e5-small, Whisper e Silero em MIT), os programas compilados no instalador e todas as dependências. O portão agora falha se entrar uma dependência com licença copyleft forte, desconhecida ou sem licença, se um modelo novo entrar sem a licença revisada, ou se a lista ficar desatualizada.
+- O `CONTRIBUTING.md` ganhou o passo a passo da IA local em modo de desenvolvimento: compilar o llama-server, onde ficam os modelos de um cofre de teste e como rodar os testes com os modelos de verdade, inclusive a avaliação das 50 perguntas sem rede.
+
 ### v0.7.5: capturas da fase 7
 
 **Ajustes**
@@ -888,3 +896,6 @@ entre `engine/` e o resto do repositório.
 
 O Quarkdown original é de [iamgio/quarkdown](https://github.com/iamgio/quarkdown);
 o `qd-engine` é uma reescrita independente em Rust, inspirada nele.
+
+A licença de cada dependência e de cada modelo que o app baixa está em
+[`docs/LICENCAS.md`](docs/LICENCAS.md), gerado por `scripts/licencas.py` e conferido pelo portão.

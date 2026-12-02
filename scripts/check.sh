@@ -78,4 +78,10 @@ if [ -f pnpm-workspace.yaml ]; then
   pnpm -r --if-present build
 fi
 
+# 7. Licenças: política, modelos revisados e docs/LICENCAS.md em dia.
+#    Depois do frontend, porque lê as dependências que o pnpm instalou.
+step "Licenças"
+python3 -m unittest -q scripts/licencas_test.py
+python3 scripts/licencas.py --check
+
 step "Tudo verde"

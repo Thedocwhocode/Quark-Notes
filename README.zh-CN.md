@@ -206,6 +206,14 @@ v0.1 留下了一份坦诚的“以后再做”清单。这个版本几乎全部
 
 这是一份简短的记录，列出每个版本发布后修复或调整的内容，方便想了解变化又不想翻阅 pull request 的人。每项修复都配有一个测试，没有这项修复时该测试就会失败。
 
+### v0.8.0：开放门槛
+
+**调整**
+
+- 计划第 8 阶段：[`docs/PORTAO-DE-ABERTURA.md`](docs/PORTAO-DE-ABERTURA.md)（葡萄牙语）针对开放项目前的每一项标准，说明是否已经满足、证据是什么、还缺什么。目前满足 7 项中的 4 项：安全、语言、本地 AI 指南和许可证。还缺 VPS 上 30 天的同步、在三台电脑上的实测，以及应用许可证的决定，这由维护者做出。
+- 新的许可证清单 [`docs/LICENCAS.md`](docs/LICENCAS.md)：应用下载的模型（Qwen3 为 Apache-2.0；multilingual-e5-small、Whisper 和 Silero 为 MIT）、安装包里编译的程序以及全部依赖。现在，如果加入了强 copyleft 许可证、未知许可证或没有许可证的依赖，或者新模型没有经过许可证审查，或者清单过期，防回归关卡都会失败。
+- `CONTRIBUTING.md` 新增开发模式下本地 AI 的分步说明：编译 llama-server、测试保险库的模型放在哪里，以及如何用真实模型运行测试，包括无网络的 50 个问题评估。
+
 ### v0.7.5：第 7 阶段截图
 
 **调整**
@@ -819,3 +827,5 @@ Issue 通过表单提交（缺陷或改进），每个 pull request 都附带一
 整个仓库都是专有的，**除了** `engine/` 文件夹：它是一个独立的程序，采用 GPL-3.0-only 许可（见 [`engine/LICENSE`](engine/LICENSE)）。应用只把引擎作为独立进程使用，`engine/` 与仓库其余部分之间不共享任何代码。
 
 原版 Quarkdown 来自 [iamgio/quarkdown](https://github.com/iamgio/quarkdown)；`qd-engine` 是受其启发、用 Rust 独立重写的版本。
+
+每个依赖以及应用下载的每个模型的许可证，列在 [`docs/LICENCAS.md`](docs/LICENCAS.md)（葡萄牙语）中，由 `scripts/licencas.py` 生成，并由防回归关卡检查。
