@@ -18,3 +18,4 @@ fuzz/corpus/
 
 # Relatórios dos scanners de segurança (scripts/seguranca)
 relatorios/
+__pycache__/

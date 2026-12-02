@@ -417,16 +417,18 @@ faltam os prints novos do README, que precisam do app rodando com um modelo baix
 ## Fase 8 · Portão de abertura
 
 **Objetivo:** uma lista objetiva do que precisa estar verdadeiro antes de abrir o
-projeto para outras pessoas.
+projeto para outras pessoas. O estado de cada item, com a prova e o que falta,
+fica em [`PORTAO-DE-ABERTURA.md`](PORTAO-DE-ABERTURA.md).
 
 - [ ] Sync rodando na VPS há pelo menos 30 dias sem perda de dados.
-- [ ] Teste de penetração local e as verificações de segurança da CI verdes.
-- [ ] README nos quatro idiomas e interface nos quatro idiomas.
-- [ ] `CONTRIBUTING.md` com o passo a passo para rodar a IA local em modo de
+- [x] Teste de penetração local e as verificações de segurança da CI verdes.
+- [x] README nos quatro idiomas e interface nos quatro idiomas.
+- [x] `CONTRIBUTING.md` com o passo a passo para rodar a IA local em modo de
       desenvolvimento.
 - [ ] Requisitos de máquina medidos em pelo menos três computadores (notebook só com
       CPU, PC com GPU de 8 GB, Mac com Apple Silicon).
-- [ ] Modelos e dependências com licenças revisadas e listadas.
+- [x] Modelos e dependências com licenças revisadas e listadas
+      ([`LICENCAS.md`](LICENCAS.md), conferido pelo portão).
 - [ ] Decisão sobre a licença do app (hoje proprietária; o motor `engine/` já é GPL-3.0).
 
 ## Fase 9 · Aba Científico
