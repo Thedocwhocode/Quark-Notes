@@ -98,7 +98,7 @@ const EXTRA: &[(&str, &str)] = &[
 /// A line's tag and value, if it is a tagged line ("AU  - Silva, Ana").
 /// Some exporters write one space before the hyphen, none after it, or
 /// end a record with "ER -".
-fn tagged(line: &str, strict: bool) -> Option<(&str, &str)> {
+pub(crate) fn tagged(line: &str, strict: bool) -> Option<(&str, &str)> {
     let bytes = line.as_bytes();
     if bytes.len() < 3 || !bytes[0].is_ascii_uppercase() || !bytes[1].is_ascii_alphanumeric() {
         return None;
@@ -120,21 +120,32 @@ fn tagged(line: &str, strict: bool) -> Option<(&str, &str)> {
     Some((tag, value.strip_prefix(' ').unwrap_or(value).trim_end()))
 }
 
-/// Parses an RIS file. Lines without a tag continue the previous field.
-pub fn from_ris(text: &str) -> Result<Vec<Reference>> {
-    let text = text.trim_start_matches('\u{feff}');
-    let mut refs = Vec::new();
-    let mut current: Option<Vec<(String, String)>> = None;
-    let strict = text.lines().any(|l| {
+/// Whether the file uses the standard tag shape ("XX  -") anywhere, which
+/// makes loose shapes count only for TY and ER (see `tagged`).
+pub(crate) fn strict(text: &str) -> bool {
+    text.lines().any(|l| {
         let b = l.trim_start_matches('\u{feff}').as_bytes();
         b.len() >= 5
             && b[0].is_ascii_uppercase()
             && b[1].is_ascii_alphanumeric()
             && &b[2..5] == b"  -"
-    });
+    })
+}
+
+/// A line as `from_ris` reads it: files joined end to end carry a
+/// byte-order mark on later lines, and Windows ends lines with "\r".
+pub(crate) fn clean(raw: &str) -> &str {
+    raw.trim_end_matches('\r').trim_start_matches('\u{feff}')
+}
+
+/// Parses an RIS file. Lines without a tag continue the previous field.
+pub fn from_ris(text: &str) -> Result<Vec<Reference>> {
+    let text = text.trim_start_matches('\u{feff}');
+    let mut refs = Vec::new();
+    let mut current: Option<Vec<(String, String)>> = None;
+    let strict = strict(text);
     for (n, raw) in text.lines().enumerate() {
-        // Files joined end to end carry a byte-order mark on later lines.
-        let line = raw.trim_end_matches('\r').trim_start_matches('\u{feff}');
+        let line = clean(raw);
         match tagged(line, strict) {
             Some(("TY", ty)) => {
                 if current.is_some() {

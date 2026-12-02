@@ -229,6 +229,17 @@ Um registro curto do que foi corrigido ou ajustado depois de cada versão, para
 quem precisa saber o que mudou sem ler os pull requests. Cada correção tem um
 teste que falha sem ela.
 
+### v0.9.1: importar e exportar referências (fase 9, parte B)
+
+**Ajustes**
+
+- O menu de cada pasta ganhou "Importar referências…" e "Exportar referências…". Escolha um arquivo exportado do Zotero, do Mendeley ou do EndNote (BibTeX, RIS ou CSL-JSON) e cada artigo vira uma nota na pasta, com a ficha guardada à parte do texto; o que já está no cofre fica de fora e o app diz quantos foram pulados. Para exportar, escolha o formato e use "Copiar" ou "Salvar em Downloads"; um arquivo com o mesmo nome nunca é sobrescrito.
+- Uma importação aceita até 2000 referências e 20 MB por vez. Um arquivo maior é recusado antes de ser lido, e um arquivo salvo em outra codificação que não UTF-8 é recusado com o pedido de exportar de novo em UTF-8, para os acentos não entrarem trocados.
+- Correções da revisão, antes de abrir o PR: uma quebra de linha no título ou no resumo não cria mais um título falso nem uma lista na nota, e um ponto no meio do título (".csv") não é lido como comando; se a importação falhar no meio, as notas que ela já tinha criado vão para a lixeira; a chave de citação nova não repete a de uma referência na lixeira; um CSL-JSON salvo pelo Bloco de Notas do Windows é lido; um nome de arquivo comprido demais ou reservado no Windows (como "CON") é ajustado, e uma gravação que falha não deixa arquivo pela metade.
+- Correção da revisão do PR: um "Copiar" que ainda esperava a área de transferência quando a janela foi fechada não mostra mais "Copiado" nem erro na próxima vez que ela abre.
+- Mais correções da revisão do PR: a chave de citação de um CSL-JSON é a que a exportação usa, e continua única no cofre; se alguma nota não puder ir para a lixeira quando a importação falha, o erro diz quantas ficaram; um RIS com cabeçalho longo antes do primeiro TY é reconhecido; um ponto escapado (`\.csv`) aparece no trecho da nota; enquanto "Copiar" espera, nem o formato nem "Salvar" mudam; e "COM0", "COM¹", "LPT³" e "CONOUT$" também ganham prefixo no nome do arquivo.
+- Terceira rodada da revisão do PR: um RIS com uma linha de cabeçalho parecida com etiqueta ("UK - based database") antes do primeiro TY é reconhecido; um id que o BibTeX não lê ("a 1") ganha uma chave nova, sem repetir a de outra pasta; e, se alguma nota não puder ir para a lixeira, o diálogo lista todas elas, cada uma com um botão para abrir; depois de abrir uma, as outras continuam listadas no diálogo, até irem para a lixeira.
+
 ### v0.9.0: biblioteca de referências (fase 9, parte A)
 
 **Ajustes**

@@ -259,6 +259,8 @@ export interface AppMessage {
   params?: Record<string, string | number>;
   /** A message this one wraps, shown where the phrase has `{{cause}}`. */
   cause?: AppMessage;
+  /** Notes the message is about, for the window to list in full. */
+  notes?: { id: string; title: string }[];
 }
 
 export function isAppMessage(v: unknown): v is AppMessage {

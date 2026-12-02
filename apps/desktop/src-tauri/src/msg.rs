@@ -37,6 +37,18 @@ pub struct Msg {
     /// ("O download não terminou: {{cause}}").
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cause: Option<Box<Msg>>,
+    /// Notes the message is about, for the window to list in full, each
+    /// with a way to open it ("these notes could not go to the trash").
+    /// The sentence itself only counts them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<NoteRef>,
+}
+
+/// A note a message names: its id, to open it, and its title as it is.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct NoteRef {
+    pub id: String,
+    pub title: String,
 }
 
 impl Msg {
@@ -45,12 +57,19 @@ impl Msg {
             code,
             params: BTreeMap::new(),
             cause: None,
+            notes: Vec::new(),
         }
     }
 
     /// Wraps `inner`: the window translates it into this phrase's `{{cause}}`.
     pub fn because(mut self, inner: Msg) -> Self {
         self.cause = Some(Box::new(inner));
+        self
+    }
+
+    /// Names the notes the message is about (see `notes`).
+    pub fn about_notes(mut self, notes: impl IntoIterator<Item = NoteRef>) -> Self {
+        self.notes.extend(notes);
         self
     }
 

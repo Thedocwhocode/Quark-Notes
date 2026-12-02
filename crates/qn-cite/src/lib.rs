@@ -14,7 +14,7 @@ mod name;
 mod ris;
 
 pub use bibtex::{from_bibtex, to_bibtex};
-pub use csl::{from_csl_json, to_csl_json};
+pub use csl::{from_csl_json, to_csl_item, to_csl_json};
 pub use doi::{find_doi, normalize_doi};
 pub use name::Name;
 pub use ris::{from_ris, to_ris};
@@ -30,9 +30,121 @@ pub enum CiteError {
     Bibtex { line: usize, why: String },
     #[error("not valid RIS at line {line}: {why}")]
     Ris { line: usize, why: String },
+    #[error("not BibTeX, RIS or CSL-JSON")]
+    UnknownFormat,
 }
 
 pub type Result<T> = std::result::Result<T, CiteError>;
+
+/// The three formats reference managers export.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Format {
+    Bibtex,
+    Ris,
+    CslJson,
+}
+
+impl Format {
+    /// "bibtex", "ris" or "csl-json", as the interface names them.
+    pub fn parse(name: &str) -> Option<Format> {
+        match name.trim().to_ascii_lowercase().as_str() {
+            "bibtex" | "bib" | "biblatex" => Some(Format::Bibtex),
+            "ris" => Some(Format::Ris),
+            "csl-json" | "csl" | "json" => Some(Format::CslJson),
+            _ => None,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Format::Bibtex => "bibtex",
+            Format::Ris => "ris",
+            Format::CslJson => "csl-json",
+        }
+    }
+
+    /// The file extension, without the dot.
+    pub fn extension(self) -> &'static str {
+        match self {
+            Format::Bibtex => "bib",
+            Format::Ris => "ris",
+            Format::CslJson => "json",
+        }
+    }
+}
+
+/// Which format a file is in, from its text, so the person does not have
+/// to say: CSL-JSON starts with "[" or "{", RIS with a TY line, and
+/// BibTeX has an entry like "@article{".
+pub fn detect(text: &str) -> Option<Format> {
+    let text = text.trim_start_matches('\u{feff}');
+    let first = text.lines().map(str::trim).find(|l| !l.is_empty())?;
+    if first.starts_with('[') || first.starts_with('{') {
+        return Some(Format::CslJson);
+    }
+    // RIS: the first line `from_ris` reads as a tag is TY, however many
+    // header lines a database put above it, as `from_ris` skips them; the
+    // same reading is used, so a file found to be RIS is one it can read.
+    // A BibTeX entry seen first means the file is BibTeX.
+    let strict = ris::strict(text);
+    for line in text.lines() {
+        let l = ris::clean(line);
+        if bibtex_entry(l.trim().as_bytes()) {
+            break;
+        }
+        if let Some((tag, _)) = ris::tagged(l, strict) {
+            if tag == "TY" {
+                return Some(Format::Ris);
+            }
+            break;
+        }
+    }
+    let b = text.as_bytes();
+    let entry = (0..b.len()).any(|i| bibtex_entry(&b[i..]));
+    entry.then_some(Format::Bibtex)
+}
+
+/// "@article{" or "@book (": an entry starts at the first byte.
+fn bibtex_entry(b: &[u8]) -> bool {
+    if b.first() != Some(&b'@') {
+        return false;
+    }
+    let name = b[1..]
+        .iter()
+        .take_while(|c| c.is_ascii_alphabetic())
+        .count();
+    let rest = b[1 + name..].iter().find(|c| !c.is_ascii_whitespace());
+    name > 0 && matches!(rest, Some(b'{' | b'('))
+}
+
+/// A key with characters BibTeX cannot read in a citation key.
+pub fn unreadable_key(id: &str) -> bool {
+    id.contains(|c: char| {
+        c.is_whitespace()
+            || matches!(
+                c,
+                ',' | '{' | '}' | '(' | ')' | '"' | '#' | '%' | '\'' | '='
+            )
+    })
+}
+
+/// Reads a file in whichever of the three formats it is.
+pub fn read(text: &str) -> Result<Vec<Reference>> {
+    match detect(text).ok_or(CiteError::UnknownFormat)? {
+        Format::Bibtex => from_bibtex(text),
+        Format::Ris => from_ris(text),
+        Format::CslJson => from_csl_json(text),
+    }
+}
+
+/// Writes the references in the format asked for.
+pub fn write(refs: &[Reference], format: Format) -> String {
+    match format {
+        Format::Bibtex => to_bibtex(refs),
+        Format::Ris => to_ris(refs),
+        Format::CslJson => to_csl_json(refs),
+    }
+}
 
 /// What kind of work a reference is, in CSL's vocabulary. Kinds this
 /// module does not know keep their CSL name in `Other`, so nothing is lost
@@ -226,6 +338,17 @@ pub struct Reference {
 }
 
 impl Reference {
+    /// The CSL "citation-key", when it has one BibTeX can read: the key
+    /// existing `\cite{}` commands use, which CSL-JSON keeps apart from
+    /// its "id" (often a Zotero address).
+    pub fn citation_key(&self) -> Option<&str> {
+        self.extra
+            .get("citation-key")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|k| !k.is_empty() && !unreadable_key(k))
+    }
+
     /// What identifies the work across imports: its DOI when there is one,
     /// otherwise its title folded to lowercase letters and digits plus its
     /// year and first author's family name. Two records with the same
@@ -553,6 +676,42 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_csl_json_file_saved_with_a_byte_order_mark_is_read() {
+        // Windows Notepad and some exporters put U+FEFF before the text.
+        let refs = read("\u{feff}[{\"id\": \"a\", \"type\": \"book\", \"title\": \"T\"}]").unwrap();
+        assert_eq!(refs.len(), 1);
+        assert_eq!(refs[0].title, "T");
+        assert_eq!(from_csl_json("\u{feff}{\"id\": \"b\"}").unwrap().len(), 1);
+    }
+
+    #[test]
+    fn the_format_is_told_from_the_text() {
+        assert_eq!(detect("\u{feff}[{\"id\": \"a\"}]"), Some(Format::CslJson));
+        assert_eq!(detect("\n{\"id\": \"a\"}"), Some(Format::CslJson));
+        assert_eq!(
+            detect("\r\nTY  - JOUR\r\nTI  - A\r\nER  - \r\n"),
+            Some(Format::Ris)
+        );
+        assert_eq!(detect("Provider: X\nTY - BOOK\nER -\n"), Some(Format::Ris));
+        assert_eq!(
+            detect("% comentário\n@Article {a, title={T}}"),
+            Some(Format::Bibtex)
+        );
+        assert_eq!(detect("@comment(x)"), Some(Format::Bibtex));
+        assert_eq!(detect("escreva para ana@exemplo.com"), None);
+        assert_eq!(detect("   \n"), None);
+        assert_eq!(read("texto qualquer"), Err(CiteError::UnknownFormat));
+        let refs = read("@book{b, title={Livro}, year={2020}}").unwrap();
+        assert_eq!(refs[0].title, "Livro");
+        for f in [Format::Bibtex, Format::Ris, Format::CslJson] {
+            assert_eq!(Format::parse(f.name()), Some(f));
+            let out = write(&refs, f);
+            assert_eq!(detect(&out), Some(f), "{out}");
+            assert_eq!(read(&out).unwrap()[0].title, "Livro");
+        }
+    }
+
+    #[test]
     fn dates_in_the_shapes_sources_write_them() {
         assert_eq!(Date::parse("2021"), Some(Date::year(2021)));
         assert_eq!(
@@ -796,5 +955,25 @@ mod tests {
             split_keywords("\\\\server\\share, C:\\, a\\{b"),
             ["\\\\server\\share", "C:\\", "a\\{b"]
         );
+    }
+
+    #[test]
+    fn ris_is_found_after_a_long_header_and_bibtex_keeps_its_ty_lines() {
+        let header = (1..=8)
+            .map(|n| format!("Provider: Base {n}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let ris = format!("{header}\n\nTY  - JOUR\nTI  - Depois do cabeçalho\nER  - \n");
+        assert_eq!(detect(&ris), Some(Format::Ris));
+        assert_eq!(read(&ris).unwrap()[0].title, "Depois do cabeçalho");
+        let bib = "@article{a,\n  title = {T},\n  abstract = {Linha\nTY  - parece RIS}\n}\n";
+        assert_eq!(detect(bib), Some(Format::Bibtex));
+        // A field line before TY is not a RIS file's start.
+        assert_eq!(detect("AB  - resumo\nTY  - JOUR\nER  - \n"), None);
+        // A header line that only looks like a loose tag is skipped, as
+        // `from_ris` skips it.
+        let loose = "UK - based database\nTY  - JOUR\nTI  - Test\nER  -\n";
+        assert_eq!(detect(loose), Some(Format::Ris));
+        assert_eq!(read(loose).unwrap()[0].title, "Test");
     }
 }

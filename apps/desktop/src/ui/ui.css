@@ -268,3 +268,27 @@ md-outlined-select.qn-select-dense { --md-outlined-field-top-space: 6px; --md-ou
 .qn-paper{background:var(--md-sys-color-surface-container-low);color:var(--md-sys-color-on-surface)}
 .qn-outline{border:1px solid var(--md-sys-color-outline-variant)}
 .qn-tree-toggle{cursor:pointer}
+
+/* The notes a failed import left in the folder: a list that can be long,
+   so it scrolls inside the dialog. */
+.qn-left-notes ul {
+  max-height: 14rem;
+  overflow-y: auto;
+  margin: 0.5rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+.qn-left-notes li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+.qn-left-notes li > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.qn-left-notes summary {
+  cursor: pointer;
+}

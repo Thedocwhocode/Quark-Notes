@@ -143,3 +143,77 @@ describe("a translation done in the workspace", () => {
     await waitFor(() => expect(readNote).toHaveBeenCalledWith("n2"));
   });
 });
+
+describe("notes an import could not trash", () => {
+  const left = [
+    { id: "x1", title: "Igual" },
+    { id: "x2", title: "Igual" },
+    { id: "x3", title: "" },
+  ];
+  const listed = (id: string, title: string): NoteSummary => ({ ...note, id, title, folder_id: "fb" });
+
+  /** The folder menu's "Importar referências…", then a file picked. */
+  async function importIntoB() {
+    // The sidebar's row comes first; the list may show the name too.
+    fireEvent.contextMenu((await screen.findAllByShadowText("Pasta B"))[0]);
+    fireEvent.click(await screen.findByShadowText("Importar referências…"));
+    const dialog = await findDialog();
+    return dialog;
+  }
+
+  it("stay listed after one of them is opened, until each is trashed", async () => {
+    let inFolder = left.map((n) => listed(n.id, n.title));
+    const trashNote = vi.fn((id: string) => {
+      const gone = inFolder.find((n) => n.id === id) ?? note;
+      inFolder = inFolder.filter((n) => n.id !== id);
+      return Promise.resolve({ ...gone, trashed: true });
+    });
+    const { api: base } = vault(() => Promise.resolve([note]));
+    const api = fakeApi({
+      ...base,
+      notes: (folder: string | null) => Promise.resolve(folder === "fb" ? inFolder : [note, ...inFolder]),
+      readNote: (id: string) =>
+        Promise.resolve({ note: inFolder.find((n) => n.id === id) ?? note, body: "", version: "v0" }),
+      importReferences: () =>
+        Promise.reject({
+          code: "import_left_notes",
+          params: { count: 3 },
+          cause: { code: "not_found", params: { detail: "pasta" } },
+          notes: left,
+        }),
+      trashNote,
+    } as Partial<Api>);
+    render(<App api={api} />);
+    await importIntoB();
+    const input = screen.getByTestId("arquivo-de-referencias") as HTMLInputElement;
+    fireEvent.change(input, { target: { files: [new File(["@article{a, title={A}}"], "b.bib")] } });
+    expect(await screen.findByShadowText(/listadas abaixo/)).toBeTruthy();
+    fireEvent.click(screen.getByShadowText("Ver as 3 notas que ficaram"));
+    fireEvent.click(screen.getAllByShadowRole("button", { name: "Abrir “Igual”" })[0]);
+    // The note opens, and the notice says where the rest is.
+    expect(
+      await screen.findByShadowText(
+        "As outras 2 notas que a importação deixou continuam listadas em Importar referências, no menu da pasta.",
+      ),
+    ).toBeTruthy();
+    await waitFor(() => expect(screen.queryByTestId("arquivo-de-referencias")).toBeNull());
+
+    // Back in the dialog, all three are still there to open.
+    await importIntoB();
+    expect(await screen.findByShadowText(/Uma importação anterior não conseguiu apagar estas 3 notas/)).toBeTruthy();
+    fireEvent.click(screen.getByShadowText("Ver as 3 notas que ficaram"));
+    expect(screen.getAllByShadowRole("button", { name: /^Abrir “/ })).toHaveLength(3);
+    fireEvent.click(screen.getAllByShadowRole("button", { name: "Abrir “Igual”" })[1]);
+
+    // The first one is trashed from the folder's list: it leaves the list.
+    await waitFor(() => expect(screen.queryByTestId("arquivo-de-referencias")).toBeNull());
+    fireEvent.contextMenu((await screen.findAllByShadowText("Igual"))[0]);
+    fireEvent.click(await screen.findByShadowText("Mover para a lixeira"));
+    await waitFor(() => expect(trashNote).toHaveBeenCalledWith("x1"));
+    await importIntoB();
+    fireEvent.click(await screen.findByShadowText("Ver as 2 notas que ficaram"));
+    const open = screen.getAllByShadowRole("button", { name: /^Abrir “/ });
+    expect(open).toHaveLength(2);
+    expect(screen.getByShadowRole("button", { name: "Abrir “Sem título”" })).toBeTruthy();
+  });
+});

@@ -231,6 +231,17 @@ Un registro breve de lo que se corrigió o ajustó después de cada versión, pa
 quien necesita saber qué cambió sin leer los pull requests. Cada corrección tiene una
 prueba que falla sin ella.
 
+### v0.9.1: importar y exportar referencias (fase 9, parte B)
+
+**Ajustes**
+
+- El menú de cada carpeta tiene ahora "Importar referencias…" y "Exportar referencias…". Elija un archivo exportado de Zotero, Mendeley o EndNote (BibTeX, RIS o CSL-JSON) y cada artículo se convierte en una nota de la carpeta, con su ficha guardada aparte del texto; lo que ya está en la bóveda queda fuera y la app dice cuántos se omitieron. Para exportar, elija el formato y use "Copiar" o "Guardar en Descargas"; un archivo con el mismo nombre nunca se sobrescribe.
+- Una importación acepta hasta 2000 referencias y 20 MB cada vez. Un archivo mayor se rechaza antes de leerlo, y un archivo guardado en una codificación distinta de UTF-8 se rechaza con el pedido de exportarlo de nuevo en UTF-8, para que los acentos no entren alterados.
+- Correcciones de la revisión, antes de abrir el PR: un salto de línea en el título o en el resumen ya no crea un título falso ni una lista en la nota, y un punto en medio del título (".csv") no se lee como comando; si la importación falla a mitad, las notas que ya había creado van a la papelera; la clave de cita nueva no repite la de una referencia en la papelera; se lee un CSL-JSON guardado por el Bloc de notas de Windows; un nombre de archivo demasiado largo o reservado en Windows (como "CON") se ajusta, y una escritura que falla no deja un archivo a medias.
+- Corrección de la revisión del PR: un "Copiar" que todavía esperaba al portapapeles cuando se cerró la ventana ya no muestra "Copiado" ni un error la próxima vez que se abre.
+- Más correcciones de la revisión del PR: la clave de cita de un CSL-JSON es la que usa la exportación, y sigue siendo única en la bóveda; si alguna nota no puede ir a la papelera cuando la importación falla, el error dice cuántas quedaron; se reconoce un RIS con un encabezado largo antes del primer TY; un punto escapado (`\.csv`) aparece en el extracto de la nota; mientras "Copiar" espera, no cambian ni el formato ni "Guardar"; y "COM0", "COM¹", "LPT³" y "CONOUT$" también reciben un prefijo en el nombre del archivo.
+- Tercera ronda de la revisión del PR: se reconoce un RIS con una línea de encabezado que parece una etiqueta ("UK - based database") antes del primer TY; un id que BibTeX no lee ("a 1") recibe una clave nueva que no repite la de otra carpeta; y, si alguna nota no puede ir a la papelera, el diálogo las enumera todas, cada una con un botón para abrirla; después de abrir una, las demás siguen en la lista del diálogo hasta que van a la papelera.
+
 ### v0.9.0: biblioteca de referencias (fase 9, parte A)
 
 **Ajustes**

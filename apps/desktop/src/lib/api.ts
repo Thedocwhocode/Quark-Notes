@@ -24,10 +24,12 @@ import type {
   Folder,
   Edited,
   FunctionInfo,
+  ImportReport,
   IncomingShare,
   Member,
   NoteContent,
   NoteKind,
+  ReferenceFormat,
   NoteSummary,
   Rendered,
   Role,
@@ -81,6 +83,15 @@ export const api = {
     invoke<Edited>("note_edit", { id, base, edits }),
   setNoteText: (id: string, text: string) =>
     invoke<NoteSummary>("note_set_text", { id, text }),
+  /** Reads a BibTeX, RIS or CSL-JSON file into one note per reference. */
+  importReferences: (folderId: string | null, text: string) =>
+    invoke<ImportReport>("references_import", { folderId, text }),
+  /** The folder's references in a format, as text. */
+  exportReferences: (folder: string | null, format: ReferenceFormat) =>
+    invoke<string>("references_export", { folder, format }),
+  /** Saves the export in the Downloads folder; resolves to the file's path. */
+  saveReferences: (folder: string | null, format: ReferenceFormat, name: string) =>
+    invoke<string>("references_save", { folder, format, name }),
   moveNote: (id: string, folderId: string | null) =>
     invoke<NoteSummary>("note_move", { id, folderId }),
   pinNote: (id: string, pinned: boolean) =>

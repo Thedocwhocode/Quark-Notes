@@ -64,6 +64,25 @@ impl Name {
         }
     }
 
+    /// The name as people read it: "Ana Maria Silva", "Ludwig van
+    /// Beethoven", "Martin Luther King, Jr.", or the institution's name.
+    pub fn display(&self) -> String {
+        if !self.literal.is_empty() {
+            return self.literal.clone();
+        }
+        let mut out = [&self.given, &self.dropping, &self.particle, &self.family]
+            .into_iter()
+            .filter(|p| !p.is_empty())
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .join(" ");
+        if !self.suffix.is_empty() {
+            out.push_str(", ");
+            out.push_str(&self.suffix);
+        }
+        out
+    }
+
     pub fn is_empty(&self) -> bool {
         self.family.is_empty()
             && self.given.is_empty()
@@ -275,6 +294,23 @@ mod tests {
                 suffix: "III".into(),
                 ..Name::new("Ana", "Costa")
             }
+        );
+    }
+
+    #[test]
+    fn names_display_the_way_people_read_them() {
+        assert_eq!(Name::parse("Silva, Ana Maria").display(), "Ana Maria Silva");
+        assert_eq!(
+            Name::parse("van Beethoven, Ludwig").display(),
+            "Ludwig van Beethoven"
+        );
+        assert_eq!(
+            Name::parse("King, Jr., Martin Luther").display(),
+            "Martin Luther King, Jr."
+        );
+        assert_eq!(
+            Name::literal("Grupo de Estudos").display(),
+            "Grupo de Estudos"
         );
     }
 }

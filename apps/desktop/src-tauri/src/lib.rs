@@ -148,6 +148,41 @@ async fn note_set_text(b: B<'_>, id: String, text: String) -> CmdResult<NoteSumm
     blocking(&b, move |b| b.set_note_text(&id, &text)).await
 }
 #[tauri::command]
+async fn references_import(
+    b: B<'_>,
+    folder_id: Option<String>,
+    text: String,
+) -> CmdResult<qn_core::ImportReport> {
+    blocking(&b, move |b| {
+        b.import_references(folder_id.as_deref(), &text)
+    })
+    .await
+}
+#[tauri::command]
+async fn references_export(b: B<'_>, folder: Option<String>, format: String) -> CmdResult<String> {
+    blocking(&b, move |b| b.export_references(folder.as_deref(), &format)).await
+}
+/// Saves the export as a file in the Downloads folder, under a name not
+/// taken there, and says where it went.
+#[tauri::command]
+async fn references_save(
+    app: tauri::AppHandle,
+    b: B<'_>,
+    folder: Option<String>,
+    format: String,
+    name: String,
+) -> CmdResult<String> {
+    let dir = app
+        .path()
+        .download_dir()
+        .map_err(|_| Msg::new("export_no_folder"))?;
+    blocking(&b, move |b| {
+        let text = b.export_references(folder.as_deref(), &format)?;
+        backend::save_export(&dir, &name, &text).map(|p| p.display().to_string())
+    })
+    .await
+}
+#[tauri::command]
 async fn note_move(b: B<'_>, id: String, folder_id: Option<String>) -> CmdResult<NoteSummary> {
     blocking(&b, move |b| b.move_note(&id, folder_id.as_deref())).await
 }
@@ -569,6 +604,9 @@ pub fn run() {
             note_read,
             note_edit,
             note_set_text,
+            references_import,
+            references_export,
+            references_save,
             note_move,
             note_pin,
             note_trash,

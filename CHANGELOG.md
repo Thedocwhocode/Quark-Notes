@@ -7,6 +7,38 @@ Este arquivo é o índice. O detalhe de cada correção, em linguagem simples e 
 motivo, fica na seção [Bugs e ajustes das versões](README.md#bugs-e-ajustes-das-versões)
 do README.
 
+## [v0.9.1] - 2026-12-02
+
+### Adicionado
+
+- Fase 9, parte B: "Importar referências…" e "Exportar referências…" no menu de cada pasta (`ReferencesDialog`). A importação lê BibTeX, RIS ou CSL-JSON (`qn_cite::detect`/`read`), faz uma nota de texto por referência, com a ficha em CSL-JSON no elemento `csl` da nota, pula o que o cofre já tem (`fingerprint`) e dá a cada nova uma chave de citação que nenhuma outra referência tem. A exportação junta as fichas da pasta no formato escolhido; "Copiar" leva o texto para a área de transferência e "Salvar em Downloads" grava um arquivo novo (`references_save`), com " (2)", " (3)" quando o nome já existe.
+- `qn-core`: `Workspace::import_references`, `export_references`, `reference`, `ImportReport`, `ImportError` e os limites `MAX_IMPORT_BYTES` (20 MiB) e `MAX_IMPORT_REFS` (2000); `qn-cite`: `Format`, `detect`, `read`, `write` e `to_csl_item`.
+
+### Corrigido (antes de abrir, na revisão local)
+
+- Uma quebra de linha num título, autor, revista ou resumo não começa mais um bloco novo na nota (título falso, lista numerada), e um ponto no meio do título (".csv", ".box") não vira chamada do Quarkdown; os campos vão para uma linha só e os caracteres especiais do motor são escapados.
+- Uma importação que falha no meio desfaz as notas que já tinha feito; uma chave de citação nova não repete a de uma referência que está na lixeira; ler as fichas de uma pasta grande não deixa todas as notas carregadas na memória (`peek_doc`).
+- `csl`: arquivo CSL-JSON com BOM (Bloco de Notas do Windows) é lido.
+- `save_export`: nome comprido demais é cortado (150 bytes no máximo, sem partir uma letra), nome que o Windows reserva para um aparelho (CON, NUL, COM1, LPT1) ganha `_` na frente, e uma gravação que falha não deixa arquivo pela metade.
+- Na janela: arquivo acima de 20 MiB é recusado antes de ser lido, e arquivo que não está em UTF-8 é recusado com uma mensagem que pede para exportar de novo em UTF-8, em vez de entrar com os acentos trocados.
+
+### Corrigido (na revisão do PR)
+
+- `ReferencesDialog`: "Copiar" confere se a janela ainda é a mesma abertura antes de mostrar "Copiado" ou o erro da área de transferência (antes, fechar e abrir de novo enquanto a cópia esperava mostrava o resultado da abertura anterior).
+- `ReferencesDialog`: "Copiar" segura o diálogo ocupado até o texto chegar à área de transferência, e o formato fica travado enquanto há exportação em andamento (antes, "Salvar" ou outro formato podiam começar no meio).
+- `qn-core::library`: a `citation-key` de um CSL-JSON vira o id da referência antes da escolha de chaves, e o registro guardado leva a chave final; as chaves reservadas incluem a `citation-key` das referências existentes e das que estão na lixeira (antes, duas importações podiam exportar a mesma chave BibTeX).
+- `qn-core::library`: quando a importação falha e alguma nota não vai para a lixeira, o erro novo `ImportLeftNotes` diz quantas ficaram (antes a falha do desfazer era engolida); a janela mostra `errors:import_left_notes`.
+- `qn-cite::detect`: o RIS é reconhecido pela primeira etiqueta, em qualquer linha, e uma linha "TY  -" dentro de um BibTeX não o torna RIS (antes só as primeiras linhas eram olhadas).
+- `qn-core::workspace`: o ponto de chamada sai antes de ler os escapes, então `\.csv` aparece como ".csv" no trecho.
+- `backend::windows_device`: COM e LPT com 0 ou com ¹ ² ³, e CONIN$ e CONOUT$, também são nomes reservados.
+- `qn-cite::detect`: usa a mesma leitura de etiquetas de `from_ris` (`ris::tagged`, `ris::strict`, `ris::clean`), então um cabeçalho como "UK - based database" antes do TY não impede o reconhecimento (antes, `detect` recusava um arquivo que `from_ris` lia).
+- `qn-core::library`: um id que o BibTeX não lê ("a 1") é descartado na importação e ganha uma chave nova, única no cofre (antes, dois desses ids em pastas diferentes exportavam a mesma chave gerada); `qn_cite::unreadable_key` passa a ser público.
+- `ImportLeftNotes` leva título e id de cada nota que ficou (`LeftNote`, com o título que a nota tem de fato: vazio se o texto nunca foi gravado). `Msg` ganhou `notes` (`NoteRef`), e o diálogo de importação lista todas essas notas, cada uma com "Abrir"; a lista da pasta é recarregada. A lista fica guardada na área de trabalho, por pasta: abrir uma nota fecha o diálogo, um aviso diz onde estão as outras, e ao reabrir Importar referências elas continuam lá; cada nota sai da lista quando vai para a lixeira. O preenchimento da nota importada passou para `fill_or_trash`.
+
+### Alterado
+
+- `docs/PLANO-DE-MATURIDADE.md`: item 5 da fase 9 concluído.
+
 ## [v0.9.0] - 2026-12-02
 
 ### Adicionado

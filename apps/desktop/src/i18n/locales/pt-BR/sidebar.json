@@ -18,5 +18,7 @@
   "trash": "Lixeira",
   "new_subfolder": "Nova subpasta",
   "rename": "Renomear",
-  "delete_folder": "Apagar pasta"
+  "delete_folder": "Apagar pasta",
+  "import_references": "Importar referências…",
+  "export_references": "Exportar referências…"
 }

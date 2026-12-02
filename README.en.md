@@ -231,6 +231,17 @@ A short record of what was fixed or adjusted after each version, for
 anyone who needs to know what changed without reading the pull requests. Every fix has a
 test that fails without it.
 
+### v0.9.1: importing and exporting references (phase 9, part B)
+
+**Changes**
+
+- Each folder's menu now has "Import references…" and "Export references…". Pick a file exported from Zotero, Mendeley or EndNote (BibTeX, RIS or CSL-JSON) and each article becomes a note in the folder, with its record kept apart from the text; what the vault already has is left out, and the app says how many were skipped. To export, pick the format and use "Copy" or "Save to Downloads"; a file with the same name is never overwritten.
+- One import takes up to 2000 references and 20 MB at a time. A larger file is refused before it is read, and a file saved in an encoding other than UTF-8 is refused with a request to export it again in UTF-8, so accents do not come in garbled.
+- Fixes from the review, before the PR was opened: a line break in a title or abstract no longer makes a fake heading or a list in the note, and a dot in the middle of a title (".csv") is not read as a command; if an import fails partway, the notes it had already made go to the trash; a new citation key does not repeat that of a reference in the trash; a CSL-JSON file saved by Windows Notepad is read; a file name that is too long or reserved on Windows (such as "CON") is adjusted, and a failed write leaves no half-written file.
+- Fix from the PR review: a "Copy" still waiting on the clipboard when the dialog was closed no longer shows "Copied" or an error the next time it opens.
+- More fixes from the PR review: a CSL-JSON citation key is the one the export uses, and it stays unique in the vault; if some notes cannot go to the trash when an import fails, the error says how many were left; a RIS file with a long header before the first TY is recognized; an escaped dot (`\.csv`) shows in the note excerpt; while "Copy" waits, neither the format nor "Save" can change; and "COM0", "COM¹", "LPT³" and "CONOUT$" also get a prefix in the file name.
+- Third round of the PR review: a RIS file with a header line that looks like a tag ("UK - based database") before the first TY is recognized; an id BibTeX cannot read ("a 1") gets a new key that does not repeat another folder's; and if some notes cannot go to the trash, the dialog lists all of them, each with a button to open it; after one is opened, the others stay listed in the dialog until they go to the trash.
+
 ### v0.9.0: reference library (phase 9, part A)
 
 **Adjustments**
