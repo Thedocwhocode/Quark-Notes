@@ -229,6 +229,18 @@ Um registro curto do que foi corrigido ou ajustado depois de cada versão, para
 quem precisa saber o que mudou sem ler os pull requests. Cada correção tem um
 teste que falha sem ela.
 
+### v0.9.14: plano das fases 15, 16 e 17, para mestrado, doutorado e artigos
+
+**Ajustes**
+
+- O [plano de maturidade](docs/PLANO-DE-MATURIDADE.md) ganhou três fases acadêmicas, depois da fase 14. A fase 15 traz referências e ABNT: citações em ABNT e em qualquer estilo CSL formatadas no aparelho, um verificador que aponta citação sem referência e campo que a norma exige, a leitura da biblioteca do Zotero já instalado, citar digitando o DOI ou o PMID e o aviso de artigo retratado.
+- A fase 16 cuida da leitura e da revisão de literatura: o destaque no PDF vira nota com a citação e o link para a página, uma matriz compara os estudos com o trecho que sustenta cada célula, a triagem de revisão sistemática gera o diagrama PRISMA 2020, e os destaques podem virar cartões de revisão espaçada.
+- A fase 17 é a escrita: modo tese ABNT com capa, folha de rosto, sumário e listas, saída em PDF e DOCX, manuscrito em capítulos com metas de palavras e versões, e comentários e controle de alterações do orientador, cifrados ponta a ponta.
+- O estilo ABNT disponível no CSL descreve a norma de 2002, então o plano prevê conferir cada tipo de referência contra a NBR 6023:2018 e a NBR 10520:2023. Bibliotecas novas (a `hayagriva`, para as citações, o PDF.js, para o leitor de PDF dentro do app, e a `fsrs`, para a revisão espaçada) só entram com aprovação.
+- A seção "Próximos passos" agora conta as dezoito fases, de 0 a 17, em vez de catorze.
+- Correção da revisão do CodeRabbit no PR #46: a tabela do começo do plano passa a dizer que a fase 16 depende da fase 14 para abrir no leitor PDFs de outras pessoas.
+- Só documentação: nenhum código do app mudou nesta versão.
+
 ### v0.9.13: busca dentro dos PDFs (fase 9, item 4, segunda parte)
 
 **Ajustes**
@@ -813,7 +825,7 @@ Quarto (referência de documento programável, sem sync): [repositório](https:/
 ## Próximos passos
 
 O caminho completo até o app ficar maduro para ser aberto está no
-[plano de maturidade](docs/PLANO-DE-MATURIDADE.md), em catorze fases (de 0 a 13) que entregam,
+[plano de maturidade](docs/PLANO-DE-MATURIDADE.md), em dezoito fases (de 0 a 17) que entregam,
 cada uma, algo que funciona sozinho. Uma delas, a fase 9, traz a aba **Científico**: uma
 biblioteca de artigos em que a IA local preenche metadados e um resumo estruturado
 (PICOT ou outro roteiro adequado), com pastas personalizadas por ícones e cores e

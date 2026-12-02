@@ -33,6 +33,9 @@ ser verificado.
 - [Fase 12 · Interface em Material 3 com o Material Web](#fase-12--interface-em-material-3-com-o-material-web)
 - [Fase 13 · Dia a dia: planejador, pomodoro, tarefas e ferramentas](#fase-13--dia-a-dia-planejador-pomodoro-tarefas-e-ferramentas)
 - [Fase 14 · Defesa dos arquivos enviados à nuvem](#fase-14--defesa-dos-arquivos-enviados-à-nuvem)
+- [Fase 15 · Referências e ABNT](#fase-15--referências-e-abnt)
+- [Fase 16 · Leitura e revisão de literatura](#fase-16--leitura-e-revisão-de-literatura)
+- [Fase 17 · Escrita de tese e artigo](#fase-17--escrita-de-tese-e-artigo)
 - [Requisitos para rodar](#requisitos-para-rodar)
 - [Custo do Sync](#custo-do-sync)
 - [Riscos e decisões em aberto](#riscos-e-decisões-em-aberto)
@@ -73,6 +76,9 @@ segue o mesmo princípio: o áudio é transcrito no próprio aparelho.
 | 12 | Interface migrada do MUI para o Material Web, os componentes oficiais do Material 3 | nada | nenhum |
 | 13 | Dia a dia: planejador, tarefas, pomodoro, QR code e encurtador de link | nada para o núcleo; fase 0 para o encurtador; fase 4 para a ajuda opcional do modelo | nenhum |
 | 14 | Defesa dos arquivos enviados à nuvem: o servidor não interpreta, cotas, isolamento, inspeção no aparelho | fase 0 para o deploy; fase 10 para o manifesto e os envelopes híbridos | nenhum |
+| 15 | Referências e ABNT: motor de citações CSL, verificador, ponte com o Zotero, citar por DOI ou PMID, alerta de retratação | fase 9 | nenhum |
+| 16 | Leitura e revisão de literatura: destaques que viram notas, matriz de extração, triagem e PRISMA 2020, revisão espaçada | fases 9 e 15; fase 10 para a triagem a dois; fase 14 para abrir no leitor PDFs de outras pessoas | o mesmo da fase 4 para o preenchimento pela IA |
+| 17 | Escrita de tese e artigo: modo tese ABNT, capítulos e versões, revisão do orientador, saída em DOCX e PDF | fases 15 e 16; fase 10 para a revisão compartilhada | nenhum |
 
 As fases 0 a 3 são independentes e podem andar em paralelo. Cada uma entrega algo
 que funciona sozinho: se o trabalho parasse em qualquer fase, o produto já seria
@@ -1142,6 +1148,195 @@ leitura do PDF em processo separado, nos três sistemas operacionais.
 - **Dependências novas:** `cargo-fuzz` e qualquer biblioteca de isolamento entram só
   com aprovação e licença conferida.
 
+## Fase 15 · Referências e ABNT
+
+**Objetivo:** citar, formatar e conferir referências no padrão que a banca e a revista
+pedem, ABNT em primeiro lugar, sem sair do cofre e sem mandar a biblioteca para
+nenhum serviço. É a primeira das três fases acadêmicas (15, 16 e 17), acrescentadas em
+02/12/2026, a pedido, para que o Quark Notes fale a língua de quem faz mestrado,
+doutorado e artigos. Vem depois da fase 14 e usa a biblioteca da fase 9 (`qn-cite`,
+importação e exportação de BibTeX e RIS, DOI com permissão).
+
+> **Analogia.** Pense na tese como uma obra. A fase 9 montou o almoxarifado: os PDFs, a
+> busca e a biblioteca. As fases 15, 16 e 17 trazem, nessa ordem, as normas técnicas,
+> a bancada de leitura e o canteiro de montagem. Esta primeira é o fiscal de normas,
+> que confere cada peça contra a NBR antes de ela entrar na parede.
+
+### O que entra
+
+1. **Motor de citações local.** Formata citações e referências em ABNT e em qualquer
+   estilo CSL (há cerca de 2.600 no repositório oficial), no editor, na exportação e
+   na lista de referências da nota. A biblioteca candidata é a `hayagriva`, em Rust e
+   com licença MIT, que lê estilos CSL; é dependência nova e só entra com aprovação.
+   O estilo ABNT do repositório CSL descreve a norma de 2002, então o resultado é
+   conferido, caso a caso, contra a NBR 6023:2018 (referências) e a NBR 10520:2023
+   (citações), e as diferenças viram ajustes no estilo usado pelo app, com teste.
+2. **Verificador de referências.** Na nota ou no manuscrito, aponta citação sem
+   referência, referência que nunca foi citada, campo que a ABNT exige e está faltando
+   (local, editora, páginas, data de acesso) e DOI malformado. Conferir se o DOI
+   existe na rede usa a busca da fase 9, com a mesma permissão a cada busca.
+3. **Ponte com o Zotero instalado.** Lê, só para leitura, a biblioteca do Zotero que já
+   está na máquina, pela API local do Zotero 7 (que a pessoa liga nas preferências
+   dele e que só responde no próprio computador). Assim, quem tem anos de Zotero não
+   migra nada: escolhe as coleções e o app importa ou mantém em dia as fichas. Sem a
+   API ligada, o caminho é o arquivo exportado (BibTeX ou CSL-JSON), que a fase 9 já
+   lê. O código do Zotero é AGPL, então dele vêm só ideias e o formato público da API.
+4. **Citar por identificador.** Digitar `@doi:` ou `@pmid:` seguido do número cria a
+   ficha e insere a citação. O DOI usa a busca da fase 9 (Crossref ou OpenAlex); o
+   PMID precisa de um serviço novo, o PubMed, que entra com a mesma regra: buscar os
+   dados fora do aparelho pede permissão a cada vez, e com a ficha já na biblioteca
+   nada sai do computador.
+5. **Alerta de artigo retratado.** A base do Retraction Watch, hoje aberta pelo
+   Crossref, é baixada com o seu sim e comparada com os DOIs da biblioteca no próprio
+   aparelho, sem mandar a lista de artigos a ninguém. Um artigo retratado ganha um
+   aviso na ficha e no verificador do item 2, com a data e o motivo publicados.
+
+### Entregas, em PRs separados
+
+1. Motor de citações e estilo ABNT conferido contra as NBR (depois da aprovação da
+   `hayagriva`).
+2. Verificador de referências.
+3. Ponte com o Zotero.
+4. Citar por identificador.
+5. Alerta de retratação.
+
+**Pronto quando:** um conjunto de referências de teste (artigo, livro, capítulo, tese,
+página da web, norma, lei) sai igual ao exemplo da NBR 6023:2018 em cada tipo, e as
+citações seguem a NBR 10520:2023; o verificador acha cada erro plantado num manuscrito
+de teste e nenhum falso; a importação do Zotero traz uma biblioteca de exemplo sem
+perder campos; e uma captura de tráfego mostra que formatar, verificar e checar
+retratações não abre conexão nenhuma além das buscas que a pessoa autorizou.
+
+**Custo estimado:** médio. O trabalho grande é conferir o ABNT contra as normas, tipo a
+tipo.
+
+### Riscos
+
+- **ABNT desatualizada no CSL:** sem a conferência do item 1, o app formataria pela
+  norma de 2002. Por isso o teste usa os exemplos das normas vigentes.
+- **Normas pagas:** as NBR são vendidas pela ABNT e não podem ser copiadas para o
+  repositório. Os testes descrevem o resultado esperado com exemplos próprios.
+- **Licenças:** o pacote de ABNT para Typst (`quati-abnt`) e o Zotero são AGPL: servem
+  só de inspiração, sem copiar código.
+- **API local do Zotero:** pode mudar entre versões; a ponte avisa quando não reconhece
+  a resposta e cai para o arquivo exportado.
+
+## Fase 16 · Leitura e revisão de literatura
+
+**Objetivo:** ler artigos e transformar o que foi lido em material de tese: destaques
+que viram notas citáveis, uma matriz que compara os estudos e a triagem de uma revisão
+sistemática até o diagrama PRISMA 2020, tudo no cofre cifrado.
+
+> **Analogia.** É a bancada de leitura: a mesa onde cada artigo é desmontado, as peças
+> úteis vão para gavetas etiquetadas (a matriz) e o que não serve sai com o motivo
+> anotado, para a banca ver por que saiu.
+
+### O que entra
+
+1. **Leitor de PDF com destaque que vira nota.** Hoje o PDF anexado só pode ser salvo
+   como cópia, para abrir em outro programa. Esta fase traz um leitor dentro do app
+   (candidato: o PDF.js, Apache-2.0, dependência nova que só entra com aprovação), que
+   abre o arquivo do cofre sem gravá-lo decifrado no disco e, como pede a fase 14, só
+   lê num processo isolado um PDF que veio de outra pessoa. Marcar um trecho cria uma
+   nota com o texto, a citação no estilo escolhido (fase 15) e um link que reabre o
+   PDF naquela página. O destaque fica guardado no cofre, não dentro do PDF.
+2. **Matriz de extração.** Uma tabela com uma linha por artigo e uma coluna por
+   variável (amostra, intervenção, desfecho, resultado). Cada célula guarda o trecho e
+   a página que a sustentam, como o resumo estruturado da fase 9. O modelo local pode
+   sugerir o preenchimento, e o que ele não acha no texto fica vazio, nunca inventado.
+   A matriz exporta para CSV e para planilha.
+3. **Triagem de revisão sistemática.** Importar os resultados de uma busca (RIS ou
+   BibTeX), tirar duplicados, marcar cada artigo como incluído ou excluído com o
+   motivo, primeiro por título e resumo e depois pelo texto completo, e gerar o
+   diagrama de fluxo PRISMA 2020 com as contagens de cada etapa. Dois revisores, em
+   aparelhos diferentes, triam às cegas, e o app mostra as divergências e o índice de
+   concordância.
+4. **Revisão espaçada dos destaques.** Os destaques podem virar cartões de revisão, com
+   o agendamento do algoritmo FSRS (a biblioteca `fsrs`, em Rust, seria dependência
+   nova e só entra com aprovação).
+
+### Entregas, em PRs separados
+
+1. Leitor de PDF e destaques que viram notas.
+2. Matriz de extração, com exportação.
+3. Triagem e diagrama PRISMA 2020.
+4. Revisão espaçada.
+
+**Pronto quando:** um destaque reabre o PDF na página certa em outro aparelho, depois
+de sincronizar; cada célula da matriz preenchida pelo modelo mostra um trecho que
+existe na página citada; uma triagem de exemplo gera o diagrama PRISMA com contagens
+que fecham (identificados menos duplicados menos excluídos é igual a incluídos); e a
+triagem às cegas de dois revisores mostra as divergências só depois que os dois
+terminam.
+
+**Custo estimado:** médio a grande. A triagem com dois revisores depende do
+compartilhamento cifrado e da auditoria da fase 10.
+
+### Riscos
+
+- **Preenchimento pela IA:** uma célula errada contamina a revisão. A regra da fase 9
+  vale aqui: cada valor mostra a fonte, o app confere o trecho, e o que não confere
+  fica vazio.
+- **Leitor de PDF:** é a peça que abre arquivos de terceiros, o ponto que a fase 14
+  trata como o mais exposto. Por isso o leitor só abre PDFs de outras pessoas depois do
+  isolamento daquela fase, em cada sistema.
+- **Cegamento:** o servidor não lê as decisões (estão cifradas), mas o app precisa
+  esconder de cada revisor as decisões do outro até o fim, sem depender do servidor.
+
+## Fase 17 · Escrita de tese e artigo
+
+**Objetivo:** escrever a dissertação, a tese ou o artigo dentro do Quark Notes, com a
+estrutura que a ABNT pede para trabalhos acadêmicos e com a revisão do orientador, e
+entregar em DOCX e em PDF.
+
+> **Analogia.** É o canteiro de montagem: as peças conferidas (fase 15) e separadas na
+> bancada (fase 16) viram a obra, capítulo por capítulo, com o mestre de obras (o
+> orientador) passando pelo canteiro e deixando os recados na própria parede.
+
+### O que entra
+
+1. **Modo tese ABNT.** Capa, folha de rosto, ficha catalográfica (com os dados que a
+   biblioteca da instituição fornece), resumo e abstract, sumário, listas de figuras,
+   tabelas e siglas, numeração cruzada de figuras, tabelas e equações, e as margens,
+   fontes e espaçamentos da NBR 14724. A saída em PDF usa o motor Quarkdown; a saída
+   em DOCX permite entregar a quem pede Word, e a forma de gerá-la (biblioteca nova ou
+   formato escrito pelo próprio app) é decidida no PR, com aprovação se for
+   dependência nova.
+2. **Manuscrito em capítulos.** Uma árvore de seções, cada uma numa nota, montada como
+   um documento só na exportação; meta de palavras por capítulo e no total; e fotos de
+   cada versão (antes da qualificação, depois da revisão), com a comparação entre duas
+   fotos.
+3. **Revisão orientador–orientando.** Comentários presos a um trecho e controle de
+   alterações (sugerir, aceitar, recusar) numa nota compartilhada, pelo servidor de
+   sincronização, com a mesma cifra ponta a ponta das notas. O orientador vê e comenta
+   só os capítulos compartilhados com ele.
+
+### Entregas, em PRs separados
+
+1. Manuscrito em capítulos e fotos de versão.
+2. Modo tese ABNT com saída em PDF.
+3. Saída em DOCX.
+4. Comentários e controle de alterações.
+
+**Pronto quando:** uma tese de exemplo sai em PDF com todos os elementos pré-textuais na
+ordem da NBR 14724, sumário e listas com as páginas certas e referências cruzadas que
+apontam para o lugar certo; o mesmo texto abre no Word e no LibreOffice com títulos,
+legendas e notas preservados; e um comentário e uma alteração sugerida pelo orientador,
+noutro aparelho, chegam ao orientando e são aceitos sem que o servidor veja o texto.
+
+**Custo estimado:** grande. A paginação ABNT e o DOCX são os pedaços mais trabalhosos.
+
+### Riscos
+
+- **Regras de cada programa:** muitos programas de pós-graduação têm o próprio modelo
+  sobre a ABNT. O modo tese aceita ajustes (margens, fonte, ordem dos elementos)
+  guardados como um modelo da instituição.
+- **Controle de alterações cifrado:** sugestões concorrentes de duas pessoas precisam
+  convergir sem perda, como o resto das notas no Loro; os testes de sincronização da
+  fase 10 cobrem isso antes de liberar.
+- **DOCX fiel:** o Word interpreta estilos de um jeito próprio; a conferência é feita
+  abrindo o arquivo de verdade, não só lendo o XML.
+
 ## Requisitos para rodar
 
 O app se adapta à máquina, como um carro que liga o modo econômico sozinho: na
@@ -1261,6 +1456,9 @@ máquina do usuário.
 - **Material Web em manutenção:** a fase 12 depende de uma biblioteca que o Google
   deixou à espera de novos mantenedores; o plano B é trazer para dentro do projeto os
   componentes que usarmos (Apache-2.0).
+- **Dependências das fases acadêmicas:** a `hayagriva` (fase 15), o PDF.js e a `fsrs`
+  (fase 16) e o que gerar o DOCX (fase 17) entram só com aprovação e licença conferida; até lá, a
+  fase anda pelo que não depende delas.
 - **Licença:** abrir o projeto exige decidir a licença do app. Até lá, ele continua
   proprietário e só o motor `engine/` é GPL-3.0.
 
@@ -1287,3 +1485,14 @@ máquina do usuário.
   modelo de VAD em ggml-org/whisper-vad no Hugging Face.
 - Fase 13: README e licença AGPL-3.0 do OpenTodo em github.com/OpenTodoApp/OpenTodo,
   lidos em 01/12/2026, usados só como referência de funções (sala limpa).
+- Fases 15 a 17 (pesquisa de 02/12/2026): `hayagriva` em github.com/typst/hayagriva e
+  crates.io/crates/hayagriva (licença MIT); estilos CSL em
+  github.com/citation-style-language/styles e o estilo ABNT em
+  zotero.org/styles/associacao-brasileira-de-normas-tecnicas; API local do Zotero 7 em
+  zotero.org/support/dev/web_api/v3/local_api e o aviso de itens retratados em
+  zotero.org/blog/retracted-item-notifications; a base do Retraction Watch no Crossref em
+  crossref.org/documentation/retrieve-metadata/retraction-watch; `quati-abnt` em
+  typst.app/universe/package/quati-abnt (AGPL); `fsrs` em crates.io/crates/fsrs; e,
+  só como referência de funções, Scrivener, Overleaf (controle de alterações), Quarto
+  (referências cruzadas e saída em Word), Elicit, Rayyan (triagem), ResearchRabbit e
+  Readwise (revisão de destaques), nas páginas de documentação de cada um.

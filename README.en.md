@@ -231,6 +231,18 @@ A short record of what was fixed or adjusted after each version, for
 anyone who needs to know what changed without reading the pull requests. Every fix has a
 test that fails without it.
 
+### v0.9.14: phases 15, 16 and 17 plan, for master's, PhD and paper writing
+
+**Changes**
+
+- The [maturity plan](docs/PLANO-DE-MATURIDADE.md) gained three academic phases, after phase 14. Phase 15 brings references and ABNT: citations in ABNT and in any CSL style, formatted on the device, a checker that flags a citation with no reference and a field the standard requires, reading the library of an installed Zotero, citing by typing a DOI or PMID, and a warning for retracted articles.
+- Phase 16 covers reading and literature review: a PDF highlight becomes a note with its citation and a link back to the page, a matrix compares the studies with the passage behind each cell, systematic-review screening produces the PRISMA 2020 flow diagram, and highlights can become spaced-repetition cards.
+- Phase 17 is writing: an ABNT thesis mode with cover, title page, table of contents and lists, PDF and DOCX output, a manuscript in chapters with word goals and versions, and the advisor's comments and tracked changes, end-to-end encrypted.
+- The ABNT style available in CSL describes the 2002 standard, so the plan checks each reference type against NBR 6023:2018 and NBR 10520:2023. New libraries (`hayagriva` for citations, PDF.js for an in-app PDF reader and `fsrs` for spaced repetition) only come in with approval.
+- The "Next steps" section now counts eighteen phases, 0 to 17, instead of fourteen.
+- Fix from the CodeRabbit review on PR #46: the table at the start of the plan now says that phase 16 depends on phase 14 to open other people's PDFs in the reader.
+- Documentation only: no app code changed in this version.
+
 ### v0.9.13: search inside the PDFs (phase 9, item 4, second part)
 
 **Changes**
@@ -815,7 +827,7 @@ Quarto (reference for programmable documents, no sync): [repository](https://git
 ## Next steps
 
 The full path until the app is mature enough to be opened up is in the
-[maturity plan](docs/PLANO-DE-MATURIDADE.md), in fourteen phases (0 to 13) that each
+[maturity plan](docs/PLANO-DE-MATURIDADE.md), in eighteen phases (0 to 17) that each
 deliver something that works on its own. One of them, phase 9, brings the **Scientific** tab: an
 article library where the local AI fills in the metadata and a structured summary
 (PICOT or another suitable framework), with folders customized by icons and colors
