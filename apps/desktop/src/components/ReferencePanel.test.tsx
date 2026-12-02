@@ -60,9 +60,9 @@ function panel(
     onAsk: () => Promise.resolve(() => {}),
     ...extra,
   } as unknown as Api;
-  const ui = (models: number) => (
+  const ui = (models: number, version = 0) => (
     <ApiContext.Provider value={api}>
-      <ReferencePanel noteId="n1" version={0} readOnly={readOnly} models={models} onChanged={onChanged} />
+      <ReferencePanel noteId="n1" version={version} readOnly={readOnly} models={models} onChanged={onChanged} />
     </ApiContext.Provider>
   );
   const view = render(ui(0));
@@ -186,6 +186,44 @@ describe("article record panel", () => {
     expect(await screen.findByShadowText(t("reference:doi_added", { doi: "10.5555/statins.2021" }))).toBeTruthy();
     expect(referenceUseDoi).toHaveBeenCalledWith("n1", "10.5555/statins.2021");
     expect(onChanged).toHaveBeenCalledTimes(2);
+    expect(screen.queryByShadowRole("button", { name: t("reference:use_doi") })).toBeNull();
+  });
+
+  it("drops a DOI confirmation that ends after the record was read again", async () => {
+    const referenceRead = vi.fn().mockResolvedValue({
+      set: ["title"],
+      dropped: [],
+      reference: { ...whole, doi: "" },
+      doi_to_check: "10.5555/statins.2021",
+    });
+    let finish: (r: ReferenceFilled) => void = () => {};
+    const referenceUseDoi = vi.fn(() => new Promise<ReferenceFilled>((r) => (finish = r)));
+    const { api, onChanged, view, ui } = panel({ referenceRead, referenceUseDoi });
+    fireEvent.click(await fillButton());
+    fireEvent.click(await screen.findByShadowRole("button", { name: t("reference:use_doi") }));
+    // A sync brings a newer record while the confirmation is on its way.
+    vi.mocked(api.referenceGet).mockResolvedValue({ ...whole, doi: "10.7777/newer.2022" });
+    view.rerender(ui(0, 1));
+    fireEvent.click(screen.getByShadowRole("button", { name: t("reference:show") }));
+    expect(await screen.findByShadowText("10.7777/newer.2022")).toBeTruthy();
+    finish({ set: ["doi"], dropped: [], reference: whole, doi_to_check: null });
+    await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(2));
+    expect(screen.queryByShadowText(t("reference:doi_added", { doi: "10.5555/statins.2021" }))).toBeNull();
+    expect(screen.getByShadowText("10.7777/newer.2022")).toBeTruthy();
+  });
+
+  it("drops a filling that ends after the record was read again", async () => {
+    let finish: (r: ReferenceFilled) => void = () => {};
+    const referenceRead = vi.fn(() => new Promise<ReferenceFilled>((r) => (finish = r)));
+    const { api, onChanged, view, ui } = panel({ referenceRead });
+    fireEvent.click(await fillButton());
+    vi.mocked(api.referenceGet).mockResolvedValue({ ...whole, title: "Newer title from a sync" });
+    view.rerender(ui(0, 1));
+    fireEvent.click(screen.getByShadowRole("button", { name: t("reference:show") }));
+    expect(await screen.findByShadowText("Newer title from a sync")).toBeTruthy();
+    finish({ set: ["title"], dropped: [], reference: { ...whole, doi: "" }, doi_to_check: "10.5555/statins.2021" });
+    await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+    expect(screen.getByShadowText("Newer title from a sync")).toBeTruthy();
     expect(screen.queryByShadowRole("button", { name: t("reference:use_doi") })).toBeNull();
   });
 

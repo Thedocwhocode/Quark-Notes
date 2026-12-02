@@ -26,6 +26,8 @@ do README.
 - (CodeRabbit) Nomes chineses, japoneses e coreanos impressos sem espaço ("李明") eram descartados, porque o sobrenome "李" não aparecia como palavra inteira. Nesses alfabetos o nome é procurado dentro do texto; um sobrenome latino curto ("Li") continua precisando ser palavra inteira, e não acha "Lima".
 - (CodeRabbit) Um tipo de estudo `null` ou vazio, vindo de um arquivo importado, impedia o modelo de preencher o tipo. Agora só um valor de verdade conta como preenchido.
 - (CodeRabbit) Escolher um modelo na janela do assistente não liberava o botão "Preencher pelo PDF" até trocar de nota. O painel lê de novo se há modelo sempre que essa janela fecha.
+- (CodeRabbit) Um sobrenome coreano de uma sílaba ("김") ainda caía: ao comparar, cada sílaba Hangul é decomposta nas suas letras (jamo), que não contavam como escrita sem espaço. Agora contam.
+- (Kody) Uma confirmação de DOI ou um preenchimento que terminasse depois de a ficha ser lida de novo (por exemplo, por uma sincronização) trocava a ficha nova pela antiga. Cada resposta agora é numerada e a atrasada é descartada; a lista e o editor ainda são avisados de que a ficha mudou.
 
 ## [v0.9.6] - 2026-12-02
 

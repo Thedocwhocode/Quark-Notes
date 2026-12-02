@@ -354,13 +354,18 @@ pub fn check(reply: &str, pages: &str) -> std::result::Result<Found, String> {
 }
 
 /// Whether `c` belongs to a script written without spaces between words:
-/// Han, kana, Hangul.
+/// Han, kana, Hangul. `fold` decomposes each Hangul syllable ("김") into
+/// its jamo, so the jamo blocks count too.
 fn no_spaces(c: char) -> bool {
     matches!(c as u32,
-        0x3040..=0x30FF       // hiragana, katakana
+        0x1100..=0x11FF       // Hangul jamo
+        | 0x3040..=0x30FF     // hiragana, katakana
+        | 0x3130..=0x318F     // Hangul compatibility jamo
         | 0x3400..=0x4DBF     // Han extension A
         | 0x4E00..=0x9FFF     // Han
+        | 0xA960..=0xA97F     // Hangul jamo extended A
         | 0xAC00..=0xD7AF     // Hangul syllables
+        | 0xD7B0..=0xD7FF     // Hangul jamo extended B
         | 0xF900..=0xFAFF     // Han compatibility
         | 0x20000..=0x2FA1F) // Han extensions B and beyond
 }
@@ -517,6 +522,15 @@ mod tests {
         assert_eq!(f.reference.authors.len(), 2, "{names:?}");
         assert_eq!(f.reference.authors[0].family, "李");
         assert_eq!(f.reference.authors[0].given, "明");
+        assert_eq!(f.dropped, ["authors"]);
+        // Korean too, though folding splits each syllable into its jamo.
+        let f = check(
+            r#"{"authors": [{"family": "김", "given": "민수"}, {"family": "이", "given": "서연"}]}"#,
+            "스타틴 무작위 시험\n김민수, 박지영\n대한심장학회지 2021",
+        )
+        .unwrap();
+        assert_eq!(f.reference.authors.len(), 1);
+        assert_eq!(f.reference.authors[0].family, "김");
         assert_eq!(f.dropped, ["authors"]);
         // A short Latin family name still has to be a whole word.
         let f = check(

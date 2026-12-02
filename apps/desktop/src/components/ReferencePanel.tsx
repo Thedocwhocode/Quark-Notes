@@ -108,7 +108,8 @@ export function ReferencePanel({
   const job = useRef(0);
   // Set by "Parar": what comes back after it is dropped.
   const stopped = useRef(false);
-  // Each read is numbered, so one that ends late never replaces a newer one.
+  // Each read, filling and DOI confirmation is numbered, so one that ends
+  // late never replaces the record a newer one brought.
   const reads = useRef(0);
 
   useEffect(() => {
@@ -183,16 +184,19 @@ export function ReferencePanel({
     setResult(null);
     setError(null);
     setToCheck(null);
+    const read = ++reads.current;
     try {
       const out = await api.referenceRead(noteId, job.current);
       if (!mounted.current || stopped.current) return;
+      // The record changed either way: the list and the editor read it again.
+      if (out.set.length > 0) onChanged(noteId);
+      if (read !== reads.current) return;
       setRecord(out.reference);
       setResult(filledText(out, t, locale));
       setToCheck(out.doi_to_check);
-      if (out.set.length > 0) onChanged(noteId);
     } catch (e) {
       const cancelled = isAppMessage(e) && e.code === "question_cancelled";
-      if (mounted.current && !cancelled && !stopped.current) setError(errorText(e));
+      if (mounted.current && !cancelled && !stopped.current && read === reads.current) setError(errorText(e));
     } finally {
       busy.current = false;
       if (mounted.current) {
@@ -205,17 +209,19 @@ export function ReferencePanel({
   const confirmDoi = async (doi: string) => {
     setToCheck(null);
     setError(null);
+    const read = ++reads.current;
     try {
       const out = await api.referenceUseDoi(noteId, doi);
       if (!mounted.current) return;
-      setRecord(out.reference);
       const added = out.set.includes("doi");
+      if (added) onChanged(noteId);
+      if (read !== reads.current) return;
+      setRecord(out.reference);
       setResult(
         added ? t("reference:doi_added", { doi: out.reference.doi }) : t("reference:doi_kept", { doi: out.reference.doi }),
       );
-      if (added) onChanged(noteId);
     } catch (e) {
-      if (mounted.current) setError(errorText(e));
+      if (mounted.current && read === reads.current) setError(errorText(e));
     }
   };
 
