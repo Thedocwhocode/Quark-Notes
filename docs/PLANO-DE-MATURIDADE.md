@@ -77,7 +77,7 @@ segue o mesmo princípio: o áudio é transcrito no próprio aparelho.
 | 13 | Dia a dia: planejador, tarefas, pomodoro, QR code e encurtador de link | nada para o núcleo; fase 0 para o encurtador; fase 4 para a ajuda opcional do modelo | nenhum |
 | 14 | Defesa dos arquivos enviados à nuvem: o servidor não interpreta, cotas, isolamento, inspeção no aparelho | fase 0 para o deploy; fase 10 para o manifesto e os envelopes híbridos | nenhum |
 | 15 | Referências e ABNT: motor de citações CSL, verificador, ponte com o Zotero, citar por DOI ou PMID, alerta de retratação | fase 9 | nenhum |
-| 16 | Leitura e revisão de literatura: destaques que viram notas, matriz de extração, triagem e PRISMA 2020, revisão espaçada | fases 9 e 15; fase 10 para a triagem a dois | o mesmo da fase 4 para o preenchimento pela IA |
+| 16 | Leitura e revisão de literatura: destaques que viram notas, matriz de extração, triagem e PRISMA 2020, revisão espaçada | fases 9 e 15; fase 10 para a triagem a dois; fase 14 para abrir no leitor PDFs de outras pessoas | o mesmo da fase 4 para o preenchimento pela IA |
 | 17 | Escrita de tese e artigo: modo tese ABNT, capítulos e versões, revisão do orientador, saída em DOCX e PDF | fases 15 e 16; fase 10 para a revisão compartilhada | nenhum |
 
 As fases 0 a 3 são independentes e podem andar em paralelo. Cada uma entrega algo

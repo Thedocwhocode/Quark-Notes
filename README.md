@@ -238,6 +238,7 @@ teste que falha sem ela.
 - A fase 17 é a escrita: modo tese ABNT com capa, folha de rosto, sumário e listas, saída em PDF e DOCX, manuscrito em capítulos com metas de palavras e versões, e comentários e controle de alterações do orientador, cifrados ponta a ponta.
 - O estilo ABNT disponível no CSL descreve a norma de 2002, então o plano prevê conferir cada tipo de referência contra a NBR 6023:2018 e a NBR 10520:2023. Bibliotecas novas (a `hayagriva`, para as citações, o PDF.js, para o leitor de PDF dentro do app, e a `fsrs`, para a revisão espaçada) só entram com aprovação.
 - A seção "Próximos passos" agora conta as dezoito fases, de 0 a 17, em vez de catorze.
+- Correção da revisão do CodeRabbit no PR #46: a tabela do começo do plano passa a dizer que a fase 16 depende da fase 14 para abrir no leitor PDFs de outras pessoas.
 - Só documentação: nenhum código do app mudou nesta versão.
 
 ### v0.9.13: busca dentro dos PDFs (fase 9, item 4, segunda parte)

@@ -18,6 +18,10 @@ do README.
 
 - A seção "Próximos passos" dos quatro READMEs ainda contava catorze fases (de 0 a 13), mesmo depois da fase 14. Agora conta dezoito (de 0 a 17).
 
+### Corrigido (revisão do CodeRabbit no PR #46)
+
+- A tabela do começo do plano não listava a fase 14 entre as dependências da fase 16, embora o leitor de PDF só possa abrir arquivos de outras pessoas depois do isolamento dela. Agora a tabela diz isso.
+
 ## [v0.9.13] - 2026-12-02
 
 ### Adicionado

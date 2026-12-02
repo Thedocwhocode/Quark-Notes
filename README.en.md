@@ -240,6 +240,7 @@ test that fails without it.
 - Phase 17 is writing: an ABNT thesis mode with cover, title page, table of contents and lists, PDF and DOCX output, a manuscript in chapters with word goals and versions, and the advisor's comments and tracked changes, end-to-end encrypted.
 - The ABNT style available in CSL describes the 2002 standard, so the plan checks each reference type against NBR 6023:2018 and NBR 10520:2023. New libraries (`hayagriva` for citations, PDF.js for an in-app PDF reader and `fsrs` for spaced repetition) only come in with approval.
 - The "Next steps" section now counts eighteen phases, 0 to 17, instead of fourteen.
+- Fix from the CodeRabbit review on PR #46: the table at the start of the plan now says that phase 16 depends on phase 14 to open other people's PDFs in the reader.
 - Documentation only: no app code changed in this version.
 
 ### v0.9.13: search inside the PDFs (phase 9, item 4, second part)
