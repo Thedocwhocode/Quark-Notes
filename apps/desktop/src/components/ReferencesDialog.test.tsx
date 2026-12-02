@@ -134,6 +134,36 @@ describe("references dialog", () => {
     expect(screen.queryByShadowText(t("references:copied"))).toBeNull();
   });
 
+  it("keeps the other buttons off until the copy reaches the clipboard", async () => {
+    let finish: () => void = () => {};
+    const writeText = vi.fn(() => new Promise<void>((r) => (finish = r)));
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    const saveReferences = vi.fn().mockResolvedValue("/tmp/Artigos.bib");
+    show("export", { exportReferences: vi.fn().mockResolvedValue("@article{a}"), saveReferences });
+    fireEvent.click(screen.getByShadowText(t("references:copy")));
+    await waitFor(() => expect(writeText).toHaveBeenCalled());
+    const save = screen.getByShadowRole("button", { name: t("references:save") });
+    expect(save.hasAttribute("disabled")).toBe(true);
+    finish();
+    await waitFor(() => expect(save.hasAttribute("disabled")).toBe(false));
+  });
+
+  it("does not change the format while an export is on its way", async () => {
+    let finish: (text: string) => void = () => {};
+    const exportReferences = vi.fn(() => new Promise<string>((r) => (finish = r)));
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    show("export", { exportReferences });
+    fireEvent.click(screen.getByShadowText(t("references:copy")));
+    await waitFor(() => expect(exportReferences).toHaveBeenCalledWith("f1", "bibtex"));
+    const ris = screen.getByShadowRole("button", { name: "RIS" }) as HTMLButtonElement;
+    expect(ris.disabled).toBe(true);
+    fireEvent.click(ris);
+    finish("@article{a}");
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith("@article{a}"));
+    expect(screen.getByShadowRole("button", { name: "BibTeX" }).getAttribute("aria-pressed")).toBe("true");
+  });
+
   it("saves the export to Downloads and says where", async () => {
     const saveReferences = vi.fn().mockResolvedValue("/home/ana/Downloads/Artigos (2).json");
     show("export", { saveReferences });

@@ -75,6 +75,9 @@ pub fn user_error(e: CoreError) -> Msg {
         CoreError::Invalid(why) => Msg::new("invalid_input").with("detail", why),
         CoreError::ReadOnly(_) => Msg::new("read_only"),
         CoreError::Import(e) => import_error(e),
+        CoreError::ImportLeftNotes { cause, left } => Msg::new("import_left_notes")
+            .number("count", left.len() as u64)
+            .because(user_error(*cause)),
         other => Msg::internal(other),
     }
 }
@@ -501,10 +504,24 @@ fn save_export_with(
 fn windows_device(stem: &str) -> bool {
     let base = stem.split('.').next().unwrap_or("").trim_end_matches(' ');
     let upper = base.to_ascii_uppercase();
-    matches!(upper.as_str(), "CON" | "PRN" | "AUX" | "NUL")
-        || ((upper.starts_with("COM") || upper.starts_with("LPT"))
-            && upper.len() == 4
-            && matches!(upper.as_bytes()[3], b'1'..=b'9'))
+    if matches!(
+        upper.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) {
+        return true;
+    }
+    // COM and LPT take one digit, 0 to 9, or a superscript 1, 2 or 3.
+    let Some(rest) = upper
+        .strip_prefix("COM")
+        .or_else(|| upper.strip_prefix("LPT"))
+    else {
+        return false;
+    };
+    let mut chars = rest.chars();
+    matches!(
+        (chars.next(), chars.next()),
+        (Some('0'..='9' | '¹' | '²' | '³'), None)
+    )
 }
 
 /// Where the engine executable is. A release build only runs the sidecar
@@ -544,7 +561,19 @@ pub fn engine_path() -> PathBuf {
 
 #[cfg(test)]
 mod tests {
-    use super::{save_export, save_export_with};
+    use super::{save_export, save_export_with, user_error};
+    use qn_core::CoreError;
+
+    #[test]
+    fn an_import_that_left_notes_says_how_many_and_why() {
+        let m = user_error(CoreError::ImportLeftNotes {
+            cause: Box::new(CoreError::NotFound("pasta".into())),
+            left: vec!["a".into(), "b".into()],
+        });
+        assert_eq!(m.code, "import_left_notes");
+        assert_eq!(m.number_param("count"), Some(2));
+        assert_eq!(m.cause.as_deref().map(|c| c.code), Some("not_found"));
+    }
 
     #[test]
     fn an_export_never_overwrites_and_stays_in_its_folder() {
@@ -571,7 +600,12 @@ mod tests {
             ("lpt9", "_lpt9"),
             ("aux.tar.bib", "_aux.tar.bib"),
             ("Console.bib", "Console.bib"),
-            ("COM0.bib", "COM0.bib"),
+            ("COM0.bib", "_COM0.bib"),
+            ("COM¹.bib", "_COM¹.bib"),
+            ("lpt³.ris", "_lpt³.ris"),
+            ("CONOUT$.bib", "_CONOUT$.bib"),
+            ("COM10.bib", "COM10.bib"),
+            ("Comédia.bib", "Comédia.bib"),
         ] {
             let p = save_export(dir.path(), asked, "x").unwrap();
             assert_eq!(p.file_name().unwrap(), got, "{asked}");

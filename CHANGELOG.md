@@ -25,6 +25,12 @@ do README.
 ### Corrigido (na revisão do PR)
 
 - `ReferencesDialog`: "Copiar" confere se a janela ainda é a mesma abertura antes de mostrar "Copiado" ou o erro da área de transferência (antes, fechar e abrir de novo enquanto a cópia esperava mostrava o resultado da abertura anterior).
+- `ReferencesDialog`: "Copiar" segura o diálogo ocupado até o texto chegar à área de transferência, e o formato fica travado enquanto há exportação em andamento (antes, "Salvar" ou outro formato podiam começar no meio).
+- `qn-core::library`: a `citation-key` de um CSL-JSON vira o id da referência antes da escolha de chaves, e o registro guardado leva a chave final; as chaves reservadas incluem a `citation-key` das referências existentes e das que estão na lixeira (antes, duas importações podiam exportar a mesma chave BibTeX).
+- `qn-core::library`: quando a importação falha e alguma nota não vai para a lixeira, o erro novo `ImportLeftNotes` diz quantas ficaram (antes a falha do desfazer era engolida); a janela mostra `errors:import_left_notes`.
+- `qn-cite::detect`: o RIS é reconhecido pela primeira etiqueta, em qualquer linha, e uma linha "TY  -" dentro de um BibTeX não o torna RIS (antes só as primeiras linhas eram olhadas).
+- `qn-core::workspace`: o ponto de chamada sai antes de ler os escapes, então `\.csv` aparece como ".csv" no trecho.
+- `backend::windows_device`: COM e LPT com 0 ou com ¹ ² ³, e CONIN$ e CONOUT$, também são nomes reservados.
 
 ### Alterado
 

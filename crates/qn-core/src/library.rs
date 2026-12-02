@@ -11,7 +11,7 @@ use qn_cite::{Format, Reference};
 use qn_store::NoteKind;
 use serde::Serialize;
 
-use crate::{NoteSummary, Result, Workspace};
+use crate::{CoreError, NoteSummary, Result, Workspace};
 
 /// Where a note keeps its reference record.
 pub const CSL_ELEMENT: &str = "csl";
@@ -83,12 +83,19 @@ impl Workspace {
             .collect();
         let duplicates = total - fresh.len();
 
+        // A CSL "citation-key" is the reference's key: BibTeX export writes
+        // it, so it is the one kept unique across the vault.
+        for r in &mut fresh {
+            if let Some(key) = r.citation_key() {
+                r.id = key.to_string();
+            }
+        }
         // The vault's keys go first, so a new key never takes one of them;
         // the trash's too, so restoring a note cannot bring back a key a
         // new reference has since been given.
         let mut all: Vec<Reference> = existing
             .iter()
-            .map(|r| r.id.clone())
+            .flat_map(reserved_keys)
             .chain(self.trashed_reference_keys()?)
             .map(|id| Reference {
                 id,
@@ -98,14 +105,24 @@ impl Workspace {
         let taken = all.len();
         all.append(&mut fresh);
         qn_cite::assign_keys(&mut all);
-        let fresh = all.split_off(taken);
+        let mut fresh = all.split_off(taken);
+        for r in &mut fresh {
+            if r.extra.contains_key("citation-key") {
+                r.extra.insert(
+                    "citation-key".into(),
+                    serde_json::Value::String(r.id.clone()),
+                );
+            }
+        }
 
         let added = all_or_none(
             self,
             &fresh,
             |ws, r| ws.make_reference_note(folder_id, r),
             |ws, note| {
-                let _ = ws.trash_note(&note.id);
+                ws.trash_note(&note.id)
+                    .map(|_| ())
+                    .map_err(|_| note.id.clone())
             },
         )?;
         Ok(ImportReport {
@@ -180,7 +197,7 @@ impl Workspace {
         let mut keys = Vec::new();
         for id in ids {
             if let Some(r) = self.reference(&id)? {
-                keys.push(r.id);
+                keys.extend(reserved_keys(&r));
             }
         }
         Ok(keys)
@@ -197,37 +214,78 @@ impl Workspace {
             .and_then(|d| d.canvas_put(CSL_ELEMENT, &qn_cite::to_csl_item(r)))
             .and_then(|update| self.store_change(&note.id, update))
             .and_then(|_| self.set_note_text(&note.id, &reference_text(r)));
-        if made.is_err() {
+        match made {
+            Ok(n) => Ok(n),
             // A note without its record would look imported and export as
             // nothing; it goes to the trash, where it can still be seen.
-            let _ = self.trash_note(&note.id);
+            // When even that fails, the error says the note is still there.
+            Err(e) => match self.trash_note(&note.id) {
+                Ok(_) => Err(e),
+                Err(_) => Err(left_notes(e, vec![note.id.clone()])),
+            },
         }
-        made
     }
+}
+
+/// The keys a reference holds: its id and, when it differs, its CSL
+/// citation key, both of which a new key must not take.
+fn reserved_keys(r: &Reference) -> Vec<String> {
+    let mut keys = vec![r.id.clone()];
+    if let Some(k) = r.citation_key().filter(|k| *k != r.id) {
+        keys.push(k.to_string());
+    }
+    keys
 }
 
 /// Makes one note per item; when one fails, the notes already made go to
 /// the trash and the error is returned, so an import adds all its notes
 /// or none (and the person never has notes the window was not told of).
+/// An undo that fails gives back the note's id, and the error then names
+/// every note still in the folder.
 fn all_or_none<T, N>(
     ws: &mut Workspace,
     items: &[T],
     mut make: impl FnMut(&mut Workspace, &T) -> Result<N>,
-    mut undo: impl FnMut(&mut Workspace, &N),
+    mut undo: impl FnMut(&mut Workspace, &N) -> std::result::Result<(), String>,
 ) -> Result<Vec<N>> {
     let mut made = Vec::with_capacity(items.len());
     for item in items {
         match make(ws, item) {
             Ok(n) => made.push(n),
             Err(e) => {
-                for n in made.iter().rev() {
-                    undo(ws, n);
-                }
-                return Err(e);
+                let left: Vec<String> = made
+                    .iter()
+                    .rev()
+                    .filter_map(|n| undo(ws, n).err())
+                    .collect();
+                return Err(left_notes(e, left));
             }
         }
     }
     Ok(made)
+}
+
+/// `e`, with the notes in `left` named as still in the folder.
+fn left_notes(e: CoreError, mut left: Vec<String>) -> CoreError {
+    if left.is_empty() {
+        return e;
+    }
+    match e {
+        CoreError::ImportLeftNotes {
+            cause,
+            left: mut earlier,
+        } => {
+            earlier.append(&mut left);
+            CoreError::ImportLeftNotes {
+                cause,
+                left: earlier,
+            }
+        }
+        other => CoreError::ImportLeftNotes {
+            cause: Box::new(other),
+            left,
+        },
+    }
 }
 
 /// The note's text: the title as a heading, then authors, where and when
@@ -537,6 +595,77 @@ mod tests {
     }
 
     #[test]
+    fn a_csl_citation_key_is_the_vault_s_key_and_stays_unique() {
+        let (_d, mut ws) = ws();
+        let a = ws.create_folder("A", None).unwrap();
+        let b = ws.create_folder("B", None).unwrap();
+        ws.import_references(
+            Some(&a.id),
+            r#"[{"id":"http://zotero.org/1","citation-key":"shared","title":"Um"}]"#,
+        )
+        .unwrap();
+        ws.import_references(
+            Some(&b.id),
+            r#"[{"id":"http://zotero.org/2","citation-key":"shared","title":"Dois"}]"#,
+        )
+        .unwrap();
+        let key = |ws: &mut Workspace, f: &str| {
+            let out = ws.export_references(Some(f), "bibtex").unwrap();
+            qn_cite::from_bibtex(&out).unwrap()[0].id.clone()
+        };
+        let (ka, kb) = (key(&mut ws, &a.id), key(&mut ws, &b.id));
+        assert_eq!(ka, "shared");
+        assert_ne!(ka, kb);
+        for (_, r) in ws.references(None).unwrap() {
+            assert_eq!(
+                r.extra.get("citation-key").and_then(|v| v.as_str()),
+                Some(r.id.as_str())
+            );
+        }
+    }
+
+    #[test]
+    fn notes_an_undo_could_not_trash_are_named_in_the_error() {
+        let (_d, mut ws) = ws();
+        let made = all_or_none(
+            &mut ws,
+            &[1, 2, 3],
+            |_, &n| {
+                if n == 3 {
+                    Err(crate::CoreError::NotFound("nota".into()))
+                } else {
+                    Ok(n)
+                }
+            },
+            |_, &n| {
+                if n == 1 {
+                    Err(format!("nota-{n}"))
+                } else {
+                    Ok(())
+                }
+            },
+        );
+        match made {
+            Err(crate::CoreError::ImportLeftNotes { cause, left }) => {
+                assert!(matches!(*cause, crate::CoreError::NotFound(_)));
+                assert_eq!(left, ["nota-1"]);
+            }
+            other => panic!("{other:?}"),
+        }
+        // A note that a failed make could not trash joins the list.
+        let e = left_notes(
+            crate::CoreError::ImportLeftNotes {
+                cause: Box::new(crate::CoreError::Crdt("x".into())),
+                left: vec!["nova".into()],
+            },
+            vec!["velha".into()],
+        );
+        assert!(
+            matches!(e, crate::CoreError::ImportLeftNotes { ref left, .. } if left == &["nova", "velha"])
+        );
+    }
+
+    #[test]
     fn an_import_that_fails_partway_leaves_no_notes_behind() {
         let (_d, mut ws) = ws();
         let mut undone = Vec::new();
@@ -550,7 +679,10 @@ mod tests {
                     Ok(n)
                 }
             },
-            |_, &n| undone.push(n),
+            |_, &n| {
+                undone.push(n);
+                Ok(())
+            },
         );
         assert!(made.is_err());
         assert_eq!(undone, [2, 1]);
@@ -558,7 +690,7 @@ mod tests {
             &mut ws,
             &[1, 2],
             |_, &n| Ok(n * 10),
-            |_, _: &i32| panic!("nothing to undo"),
+            |_, _: &i32| -> std::result::Result<(), String> { panic!("nothing to undo") },
         );
         assert_eq!(all.unwrap(), [10, 20]);
     }

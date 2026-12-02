@@ -24,6 +24,13 @@ pub enum CoreError {
     ReadOnly(String),
     #[error(transparent)]
     Import(#[from] crate::library::ImportError),
+    /// An import failed, and some of the notes it had made could not be
+    /// moved to the trash: they are still in the folder.
+    #[error("{cause} ({} notes made by the import could not be moved to the trash)", left.len())]
+    ImportLeftNotes {
+        cause: Box<CoreError>,
+        left: Vec<String>,
+    },
     #[error(transparent)]
     Crypto(#[from] qn_crypto::CryptoError),
     #[error(transparent)]

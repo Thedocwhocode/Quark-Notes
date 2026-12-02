@@ -123,6 +123,8 @@
   "import_too_large": "The file is over {{megabytes}} MB. Export a smaller collection at a time.",
   "import_unknown_format": "This file is not BibTeX, RIS or CSL-JSON.",
   "import_over_limit": "The file has {{count}} references; one import takes up to {{max}}. Split it into parts.",
+  "import_left_notes_one": "The import stopped ({{cause}}) and {{count}} note it made could not be moved to the trash; delete it by hand.",
+  "import_left_notes_other": "The import stopped ({{cause}}) and {{count}} notes it made could not be moved to the trash; delete them by hand.",
   "import_unreadable": "The file is damaged and was not imported: {{detail}}",
   "export_unknown_format": "Unknown export format: {{format}}",
   "export_no_folder": "Could not find this computer's Downloads folder. Use \"Copy\".",

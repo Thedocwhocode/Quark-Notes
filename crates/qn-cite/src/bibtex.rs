@@ -875,30 +875,13 @@ fn verbatim(s: &str) -> String {
 /// comes first). The year and month go in BibTeX's fields, and a full
 /// date also in BibLaTeX's `date`.
 pub fn to_bibtex(refs: &[Reference]) -> String {
-    let unreadable = |id: &str| {
-        id.contains(|c: char| {
-            c.is_whitespace()
-                || matches!(
-                    c,
-                    ',' | '{' | '}' | '(' | ')' | '"' | '#' | '%' | '\'' | '='
-                )
-        })
-    };
     let mut refs = refs.to_vec();
     for r in &mut refs {
-        // CSL-JSON keeps the citation key apart from its "id" (often a
-        // Zotero address): existing \cite{} commands use the key.
-        if let Some(key) = r
-            .extra
-            .get("citation-key")
-            .and_then(|v| v.as_str())
-            .map(str::trim)
-            .filter(|k| !k.is_empty() && !unreadable(k))
-        {
+        if let Some(key) = r.citation_key() {
             r.id = key.to_string();
         }
         // A key with characters BibTeX cannot read is replaced.
-        if unreadable(&r.id) {
+        if crate::unreadable_key(&r.id) {
             r.id.clear();
         }
     }

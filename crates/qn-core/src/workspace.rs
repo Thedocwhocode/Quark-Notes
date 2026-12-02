@@ -1403,21 +1403,26 @@ fn plain_line(line: &str) -> String {
     if digits > 0 && l[digits..].starts_with(". ") {
         l = &l[digits + 2..];
     }
-    // Emphasis marks go; an escaped one ("\\*") is a character and stays.
-    let mut cleaned = String::with_capacity(l.len());
-    let mut chars = l.chars().peekable();
-    while let Some(c) = chars.next() {
-        match c {
-            '\\' if chars.peek().is_some_and(char::is_ascii_punctuation) => {
-                cleaned.extend(chars.next());
+    // A call loses its dot before escapes are read, so an escaped dot
+    // ("\\.csv") stays. Emphasis marks go; an escaped one ("\\*") is a
+    // character and stays.
+    l.split_whitespace()
+        .map(|w| {
+            let w = if is_block_call(w) { &w[1..] } else { w };
+            let mut cleaned = String::with_capacity(w.len());
+            let mut chars = w.chars().peekable();
+            while let Some(c) = chars.next() {
+                match c {
+                    '\\' if chars.peek().is_some_and(char::is_ascii_punctuation) => {
+                        cleaned.extend(chars.next());
+                    }
+                    '*' | '`' | '|' => {}
+                    c => cleaned.push(c),
+                }
             }
-            '*' | '`' | '|' => {}
-            c => cleaned.push(c),
-        }
-    }
-    cleaned
-        .split_whitespace()
-        .map(|w| if is_block_call(w) { &w[1..] } else { w })
+            cleaned
+        })
+        .filter(|w| !w.is_empty())
         .collect::<Vec<_>>()
         .join(" ")
 }
@@ -1458,6 +1463,9 @@ mod tests {
         );
         assert_eq!(t, ".pdf para *todos* p < 0,05");
         assert_eq!(e, "custo $5 e forte C:\\Users");
+        // An escaped dot stays; only a real call loses its dot.
+        let (_, e) = title_and_excerpt("# T\n\nGuardado em \\.csv e .var real");
+        assert_eq!(e, "Guardado em .csv e var real");
     }
 
     #[test]

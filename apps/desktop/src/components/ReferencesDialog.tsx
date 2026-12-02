@@ -99,8 +99,10 @@ export function ReferencesDialog({
     }
   }
 
-  async function exported(): Promise<string | null> {
-    if (!folder) return null;
+  // The copy holds the dialog busy until the text reaches the clipboard,
+  // so a save or another format cannot start in between.
+  async function copy() {
+    if (!folder) return;
     const mine = opening.current;
     setBusy(true);
     setError(null);
@@ -108,24 +110,17 @@ export function ReferencesDialog({
     setSaved(null);
     try {
       const text = await api.exportReferences(folder.id, format);
-      return mine === opening.current ? text : null;
+      if (mine !== opening.current) return;
+      try {
+        await navigator.clipboard.writeText(text);
+        if (mine === opening.current) setCopied(true);
+      } catch {
+        if (mine === opening.current) setError(t("references:copy_failed"));
+      }
     } catch (e) {
       if (mine === opening.current) setError(errorText(e));
-      return null;
     } finally {
       if (mine === opening.current) setBusy(false);
-    }
-  }
-
-  async function copy() {
-    const mine = opening.current;
-    const text = await exported();
-    if (text === null || mine !== opening.current) return;
-    try {
-      await navigator.clipboard.writeText(text);
-      if (mine === opening.current) setCopied(true);
-    } catch {
-      if (mine === opening.current) setError(t("references:copy_failed"));
     }
   }
 
@@ -207,17 +202,18 @@ export function ReferencesDialog({
             aria-label={t("references:format")}
             value={format}
             onChange={(f) => {
+              if (busy) return;
               setFormat(f);
               setCopied(false);
               setSaved(null);
             }}
             options={[
               // i18n-ignore: the formats' own names
-              { value: "bibtex", text: "BibTeX" },
+              { value: "bibtex", text: "BibTeX", disabled: busy },
               // i18n-ignore
-              { value: "ris", text: "RIS" },
+              { value: "ris", text: "RIS", disabled: busy },
               // i18n-ignore
-              { value: "csl-json", text: "CSL-JSON" },
+              { value: "csl-json", text: "CSL-JSON", disabled: busy },
             ]}
           />
           {copied && <Alert severity="success">{t("references:copied")}</Alert>}

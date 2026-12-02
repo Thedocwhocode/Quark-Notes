@@ -123,6 +123,8 @@
   "import_too_large": "O arquivo passa de {{megabytes}} MB. Exporte uma coleção menor de cada vez.",
   "import_unknown_format": "Este arquivo não é BibTeX, RIS nem CSL-JSON.",
   "import_over_limit": "O arquivo tem {{count}} referências; uma importação aceita até {{max}}. Divida em partes.",
+  "import_left_notes_one": "A importação parou ({{cause}}) e {{count}} nota criada por ela não pôde ir para a lixeira; apague-a à mão.",
+  "import_left_notes_other": "A importação parou ({{cause}}) e {{count}} notas criadas por ela não puderam ir para a lixeira; apague-as à mão.",
   "import_unreadable": "O arquivo está com defeito e não foi importado: {{detail}}",
   "export_unknown_format": "Formato de exportação desconhecido: {{format}}",
   "export_no_folder": "Não achei a pasta Downloads deste computador. Use \"Copiar\".",

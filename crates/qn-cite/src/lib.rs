@@ -82,32 +82,59 @@ pub fn detect(text: &str) -> Option<Format> {
     if first.starts_with('[') || first.starts_with('{') {
         return Some(Format::CslJson);
     }
-    let is_ty = |l: &str| {
-        let l = l.trim_start_matches('\u{feff}');
-        l.starts_with("TY ") && l[2..].trim_start().starts_with('-')
-    };
-    if text
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty())
-        .take(5)
-        .any(is_ty)
-    {
-        return Some(Format::Ris);
+    // RIS: the first line shaped like a tag ("XX  - ") is TY, however
+    // many header lines a database put above it, as `from_ris` skips
+    // them; a BibTeX entry seen first means the file is BibTeX.
+    for line in text.lines() {
+        let l = line.trim().trim_start_matches('\u{feff}');
+        if bibtex_entry(l.as_bytes()) {
+            break;
+        }
+        if let Some(tag) = ris_tag(l) {
+            if tag == "TY" {
+                return Some(Format::Ris);
+            }
+            break;
+        }
     }
     let b = text.as_bytes();
-    let entry = b.iter().enumerate().any(|(i, &c)| {
-        if c != b'@' {
-            return false;
-        }
-        let name = b[i + 1..]
-            .iter()
-            .take_while(|c| c.is_ascii_alphabetic())
-            .count();
-        let rest = b[i + 1 + name..].iter().find(|c| !c.is_ascii_whitespace());
-        name > 0 && matches!(rest, Some(b'{' | b'('))
-    });
+    let entry = (0..b.len()).any(|i| bibtex_entry(&b[i..]));
     entry.then_some(Format::Bibtex)
+}
+
+/// "@article{" or "@book (": an entry starts at the first byte.
+fn bibtex_entry(b: &[u8]) -> bool {
+    if b.first() != Some(&b'@') {
+        return false;
+    }
+    let name = b[1..]
+        .iter()
+        .take_while(|c| c.is_ascii_alphabetic())
+        .count();
+    let rest = b[1 + name..].iter().find(|c| !c.is_ascii_whitespace());
+    name > 0 && matches!(rest, Some(b'{' | b'('))
+}
+
+/// The tag of a line shaped like a RIS field ("TY  - JOUR", "ER -").
+fn ris_tag(l: &str) -> Option<&str> {
+    let b = l.as_bytes();
+    (b.len() >= 3
+        && b[0].is_ascii_uppercase()
+        && b[1].is_ascii_alphanumeric()
+        && b[2] == b' '
+        && l[2..].trim_start().starts_with('-'))
+    .then(|| &l[..2])
+}
+
+/// A key with characters BibTeX cannot read in a citation key.
+pub(crate) fn unreadable_key(id: &str) -> bool {
+    id.contains(|c: char| {
+        c.is_whitespace()
+            || matches!(
+                c,
+                ',' | '{' | '}' | '(' | ')' | '"' | '#' | '%' | '\'' | '='
+            )
+    })
 }
 
 /// Reads a file in whichever of the three formats it is.
@@ -320,6 +347,17 @@ pub struct Reference {
 }
 
 impl Reference {
+    /// The CSL "citation-key", when it has one BibTeX can read: the key
+    /// existing `\cite{}` commands use, which CSL-JSON keeps apart from
+    /// its "id" (often a Zotero address).
+    pub fn citation_key(&self) -> Option<&str> {
+        self.extra
+            .get("citation-key")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|k| !k.is_empty() && !unreadable_key(k))
+    }
+
     /// What identifies the work across imports: its DOI when there is one,
     /// otherwise its title folded to lowercase letters and digits plus its
     /// year and first author's family name. Two records with the same
@@ -926,5 +964,20 @@ mod tests {
             split_keywords("\\\\server\\share, C:\\, a\\{b"),
             ["\\\\server\\share", "C:\\", "a\\{b"]
         );
+    }
+
+    #[test]
+    fn ris_is_found_after_a_long_header_and_bibtex_keeps_its_ty_lines() {
+        let header = (1..=8)
+            .map(|n| format!("Provider: Base {n}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let ris = format!("{header}\n\nTY  - JOUR\nTI  - Depois do cabeçalho\nER  - \n");
+        assert_eq!(detect(&ris), Some(Format::Ris));
+        assert_eq!(read(&ris).unwrap()[0].title, "Depois do cabeçalho");
+        let bib = "@article{a,\n  title = {T},\n  abstract = {Linha\nTY  - parece RIS}\n}\n";
+        assert_eq!(detect(bib), Some(Format::Bibtex));
+        // A field line before TY is not a RIS file's start.
+        assert_eq!(detect("AB  - resumo\nTY  - JOUR\nER  - \n"), None);
     }
 }
