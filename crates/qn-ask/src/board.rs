@@ -446,6 +446,8 @@ mod tests {
             extract("connect 1 2\nSHIFT 2 up 40."),
             "connect 1 2\nSHIFT 2 up 40."
         );
+        // A short line with no shape number is not a command.
+        assert_eq!(extract("connect 1 2\nall done"), "connect 1 2");
         // Sentences with a number around the actions still go.
         assert_eq!(
             extract("Here are 2 actions:\nconnect 1 2\nI linked 1 and 2."),
