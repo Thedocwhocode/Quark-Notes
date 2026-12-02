@@ -2,7 +2,7 @@
   "show": "以文献库查看",
   "title": "文献库：{{place}}",
   "close": "关闭文献库",
-  "filter": "按标题、作者、期刊或 DOI 筛选",
+  "filter": "按标题、作者、期刊、DOI 或 PDF 中的文字筛选",
   "study_all": "所有研究类型",
   "study_none": "无研究类型",
   "year_from": "年份，从",
@@ -22,5 +22,8 @@
   "pdfs_other": "{{count}} 个 PDF",
   "no_match": "没有文章符合这些筛选条件。",
   "two_authors": "{{first}} 和 {{second}}",
-  "et_al": "{{first}} 等"
+  "et_al": "{{first}} 等",
+  "in_pdf_page": "PDF 第 {{page}} 页",
+  "by_meaning": "按语义",
+  "meaning_only": "没有文章包含这些词；这些文章的 PDF 谈到了相关内容"
 }

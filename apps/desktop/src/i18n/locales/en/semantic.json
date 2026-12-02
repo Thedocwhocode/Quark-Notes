@@ -4,7 +4,7 @@
   "close": "Close",
   "downloading_button": "Downloading…",
   "download_model": "Download model",
-  "intro": "Finds notes by what they mean: \"hypertension\" finds the note that says \"high blood pressure\". The model runs on this computer and what it generates stays inside the encrypted vault. Nothing leaves this computer.",
+  "intro": "Finds notes by what they mean: \"hypertension\" finds the note that says \"high blood pressure\". It also looks inside the text of attached PDFs. The model runs on this computer and what it generates stays inside the encrypted vault. Nothing leaves this computer.",
   "needs_download": "The model needs to be downloaded once ({{size}}). Each file is checked before use.",
   "downloading": "Downloading: {{done}} of {{total}}",
   "download_label": "Model download",
@@ -13,5 +13,9 @@
   "indexing": "Preparing notes: {{done}} of {{total}}. You can keep using the app.",
   "indexing_label": "Notes prepared",
   "ready_one": "Ready: {{count}} note prepared.",
-  "ready_other": "Ready: {{count}} notes prepared."
+  "ready_other": "Ready: {{count}} notes prepared.",
+  "indexing_pdfs": "Reading the PDFs: {{done}} of {{total}}. You can keep using the app.",
+  "indexing_pdfs_label": "PDFs read",
+  "ready_pdfs_one": "{{count}} PDF read.",
+  "ready_pdfs_other": "{{count}} PDFs read."
 }

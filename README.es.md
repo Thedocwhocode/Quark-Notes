@@ -231,6 +231,17 @@ Un registro breve de lo que se corrigió o ajustó después de cada versión, pa
 quien necesita saber qué cambió sin leer los pull requests. Cada corrección tiene una
 prueba que falla sin ella.
 
+### v0.9.13: búsqueda dentro de los PDF (fase 9, punto 4, segunda parte)
+
+**Ajustes**
+
+- Con la búsqueda por significado activada, la app lee el texto de cada PDF adjunto una sola vez, en segundo plano y después de las notas, y guarda en la bóveda cifrada los fragmentos con la página de cada uno. La ventana de la búsqueda por significado muestra cuántos PDF ya se leyeron.
+- La barra de búsqueda encuentra una nota por lo que dice su PDF, por palabra o por significado, e indica en qué página ("en el PDF, p. 2"), con la palabra resaltada en el fragmento.
+- En la tabla de la biblioteca, el filtro de palabras también busca en el texto de los PDF. Un artículo encontrado así muestra el fragmento y la página debajo del título; uno encontrado solo por significado dice "por significado". Los filtros de tipo de estudio y de años siguen aplicándose.
+- Un PDF en la papelera, o borrado, sale de la búsqueda al instante; vuelve cuando se restaura su nota. Un PDF hecho solo de imágenes de texto (escaneado) no tiene nada que leer, y un archivo dañado se omite.
+- Límites: hasta 500 páginas y 300 fragmentos por PDF. La búsqueda por palabra dentro de los PDF también depende del modelo, porque el texto entra en el índice al leer el PDF.
+- Correcciones de la revisión, antes de abrir el PR: el límite de la búsqueda cuenta artículos, no fragmentos, así que los PDF que repiten una palabra común ya no ocultan a los demás; el filtro de la biblioteca sigue siendo exacto, y lo que solo tiene el mismo significado aparece cuando ningún artículo tiene las palabras; "COVID-19", "IL-6" y otras palabras con puntuación ahora se encuentran, también en las notas; y los corchetes de citas y enlaces ya no aparecen como resaltado.
+
 ### v0.9.12: vista de biblioteca (fase 9, punto 4, primera parte)
 
 **Ajustes**

@@ -257,6 +257,35 @@ fn search_finds_prefixes_and_ignores_accents_and_trash() {
 }
 
 #[test]
+fn a_word_with_punctuation_is_found_and_the_texts_own_brackets_are_not_taken_for_a_match() {
+    let s = mem();
+    s.put_note(&note("a", None, 1)).unwrap();
+    s.put_note(&note("b", None, 1)).unwrap();
+    s.index_text("a", "Pandemia", "Casos de COVID-19 e de IL-6 alta")
+        .unwrap();
+    s.index_text(
+        "b",
+        "Leitura",
+        "Veja [o guia](https://x.org) sobre sepse [12]",
+    )
+    .unwrap();
+    // The text was indexed as "covid" and "19": the typed word matches it.
+    assert_eq!(s.search("COVID-19", 10).unwrap()[0].0, "a");
+    assert_eq!(s.search("il-6", 10).unwrap()[0].0, "a");
+    // The words must still come in that order.
+    assert!(s.search("19-covid", 10).unwrap().is_empty());
+    let hit = &s.search("sepse", 10).unwrap()[0];
+    assert_eq!(hit.0, "b");
+    assert!(hit.1.contains("[sepse]"), "{}", hit.1);
+    assert!(
+        hit.1.contains("(o guia)") && hit.1.contains("(12)"),
+        "{}",
+        hit.1
+    );
+    assert_eq!(hit.1.matches('[').count(), 1, "{}", hit.1);
+}
+
+#[test]
 fn transaction_rolls_back_on_error() {
     let mut s = mem();
     let r: Result<()> = s.transaction(|s| {
@@ -581,4 +610,142 @@ fn pieces_go_up_once_and_a_received_file_waits_in_the_inbox_until_kept() {
     s.put_inbox_piece("c1", 0, 1, b"r").unwrap();
     s.drop_inbox("c1").unwrap();
     assert!(s.inbox_attachments().unwrap().is_empty());
+}
+
+#[test]
+fn a_pdf_is_pending_until_indexed_and_its_words_are_found_with_their_page() {
+    let mut s = mem();
+    s.put_note(&note("n1", None, 1)).unwrap();
+    s.put_attachment(&attachment("a1", "n1", "h1", None, 1), &[b"x".to_vec()])
+        .unwrap();
+    assert_eq!(
+        s.pdf_semantic_pending("m", 8).unwrap(),
+        vec!["a1".to_string()]
+    );
+    assert_eq!(s.pdf_semantic_progress("m").unwrap(), (0, 1));
+
+    let chunks = vec![
+        (1, "Introdução ao estudo".to_string(), vec![0u8; 4]),
+        (
+            3,
+            "O lactato sérico subiu na sepse".to_string(),
+            vec![1u8; 4],
+        ),
+    ];
+    assert!(s.save_pdf_chunks("a1", "m", &chunks).unwrap());
+    assert!(s.pdf_semantic_pending("m", 8).unwrap().is_empty());
+    assert_eq!(s.pdf_semantic_progress("m").unwrap(), (1, 1));
+    // Another model starts over.
+    assert_eq!(
+        s.pdf_semantic_pending("outro", 8).unwrap(),
+        vec!["a1".to_string()]
+    );
+
+    let hits = s.pdf_word_hits("lactato", 10).unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(
+        (hits[0].0.as_str(), hits[0].1.as_str(), hits[0].2),
+        ("a1", "n1", 3)
+    );
+    assert!(hits[0].3.contains("[lactato]"));
+    // Accents do not matter, and a word is matched as a prefix.
+    assert_eq!(s.pdf_word_hits("serico lact", 10).unwrap().len(), 1);
+    assert_eq!(
+        s.pdf_chunk("a1", 1).unwrap(),
+        Some((3, "O lactato sérico subiu na sepse".into()))
+    );
+    assert_eq!(s.pdf_chunk_vectors("m").unwrap().len(), 2);
+
+    // Saving again replaces the passages and their words.
+    let again = vec![(2, "Só a dengue".to_string(), vec![2u8; 4])];
+    assert!(s.save_pdf_chunks("a1", "m", &again).unwrap());
+    assert!(s.pdf_word_hits("lactato", 10).unwrap().is_empty());
+    assert_eq!(s.pdf_word_rows().unwrap(), 1);
+    // A file erased meanwhile is not saved.
+    assert!(!s.save_pdf_chunks("gone", "m", &again).unwrap());
+}
+
+#[test]
+fn the_limit_on_pdf_words_counts_notes_not_passages() {
+    let mut s = mem();
+    for (n, a) in [("n1", "a1"), ("n2", "a2"), ("n3", "a3")] {
+        s.put_note(&note(n, None, 1)).unwrap();
+        s.put_attachment(
+            &attachment(a, n, &format!("h{a}"), None, 1),
+            &[b"x".to_vec()],
+        )
+        .unwrap();
+    }
+    // Two PDFs say "sepse" in every passage; the third says it once.
+    let many: Vec<_> = (1..=20)
+        .map(|p| (p, "sepse sepse sepse grave".to_string(), vec![0u8; 4]))
+        .collect();
+    assert!(s.save_pdf_chunks("a1", "m", &many).unwrap());
+    assert!(s.save_pdf_chunks("a2", "m", &many).unwrap());
+    let once = vec![(
+        7,
+        "um caso de sepse [3, 4] na enfermaria".to_string(),
+        vec![0u8; 4],
+    )];
+    assert!(s.save_pdf_chunks("a3", "m", &once).unwrap());
+
+    let hits = s.pdf_word_hits("sepse", 3).unwrap();
+    let mut notes: Vec<&str> = hits.iter().map(|h| h.1.as_str()).collect();
+    notes.sort();
+    assert_eq!(notes, ["n1", "n2", "n3"]);
+    let third = hits.iter().find(|h| h.1 == "n3").unwrap();
+    assert_eq!(third.2, 7);
+    // The citation's brackets are not a match.
+    assert!(
+        third.3.contains("[sepse]") && third.3.contains("(3, 4)"),
+        "{}",
+        third.3
+    );
+    assert_eq!(third.3.matches('[').count(), 1, "{}", third.3);
+    assert_eq!(s.pdf_word_hits("sepse", 1).unwrap().len(), 1);
+}
+
+#[test]
+fn a_pdf_in_the_trash_is_neither_pending_nor_found() {
+    let mut s = mem();
+    let mut gone = note("n1", None, 1);
+    gone.trashed_at = Some(5);
+    s.put_note(&gone).unwrap();
+    s.put_attachment(&attachment("a1", "n1", "h1", None, 1), &[b"x".to_vec()])
+        .unwrap();
+    assert!(s.pdf_semantic_pending("m", 8).unwrap().is_empty());
+    assert_eq!(s.pdf_semantic_progress("m").unwrap(), (0, 0));
+    s.save_pdf_chunks("a1", "m", &[(1, "lactato".into(), vec![0u8; 4])])
+        .unwrap();
+    assert!(s.pdf_word_hits("lactato", 10).unwrap().is_empty());
+    assert_eq!(s.pdfs().unwrap(), vec![("a1".into(), "n1".into(), true)]);
+}
+
+#[test]
+fn erasing_a_pdf_or_its_note_leaves_none_of_its_words_behind() {
+    let mut s = mem();
+    s.put_note(&note("n1", None, 1)).unwrap();
+    s.put_note(&note("n2", None, 1)).unwrap();
+    s.put_attachment(&attachment("a1", "n1", "h1", None, 1), &[b"x".to_vec()])
+        .unwrap();
+    s.put_attachment(&attachment("a2", "n2", "h2", None, 1), &[b"y".to_vec()])
+        .unwrap();
+    s.save_pdf_chunks("a1", "m", &[(1, "lactato".into(), vec![0u8; 4])])
+        .unwrap();
+    s.save_pdf_chunks(
+        "a2",
+        "m",
+        &[
+            (1, "dengue".into(), vec![0u8; 4]),
+            (2, "zika".into(), vec![0u8; 4]),
+        ],
+    )
+    .unwrap();
+    assert_eq!(s.pdf_word_rows().unwrap(), 3);
+
+    s.delete_attachment("a1").unwrap();
+    assert_eq!(s.pdf_word_rows().unwrap(), 2);
+    s.purge_note("n2").unwrap();
+    assert_eq!(s.pdf_word_rows().unwrap(), 0);
+    assert!(s.pdf_chunk_vectors("m").unwrap().is_empty());
 }

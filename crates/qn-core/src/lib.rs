@@ -17,6 +17,7 @@ mod library;
 mod manifest;
 mod memory;
 mod password;
+mod pdf_search;
 mod semantic;
 mod summary;
 mod sync;
@@ -39,6 +40,7 @@ pub use memory::{
 pub use password::{
     MAX_PASSWORD_BYTES, MIN_PASSWORD_CHARS, MIN_SCORE, PasswordCheck, WeakPassword, check_password,
 };
+pub use pdf_search::{PDF_INDEX_CHARS, PDF_INDEX_PAGES, PdfHit, pdf_passages};
 pub use qn_crypto::{KdfParams, PublicIdentity, RecoveryPhrase};
 pub use qn_store::{Folder, NoteKind};
 pub use qn_sync_proto as proto;

@@ -148,6 +148,37 @@ const MIGRATIONS: &[&str] = &[
         data BLOB NOT NULL,
         PRIMARY KEY (attachment_id, seq)
     );",
+    // 9: search inside the PDFs. Which model a PDF's passages were made
+    // with (a PDF never changes, so no fingerprint), and the passages with
+    // the page each is printed on and its vector. `attachment_fts` indexes the
+    // passages' words without keeping a second copy of them; the triggers
+    // keep it in step, also when a passage goes because its file or note
+    // was erased (the cascade fires them). `id` is declared so that a
+    // VACUUM cannot renumber the rows the word index points at.
+    "CREATE TABLE attachment_semantic (
+        attachment_id TEXT PRIMARY KEY REFERENCES attachments(id) ON DELETE CASCADE,
+        model TEXT NOT NULL
+    );
+    CREATE TABLE attachment_chunks (
+        id INTEGER PRIMARY KEY,
+        attachment_id TEXT NOT NULL REFERENCES attachments(id) ON DELETE CASCADE,
+        seq INTEGER NOT NULL,
+        page INTEGER NOT NULL,
+        model TEXT NOT NULL,
+        text TEXT NOT NULL,
+        vec BLOB NOT NULL,
+        UNIQUE (attachment_id, seq)
+    );
+    CREATE VIRTUAL TABLE attachment_fts USING fts5(
+        text, content = 'attachment_chunks', content_rowid = 'id',
+        tokenize = 'unicode61 remove_diacritics 2'
+    );
+    CREATE TRIGGER attachment_chunks_in AFTER INSERT ON attachment_chunks BEGIN
+        INSERT INTO attachment_fts (rowid, text) VALUES (new.id, new.text);
+    END;
+    CREATE TRIGGER attachment_chunks_out AFTER DELETE ON attachment_chunks BEGIN
+        INSERT INTO attachment_fts (attachment_fts, rowid, text) VALUES ('delete', old.id, old.text);
+    END;",
 ];
 
 pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {

@@ -129,6 +129,8 @@ pub struct ContactRow {
 }
 /// A queued item: id, note id, item kind code, sealed data.
 pub type OutboxRow = ([u8; 16], String, i64, Vec<u8>);
+/// A PDF passage's vector: (file id, its note's id, passage number, vector bytes).
+pub type PdfChunkVector = (String, String, u32, Vec<u8>);
 
 /// A share someone sent to this account, waiting for an answer.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1366,28 +1368,172 @@ impl Store {
     /// Full-text search over titles and bodies (inside the encrypted file).
     /// Each word is matched as a prefix, so typing "quar" finds "quark".
     pub fn search(&self, query: &str, limit: u32) -> Result<Vec<(String, String)>> {
-        let fts: String = query
-            .split_whitespace()
-            .map(|w| {
-                w.chars()
-                    .filter(|c| c.is_alphanumeric())
-                    .collect::<String>()
-            })
-            .filter(|w| !w.is_empty())
-            .map(|w| format!("\"{w}\"*"))
-            .collect::<Vec<_>>()
-            .join(" ");
+        let fts = fts_query(query);
         if fts.is_empty() {
             return Ok(Vec::new());
         }
         let mut st = self.conn.prepare(
-            "SELECT f.note_id, snippet(notes_fts, 2, '[', ']', '…', 12)
+            "SELECT f.note_id, snippet(notes_fts, 2, char(1), char(2), '…', 12)
              FROM notes_fts f JOIN notes n ON n.id = f.note_id
              WHERE notes_fts MATCH ?1 AND n.trashed_at IS NULL AND n.kind IN ('doc', 'canvas')
              ORDER BY bm25(notes_fts, 4.0, 1.0) LIMIT ?2",
         )?;
-        let rows = st.query_map(params![fts, limit], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        let rows = st.query_map(params![fts, limit], |r| Ok((r.get(0)?, marked(r.get(1)?))))?;
         Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    // ------------------------------------------------------- inside the PDFs
+
+    /// Up to `limit` PDFs, newest first, on notes outside the trash, whose
+    /// passages are missing or were made by another model.
+    pub fn pdf_semantic_pending(&self, model: &str, limit: u32) -> Result<Vec<String>> {
+        let mut st = self.conn.prepare(
+            "SELECT a.id FROM attachments a JOIN notes n ON n.id = a.note_id
+             LEFT JOIN attachment_semantic s ON s.attachment_id = a.id
+             WHERE a.mime = 'application/pdf' AND n.trashed_at IS NULL
+               AND n.kind IN ('doc', 'canvas') AND (s.model IS NULL OR s.model <> ?1)
+             ORDER BY a.created_at DESC, a.id LIMIT ?2",
+        )?;
+        let rows = st.query_map(params![model, limit], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Replaces a PDF's passages (page, text, vector bytes) and marks it
+    /// done for `model`; a PDF with no text gets none and is done too.
+    /// Returns false, changing nothing, when the file was erased meanwhile.
+    pub fn save_pdf_chunks(
+        &mut self,
+        attachment_id: &str,
+        model: &str,
+        chunks: &[(u32, String, Vec<u8>)],
+    ) -> Result<bool> {
+        self.transaction(|db| {
+            let exists: bool = db.conn.query_row(
+                "SELECT EXISTS (SELECT 1 FROM attachments WHERE id = ?1)",
+                [attachment_id],
+                |r| r.get(0),
+            )?;
+            if !exists {
+                return Ok(false);
+            }
+            db.conn.execute(
+                "DELETE FROM attachment_chunks WHERE attachment_id = ?1",
+                [attachment_id],
+            )?;
+            let mut st = db.conn.prepare(
+                "INSERT INTO attachment_chunks (attachment_id, seq, page, model, text, vec)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            )?;
+            for (seq, (page, text, vec)) in chunks.iter().enumerate() {
+                st.execute(params![attachment_id, seq as i64, page, model, text, vec])?;
+            }
+            db.conn.execute(
+                "INSERT INTO attachment_semantic (attachment_id, model) VALUES (?1, ?2)
+                 ON CONFLICT(attachment_id) DO UPDATE SET model = ?2",
+                params![attachment_id, model],
+            )?;
+            Ok(true)
+        })
+    }
+
+    /// Every PDF passage vector made by `model`, as (file id, its note's
+    /// id, passage number, vector bytes). Trashed notes are filtered out by
+    /// the caller.
+    pub fn pdf_chunk_vectors(&self, model: &str) -> Result<Vec<PdfChunkVector>> {
+        let mut st = self.conn.prepare(
+            "SELECT c.attachment_id, a.note_id, c.seq, c.vec
+             FROM attachment_chunks c JOIN attachments a ON a.id = c.attachment_id
+             WHERE c.model = ?1",
+        )?;
+        let rows = st.query_map([model], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// One PDF passage: (its page, its text).
+    pub fn pdf_chunk(&self, attachment_id: &str, seq: u32) -> Result<Option<(u32, String)>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT page, text FROM attachment_chunks WHERE attachment_id = ?1 AND seq = ?2",
+                params![attachment_id, seq],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?)
+    }
+
+    /// Every PDF the vault keeps, as (file id, note id, whether the note
+    /// is in the trash).
+    pub fn pdfs(&self) -> Result<Vec<(String, String, bool)>> {
+        let mut st = self.conn.prepare(
+            "SELECT a.id, a.note_id, n.trashed_at IS NOT NULL OR n.kind NOT IN ('doc', 'canvas')
+             FROM attachments a JOIN notes n ON n.id = a.note_id
+             WHERE a.mime = 'application/pdf'",
+        )?;
+        let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Word search over the PDF passages of notes outside the trash, best
+    /// first: (file id, note id, page, snippet with the words in [ ]).
+    /// Each word is matched as a prefix, as in [`Store::search`].
+    pub fn pdf_word_hits(
+        &self,
+        query: &str,
+        limit: u32,
+    ) -> Result<Vec<(String, String, u32, String)>> {
+        let fts = fts_query(query);
+        if fts.is_empty() {
+            return Ok(Vec::new());
+        }
+        // The best passage of each note first, then the limit on notes: a
+        // limit on passages would let a few PDFs that repeat a common word
+        // in every passage push every other note out.
+        let mut st = self.conn.prepare(
+            "WITH m AS (
+               SELECT c.attachment_id AS att, a.note_id AS note, c.page AS page,
+                      snippet(attachment_fts, 0, char(1), char(2), '…', 12) AS snip,
+                      bm25(attachment_fts) AS rank
+               FROM attachment_fts f
+               JOIN attachment_chunks c ON c.id = f.rowid
+               JOIN attachments a ON a.id = c.attachment_id
+               JOIN notes n ON n.id = a.note_id
+               WHERE attachment_fts MATCH ?1 AND n.trashed_at IS NULL AND n.kind IN ('doc', 'canvas')
+             ), best AS (
+               SELECT att, note, page, snip, rank,
+                      ROW_NUMBER() OVER (PARTITION BY note ORDER BY rank, att, page) AS k
+               FROM m
+             )
+             SELECT att, note, page, snip FROM best WHERE k = 1 ORDER BY rank, note LIMIT ?2",
+        )?;
+        let rows = st.query_map(params![fts, limit], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, marked(r.get(3)?)))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// (PDFs indexed by `model`, PDFs that should be), trash excluded.
+    pub fn pdf_semantic_progress(&self, model: &str) -> Result<(u64, u64)> {
+        Ok(self.conn.query_row(
+            "SELECT COALESCE(SUM(s.model IS ?1), 0), COUNT(*)
+             FROM attachments a JOIN notes n ON n.id = a.note_id
+             LEFT JOIN attachment_semantic s ON s.attachment_id = a.id
+             WHERE a.mime = 'application/pdf' AND n.trashed_at IS NULL
+               AND n.kind IN ('doc', 'canvas')",
+            [model],
+            |r| Ok((r.get::<_, i64>(0)? as u64, r.get::<_, i64>(1)? as u64)),
+        )?)
+    }
+
+    /// How many PDF passages the word index holds, for tests that check an
+    /// erased file leaves none of its words behind.
+    pub fn pdf_word_rows(&self) -> Result<u64> {
+        Ok(self
+            .conn
+            .query_row("SELECT COUNT(*) FROM attachment_fts_docsize", [], |r| {
+                r.get::<_, i64>(0)
+            })? as u64)
     }
 
     // -------------------------------------------------------------- key/value
@@ -1451,4 +1597,40 @@ fn note_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<NoteRow> {
         trashed_at: r.get(8)?,
         key_version: r.get(9)?,
     })
+}
+
+/// A typed query as FTS5 words: each word kept to its letters and digits
+/// and matched as a prefix, so typing "quar" finds "quark".
+fn fts_query(query: &str) -> String {
+    // A typed word with punctuation inside ("COVID-19", "IL-6") was
+    // indexed as several tokens, so it becomes a phrase of them, the last
+    // one a prefix: "covid 19"*.
+    query
+        .split_whitespace()
+        .map(|w| {
+            w.split(|c: char| !c.is_alphanumeric())
+                .filter(|p| !p.is_empty())
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .filter(|w| !w.is_empty())
+        .map(|w| format!("\"{w}\"*"))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// A snippet with the matched words between [ and ]. The text's own
+/// brackets (a citation's "[12]", a link's "[text](url)") become round
+/// ones first, so the screen never takes them for a match.
+fn marked(snippet: String) -> String {
+    snippet
+        .chars()
+        .map(|c| match c {
+            '[' => '(',
+            ']' => ')',
+            '\u{1}' => '[',
+            '\u{2}' => ']',
+            c => c,
+        })
+        .collect()
 }

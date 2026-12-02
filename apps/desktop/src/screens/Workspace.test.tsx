@@ -354,3 +354,26 @@ describe("an edited note's summary", () => {
     expect(withSummary(list, elsewhere)).toBe(list);
   });
 });
+
+describe("a search that finds a note by its PDF", () => {
+  it("says the page of the PDF beside the note, and drops it when the search is cleared", async () => {
+    const { api: base } = vault(() => Promise.resolve([note]));
+    const other: NoteSummary = { ...note, id: "n3", title: "Outra" };
+    const api = fakeApi({
+      ...base,
+      notes: () => Promise.resolve([note, other]),
+      search: () =>
+        Promise.resolve([
+          { note, snippet: "o [lactato] caiu", meaning: false, page: 2 },
+          { note: other, snippet: "", meaning: false, page: null },
+        ]),
+    } as Partial<Api>);
+    render(<App api={api} />);
+    fireEvent.input(await screen.findByShadowLabelText("Buscar notas"), { target: { value: "lactato" } });
+    expect(await screen.findByShadowText("no PDF, p. 2")).toBeTruthy();
+    // Only the note found in its PDF says a page.
+    expect(screen.getAllByShadowText(/^no PDF, p\./)).toHaveLength(1);
+    fireEvent.input(await screen.findByShadowLabelText("Buscar notas"), { target: { value: "" } });
+    await waitFor(() => expect(screen.queryByShadowText("no PDF, p. 2")).toBeNull());
+  });
+});

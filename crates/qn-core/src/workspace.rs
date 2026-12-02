@@ -61,8 +61,12 @@ pub struct NoteContent {
 pub struct SearchHit {
     pub note: NoteSummary,
     pub snippet: String,
-    /// Found by meaning only: none of the typed words is in the note.
+    /// Found by meaning only: none of the typed words is in the note (nor
+    /// in its PDFs, when the snippet comes from one).
     pub meaning: bool,
+    /// The page of the note's PDF the snippet comes from, when it comes
+    /// from a PDF and not from the note's own text.
+    pub page: Option<u32>,
 }
 
 /// An unlocked vault. Dropping it wipes the keys from memory.
@@ -771,6 +775,7 @@ impl Workspace {
                     note: row.into(),
                     snippet,
                     meaning: false,
+                    page: None,
                 });
             }
         }

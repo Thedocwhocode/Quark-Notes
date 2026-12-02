@@ -2,7 +2,7 @@
   "show": "Ver como biblioteca",
   "title": "Biblioteca: {{place}}",
   "close": "Fechar a biblioteca",
-  "filter": "Filtrar por título, autor, periódico ou DOI",
+  "filter": "Filtrar por título, autor, periódico, DOI ou texto dos PDFs",
   "study_all": "Todos os tipos de estudo",
   "study_none": "Sem tipo de estudo",
   "year_from": "Ano, de",
@@ -24,5 +24,8 @@
   "pdfs_other": "{{count}} PDFs",
   "no_match": "Nenhum artigo passa por esses filtros.",
   "two_authors": "{{first}} e {{second}}",
-  "et_al": "{{first}} et al."
+  "et_al": "{{first}} et al.",
+  "in_pdf_page": "no PDF, p. {{page}}",
+  "by_meaning": "por sentido",
+  "meaning_only": "nenhum tem essas palavras; estes falam do assunto nos PDFs"
 }

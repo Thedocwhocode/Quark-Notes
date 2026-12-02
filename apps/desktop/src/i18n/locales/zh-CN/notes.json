@@ -4,6 +4,7 @@
   "new_canvas_hint": "新建画板（画布）",
   "untitled": "无标题",
   "by_meaning": "按语义",
+  "in_pdf_page": "PDF 第 {{page}} 页",
   "trash_empty": "回收站是空的。",
   "none_here": "这里没有笔记。",
   "unpin": "取消置顶",

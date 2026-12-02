@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use qn_core::{QueryVector, SearchHit};
+use qn_core::{PdfHit, QueryVector, SearchHit};
 use qn_semantic::model::{E5_SMALL, ModelSpec};
 use qn_semantic::{E5Embedder, Embedder};
 use serde::{Deserialize, Serialize};
@@ -23,6 +23,10 @@ pub const MODEL: ModelSpec = E5_SMALL;
 const SETTINGS_FILE: &str = "busca-semantica.json";
 /// Notes taken from the vault per batch.
 const BATCH: u32 = 16;
+/// PDFs read per batch: one, since a PDF can have hundreds of passages.
+const PDF_BATCH: u32 = 1;
+/// Notes the library's search inside the PDFs brings by meaning.
+const PDF_HITS: usize = 50;
 
 #[derive(Default)]
 pub struct SemanticState {
@@ -55,6 +59,9 @@ pub struct SemanticStatus {
     pub downloading: Option<(u64, u64)>,
     pub indexed: u64,
     pub total: u64,
+    /// PDFs whose text is indexed, and PDFs to index.
+    pub pdf_indexed: u64,
+    pub pdf_total: u64,
     pub download_bytes: u64,
     pub error: Option<Msg>,
 }
@@ -185,9 +192,18 @@ impl Backend {
         }
     }
 
-    /// Indexes one batch of notes. Returns how many it looked at; 0 means
-    /// nothing to do (or semantic search is off, or the vault is locked).
+    /// Indexes one batch of notes, or, once every note is done, one PDF.
+    /// Returns how many it looked at; 0 means nothing to do (or semantic
+    /// search is off, or the vault is locked). The notes come first: they
+    /// are what the person writes and searches most.
     pub fn index_step(&self) -> CmdResult<usize> {
+        match self.index_notes_step()? {
+            0 => self.index_pdfs_step(),
+            n => Ok(n),
+        }
+    }
+
+    fn index_notes_step(&self) -> CmdResult<usize> {
         let Some(e) = self.embedder() else {
             return Ok(0);
         };
@@ -213,6 +229,65 @@ impl Backend {
         Ok(jobs.len())
     }
 
+    /// Reads, cuts and indexes the next PDFs. The vault is held only to
+    /// take a file out and to store its vectors; reading the text and
+    /// making the vectors run with it let go.
+    fn index_pdfs_step(&self) -> CmdResult<usize> {
+        let Some(e) = self.embedder() else {
+            return Ok(0);
+        };
+        let ids = {
+            let guard = self.lock_ws();
+            let Some(ws) = guard.as_ref() else {
+                return Ok(0);
+            };
+            ws.pdf_semantic_pending(e.model_id(), PDF_BATCH)
+                .map_err(user_error)?
+        };
+        for id in &ids {
+            let bytes = {
+                let guard = self.lock_ws();
+                let Some(ws) = guard.as_ref() else {
+                    return Ok(0);
+                };
+                ws.pdf_for_index(id).map_err(user_error)?
+            };
+            let passages = bytes.map(|b| qn_core::pdf_passages(&b)).unwrap_or_default();
+            let texts: Vec<String> = passages.iter().map(|p| p.1.clone()).collect();
+            let vectors = e
+                .embed_passages(&texts)
+                .map_err(|err| Msg::new("semantic_model_failed").with("detail", err))?;
+            let mut guard = self.lock_ws();
+            let Some(ws) = guard.as_mut() else {
+                return Ok(0);
+            };
+            ws.pdf_semantic_save(e.model_id(), id, &passages, vectors)
+                .map_err(user_error)?;
+        }
+        Ok(ids.len())
+    }
+
+    /// The library's search inside the PDFs: the best passage of each
+    /// note's PDFs, by words, and by meaning too when the model is ready.
+    pub fn search_pdfs(&self, query: &str) -> CmdResult<Vec<PdfHit>> {
+        let e = self.embedder();
+        let qv = match &e {
+            Some(e) if !query.trim().is_empty() => e.embed_query(query).ok(),
+            _ => None,
+        };
+        self.with(|ws| {
+            let meaning = match (&e, &qv) {
+                (Some(e), Some(v)) => Some(QueryVector {
+                    model: e.model_id(),
+                    vector: v,
+                    window: e.score_window(),
+                }),
+                _ => None,
+            };
+            ws.search_pdfs(query, meaning, PDF_HITS)
+        })
+    }
+
     /// The search bar: words, and meaning too when the model is ready.
     pub fn search(&self, query: &str) -> CmdResult<Vec<SearchHit>> {
         let e = self.embedder();
@@ -235,12 +310,15 @@ impl Backend {
 
     pub fn semantic_status(&self) -> CmdResult<SemanticStatus> {
         let installed = MODEL.is_installed(&self.model_dir());
-        let (indexed, total) = {
+        let ((indexed, total), (pdf_indexed, pdf_total)) = {
             let model = self.embedder().map(|e| e.model_id().to_owned());
             let guard = self.lock_ws();
             match (guard.as_ref(), model) {
-                (Some(ws), Some(m)) => ws.semantic_progress(&m).map_err(user_error)?,
-                _ => (0, 0),
+                (Some(ws), Some(m)) => (
+                    ws.semantic_progress(&m).map_err(user_error)?,
+                    ws.pdf_semantic_progress(&m).map_err(user_error)?,
+                ),
+                _ => ((0, 0), (0, 0)),
             }
         };
         let st = self.semantic_state();
@@ -252,6 +330,8 @@ impl Backend {
             downloading: st.downloading,
             indexed,
             total,
+            pdf_indexed,
+            pdf_total,
             download_bytes: MODEL.bytes(),
             error: st.error.clone(),
         })

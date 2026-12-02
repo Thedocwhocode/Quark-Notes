@@ -7,6 +7,28 @@ Este arquivo é o índice. O detalhe de cada correção, em linguagem simples e 
 motivo, fica na seção [Bugs e ajustes das versões](README.md#bugs-e-ajustes-das-versões)
 do README.
 
+## [v0.9.13] - 2026-12-02
+
+### Adicionado
+
+- Fase 9, item 4, segunda parte: a busca dentro do texto dos PDFs, por palavras e por sentido. Com a busca por sentido ligada, o indexador em segundo plano lê cada PDF uma vez por modelo, depois das notas e um PDF por vez, e guarda no cofre os trechos com a página de cada um. A trava do cofre só fica presa para tirar o arquivo e para gravar; a leitura do PDF e os vetores são feitos sem ela.
+- `qn_semantic::chunk::page_chunks`: trechos de 120 palavras, com 30 de sobreposição, que nunca atravessam uma página, então a página citada é exata. No máximo 300 trechos por PDF (`MAX_PDF_CHUNKS`). Uma palavra partida no fim da linha ("pós-\noperatório") é juntada só quando a linha seguinte começa em minúscula, para não juntar um hífen de verdade ("COVID-\n19").
+- Migração 9 do cofre: `attachment_semantic` (qual modelo já leu cada PDF), `attachment_chunks` (trecho, página e vetor) e o índice de palavras `attachment_fts` (FTS5 sem acentos), mantido em dia por gatilhos. Apagar um PDF ou a nota dele apaga em cascata os trechos e as palavras. Um arquivo danificado ou que sumiu é gravado com zero trechos, para o indexador seguir em frente.
+- `qn_core::{PdfHit, pdf_passages}` e `Workspace::{pdf_semantic_pending, pdf_for_index, pdf_semantic_save, pdf_semantic_progress, search_pdfs}`: o melhor trecho de cada nota por palavras e por sentido, unidos por *reciprocal rank fusion*. Um trecho que traz as palavras digitadas aparece no lugar de um que só tem o mesmo sentido. PDFs na lixeira ficam de fora, e os vetores de um PDF apagado (aqui ou em outro aparelho) saem da memória na busca seguinte.
+- A barra de busca junta três listas (palavras das notas, sentido das notas e PDFs) e `SearchHit.page` diz a página quando o trecho mostrado veio de um PDF; a lista mostra "no PDF, p. 2".
+- Comando `pdf_search` e, em `semantic_status`, `pdf_indexed` e `pdf_total`. A janela da busca por sentido mostra "Lendo os PDFs: 1 de 3" depois de preparar as notas, e quantos PDFs foram lidos.
+- Na tabela da biblioteca, o filtro de palavras procura também nos PDFs (depois de uma pausa na digitação) e mostra o trecho e a página abaixo do título do artigo; um achado só pelo sentido diz "por sentido". Os filtros de tipo de estudo e de anos continuam valendo, e uma busca que falha deixa a tabela filtrada só pelas fichas.
+
+### Corrigido (revisão local antes do PR)
+
+- Um trecho que atravessava duas páginas citava a primeira, mesmo para palavras impressas na segunda. Agora nenhum trecho atravessa páginas.
+- A junção de palavras partidas no fim da linha olhava só o começo da linha seguinte e deixava de juntar uma segunda palavra partida nela.
+- O limite da busca por palavras nos PDFs contava trechos, não notas: alguns PDFs que repetem uma palavra comum em todos os trechos tiravam da lista os outros artigos que também a têm. Agora o melhor trecho de cada nota é escolhido antes do limite, que passa a contar notas.
+- Na tabela da biblioteca, qualquer filtro mostrava também artigos sem relação, achados só pelo sentido (o mais parecido sempre entra), e a tabela nunca chegava a um resultado exato ou vazio. Agora o filtro continua exato; os artigos achados só pelo sentido aparecem apenas quando nenhum artigo tem as palavras, e a contagem avisa ("nenhum tem essas palavras; estes falam do assunto nos PDFs").
+- Uma palavra com pontuação dentro ("COVID-19", "IL-6", "SARS-CoV-2") nunca era achada, nem nas notas nem nos PDFs: virava "COVID19", e o índice guardou "covid" e "19". Agora vira a sequência das partes, na ordem.
+- Os colchetes do próprio texto (a citação "[12]" de um artigo, o link "[texto](url)" de uma nota) eram desenhados como destaque no trecho mostrado, e um colchete cortado pelas reticências destacava o pedaço errado. Agora viram parênteses, e só a palavra achada fica destacada.
+
+
 ## [v0.9.12] - 2026-12-02
 
 ### Adicionado
