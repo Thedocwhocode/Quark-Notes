@@ -562,10 +562,11 @@ fn array_of(doc: &Document, obj: &Object) -> Option<Vec<Object>> {
 }
 
 /// The names of the glyphs that `codes` show in Type 3 font `font`, read
-/// from its encoding's `Differences`. A code the encoding leaves out shows
-/// `.notdef`. `None` when the encoding cannot tell (missing, malformed,
-/// leaning on a base encoding, or naming one code twice, which readers
-/// settle differently): then which glyphs are shown is unknown.
+/// from its encoding's `Differences`. `None` when the encoding cannot tell
+/// (missing, malformed, leaning on a base encoding, naming one code twice,
+/// or leaving out a code that is shown, which readers settle differently:
+/// `.notdef` for some, the standard encoding for others): then which
+/// glyphs are shown is unknown.
 fn glyph_names(
     doc: &Document,
     font: &Dictionary,
@@ -598,11 +599,7 @@ fn glyph_names(
         let &[b] = shown.as_slice() else {
             return None;
         };
-        names.insert(
-            map.get(&i64::from(b))
-                .cloned()
-                .unwrap_or_else(|| b".notdef".to_vec()),
-        );
+        names.insert(map.get(&i64::from(b))?.clone());
     }
     Some(names)
 }
@@ -2816,12 +2813,17 @@ mod tests {
         // back): which glyphs it shows cannot be told, so no copy.
         assert_eq!(copy("BT (ab) Tj ET"), None);
         assert_eq!(copy("q BT /T3 1 Tf ET Q BT (ab) Tj ET"), None);
-        // A code the encoding leaves out shows `.notdef`, which goes along;
-        // `a` and `b`, not shown, stay behind.
-        let cut = copy("BT /T3 1 Tf (d) Tj ET").unwrap();
-        assert_eq!(glyphs(&cut), [b".notdef".to_vec()]);
-        let raw = String::from_utf8_lossy(&cut);
-        assert!(raw.contains("glyphnotdef") && !raw.contains("glyphrgb"));
+        // A code the encoding leaves out: some readers show `.notdef`,
+        // others the standard encoding's glyph (`b` for code 98), so no
+        // copy. A code it does name still goes.
+        let only_a =
+            |first: &str| first_pages_pdf(&type3_pdf_with(first, vec![97.into(), "a".into()]), 1);
+        assert_eq!(only_a("BT /T3 1 Tf (b) Tj ET"), None);
+        assert_eq!(only_a("BT /T3 1 Tf (ab) Tj ET"), None);
+        assert_eq!(copy("BT /T3 1 Tf (d) Tj ET"), None);
+        let cut = only_a("BT /T3 1 Tf (a) Tj ET").unwrap();
+        assert_eq!(glyphs(&cut), [b"a".to_vec()]);
+        assert!(!String::from_utf8_lossy(&cut).contains("glyphnotdef"));
         // One code named twice: readers differ on which glyph it shows,
         // so no copy, whichever code the kept page shows.
         let twice = |first: &str| {
