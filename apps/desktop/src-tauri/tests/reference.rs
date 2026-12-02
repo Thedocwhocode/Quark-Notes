@@ -8,6 +8,7 @@ use lopdf::content::{Content, Operation};
 use lopdf::{Document, Object, Stream, dictionary};
 use qn_ask::ScriptedLlm;
 use qn_ask::doi_lookup::{LookupProblem, Service};
+use qn_ask::grobid::GrobidProblem;
 use qn_core::{KdfParams, PdfAdded};
 use qn_engine_client::EngineClient;
 use quark_notes_desktop::backend::{Backend, engine_path};
@@ -578,4 +579,237 @@ fn a_lookup_that_brings_nothing_says_why_and_changes_nothing() {
         );
         assert_eq!(b.reference_get(&id).unwrap(), before);
     }
+}
+
+/// A PDF of several pages, each printing its own lines.
+fn pages_pdf(pages: &[&[&str]]) -> Vec<u8> {
+    let mut doc = Document::with_version("1.5");
+    let pages_id = doc.new_object_id();
+    let font_id = doc.add_object(dictionary! {
+        "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica",
+    });
+    let mut kids = Vec::new();
+    for lines in pages {
+        let mut operations = vec![
+            Operation::new("BT", vec![]),
+            Operation::new("Tf", vec!["F1".into(), 12.into()]),
+            Operation::new("Td", vec![72.into(), 720.into()]),
+        ];
+        for line in *lines {
+            operations.push(Operation::new("Tj", vec![Object::string_literal(*line)]));
+            operations.push(Operation::new("Td", vec![0.into(), (-16).into()]));
+        }
+        operations.push(Operation::new("ET", vec![]));
+        let content = Content { operations };
+        let content_id = doc.add_object(Stream::new(dictionary! {}, content.encode().unwrap()));
+        kids.push(Object::from(doc.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages_id,
+            "Contents" => content_id,
+            "MediaBox" => vec![0.into(), 0.into(), 595.into(), 842.into()],
+        })));
+    }
+    let count = kids.len() as i64;
+    doc.objects.insert(
+        pages_id,
+        Object::Dictionary(dictionary! {
+            "Type" => "Pages", "Kids" => kids, "Count" => count,
+            "Resources" => dictionary! { "Font" => dictionary! { "F1" => font_id } },
+        }),
+    );
+    let catalog_id = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
+    doc.trailer.set("Root", catalog_id);
+    let mut out = Vec::new();
+    doc.save_to(&mut out).unwrap();
+    out
+}
+
+/// What the GROBID server was sent, in order.
+type Sent = Arc<Mutex<Vec<(String, Vec<u8>)>>>;
+
+/// Answers each reading with `answer` and writes down what was sent where.
+fn grobid(b: &Backend, answer: Result<qn_cite::Reference, GrobidProblem>) -> Sent {
+    let sent: Sent = Arc::default();
+    let log = Arc::clone(&sent);
+    b.use_grobid(move |server, pages| {
+        log.lock()
+            .unwrap()
+            .push((server.base.clone(), pages.to_vec()));
+        answer.clone()
+    });
+    sent
+}
+
+/// GROBID's reading of PAGE, with one author the pages never print.
+fn grobid_record() -> qn_cite::Reference {
+    qn_cite::Reference {
+        title: "Statins after stroke: a randomised trial".into(),
+        authors: vec![
+            qn_cite::Name::new("Maria", "Silva"),
+            qn_cite::Name::new("Joao", "Costa"),
+            qn_cite::Name::new("Ana", "Pereira"),
+        ],
+        container: "Journal of Vascular Tests".into(),
+        issued: Some(qn_cite::Date::year(2021)),
+        doi: "10.5555/statins.2021".into(),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn grobid_reads_a_copy_of_the_first_pages_and_fills_only_what_they_print() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    let article = pages_pdf(&[
+        PAGE,
+        &["Methods on page two"],
+        &["Results only on page three"],
+    ]);
+    let id = reference_note(&b, "statins_trial.pdf", &article);
+    let view = b
+        .grobid_set(Some("http://localhost:8070"))
+        .unwrap()
+        .unwrap();
+    assert!(view.local);
+    let sent = grobid(&b, Ok(grobid_record()));
+
+    let out = b.reference_grobid(&id, None).unwrap();
+    assert_eq!(out.set, ["title", "authors", "journal", "year"]);
+    assert_eq!(out.dropped, ["authors"]);
+    // The DOI may be a cited article's: offered, not written.
+    assert_eq!(out.doi_to_check.as_deref(), Some("10.5555/statins.2021"));
+    let r = &out.reference;
+    assert_eq!(r.authors, ["Maria Silva", "Joao Costa"]);
+    assert_eq!(r.journal, "Journal of Vascular Tests");
+    assert_eq!(r.doi, "");
+    assert_eq!(b.reference_get(&id).unwrap().as_ref(), Some(r));
+
+    // Sent: a copy of the first two pages, not the article.
+    let sent_now = sent.lock().unwrap().clone();
+    assert_eq!(sent_now.len(), 1);
+    let (base, pages) = &sent_now[0];
+    assert_eq!(base, "http://localhost:8070");
+    assert_ne!(pages, &article);
+    let copy = Document::load_mem(pages).unwrap();
+    assert_eq!(copy.get_pages().len(), 2);
+    let text = qn_cite::first_pages_text(pages, 5, 10_000);
+    assert!(text.contains("Methods on page two"), "{text}");
+    assert!(!text.contains("page three"), "{text}");
+
+    // With the DOI confirmed the header is whole: nothing more is sent.
+    b.reference_use_doi(&id, "10.5555/statins.2021").unwrap();
+    let again = b.reference_grobid(&id, None).unwrap();
+    assert!(again.set.is_empty() && again.dropped.is_empty());
+    assert_eq!(sent.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn nothing_goes_to_grobid_unless_it_is_set_and_named_and_the_note_can_take_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    let id = reference_note(&b, "statins_trial.pdf", &pdf(PAGE));
+    let sent = grobid(&b, Ok(grobid_record()));
+
+    assert_eq!(
+        b.reference_grobid(&id, None).unwrap_err().code,
+        "grobid_off"
+    );
+
+    // Another machine: the window names it, and only that one is sent to.
+    let view = b
+        .grobid_set(Some("https://GROBID.example.org/svc/"))
+        .unwrap()
+        .unwrap();
+    assert!(!view.local);
+    assert_eq!(view.host, "grobid.example.org");
+    for host in [None, Some("other.example.org"), Some("localhost:8070")] {
+        let err = b.reference_grobid(&id, host).unwrap_err();
+        assert_eq!(err.code, "grobid_server_changed", "{host:?}");
+    }
+    assert!(sent.lock().unwrap().is_empty());
+    b.reference_grobid(&id, Some("Grobid.Example.org")).unwrap();
+    assert_eq!(sent.lock().unwrap()[0].0, "https://grobid.example.org/svc");
+
+    // No record, a scan with no text, a note in the trash: nothing is sent.
+    b.grobid_set(Some("http://127.0.0.1:8070")).unwrap();
+    let plain = b.create_note(None, "doc").unwrap();
+    assert_eq!(
+        b.reference_grobid(&plain.id, None).unwrap_err().code,
+        "reference_none"
+    );
+    let scan = reference_note(&b, "scan.pdf", &pdf(&[]));
+    assert_eq!(
+        b.reference_grobid(&scan, None).unwrap_err().code,
+        "reference_no_text"
+    );
+    b.trash_note(&id).unwrap();
+    assert_eq!(
+        b.reference_grobid(&id, None).unwrap_err().code,
+        "tools_in_trash"
+    );
+    assert_eq!(sent.lock().unwrap().len(), 1, "nothing more was sent");
+}
+
+#[test]
+fn a_reading_that_brings_nothing_names_the_server_and_changes_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    let id = reference_note(&b, "statins_trial.pdf", &pdf(PAGE));
+    b.grobid_set(Some("http://localhost:8070")).unwrap();
+    let before = b.reference_get(&id).unwrap();
+    for (problem, code) in [
+        (GrobidProblem::Unreachable, "reference_grobid_unreachable"),
+        (GrobidProblem::Busy, "reference_grobid_busy"),
+        (GrobidProblem::Nothing, "reference_grobid_nothing"),
+        (GrobidProblem::Unreadable, "reference_grobid_unreadable"),
+    ] {
+        grobid(&b, Err(problem));
+        let err = b.reference_grobid(&id, None).unwrap_err();
+        assert_eq!(err.code, code);
+        assert_eq!(
+            err.params.get("server").map(ToString::to_string).as_deref(),
+            Some("localhost:8070")
+        );
+        assert_eq!(b.reference_get(&id).unwrap(), before);
+    }
+
+    // A reading of another article: every field the pages contradict is
+    // dropped and the record stays as it was.
+    let other = qn_cite::Reference {
+        title: "Aspirin in migraine".into(),
+        container: "Headache Letters".into(),
+        issued: Some(qn_cite::Date::year(1999)),
+        ..Default::default()
+    };
+    grobid(&b, Ok(other));
+    let out = b.reference_grobid(&id, None).unwrap();
+    assert!(out.set.is_empty(), "{out:?}");
+    assert_eq!(out.dropped, ["title", "journal", "year"]);
+    assert_eq!(b.reference_get(&id).unwrap(), before);
+}
+
+#[test]
+fn the_grobid_address_is_checked_before_it_is_kept() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    assert_eq!(b.grobid_get().unwrap(), None);
+    for (url, code) in [
+        ("http://grobid.example.org", "grobid_url_needs_https"),
+        ("http://user:pw@localhost:8070", "grobid_url_invalid"),
+        ("http://localhost:8070/api?x=1", "grobid_url_invalid"),
+        ("localhost:8070", "grobid_url_invalid"),
+    ] {
+        assert_eq!(b.grobid_set(Some(url)).unwrap_err().code, code, "{url}");
+    }
+    assert_eq!(b.grobid_get().unwrap(), None, "nothing was kept");
+
+    let view = b.grobid_set(Some(" http://localhost:8070/ ")).unwrap();
+    assert_eq!(b.grobid_get().unwrap(), view);
+    let view = view.unwrap();
+    assert_eq!(
+        (view.url.as_str(), view.host.as_str(), view.local),
+        ("http://localhost:8070", "localhost:8070", true)
+    );
+    assert_eq!(b.grobid_set(Some("  ")).unwrap(), None);
+    assert_eq!(b.grobid_get().unwrap(), None);
 }

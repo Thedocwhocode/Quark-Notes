@@ -1,11 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, waitFor } from "@testing-library/react";
 import { screen } from "shadow-dom-testing-library";
 import { ApiContext } from "../lib/context";
 import type { Api } from "../lib/api";
-import type { AskStatus, AttachmentInfo, ReferenceFilled, ReferenceView } from "../lib/types";
+import type { AskStatus, AttachmentInfo, GrobidView, ReferenceFilled, ReferenceView } from "../lib/types";
 import { t } from "../i18n";
-import { ReferencePanel, filledText, lookedUpText } from "./ReferencePanel";
+import { ReferencePanel, filledText, grobidText, lookedUpText } from "./ReferencePanel";
 
 const ready = {
   models: [],
@@ -65,6 +65,7 @@ function panel(
     attachments: vi.fn().mockResolvedValue(pdfs),
     askStatus: vi.fn().mockResolvedValue(status),
     askCancel: vi.fn().mockResolvedValue(undefined),
+    grobidGet: vi.fn().mockResolvedValue(null),
     onAsk: () => Promise.resolve(() => {}),
     ...extra,
   } as unknown as Api;
@@ -364,5 +365,172 @@ describe("article record panel", () => {
   it("says when the record was already whole or the model found nothing new", () => {
     expect(filledText({ set: [], dropped: [], reference: whole, doi_to_check: null }, t, "pt-BR")).toBe(t("reference:complete"));
     expect(filledText({ set: [], dropped: [], reference: fromFile, doi_to_check: null }, t, "pt-BR")).toBe(t("reference:nothing_new"));
+  });
+
+  describe("reading with GROBID", () => {
+    const local: GrobidView = { url: "http://localhost:8070", host: "localhost:8070", local: true };
+    const remote: GrobidView = { url: "https://grobid.example.org", host: "grobid.example.org", local: false };
+    const readByGrobid: ReferenceFilled = {
+      set: ["title", "authors"],
+      dropped: ["journal"],
+      reference: { ...fromFile, title: "Statins after stroke", title_from_file: false, authors: ["Maria Silva"] },
+      doi_to_check: "10.5555/statins.2021",
+    };
+    const button = () => screen.findByShadowRole("button", { name: t("reference:grobid") });
+
+    it("reads at once with a server on this computer, and offers the DOI the pages print", async () => {
+      const referenceGrobid = vi.fn().mockResolvedValue(readByGrobid);
+      const { onChanged } = panel({ grobidGet: vi.fn().mockResolvedValue(local), referenceGrobid });
+      fireEvent.click(await button());
+      expect(referenceGrobid).toHaveBeenCalledWith("n1", null);
+      expect(await screen.findByShadowText(grobidText(readByGrobid, t, "pt-BR"))).toBeTruthy();
+      expect(grobidText(readByGrobid, t, "pt-BR")).toBe(
+        `${t("reference:grobid_filled", { fields: "título e autores" })} ${t("reference:dropped", { fields: "periódico" })}`,
+      );
+      expect(onChanged).toHaveBeenCalledWith("n1");
+      expect(screen.getByShadowText(t("reference:doi_to_check", { doi: "10.5555/statins.2021" }))).toBeTruthy();
+      expect(grobidText({ set: [], dropped: [], reference: whole, doi_to_check: null }, t, "pt-BR")).toBe(
+        t("reference:grobid_nothing_new"),
+      );
+    });
+
+    it("names a server on another machine before every reading, and sends nothing until it is confirmed", async () => {
+      const referenceGrobid = vi.fn().mockResolvedValue(readByGrobid);
+      panel({ grobidGet: vi.fn().mockResolvedValue(remote), referenceGrobid });
+      const ask = t("reference:grobid_ask", { host: "grobid.example.org" });
+      fireEvent.click(await button());
+      expect(await screen.findByShadowText(ask)).toBeTruthy();
+      fireEvent.click(screen.getByShadowRole("button", { name: t("reference:grobid_cancel") }));
+      expect(screen.queryByShadowText(ask)).toBeNull();
+      expect(referenceGrobid).not.toHaveBeenCalled();
+
+      fireEvent.click(await button());
+      fireEvent.click(
+        await screen.findByShadowRole("button", { name: t("reference:grobid_send", { host: "grobid.example.org" }) }),
+      );
+      expect(referenceGrobid).toHaveBeenCalledWith("n1", "grobid.example.org");
+      expect(await screen.findByShadowText(grobidText(readByGrobid, t, "pt-BR"))).toBeTruthy();
+      expect(screen.queryByShadowText(ask)).toBeNull();
+    });
+
+    it("offers no reading without a server, a PDF, a note that can take it, or anything left to read", async () => {
+      const cases: [GrobidView | null, Parameters<typeof panel>[1]][] = [
+        [null, {}],
+        [local, { pdfs: [] }],
+        [local, { readOnly: true }],
+        [local, { record: whole }],
+      ];
+      for (const [grobid, opts] of cases) {
+        const grobidGet = vi.fn().mockResolvedValue(grobid);
+        const { view } = panel({ grobidGet }, opts);
+        await waitFor(() => expect(grobidGet).toHaveBeenCalled());
+        expect(await screen.findByShadowText(t("reference:title"))).toBeTruthy();
+        expect(screen.queryByShadowRole("button", { name: t("reference:grobid") })).toBeNull();
+        view.unmount();
+      }
+      // A note shared to read only does not offer the server's setting either.
+      panel({ grobidGet: vi.fn().mockResolvedValue(null) }, { readOnly: true });
+      fireEvent.click(await screen.findByShadowRole("button", { name: t("reference:show") }));
+      expect(await screen.findByShadowText(t("reference:field_title"))).toBeTruthy();
+      expect(screen.queryByShadowLabelText(t("reference:grobid_url_label"))).toBeNull();
+    });
+
+    it("drops the question about a server once another is set", async () => {
+      const grobidSet = vi.fn().mockResolvedValueOnce(null).mockResolvedValueOnce(local);
+      const referenceGrobid = vi.fn().mockResolvedValue(readByGrobid);
+      panel({ grobidGet: vi.fn().mockResolvedValue(remote), grobidSet, referenceGrobid });
+      const ask = t("reference:grobid_ask", { host: "grobid.example.org" });
+      fireEvent.click(await button());
+      expect(await screen.findByShadowText(ask)).toBeTruthy();
+      fireEvent.click(screen.getByShadowRole("button", { name: t("reference:show") }));
+      fireEvent.click(await screen.findByShadowRole("button", { name: t("reference:grobid_forget") }));
+      await waitFor(() => expect(screen.queryByShadowText(ask)).toBeNull());
+      const field = await screen.findByShadowLabelText(t("reference:grobid_url_label"));
+      fireEvent.input(field, { target: { value: "http://localhost:8070" } });
+      fireEvent.click(screen.getByShadowRole("button", { name: t("reference:grobid_save") }));
+      // The button is back for the new server, and the old question stays gone.
+      fireEvent.click(await button());
+      expect(referenceGrobid).toHaveBeenCalledWith("n1", null);
+      expect(screen.queryByShadowText(ask)).toBeNull();
+    });
+
+    it("says why a reading brought nothing, naming the server", async () => {
+      const referenceGrobid = vi
+        .fn()
+        .mockRejectedValue({ code: "reference_grobid_unreachable", params: { server: "localhost:8070" } });
+      panel({ grobidGet: vi.fn().mockResolvedValue(local), referenceGrobid });
+      fireEvent.click(await button());
+      expect(
+        await screen.findByShadowText(t("errors:reference_grobid_unreachable", { server: "localhost:8070" })),
+      ).toBeTruthy();
+    });
+
+    it("drops a reading that ends after the record was read again", async () => {
+      let finish: (r: ReferenceFilled) => void = () => {};
+      const referenceGrobid = vi.fn(() => new Promise<ReferenceFilled>((r) => (finish = r)));
+      const { api, onChanged, view, ui } = panel({ grobidGet: vi.fn().mockResolvedValue(local), referenceGrobid });
+      fireEvent.click(await button());
+      expect(await screen.findByShadowText(t("reference:grobid_reading"))).toBeTruthy();
+      // While it reads, nothing else runs on the record.
+      expect(screen.queryByShadowRole("button", { name: t("reference:fill") })).toBeNull();
+      vi.mocked(api.referenceGet).mockResolvedValue({ ...fromFile, title: "Newer title from a sync", title_from_file: false });
+      view.rerender(ui(0, 1));
+      fireEvent.click(screen.getByShadowRole("button", { name: t("reference:show") }));
+      expect(await screen.findByShadowText("Newer title from a sync")).toBeTruthy();
+      finish(readByGrobid);
+      await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(screen.queryByShadowText(t("reference:grobid_reading"))).toBeNull());
+      expect(screen.getByShadowText("Newer title from a sync")).toBeTruthy();
+      expect(screen.queryByShadowText(grobidText(readByGrobid, t, "pt-BR"))).toBeNull();
+    });
+
+    it("still hears of a server kept after the settings were closed mid-save", async () => {
+      let keep: (s: GrobidView | null) => void = () => {};
+      const grobidSet = vi.fn(() => new Promise<GrobidView | null>((r) => (keep = r)));
+      panel({ grobidSet });
+      fireEvent.click(await screen.findByShadowRole("button", { name: t("reference:show") }));
+      const field = await screen.findByShadowLabelText(t("reference:grobid_url_label"));
+      fireEvent.input(field, { target: { value: "http://localhost:8070" } });
+      fireEvent.click(screen.getByShadowRole("button", { name: t("reference:grobid_save") }));
+      await waitFor(() => expect(grobidSet).toHaveBeenCalled());
+      // The record panel closes, and the settings with it, before the vault answers.
+      const toggle = new RegExp(`^(${t("reference:show")}|${t("reference:hide")})$`);
+      fireEvent.click(screen.getByShadowRole("button", { name: toggle }));
+      await waitFor(() => expect(screen.queryByShadowLabelText(t("reference:grobid_url_label"))).toBeNull());
+      expect(screen.queryByShadowLabelText(t("reference:grobid_url_label"))).toBeNull();
+      await act(async () => keep(local));
+      // The reading button, which lives outside the settings, follows the vault.
+      expect(await button()).toBeTruthy();
+    });
+
+    it("keeps and forgets the server's address, showing why one is turned down", async () => {
+      const grobidSet = vi
+        .fn()
+        .mockRejectedValueOnce({ code: "grobid_url_needs_https", params: {} })
+        .mockResolvedValueOnce(local)
+        .mockResolvedValueOnce(null);
+      const referenceGrobid = vi.fn();
+      panel({ grobidSet, referenceGrobid });
+      fireEvent.click(await screen.findByShadowRole("button", { name: t("reference:show") }));
+      const field = await screen.findByShadowLabelText(t("reference:grobid_url_label"));
+      fireEvent.input(field, { target: { value: "http://grobid.example.org" } });
+      fireEvent.click(screen.getByShadowRole("button", { name: t("reference:grobid_save") }));
+      expect(grobidSet).toHaveBeenCalledWith("http://grobid.example.org");
+      expect(await screen.findByShadowText(t("errors:grobid_url_needs_https"))).toBeTruthy();
+
+      fireEvent.input(field, { target: { value: "http://localhost:8070" } });
+      fireEvent.click(screen.getByShadowRole("button", { name: t("reference:grobid_save") }));
+      expect(
+        await screen.findByShadowText(t("reference:grobid_current_local", { url: "http://localhost:8070" })),
+      ).toBeTruthy();
+      // The button follows the server just kept; keeping it sent nothing.
+      expect(await button()).toBeTruthy();
+      expect(referenceGrobid).not.toHaveBeenCalled();
+
+      fireEvent.click(screen.getByShadowRole("button", { name: t("reference:grobid_forget") }));
+      expect(grobidSet).toHaveBeenLastCalledWith(null);
+      expect(await screen.findByShadowLabelText(t("reference:grobid_url_label"))).toBeTruthy();
+      expect(screen.queryByShadowRole("button", { name: t("reference:grobid") })).toBeNull();
+    });
   });
 });

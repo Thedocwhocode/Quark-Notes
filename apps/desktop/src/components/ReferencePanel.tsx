@@ -9,14 +9,22 @@
 // or OpenAlex. That sends the DOI out, and the DOI says what the person is
 // reading, so the panel asks first, every time, naming the DOI and letting
 // them pick the service; nothing else of the note is sent.
+//
+// With the person's own GROBID server set, "Ler com o GROBID" sends it a
+// copy of the PDF's first two pages, stripped of notes and metadata, and
+// fills the empty fields with what Rust finds the pages print. A server on
+// this computer is used straight away; one on another machine is named in
+// a question first, every time.
 import { useEffect, useRef, useState } from "react";
 import { Alert, Button, Icon, IconButton, Progress, Tooltip } from "../ui";
+import { GrobidPanel } from "./GrobidPanel";
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
 import { canAsk, nextJob } from "../lib/jobs";
 import { isAppMessage, useT, type Vars } from "../i18n";
 import type {
   AskStatus,
+  GrobidView,
   LookupService,
   ReferenceField,
   ReferenceFilled,
@@ -31,6 +39,8 @@ const EXTRAS: ReferenceField[] = ["volume", "issue", "pages", "publisher"];
 const LOOKED_UP: ReferenceField[] = ["title", "authors", "journal", "year", ...EXTRAS];
 /** Each service's own name, the same in every language. */
 const SERVICE_NAME: Record<LookupService, string> = { crossref: "Crossref", openalex: "OpenAlex" };
+/** What GROBID reads from an article's first pages (it knows no kind of study). */
+const HEADER: ReferenceField[] = ["title", "authors", "journal", "year", "doi"];
 
 /** A kind of study's name. ("study_other" would read as a plural form.) */
 function studyName(s: StudyType, t: (key: string) => string): string {
@@ -98,6 +108,18 @@ export function filledText(
   return FIELDS.every((f) => has(r.reference, f)) ? t("reference:complete") : t("reference:nothing_new");
 }
 
+/** What a GROBID reading did, in words. */
+export function grobidText(
+  r: ReferenceFilled,
+  t: (key: string, vars?: Vars) => string,
+  locale: string,
+): string {
+  const parts: string[] = [];
+  if (r.set.length > 0) parts.push(t("reference:grobid_filled", { fields: fieldList(r.set, t, locale) }));
+  if (r.dropped.length > 0) parts.push(t("reference:dropped", { fields: fieldList(r.dropped, t, locale) }));
+  return parts.length > 0 ? parts.join(" ") : t("reference:grobid_nothing_new");
+}
+
 /** What a lookup did, in words. */
 export function lookedUpText(
   r: ReferenceFilled,
@@ -143,6 +165,12 @@ export function ReferencePanel({
   const [asking, setAsking] = useState(false);
   // The service a lookup is waiting on.
   const [looking, setLooking] = useState<LookupService | null>(null);
+  // The GROBID server set on this device, if any.
+  const [grobid, setGrobid] = useState<GrobidView | null>(null);
+  // The question before the pages go to a server on another machine.
+  const [grobidAsking, setGrobidAsking] = useState(false);
+  // A GROBID reading is under way.
+  const [grobidReading, setGrobidReading] = useState(false);
   const mounted = useRef(true);
   const busy = useRef(false);
   const job = useRef(0);
@@ -177,6 +205,17 @@ export function ReferencePanel({
       },
     );
   }, [api, noteId, version]);
+
+  useEffect(() => {
+    let alive = true;
+    api.grobidGet().then(
+      (s) => alive && setGrobid(s),
+      () => undefined,
+    );
+    return () => {
+      alive = false;
+    };
+  }, [api]);
 
   const canFill = !!record && hasPdf && !readOnly && !FIELDS.every((f) => has(record, f));
 
@@ -216,6 +255,9 @@ export function ReferencePanel({
   const noModel = !!status && !canAsk(status);
   const canLookup = !readOnly && has(record, "doi") && LOOKED_UP.some((f) => !has(record, f));
   const filled = FIELDS.filter((f) => has(record, f)).length;
+  const canGrobid = !!grobid && hasPdf && !readOnly && !HEADER.every((f) => has(record, f));
+  // One job on the record at a time.
+  const idle = !running && !looking && !grobidReading;
 
   const fill = async () => {
     busy.current = true;
@@ -288,6 +330,36 @@ export function ReferencePanel({
     }
   };
 
+  const readGrobid = async (server: GrobidView) => {
+    setGrobidAsking(false);
+    setGrobidReading(true);
+    setResult(null);
+    setError(null);
+    setToCheck(null);
+    const read = ++reads.current;
+    try {
+      // For another machine, the host the question named: Rust sends nothing
+      // if the server set by now is another.
+      const out = await api.referenceGrobid(noteId, server.local ? null : server.host);
+      if (out.set.length > 0) onChanged(noteId);
+      if (!mounted.current) return;
+      if (read !== reads.current) return;
+      setRecord(out.reference);
+      setResult(grobidText(out, t, locale));
+      setToCheck(out.doi_to_check);
+    } catch (e) {
+      if (mounted.current && read === reads.current) setError(errorText(e));
+    } finally {
+      if (mounted.current) setGrobidReading(false);
+    }
+  };
+
+  const startGrobid = () => {
+    if (!grobid) return;
+    if (grobid.local) void readGrobid(grobid);
+    else setGrobidAsking(true);
+  };
+
   const stop = () => {
     stopped.current = true;
     void api.askCancel(job.current).catch(() => undefined);
@@ -335,7 +407,28 @@ export function ReferencePanel({
           {t("reference:summary", { filled, total: FIELDS.length })}
         </span>
         <span style={{ flex: 1 }} />
-        {canLookup && !running && !looking && !asking && (
+        {canGrobid && idle && !grobidAsking && (
+          <Tooltip
+            title={
+              grobid.local
+                ? t("reference:grobid_hint_local")
+                : t("reference:grobid_hint_remote", { host: grobid.host })
+            }
+          >
+            <Button variant="text" icon="picture_as_pdf" onClick={startGrobid}>
+              {t("reference:grobid")}
+            </Button>
+          </Tooltip>
+        )}
+        {grobidReading && (
+          <>
+            <Progress kind="circular" size={18} aria-label={t("reference:grobid_reading")} />
+            <span className="qn-text" style={{ fontSize: 12 }}>
+              {t("reference:grobid_reading")}
+            </span>
+          </>
+        )}
+        {canLookup && idle && !asking && (
           <Tooltip title={t("reference:lookup_hint")}>
             <Button variant="text" icon="manage_search" onClick={() => setAsking(true)}>
               {t("reference:lookup")}
@@ -350,7 +443,7 @@ export function ReferencePanel({
             </span>
           </>
         )}
-        {canFill && !running && !looking && (
+        {canFill && idle && (
           <Tooltip title={noModel ? t("tools:no_model") : hint}>
             <Button variant="text" icon="wand_stars" disabled={!status || noModel} onClick={() => void fill()}>
               {t("reference:fill")}
@@ -399,7 +492,37 @@ export function ReferencePanel({
           ))}
         </dl>
       )}
-      {asking && canLookup && !looking && !running && (
+      {open && !readOnly && (
+        <GrobidPanel
+          server={grobid}
+          onChanged={(s) => {
+            // A question about the old server would answer for a new one.
+            setGrobidAsking(false);
+            setGrobid(s);
+          }}
+          disabled={!idle}
+        />
+      )}
+      {grobidAsking && grobid && !grobid.local && canGrobid && idle && (
+        <div
+          role="group"
+          aria-label={t("reference:grobid")}
+          style={{ display: "flex", flexDirection: "column", gap: 4, marginTop: 4 }}
+        >
+          <span className="qn-text" style={{ fontSize: 13, overflowWrap: "anywhere" }}>
+            {t("reference:grobid_ask", { host: grobid.host })}
+          </span>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <Button variant="outlined" onClick={() => void readGrobid(grobid)}>
+              {t("reference:grobid_send", { host: grobid.host })}
+            </Button>
+            <Button variant="text" onClick={() => setGrobidAsking(false)}>
+              {t("reference:grobid_cancel")}
+            </Button>
+          </div>
+        </div>
+      )}
+      {asking && canLookup && idle && (
         <div
           role="group"
           aria-label={t("reference:lookup")}

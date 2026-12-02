@@ -54,5 +54,22 @@
   "lookup_cancel": "Agora não",
   "looking": "Consultando o {{service}}…",
   "looked_up": "Preenchido com o que o {{service}} registra: {{fields}}.",
-  "lookup_nothing_new": "Nada novo: o que o {{service}} registra a ficha já tinha."
+  "lookup_nothing_new": "Nada novo: o que o {{service}} registra a ficha já tinha.",
+  "grobid": "Ler com o GROBID",
+  "grobid_hint_local": "O seu servidor GROBID, neste computador, lê uma cópia das duas primeiras páginas do PDF e preenche só os campos vazios com o que essas páginas trazem impresso. Nada sai do computador.",
+  "grobid_hint_remote": "Envia uma cópia das duas primeiras páginas do PDF ao seu servidor GROBID em {{host}} e preenche só os campos vazios com o que essas páginas trazem impresso. Antes, pergunta.",
+  "grobid_ask": "Enviar uma cópia das duas primeiras páginas do PDF para {{host}}? A cópia vai sem anotações nem metadados do arquivo, só para esse servidor, e a pergunta volta a cada leitura.",
+  "grobid_send": "Enviar para {{host}}",
+  "grobid_cancel": "Agora não",
+  "grobid_reading": "O GROBID está lendo as primeiras páginas…",
+  "grobid_filled": "Preenchido com o que o GROBID leu nas páginas: {{fields}}.",
+  "grobid_nothing_new": "Nada novo: o que o GROBID leu nas páginas a ficha já tinha.",
+  "grobid_settings": "Servidor GROBID (opcional)",
+  "grobid_settings_intro": "O GROBID é um programa livre que lê artigos científicos. Se você o roda, por exemplo neste computador na porta 8070, informe o endereço. Neste computador vale http; em outra máquina, só https. O endereço fica só neste aparelho e não é sincronizado.",
+  "grobid_url_label": "Endereço do servidor",
+  "grobid_save": "Guardar",
+  "grobid_current_local": "Servidor neste computador: {{url}}. Nada sai do computador.",
+  "grobid_current_remote": "Servidor em outra máquina: {{url}}. As páginas só saem depois que você confirma, a cada leitura.",
+  "grobid_forget": "Esquecer o servidor",
+  "grobid_url_hint": "Por exemplo: http://localhost:8070"
 }

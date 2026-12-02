@@ -54,5 +54,22 @@
   "lookup_cancel": "Not now",
   "looking": "Asking {{service}}…",
   "looked_up": "Filled with what {{service}} records: {{fields}}.",
-  "lookup_nothing_new": "Nothing new: the record already had what {{service}} records."
+  "lookup_nothing_new": "Nothing new: the record already had what {{service}} records.",
+  "grobid": "Read with GROBID",
+  "grobid_hint_local": "Your GROBID server, on this computer, reads a copy of the PDF's first two pages and fills only the empty fields with what those pages print. Nothing leaves this computer.",
+  "grobid_hint_remote": "Sends a copy of the PDF's first two pages to your GROBID server at {{host}} and fills only the empty fields with what those pages print. You are asked first.",
+  "grobid_ask": "Send a copy of the PDF's first two pages to {{host}}? The copy goes without the file's annotations or metadata, only to that server, and you are asked again for every reading.",
+  "grobid_send": "Send to {{host}}",
+  "grobid_cancel": "Not now",
+  "grobid_reading": "GROBID is reading the first pages…",
+  "grobid_filled": "Filled with what GROBID read in the pages: {{fields}}.",
+  "grobid_nothing_new": "Nothing new: the record already had what GROBID read in the pages.",
+  "grobid_settings": "GROBID server (optional)",
+  "grobid_settings_intro": "GROBID is a free program that reads scientific articles. If you run it, for example on this computer on port 8070, enter its address. On this computer http is fine; on another machine, only https. The address stays on this device and is not synced.",
+  "grobid_url_label": "Server address",
+  "grobid_save": "Save",
+  "grobid_current_local": "Server on this computer: {{url}}. Nothing leaves this computer.",
+  "grobid_current_remote": "Server on another machine: {{url}}. The pages leave only after you confirm, for every reading.",
+  "grobid_forget": "Forget the server",
+  "grobid_url_hint": "For example: http://localhost:8070"
 }

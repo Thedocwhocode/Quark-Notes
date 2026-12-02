@@ -54,5 +54,22 @@
   "lookup_cancel": "Ahora no",
   "looking": "Consultando {{service}}…",
   "looked_up": "Rellenado con lo que registra {{service}}: {{fields}}.",
-  "lookup_nothing_new": "Nada nuevo: la ficha ya tenía lo que registra {{service}}."
+  "lookup_nothing_new": "Nada nuevo: la ficha ya tenía lo que registra {{service}}.",
+  "grobid": "Leer con GROBID",
+  "grobid_hint_local": "Tu servidor GROBID, en este ordenador, lee una copia de las dos primeras páginas del PDF y rellena solo los campos vacíos con lo que esas páginas traen impreso. Nada sale del ordenador.",
+  "grobid_hint_remote": "Envía una copia de las dos primeras páginas del PDF a tu servidor GROBID en {{host}} y rellena solo los campos vacíos con lo que esas páginas traen impreso. Antes, pregunta.",
+  "grobid_ask": "¿Enviar una copia de las dos primeras páginas del PDF a {{host}}? La copia va sin anotaciones ni metadatos del archivo, solo a ese servidor, y la pregunta vuelve en cada lectura.",
+  "grobid_send": "Enviar a {{host}}",
+  "grobid_cancel": "Ahora no",
+  "grobid_reading": "GROBID está leyendo las primeras páginas…",
+  "grobid_filled": "Rellenado con lo que GROBID leyó en las páginas: {{fields}}.",
+  "grobid_nothing_new": "Nada nuevo: la ficha ya tenía lo que GROBID leyó en las páginas.",
+  "grobid_settings": "Servidor GROBID (opcional)",
+  "grobid_settings_intro": "GROBID es un programa libre que lee artículos científicos. Si lo ejecutas, por ejemplo en este ordenador en el puerto 8070, indica la dirección. En este ordenador vale http; en otra máquina, solo https. La dirección queda solo en este dispositivo y no se sincroniza.",
+  "grobid_url_label": "Dirección del servidor",
+  "grobid_save": "Guardar",
+  "grobid_current_local": "Servidor en este ordenador: {{url}}. Nada sale del ordenador.",
+  "grobid_current_remote": "Servidor en otra máquina: {{url}}. Las páginas solo salen después de que confirmes, en cada lectura.",
+  "grobid_forget": "Olvidar el servidor",
+  "grobid_url_hint": "Por ejemplo: http://localhost:8070"
 }

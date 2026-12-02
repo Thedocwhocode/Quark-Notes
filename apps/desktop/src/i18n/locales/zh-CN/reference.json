@@ -54,5 +54,22 @@
   "lookup_cancel": "暂不",
   "looking": "正在查询 {{service}}…",
   "looked_up": "已用 {{service}} 的记录填写：{{fields}}。",
-  "lookup_nothing_new": "没有新内容：{{service}} 的记录卡片上都已经有了。"
+  "lookup_nothing_new": "没有新内容：{{service}} 的记录卡片上都已经有了。",
+  "grobid": "用 GROBID 读取",
+  "grobid_hint_local": "你在这台电脑上的 GROBID 服务器会读取 PDF 前两页的副本，只用这些页面上印着的内容填写空白字段。什么都不会离开这台电脑。",
+  "grobid_hint_remote": "把 PDF 前两页的副本发送到你在 {{host}} 的 GROBID 服务器，只用这些页面上印着的内容填写空白字段。发送前会先问你。",
+  "grobid_ask": "要把 PDF 前两页的副本发送到 {{host}} 吗？副本不带文件的批注和元数据，只发给这台服务器，而且每次读取都会再问一次。",
+  "grobid_send": "发送到 {{host}}",
+  "grobid_cancel": "暂不",
+  "grobid_reading": "GROBID 正在读取前几页…",
+  "grobid_filled": "已用 GROBID 从页面读到的内容填写：{{fields}}。",
+  "grobid_nothing_new": "没有新内容：GROBID 从页面读到的，记录里都已经有了。",
+  "grobid_settings": "GROBID 服务器（可选）",
+  "grobid_settings_intro": "GROBID 是一个读取科学文章的免费程序。如果你在运行它，例如在这台电脑的 8070 端口上，请填写地址。在这台电脑上可以用 http；在其他机器上只能用 https。地址只保存在这台设备上，不会同步。",
+  "grobid_url_label": "服务器地址",
+  "grobid_save": "保存",
+  "grobid_current_local": "这台电脑上的服务器：{{url}}。什么都不会离开这台电脑。",
+  "grobid_current_remote": "其他机器上的服务器：{{url}}。每次读取都要你确认后，页面才会发出。",
+  "grobid_forget": "忘记这台服务器",
+  "grobid_url_hint": "例如：http://localhost:8070"
 }

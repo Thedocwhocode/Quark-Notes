@@ -311,6 +311,16 @@ export type ReferenceField =
 /** Where a DOI can be looked up, with the person's yes each time. */
 export type LookupService = "crossref" | "openalex";
 
+/** The GROBID server set on this device, as the window shows it. */
+export interface GrobidView {
+  /** The address as kept: "http://localhost:8070". */
+  url: string;
+  /** What the person is shown before the pages leave for another machine. */
+  host: string;
+  /** On this computer: nothing crosses the network, nothing is asked. */
+  local: boolean;
+}
+
 /** A reference note's article record, as the panel shows it. */
 export interface ReferenceView {
   title: string;

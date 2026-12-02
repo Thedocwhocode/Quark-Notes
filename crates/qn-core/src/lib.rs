@@ -11,6 +11,7 @@ mod cloud;
 mod doc;
 mod error;
 pub mod folder_style;
+mod grobid;
 mod guard;
 mod library;
 mod manifest;
@@ -25,6 +26,7 @@ pub use attachment::{AttachmentError, AttachmentInfo, MAX_ATTACHMENT_BYTES, PdfA
 pub use cloud::{CloudChoice, MAX_CLOUD_KEY_BYTES, check_cloud_key};
 pub use doc::{NoteDoc, TextEdit};
 pub use error::{CoreError, LeftNote, Result};
+pub use grobid::{GrobidServer, GrobidUrlProblem, MAX_GROBID_URL_BYTES, parse_grobid_url};
 pub use guard::{FREE_ATTEMPTS, wait_after};
 pub use library::{
     CSL_ELEMENT, ImportError, ImportReport, MAX_IMPORT_BYTES, MAX_IMPORT_REFS, STUDY_KEY,

@@ -21,7 +21,8 @@ llm = [
 baixar = ["dep:ureq"]
 # A model in the cloud, with the user's own key, over the same HTTP client.
 nuvem = ["dep:ureq"]
-# Looking a DOI up in Crossref or OpenAlex, when the person asks.
+# Looking a DOI up in Crossref or OpenAlex, and reading the first pages
+# with the person's own GROBID server, when the person asks.
 consulta = ["dep:ureq"]
 
 [dependencies]

@@ -7,6 +7,38 @@ Este arquivo é o índice. O detalhe de cada correção, em linguagem simples e 
 motivo, fica na seção [Bugs e ajustes das versões](README.md#bugs-e-ajustes-das-versões)
 do README.
 
+## [v0.9.9] - 2026-12-02
+
+### Adicionado
+
+- Fase 9, parte H: o GROBID como terceira camada da ficha do artigo, opcional. Quem roda o próprio servidor GROBID (Apache-2.0) informa o endereço em "Servidor GROBID (opcional)", ao abrir a ficha; com ele, "Ler com o GROBID" envia uma cópia das duas primeiras páginas do PDF e preenche só os campos vazios. Um servidor neste computador é usado na hora; um em outra máquina é nomeado numa pergunta antes de cada leitura ("Enviar para grobid.exemplo.org", "Agora não").
+- `qn_core::parse_grobid_url` e `Workspace::{grobid_server, set_grobid_server}`: o endereço só aceita http para este computador (`localhost`, `127.x.x.x`, `[::1]`); em outra máquina exige https. Usuário, senha, consulta (`?`), fragmento (`#`) e partes "." ou ".." no caminho são recusados, para o que foi digitado ser o lugar para onde as páginas vão. O endereço fica na tabela `meta` do cofre, cifrado e só neste aparelho, sem sincronizar.
+- `qn_cite::first_pages_pdf`: a cópia enviada tem só as primeiras páginas, sem anotações, ações, formulários, anexos embutidos, XMP, dicionário Info, sumário nem árvore de estrutura. Um PDF cifrado não gera cópia, e nada é enviado.
+- `qn_ask::grobid` (recurso `consulta`, que reaproveita o `ureq`; nenhuma dependência nova): um POST para `/api/processHeaderDocument` pedindo BibTeX, com `consolidateHeader=0` para o GROBID não consultar o Crossref por conta própria. Sem redirecionamentos, sem proxy para o servidor deste computador, resposta lida até 1 MiB e 90 segundos de limite.
+- `qn_ask::metadata::ground`: o que o GROBID devolve passa pelas mesmas regras do modelo. Só fica o que as páginas imprimem, um autor que elas não trazem cai, e o DOI só é oferecido ("Acrescentar à ficha"), nunca gravado direto.
+- Comandos `grobid_get`, `grobid_set` e `reference_grobid`. O último recebe o servidor que a pergunta nomeou e não envia nada se o configurado agora é outro (`grobid_server_changed`), se não há servidor, se a nota está na lixeira ou é só de leitura, se não tem PDF ou texto, ou se a ficha já tem título, autores, periódico, ano e DOI. Cada falha nomeia o servidor e não muda a ficha.
+
+### Corrigido (revisão local antes do PR)
+
+- A cópia das páginas levava o identificador do arquivo (`ID`, no trailer), que diria ao servidor de que arquivo ela veio, e ainda o XMP próprio de cada página e os dados privados do programa que fez o PDF (`PieceInfo`). Agora saem os três, com a miniatura e as contas de artigo das páginas, e o `Collection` de um portfólio.
+- Trocar ou esquecer o servidor enquanto a pergunta sobre o anterior estava aberta escondia o botão "Ler com o GROBID" até reabrir a nota. A pergunta agora some quando o servidor muda.
+
+### Corrigido (revisão do Kody no PR #41)
+
+- Fechar a ficha enquanto o cofre ainda guardava o endereço do GROBID deixava os campos do painel serem atualizados depois de ele sair da tela. Agora só a ficha, que continua aberta, fica sabendo do servidor guardado (e o botão "Ler com o GROBID" aparece); o painel fechado não é mais tocado.
+
+### Corrigido (revisão do CodeRabbit no PR #41)
+
+- A cópia das primeiras páginas ainda podia levar arquivos anexados ao documento ou a uma página pela chave `AF` (arquivos associados), que não passa por `Names`. Agora `AF` sai do catálogo e de cada página mantida.
+- Quando as páginas compartilham um mesmo dicionário de recursos (herdado da árvore de páginas, como muitos programas fazem), um formulário ou uma imagem desenhados só na página três continuavam na cópia, porque ainda eram citados nesse dicionário. Agora cada página mantida, e cada formulário, padrão, máscara ou fonte Type 3 com que ela desenha, fica só com os recursos que o seu conteúdo usa. Uma página cujo desenho não se lê não leva recurso nenhum, e um formulário que não se lê impede a cópia: nada é enviado.
+- A poda de recursos tratava qualquer `XObject` como formulário e tentava ler seu conteúdo. Uma imagem JPEG (`DCTDecode`) numa página mantida, que o leitor de PDF não descompacta, impedia a cópia e a leitura pelo GROBID não acontecia. Agora só formulários e padrões de ladrilho são lidos como desenho; imagens, padrões de sombreado e fontes comuns ficam como estão, e uma chave `Resources` avulsa num deles sai, para não manter alcançável o dicionário compartilhado.
+- Os espaços de cor `DefaultGray`, `DefaultRGB` e `DefaultCMYK` valem sem ser citados pelo conteúdo: recolorem uma imagem em `DeviceGray` ou o que é pintado com `g`, `rg` ou `k`. A poda os tirava, e a página mantida podia aparecer com outras cores. Agora cada um fica só quando o que é mantido pinta naquele espaço. A leitura acompanha a cor de preenchimento e a de contorno de cada fluxo (com `q`/`Q` e o modo de texto `Tr`) e anota o espaço padrão só quando algo é pintado: o preto inicial conta como cinza, mas uma página que troca para RGB ou CMYK antes de pintar não leva o `DefaultGray`. Um formulário começa nas cores em que foi desenhado, preenchimento e contorno em separado, e só o que ele de fato pinta conta (nos recursos dele, quando tem os seus); um glifo Type 3 pinta nas cores do texto; um padrão ou uma máscara começa no cinza inicial. Uma máscara de imagem pinta na cor de preenchimento; uma imagem comum, um sombreado e um espaço de cor em uso contam só pelo espaço em que pintam, não pelas cores atuais. Um perfil de cor usado só numa página descartada não vai na cópia.
+- Uma fonte Type 3 desenha cada glifo com um conteúdo próprio (`CharProcs`), que pode desenhar formulários. A cópia levava todos os glifos, e um glifo mostrado só na página três levava junto o que ele desenha. Agora a leitura anota os códigos que o texto das páginas mantidas mostra com cada fonte e traduz pela codificação da fonte (`Differences`): só esses glifos ficam, e só os recursos deles são seguidos. Quando não dá para saber quais glifos aparecem (texto mostrado antes de o conteúdo escolher uma fonte, ou uma codificação que depende de outra), nenhuma cópia é feita e nada é enviado.
+- A tradução dos códigos pela `Differences` levava os dois glifos quando a codificação dava dois nomes ao mesmo código, e ignorava um código mostrado que ela não cita. Os leitores resolvem esses dois casos de jeitos diferentes (para um código sem nome, uns mostram o glifo `.notdef`, outros o da codificação padrão), então agora qualquer um deles impede a cópia e nada é enviado.
+- Os glifos de uma fonte Type 3 eram lidos emendados, e um glifo herdava as cores que o anterior trocou; um glifo pintado na cor do texto podia perder o `DefaultGray`. Agora cada glifo é lido do zero, a partir do estado do texto, e um glifo pinta nas cores de preenchimento e de contorno do texto, qualquer que seja o modo `Tr`.
+- Uma fonte escolhida por um estado gráfico (`gs` com a entrada `Font` do `ExtGState`) não era seguida, e uma fonte Type 3 escolhida só assim ia com os recursos sem poda. Agora ela é tratada como a escolhida por `Tf`.
+- Arquivos associados (`AF`), XMP próprio (`Metadata`) e dados privados do programa (`PieceInfo`) saíam só do catálogo e das páginas, mas também podem estar num formulário, numa imagem, numa fonte ou na lista de propriedades de um conteúdo marcado. Agora saem de todo dicionário da cópia, assim como a referência de um formulário à página de outro arquivo (`Ref`), cujo arquivo pode vir embutido. O desenho fica igual.
+
 ## [v0.9.8] - 2026-12-02
 
 ### Adicionado

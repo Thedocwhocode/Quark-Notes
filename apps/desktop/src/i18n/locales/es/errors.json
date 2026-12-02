@@ -144,5 +144,14 @@
   "reference_lookup_unreachable": "No se pudo contactar con {{service}} (sin internet, un cortafuegos o el servicio caído). No se cambió nada.",
   "reference_lookup_not_found": "{{service}} no conoce ningún artículo con este DOI. Revisa el DOI o prueba el otro servicio.",
   "reference_lookup_busy": "{{service}} pidió una pausa: demasiadas búsquedas por ahora. Inténtalo de nuevo en un rato.",
-  "reference_lookup_unreadable": "La respuesta de {{service}} no se pudo leer o no era una ficha de este DOI. No se cambió nada."
+  "reference_lookup_unreadable": "La respuesta de {{service}} no se pudo leer o no era una ficha de este DOI. No se cambió nada.",
+  "grobid_url_invalid": "Esta dirección no sirve para GROBID. Usa algo como http://localhost:8070, sin usuario, contraseña, ? ni #.",
+  "grobid_url_needs_https": "Un servidor GROBID en otra máquina necesita https, para que las páginas no crucen la red sin cifrar. Solo en este ordenador vale http.",
+  "grobid_off": "No hay ningún servidor GROBID configurado en este dispositivo.",
+  "grobid_server_changed": "El servidor GROBID cambió después de la pregunta. No se envió nada; revísalo y vuelve a intentarlo.",
+  "reference_grobid_cannot_cut": "No se pudieron separar las primeras páginas de este PDF. No se envió nada.",
+  "reference_grobid_unreachable": "No se pudo hablar con GROBID en {{server}}. Comprueba que esté funcionando en esa dirección. No se cambió nada.",
+  "reference_grobid_busy": "GROBID en {{server}} está ocupado con otros archivos. Vuelve a intentarlo en un momento.",
+  "reference_grobid_nothing": "GROBID en {{server}} no encontró la cabecera del artículo en esas páginas. No se cambió nada.",
+  "reference_grobid_unreadable": "La respuesta de GROBID en {{server}} no se pudo leer. No se cambió nada."
 }
