@@ -241,6 +241,7 @@ prueba que falla sin ella.
 - Los iconos se comprueban al compilar la app: solo entran formas de dibujo simples, nunca scripts, enlaces ni imágenes. Los créditos y las licencias de los conjuntos están en [`docs/AVISOS-DE-TERCEIROS.md`](docs/AVISOS-DE-TERCEIROS.md), y el texto de cada licencia va con los iconos dentro de la app.
 - Correcciones de la revisión, antes de abrir el PR: si uno de los conjuntos de iconos no se abre, la ventana sigue avisando que los demás todavía están cargando; y un nombre de color que no es de la paleta nunca se toma por uno de sus colores.
 - Corrección de la revisión del PR: cuando el registro que lleva las carpetas a los otros dispositivos no logra guardar un cambio (carpeta nueva, nombre, lugar, icono o color), el cambio se deshace también en este dispositivo. Antes, este dispositivo se quedaba con el cambio y los otros nunca lo recibían.
+- Dos correcciones más de la revisión del PR: mientras el icono y el color se guardan, la elección queda bloqueada, para que lo guardado sea lo que muestra la ventana; y una carpeta cuyo conjunto de iconos no abrió a la primera muestra su icono en cuanto el conjunto abre, sin cerrar y abrir la barra lateral.
 
 ### v0.9.1: importar y exportar referencias (fase 9, parte B)
 

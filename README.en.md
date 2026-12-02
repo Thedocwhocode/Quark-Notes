@@ -241,6 +241,7 @@ test that fails without it.
 - The icons are checked when the app is built: only plain drawing shapes get in, never scripts, links or images. The sets' credits and licenses are in [`docs/AVISOS-DE-TERCEIROS.md`](docs/AVISOS-DE-TERCEIROS.md), and each license's text ships with the icons inside the app.
 - Fixes from the review, before the PR was opened: if one icon set fails to open, the dialog keeps saying the others are still loading; and a color name that is not in the palette is never taken for one of its colors.
 - Fix from the PR review: when the record that carries folders to the other devices cannot save a change (a new folder, a name, a place, an icon or a color), the change is undone on this device too. Before, this device kept it and the others never got it.
+- Two more fixes from the PR review: while the icon and color are being saved, the choice is locked, so what is saved is what the dialog shows; and a folder whose icon set did not open the first time shows its icon as soon as the set opens, without closing and reopening the sidebar.
 
 ### v0.9.1: importing and exporting references (phase 9, part B)
 

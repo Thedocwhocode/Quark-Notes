@@ -74,6 +74,30 @@ describe("folder icon and color dialog", () => {
     await waitFor(() => expect(screen.queryByShadowText(t("folderstyle:faint"))).toBeNull());
   });
 
+  it("holds the choice still while a save is on its way, and frees it if the save fails", async () => {
+    let fail: (e: unknown) => void = () => {};
+    const setFolderStyle = vi.fn(() => new Promise<Folder>((_, reject) => (fail = reject)));
+    show({ setFolderStyle });
+    const color = (name: string) => screen.getByShadowRole("button", { name: t(`folderstyle:color_${name}`) });
+    const search = await screen.findByShadowLabelText(t("folderstyle:search"), { selector: "input" });
+    fireEvent.input(search, { target: { value: "heart" } });
+    const heart = await iconButton("heart", "Tabler");
+    fireEvent.click(color("red"));
+    fireEvent.click(saveButton());
+    await waitFor(() => expect(setFolderStyle).toHaveBeenCalledWith("f1", null, "red"));
+    for (const el of [color("blue"), screen.getByShadowRole("button", { name: t("folderstyle:no_color") }), heart, screen.getByShadowLabelText(t("folderstyle:free_color"))]) {
+      expect(disabled(el)).toBe(true);
+    }
+    fireEvent.click(color("blue"));
+    expect(color("red").getAttribute("aria-pressed")).toBe("true");
+    expect(color("blue").getAttribute("aria-pressed")).toBe("false");
+    fail({ code: "invalid" });
+    await waitFor(() => expect(disabled(color("blue"))).toBe(false));
+    expect(disabled(heart)).toBe(false);
+    fireEvent.click(color("blue"));
+    expect(color("blue").getAttribute("aria-pressed")).toBe("true");
+  }, 15000);
+
   it("keeps the dialog open and shows why when the vault refuses", async () => {
     const setFolderStyle = vi.fn().mockRejectedValue({ code: "invalid" });
     const { onSaved, onClose } = show({ setFolderStyle });

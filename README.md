@@ -239,6 +239,7 @@ teste que falha sem ela.
 - Os ícones são conferidos na hora de montar o app: só entram formas simples de desenho, nunca scripts, links ou imagens. Os créditos e as licenças dos conjuntos estão em [`docs/AVISOS-DE-TERCEIROS.md`](docs/AVISOS-DE-TERCEIROS.md), e o texto de cada licença vai junto com os ícones dentro do app.
 - Correções da revisão, antes de abrir o PR: se um dos conjuntos de ícones não abrir, a janela continua avisando que os outros ainda estão carregando; e um nome de cor que não é da paleta nunca é tomado por uma cor dela.
 - Correção da revisão do PR: quando o registro que leva as pastas aos outros aparelhos não consegue gravar uma mudança (pasta nova, nome, lugar, ícone ou cor), ela é desfeita também neste aparelho. Antes, este aparelho ficava com a mudança e os outros nunca a recebiam.
+- Mais duas correções da revisão do PR: enquanto o ícone e a cor estão sendo salvos, a escolha fica travada, para o que é salvo ser o que aparece na janela; e uma pasta cujo conjunto de ícones não abriu de primeira mostra o ícone assim que o conjunto abre, sem precisar fechar e abrir a barra lateral.
 
 ### v0.9.1: importar e exportar referências (fase 9, parte B)
 

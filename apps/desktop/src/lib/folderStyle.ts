@@ -40,12 +40,30 @@ const LOADERS: Record<IconSet, () => Promise<{ default: IconCatalog }>> = {
 };
 
 const loaded = new Map<IconSet, Promise<IconCatalog>>();
+const waiting = new Map<IconSet, Set<() => void>>();
+
+/**
+ * Calls `then` each time `set` finishes loading, so an icon whose load
+ * failed is drawn once a later try (another row, the dialog) gets it.
+ * Gives back the function that stops listening.
+ */
+export function onSetLoaded(set: IconSet, then: () => void): () => void {
+  let s = waiting.get(set);
+  if (!s) waiting.set(set, (s = new Set()));
+  s.add(then);
+  return () => s.delete(then);
+}
 
 /** One set, loaded the first time it is asked for and kept. */
 export function loadSet(set: IconSet): Promise<IconCatalog> {
   let p = loaded.get(set);
   if (!p) {
-    p = LOADERS[set]().then((m) => m.default);
+    p = LOADERS[set]().then((m) => {
+      // Told after this call returns, so a listener that asks again gets
+      // this same load and not a new one.
+      queueMicrotask(() => waiting.get(set)?.forEach((f) => f()));
+      return m.default;
+    });
     // A load that failed is tried again next time, not kept as failed.
     p.catch(() => loaded.delete(set));
     loaded.set(set, p);

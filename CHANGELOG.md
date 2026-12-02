@@ -25,6 +25,8 @@ do README.
 ### Corrigido (na revisão do PR)
 
 - `Workspace::create_folder`, `rename_folder`, `move_folder` e `set_folder_style`: quando o manifesto não grava a mudança, o store volta a como estava (a pasta nova sai), em vez de ficar com uma pasta, um nome, um lugar ou um estilo que os outros aparelhos não recebem (`save_folder`).
+- `FolderStyleDialog`: enquanto o salvamento está a caminho, as cores, a cor livre e os ícones ficam desativados, para o que é salvo ser o que a janela mostra; voltam se o salvamento falhar.
+- `FolderIcon`: uma pasta cujo conjunto de ícones falhou ao abrir passa a mostrar o ícone assim que outra tentativa do mesmo conjunto dá certo, sem precisar remontar a linha (`onSetLoaded`).
 
 ### Alterado
 

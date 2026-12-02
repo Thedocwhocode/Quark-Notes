@@ -158,9 +158,10 @@ export function FolderStyleDialog({
         </span>
       </div>
 
+      {/* While a save is on its way, the choice cannot change: what is saved is what the dialog shows. */}
       <h3 className="qn-dialog-section">{t("folderstyle:color")}</h3>
       <div role="group" aria-label={t("folderstyle:color")} className="qn-color-row">
-        <button type="button" className="qn-color-choice qn-color-none" aria-pressed={color === null} aria-label={t("folderstyle:no_color")} title={t("folderstyle:no_color")} onClick={() => setColor(null)}>
+        <button type="button" className="qn-color-choice qn-color-none" aria-pressed={color === null} aria-label={t("folderstyle:no_color")} title={t("folderstyle:no_color")} disabled={busy} onClick={() => setColor(null)}>
           <Icon name="close" size={16} />
         </button>
         {PALETTE_NAMES.map((name) => (
@@ -172,11 +173,12 @@ export function FolderStyleDialog({
             aria-label={t(`folderstyle:color_${name}`)}
             title={t(`folderstyle:color_${name}`)}
             style={{ background: PALETTE[name][dark ? "dark" : "light"] }}
+            disabled={busy}
             onClick={() => setColor(name)}
           />
         ))}
         <label className="qn-color-choice qn-color-free" title={t("folderstyle:free_color")} data-pressed={free !== null}>
-          <input type="color" aria-label={t("folderstyle:free_color")} value={free ?? "#808080"} onChange={(e) => setColor(e.target.value.toLowerCase())} />
+          <input type="color" aria-label={t("folderstyle:free_color")} value={free ?? "#808080"} disabled={busy} onChange={(e) => setColor(e.target.value.toLowerCase())} />
         </label>
       </div>
       {faint && <Alert severity="warning">{t("folderstyle:faint")}</Alert>}
@@ -202,7 +204,7 @@ export function FolderStyleDialog({
           if (!cat) return null;
           const label = t("folderstyle:icon_label", { name: f.name, set: SET_NAMES[f.set] });
           return (
-            <button key={f.value} type="button" className="qn-icon-choice" aria-pressed={icon === f.value} aria-label={label} title={label} onClick={() => setIcon(f.value)}>
+            <button key={f.value} type="button" className="qn-icon-choice" aria-pressed={icon === f.value} aria-label={label} title={label} disabled={busy} onClick={() => setIcon(f.value)}>
               <SetIcon catalog={cat} shapes={f.shapes} size={24} color={icon === f.value ? hex : null} />
             </button>
           );

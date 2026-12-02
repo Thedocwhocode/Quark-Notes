@@ -3,7 +3,7 @@
 // or when the icon is unknown to this version, the usual folder is drawn.
 import { createElement, useEffect, useState, type ReactNode } from "react";
 import { Icon, useDark } from "../ui";
-import { findIcon, folderColor, loadSet, parseIcon, type IconCatalog, type IconSet, type IconShape } from "../lib/folderStyle";
+import { findIcon, folderColor, loadSet, onSetLoaded, parseIcon, type IconCatalog, type IconSet, type IconShape } from "../lib/folderStyle";
 
 function draw(shapes: IconShape[]): ReactNode[] {
   return shapes.map(([tag, attrs, children], i) => createElement(tag, { key: i, ...attrs }, children ? draw(children) : undefined));
@@ -26,18 +26,25 @@ export function SetIcon({ catalog, shapes, size = 20, color }: { catalog: Pick<I
   );
 }
 
-/** Loads a set for a component, or gives null while it loads or failed. */
+/**
+ * Loads a set for a component, or gives null while it loads or failed. A
+ * load that failed here is picked up when a later try anywhere succeeds.
+ */
 export function useIconSet(set: IconSet | null): IconCatalog | null {
   const [state, setState] = useState<{ set: IconSet; catalog: IconCatalog } | null>(null);
   useEffect(() => {
     if (!set) return;
     let live = true;
-    loadSet(set).then(
-      (catalog) => live && setState({ set, catalog }),
-      () => undefined,
-    );
+    const take = () =>
+      loadSet(set).then(
+        (catalog) => live && setState({ set, catalog }),
+        () => undefined,
+      );
+    const stop = onSetLoaded(set, () => void take());
+    void take();
     return () => {
       live = false;
+      stop();
     };
   }, [set]);
   return state && state.set === set ? state.catalog : null;
