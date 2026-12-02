@@ -29,6 +29,13 @@ do README.
 - Os colchetes do próprio texto (a citação "[12]" de um artigo, o link "[texto](url)" de uma nota) eram desenhados como destaque no trecho mostrado, e um colchete cortado pelas reticências destacava o pedaço errado. Agora viram parênteses, e só a palavra achada fica destacada.
 
 
+### Corrigido (revisão do CodeRabbit no PR #45)
+
+- Uma palavra quebrada com hífen no fim da linha de um PDF ("follow-" e "up") é guardada junta ("followup"), mas a busca por "follow-up" procurava só as partes em sequência e não a achava. Agora uma palavra com pontuação no meio procura as duas formas: as partes em sequência e as partes juntas.
+- Um acento digitado como sinal separado (o "e" seguido do acento agudo combinante) cortava a palavra em duas na busca, enquanto o índice a guarda inteira. Agora a busca mantém na palavra os acentos que o índice remove, como ele faz, nas notas e nos PDFs.
+- O teste da busca por sentido nos PDFs passava só pelas palavras, porque o índice ignora acentos. Agora ele usa uma consulta sem nenhuma palavra do PDF e confere que o trecho veio pelo sentido.
+- O README dizia que a palavra aparece destacada em todo trecho; um trecho achado só pelo sentido não tem a palavra. Agora diz que o destaque vale para o que foi achado pela palavra.
+
 ## [v0.9.12] - 2026-12-02
 
 ### Adicionado

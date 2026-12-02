@@ -286,6 +286,21 @@ fn a_word_with_punctuation_is_found_and_the_texts_own_brackets_are_not_taken_for
 }
 
 #[test]
+fn a_word_typed_with_a_separate_accent_or_a_hyphen_finds_the_word_as_indexed() {
+    let s = mem();
+    s.put_note(&note("a", None, 1)).unwrap();
+    // "followup" is how a PDF's "follow-" at the end of a line and "up"
+    // on the next are kept once joined.
+    s.index_text("a", "Coorte", "Lactato sérico no followup")
+        .unwrap();
+    // The accent typed as its own mark, as some keyboards and PDFs do.
+    assert_eq!(s.search("se\u{301}rico", 10).unwrap()[0].0, "a");
+    assert_eq!(s.search("follow-up", 10).unwrap()[0].0, "a");
+    assert_eq!(s.search("lactato follow-up", 10).unwrap()[0].0, "a");
+    assert!(s.search("follow-down", 10).unwrap().is_empty());
+}
+
+#[test]
 fn transaction_rolls_back_on_error() {
     let mut s = mem();
     let r: Result<()> = s.transaction(|s| {

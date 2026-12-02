@@ -236,11 +236,12 @@ test that fails without it.
 **Changes**
 
 - With semantic search on, the app reads the text of each attached PDF once, in the background, after the notes, and keeps the passages in the encrypted vault with the page of each one. The semantic search window shows how many PDFs have been read.
-- The search bar finds a note by what its PDF says, by word or by meaning, and says on which page ("in the PDF, p. 2"), with the word highlighted in the passage.
+- The search bar finds a note by what its PDF says, by word or by meaning, and says on which page ("in the PDF, p. 2"); when the note was found by the word, the word is highlighted in the passage.
 - In the library table, the word filter also looks in the text of the PDFs. An article found that way shows the passage and its page under its title; one found only by meaning says "by meaning". The study type and year filters still apply.
 - A PDF in the trash, or erased, leaves the search at once; it comes back when its note is restored. A PDF made only of pictures of text (a scan) has nothing to read, and a damaged file is skipped.
 - Limits: up to 500 pages and 300 passages per PDF. Word search inside the PDFs also needs the model, because the text enters the index when the PDF is read.
 - Fixes from the review, before the PR was opened: the search limit counts articles, not passages, so PDFs that repeat a common word no longer hide the others; the library filter stays exact, and what only means the same shows when no article has the words; "COVID-19", "IL-6" and other words with punctuation are now found, in notes too; and the brackets of citations and links no longer show as highlights.
+- Fixes from CodeRabbit's review of PR #45: a hyphenated word ("follow-up") finds the PDF where it was broken across two lines; a word typed with its accent as a separate mark finds the accented word, in notes too.
 
 ### v0.9.12: library view (phase 9, item 4, first part)
 

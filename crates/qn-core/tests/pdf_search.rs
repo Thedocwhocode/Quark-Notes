@@ -164,19 +164,25 @@ fn a_pdf_is_found_by_meaning_and_the_search_bar_shows_its_page() {
     index_notes(&mut ws, &e);
     index_pdfs(&mut ws, &e);
 
-    // "fibrilação" with its accent is not the PDF's word "fibrilacao" to
-    // the word index of a note, but the PDF's passage means it.
-    let q = e.embed_query("cardiologistas fibrilação").unwrap();
+    // The word index folds accents, so "fibrilação" finds the PDF's
+    // "fibrilacao" by its words alone.
+    let hits = ws.search_pdfs("fibrilação", None, 10).unwrap();
+    assert_eq!((hits[0].page, hits[0].meaning), (2, false));
+
+    // "cardiologia fibrilar" is no word of the PDF, so only its meaning
+    // finds page 2.
+    let q_text = "cardiologia fibrilar";
+    assert!(ws.search_pdfs(q_text, None, 10).unwrap().is_empty());
+    let q = e.embed_query(q_text).unwrap();
     let qv = QueryVector {
         model: e.model_id(),
         vector: &q,
         window: e.score_window(),
     };
-    let hits = ws
-        .search_pdfs("cardiologistas fibrilação", Some(qv), 10)
-        .unwrap();
+    let hits = ws.search_pdfs(q_text, Some(qv), 10).unwrap();
     assert_eq!(hits[0].note_id, n);
     assert_eq!(hits[0].page, 2);
+    assert!(hits[0].meaning);
 
     // A word only the PDF holds brings the note to the search bar, with
     // the PDF's passage and its page.

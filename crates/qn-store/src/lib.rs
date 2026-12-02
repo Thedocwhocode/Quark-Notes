@@ -1604,19 +1604,44 @@ fn note_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<NoteRow> {
 fn fts_query(query: &str) -> String {
     // A typed word with punctuation inside ("COVID-19", "IL-6") was
     // indexed as several tokens, so it becomes a phrase of them, the last
-    // one a prefix: "covid 19"*.
+    // one a prefix: "covid 19"*. A PDF's word broken across two lines
+    // ("follow-" then "up") was joined when it was read, so the parts run
+    // together are tried too: ("follow up"* OR "followup"*).
     query
         .split_whitespace()
         .map(|w| {
-            w.split(|c: char| !c.is_alphanumeric())
+            w.split(|c: char| !is_token_char(c))
                 .filter(|p| !p.is_empty())
                 .collect::<Vec<_>>()
-                .join(" ")
         })
-        .filter(|w| !w.is_empty())
-        .map(|w| format!("\"{w}\"*"))
+        .filter(|parts| !parts.is_empty())
+        .map(|parts| match parts.as_slice() {
+            [one] => format!("\"{one}\"*"),
+            _ => format!("(\"{}\"* OR \"{}\"*)", parts.join(" "), parts.concat()),
+        })
         .collect::<Vec<_>>()
-        .join(" ")
+        // FTS5 takes no bare space before a group in brackets.
+        .join(" AND ")
+}
+
+/// Whether the index's tokenizer (unicode61, remove_diacritics 2) keeps
+/// `c` inside a word: letters and digits, and the combining accents it
+/// strips, so an accent typed as a separate mark ("se\u{301}rico") stays
+/// part of its word, as it does in the index. The list is the one SQLite
+/// folds; other combining marks split a word there too.
+fn is_token_char(c: char) -> bool {
+    c.is_alphanumeric()
+        || matches!(
+            c as u32,
+            0x300..=0x304
+                | 0x306..=0x30C
+                | 0x30F
+                | 0x311
+                | 0x31B
+                | 0x323..=0x328
+                | 0x32D..=0x32E
+                | 0x330..=0x331
+        )
 }
 
 /// A snippet with the matched words between [ and ]. The text's own
