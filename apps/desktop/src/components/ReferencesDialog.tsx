@@ -1,0 +1,232 @@
+// "Importar referências" and "Exportar referências", from a folder's menu:
+// a library exported by Zotero, Mendeley or EndNote (BibTeX, RIS or
+// CSL-JSON) becomes one note per article in the folder, and the folder's
+// references go back out in any of the three formats. Rust reads and
+// writes the formats and skips what the vault already has; the window only
+// picks the file and shows what happened.
+import { useEffect, useRef, useState } from "react";
+import { Alert, Button, Dialog, Segmented } from "../ui";
+import { useApi } from "../lib/context";
+import { errorText } from "../lib/api";
+import { useT } from "../i18n";
+import type { Folder, ImportReport, ReferenceFormat } from "../lib/types";
+
+/** What the file picker offers; Rust tells the format from the text. */
+export const REFERENCE_ACCEPT = ".bib,.bibtex,.ris,.json,.txt";
+
+/** The largest file the import takes, as Rust checks it again. */
+export const MAX_IMPORT_BYTES = 20 * 1024 * 1024;
+
+const EXTENSION: Record<ReferenceFormat, string> = { bibtex: "bib", ris: "ris", "csl-json": "json" };
+
+/** A file name for the export: the folder's name, made safe for any system. */
+export function exportName(folder: string, format: ReferenceFormat): string {
+  const base = folder
+    .normalize("NFC")
+    .replace(/[\\/:*?"<>|\u0000-\u001f]/g, "")
+    .trim()
+    .replace(/[. ]+$/, "");
+  return `${base || "referencias"}.${EXTENSION[format]}`;
+}
+
+export function ReferencesDialog({
+  mode,
+  folder,
+  onClose,
+  onImported,
+}: {
+  mode: "import" | "export";
+  /** The folder; the dialog is open while it is set. */
+  folder: Folder | null;
+  onClose: () => void;
+  /** After an import that added notes, so the list can show them. */
+  onImported: (report: ImportReport) => void;
+}) {
+  const api = useApi();
+  const { t } = useT();
+  const open = !!folder;
+  const file = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [report, setReport] = useState<ImportReport | null>(null);
+  const [format, setFormat] = useState<ReferenceFormat>("bibtex");
+  const [copied, setCopied] = useState(false);
+  const [saved, setSaved] = useState<string | null>(null);
+  // What an import or export started in an earlier opening reports after
+  // the dialog closed is not shown in the next one.
+  const opening = useRef(0);
+
+  useEffect(() => {
+    if (!open) return;
+    opening.current += 1;
+    setBusy(false);
+    setError(null);
+    setReport(null);
+    setCopied(false);
+    setSaved(null);
+  }, [open, mode]);
+
+  async function importFile(f: File | undefined) {
+    if (!f || !folder) return;
+    const mine = opening.current;
+    setBusy(true);
+    setError(null);
+    setReport(null);
+    try {
+      // Too big a file is refused before it is read into memory at all.
+      if (f.size > MAX_IMPORT_BYTES) {
+        setError(t("errors:import_too_large", { megabytes: MAX_IMPORT_BYTES / (1024 * 1024) }));
+        return;
+      }
+      let text: string;
+      try {
+        // A file in another encoding (Latin-1, Windows-1252) would come in
+        // with its accents turned into replacement marks; it is refused.
+        text = new TextDecoder("utf-8", { fatal: true }).decode(await f.arrayBuffer());
+      } catch {
+        if (mine === opening.current) setError(t("references:not_utf8"));
+        return;
+      }
+      const r = await api.importReferences(folder.id, text);
+      if (mine !== opening.current) return;
+      setReport(r);
+      if (r.added.length > 0) onImported(r);
+    } catch (e) {
+      if (mine === opening.current) setError(errorText(e));
+    } finally {
+      if (mine === opening.current) setBusy(false);
+      if (file.current) file.current.value = "";
+    }
+  }
+
+  async function exported(): Promise<string | null> {
+    if (!folder) return null;
+    const mine = opening.current;
+    setBusy(true);
+    setError(null);
+    setCopied(false);
+    setSaved(null);
+    try {
+      const text = await api.exportReferences(folder.id, format);
+      return mine === opening.current ? text : null;
+    } catch (e) {
+      if (mine === opening.current) setError(errorText(e));
+      return null;
+    } finally {
+      if (mine === opening.current) setBusy(false);
+    }
+  }
+
+  async function copy() {
+    const text = await exported();
+    if (text === null) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+    } catch {
+      setError(t("references:copy_failed"));
+    }
+  }
+
+  // The window cannot save a file on its own in every system, so Rust
+  // writes it to the Downloads folder, under a name not taken there.
+  async function save() {
+    if (!folder) return;
+    const mine = opening.current;
+    setBusy(true);
+    setError(null);
+    setCopied(false);
+    setSaved(null);
+    try {
+      const path = await api.saveReferences(folder.id, format, exportName(folder.name, format));
+      if (mine === opening.current) setSaved(path);
+    } catch (e) {
+      if (mine === opening.current) setError(errorText(e));
+    } finally {
+      if (mine === opening.current) setBusy(false);
+    }
+  }
+
+  const title = mode === "import" ? t("references:import_title") : t("references:export_title");
+  return (
+    <Dialog
+      open={open}
+      onClose={busy ? undefined : onClose}
+      title={title}
+      size="sm"
+      actions={
+        mode === "import" ? (
+          <>
+            <Button variant="text" onClick={onClose} disabled={busy}>
+              {report ? t("references:close") : t("references:cancel")}
+            </Button>
+            <Button variant="filled" onClick={() => file.current?.click()} disabled={busy}>
+              {busy ? t("references:importing") : t("references:choose_file")}
+            </Button>
+          </>
+        ) : (
+          <>
+            <Button variant="text" onClick={onClose} disabled={busy}>
+              {t("references:close")}
+            </Button>
+            <Button variant="tonal" onClick={() => void copy()} disabled={busy}>
+              {t("references:copy")}
+            </Button>
+            <Button variant="filled" onClick={() => void save()} disabled={busy}>
+              {t("references:save")}
+            </Button>
+          </>
+        )
+      }
+    >
+      {mode === "import" ? (
+        <>
+          <p>{t("references:import_body", { folder: folder?.name ?? "" })}</p>
+          <input
+            ref={file}
+            type="file"
+            accept={REFERENCE_ACCEPT}
+            hidden
+            data-testid="arquivo-de-referencias"
+            onChange={(e) => void importFile(e.target.files?.[0])}
+          />
+          {report && (
+            <Alert severity={report.added.length > 0 ? "success" : "info"}>
+              {report.added.length > 0
+                ? t("references:imported", { count: report.added.length })
+                : t("references:nothing_new")}
+              {report.duplicates > 0 && " " + t("references:duplicates", { count: report.duplicates })}
+            </Alert>
+          )}
+        </>
+      ) : (
+        <>
+          <p>{t("references:export_body", { folder: folder?.name ?? "" })}</p>
+          <Segmented<ReferenceFormat>
+            aria-label={t("references:format")}
+            value={format}
+            onChange={(f) => {
+              setFormat(f);
+              setCopied(false);
+              setSaved(null);
+            }}
+            options={[
+              // i18n-ignore: the formats' own names
+              { value: "bibtex", text: "BibTeX" },
+              // i18n-ignore
+              { value: "ris", text: "RIS" },
+              // i18n-ignore
+              { value: "csl-json", text: "CSL-JSON" },
+            ]}
+          />
+          {copied && <Alert severity="success">{t("references:copied")}</Alert>}
+          {saved && <Alert severity="success">{t("references:saved", { path: saved })}</Alert>}
+        </>
+      )}
+      {error && <Alert severity="error">{error}</Alert>}
+      <div role="status" aria-live="polite" className="qn-sr-only">
+        {busy ? (mode === "import" ? t("references:importing") : t("references:exporting")) : ""}
+      </div>
+    </Dialog>
+  );
+}

@@ -17,5 +17,7 @@
   "trash": "回收站",
   "new_subfolder": "新建子文件夹",
   "rename": "重命名",
-  "delete_folder": "删除文件夹"
+  "delete_folder": "删除文件夹",
+  "import_references": "导入参考文献…",
+  "export_references": "导出参考文献…"
 }

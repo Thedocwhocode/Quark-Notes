@@ -23,6 +23,8 @@ pub enum CoreError {
     #[error("this note is read-only: {0}")]
     ReadOnly(String),
     #[error(transparent)]
+    Import(#[from] crate::library::ImportError),
+    #[error(transparent)]
     Crypto(#[from] qn_crypto::CryptoError),
     #[error(transparent)]
     Store(#[from] qn_store::StoreError),

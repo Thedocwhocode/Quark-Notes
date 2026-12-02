@@ -18,5 +18,7 @@
   "trash": "Trash",
   "new_subfolder": "New subfolder",
   "rename": "Rename",
-  "delete_folder": "Delete folder"
+  "delete_folder": "Delete folder",
+  "import_references": "Import references…",
+  "export_references": "Export references…"
 }

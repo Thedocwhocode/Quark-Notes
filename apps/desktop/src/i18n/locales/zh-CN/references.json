@@ -1,0 +1,21 @@
+{
+  "import_title": "导入参考文献",
+  "export_title": "导出参考文献",
+  "import_body": "选择从 Zotero、Mendeley 或 EndNote 导出的文件（BibTeX、RIS 或 CSL-JSON）。每条参考文献都会在「{{folder}}」中成为一条笔记，并保存其信息；库中已有的条目会被跳过。",
+  "export_body": "以所选格式导出「{{folder}}」中的参考文献。不是通过导入得到的笔记不会包含在内。",
+  "choose_file": "选择文件",
+  "importing": "正在导入…",
+  "exporting": "正在导出…",
+  "imported_other": "已导入 {{count}} 条参考文献。",
+  "nothing_new": "没有新内容：文件中的参考文献都已在库中。",
+  "duplicates_other": "{{count}} 条已在库中，已跳过。",
+  "format": "格式",
+  "copy": "复制",
+  "save": "保存到“下载”",
+  "copied": "已复制。可粘贴到 Zotero 或文件中。",
+  "copy_failed": "无法复制。请使用“保存到‘下载’”。",
+  "close": "关闭",
+  "cancel": "取消",
+  "saved": "已保存到 {{path}}。",
+  "not_utf8": "该文件不是 UTF-8 编码。请选择 UTF-8（Unicode）编码重新导出。"
+}

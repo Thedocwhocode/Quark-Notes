@@ -119,5 +119,12 @@
   "cloud_busy": "A Anthropic está ocupada agora. Tente de novo em instantes.",
   "cloud_refused": "O modelo da nuvem preferiu não responder a esse pedido.",
   "cloud_unreachable": "Não consegui falar com a Anthropic. Confira a conexão.",
-  "cloud_failed": "A nuvem respondeu algo inesperado. Tente de novo."
+  "cloud_failed": "A nuvem respondeu algo inesperado. Tente de novo.",
+  "import_too_large": "O arquivo passa de {{megabytes}} MB. Exporte uma coleção menor de cada vez.",
+  "import_unknown_format": "Este arquivo não é BibTeX, RIS nem CSL-JSON.",
+  "import_over_limit": "O arquivo tem {{count}} referências; uma importação aceita até {{max}}. Divida em partes.",
+  "import_unreadable": "O arquivo está com defeito e não foi importado: {{detail}}",
+  "export_unknown_format": "Formato de exportação desconhecido: {{format}}",
+  "export_no_folder": "Não achei a pasta Downloads deste computador. Use \"Copiar\".",
+  "export_save_failed": "Não deu para salvar o arquivo: {{detail}}"
 }

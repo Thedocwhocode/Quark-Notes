@@ -1,0 +1,129 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, waitFor } from "@testing-library/react";
+import { screen } from "shadow-dom-testing-library";
+import { ApiContext } from "../lib/context";
+import type { Api } from "../lib/api";
+import type { Folder, ImportReport, NoteSummary } from "../lib/types";
+import { t } from "../i18n";
+import { MAX_IMPORT_BYTES, ReferencesDialog, exportName } from "./ReferencesDialog";
+
+const folder: Folder = { id: "f1", parent_id: null, name: "Artigos", sort: 0 };
+
+const note = (id: string): NoteSummary => ({
+  id,
+  folder_id: "f1",
+  kind: "doc",
+  title: id,
+  excerpt: "",
+  pinned: false,
+  created_at: 0,
+  updated_at: 0,
+  trashed: false,
+});
+
+function show(mode: "import" | "export", extra: Partial<Api>) {
+  const onImported = vi.fn();
+  const api = extra as unknown as Api;
+  const view = render(
+    <ApiContext.Provider value={api}>
+      <ReferencesDialog mode={mode} folder={folder} onClose={() => {}} onImported={onImported} />
+    </ApiContext.Provider>,
+  );
+  return { onImported, view };
+}
+
+function pick(content: string | Uint8Array, size?: number) {
+  const input = screen.getByTestId("arquivo-de-referencias") as HTMLInputElement;
+  const file = new File([content as BlobPart], "biblioteca.bib", { type: "text/plain" });
+  if (size !== undefined) Object.defineProperty(file, "size", { value: size });
+  fireEvent.change(input, { target: { files: [file] } });
+}
+
+afterEach(() => vi.restoreAllMocks());
+
+describe("references dialog", () => {
+  it("imports the chosen file into the folder and says what was left out", async () => {
+    const report: ImportReport = { format: "bibtex", added: [note("a"), note("b")], duplicates: 1 };
+    const importReferences = vi.fn().mockResolvedValue(report);
+    const { onImported } = show("import", { importReferences });
+    pick("@article{a, title={A}}");
+    await waitFor(() => expect(onImported).toHaveBeenCalledWith(report));
+    expect(importReferences).toHaveBeenCalledWith("f1", "@article{a, title={A}}");
+    expect(await screen.findByShadowText(/2 referências importadas\./)).toBeTruthy();
+    expect(screen.getByShadowText(/1 já estava no cofre/)).toBeTruthy();
+  });
+
+  it("does not refresh the list when nothing was new, and shows why", async () => {
+    const importReferences = vi
+      .fn()
+      .mockResolvedValue({ format: "ris", added: [], duplicates: 3 } satisfies ImportReport);
+    const { onImported } = show("import", { importReferences });
+    pick("TY  - JOUR\nER  - \n");
+    expect(await screen.findByShadowText(/Nada novo/)).toBeTruthy();
+    expect(onImported).not.toHaveBeenCalled();
+  });
+
+  it("shows the reason a file was refused", async () => {
+    const importReferences = vi.fn().mockRejectedValue({ code: "import_unknown_format" });
+    show("import", { importReferences });
+    pick("texto qualquer");
+    expect(await screen.findByShadowText(t("errors:import_unknown_format"))).toBeTruthy();
+  });
+
+  it("refuses a file over the limit without reading it", async () => {
+    const importReferences = vi.fn();
+    show("import", { importReferences });
+    pick("@article{a, title={A}}", MAX_IMPORT_BYTES + 1);
+    expect(await screen.findByShadowText(t("errors:import_too_large", { megabytes: 20 }))).toBeTruthy();
+    expect(importReferences).not.toHaveBeenCalled();
+  });
+
+  it("refuses a file that is not UTF-8 instead of garbling its accents", async () => {
+    const importReferences = vi.fn();
+    show("import", { importReferences });
+    // "@article{a, title={Coração}}" saved in Windows-1252: ç = 0xE7, ã = 0xE3.
+    const latin1 = new Uint8Array([
+      ...new TextEncoder().encode("@article{a, title={Cora"),
+      0xe7,
+      0xe3,
+      ...new TextEncoder().encode("o}}"),
+    ]);
+    pick(latin1);
+    expect(await screen.findByShadowText(t("references:not_utf8"))).toBeTruthy();
+    expect(importReferences).not.toHaveBeenCalled();
+  });
+
+  it("reads accents in a UTF-8 file as they are", async () => {
+    const importReferences = vi.fn().mockResolvedValue({ format: "bibtex", added: [], duplicates: 0 });
+    show("import", { importReferences });
+    pick(new TextEncoder().encode("@article{a, title={Coração}}"));
+    await waitFor(() => expect(importReferences).toHaveBeenCalledWith("f1", "@article{a, title={Coração}}"));
+  });
+
+  it("exports in the chosen format and copies it", async () => {
+    const exportReferences = vi.fn().mockResolvedValue("TY  - JOUR\r\nER  - \r\n");
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    show("export", { exportReferences });
+    fireEvent.click(screen.getByShadowRole("button", { name: "RIS" }));
+    fireEvent.click(screen.getByShadowText(t("references:copy")));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith("TY  - JOUR\r\nER  - \r\n"));
+    expect(exportReferences).toHaveBeenCalledWith("f1", "ris");
+    expect(await screen.findByShadowText(t("references:copied"))).toBeTruthy();
+  });
+
+  it("saves the export to Downloads and says where", async () => {
+    const saveReferences = vi.fn().mockResolvedValue("/home/ana/Downloads/Artigos (2).json");
+    show("export", { saveReferences });
+    fireEvent.click(screen.getByShadowRole("button", { name: "CSL-JSON" }));
+    fireEvent.click(screen.getByShadowText(t("references:save")));
+    await waitFor(() => expect(saveReferences).toHaveBeenCalledWith("f1", "csl-json", "Artigos.json"));
+    expect(await screen.findByShadowText(/Artigos \(2\)\.json/)).toBeTruthy();
+  });
+
+  it("names the saved file after the folder", () => {
+    expect(exportName("Artigos", "bibtex")).toBe("Artigos.bib");
+    expect(exportName("Cardio/IC: 2024?", "ris")).toBe("CardioIC 2024.ris");
+    expect(exportName(" .. ", "csl-json")).toBe("referencias.json");
+  });
+});

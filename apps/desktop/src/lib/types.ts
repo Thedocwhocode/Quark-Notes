@@ -23,6 +23,18 @@ export interface NoteSummary {
   trashed: boolean;
 }
 
+export type ReferenceFormat = "bibtex" | "ris" | "csl-json";
+
+/** What an import of references did. */
+export interface ImportReport {
+  /** The format the file was read as. */
+  format: ReferenceFormat;
+  /** One new note per reference, in the file's order. */
+  added: NoteSummary[];
+  /** References the vault or the file already had. */
+  duplicates: number;
+}
+
 export interface NoteContent {
   note: NoteSummary;
   body: string;

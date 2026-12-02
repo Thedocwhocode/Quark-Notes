@@ -1,0 +1,23 @@
+{
+  "import_title": "Import references",
+  "export_title": "Export references",
+  "import_body": "Choose a file exported from Zotero, Mendeley or EndNote (BibTeX, RIS or CSL-JSON). Each reference becomes a note in \"{{folder}}\", with its record kept; anything already in the vault is left out.",
+  "export_body": "The references in \"{{folder}}\" in the format you choose. Notes that did not come from an import are left out.",
+  "choose_file": "Choose file",
+  "importing": "Importing…",
+  "exporting": "Exporting…",
+  "imported_one": "{{count}} reference imported.",
+  "imported_other": "{{count}} references imported.",
+  "nothing_new": "Nothing new: every reference in the file was already in the vault.",
+  "duplicates_one": "{{count}} was already in the vault and was left out.",
+  "duplicates_other": "{{count}} were already in the vault and were left out.",
+  "format": "Format",
+  "copy": "Copy",
+  "save": "Save to Downloads",
+  "copied": "Copied. Paste it into Zotero or a file.",
+  "copy_failed": "Could not copy. Use \"Save to Downloads\".",
+  "close": "Close",
+  "cancel": "Cancel",
+  "saved": "Saved to {{path}}.",
+  "not_utf8": "The file is not in UTF-8. Export it again with the UTF-8 (Unicode) encoding."
+}

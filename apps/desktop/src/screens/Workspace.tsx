@@ -24,6 +24,7 @@ import type {
 import { Sidebar, type Place } from "../components/Sidebar";
 import { NoteList } from "../components/NoteList";
 import { NameDialog, ConfirmDialog } from "../components/NameDialog";
+import { ReferencesDialog } from "../components/ReferencesDialog";
 import { DocEditor } from "../editor/DocEditor";
 import { SyncDialog } from "../components/SyncDialog";
 import { ShareDialog } from "../components/ShareDialog";
@@ -68,6 +69,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
   // Whether the person picked another note or place since work began.
   const stamp = useStamp(selected, place);
   const [dialog, setDialog] = useState<Dialog>(null);
+  const [references, setReferences] = useState<{ mode: "import" | "export"; folder: Folder } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [sync, setSync] = useState<SyncInfo | null>(null);
   const [syncOpen, setSyncOpen] = useState(false);
@@ -345,6 +347,8 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         onDeleteFolder={(folder) =>
           setDialog({ kind: "delete-folder", folder })
         }
+        onImportReferences={(folder) => setReferences({ mode: "import", folder })}
+        onExportReferences={(folder) => setReferences({ mode: "export", folder })}
         onLock={lock}
         onChangePassword={() => setPasswordOpen(true)}
         onSemantic={() => setSemanticOpen(true)}
@@ -473,6 +477,12 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
           }
           setDialog(null);
         }}
+      />
+      <ReferencesDialog
+        mode={references?.mode ?? "import"}
+        folder={references?.folder ?? null}
+        onClose={() => setReferences(null)}
+        onImported={() => void loadNotes()}
       />
       <SyncDialog
         open={syncOpen}

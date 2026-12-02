@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use qn_core::{
-    CoreError, KdfParams, NoteContent, NoteKind, NoteSummary, TextEdit, WeakPassword, Workspace,
+    CoreError, ImportError, ImportReport, KdfParams, MAX_IMPORT_BYTES, MAX_IMPORT_REFS,
+    NoteContent, NoteKind, NoteSummary, TextEdit, WeakPassword, Workspace,
 };
 use qn_engine_client::{
     EngineClient, EngineError, FunctionInfo, RenderRequest, Rendered, byte_to_utf16,
@@ -73,7 +74,21 @@ pub fn user_error(e: CoreError) -> Msg {
         CoreError::NotFound(what) => Msg::new("not_found").with("detail", what),
         CoreError::Invalid(why) => Msg::new("invalid_input").with("detail", why),
         CoreError::ReadOnly(_) => Msg::new("read_only"),
+        CoreError::Import(e) => import_error(e),
         other => Msg::internal(other),
+    }
+}
+
+fn import_error(e: ImportError) -> Msg {
+    match e {
+        ImportError::TooLarge => Msg::new("import_too_large")
+            .number("megabytes", (MAX_IMPORT_BYTES / (1024 * 1024)) as u64),
+        ImportError::UnknownFormat => Msg::new("import_unknown_format"),
+        ImportError::TooMany(n) => Msg::new("import_over_limit")
+            .number("count", n as u64)
+            .number("max", MAX_IMPORT_REFS as u64),
+        ImportError::Unreadable(why) => Msg::new("import_unreadable").with("detail", why),
+        ImportError::UnknownExportFormat(f) => Msg::new("export_unknown_format").with("format", f),
     }
 }
 
@@ -319,6 +334,18 @@ impl Backend {
         self.change(|ws| ws.set_note_text(id, text))
     }
 
+    pub fn import_references(
+        &self,
+        folder_id: Option<&str>,
+        text: &str,
+    ) -> CmdResult<ImportReport> {
+        self.change(|ws| ws.import_references(folder_id, text))
+    }
+
+    pub fn export_references(&self, folder: Option<&str>, format: &str) -> CmdResult<String> {
+        self.with(|ws| ws.export_references(folder, format))
+    }
+
     pub fn move_note(&self, id: &str, folder_id: Option<&str>) -> CmdResult<NoteSummary> {
         self.change(|ws| ws.rename_note_folder(id, folder_id))
     }
@@ -393,6 +420,93 @@ impl Backend {
     }
 }
 
+/// Writes `text` to a new file in `dir`. The name is the window's, cut to
+/// a bare file name (no folder, no character a system refuses, not a name
+/// Windows keeps for a device, not longer than any system takes); a name
+/// already taken gets " (2)", " (3)" and so on, so nothing is overwritten.
+/// A write that fails leaves no half-written file behind.
+pub fn save_export(dir: &Path, name: &str, text: &str) -> CmdResult<PathBuf> {
+    use std::io::Write;
+    save_export_with(dir, name, |f| f.write_all(text.as_bytes()))
+}
+
+/// Longest stem kept, in bytes: well under the 255 that file systems take,
+/// leaving room for " (999)" and the extension.
+const MAX_STEM: usize = 150;
+
+fn save_export_with(
+    dir: &Path,
+    name: &str,
+    write: impl Fn(&mut std::fs::File) -> std::io::Result<()>,
+) -> CmdResult<PathBuf> {
+    let clean: String = name
+        .chars()
+        .filter(|c| {
+            !matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') && !c.is_control()
+        })
+        .collect();
+    let clean = clean
+        .trim()
+        .trim_end_matches(['.', ' '])
+        .trim_start_matches('.');
+    let clean = if clean.is_empty() {
+        "referencias.txt"
+    } else {
+        clean
+    };
+    let (stem, ext) = match clean.rsplit_once('.') {
+        Some((s, e)) if !s.is_empty() && e.len() <= 16 => (s, format!(".{e}")),
+        _ => (clean, String::new()),
+    };
+    let mut cut = stem.len().min(MAX_STEM);
+    while !stem.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    let stem = stem[..cut].trim_end_matches(['.', ' ']);
+    let stem = if stem.is_empty() { "referencias" } else { stem };
+    let stem = if windows_device(stem) {
+        format!("_{stem}")
+    } else {
+        stem.to_string()
+    };
+    for n in 1..=999u32 {
+        let file = if n == 1 {
+            format!("{stem}{ext}")
+        } else {
+            format!("{stem} ({n}){ext}")
+        };
+        let path = dir.join(file);
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(mut f) => {
+                if let Err(e) = write(&mut f) {
+                    drop(f);
+                    let _ = std::fs::remove_file(&path);
+                    return Err(Msg::new("export_save_failed").with("detail", e));
+                }
+                return Ok(path);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(Msg::new("export_save_failed").with("detail", e)),
+        }
+    }
+    Err(Msg::new("export_save_failed").with("detail", "too many files with this name"))
+}
+
+/// Whether Windows takes the name for a device (CON, NUL, COM1 and so on),
+/// whatever follows its first dot and in any case.
+fn windows_device(stem: &str) -> bool {
+    let base = stem.split('.').next().unwrap_or("").trim_end_matches(' ');
+    let upper = base.to_ascii_uppercase();
+    matches!(upper.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || ((upper.starts_with("COM") || upper.starts_with("LPT"))
+            && upper.len() == 4
+            && matches!(upper.as_bytes()[3], b'1'..=b'9'))
+}
+
 /// Where the engine executable is. A release build only runs the sidecar
 /// that the bundle installs next to the app. A debug build may also take
 /// `QD_ENGINE_BIN` or the development build in the repository.
@@ -426,4 +540,66 @@ pub fn engine_path() -> PathBuf {
     // falling back to a path or variable that someone else could set.
     // An empty path (not a bare name, which the system would look up in PATH).
     beside_app.unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{save_export, save_export_with};
+
+    #[test]
+    fn an_export_never_overwrites_and_stays_in_its_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = save_export(dir.path(), "Artigos.bib", "um").unwrap();
+        let b = save_export(dir.path(), "Artigos.bib", "dois").unwrap();
+        assert_eq!(a.file_name().unwrap(), "Artigos.bib");
+        assert_eq!(b.file_name().unwrap(), "Artigos (2).bib");
+        assert_eq!(std::fs::read_to_string(&a).unwrap(), "um");
+        assert_eq!(std::fs::read_to_string(&b).unwrap(), "dois");
+        let c = save_export(dir.path(), "../../fora/..bib", "três").unwrap();
+        assert_eq!(c.parent().unwrap(), dir.path());
+        let d = save_export(dir.path(), " .. ", "quatro").unwrap();
+        assert_eq!(d.file_name().unwrap(), "referencias.txt");
+    }
+
+    #[test]
+    fn a_name_windows_keeps_for_a_device_gets_a_prefix() {
+        let dir = tempfile::tempdir().unwrap();
+        for (asked, got) in [
+            ("CON.bib", "_CON.bib"),
+            ("nul.ris", "_nul.ris"),
+            ("Com1.json", "_Com1.json"),
+            ("lpt9", "_lpt9"),
+            ("aux.tar.bib", "_aux.tar.bib"),
+            ("Console.bib", "Console.bib"),
+            ("COM0.bib", "COM0.bib"),
+        ] {
+            let p = save_export(dir.path(), asked, "x").unwrap();
+            assert_eq!(p.file_name().unwrap(), got, "{asked}");
+        }
+    }
+
+    #[test]
+    fn a_very_long_name_is_cut_and_still_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let long = format!("{}.bib", "ção".repeat(120));
+        let a = save_export(dir.path(), &long, "um").unwrap();
+        let b = save_export(dir.path(), &long, "dois").unwrap();
+        let name = a.file_name().unwrap().to_str().unwrap().to_string();
+        assert!(name.len() <= 160, "{}", name.len());
+        assert!(name.ends_with(".bib") && name.starts_with("ção"));
+        assert!(b.to_str().unwrap().ends_with(" (2).bib"));
+        assert_eq!(std::fs::read_to_string(&b).unwrap(), "dois");
+    }
+
+    #[test]
+    fn a_write_that_fails_leaves_no_file() {
+        use std::io::Write;
+        let dir = tempfile::tempdir().unwrap();
+        let r = save_export_with(dir.path(), "Artigos.bib", |f| {
+            f.write_all(b"metade")?;
+            Err(std::io::Error::other("disco cheio"))
+        });
+        assert!(r.is_err());
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
 }

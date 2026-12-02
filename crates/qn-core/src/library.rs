@@ -1,0 +1,576 @@
+//! The Scientific tab's references: importing a library exported from
+//! Zotero, Mendeley or EndNote, and exporting it back.
+//!
+//! Each reference is a text note, so it is encrypted, searched and synced
+//! like any other. Its record, in CSL-JSON, sits in the note's element map
+//! under [`CSL_ELEMENT`], apart from the text: the person can write in the
+//! note freely, and the record stays what export reads. A version that
+//! does not know the record shows the note as plain text.
+
+use qn_cite::{Format, Reference};
+use qn_store::NoteKind;
+use serde::Serialize;
+
+use crate::{NoteSummary, Result, Workspace};
+
+/// Where a note keeps its reference record.
+pub const CSL_ELEMENT: &str = "csl";
+/// The largest file an import reads.
+pub const MAX_IMPORT_BYTES: usize = 20 * 1024 * 1024;
+/// The most references one import adds, so a huge file cannot freeze the
+/// app making notes.
+pub const MAX_IMPORT_REFS: usize = 2000;
+
+/// Why a reference file was refused, before any note was made.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum ImportError {
+    #[error("the file is larger than {} MB", MAX_IMPORT_BYTES / (1024 * 1024))]
+    TooLarge,
+    #[error("not BibTeX, RIS or CSL-JSON")]
+    UnknownFormat,
+    #[error("the file has {0} references; one import takes up to {MAX_IMPORT_REFS}")]
+    TooMany(usize),
+    /// The format was recognized but the file is broken; the reason says
+    /// where, in English.
+    #[error("{0}")]
+    Unreadable(String),
+    #[error("unknown export format {0:?}")]
+    UnknownExportFormat(String),
+}
+
+/// What an import did.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ImportReport {
+    /// "bibtex", "ris" or "csl-json".
+    pub format: &'static str,
+    /// The notes made, one per new reference, in the file's order.
+    pub added: Vec<NoteSummary>,
+    /// References left out because the vault, or the file itself, already
+    /// had them (same DOI, or same title, year and first author).
+    pub duplicates: usize,
+}
+
+impl Workspace {
+    /// Reads a BibTeX, RIS or CSL-JSON file (the format is told from the
+    /// text) and makes one note per reference in `folder_id`. References
+    /// the vault already has are skipped, and every new one gets a
+    /// citation key no other reference in the vault has.
+    pub fn import_references(
+        &mut self,
+        folder_id: Option<&str>,
+        text: &str,
+    ) -> Result<ImportReport> {
+        if text.len() > MAX_IMPORT_BYTES {
+            return Err(ImportError::TooLarge.into());
+        }
+        if let Some(f) = folder_id {
+            self.require_folder(f)?;
+        }
+        let format = qn_cite::detect(text).ok_or(ImportError::UnknownFormat)?;
+        let parsed = qn_cite::read(text).map_err(|e| ImportError::Unreadable(e.to_string()))?;
+        if parsed.len() > MAX_IMPORT_REFS {
+            return Err(ImportError::TooMany(parsed.len()).into());
+        }
+
+        let existing: Vec<Reference> = self.references(None)?.into_iter().map(|(_, r)| r).collect();
+        let known: std::collections::HashSet<String> =
+            existing.iter().filter_map(Reference::fingerprint).collect();
+        let total = parsed.len();
+        let (fresh, _) = qn_cite::dedupe(parsed);
+        let mut fresh: Vec<Reference> = fresh
+            .into_iter()
+            .filter(|r| r.fingerprint().is_none_or(|f| !known.contains(&f)))
+            .collect();
+        let duplicates = total - fresh.len();
+
+        // The vault's keys go first, so a new key never takes one of them;
+        // the trash's too, so restoring a note cannot bring back a key a
+        // new reference has since been given.
+        let mut all: Vec<Reference> = existing
+            .iter()
+            .map(|r| r.id.clone())
+            .chain(self.trashed_reference_keys()?)
+            .map(|id| Reference {
+                id,
+                ..Default::default()
+            })
+            .collect();
+        let taken = all.len();
+        all.append(&mut fresh);
+        qn_cite::assign_keys(&mut all);
+        let fresh = all.split_off(taken);
+
+        let added = all_or_none(
+            self,
+            &fresh,
+            |ws, r| ws.make_reference_note(folder_id, r),
+            |ws, note| {
+                let _ = ws.trash_note(&note.id);
+            },
+        )?;
+        Ok(ImportReport {
+            format: format.name(),
+            added,
+            duplicates,
+        })
+    }
+
+    /// Writes the references in `folder` (or in the whole vault, for
+    /// `None`) in the format asked for, in the order the notes were made.
+    pub fn export_references(&mut self, folder: Option<&str>, format: &str) -> Result<String> {
+        let format =
+            Format::parse(format).ok_or_else(|| ImportError::UnknownExportFormat(format.into()))?;
+        if let Some(f) = folder.filter(|f| !f.is_empty()) {
+            self.require_folder(f)?;
+        }
+        let refs: Vec<Reference> = self
+            .references(folder)?
+            .into_iter()
+            .map(|(_, r)| r)
+            .collect();
+        Ok(qn_cite::write(&refs, format))
+    }
+
+    /// The notes that hold a reference record, with the record, in
+    /// `folder` (`Some("")` for the notes outside any folder) or in the
+    /// whole vault, oldest first. Notes in the trash are left out.
+    pub fn references(&mut self, folder: Option<&str>) -> Result<Vec<(String, Reference)>> {
+        // In the order they were made (the file's order, for an import),
+        // not the list's newest-first order.
+        let mut rows: Vec<_> = self
+            .store
+            .notes(folder)?
+            .into_iter()
+            .filter(|n| n.kind == NoteKind::Doc)
+            .collect();
+        rows.sort_by(|a, b| (a.created_at, &a.id).cmp(&(b.created_at, &b.id)));
+        let ids: Vec<String> = rows.into_iter().map(|n| n.id).collect();
+        let mut out = Vec::new();
+        for id in ids {
+            if let Some(r) = self.reference(&id)? {
+                out.push((id, r));
+            }
+        }
+        Ok(out)
+    }
+
+    /// The note's reference record, if it has one. A record that no longer
+    /// reads as CSL-JSON is treated as none, so one damaged note does not
+    /// stop an export.
+    pub fn reference(&mut self, id: &str) -> Result<Option<Reference>> {
+        let json = self.peek_doc(id, |d| {
+            d.canvas_elements()
+                .into_iter()
+                .find_map(|(k, v)| (k == CSL_ELEMENT).then_some(v))
+        })?;
+        Ok(json
+            .and_then(|j| qn_cite::from_csl_json(&j).ok())
+            .and_then(|mut v| (v.len() == 1).then(|| v.remove(0))))
+    }
+
+    /// The citation keys of the references in the trash.
+    fn trashed_reference_keys(&mut self) -> Result<Vec<String>> {
+        let ids: Vec<String> = self
+            .store
+            .trashed()?
+            .into_iter()
+            .filter(|n| n.kind == NoteKind::Doc)
+            .map(|n| n.id)
+            .collect();
+        let mut keys = Vec::new();
+        for id in ids {
+            if let Some(r) = self.reference(&id)? {
+                keys.push(r.id);
+            }
+        }
+        Ok(keys)
+    }
+
+    fn make_reference_note(
+        &mut self,
+        folder_id: Option<&str>,
+        r: &Reference,
+    ) -> Result<NoteSummary> {
+        let note = self.create_note(folder_id, NoteKind::Doc)?;
+        let made = self
+            .doc(&note.id)
+            .and_then(|d| d.canvas_put(CSL_ELEMENT, &qn_cite::to_csl_item(r)))
+            .and_then(|update| self.store_change(&note.id, update))
+            .and_then(|_| self.set_note_text(&note.id, &reference_text(r)));
+        if made.is_err() {
+            // A note without its record would look imported and export as
+            // nothing; it goes to the trash, where it can still be seen.
+            let _ = self.trash_note(&note.id);
+        }
+        made
+    }
+}
+
+/// Makes one note per item; when one fails, the notes already made go to
+/// the trash and the error is returned, so an import adds all its notes
+/// or none (and the person never has notes the window was not told of).
+fn all_or_none<T, N>(
+    ws: &mut Workspace,
+    items: &[T],
+    mut make: impl FnMut(&mut Workspace, &T) -> Result<N>,
+    mut undo: impl FnMut(&mut Workspace, &N),
+) -> Result<Vec<N>> {
+    let mut made = Vec::with_capacity(items.len());
+    for item in items {
+        match make(ws, item) {
+            Ok(n) => made.push(n),
+            Err(e) => {
+                for n in made.iter().rev() {
+                    undo(ws, n);
+                }
+                return Err(e);
+            }
+        }
+    }
+    Ok(made)
+}
+
+/// The note's text: the title as a heading, then authors, where and when
+/// it was published, the DOI and the abstract. Plain text the person can
+/// edit; the record is kept apart.
+pub(crate) fn reference_text(r: &Reference) -> String {
+    let mut out = String::new();
+    let title = if r.title.trim().is_empty() {
+        r.id.as_str()
+    } else {
+        r.title.as_str()
+    };
+    out.push_str("# ");
+    out.push_str(&escape(&one_line(title)));
+    out.push('\n');
+    let authors: Vec<String> = r.authors.iter().map(|n| one_line(&n.display())).collect();
+    let mut line = Vec::new();
+    if !authors.is_empty() {
+        line.push(escape_line(&authors.join("; ")));
+    }
+    let mut source = String::new();
+    if !r.container.is_empty() {
+        source.push('*');
+        source.push_str(&escape(&one_line(&r.container)));
+        source.push('*');
+    }
+    if let Some(d) = r.issued {
+        if !source.is_empty() {
+            source.push_str(", ");
+        }
+        source.push_str(&d.year.to_string());
+    }
+    if !source.is_empty() {
+        line.push(source);
+    }
+    if !line.is_empty() {
+        out.push('\n');
+        out.push_str(&line.join(" · "));
+        out.push('\n');
+    }
+    if !r.doi.is_empty() {
+        out.push_str("\nDOI: ");
+        out.push_str(&escape(&one_line(&r.doi)));
+        out.push('\n');
+    }
+    for para in r
+        .abstract_
+        .split("\n\n")
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+    {
+        out.push('\n');
+        out.push_str(&escape_line(&one_line(para)));
+        out.push('\n');
+    }
+    out
+}
+
+/// A field on one line: a line break inside a title or a name (CSL-JSON
+/// keeps them) would otherwise start a heading, a list or a block function
+/// in the note.
+fn one_line(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Text from a reference file, made safe to put on one line of a note:
+/// characters that would start formatting, a link, math or a Quarkdown
+/// function are escaped, so a title like "Converting .pdf files with .NET"
+/// or "$5 tests" reads as written. A "." is escaped where the engine would
+/// read it as a call (after a space, an opening bracket or a quote); the
+/// marks that only matter at the start of a line, only there, including
+/// the "." or ")" after a leading number ("1. Background" is not a list).
+fn escape(s: &str) -> String {
+    escape_at(s, false)
+}
+
+/// `escape` for text that starts a line of the note, where a leading
+/// number followed by "." or ")" would start a numbered list.
+fn escape_line(s: &str) -> String {
+    escape_at(s, true)
+}
+
+fn escape_at(s: &str, starts_line: bool) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut prev: Option<char> = None;
+    let mut leading_digits = starts_line;
+    for c in s.chars() {
+        let at_start = prev.is_none();
+        let after_number = leading_digits && prev.is_some();
+        leading_digits = leading_digits && c.is_ascii_digit();
+        let boundary = prev
+            .is_none_or(|p| p.is_whitespace() || matches!(p, '(' | '[' | '"' | '\'' | '{' | '“'));
+        let special = matches!(
+            c,
+            '\\' | '*' | '_' | '`' | '[' | ']' | '<' | '>' | '$' | '|' | '~'
+        ) || (boundary && c == '.')
+            || (at_start && matches!(c, '#' | '-' | '+' | '='))
+            || (after_number && matches!(c, '.' | ')'));
+        if special {
+            out.push('\\');
+        }
+        out.push(c);
+        prev = Some(c);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::KdfParams;
+
+    fn ws() -> (tempfile::TempDir, Workspace) {
+        let dir = tempfile::tempdir().unwrap();
+        let (ws, _) = Workspace::create(
+            dir.path(),
+            "senha-de-teste-longa",
+            KdfParams::insecure_fast(),
+        )
+        .unwrap();
+        (dir, ws)
+    }
+
+    const BIB: &str = "@article{silva2021,\n  author = {Silva, Ana and Costa, Bruno},\n  \
+        title = {Sono e exerc{\\'\\i}cio},\n  journal = {Revista},\n  year = {2021},\n  \
+        doi = {10.5555/abc},\n  abstract = {Primeiro parágrafo.\n\nSegundo.}\n}\n\
+        @book{lima2019, author = {Lima, Pedro}, title = {Manual}, year = {2019}}\n";
+
+    #[test]
+    fn an_import_makes_one_note_per_reference_with_its_record() {
+        let (_d, mut ws) = ws();
+        let folder = ws.create_folder("Artigos", None).unwrap();
+        let report = ws.import_references(Some(&folder.id), BIB).unwrap();
+        assert_eq!(report.format, "bibtex");
+        assert_eq!(report.duplicates, 0);
+        let titles: Vec<_> = report.added.iter().map(|n| n.title.as_str()).collect();
+        assert_eq!(titles, ["Sono e exercício", "Manual"]);
+        let note = ws.read_note(&report.added[0].id).unwrap();
+        assert_eq!(
+            note.body,
+            "# Sono e exercício\n\nAna Silva; Bruno Costa · *Revista*, 2021\n\n\
+             DOI: 10.5555/abc\n\nPrimeiro parágrafo.\n\nSegundo.\n"
+        );
+        let refs = ws.references(Some(&folder.id)).unwrap();
+        assert_eq!(refs.len(), 2);
+        assert_eq!(refs[0].1.id, "silva2021");
+        assert_eq!(refs[0].1.doi, "10.5555/abc");
+        // Editing the text leaves the record alone.
+        ws.set_note_text(&report.added[0].id, "# Outro título")
+            .unwrap();
+        assert_eq!(
+            ws.reference(&report.added[0].id).unwrap().unwrap().title,
+            "Sono e exercício"
+        );
+    }
+
+    #[test]
+    fn importing_again_skips_what_the_vault_has_and_keeps_keys_unique() {
+        let (_d, mut ws) = ws();
+        ws.import_references(None, BIB).unwrap();
+        let again = "TY  - JOUR\nTI  - Sono e exercício\nAU  - Silva, Ana\nPY  - 2021\nDO  - 10.5555/ABC\nER  - \n\
+                     TY  - JOUR\nTI  - Outro estudo\nAU  - Silva, Ana\nPY  - 2021\nID  - silva2021\nER  - \n";
+        let report = ws.import_references(None, again).unwrap();
+        assert_eq!(report.format, "ris");
+        assert_eq!(report.duplicates, 1, "same DOI, written another way");
+        assert_eq!(report.added.len(), 1);
+        let keys: Vec<String> = ws
+            .references(None)
+            .unwrap()
+            .into_iter()
+            .map(|(_, r)| r.id)
+            .collect();
+        let unique: std::collections::HashSet<_> = keys.iter().collect();
+        assert_eq!(unique.len(), keys.len(), "{keys:?}");
+        assert!(keys.contains(&"silva2021".to_string()));
+    }
+
+    #[test]
+    fn export_writes_the_folder_in_each_format_and_skips_plain_notes() {
+        let (_d, mut ws) = ws();
+        let folder = ws.create_folder("Artigos", None).unwrap();
+        ws.import_references(Some(&folder.id), BIB).unwrap();
+        let plain = ws.create_note(Some(&folder.id), NoteKind::Doc).unwrap();
+        ws.set_note_text(&plain.id, "# Minhas ideias").unwrap();
+        ws.import_references(None, "@misc{fora, title={Fora da pasta}}")
+            .unwrap();
+        for format in ["bibtex", "ris", "csl-json"] {
+            let out = ws.export_references(Some(&folder.id), format).unwrap();
+            let back = qn_cite::read(&out).unwrap();
+            let titles: Vec<_> = back.iter().map(|r| r.title.as_str()).collect();
+            assert_eq!(titles.len(), 2, "{format}: {out}");
+            assert!(titles.contains(&"Sono e exercício"), "{format}: {out}");
+            assert!(!titles.contains(&"Fora da pasta"));
+        }
+        assert_eq!(
+            ws.export_references(None, "ris")
+                .unwrap()
+                .matches("TY  -")
+                .count(),
+            3
+        );
+        assert!(ws.export_references(None, "docx").is_err());
+    }
+
+    #[test]
+    fn bad_files_are_refused_before_anything_is_made() {
+        let (_d, mut ws) = ws();
+        assert!(matches!(
+            ws.import_references(None, "só texto"),
+            Err(crate::CoreError::Import(ImportError::UnknownFormat))
+        ));
+        assert!(
+            ws.import_references(None, "@article{a, title={sem fim}")
+                .is_err()
+        );
+        assert!(
+            ws.import_references(Some("pasta-que-nao-existe"), BIB)
+                .is_err()
+        );
+        let big = format!(
+            "[{}]",
+            vec!["{\"title\":\"x\"}"; MAX_IMPORT_REFS + 1].join(",")
+        );
+        assert!(matches!(
+            ws.import_references(None, &big),
+            Err(crate::CoreError::Import(ImportError::TooMany(n))) if n == MAX_IMPORT_REFS + 1
+        ));
+        assert!(ws.notes(None).unwrap().is_empty());
+    }
+
+    #[test]
+    fn text_from_a_file_cannot_start_formatting_or_a_function() {
+        let r = Reference {
+            title: ".pdf para *todos* [e] $5".into(),
+            container: "#Revista_A".into(),
+            ..Default::default()
+        };
+        let text = reference_text(&r);
+        assert!(
+            text.starts_with("# \\.pdf para \\*todos\\* \\[e\\] \\$5\n"),
+            "{text}"
+        );
+        assert!(text.contains("*\\#Revista\\_A*"), "{text}");
+        // The list shows the title as written, without the escapes.
+        let (_d, mut ws) = ws();
+        let report = ws
+            .import_references(None, "@misc{a, title = {.pdf para todos: p < 0,05}}")
+            .unwrap();
+        assert_eq!(report.added[0].title, ".pdf para todos: p < 0,05");
+    }
+
+    #[test]
+    fn a_line_break_in_a_field_cannot_start_a_block() {
+        let (_d, mut ws) = ws();
+        let csl = r#"[{"title":"Título real\n\n.box {Injetado}\n    corpo",
+            "author":[{"family":"Doe\n.box {X}","given":"Ana\n# Falso"}],
+            "container-title":"Revista\n- item",
+            "abstract":"1. Introdução\n\nGuardado em .csv e ~~riscado~~."}]"#;
+        let report = ws.import_references(None, csl).unwrap();
+        let body = ws.read_note(&report.added[0].id).unwrap().body;
+        assert_eq!(
+            body,
+            "# Título real \\.box {Injetado} corpo\n\n\
+             Ana # Falso Doe \\.box {X} · *Revista - item*\n\n\
+             1\\. Introdução\n\nGuardado em \\.csv e \\~\\~riscado\\~\\~.\n"
+        );
+    }
+
+    #[test]
+    fn a_dot_in_the_middle_of_a_title_is_not_a_call() {
+        let r = Reference {
+            title: "Converting .pdf files with .NET (.v2) e 3.5".into(),
+            doi: "10.5555/a.b".into(),
+            ..Default::default()
+        };
+        let text = reference_text(&r);
+        assert!(
+            text.starts_with("# Converting \\.pdf files with \\.NET (\\.v2) e 3.5\n"),
+            "{text}"
+        );
+        assert!(text.contains("DOI: 10.5555/a.b\n"), "{text}");
+    }
+
+    #[test]
+    fn a_new_key_does_not_take_the_key_of_a_reference_in_the_trash() {
+        let (_d, mut ws) = ws();
+        let first = ws
+            .import_references(None, "@article{silva2021, title={Um}, year={2021}}")
+            .unwrap();
+        ws.trash_note(&first.added[0].id).unwrap();
+        let second = ws
+            .import_references(None, "@article{silva2021, title={Outro}, year={2021}}")
+            .unwrap();
+        ws.restore_note(&first.added[0].id).unwrap();
+        let keys: Vec<String> = ws
+            .references(None)
+            .unwrap()
+            .into_iter()
+            .map(|(_, r)| r.id)
+            .collect();
+        assert_eq!(keys.len(), 2);
+        assert_ne!(keys[0], keys[1], "{keys:?}");
+        assert_eq!(
+            ws.reference(&second.added[0].id).unwrap().unwrap().title,
+            "Outro"
+        );
+    }
+
+    #[test]
+    fn an_import_that_fails_partway_leaves_no_notes_behind() {
+        let (_d, mut ws) = ws();
+        let mut undone = Vec::new();
+        let made = all_or_none(
+            &mut ws,
+            &[1, 2, 3, 4],
+            |_, &n| {
+                if n == 3 {
+                    Err(crate::CoreError::NotFound("nota".into()))
+                } else {
+                    Ok(n)
+                }
+            },
+            |_, &n| undone.push(n),
+        );
+        assert!(made.is_err());
+        assert_eq!(undone, [2, 1]);
+        let all = all_or_none(
+            &mut ws,
+            &[1, 2],
+            |_, &n| Ok(n * 10),
+            |_, _: &i32| panic!("nothing to undo"),
+        );
+        assert_eq!(all.unwrap(), [10, 20]);
+    }
+
+    #[test]
+    fn reading_every_reference_does_not_keep_the_notes_in_memory() {
+        let (_d, mut ws) = ws();
+        ws.import_references(None, BIB).unwrap();
+        ws.docs.clear();
+        assert_eq!(ws.references(None).unwrap().len(), 2);
+        assert!(ws.docs.is_empty());
+        ws.import_references(None, BIB).unwrap();
+        assert!(ws.docs.len() <= 2, "only the new notes, at most");
+    }
+}

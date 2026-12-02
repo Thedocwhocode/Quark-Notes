@@ -1,0 +1,23 @@
+{
+  "import_title": "Importar referências",
+  "export_title": "Exportar referências",
+  "import_body": "Escolha um arquivo exportado do Zotero, do Mendeley ou do EndNote (BibTeX, RIS ou CSL-JSON). Cada referência vira uma nota em \"{{folder}}\", com a ficha guardada; o que já está no cofre fica de fora.",
+  "export_body": "As referências de \"{{folder}}\" no formato escolhido. Notas que não vieram de uma importação ficam de fora.",
+  "choose_file": "Escolher arquivo",
+  "importing": "Importando…",
+  "exporting": "Exportando…",
+  "imported_one": "{{count}} referência importada.",
+  "imported_other": "{{count}} referências importadas.",
+  "nothing_new": "Nada novo: todas as referências do arquivo já estavam no cofre.",
+  "duplicates_one": "{{count}} já estava no cofre e ficou de fora.",
+  "duplicates_other": "{{count}} já estavam no cofre e ficaram de fora.",
+  "format": "Formato",
+  "copy": "Copiar",
+  "save": "Salvar em Downloads",
+  "copied": "Copiado. Cole no Zotero ou num arquivo.",
+  "copy_failed": "Não deu para copiar. Use \"Salvar em Downloads\".",
+  "close": "Fechar",
+  "cancel": "Cancelar",
+  "saved": "Salvo em {{path}}.",
+  "not_utf8": "O arquivo não está em UTF-8. Exporte de novo escolhendo a codificação UTF-8 (Unicode)."
+}

@@ -33,6 +33,8 @@ const KNOWN: &[&str] = &[
 
 /// Reads a CSL-JSON array (what Zotero exports) or a single item.
 pub fn from_csl_json(text: &str) -> Result<Vec<Reference>> {
+    // A byte order mark (Windows Notepad, some exporters) is not JSON.
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let value: Value = serde_json::from_str(text).map_err(|e| CiteError::Csl(e.to_string()))?;
     let items = match value {
         Value::Array(items) => items,
@@ -48,6 +50,11 @@ pub fn from_csl_json(text: &str) -> Result<Vec<Reference>> {
                 .ok_or_else(|| CiteError::Csl(format!("item {i} is not an object")))
         })
         .collect()
+}
+
+/// One reference as a compact CSL-JSON item: what a note keeps.
+pub fn to_csl_item(r: &Reference) -> String {
+    reference_to_item(r).to_string()
 }
 
 /// Writes the references as a pretty CSL-JSON array.

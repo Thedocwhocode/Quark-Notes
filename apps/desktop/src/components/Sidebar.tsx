@@ -35,6 +35,9 @@ export interface SidebarProps {
   onNewFolder: (parentId: string | null) => void;
   onRenameFolder: (f: Folder) => void;
   onDeleteFolder: (f: Folder) => void;
+  /** "Importar referências" and "Exportar referências" in a folder's menu. */
+  onImportReferences?: (f: Folder) => void;
+  onExportReferences?: (f: Folder) => void;
   onLock: () => void;
   onChangePassword?: () => void;
   onSemantic?: () => void;
@@ -54,7 +57,7 @@ function SyncIcon({ info }: { info: SyncInfo | null | undefined }) {
   return <Icon name="cloud_off" style={{ color: "var(--qn-warning, #a86a00)" }} />;
 }
 
-export function Sidebar({ folders, place, onPlace, onNewFolder, onRenameFolder, onDeleteFolder, onLock, onChangePassword, onSemantic, onAsk, onVoice, sync, inboxCount = 0, onSync, onInbox }: SidebarProps) {
+export function Sidebar({ folders, place, onPlace, onNewFolder, onRenameFolder, onDeleteFolder, onImportReferences, onExportReferences, onLock, onChangePassword, onSemantic, onAsk, onVoice, sync, inboxCount = 0, onSync, onInbox }: SidebarProps) {
   const { t, locale } = useT();
   const tree = useMemo(() => buildTree(folders, locale), [folders, locale]);
   const [open, setOpen] = useState<Set<string>>(new Set());
@@ -226,6 +229,26 @@ export function Sidebar({ folders, place, onPlace, onNewFolder, onRenameFolder, 
         >
           {t("sidebar:rename")}
         </MenuItem>
+        {onImportReferences && (
+          <MenuItem
+            onClick={() => {
+              if (menu) onImportReferences(menu.folder);
+              setMenu(null);
+            }}
+          >
+            {t("sidebar:import_references")}
+          </MenuItem>
+        )}
+        {onExportReferences && (
+          <MenuItem
+            onClick={() => {
+              if (menu) onExportReferences(menu.folder);
+              setMenu(null);
+            }}
+          >
+            {t("sidebar:export_references")}
+          </MenuItem>
+        )}
         <MenuItem
           onClick={() => {
             if (menu) onDeleteFolder(menu.folder);

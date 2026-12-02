@@ -424,7 +424,7 @@ impl Workspace {
         })
     }
 
-    fn require_folder(&self, id: &str) -> Result<Folder> {
+    pub(crate) fn require_folder(&self, id: &str) -> Result<Folder> {
         self.store
             .folders()?
             .into_iter()
@@ -759,6 +759,26 @@ impl Workspace {
             self.docs.insert(id.to_owned(), doc);
         }
         Ok(self.docs.get(id).expect("inserted above"))
+    }
+
+    /// Reads a note's document without keeping it in memory afterwards,
+    /// for a pass over many notes (an export, an import's duplicate check)
+    /// that would otherwise leave every one of them decrypted and cached.
+    /// A note already open is read from the cache.
+    pub(crate) fn peek_doc<R>(&mut self, id: &str, f: impl FnOnce(&NoteDoc) -> R) -> Result<R> {
+        if let Some(doc) = self.docs.get(id) {
+            return Ok(f(doc));
+        }
+        self.store.note(id)?;
+        let snapshot = self.store.snapshot(id)?;
+        let updates: Vec<Vec<u8>> = self
+            .store
+            .updates(id)?
+            .into_iter()
+            .map(|u| u.data)
+            .collect();
+        let doc = NoteDoc::load(self.peer, snapshot.as_deref(), &updates)?;
+        Ok(f(&doc))
     }
 
     pub(crate) fn after_change(
@@ -1315,12 +1335,7 @@ fn title_and_excerpt(body: &str) -> (String, String) {
     let mut lines = body.lines().map(str::trim).filter(|l| !l.is_empty());
     let title = lines
         .next()
-        .map(|l| {
-            l.trim_start_matches('#')
-                .trim_start_matches('!')
-                .trim()
-                .to_owned()
-        })
+        .map(|l| unescape(l.trim_start_matches('#').trim_start_matches('!').trim()))
         .unwrap_or_default();
     let title: String = title.chars().take(120).collect();
     let mut words = Vec::new();
@@ -1343,6 +1358,21 @@ fn title_and_excerpt(body: &str) -> (String, String) {
     }
     let excerpt: String = words.join(" ").chars().take(EXCERPT_CHARS).collect();
     (title, excerpt)
+}
+
+/// Text without Markdown's backslash escapes: "\\*todos\\*" reads "*todos*",
+/// as the note shows it. A backslash before anything else stays.
+fn unescape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\\' && chars.peek().is_some_and(char::is_ascii_punctuation) {
+            out.extend(chars.next());
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 /// `.box {Hipótese}`, `.var {x} {1}`: a call that opens a line.
@@ -1373,10 +1403,18 @@ fn plain_line(line: &str) -> String {
     if digits > 0 && l[digits..].starts_with(". ") {
         l = &l[digits + 2..];
     }
-    let cleaned: String = l
-        .chars()
-        .filter(|c| !matches!(c, '*' | '`' | '|'))
-        .collect();
+    // Emphasis marks go; an escaped one ("\\*") is a character and stays.
+    let mut cleaned = String::with_capacity(l.len());
+    let mut chars = l.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' if chars.peek().is_some_and(char::is_ascii_punctuation) => {
+                cleaned.extend(chars.next());
+            }
+            '*' | '`' | '|' => {}
+            c => cleaned.push(c),
+        }
+    }
     cleaned
         .split_whitespace()
         .map(|w| if is_block_call(w) { &w[1..] } else { w })
@@ -1411,6 +1449,15 @@ mod tests {
         assert_eq!(t, "Plano");
         assert_eq!(e, "primeiro segundo");
         assert_eq!(title_and_excerpt("").0, "");
+    }
+
+    #[test]
+    fn escaped_marks_read_as_the_note_shows_them() {
+        let (t, e) = title_and_excerpt(
+            "# \\.pdf para \\*todos\\* p \\< 0,05\n\ncusto \\$5 e **forte** C:\\Users",
+        );
+        assert_eq!(t, ".pdf para *todos* p < 0,05");
+        assert_eq!(e, "custo $5 e forte C:\\Users");
     }
 
     #[test]

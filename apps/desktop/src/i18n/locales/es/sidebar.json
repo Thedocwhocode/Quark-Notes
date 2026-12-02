@@ -18,5 +18,7 @@
   "trash": "Papelera",
   "new_subfolder": "Nueva subcarpeta",
   "rename": "Renombrar",
-  "delete_folder": "Eliminar carpeta"
+  "delete_folder": "Eliminar carpeta",
+  "import_references": "Importar referencias…",
+  "export_references": "Exportar referencias…"
 }
