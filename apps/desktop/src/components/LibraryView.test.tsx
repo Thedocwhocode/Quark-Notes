@@ -3,7 +3,7 @@ import { act, fireEvent, render, waitFor } from "@testing-library/react";
 import { screen } from "shadow-dom-testing-library";
 import { ApiContext } from "../lib/context";
 import type { Api } from "../lib/api";
-import type { Folder, LibraryRow, ReferenceView, StudyType } from "../lib/types";
+import type { Folder, LibraryRow, PdfHit, ReferenceView, StudyType } from "../lib/types";
 import { t } from "../i18n";
 import { LibraryView, authorsText, filterRows, fold, sortRows, type LibraryFilter } from "./LibraryView";
 
@@ -45,6 +45,7 @@ const ROWS: LibraryRow[] = [
   row("c", { title: "Biomarcadores na sepse", authors: ["Eva Nunes", "Fábio Rocha"], journal: "", year: null, study: null }, { pdfs: 2 }),
 ];
 
+const FILTER = "Filtrar por título, autor, periódico, DOI ou texto dos PDFs";
 const ALL: LibraryFilter = { text: "", study: "all", from: "", to: "" };
 const label = (s: StudyType) => s;
 const ids = (rows: LibraryRow[]) => rows.map((r) => r.note.id);
@@ -68,6 +69,16 @@ describe("library helpers", () => {
     expect(ids(filterRows(ROWS, { ...ALL, from: "2019", to: "2021" }))).toEqual(["a", "b"]);
     // A year that does not read as one sets no bound.
     expect(ids(filterRows(ROWS, { ...ALL, from: "abc" }))).toEqual(["a", "b", "c"]);
+  });
+
+  it("lets an article through by the words its PDFs hold, still within the kind and the years", () => {
+    const inPdfs = new Set(["c", "b"]);
+    expect(ids(filterRows(ROWS, { ...ALL, text: "lactato" }))).toEqual([]);
+    expect(ids(filterRows(ROWS, { ...ALL, text: "lactato" }, inPdfs))).toEqual(["b", "c"]);
+    // The words on the reference still count beside the PDFs.
+    expect(ids(filterRows(ROWS, { ...ALL, text: "vasopressina" }, new Set(["c"])))).toEqual(["a", "c"]);
+    expect(ids(filterRows(ROWS, { ...ALL, text: "lactato", study: "qualitative" }, inPdfs))).toEqual(["b"]);
+    expect(ids(filterRows(ROWS, { ...ALL, text: "lactato", from: "2020" }, inPdfs))).toEqual([]);
   });
 
   it("sorts with the missing values last, whichever way", () => {
@@ -118,10 +129,13 @@ describe("library helpers", () => {
 
 const FOLDERS: Folder[] = [{ id: "f1", name: "Sepse", parent_id: null } as Folder, { id: "f2", name: "Choque", parent_id: "f1" } as Folder];
 
-function view(libraryList: Api["libraryList"], { folder = "f1" as string | null, version = 0 } = {}) {
+function view(
+  libraryList: Api["libraryList"],
+  { folder = "f1" as string | null, version = 0, pdfSearch = vi.fn().mockResolvedValue([]) as Api["pdfSearch"] } = {},
+) {
   const onOpen = vi.fn();
   const onClose = vi.fn();
-  const api = { libraryList } as unknown as Api;
+  const api = { libraryList, pdfSearch } as unknown as Api;
   const props = { title: "Sepse", folders: FOLDERS, onOpen, onClose };
   const v = render(
     <ApiContext.Provider value={api}>
@@ -191,11 +205,11 @@ describe("library view", () => {
   it("filters by words, kind of study and years, and says how many pass", async () => {
     const v = view(vi.fn().mockResolvedValue(ROWS));
     await waitFor(() => expect(titles()).toHaveLength(3));
-    fireEvent.input(await screen.findByShadowLabelText("Filtrar por título, autor, periódico ou DOI"), { target: { value: "sepse" } });
+    fireEvent.input(await screen.findByShadowLabelText(FILTER), { target: { value: "sepse" } });
     await waitFor(() => expect(titles()).toEqual(["Biomarcadores na sepse"]));
     expect(screen.getByRole("status").textContent).toBe("1 de 3 artigos");
 
-    fireEvent.input(await screen.findByShadowLabelText("Filtrar por título, autor, periódico ou DOI"), { target: { value: "" } });
+    fireEvent.input(await screen.findByShadowLabelText(FILTER), { target: { value: "" } });
     await pick(v.container, "qualitative");
     await waitFor(() => expect(titles()).toEqual(["Ação da telessaúde rural"]));
 
@@ -274,7 +288,7 @@ describe("library view", () => {
     const libraryList = vi.fn().mockResolvedValue(ROWS);
     const v = view(libraryList);
     await waitFor(() => expect(titles()).toHaveLength(3));
-    fireEvent.input(await screen.findByShadowLabelText("Filtrar por título, autor, periódico ou DOI"), { target: { value: "sepse" } });
+    fireEvent.input(await screen.findByShadowLabelText(FILTER), { target: { value: "sepse" } });
     await waitFor(() => expect(titles()).toHaveLength(1));
     v.again({ folder: "f2" });
     await waitFor(() => expect(libraryList).toHaveBeenLastCalledWith("f2"));
@@ -302,5 +316,91 @@ describe("library view", () => {
     await act(async () => finish(ROWS));
     expect(errors).not.toHaveBeenCalled();
     errors.mockRestore();
+  });
+});
+
+const hit = (note_id: string, page: number, snippet: string, meaning = false): PdfHit => ({ note_id, attachment_id: `pdf-${note_id}`, page, snippet, meaning });
+
+describe("library view, inside the PDFs", () => {
+  it("finds an article by the words in its PDF and shows the passage and its page", async () => {
+    const pdfSearch = vi.fn((q: string) =>
+      Promise.resolve(q === "lactato" ? [hit("c", 3, "o [lactato] caiu em seis horas"), hit("b", 1, "Introdução ao estudo", true), hit("fora", 2, "outra pasta")] : []),
+    );
+    view(vi.fn().mockResolvedValue(ROWS), { pdfSearch });
+    await waitFor(() => expect(titles()).toHaveLength(3));
+    fireEvent.input(await screen.findByShadowLabelText(FILTER), { target: { value: " lactato " } });
+    // No reference holds the word; a PDF does. What only means the same
+    // stays out while something holds the words, and a note outside this
+    // folder adds no row.
+    await waitFor(() => expect(titles()).toEqual(["Biomarcadores na sepse"]));
+    expect(pdfSearch).toHaveBeenCalledWith("lactato");
+    expect(screen.getByRole("status").textContent).toBe("1 de 3 artigos");
+    const lines = screen.getAllByTestId("library-pdf-hit").map((el) => el.textContent);
+    expect(lines).toEqual(["no PDF, p. 3o lactato caiu em seis horas"]);
+    expect(screen.getAllByTestId("library-pdf-hit")[0].querySelector("mark")?.textContent).toBe("lactato");
+
+    // Clearing the words clears the passages too.
+    fireEvent.input(await screen.findByShadowLabelText(FILTER), { target: { value: "" } });
+    await waitFor(() => expect(titles()).toHaveLength(3));
+    expect(screen.queryAllByTestId("library-pdf-hit")).toEqual([]);
+  });
+
+  it("stays exact when a reference holds the words, though a PDF means something else", async () => {
+    const pdfSearch = vi.fn().mockResolvedValue([hit("c", 2, "choque refratário", true)]);
+    view(vi.fn().mockResolvedValue(ROWS), { pdfSearch });
+    await waitFor(() => expect(titles()).toHaveLength(3));
+    fireEvent.input(await screen.findByShadowLabelText(FILTER), { target: { value: "vasopressina" } });
+    await waitFor(() => expect(pdfSearch).toHaveBeenCalledWith("vasopressina"));
+    await act(() => new Promise((r) => setTimeout(r, 50)));
+    expect(titles()).toEqual(["Vasopressina precoce no choque"]);
+    expect(screen.queryAllByTestId("library-pdf-hit")).toEqual([]);
+    expect(screen.getByRole("status").textContent).toBe("1 de 3 artigos");
+  });
+
+  it("shows what the PDFs mean only when nothing holds the words, and says so", async () => {
+    const pdfSearch = vi.fn().mockResolvedValue([hit("a", 4, "pressão arterial baixa", true), hit("b", 1, "hipotensão no idoso", true)]);
+    view(vi.fn().mockResolvedValue(ROWS), { pdfSearch });
+    await waitFor(() => expect(titles()).toHaveLength(3));
+    fireEvent.input(await screen.findByShadowLabelText(FILTER), { target: { value: "hipotensão" } });
+    await waitFor(() => expect(titles()).toEqual(["Vasopressina precoce no choque", "Ação da telessaúde rural"]));
+    expect(screen.getByRole("status").textContent).toBe("2 de 3 artigos · nenhum tem essas palavras; estes falam do assunto nos PDFs");
+    expect(screen.getAllByTestId("library-pdf-hit").map((el) => el.textContent)).toEqual([
+      "no PDF, p. 4 · por sentidopressão arterial baixa",
+      "no PDF, p. 1 · por sentidohipotensão no idoso",
+    ]);
+  });
+
+  it("searches once typing stops, and never shows the passages of words no longer typed", async () => {
+    let finish!: (hits: PdfHit[]) => void;
+    const pdfSearch = vi.fn((q: string) => (q === "lac" ? new Promise<PdfHit[]>((r) => (finish = r)) : Promise.resolve([])));
+    view(vi.fn().mockResolvedValue(ROWS), { pdfSearch });
+    await waitFor(() => expect(titles()).toHaveLength(3));
+    const field = await screen.findByShadowLabelText(FILTER);
+    // Keys a little apart, each well within the pause.
+    const key = async (value: string) => {
+      fireEvent.input(field, { target: { value } });
+      await act(() => new Promise((r) => setTimeout(r, 40)));
+    };
+    await key("l");
+    await key("la");
+    await key("lac");
+    await waitFor(() => expect(pdfSearch).toHaveBeenCalledTimes(1));
+    expect(pdfSearch).toHaveBeenCalledWith("lac");
+    // The search for "lac" ends after other words were typed.
+    fireEvent.input(field, { target: { value: "sepse" } });
+    await act(async () => finish([hit("a", 2, "[lac]tato")]));
+    await waitFor(() => expect(pdfSearch).toHaveBeenLastCalledWith("sepse"));
+    expect(titles()).toEqual(["Biomarcadores na sepse"]);
+    expect(screen.queryAllByTestId("library-pdf-hit")).toEqual([]);
+  });
+
+  it("keeps the table filtered by the references when the PDFs cannot be searched", async () => {
+    const pdfSearch = vi.fn().mockRejectedValue({ code: "locked", message: "x" });
+    view(vi.fn().mockResolvedValue(ROWS), { pdfSearch });
+    await waitFor(() => expect(titles()).toHaveLength(3));
+    fireEvent.input(await screen.findByShadowLabelText(FILTER), { target: { value: "sepse" } });
+    await waitFor(() => expect(pdfSearch).toHaveBeenCalled());
+    await waitFor(() => expect(titles()).toEqual(["Biomarcadores na sepse"]));
+    expect(screen.queryByShadowRole("alert")).toBeNull();
   });
 });

@@ -28,7 +28,7 @@ export function formatWhen(ms: number, now = Date.now(), locale: Locale = getLoc
 }
 
 /** Renders a search snippet, where the store marks hits with [ and ]. */
-function Snippet({ text }: { text: string }) {
+export function Snippet({ text }: { text: string }) {
   const parts = text.split(/(\[[^\]]*\])/g);
   return (
     <>
@@ -51,6 +51,8 @@ export interface NoteListProps {
   snippets?: Record<string, string>;
   /** Notes the search found by meaning only. */
   byMeaning?: Record<string, boolean>;
+  /** The page of the note's PDF its snippet comes from, when it comes from a PDF. */
+  pdfPages?: Record<string, number>;
   selectedId: string | null;
   folders: Folder[];
   inTrash: boolean;
@@ -69,7 +71,7 @@ export interface NoteListProps {
 }
 
 export function NoteList(props: NoteListProps) {
-  const { title, notes, snippets, byMeaning, selectedId, folders, inTrash, canCreate, onSelect, onCreate, library, onLibrary } = props;
+  const { title, notes, snippets, byMeaning, pdfPages, selectedId, folders, inTrash, canCreate, onSelect, onCreate, library, onLibrary } = props;
   const { t, locale } = useT();
   const [menu, setMenu] = useState<{ el: HTMLElement; note: NoteSummary } | null>(null);
   const [moveMenu, setMoveMenu] = useState<{ el: HTMLElement; note: NoteSummary } | null>(null);
@@ -123,6 +125,11 @@ export function NoteList(props: NoteListProps) {
               {byMeaning?.[n.id] && (
                 <span style={{ color: "var(--md-sys-color-primary)", fontWeight: 600, marginRight: 6 }}>
                   {t("notes:by_meaning")}
+                </span>
+              )}
+              {pdfPages?.[n.id] && (
+                <span style={{ color: "var(--md-sys-color-primary)", fontWeight: 600, marginRight: 6 }}>
+                  {t("notes:in_pdf_page", { page: pdfPages[n.id] })}
                 </span>
               )}
               {snippets?.[n.id] ? <Snippet text={snippets[n.id]} /> : n.excerpt}

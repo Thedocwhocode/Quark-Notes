@@ -2,7 +2,7 @@
   "show": "View as library",
   "title": "Library: {{place}}",
   "close": "Close the library",
-  "filter": "Filter by title, author, journal or DOI",
+  "filter": "Filter by title, author, journal, DOI or the text of the PDFs",
   "study_all": "All study types",
   "study_none": "No study type",
   "year_from": "Year, from",
@@ -24,5 +24,8 @@
   "pdfs_other": "{{count}} PDFs",
   "no_match": "No article passes these filters.",
   "two_authors": "{{first}} and {{second}}",
-  "et_al": "{{first}} et al."
+  "et_al": "{{first}} et al.",
+  "in_pdf_page": "in the PDF, p. {{page}}",
+  "by_meaning": "by meaning",
+  "meaning_only": "none has these words; these speak of it in their PDFs"
 }

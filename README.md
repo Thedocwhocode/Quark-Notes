@@ -229,6 +229,18 @@ Um registro curto do que foi corrigido ou ajustado depois de cada versão, para
 quem precisa saber o que mudou sem ler os pull requests. Cada correção tem um
 teste que falha sem ela.
 
+### v0.9.13: busca dentro dos PDFs (fase 9, item 4, segunda parte)
+
+**Ajustes**
+
+- Com a busca por sentido ligada, o app lê o texto de cada PDF anexado uma vez, em segundo plano, depois das notas, e guarda no cofre cifrado os trechos com a página de cada um. A janela da busca por sentido mostra quantos PDFs já foram lidos.
+- A barra de busca acha uma nota pelo que está no PDF dela, por palavra ou por sentido, e diz em que página ("no PDF, p. 2"); quando a nota foi achada pela palavra, ela aparece destacada no trecho.
+- Na tabela da biblioteca, o filtro de palavras procura também no texto dos PDFs. Um artigo achado assim mostra o trecho e a página abaixo do título; um achado só pelo sentido diz "por sentido". Os filtros de tipo de estudo e de anos continuam valendo.
+- Um PDF na lixeira, ou apagado, sai da busca na hora; volta com a nota restaurada. Um PDF feito só de imagens de texto (digitalizado) não tem o que ler, e um arquivo danificado é pulado.
+- Limites: até 500 páginas e 300 trechos por PDF. A busca por palavra dentro dos PDFs também depende do modelo, porque é na leitura que o texto entra no índice.
+- Correções da revisão, antes de abrir o PR: o limite da busca conta artigos, não trechos, então PDFs que repetem uma palavra comum não escondem os outros; o filtro da biblioteca continua exato, e o que só tem o mesmo sentido aparece quando nenhum artigo tem as palavras; "COVID-19", "IL-6" e outras palavras com pontuação agora são achadas, também nas notas; e os colchetes de citações e links não aparecem mais como destaque.
+- Correções da revisão do CodeRabbit no PR #45: uma palavra hifenizada ("follow-up") acha o PDF em que ela foi quebrada entre duas linhas; uma palavra digitada com o acento como sinal separado acha a palavra acentuada, também nas notas.
+
 ### v0.9.12: vista de biblioteca (fase 9, item 4, primeira parte)
 
 **Ajustes**

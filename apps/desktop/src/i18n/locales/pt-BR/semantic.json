@@ -4,7 +4,7 @@
   "close": "Fechar",
   "downloading_button": "Baixando…",
   "download_model": "Baixar modelo",
-  "intro": "Encontra notas pelo que elas querem dizer: \"hipertensão\" acha a nota que fala em \"pressão alta\". O modelo roda neste computador e o que ele gera fica dentro do cofre cifrado. Nada sai daqui.",
+  "intro": "Encontra notas pelo que elas querem dizer: \"hipertensão\" acha a nota que fala em \"pressão alta\". Também procura dentro do texto dos PDFs anexados. O modelo roda neste computador e o que ele gera fica dentro do cofre cifrado. Nada sai daqui.",
   "needs_download": "Precisa baixar o modelo uma vez ({{size}}). Cada arquivo é conferido antes de ser usado.",
   "downloading": "Baixando: {{done}} de {{total}}",
   "download_label": "Download do modelo",
@@ -13,5 +13,9 @@
   "indexing": "Preparando as notas: {{done}} de {{total}}. Dá para continuar usando o app.",
   "indexing_label": "Notas preparadas",
   "ready_one": "Pronto: {{count}} nota preparada.",
-  "ready_other": "Pronto: {{count}} notas preparadas."
+  "ready_other": "Pronto: {{count}} notas preparadas.",
+  "indexing_pdfs": "Lendo os PDFs: {{done}} de {{total}}. Dá para continuar usando o app.",
+  "indexing_pdfs_label": "PDFs lidos",
+  "ready_pdfs_one": "{{count}} PDF lido.",
+  "ready_pdfs_other": "{{count}} PDFs lidos."
 }

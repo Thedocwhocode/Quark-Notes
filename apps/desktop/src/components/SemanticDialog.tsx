@@ -51,6 +51,10 @@ export function SemanticDialog({ open, onClose }: { open: boolean; onClose: () =
   const s = status;
   const downloading = s?.downloading;
   const indexing = s?.ready && s.total > 0 && s.indexed < s.total;
+  // The PDFs are read after the notes, one at a time.
+  const pdfTotal = s?.pdf_total ?? 0;
+  const pdfDone = s?.pdf_indexed ?? 0;
+  const readingPdfs = s?.ready && !indexing && pdfTotal > 0 && pdfDone < pdfTotal;
 
   return (
     <Dialog
@@ -103,7 +107,20 @@ export function SemanticDialog({ open, onClose }: { open: boolean; onClose: () =
               <Progress aria-label={t("semantic:indexing_label")} value={s.indexed / s.total} />
             </div>
           )}
+          {readingPdfs && (
+            <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+              <p className="qn-text" style={{ fontSize: 14 }}>
+                {t("semantic:indexing_pdfs", { done: pdfDone, total: pdfTotal })}
+              </p>
+              <Progress aria-label={t("semantic:indexing_pdfs_label")} value={pdfDone / pdfTotal} />
+            </div>
+          )}
           {s?.ready && !indexing && <p className="qn-text" style={{ fontSize: 14 }}>{t("semantic:ready", { count: s.indexed })}</p>}
+          {s?.ready && !indexing && !readingPdfs && pdfTotal > 0 && (
+            <p className="qn-text" style={{ fontSize: 14 }}>
+              {t("semantic:ready_pdfs", { count: pdfDone })}
+            </p>
+          )}
           {(actionError ?? statusError ?? s?.error) && (
             <Alert severity="error">{showMessage((actionError ?? statusError ?? s?.error)!, locale)}</Alert>
           )}

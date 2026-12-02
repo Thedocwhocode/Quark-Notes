@@ -4,12 +4,18 @@
 // filters by words, kind of study and years, and opens an article's note
 // by its title. Rust lists the articles; sorting and filtering happen
 // here, on what was listed, like the cards of a drawer spread on a table.
+// The words typed are also looked for inside the text of the PDFs, and an
+// article found there shows the passage and its page under its title. The
+// filter stays exact: what only means the same (found by the model) shows
+// only when no article holds the words, as "nothing has these words, but
+// these speak of it".
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Icon, IconButton, Progress, Select, TextField, Tooltip } from "../ui";
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
 import { useT, type Locale, type Vars } from "../i18n";
-import type { Folder, LibraryRow, NoteSummary, StudyType } from "../lib/types";
+import type { Folder, LibraryRow, NoteSummary, PdfHit, StudyType } from "../lib/types";
+import { Snippet } from "./NoteList";
 
 export type LibraryKey = "title" | "authors" | "year" | "journal" | "study" | "folder" | "pdfs";
 export interface LibrarySort {
@@ -39,12 +45,19 @@ function year(s: string): number | null {
   return Number(t);
 }
 
-/** The rows that pass the filter, in the order they came. */
-export function filterRows(rows: LibraryRow[], f: LibraryFilter): LibraryRow[] {
+/** The pause after the last key before the PDFs are searched, in ms. */
+export const PDF_SEARCH_DELAY = 250;
+
+/**
+ * The rows that pass the filter, in the order they came. `inPdfs` holds
+ * the notes whose PDFs hold the words typed: those pass the words too,
+ * though their reference does not, but still meet the kind and the years.
+ */
+export function filterRows(rows: LibraryRow[], f: LibraryFilter, inPdfs: ReadonlySet<string> = new Set()): LibraryRow[] {
   const words = fold(f.text).split(/\s+/).filter(Boolean);
   const from = year(f.from);
   const to = year(f.to);
-  return rows.filter(({ reference: r }) => {
+  return rows.filter(({ note, reference: r }) => {
     if (f.study === "none" ? r.study !== null : f.study !== "all" && r.study !== f.study) return false;
     if (from !== null || to !== null) {
       if (r.year === null) return false;
@@ -54,7 +67,7 @@ export function filterRows(rows: LibraryRow[], f: LibraryFilter): LibraryRow[] {
     if (words.length > 0) {
       // An invalid DOI counts as no DOI, as it does on the reference card.
       const hay = fold([r.title, r.authors.join(" "), r.journal, r.doi_invalid ? "" : r.doi].join(" "));
-      if (!words.every((w) => hay.includes(w))) return false;
+      if (!words.every((w) => hay.includes(w)) && !inPdfs.has(note.id)) return false;
     }
     return true;
   });
@@ -116,6 +129,19 @@ export function authorsText(authors: string[], t: (k: string, o?: Vars) => strin
   return t("library:et_al", { first: authors[0] });
 }
 
+/** Where in an article's PDF the words typed were found, under its title. */
+function PdfHitLine({ hit, t }: { hit: PdfHit; t: (k: string, o?: Vars) => string }) {
+  return (
+    <div className="qn-text" data-testid="library-pdf-hit" style={{ marginTop: 4, fontSize: 12, color: "var(--md-sys-color-on-surface-variant)", overflowWrap: "anywhere" }}>
+      <span style={{ fontWeight: 600, marginRight: 6 }}>
+        {t("library:in_pdf_page", { page: hit.page })}
+        {hit.meaning ? ` · ${t("library:by_meaning")}` : ""}
+      </span>
+      <Snippet text={hit.snippet} />
+    </div>
+  );
+}
+
 export interface LibraryViewProps {
   /** The place's name, for the heading. */
   title: string;
@@ -138,6 +164,9 @@ export function LibraryView({ title, folder, folders, version, onOpen, onClose }
   const [sort, setSort] = useState<LibrarySort>({ key: "year", dir: -1 });
   // Each read is numbered, so one that ends late never replaces a newer one.
   const reads = useRef(0);
+  // What the PDFs hold for the words typed, with the words it answers.
+  const [pdf, setPdf] = useState<{ query: string; hits: Map<string, PdfHit> } | null>(null);
+  const pdfReads = useRef(0);
 
   useEffect(() => {
     const read = ++reads.current;
@@ -157,6 +186,40 @@ export function LibraryView({ title, folder, folders, version, onOpen, onClose }
     };
   }, [api, folder, version]);
 
+  // The PDFs are searched once typing stops, not at every key. A failed
+  // search (the vault locked meanwhile) leaves the table as the words on
+  // the references alone filter it.
+  const query = filter.text.trim();
+  useEffect(() => {
+    const read = ++pdfReads.current;
+    if (!query) {
+      setPdf(null);
+      return;
+    }
+    const timer = setTimeout(() => {
+      api.pdfSearch(query).then(
+        (hits) => {
+          if (read === pdfReads.current) setPdf({ query, hits: new Map(hits.map((h) => [h.note_id, h])) });
+        },
+        () => {
+          if (read === pdfReads.current) setPdf(null);
+        },
+      );
+    }, PDF_SEARCH_DELAY);
+    return () => {
+      clearTimeout(timer);
+      pdfReads.current++;
+    };
+  }, [api, query, version]);
+  // Hits for other words than those now typed are not shown.
+  const pdfHits = pdf && pdf.query === query ? pdf.hits : null;
+  const [byWords, byMeaning] = useMemo(() => {
+    const words = new Set<string>();
+    const meaning = new Set<string>();
+    for (const h of pdfHits?.values() ?? []) (h.meaning ? meaning : words).add(h.note_id);
+    return [words, meaning];
+  }, [pdfHits]);
+
   // Another place starts with the whole table again, not a filter it
   // would hide behind.
   useEffect(() => {
@@ -172,11 +235,16 @@ export function LibraryView({ title, folder, folders, version, onOpen, onClose }
   // Sorted by the folder, then shown a place with one folder only: the
   // column is gone, so the table goes back to the newest first.
   const order: LibrarySort = sort.key === "folder" && !manyFolders ? { key: "year", dir: -1 } : sort;
-  const shown = useMemo(
-    () => (rows ? sortRows(filterRows(rows, filter), order, locale, studyLabel, folderLabel) : []),
+  const [shown, meaningOnly] = useMemo((): [LibraryRow[], boolean] => {
+    if (!rows) return [[], false];
+    let passed = filterRows(rows, filter, byWords);
+    // No reference and no PDF holds the words: the articles whose PDFs
+    // mean the same come instead, still within the kind and the years.
+    const meaningOnly = passed.length === 0 && byMeaning.size > 0;
+    if (meaningOnly) passed = filterRows(rows, filter, byMeaning);
+    return [sortRows(passed, order, locale, studyLabel, folderLabel), meaningOnly && passed.length > 0];
     // studyLabel and folderLabel follow the language, as `locale` does.
-    [rows, filter, order.key, order.dir, locale, folderName],
-  );
+  }, [rows, filter, byWords, byMeaning, order.key, order.dir, locale, folderName]);
 
   const columns: { key: LibraryKey; label: string; width?: number; center?: boolean }[] = [
     { key: "title", label: t("library:col_title") },
@@ -244,6 +312,7 @@ export function LibraryView({ title, folder, folders, version, onOpen, onClose }
         <>
           <p className="qn-text" role="status" style={{ margin: "0 16px 4px", fontSize: 12, color: "var(--md-sys-color-on-surface-variant)" }}>
             {filtered ? t("library:count_filtered", { shown: shown.length, total: rows.length }) : t("library:count", { count: rows.length })}
+            {meaningOnly ? ` · ${t("library:meaning_only")}` : ""}
           </p>
           <div style={{ flex: 1, overflow: "auto", padding: "0 16px 16px" }}>
             <table style={{ width: "100%", borderCollapse: "collapse", tableLayout: "fixed" }}>
@@ -292,6 +361,7 @@ export function LibraryView({ title, folder, folders, version, onOpen, onClose }
                       >
                         {r.title || note.title || t("notes:untitled")}
                       </button>
+                      {pdfHits?.has(note.id) && (meaningOnly || byWords.has(note.id)) && <PdfHitLine hit={pdfHits.get(note.id) as PdfHit} t={t} />}
                     </td>
                     <td className="qn-text" style={{ ...cell, overflowWrap: "anywhere" }} title={r.authors.join("; ")}>
                       {authorsText(r.authors, t)}

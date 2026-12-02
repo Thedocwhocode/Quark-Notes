@@ -28,6 +28,8 @@ pub struct SemanticJob {
 pub(crate) struct VectorCache {
     pub(crate) model: String,
     pub(crate) by_note: HashMap<String, Vec<(u32, Vec<f32>)>>,
+    /// The passage vectors of each PDF, by file.
+    pub(crate) pdfs: HashMap<String, Vec<(u32, Vec<f32>)>>,
 }
 
 /// A query turned into a vector, for [`Workspace::search_hybrid`].
@@ -43,6 +45,8 @@ pub struct QueryVector<'a> {
 
 /// Notes taken from the meaning ranking before fusion.
 const MEANING_HITS: usize = 10;
+/// Notes taken from the ranking of their PDFs before fusion.
+const PDF_HITS: usize = 10;
 /// Characters of a passage shown when only its meaning matched.
 const EXCERPT: usize = 140;
 
@@ -128,9 +132,16 @@ impl Workspace {
                 .or_default()
                 .push((seq, knn::from_bytes(&bytes)));
         }
+        let mut pdfs: HashMap<String, Vec<(u32, Vec<f32>)>> = HashMap::new();
+        for (id, _note, seq, bytes) in self.store.pdf_chunk_vectors(model)? {
+            pdfs.entry(id)
+                .or_default()
+                .push((seq, knn::from_bytes(&bytes)));
+        }
         self.vectors = Some(VectorCache {
             model: model.to_owned(),
             by_note,
+            pdfs,
         });
         Ok(())
     }
@@ -143,8 +154,9 @@ impl Workspace {
     }
 
     /// Search by words and, when `meaning` gives a model and the query's
-    /// vector, by meaning too; the two rankings are fused. Without it this
-    /// is the plain word search.
+    /// vector, by meaning too; the rankings are fused, with a third one for
+    /// the passages of the notes' PDFs (by words and by meaning). Without
+    /// it this is the plain word search.
     pub fn search_hybrid(
         &mut self,
         query: &str,
@@ -159,6 +171,15 @@ impl Workspace {
             return self.search(query);
         };
         let words = self.store.search(query, 50)?;
+        let pdf_hits = self.search_pdfs(
+            query,
+            Some(QueryVector {
+                model,
+                vector: qv,
+                window,
+            }),
+            PDF_HITS,
+        )?;
         self.load_vectors(model)?;
         let cache = self.vectors.as_ref().expect("loaded above");
 
@@ -193,26 +214,35 @@ impl Workspace {
             .iter()
             .map(|(id, s)| (id.as_str(), s.as_str()))
             .collect();
+        let pdf_ids: Vec<String> = pdf_hits.iter().map(|h| h.note_id.clone()).collect();
         let mut out = Vec::new();
-        for (id, _) in fusion::rrf(&[&word_ids, &meaning_ids]) {
+        for (id, _) in fusion::rrf(&[&word_ids, &meaning_ids, &pdf_ids]) {
             let Ok(row) = self.store.note(&id) else {
                 continue;
             };
             if row.trashed_at.is_some() {
                 continue;
             }
-            let (snippet, meaning) = match snippets.get(id.as_str()) {
-                Some(s) => ((*s).to_owned(), false),
-                None => {
-                    let seq = best.iter().find(|b| b.0 == id).map_or(0, |b| b.1);
-                    let text = self.store.chunk_text(&id, seq)?.unwrap_or_default();
-                    (excerpt(&text), true)
+            // What to show, in order: the note's own words, then its PDF's
+            // words, then whichever matched by meaning (the note's own text
+            // first, since it is what the person wrote).
+            let pdf = pdf_hits.iter().find(|h| h.note_id == id);
+            let in_note = best.iter().find(|b| b.0 == id);
+            let (snippet, meaning, page) = match (snippets.get(id.as_str()), pdf, in_note) {
+                (Some(s), _, _) => ((*s).to_owned(), false, None),
+                (None, Some(h), _) if !h.meaning => (h.snippet.clone(), false, Some(h.page)),
+                (None, _, Some(b)) => {
+                    let text = self.store.chunk_text(&id, b.1)?.unwrap_or_default();
+                    (excerpt(&text), true, None)
                 }
+                (None, Some(h), None) => (h.snippet.clone(), true, Some(h.page)),
+                (None, None, None) => continue,
             };
             out.push(SearchHit {
                 note: row.into(),
                 snippet,
                 meaning,
+                page,
             });
         }
         Ok(out)
@@ -222,7 +252,11 @@ impl Workspace {
 /// The start of a passage without its title line, with no brackets (the
 /// list draws [ and ] as highlight marks).
 fn excerpt(passage: &str) -> String {
-    let body = passage.split_once('\n').map_or(passage, |(_, b)| b);
+    excerpt_of(passage.split_once('\n').map_or(passage, |(_, b)| b))
+}
+
+/// The start of a text, with no brackets (see [`excerpt`]).
+pub(crate) fn excerpt_of(body: &str) -> String {
     let clean: String = body
         .chars()
         .map(|c| match c {

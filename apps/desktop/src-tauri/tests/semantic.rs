@@ -104,3 +104,86 @@ fn a_preference_that_cannot_be_saved_is_reported_but_still_applies() {
         "off for this session"
     );
 }
+
+/// A PDF of several pages, each printing one line.
+fn pages_pdf(pages: &[&str]) -> Vec<u8> {
+    use lopdf::content::{Content, Operation};
+    use lopdf::{Document, Object, Stream, dictionary};
+    let mut doc = Document::with_version("1.5");
+    let pages_id = doc.new_object_id();
+    let font_id = doc.add_object(dictionary! {
+        "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica",
+    });
+    let mut kids = Vec::new();
+    for line in pages {
+        let content = Content {
+            operations: vec![
+                Operation::new("BT", vec![]),
+                Operation::new("Tf", vec!["F1".into(), 12.into()]),
+                Operation::new("Td", vec![72.into(), 720.into()]),
+                Operation::new("Tj", vec![Object::string_literal(*line)]),
+                Operation::new("ET", vec![]),
+            ],
+        };
+        let content_id = doc.add_object(Stream::new(dictionary! {}, content.encode().unwrap()));
+        kids.push(Object::from(doc.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages_id,
+            "Contents" => content_id,
+            "MediaBox" => vec![0.into(), 0.into(), 595.into(), 842.into()],
+        })));
+    }
+    let count = kids.len() as i64;
+    doc.objects.insert(
+        pages_id,
+        Object::Dictionary(dictionary! {
+            "Type" => "Pages", "Kids" => kids, "Count" => count,
+            "Resources" => dictionary! { "Font" => dictionary! { "F1" => font_id } },
+        }),
+    );
+    let catalog_id = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
+    doc.trailer.set("Root", catalog_id);
+    let mut out = Vec::new();
+    doc.save_to(&mut out).unwrap();
+    out
+}
+
+#[test]
+fn the_pdfs_are_indexed_after_the_notes_and_found_with_their_page() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    let n = b.create_note(None, "doc").unwrap();
+    b.set_note_text(&n.id, "Artigo\nminhas notas").unwrap();
+    let pdf = pages_pdf(&["Resumo do ensaio", "O lactato serico caiu em seis horas"]);
+    b.attach_pdf(&n.id, "artigo.pdf", &pdf).unwrap();
+
+    // Off until a model is chosen: nothing is read, nothing is found.
+    assert_eq!(b.index_step().unwrap(), 0);
+    assert!(b.search_pdfs("lactato").unwrap().is_empty());
+
+    b.use_embedder(Arc::new(HashEmbedder::default()));
+    let st = b.semantic_status().unwrap();
+    assert_eq!(
+        (st.indexed, st.total, st.pdf_indexed, st.pdf_total),
+        (0, 1, 0, 1)
+    );
+    // The first step does the note; the PDF waits for the next one.
+    assert_eq!(b.index_step().unwrap(), 1);
+    let st = b.semantic_status().unwrap();
+    assert_eq!((st.indexed, st.pdf_indexed), (1, 0));
+    assert_eq!(b.index_step().unwrap(), 1);
+    assert_eq!(b.index_step().unwrap(), 0);
+    let st = b.semantic_status().unwrap();
+    assert_eq!((st.pdf_indexed, st.pdf_total), (1, 1));
+
+    let hits = b.search_pdfs("lactato").unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!((hits[0].note_id.as_str(), hits[0].page), (n.id.as_str(), 2));
+    // The search bar finds the note by its PDF, and says the page.
+    let found = b.search("lactato").unwrap();
+    assert_eq!(found[0].note.id, n.id);
+    assert_eq!(found[0].page, Some(2));
+
+    b.lock();
+    assert!(b.search_pdfs("lactato").is_err());
+}

@@ -4,7 +4,7 @@
   "close": "关闭",
   "downloading_button": "正在下载…",
   "download_model": "下载模型",
-  "intro": "按含义查找笔记：搜索“高血压”也能找到写着“血压高”的笔记。模型在这台电脑上运行，生成的内容保存在加密的保险库中。任何内容都不会离开这台电脑。",
+  "intro": "按含义查找笔记：搜索“高血压”也能找到写着“血压高”的笔记，也会查找附加 PDF 中的文字。模型在这台电脑上运行，生成的内容保存在加密的保险库中。任何内容都不会离开这台电脑。",
   "needs_download": "需要下载一次模型（{{size}}）。每个文件在使用前都会经过校验。",
   "downloading": "正在下载：{{done}} / {{total}}",
   "download_label": "模型下载",
@@ -12,5 +12,8 @@
   "loading": "正在加载模型…",
   "indexing": "正在准备笔记：{{done}} / {{total}}。你可以继续使用应用。",
   "indexing_label": "已准备的笔记",
-  "ready_other": "就绪：已准备 {{count}} 条笔记。"
+  "ready_other": "就绪：已准备 {{count}} 条笔记。",
+  "indexing_pdfs": "正在读取 PDF：{{done}} / {{total}}。你可以继续使用应用。",
+  "indexing_pdfs_label": "已读取的 PDF",
+  "ready_pdfs_other": "已读取 {{count}} 个 PDF。"
 }

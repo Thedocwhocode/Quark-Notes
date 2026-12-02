@@ -16,7 +16,7 @@ use std::sync::Arc;
 use ask::AskStatus;
 use backend::{Backend, CanvasElement, CmdResult, FolderDto, Secret};
 use msg::Msg;
-use qn_core::{Contact, KdfParams, NoteContent, NoteSummary, SearchHit, TextEdit};
+use qn_core::{Contact, KdfParams, NoteContent, NoteSummary, PdfHit, SearchHit, TextEdit};
 use qn_engine_client::{EngineClient, FunctionInfo, Rendered};
 use semantic::SemanticStatus;
 use sync::{IncomingShareDto, MemberDto, SyncInfo};
@@ -259,6 +259,11 @@ async fn note_purge(b: B<'_>, id: String) -> CmdResult<()> {
 #[tauri::command]
 async fn search(b: B<'_>, query: String) -> CmdResult<Vec<SearchHit>> {
     blocking(&b, move |b| b.search(&query)).await
+}
+/// The library's search inside the PDFs of the notes.
+#[tauri::command]
+async fn pdf_search(b: B<'_>, query: String) -> CmdResult<Vec<PdfHit>> {
+    blocking(&b, move |b| b.search_pdfs(&query)).await
 }
 #[tauri::command]
 async fn semantic_status(b: B<'_>) -> CmdResult<SemanticStatus> {
@@ -748,6 +753,7 @@ pub fn run() {
             note_restore,
             note_purge,
             search,
+            pdf_search,
             semantic_status,
             semantic_download,
             semantic_enable,

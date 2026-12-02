@@ -500,9 +500,14 @@ porque usa a busca da fase 2 e o modelo da fase 4.
    botão "Ver como biblioteca", na lista de notas, troca o editor por uma tabela com os
    artigos da pasta escolhida e das pastas dentro dela (ou das notas sem pasta, ou de
    todas), com título, autores, ano, periódico, tipo de estudo e PDFs, ordenação por
-   qualquer coluna e filtros por palavras, tipo de estudo e anos. A busca semântica
-   dentro dos artigos fica para a segunda parte: hoje o índice por sentido cobre só o
-   título e o texto da nota, não o texto dos PDFs.
+   qualquer coluna e filtros por palavras, tipo de estudo e anos.
+   *Feito (segunda parte):* na v0.9.13, a busca dentro do texto dos PDFs, por palavras e
+   por sentido. Com o modelo de busca por sentido ligado, o app lê cada PDF uma vez, em
+   segundo plano e depois das notas, e guarda no cofre os trechos com a página de cada
+   um (até 500 páginas e 300 trechos por PDF). A barra de busca junta os PDFs às notas e
+   diz a página ("no PDF, p. 2"); na tabela da biblioteca, o filtro de palavras também
+   procura nos PDFs e mostra o trecho e a página abaixo do título. Um PDF que só traz
+   imagens de texto não tem o que ler.
 5. **Entrada e saída.** Importar uma biblioteca do Zotero pelos formatos de exportação
    dele (BibTeX, RIS ou CSL-JSON) e exportar as referências nos mesmos formatos. A
    leitura e a escrita ficam em Rust, no crate `qn-cite`, sem dependência nova; o

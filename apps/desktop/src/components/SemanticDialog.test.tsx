@@ -49,6 +49,33 @@ describe("semantic search dialog", () => {
     await waitFor(() => expect(semanticEnable).toHaveBeenCalledWith(false));
   });
 
+  it("reads the PDFs after the notes and says how many are read", async () => {
+    show({ ...base, installed: true, enabled: true, ready: true, indexed: 2, total: 5, pdf_indexed: 0, pdf_total: 3 });
+    await screen.findByShadowText(/Preparando as notas: 2 de 5/);
+    // The PDFs wait for the notes.
+    expect(screen.queryByShadowText(/Lendo os PDFs/)).toBeNull();
+  });
+
+  it("shows the PDFs being read once the notes are ready, then how many were read", async () => {
+    const status = { ...base, installed: true, enabled: true, ready: true, indexed: 5, total: 5, pdf_indexed: 1, pdf_total: 3 };
+    show(status);
+    await screen.findByShadowText(/Lendo os PDFs: 1 de 3/);
+    expect(screen.getAllByShadowLabelText("PDFs lidos").length).toBeGreaterThan(0);
+    expect(screen.queryByShadowText("1 PDF lido.")).toBeNull();
+  });
+
+  it("says how many PDFs were read once all are", async () => {
+    show({ ...base, installed: true, enabled: true, ready: true, indexed: 5, total: 5, pdf_indexed: 3, pdf_total: 3 });
+    await screen.findByShadowText("3 PDFs lidos.");
+    expect(screen.queryByShadowText(/Lendo os PDFs/)).toBeNull();
+  });
+
+  it("says nothing of PDFs when there are none", async () => {
+    show({ ...base, installed: true, enabled: true, ready: true, indexed: 5, total: 5, pdf_indexed: 0, pdf_total: 0 });
+    await screen.findByShadowText("Pronto: 5 notas preparadas.");
+    expect(screen.queryByShadowText(/Lendo os PDFs|PDFs? lidos?\./)).toBeNull();
+  });
+
   it("clears a failed download once a retry works", async () => {
     const semanticDownload = vi
       .fn()

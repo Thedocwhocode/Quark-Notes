@@ -43,6 +43,7 @@ import type {
   NoteSummary,
   Rendered,
   Role,
+  PdfHit,
   SearchHit,
   SemanticStatus,
   VoiceEvent,
@@ -134,6 +135,8 @@ export const api = {
   restoreNote: (id: string) => invoke<NoteSummary>("note_restore", { id }),
   purgeNote: (id: string) => invoke<void>("note_purge", { id }),
   search: (query: string) => invoke<SearchHit[]>("search", { query }),
+  /** The best passage of each note's PDFs for `query`, best first (the library's search). */
+  pdfSearch: (query: string) => invoke<PdfHit[]>("pdf_search", { query }),
   semanticStatus: () => invoke<SemanticStatus>("semantic_status"),
   semanticDownload: () => invoke<void>("semantic_download"),
   semanticEnable: (on: boolean) => invoke<void>("semantic_enable", { on }),

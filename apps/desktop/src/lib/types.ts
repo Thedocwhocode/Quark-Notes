@@ -92,7 +92,21 @@ export interface Edited {
 export interface SearchHit {
   note: NoteSummary;
   snippet: string;
-  /** Found by meaning only: none of the typed words is in the note. */
+  /** Found by meaning only: none of the typed words is in the note (nor in its PDFs). */
+  meaning: boolean;
+  /** The page of the note's PDF the snippet comes from; null when it comes from the note itself. */
+  page?: number | null;
+}
+
+/** The best passage of a note's PDFs for the library's search. */
+export interface PdfHit {
+  note_id: string;
+  attachment_id: string;
+  /** The page the passage is printed on; the first page is 1. */
+  page: number;
+  /** The typed words between [ and ], or the passage's start when it matched by meaning. */
+  snippet: string;
+  /** Found by meaning only: none of the typed words is in the passage. */
   meaning: boolean;
 }
 
@@ -106,6 +120,9 @@ export interface SemanticStatus {
   downloading: [number, number] | null;
   indexed: number;
   total: number;
+  /** PDFs whose text is indexed, and PDFs to index. */
+  pdf_indexed?: number;
+  pdf_total?: number;
   download_bytes: number;
   error: AppMessage | null;
 }
