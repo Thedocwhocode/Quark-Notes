@@ -23,6 +23,8 @@ pub mod cite;
 #[cfg(feature = "nuvem")]
 pub mod cloud;
 pub mod diagram;
+#[cfg(feature = "consulta")]
+pub mod doi_lookup;
 pub mod hardware;
 pub mod llm;
 pub mod metadata;

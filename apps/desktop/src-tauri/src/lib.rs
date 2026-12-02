@@ -399,6 +399,17 @@ async fn reference_read(b: B<'_>, id: String, job: Option<u64>) -> CmdResult<ask
 async fn reference_use_doi(b: B<'_>, id: String, doi: String) -> CmdResult<ask::ReferenceFilled> {
     blocking(&b, move |b| b.reference_use_doi(&id, &doi)).await
 }
+/// Looks the record's DOI up in Crossref or OpenAlex, after the person
+/// said yes to sending it there, and fills the record's empty fields.
+#[tauri::command]
+async fn reference_lookup(
+    b: B<'_>,
+    id: String,
+    service: String,
+    doi: String,
+) -> CmdResult<ask::ReferenceFilled> {
+    blocking(&b, move |b| b.reference_lookup(&id, &service, &doi)).await
+}
 #[tauri::command]
 async fn note_tool_save(
     b: B<'_>,
@@ -708,6 +719,7 @@ pub fn run() {
             reference_get,
             reference_read,
             reference_use_doi,
+            reference_lookup,
             ask_conversations,
             ask_conversation,
             ask_delete_conversation,

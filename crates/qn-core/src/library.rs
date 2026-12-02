@@ -231,10 +231,12 @@ impl Workspace {
 
     /// Fills the fields of the note's record that are still empty with
     /// what `found` has: title (also one that was only the PDF's file
-    /// name), authors, journal, year and DOI, and the kind of study. A
-    /// field the record already has is never changed, whoever filled it.
-    /// Hands back the fields set, by code ("title", "authors", "journal",
-    /// "year", "doi", "study"), in that order.
+    /// name), authors, journal, year and DOI, the kind of study, and the
+    /// details a registry knows (volume, issue, pages, publisher). A field
+    /// the record already has is never changed, whoever filled it. Hands
+    /// back the fields set, by code ("title", "authors", "journal",
+    /// "year", "doi", "study", "volume", "issue", "pages", "publisher"),
+    /// in that order.
     ///
     /// The note's text was written from the record when the note was made;
     /// while it is still exactly that text, it is written again from the
@@ -290,6 +292,17 @@ impl Workspace {
             r.extra
                 .insert(STUDY_KEY.into(), serde_json::Value::String(code.to_owned()));
             set.push("study");
+        }
+        for (code, mine, theirs) in [
+            ("volume", &mut r.volume, &found.volume),
+            ("issue", &mut r.issue, &found.issue),
+            ("pages", &mut r.pages, &found.pages),
+            ("publisher", &mut r.publisher, &found.publisher),
+        ] {
+            if mine.trim().is_empty() && !theirs.trim().is_empty() {
+                *mine = theirs.trim().to_owned();
+                set.push(code);
+            }
         }
         if set.is_empty() {
             return Ok(set);

@@ -187,6 +187,10 @@ describe("pdfOutcome", () => {
       year: null,
       doi: "10.5555/stat",
       doi_invalid: false,
+      volume: "",
+      issue: "",
+      pages: "",
+      publisher: "",
       study: null,
     };
     const referenceUseDoi = vi.fn().mockResolvedValue({ set: ["doi"], dropped: [], reference: view });
@@ -218,6 +222,10 @@ describe("pdfOutcome", () => {
       year: null,
       doi: "10.5555/stat",
       doi_invalid: false,
+      volume: "",
+      issue: "",
+      pages: "",
+      publisher: "",
       study: null,
     };
     const referenceUseDoi = vi.fn().mockResolvedValue({ set: [], dropped: [], reference: view });

@@ -4,15 +4,33 @@
 // pages of the note's PDF and fills the empty fields with what those pages
 // print. Rust checks every value against the pages and never changes a
 // field the record already has; the window only shows what happened.
+//
+// With a DOI on the record, "Buscar na internet" looks it up in Crossref
+// or OpenAlex. That sends the DOI out, and the DOI says what the person is
+// reading, so the panel asks first, every time, naming the DOI and letting
+// them pick the service; nothing else of the note is sent.
 import { useEffect, useRef, useState } from "react";
 import { Alert, Button, Icon, IconButton, Progress, Tooltip } from "../ui";
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
 import { canAsk, nextJob } from "../lib/jobs";
 import { isAppMessage, useT, type Vars } from "../i18n";
-import type { AskStatus, ReferenceField, ReferenceFilled, ReferenceView, StudyType } from "../lib/types";
+import type {
+  AskStatus,
+  LookupService,
+  ReferenceField,
+  ReferenceFilled,
+  ReferenceView,
+  StudyType,
+} from "../lib/types";
 
 const FIELDS: ReferenceField[] = ["title", "authors", "journal", "year", "doi", "study"];
+/** What only a registry fills: shown once there, not counted in the summary. */
+const EXTRAS: ReferenceField[] = ["volume", "issue", "pages", "publisher"];
+/** What a lookup can bring (a registry knows no kind of study). */
+const LOOKED_UP: ReferenceField[] = ["title", "authors", "journal", "year", ...EXTRAS];
+/** Each service's own name, the same in every language. */
+const SERVICE_NAME: Record<LookupService, string> = { crossref: "Crossref", openalex: "OpenAlex" };
 
 /** A kind of study's name. ("study_other" would read as a plural form.) */
 function studyName(s: StudyType, t: (key: string) => string): string {
@@ -49,6 +67,11 @@ function has(r: ReferenceView, f: ReferenceField): boolean {
       return r.doi !== "" && !r.doi_invalid;
     case "study":
       return r.study !== null;
+    case "volume":
+    case "issue":
+    case "pages":
+    case "publisher":
+      return r[f] !== "";
   }
 }
 
@@ -73,6 +96,19 @@ export function filledText(
   if (r.dropped.length > 0) parts.push(t("reference:dropped", { fields: fieldList(r.dropped, t, locale) }));
   if (parts.length > 0) return parts.join(" ");
   return FIELDS.every((f) => has(r.reference, f)) ? t("reference:complete") : t("reference:nothing_new");
+}
+
+/** What a lookup did, in words. */
+export function lookedUpText(
+  r: ReferenceFilled,
+  service: LookupService,
+  t: (key: string, vars?: Vars) => string,
+  locale: string,
+): string {
+  const name = SERVICE_NAME[service];
+  return r.set.length > 0
+    ? t("reference:looked_up", { service: name, fields: fieldList(r.set, t, locale) })
+    : t("reference:lookup_nothing_new", { service: name });
 }
 
 export function ReferencePanel({
@@ -103,12 +139,16 @@ export function ReferencePanel({
   const [error, setError] = useState<string | null>(null);
   // A DOI the pages print, waiting for the person to say it is this article's.
   const [toCheck, setToCheck] = useState<string | null>(null);
+  // The question before a lookup is on screen.
+  const [asking, setAsking] = useState(false);
+  // The service a lookup is waiting on.
+  const [looking, setLooking] = useState<LookupService | null>(null);
   const mounted = useRef(true);
   const busy = useRef(false);
   const job = useRef(0);
   // Set by "Parar": what comes back after it is dropped.
   const stopped = useRef(false);
-  // Each read, filling and DOI confirmation is numbered, so one that ends
+  // Each read, filling, DOI confirmation and lookup is numbered, so one that ends
   // late never replaces the record a newer one brought.
   const reads = useRef(0);
 
@@ -174,6 +214,7 @@ export function ReferencePanel({
   if (!record) return null;
 
   const noModel = !!status && !canAsk(status);
+  const canLookup = !readOnly && has(record, "doi") && LOOKED_UP.some((f) => !has(record, f));
   const filled = FIELDS.filter((f) => has(record, f)).length;
 
   const fill = async () => {
@@ -187,9 +228,10 @@ export function ReferencePanel({
     const read = ++reads.current;
     try {
       const out = await api.referenceRead(noteId, job.current);
-      if (!mounted.current || stopped.current) return;
-      // The record changed either way: the list and the editor read it again.
+      // The record changed either way, even with the panel closed by now:
+      // the list and the editor read it again.
       if (out.set.length > 0) onChanged(noteId);
+      if (!mounted.current || stopped.current) return;
       if (read !== reads.current) return;
       setRecord(out.reference);
       setResult(filledText(out, t, locale));
@@ -212,9 +254,9 @@ export function ReferencePanel({
     const read = ++reads.current;
     try {
       const out = await api.referenceUseDoi(noteId, doi);
-      if (!mounted.current) return;
       const added = out.set.includes("doi");
       if (added) onChanged(noteId);
+      if (!mounted.current) return;
       if (read !== reads.current) return;
       setRecord(out.reference);
       setResult(
@@ -222,6 +264,27 @@ export function ReferencePanel({
       );
     } catch (e) {
       if (mounted.current && read === reads.current) setError(errorText(e));
+    }
+  };
+
+  const lookup = async (service: LookupService) => {
+    setAsking(false);
+    setLooking(service);
+    setResult(null);
+    setError(null);
+    const read = ++reads.current;
+    try {
+      // The DOI the question showed: Rust sends nothing if the record's is another by now.
+      const out = await api.referenceLookup(noteId, service, record.doi);
+      if (out.set.length > 0) onChanged(noteId);
+      if (!mounted.current) return;
+      if (read !== reads.current) return;
+      setRecord(out.reference);
+      setResult(lookedUpText(out, service, t, locale));
+    } catch (e) {
+      if (mounted.current && read === reads.current) setError(errorText(e));
+    } finally {
+      if (mounted.current) setLooking(null);
     }
   };
 
@@ -249,6 +312,11 @@ export function ReferencePanel({
         return record.doi;
       case "study":
         return record.study ? studyName(record.study, t) : t("reference:empty");
+      case "volume":
+      case "issue":
+      case "pages":
+      case "publisher":
+        return record[f];
     }
   };
 
@@ -267,7 +335,22 @@ export function ReferencePanel({
           {t("reference:summary", { filled, total: FIELDS.length })}
         </span>
         <span style={{ flex: 1 }} />
-        {canFill && !running && (
+        {canLookup && !running && !looking && !asking && (
+          <Tooltip title={t("reference:lookup_hint")}>
+            <Button variant="text" icon="manage_search" onClick={() => setAsking(true)}>
+              {t("reference:lookup")}
+            </Button>
+          </Tooltip>
+        )}
+        {looking && (
+          <>
+            <Progress kind="circular" size={18} aria-label={t("reference:looking", { service: SERVICE_NAME[looking] })} />
+            <span className="qn-text" style={{ fontSize: 12 }}>
+              {t("reference:looking", { service: SERVICE_NAME[looking] })}
+            </span>
+          </>
+        )}
+        {canFill && !running && !looking && (
           <Tooltip title={noModel ? t("tools:no_model") : hint}>
             <Button variant="text" icon="wand_stars" disabled={!status || noModel} onClick={() => void fill()}>
               {t("reference:fill")}
@@ -300,7 +383,7 @@ export function ReferencePanel({
         <dl
           style={{ display: "grid", gridTemplateColumns: "max-content 1fr", gap: "2px 12px", margin: "4px 0 2px" }}
         >
-          {FIELDS.map((f) => (
+          {[...FIELDS, ...EXTRAS.filter((f) => has(record, f))].map((f) => (
             <div key={f} style={{ display: "contents" }}>
               <dt className="qn-text" style={{ fontSize: 12, color: "var(--md-sys-color-on-surface-variant)" }}>
                 {t(`reference:field_${f}`)}
@@ -315,6 +398,27 @@ export function ReferencePanel({
             </div>
           ))}
         </dl>
+      )}
+      {asking && canLookup && !looking && !running && (
+        <div
+          role="group"
+          aria-label={t("reference:lookup")}
+          style={{ display: "flex", flexDirection: "column", gap: 4, marginTop: 4 }}
+        >
+          <span className="qn-text" style={{ fontSize: 13, overflowWrap: "anywhere" }}>
+            {t("reference:lookup_ask", { doi: record.doi })}
+          </span>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            {(["crossref", "openalex"] as const).map((s) => (
+              <Button key={s} variant="outlined" onClick={() => void lookup(s)}>
+                {t("reference:lookup_in", { service: SERVICE_NAME[s] })}
+              </Button>
+            ))}
+            <Button variant="text" onClick={() => setAsking(false)}>
+              {t("reference:lookup_cancel")}
+            </Button>
+          </div>
+        </div>
       )}
       <div role="status" aria-live="polite">
         {result && <Alert severity="success">{result}</Alert>}

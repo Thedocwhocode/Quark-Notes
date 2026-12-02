@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 use lopdf::content::{Content, Operation};
 use lopdf::{Document, Object, Stream, dictionary};
 use qn_ask::ScriptedLlm;
+use qn_ask::doi_lookup::{LookupProblem, Service};
 use qn_core::{KdfParams, PdfAdded};
 use qn_engine_client::EngineClient;
 use quark_notes_desktop::backend::{Backend, engine_path};
@@ -404,4 +405,177 @@ fn a_doi_that_does_not_read_as_one_still_counts_as_missing() {
     assert!(out.set.is_empty());
     assert_eq!(out.reference.doi, "pending");
     assert_eq!(out.doi_to_check.as_deref(), Some("10.5555/statins.2021"));
+}
+
+/// What the registries were asked, in order.
+type Asked = Arc<Mutex<Vec<(Service, String)>>>;
+
+/// Answers lookups with `answer` and writes down each one.
+fn finder(b: &Backend, answer: Result<qn_cite::Reference, LookupProblem>) -> Asked {
+    let asked: Asked = Arc::default();
+    let log = Arc::clone(&asked);
+    b.use_finder(move |service, doi| {
+        log.lock().unwrap().push((service, doi.to_owned()));
+        answer.clone()
+    });
+    asked
+}
+
+fn registry_record() -> qn_cite::Reference {
+    qn_cite::Reference {
+        title: "A title from the registry".into(),
+        authors: vec![qn_cite::Name::new("Maria", "Silva")],
+        container: "Journal of Vascular Tests".into(),
+        issued: Some(qn_cite::Date::year(2021)),
+        volume: "12".into(),
+        issue: "3".into(),
+        pages: "101-110".into(),
+        publisher: "Vascular Press".into(),
+        doi: "10.5555/statins.2021".into(),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn a_lookup_sends_the_records_doi_and_fills_only_the_empty_fields() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    let id = reference_note(&b, "statins_trial.pdf", &pdf(PAGE));
+    b.reference_use_doi(&id, "10.5555/statins.2021").unwrap();
+    let asked = finder(&b, Ok(registry_record()));
+
+    let out = b
+        .reference_lookup(&id, "crossref", "https://doi.org/10.5555/STATINS.2021")
+        .unwrap();
+    assert_eq!(
+        *asked.lock().unwrap(),
+        [(Service::Crossref, "10.5555/statins.2021".to_owned())]
+    );
+    // The DOI was already there; a title that was only the file's name
+    // counts as empty.
+    assert_eq!(
+        out.set,
+        [
+            "title",
+            "authors",
+            "journal",
+            "year",
+            "volume",
+            "issue",
+            "pages",
+            "publisher"
+        ]
+    );
+    let r = &out.reference;
+    assert_eq!(r.title, "A title from the registry");
+    assert!(!r.title_from_file);
+    assert_eq!(r.authors, ["Maria Silva"]);
+    assert_eq!((r.volume.as_str(), r.issue.as_str()), ("12", "3"));
+    assert_eq!(
+        (r.pages.as_str(), r.publisher.as_str()),
+        ("101-110", "Vascular Press")
+    );
+    assert_eq!(b.reference_get(&id).unwrap().as_ref(), Some(r));
+
+    // A second lookup has nothing left to fill.
+    let again = b
+        .reference_lookup(&id, "openalex", "10.5555/statins.2021")
+        .unwrap();
+    assert!(again.set.is_empty());
+    assert_eq!(asked.lock().unwrap()[1].0, Service::OpenAlex);
+}
+
+#[test]
+fn nothing_is_sent_unless_it_is_the_doi_the_person_saw_on_a_note_that_can_take_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    let id = reference_note(&b, "statins_trial.pdf", &pdf(PAGE));
+    let asked = finder(&b, Ok(registry_record()));
+
+    // No DOI on the record yet.
+    let err = b
+        .reference_lookup(&id, "crossref", "10.5555/statins.2021")
+        .unwrap_err();
+    assert_eq!(err.code, "reference_doi_changed");
+
+    b.reference_use_doi(&id, "10.5555/statins.2021").unwrap();
+    for (service, doi, code) in [
+        ("crossref", "10.5555/another", "reference_doi_changed"),
+        ("crossref", "not a doi", "invalid_input"),
+        ("google", "10.5555/statins.2021", "invalid_input"),
+    ] {
+        let err = b.reference_lookup(&id, service, doi).unwrap_err();
+        assert_eq!(err.code, code, "{service} {doi}");
+    }
+    b.trash_note(&id).unwrap();
+    let err = b
+        .reference_lookup(&id, "crossref", "10.5555/statins.2021")
+        .unwrap_err();
+    assert_eq!(err.code, "tools_in_trash");
+    assert!(asked.lock().unwrap().is_empty(), "nothing was looked up");
+}
+
+#[test]
+fn a_doi_changed_while_the_service_answers_takes_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    let id = reference_note(&b, "statins_trial.pdf", &pdf(PAGE));
+    b.reference_use_doi(&id, "10.5555/statins.2021").unwrap();
+    // While the service answers, the record is written with another DOI
+    // (sync from another device, an edit).
+    let weak = Arc::downgrade(&b);
+    let note = id.clone();
+    b.use_finder(move |_, _| {
+        let other = qn_cite::Reference {
+            title: "Another article".into(),
+            doi: "10.5555/another".into(),
+            ..Default::default()
+        };
+        weak.upgrade()
+            .unwrap()
+            .canvas_put(&note, "csl", &qn_cite::to_csl_item(&other))
+            .unwrap();
+        Ok(registry_record())
+    });
+
+    let err = b
+        .reference_lookup(&id, "crossref", "10.5555/statins.2021")
+        .unwrap_err();
+    assert_eq!(err.code, "reference_doi_changed");
+    let r = b.reference_get(&id).unwrap().unwrap();
+    assert_eq!(r.doi, "10.5555/another");
+    assert_eq!(
+        (r.volume.as_str(), r.pages.as_str(), r.publisher.as_str()),
+        ("", "", ""),
+        "nothing of the first article was written"
+    );
+}
+
+#[test]
+fn a_lookup_that_brings_nothing_says_why_and_changes_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    let id = reference_note(&b, "statins_trial.pdf", &pdf(PAGE));
+    b.reference_use_doi(&id, "10.5555/statins.2021").unwrap();
+    let before = b.reference_get(&id).unwrap();
+    for (problem, code) in [
+        (LookupProblem::Unreachable, "reference_lookup_unreachable"),
+        (LookupProblem::NotFound, "reference_lookup_not_found"),
+        (LookupProblem::Busy, "reference_lookup_busy"),
+        (LookupProblem::Unreadable, "reference_lookup_unreadable"),
+    ] {
+        finder(&b, Err(problem));
+        let err = b
+            .reference_lookup(&id, "openalex", "10.5555/statins.2021")
+            .unwrap_err();
+        assert_eq!(err.code, code);
+        assert_eq!(
+            err.params
+                .get("service")
+                .map(ToString::to_string)
+                .as_deref(),
+            Some("OpenAlex")
+        );
+        assert_eq!(b.reference_get(&id).unwrap(), before);
+    }
 }

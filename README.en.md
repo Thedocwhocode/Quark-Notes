@@ -231,6 +231,15 @@ A short record of what was fixed or adjusted after each version, for
 anyone who needs to know what changed without reading the pull requests. Every fix has a
 test that fails without it.
 
+### v0.9.8: looking the DOI up in Crossref or OpenAlex, with your permission (phase 9, part G)
+
+**Adjustments**
+
+- With a DOI on the article record, "Look up online" finds the article in Crossref or OpenAlex and fills only the empty fields, now including volume, issue, pages and publisher.
+- Before every lookup the record asks: it shows the DOI that will be sent, warns that the service learns which article you are reading, and lets you pick the service. Only the DOI is sent, with no e-mail or anything else from the note, and you are asked every time.
+- If the record's DOI changes between the question and the click, nothing is sent. An answer about another DOI is dropped, and each failure (no internet, unknown DOI, the service asking for a pause) is explained without touching the record.
+- Review fixes: the DOI is checked again right before writing, closing the panel during a lookup no longer leaves a stale note in the list, redirects share one time limit, and titles with "&#x03B2;" or "x<y" show correctly.
+
 ### v0.9.7: the article record filled from the PDF (phase 9, part F)
 
 **Adjustments**

@@ -38,5 +38,21 @@
   "use_doi": "Acrescentar à ficha",
   "doi_to_check": "As páginas imprimem o DOI {{doi}}. Confira se é deste artigo, e não de um artigo citado, antes de acrescentar.",
   "doi_added": "O DOI {{doi}} foi acrescentado à ficha.",
-  "doi_kept": "A ficha já tinha um DOI ({{doi}}); ele ficou como estava."
+  "doi_kept": "A ficha já tinha um DOI ({{doi}}); ele ficou como estava.",
+  "field_volume": "Volume",
+  "field_issue": "Número",
+  "field_pages": "Páginas",
+  "field_publisher": "Editora",
+  "name_volume": "volume",
+  "name_issue": "número",
+  "name_pages": "páginas",
+  "name_publisher": "editora",
+  "lookup": "Buscar na internet",
+  "lookup_hint": "Procura o DOI da ficha no Crossref ou no OpenAlex e preenche só os campos vazios. Antes, pergunta: a busca envia o DOI para fora do computador.",
+  "lookup_ask": "Buscar o DOI {{doi}} na internet? Só esse DOI é enviado, ao serviço que você escolher, que fica sabendo qual artigo você está lendo. Nada mais da nota sai do computador, e a pergunta volta a cada busca.",
+  "lookup_in": "Buscar no {{service}}",
+  "lookup_cancel": "Agora não",
+  "looking": "Consultando o {{service}}…",
+  "looked_up": "Preenchido com o que o {{service}} registra: {{fields}}.",
+  "lookup_nothing_new": "Nada novo: o que o {{service}} registra a ficha já tinha."
 }

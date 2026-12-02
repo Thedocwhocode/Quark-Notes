@@ -139,5 +139,10 @@
   "reference_none": "This note has no article record.",
   "reference_no_pdf": "This note has no PDF to read. Attach the article's PDF and try again.",
   "reference_no_text": "The PDF's first pages have no text to read (it may be a scanned image). Fill in the record by hand.",
-  "reference_failed": "The model did not give back a record that could be checked, not even on a second try. Nothing was changed."
+  "reference_failed": "The model did not give back a record that could be checked, not even on a second try. Nothing was changed.",
+  "reference_doi_changed": "The record's DOI changed since you said yes. Nothing was sent; check the DOI and look it up again.",
+  "reference_lookup_unreachable": "Could not reach {{service}} (no internet, a firewall, or the service is down). Nothing was changed.",
+  "reference_lookup_not_found": "{{service}} knows no article with this DOI. Check the DOI or try the other service.",
+  "reference_lookup_busy": "{{service}} asked for a pause: too many lookups for now. Try again in a little while.",
+  "reference_lookup_unreadable": "{{service}}'s answer could not be read, or was not a record of this DOI. Nothing was changed."
 }
