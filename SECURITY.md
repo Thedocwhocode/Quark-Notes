@@ -30,7 +30,7 @@ Se a opção não aparecer, chame o mantenedor
 | Avaliação inicial e gravidade | 7 dias úteis |
 | Correção ou plano de mitigação | conforme a gravidade, combinado com você |
 
-Você recebe crédito na entrada do README que descreve a correção, se quiser.
+Você recebe crédito na entrada do CHANGELOG que descreve a correção, se quiser.
 
 ## Escopo
 
@@ -53,4 +53,4 @@ demonstração). O repositório já traz uma suíte de ataques locais em
 teste contra servidores de outras pessoas nem contra dados reais.
 
 O modelo de ameaça completo está em
-[Modelo de segurança](README.md#modelo-de-segurança).
+[Modelo de segurança](docs/SEGURANCA.md#modelo-de-segurança).

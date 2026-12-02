@@ -2,8 +2,8 @@
 
 | Preciso de… | Onde ir |
 |---|---|
-| Rodar o app ou o servidor | [Como rodar](README.md#como-rodar) |
-| Entender a criptografia | [Modelo de segurança](README.md#modelo-de-segurança) |
+| Rodar o app ou o servidor | [Como rodar](docs/COMO-RODAR.md) |
+| Entender a criptografia | [Modelo de segurança](docs/SEGURANCA.md#modelo-de-segurança) |
 | Relatar um bug | [Nova issue → Relatar um bug](../../issues/new/choose) |
 | Sugerir uma funcionalidade | [Nova issue → Sugerir uma funcionalidade](../../issues/new/choose) |
 | Relatar uma falha de segurança | [`SECURITY.md`](SECURITY.md), **nunca** em issue pública |
