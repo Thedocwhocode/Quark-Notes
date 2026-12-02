@@ -233,6 +233,13 @@ fn note_space_of(doc: &Document, dict: &Dictionary, used: &mut Used) {
 /// no resource kind, so it never reaches a copied dictionary.
 const INHERIT: &[u8] = b" inherit";
 
+/// Pseudo-kinds in [`Used`] for the colors each XObject is drawn in: the
+/// name, a zero byte and a default space. Whether those colors paint is
+/// known only once the XObject is found: a form keeps both, an image mask
+/// paints the fill, and an ordinary image paints in its own color space.
+const DRAWN_FILL: &[u8] = b" drawn fill";
+const DRAWN_STROKE: &[u8] = b" drawn stroke";
+
 /// The default spaces of the initial graphics state: its colors are black
 /// in `DeviceGray`.
 fn initial() -> BTreeSet<Vec<u8>> {
@@ -262,12 +269,15 @@ fn names_used(ops: &[Operation], used: &mut Used, inherited: &BTreeSet<Vec<u8>>)
     // Fill, stroke and text rendering mode, saved by `q` and put back by `Q`.
     let mut state = (Paint::Inherited, Paint::Inherited, 0i64);
     let mut saved = Vec::new();
-    let paint = |used: &mut Used, with: Paint, kinds: &[&'static [u8]]| {
-        let names: Vec<Vec<u8>> = match with {
+    let defaults = |with: Paint| -> Vec<Vec<u8>> {
+        match with {
             Paint::Device(name) => vec![name.to_vec()],
             Paint::Inherited => inherited.iter().cloned().collect(),
             Paint::Named => Vec::new(),
-        };
+        }
+    };
+    let paint = |used: &mut Used, with: Paint, kinds: &[&'static [u8]]| {
+        let names = defaults(with);
         for kind in kinds {
             used.entry(kind).or_default().extend(names.iter().cloned());
         }
@@ -319,9 +329,16 @@ fn names_used(ops: &[Operation], used: &mut Used, inherited: &BTreeSet<Vec<u8>>)
             }
             "Do" => {
                 note(used, b"XObject", o.last());
-                // A form keeps both colors; an image mask paints the fill.
-                paint(used, state.0, PASSED);
-                paint(used, state.1, PASSED);
+                if let Some(Object::Name(name)) = o.last() {
+                    for (kind, with) in [(DRAWN_FILL, state.0), (DRAWN_STROKE, state.1)] {
+                        for default in defaults(with) {
+                            let mut entry = name.clone();
+                            entry.push(0);
+                            entry.extend(default);
+                            used.entry(kind).or_default().insert(entry);
+                        }
+                    }
+                }
             }
             "Tf" => note(used, b"Font", o.first()),
             "gs" => note(used, b"ExtGState", o.first()),
@@ -416,6 +433,48 @@ fn glyph_ops(doc: &Document, font: &Dictionary) -> Option<Vec<Operation>> {
     Some(ops)
 }
 
+/// Notes the default spaces of the colors each XObject was drawn in (see
+/// [`DRAWN_FILL`]) where they paint: both for a form, which also passes
+/// them on ([`INHERIT`]), the fill for an image mask, none for an image.
+fn drawn_colors(doc: &Document, xobjects: Option<&Dictionary>, used: &mut Used) {
+    let Some(xobjects) = xobjects else {
+        return;
+    };
+    let mut found = Vec::new();
+    for (kind, stroke) in [(DRAWN_FILL, false), (DRAWN_STROKE, true)] {
+        for entry in used.get(kind).into_iter().flatten() {
+            let Some(at) = entry.iter().position(|b| *b == 0) else {
+                continue;
+            };
+            let (name, default) = (&entry[..at], &entry[at + 1..]);
+            let Ok(Object::Stream(stream)) = xobjects
+                .get(name)
+                .and_then(Object::as_reference)
+                .and_then(|id| doc.get_object(id))
+            else {
+                continue;
+            };
+            let dict = &stream.dict;
+            let form = draws(dict);
+            let mask = dict
+                .get(b"ImageMask")
+                .and_then(Object::as_bool)
+                .unwrap_or(false);
+            if form || (mask && !stroke) {
+                found.push((default.to_vec(), form));
+            }
+        }
+    }
+    for (default, form) in found {
+        used.entry(b"ColorSpace")
+            .or_default()
+            .insert(default.clone());
+        if form {
+            used.entry(INHERIT).or_default().insert(default);
+        }
+    }
+}
+
 /// The streams cut by themselves (with resources of their own), each with
 /// the default spaces of the colors it starts in, and the default spaces
 /// each was already read with.
@@ -459,6 +518,7 @@ fn follow(
     let none = BTreeSet::new();
     let gray = initial();
     loop {
+        drawn_colors(doc, kind(b"XObject").as_ref(), used);
         let mut next = Vec::new();
         for (k, initial) in [(&b"XObject"[..], false), (&b"Pattern"[..], true)] {
             let (Some(names), Some(all)) = (used.get(k), kind(k)) else {
@@ -2178,7 +2238,8 @@ mod tests {
     /// gray space ("pagegray"), the first page drawing `first`. `Fx` is a
     /// form with resources of its own, a default RGB ("formrgb") and a
     /// default gray ("formgray"), that paints a square in whatever colors
-    /// it is drawn in.
+    /// it is drawn in; `Im` an RGB image and `Mk` an image mask, which
+    /// paints in the fill color.
     fn gray_pdf(first: &str) -> Vec<u8> {
         let mut doc = Document::with_version("1.5");
         let pages_id = doc.new_object_id();
@@ -2201,10 +2262,24 @@ mod tests {
             },
             b"0 0 1 1 re f".to_vec(),
         ));
+        let image = doc.add_object(Stream::new(
+            dictionary! {
+                "Type" => "XObject", "Subtype" => "Image", "Width" => 1, "Height" => 1,
+                "ColorSpace" => "DeviceRGB", "BitsPerComponent" => 8,
+            },
+            vec![255, 0, 0],
+        ));
+        let mask = doc.add_object(Stream::new(
+            dictionary! {
+                "Type" => "XObject", "Subtype" => "Image", "Width" => 1, "Height" => 1,
+                "ImageMask" => true, "BitsPerComponent" => 1,
+            },
+            vec![0],
+        ));
         let page_gray = icc(&mut doc, 1, "pagegray");
         let resources = dictionary! {
             "ColorSpace" => dictionary! { "DefaultGray" => page_gray },
-            "XObject" => dictionary! { "Fx" => form },
+            "XObject" => dictionary! { "Fx" => form, "Im" => image, "Mk" => mask },
         };
         let mut kids = Vec::new();
         for content in [first, "0 0 1 1 re f"] {
@@ -2258,6 +2333,11 @@ mod tests {
         assert!(!drawn.contains("pagegray"));
         let drawn = kept("/Fx Do");
         assert!(drawn.contains("formgray") && !drawn.contains("formrgb"));
+        // An ordinary image paints in its own space, not in the current
+        // colors; an image mask paints in the fill color.
+        assert!(!kept("/Im Do").contains("pagegray"));
+        assert!(kept("/Mk Do").contains("pagegray"));
+        assert!(!kept("1 0 0 rg /Mk Do").contains("pagegray"));
     }
 
     #[test]
