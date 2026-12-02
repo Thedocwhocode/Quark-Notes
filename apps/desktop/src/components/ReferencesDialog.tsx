@@ -17,6 +17,9 @@ export const REFERENCE_ACCEPT = ".bib,.bibtex,.ris,.json,.txt";
 /** The largest file the import takes, as Rust checks it again. */
 export const MAX_IMPORT_BYTES = 20 * 1024 * 1024;
 
+/** A note a failed import could not move to the trash. */
+export type LeftNote = { id: string; title: string };
+
 const EXTENSION: Record<ReferenceFormat, string> = { bibtex: "bib", ris: "ris", "csl-json": "json" };
 
 /** A file name for the export: the folder's name, made safe for any system. */
@@ -36,6 +39,8 @@ export function ReferencesDialog({
   onImported,
   onOpenNote,
   onChanged,
+  left = [],
+  onLeft,
 }: {
   mode: "import" | "export";
   /** The folder; the dialog is open while it is set. */
@@ -47,6 +52,14 @@ export function ReferencesDialog({
   onOpenNote?: (id: string) => void;
   /** After an import that failed but left notes in the folder. */
   onChanged?: () => void;
+  /**
+   * The notes failed imports left in this folder and nobody has trashed
+   * yet. The workspace keeps them, so they are still listed after the
+   * dialog closes (to open one of them) and opens again.
+   */
+  left?: LeftNote[];
+  /** Notes a failed import into `folderId` could not trash. */
+  onLeft?: (folderId: string, notes: LeftNote[]) => void;
 }) {
   const api = useApi();
   const { t } = useT();
@@ -54,9 +67,6 @@ export function ReferencesDialog({
   const file = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // The notes a failed import could not move to the trash: all of them,
-  // so the person can open and delete each one.
-  const [left, setLeft] = useState<{ id: string; title: string }[]>([]);
   const [report, setReport] = useState<ImportReport | null>(null);
   const [format, setFormat] = useState<ReferenceFormat>("bibtex");
   const [copied, setCopied] = useState(false);
@@ -70,7 +80,6 @@ export function ReferencesDialog({
     opening.current += 1;
     setBusy(false);
     setError(null);
-    setLeft([]);
     setReport(null);
     setCopied(false);
     setSaved(null);
@@ -81,7 +90,6 @@ export function ReferencesDialog({
     const mine = opening.current;
     setBusy(true);
     setError(null);
-    setLeft([]);
     setReport(null);
     try {
       // Too big a file is refused before it is read into memory at all.
@@ -103,12 +111,14 @@ export function ReferencesDialog({
       setReport(r);
       if (r.added.length > 0) onImported(r);
     } catch (e) {
+      // The notes are in the folder whether or not this opening is still
+      // on screen, so they are handed on either way.
       const notes = isAppMessage(e) ? (e.notes ?? []) : [];
-      if (notes.length > 0) onChanged?.();
-      if (mine === opening.current) {
-        setError(errorText(e));
-        setLeft(notes);
+      if (notes.length > 0) {
+        onLeft?.(folder.id, notes);
+        onChanged?.();
       }
+      if (mine === opening.current) setError(errorText(e));
     } finally {
       if (mine === opening.current) setBusy(false);
       if (file.current) file.current.value = "";
@@ -237,7 +247,10 @@ export function ReferencesDialog({
         </>
       )}
       {error && <Alert severity="error">{error}</Alert>}
-      {left.length > 0 && (
+      {mode === "import" && left.length > 0 && !error && (
+        <Alert severity="info">{t("references:left_hint", { count: left.length })}</Alert>
+      )}
+      {mode === "import" && left.length > 0 && (
         <details className="qn-left-notes">
           <summary>{t("references:left_notes", { count: left.length })}</summary>
           <ul>

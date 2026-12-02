@@ -23,5 +23,9 @@
   "left_notes_one": "Ver a nota que ficou",
   "left_notes_other": "Ver as {{count}} notas que ficaram",
   "open_note": "Abrir",
-  "open_note_label": "Abrir “{{title}}”"
+  "open_note_label": "Abrir “{{title}}”",
+  "left_hint_one": "Uma importação anterior não conseguiu apagar esta nota da pasta. Apague-a à mão.",
+  "left_hint_other": "Uma importação anterior não conseguiu apagar estas {{count}} notas da pasta. Apague-as à mão.",
+  "left_notes_still_one": "A outra nota que a importação deixou continua listada em Importar referências, no menu da pasta.",
+  "left_notes_still_other": "As outras {{count}} notas que a importação deixou continuam listadas em Importar referências, no menu da pasta."
 }

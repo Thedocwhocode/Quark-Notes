@@ -23,5 +23,9 @@
   "left_notes_one": "Ver la nota que quedó",
   "left_notes_other": "Ver las {{count}} notas que quedaron",
   "open_note": "Abrir",
-  "open_note_label": "Abrir «{{title}}»"
+  "open_note_label": "Abrir «{{title}}»",
+  "left_hint_one": "Una importación anterior no pudo borrar esta nota de la carpeta. Bórrela a mano.",
+  "left_hint_other": "Una importación anterior no pudo borrar estas {{count}} notas de la carpeta. Bórrelas a mano.",
+  "left_notes_still_one": "La otra nota que dejó la importación sigue en la lista de Importar referencias, en el menú de la carpeta.",
+  "left_notes_still_other": "Las otras {{count}} notas que dejó la importación siguen en la lista de Importar referencias, en el menú de la carpeta."
 }

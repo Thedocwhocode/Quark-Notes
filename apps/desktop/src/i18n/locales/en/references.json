@@ -23,5 +23,9 @@
   "left_notes_one": "See the note that was left",
   "left_notes_other": "See the {{count}} notes that were left",
   "open_note": "Open",
-  "open_note_label": "Open “{{title}}”"
+  "open_note_label": "Open “{{title}}”",
+  "left_hint_one": "An earlier import could not delete this note from the folder. Delete it yourself.",
+  "left_hint_other": "An earlier import could not delete these {{count}} notes from the folder. Delete them yourself.",
+  "left_notes_still_one": "The other note the import left is still listed under Import references, in the folder’s menu.",
+  "left_notes_still_other": "The other {{count}} notes the import left are still listed under Import references, in the folder’s menu."
 }

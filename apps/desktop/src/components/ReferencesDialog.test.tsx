@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, waitFor } from "@testing-library/react";
 import { screen } from "shadow-dom-testing-library";
@@ -5,7 +6,7 @@ import { ApiContext } from "../lib/context";
 import type { Api } from "../lib/api";
 import type { Folder, ImportReport, NoteSummary } from "../lib/types";
 import { t } from "../i18n";
-import { MAX_IMPORT_BYTES, ReferencesDialog, exportName } from "./ReferencesDialog";
+import { MAX_IMPORT_BYTES, ReferencesDialog, exportName, type LeftNote } from "./ReferencesDialog";
 
 const folder: Folder = { id: "f1", parent_id: null, name: "Artigos", sort: 0 };
 
@@ -25,9 +26,12 @@ function show(mode: "import" | "export", extra: Partial<Api>) {
   const onImported = vi.fn();
   const onOpenNote = vi.fn();
   const onChanged = vi.fn();
+  const onLeft = vi.fn();
   const api = extra as unknown as Api;
-  const view = render(
-    <ApiContext.Provider value={api}>
+  // Keeps the notes left behind as the workspace does.
+  function Host() {
+    const [left, setLeft] = useState<LeftNote[]>([]);
+    return (
       <ReferencesDialog
         mode={mode}
         folder={folder}
@@ -35,10 +39,20 @@ function show(mode: "import" | "export", extra: Partial<Api>) {
         onImported={onImported}
         onOpenNote={onOpenNote}
         onChanged={onChanged}
+        left={left}
+        onLeft={(id, notes) => {
+          onLeft(id, notes);
+          setLeft(notes);
+        }}
       />
+    );
+  }
+  const view = render(
+    <ApiContext.Provider value={api}>
+      <Host />
     </ApiContext.Provider>,
   );
-  return { onImported, onOpenNote, onChanged, view };
+  return { onImported, onOpenNote, onChanged, onLeft, view };
 }
 
 function pick(content: string | Uint8Array, size?: number) {
@@ -80,11 +94,13 @@ describe("references dialog", () => {
       cause: { code: "not_found", params: { detail: "pasta" } },
       notes,
     });
-    const { onOpenNote, onChanged } = show("import", { importReferences });
+    const { onOpenNote, onChanged, onLeft } = show("import", { importReferences });
     pick("@article{a, title={A}}");
     expect(await screen.findByShadowText(/listadas abaixo/)).toBeTruthy();
-    // The folder's list is refreshed, as the notes are still there.
+    // The folder's list is refreshed, as the notes are still there, and
+    // the notes go to the workspace, which keeps them past this opening.
     expect(onChanged).toHaveBeenCalled();
+    expect(onLeft).toHaveBeenCalledWith("f1", notes);
     fireEvent.click(screen.getByShadowText(t("references:left_notes", { count: 7 })));
     const open = screen.getAllByShadowRole("button", { name: /^Abrir “/ });
     expect(open).toHaveLength(7);

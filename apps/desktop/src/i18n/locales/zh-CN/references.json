@@ -20,5 +20,7 @@
   "not_utf8": "该文件不是 UTF-8 编码。请选择 UTF-8（Unicode）编码重新导出。",
   "left_notes_other": "查看留下的 {{count}} 条笔记",
   "open_note": "打开",
-  "open_note_label": "打开“{{title}}”"
+  "open_note_label": "打开“{{title}}”",
+  "left_hint_other": "之前的一次导入未能从文件夹中删除这 {{count}} 条笔记。请手动删除。",
+  "left_notes_still_other": "导入留下的其余 {{count}} 条笔记仍列在文件夹菜单的“导入参考文献”中。"
 }

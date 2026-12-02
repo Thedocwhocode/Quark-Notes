@@ -24,7 +24,7 @@ import type {
 import { Sidebar, type Place } from "../components/Sidebar";
 import { NoteList } from "../components/NoteList";
 import { NameDialog, ConfirmDialog } from "../components/NameDialog";
-import { ReferencesDialog } from "../components/ReferencesDialog";
+import { ReferencesDialog, type LeftNote } from "../components/ReferencesDialog";
 import { DocEditor } from "../editor/DocEditor";
 import { SyncDialog } from "../components/SyncDialog";
 import { ShareDialog } from "../components/ShareDialog";
@@ -70,6 +70,10 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
   const stamp = useStamp(selected, place);
   const [dialog, setDialog] = useState<Dialog>(null);
   const [references, setReferences] = useState<{ mode: "import" | "export"; folder: Folder } | null>(null);
+  // The notes failed imports could not trash, by folder. They outlive the
+  // dialog, so after opening one the person can come back for the others;
+  // a note leaves the list once it is moved to the trash.
+  const [leftBehind, setLeftBehind] = useState<Record<string, LeftNote[]>>({});
   const [error, setError] = useState<string | null>(null);
   const [sync, setSync] = useState<SyncInfo | null>(null);
   const [syncOpen, setSyncOpen] = useState(false);
@@ -379,6 +383,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         }
         onTrash={(n) =>
           api.trashNote(n.id).then(() => {
+            setLeftBehind((m) => withoutNote(m, n.id));
             if (selected === n.id) {
               setSelected(null);
               setOpenNote(null);
@@ -484,10 +489,23 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         onClose={() => setReferences(null)}
         onImported={() => void loadNotes()}
         onChanged={() => void loadNotes()}
+        left={references ? (leftBehind[references.folder.id] ?? []) : []}
+        onLeft={(folderId, more) =>
+          setLeftBehind((m) => {
+            const had = m[folderId] ?? [];
+            const known = new Set(had.map((n) => n.id));
+            return { ...m, [folderId]: [...had, ...more.filter((n) => !known.has(n.id))] };
+          })
+        }
         onOpenNote={(id) => {
+          // All notes list it wherever it was moved since; the notice
+          // says where the rest of the list still is.
+          const folder = references?.folder;
+          const others = folder ? (leftBehind[folder.id] ?? []).filter((n) => n.id !== id).length : 0;
           setReferences(null);
           go({ kind: "all" });
           setSelected(id);
+          if (others > 0) setNotice(t("references:left_notes_still", { count: others }));
         }}
       />
       <SyncDialog
@@ -575,4 +593,16 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
       </Snackbar>
     </div>
   );
+}
+
+/** The lists of notes left by imports, without the note `id`. */
+function withoutNote(lists: Record<string, LeftNote[]>, id: string): Record<string, LeftNote[]> {
+  let changed = false;
+  const out: Record<string, LeftNote[]> = {};
+  for (const [folder, notes] of Object.entries(lists)) {
+    const kept = notes.filter((n) => n.id !== id);
+    if (kept.length !== notes.length) changed = true;
+    if (kept.length > 0) out[folder] = kept;
+  }
+  return changed ? out : lists;
 }
