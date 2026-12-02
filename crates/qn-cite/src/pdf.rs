@@ -27,7 +27,9 @@
 //! panic in the parser is caught and treated the same way.
 
 use std::cell::Cell;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
+use lopdf::content::{Content, Operation};
 use lopdf::{Dictionary, Document, LoadOptions, Object, ObjectId, Stream, StringFormat};
 
 use crate::{Date, Name, Reference, find_doi, find_dois, normalize_doi};
@@ -98,7 +100,9 @@ pub fn first_pages_text(bytes: &[u8], pages: u32, max_chars: usize) -> String {
 /// are gone), embedded files and scripts (`Names`), form fields and what
 /// was typed in them, actions run on opening, the structure tree, the
 /// article threads, the private data of the program that made the file
-/// (`PieceInfo`) and a portfolio's list of files (`Collection`).
+/// (`PieceInfo`), a portfolio's list of files (`Collection`) and the files
+/// associated with the document (`AF`, which reach embedded files without
+/// going through `Names`).
 const CUT_FROM_CATALOG: &[&[u8]] = &[
     b"Metadata",
     b"Outlines",
@@ -111,12 +115,307 @@ const CUT_FROM_CATALOG: &[&[u8]] = &[
     b"Threads",
     b"PieceInfo",
     b"Collection",
+    b"AF",
 ];
 
 /// What a copy leaves out of each page it keeps: the notes written on it
 /// (annotations), its actions, its own XMP, the private data of the
-/// program that made it, its thumbnail and its article beads.
-const CUT_FROM_PAGE: &[&[u8]] = &[b"Annots", b"AA", b"Metadata", b"PieceInfo", b"Thumb", b"B"];
+/// program that made it, its thumbnail, its article beads and the files
+/// associated with it (`AF`).
+const CUT_FROM_PAGE: &[&[u8]] = &[
+    b"Annots",
+    b"AA",
+    b"Metadata",
+    b"PieceInfo",
+    b"Thumb",
+    b"B",
+    b"AF",
+];
+
+/// The kinds of resource a content stream names, and so the only ones a
+/// copy keeps (with `ProcSet`, which names nothing).
+const RESOURCE_KINDS: &[&[u8]] = &[
+    b"ExtGState",
+    b"ColorSpace",
+    b"Pattern",
+    b"Shading",
+    b"XObject",
+    b"Font",
+    b"Properties",
+];
+
+/// The most forms and tiling patterns a copy looks into; a file with more
+/// gets no copy rather than one that might carry what it should not.
+const MAX_FORMS: usize = 4096;
+
+/// For each kind of resource, the names a content stream uses.
+type Used = BTreeMap<&'static [u8], BTreeSet<Vec<u8>>>;
+
+fn note(used: &mut Used, kind: &'static [u8], operand: Option<&Object>) {
+    if let Some(Object::Name(name)) = operand {
+        used.entry(kind).or_default().insert(name.clone());
+    }
+}
+
+/// Adds to `used` every resource that `ops` names.
+fn names_used(ops: &[Operation], used: &mut Used) {
+    for op in ops {
+        let o = &op.operands;
+        match op.operator.as_str() {
+            "Do" => note(used, b"XObject", o.last()),
+            "Tf" => note(used, b"Font", o.first()),
+            "gs" => note(used, b"ExtGState", o.first()),
+            "sh" => note(used, b"Shading", o.first()),
+            "cs" | "CS" => note(used, b"ColorSpace", o.first()),
+            "scn" | "SCN" => note(used, b"Pattern", o.last()),
+            "BDC" | "DP" => note(used, b"Properties", o.get(1)),
+            "BI" => {
+                if let Some(Object::Stream(image)) = o.first() {
+                    let cs = image
+                        .dict
+                        .get(b"CS")
+                        .or_else(|_| image.dict.get(b"ColorSpace"));
+                    note(used, b"ColorSpace", cs.ok());
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// A dictionary, written in place or behind a reference.
+fn dict_of(doc: &Document, obj: &Object) -> Option<Dictionary> {
+    match obj {
+        Object::Dictionary(d) => Some(d.clone()),
+        Object::Reference(id) => doc.get_dictionary(*id).ok().cloned(),
+        _ => None,
+    }
+}
+
+/// The resources a page draws with: its own, or the nearest ancestor's.
+fn page_resources(doc: &Document, page: ObjectId) -> Option<Dictionary> {
+    let mut node = doc.get_dictionary(page).ok()?;
+    for _ in 0..64 {
+        if let Ok(r) = node.get(b"Resources") {
+            return dict_of(doc, r);
+        }
+        let parent = node.get(b"Parent").and_then(Object::as_reference).ok()?;
+        node = doc.get_dictionary(parent).ok()?;
+    }
+    None
+}
+
+/// The operations of a form or tiling pattern.
+fn stream_ops(stream: &Stream) -> Option<Vec<Operation>> {
+    let data = stream.decompressed_content_with_limit(MAX_INFLATE).ok()?;
+    Some(Content::decode(&data).ok()?.operations)
+}
+
+/// Whether `font` is a Type 3 font, whose glyphs are drawn by content
+/// streams of its own (`CharProcs`).
+fn is_type3(font: &Dictionary) -> bool {
+    font.get(b"Subtype")
+        .and_then(Object::as_name)
+        .is_ok_and(|n| n == b"Type3")
+}
+
+/// The operations of every glyph a Type 3 font draws.
+fn glyph_ops(doc: &Document, font: &Dictionary) -> Option<Vec<Operation>> {
+    let mut ops = Vec::new();
+    let Some(procs) = font.get(b"CharProcs").ok().and_then(|o| dict_of(doc, o)) else {
+        return Some(ops);
+    };
+    for (_, glyph) in procs.iter() {
+        let Ok(Object::Stream(stream)) = glyph.as_reference().and_then(|id| doc.get_object(id))
+        else {
+            continue;
+        };
+        ops.extend(stream_ops(stream)?);
+    }
+    Some(ops)
+}
+
+/// Follows what draws with resources of its own among what `used` names in
+/// `resources`: forms, tiling patterns, the masks of graphics states and
+/// Type 3 fonts. One with resources of its own goes to `own` (it is cut by
+/// itself); one without draws with these, so what it names is added to
+/// `used`.
+fn follow(
+    doc: &Document,
+    resources: &Dictionary,
+    used: &mut Used,
+    own: &mut Vec<ObjectId>,
+    seen: &mut HashSet<ObjectId>,
+) -> Option<()> {
+    let kind = |k: &[u8]| resources.get(k).ok().and_then(|o| dict_of(doc, o));
+    let mut done: HashSet<ObjectId> = HashSet::new();
+    loop {
+        let mut next = Vec::new();
+        for k in [&b"XObject"[..], &b"Pattern"[..]] {
+            let (Some(names), Some(all)) = (used.get(k), kind(k)) else {
+                continue;
+            };
+            for name in names {
+                if let Ok(Object::Reference(id)) = all.get(name) {
+                    next.push(*id);
+                }
+            }
+        }
+        if let (Some(names), Some(all)) = (used.get(&b"ExtGState"[..]), kind(b"ExtGState")) {
+            for name in names {
+                let mask = all
+                    .get(name)
+                    .ok()
+                    .and_then(|o| dict_of(doc, o))
+                    .and_then(|gs| gs.get(b"SMask").ok().and_then(|o| dict_of(doc, o)));
+                if let Some(Ok(Object::Reference(id))) = mask.as_ref().map(|m| m.get(b"G")) {
+                    next.push(*id);
+                }
+            }
+        }
+        if let (Some(names), Some(all)) = (used.get(&b"Font"[..]), kind(b"Font")) {
+            for name in names {
+                match all.get(name) {
+                    Ok(Object::Reference(id)) => next.push(*id),
+                    // A Type 3 font written in place cannot be cut by itself.
+                    Ok(Object::Dictionary(font)) if is_type3(font) => return None,
+                    _ => {}
+                }
+            }
+        }
+        next.retain(|id| done.insert(*id));
+        if next.is_empty() {
+            return Some(());
+        }
+        if done.len() > MAX_FORMS {
+            return None;
+        }
+        for id in next {
+            let (has_own, ops) = match doc.get_object(id) {
+                Ok(Object::Stream(stream)) => (stream.dict.has(b"Resources"), None),
+                Ok(Object::Dictionary(font)) if is_type3(font) => {
+                    (font.has(b"Resources"), Some(font))
+                }
+                _ => continue,
+            };
+            if has_own {
+                if seen.insert(id) {
+                    own.push(id);
+                }
+                continue;
+            }
+            let ops = match (ops, doc.get_object(id)) {
+                (Some(font), _) => glyph_ops(doc, font)?,
+                (None, Ok(Object::Stream(stream))) => stream_ops(stream)?,
+                _ => continue,
+            };
+            names_used(&ops, used);
+        }
+    }
+}
+
+/// Only the resources that `used` names, so nothing drawn on a page that
+/// is gone rides along in a dictionary the kept pages share with it.
+fn only_used(doc: &Document, resources: &Dictionary, used: &Used) -> Dictionary {
+    let mut out = Dictionary::new();
+    if let Ok(procs) = resources.get(b"ProcSet") {
+        out.set("ProcSet", procs.clone());
+    }
+    for kind in RESOURCE_KINDS {
+        let Some(names) = used.get(kind) else {
+            continue;
+        };
+        let Some(all) = resources.get(kind).ok().and_then(|o| dict_of(doc, o)) else {
+            continue;
+        };
+        let mut kept = Dictionary::new();
+        for (name, value) in all.iter() {
+            if names.contains(name) {
+                kept.set(name.clone(), value.clone());
+            }
+        }
+        if !kept.is_empty() {
+            out.set(kind.to_vec(), Object::Dictionary(kept));
+        }
+    }
+    out
+}
+
+/// Gives each kept page, and each form, pattern, mask or Type 3 font it
+/// draws with, only the resources its content names, and takes the
+/// inherited ones off the page tree. A page whose drawing will not decode names nothing and so
+/// keeps nothing. `None` when a page's drawing is too large to read or a
+/// form will not decode: then nothing shows what the copy would carry, so
+/// no copy is made.
+fn keep_used_resources(doc: &mut Document, kept: &[ObjectId]) -> Option<()> {
+    let mut seen = HashSet::new();
+    let mut own = Vec::new();
+    let mut pages = Vec::new();
+    for &page in kept {
+        let resources = page_resources(doc, page).unwrap_or_default();
+        let content = doc.get_page_content_with_limit(page, MAX_PAGE_TEXT).ok()?;
+        let mut used = Used::new();
+        names_used(&Content::decode(&content).ok()?.operations, &mut used);
+        follow(doc, &resources, &mut used, &mut own, &mut seen)?;
+        pages.push((page, only_used(doc, &resources, &used)));
+    }
+    let mut forms = Vec::new();
+    while let Some(id) = own.pop() {
+        let (dict, ops) = match doc.get_object(id) {
+            Ok(Object::Stream(stream)) => (&stream.dict, stream_ops(stream)?),
+            Ok(Object::Dictionary(font)) => (font, glyph_ops(doc, font)?),
+            _ => continue,
+        };
+        let resources = dict
+            .get(b"Resources")
+            .ok()
+            .and_then(|o| dict_of(doc, o))
+            .unwrap_or_default();
+        let mut used = Used::new();
+        names_used(&ops, &mut used);
+        follow(doc, &resources, &mut used, &mut own, &mut seen)?;
+        if seen.len() > MAX_FORMS {
+            return None;
+        }
+        forms.push((id, only_used(doc, &resources, &used)));
+    }
+    let mut tree = HashSet::new();
+    for &(page, _) in &pages {
+        let mut node = doc
+            .get_dictionary(page)
+            .ok()?
+            .get(b"Parent")
+            .and_then(Object::as_reference)
+            .ok();
+        while let Some(id) = node {
+            if !tree.insert(id) {
+                break;
+            }
+            node = doc
+                .get_dictionary(id)
+                .ok()?
+                .get(b"Parent")
+                .and_then(Object::as_reference)
+                .ok();
+        }
+    }
+    for id in tree {
+        doc.get_dictionary_mut(id).ok()?.remove(b"Resources");
+    }
+    for (page, resources) in pages {
+        doc.get_dictionary_mut(page)
+            .ok()?
+            .set("Resources", resources);
+    }
+    for (id, resources) in forms {
+        match doc.get_object_mut(id) {
+            Ok(Object::Stream(stream)) => stream.dict.set("Resources", resources),
+            Ok(Object::Dictionary(font)) => font.set("Resources", resources),
+            _ => {}
+        }
+    }
+    Some(())
+}
 
 /// A copy of the PDF with only its first `pages` pages, for a reader that
 /// needs a file (GROBID), so the rest of the article stays here. The copy
@@ -124,7 +423,9 @@ const CUT_FROM_PAGE: &[&[u8]] = &[b"Annots", b"AA", b"Metadata", b"PieceInfo", b
 /// identifier (`ID`, which would tell the reader which file the copy came
 /// from), what [`CUT_FROM_CATALOG`] names, and on each kept page what
 /// [`CUT_FROM_PAGE`] names, the annotations among them, where notes
-/// someone wrote on the article live. `None` for a file that will
+/// someone wrote on the article live. Each kept page keeps only the
+/// resources its drawing names, so a form or image drawn on a later page
+/// does not ride along in a dictionary the pages share. `None` for a file that will
 /// not parse, an encrypted one (re-saving it is not safe), or one with no
 /// pages. Bounded the same way as [`read_pdf`].
 pub fn first_pages_pdf(bytes: &[u8], pages: u32) -> Option<Vec<u8>> {
@@ -154,6 +455,7 @@ fn cut_pages(bytes: &[u8], pages: u32, total: usize) -> Option<Vec<u8>> {
     if kept.is_empty() {
         return None;
     }
+    keep_used_resources(&mut doc, &kept)?;
     for id in kept {
         if let Ok(page) = doc.get_dictionary_mut(id) {
             for key in CUT_FROM_PAGE {
@@ -1333,25 +1635,105 @@ mod tests {
 
     /// A PDF of one page for each of `texts`, with an Info dictionary,
     /// XMP, a note written on the first page, a form and an embedded file.
+    /// All pages share one resource dictionary, inherited from the page
+    /// tree: a form drawn on the first page (whose own resources are that
+    /// same dictionary), and a form and an image drawn only from the third
+    /// page on. The document and the first page each have an associated
+    /// file (`AF`).
     fn pages_pdf(texts: &[&str]) -> Vec<u8> {
         let mut doc = Document::with_version("1.5");
         let pages_id = doc.new_object_id();
         let font_id = doc.add_object(dictionary! {
             "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica",
         });
-        let resources_id =
-            doc.add_object(dictionary! { "Font" => dictionary! { "F1" => font_id } });
+        let resources_id = doc.new_object_id();
+        let text_ops = |text: &str| {
+            vec![
+                Operation::new("BT", vec![]),
+                Operation::new("Tf", vec!["F1".into(), 12.into()]),
+                Operation::new("Td", vec![72.into(), 720.into()]),
+                Operation::new("Tj", vec![Object::string_literal(text)]),
+                Operation::new("ET", vec![]),
+            ]
+        };
+        let form = |doc: &mut Document, text: &str, resources: Option<ObjectId>| {
+            let mut dict = dictionary! {
+                "Type" => "XObject", "Subtype" => "Form",
+                "BBox" => vec![0.into(), 0.into(), 595.into(), 842.into()],
+            };
+            if let Some(r) = resources {
+                dict.set("Resources", r);
+            }
+            let ops = Content {
+                operations: text_ops(text),
+            };
+            doc.add_object(Stream::new(dict, ops.encode().unwrap()))
+        };
+        let first_form = form(&mut doc, "first page form", Some(resources_id));
+        let third_form = form(&mut doc, "third page secret drawing", None);
+        let third_image = doc.add_object(Stream::new(
+            dictionary! {
+                "Type" => "XObject", "Subtype" => "Image", "Width" => 1, "Height" => 1,
+                "ColorSpace" => "DeviceGray", "BitsPerComponent" => 8,
+            },
+            b"imagepayload3".to_vec(),
+        ));
+        // A soft mask (drawn on the first page) and a Type 3 font (on the
+        // second) that draw with the shared dictionary too.
+        let mask_form = form(&mut doc, "mask group", Some(resources_id));
+        let glyph = doc.add_object(Stream::new(dictionary! {}, b"0 0 d0 0 0 1 1 re f".to_vec()));
+        let type3 = doc.add_object(dictionary! {
+            "Type" => "Font", "Subtype" => "Type3",
+            "FontBBox" => vec![0.into(), 0.into(), 1.into(), 1.into()],
+            "FontMatrix" => vec![1.into(), 0.into(), 0.into(), 1.into(), 0.into(), 0.into()],
+            "CharProcs" => dictionary! { "a" => glyph },
+            "Encoding" => dictionary! { "Differences" => vec![97.into(), "a".into()] },
+            "FirstChar" => 97, "LastChar" => 97, "Widths" => vec![1.into()],
+            "Resources" => resources_id,
+        });
+        doc.objects.insert(
+            resources_id,
+            Object::Dictionary(dictionary! {
+                "Font" => dictionary! { "F1" => font_id, "F3" => type3 },
+                "XObject" => dictionary! {
+                    "Fx1" => first_form, "Fx3" => third_form, "Im3" => third_image,
+                },
+                "ExtGState" => dictionary! {
+                    "GS1" => dictionary! { "SMask" => dictionary! {
+                        "S" => "Luminosity", "G" => mask_form,
+                    } },
+                },
+            }),
+        );
+        let associated = |doc: &mut Document, body: &str| -> Object {
+            let file = doc.add_object(Stream::new(
+                dictionary! { "Type" => "EmbeddedFile" },
+                body.as_bytes().to_vec(),
+            ));
+            let spec = doc.add_object(dictionary! {
+                "Type" => "Filespec", "F" => Object::string_literal("data.csv"),
+                "EF" => dictionary! { "F" => file },
+            });
+            vec![spec.into()].into()
+        };
         let mut kids = Vec::new();
         for (i, text) in texts.iter().enumerate() {
-            let content = Content {
-                operations: vec![
-                    Operation::new("BT", vec![]),
-                    Operation::new("Tf", vec!["F1".into(), 12.into()]),
-                    Operation::new("Td", vec![72.into(), 720.into()]),
-                    Operation::new("Tj", vec![Object::string_literal(*text)]),
-                    Operation::new("ET", vec![]),
-                ],
-            };
+            let mut operations = text_ops(text);
+            if i == 0 {
+                operations.push(Operation::new("gs", vec!["GS1".into()]));
+                operations.push(Operation::new("Do", vec!["Fx1".into()]));
+            }
+            if i == 1 {
+                operations.push(Operation::new("BT", vec![]));
+                operations.push(Operation::new("Tf", vec!["F3".into(), 12.into()]));
+                operations.push(Operation::new("Tj", vec![Object::string_literal("a")]));
+                operations.push(Operation::new("ET", vec![]));
+            }
+            if i >= 2 {
+                operations.push(Operation::new("Do", vec!["Fx3".into()]));
+                operations.push(Operation::new("Do", vec!["Im3".into()]));
+            }
+            let content = Content { operations };
             let content_id = doc.add_object(Stream::new(dictionary! {}, content.encode().unwrap()));
             let mut page = dictionary! {
                 "Type" => "Page",
@@ -1377,6 +1759,8 @@ mod tests {
                         "Private" => Object::string_literal("maker private data"),
                     } },
                 );
+                let af = associated(&mut doc, "page associated body");
+                page.set("AF", af);
             }
             kids.push(doc.add_object(page).into());
         }
@@ -1399,8 +1783,10 @@ mod tests {
             dictionary! { "Type" => "EmbeddedFile" },
             b"embedded file body".to_vec(),
         ));
+        let document_af = associated(&mut doc, "document associated body");
         let catalog = doc.add_object(dictionary! {
             "Type" => "Catalog",
+            "AF" => document_af,
             "Pages" => pages_id,
             "Metadata" => xmp,
             "AcroForm" => dictionary! { "Fields" => vec![field.into()] },
@@ -1441,9 +1827,34 @@ mod tests {
             "page xmp",
             "maker private data",
             "fileidentity42",
+            // Files associated with the document or a page, through `AF`.
+            "document associated body",
+            "page associated body",
+            // Drawn only on the third page, from resources the pages share.
+            "third page secret drawing",
+            "imagepayload3",
         ] {
             assert!(!raw.contains(gone), "{gone} is still in the copy");
         }
+        // What the kept pages draw stays, the first page's form included.
+        assert!(
+            raw.contains("first page form"),
+            "the first page lost its form"
+        );
+        assert!(raw.contains("mask group"), "the first page lost its mask");
+        let pages = doc.get_pages();
+        let first = doc.get_dictionary(pages[&1]).unwrap();
+        let resources = first.get(b"Resources").unwrap().as_dict().unwrap();
+        let xobjects = resources.get(b"XObject").unwrap().as_dict().unwrap();
+        assert!(xobjects.has(b"Fx1") && !xobjects.has(b"Fx3"));
+        assert!(
+            resources
+                .get(b"Font")
+                .unwrap()
+                .as_dict()
+                .unwrap()
+                .has(b"F1")
+        );
         // A shorter file keeps all it has.
         let one = first_pages_pdf(&pages_pdf(&["Only page"]), 2).unwrap();
         assert_eq!(Document::load_mem(&one).unwrap().get_pages().len(), 1);
@@ -1453,6 +1864,28 @@ mod tests {
     fn no_copy_of_what_cannot_be_read() {
         assert_eq!(first_pages_pdf(b"not a pdf at all", 2), None);
         assert_eq!(first_pages_pdf(&pages_pdf(&["x"]), 0), None);
+    }
+
+    #[test]
+    fn a_page_whose_drawing_cannot_be_read_keeps_none_of_the_shared_resources() {
+        // Nothing shows which resources the page uses, so none go with it.
+        let mut doc = Document::load_mem(&pages_pdf(&["one", "two", "three"])).unwrap();
+        let first = doc.get_pages()[&1];
+        let content = doc.get_page_contents(first)[0];
+        let stream = doc
+            .get_object_mut(content)
+            .unwrap()
+            .as_stream_mut()
+            .unwrap();
+        stream.dict.set("Filter", "FlateDecode");
+        stream.set_content(b"this is not deflate data".to_vec());
+        let mut bytes = Vec::new();
+        doc.save_to(&mut bytes).unwrap();
+        let cut = first_pages_pdf(&bytes, 2).expect("a copy");
+        let raw = String::from_utf8_lossy(&cut);
+        assert!(!raw.contains("first page form"), "{raw}");
+        assert!(!raw.contains("third page secret drawing"), "{raw}");
+        assert!(!raw.contains("imagepayload3"), "{raw}");
     }
 
     #[test]

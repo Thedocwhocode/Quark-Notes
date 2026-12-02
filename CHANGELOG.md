@@ -27,6 +27,11 @@ do README.
 
 - Fechar a ficha enquanto o cofre ainda guardava o endereço do GROBID deixava os campos do painel serem atualizados depois de ele sair da tela. Agora só a ficha, que continua aberta, fica sabendo do servidor guardado (e o botão "Ler com o GROBID" aparece); o painel fechado não é mais tocado.
 
+### Corrigido (revisão do CodeRabbit no PR #41)
+
+- A cópia das primeiras páginas ainda podia levar arquivos anexados ao documento ou a uma página pela chave `AF` (arquivos associados), que não passa por `Names`. Agora `AF` sai do catálogo e de cada página mantida.
+- Quando as páginas compartilham um mesmo dicionário de recursos (herdado da árvore de páginas, como muitos programas fazem), um formulário ou uma imagem desenhados só na página três continuavam na cópia, porque ainda eram citados nesse dicionário. Agora cada página mantida, e cada formulário, padrão, máscara ou fonte Type 3 com que ela desenha, fica só com os recursos que o seu conteúdo usa. Uma página cujo desenho não se lê não leva recurso nenhum, e um formulário que não se lê impede a cópia: nada é enviado.
+
 ## [v0.9.8] - 2026-12-02
 
 ### Adicionado
