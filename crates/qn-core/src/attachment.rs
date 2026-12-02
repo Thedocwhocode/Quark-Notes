@@ -348,9 +348,11 @@ impl Workspace {
         if self.store.attachment_by_sha256(&sha256)?.is_some() {
             // Not kept twice. Its pieces are fetched again from the start
             // if the copy kept here goes away while this one stays listed.
-            self.store.drop_inbox(&entry.id)?;
+            // The cursor goes back first: if that fails, the pieces stay in
+            // the inbox and the next session tries again.
             let (doc, _) = self.asset_doc(&entry.id);
             self.store.reset_cursor(&doc.0)?;
+            self.store.drop_inbox(&entry.id)?;
             return Ok(None);
         }
         let row = AttachmentRow {
@@ -1279,6 +1281,48 @@ mod tests {
         assert!(changes.errors.is_empty(), "{:?}", changes.errors);
         let (_, back) = w.attachment_file(&first.id).unwrap();
         assert_eq!(back, bytes);
+    }
+
+    #[test]
+    fn a_twin_whose_cursor_cannot_go_back_stays_in_the_inbox() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = ws(d.path());
+        let bytes = pdf("Twins", None, "t");
+        let (_, first, _) = kept(w.add_pdf(None, "a.pdf", &bytes).unwrap());
+        let items = send_back(&mut w, &first.id);
+        let (mut s, doc) = follow(&mut w, &first.id);
+        kept(w.add_pdf(None, "b.pdf", &bytes).unwrap());
+        // Putting the cursor back fails once every piece is here.
+        w.store
+            .run_sql_for_tests(
+                "CREATE TEMP TRIGGER fail_reset BEFORE DELETE ON sync_cursors \
+                 BEGIN SELECT RAISE(ABORT, 'falha de teste'); END;",
+            )
+            .unwrap();
+        assert!(
+            w.sync_handle(
+                &mut s,
+                ServerMsg::Updates {
+                    doc,
+                    items,
+                    live: false,
+                },
+            )
+            .is_err()
+        );
+        // The pieces are still here, so nothing is lost.
+        assert!(w.store.inbox_attachments().unwrap().contains(&first.id));
+        w.store
+            .run_sql_for_tests("DROP TRIGGER fail_reset")
+            .unwrap();
+
+        // The next session finishes the drop: cursor back, inbox empty.
+        let mut s = SyncSession::ready_for_tests();
+        w.sync_poll(&mut s).unwrap();
+        let changes = s.take_changes();
+        assert!(changes.errors.is_empty(), "{:?}", changes.errors);
+        assert_eq!(w.store.cursor(&doc.0).unwrap(), 0);
+        assert!(w.store.inbox_attachments().unwrap().is_empty());
     }
 
     #[test]
