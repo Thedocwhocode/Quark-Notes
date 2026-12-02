@@ -1,7 +1,7 @@
 // The other door: answers from a model in the cloud, paid with the user's
 // own Anthropic key. Off until they paste a key and switch it on; the key
 // goes into the vault and never comes back to the window.
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Alert, Button, Switch, TextField } from "../ui";
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
@@ -16,32 +16,59 @@ export function CloudPanel({ onChanged, disabled }: { onChanged: () => void; dis
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  // Each read of the status takes a number, and so does each change; a
+  // read that comes back under an older number would show the panel as it
+  // was before the change (the key field back after the key was kept), so
+  // it is dropped.
+  const reads = useRef(0);
+  // Once the panel is closed, nothing that comes back is shown.
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+
   const load = useCallback(() => {
-    api.cloudStatus().then(setStatus, (e) => setError(errorText(e)));
+    const read = ++reads.current;
+    api.cloudStatus().then(
+      (s) => {
+        if (alive.current && read === reads.current) setStatus(s);
+      },
+      (e) => {
+        if (alive.current && read === reads.current) setError(errorText(e));
+      },
+    );
   }, [api]);
   useEffect(load, [load]);
 
-  const act = async (p: () => Promise<void>) => {
+  /** Runs one change; says whether it went through and the panel is still open. */
+  const act = async (p: () => Promise<void>): Promise<boolean> => {
     setBusy(true);
+    reads.current++;
+    let ok = false;
     try {
       await p();
-      setError(null);
+      ok = true;
+      if (alive.current) setError(null);
     } catch (e) {
-      setError(errorText(e));
-    } finally {
-      setBusy(false);
-      load();
-      onChanged();
+      if (alive.current) setError(errorText(e));
     }
+    // Closed meanwhile: the vault has the change, and nothing here is touched.
+    if (!alive.current) return false;
+    setBusy(false);
+    load();
+    onChanged();
+    return ok;
   };
 
   const save = (e: FormEvent) => {
     e.preventDefault();
     if (!key.trim()) return;
-    void act(async () => {
-      await api.cloudSetKey(key);
+    void act(() => api.cloudSetKey(key)).then((ok) => {
       // Out of the window as soon as the vault has it.
-      setKey("");
+      if (ok) setKey("");
     });
   };
 

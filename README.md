@@ -231,6 +231,8 @@ teste que falha sem ela.
 - Quando a Anthropic diz não, a janela diz por quê em palavras: chave recusada, conta sem crédito, chave sem permissão, pedidos demais, serviço ocupado, sem conexão ou o modelo preferiu não responder. Uma resposta cortada no meio do caminho é tratada como falha, não como resposta.
 - Os pedidos vão com o recurso de reserva da Anthropic ligado: se o modelo principal recusar um pedido pelas regras de segurança dela, outro modelo da Anthropic pode responder no lugar, na mesma conta.
 - Nenhuma dependência nova: a nuvem usa o mesmo cliente HTTP que já baixava os modelos. Os testes falam com um servidor falso no próprio computador; nada chega à Anthropic durante os testes.
+- O plano da fase 13 agora diz com todas as letras que o link curto cifrado só esconde o destino do servidor se ele entregar sem alteração a página que abre o link; a escolha da defesa (página com hash conferido, abrir pelo próprio app ou outra) fica para o PR do encurtador. A seção do plano no README também passa a contar as catorze fases, de 0 a 13, em vez de onze.
+- O painel da nuvem não volta mais a um estado antigo quando uma leitura atrasada chega depois de uma mudança mais nova (por exemplo, mostrar a chave guardada logo depois de você mandar esquecer), e não mexe em nada se a janela fechar no meio de uma mudança.
 
 ### v0.7.3: plano da fase 13, o dia a dia
 
@@ -642,8 +644,8 @@ Quarto (referência de documento programável, sem sync): [repositório](https:/
 ## Próximos passos
 
 O caminho completo até o app ficar maduro para ser aberto está no
-[plano de maturidade](docs/PLANO-DE-MATURIDADE.md), em onze fases que entregam,
-cada uma, algo que funciona sozinho. Depois dele vem a aba **Científico**: uma
+[plano de maturidade](docs/PLANO-DE-MATURIDADE.md), em catorze fases (de 0 a 13) que entregam,
+cada uma, algo que funciona sozinho. Uma delas, a fase 9, traz a aba **Científico**: uma
 biblioteca de artigos em que a IA local preenche metadados e um resumo estruturado
 (PICOT ou outro roteiro adequado), com pastas personalizadas por ícones e cores e
 capas feitas no Quarkdown.

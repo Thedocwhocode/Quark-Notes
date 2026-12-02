@@ -233,6 +233,8 @@ prueba que falla sin ella.
 - Cuando Anthropic dice que no, la ventana explica por qué: clave rechazada, cuenta sin saldo, clave sin permiso, demasiadas solicitudes, servicio ocupado, sin conexión o el modelo prefirió no responder. Una respuesta cortada a mitad de camino cuenta como fallo, no como respuesta.
 - Las solicitudes van con el recurso de respaldo de Anthropic encendido: si el modelo principal rechaza una solicitud por las reglas de seguridad de Anthropic, otro modelo suyo puede responder en su lugar, en la misma cuenta.
 - Ninguna dependencia nueva: la nube usa el mismo cliente HTTP que ya descargaba los modelos. Las pruebas hablan con un servidor falso en el propio equipo; nada llega a Anthropic mientras corren.
+- El plan de la fase 13 ahora dice claramente que un enlace corto cifrado solo oculta el destino al servidor si este entrega sin cambios la página que abre el enlace; la elección de la defensa (página con hash verificado, abrirlo en la propia app u otra) queda para el PR del acortador. La sección del plan en el README también cuenta catorce fases, de la 0 a la 13, en lugar de once.
+- El panel de la nube ya no vuelve a un estado antiguo cuando una lectura atrasada llega después de un cambio más nuevo (por ejemplo, mostrar la clave guardada justo después de pedir olvidarla), y no toca nada si la ventana se cierra en medio de un cambio.
 
 ### v0.7.3: plan de la fase 13, el día a día
 
@@ -644,8 +646,8 @@ Quarto (referencia de documento programable, sin sync): [repositorio](https://gi
 ## Próximos pasos
 
 El camino completo hasta que la app esté madura para abrirse está en el
-[plan de madurez](docs/PLANO-DE-MATURIDADE.md), en once fases que entregan,
-cada una, algo que funciona por sí solo. Después viene la pestaña **Científico**: una
+[plan de madurez](docs/PLANO-DE-MATURIDADE.md), en catorce fases (de la 0 a la 13) que entregan,
+cada una, algo que funciona por sí solo. Una de ellas, la fase 9, trae la pestaña **Científico**: una
 biblioteca de artículos en la que la IA local completa los metadatos y un resumen
 estructurado (PICOT u otro marco adecuado), con carpetas personalizadas con iconos y
 colores y portadas hechas en Quarkdown.

@@ -17,6 +17,12 @@ do README.
 - Janela: `CloudPanel` na tela de modelos de **Pergunte às notas** (o que sai do computador, onde fica a chave, campo de senha que se limpa ao guardar, interruptor e **Esquecer a chave**); aviso na conversa com a nuvem ligada; `canAsk` em `lib/jobs.ts` substitui a mesma conta repetida em Traduzir, Assistente, Diagrama e Organizar, que passam a funcionar com a nuvem e sem modelo local. Espaço de frases `cloud`, dez erros novos e os avisos de "sem modelo" mencionando a nuvem, nos quatro idiomas.
 - Testes: `qn-core/tests/cloud.rs` (a chave nunca aparece em claro em nenhum arquivo do cofre, nem depois de trancar), sete testes do cliente contra um servidor falso local (texto em pedaços, cabeçalhos e corpo, corte, recusa, status e evento de erro, stream interrompido, Parar antes e durante, só HTTPS), `src-tauri/tests/cloud.rs` (cada função segue a escolha, a chave só sai com a nuvem ligada, a janela nunca lê a chave, cofre trancado, esquecer a chave, cada problema vira o seu código), `CloudPanel.test.tsx` e casos novos em `AskDialog.test.tsx` e `ArrangeDialog.test.tsx`.
 
+### Corrigido
+
+- Plano, fase 13: a promessa de privacidade do link curto cifrado agora vem com a premissa (o servidor entrega a página de abertura sem alteração), no texto da função, no critério de pronto e num risco novo com a defesa em aberto. Achado da revisão do PR #28.
+- `CloudPanel`: uma leitura do estado que volta atrasada, depois de uma mudança mais nova, é descartada (cada leitura leva um número, como no `MemoryPanel`), e nada é atualizado depois que o painel fecha. Achados do Kody, com um teste para cada.
+- READMEs: a seção do plano contava onze fases; agora conta catorze (0 a 13) e diz que a aba Científico é a fase 9.
+
 ## [v0.7.3] - 2026-12-02
 
 ### Adicionado

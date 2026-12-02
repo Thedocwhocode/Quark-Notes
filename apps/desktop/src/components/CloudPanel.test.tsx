@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, waitFor } from "@testing-library/react";
 import { screen } from "shadow-dom-testing-library";
 import { ApiContext } from "../lib/context";
 import type { Api } from "../lib/api";
@@ -65,6 +65,41 @@ describe("cloud panel", () => {
     fireEvent.click(screen.getByShadowRole("button", { name: "Esquecer a chave" }));
     await waitFor(() => expect(api.cloudForgetKey).toHaveBeenCalled());
     expect(await screen.findByShadowLabelText("Chave da API da Anthropic")).toBeTruthy();
+  });
+
+  it("drops a slow status read that a later change has overtaken", async () => {
+    // The read after switching on is slow and answers with the state from
+    // before the key was forgotten; it must not bring the key back.
+    let late: (s: CloudStatus) => void = () => {};
+    const reads: Array<() => Promise<CloudStatus>> = [
+      async () => ({ has_key: true, on: false, model: "claude-opus-5-5" }),
+      () => new Promise<CloudStatus>((r) => (late = r)),
+      async () => ({ has_key: false, on: false, model: "claude-opus-5-5" }),
+    ];
+    const cloudStatus = vi.fn(() => reads.shift()!());
+    const { api } = show({}, { cloudStatus });
+    fireEvent.click(await screen.findByShadowRole("switch", { name: "Responder pela nuvem" }));
+    await waitFor(() => expect(cloudStatus).toHaveBeenCalledTimes(2));
+    fireEvent.click(screen.getByShadowRole("button", { name: "Esquecer a chave" }));
+    await waitFor(() => expect(api.cloudForgetKey).toHaveBeenCalled());
+    expect(await screen.findByShadowLabelText("Chave da API da Anthropic")).toBeTruthy();
+    await act(async () => late({ has_key: true, on: true, model: "claude-opus-5-5" }));
+    expect(screen.queryByShadowText("Há uma chave guardada neste aparelho.")).toBeNull();
+    expect(screen.getByShadowLabelText("Chave da API da Anthropic")).toBeTruthy();
+  });
+
+  it("touches nothing once closed while the vault is still keeping the key", async () => {
+    let done: () => void = () => {};
+    const cloudSetKey = vi.fn(() => new Promise<void>((r) => (done = r)));
+    const { api, onChanged, view } = show({}, { cloudSetKey });
+    const field = await screen.findByShadowLabelText("Chave da API da Anthropic");
+    fireEvent.input(field, { target: { value: KEY } });
+    fireEvent.click(screen.getByShadowRole("button", { name: "Guardar chave" }));
+    await waitFor(() => expect(cloudSetKey).toHaveBeenCalled());
+    view.unmount();
+    await act(async () => done());
+    expect(onChanged).not.toHaveBeenCalled();
+    expect(api.cloudStatus).toHaveBeenCalledTimes(1);
   });
 
   it("shows a turned-down key in words and keeps the field", async () => {
