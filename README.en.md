@@ -140,6 +140,7 @@ device, in Rust**. The React interface only draws; the core decides.
 | `qn-store` | Local persistence in SQLCipher, with versioned migrations. |
 | `qn-semantic` | Search by meaning: passages, vectors from the local model (candle), ranking and fusion with word search. |
 | `qn-voice` | Local voice: resampling to 16 kHz, cuts at pauses, Whisper with voice detection, audio file decoding and removal of made-up phrases. |
+| `qn-cite` | References for the Scientific tab: CSL-JSON records, DOIs, citation keys, and reading and writing BibTeX, RIS and CSL-JSON. |
 | `qn-canvas` | Infinite canvas in Rust, compiled to WebAssembly. |
 | `qn-sync-proto` / `qn-sync-client` | Message format and WebSocket client with reconnection. |
 | `qn-sync-server` | axum relay that orders and relays encrypted blobs, on top of Postgres or pgrust. |
@@ -229,6 +230,17 @@ Left for a future version, on purpose:
 A short record of what was fixed or adjusted after each version, for
 anyone who needs to know what changed without reading the pull requests. Every fix has a
 test that fails without it.
+
+### v0.9.0: reference library (phase 9, part A)
+
+**Adjustments**
+
+- Start of phase 9, the Scientific tab: a new module reads and writes references in the three formats that Zotero, Mendeley and EndNote export (BibTeX, RIS and CSL-JSON). Accents written the LaTeX way (`{\'e}`) become plain letters, and months, editors, pages and keywords move from one format to another without getting lost. There is no import button in the interface yet; that comes in the next parts.
+- The same article is not added twice: the app spots the duplicate by its DOI or, without a DOI, by title, year and first author; a reference with neither a title nor a DOI is never taken for another. A DOI is found inside running text and always written the same way, whether it comes as `https://doi.org/...`, `doi:` or just the number.
+- Each reference gets a citation key in the pattern reference managers use (surname, year and first word of the title, like `silva2024memoria`), with `a`, `b`, `c` at the end when two match. A key already in the list is never taken by a new one.
+- Round trips lose nothing: CSL-JSON keeps the exact type (newspaper article, encyclopedia entry, blog post), name particles and suffixes ("de Gaulle", "King Jr.") and the date as written; BibTeX keeps note, edition, series, chapter, access date, PMID, master's theses, capitalized acronyms (`{DNA}`) and abstract paragraphs; RIS accepts the messy files websites export (a stray header, `ER -`, several ISSNs, a wrapped line). An invalid month never breaks an export, and a file with accents nested too deep does not freeze the app.
+- A date that is not a date ("in press") and the day of a full date come back as they were, in all three formats. RIS recognizes patents, software, maps, videos and other types, joins several notes into one and no longer mistakes an abstract line starting like "CT - guided" for a field. Initials without dots ("Silva, J R") are no longer read as a suffix, and a stray `\{` in an abstract does not spoil the rest of the file.
+- All of it is written in Rust, with no new dependency; the JavaScript library the plan expected is no longer needed.
 
 ### v0.8.0: opening gate
 

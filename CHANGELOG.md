@@ -7,6 +7,26 @@ Este arquivo é o índice. O detalhe de cada correção, em linguagem simples e 
 motivo, fica na seção [Bugs e ajustes das versões](README.md#bugs-e-ajustes-das-versões)
 do README.
 
+## [v0.9.0] - 2026-12-02
+
+### Adicionado
+
+- Fase 9, parte A: crate `qn-cite` (sem dependência nova). `Reference` guardada em CSL-JSON, com os campos desconhecidos preservados em `extra`; `from_csl_json`/`to_csl_json`, `from_bibtex`/`to_bibtex` (chaves, aspas, `#`, `@string`, macros de mês, `@comment`/`@preamble`, acentos e escapes do LaTeX) e `from_ris`/`to_ris` (CRLF, SP/EP, SN como ISBN ou ISSN conforme o tipo); `normalize_doi`/`find_doi`; `Name::parse` (forma com vírgula, partículas, nomes institucionais); `fingerprint` (DOI, ou título + ano + primeiro autor; `None` sem título nem DOI, e aí `dedupe` não junta), `dedupe`, `make_key`/`assign_keys` com sufixos `a`, `b`, `c` (as chaves existentes são reservadas antes de gerar as novas).
+- Ida e volta sem perda: `Kind::from_csl` guarda subtipos do CSL em `Other` e `Kind::base` dá o tipo mais próximo para BibTeX e RIS; `Name` ganhou `particle`, `dropping` e `suffix` (lidos e escritos no CSL; `Name::parse` reconhece partículas e Jr./III nas ordens do BibTeX e do RIS; `sortable` escreve `Família,` para quem só tem sobrenome); palavras-chave com vírgula são unidas com `;`; a data `issued` original volta como foi lida enquanto não muda; BibTeX guarda note, edition, series, chapter, howpublished, urldate, pmid, pmcid, eprint e type em `extra` com os nomes do CSL, distingue `@mastersthesis`, protege palavras com maiúscula no meio, escreve `--` literal como `-{}-`, chaves literais como `\textbraceleft{}`/`\textbraceright{}` e mantém os parágrafos do resumo; RIS guarda N1, ST, AN e ET, classifica SN pelo formato (ISSN ou ISBN, um por linha) e mantém ED como editor em qualquer tipo.
+
+### Corrigido (antes de abrir, na revisão local)
+
+- `bibtex`: acentos aninhados limitados a 16 níveis (antes um arquivo hostil estourava a pilha); mês 0 ou 13 não derruba mais `to_bibtex` (`Date::valid_month`/`valid_day`, também no `iso()` e no DA do RIS); autores separados por `and` entre quebras de linha ou tabulações; chaves contadas como no BibTeX (`{C:\temp\}`); `url` e `doi` sem os escapes do LaTeX, e chaves em URL escritas como `%7B`/`%7D`.
+- `ris`: texto fora de um registro e BOM no meio do arquivo são ignorados; `ER -` com um espaço é aceito; uma linha quebrada que começa como "UK - based" continua o campo de cima; AU sem vírgula é uma instituição.
+- Segunda revisão local: `bibtex` só pula `\{`/`\}` quando o campo termina num lugar válido (um `\{` solto num resumo não quebra o arquivo, e `{C:\temp\}` continua lido); `year` que não é data ("in press") e o `day`/`date` da BibLaTeX voltam na ida e volta; `keywords` uma por linha; URL quebrada em duas linhas.
+- `name`: iniciais sem ponto ("Silva, J R") não são sufixo; "JR"/"SR" só com ponto e romanos só depois do nome.
+- `ris`: num arquivo no formato padrão, só TY e ER podem vir soltos (uma linha "CT - guiada" num resumo é texto); tipos PAT, COMP, CASE, STAT, BILL, HEAR, MAP, ART, VIDEO, MPCT, SOUND, MUSIC, PCOMM, ICOMM, SLIDE e STAND; espaços repetidos nos valores; vários N1 juntos, um por linha; "J. Smith" sem vírgula é pessoa.
+- `csl`: listas (`"ISSN": [...]`) lidas inteiras; data sem número ("no prelo") guardada e devolvida; `date-parts` vazio cai no `raw`/`literal`.
+
+### Alterado
+
+- `docs/PLANO-DE-MATURIDADE.md`: item 5 da fase 9 passa a usar o `qn-cite` em Rust no lugar do citation-js, com o que já está feito e o que falta.
+
 ## [v0.8.0] - 2026-12-02
 
 ### Adicionado

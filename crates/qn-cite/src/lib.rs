@@ -1,0 +1,569 @@
+//! References for the Scientific tab: one record per article, book or
+//! chapter, kept in CSL-JSON (the format reference managers share), and the
+//! conversions to and from BibTeX and RIS, the two formats Zotero, Mendeley
+//! and EndNote export.
+//!
+//! Everything here is plain text in, plain text out: no network, no files.
+//! The record is what the vault stores inside a note; the formats are only
+//! for import and export.
+
+mod bibtex;
+mod csl;
+mod doi;
+mod name;
+mod ris;
+
+pub use bibtex::{from_bibtex, to_bibtex};
+pub use csl::{from_csl_json, to_csl_json};
+pub use doi::{find_doi, normalize_doi};
+pub use name::Name;
+pub use ris::{from_ris, to_ris};
+
+use serde_json::{Map, Value};
+use unicode_normalization::UnicodeNormalization;
+
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum CiteError {
+    #[error("not valid CSL-JSON: {0}")]
+    Csl(String),
+    #[error("not valid BibTeX at line {line}: {why}")]
+    Bibtex { line: usize, why: String },
+    #[error("not valid RIS at line {line}: {why}")]
+    Ris { line: usize, why: String },
+}
+
+pub type Result<T> = std::result::Result<T, CiteError>;
+
+/// What kind of work a reference is, in CSL's vocabulary. Kinds this
+/// module does not know keep their CSL name in `Other`, so nothing is lost
+/// on a round trip through CSL-JSON.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub enum Kind {
+    #[default]
+    Article,
+    Book,
+    Chapter,
+    Conference,
+    Thesis,
+    Report,
+    Webpage,
+    Preprint,
+    Dataset,
+    Other(String),
+}
+
+impl Kind {
+    pub fn csl(&self) -> &str {
+        match self {
+            Kind::Article => "article-journal",
+            Kind::Book => "book",
+            Kind::Chapter => "chapter",
+            Kind::Conference => "paper-conference",
+            Kind::Thesis => "thesis",
+            Kind::Report => "report",
+            Kind::Webpage => "webpage",
+            Kind::Preprint => "article",
+            Kind::Dataset => "dataset",
+            Kind::Other(s) => s,
+        }
+    }
+
+    /// Reads a CSL type. Only the names `csl()` writes become a named
+    /// kind; every other type ("article-magazine", "post-weblog") is kept
+    /// as written in `Other`, so CSL-JSON reads and writes it unchanged.
+    pub fn from_csl(s: &str) -> Kind {
+        match s {
+            "article-journal" => Kind::Article,
+            "book" => Kind::Book,
+            "chapter" => Kind::Chapter,
+            "paper-conference" => Kind::Conference,
+            "thesis" => Kind::Thesis,
+            "report" => Kind::Report,
+            "webpage" => Kind::Webpage,
+            "article" => Kind::Preprint,
+            "dataset" => Kind::Dataset,
+            other => Kind::Other(other.to_string()),
+        }
+    }
+
+    /// The nearest named kind, for formats with fewer types than CSL:
+    /// a magazine article is written to BibTeX as an article.
+    pub fn base(&self) -> Kind {
+        match self {
+            Kind::Other(s) => match s.as_str() {
+                "article-magazine" | "article-newspaper" | "review" | "review-book" => {
+                    Kind::Article
+                }
+                "entry" | "entry-encyclopedia" | "entry-dictionary" => Kind::Chapter,
+                "post" | "post-weblog" => Kind::Webpage,
+                _ => self.clone(),
+            },
+            k => k.clone(),
+        }
+    }
+}
+
+/// A publication date. Year alone is the common case; month and day only
+/// when the source gives them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Date {
+    pub year: i32,
+    pub month: Option<u8>,
+    pub day: Option<u8>,
+}
+
+impl Date {
+    pub fn year(year: i32) -> Date {
+        Date {
+            year,
+            month: None,
+            day: None,
+        }
+    }
+
+    /// Reads "2021", "2021-03", "2021-03-09", "2021/03/09/" (RIS) and
+    /// "2021 Mar" style dates. The year must have four digits; a month or
+    /// day out of range is dropped rather than kept wrong.
+    pub fn parse(s: &str) -> Option<Date> {
+        let s = s.trim();
+        let digits: String = s.chars().take_while(|c| c.is_ascii_digit()).collect();
+        if digits.len() != 4 {
+            // "c2019", "[2019]": find the first run of four digits.
+            let bytes = s.as_bytes();
+            let start = (0..bytes.len().saturating_sub(3)).find(|&i| {
+                bytes[i..i + 4].iter().all(u8::is_ascii_digit)
+                    && (i + 4 == bytes.len() || !bytes[i + 4].is_ascii_digit())
+                    && (i == 0 || !bytes[i - 1].is_ascii_digit())
+            })?;
+            return Some(Date::year(s[start..start + 4].parse().ok()?));
+        }
+        let year: i32 = digits.parse().ok()?;
+        let rest = &s[4..];
+        let mut parts = rest.split(['-', '/', ' ', '.']).filter(|p| !p.is_empty());
+        let month = parts.next().and_then(month_of);
+        let day = if month.is_some() {
+            parts
+                .next()
+                .and_then(|d| d.parse::<u8>().ok())
+                .filter(|d| (1..=31).contains(d))
+        } else {
+            None
+        };
+        Some(Date { year, month, day })
+    }
+
+    /// The month, when it is a real one (1 to 12). The fields are public,
+    /// so writers read them through this and never index with a bad month.
+    pub fn valid_month(&self) -> Option<u8> {
+        self.month.filter(|m| (1..=12).contains(m))
+    }
+
+    /// The day, when it is in range and the month is valid.
+    pub fn valid_day(&self) -> Option<u8> {
+        self.valid_month()
+            .and(self.day.filter(|d| (1..=31).contains(d)))
+    }
+
+    /// ISO form with as much precision as known: "2021", "2021-03",
+    /// "2021-03-09". A month or day out of range is left out.
+    pub fn iso(&self) -> String {
+        match (self.valid_month(), self.valid_day()) {
+            (Some(m), Some(d)) => format!("{:04}-{m:02}-{d:02}", self.year),
+            (Some(m), None) => format!("{:04}-{m:02}", self.year),
+            _ => format!("{:04}", self.year),
+        }
+    }
+
+    /// The three-letter month BibTeX's macros use ("mar").
+    pub(crate) fn month_macro(&self) -> Option<&'static str> {
+        self.valid_month().map(|m| MONTHS[usize::from(m) - 1])
+    }
+}
+
+const MONTHS: [&str; 12] = [
+    "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
+];
+
+fn month_of(s: &str) -> Option<u8> {
+    if let Ok(n) = s.parse::<u8>() {
+        return (1..=12).contains(&n).then_some(n);
+    }
+    let lower = s.to_ascii_lowercase();
+    MONTHS
+        .iter()
+        .position(|m| lower.starts_with(m))
+        .map(|i| i as u8 + 1)
+}
+
+/// One reference. Fields other than these, read from CSL-JSON, are kept in
+/// `extra` and written back unchanged.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Reference {
+    /// The citation key ("silva2021diabetes"); empty until one is made.
+    pub id: String,
+    pub kind: Kind,
+    pub title: String,
+    pub authors: Vec<Name>,
+    pub editors: Vec<Name>,
+    /// The journal, book or proceedings the work appeared in.
+    pub container: String,
+    pub issued: Option<Date>,
+    pub volume: String,
+    pub issue: String,
+    /// Pages, with an en dash or hyphen between first and last.
+    pub pages: String,
+    /// Lowercase, without the https://doi.org/ prefix.
+    pub doi: String,
+    pub url: String,
+    pub isbn: String,
+    pub issn: String,
+    pub publisher: String,
+    pub place: String,
+    pub abstract_: String,
+    pub keywords: Vec<String>,
+    pub language: String,
+    pub extra: Map<String, Value>,
+}
+
+impl Reference {
+    /// What identifies the work across imports: its DOI when there is one,
+    /// otherwise its title folded to lowercase letters and digits plus its
+    /// year and first author's family name. Two records with the same
+    /// fingerprint are the same work. A record with neither a DOI nor a
+    /// title has none, and is never taken for another.
+    pub fn fingerprint(&self) -> Option<String> {
+        if !self.doi.is_empty() {
+            return Some(format!("doi:{}", self.doi));
+        }
+        let fold = |s: &str| -> String {
+            s.nfkd()
+                .filter(|c| c.is_alphanumeric())
+                .flat_map(char::to_lowercase)
+                .collect()
+        };
+        let title = fold(&self.title);
+        if title.is_empty() {
+            return None;
+        }
+        let year = self.issued.map(|d| d.year.to_string()).unwrap_or_default();
+        let author = self
+            .authors
+            .first()
+            .map(|a| fold(a.family_or_literal()))
+            .unwrap_or_default();
+        Some(format!("title:{title}:{year}:{author}"))
+    }
+
+    /// A citation key in the usual Zotero/Better BibTeX shape: first
+    /// author's family name, year, first meaningful word of the title, all
+    /// ASCII lowercase ("silva2021diabetes").
+    pub fn make_key(&self) -> String {
+        let ascii = |s: &str| -> String {
+            s.nfkd()
+                .filter(|c| c.is_ascii_alphanumeric())
+                .flat_map(|c| c.to_lowercase())
+                .collect()
+        };
+        let author = self
+            .authors
+            .first()
+            .map(|a| ascii(a.family_or_literal()))
+            .unwrap_or_default();
+        let year = self.issued.map(|d| d.year.to_string()).unwrap_or_default();
+        const SKIP: [&str; 14] = [
+            "a", "an", "the", "of", "on", "in", "and", "for", "to", "o", "os", "um", "uma", "de",
+        ];
+        let word = self
+            .title
+            .split_whitespace()
+            .map(ascii)
+            .find(|w| w.chars().any(|c| c.is_ascii_alphabetic()) && !SKIP.contains(&w.as_str()))
+            .unwrap_or_default();
+        let key = format!("{author}{year}{word}");
+        if key.is_empty() {
+            "ref".to_string()
+        } else {
+            key
+        }
+    }
+}
+
+/// Gives every reference a citation key that is unique in the list, making
+/// one where it is missing and adding "a", "b", ... to repeats, in order.
+/// Keys already in the list are reserved first, so a key made for one
+/// reference never takes the key another reference already has.
+pub fn assign_keys(refs: &mut [Reference]) {
+    let mut owner = std::collections::HashMap::new();
+    for (i, r) in refs.iter().enumerate() {
+        let id = r.id.trim();
+        if !id.is_empty() {
+            owner.entry(id.to_string()).or_insert(i);
+        }
+    }
+    let mut seen: std::collections::HashSet<String> = owner.keys().cloned().collect();
+    for (i, r) in refs.iter_mut().enumerate() {
+        let id = r.id.trim().to_string();
+        if !id.is_empty() && owner.get(&id) == Some(&i) {
+            r.id = id;
+            continue;
+        }
+        let base = if id.is_empty() { r.make_key() } else { id };
+        let mut key = base.clone();
+        let mut n = 0u32;
+        while !seen.insert(key.clone()) {
+            key = format!("{base}{}", suffix(n));
+            n += 1;
+        }
+        r.id = key;
+    }
+}
+
+/// Splits a keyword list: on ";" when there is one (so a keyword may hold
+/// a comma), otherwise on ",".
+pub(crate) fn split_keywords(s: &str) -> Vec<String> {
+    let sep = if s.contains(';') { ';' } else { ',' };
+    s.split(sep)
+        .map(str::trim)
+        .filter(|k| !k.is_empty())
+        .map(String::from)
+        .collect()
+}
+
+/// The other half of `split_keywords`: ", " unless a keyword holds a comma.
+pub(crate) fn join_keywords(keywords: &[String]) -> String {
+    if keywords.iter().any(|k| k.contains(',')) {
+        keywords.join("; ")
+    } else {
+        keywords.join(", ")
+    }
+}
+
+fn suffix(mut n: u32) -> String {
+    // a, b, ..., z, aa, ab, ...
+    let mut s = Vec::new();
+    loop {
+        s.push(b'a' + (n % 26) as u8);
+        if n < 26 {
+            break;
+        }
+        n = n / 26 - 1;
+    }
+    s.reverse();
+    String::from_utf8(s).unwrap_or_default()
+}
+
+/// Drops references that repeat an earlier one's fingerprint, keeping the
+/// first, and says how many were dropped.
+pub fn dedupe(refs: Vec<Reference>) -> (Vec<Reference>, usize) {
+    let mut seen = std::collections::HashSet::new();
+    let before = refs.len();
+    let kept: Vec<_> = refs
+        .into_iter()
+        .filter(|r| r.fingerprint().is_none_or(|f| seen.insert(f)))
+        .collect();
+    let dropped = before - kept.len();
+    (kept, dropped)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dates_in_the_shapes_sources_write_them() {
+        assert_eq!(Date::parse("2021"), Some(Date::year(2021)));
+        assert_eq!(
+            Date::parse("2021-03-09"),
+            Some(Date {
+                year: 2021,
+                month: Some(3),
+                day: Some(9)
+            })
+        );
+        assert_eq!(
+            Date::parse("2021/03//"),
+            Some(Date {
+                year: 2021,
+                month: Some(3),
+                day: None
+            })
+        );
+        assert_eq!(
+            Date::parse("2019 Sep 4"),
+            Some(Date {
+                year: 2019,
+                month: Some(9),
+                day: Some(4)
+            })
+        );
+        assert_eq!(Date::parse("c2018"), Some(Date::year(2018)));
+        assert_eq!(Date::parse("[2017]"), Some(Date::year(2017)));
+        assert_eq!(Date::parse("2021-13-40"), Some(Date::year(2021)));
+        assert_eq!(Date::parse("sem data"), None);
+        assert_eq!(Date::parse("12345"), None);
+        assert_eq!(
+            Date {
+                year: 2021,
+                month: Some(3),
+                day: None
+            }
+            .iso(),
+            "2021-03"
+        );
+    }
+
+    #[test]
+    fn the_doi_is_the_fingerprint_when_there_is_one() {
+        let mut a = Reference {
+            title: "Ensaio Clínico: Metformina".into(),
+            ..Default::default()
+        };
+        a.issued = Some(Date::year(2020));
+        let mut b = a.clone();
+        b.title = "ensaio clinico metformina".into();
+        assert_eq!(a.fingerprint(), b.fingerprint());
+        b.issued = Some(Date::year(2021));
+        assert_ne!(a.fingerprint(), b.fingerprint());
+        a.doi = "10.1000/x".into();
+        assert_eq!(a.fingerprint().as_deref(), Some("doi:10.1000/x"));
+    }
+
+    #[test]
+    fn keys_are_made_and_kept_unique() {
+        let mk = |family: &str, title: &str| Reference {
+            title: title.into(),
+            authors: vec![Name::new("Ana", family)],
+            issued: Some(Date::year(2021)),
+            ..Default::default()
+        };
+        let mut refs = vec![
+            mk("Gonçalves", "The effect of exercise"),
+            mk("Gonçalves", "Effect of sleep"),
+            Reference {
+                id: "minha".into(),
+                ..Default::default()
+            },
+            Reference {
+                id: "minha".into(),
+                ..Default::default()
+            },
+            Reference::default(),
+        ];
+        assign_keys(&mut refs);
+        let keys: Vec<_> = refs.iter().map(|r| r.id.as_str()).collect();
+        assert_eq!(
+            keys,
+            [
+                "goncalves2021effect",
+                "goncalves2021effecta",
+                "minha",
+                "minhaa",
+                "ref"
+            ]
+        );
+        assert_eq!(suffix(25), "z");
+        assert_eq!(suffix(26), "aa");
+    }
+
+    #[test]
+    fn dedupe_keeps_the_first() {
+        let a = Reference {
+            doi: "10.1/a".into(),
+            title: "primeiro".into(),
+            ..Default::default()
+        };
+        let b = Reference {
+            doi: "10.1/a".into(),
+            title: "segundo".into(),
+            ..Default::default()
+        };
+        let (kept, dropped) = dedupe(vec![a, b]);
+        assert_eq!(dropped, 1);
+        assert_eq!(kept[0].title, "primeiro");
+    }
+
+    #[test]
+    fn records_without_a_title_or_doi_are_never_merged() {
+        let a = Reference {
+            authors: vec![Name::new("Ana", "Silva")],
+            ..Default::default()
+        };
+        let b = Reference {
+            authors: vec![Name::new("Rui", "Costa")],
+            ..Default::default()
+        };
+        assert_eq!(a.fingerprint(), None);
+        let (kept, dropped) = dedupe(vec![a, b, Reference::default()]);
+        assert_eq!((kept.len(), dropped), (3, 0));
+    }
+
+    #[test]
+    fn same_title_and_year_by_different_authors_are_different_works() {
+        let mk = |family: &str| Reference {
+            title: "Editorial".into(),
+            issued: Some(Date::year(2020)),
+            authors: vec![Name::new("A.", family)],
+            ..Default::default()
+        };
+        assert_ne!(mk("Silva").fingerprint(), mk("Costa").fingerprint());
+        assert_eq!(mk("Silva").fingerprint(), mk("Silva").fingerprint());
+    }
+
+    #[test]
+    fn a_made_key_never_takes_a_key_that_comes_later_in_the_list() {
+        let mut refs = vec![
+            Reference {
+                title: "Effect of sleep".into(),
+                authors: vec![Name::new("Ana", "Silva")],
+                issued: Some(Date::year(2021)),
+                ..Default::default()
+            },
+            Reference {
+                id: "silva2021effect".into(),
+                ..Default::default()
+            },
+        ];
+        assign_keys(&mut refs);
+        assert_eq!(refs[1].id, "silva2021effect", "the existing key is kept");
+        assert_eq!(refs[0].id, "silva2021effecta");
+    }
+
+    #[test]
+    fn a_month_out_of_range_is_never_written() {
+        let d = Date {
+            year: 2021,
+            month: Some(13),
+            day: Some(40),
+        };
+        assert_eq!(d.iso(), "2021");
+        assert_eq!(d.month_macro(), None);
+        let zero = Date {
+            year: 2021,
+            month: Some(0),
+            day: None,
+        };
+        assert_eq!(zero.iso(), "2021");
+        assert_eq!(zero.month_macro(), None);
+    }
+
+    #[test]
+    fn csl_subtypes_are_kept_and_have_a_base_kind() {
+        let k = Kind::from_csl("article-magazine");
+        assert_eq!(k, Kind::Other("article-magazine".into()));
+        assert_eq!(k.csl(), "article-magazine");
+        assert_eq!(k.base(), Kind::Article);
+        assert_eq!(Kind::from_csl("post-weblog").base(), Kind::Webpage);
+        assert_eq!(
+            Kind::from_csl("legal_case").base(),
+            Kind::Other("legal_case".into())
+        );
+    }
+
+    #[test]
+    fn keywords_with_commas_survive() {
+        let k = vec!["sono, REM".to_string(), "adultos".to_string()];
+        assert_eq!(split_keywords(&join_keywords(&k)), k);
+        assert_eq!(split_keywords("a, b; c"), ["a, b", "c"]);
+        assert_eq!(split_keywords("a, b"), ["a", "b"]);
+    }
+}
