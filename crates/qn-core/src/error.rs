@@ -24,6 +24,8 @@ pub enum CoreError {
     ReadOnly(String),
     #[error(transparent)]
     Import(#[from] crate::library::ImportError),
+    #[error(transparent)]
+    Attachment(#[from] crate::attachment::AttachmentError),
     /// An import failed, and some of the notes it had made could not be
     /// moved to the trash: they are still in the folder.
     #[error("{cause} ({} notes made by the import could not be moved to the trash)", left.len())]

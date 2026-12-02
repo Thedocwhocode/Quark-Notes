@@ -24,7 +24,9 @@ import type {
   Folder,
   Edited,
   FunctionInfo,
+  AttachmentInfo,
   ImportReport,
+  PdfAdded,
   IncomingShare,
   Member,
   NoteContent,
@@ -44,6 +46,14 @@ import type {
   TextEdit,
   VaultStatus,
 } from "./types";
+
+/** Headers for a PDF upload: names are URI-encoded, since headers carry
+ *  only ASCII and a file or folder name may not. */
+export function pdfHeaders(name: string, extra: Record<string, string>): Record<string, string> {
+  const out: Record<string, string> = { "x-nome": encodeURIComponent(name) };
+  for (const [k, v] of Object.entries(extra)) out[k] = encodeURIComponent(v);
+  return out;
+}
 
 export const api = {
   vaultStatus: () => invoke<VaultStatus>("vault_status"),
@@ -95,6 +105,19 @@ export const api = {
   /** Saves the export in the Downloads folder; resolves to the file's path. */
   saveReferences: (folder: string | null, format: ReferenceFormat, name: string) =>
     invoke<string>("references_save", { folder, format, name }),
+  /** Adds a PDF to a folder as a reference note, or to the vault's note
+   *  that already has the article. The file goes as raw bytes. */
+  addPdf: (folderId: string | null, name: string, bytes: Uint8Array) =>
+    invoke<PdfAdded>("pdf_add", bytes, {
+      headers: pdfHeaders(name, folderId ? { "x-pasta": folderId } : {}),
+    }),
+  /** Attaches a PDF to a note. */
+  attachPdf: (noteId: string, name: string, bytes: Uint8Array) =>
+    invoke<PdfAdded>("pdf_add", bytes, { headers: pdfHeaders(name, { "x-nota": noteId }) }),
+  attachments: (noteId: string) => invoke<AttachmentInfo[]>("attachments_list", { noteId }),
+  /** Saves an opened copy in the Downloads folder; resolves to its path. */
+  saveAttachment: (id: string) => invoke<string>("attachment_save", { id }),
+  removeAttachment: (id: string) => invoke<void>("attachment_remove", { id }),
   moveNote: (id: string, folderId: string | null) =>
     invoke<NoteSummary>("note_move", { id, folderId }),
   pinNote: (id: string, pinned: boolean) =>

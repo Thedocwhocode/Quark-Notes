@@ -6,7 +6,8 @@
 //! recovery phrase ─HKDF──► RK ┘             │
 //!                                           ├─HKDF─► SQLCipher key
 //!                                           ├─HKDF─► identity (X25519 + Ed25519)
-//!                                           └─wraps─► note keys (random, per note)
+//!                                           ├─wraps─► note keys (random, per note)
+//!                                           └─wraps─► attachment keys (random, per file)
 //! ```
 //!
 //! Nothing here ever leaves the device in clear. The server only ever sees
@@ -14,6 +15,7 @@
 //! attacker holding the database can read or recover a note.
 
 mod aead;
+mod asset;
 mod b64;
 mod epoch;
 mod error;
@@ -25,6 +27,7 @@ mod sync;
 mod vault;
 
 pub use aead::{NONCE_LEN, TAG_LEN, open, seal};
+pub use asset::{ASSET_CHUNK, AssetKey, WrappedAssetKey, file_fingerprint};
 pub use epoch::KeyEpoch;
 pub use error::CryptoError;
 pub use identity::{Identity, PublicIdentity};

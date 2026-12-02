@@ -440,6 +440,10 @@ porque usa a busca da fase 2 e o modelo da fase 4.
 1. **Guardar o arquivo.** O PDF entra como anexo cifrado, com chave própria, como as
    notas. O app reconhece o mesmo artigo pelo DOI ou pelo hash do arquivo e não guarda
    duas vezes.
+   *Feito:* na v0.9.3, com "Adicionar PDF…" no menu das pastas e "Anexar PDF" na nota;
+   cada arquivo tem chave própria, embrulhada pela Master Key, e fica em pedaços de
+   1 MiB cifrados com o lugar de cada um. Falta levar os anexos aos outros aparelhos
+   (parte E), sem mandar o hash do arquivo ao servidor.
 2. **Metadados em camadas, do mais barato ao mais caro:**
    - o DOI e os metadados que já vêm dentro do PDF;
    - o modelo local lê as primeiras páginas e devolve título, autores, revista, ano,
@@ -451,6 +455,8 @@ porque usa a busca da fase 2 e o modelo da fase 4.
      consulta revela o que a pessoa está lendo.
    A ficha fica guardada em CSL-JSON, o formato que os gerenciadores de referência já
    entendem.
+   *Feito:* a primeira camada na v0.9.3 (XMP, dicionário Info e o DOI no texto das duas
+   primeiras páginas, lidos com o `lopdf`).
 3. **Resumo estruturado com o modelo certo para cada estudo.** O modelo primeiro
    classifica o desenho do estudo e depois escolhe o roteiro:
    - ensaio de intervenção: PICOT (população, intervenção, comparação, desfecho, tempo);

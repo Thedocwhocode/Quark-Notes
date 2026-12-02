@@ -77,12 +77,39 @@ impl Workspace {
             existing.iter().filter_map(Reference::fingerprint).collect();
         let total = parsed.len();
         let (fresh, _) = qn_cite::dedupe(parsed);
-        let mut fresh: Vec<Reference> = fresh
+        let fresh: Vec<Reference> = fresh
             .into_iter()
             .filter(|r| r.fingerprint().is_none_or(|f| !known.contains(&f)))
             .collect();
         let duplicates = total - fresh.len();
 
+        let fresh = self.with_fresh_keys(&existing, fresh)?;
+
+        let added = all_or_none(
+            self,
+            &fresh,
+            |ws, r| ws.make_reference_note(folder_id, r),
+            |ws, note| {
+                ws.trash_note(&note.id)
+                    .map(|_| ())
+                    .map_err(|_| LeftNote::from(note))
+            },
+        )?;
+        Ok(ImportReport {
+            format: format.name(),
+            added,
+            duplicates,
+        })
+    }
+
+    /// Gives each new reference a citation key no reference in the vault
+    /// (`existing`, or one in the trash) has, keeping a CSL "citation-key"
+    /// the file already gave when it is free and BibTeX can read it.
+    fn with_fresh_keys(
+        &mut self,
+        existing: &[Reference],
+        mut fresh: Vec<Reference>,
+    ) -> Result<Vec<Reference>> {
         // A CSL "citation-key" is the reference's key: BibTeX export writes
         // it, so it is the one kept unique across the vault. A key BibTeX
         // cannot read ("a 1") is dropped here and made anew below, so the
@@ -119,22 +146,23 @@ impl Workspace {
                 );
             }
         }
+        Ok(fresh)
+    }
 
-        let added = all_or_none(
-            self,
-            &fresh,
-            |ws, r| ws.make_reference_note(folder_id, r),
-            |ws, note| {
-                ws.trash_note(&note.id)
-                    .map(|_| ())
-                    .map_err(|_| LeftNote::from(note))
-            },
-        )?;
-        Ok(ImportReport {
-            format: format.name(),
-            added,
-            duplicates,
-        })
+    /// Makes one reference note in `folder_id`, with a citation key of its
+    /// own (a PDF added on its own, with the details read from it).
+    pub(crate) fn add_reference(
+        &mut self,
+        folder_id: Option<&str>,
+        r: Reference,
+    ) -> Result<NoteSummary> {
+        if let Some(f) = folder_id {
+            self.require_folder(f)?;
+        }
+        let existing: Vec<Reference> = self.references(None)?.into_iter().map(|(_, r)| r).collect();
+        let mut fresh = self.with_fresh_keys(&existing, vec![r])?;
+        let r = fresh.remove(0);
+        self.make_reference_note(folder_id, &r)
     }
 
     /// Writes the references in `folder` (or in the whole vault, for

@@ -456,3 +456,64 @@ fn a_folder_keeps_its_icon_and_color() {
     s.put_folder(&f).unwrap();
     assert_eq!(s.folders().unwrap(), vec![f]);
 }
+
+fn attachment(id: &str, note: &str, sha: &str, doi: Option<&str>, at: i64) -> AttachmentRow {
+    AttachmentRow {
+        id: id.into(),
+        note_id: note.into(),
+        name: format!("{id}.pdf"),
+        mime: "application/pdf".into(),
+        size: 3,
+        sha256: sha.into(),
+        doi: doi.map(Into::into),
+        key: vec![1, 2, 3],
+        created_at: at,
+    }
+}
+
+#[test]
+fn an_attachment_keeps_its_pieces_in_order_and_goes_with_its_note() {
+    let mut s = mem();
+    s.put_note(&note("n1", None, 1)).unwrap();
+    let a = attachment("a1", "n1", "h1", Some("10.1/x"), 5);
+    s.put_attachment(&a, &[b"one".to_vec(), b"two".to_vec(), b"three".to_vec()])
+        .unwrap();
+    assert_eq!(s.attachment("a1").unwrap(), a);
+    assert_eq!(s.attachments("n1").unwrap(), vec![a.clone()]);
+    assert_eq!(
+        s.attachment_pieces("a1").unwrap(),
+        vec![b"one".to_vec(), b"two".to_vec(), b"three".to_vec()]
+    );
+    assert_eq!(s.attachment_by_sha256("h1").unwrap(), Some(a.clone()));
+    assert_eq!(s.attachment_by_doi("10.1/x").unwrap(), Some(a));
+    assert_eq!(s.attachment_by_sha256("h2").unwrap(), None);
+
+    s.purge_note("n1").unwrap();
+    assert!(s.attachment("a1").is_err());
+    assert!(s.attachment_pieces("a1").unwrap().is_empty());
+}
+
+#[test]
+fn the_same_file_is_never_kept_twice_and_a_refused_one_leaves_nothing() {
+    let mut s = mem();
+    s.put_note(&note("n1", None, 1)).unwrap();
+    s.put_attachment(&attachment("a1", "n1", "h1", None, 1), &[b"x".to_vec()])
+        .unwrap();
+    assert!(
+        s.put_attachment(&attachment("a2", "n1", "h1", None, 2), &[b"y".to_vec()])
+            .is_err()
+    );
+    assert!(s.attachment("a2").is_err());
+    assert!(s.attachment_pieces("a2").unwrap().is_empty());
+}
+
+#[test]
+fn deleting_an_attachment_drops_its_pieces() {
+    let mut s = mem();
+    s.put_note(&note("n1", None, 1)).unwrap();
+    s.put_attachment(&attachment("a1", "n1", "h1", None, 1), &[b"x".to_vec()])
+        .unwrap();
+    s.delete_attachment("a1").unwrap();
+    assert!(s.attachments("n1").unwrap().is_empty());
+    assert!(s.attachment_pieces("a1").unwrap().is_empty());
+}

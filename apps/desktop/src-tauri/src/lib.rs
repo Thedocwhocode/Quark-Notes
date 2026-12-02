@@ -194,6 +194,48 @@ async fn references_save(
     })
     .await
 }
+/// Adds a PDF. The file comes as the raw body, not as JSON, so a large
+/// article does not cross as a list of numbers. `x-nota` names the note to
+/// attach it to; without it, `x-pasta` (or none) is the folder where a new
+/// reference note is made. Names come URI-encoded, since headers are ASCII.
+#[tauri::command]
+async fn pdf_add(b: B<'_>, request: tauri::ipc::Request<'_>) -> CmdResult<qn_core::PdfAdded> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err(Msg::new("attachment_not_bytes"));
+    };
+    let header = |key: &str| backend::header_text(request.headers().get(key).map(|v| v.as_bytes()));
+    let note = header("x-nota")?;
+    let folder = header("x-pasta")?;
+    let name = header("x-nome")?.unwrap_or_default();
+    let bytes = bytes.clone();
+    blocking(&b, move |b| match note {
+        Some(note) => b.attach_pdf(&note, &name, &bytes),
+        None => b.add_pdf(folder.as_deref(), &name, &bytes),
+    })
+    .await
+}
+#[tauri::command]
+async fn attachments_list(b: B<'_>, note_id: String) -> CmdResult<Vec<qn_core::AttachmentInfo>> {
+    blocking(&b, move |b| b.attachments(&note_id)).await
+}
+/// Saves an opened copy of an attached PDF in the Downloads folder, under a
+/// name not taken there, and says where it went.
+#[tauri::command]
+async fn attachment_save(app: tauri::AppHandle, b: B<'_>, id: String) -> CmdResult<String> {
+    let dir = app
+        .path()
+        .download_dir()
+        .map_err(|_| Msg::new("export_no_folder"))?;
+    blocking(&b, move |b| {
+        let (info, bytes) = b.attachment_file(&id)?;
+        backend::save_pdf(&dir, &info.name, &bytes).map(|p| p.display().to_string())
+    })
+    .await
+}
+#[tauri::command]
+async fn attachment_remove(b: B<'_>, id: String) -> CmdResult<()> {
+    blocking(&b, move |b| b.remove_attachment(&id)).await
+}
 #[tauri::command]
 async fn note_move(b: B<'_>, id: String, folder_id: Option<String>) -> CmdResult<NoteSummary> {
     blocking(&b, move |b| b.move_note(&id, folder_id.as_deref())).await
@@ -660,6 +702,10 @@ pub fn run() {
             voice_language,
             voice_remove,
             voice_transcribe_audio,
+            pdf_add,
+            attachments_list,
+            attachment_save,
+            attachment_remove,
             dictation_start,
             dictation_stop,
             canvas_elements,

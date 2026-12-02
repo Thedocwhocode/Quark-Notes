@@ -57,3 +57,26 @@ describe("vaultLock", () => {
     await locking;
   });
 });
+
+describe("PDF upload", () => {
+  beforeEach(() => {
+    invoke.mockReset();
+    vi.resetModules();
+  });
+
+  it("sends the file as raw bytes with its names URI-encoded", async () => {
+    invoke.mockResolvedValue({ outcome: "kept" });
+    const { api } = await import("./api");
+    const bytes = new Uint8Array([37, 80, 68, 70]);
+    await api.addPdf("pasta ç", "Sono e exercício.pdf", bytes);
+    expect(invoke).toHaveBeenCalledWith("pdf_add", bytes, {
+      headers: { "x-nome": "Sono%20e%20exerc%C3%ADcio.pdf", "x-pasta": "pasta%20%C3%A7" },
+    });
+    await api.addPdf(null, "a.pdf", bytes);
+    expect(invoke).toHaveBeenLastCalledWith("pdf_add", bytes, { headers: { "x-nome": "a.pdf" } });
+    await api.attachPdf("n1", "a.pdf", bytes);
+    expect(invoke).toHaveBeenLastCalledWith("pdf_add", bytes, {
+      headers: { "x-nome": "a.pdf", "x-nota": "n1" },
+    });
+  });
+});

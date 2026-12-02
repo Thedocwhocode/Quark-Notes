@@ -87,6 +87,11 @@ impl MasterKey {
     pub(crate) fn note_wrap_key(&self) -> Key32 {
         self.0.derive("wrap/notes")
     }
+
+    /// Wraps attachments' keys, apart from notes' keys.
+    pub(crate) fn asset_wrap_key(&self) -> Key32 {
+        self.0.derive("wrap/assets")
+    }
 }
 
 #[cfg(test)]

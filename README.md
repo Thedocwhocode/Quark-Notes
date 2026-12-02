@@ -229,6 +229,17 @@ Um registro curto do que foi corrigido ou ajustado depois de cada versão, para
 quem precisa saber o que mudou sem ler os pull requests. Cada correção tem um
 teste que falha sem ela.
 
+### v0.9.3: PDF dos artigos no cofre (fase 9, parte D)
+
+**Ajustes**
+
+- O menu de cada pasta ganhou "Adicionar PDF…", e a barra da nota ganhou "Anexar PDF". O app lê o DOI e os dados do artigo dentro do próprio PDF (metadados ou, se faltarem, o texto das duas primeiras páginas) e põe o arquivo na nota de referência que o cofre já tem para aquele artigo, ou faz uma nota nova com esses dados. O mesmo arquivo, ou o mesmo artigo, nunca é guardado duas vezes: o app diz onde ele já está.
+- Cada PDF fica cifrado no cofre com uma chave só dele, guardada embrulhada pela chave mestra, em pedaços de 1 MB que não podem ser trocados de lugar nem cortados sem o app perceber. Ao abrir, o arquivo é conferido; um anexo danificado é recusado, nunca entregue.
+- A nota mostra seus PDFs numa linha acima do texto, com o tamanho, "Salvar cópia em Downloads" e "Remover" (com confirmação). O limite é de 100 MB por arquivo, conferido antes de o arquivo ser lido.
+- Um PDF malfeito ou hostil não derruba o app: a leitura tem limites de tamanho e qualquer falha vira "sem dados".
+- Por enquanto os PDFs ficam só neste aparelho; levá-los aos outros aparelhos do cofre é a próxima parte, sem que o servidor saiba qual arquivo é.
+- Correções da revisão, antes de abrir o PR: a cópia salva sempre termina em ".pdf", mesmo que o nome original fosse outro, e um nome sem letras nem números vira "artigo.pdf"; uma nota compartilhada só para leitura não ganha nem perde PDFs; um nome de arquivo mal codificado é recusado em vez de lido pela metade; o nome perde as marcas invisíveis que podem fazer um arquivo parecer outro; e, quando o PDF já está numa nota que foi para a lixeira, o app diz isso e "Abrir nota" leva à lixeira.
+
 ### v0.9.2: ícones e cores nas pastas (fase 9, parte C)
 
 **Ajustes**

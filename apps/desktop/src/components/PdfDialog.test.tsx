@@ -1,0 +1,128 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, waitFor } from "@testing-library/react";
+import { screen } from "shadow-dom-testing-library";
+import { ApiContext } from "../lib/context";
+import type { Api } from "../lib/api";
+import type { AttachmentInfo, Folder, NoteSummary, PdfAdded } from "../lib/types";
+import { t } from "../i18n";
+import { MAX_PDF_BYTES, PdfDialog, pdfOutcome } from "./PdfDialog";
+
+const folder: Folder = { id: "f1", parent_id: null, name: "Artigos", sort: 0, icon: null, color: null };
+
+const note = (id: string, title = id): NoteSummary => ({
+  id,
+  folder_id: "f1",
+  kind: "doc",
+  title,
+  excerpt: "",
+  pinned: false,
+  created_at: 0,
+  updated_at: 0,
+  trashed: false,
+});
+
+const attachment: AttachmentInfo = {
+  id: "a1",
+  note_id: "n1",
+  name: "estatinas.pdf",
+  size: 2048,
+  doi: "10.5555/stat",
+  created_at: 0,
+};
+
+function show(extra: Partial<Api>) {
+  const onAdded = vi.fn();
+  const onOpenNote = vi.fn();
+  render(
+    <ApiContext.Provider value={extra as unknown as Api}>
+      <PdfDialog folder={folder} onClose={() => {}} onAdded={onAdded} onOpenNote={onOpenNote} />
+    </ApiContext.Provider>,
+  );
+  return { onAdded, onOpenNote };
+}
+
+function pick(size?: number) {
+  const input = screen.getByTestId("arquivo-pdf") as HTMLInputElement;
+  const file = new File([new Uint8Array([37, 80, 68, 70, 45])], "estatinas.pdf", { type: "application/pdf" });
+  if (size !== undefined) Object.defineProperty(file, "size", { value: size });
+  fireEvent.change(input, { target: { files: [file] } });
+}
+
+afterEach(() => vi.restoreAllMocks());
+
+describe("PDF dialog", () => {
+  it("adds the chosen file to the folder, says what happened and opens the note", async () => {
+    const r: PdfAdded = {
+      outcome: "kept",
+      note: note("n1", "Estatinas e o coração"),
+      attachment,
+      new_note: true,
+      doi_from: "metadata",
+    };
+    const addPdf = vi.fn().mockResolvedValue(r);
+    const { onAdded, onOpenNote } = show({ addPdf });
+    pick();
+    await waitFor(() => expect(onAdded).toHaveBeenCalledWith(r));
+    expect(addPdf).toHaveBeenCalledWith("f1", "estatinas.pdf", new Uint8Array([37, 80, 68, 70, 45]));
+    expect(await screen.findByShadowText(/Nota criada para “Estatinas e o coração”/)).toBeTruthy();
+    expect(screen.getByShadowText(/O DOI veio dos dados do PDF/)).toBeTruthy();
+    fireEvent.click(screen.getByShadowRole("button", { name: t("attachments:open_note") }));
+    expect(onOpenNote).toHaveBeenCalledWith("n1", false);
+  });
+
+  it("does not refresh the list when the vault already had the article", async () => {
+    const addPdf = vi.fn().mockResolvedValue({
+      outcome: "already_kept",
+      note: note("n9", "Já guardado"),
+      attachment,
+      same_file: false,
+    } satisfies PdfAdded);
+    const { onAdded } = show({ addPdf });
+    pick();
+    expect(await screen.findByShadowText(/Este artigo já está no cofre, em “Já guardado”/)).toBeTruthy();
+    expect(onAdded).not.toHaveBeenCalled();
+  });
+
+  it("says when the note that already has the file is in the trash, and opens it there", async () => {
+    const addPdf = vi.fn().mockResolvedValue({
+      outcome: "already_kept",
+      note: { ...note("n9", "Na lixeira"), trashed: true },
+      attachment,
+      same_file: true,
+    } satisfies PdfAdded);
+    const { onOpenNote } = show({ addPdf });
+    pick();
+    expect(await screen.findByShadowText(new RegExp(t("attachments:already_in_trash").slice(0, 30)))).toBeTruthy();
+    fireEvent.click(screen.getByShadowRole("button", { name: t("attachments:open_note") }));
+    expect(onOpenNote).toHaveBeenCalledWith("n9", true);
+  });
+
+  it("refuses a file over the limit without reading it", async () => {
+    const addPdf = vi.fn();
+    show({ addPdf });
+    pick(MAX_PDF_BYTES + 1);
+    expect(await screen.findByShadowText(t("errors:attachment_too_large", { megabytes: 100 }))).toBeTruthy();
+    expect(addPdf).not.toHaveBeenCalled();
+  });
+
+  it("shows the reason a file was refused", async () => {
+    const addPdf = vi.fn().mockRejectedValue({ code: "attachment_not_pdf" });
+    show({ addPdf });
+    pick();
+    expect(await screen.findByShadowText(t("errors:attachment_not_pdf"))).toBeTruthy();
+  });
+});
+
+describe("pdfOutcome", () => {
+  it("names a note without a title as untitled and says where the DOI came from", () => {
+    const text = pdfOutcome(
+      { outcome: "kept", note: note("n1", "  "), attachment, new_note: false, doi_from: "text" },
+      t,
+    );
+    expect(text).toContain(`“${t("notes:untitled")}”`);
+    expect(text).toContain(t("attachments:doi_from_text"));
+    expect(
+      pdfOutcome({ outcome: "already_kept", note: note("n1", "A"), attachment, same_file: true }, t),
+    ).toBe(t("attachments:already_same_file", { title: "A" }));
+  });
+});

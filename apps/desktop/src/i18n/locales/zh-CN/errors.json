@@ -125,5 +125,11 @@
   "import_unreadable": "文件已损坏，未导入：{{detail}}",
   "export_unknown_format": "未知的导出格式：{{format}}",
   "export_no_folder": "找不到这台电脑的“下载”文件夹。请使用“复制”。",
-  "export_save_failed": "无法保存文件：{{detail}}"
+  "export_save_failed": "无法保存文件：{{detail}}",
+  "attachment_not_bytes": "PDF 必须以字节形式传入。",
+  "attachment_too_large": "PDF 超过 {{megabytes}} MB。",
+  "attachment_not_pdf": "这个文件不是 PDF。",
+  "attachment_wrong_note": "只有文本笔记可以附加 PDF。",
+  "attachment_in_trash": "笔记在回收站中。请先恢复再附加。",
+  "attachment_damaged": "保存的 PDF 与原文件不一致，未打开。请重新附加。"
 }

@@ -8,6 +8,7 @@ import accountTree from "@material-symbols/svg-400/outlined/account_tree.svg?raw
 import add from "@material-symbols/svg-400/outlined/add.svg?raw";
 import arrowDownward from "@material-symbols/svg-400/outlined/arrow_downward.svg?raw";
 import arrowUpward from "@material-symbols/svg-400/outlined/arrow_upward.svg?raw";
+import attachFile from "@material-symbols/svg-400/outlined/attach_file.svg?raw";
 import audioFile from "@material-symbols/svg-400/outlined/audio_file.svg?raw";
 import borderColor from "@material-symbols/svg-400/outlined/border_color.svg?raw";
 import check from "@material-symbols/svg-400/outlined/check.svg?raw";
@@ -25,6 +26,7 @@ import createNewFolder from "@material-symbols/svg-400/outlined/create_new_folde
 import cropSquare from "@material-symbols/svg-400/outlined/crop_square.svg?raw";
 import deleteIcon from "@material-symbols/svg-400/outlined/delete.svg?raw";
 import east from "@material-symbols/svg-400/outlined/east.svg?raw";
+import download from "@material-symbols/svg-400/outlined/download.svg?raw";
 import edit from "@material-symbols/svg-400/outlined/edit.svg?raw";
 import editNote from "@material-symbols/svg-400/outlined/edit_note.svg?raw";
 import error from "@material-symbols/svg-400/outlined/error.svg?raw";
@@ -62,6 +64,7 @@ import moreHoriz from "@material-symbols/svg-400/outlined/more_horiz.svg?raw";
 import nearMe from "@material-symbols/svg-400/outlined/near_me.svg?raw";
 import notes from "@material-symbols/svg-400/outlined/notes.svg?raw";
 import panTool from "@material-symbols/svg-400/outlined/pan_tool.svg?raw";
+import pictureAsPdf from "@material-symbols/svg-400/outlined/picture_as_pdf.svg?raw";
 import personAdd from "@material-symbols/svg-400/outlined/person_add.svg?raw";
 import personRemove from "@material-symbols/svg-400/outlined/person_remove.svg?raw";
 import radioButtonUnchecked from "@material-symbols/svg-400/outlined/radio_button_unchecked.svg?raw";
@@ -87,6 +90,7 @@ export const icons = {
   "add": add,
   "arrow_downward": arrowDownward,
   "arrow_upward": arrowUpward,
+  "attach_file": attachFile,
   "audio_file": audioFile,
   "border_color": borderColor,
   "check": check,
@@ -104,6 +108,7 @@ export const icons = {
   "crop_square": cropSquare,
   "delete": deleteIcon,
   "east": east,
+  "download": download,
   "edit": edit,
   "edit_note": editNote,
   "error": error,
@@ -141,6 +146,7 @@ export const icons = {
   "near_me": nearMe,
   "notes": notes,
   "pan_tool": panTool,
+  "picture_as_pdf": pictureAsPdf,
   "person_add": personAdd,
   "person_remove": personRemove,
   "radio_button_unchecked": radioButtonUnchecked,

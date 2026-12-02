@@ -113,6 +113,29 @@ const MIGRATIONS: &[&str] = &[
     // 6: a folder's icon (`set:name`) and color (palette name or #rrggbb).
     "ALTER TABLE folders ADD COLUMN icon TEXT;
     ALTER TABLE folders ADD COLUMN color TEXT;",
+    // 7: files attached to a note (an article's PDF). Each has its own key,
+    // wrapped by the Master Key, and is kept as sealed pieces. `sha256` is
+    // the plain file's hash and `doi` the article's DOI in lowercase, so
+    // the same file or article is never kept twice.
+    "CREATE TABLE attachments (
+        id TEXT PRIMARY KEY,
+        note_id TEXT NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        mime TEXT NOT NULL,
+        size INTEGER NOT NULL,
+        sha256 TEXT NOT NULL UNIQUE,
+        doi TEXT,
+        key BLOB NOT NULL,
+        created_at INTEGER NOT NULL
+    );
+    CREATE INDEX attachments_by_note ON attachments(note_id, created_at);
+    CREATE INDEX attachments_by_doi ON attachments(doi);
+    CREATE TABLE attachment_pieces (
+        attachment_id TEXT NOT NULL REFERENCES attachments(id) ON DELETE CASCADE,
+        seq INTEGER NOT NULL,
+        data BLOB NOT NULL,
+        PRIMARY KEY (attachment_id, seq)
+    );",
 ];
 
 pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {

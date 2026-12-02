@@ -105,6 +105,20 @@ pub struct UpdateRow {
 /// A contact: account id, share code, first seen (ms), verified.
 /// A known person, as this vault remembers them.
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AttachmentRow {
+    pub id: String,
+    pub note_id: String,
+    pub name: String,
+    pub mime: String,
+    pub size: u64,
+    pub sha256: String,
+    pub doi: Option<String>,
+    /// The file's key, wrapped by the Master Key.
+    pub key: Vec<u8>,
+    pub created_at: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ContactRow {
     pub account: [u8; 16],
     pub code: String,
@@ -130,6 +144,23 @@ pub struct IncomingShare {
 
 fn id16(v: Option<Vec<u8>>) -> Option<[u8; 16]> {
     v.and_then(|v| v.try_into().ok())
+}
+
+const ATTACHMENT_SELECT: &str =
+    "SELECT id, note_id, name, mime, size, sha256, doi, key, created_at FROM attachments";
+
+fn attachment_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<AttachmentRow> {
+    Ok(AttachmentRow {
+        id: r.get(0)?,
+        note_id: r.get(1)?,
+        name: r.get(2)?,
+        mime: r.get(3)?,
+        size: r.get::<_, i64>(4)? as u64,
+        sha256: r.get(5)?,
+        doi: r.get(6)?,
+        key: r.get(7)?,
+        created_at: r.get(8)?,
+    })
 }
 
 pub struct Store {
@@ -1052,6 +1083,96 @@ impl Store {
         )?)
     }
 
+    // ------------------------------------------------------------- attachments
+
+    /// Keeps an attachment and its sealed pieces, all or nothing.
+    pub fn put_attachment(&mut self, row: &AttachmentRow, pieces: &[Vec<u8>]) -> Result<()> {
+        self.transaction(|s| {
+            s.conn.execute(
+                "INSERT INTO attachments (id, note_id, name, mime, size, sha256, doi, key, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                params![
+                    row.id,
+                    row.note_id,
+                    row.name,
+                    row.mime,
+                    row.size as i64,
+                    row.sha256,
+                    row.doi,
+                    row.key,
+                    row.created_at
+                ],
+            )?;
+            let mut st = s.conn.prepare(
+                "INSERT INTO attachment_pieces (attachment_id, seq, data) VALUES (?1, ?2, ?3)",
+            )?;
+            for (i, p) in pieces.iter().enumerate() {
+                st.execute(params![row.id, i as i64, p])?;
+            }
+            Ok(())
+        })
+    }
+
+    pub fn attachment(&self, id: &str) -> Result<AttachmentRow> {
+        self.conn
+            .query_row(
+                &format!("{ATTACHMENT_SELECT} WHERE id = ?1"),
+                [id],
+                attachment_from_row,
+            )
+            .optional()?
+            .ok_or_else(|| StoreError::NotFound(format!("attachment {id}")))
+    }
+
+    /// A note's attachments, oldest first.
+    pub fn attachments(&self, note_id: &str) -> Result<Vec<AttachmentRow>> {
+        let mut st = self.conn.prepare(&format!(
+            "{ATTACHMENT_SELECT} WHERE note_id = ?1 ORDER BY created_at, id"
+        ))?;
+        let rows = st.query_map([note_id], attachment_from_row)?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    /// The attachment holding this exact file, wherever it is.
+    pub fn attachment_by_sha256(&self, sha256: &str) -> Result<Option<AttachmentRow>> {
+        Ok(self
+            .conn
+            .query_row(
+                &format!("{ATTACHMENT_SELECT} WHERE sha256 = ?1"),
+                [sha256],
+                attachment_from_row,
+            )
+            .optional()?)
+    }
+
+    /// The first attachment kept for this article (`doi` in lowercase).
+    pub fn attachment_by_doi(&self, doi: &str) -> Result<Option<AttachmentRow>> {
+        Ok(self
+            .conn
+            .query_row(
+                &format!("{ATTACHMENT_SELECT} WHERE doi = ?1 ORDER BY created_at, id LIMIT 1"),
+                [doi],
+                attachment_from_row,
+            )
+            .optional()?)
+    }
+
+    /// An attachment's sealed pieces, in order.
+    pub fn attachment_pieces(&self, id: &str) -> Result<Vec<Vec<u8>>> {
+        let mut st = self
+            .conn
+            .prepare("SELECT data FROM attachment_pieces WHERE attachment_id = ?1 ORDER BY seq")?;
+        let rows = st.query_map([id], |r| r.get(0))?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    /// Erases an attachment and its pieces for good.
+    pub fn delete_attachment(&self, id: &str) -> Result<()> {
+        self.conn
+            .execute("DELETE FROM attachments WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
     // ------------------------------------------------------------------ search
 
     pub fn index_text(&self, note_id: &str, title: &str, body: &str) -> Result<()> {
@@ -1064,8 +1185,6 @@ impl Store {
         Ok(())
     }
 
-    /// Takes a note out of the word index and the passage vectors: the
-    /// assistant's conversations and memories are never searched.
     /// Runs raw SQL against the open database. Only for tests that make a
     /// write fail on purpose; never built into the app.
     #[cfg(feature = "test-faults")]
@@ -1074,6 +1193,8 @@ impl Store {
         Ok(())
     }
 
+    /// Takes a note out of the word index and the passage vectors: the
+    /// assistant's conversations and memories are never searched.
     pub fn unindex(&self, note_id: &str) -> Result<()> {
         self.conn
             .execute("DELETE FROM notes_fts WHERE note_id = ?1", [note_id])?;

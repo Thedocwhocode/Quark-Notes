@@ -231,6 +231,17 @@ Un registro breve de lo que se corrigió o ajustó después de cada versión, pa
 quien necesita saber qué cambió sin leer los pull requests. Cada corrección tiene una
 prueba que falla sin ella.
 
+### v0.9.3: PDF de los artículos en la bóveda (fase 9, parte D)
+
+**Ajustes**
+
+- El menú de cada carpeta ganó "Agregar PDF…", y la barra de la nota ganó "Adjuntar PDF". La app lee el DOI y los datos del artículo dentro del propio PDF (los metadatos o, si faltan, el texto de las dos primeras páginas) y pone el archivo en la nota de referencia que la bóveda ya tiene para ese artículo, o crea una nota nueva con esos datos. El mismo archivo, o el mismo artículo, nunca se guarda dos veces: la app dice dónde ya está.
+- Cada PDF queda cifrado en la bóveda con una clave propia, guardada envuelta por la clave maestra, en trozos de 1 MB que no pueden cambiarse de lugar ni cortarse sin que la app lo note. Al abrirlo, el archivo se verifica; un adjunto dañado se rechaza, nunca se entrega.
+- La nota muestra sus PDF en una fila sobre el texto, con el tamaño, "Guardar copia en Descargas" y "Quitar" (con confirmación). El límite es de 100 MB por archivo, verificado antes de leer el archivo.
+- Un PDF mal hecho u hostil no tumba la app: la lectura tiene límites de tamaño y cualquier fallo se vuelve "sin datos".
+- Por ahora los PDF quedan solo en este dispositivo; llevarlos a los otros dispositivos de la bóveda es la próxima parte, sin que el servidor sepa qué archivo es.
+- Correcciones de la revisión, antes de abrir el PR: la copia guardada siempre termina en ".pdf", aunque el nombre original fuera otro, y un nombre sin letras ni números pasa a "artigo.pdf"; una nota compartida solo para lectura no gana ni pierde PDF; un nombre de archivo mal codificado se rechaza en vez de leerse a medias; el nombre pierde las marcas invisibles que pueden hacer que un archivo parezca otro; y, cuando el PDF ya está en una nota que fue a la papelera, la app lo dice y "Abrir nota" lleva a la papelera.
+
 ### v0.9.2: iconos y colores en las carpetas (fase 9, parte C)
 
 **Ajustes**

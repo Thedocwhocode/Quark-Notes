@@ -100,11 +100,16 @@ describe("Sidebar folder icon and color", () => {
   for (const dark of [false, true]) {
     it(`draws a folder's own icon in its color, in the ${dark ? "dark" : "light"} shade`, async () => {
       const { unmount } = draw(dark);
-      const own = await waitFor(() => {
-        const el = row("Cardio").querySelector('[data-icon="tabler:heart"] svg') as SVGElement | null;
-        expect(el).not.toBeNull();
-        return el!;
-      });
+      // The icon set is a large file read on first use; on a cold run of
+      // the whole suite that alone can take more than waitFor's 1 s (the test itself has 5 s).
+      const own = await waitFor(
+        () => {
+          const el = row("Cardio").querySelector('[data-icon="tabler:heart"] svg') as SVGElement | null;
+          expect(el).not.toBeNull();
+          return el!;
+        },
+        { timeout: 4_000 },
+      );
       expect(own.style.color).toBe(hexToRgb(PALETTE.red[dark ? "dark" : "light"]));
       unmount();
     });
@@ -112,7 +117,7 @@ describe("Sidebar folder icon and color", () => {
 
   it("falls back to the usual folder for an unknown icon, keeping the color", async () => {
     draw(false);
-    await waitFor(() => expect(row("Cardio").querySelector("[data-icon]")).not.toBeNull());
+    await waitFor(() => expect(row("Cardio").querySelector("[data-icon]")).not.toBeNull(), { timeout: 4_000 });
     expect(row("Outra").querySelector("[data-icon]")).toBeNull();
     expect((row("Outra").querySelector(".qn-folder-icon") as HTMLElement).style.color).toBe("rgb(51, 102, 153)");
     expect(row("Nova").querySelector("[data-icon]")).toBeNull();

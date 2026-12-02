@@ -40,6 +40,8 @@ export interface SidebarProps {
   onFolderStyle?: (f: Folder) => void;
   /** "Importar referências" and "Exportar referências" in a folder's menu. */
   onImportReferences?: (f: Folder) => void;
+  /** "Adicionar PDF": an article's PDF on a reference note in the folder. */
+  onAddPdf?: (f: Folder) => void;
   onExportReferences?: (f: Folder) => void;
   onLock: () => void;
   onChangePassword?: () => void;
@@ -60,7 +62,7 @@ function SyncIcon({ info }: { info: SyncInfo | null | undefined }) {
   return <Icon name="cloud_off" style={{ color: "var(--qn-warning, #a86a00)" }} />;
 }
 
-export function Sidebar({ folders, place, onPlace, onNewFolder, onRenameFolder, onDeleteFolder, onFolderStyle, onImportReferences, onExportReferences, onLock, onChangePassword, onSemantic, onAsk, onVoice, sync, inboxCount = 0, onSync, onInbox }: SidebarProps) {
+export function Sidebar({ folders, place, onPlace, onNewFolder, onRenameFolder, onDeleteFolder, onFolderStyle, onImportReferences, onExportReferences, onAddPdf, onLock, onChangePassword, onSemantic, onAsk, onVoice, sync, inboxCount = 0, onSync, onInbox }: SidebarProps) {
   const { t, locale } = useT();
   const tree = useMemo(() => buildTree(folders, locale), [folders, locale]);
   const [open, setOpen] = useState<Set<string>>(new Set());
@@ -250,6 +252,16 @@ export function Sidebar({ folders, place, onPlace, onNewFolder, onRenameFolder, 
             }}
           >
             {t("sidebar:import_references")}
+          </MenuItem>
+        )}
+        {onAddPdf && (
+          <MenuItem
+            onClick={() => {
+              if (menu) onAddPdf(menu.folder);
+              setMenu(null);
+            }}
+          >
+            {t("sidebar:add_pdf")}
           </MenuItem>
         )}
         {onExportReferences && (

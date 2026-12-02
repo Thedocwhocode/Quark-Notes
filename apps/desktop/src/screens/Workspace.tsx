@@ -25,6 +25,8 @@ import { Sidebar, type Place } from "../components/Sidebar";
 import { NoteList } from "../components/NoteList";
 import { NameDialog, ConfirmDialog } from "../components/NameDialog";
 import { ReferencesDialog, type LeftNote } from "../components/ReferencesDialog";
+import { PdfDialog } from "../components/PdfDialog";
+import { AttachPdfButton, AttachmentsBar } from "../components/Attachments";
 import { FolderStyleDialog } from "../components/FolderStyleDialog";
 import { DocEditor } from "../editor/DocEditor";
 import { SyncDialog } from "../components/SyncDialog";
@@ -76,6 +78,10 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
   // a note leaves the list once it is moved to the trash.
   const [leftBehind, setLeftBehind] = useState<Record<string, LeftNote[]>>({});
   const [styling, setStyling] = useState<Folder | null>(null);
+  // The folder "Adicionar PDF" was opened from.
+  const [addingPdf, setAddingPdf] = useState<Folder | null>(null);
+  // Bumped per note when a PDF was attached to it, so its list is read again.
+  const [attached, setAttached] = useState<Record<string, number>>({});
   const [error, setError] = useState<string | null>(null);
   const [sync, setSync] = useState<SyncInfo | null>(null);
   const [syncOpen, setSyncOpen] = useState(false);
@@ -276,6 +282,15 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
           {t("workspace:read_only")}
         </Alert>
       )}
+      {n.kind === "doc" && (
+        <AttachmentsBar
+          noteId={n.id}
+          version={attached[n.id] ?? 0}
+          readOnly={!!readOnly[n.id]}
+          onNotice={setNotice}
+          onError={setError}
+        />
+      )}
       {editorBody(n)}
     </>
   );
@@ -307,6 +322,17 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         onTranslate={() => setTranslating(n)}
         onNoteMade={(made) =>
           showMade(made.id, made.folder_id, (opened) => (opened ? t("tools:made") : t("tools:made_listed")))
+        }
+        attach={
+          <AttachPdfButton
+            noteId={n.id}
+            disabled={!!readOnly[n.id]}
+            onDone={(r, text) => {
+              setAttached((m) => ({ ...m, [r.note.id]: (m[r.note.id] ?? 0) + 1 }));
+              setNotice(text);
+            }}
+            onError={setError}
+          />
         }
       />
     );
@@ -356,6 +382,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         onFolderStyle={setStyling}
         onImportReferences={(folder) => setReferences({ mode: "import", folder })}
         onExportReferences={(folder) => setReferences({ mode: "export", folder })}
+        onAddPdf={setAddingPdf}
         onLock={lock}
         onChangePassword={() => setPasswordOpen(true)}
         onSemantic={() => setSemanticOpen(true)}
@@ -514,6 +541,19 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
           go({ kind: "all" });
           setSelected(id);
           if (others > 0) setNotice(t("references:left_notes_still", { count: others }));
+        }}
+      />
+      <PdfDialog
+        folder={addingPdf}
+        onClose={() => setAddingPdf(null)}
+        onAdded={(r) => {
+          setAttached((m) => ({ ...m, [r.note.id]: (m[r.note.id] ?? 0) + 1 }));
+          if (r.new_note) void loadNotes();
+        }}
+        onOpenNote={(id, trashed) => {
+          setAddingPdf(null);
+          go(trashed ? { kind: "trash" } : { kind: "all" });
+          setSelected(id);
         }}
       />
       <SyncDialog
