@@ -32,13 +32,14 @@ const attachment: AttachmentInfo = {
 
 function show(extra: Partial<Api>) {
   const onAdded = vi.fn();
+  const onChanged = vi.fn();
   const onOpenNote = vi.fn();
   render(
     <ApiContext.Provider value={extra as unknown as Api}>
-      <PdfDialog folder={folder} onClose={() => {}} onAdded={onAdded} onOpenNote={onOpenNote} />
+      <PdfDialog folder={folder} onClose={() => {}} onAdded={onAdded} onChanged={onChanged} onOpenNote={onOpenNote} />
     </ApiContext.Provider>,
   );
-  return { onAdded, onOpenNote };
+  return { onAdded, onChanged, onOpenNote };
 }
 
 function pick(size?: number) {
@@ -51,6 +52,33 @@ function pick(size?: number) {
 afterEach(() => vi.restoreAllMocks());
 
 describe("PDF dialog", () => {
+  it("names the note left in the folder when the file could not be kept, and opens it", async () => {
+    // The reference was made, the file could not be kept and the note
+    // could not go back to the trash: the folder has a note nobody asked for.
+    const addPdf = vi.fn().mockRejectedValue({
+      code: "import_left_notes",
+      params: { count: 1 },
+      cause: { code: "not_found", params: { detail: "pasta" } },
+      notes: [{ id: "n7", title: "Estatinas e o coração" }],
+    });
+    const { onChanged, onOpenNote, onAdded } = show({ addPdf });
+    pick();
+    expect(await screen.findByShadowText(/O PDF não foi guardado .*“Estatinas e o coração”.*Abra-a e apague-a/)).toBeTruthy();
+    // Not the words of a references import, which this was not.
+    expect(screen.queryByShadowText(/A importação parou/)).toBeNull();
+    expect(onChanged).toHaveBeenCalledTimes(1);
+    expect(onAdded).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByShadowRole("button", { name: t("attachments:open_note") }));
+    expect(onOpenNote).toHaveBeenCalledWith("n7", false);
+  });
+
+  it("says that a second PDF of an article that already has one is not kept, and how to recover a damaged one", () => {
+    expect(t("attachments:add_body", { folder: "Artigos" })).toMatch(/se ela já tem um PDF do artigo, nada é guardado de novo/);
+    // The same file is refused while the damaged copy is still kept, so it
+    // has to be removed first.
+    expect(t("errors:attachment_damaged")).toMatch(/Remova-o e anexe-o de novo/);
+  });
+
   it("adds the chosen file to the folder, says what happened and opens the note", async () => {
     const r: PdfAdded = {
       outcome: "kept",

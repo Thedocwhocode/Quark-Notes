@@ -27,6 +27,16 @@ do README.
 - O nome guardado perde as marcas que viram a direção do texto (como U+202E, que faz "leia" + marca + "fdp.exe" aparecer como "leiaexe.pdf"); o título feito do nome tira ".pdf" em qualquer caixa (".Pdf").
 - Teste da barra lateral: a espera pelo ícone da pasta vai até 4 s, porque abrir o conjunto de ícones pela primeira vez passava de 1 s quando todos os testes rodavam juntos.
 
+### Corrigido (revisão do PR)
+
+- `read_pdf`: os fluxos de objetos (ObjStm) de um arquivo dividem um orçamento só, de 64 MiB; antes, o limite de 16 MiB valia para cada fluxo, e um arquivo com milhares de fluxos pequenos que se expandem muito podia usar memória sem fim. Cada fluxo é expandido uma vez, no filtro de leitura do `lopdf`, e o que passa do orçamento fica de fora, como num arquivo danificado. Num arquivo cifrado, que o `lopdf` lê sem o filtro, o orçamento é dividido pelo número de fluxos que o arquivo pode ter; abaixo de 64 KiB para cada um, o arquivo é guardado mas não lido. O nome `/Encrypt` é achado também escrito com `#xx`, como o `lopdf` lê nomes.
+- `read_pdf`: um DOI achado no texto das primeiras páginas só é usado quando é o único DOI ali; um segundo é, muito provavelmente, de um artigo citado. `find_dois` (novo) lista todos, cada um uma vez, e segue depois do fim de cada DOI achado, então uma sequência longa de DOIs sem espaço é lida uma vez só.
+- XMP: atributos com aspas simples (`prism:doi='…'`) são lidos; a marcação é recusada antes de as entidades serem lidas, então um `&lt;` no título fica como "<"; a busca do ";" de uma entidade olha no máximo 11 bytes, e uma sequência longa de "&" deixa de custar tempo quadrático.
+- `split_authors`: "Smith, John and Doe, Jane" vira dois autores; a regra da vírgula vale dentro de cada parte separada por " and ".
+- `AttachmentsBar`: enquanto um PDF é salvo ou removido, os botões de todas as linhas ficam travados; antes, uma ação começada em outra linha podia soltar a trava da primeira. Uma resposta que chega depois de a barra (ou o botão "Anexar PDF") sair da tela não avisa nada.
+- `PdfDialog`: quando a referência foi criada, o arquivo não pôde ser guardado e a nota não foi para a lixeira (`import_left_notes`), a janela diz qual nota sobrou, com "Abrir nota", e a lista da pasta é lida de novo; antes, aparecia a frase de uma importação de referências.
+- Textos: "Adicionar PDF" diz que nada é guardado quando a nota do artigo já tem um PDF dele; "PDF danificado" diz para removê-lo antes de anexá-lo de novo (o mesmo arquivo é recusado enquanto a cópia danificada está no cofre). Nos quatro idiomas.
+
 ### Alterado
 
 - Dependência nova, aprovada: `lopdf` 0.47.0 (MIT), sem os recursos padrão; `docs/LICENCAS.md` regenerado.

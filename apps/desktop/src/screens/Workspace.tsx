@@ -550,6 +550,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
           setAttached((m) => ({ ...m, [r.note.id]: (m[r.note.id] ?? 0) + 1 }));
           if (r.new_note) void loadNotes();
         }}
+        onChanged={() => void loadNotes()}
         onOpenNote={(id, trashed) => {
           setAddingPdf(null);
           go(trashed ? { kind: "trash" } : { kind: "all" });

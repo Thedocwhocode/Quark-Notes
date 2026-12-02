@@ -7,19 +7,30 @@
 //!    and its date), which publishers fill in;
 //! 2. the document information dictionary (Title, Author, Subject,
 //!    Keywords, and a `doi` key some publishers add);
-//! 3. the text of the first two pages, for a DOI printed on the article.
+//! 3. the text of the first two pages, for a DOI printed on the article,
+//!    taken only when those pages print one DOI and no other (a second one
+//!    is most likely an article they cite).
 //!
-//! The file comes from anywhere, so the reader is bounded: streams inflate
-//! to a few megabytes at most, a document that will not parse gives
-//! nothing (never an error the person has to understand), and a panic in
-//! the parser is caught and treated the same way.
+//! The file comes from anywhere, so the reader is bounded: each stream
+//! inflates to a few megabytes at most, and all the object streams of a
+//! file share one budget, so a file made of many small streams that each
+//! inflate a lot cannot use memory without end. A document that will not
+//! parse gives nothing (never an error the person has to understand), and a
+//! panic in the parser is caught and treated the same way.
 
-use lopdf::{Document, LoadOptions, Object};
+use std::cell::Cell;
 
-use crate::{Date, Name, Reference, find_doi, normalize_doi};
+use lopdf::{Document, LoadOptions, Object, ObjectId};
+
+use crate::{Date, Name, Reference, find_doi, find_dois, normalize_doi};
 
 /// The most a single stream may inflate to while the file is read.
 const MAX_INFLATE: usize = 16 * 1024 * 1024;
+/// The most all the object streams of one file may inflate to, together.
+const MAX_INFLATE_TOTAL: usize = 64 * 1024 * 1024;
+/// An encrypted file shares [`MAX_INFLATE_TOTAL`] out among its streams;
+/// below this much for each, it is not read at all.
+const MIN_ENCRYPTED_INFLATE: usize = 64 * 1024;
 /// The most one page's text may inflate to.
 const MAX_PAGE_TEXT: usize = 4 * 1024 * 1024;
 /// How many leading pages are searched for a printed DOI.
@@ -55,13 +66,128 @@ pub fn looks_like_pdf(bytes: &[u8]) -> bool {
 /// Reads the DOI and details a PDF carries. Never fails: a file it cannot
 /// read gives empty details.
 pub fn read_pdf(bytes: &[u8]) -> PdfDetails {
-    std::panic::catch_unwind(|| read_inner(bytes)).unwrap_or_default()
+    read_bounded(bytes, MAX_INFLATE_TOTAL)
 }
 
-fn read_inner(bytes: &[u8]) -> PdfDetails {
-    let options = LoadOptions {
+/// [`read_pdf`] with the budget for all the object streams together.
+fn read_bounded(bytes: &[u8], total: usize) -> PdfDetails {
+    std::panic::catch_unwind(|| read_inner(bytes, total)).unwrap_or_default()
+}
+
+thread_local! {
+    /// What the object streams of the file being read may still inflate to.
+    static BUDGET: Cell<usize> = const { Cell::new(0) };
+}
+
+/// Called by `lopdf` on each object as the file is read, before an object
+/// stream is opened: the stream is inflated here, against what is left of
+/// the budget, and handed back already inflated, so it is inflated once.
+/// One that does not fit is left out (its objects go missing, as in a
+/// damaged file), and nothing after it is opened.
+fn spend_budget(id: ObjectId, object: &mut Object) -> Option<(ObjectId, Object)> {
+    if let Object::Stream(s) = object
+        && s.dict.has_type(b"ObjStm")
+    {
+        let left = BUDGET.with(Cell::get);
+        match s.decompressed_content_with_limit(left.min(MAX_INFLATE)) {
+            Ok(plain) => {
+                BUDGET.with(|b| b.set(left - plain.len()));
+                s.set_plain_content(plain);
+            }
+            Err(_) => {
+                BUDGET.with(|b| b.set(0));
+                return None;
+            }
+        }
+    }
+    // `lopdf` keeps the object it passed in for one read from the file, and
+    // the one handed back for one read from an object stream.
+    Some((id, object.clone()))
+}
+
+/// The options to read `bytes` with, or `None` when it is encrypted and has
+/// too many streams to read safely.
+///
+/// `lopdf` opens an encrypted file's object streams without calling the
+/// filter, each up to the limit for one stream; so for such a file that
+/// limit is the budget shared out among every stream the file could have.
+fn load_options(bytes: &[u8], total: usize) -> Option<LoadOptions> {
+    if names_encrypt(bytes) {
+        let each = (total / count_streams(bytes).max(1)).min(MAX_INFLATE);
+        return (each >= MIN_ENCRYPTED_INFLATE).then(|| LoadOptions {
+            max_decompressed_size: Some(each),
+            ..LoadOptions::default()
+        });
+    }
+    BUDGET.with(|b| b.set(total));
+    Some(LoadOptions {
         max_decompressed_size: Some(MAX_INFLATE),
+        filter: Some(spend_budget),
         ..LoadOptions::default()
+    })
+}
+
+/// True when the file has a name that reads `/Encrypt`, written plainly or
+/// with `#xx` escapes, as `lopdf` reads names. A file `lopdf` takes as
+/// encrypted has it in its trailer, which is never inside a compressed
+/// stream; a name elsewhere only makes the reading more careful.
+fn names_encrypt(bytes: &[u8]) -> bool {
+    const WANT: &[u8] = b"Encrypt";
+    let regular = |c: u8| !b" \t\n\r\0\x0C()<>[]{}/%".contains(&c);
+    let hex = |c: u8| (c as char).to_digit(16).map(|d| d as u8);
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] != b'/' {
+            i += 1;
+            continue;
+        }
+        i += 1;
+        let mut name = Vec::with_capacity(WANT.len() + 1);
+        while i < bytes.len() && name.len() <= WANT.len() {
+            let c = bytes[i];
+            if c == b'#' {
+                match (
+                    bytes.get(i + 1).and_then(|&h| hex(h)),
+                    bytes.get(i + 2).and_then(|&l| hex(l)),
+                ) {
+                    (Some(h), Some(l)) => {
+                        name.push(h << 4 | l);
+                        i += 3;
+                    }
+                    _ => break,
+                }
+            } else if regular(c) {
+                name.push(c);
+                i += 1;
+            } else {
+                break;
+            }
+        }
+        // The loop reads one byte past seven, so a name equal to WANT has
+        // ended there.
+        if name == WANT {
+            return true;
+        }
+    }
+    false
+}
+
+/// How many streams the file could have, at most: every "stream" keyword
+/// that is not part of "endstream".
+fn count_streams(bytes: &[u8]) -> usize {
+    bytes
+        .windows(6)
+        .enumerate()
+        .filter(|&(i, w)| w == b"stream" && (i < 3 || &bytes[i - 3..i] != b"end"))
+        .count()
+}
+
+fn read_inner(bytes: &[u8], total: usize) -> PdfDetails {
+    let Some(options) = load_options(bytes, total) else {
+        return PdfDetails {
+            encrypted: true,
+            ..PdfDetails::default()
+        };
     };
     let Ok(doc) = Document::load_mem_with_options(bytes, options) else {
         return PdfDetails::default();
@@ -151,14 +277,22 @@ fn read_inner(bytes: &[u8]) -> PdfDetails {
             .copied()
             .take(DOI_PAGES as usize)
             .collect();
+        // The article's own DOI, printed in its header or footer, is
+        // taken only when it is the one DOI there: the first pages can also
+        // cite other articles by DOI, and one of those is not this one.
+        let mut found: Vec<String> = Vec::new();
         for p in pages {
-            if let Ok(text) = doc.extract_text_with_limit(&[p], MAX_PAGE_TEXT)
-                && let Some(doi) = find_doi(&text)
-            {
-                r.doi = doi;
-                out.doi_source = Some(DoiSource::Text);
-                break;
+            if let Ok(text) = doc.extract_text_with_limit(&[p], MAX_PAGE_TEXT) {
+                for doi in find_dois(&text) {
+                    if !found.contains(&doi) {
+                        found.push(doi);
+                    }
+                }
             }
+        }
+        if let [doi] = found.as_slice() {
+            r.doi = doi.clone();
+            out.doi_source = Some(DoiSource::Text);
         }
     }
     out
@@ -221,18 +355,21 @@ fn values(xmp: &str, tag: &str) -> Vec<String> {
             }
         }
     }
-    // The attribute form: `<rdf:Description prism:doi="10.1/x">`.
-    let attr = format!("{tag}=\"");
-    let mut from = 0;
-    while let Some(i) = xmp[from..].find(&attr) {
-        let at = from + i;
-        let before = xmp[..at].chars().next_back();
-        from = at + attr.len();
-        if before.is_some_and(|c| !c.is_whitespace()) {
-            continue;
-        }
-        if let Some(end) = xmp[from..].find('"') {
-            push_text(&mut out, &xmp[from..from + end]);
+    // The attribute form: `<rdf:Description prism:doi="10.1/x">`, with
+    // either quote, as XML allows.
+    for quote in ['"', '\''] {
+        let attr = format!("{tag}={quote}");
+        let mut from = 0;
+        while let Some(i) = xmp[from..].find(&attr) {
+            let at = from + i;
+            let before = xmp[..at].chars().next_back();
+            from = at + attr.len();
+            if before.is_some_and(|c| !c.is_whitespace()) {
+                continue;
+            }
+            if let Some(end) = xmp[from..].find(quote) {
+                push_text(&mut out, &xmp[from..from + end]);
+            }
         }
     }
     out
@@ -257,10 +394,16 @@ fn li_items(body: &str) -> Vec<&str> {
     out
 }
 
+/// Keeps one XMP value: markup inside it (a nested element the reader does
+/// not know) means it is not plain text, but an escaped `&lt;` is the
+/// text's own "<" and stays.
 fn push_text(out: &mut Vec<String>, raw: &str) {
+    if raw.contains('<') {
+        return;
+    }
     let t = unescape(raw.trim());
     let t = t.trim();
-    if !t.is_empty() && !t.contains('<') {
+    if !t.is_empty() {
         out.push(t.to_string());
     }
 }
@@ -272,7 +415,10 @@ fn unescape(s: &str) -> String {
     while let Some(i) = rest.find('&') {
         out.push_str(&rest[..i]);
         rest = &rest[i..];
-        let Some(semi) = rest.find(';').filter(|&j| j <= 10) else {
+        // The longest entity, "&#x10FFFF;", has its ";" at 10: looking no
+        // further keeps a long run of "&" with no ";" from being read again
+        // from each one.
+        let Some(semi) = rest.bytes().take(11).position(|b| b == b';') else {
             out.push('&');
             rest = &rest[1..];
             continue;
@@ -331,21 +477,13 @@ fn plausible_title(t: &str) -> bool {
 }
 
 /// The Info dictionary's Author: one string, with the names joined by
-/// ";", " and ", or "," between full names.
+/// ";", " and ", or "," between full names. "Smith, John and Doe, Jane"
+/// is two names, each written family first.
 fn split_authors(s: &str) -> Vec<Name> {
     let parts: Vec<&str> = if s.contains(';') {
         s.split(';').collect()
-    } else if s.contains(" and ") {
-        s.split(" and ").flat_map(|p| p.split(',')).collect()
-    } else if s
-        .split(',')
-        .filter(|p| !p.trim().is_empty())
-        .all(|p| p.trim().contains(' '))
-        && s.contains(',')
-    {
-        s.split(',').collect()
     } else {
-        vec![s]
+        s.split(" and ").flat_map(split_commas).collect()
     };
     parts
         .into_iter()
@@ -354,6 +492,21 @@ fn split_authors(s: &str) -> Vec<Name> {
         .map(Name::parse)
         .filter(|n| !n.is_empty())
         .collect()
+}
+
+/// A run of names joined by commas ("John Smith, Jane Doe") is split; a
+/// comma inside one name ("Smith, John") is not: that comma has a single
+/// word before it.
+fn split_commas(s: &str) -> Vec<&str> {
+    let full_names = s
+        .split(',')
+        .filter(|p| !p.trim().is_empty())
+        .all(|p| p.trim().contains(' '));
+    if s.contains(',') && full_names {
+        s.split(',').collect()
+    } else {
+        vec![s]
+    }
 }
 
 /// The year at the start of an XMP date ("2021-03-04", "2021").
@@ -371,6 +524,14 @@ mod tests {
 
     /// A one-page PDF with optional Info entries, XMP and page text.
     fn pdf(info: &[(&str, &str)], xmp: Option<&str>, page_text: &str) -> Vec<u8> {
+        let mut doc = document(info, xmp, page_text);
+        let mut out = Vec::new();
+        doc.save_to(&mut out).unwrap();
+        out
+    }
+
+    /// The document [`pdf`] saves.
+    fn document(info: &[(&str, &str)], xmp: Option<&str>, page_text: &str) -> Document {
         let mut doc = Document::with_version("1.5");
         let pages_id = doc.new_object_id();
         let font_id = doc.add_object(dictionary! {
@@ -424,9 +585,7 @@ mod tests {
             let id = doc.add_object(d);
             doc.trailer.set("Info", id);
         }
-        let mut out = Vec::new();
-        doc.save_to(&mut out).unwrap();
-        out
+        doc
     }
 
     const XMP: &str = r#"<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?>
@@ -542,5 +701,150 @@ mod tests {
         assert_eq!(fam("A. Smith and B. Jones"), ["Smith", "Jones"]);
         assert_eq!(fam("John Smith, Jane Doe"), ["Smith", "Doe"]);
         assert_eq!(fam("Smith, John"), ["Smith"]);
+    }
+
+    #[test]
+    fn info_authors_written_family_first_and_joined_by_and_are_two() {
+        let names = split_authors("Smith, John and Doe, Jane");
+        let got: Vec<_> = names
+            .iter()
+            .map(|n| (n.family.as_str(), n.given.as_str()))
+            .collect();
+        assert_eq!(got, [("Smith", "John"), ("Doe", "Jane")]);
+        let fam: Vec<_> = split_authors("A. Smith, B. Jones and C. Lee")
+            .into_iter()
+            .map(|n| n.family)
+            .collect();
+        assert_eq!(fam, ["Smith", "Jones", "Lee"]);
+    }
+
+    #[test]
+    fn a_page_that_prints_two_dois_gives_none() {
+        // The second is most likely an article the first page cites.
+        let d = read_pdf(&pdf(
+            &[],
+            None,
+            "doi:10.1093/nar/gkab123 ... as shown before (doi:10.1038/s41586-020-2649-2).",
+        ));
+        assert_eq!(d.reference.doi, "");
+        assert_eq!(d.doi_source, None);
+        // The same one printed twice is still one.
+        let d = read_pdf(&pdf(
+            &[],
+            None,
+            "https://doi.org/10.1093/nar/gkab123 doi:10.1093/NAR/gkab123",
+        ));
+        assert_eq!(d.reference.doi, "10.1093/nar/gkab123");
+        assert_eq!(d.doi_source, Some(DoiSource::Text));
+    }
+
+    #[test]
+    fn xmp_attributes_may_use_single_quotes() {
+        let x = "<rdf:Description prism:doi='10.1/abc' dc:x=\"y\">";
+        assert_eq!(values(x, "prism:doi"), vec!["10.1/abc".to_string()]);
+    }
+
+    #[test]
+    fn an_escaped_less_than_stays_in_the_title_and_markup_does_not() {
+        assert_eq!(
+            values("<dc:title>Na &lt; K &amp; Cl</dc:title>", "dc:title"),
+            vec!["Na < K & Cl".to_string()]
+        );
+        assert!(values("<dc:title><b>bold</b></dc:title>", "dc:title").is_empty());
+    }
+
+    #[test]
+    fn a_long_run_of_ampersands_is_read_in_one_pass() {
+        let s = format!("{}amp;", "&".repeat(1_000_000));
+        let t = std::time::Instant::now();
+        let out = unescape(&s);
+        assert!(t.elapsed().as_secs() < 2, "took {:?}", t.elapsed());
+        assert_eq!(out, format!("{}&", "&".repeat(999_999)));
+    }
+
+    #[test]
+    fn object_streams_share_one_budget() {
+        let packed = |n: usize| {
+            let mut s = Stream::new(dictionary! { "Type" => "ObjStm" }, vec![b' '; n]);
+            s.compress().unwrap();
+            Object::Stream(s)
+        };
+        BUDGET.with(|b| b.set(150));
+        let mut first = packed(100);
+        assert!(spend_budget((1, 0), &mut first).is_some());
+        assert_eq!(BUDGET.with(Cell::get), 50);
+        // Handed back inflated, so `lopdf` does not inflate it again.
+        let Object::Stream(s) = &first else { panic!() };
+        assert!(s.dict.get(b"Filter").is_err());
+        assert_eq!(s.content.len(), 100);
+        // The second no longer fits: it is left out and the budget is spent.
+        let mut second = packed(100);
+        assert!(spend_budget((2, 0), &mut second).is_none());
+        assert_eq!(BUDGET.with(Cell::get), 0);
+        // Anything else passes untouched.
+        let mut other = Object::Integer(7);
+        assert_eq!(
+            spend_budget((3, 0), &mut other),
+            Some(((3, 0), Object::Integer(7)))
+        );
+    }
+
+    #[test]
+    fn details_in_an_object_stream_are_read_within_the_budget() {
+        let mut doc = document(
+            &[("Title", "A trial of statins"), ("Author", "Ana Lima")],
+            None,
+            "",
+        );
+        let mut bytes = Vec::new();
+        doc.save_with_options(
+            &mut bytes,
+            lopdf::SaveOptions::builder()
+                .use_object_streams(true)
+                .use_xref_streams(true)
+                .build(),
+        )
+        .unwrap();
+        assert_eq!(read_pdf(&bytes).reference.title, "A trial of statins");
+        // With a budget smaller than the stream that holds them, the
+        // details are not read, and nothing fails.
+        assert_eq!(read_bounded(&bytes, 16).reference.title, "");
+    }
+
+    #[test]
+    fn an_encrypted_file_with_too_many_streams_is_not_read() {
+        let mut doc = document(&[("Title", "A trial of statins")], None, "");
+        let id = Object::string_literal(vec![0x42u8; 16]);
+        doc.trailer.set("ID", vec![id.clone(), id]);
+        let state = lopdf::EncryptionState::try_from(lopdf::EncryptionVersion::V2 {
+            document: &doc,
+            owner_password: "owner",
+            user_password: "",
+            key_length: 128,
+            permissions: lopdf::Permissions::PRINTABLE,
+        })
+        .unwrap();
+        doc.encrypt(&state).unwrap();
+        let mut bytes = Vec::new();
+        doc.save_to(&mut bytes).unwrap();
+        assert!(names_encrypt(&bytes));
+        let d = read_pdf(&bytes);
+        assert!(d.encrypted);
+        assert_eq!(d.reference.title, "A trial of statins");
+        // Shared out among its streams, a small budget leaves each too
+        // little, so the file is kept but not read.
+        let d = read_bounded(&bytes, 1024);
+        assert!(d.encrypted);
+        assert_eq!(d.reference.title, "");
+    }
+
+    #[test]
+    fn the_encrypt_name_is_found_however_it_is_written() {
+        assert!(names_encrypt(b"trailer << /Encrypt 5 0 R >>"));
+        assert!(names_encrypt(b"<</Encr#79pt 5 0 R>>"));
+        assert!(names_encrypt(b"/Encrypt"));
+        assert!(!names_encrypt(b"<< /EncryptMetadata false >>"));
+        assert!(!names_encrypt(b"(Encrypt) /Encryp"));
+        assert_eq!(count_streams(b"stream\nx\nendstream\nstream\r\n"), 2);
     }
 }

@@ -134,5 +134,5 @@
   "attachment_not_pdf": "This file is not a PDF.",
   "attachment_wrong_note": "Only text notes take a PDF.",
   "attachment_in_trash": "The note is in the trash. Restore it before attaching.",
-  "attachment_damaged": "The kept PDF does not match the original and was not opened. Attach it again."
+  "attachment_damaged": "The kept PDF does not match the original and was not opened. Remove it and attach it again."
 }

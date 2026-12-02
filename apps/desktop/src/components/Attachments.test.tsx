@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, waitFor } from "@testing-library/react";
 import { screen } from "shadow-dom-testing-library";
 import { ApiContext } from "../lib/context";
 import type { Api } from "../lib/api";
@@ -67,6 +67,22 @@ describe("attachments bar", () => {
     expect(screen.getByShadowRole("button", { name: t("attachments:remove_label", { name: "a2.pdf" }) })).toBeTruthy();
   });
 
+  it("holds every row's buttons while one PDF is being saved or removed", async () => {
+    let done: (path: string) => void = () => {};
+    const saveAttachment = vi.fn(() => new Promise<string>((r) => (done = r)));
+    bar({ attachments: vi.fn().mockResolvedValue([att("a1"), att("a2")]), saveAttachment });
+    const button = (key: string, name: string) =>
+      screen.getByShadowRole("button", { name: t(key, { name }) }) as HTMLButtonElement;
+    fireEvent.click(await screen.findByShadowRole("button", { name: t("attachments:save_copy_label", { name: "a1.pdf" }) }));
+    // A removal started on the other row now would end while the save is
+    // still running, and a later one would clear the first one's hold.
+    await waitFor(() => expect(button("attachments:remove_label", "a2.pdf").disabled).toBe(true));
+    expect(button("attachments:save_copy_label", "a2.pdf").disabled).toBe(true);
+    expect(button("attachments:save_copy_label", "a1.pdf").disabled).toBe(true);
+    done("/home/a/Downloads/a1.pdf");
+    await waitFor(() => expect(button("attachments:remove_label", "a2.pdf").disabled).toBe(false));
+  });
+
   it("offers no removal on a note shared to read only", async () => {
     bar({ attachments: vi.fn().mockResolvedValue([att("a1")]) }, { readOnly: true });
     expect(await screen.findByShadowRole("button", { name: t("attachments:save_copy_label", { name: "a1.pdf" }) })).toBeTruthy();
@@ -87,16 +103,44 @@ describe("attachments bar", () => {
   });
 });
 
+describe("attachments bar, once closed", () => {
+  it("reports nothing about a save or a removal that ends after it closed", async () => {
+    let saved: (p: string) => void = () => {};
+    let removed: () => void = () => {};
+    const saveAttachment = vi.fn(() => new Promise<string>((r) => (saved = r)));
+    const removeAttachment = vi.fn(() => new Promise<void>((r) => (removed = r)));
+    const attachments = vi.fn().mockResolvedValue([att("a1"), att("a2")]);
+
+    const first = bar({ attachments, saveAttachment, removeAttachment });
+    fireEvent.click(await screen.findByShadowRole("button", { name: t("attachments:save_copy_label", { name: "a1.pdf" }) }));
+    await waitFor(() => expect(saveAttachment).toHaveBeenCalledWith("a1"));
+    first.view.unmount();
+    await act(async () => saved("/home/a/Downloads/a1.pdf"));
+
+    const second = bar({ attachments, saveAttachment, removeAttachment });
+    fireEvent.click(await screen.findByShadowRole("button", { name: t("attachments:remove_label", { name: "a2.pdf" }) }));
+    fireEvent.click(await screen.findByShadowRole("button", { name: t("attachments:remove") }));
+    await waitFor(() => expect(removeAttachment).toHaveBeenCalledWith("a2"));
+    second.view.unmount();
+    await act(async () => removed());
+
+    for (const b of [first, second]) {
+      expect(b.onNotice).not.toHaveBeenCalled();
+      expect(b.onError).not.toHaveBeenCalled();
+    }
+  });
+});
+
 describe("attach button", () => {
   function button(extra: Partial<Api>) {
     const onDone = vi.fn();
     const onError = vi.fn();
-    render(
+    const view = render(
       <ApiContext.Provider value={extra as unknown as Api}>
         <AttachPdfButton noteId="n1" onDone={onDone} onError={onError} />
       </ApiContext.Provider>,
     );
-    return { onDone, onError };
+    return { onDone, onError, view };
   }
   const pick = (size?: number) => {
     const file = new File([new Uint8Array([37, 80, 68, 70])], "artigo.pdf");
@@ -117,6 +161,27 @@ describe("attach button", () => {
     pick();
     await waitFor(() => expect(onDone).toHaveBeenCalledWith(r, t("attachments:kept_on_note", { title: "Nota" })));
     expect(attachPdf).toHaveBeenCalledWith("n1", "artigo.pdf", new Uint8Array([37, 80, 68, 70]));
+  });
+
+  it("says nothing once it is gone before the vault answers", async () => {
+    let done: (v: unknown) => void = () => {};
+    let fail: (e: unknown) => void = () => {};
+    const attachPdf = vi
+      .fn()
+      .mockImplementationOnce(() => new Promise((r) => (done = r)))
+      .mockImplementationOnce(() => new Promise((_, f) => (fail = f)));
+    const first = button({ attachPdf });
+    pick();
+    await waitFor(() => expect(attachPdf).toHaveBeenCalledTimes(1));
+    first.view.unmount();
+    await act(async () => done({ outcome: "kept", note: { id: "n1", title: "Nota", trashed: false }, attachment: att("a1"), new_note: false, doi_from: null }));
+    expect(first.onDone).not.toHaveBeenCalled();
+    const second = button({ attachPdf });
+    pick();
+    await waitFor(() => expect(attachPdf).toHaveBeenCalledTimes(2));
+    second.view.unmount();
+    await act(async () => fail({ code: "attachment_not_pdf" }));
+    expect(second.onError).not.toHaveBeenCalled();
   });
 
   it("refuses a file over the limit without reading it", async () => {

@@ -134,5 +134,5 @@
   "attachment_not_pdf": "Este arquivo não é um PDF.",
   "attachment_wrong_note": "Só notas de texto recebem PDF.",
   "attachment_in_trash": "A nota está na lixeira. Restaure-a antes de anexar.",
-  "attachment_damaged": "O PDF guardado não confere com o original e não foi aberto. Anexe-o de novo."
+  "attachment_damaged": "O PDF guardado não confere com o original e não foi aberto. Remova-o e anexe-o de novo."
 }

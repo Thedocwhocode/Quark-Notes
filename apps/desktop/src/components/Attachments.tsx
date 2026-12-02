@@ -11,6 +11,19 @@ import type { AttachmentInfo, PdfAdded } from "../lib/types";
 import { ConfirmDialog } from "./NameDialog";
 import { MAX_PDF_BYTES, PDF_ACCEPT, pdfOutcome } from "./PdfDialog";
 
+/** False once the component is gone, so a reply that comes after it was
+ * closed changes nothing and reports nothing. */
+function useAlive() {
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+  return alive;
+}
+
 /** A size in the units people read: KB under a megabyte, MB above. */
 export function sizeText(bytes: number, locale: string): string {
   if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024)).toLocaleString(locale)} KB`;
@@ -34,8 +47,11 @@ export function AttachPdfButton({
   const { t } = useT();
   const file = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
-  // A reply that comes after another note was opened still says what it
-  // did: the file is in the vault either way.
+  const alive = useAlive();
+  // A reply that comes after another note was opened (the button stays)
+  // still says what it did: the file is in the vault either way. Once the
+  // button is gone it says nothing; the note's list reads the vault again
+  // when the note is opened.
   async function attach(f: File | undefined) {
     if (!f) return;
     setBusy(true);
@@ -45,12 +61,13 @@ export function AttachPdfButton({
         return;
       }
       const bytes = new Uint8Array(await f.arrayBuffer());
+      if (!alive.current) return;
       const r = await api.attachPdf(noteId, f.name, bytes);
-      onDone(r, pdfOutcome(r, t));
+      if (alive.current) onDone(r, pdfOutcome(r, t));
     } catch (e) {
-      onError(errorText(e));
+      if (alive.current) onError(errorText(e));
     } finally {
-      setBusy(false);
+      if (alive.current) setBusy(false);
       if (file.current) file.current.value = "";
     }
   }
@@ -104,16 +121,17 @@ export function AttachmentsBar({
   const reads = useRef(0);
   const noteRef = useRef(noteId);
   noteRef.current = noteId;
+  const alive = useAlive();
 
   useEffect(() => {
     const read = ++reads.current;
     setList([]);
     api.attachments(noteId).then(
       (l) => {
-        if (read === reads.current) setList(l);
+        if (alive.current && read === reads.current) setList(l);
       },
       (e) => {
-        if (read === reads.current) onError(errorText(e));
+        if (alive.current && read === reads.current) onError(errorText(e));
       },
     );
     // onError is a callback from the parent; reading again when it changes
@@ -125,11 +143,11 @@ export function AttachmentsBar({
     setBusy(a.id);
     try {
       const path = await api.saveAttachment(a.id);
-      onNotice(t("attachments:saved", { path }));
+      if (alive.current) onNotice(t("attachments:saved", { path }));
     } catch (e) {
-      onError(errorText(e));
+      if (alive.current) onError(errorText(e));
     } finally {
-      setBusy(null);
+      if (alive.current) setBusy(null);
     }
   }
 
@@ -137,12 +155,13 @@ export function AttachmentsBar({
     setBusy(a.id);
     try {
       await api.removeAttachment(a.id);
+      if (!alive.current) return;
       if (noteRef.current === a.note_id) setList((l) => l.filter((x) => x.id !== a.id));
       onNotice(t("attachments:removed", { name: a.name }));
     } catch (e) {
-      onError(errorText(e));
+      if (alive.current) onError(errorText(e));
     } finally {
-      setBusy(null);
+      if (alive.current) setBusy(null);
     }
   }
 
@@ -172,7 +191,7 @@ export function AttachmentsBar({
                 size="small"
                 icon="download"
                 label={t("attachments:save_copy_label", { name: a.name })}
-                disabled={busy === a.id}
+                disabled={busy !== null}
                 onClick={() => void save(a)}
               />
             </Tooltip>
@@ -182,7 +201,7 @@ export function AttachmentsBar({
                   size="small"
                   icon="delete"
                   label={t("attachments:remove_label", { name: a.name })}
-                  disabled={busy === a.id}
+                  disabled={busy !== null}
                   onClick={() => setRemoving(a)}
                 />
               </Tooltip>

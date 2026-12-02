@@ -1,6 +1,6 @@
 {
   "add_title": "Adicionar PDF",
-  "add_body": "Escolha o PDF de um artigo. Ele fica guardado no cofre, cifrado com uma chave só dele, numa nota de referência em \"{{folder}}\": o DOI e os dados do artigo são lidos do próprio arquivo. Se o cofre já tem o artigo, o PDF vai para a nota que já existe.",
+  "add_body": "Escolha o PDF de um artigo. Ele fica guardado no cofre, cifrado com uma chave só dele, numa nota de referência em \"{{folder}}\": o DOI e os dados do artigo são lidos do próprio arquivo. Se o cofre já tem a referência do artigo, o PDF vai para essa nota; se ela já tem um PDF do artigo, nada é guardado de novo.",
   "choose_pdf": "Escolher PDF",
   "adding": "Guardando o PDF…",
   "cancel": "Cancelar",
@@ -13,6 +13,7 @@
   "already_same_file": "Este arquivo já está no cofre, em “{{title}}”.",
   "already_same_article": "Este artigo já está no cofre, em “{{title}}”, com outro arquivo. Nada foi guardado de novo.",
   "already_in_trash": "Essa nota está na lixeira: restaure-a para ver o PDF, ou esvazie a lixeira para guardá-lo de novo.",
+  "left_note": "O PDF não foi guardado ({{cause}}), e a nota “{{title}}”, criada para ele, não pôde ir para a lixeira. Abra-a e apague-a à mão.",
   "attach": "Anexar PDF",
   "list_label": "PDFs anexados",
   "save_copy": "Salvar cópia em Downloads",

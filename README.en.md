@@ -241,6 +241,7 @@ test that fails without it.
 - A malformed or hostile PDF doesn't crash the app: reading has size limits and any failure becomes "no details".
 - For now the PDFs stay on this device only; taking them to the vault's other devices is the next part, without the server learning which file it is.
 - Review fixes, before opening the PR: a saved copy always ends in ".pdf", whatever the original name, and a name without letters or digits becomes "artigo.pdf"; a note shared read-only neither gains nor loses PDFs; a badly encoded file name is refused instead of read halfway; the name loses the invisible marks that can make one file look like another; and when the PDF is already on a note in the trash, the app says so and "Open note" goes to the trash.
+- PR review fixes: a PDF made of many pieces that each expand a lot has one memory ceiling for the whole file, encrypted or not; a DOI found in the text is used only when the first pages print just one, since a second is usually a cited article's; titles with "<" written as text and metadata in single quotes are read correctly; "Family, Given and Family, Given" becomes two authors; the PDF list holds every row while one is being saved or removed and reports nothing once closed; when the PDF could not be kept and the note made for it could not go to the trash, the app names the note that was left and offers to open it; and a damaged PDF asks to be removed before it is attached again.
 
 ### v0.9.2: folder icons and colors (phase 9, part C)
 

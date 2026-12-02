@@ -131,5 +131,5 @@
   "attachment_not_pdf": "这个文件不是 PDF。",
   "attachment_wrong_note": "只有文本笔记可以附加 PDF。",
   "attachment_in_trash": "笔记在回收站中。请先恢复再附加。",
-  "attachment_damaged": "保存的 PDF 与原文件不一致，未打开。请重新附加。"
+  "attachment_damaged": "保存的 PDF 与原文件不一致，未打开。请先移除它，再重新附加。"
 }

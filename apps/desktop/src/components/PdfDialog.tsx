@@ -7,7 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import { Alert, Button, Dialog } from "../ui";
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
-import { useT, type Vars } from "../i18n";
+import { isAppMessage, messageText, useT, type Vars } from "../i18n";
 import type { Folder, PdfAdded } from "../lib/types";
 
 /** The largest PDF the vault takes, as Rust checks it again. */
@@ -37,6 +37,7 @@ export function PdfDialog({
   folder,
   onClose,
   onAdded,
+  onChanged,
   onOpenNote,
 }: {
   /** The folder; the dialog is open while it is set. */
@@ -44,6 +45,8 @@ export function PdfDialog({
   onClose: () => void;
   /** After a PDF was kept: the list shows a new note, an open note its PDF. */
   onAdded: (r: PdfAdded & { outcome: "kept" }) => void;
+  /** After a failure that left a new note in the folder: the list shows it. */
+  onChanged: () => void;
   /** Opens the note, in the trash when that is where it is. */
   onOpenNote: (id: string, trashed: boolean) => void;
 }) {
@@ -54,6 +57,9 @@ export function PdfDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<PdfAdded | null>(null);
+  // The note made for a PDF that could then be neither kept nor taken back
+  // to the trash: it is named, with a way to open it and delete it.
+  const [left, setLeft] = useState<{ id: string; title: string } | null>(null);
   // What a file picked in an earlier opening reports after the dialog
   // closed is not shown in the next one.
   const opening = useRef(0);
@@ -64,6 +70,7 @@ export function PdfDialog({
     setBusy(false);
     setError(null);
     setResult(null);
+    setLeft(null);
   }, [open]);
 
   async function addFile(f: File | undefined) {
@@ -72,6 +79,7 @@ export function PdfDialog({
     setBusy(true);
     setError(null);
     setResult(null);
+    setLeft(null);
     try {
       // Too big a file is refused before it is read into memory at all.
       if (f.size > MAX_PDF_BYTES) {
@@ -85,7 +93,23 @@ export function PdfDialog({
       if (r.outcome === "kept") onAdded(r);
       if (mine === opening.current) setResult(r);
     } catch (e) {
-      if (mine === opening.current) setError(errorText(e));
+      // The reference was made, the file could not be kept, and the note
+      // could not go to the trash: it is in the folder whether or not this
+      // opening is still on screen, so the list hears of it either way.
+      const note = isAppMessage(e) && e.code === "import_left_notes" ? e.notes?.[0] : undefined;
+      if (note) onChanged();
+      if (mine !== opening.current) return;
+      if (note && isAppMessage(e)) {
+        setLeft(note);
+        setError(
+          t("attachments:left_note", {
+            title: note.title.trim() || t("notes:untitled"),
+            cause: e.cause ? messageText(e.cause) : "",
+          }),
+        );
+      } else {
+        setError(errorText(e));
+      }
     } finally {
       if (mine === opening.current) setBusy(false);
       if (file.current) file.current.value = "";
@@ -105,6 +129,11 @@ export function PdfDialog({
           </Button>
           {result && (
             <Button variant="tonal" onClick={() => onOpenNote(result.note.id, result.note.trashed)} disabled={busy}>
+              {t("attachments:open_note")}
+            </Button>
+          )}
+          {left && (
+            <Button variant="tonal" onClick={() => onOpenNote(left.id, false)} disabled={busy}>
               {t("attachments:open_note")}
             </Button>
           )}

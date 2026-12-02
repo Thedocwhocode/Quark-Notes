@@ -239,6 +239,7 @@ teste que falha sem ela.
 - Um PDF malfeito ou hostil não derruba o app: a leitura tem limites de tamanho e qualquer falha vira "sem dados".
 - Por enquanto os PDFs ficam só neste aparelho; levá-los aos outros aparelhos do cofre é a próxima parte, sem que o servidor saiba qual arquivo é.
 - Correções da revisão, antes de abrir o PR: a cópia salva sempre termina em ".pdf", mesmo que o nome original fosse outro, e um nome sem letras nem números vira "artigo.pdf"; uma nota compartilhada só para leitura não ganha nem perde PDFs; um nome de arquivo mal codificado é recusado em vez de lido pela metade; o nome perde as marcas invisíveis que podem fazer um arquivo parecer outro; e, quando o PDF já está numa nota que foi para a lixeira, o app diz isso e "Abrir nota" leva à lixeira.
+- Correções da revisão do PR: um PDF feito de muitos pedaços que se expandem muito tem um teto de memória para o arquivo inteiro, cifrado ou não; um DOI achado no texto só é usado quando as primeiras páginas trazem um só, porque um segundo costuma ser de um artigo citado; títulos com "<" escrito como texto e metadados com aspas simples são lidos certo; "Sobrenome, Nome and Sobrenome, Nome" vira dois autores; a lista de PDFs trava todas as linhas enquanto um é salvo ou removido e não avisa nada depois de fechada; se o PDF não pôde ser guardado e a nota criada para ele não foi para a lixeira, o app diz qual nota sobrou e oferece abri-la; e um PDF danificado pede que seja removido antes de ser anexado de novo.
 
 ### v0.9.2: ícones e cores nas pastas (fase 9, parte C)
 

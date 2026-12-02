@@ -41,6 +41,31 @@ pub fn normalize_doi(s: &str) -> Option<String> {
 /// quote, a brace or a backslash. Escapes such as "%2F" are read as in
 /// `normalize_doi`, so a DOI inside a link is found either way.
 pub fn find_doi(text: &str) -> Option<String> {
+    let mut first = None;
+    each_doi(text, |doi| {
+        first = Some(doi);
+        false
+    });
+    first
+}
+
+/// Every DOI in `text`, canonical, each once, in the order they come. Read
+/// as [`find_doi`] reads the first.
+pub fn find_dois(text: &str) -> Vec<String> {
+    let mut all: Vec<String> = Vec::new();
+    each_doi(text, |doi| {
+        if !all.contains(&doi) {
+            all.push(doi);
+        }
+        true
+    });
+    all
+}
+
+/// Hands each DOI in `text` to `found`, which returns false to stop. The
+/// search goes on after the end of each DOI found, so a long run of DOIs
+/// with no space between them is read once.
+fn each_doi(text: &str, mut found: impl FnMut(String) -> bool) {
     let lower = percent_decode(text).to_lowercase();
     let mut from = 0;
     while let Some(i) = lower[from..].find("10.") {
@@ -55,11 +80,16 @@ pub fn find_doi(text: &str) -> Option<String> {
                 c.is_whitespace() || matches!(c, '"' | '{' | '}' | '\\')
             })
         {
-            return Some(doi);
+            // The DOI is the start of `lower[at..]`, so its end is a char
+            // boundary there.
+            from = at + doi.len();
+            if !found(doi) {
+                return;
+            }
+            continue;
         }
         from = at + 3;
     }
-    None
 }
 
 /// "%2F" and the like, as DOIs come in links. Only ASCII escapes are
@@ -233,5 +263,23 @@ mod tests {
             find_doi("https://doi.org/10.1000/x").as_deref(),
             Some("10.1000/x")
         );
+    }
+
+    #[test]
+    fn every_doi_in_a_text_is_found_once_in_order() {
+        let t =
+            "Este artigo: doi:10.1000/a. Citado: https://doi.org/10.2000/B, e de novo 10.1000/A.";
+        assert_eq!(find_dois(t), ["10.1000/a", "10.2000/b"]);
+        assert!(find_dois("nada aqui, 210.5 e 10.12/x").is_empty());
+    }
+
+    #[test]
+    fn a_long_run_of_dois_with_no_space_is_read_once() {
+        // Each "10." here starts a DOI that runs to the end of the text;
+        // read from every one of them, the search would take n² steps.
+        let s = "10.1234/".repeat(100_000);
+        let t = std::time::Instant::now();
+        assert_eq!(find_dois(&s).len(), 1);
+        assert!(t.elapsed().as_secs() < 2, "took {:?}", t.elapsed());
     }
 }
