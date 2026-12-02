@@ -339,21 +339,27 @@ fn follow(
 
 /// Only the resources that `used` names, so nothing drawn on a page that
 /// is gone rides along in a dictionary the kept pages share with it.
+/// Color spaces that apply without being named: a `DefaultGray`,
+/// `DefaultRGB` or `DefaultCMYK` in the resources recolors whatever the
+/// content paints in that device space (an image in `DeviceGray`, a `g`
+/// operator), so a page keeps them as long as it keeps its color spaces.
+const DEFAULT_SPACES: [&[u8]; 3] = [b"DefaultGray", b"DefaultRGB", b"DefaultCMYK"];
+
 fn only_used(doc: &Document, resources: &Dictionary, used: &Used) -> Dictionary {
     let mut out = Dictionary::new();
     if let Ok(procs) = resources.get(b"ProcSet") {
         out.set("ProcSet", procs.clone());
     }
+    let none = BTreeSet::new();
     for kind in RESOURCE_KINDS {
-        let Some(names) = used.get(kind) else {
-            continue;
-        };
+        let names = used.get(kind).unwrap_or(&none);
         let Some(all) = resources.get(kind).ok().and_then(|o| dict_of(doc, o)) else {
             continue;
         };
         let mut kept = Dictionary::new();
         for (name, value) in all.iter() {
-            if names.contains(name) {
+            let implicit = kind == b"ColorSpace" && DEFAULT_SPACES.contains(&name.as_slice());
+            if implicit || names.contains(name) {
                 kept.set(name.clone(), value.clone());
             }
         }
@@ -1745,6 +1751,17 @@ mod tests {
                     "Fx1" => first_form, "Fx3" => third_form, "Im3" => third_image,
                     "Im1" => first_jpeg,
                 },
+                // `DefaultGray` recolors the first page's gray JPEG without
+                // being named; `CS3` is set only on the third page.
+                "ColorSpace" => dictionary! {
+                    "DefaultGray" => vec!["CalGray".into(), dictionary! {
+                        "WhitePoint" => vec![Object::Real(0.9505), 1.into(), Object::Real(1.089)],
+                    }.into()],
+                    "CS3" => vec!["CalRGB".into(), dictionary! {
+                        "WhitePoint" => vec![Object::Real(0.9505), 1.into(), Object::Real(1.089)],
+                        "Gamma" => vec![Object::Real(1.8), Object::Real(1.8), Object::Real(1.8)],
+                    }.into()],
+                },
                 "ExtGState" => dictionary! {
                     "GS1" => dictionary! { "SMask" => dictionary! {
                         "S" => "Luminosity", "G" => mask_form,
@@ -1778,6 +1795,7 @@ mod tests {
                 operations.push(Operation::new("ET", vec![]));
             }
             if i >= 2 {
+                operations.push(Operation::new("cs", vec!["CS3".into()]));
                 operations.push(Operation::new("Do", vec!["Fx3".into()]));
                 operations.push(Operation::new("Do", vec!["Im3".into()]));
             }
@@ -1896,6 +1914,10 @@ mod tests {
         let resources = first.get(b"Resources").unwrap().as_dict().unwrap();
         let xobjects = resources.get(b"XObject").unwrap().as_dict().unwrap();
         assert!(xobjects.has(b"Fx1") && xobjects.has(b"Im1") && !xobjects.has(b"Fx3"));
+        // The default gray space that recolors the JPEG stays; the color
+        // space set only on the third page does not.
+        let spaces = resources.get(b"ColorSpace").unwrap().as_dict().unwrap();
+        assert!(spaces.has(b"DefaultGray") && !spaces.has(b"CS3"));
         assert!(
             resources
                 .get(b"Font")
