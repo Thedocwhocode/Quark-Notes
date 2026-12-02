@@ -1,5 +1,6 @@
 // Builds the folder icon catalogs from the four open icon sets the app
 // carries (Tabler, Phosphor, Lucide and Healthicons), as virtual modules:
+// only the icons named in scripts/folder-icons-list.mjs, not whole sets.
 // `virtual:folder-icons/<set>` exports one set, so the window loads only
 // the sets it needs, and only when it needs them.
 //
@@ -12,6 +13,7 @@
 import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
+import { COMMON, HEALTH } from "./folder-icons-list.mjs";
 
 const require = createRequire(import.meta.url);
 
@@ -134,12 +136,23 @@ const words = (...parts) =>
     .filter((w) => w && w !== "*new*")
     .join(" ");
 
-/** Every icon of one set as `[name, words, shapes]`, and what was left out. */
+/** The names one set keeps: the common list, and Healthicons' own. */
+export function chosen(set) {
+  return new Set(set === "health" ? [...COMMON, ...HEALTH] : COMMON);
+}
+
+/**
+ * Every chosen icon of one set as `[name, words, shapes]`, and how many of
+ * those were left out (a name the vault refuses, or anything but plain
+ * shapes).
+ */
 export async function catalog(set) {
   const { viewBox } = SETS[set];
+  const keep = chosen(set);
   const icons = [];
   let skipped = 0;
   const add = (name, file, terms) => {
+    if (!keep.has(name)) return;
     if (!NAME.test(name) || `${set}:${name}`.length > 80 || !existsSync(file)) return void skipped++;
     const s = shapes(readFileSync(file, "utf8"), viewBox);
     if (!s) return void skipped++;
@@ -173,6 +186,7 @@ export async function catalog(set) {
     for (const m of meta) {
       // Healthicons ids mix "_" and "-"; the vault takes only "-".
       const name = m.id.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+      if (!keep.has(name)) continue;
       if (seen.has(name)) {
         skipped++;
         continue;

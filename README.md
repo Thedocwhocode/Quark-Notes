@@ -237,6 +237,14 @@ teste que falha sem ela.
 - Um PDF montado de propósito podia fazer o leitor gastar memória além do teto, guardando o tamanho de muitos fluxos dentro de fluxos comprimidos. Esse caminho agora tem um teto próprio, dividido entre esses fluxos; um PDF comum lê como antes.
 - Um texto com dezenas de milhares de DOIs diferentes é lido numa passada só, e a busca nas primeiras páginas para no segundo DOI.
 
+### v0.9.4: menos ícones, escolhidos a dedo (fase 9, parte C)
+
+**Ajustes**
+
+- A escolha de ícone das pastas agora mostra uma lista curta, escolhida a dedo e agrupada por tema (pastas e arquivos, marcações, pessoas, saúde, estudo, trabalho, tecnologia, arte, casa e viagem, natureza), em vez dos quatro conjuntos inteiros. São 664 ícones no lugar de cerca de 10 mil, e os desenhos dos ícones que o app carrega caem de cerca de 5,5 MB para 0,6 MB.
+- Uma pasta que usava um ícone que saiu da lista não fica sem nada: mostra o ícone de pasta de sempre, com a cor que você escolheu.
+- Um teste confere que cada nome da lista existe de fato no conjunto, para um erro de digitação não virar um ícone em branco.
+
 ### v0.9.3: PDF dos artigos no cofre (fase 9, parte D)
 
 **Ajustes**

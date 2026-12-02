@@ -239,6 +239,14 @@ test that fails without it.
 - A PDF built on purpose could make the reader use memory past its limit, by keeping many streams' lengths inside compressed streams. That path now has a limit of its own, shared among those streams; an ordinary PDF reads as before.
 - A text with tens of thousands of different DOIs is read in one pass, and the search in the first pages stops at the second DOI.
 
+### v0.9.4: fewer icons, picked by hand (phase 9, part C)
+
+**Adjustments**
+
+- The folder icon picker now shows a short, hand-picked list grouped by theme (folders and files, marks, people, health, study, work, tech, art, home and travel, nature), instead of the four whole sets. That's 664 icons instead of about 10 thousand, and the icon drawings the app carries drop from about 5.5 MB to 0.6 MB.
+- A folder that used an icon that left the list isn't left blank: it shows the usual folder icon, in the color you chose.
+- A test checks that every name on the list really exists in its set, so a typo can't turn into a blank icon.
+
 ### v0.9.3: article PDFs in the vault (phase 9, part D)
 
 **Adjustments**

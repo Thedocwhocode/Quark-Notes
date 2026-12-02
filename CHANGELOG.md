@@ -15,6 +15,13 @@ do README.
 - Leitor de PDF: o `lopdf` abre sozinho um fluxo de objetos quando o `/Length` de um fluxo está guardado nele, antes do filtro que desconta o orçamento, e o guarda até o fim da leitura. Esses fluxos agora dividem um segundo teto de 64 MiB: o limite de cada fluxo é esse teto dividido pelo número de objetos distintos que o arquivo usa como `/Length` (contados com escapes `#xx` e comentários, como o `lopdf` lê). Um arquivo sem isso lê como antes.
 - `find_dois` guarda os DOIs já vistos num conjunto, e a busca no texto das primeiras páginas para no segundo DOI distinto.
 
+## [v0.9.4] - 2026-12-02
+
+### Alterado
+
+- Ícones das pastas (fase 9, parte C): os catálogos agora levam só uma lista escolhida a dedo (`scripts/folder-icons-list.mjs`), não os conjuntos inteiros. São 664 ícones, cerca de 0,6 MB, no lugar de cerca de 10 mil ícones e 5,5 MB: Tabler 195, Phosphor 156, Lucide 160 e Healthicons 153 (a lista comum mais uma lista própria de saúde). Uma pasta cujo ícone saiu da lista continua mostrando o ícone de pasta de sempre, com a sua cor.
+- Teste novo, `folderIcons.test.ts`: as listas não repetem nomes, cada nome existe em algum conjunto (um erro de digitação falha o teste), cada conjunto leva só nomes escolhidos e fica entre 100 e 300 ícones. `folderStyle.test.ts` passou a conferir esses limites no lugar das contagens dos conjuntos inteiros.
+
 ## [v0.9.3] - 2026-12-02
 
 ### Adicionado
