@@ -356,6 +356,39 @@ export interface ReferenceFilled {
   doi_to_check: string | null;
 }
 
+/** The outlines a structured summary can follow, by code. */
+export type Outline = "picot" | "peco" | "pird" | "spider" | "pcc" | "omrc";
+
+/** One field of a structured summary. */
+export interface SummaryField {
+  key: string;
+  /** What the field says; empty when the pages did not show it. */
+  text: string;
+  /** The PDF page the excerpt is printed on (the first is 1). */
+  page: number | null;
+  /** The words of that page the field was taken from. */
+  quote: string;
+  /** The person wrote or corrected this field; a new reading leaves it. */
+  by_person: boolean;
+}
+
+/** A note's structured summary, one field per key of its outline, in order. */
+export interface SummaryView {
+  outline: Outline;
+  fields: SummaryField[];
+}
+
+/** What a reading of the PDF into a summary came to. */
+export interface SummaryMade {
+  summary: SummaryView;
+  /** Keys whose text the pages did not back up, left empty. */
+  dropped: string[];
+  /** Keys the person had corrected, kept as they were. */
+  kept_yours: string[];
+  /** The kind of study, when the model was asked it. */
+  study: StudyType | null;
+}
+
 export interface ToolOutcome {
   text: string;
   /** The model read only the start of a long note. */

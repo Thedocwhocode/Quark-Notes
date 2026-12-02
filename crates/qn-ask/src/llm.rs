@@ -116,6 +116,68 @@ impl Llm for ScriptedLlm {
     }
 }
 
+/// A scripted model for tests that answers each call with the next reply
+/// of its list, in small pieces, and the last one again once the list is
+/// spent: for a task that asks the model more than once with different
+/// questions (classify, then read).
+#[doc(hidden)]
+#[derive(Debug, Default)]
+pub struct ScriptedReplies {
+    left: std::sync::Mutex<std::collections::VecDeque<String>>,
+    last: std::sync::Mutex<String>,
+    /// What it was asked, in order: (system, user).
+    pub asked: std::sync::Arc<std::sync::Mutex<Vec<(String, String)>>>,
+}
+
+impl ScriptedReplies {
+    pub fn new(replies: &[&str]) -> Self {
+        Self {
+            left: std::sync::Mutex::new(replies.iter().map(|r| r.to_string()).collect()),
+            ..Default::default()
+        }
+    }
+}
+
+impl Llm for ScriptedReplies {
+    fn complete(
+        &self,
+        system: &str,
+        user: &str,
+        sink: &mut dyn FnMut(&str) -> ControlFlow<()>,
+        keep_going: &dyn Fn() -> bool,
+    ) -> Result<()> {
+        self.asked
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .push((system.to_owned(), user.to_owned()));
+        let reply = {
+            let mut last = self.last.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some(next) = self
+                .left
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .pop_front()
+            {
+                *last = next;
+            }
+            last.clone()
+        };
+        ScriptedLlm::new(&reply).complete(system, user, sink, keep_going)
+    }
+
+    fn complete_long(
+        &self,
+        _max_tokens: u64,
+        system: &str,
+        user: &str,
+        sink: &mut dyn FnMut(&str) -> ControlFlow<()>,
+        keep_going: &dyn Fn() -> bool,
+    ) -> Result<Ended> {
+        self.complete(system, user, sink, keep_going)?;
+        Ok(Ended::Whole)
+    }
+}
+
 #[cfg(feature = "llm")]
 pub use rig::RigLlm;
 

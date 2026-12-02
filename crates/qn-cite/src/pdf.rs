@@ -91,6 +91,17 @@ pub fn read_pdf(bytes: &[u8]) -> PdfDetails {
 /// will not parse, or an encrypted one that will not open without its
 /// password, gives an empty string. Bounded the same way as [`read_pdf`].
 pub fn first_pages_text(bytes: &[u8], pages: u32, max_chars: usize) -> String {
+    first_pages_texts(bytes, pages, max_chars)
+        .into_iter()
+        .map(|(_, text)| text)
+        .collect()
+}
+
+/// [`first_pages_text`] page by page: each page's number (the first is 1)
+/// with its text, so what is read from it can say which page it came
+/// from. Pages with no text (or only spaces) are left out; together the texts hold at most
+/// `max_chars` characters.
+pub fn first_pages_texts(bytes: &[u8], pages: u32, max_chars: usize) -> Vec<(u32, String)> {
     std::panic::catch_unwind(|| pages_text(bytes, pages, max_chars, MAX_INFLATE_TOTAL))
         .unwrap_or_default()
 }
@@ -1060,25 +1071,26 @@ fn cut_pages(bytes: &[u8], pages: u32, total: usize) -> Option<Vec<u8>> {
     Some(out)
 }
 
-fn pages_text(bytes: &[u8], pages: u32, max_chars: usize, total: usize) -> String {
+fn pages_text(bytes: &[u8], pages: u32, max_chars: usize, total: usize) -> Vec<(u32, String)> {
     let Some(options) = load_options(bytes, total) else {
-        return String::new();
+        return Vec::new();
     };
     let Ok(doc) = Document::load_mem_with_options(bytes, options) else {
-        return String::new();
+        return Vec::new();
     };
-    let mut out = String::new();
+    let mut out = Vec::new();
     let mut count = 0;
-    for p in doc.get_pages().keys().copied().take(pages as usize) {
+    for (number, p) in (1u32..).zip(doc.get_pages().keys().copied().take(pages as usize)) {
+        if count == max_chars {
+            break;
+        }
         let Ok(text) = doc.extract_text_with_limit(&[p], MAX_PAGE_TEXT) else {
             continue;
         };
-        for c in text.chars() {
-            if count == max_chars {
-                return out;
-            }
-            out.push(c);
-            count += 1;
+        let text: String = text.chars().take(max_chars - count).collect();
+        count += text.chars().count();
+        if !text.trim().is_empty() {
+            out.push((number, text));
         }
     }
     out
@@ -2480,6 +2492,25 @@ mod tests {
         let mut out = Vec::new();
         doc.save_to(&mut out).unwrap();
         out
+    }
+
+    #[test]
+    fn each_page_keeps_its_number_and_the_limit_counts_them_all() {
+        let bytes = pages_pdf(&["Page one title", "Page two abstract", "Page three results"]);
+        let pages = first_pages_texts(&bytes, 5, 10_000);
+        let numbers: Vec<u32> = pages.iter().map(|(n, _)| *n).collect();
+        assert_eq!(numbers, [1, 2, 3], "{pages:?}");
+        assert!(pages[0].1.contains("Page one title"), "{pages:?}");
+        assert!(pages[2].1.contains("Page three results"), "{pages:?}");
+        let joined: String = pages.iter().map(|(_, t)| t.as_str()).collect();
+        assert_eq!(joined, first_pages_text(&bytes, 5, 10_000));
+        // The limit is on all the pages together, not on each one.
+        let first = pages[0].1.chars().count();
+        let cut = first_pages_texts(&bytes, 5, first + 4);
+        assert_eq!(cut.len(), 2, "{cut:?}");
+        assert_eq!(cut[1].1.chars().count(), 4);
+        assert_eq!(first_pages_texts(&bytes, 1, 10_000).len(), 1);
+        assert!(first_pages_texts(b"not a pdf", 5, 100).is_empty());
     }
 
     #[test]

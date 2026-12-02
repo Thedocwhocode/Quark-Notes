@@ -3,7 +3,7 @@ import { act, fireEvent, render, waitFor } from "@testing-library/react";
 import { screen } from "shadow-dom-testing-library";
 import { ApiContext } from "../lib/context";
 import type { Api } from "../lib/api";
-import type { AskStatus, AttachmentInfo, GrobidView, ReferenceFilled, ReferenceView } from "../lib/types";
+import type { AskStatus, AttachmentInfo, GrobidView, ReferenceFilled, ReferenceView, SummaryMade } from "../lib/types";
 import { t } from "../i18n";
 import { ReferencePanel, filledText, grobidText, lookedUpText } from "./ReferencePanel";
 
@@ -66,6 +66,7 @@ function panel(
     askStatus: vi.fn().mockResolvedValue(status),
     askCancel: vi.fn().mockResolvedValue(undefined),
     grobidGet: vi.fn().mockResolvedValue(null),
+    summaryGet: vi.fn().mockResolvedValue(null),
     onAsk: () => Promise.resolve(() => {}),
     ...extra,
   } as unknown as Api;
@@ -85,6 +86,25 @@ async function fillButton() {
 }
 
 describe("article record panel", () => {
+  it("shares the model with the summary: one job at a time", async () => {
+    let finish: (m: SummaryMade) => void = () => {};
+    const summaryMake = vi.fn(() => new Promise<SummaryMade>((r) => (finish = r)));
+    const referenceGet = vi.fn().mockResolvedValue(fromFile);
+    const { onChanged } = panel({ summaryMake, referenceGet });
+    await fillButton();
+    const make = await screen.findByShadowRole("button", { name: t("summary:make") });
+    await waitFor(() => expect(make.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(make);
+    // The record's own reading waits while the summary holds the model.
+    await waitFor(() => expect(screen.queryByShadowRole("button", { name: t("reference:fill") })).toBeNull());
+    const summary = { outline: "picot" as const, fields: [] };
+    await act(async () => finish({ summary, dropped: [], kept_yours: [], study: "intervention" }));
+    expect(await fillButton()).toBeTruthy();
+    // The kind of study went on the record: it is read again, and the editor hears of it.
+    expect(onChanged).toHaveBeenCalledWith("n1");
+    await waitFor(() => expect(referenceGet).toHaveBeenCalledTimes(2));
+  });
+
   it("shows nothing for a note without a record", async () => {
     const referenceGet = vi.fn().mockResolvedValue(null);
     const { view } = panel({ referenceGet });

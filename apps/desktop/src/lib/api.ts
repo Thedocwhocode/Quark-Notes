@@ -19,6 +19,9 @@ import type {
   ReferenceFilled,
   GrobidView,
   ReferenceView,
+  Outline,
+  SummaryMade,
+  SummaryView,
   LookupService,
   ChatMessage,
   ChatSummary,
@@ -191,6 +194,19 @@ export const api = {
   /** Sends the record's DOI to `service`, after the person said yes to that, and fills the empty fields. */
   referenceLookup: (id: string, service: LookupService, doi: string) =>
     invoke<ReferenceFilled>("reference_lookup", { id, service, doi }),
+  /** The note's structured summary, or null when it has none. */
+  summaryGet: (id: string) => invoke<SummaryView | null>("summary_get", { id }),
+  /**
+   * The model reads the first pages of the note's PDF into a structured
+   * summary, in `outline` or the one the record's kind of study calls for
+   * (null); every field is checked against the pages. askCancel(job) stops
+   * it, with nothing written.
+   */
+  summaryMake: (id: string, outline: Outline | null, job?: number) =>
+    invoke<SummaryMade>("summary_make", { id, outline, job: job ?? null }),
+  /** The person's own text for one field; empty marks it "not found". */
+  summaryCorrect: (id: string, key: string, text: string) =>
+    invoke<SummaryView>("summary_correct", { id, key, text }),
   /** The GROBID server set on this device, or null. */
   grobidGet: () => invoke<GrobidView | null>("grobid_get"),
   /** Keeps the GROBID server's address (checked first), or forgets it with null. */

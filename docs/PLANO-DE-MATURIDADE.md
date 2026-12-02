@@ -487,6 +487,12 @@ porque usa a busca da fase 2 e o modelo da fase 4.
    Cada campo aponta a página e o trecho de onde veio, como as citações da fase 4. O que
    o modelo não achar fica marcado como "não encontrado", nunca inventado, e a pessoa
    pode corrigir qualquer campo.
+   *Feito:* na v0.9.11, com "Resumir pelo PDF" na linha "Resumo estruturado", abaixo da
+   ficha. O modelo lê o começo do PDF (até quatro páginas, cerca de 8 mil caracteres); sem
+   tipo de estudo na ficha, classifica antes. Cada campo só fica se o trecho está impresso
+   nas páginas e, ao redor dele, estão os mesmos números (pelo valor), pelo menos metade
+   das palavras e a mesma negação; a pessoa corrige qualquer campo, e uma nova leitura no
+   mesmo roteiro mantém o que ela corrigiu, mesmo vindo de outro aparelho.
 4. **Organização.** As pastas e subpastas já existem no cofre; a aba Científico é uma
    vista de biblioteca sobre elas, com colunas (autor, ano, revista, tipo de estudo),
    filtros e busca semântica dentro dos artigos.

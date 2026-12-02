@@ -18,6 +18,7 @@ mod manifest;
 mod memory;
 mod password;
 mod semantic;
+mod summary;
 mod sync;
 mod workspace;
 
@@ -42,6 +43,10 @@ pub use qn_crypto::{KdfParams, PublicIdentity, RecoveryPhrase};
 pub use qn_store::{Folder, NoteKind};
 pub use qn_sync_proto as proto;
 pub use semantic::{QueryVector, SemanticJob};
+pub use summary::{
+    MAX_FIELD_TEXT, MAX_PAGE, MAX_QUOTE, Outline, SUMMARY_ELEMENT, Summary, SummaryField, mine_key,
+    read_key,
+};
 pub use sync::{
     Contact, DeviceView, IncomingShare, Member, SyncChanges, SyncConfig, SyncSession,
     check_server_url, parse_share_code, share_code,
