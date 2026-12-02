@@ -7,6 +7,17 @@ Este arquivo é o índice. O detalhe de cada correção, em linguagem simples e 
 motivo, fica na seção [Bugs e ajustes das versões](README.md#bugs-e-ajustes-das-versões)
 do README.
 
+## [v0.9.14] - 2026-12-02
+
+### Adicionado
+
+- Fases 15, 16 e 17 no plano de maturidade (`docs/PLANO-DE-MATURIDADE.md`), para mestrado, doutorado e artigos, depois da fase 14. Fase 15, referências e ABNT: motor de citações local em ABNT e estilos CSL (candidata `hayagriva`, MIT, sujeita a aprovação), conferido contra a NBR 6023:2018 e a NBR 10520:2023 porque o estilo ABNT do CSL descreve a norma de 2002; verificador de referências; ponte só de leitura com a API local do Zotero 7; citar por `@doi:` e `@pmid:` com permissão a cada busca; alerta de retratação pela base do Retraction Watch, comparada no aparelho. Fase 16, leitura e revisão de literatura: um leitor de PDF dentro do app (candidato PDF.js, Apache-2.0, sujeito a aprovação; PDFs de outras pessoas só depois do isolamento da fase 14) com destaques que viram notas citáveis, matriz de extração com o trecho de cada célula, triagem de revisão sistemática com diagrama PRISMA 2020 e revisão às cegas a dois, revisão espaçada (candidata `fsrs`, sujeita a aprovação). Fase 17, escrita: modo tese ABNT (NBR 14724) com saída em PDF e DOCX, manuscrito em capítulos com metas e versões, comentários e controle de alterações do orientador, cifrados ponta a ponta.
+- Só documentação: nenhum código do app mudou nesta versão.
+
+### Corrigido (revisão local antes do PR)
+
+- A seção "Próximos passos" dos quatro READMEs ainda contava catorze fases (de 0 a 13), mesmo depois da fase 14. Agora conta dezoito (de 0 a 17).
+
 ## [v0.9.13] - 2026-12-02
 
 ### Adicionado
