@@ -16,6 +16,8 @@ import type {
   BoardOutcome,
   TextTool,
   ToolOutcome,
+  ReferenceFilled,
+  ReferenceView,
   ChatMessage,
   ChatSummary,
   Fact,
@@ -174,6 +176,16 @@ export const api = {
   /** A new note beside `id` made from a draft, its first and last lines in `locale`. */
   noteToolSave: (id: string, tool: TextTool, text: string, locale: string) =>
     invoke<NoteSummary>("note_tool_save", { id, tool, text, locale }),
+  /** The note's article record, or null when it has none. */
+  referenceGet: (id: string) => invoke<ReferenceView | null>("reference_get", { id }),
+  /**
+   * The model reads the first pages of the note's PDF and fills the empty
+   * fields of its record with what those pages print; askCancel(job)
+   * stops it, with nothing written.
+   */
+  referenceRead: (id: string, job?: number) => invoke<ReferenceFilled>("reference_read", { id, job: job ?? null }),
+  /** Puts the DOI the PDF prints on the record, when it has none yet. */
+  referenceUseDoi: (id: string, doi: string) => invoke<ReferenceFilled>("reference_use_doi", { id, doi }),
   onAsk: async (cb: (e: AskEvent) => void): Promise<() => void> =>
     listen<AskEvent>("pergunta", (e) => cb(e.payload)),
 

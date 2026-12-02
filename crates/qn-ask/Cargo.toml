@@ -24,6 +24,7 @@ nuvem = ["dep:ureq"]
 
 [dependencies]
 qn-core.workspace = true
+qn-cite = { path = "../qn-cite" }
 sha2.workspace = true
 thiserror.workspace = true
 serde.workspace = true

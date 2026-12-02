@@ -27,6 +27,7 @@ import { NameDialog, ConfirmDialog } from "../components/NameDialog";
 import { ReferencesDialog, type LeftNote } from "../components/ReferencesDialog";
 import { PdfDialog } from "../components/PdfDialog";
 import { AttachPdfButton, AttachmentsBar } from "../components/Attachments";
+import { ReferencePanel } from "../components/ReferencePanel";
 import { FolderStyleDialog } from "../components/FolderStyleDialog";
 import { DocEditor } from "../editor/DocEditor";
 import { SyncDialog } from "../components/SyncDialog";
@@ -93,11 +94,15 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
   const [semanticOpen, setSemanticOpen] = useState(false);
   const [voiceOpen, setVoiceOpen] = useState(false);
   const [askOpen, setAskOpen] = useState(false);
+  // Bumped each time the assistant's window closes: a model may have been
+  // chosen or removed there.
+  const [askClosed, setAskClosed] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
   const [devices, setDevices] = useState<DeviceView[] | null>(null);
   // Notes this vault may only read (shared as reader, or access removed).
   const [readOnly, setReadOnly] = useState<Record<string, boolean>>({});
-  // Bumped when another device changed a note, so its open editor reloads it.
+  // Bumped when a note changed outside its editor (on another device, or
+  // its article record was filled), so its open editor reloads it.
   const [remote, setRemote] = useState<Record<string, number>>({});
 
   const fail = useCallback((e: unknown) => setError(errorText(e)), []);
@@ -168,6 +173,12 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
   // or a collaborator changed.
   const loadNotesRef = useRef(loadNotes);
   loadNotesRef.current = loadNotes;
+  // A note's article record was filled: its open editor reads the new text,
+  // as after a change from another device, and the list its new title.
+  const recordChanged = useCallback((id: string) => {
+    setRemote((r) => ({ ...r, [id]: (r[id] ?? 0) + 1 }));
+    void loadNotesRef.current();
+  }, []);
   useEffect(() => {
     let off: (() => void) | null = null;
     let alive = true;
@@ -297,6 +308,16 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
           readOnly={!!readOnly[n.id]}
           onNotice={setNotice}
           onError={setError}
+        />
+      )}
+      {n.kind === "doc" && (
+        <ReferencePanel
+          key={n.id}
+          noteId={n.id}
+          version={(attached[n.id] ?? 0) + (remote[n.id] ?? 0)}
+          readOnly={!!readOnly[n.id]}
+          models={askClosed}
+          onChanged={recordChanged}
         />
       )}
       {editorBody(n)}
@@ -559,6 +580,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
           if (r.new_note) void loadNotes();
         }}
         onChanged={() => void loadNotes()}
+        onRecordChanged={recordChanged}
         onOpenNote={(id, trashed) => {
           setAddingPdf(null);
           go(trashed ? { kind: "trash" } : { kind: "all" });
@@ -607,7 +629,10 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
       <VoiceDialog open={voiceOpen} onClose={() => setVoiceOpen(false)} />
       <AskDialog
         open={askOpen}
-        onClose={() => setAskOpen(false)}
+        onClose={() => {
+          setAskOpen(false);
+          setAskClosed((c) => c + 1);
+        }}
         onOpenNote={(id) => {
           go({ kind: "all" });
           setSelected(id);

@@ -564,11 +564,14 @@ mod tests {
                 let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\
                     Transfer-Encoding: chunked\r\n\r\n";
                 c.write_all(head.as_bytes()).unwrap();
+                // The app may hang up as soon as it has the end of the answer,
+                // before the last chunks are written: a write that meets the
+                // closed socket ("broken pipe") is not a failure of the test.
+                // What the app got is checked on its side.
                 for e in events {
-                    c.write_all(format!("{:x}\r\n{e}\r\n", e.len()).as_bytes())
-                        .unwrap();
+                    let _ = c.write_all(format!("{:x}\r\n{e}\r\n", e.len()).as_bytes());
                 }
-                c.write_all(b"0\r\n\r\n").unwrap();
+                let _ = c.write_all(b"0\r\n\r\n");
                 // Held open until the app hangs up.
                 let _ = c.read(&mut buf);
             });

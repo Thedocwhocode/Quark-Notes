@@ -39,6 +39,7 @@ export function PdfDialog({
   onAdded,
   onChanged,
   onOpenNote,
+  onRecordChanged,
 }: {
   /** The folder; the dialog is open while it is set. */
   folder: Folder | null;
@@ -49,6 +50,8 @@ export function PdfDialog({
   onChanged: () => void;
   /** Opens the note, in the trash when that is where it is. */
   onOpenNote: (id: string, trashed: boolean) => void;
+  /** The printed DOI went on the note's record: its text and the list are read again. */
+  onRecordChanged?: (noteId: string) => void;
 }) {
   const api = useApi();
   const { t } = useT();
@@ -60,6 +63,8 @@ export function PdfDialog({
   // The note made for a PDF that could then be neither kept nor taken back
   // to the trash: it is named, with a way to open it and delete it.
   const [left, setLeft] = useState<{ id: string; title: string } | null>(null);
+  // "Acrescentar à ficha" for the DOI the pages print, once pressed.
+  const [doiText, setDoiText] = useState<string | null>(null);
   // What a file picked in an earlier opening reports after the dialog
   // closed is not shown in the next one.
   const opening = useRef(0);
@@ -71,6 +76,7 @@ export function PdfDialog({
     setError(null);
     setResult(null);
     setLeft(null);
+    setDoiText(null);
   }, [open]);
 
   async function addFile(f: File | undefined) {
@@ -80,6 +86,7 @@ export function PdfDialog({
     setError(null);
     setResult(null);
     setLeft(null);
+    setDoiText(null);
     try {
       // Too big a file is refused before it is read into memory at all.
       if (f.size > MAX_PDF_BYTES) {
@@ -116,6 +123,29 @@ export function PdfDialog({
     }
   }
 
+  // The person checked that the printed DOI is this article's: it goes on
+  // the record, unless the record already has one, which Rust keeps.
+  async function addDoi(noteId: string, doi: string) {
+    const mine = opening.current;
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await api.referenceUseDoi(noteId, doi);
+      if (r.set.length > 0) onRecordChanged?.(noteId);
+      if (mine !== opening.current) return;
+      setDoiText(
+        r.set.length > 0
+          ? t("reference:doi_added", { doi: r.reference.doi })
+          : t("reference:doi_kept", { doi: r.reference.doi }),
+      );
+    } catch (e) {
+      if (mine === opening.current) setError(errorText(e));
+    } finally {
+      if (mine === opening.current) setBusy(false);
+    }
+  }
+
+  const printed = result?.outcome === "kept" && !result.note.trashed ? result.printed_doi : null;
   return (
     <Dialog
       open={open}
@@ -155,6 +185,12 @@ export function PdfDialog({
       {result && (
         <Alert severity={result.outcome === "kept" ? "success" : "info"}>{pdfOutcome(result, t)}</Alert>
       )}
+      {result && printed && !doiText && (
+        <Button variant="outlined" onClick={() => void addDoi(result.note.id, printed)} disabled={busy}>
+          {t("reference:use_doi")}
+        </Button>
+      )}
+      {doiText && <Alert severity="success">{doiText}</Alert>}
       {error && <Alert severity="error">{error}</Alert>}
       <div role="status" aria-live="polite" className="qn-sr-only">
         {busy ? t("attachments:adding") : ""}

@@ -621,6 +621,21 @@ impl Workspace {
         self.after_change(id, update)
     }
 
+    /// Writes one element and, when given, the whole body, as one stored
+    /// change: a failure keeps neither.
+    pub fn canvas_put_with_text(
+        &mut self,
+        id: &str,
+        element_id: &str,
+        json: &str,
+        text: Option<&str>,
+    ) -> Result<NoteSummary> {
+        self.ensure_writable(id)?;
+        serde_json::from_str::<serde_json::Value>(json)?;
+        let update = self.doc(id)?.canvas_put_and_text(element_id, json, text)?;
+        self.after_change(id, update)
+    }
+
     pub fn canvas_remove(&mut self, id: &str, element_id: &str) -> Result<NoteSummary> {
         self.ensure_writable(id)?;
         let update = self.doc(id)?.canvas_remove(element_id)?;

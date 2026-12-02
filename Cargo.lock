@@ -4806,6 +4806,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "nix",
+ "qn-cite",
  "qn-core",
  "qn-crypto",
  "qn-semantic",
@@ -4997,8 +4998,10 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "cpal",
+ "lopdf",
  "qn-ask",
  "qn-canvas",
+ "qn-cite",
  "qn-core",
  "qn-crypto",
  "qn-engine-client",

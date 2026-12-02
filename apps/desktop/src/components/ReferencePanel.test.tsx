@@ -1,0 +1,257 @@
+import { describe, expect, it, vi } from "vitest";
+import { fireEvent, render, waitFor } from "@testing-library/react";
+import { screen } from "shadow-dom-testing-library";
+import { ApiContext } from "../lib/context";
+import type { Api } from "../lib/api";
+import type { AskStatus, AttachmentInfo, ReferenceFilled, ReferenceView } from "../lib/types";
+import { t } from "../i18n";
+import { ReferencePanel, filledText } from "./ReferencePanel";
+
+const ready = {
+  models: [],
+  recommended: "qwen3-4b",
+  ram: 0,
+  cpus: 1,
+  chosen: "qwen3-4b",
+  server_found: true,
+  cpu_ok: true,
+  ready: true,
+  starting: false,
+  downloading: null,
+  asking: false,
+  error: null,
+  cloud: false,
+} as AskStatus;
+
+const fromFile: ReferenceView = {
+  title: "statins_trial",
+  title_from_file: true,
+  authors: [],
+  journal: "",
+  year: null,
+  doi: "",
+  doi_invalid: false,
+  study: null,
+};
+
+const whole: ReferenceView = {
+  title: "Statins after stroke",
+  title_from_file: false,
+  authors: ["Maria Silva", "Joao Costa"],
+  journal: "Journal of Vascular Tests",
+  year: 2021,
+  doi: "10.5555/statins.2021",
+  doi_invalid: false,
+  study: "intervention",
+};
+
+const pdf: AttachmentInfo = { id: "a1", note_id: "n1", name: "statins_trial.pdf", size: 1000, doi: null, created_at: 0 };
+
+function panel(
+  extra: Partial<Api>,
+  { record = fromFile as ReferenceView | null, pdfs = [pdf], readOnly = false, status = ready } = {},
+) {
+  const onChanged = vi.fn();
+  const api = {
+    referenceGet: vi.fn().mockResolvedValue(record),
+    attachments: vi.fn().mockResolvedValue(pdfs),
+    askStatus: vi.fn().mockResolvedValue(status),
+    askCancel: vi.fn().mockResolvedValue(undefined),
+    onAsk: () => Promise.resolve(() => {}),
+    ...extra,
+  } as unknown as Api;
+  const ui = (models: number, version = 0) => (
+    <ApiContext.Provider value={api}>
+      <ReferencePanel noteId="n1" version={version} readOnly={readOnly} models={models} onChanged={onChanged} />
+    </ApiContext.Provider>
+  );
+  const view = render(ui(0));
+  return { api, onChanged, view, ui };
+}
+
+async function fillButton() {
+  const b = await screen.findByShadowRole("button", { name: t("reference:fill") });
+  await waitFor(() => expect(b.hasAttribute("disabled")).toBe(false));
+  return b;
+}
+
+describe("article record panel", () => {
+  it("shows nothing for a note without a record", async () => {
+    const referenceGet = vi.fn().mockResolvedValue(null);
+    const { view } = panel({ referenceGet });
+    await waitFor(() => expect(referenceGet).toHaveBeenCalledWith("n1"));
+    expect(view.container.textContent).toBe("");
+  });
+
+  it("counts the filled fields and shows them when asked", async () => {
+    panel({}, { record: { ...fromFile, year: 2021 } });
+    expect(await screen.findByShadowText(t("reference:summary", { filled: 1, total: 6 }))).toBeTruthy();
+    expect(screen.queryByShadowText(t("reference:field_journal"))).toBeNull();
+    fireEvent.click(screen.getByShadowRole("button", { name: t("reference:show") }));
+    expect(await screen.findByShadowText(t("reference:field_journal"))).toBeTruthy();
+    // A title that is only the file's name says so.
+    expect(screen.getByShadowText(`statins_trial ${t("reference:title_from_file")}`)).toBeTruthy();
+    expect(screen.getByShadowText("2021")).toBeTruthy();
+  });
+
+  it("counts a DOI that does not read as one as missing, and still offers the filling", async () => {
+    panel({}, { record: { ...whole, doi: "pending", doi_invalid: true } });
+    expect(await screen.findByShadowText(t("reference:summary", { filled: 5, total: 6 }))).toBeTruthy();
+    expect(await fillButton()).toBeTruthy();
+    fireEvent.click(screen.getByShadowRole("button", { name: t("reference:show") }));
+    expect(await screen.findByShadowText(`pending ${t("reference:doi_invalid")}`)).toBeTruthy();
+  });
+
+  it("fills from the PDF and says what was filled and what was left out", async () => {
+    let finish: (r: ReferenceFilled) => void = () => {};
+    const referenceRead = vi.fn(() => new Promise<ReferenceFilled>((r) => (finish = r)));
+    const { onChanged } = panel({ referenceRead });
+    fireEvent.click(await fillButton());
+    expect(referenceRead).toHaveBeenCalledWith("n1", expect.any(Number));
+    expect(await screen.findByShadowText(t("reference:reading"))).toBeTruthy();
+    finish({ set: ["title", "authors", "year"], dropped: ["journal"], reference: { ...whole, journal: "", doi: "", study: null }, doi_to_check: null });
+    const text = await screen.findByShadowText(
+      `${t("reference:filled", { fields: "título, autores e ano" })} ${t("reference:dropped", { fields: "periódico" })}`,
+    );
+    expect(text).toBeTruthy();
+    expect(onChanged).toHaveBeenCalledWith("n1");
+    expect(screen.getByShadowText(t("reference:summary", { filled: 3, total: 6 }))).toBeTruthy();
+  });
+
+  it("does not report a change when nothing was set", async () => {
+    const referenceRead = vi.fn().mockResolvedValue({ set: [], dropped: ["doi"], reference: fromFile, doi_to_check: null });
+    const { onChanged } = panel({ referenceRead });
+    fireEvent.click(await fillButton());
+    expect(await screen.findByShadowText(t("reference:dropped", { fields: "DOI" }))).toBeTruthy();
+    expect(onChanged).not.toHaveBeenCalled();
+  });
+
+  it("shows why a reading failed", async () => {
+    const referenceRead = vi.fn().mockRejectedValue({ code: "reference_no_text" });
+    panel({ referenceRead });
+    fireEvent.click(await fillButton());
+    expect(await screen.findByShadowText(t("errors:reference_no_text"))).toBeTruthy();
+  });
+
+  it("offers no filling without a PDF, on a note to read only, or with every field there", async () => {
+    for (const opts of [{ pdfs: [] }, { readOnly: true }, { record: whole }]) {
+      const { view, api } = panel({}, opts);
+      await waitFor(() => expect(api.referenceGet).toHaveBeenCalled());
+      expect(await screen.findByShadowText(t("reference:title"))).toBeTruthy();
+      expect(screen.queryByShadowRole("button", { name: t("reference:fill") })).toBeNull();
+      view.unmount();
+    }
+  });
+
+  it("holds the button while no model can answer", async () => {
+    panel({}, { status: { ...ready, chosen: null } });
+    const b = await screen.findByShadowRole("button", { name: t("reference:fill") });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(b.hasAttribute("disabled")).toBe(true);
+  });
+
+  it("reads again whether a model can answer once one may have been chosen", async () => {
+    const askStatus = vi
+      .fn()
+      .mockResolvedValueOnce({ ...ready, chosen: null })
+      .mockResolvedValue(ready);
+    const { view, ui } = panel({ askStatus });
+    const b = await screen.findByShadowRole("button", { name: t("reference:fill") });
+    await waitFor(() => expect(askStatus).toHaveBeenCalledTimes(1));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(b.hasAttribute("disabled")).toBe(true);
+    view.rerender(ui(1));
+    await waitFor(() => expect(askStatus).toHaveBeenCalledTimes(2));
+    await fillButton();
+  });
+
+  it("offers the DOI the pages print and adds it only when the person confirms", async () => {
+    const referenceRead = vi.fn().mockResolvedValue({
+      set: ["title"],
+      dropped: [],
+      reference: { ...whole, doi: "" },
+      doi_to_check: "10.5555/statins.2021",
+    });
+    const referenceUseDoi = vi.fn().mockResolvedValue({
+      set: ["doi"],
+      dropped: [],
+      reference: whole,
+      doi_to_check: null,
+    });
+    const { onChanged } = panel({ referenceRead, referenceUseDoi });
+    fireEvent.click(await fillButton());
+    expect(await screen.findByShadowText(t("reference:doi_to_check", { doi: "10.5555/statins.2021" }))).toBeTruthy();
+    expect(referenceUseDoi).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByShadowRole("button", { name: t("reference:use_doi") }));
+    expect(await screen.findByShadowText(t("reference:doi_added", { doi: "10.5555/statins.2021" }))).toBeTruthy();
+    expect(referenceUseDoi).toHaveBeenCalledWith("n1", "10.5555/statins.2021");
+    expect(onChanged).toHaveBeenCalledTimes(2);
+    expect(screen.queryByShadowRole("button", { name: t("reference:use_doi") })).toBeNull();
+  });
+
+  it("drops a DOI confirmation that ends after the record was read again", async () => {
+    const referenceRead = vi.fn().mockResolvedValue({
+      set: ["title"],
+      dropped: [],
+      reference: { ...whole, doi: "" },
+      doi_to_check: "10.5555/statins.2021",
+    });
+    let finish: (r: ReferenceFilled) => void = () => {};
+    const referenceUseDoi = vi.fn(() => new Promise<ReferenceFilled>((r) => (finish = r)));
+    const { api, onChanged, view, ui } = panel({ referenceRead, referenceUseDoi });
+    fireEvent.click(await fillButton());
+    fireEvent.click(await screen.findByShadowRole("button", { name: t("reference:use_doi") }));
+    // A sync brings a newer record while the confirmation is on its way.
+    vi.mocked(api.referenceGet).mockResolvedValue({ ...whole, doi: "10.7777/newer.2022" });
+    view.rerender(ui(0, 1));
+    fireEvent.click(screen.getByShadowRole("button", { name: t("reference:show") }));
+    expect(await screen.findByShadowText("10.7777/newer.2022")).toBeTruthy();
+    finish({ set: ["doi"], dropped: [], reference: whole, doi_to_check: null });
+    await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(2));
+    expect(screen.queryByShadowText(t("reference:doi_added", { doi: "10.5555/statins.2021" }))).toBeNull();
+    expect(screen.getByShadowText("10.7777/newer.2022")).toBeTruthy();
+  });
+
+  it("drops a filling that ends after the record was read again", async () => {
+    let finish: (r: ReferenceFilled) => void = () => {};
+    const referenceRead = vi.fn(() => new Promise<ReferenceFilled>((r) => (finish = r)));
+    const { api, onChanged, view, ui } = panel({ referenceRead });
+    fireEvent.click(await fillButton());
+    vi.mocked(api.referenceGet).mockResolvedValue({ ...whole, title: "Newer title from a sync" });
+    view.rerender(ui(0, 1));
+    fireEvent.click(screen.getByShadowRole("button", { name: t("reference:show") }));
+    expect(await screen.findByShadowText("Newer title from a sync")).toBeTruthy();
+    finish({ set: ["title"], dropped: [], reference: { ...whole, doi: "" }, doi_to_check: "10.5555/statins.2021" });
+    await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+    expect(screen.getByShadowText("Newer title from a sync")).toBeTruthy();
+    expect(screen.queryByShadowRole("button", { name: t("reference:use_doi") })).toBeNull();
+  });
+
+  it("stops the reading, and what comes back after the stop is dropped", async () => {
+    let finish: (r: ReferenceFilled) => void = () => {};
+    const referenceRead = vi.fn(() => new Promise<ReferenceFilled>((r) => (finish = r)));
+    const { api, onChanged } = panel({ referenceRead });
+    fireEvent.click(await fillButton());
+    const job = (referenceRead.mock.calls[0] as unknown[])[1];
+    fireEvent.click(await screen.findByShadowRole("button", { name: t("reference:stop") }));
+    expect(api.askCancel).toHaveBeenCalledWith(job);
+    finish({ set: ["title"], dropped: [], reference: whole, doi_to_check: null });
+    await waitFor(() => expect(screen.queryByShadowText(t("reference:reading"))).toBeNull());
+    expect(onChanged).not.toHaveBeenCalled();
+    expect(screen.queryByShadowText(t("reference:filled", { fields: "título" }))).toBeNull();
+  });
+
+  it("stops a reading when the note is closed", async () => {
+    const referenceRead = vi.fn(() => new Promise<ReferenceFilled>(() => {}));
+    const { api, view } = panel({ referenceRead });
+    fireEvent.click(await fillButton());
+    const job = (referenceRead.mock.calls[0] as unknown[])[1];
+    view.unmount();
+    expect(api.askCancel).toHaveBeenCalledWith(job);
+  });
+
+  it("says when the record was already whole or the model found nothing new", () => {
+    expect(filledText({ set: [], dropped: [], reference: whole, doi_to_check: null }, t, "pt-BR")).toBe(t("reference:complete"));
+    expect(filledText({ set: [], dropped: [], reference: fromFile, doi_to_check: null }, t, "pt-BR")).toBe(t("reference:nothing_new"));
+  });
+});

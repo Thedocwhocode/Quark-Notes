@@ -26,7 +26,10 @@ pub use cloud::{CloudChoice, MAX_CLOUD_KEY_BYTES, check_cloud_key};
 pub use doc::{NoteDoc, TextEdit};
 pub use error::{CoreError, LeftNote, Result};
 pub use guard::{FREE_ATTEMPTS, wait_after};
-pub use library::{CSL_ELEMENT, ImportError, ImportReport, MAX_IMPORT_BYTES, MAX_IMPORT_REFS};
+pub use library::{
+    CSL_ELEMENT, ImportError, ImportReport, MAX_IMPORT_BYTES, MAX_IMPORT_REFS, STUDY_KEY,
+    TITLE_FROM_FILE,
+};
 pub use memory::{
     ChatMessage, ChatSource, ChatSummary, Fact, MAX_FACT_CHARS, MAX_FACTS, MAX_MESSAGE_CHARS, Role,
 };

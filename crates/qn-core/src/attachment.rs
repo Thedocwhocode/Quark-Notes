@@ -164,6 +164,8 @@ impl Workspace {
 
         if r.title.is_empty() {
             r.title = title_from_name(name);
+            r.extra
+                .insert(crate::TITLE_FROM_FILE.into(), serde_json::Value::Bool(true));
         }
         let note = self.add_reference(folder_id, r)?;
         match self.keep(&note.id, name, bytes, sha, doi) {
@@ -1364,6 +1366,194 @@ mod tests {
         let (_, back) = w.attachment_file(&att.id).unwrap();
         assert_eq!(back, bytes);
         assert!(w.store.inbox_attachments().unwrap().is_empty());
+    }
+
+    fn found() -> qn_cite::Reference {
+        qn_cite::Reference {
+            title: "Early vasopressin in septic shock".into(),
+            authors: vec![qn_cite::Name::new("Ana", "Lima")],
+            container: "Journal of Emergency Medicine".into(),
+            issued: Some(qn_cite::Date {
+                year: 2020,
+                month: None,
+                day: None,
+            }),
+            doi: "10.1016/J.JEM.2020.1".into(),
+            ..qn_cite::Reference::default()
+        }
+    }
+
+    #[test]
+    fn the_record_and_its_text_are_stored_as_one_change() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = ws(d.path());
+        let (note, _, _) = kept(
+            w.add_pdf(None, "scan_042.pdf", &pdf("", None, "s"))
+                .unwrap(),
+        );
+        let stored = w.store.updates(&note.id).unwrap().len();
+        // From here on, a second stored change of the note fails.
+        w.store
+            .run_sql_for_tests(
+                "CREATE TEMP TABLE seen (x INTEGER); \
+                 CREATE TEMP TRIGGER once BEFORE INSERT ON note_updates \
+                 WHEN (SELECT count(*) FROM seen) >= 1 \
+                 BEGIN SELECT RAISE(ABORT, 'falha de teste'); END; \
+                 CREATE TEMP TRIGGER count_seen AFTER INSERT ON note_updates \
+                 BEGIN INSERT INTO seen VALUES (1); END;",
+            )
+            .unwrap();
+        w.fill_reference(&note.id, &found(), None).unwrap();
+        assert_eq!(w.store.updates(&note.id).unwrap().len(), stored + 1);
+        let r = w.reference(&note.id).unwrap().unwrap();
+        assert_eq!(r.title, "Early vasopressin in septic shock");
+        assert_eq!(
+            w.read_note(&note.id).unwrap().body,
+            crate::library::reference_text(&r)
+        );
+    }
+
+    #[test]
+    fn a_record_named_after_its_file_is_filled_and_its_text_written_again() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = ws(d.path());
+        let (note, _, _) = kept(
+            w.add_pdf(None, "scan_042.pdf", &pdf("", None, "s"))
+                .unwrap(),
+        );
+        let before = w.reference(&note.id).unwrap().unwrap();
+        assert_eq!(before.title, "scan 042");
+
+        let set = w
+            .fill_reference(&note.id, &found(), Some("intervention"))
+            .unwrap();
+        assert_eq!(set, ["title", "authors", "journal", "year", "doi", "study"]);
+        let r = w.reference(&note.id).unwrap().unwrap();
+        assert_eq!(r.title, "Early vasopressin in septic shock");
+        assert_eq!(r.authors[0].family, "Lima");
+        assert_eq!(r.container, "Journal of Emergency Medicine");
+        assert_eq!(r.issued.map(|d| d.year), Some(2020));
+        assert_eq!(r.doi, "10.1016/j.jem.2020.1");
+        assert_eq!(
+            r.extra.get(crate::STUDY_KEY).and_then(|v| v.as_str()),
+            Some("intervention")
+        );
+        assert!(!r.extra.contains_key(crate::TITLE_FROM_FILE));
+        // The text was the one made from the record, so it follows it.
+        let body = w.read_note(&note.id).unwrap().body;
+        assert!(
+            body.starts_with("# Early vasopressin in septic shock\n"),
+            "{body}"
+        );
+        assert!(body.contains("10.1016/j.jem.2020.1"));
+        assert_eq!(
+            w.store.note(&note.id).unwrap().title,
+            "Early vasopressin in septic shock"
+        );
+
+        // Filled once, a second reading changes nothing.
+        let mut other = found();
+        other.title = "Something else".into();
+        assert!(
+            w.fill_reference(&note.id, &other, Some("other"))
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            w.reference(&note.id).unwrap().unwrap().title,
+            "Early vasopressin in septic shock"
+        );
+    }
+
+    #[test]
+    fn what_the_record_has_stays_and_a_text_the_person_changed_is_theirs() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = ws(d.path());
+        // The PDF gives a title, an author and the year.
+        let (note, _, _) = kept(
+            w.add_pdf(None, "a.pdf", &pdf("Statins after stroke", None, "s"))
+                .unwrap(),
+        );
+        w.set_note_text(&note.id, "# My own notes on statins\n")
+            .unwrap();
+        let set = w.fill_reference(&note.id, &found(), None).unwrap();
+        assert_eq!(set, ["journal", "doi"]);
+        let r = w.reference(&note.id).unwrap().unwrap();
+        assert_eq!(r.title, "Statins after stroke");
+        assert_eq!(r.authors.len(), 1);
+        assert_eq!(r.authors[0].family, "Silva");
+        assert_eq!(r.issued.map(|d| d.year), Some(2021));
+        assert_eq!(r.container, "Journal of Emergency Medicine");
+        assert_eq!(
+            w.read_note(&note.id).unwrap().body,
+            "# My own notes on statins\n"
+        );
+    }
+
+    #[test]
+    fn a_null_or_empty_kind_of_study_from_an_import_is_filled() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = ws(d.path());
+        w.import_references(
+            None,
+            r#"[{"id": "a", "type": "article-journal", "title": "Statins after stroke",
+                 "quark-study-type": null},
+                {"id": "b", "type": "article-journal", "title": "Vasopressin in shock",
+                 "quark-study-type": " "},
+                {"id": "c", "type": "article-journal", "title": "Fluids in sepsis",
+                 "quark-study-type": "qualitative"}]"#,
+        )
+        .unwrap();
+        let notes = w.notes(None).unwrap();
+        let id = |t: &str| {
+            notes
+                .iter()
+                .find(|n| n.title.starts_with(t))
+                .unwrap()
+                .id
+                .clone()
+        };
+        for t in ["Statins", "Vasopressin"] {
+            let set = w
+                .fill_reference(&id(t), &qn_cite::Reference::default(), Some("intervention"))
+                .unwrap();
+            assert_eq!(set, ["study"], "{t}");
+            let r = w.reference(&id(t)).unwrap().unwrap();
+            assert_eq!(
+                r.extra.get(crate::STUDY_KEY).and_then(|v| v.as_str()),
+                Some("intervention")
+            );
+        }
+        // One the record already names stays.
+        let set = w
+            .fill_reference(
+                &id("Fluids"),
+                &qn_cite::Reference::default(),
+                Some("intervention"),
+            )
+            .unwrap();
+        assert!(set.is_empty());
+    }
+
+    #[test]
+    fn the_file_name_mark_is_left_out_of_an_export() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = ws(d.path());
+        kept(w.add_pdf(None, "scan.pdf", &pdf("", None, "s")).unwrap());
+        let csl = w.export_references(None, "csl-json").unwrap();
+        assert!(csl.contains("\"scan\""), "{csl}");
+        assert!(!csl.contains(crate::TITLE_FROM_FILE), "{csl}");
+    }
+
+    #[test]
+    fn a_note_without_a_record_has_nothing_to_fill() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = ws(d.path());
+        let n = w.create_note(None, qn_store::NoteKind::Doc).unwrap();
+        assert!(matches!(
+            w.fill_reference(&n.id, &found(), None),
+            Err(CoreError::NotFound(_))
+        ));
     }
 
     #[test]

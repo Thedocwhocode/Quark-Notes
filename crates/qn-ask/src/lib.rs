@@ -25,6 +25,7 @@ pub mod cloud;
 pub mod diagram;
 pub mod hardware;
 pub mod llm;
+pub mod metadata;
 pub mod model;
 pub mod prompt;
 pub mod sidecar;

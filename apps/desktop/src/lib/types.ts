@@ -285,6 +285,49 @@ export interface DiagramOutcome {
 export type TextTool = "summary" | "tasks" | "passage";
 
 /** A draft a text tool wrote from a note, already checked by the core. Nothing is written yet. */
+/** The kinds of study the model sorts an article into. */
+export type StudyType =
+  | "intervention"
+  | "observational"
+  | "diagnostic"
+  | "qualitative"
+  | "scoping-review"
+  | "systematic-review"
+  | "other";
+
+/** A field of the article record, by code. */
+export type ReferenceField = "title" | "authors" | "journal" | "year" | "doi" | "study";
+
+/** A reference note's article record, as the panel shows it. */
+export interface ReferenceView {
+  title: string;
+  /** The title is only the PDF's file name, waiting for the real one. */
+  title_from_file: boolean;
+  /** Each author as the note's text writes them ("Ana Silva"). */
+  authors: string[];
+  journal: string;
+  year: number | null;
+  doi: string;
+  /** The DOI field holds something that does not read as a DOI: it counts as empty. */
+  doi_invalid: boolean;
+  study: StudyType | null;
+}
+
+/** What filling the record did. */
+export interface ReferenceFilled {
+  /** The fields set, in order. */
+  set: ReferenceField[];
+  /** What the model gave that the pages do not print, left out. */
+  dropped: ReferenceField[];
+  /** The record as it now is. */
+  reference: ReferenceView;
+  /**
+   * A DOI the pages print that the model took for the article's, while the
+   * record has none. Never written: the person confirms it first.
+   */
+  doi_to_check: string | null;
+}
+
 export interface ToolOutcome {
   text: string;
   /** The model read only the start of a long note. */
