@@ -31,6 +31,7 @@ ser verificado.
 - [Fase 10 · Auditoria da criptografia ponta a ponta](#fase-10--auditoria-da-criptografia-ponta-a-ponta)
 - [Fase 11 · Modelos, tipos de nota e agentes de IA](#fase-11--modelos-tipos-de-nota-e-agentes-de-ia)
 - [Fase 12 · Interface em Material 3 com o Material Web](#fase-12--interface-em-material-3-com-o-material-web)
+- [Fase 13 · Dia a dia: planejador, pomodoro, tarefas e ferramentas](#fase-13--dia-a-dia-planejador-pomodoro-tarefas-e-ferramentas)
 - [Requisitos para rodar](#requisitos-para-rodar)
 - [Custo do Sync](#custo-do-sync)
 - [Riscos e decisões em aberto](#riscos-e-decisões-em-aberto)
@@ -69,12 +70,15 @@ segue o mesmo princípio: o áudio é transcrito no próprio aparelho.
 | 10 | Auditoria da criptografia ponta a ponta, com um playground que mostra o que o servidor vê | todas as anteriores | nenhum |
 | 11 | Modelos de página, novos tipos de nota, IA na escrita, servidor MCP e CLI para agentes | fase 2; fase 4 para a IA na escrita | o mesmo da fase 4 para a IA |
 | 12 | Interface migrada do MUI para o Material Web, os componentes oficiais do Material 3 | nada | nenhum |
+| 13 | Dia a dia: planejador, tarefas, pomodoro, QR code e encurtador de link | nada para o núcleo; fase 0 para o encurtador; fase 4 para a ajuda opcional do modelo | nenhum |
 
 As fases 0 a 3 são independentes e podem andar em paralelo. Cada uma entrega algo
 que funciona sozinho: se o trabalho parasse em qualquer fase, o produto já seria
 melhor do que hoje. A fase 9 vem depois do plano de IA e não faz parte do portão de
 abertura. A fase 10 vem depois da 9, porque cada fase anterior abre um caminho novo
 por onde um dado pode sair do aparelho, e a auditoria precisa olhar todos eles juntos.
+A fase 13 traz o planejamento do dia para dentro do app; também fica fora do portão de
+abertura, e o encurtador de link espera a VPS da fase 0.
 
 ## Arquitetura da IA e da voz locais
 
@@ -733,6 +737,120 @@ três componentes que o Material Web não tem e o ajuste dos testes.
 - **Acessibilidade:** rótulos e ARIA atravessando o *shadow DOM* precisam de conferência
   manual em cada tela.
 
+## Fase 13 · Dia a dia: planejador, pomodoro, tarefas e ferramentas
+
+**Objetivo:** o app deixa de ser só onde se escreve e passa a ser onde se planeja o
+dia. Ganha abas de planejamento (planejador do dia, tarefas e pomodoro) e duas
+ferramentas pequenas de uso diário: gerador de QR code e encurtador de link.
+
+> **Analogia.** Hoje o Quark Notes é a escrivaninha: papel, caneta e um quadro na
+> parede. Esta fase pendura ao lado a agenda e o relógio de cozinha que marca os 25
+> minutos. Continua sendo a mesma sala trancada: a agenda fica no mesmo cofre das
+> notas, e o que vai para a nuvem continua indo lacrado.
+
+### De onde vem a ideia, e o que não vem
+
+A inspiração é o [OpenTodo](https://github.com/OpenTodoApp/OpenTodo), um gerenciador de
+tarefas local-first; segundo o README do projeto (lido em 01/12/2026), tem servidor em
+Go, telas em React, dados em IndexedDB, sincronização campo a campo e cifragem ponta a
+ponta opcional. O OpenTodo é **AGPL-3.0** e o Quark
+Notes é proprietário, então a regra é de sala limpa:
+
+- **Vem a ideia:** que funções existem e como a pessoa as usa (entrada rápida em
+  linguagem natural, Hoje e Próximos, projetos, subtarefas, etiquetas, quadro Kanban,
+  tarefas que se repetem, lembretes, blocos de tempo no calendário do dia). Ideia e
+  jeito de usar não têm dono.
+- **Não vem nada escrito:** nenhuma linha de código, texto, ícone, tela, teste ou
+  esquema de banco é copiada ou traduzida. Primeiro escrevemos aqui, com palavras
+  nossas, o que cada função faz; depois implementamos a partir deste texto, em Rust e
+  no Material 3 do app, sem o código do OpenTodo aberto ao lado.
+- O que o OpenTodo **não tem** e entra aqui: o pomodoro e a ligação com as notas.
+
+### O que entra
+
+1. **Núcleo em Rust (`qn-planner`).** Tarefa, projeto, etiqueta e subtarefa; datas com
+   ou sem hora; regras de repetição legíveis ("todo dia útil", "a cada 3 dias depois de
+   feita", "até 31/12"); prioridade, estimativa de tempo e filtros de uma linha
+   (`@trabalho & até amanhã & p1`). Tudo puro, testado, sem rede.
+2. **Entrada rápida em linguagem natural, nos quatro idiomas.** "Ligar para a Ana
+   quarta 15h #trabalho p1 30min" vira data, hora, projeto, prioridade e estimativa.
+   Um analisador escrito por nós, determinístico e offline; o modelo local entra só
+   como ajuda opcional quando a frase não fecha, e o resultado passa pelo mesmo
+   analisador antes de virar tarefa, como no quadro.
+3. **Aba Hoje (planejador do dia).** As tarefas do dia de um lado e a grade do dia em
+   blocos de 15 minutos do outro; arrastar uma tarefa para a grade reserva o tempo, e
+   uma barra mostra as horas planejadas contra as horas do dia. Uma visão da semana
+   com o mesmo arrastar.
+4. **Aba Tarefas.** Entrada, Próximos, Feitas, projetos aninhados, subtarefas com
+   progresso, etiquetas, lista ou quadro Kanban por projeto, reordenar arrastando, e
+   lixeira com 30 dias, como as notas.
+5. **Aba Pomodoro.** Foco de 25 minutos e pausas de 5 e 15, com tempos ajustáveis;
+   cada ciclo pode ser ligado a uma tarefa, e o tempo de foco fica registrado nela
+   (estimado contra gasto). O relógio roda no núcleo, não na tela, para não perder a
+   conta se a janela fechar ou o computador dormir.
+6. **Ligação com as notas.** Uma tarefa pode apontar para uma nota e uma nota mostra
+   as tarefas ligadas a ela; um `- [ ]` de uma nota vira tarefa com um clique; a
+   **Lista de tarefas** do Assistente (v0.7.1) pode virar tarefas de verdade.
+7. **Lembretes** pelo aviso do próprio sistema operacional, funcionando sem internet.
+8. **Gerador de QR code.** De um link ou de um texto, gerado no aparelho, com prévia,
+   cópia e exportação em SVG e PNG; nada sai do computador. Um aviso lembra que quem
+   lê o QR lê o conteúdo inteiro, então senha e dado sensível não devem ir nele.
+9. **Encurtador de link**, em dois modos que a pessoa escolhe a cada link:
+   - **Público:** o servidor guarda o destino e redireciona como qualquer encurtador.
+     O servidor vê o endereço, e a tela diz isso antes de criar.
+   - **Cifrado:** o destino é cifrado no aparelho e o servidor guarda só o envelope; a
+     chave vai depois do `#` do link curto, parte que o navegador nunca manda ao
+     servidor. Uma página pequena abre o envelope no navegador de quem clica e só
+     então redireciona. O link fica um pouco mais longo, mas o servidor não sabe para
+     onde ele leva, como no resto do Sync. A chave tem 256 bits e a cifra é simétrica,
+     o que já resiste a um computador quântico (o algoritmo de Grover só reduz a força
+     pela metade), em linha com a [declaração 1 do CIRG](https://cirg.org/statements/1/)
+     usada na fase 10.
+
+### Onde os dados moram
+
+Tarefas, projetos, etiquetas e o registro do pomodoro moram no cofre SQLCipher, como
+documentos Loro, e sincronizam pelo mesmo relay cifrado das notas: o servidor continua
+vendo só blobs. Compartilhar um projeto de tarefas usa os mesmos papéis e a mesma troca
+de chave do compartilhamento de notas. O QR code não guarda nada. O encurtador é o
+único pedaço que precisa de um serviço público novo (`qn-link`, axum sobre o mesmo
+Postgres), na VPS da fase 0, com domínio próprio.
+
+### Entregas, em PRs separados
+
+1. Este texto de sala limpa e o núcleo `qn-planner` com testes (modelo, repetição,
+   filtros, analisador da entrada rápida nos quatro idiomas).
+2. Aba Tarefas e entrada rápida, guardando no cofre e sincronizando.
+3. Aba Hoje (grade do dia e da semana) e lembretes.
+4. Aba Pomodoro e o registro de foco nas tarefas.
+5. Ligação com as notas e com o Assistente.
+6. Gerador de QR code.
+7. Encurtador de link (`qn-link`) e a página que abre o link cifrado; entra depois da
+   fase 0, porque precisa da VPS e de um domínio.
+
+**Pronto quando:** dá para planejar o dia inteiro no app (tarefas com data e
+repetição, blocos na grade, pomodoros ligados às tarefas) sem internet; o que foi
+planejado sincroniza cifrado com outro aparelho; um QR code sai sem rede; e um link
+curto cifrado abre no navegador de outra pessoa sem que o servidor saiba o destino.
+
+**Custo estimado:** alto, a maior fase desde a 4. O planejador é quase um produto
+dentro do produto; por isso o núcleo vem primeiro e cada aba é um PR.
+
+### Riscos
+
+- **Licença AGPL:** copiar um trecho do OpenTodo obrigaria a abrir o Quark Notes
+  inteiro sob a AGPL. A regra de sala limpa acima vale para cada PR, e a revisão confere
+  que nada foi copiado.
+- **Encurtador e abuso:** um encurtador aberto vira ferramenta de phishing e de spam, e
+  o domínio entra em listas de bloqueio. Só aparelhos vinculados a um cofre criam
+  links, com limite por dia, validade e apagamento; o modo cifrado impede o servidor
+  de ler o destino, então a defesa é o limite de criação, não a leitura.
+- **Escopo:** gerenciadores de tarefas crescem sem fim. O que não está na lista acima
+  (e-mail para tarefa, CalDAV, importar de outros apps, integrações) fica para depois.
+- **Dependências novas:** lembretes do sistema e QR code pedem bibliotecas novas
+  (o plugin de notificação do Tauri e uma biblioteca de QR em Rust); cada uma entra só
+  com aprovação e licença conferida.
+
 ## Requisitos para rodar
 
 O app se adapta à máquina, como um carro que liga o modo econômico sozinho: na
@@ -875,3 +993,5 @@ máquina do usuário.
   servidor MCP do AFFiNE e do Trilium nas documentações de cada projeto.
 - Fase 3: whisper-rs 0.16 (whisper.cpp 1.8.3), cpal 0.18 e symphonia 0.5 no crates.io;
   modelo de VAD em ggml-org/whisper-vad no Hugging Face.
+- Fase 13: README e licença AGPL-3.0 do OpenTodo em github.com/OpenTodoApp/OpenTodo,
+  lidos em 01/12/2026, usados só como referência de funções (sala limpa).

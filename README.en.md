@@ -223,6 +223,14 @@ A short record of what was fixed or adjusted after each version, for
 anyone who needs to know what changed without reading the pull requests. Every fix has a
 test that fails without it.
 
+### v0.7.3: phase 13 plan, everyday tools
+
+**Adjustments**
+
+- The [maturity plan](docs/PLANO-DE-MATURIDADE.md) gained phase 13: daily planning tabs (a planner with the day's grid, tasks with repeats and projects, and a pomodoro linked to tasks) and two small tools, a QR code generator that runs on the device and a link shortener that can be encrypted so the server does not know where the link leads.
+- The idea comes from OpenTodo, an open source task manager under the AGPL license. Since Quark Notes is proprietary, the rule is clean room: we take only which features exist and how each one is used, written in our own words and built from scratch in Rust and the app's Material 3, without copying any line of code, text, icon or screen.
+- Documentation only: no app code changed in this version.
+
 ### v0.7.2: arrange the board with a request
 
 **Adjustments**

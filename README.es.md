@@ -223,6 +223,14 @@ Un registro breve de lo que se corrigió o ajustó después de cada versión, pa
 quien necesita saber qué cambió sin leer los pull requests. Cada corrección tiene una
 prueba que falla sin ella.
 
+### v0.7.3: plan de la fase 13, el día a día
+
+**Ajustes**
+
+- El [plan de madurez](docs/PLANO-DE-MATURIDADE.md) ganó la fase 13: pestañas de planificación del día (un planificador con la cuadrícula del día, tareas con repetición y proyectos, y un pomodoro ligado a las tareas) y dos herramientas pequeñas, un generador de códigos QR que funciona en el dispositivo y un acortador de enlaces que puede ir cifrado para que el servidor no sepa adónde lleva el enlace.
+- La idea viene de OpenTodo, un gestor de tareas de código abierto bajo la licencia AGPL. Como Quark Notes es propietario, la regla es de sala limpia: aprovechamos solo qué funciones existen y cómo se usa cada una, escritas con palabras nuestras y hechas desde cero en Rust y en el Material 3 de la app, sin copiar ninguna línea de código, texto, icono ni pantalla.
+- Solo documentación: no cambió ningún código de la app en esta versión.
+
 ### v0.7.2: organizar la pizarra con una petición
 
 **Ajustes**
