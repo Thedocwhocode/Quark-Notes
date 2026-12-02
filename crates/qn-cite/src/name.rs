@@ -16,6 +16,10 @@ pub struct Name {
     pub suffix: String,
     /// "World Health Organization": a name that is not split.
     pub literal: String,
+    /// The name's other CSL-JSON keys ("static-ordering", "comma-suffix",
+    /// "parse-names"), kept with the name they belong to and written back
+    /// to CSL-JSON. BibTeX and RIS have no place for them.
+    pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
 /// Suffixes that follow a family name. "Filho" and "Neto" are not here:

@@ -100,7 +100,7 @@ const EXTRA: &[(&str, &str)] = &[
 /// end a record with "ER -".
 fn tagged(line: &str, strict: bool) -> Option<(&str, &str)> {
     let bytes = line.as_bytes();
-    if bytes.len() < 4 || !bytes[0].is_ascii_uppercase() || !bytes[1].is_ascii_alphanumeric() {
+    if bytes.len() < 3 || !bytes[0].is_ascii_uppercase() || !bytes[1].is_ascii_alphanumeric() {
         return None;
     }
     let tag = &line[..2];
@@ -112,9 +112,10 @@ fn tagged(line: &str, strict: bool) -> Option<(&str, &str)> {
     let value = rest.strip_prefix('-')?;
     // In a file that uses the standard shape, a loose line is a field only
     // for TY and ER: "CT - guided biopsy" in an abstract is a wrapped line.
+    // "TY-JOUR", with no space at all, is read the same way.
     let loose_ok = TAGS.contains(&tag) && (!strict || tag == "TY" || tag == "ER");
-    if rest.len() == line.len() - 2 || !loose_ok {
-        return None; // no space before the hyphen, or not a tag here
+    if !loose_ok {
+        return None;
     }
     Some((tag, value.strip_prefix(' ').unwrap_or(value).trim_end()))
 }
@@ -178,6 +179,13 @@ pub fn from_ris(text: &str) -> Result<Vec<Reference>> {
             why: "record without ER".into(),
         });
     }
+    // Text with no record in it is not an empty library.
+    if refs.is_empty() && !text.trim().is_empty() {
+        return Err(CiteError::Ris {
+            line: 1,
+            why: "no record found".into(),
+        });
+    }
     Ok(refs)
 }
 
@@ -198,12 +206,15 @@ fn fields_to_reference(fields: &[(String, String)]) -> Reference {
     let ty = first(&["TY"]);
     let kind = kind_of(&ty);
     // RIS writes people "Family, Given"; a name with no comma is an
-    // organization.
+    // organization, and so is one that ends in a comma, as EndNote marks
+    // a corporate author ("Johnson & Johnson, Inc.,").
     let names = |tags: &[&str]| -> Vec<Name> {
         all(tags)
             .iter()
             .map(|n| {
-                if n.contains(',') || has_initial(n) {
+                if let Some(org) = n.strip_suffix(',').filter(|o| o.contains(',')) {
+                    Name::literal(org)
+                } else if n.contains(',') || has_initial(n) {
                     Name::parse(n)
                 } else {
                     Name::literal(n)
@@ -217,7 +228,9 @@ fn fields_to_reference(fields: &[(String, String)]) -> Reference {
     let pages = match (start.is_empty(), end.is_empty()) {
         (false, false) if start != end => format!("{start}-{end}"),
         (false, _) => start.replace("--", "-"),
-        _ => String::new(),
+        // Only the last page: still the page there is.
+        (true, false) => end,
+        (true, true) => String::new(),
     };
     // SN holds an ISSN or an ISBN, sometimes both, one per line or
     // several on one line; the shape says which.
@@ -236,6 +249,8 @@ fn fields_to_reference(fields: &[(String, String)]) -> Reference {
     }
     let (isbn, issn) = (isbn.join(", "), issn.join(", "));
     let doi_raw = first(&["DO"]);
+    let py = first(&["PY", "Y1"]);
+    let issued = date(&py, &first(&["DA"]));
     // ED is always an editor; A2 is one for a chapter, book or paper
     // (for other kinds some exporters put a series editor there).
     let editors = {
@@ -252,7 +267,7 @@ fn fields_to_reference(fields: &[(String, String)]) -> Reference {
         authors: names(&["AU", "A1"]),
         editors,
         container: first(&["T2", "JF", "JO", "BT", "JA", "J2"]),
-        issued: date(&first(&["PY", "Y1"]), &first(&["DA"])),
+        issued,
         volume: first(&["VL"]),
         issue: first(&["IS", "CP"]),
         pages,
@@ -266,17 +281,37 @@ fn fields_to_reference(fields: &[(String, String)]) -> Reference {
         keywords: all(&["KW"]),
         language: first(&["LA"]),
         // Zotero writes one N1 per note: they are kept, one per line.
-        extra: EXTRA
-            .iter()
-            .filter_map(|(tag, csl)| {
-                let v = if *tag == "N1" {
-                    all(&[tag]).join("\n")
-                } else {
-                    first(&[tag])
-                };
-                (!v.is_empty()).then(|| ((*csl).to_string(), serde_json::Value::String(v)))
-            })
-            .collect(),
+        extra: {
+            let mut extra: serde_json::Map<_, _> = EXTRA
+                .iter()
+                .filter_map(|(tag, csl)| {
+                    let v = if *tag == "N1" {
+                        all(&[tag]).join("\n")
+                    } else {
+                        first(&[tag])
+                    };
+                    (!v.is_empty()).then(|| ((*csl).to_string(), serde_json::Value::String(v)))
+                })
+                .collect();
+            // "In press" in PY is no date; it is kept as written.
+            let literal = py.trim_end_matches('/').trim();
+            if issued.is_none() && !literal.is_empty() {
+                extra.insert("issued".into(), serde_json::json!({ "literal": literal }));
+            }
+            extra
+        },
+    }
+}
+
+/// A name as RIS writes it: "Family, Given", or an organization as it is.
+/// An organization with a comma in it ("Johnson & Johnson, Inc.") gets
+/// the trailing comma EndNote uses for corporate authors, so it is not
+/// read back as a person; readers without that convention may still split it.
+fn ris_name(n: &Name) -> String {
+    if !n.literal.is_empty() && n.literal.contains(',') {
+        format!("{},", n.literal)
+    } else {
+        n.sortable()
     }
 }
 
@@ -320,6 +355,8 @@ fn date(py: &str, da: &str) -> Option<Date> {
     let full = Date::parse(da);
     match (year, full) {
         (Some(y), Some(f)) if f.year == y.year && y.month.is_none() => Some(f),
+        // DA adds the day PY left out, when they agree on the month.
+        (Some(y), Some(f)) if f.year == y.year && f.month == y.month && y.day.is_none() => Some(f),
         (Some(y), _) => Some(y),
         (None, f) => f,
     }
@@ -340,10 +377,10 @@ pub fn to_ris(refs: &[Reference]) -> String {
         line("ID", &r.id);
         line("TI", &r.title);
         for a in &r.authors {
-            line("AU", &a.sortable());
+            line("AU", &ris_name(a));
         }
         for e in &r.editors {
-            line("ED", &e.sortable());
+            line("ED", &ris_name(e));
         }
         line("T2", &r.container);
         if let Some(d) = r.issued {
@@ -355,6 +392,15 @@ pub fn to_ris(refs: &[Reference]) -> String {
                 _ => String::new(),
             };
             line("DA", &da);
+        } else if let Some(literal) = r
+            .extra
+            .get("issued")
+            .and_then(|v| v.get("literal").or_else(|| v.get("raw")))
+            .and_then(|v| v.as_str())
+            .filter(|s| Date::parse(s).is_none())
+        {
+            // "in press": EndNote writes it in the year field too.
+            line("PY", literal);
         }
         line("VL", &r.volume);
         line("IS", &r.issue);
@@ -384,8 +430,14 @@ pub fn to_ris(refs: &[Reference]) -> String {
         line("LA", &r.language);
         for (tag, csl) in EXTRA {
             let v = r.extra.get(*csl).and_then(|v| v.as_str()).unwrap_or("");
-            for part in v.lines() {
-                line(tag, part);
+            // Notes are one N1 each, as they are read; any other field is
+            // one line, since only its first tag is read back.
+            if *tag == "N1" {
+                for part in v.lines() {
+                    line(tag, part);
+                }
+            } else {
+                line(tag, v);
             }
         }
         out += "ER  - \r\n\r\n";
@@ -593,5 +645,66 @@ mod tests {
         let out = to_ris(&refs);
         assert!(out.starts_with("TY  - PAT\r\n"), "{out}");
         assert_eq!(from_ris(&out).unwrap(), refs);
+    }
+
+    #[test]
+    fn tags_with_no_space_before_the_hyphen_are_read() {
+        let refs = from_ris("TY-JOUR\nTI-Título\nAU-Silva, Ana\nER-\n").unwrap();
+        assert_eq!(refs.len(), 1);
+        assert_eq!(refs[0].title, "Título");
+        // Text with no record is an error, not an empty library.
+        assert!(from_ris("só texto\noutra linha\n").is_err());
+        assert_eq!(from_ris("  \n").unwrap(), []);
+        // In a standard file, a wrapped line stays text.
+        let refs =
+            from_ris("TY  - JOUR\r\nAB  - Uso de\r\nCT-guided biopsy\r\nER  - \r\n").unwrap();
+        assert_eq!(refs[0].abstract_, "Uso de CT-guided biopsy");
+    }
+
+    #[test]
+    fn an_organization_with_a_comma_stays_one() {
+        let r = Reference {
+            title: "T".into(),
+            authors: vec![
+                Name::literal("Johnson & Johnson, Inc."),
+                Name::literal("World Health Organization"),
+                Name::new("Ana", "Silva"),
+            ],
+            ..Default::default()
+        };
+        let out = to_ris(std::slice::from_ref(&r));
+        assert!(out.contains("AU  - Johnson & Johnson, Inc.,\r\n"), "{out}");
+        assert_eq!(from_ris(&out).unwrap()[0].authors, r.authors);
+        // "Silva," is still a family name alone.
+        let refs = from_ris("TY  - JOUR\nAU  - Platão,\nER  - \n").unwrap();
+        assert_eq!(refs[0].authors[0].family, "Platão");
+    }
+
+    #[test]
+    fn last_page_day_edition_and_press_survive() {
+        let text = "TY  - JOUR\nEP  - 110\nPY  - 2021/03/\nDA  - 2021/03/09\nER  - \n";
+        let refs = from_ris(text).unwrap();
+        assert_eq!(refs[0].pages, "110");
+        assert_eq!(refs[0].issued, Date::parse("2021-03-09"));
+        let refs = from_ris("TY  - JOUR\nPY  - 2021/03/\nDA  - 2021/04/09\nER  - \n").unwrap();
+        assert_eq!(refs[0].issued, Date::parse("2021-03"));
+
+        let mut r = Reference {
+            title: "T".into(),
+            ..Default::default()
+        };
+        r.extra
+            .insert("edition".into(), serde_json::json!("Segunda\nedição"));
+        r.extra.insert(
+            "issued".into(),
+            serde_json::json!({ "literal": "in press" }),
+        );
+        let out = to_ris(std::slice::from_ref(&r));
+        assert_eq!(out.matches("ET  - ").count(), 1, "{out}");
+        assert!(out.contains("PY  - in press"), "{out}");
+        let back = from_ris(&out).unwrap();
+        assert_eq!(back[0].extra["edition"], "Segunda edição");
+        assert_eq!(back[0].extra["issued"]["literal"], "in press");
+        assert_eq!(back[0].issued, None);
     }
 }

@@ -38,9 +38,10 @@ pub fn normalize_doi(s: &str) -> Option<String> {
 }
 
 /// The first DOI in `text`, canonical. In running text a DOI also ends at a
-/// quote, a brace or a backslash.
+/// quote, a brace or a backslash. Escapes such as "%2F" are read as in
+/// `normalize_doi`, so a DOI inside a link is found either way.
 pub fn find_doi(text: &str) -> Option<String> {
-    let lower = text.to_lowercase();
+    let lower = percent_decode(text).to_lowercase();
     let mut from = 0;
     while let Some(i) = lower[from..].find("10.") {
         let at = from + i;
@@ -220,5 +221,17 @@ mod tests {
         let t = std::time::Instant::now();
         assert_eq!(find_doi(&s).as_deref(), Some("10.1000/a"));
         assert!(t.elapsed().as_secs() < 2, "took {:?}", t.elapsed());
+    }
+
+    #[test]
+    fn an_escaped_slash_in_a_link_is_found() {
+        assert_eq!(
+            find_doi("veja https://doi.org/10.1000%2Fx agora").as_deref(),
+            Some("10.1000/x")
+        );
+        assert_eq!(
+            find_doi("https://doi.org/10.1000/x").as_deref(),
+            Some("10.1000/x")
+        );
     }
 }

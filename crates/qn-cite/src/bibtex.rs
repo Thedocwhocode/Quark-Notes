@@ -21,6 +21,7 @@ pub fn from_bibtex(text: &str) -> Result<Vec<Reference>> {
         text,
         i: 0,
         macros: month_macros(),
+        expanded: 0,
     };
     let mut refs = Vec::new();
     while let Some(at) = text[p.i..].find('@') {
@@ -88,7 +89,15 @@ struct Parser<'a> {
     text: &'a str,
     i: usize,
     macros: HashMap<String, String>,
+    /// Bytes copied in from macros so far, against `MAX_EXPANDED`.
+    expanded: usize,
 }
+
+/// How long one value may grow from macros, and how much macro text one
+/// file may copy in all. A few nested `@string`s can otherwise double a
+/// value each time and fill the memory; real files stay far below both.
+const MAX_VALUE: usize = 1 << 20;
+const MAX_EXPANDED: usize = 64 << 20;
 
 impl Parser<'_> {
     fn peek(&self) -> Option<u8> {
@@ -227,8 +236,15 @@ impl Parser<'_> {
                 }
                 Some(c) if c.is_ascii_alphanumeric() => {
                     let word = self.ident().to_string();
-                    match self.macros.get(&word.to_ascii_lowercase()) {
-                        Some(v) => out += v,
+                    let name = word.to_ascii_lowercase();
+                    match self.macros.get(&name).map(String::len) {
+                        Some(len) => {
+                            self.expanded += len;
+                            if out.len() + len > MAX_VALUE || self.expanded > MAX_EXPANDED {
+                                return Err(self.err("macros expand too far"));
+                            }
+                            out += &self.macros[&name];
+                        }
                         None => out += &word,
                     }
                 }
@@ -293,6 +309,11 @@ fn split_names(raw: &str) -> Vec<Name> {
     let mut i = 0;
     while i < bytes.len() {
         match bytes[i] {
+            // "\{" is a literal brace, as `Parser::braced` reads it.
+            b'\\' if matches!(bytes.get(i + 1), Some(b'{' | b'}')) => {
+                i += 2;
+                continue;
+            }
             b'{' => depth += 1,
             b'}' => depth = depth.saturating_sub(1),
             c if depth == 0 && c.is_ascii_whitespace() => {
@@ -332,12 +353,19 @@ fn split_names(raw: &str) -> Vec<Name> {
         .collect()
 }
 
-/// True when the first brace of `s` closes at its very end.
+/// True when the first brace of `s` closes at its very end. Escaped
+/// braces ("\{") do not count.
 fn outer_group(s: &str) -> bool {
     let mut depth = 0usize;
+    let mut escaped = false;
     for (i, c) in s.char_indices() {
+        if std::mem::take(&mut escaped) {
+            continue;
+        }
         match c {
+            '\\' => escaped = true,
             '{' => depth += 1,
+            '}' if depth == 0 => return false,
             '}' => {
                 depth -= 1;
                 if depth == 0 {
@@ -360,11 +388,12 @@ fn entry_to_reference(entry: &str, key: String, fields: &[(String, String)]) -> 
     let text = |names: &[&str]| decode(&get(names));
     let kind = kind_of(entry);
     let mut issued = Date::parse(&text(&["date"])).or_else(|| Date::parse(&text(&["year"])));
-    if let Some(d) = issued.as_mut()
-        && d.month.is_none()
-    {
-        d.month = crate::month_of(text(&["month"]).trim());
-        if d.month.is_some() {
+    if let Some(d) = issued.as_mut() {
+        if d.month.is_none() {
+            d.month = crate::month_of(text(&["month"]).trim());
+        }
+        // "day" fills a day the date left out, once a month is known.
+        if d.month.is_some() && d.day.is_none() {
             d.day = text(&["day"])
                 .trim()
                 .parse()
@@ -410,12 +439,17 @@ fn entry_to_reference(entry: &str, key: String, fields: &[(String, String)]) -> 
 }
 
 /// Keywords, one per line when the list has no other separator (as some
-/// exporters write them), otherwise split on ";" or ",".
+/// exporters write them), otherwise split on ";" or "," outside braces, so
+/// "{alpha; beta}, gamma" is two keywords.
 fn keywords(raw: &str) -> Vec<String> {
     if !raw.contains([',', ';']) && raw.trim().contains('\n') {
         raw.lines().map(decode).filter(|k| !k.is_empty()).collect()
     } else {
-        crate::split_keywords(&decode(raw))
+        crate::split_grouped(raw)
+            .into_iter()
+            .map(decode)
+            .filter(|k| !k.is_empty())
+            .collect()
     }
 }
 
@@ -468,6 +502,13 @@ fn extra_of(
         .filter(|v| !v.is_empty());
     match (entry, typ) {
         (_, Some(t)) => {
+            // "@mastersthesis" with type "Dissertação": the genre alone
+            // would be written back as a PhD thesis, so the entry type is
+            // kept too, in CSL's "custom" object.
+            let thesis = matches!(entry, "mastersthesis" | "phdthesis");
+            if thesis && is_masters(&t) != (entry == "mastersthesis") {
+                extra.insert("custom".into(), json!({ ENTRY_TYPE: entry }));
+            }
             extra.insert("genre".into(), Value::String(t));
         }
         ("mastersthesis", None) => {
@@ -476,6 +517,28 @@ fn extra_of(
         _ => {}
     }
     extra
+}
+
+/// The key in CSL's "custom" object that keeps a thesis's BibTeX entry
+/// type when its genre would say otherwise.
+const ENTRY_TYPE: &str = "bibtex-entry";
+
+/// "mastersthesis" or "phdthesis" for a thesis, from the kept entry type
+/// or else from the genre.
+fn thesis_entry(r: &Reference) -> &'static str {
+    let kept = r
+        .extra
+        .get("custom")
+        .and_then(|c| c.get(ENTRY_TYPE))
+        .and_then(|v| v.as_str());
+    match kept {
+        Some("mastersthesis") => "mastersthesis",
+        Some("phdthesis") => "phdthesis",
+        _ if is_masters(r.extra.get("genre").and_then(|v| v.as_str()).unwrap_or("")) => {
+            "mastersthesis"
+        }
+        _ => "phdthesis",
+    }
 }
 
 /// The genre a @mastersthesis entry gets, so it is written back as one.
@@ -808,19 +871,34 @@ fn verbatim(s: &str) -> String {
 }
 
 /// Writes the references as BibTeX. Each gets a unique citation key (made
-/// from author, year and title when it has none). The day of a date is not
-/// kept; BibTeX stores year and month.
+/// from author, year and title when it has none; a CSL "citation-key"
+/// comes first). The year and month go in BibTeX's fields, and a full
+/// date also in BibLaTeX's `date`.
 pub fn to_bibtex(refs: &[Reference]) -> String {
-    let mut refs = refs.to_vec();
-    for r in &mut refs {
-        // A key with characters BibTeX cannot read is replaced.
-        if r.id.contains(|c: char| {
+    let unreadable = |id: &str| {
+        id.contains(|c: char| {
             c.is_whitespace()
                 || matches!(
                     c,
                     ',' | '{' | '}' | '(' | ')' | '"' | '#' | '%' | '\'' | '='
                 )
-        }) {
+        })
+    };
+    let mut refs = refs.to_vec();
+    for r in &mut refs {
+        // CSL-JSON keeps the citation key apart from its "id" (often a
+        // Zotero address): existing \cite{} commands use the key.
+        if let Some(key) = r
+            .extra
+            .get("citation-key")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|k| !k.is_empty() && !unreadable(k))
+        {
+            r.id = key.to_string();
+        }
+        // A key with characters BibTeX cannot read is replaced.
+        if unreadable(&r.id) {
             r.id.clear();
         }
     }
@@ -828,14 +906,11 @@ pub fn to_bibtex(refs: &[Reference]) -> String {
     let mut out = String::new();
     for r in &refs {
         let entry = match entry_of(&r.kind) {
-            "phdthesis"
-                if is_masters(r.extra.get("genre").and_then(|v| v.as_str()).unwrap_or("")) =>
-            {
-                "mastersthesis"
-            }
+            "phdthesis" => thesis_entry(r),
             e => e,
         };
         out += &format!("@{entry}{{{},\n", r.id);
+        let head = out.len();
         let mut field = |name: &str, value: String| {
             if !value.is_empty() {
                 out += &format!("  {name} = {{{value}}},\n");
@@ -900,7 +975,7 @@ pub fn to_bibtex(refs: &[Reference]) -> String {
         field("isbn", encode(&r.isbn));
         field("issn", encode(&r.issn));
         field("abstract", encode_paragraphs(&r.abstract_));
-        field("keywords", encode(&crate::join_keywords(&r.keywords)));
+        field("keywords", crate::join_grouped(&r.keywords, encode));
         field("langid", encode(&r.language));
         let text = |k: &str| r.extra.get(k).and_then(|v| v.as_str()).unwrap_or("");
         for (bib, csl) in EXTRA {
@@ -916,23 +991,36 @@ pub fn to_bibtex(refs: &[Reference]) -> String {
         if let Some(m) = r.issued.and_then(|d| d.month_macro()) {
             out += &format!("  month = {m},\n");
         }
+        // An entry with no field at all is skipped by readers, this one
+        // included: an empty title keeps the reference in the file.
+        if out.len() == head {
+            out += "  title = {},\n";
+        }
         out += "}\n\n";
     }
     out
 }
 
-/// A CSL date ({"date-parts": [[2022, 1, 5]]}) as a Date.
+/// A CSL date ({"date-parts": [[2022, 1, 5]]}) as a Date; without usable
+/// date parts, its "raw" or "literal" form when that reads as a date.
 fn accessed(v: &serde_json::Value) -> Option<Date> {
-    let parts = v.get("date-parts")?.get(0)?.as_array()?;
-    let num = |i: usize| {
-        parts
-            .get(i)
-            .and_then(|p| p.as_i64().or_else(|| p.as_str()?.parse().ok()))
+    let parts = || {
+        let parts = v.get("date-parts")?.get(0)?.as_array()?;
+        let num = |i: usize| {
+            parts
+                .get(i)
+                .and_then(|p| p.as_i64().or_else(|| p.as_str()?.trim().parse().ok()))
+        };
+        Some(Date {
+            year: i32::try_from(num(0)?).ok()?,
+            month: num(1).and_then(|m| u8::try_from(m).ok()),
+            day: num(2).and_then(|d| u8::try_from(d).ok()),
+        })
     };
-    Some(Date {
-        year: i32::try_from(num(0)?).ok()?,
-        month: num(1).and_then(|m| u8::try_from(m).ok()),
-        day: num(2).and_then(|d| u8::try_from(d).ok()),
+    parts().or_else(|| {
+        ["raw", "literal"]
+            .iter()
+            .find_map(|k| v.get(*k)?.as_str().and_then(Date::parse))
     })
 }
 
@@ -1274,5 +1362,108 @@ Texto solto entre entradas, com um @ no meio.
         .unwrap();
         assert_eq!(refs[0].doi, "10.1000/abcdef");
         assert_eq!(refs[0].keywords, ["sono", "vigília"]);
+    }
+
+    #[test]
+    fn macros_cannot_blow_up() {
+        let mut text = String::from("@string{m0 = \"xxxxxxxxxxxxxxxx\"}\n");
+        for i in 1..40 {
+            text += &format!("@string{{m{i} = m{p} # m{p}}}\n", p = i - 1);
+        }
+        text += "@article{a, title = m39}\n";
+        let err = from_bibtex(&text).unwrap_err();
+        assert!(matches!(err, CiteError::Bibtex { .. }), "{err:?}");
+        // Ordinary macros still expand.
+        let refs = from_bibtex(
+            "@string{j = \"Rev\"}\n@article{a, journal = j # \" X\", month = mar, year = 2020}",
+        )
+        .unwrap();
+        assert_eq!(refs[0].container, "Rev X");
+        assert_eq!(refs[0].issued.and_then(|d| d.month), Some(3));
+    }
+
+    #[test]
+    fn escaped_braces_do_not_join_authors() {
+        let refs = from_bibtex(r"@article{a, author = {Silva, Ana \{ and Costa, Rui}}").unwrap();
+        assert_eq!(refs[0].authors.len(), 2);
+        assert_eq!(refs[0].authors[1], Name::new("Rui", "Costa"));
+        let refs = from_bibtex(r"@article{a, author = {{Grupo A and B} and Costa, Rui}}").unwrap();
+        assert_eq!(refs[0].authors[0], Name::literal("Grupo A and B"));
+    }
+
+    #[test]
+    fn day_fills_a_date_that_has_a_month() {
+        let refs = from_bibtex("@article{a, date = {2021-03}, day = {9}}").unwrap();
+        assert_eq!(refs[0].issued, Date::parse("2021-03-09"));
+        let refs = from_bibtex("@article{a, date = {2021-03-05}, day = {9}}").unwrap();
+        assert_eq!(refs[0].issued, Date::parse("2021-03-05"));
+    }
+
+    #[test]
+    fn a_masters_thesis_with_a_type_stays_one() {
+        let text =
+            "@mastersthesis{a, title = {T}, type = {Dissertação}, school = {USP}, year = 2020}";
+        let refs = from_bibtex(text).unwrap();
+        assert_eq!(refs[0].extra["genre"], "Dissertação");
+        let out = to_bibtex(&refs);
+        assert!(out.starts_with("@mastersthesis{"), "{out}");
+        assert!(out.contains("type = {Dissertação}"), "{out}");
+        assert_eq!(from_bibtex(&out).unwrap(), refs);
+        // Through CSL-JSON too.
+        let csl = crate::to_csl_json(&refs);
+        assert!(to_bibtex(&crate::from_csl_json(&csl).unwrap()).starts_with("@mastersthesis{"));
+        // Without a type, nothing extra is kept.
+        let refs = from_bibtex("@phdthesis{b, title = {T}, type = {Tese}}").unwrap();
+        assert!(!refs[0].extra.contains_key("custom"));
+    }
+
+    #[test]
+    fn the_csl_citation_key_is_the_bibtex_key() {
+        let refs = crate::from_csl_json(
+            r#"[{"id": "item-42", "citation-key": "silva2021", "title": "T"},
+                {"id": "x", "citation-key": "tem espaço", "title": "U"}]"#,
+        )
+        .unwrap();
+        let out = to_bibtex(&refs);
+        assert!(out.contains("{silva2021,"), "{out}");
+        assert!(out.contains("{x,"), "{out}");
+        assert!(crate::to_csl_json(&refs).contains("\"item-42\""));
+    }
+
+    #[test]
+    fn an_entry_with_nothing_but_a_key_is_read_back() {
+        let r = Reference {
+            id: "item-42".into(),
+            ..Default::default()
+        };
+        let back = from_bibtex(&to_bibtex(&[r])).unwrap();
+        assert_eq!(back.len(), 1);
+        assert_eq!(back[0].id, "item-42");
+    }
+
+    #[test]
+    fn an_access_date_written_as_raw_is_kept() {
+        let refs = crate::from_csl_json(
+            r#"[{"id": "a", "title": "T", "accessed": {"raw": "2022-01-05"}}]"#,
+        )
+        .unwrap();
+        assert!(to_bibtex(&refs).contains("urldate = {2022-01-05}"));
+        let refs = crate::from_csl_json(
+            r#"[{"id": "a", "title": "T", "accessed": {"date-parts": [[2022, 2]], "raw": "2021"}}]"#,
+        )
+        .unwrap();
+        assert!(to_bibtex(&refs).contains("urldate = {2022-02}"));
+    }
+
+    #[test]
+    fn keywords_with_both_separators_survive_bibtex() {
+        let r = Reference {
+            id: "a".into(),
+            title: "T".into(),
+            keywords: vec!["alpha; beta".into(), "gamma".into(), "x_{y}".into()],
+            ..Default::default()
+        };
+        let back = from_bibtex(&to_bibtex(std::slice::from_ref(&r))).unwrap();
+        assert_eq!(back[0].keywords, r.keywords);
     }
 }

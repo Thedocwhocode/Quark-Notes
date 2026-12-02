@@ -232,8 +232,10 @@ impl Reference {
     /// fingerprint are the same work. A record with neither a DOI nor a
     /// title has none, and is never taken for another.
     pub fn fingerprint(&self) -> Option<String> {
-        if !self.doi.is_empty() {
-            return Some(format!("doi:{}", self.doi));
+        // Only a real DOI: "N/A" or "-" in the DOI field says nothing about
+        // which work this is.
+        if let Some(doi) = normalize_doi(&self.doi) {
+            return Some(format!("doi:{doi}"));
         }
         let fold = |s: &str| -> String {
             s.nfkd()
@@ -318,24 +320,131 @@ pub fn assign_keys(refs: &mut [Reference]) {
     }
 }
 
-/// Splits a keyword list: on ";" when there is one (so a keyword may hold
-/// a comma), otherwise on ",".
+/// Splits a keyword list: on ";" when one stands outside braces (so a
+/// keyword may hold a comma), otherwise on ",". A keyword in braces is one
+/// keyword whatever it holds ("{alpha; beta}, gamma").
 pub(crate) fn split_keywords(s: &str) -> Vec<String> {
-    let sep = if s.contains(';') { ';' } else { ',' };
-    s.split(sep)
-        .map(str::trim)
+    split_grouped(s)
+        .into_iter()
+        .map(|k| strip_group(k).trim().to_string())
         .filter(|k| !k.is_empty())
-        .map(String::from)
         .collect()
 }
 
-/// The other half of `split_keywords`: ", " unless a keyword holds a comma.
-pub(crate) fn join_keywords(keywords: &[String]) -> String {
-    if keywords.iter().any(|k| k.contains(',')) {
-        keywords.join("; ")
+/// The pieces of a keyword list, braces kept, split as `split_keywords`
+/// says. "\{" and "\}" are escaped braces and do not count; when the
+/// braces do not pair up, they are plain text and split nothing apart.
+pub(crate) fn split_grouped(s: &str) -> Vec<&str> {
+    // Depth before each byte, or None when the braces do not pair up.
+    let depths = {
+        let b = s.as_bytes();
+        let mut depths = Vec::with_capacity(b.len());
+        let mut depth = 0isize;
+        let mut i = 0;
+        while i < b.len() {
+            depths.push(depth);
+            match b[i] {
+                b'\\' if matches!(b.get(i + 1), Some(b'{' | b'}')) => {
+                    depths.push(depth);
+                    i += 1;
+                }
+                b'{' => depth += 1,
+                b'}' => depth -= 1,
+                _ => {}
+            }
+            if depth < 0 {
+                break;
+            }
+            i += 1;
+        }
+        (depth == 0 && depths.len() == b.len()).then_some(depths)
+    };
+    let outside = |i: usize| depths.as_ref().is_none_or(|d| d[i] == 0);
+    let sep = if s.bytes().enumerate().any(|(i, c)| c == b';' && outside(i)) {
+        b';'
     } else {
-        keywords.join(", ")
+        b','
+    };
+    let mut out = Vec::new();
+    let mut start = 0;
+    for (i, c) in s.bytes().enumerate() {
+        if c == sep && outside(i) {
+            out.push(&s[start..i]);
+            start = i + 1;
+        }
     }
+    out.push(&s[start..]);
+    out.into_iter()
+        .map(str::trim)
+        .filter(|k| !k.is_empty())
+        .collect()
+}
+
+/// "{alpha; beta}" without its outer braces; anything else as it is.
+fn strip_group(k: &str) -> &str {
+    match k.strip_prefix('{').and_then(|k| k.strip_suffix('}')) {
+        Some(inner) if balanced(inner) => inner,
+        _ => k,
+    }
+}
+
+/// True when the braces of `s` pair up, minding escaped ones.
+fn balanced(s: &str) -> bool {
+    let b = s.as_bytes();
+    let mut depth = 0isize;
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'\\' if matches!(b.get(i + 1), Some(b'{' | b'}')) => i += 1,
+            b'{' => depth += 1,
+            b'}' => depth -= 1,
+            _ => {}
+        }
+        if depth < 0 {
+            return false;
+        }
+        i += 1;
+    }
+    depth == 0
+}
+
+/// The other half of `split_keywords`.
+pub(crate) fn join_keywords(keywords: &[String]) -> String {
+    join_grouped(keywords, str::to_string)
+}
+
+/// Joins keywords so `split_keywords` gives them back: ", " when none holds
+/// a separator; "; " when some hold commas only; otherwise ", " with every
+/// keyword that holds ",", ";" or a brace in braces. `enc` escapes each
+/// keyword for the format first.
+pub(crate) fn join_grouped(keywords: &[String], enc: impl Fn(&str) -> String) -> String {
+    let has = |k: &String, cs: &[char]| k.contains(cs);
+    let special = [',', ';', '{', '}'];
+    if !keywords.iter().any(|k| has(k, &special)) {
+        return keywords
+            .iter()
+            .map(|k| enc(k))
+            .collect::<Vec<_>>()
+            .join(", ");
+    }
+    if keywords.len() > 1 && !keywords.iter().any(|k| has(k, &[';', '{', '}'])) {
+        return keywords
+            .iter()
+            .map(|k| enc(k))
+            .collect::<Vec<_>>()
+            .join("; ");
+    }
+    keywords
+        .iter()
+        .map(|k| {
+            if has(k, &special) {
+                format!("{{{}}}", enc(k))
+            } else {
+                enc(k)
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 fn suffix(mut n: u32) -> String {
@@ -429,6 +538,23 @@ mod tests {
     }
 
     #[test]
+    fn a_doi_that_is_not_one_does_not_merge_records() {
+        let mk = |title: &str| Reference {
+            title: title.into(),
+            doi: "N/A".into(),
+            ..Default::default()
+        };
+        let (kept, dropped) = dedupe(vec![mk("Primeiro"), mk("Segundo")]);
+        assert_eq!((kept.len(), dropped), (2, 0));
+        let doi = |d: &str| Reference {
+            doi: d.into(),
+            ..mk("x")
+        };
+        let (kept, dropped) = dedupe(vec![doi("10.1000/X"), doi("https://doi.org/10.1000/x")]);
+        assert_eq!((kept.len(), dropped), (1, 1));
+    }
+
+    #[test]
     fn keys_are_made_and_kept_unique() {
         let mk = |family: &str, title: &str| Reference {
             title: title.into(),
@@ -468,12 +594,12 @@ mod tests {
     #[test]
     fn dedupe_keeps_the_first() {
         let a = Reference {
-            doi: "10.1/a".into(),
+            doi: "10.1000/a".into(),
             title: "primeiro".into(),
             ..Default::default()
         };
         let b = Reference {
-            doi: "10.1/a".into(),
+            doi: "10.1000/a".into(),
             title: "segundo".into(),
             ..Default::default()
         };
@@ -565,5 +691,23 @@ mod tests {
         assert_eq!(split_keywords(&join_keywords(&k)), k);
         assert_eq!(split_keywords("a, b; c"), ["a, b", "c"]);
         assert_eq!(split_keywords("a, b"), ["a", "b"]);
+    }
+
+    #[test]
+    fn keywords_with_semicolons_and_braces_survive() {
+        let cases: [&[&str]; 5] = [
+            &["alpha; beta", "gamma"],
+            &["alpha; beta", "gamma, delta"],
+            &["só, uma"],
+            &["{x}", "y"],
+            &["a"],
+        ];
+        for k in cases {
+            let k: Vec<String> = k.iter().map(|s| s.to_string()).collect();
+            let joined = join_keywords(&k);
+            assert_eq!(split_keywords(&joined), k, "{joined}");
+        }
+        // Unpaired braces are plain text.
+        assert_eq!(split_keywords("a{b, c"), ["a{b", "c"]);
     }
 }

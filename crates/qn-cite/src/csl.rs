@@ -76,6 +76,16 @@ fn text(item: &Map<String, Value>, key: &str) -> String {
     }
 }
 
+/// The name keys read into a Name's own fields; the rest go to its `extra`.
+const NAME_KEYS: &[&str] = &[
+    "family",
+    "given",
+    "non-dropping-particle",
+    "dropping-particle",
+    "suffix",
+    "literal",
+];
+
 fn names(item: &Map<String, Value>, key: &str) -> Vec<Name> {
     let Some(Value::Array(list)) = item.get(key) else {
         return Vec::new();
@@ -90,9 +100,17 @@ fn names(item: &Map<String, Value>, key: &str) -> Vec<Name> {
                     .trim()
                     .to_string()
             };
+            let extra: Map<String, Value> = n
+                .iter()
+                .filter(|(k, _)| !NAME_KEYS.contains(&k.as_str()))
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect();
             let literal = get("literal");
             if !literal.is_empty() {
-                return Name::literal(&literal);
+                return Name {
+                    extra,
+                    ..Name::literal(&literal)
+                };
             }
             Name {
                 family: get("family"),
@@ -101,6 +119,7 @@ fn names(item: &Map<String, Value>, key: &str) -> Vec<Name> {
                 dropping: get("dropping-particle"),
                 suffix: get("suffix"),
                 literal: String::new(),
+                extra,
             }
         })
         .filter(|n| !n.is_empty())
@@ -119,12 +138,15 @@ fn date(item: &Map<String, Value>) -> Option<Date> {
         .and_then(Value::as_array)
         .and_then(|a| a.first())
         .and_then(Value::as_array)
-        && let Some(year) = parts.first().and_then(num)
+        && let Some(year) = parts
+            .first()
+            .and_then(num)
+            .and_then(|y| i32::try_from(y).ok())
     {
         let month = parts.get(1).and_then(num).filter(|m| (1..=12).contains(m));
         let day = parts.get(2).and_then(num).filter(|d| (1..=31).contains(d));
         return Some(Date {
-            year: i32::try_from(year).ok()?,
+            year,
             month: month.map(|m| m as u8),
             day: month.and(day).map(|d| d as u8),
         });
@@ -193,19 +215,29 @@ fn issued_value(d: Date) -> Value {
 }
 
 fn name_value(n: &Name) -> Value {
-    if !n.literal.is_empty() {
-        return json!({ "literal": n.literal });
-    }
     let mut m = Map::new();
-    for (k, v) in [
-        ("family", &n.family),
-        ("given", &n.given),
-        ("non-dropping-particle", &n.particle),
-        ("dropping-particle", &n.dropping),
-        ("suffix", &n.suffix),
-    ] {
+    if !n.literal.is_empty() {
+        m.insert("literal".into(), Value::String(n.literal.clone()));
+    }
+    let parts = if n.literal.is_empty() {
+        vec![
+            ("family", &n.family),
+            ("given", &n.given),
+            ("non-dropping-particle", &n.particle),
+            ("dropping-particle", &n.dropping),
+            ("suffix", &n.suffix),
+        ]
+    } else {
+        Vec::new()
+    };
+    for (k, v) in parts {
         if !v.is_empty() {
             m.insert(k.into(), Value::String(v.clone()));
+        }
+    }
+    for (k, v) in &n.extra {
+        if !NAME_KEYS.contains(&k.as_str()) {
+            m.entry(k.clone()).or_insert_with(|| v.clone());
         }
     }
     Value::Object(m)
@@ -413,5 +445,34 @@ mod tests {
         let mut dated = refs[1].clone();
         dated.issued = None;
         assert!(!to_csl_json(&[dated]).contains("2019"));
+    }
+
+    #[test]
+    fn name_options_stay_with_their_name() {
+        let text = r#"[{"id": "a", "type": "book", "title": "Nomes",
+          "author": [
+            {"family": "Mao", "given": "Zedong", "static-ordering": true},
+            {"family": "King", "given": "Martin", "suffix": "Jr.", "comma-suffix": true},
+            {"literal": "OMS", "isInstitution": true}
+          ]}]"#;
+        let refs = from_csl_json(text).unwrap();
+        assert_eq!(refs[0].authors[0].extra["static-ordering"], true);
+        let mut moved = refs[0].clone();
+        moved.authors.swap(0, 1);
+        let item: Value = serde_json::from_str(&to_csl_json(&[moved])).unwrap();
+        let authors = &item[0]["author"];
+        assert_eq!(authors[0]["comma-suffix"], true);
+        assert_eq!(authors[1]["static-ordering"], true);
+        assert_eq!(authors[1].get("comma-suffix"), None);
+        assert_eq!(authors[2]["isInstitution"], true);
+        assert_eq!(from_csl_json(&to_csl_json(&refs)).unwrap(), refs);
+    }
+
+    #[test]
+    fn a_year_too_large_falls_back_to_raw() {
+        let text = r#"{"id": "a", "title": "Ano",
+          "issued": {"date-parts": [[2147483648]], "raw": "2019-04"}}"#;
+        let refs = from_csl_json(text).unwrap();
+        assert_eq!(refs[0].issued, Date::parse("2019-04"));
     }
 }
