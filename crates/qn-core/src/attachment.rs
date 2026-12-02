@@ -250,12 +250,18 @@ impl Workspace {
     /// Erases an attachment for good, here and (through the manifest) on
     /// the account's other devices. The manifest goes first, as for a
     /// note: if it cannot be written the file is still here and the
-    /// removal can be tried again.
+    /// removal can be tried again. If the file then cannot be erased here,
+    /// the manifest takes it back, so the other devices do not erase a
+    /// file this one still keeps.
     pub fn remove_attachment(&mut self, id: &str) -> Result<()> {
         let row = self.store.attachment(id)?;
         self.ensure_writable(&row.note_id)?;
+        let entry = self.manifest_attachment(&row)?;
         self.write_manifest(|_, m| m.remove_attachment(id))?;
-        self.store.delete_attachment(id)?;
+        if let Err(e) = self.store.delete_attachment(id) {
+            self.write_manifest(|_, m| m.put_attachment(&entry))?;
+            return Err(e.into());
+        }
         Ok(())
     }
 
@@ -891,6 +897,30 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_erased_here_stays_on_the_list_for_the_other_devices() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = ws(d.path());
+        let (note, att, _) = kept(w.add_pdf(None, "a.pdf", &pdf("", None, "a")).unwrap());
+        w.store()
+            .run_sql_for_tests(
+                "CREATE TEMP TRIGGER fail_erase BEFORE DELETE ON attachments \
+                 BEGIN SELECT RAISE(ABORT, 'falha de teste'); END;",
+            )
+            .unwrap();
+        assert!(w.remove_attachment(&att.id).is_err());
+        assert_eq!(count(&w, &note.id), 1);
+        assert!(w.manifest.attachment(&att.id).is_some());
+
+        // Once the file can be erased, removing it works as usual.
+        w.store()
+            .run_sql_for_tests("DROP TRIGGER fail_erase")
+            .unwrap();
+        w.remove_attachment(&att.id).unwrap();
+        assert_eq!(count(&w, &note.id), 0);
+        assert!(w.manifest.attachment(&att.id).is_none());
     }
 
     #[test]
