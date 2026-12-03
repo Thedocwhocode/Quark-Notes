@@ -68,6 +68,22 @@ pub fn parse_share_code(code: &str) -> Result<PublicIdentity> {
 /// Longest name the user can give a contact, in characters.
 pub const MAX_CONTACT_NAME: usize = 60;
 
+/// Where the removals still owed to the server are kept (in `meta`).
+const PENDING_REVOKES: &str = "pending_revokes";
+
+/// A removal the server has not confirmed yet. The `Revoke` goes out only
+/// once the server has stored the key epoch that leaves the removed member
+/// out (`epoch_stored`), so from the moment the removal lands the server
+/// already turns back edits under the old key. It is kept on disk until the
+/// server answers `Revoked`, and sent again on every connection until then.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct PendingRevoke {
+    epoch: [u8; 16],
+    doc: [u8; 16],
+    member: [u8; 16],
+    epoch_stored: bool,
+}
+
 fn account_of(id: &PublicIdentity) -> AccountId {
     account_id(&id.x25519, &id.ed25519)
 }
@@ -506,6 +522,8 @@ impl Workspace {
                     }
                 }
                 out.extend(self.sync_poll(s)?);
+                // Removals confirmed by no server yet, whose epoch is stored.
+                out.extend(self.revokes_owed()?);
                 Ok(out)
             }
             ServerMsg::Ack { update, seq, .. } => {
@@ -519,13 +537,33 @@ impl Workspace {
                     // A slot is free: send the next piece.
                     return self.sync_poll(s);
                 }
+                // A removal waiting on this key epoch can go now: the server
+                // holds the new key, so it already refuses the old one. It is
+                // marked before the epoch leaves the outbox, so a crash in
+                // between sends the removal again rather than never.
+                let mut out = Vec::new();
+                let mut pending = self.pending_revokes()?;
+                let mut changed = false;
+                for p in pending.iter_mut().filter(|p| p.epoch == update.0) {
+                    if !p.epoch_stored {
+                        p.epoch_stored = true;
+                        changed = true;
+                    }
+                    out.push(ClientMsg::Revoke {
+                        doc: Fixed(p.doc),
+                        member: Fixed(p.member),
+                    });
+                }
+                if changed {
+                    self.put_pending_revokes(&pending)?;
+                }
                 self.store.mark_pushed(&update.0)?;
                 self.store.drop_outbox(&update.0)?;
                 if s.in_flight.remove(&update.0) {
                     // A key epoch going through frees the note's held edits.
-                    return self.sync_poll(s);
+                    out.extend(self.sync_poll(s)?);
                 }
-                Ok(vec![])
+                Ok(out)
             }
             ServerMsg::Updates { doc, items, .. } => {
                 let Some(target) = s.targets.get(&doc).cloned() else {
@@ -619,8 +657,17 @@ impl Workspace {
                 }
                 self.sync_poll(s)
             }
+            ServerMsg::Revoked { doc, member } => {
+                // The server confirmed a removal we asked for.
+                let mut pending = self.pending_revokes()?;
+                let before = pending.len();
+                pending.retain(|p| !(p.epoch_stored && p.doc == doc.0 && p.member == member.0));
+                if pending.len() != before {
+                    self.put_pending_revokes(&pending)?;
+                }
+                Ok(vec![])
+            }
             ServerMsg::Granted { .. }
-            | ServerMsg::Revoked { .. }
             | ServerMsg::Sent { .. }
             | ServerMsg::Compacted { .. }
             | ServerMsg::Header { .. }
@@ -1096,26 +1143,52 @@ impl Workspace {
     /// the note gets a new key that only the remaining members receive (in a
     /// key epoch signed by us). They keep what they already downloaded, but
     /// cannot read anything written from now on.
-    pub fn unshare_note(
-        &mut self,
-        s: &SyncSession,
-        note_id: &str,
-        code: &str,
-    ) -> Result<Vec<ClientMsg>> {
+    pub fn unshare_note(&mut self, s: &SyncSession, note_id: &str, code: &str) -> Result<()> {
         if !s.is_ready() {
             return Err(CoreError::Invalid(
                 "connect to the sync server to stop sharing".into(),
             ));
         }
         let member = account_of(&parse_share_code(code)?);
-        let (doc, ours) = self.note_doc(note_id)?;
+        let (_, ours) = self.note_doc(note_id)?;
         if !ours {
             return Err(CoreError::Invalid(
                 "only the owner can change who has this note".into(),
             ));
         }
-        self.remove_and_rotate(note_id, &member.0)?;
-        Ok(vec![ClientMsg::Revoke { doc, member }])
+        // The removal itself waits for the server to store the new key
+        // epoch (see `PendingRevoke`); the next poll sends that epoch.
+        self.remove_and_rotate(note_id, &member.0)
+    }
+
+    fn pending_revokes(&self) -> Result<Vec<PendingRevoke>> {
+        match self.store.meta(PENDING_REVOKES)? {
+            Some(bytes) => Ok(serde_json::from_slice(&bytes)?),
+            None => Ok(Vec::new()),
+        }
+    }
+
+    fn put_pending_revokes(&self, pending: &[PendingRevoke]) -> Result<()> {
+        if pending.is_empty() {
+            self.store.delete_meta(PENDING_REVOKES)
+        } else {
+            self.store
+                .set_meta(PENDING_REVOKES, &serde_json::to_vec(pending)?)
+        }
+        .map_err(Into::into)
+    }
+
+    /// The removals whose epoch the server already stored, to send (again).
+    fn revokes_owed(&self) -> Result<Vec<ClientMsg>> {
+        Ok(self
+            .pending_revokes()?
+            .into_iter()
+            .filter(|p| p.epoch_stored)
+            .map(|p| ClientMsg::Revoke {
+                doc: Fixed(p.doc),
+                member: Fixed(p.member),
+            })
+            .collect())
     }
 
     /// Takes `removed` off one of our notes, gives the note a new key and
@@ -1146,8 +1219,18 @@ impl Workspace {
         let wrapped_bytes = serde_json::to_vec(&wrapped)?;
         let mut row = self.store.note(note_id)?;
         let id: [u8; 16] = qn_crypto::random_bytes()?;
+        let (doc, _) = self.note_doc(note_id)?;
+        let mut pending = self.pending_revokes()?;
+        pending.push(PendingRevoke {
+            epoch: id,
+            doc: doc.0,
+            member: *removed,
+            epoch_stored: false,
+        });
+        let pending = serde_json::to_vec(&pending)?;
         self.store.transaction(|st| {
             st.remove_member(note_id, removed)?;
+            st.set_meta(PENDING_REVOKES, &pending)?;
             st.put_outbox(
                 &id,
                 note_id,
@@ -1683,6 +1766,116 @@ mod stale_tests {
         // The same edit, sealed again under key 2.
         assert_eq!(edits(&out, doc), vec![(update, 2)]);
         assert!(!s.awaiting_key.contains_key(&doc));
+    }
+
+    fn revokes(out: &[ClientMsg]) -> Vec<(DocId, AccountId)> {
+        out.iter()
+            .filter_map(|m| match m {
+                ClientMsg::Revoke { doc, member } => Some((*doc, *member)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn epoch_push(out: &[ClientMsg]) -> Option<[u8; 16]> {
+        out.iter().find_map(|m| match m {
+            ClientMsg::Push {
+                update,
+                kind: ItemKind::KeyEpoch,
+                ..
+            } => Some(update.0),
+            _ => None,
+        })
+    }
+
+    fn reconnect(w: &mut Workspace) -> (SyncSession, Vec<ClientMsg>) {
+        let mut s = SyncSession::ready_for_tests();
+        s.phase = Phase::AwaitWelcome;
+        let account = w.account();
+        let out = w
+            .sync_handle(&mut s, ServerMsg::Welcome { account })
+            .unwrap();
+        (s, out)
+    }
+
+    #[test]
+    fn a_removal_goes_only_after_the_server_stores_the_new_key_and_until_it_confirms() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = Workspace::create(d.path(), PASSWORD, KdfParams::insecure_fast())
+            .unwrap()
+            .0;
+        let (mut s, note_id, doc, _) = one_edit_on_its_way(&mut w);
+        let bia = Fixed([9u8; 16]);
+        w.remove_and_rotate(&note_id, &bia.0).unwrap();
+
+        // The poll sends the epoch, never the removal with it.
+        let out = w.sync_poll(&mut s).unwrap();
+        let epoch = epoch_push(&out).expect("the epoch goes out");
+        assert!(revokes(&out).is_empty());
+
+        // The server refuses the epoch: still no removal, now or later in
+        // this connection.
+        let out = w
+            .sync_handle(
+                &mut s,
+                ServerMsg::Error {
+                    code: ErrorCode::BadRequest,
+                    message: "no".into(),
+                    doc: Some(doc),
+                },
+            )
+            .unwrap();
+        assert!(revokes(&out).is_empty());
+        assert!(revokes(&w.sync_poll(&mut s).unwrap()).is_empty());
+
+        // A new connection: the epoch goes again, the removal still waits.
+        let (mut s, out) = reconnect(&mut w);
+        assert_eq!(epoch_push(&out), Some(epoch), "the same epoch, same id");
+        assert!(revokes(&out).is_empty());
+
+        // Stored: now, and only now, the removal goes.
+        let out = w
+            .sync_handle(
+                &mut s,
+                ServerMsg::Ack {
+                    doc,
+                    update: Fixed(epoch),
+                    seq: 1,
+                    duplicate: false,
+                },
+            )
+            .unwrap();
+        assert_eq!(revokes(&out), vec![(doc, bia)]);
+
+        // The connection drops before the server confirms: it goes again.
+        let (mut s, out) = reconnect(&mut w);
+        assert_eq!(revokes(&out), vec![(doc, bia)]);
+
+        // Confirmed: it is never sent again.
+        w.sync_handle(&mut s, ServerMsg::Revoked { doc, member: bia })
+            .unwrap();
+        let (_, out) = reconnect(&mut w);
+        assert!(revokes(&out).is_empty());
+        assert!(w.store.meta(PENDING_REVOKES).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_removal_waits_for_its_epoch_on_a_note_not_caught_up() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = Workspace::create(d.path(), PASSWORD, KdfParams::insecure_fast())
+            .unwrap()
+            .0;
+        let note = w.create_note(None, NoteKind::Doc).unwrap();
+        w.remove_and_rotate(&note.id, &[9; 16]).unwrap();
+        // Connected, but the note's log is not read to the top yet: the
+        // removal does not go, on this connection or the next, until the
+        // server has stored the epoch.
+        let mut s = SyncSession::ready_for_tests();
+        assert!(revokes(&w.sync_poll(&mut s).unwrap()).is_empty());
+        let (mut s, out) = reconnect(&mut w);
+        assert!(revokes(&out).is_empty());
+        assert!(revokes(&w.sync_poll(&mut s).unwrap()).is_empty());
+        assert_eq!(w.pending_revokes().unwrap().len(), 1);
     }
 
     #[test]

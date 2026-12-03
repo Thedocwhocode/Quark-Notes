@@ -82,9 +82,18 @@ a maior versão entre as épocas já guardadas. Se a edição é mais velha, ou 
 para ter versão, ele a devolve com `ServerMsg::Stale` e não grava nada. O aparelho guarda
 a versão pedida (`awaiting_key`), segura as edições daquela nota até ter a chave e as
 reenvia com o mesmo id, agora seladas com ela; como o servidor descarta duplicatas por
-(aparelho, id), nada é gravado duas vezes. A compactação passa pela mesma porta. E quem
-remove um membro passa a enviar a época antes do `Revoke`, para não abrir janela entre os
-dois.
+(aparelho, id), nada é gravado duas vezes. A compactação passa pela mesma porta.
+
+E a remoção só vai ao servidor depois que ele guarda a época nova. Antes, o `Revoke` saía
+junto com a época, e se a época fosse recusada, ou ficasse presa atrás de uma nota ainda
+não lida até o topo, o servidor removeria a pessoa sem conhecer a chave nova e aceitaria
+uma edição velha de outro editor. Agora a remoção fica anotada no cofre
+(`pending_revokes`), na mesma transação da época; sai quando chega o `Ack` da época, é
+reenviada a cada conexão e só é esquecida quando o servidor responde `Revoked`. Como o
+`Revoke` é idempotente no servidor, mandar de novo não faz mal. Testes:
+`a_removal_goes_only_after_the_server_stores_the_new_key_and_until_it_confirms` (época
+recusada, reconexão, queda antes da confirmação) e
+`a_removal_waits_for_its_epoch_on_a_note_not_caught_up`.
 
 O servidor nunca lê conteúdo para isso: a versão da edição é o prefixo de 4 bytes e a da
 época é o campo `version` do JSON assinado, ambos já em claro. Uma época sem `version`

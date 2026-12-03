@@ -1577,7 +1577,7 @@ impl Store {
     pub fn clear_sync_state(&self) -> Result<()> {
         self.conn.execute_batch(
             "DELETE FROM sync_cursors;
-             DELETE FROM meta WHERE key IN ('sync_server_name', 'header_uploaded');
+             DELETE FROM meta WHERE key IN ('sync_server_name', 'header_uploaded', 'pending_revokes');
              UPDATE attachment_pieces SET pushed = 0;
              DELETE FROM attachment_inbox;",
         )?;
