@@ -1340,12 +1340,28 @@ async fn a_share_made_on_one_device_survives_a_key_change_on_another() {
     })
     .await;
     desk.until("the desk settles", settled).await;
-    desk.client
-        .as_ref()
-        .unwrap()
-        .unshare(&note, &bia_code)
-        .await
-        .unwrap();
+    // The laptop's key can reach the desk through the manifest before its
+    // epoch does; until the desk reads that epoch it refuses to change the
+    // key, so it asks again while the epoch is on its way.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        match desk
+            .client
+            .as_ref()
+            .unwrap()
+            .unshare(&note, &bia_code)
+            .await
+        {
+            Ok(()) => break,
+            Err(e)
+                if e.to_string().contains("still on its way")
+                    && tokio::time::Instant::now() < deadline =>
+            {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            Err(e) => panic!("the desk could not take bia off: {e}"),
+        }
+    }
     desk.poke();
     desk.until("the desk settles", settled).await;
     laptop

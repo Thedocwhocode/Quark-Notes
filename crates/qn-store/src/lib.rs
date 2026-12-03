@@ -1015,6 +1015,16 @@ impl Store {
         Ok(())
     }
 
+    /// Raises the key version a member is listed from to `since`, never
+    /// lowering it: a share confirmed under a newer key moves them up.
+    pub fn raise_member_since(&self, note_id: &str, account: &[u8; 16], since: u32) -> Result<()> {
+        self.conn.execute(
+            "UPDATE note_members SET since = MAX(since, ?3) WHERE note_id = ?1 AND account = ?2",
+            params![note_id, account.as_slice(), since],
+        )?;
+        Ok(())
+    }
+
     pub fn remove_member(&self, note_id: &str, account: &[u8; 16]) -> Result<()> {
         self.conn.execute(
             "DELETE FROM note_members WHERE note_id = ?1 AND account = ?2",

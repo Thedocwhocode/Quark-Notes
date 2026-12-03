@@ -6,28 +6,56 @@
 //! a person, on any device, also goes into the manifest, signed with the
 //! owner's identity: a share that the server granted (with the key version
 //! it handed over), a removal (with the first key version they are left
-//! out of) and a role change. Every device reads those decisions back into
-//! its own list, so a person shared on the laptop is on the desk's list
-//! before the desk changes the key, and a person removed on the desk leaves
-//! the laptop's list as soon as the laptop reads the manifest.
+//! out of) and a role change the server applied. Every device reads those
+//! decisions back into its own list, so a person shared on the laptop is
+//! on the desk's list before the desk changes the key, and a person
+//! removed on the desk leaves the laptop's list as soon as the laptop
+//! reads the manifest.
 //!
-//! The decisions only grow, so two devices deciding at the same time never
-//! erase each other's. What they add up to: a person is in while their
-//! newest share handed over a key at least as new as their newest removal.
-//! A removal at version `v` leaves out every share made before it (all of
-//! them handed over keys older than `v`); a share made after it, on a
-//! device that read the key change, hands over `v` or newer and brings
-//! them back.
+//! The decisions only grow, each under a key of its own, so two devices
+//! deciding at the same time never erase each other's. What they add up
+//! to: a person is in while their newest share handed over a key at least
+//! as new as their newest removal. A removal at version `v` leaves out
+//! every share made before it (all of them handed over keys older than
+//! `v`); a share made after it, on a device that read the key change,
+//! hands over `v` or newer and brings them back. Their role is the one of
+//! the newest decision that names a role (a share or a role change), by
+//! `seq`: each decision carries one more than the highest `seq` the
+//! deciding device had read about them, so a share made after a role
+//! change carries its own role, and a role change made after a share
+//! replaces the share's. Two decisions with the same `seq` were made
+//! without either device seeing the other's; the narrower role wins.
 
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use qn_crypto::MemberEvent;
-use qn_sync_proto::{Fixed, Role};
+use qn_sync_proto::{ClientMsg, Fixed, Role};
+use serde::{Deserialize, Serialize};
 
-use super::{PENDING_SHARES, account_of, parse_share_code, role_name, role_of};
+use super::{PENDING_SHARES, account_of, parse_share_code, role_name, role_of, share_nonce};
+use crate::manifest::ManifestMember;
 use crate::{Result, Workspace};
+
+/// People left out of a key epoch made on another device of ours while
+/// the manifest still counted them in: `members_left_out:{note}` holds
+/// `{account hex: the key version they were left out of}`. The epoch's
+/// maker may have removed them (its removal still on its way here) or not
+/// known them; either way this device does not count them in again until a
+/// share hands them that key or a newer one.
+const LEFT_OUT: &str = "members_left_out:";
+/// The key versions of each of our notes whose epoch this device made and
+/// the server stored (`epoch_made:{note}`, a list).
+pub(super) const EPOCH_MADE: &str = "epoch_made:";
+/// People one of our own key epochs left out without our deciding it (a
+/// share made on another device that this one had not read yet): they get
+/// the note's newest key again, see [`Workspace::reshares_owed`].
+const RESHARES_OWED: &str = "reshares_owed";
+/// Role changes the server has not confirmed yet, sent again on every
+/// connection until it does.
+const PENDING_ROLES: &str = "pending_roles";
 
 /// What the owner's devices decided about one person on one of our notes,
 /// counting only decisions whose signature holds.
@@ -40,24 +68,107 @@ pub(crate) struct Decided {
     pub added: Option<u32>,
     /// The first key version their newest removal leaves them out of.
     pub removed: Option<u32>,
+    /// The highest `seq` of the decisions about them.
+    pub seq: u64,
 }
 
 impl Decided {
     /// In: a share at least as new as the newest removal.
     pub fn active(&self) -> bool {
-        match (self.added, self.removed) {
-            (Some(a), Some(r)) => a >= r,
-            (Some(_), None) => true,
-            (None, _) => false,
-        }
+        active(self.added, self.removed)
     }
+}
+
+fn active(added: Option<u32>, removed: Option<u32>) -> bool {
+    match (added, removed) {
+        (Some(a), Some(r)) => a >= r,
+        (Some(_), None) => true,
+        (None, _) => false,
+    }
+}
+
+/// A key to compare decisions that name a role by: the newest `seq` wins,
+/// and between two with the same `seq`, the narrower role.
+fn role_rank(seq: u64, role: Role) -> (u64, u8) {
+    (seq, u8::from(role == Role::Reader))
 }
 
 fn hex(account: &[u8; 16]) -> String {
     Fixed(*account).to_hex()
 }
 
+/// A random id that keeps each decision's manifest entry apart.
+fn entry_id() -> Result<String> {
+    Ok(Fixed::<8>(qn_crypto::random_bytes()?).to_hex())
+}
+
+/// One of our notes as [`Workspace::project_members`] reads it: this
+/// device's list (account to the key version they are listed from and
+/// their role), who is left out here (see [`LEFT_OUT`]) and the newest key
+/// version of an epoch this device made.
+type NoteState = (HashMap<[u8; 16], (u32, Role)>, HashMap<[u8; 16], u32>, u32);
+
+/// A role change on its way to the server.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(super) struct PendingRole {
+    pub doc: [u8; 16],
+    pub member: [u8; 16],
+    pub note_id: String,
+    pub role: Role,
+    pub nonce: u64,
+}
+
+/// Someone one of our own key epochs left out without our deciding it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(super) struct Reshare {
+    note_id: String,
+    member: [u8; 16],
+}
+
 impl Workspace {
+    /// The key versions of `note_id` whose epoch this device made and the
+    /// server stored.
+    pub(super) fn epochs_made(&self, note_id: &str) -> Result<Vec<u32>> {
+        Ok(self
+            .store
+            .meta(&format!("{EPOCH_MADE}{note_id}"))?
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default())
+    }
+
+    /// The newest of [`Workspace::epochs_made`] (0 for none).
+    fn epoch_made(&self, note_id: &str) -> Result<u32> {
+        Ok(self.epochs_made(note_id)?.into_iter().max().unwrap_or(0))
+    }
+
+    /// Notes that the server stored our epoch of `version` for `note_id`.
+    pub(super) fn raise_epoch_made(&self, note_id: &str, version: u32) -> Result<()> {
+        let mut made = self.epochs_made(note_id)?;
+        if !made.contains(&version) {
+            made.push(version);
+            made.sort_unstable();
+            self.store.set_meta(
+                &format!("{EPOCH_MADE}{note_id}"),
+                &serde_json::to_vec(&made)?,
+            )?;
+        }
+        Ok(())
+    }
+
+    /// The next `seq` for a decision about `account` on `note_id`.
+    fn next_seq(&self, note_id: &str, account: &[u8; 16]) -> u64 {
+        let who = hex(account);
+        self.manifest
+            .members()
+            .iter()
+            .filter(|m| m.note == note_id && m.account == who)
+            .filter_map(|m| self.decide(m))
+            .map(|(_, d)| d.seq)
+            .max()
+            .unwrap_or(0)
+            .saturating_add(1)
+    }
+
     /// Records in the manifest that `code` was given the key of `version`
     /// on `note_id` with `role`.
     pub(crate) fn record_member_added(
@@ -70,21 +181,18 @@ impl Workspace {
         let account = account_of(&parse_share_code(code)?).0;
         let role = role_name(role);
         let code = code.trim();
+        let seq = self.next_seq(note_id, &account);
         let added = MemberEvent::Added {
             version,
+            seq,
             role,
             code,
         };
         let sig = STANDARD.encode(self.identity.sign_member(note_id, &account, &added));
-        let role_sig = STANDARD.encode(self.identity.sign_member(
-            note_id,
-            &account,
-            &MemberEvent::Role { role },
-        ));
         let who = hex(&account);
+        let id = entry_id()?;
         self.write_manifest(|_, m| {
-            m.put_member_added(note_id, &who, code, version, role, &sig)?;
-            m.put_member_role(note_id, &who, role, &role_sig)
+            m.put_member_added(note_id, &who, code, version, seq, &id, role, &sig)
         })
     }
 
@@ -105,7 +213,8 @@ impl Workspace {
         self.write_manifest(|_, m| m.put_member_removed(note_id, &who, version, &sig))
     }
 
-    /// Records in the manifest what `account` may do on `note_id` now.
+    /// Records in the manifest what `account` may do on `note_id` now, as
+    /// the server applied it.
     pub(crate) fn record_member_role(
         &mut self,
         note_id: &str,
@@ -113,129 +222,233 @@ impl Workspace {
         role: Role,
     ) -> Result<()> {
         let role = role_name(role);
+        let seq = self.next_seq(note_id, account);
         let sig = STANDARD.encode(self.identity.sign_member(
             note_id,
             account,
-            &MemberEvent::Role { role },
+            &MemberEvent::Role { seq, role },
         ));
         let who = hex(account);
-        self.write_manifest(|_, m| m.put_member_role(note_id, &who, role, &sig))
+        let id = entry_id()?;
+        self.write_manifest(|_, m| m.put_member_role(note_id, &who, seq, &id, role, &sig))
     }
 
-    /// What the manifest says about each person on our notes, keyed by
-    /// `(note, account)`. A decision whose signature is not the owner's
-    /// (ours: the manifest is our own) does not count, nor an entry whose
-    /// share code names another account than the one it is filed under.
-    pub(crate) fn decided_members(&self) -> HashMap<(String, [u8; 16]), Decided> {
+    /// What one manifest entry decides, counting only what the owner
+    /// signed (ours: the manifest is our own). `None` for an entry filed
+    /// under no account, or whose share code names another account.
+    fn decide(&self, m: &ManifestMember) -> Option<([u8; 16], Decided)> {
         let me = self.identity.public();
-        let mut out = HashMap::new();
-        for m in self.manifest.members() {
-            let Some(account) = Fixed::<16>::from_hex(&m.account).map(|f| f.0) else {
-                continue;
-            };
-            // A removal needs no share code: a device can take off someone
-            // whose share no device recorded (listed before the shared
-            // list, and removed before this device handed its list over).
-            // A code that names another account spoils the whole entry.
-            let code = m.code.as_deref();
-            if code.is_some_and(|c| !parse_share_code(c).is_ok_and(|p| account_of(&p).0 == account))
-            {
-                continue;
-            }
-            let signed = |event: &MemberEvent<'_>, sig: &str| {
-                STANDARD
-                    .decode(sig)
-                    .is_ok_and(|sig| me.verify_member(&m.note, &account, event, &sig).is_ok())
-            };
-            let added = code.and_then(|code| {
+        let account = Fixed::<16>::from_hex(&m.account).map(|f| f.0)?;
+        // A removal needs no share code: a device can take off someone
+        // whose share no device recorded (listed before the shared list,
+        // and removed before this device handed its list over). A code
+        // that names another account spoils the whole entry.
+        let code = m.code.as_deref();
+        if code.is_some_and(|c| !parse_share_code(c).is_ok_and(|p| account_of(&p).0 == account)) {
+            return None;
+        }
+        let signed = |event: &MemberEvent<'_>, sig: &str| {
+            STANDARD
+                .decode(sig)
+                .is_ok_and(|sig| me.verify_member(&m.note, &account, event, &sig).is_ok())
+        };
+        let shares: Vec<(u32, u64, Role)> = code
+            .map(|code| {
                 m.added
                     .iter()
-                    .filter(|(version, role, sig)| {
+                    .filter(|(version, seq, role, sig)| {
                         signed(
                             &MemberEvent::Added {
                                 version: *version,
+                                seq: *seq,
                                 role,
                                 code,
                             },
                             sig,
                         )
                     })
-                    .max_by_key(|(version, _, _)| *version)
-            });
-            let removed = m
-                .removed
-                .iter()
-                .filter(|(version, sig)| signed(&MemberEvent::Removed { version: *version }, sig))
-                .map(|(version, _)| *version)
-                .max();
-            let role = m
-                .role
-                .as_ref()
-                .filter(|(role, sig)| signed(&MemberEvent::Role { role }, sig))
-                .map(|(role, _)| role.as_str())
-                .or(added.map(|(_, role, _)| role.as_str()))
-                .map_or(Role::Editor, role_of);
-            out.insert(
-                (m.note.clone(), account),
-                Decided {
-                    code: code.unwrap_or_default().to_owned(),
-                    role,
-                    added: added.map(|(version, _, _)| *version),
-                    removed,
-                },
-            );
+                    .map(|(version, seq, role, _)| (*version, *seq, role_of(role)))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let roles: Vec<(u64, Role)> = m
+            .roles
+            .iter()
+            .filter(|(seq, role, sig)| signed(&MemberEvent::Role { seq: *seq, role }, sig))
+            .map(|(seq, role, _)| (*seq, role_of(role)))
+            .collect();
+        let removed = m
+            .removed
+            .iter()
+            .filter(|(version, sig)| signed(&MemberEvent::Removed { version: *version }, sig))
+            .map(|(version, _)| *version)
+            .max();
+        // The newest share by key version; the role of the newest decision
+        // that names one (that share, or a role change after it).
+        let newest = shares
+            .iter()
+            .max_by_key(|(v, seq, role)| (*v, role_rank(*seq, *role)));
+        let role = newest
+            .map(|(_, seq, role)| (*seq, *role))
+            .into_iter()
+            .chain(roles.iter().copied())
+            .max_by_key(|(seq, role)| role_rank(*seq, *role))
+            .map_or(Role::Editor, |(_, role)| role);
+        let seq = shares
+            .iter()
+            .map(|(_, seq, _)| *seq)
+            .chain(roles.iter().map(|(seq, _)| *seq))
+            .max()
+            .unwrap_or(0);
+        Some((
+            account,
+            Decided {
+                code: code.unwrap_or_default().to_owned(),
+                role,
+                added: newest.map(|(v, _, _)| *v),
+                removed,
+                seq,
+            },
+        ))
+    }
+
+    /// What the manifest says about each person on our notes, keyed by
+    /// `(note, account)` (see [`Workspace::decide`]).
+    pub(crate) fn decided_members(&self) -> HashMap<(String, [u8; 16]), Decided> {
+        self.manifest
+            .members()
+            .iter()
+            .filter_map(|m| self.decide(m).map(|(a, d)| ((m.note.clone(), a), d)))
+            .collect()
+    }
+
+    /// People left out of key epochs made on our other devices, for one of
+    /// our notes (see [`LEFT_OUT`]).
+    pub(super) fn left_out(&self, note_id: &str) -> Result<HashMap<[u8; 16], u32>> {
+        let Some(bytes) = self.store.meta(&format!("{LEFT_OUT}{note_id}"))? else {
+            return Ok(HashMap::new());
+        };
+        let map: HashMap<String, u32> = serde_json::from_slice(&bytes)?;
+        Ok(map
+            .into_iter()
+            .filter_map(|(k, v)| Fixed::<16>::from_hex(&k).map(|f| (f.0, v)))
+            .collect())
+    }
+
+    /// The `members_left_out` entry of `note_id` with each `(account,
+    /// version)` left out of that key version (never lowering an entry),
+    /// to write in the caller's transaction.
+    pub(super) fn left_out_with(
+        &self,
+        note_id: &str,
+        people: &[([u8; 16], u32)],
+    ) -> Result<(String, Vec<u8>)> {
+        let mut map: HashMap<String, u32> = self
+            .left_out(note_id)?
+            .into_iter()
+            .map(|(a, v)| (hex(&a), v))
+            .collect();
+        for (account, version) in people {
+            let v = map.entry(hex(account)).or_insert(*version);
+            *v = (*v).max(*version);
         }
-        out
+        Ok((format!("{LEFT_OUT}{note_id}"), serde_json::to_vec(&map)?))
+    }
+
+    /// This device's list of one of our notes: account to (key version
+    /// they are listed from, role).
+    fn roster(&self, note_id: &str) -> Result<HashMap<[u8; 16], (u32, Role)>> {
+        let roles: HashMap<[u8; 16], Role> = self
+            .store
+            .members_with_roles(note_id)?
+            .into_iter()
+            .map(|(a, _, r)| (a, role_of(&r)))
+            .collect();
+        Ok(self
+            .store
+            .members_since(note_id)?
+            .into_iter()
+            .map(|(a, _, since)| (a, (since, roles.get(&a).copied().unwrap_or(Role::Editor))))
+            .collect())
     }
 
     /// Makes this device's member lists agree with the decisions in the
     /// manifest. Someone in by the manifest and missing here is added,
-    /// counting from the key their newest share handed over; someone a
-    /// removal leaves out, listed here from before it, is taken off, with
-    /// any share to them still on its way under an older key. Someone with
-    /// a share of this device still waiting for the server keeps the role
-    /// that share gives. Returns whether a list changed.
+    /// counting from the key their newest share handed over; someone listed
+    /// here gets the role decided for them, and is listed from that key if
+    /// it is newer; someone a removal leaves out, listed here from before
+    /// it, is taken off, with any share to them still on its way under an
+    /// older key. A share or role change of this device still waiting for
+    /// the server keeps the role it gives. Someone added here whom one of
+    /// our own key epochs left out (shared on another device before this
+    /// one read it) is owed that note's newest key. Returns whether a list
+    /// changed.
     pub(crate) fn project_members(&mut self) -> Result<bool> {
         let decided = self.decided_members();
         if decided.is_empty() {
             return Ok(false);
         }
         let mut shares = self.pending_shares()?;
+        let pending_roles = self.pending_roles()?;
         let before = shares.len();
         let mut adds = Vec::new();
         let mut roles = Vec::new();
+        let mut raises = Vec::new();
         let mut removes = Vec::new();
+        let mut owed = Vec::new();
+        // Each note's list, read once: `None` for a note not ours or not here.
+        let mut notes: HashMap<String, Option<NoteState>> = HashMap::new();
         for ((note_id, account), d) in &decided {
-            // Only our own notes that are here.
-            if self.store.note(note_id).is_err() || self.store.note_owner(note_id)?.is_some() {
+            let note = match notes.entry(note_id.clone()) {
+                Entry::Occupied(e) => e.into_mut(),
+                Entry::Vacant(e) => {
+                    let ours = self.store.note(note_id).is_ok()
+                        && self.store.note_owner(note_id)?.is_none();
+                    let state = if ours {
+                        Some((
+                            self.roster(note_id)?,
+                            self.left_out(note_id)?,
+                            self.epoch_made(note_id)?,
+                        ))
+                    } else {
+                        None
+                    };
+                    e.insert(state)
+                }
+            };
+            let Some((roster, left_out, made)) = note else {
                 continue;
-            }
-            let local = self
-                .store
-                .members_since(note_id)?
-                .into_iter()
-                .find(|(a, _, _)| a == account);
+            };
+            let removed = d.removed.max(left_out.get(account).copied());
+            let local = roster.get(account).copied();
             let waiting = shares
                 .iter()
-                .any(|p| p.note_id == *note_id && p.member == *account && !p.granted);
-            if d.active() {
+                .any(|p| p.note_id == *note_id && p.member == *account && !p.granted)
+                || pending_roles
+                    .iter()
+                    .any(|p| p.note_id == *note_id && p.member == *account);
+            if active(d.added, removed) {
                 let added = d.added.expect("an active member has a share");
                 match local {
-                    None => adds.push((note_id.clone(), *account, d.code.clone(), d.role, added)),
-                    Some(_) if !waiting => {
-                        let role = self
-                            .store
-                            .members_with_roles(note_id)?
-                            .into_iter()
-                            .find(|(a, _, _)| a == account)
-                            .map(|(_, _, r)| role_of(&r));
-                        if role != Some(d.role) {
-                            roles.push((note_id.clone(), *account, d.code.clone(), d.role));
+                    None => {
+                        adds.push((note_id.clone(), *account, d.code.clone(), d.role, added));
+                        if added < *made {
+                            owed.push(Reshare {
+                                note_id: note_id.clone(),
+                                member: *account,
+                            });
                         }
                     }
-                    Some(_) => {}
+                    Some((since, role)) => {
+                        if !waiting && role != d.role {
+                            roles.push((note_id.clone(), *account, d.code.clone(), d.role));
+                        }
+                        if added > since {
+                            raises.push((note_id.clone(), *account, added));
+                        }
+                    }
                 }
-            } else if let (Some(removed), Some((_, _, since))) = (d.removed, local)
+            } else if let (Some(removed), Some((since, _))) = (removed, local)
                 && since < removed
             {
                 removes.push((note_id.clone(), *account));
@@ -244,19 +457,33 @@ impl Workspace {
                 });
             }
         }
-        if adds.is_empty() && roles.is_empty() && removes.is_empty() {
+        if adds.is_empty() && roles.is_empty() && raises.is_empty() && removes.is_empty() {
             return Ok(false);
         }
         let shares_changed = shares.len() != before;
         let shares = (!shares.is_empty())
             .then(|| serde_json::to_vec(&shares))
             .transpose()?;
+        let owed = if owed.is_empty() {
+            None
+        } else {
+            let mut all = self.reshares()?;
+            for r in owed {
+                if !all.contains(&r) {
+                    all.push(r);
+                }
+            }
+            Some(serde_json::to_vec(&all)?)
+        };
         self.store.transaction(|st| {
             for (note_id, account, code, role, since) in &adds {
                 st.add_member_since(note_id, account, code, role_name(*role), *since)?;
             }
             for (note_id, account, code, role) in &roles {
                 st.add_member_with_role(note_id, account, code, role_name(*role))?;
+            }
+            for (note_id, account, since) in &raises {
+                st.raise_member_since(note_id, account, *since)?;
             }
             for (note_id, account) in &removes {
                 st.remove_member(note_id, account)?;
@@ -267,21 +494,167 @@ impl Workspace {
                     None => st.delete_meta(PENDING_SHARES)?,
                 }
             }
+            if let Some(bytes) = &owed {
+                st.set_meta(RESHARES_OWED, bytes)?;
+            }
             Ok(())
         })?;
         Ok(true)
     }
 
+    pub(super) fn reshares(&self) -> Result<Vec<Reshare>> {
+        match self.store.meta(RESHARES_OWED)? {
+            Some(bytes) => Ok(serde_json::from_slice(&bytes)?),
+            None => Ok(Vec::new()),
+        }
+    }
+
+    /// Hands the note's newest key to the people one of our own key epochs
+    /// left out without our deciding it (see [`Workspace::project_members`]),
+    /// as a share with the role decided for them. One that cannot go yet
+    /// (a removal or key change of the note still on its way, the newest
+    /// key's epoch not read here) waits for a later poll; one no longer
+    /// listed here, or no longer counted in, is dropped.
+    pub(super) fn reshares_owed(&mut self, s: &super::SyncSession) -> Result<Vec<ClientMsg>> {
+        let owed = self.reshares()?;
+        if owed.is_empty() {
+            return Ok(vec![]);
+        }
+        let decided = self.decided_members();
+        let mut left = Vec::new();
+        let mut out = Vec::new();
+        for r in owed {
+            let Some(d) = decided.get(&(r.note_id.clone(), r.member)) else {
+                continue;
+            };
+            let listed = self
+                .store
+                .members(&r.note_id)?
+                .into_iter()
+                .any(|(a, _)| a == r.member);
+            let removed = d
+                .removed
+                .max(self.left_out(&r.note_id)?.get(&r.member).copied());
+            if !listed || !active(d.added, removed) || d.code.is_empty() {
+                continue;
+            }
+            match self.share_note(s, &r.note_id, &d.code, d.role) {
+                Ok(msgs) => out.extend(msgs),
+                // Not yet: a removal or key change of the note on its way.
+                Err(crate::CoreError::Invalid(_)) => left.push(r),
+                // The note is gone.
+                Err(crate::CoreError::NotFound(_)) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        if left.is_empty() {
+            self.store.delete_meta(RESHARES_OWED)?;
+        } else {
+            self.store
+                .set_meta(RESHARES_OWED, &serde_json::to_vec(&left)?)?;
+        }
+        Ok(out)
+    }
+
+    pub(super) fn pending_roles(&self) -> Result<Vec<PendingRole>> {
+        match self.store.meta(PENDING_ROLES)? {
+            Some(bytes) => Ok(serde_json::from_slice(&bytes)?),
+            None => Ok(Vec::new()),
+        }
+    }
+
+    fn put_pending_roles(&self, pending: &[PendingRole]) -> Result<()> {
+        if pending.is_empty() {
+            self.store.delete_meta(PENDING_ROLES)
+        } else {
+            self.store
+                .set_meta(PENDING_ROLES, &serde_json::to_vec(pending)?)
+        }
+        .map_err(Into::into)
+    }
+
+    /// Queues a role change for the server, replacing any earlier one to
+    /// the same person on the same note, and returns its grant.
+    pub(super) fn queue_role(
+        &mut self,
+        doc: [u8; 16],
+        note_id: &str,
+        member: [u8; 16],
+        role: Role,
+    ) -> Result<ClientMsg> {
+        let mut pending = self.pending_roles()?;
+        pending.retain(|p| !(p.doc == doc && p.member == member));
+        let p = PendingRole {
+            doc,
+            member,
+            note_id: note_id.to_owned(),
+            role,
+            nonce: share_nonce()?,
+        };
+        let msg = role_msg(&p);
+        pending.push(p);
+        self.put_pending_roles(&pending)?;
+        Ok(msg)
+    }
+
+    /// The role changes the server has not confirmed, to send again. One
+    /// to someone no longer listed here, or with a share to them on its way
+    /// (which carries its own role), is dropped.
+    pub(super) fn roles_owed(&self) -> Result<Vec<ClientMsg>> {
+        let pending = self.pending_roles()?;
+        if pending.is_empty() {
+            return Ok(vec![]);
+        }
+        let shares = self.pending_shares()?;
+        let mut kept = Vec::new();
+        for p in pending {
+            let listed = self
+                .store
+                .members(&p.note_id)?
+                .into_iter()
+                .any(|(a, _)| a == p.member);
+            let shared = shares
+                .iter()
+                .any(|s| s.doc == p.doc && s.member == p.member);
+            if listed && !shared {
+                kept.push(p);
+            }
+        }
+        self.put_pending_roles(&kept)?;
+        Ok(kept.iter().map(role_msg).collect())
+    }
+
+    /// The server applied the role change `nonce`: the account's other
+    /// devices learn of it through the manifest, and it stops being sent.
+    /// The manifest goes first, so a failure leaves the change queued and
+    /// its next confirmation records it. Returns whether `nonce` was one.
+    pub(super) fn role_applied(&mut self, nonce: u64) -> Result<bool> {
+        let mut pending = self.pending_roles()?;
+        let Some(i) = pending.iter().position(|p| p.nonce == nonce) else {
+            return Ok(false);
+        };
+        let p = pending[i].clone();
+        self.record_member_role(&p.note_id, &p.member, p.role)?;
+        pending.remove(i);
+        self.put_pending_roles(&pending)?;
+        Ok(true)
+    }
+
     /// Once per vault: the people this device lists on our notes go into
     /// the manifest, so a vault from before the shared list hands its
-    /// members to the other devices. A share still waiting for the server
-    /// is left for its grant to record.
+    /// members to the other devices. Someone the manifest already decides
+    /// about is left as the manifest has them (a role change recorded there
+    /// is newer than this device's list). A share still waiting for the
+    /// server is left for its grant to record; for someone who was a member
+    /// before it, what the server last confirmed (their earlier role) goes
+    /// in, not what the share asks for.
     pub(crate) fn backfill_members(&mut self) -> Result<()> {
         const DONE: &str = "members_backfilled";
         if self.store.meta(DONE)?.is_some() {
             return Ok(());
         }
         let shares = self.pending_shares()?;
+        let decided = self.decided_members();
         for note_id in self.store.all_note_ids()? {
             if self.store.note_owner(&note_id)?.is_some() {
                 continue;
@@ -293,17 +666,35 @@ impl Workspace {
                 .map(|(a, _, v)| (a, v))
                 .collect();
             for (account, code, role) in self.store.members_with_roles(&note_id)? {
-                if shares.iter().any(|p| {
-                    p.note_id == note_id && p.member == account && !p.granted && !p.was_member
-                }) {
+                if decided.contains_key(&(note_id.clone(), account)) {
                     continue;
                 }
+                let waiting = shares
+                    .iter()
+                    .find(|p| p.note_id == note_id && p.member == account && !p.granted);
+                let role = match waiting {
+                    None => role_of(&role),
+                    Some(p) => match (p.was_member, p.prev_role) {
+                        (true, Some(prev)) => prev,
+                        _ => continue,
+                    },
+                };
                 let version = since.get(&account).copied().unwrap_or(0).max(1);
-                self.record_member_added(&note_id, &code, version, role_of(&role))?;
+                self.record_member_added(&note_id, &code, version, role)?;
             }
         }
         self.store.set_meta(DONE, b"1")?;
         Ok(())
+    }
+}
+
+fn role_msg(p: &PendingRole) -> ClientMsg {
+    ClientMsg::Grant {
+        doc: Fixed(p.doc),
+        member: Fixed(p.member),
+        role: p.role,
+        key_version: None,
+        nonce: p.nonce,
     }
 }
 
@@ -473,6 +864,7 @@ mod tests {
         let mallory = workspace(&mallory_dir);
         let added = MemberEvent::Added {
             version: 1,
+            seq: 1,
             role: "editor",
             code: &bia_code,
         };
@@ -484,6 +876,7 @@ mod tests {
             &bia_acc,
             &MemberEvent::Added {
                 version: 2,
+                seq: 1,
                 role: "editor",
                 code: &bia_code,
             },
@@ -492,9 +885,18 @@ mod tests {
         let misfiled = STANDARD.encode(w.identity.sign_member(&note, &carol_acc, &added));
         let (bia_hex, carol_hex) = (hex(&bia_acc), hex(&carol_acc));
         w.write_manifest(|_, m| {
-            m.put_member_added(&note, &bia_hex, &bia_code, 1, "editor", &forged)?;
-            m.put_member_added(&note, &bia_hex, &bia_code, 3, "editor", &other_version)?;
-            m.put_member_added(&note, &carol_hex, &bia_code, 1, "editor", &misfiled)
+            m.put_member_added(&note, &bia_hex, &bia_code, 1, 1, "f", "editor", &forged)?;
+            m.put_member_added(
+                &note,
+                &bia_hex,
+                &bia_code,
+                3,
+                1,
+                "o",
+                "editor",
+                &other_version,
+            )?;
+            m.put_member_added(&note, &carol_hex, &bia_code, 1, 1, "m", "editor", &misfiled)
         })
         .unwrap();
         let decided = w.decided_members();
@@ -555,5 +957,293 @@ mod tests {
             .unwrap();
         w.backfill_members().unwrap();
         assert!(!w.decided_members().contains_key(&(note, carol_acc)));
+    }
+
+    /// One device's decision, signed by the owner, as another device of
+    /// the account would write it at the same time (same `seq`).
+    fn put_role(w: &mut Workspace, note: &str, account: &[u8; 16], seq: u64, role: &str, id: &str) {
+        let sig = STANDARD.encode(w.identity.sign_member(
+            note,
+            account,
+            &MemberEvent::Role { seq, role },
+        ));
+        let who = hex(account);
+        w.write_manifest(|_, m| m.put_member_role(note, &who, seq, id, role, &sig))
+            .unwrap();
+    }
+
+    /// Someone taken off after a role change and shared again as a reader
+    /// is a reader: the newest decision's role wins, not the older role
+    /// change's.
+    #[test]
+    fn a_later_share_replaces_an_earlier_role_change() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = workspace(&d);
+        let note = w.create_note(None, NoteKind::Doc).unwrap().id;
+        let (_b, bia) = person();
+        let code = super::super::share_code(&bia);
+        let account = account_of(&bia).0;
+        w.record_member_added(&note, &code, 1, Role::Reader)
+            .unwrap();
+        w.record_member_role(&note, &account, Role::Editor).unwrap();
+        assert_eq!(
+            w.decided_members()[&(note.clone(), account)].role,
+            Role::Editor
+        );
+        w.record_member_removed(&note, &account, 2).unwrap();
+        w.record_member_added(&note, &code, 2, Role::Reader)
+            .unwrap();
+        let got = &w.decided_members()[&(note.clone(), account)];
+        assert!(got.active());
+        assert_eq!(got.role, Role::Reader);
+        assert!(w.project_members().unwrap());
+        assert_eq!(role_here(&w, &note, &account), Some(Role::Reader));
+        // A role change after that share replaces its role in turn.
+        w.record_member_role(&note, &account, Role::Editor).unwrap();
+        assert_eq!(w.decided_members()[&(note, account)].role, Role::Editor);
+    }
+
+    /// Two devices deciding at once both keep their decision in the
+    /// manifest, and every device reads the same role out of them: the
+    /// narrower one.
+    #[test]
+    fn decisions_made_at_once_are_all_kept() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = workspace(&d);
+        let note = w.create_note(None, NoteKind::Doc).unwrap().id;
+        let (_b, bia) = person();
+        let code = super::super::share_code(&bia);
+        let account = account_of(&bia).0;
+        w.record_member_added(&note, &code, 1, Role::Editor)
+            .unwrap();
+        // Both devices read seq 1 and decide seq 2, one way each.
+        put_role(&mut w, &note, &account, 2, "editor", "laptop");
+        put_role(&mut w, &note, &account, 2, "reader", "desk");
+        let entry = w
+            .manifest
+            .members()
+            .into_iter()
+            .find(|m| m.note == note && m.account == hex(&account))
+            .unwrap();
+        assert_eq!(entry.roles.len(), 2, "{entry:?}");
+        assert_eq!(
+            w.decided_members()[&(note.clone(), account)].role,
+            Role::Reader
+        );
+        // Two shares under the same key, with different roles, are both
+        // kept too.
+        let (_c, carol) = person();
+        let carol_code = super::super::share_code(&carol);
+        let carol_acc = account_of(&carol).0;
+        w.record_member_added(&note, &carol_code, 1, Role::Editor)
+            .unwrap();
+        let sig = STANDARD.encode(w.identity.sign_member(
+            &note,
+            &carol_acc,
+            &MemberEvent::Added {
+                version: 1,
+                seq: 1,
+                role: "reader",
+                code: &carol_code,
+            },
+        ));
+        let who = hex(&carol_acc);
+        w.write_manifest(|_, m| {
+            m.put_member_added(&note, &who, &carol_code, 1, 1, "desk", "reader", &sig)
+        })
+        .unwrap();
+        let entry = w
+            .manifest
+            .members()
+            .into_iter()
+            .find(|m| m.note == note && m.account == who)
+            .unwrap();
+        assert_eq!(entry.added.len(), 2, "{entry:?}");
+        assert_eq!(w.decided_members()[&(note, carol_acc)].role, Role::Reader);
+    }
+
+    /// A share under a newer key to someone already listed moves the key
+    /// they are listed from forward, so a later removal between the two
+    /// keys does not take them off.
+    #[test]
+    fn a_newer_share_moves_the_listed_key_forward() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = workspace(&d);
+        let note = w.create_note(None, NoteKind::Doc).unwrap().id;
+        let (_b, bia) = person();
+        let code = super::super::share_code(&bia);
+        let account = account_of(&bia).0;
+        w.store
+            .add_member_since(&note, &account, &code, "editor", 1)
+            .unwrap();
+        w.record_member_added(&note, &code, 3, Role::Editor)
+            .unwrap();
+        assert!(w.project_members().unwrap());
+        assert_eq!(listed(&w, &note), vec![(account, 3)]);
+    }
+
+    /// A role change waits for the server before the manifest records it,
+    /// goes again on every connection until then, and the list here keeps
+    /// the role it asks for meanwhile.
+    #[test]
+    fn a_role_change_is_recorded_only_once_the_server_applies_it() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = workspace(&d);
+        let note = w.create_note(None, NoteKind::Doc).unwrap().id;
+        let (_b, bia) = person();
+        let code = super::super::share_code(&bia);
+        let account = account_of(&bia).0;
+        w.store
+            .add_member_since(&note, &account, &code, "editor", 1)
+            .unwrap();
+        w.record_member_added(&note, &code, 1, Role::Editor)
+            .unwrap();
+        let doc = w.note_doc(&note).unwrap().0.0;
+        w.store
+            .add_member_with_role(&note, &account, &code, "reader")
+            .unwrap();
+        let ClientMsg::Grant { nonce, .. } =
+            w.queue_role(doc, &note, account, Role::Reader).unwrap()
+        else {
+            panic!("a role change is a grant");
+        };
+        assert_eq!(
+            w.decided_members()[&(note.clone(), account)].role,
+            Role::Editor
+        );
+        // Still waiting: reading the manifest leaves the role asked for.
+        assert!(!w.project_members().unwrap());
+        assert_eq!(role_here(&w, &note, &account), Some(Role::Reader));
+        // A new connection sends it again.
+        assert!(matches!(
+            w.roles_owed().unwrap().as_slice(),
+            [ClientMsg::Grant { nonce: n, key_version: None, .. }] if *n == nonce
+        ));
+        // Applied: recorded, and no longer sent.
+        assert!(w.role_applied(nonce).unwrap());
+        assert_eq!(
+            w.decided_members()[&(note.clone(), account)].role,
+            Role::Reader
+        );
+        assert!(w.roles_owed().unwrap().is_empty());
+        assert!(!w.role_applied(nonce).unwrap());
+    }
+
+    /// Someone left out of another device's key epoch stays out here, even
+    /// though the manifest still counts them in, until a share hands them
+    /// that key or a newer one. The manifest itself records no removal.
+    #[test]
+    fn someone_left_out_of_an_epoch_stays_out_until_shared_again() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = workspace(&d);
+        let note = w.create_note(None, NoteKind::Doc).unwrap().id;
+        let (_b, bia) = person();
+        let code = super::super::share_code(&bia);
+        let account = account_of(&bia).0;
+        w.record_member_added(&note, &code, 1, Role::Editor)
+            .unwrap();
+        let (k, v) = w.left_out_with(&note, &[(account, 2)]).unwrap();
+        w.store.set_meta(&k, &v).unwrap();
+        assert!(!w.project_members().unwrap());
+        assert!(listed(&w, &note).is_empty());
+        assert!(
+            w.decided_members()[&(note.clone(), account)]
+                .removed
+                .is_none()
+        );
+        // Never lowered.
+        let (k, v) = w.left_out_with(&note, &[(account, 1)]).unwrap();
+        w.store.set_meta(&k, &v).unwrap();
+        assert_eq!(w.left_out(&note).unwrap()[&account], 2);
+        w.record_member_added(&note, &code, 2, Role::Editor)
+            .unwrap();
+        assert!(w.project_members().unwrap());
+        assert_eq!(listed(&w, &note), vec![(account, 2)]);
+    }
+
+    /// Someone shared on another device under a key older than one this
+    /// device's own epoch made, and read here only after it, is owed this
+    /// device's newest key: that epoch could not include them.
+    #[test]
+    fn a_share_our_own_epoch_missed_is_owed_the_newest_key() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = workspace(&d);
+        let note = w.create_note(None, NoteKind::Doc).unwrap().id;
+        let (_b, bia) = person();
+        let code = super::super::share_code(&bia);
+        let account = account_of(&bia).0;
+        w.raise_epoch_made(&note, 3).unwrap();
+        w.raise_epoch_made(&note, 3).unwrap();
+        assert_eq!(w.epochs_made(&note).unwrap(), vec![3]);
+        w.record_member_added(&note, &code, 2, Role::Reader)
+            .unwrap();
+        assert!(w.project_members().unwrap());
+        assert_eq!(listed(&w, &note), vec![(account, 2)]);
+        assert_eq!(
+            w.reshares().unwrap(),
+            vec![Reshare {
+                note_id: note.clone(),
+                member: account
+            }]
+        );
+        // One shared under that key, or newer, is not owed anything.
+        let (_c, carol) = person();
+        w.record_member_added(&note, &super::super::share_code(&carol), 3, Role::Editor)
+            .unwrap();
+        assert!(w.project_members().unwrap());
+        assert_eq!(w.reshares().unwrap().len(), 1);
+    }
+
+    /// The first run on an older vault leaves alone someone the manifest
+    /// already decides about (a role change made on another device is
+    /// newer than this device's list), and for a share still on its way to
+    /// someone already a member it records what the server last held, not
+    /// what the share asks for.
+    #[test]
+    fn the_first_run_keeps_signed_decisions_and_skips_shares_on_their_way() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = workspace(&d);
+        let note = w.create_note(None, NoteKind::Doc).unwrap().id;
+        let (_b, bia) = person();
+        let code = super::super::share_code(&bia);
+        let account = account_of(&bia).0;
+        w.store
+            .add_member_since(&note, &account, &code, "editor", 1)
+            .unwrap();
+        put_role(&mut w, &note, &account, 1, "reader", "desk");
+        // Carol: a member as editor, with a share as reader on its way.
+        let (_c, carol) = person();
+        let carol_code = super::super::share_code(&carol);
+        let carol_acc = account_of(&carol).0;
+        w.store
+            .add_member_since(&note, &carol_acc, &carol_code, "reader", 1)
+            .unwrap();
+        let doc = w.note_doc(&note).unwrap().0.0;
+        let share = super::super::PendingShare {
+            doc,
+            member: carol_acc,
+            note_id: note.clone(),
+            role: Role::Reader,
+            key_version: 1,
+            payload: vec![],
+            was_member: true,
+            granted: false,
+            nonce: 7,
+            prev_role: Some(Role::Editor),
+            code: carol_code.clone(),
+            reseal_for: None,
+            superseded: vec![],
+            recorded: None,
+        };
+        w.put_pending_shares(&[share]).unwrap();
+        w.backfill_members().unwrap();
+        let decided = w.decided_members();
+        let b = &decided[&(note.clone(), account)];
+        assert!(
+            b.added.is_none(),
+            "bia keeps the manifest's decision: {b:?}"
+        );
+        let c = &decided[&(note.clone(), carol_acc)];
+        assert_eq!((c.added, c.role), (Some(1), Role::Editor));
     }
 }

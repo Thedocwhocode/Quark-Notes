@@ -14,23 +14,30 @@ use crate::{CryptoError, Identity, PublicIdentity, aad};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MemberEvent<'a> {
     /// They were given the note's key of `version`, with `role`. `code` is
-    /// their share code, which names their public identity.
+    /// their share code, which names their public identity. `seq` orders
+    /// it against the other decisions about them (see `Role`).
     Added {
         version: u32,
+        seq: u64,
         role: &'a str,
         code: &'a str,
     },
     /// They were left out of the key of `version` and every later one,
     /// until a share hands them a key of that version or newer.
     Removed { version: u32 },
-    /// What they may do now, with no new key.
-    Role { role: &'a str },
+    /// What they may do now, with no new key. `seq` is one more than the
+    /// highest `seq` of the decisions about them the deciding device had
+    /// read, so the role of the newest decision wins: a share made after a
+    /// role change carries its own role, and a role change made after a
+    /// share replaces the share's.
+    Role { seq: u64, role: &'a str },
 }
 
 fn message(note_id: &str, account: &[u8; 16], event: &MemberEvent<'_>) -> Vec<u8> {
     match event {
         MemberEvent::Added {
             version,
+            seq,
             role,
             code,
         } => aad(
@@ -39,6 +46,7 @@ fn message(note_id: &str, account: &[u8; 16], event: &MemberEvent<'_>) -> Vec<u8
                 note_id.as_bytes(),
                 account,
                 &version.to_be_bytes(),
+                &seq.to_be_bytes(),
                 role.as_bytes(),
                 code.as_bytes(),
             ],
@@ -47,9 +55,14 @@ fn message(note_id: &str, account: &[u8; 16], event: &MemberEvent<'_>) -> Vec<u8
             "member/removed",
             &[note_id.as_bytes(), account, &version.to_be_bytes()],
         ),
-        MemberEvent::Role { role } => aad(
+        MemberEvent::Role { seq, role } => aad(
             "member/role",
-            &[note_id.as_bytes(), account, role.as_bytes()],
+            &[
+                note_id.as_bytes(),
+                account,
+                &seq.to_be_bytes(),
+                role.as_bytes(),
+            ],
         ),
     }
 }
@@ -95,6 +108,7 @@ mod tests {
         let bia = [7u8; 16];
         let added = MemberEvent::Added {
             version: 3,
+            seq: 5,
             role: "editor",
             code: "qn1:abc",
         };
@@ -108,6 +122,7 @@ mod tests {
                 bia,
                 MemberEvent::Added {
                     version: 4,
+                    seq: 5,
                     role: "editor",
                     code: "qn1:abc",
                 },
@@ -117,6 +132,7 @@ mod tests {
                 bia,
                 MemberEvent::Added {
                     version: 3,
+                    seq: 5,
                     role: "reader",
                     code: "qn1:abc",
                 },
@@ -126,14 +142,32 @@ mod tests {
                 bia,
                 MemberEvent::Added {
                     version: 3,
+                    seq: 5,
                     role: "editor",
                     code: "qn1:xyz",
+                },
+            ),
+            (
+                note,
+                bia,
+                MemberEvent::Added {
+                    version: 3,
+                    seq: 6,
+                    role: "editor",
+                    code: "qn1:abc",
                 },
             ),
             ("note-2", bia, added),
             (note, [8u8; 16], added),
             (note, bia, MemberEvent::Removed { version: 3 }),
-            (note, bia, MemberEvent::Role { role: "editor" }),
+            (
+                note,
+                bia,
+                MemberEvent::Role {
+                    seq: 5,
+                    role: "editor",
+                },
+            ),
         ];
         for (n, a, e) in changed {
             assert!(public.verify_member(n, &a, &e, &sig).is_err(), "{e:?}");
