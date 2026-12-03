@@ -408,10 +408,17 @@ impl Workspace {
     /// unlock raises it.
     fn remember_generation(&self, written: Written) {
         if written == Written::Durable {
-            // Same outcome as `Written::Unconfirmed` if the save fails.
-            let _ = self
+            // Same outcome as `Written::Unconfirmed` if the save fails, but
+            // said in the log, so a database that keeps failing is noticed.
+            if let Err(e) = self
                 .store
-                .set_meta("seen_generation", &self.header.generation.to_be_bytes());
+                .set_meta("seen_generation", &self.header.generation.to_be_bytes())
+            {
+                eprintln!(
+                    "Quark Notes: could not save the oldest vault header to accept ({e}); \
+                     the next unlock will save it"
+                );
+            }
         }
     }
 
