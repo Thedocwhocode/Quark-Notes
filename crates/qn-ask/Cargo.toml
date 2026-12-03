@@ -48,7 +48,7 @@ http-body-util = { version = "0.1.5", optional = true }
 [target.'cfg(unix)'.dependencies]
 # Who is on the other end of the server's Unix socket, and (Linux) the
 # switch that keeps other programs out of the app's memory.
-nix = { version = "0.32", default-features = false, features = ["socket", "process"] }
+nix = { version = "0.32", default-features = false, features = ["socket", "process", "resource"] }
 
 [dev-dependencies]
 tempfile.workspace = true

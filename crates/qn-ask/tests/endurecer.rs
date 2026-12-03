@@ -27,7 +27,8 @@ fn after_hardening_another_program_cannot_read_the_apps_environment() {
             .success()
     );
 
-    assert!(qn_ask::sidecar::harden_process());
+    let h = qn_ask::sidecar::harden_process();
+    assert!(h.memory_closed && h.no_core_files, "{h:?}");
     assert!(!nix::sys::prctl::get_dumpable().unwrap());
     // The process's memory and environment entries now belong to root.
     use std::os::unix::fs::MetadataExt;

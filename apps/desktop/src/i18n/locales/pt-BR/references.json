@@ -2,7 +2,7 @@
   "import_title": "Importar referências",
   "export_title": "Exportar referências",
   "import_body": "Escolha um arquivo exportado do Zotero, do Mendeley ou do EndNote (BibTeX, RIS ou CSL-JSON). Cada referência vira uma nota em \"{{folder}}\", com a ficha guardada; o que já está no cofre fica de fora.",
-  "export_body": "As referências de \"{{folder}}\" no formato escolhido. Notas que não vieram de uma importação ficam de fora.",
+  "export_body": "As referências de \"{{folder}}\" no formato escolhido. Notas que não vieram de uma importação ficam de fora. O arquivo salvo fica fora do cofre, sem cifra.",
   "choose_file": "Escolher arquivo",
   "importing": "Importando…",
   "exporting": "Exportando…",

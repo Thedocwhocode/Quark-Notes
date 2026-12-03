@@ -41,6 +41,12 @@ pub enum CoreError {
     Crdt(String),
     #[error("file error: {0}")]
     Io(#[from] std::io::Error),
+    #[error(transparent)]
+    Disco(#[from] qn_disco::DiscoError),
+    /// The scratch disk could not open when the vault did. The vault still
+    /// opens; only what needs a scratch file fails, with this reason.
+    #[error("the encrypted scratch disk is unavailable: {0}")]
+    ScratchUnavailable(String),
     #[error("JSON error: {0}")]
     Json(#[from] serde_json::Error),
 }

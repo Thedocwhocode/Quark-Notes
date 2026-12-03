@@ -25,6 +25,10 @@ pub enum StoreError {
     NotFound(String),
     #[error("no randomness available: {0}")]
     Random(String),
+    /// A setting asked for at the wrong time (the measurement's, after a
+    /// store already opened).
+    #[error("{0}")]
+    Invalid(String),
 }
 
 pub type Result<T> = std::result::Result<T, StoreError>;
@@ -179,6 +183,60 @@ fn pragma_key(key: &Key32) -> zeroize::Zeroizing<String> {
     out
 }
 
+/// The page cache, in KiB (finding 14).
+pub const CACHE_KIB: u32 = 512;
+
+/// What the measurement chose (memory security and the page cache in
+/// KiB), and whether a store has opened yet. One lock covers both, so a
+/// choice is either in place before the first store opens or refused.
+#[cfg(feature = "medida")]
+struct Medida {
+    opened: bool,
+    chosen: Option<(bool, u32)>,
+}
+
+#[cfg(feature = "medida")]
+static MEDIDA: std::sync::Mutex<Medida> = std::sync::Mutex::new(Medida {
+    opened: false,
+    chosen: None,
+});
+
+#[cfg(feature = "medida")]
+fn medida() -> std::sync::MutexGuard<'static, Medida> {
+    MEDIDA
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// For the hand-run measurement only: sets memory security and the page
+/// cache for every store this process opens. SQLCipher's memory security
+/// is one switch for the whole process and cannot be turned off once on,
+/// so this must come before the first store opens, and fails after.
+#[cfg(feature = "medida")]
+pub fn para_medir(memory_security: bool, cache_kib: u32) -> Result<()> {
+    let mut m = medida();
+    if m.opened || m.chosen.is_some() {
+        return Err(StoreError::Invalid(
+            "set the measurement before the first store opens, and only once".into(),
+        ));
+    }
+    m.chosen = Some((memory_security, cache_kib));
+    Ok(())
+}
+
+/// Memory security and the page cache for a store opening now.
+fn settings() -> (bool, u32) {
+    #[cfg(feature = "medida")]
+    {
+        let mut m = medida();
+        m.opened = true;
+        if let Some(chosen) = m.chosen {
+            return chosen;
+        }
+    }
+    (true, CACHE_KIB)
+}
+
 pub struct Store {
     conn: Connection,
 }
@@ -196,14 +254,22 @@ impl Store {
     }
 
     fn init(conn: Connection, key: &Key32) -> Result<Self> {
+        // SQLite's parser makes short-lived copies of each statement and
+        // frees them, and so does the page cache with decrypted pages.
+        // SQLCipher's memory security wipes every allocation on release,
+        // so neither is left behind in freed memory. It is one switch for
+        // the whole process, set before the key so the key's own copies
+        // are covered too. Measured on a 16 MiB vault it costs about a
+        // third more per call (a keystroke's save goes from 26 to 36 ms),
+        // not the threefold first estimated (finding 14 in
+        // docs/MODELO-DE-AMEACAS.md).
+        let (memory_security, cache_kib) = settings();
+        if memory_security {
+            conn.execute_batch("PRAGMA cipher_memory_security = ON;")?;
+        }
         // A raw 256-bit key: SQLCipher skips its own PBKDF2 since our key
         // already came out of Argon2id + HKDF. The one string here that
-        // spells the key is wiped when this returns. SQLCipher keeps the
-        // key in a private heap that it wipes, but SQLite's parser makes
-        // short-lived copies of the statement and frees them unwiped; so
-        // do decrypted pages. Only SQLCipher's memory security would wipe
-        // those, at about three times the cost of every database call
-        // (finding 14 in docs/MODELO-DE-AMEACAS.md).
+        // spells the key is wiped when this returns.
         let pragma = pragma_key(key);
         conn.execute_batch(&pragma)?;
         // Reading the schema is the cheapest way to prove the key is right.
@@ -218,8 +284,27 @@ impl Store {
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
         conn.pragma_update(None, "secure_delete", "ON")?;
+        // A smaller page cache keeps fewer decrypted pages in memory at any
+        // moment. 512 KiB measured as fast as SQLite's 2 MiB default on a
+        // 16 MiB vault; 256 KiB slowed the note list down.
+        conn.pragma_update(None, "cache_size", -i64::from(cache_kib))?;
         schema::migrate(&conn)?;
         Ok(Self { conn })
+    }
+
+    /// The page cache size in kibibytes (SQLite keeps a negative number
+    /// for a size in KiB, a positive one for a page count).
+    pub fn cache_kib(&self) -> Result<i64> {
+        let n: i64 = self.conn.query_row("PRAGMA cache_size", [], |r| r.get(0))?;
+        Ok(if n < 0 { -n } else { n * 4 })
+    }
+
+    /// Whether SQLCipher's memory security is on.
+    pub fn memory_security(&self) -> Result<bool> {
+        let v: String = self
+            .conn
+            .query_row("PRAGMA cipher_memory_security", [], |r| r.get(0))?;
+        Ok(v == "1")
     }
 
     /// Runs `f` inside a transaction that commits only if `f` succeeds.

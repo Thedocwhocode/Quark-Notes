@@ -747,12 +747,33 @@ async fn engine_render(b: B<'_>, source: String, doctype: Option<String>) -> Cmd
     blocking(&b, move |b| b.render(source, doctype)).await
 }
 
+/// What the system refused of [`qn_ask::sidecar::harden_process`], in
+/// words for the log.
+fn hardening_warnings(h: &qn_ask::sidecar::Hardening) -> Vec<&'static str> {
+    let mut out = Vec::new();
+    if cfg!(any(target_os = "linux", target_os = "android")) && !h.memory_closed {
+        out.push(
+            "the system refused to close this process's memory to other programs: \
+             a crash may leave a dump and a debugger may attach",
+        );
+    }
+    if cfg!(unix) && !h.no_core_files {
+        out.push("the system refused the zero core-file limit: a crash may leave a dump");
+    }
+    out
+}
+
 /// Starts the app. The vault lives in the OS data folder unless
 /// `QUARK_NOTES_DIR` points elsewhere (useful for development).
 pub fn run() {
     // Before the vault key or any token exists: other programs of the same
     // user cannot read this process's memory (Linux; a no-op elsewhere).
-    qn_ask::sidecar::harden_process();
+    let hardening = qn_ask::sidecar::harden_process();
+    // A refusal is said out loud: the protections the notes describe hold
+    // only when the system accepted them.
+    for warning in hardening_warnings(&hardening) {
+        eprintln!("Quark Notes: {warning}");
+    }
     tauri::Builder::default()
         .setup(|app| {
             let dir: std::path::PathBuf = match std::env::var_os("QUARK_NOTES_DIR") {
@@ -903,4 +924,28 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running Quark Notes");
+}
+
+#[cfg(test)]
+mod hardening_tests {
+    use super::hardening_warnings;
+    use qn_ask::sidecar::Hardening;
+
+    #[test]
+    fn a_refused_protection_is_logged_and_an_accepted_one_is_not() {
+        let all = Hardening {
+            memory_closed: true,
+            no_core_files: true,
+            crash_collector: false,
+        };
+        assert!(hardening_warnings(&all).is_empty());
+        let refused = Hardening {
+            memory_closed: false,
+            no_core_files: false,
+            crash_collector: false,
+        };
+        let expected = usize::from(cfg!(any(target_os = "linux", target_os = "android")))
+            + usize::from(cfg!(unix));
+        assert_eq!(hardening_warnings(&refused).len(), expected);
+    }
 }

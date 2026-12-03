@@ -4855,6 +4855,7 @@ dependencies = [
  "loro",
  "qn-cite",
  "qn-crypto",
+ "qn-disco",
  "qn-semantic",
  "qn-store",
  "qn-sync-proto",
@@ -4890,6 +4891,18 @@ dependencies = [
  "thiserror 2.0.21",
  "unicode-normalization",
  "x25519-dalek",
+ "zeroize",
+]
+
+[[package]]
+name = "qn-disco"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "qn-crypto",
+ "rustix",
+ "tempfile",
+ "thiserror 2.0.21",
  "zeroize",
 ]
 

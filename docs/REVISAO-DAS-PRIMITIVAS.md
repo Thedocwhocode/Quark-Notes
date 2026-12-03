@@ -234,8 +234,20 @@ lentos (de 0,16 s para 0,55 s por rodada). Chamar a função de chave do SQLCiph
 sem passar pelo interpretador, exigiria código `unsafe`, que o projeto proíbe.
 
 **Gravidade baixa:** ler memória liberada do processo exige o aparelho aberto, e quem tem
-isso já lê a chave viva e as notas na tela (achado 11). Fica registrado com a decisão em
-aberto: ligar o modo ao custo medido, ou aceitar o limite e documentá-lo.
+isso já lê a chave viva e as notas na tela (achado 11).
+
+**Fechado na v0.9.21.** O modo `cipher_memory_security` agora fica ligado e o cache caiu
+para 512 KiB. A medição de 3,4 vezes vinha de testes que só abrem e fecham bancos; num
+cofre de 16 MiB, abrir, buscar e salvar ficaram cerca de 40% mais lentos (de 26 a 34 ms
+para 36 a 47 ms), imperceptível no uso. Um teste de ataque varre a memória do próprio
+processo e não acha o texto nem a chave depois de fechar o cofre; a chave em texto nunca
+aparece. Junto vieram o limite de despejo de memória em zero quando o sistema aceita a
+mudança, com aviso no registro quando recusa (quando o sistema entrega as
+quedas a um coletor, quem decide é o coletor; o app em si fica não despejável quando o sistema aceita a marcação, e avisa no registro quando não aceita), a janela
+sem perfil de navegador no disco, aviso antes de salvar uma cópia sem cifra fora do cofre
+(a seleção do quadro copiada ainda não avisa) e o disco cifrado `qn-disco` para tudo o
+que precise ir ao disco. Fica o limite do funcionamento: com o cofre aberto, as páginas
+em uso estão decifradas na memória.
 
 ## O que fica para as próximas partes da entrega 3
 

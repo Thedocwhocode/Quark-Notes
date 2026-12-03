@@ -586,13 +586,14 @@ fn save_export_with(
             format!("{stem} ({n}){ext}")
         };
         let path = dir.join(file);
-        match std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)
-        {
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        // The copy leaves the vault in clear: readable by this user only.
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        match options.open(&path) {
             Ok(mut f) => {
-                if let Err(e) = write(&mut f) {
+                if let Err(e) = write(&mut f).and_then(|()| f.sync_all()) {
                     drop(f);
                     let _ = std::fs::remove_file(&path);
                     return Err(Msg::new("export_save_failed").with("detail", e));
@@ -771,6 +772,31 @@ mod tests {
         });
         assert!(r.is_err());
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_copy_saved_outside_the_vault_is_readable_by_this_user_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        for p in [
+            save_pdf(dir.path(), "Laudo.pdf", b"%PDF-1").unwrap(),
+            save_export(dir.path(), "Artigos.bib", "@article{a}").unwrap(),
+        ] {
+            let mode = std::fs::metadata(&p).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600, "{}", p.display());
+        }
+    }
+
+    #[test]
+    fn the_window_keeps_no_browser_profile_on_disk() {
+        let conf: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let windows = conf["app"]["windows"].as_array().unwrap();
+        assert!(!windows.is_empty());
+        for w in windows {
+            assert_eq!(w["incognito"], serde_json::Value::Bool(true), "{w}");
+        }
     }
 
     #[test]

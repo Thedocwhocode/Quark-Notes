@@ -116,6 +116,7 @@ export function AttachmentsBar({
   const [list, setList] = useState<AttachmentInfo[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
   const [removing, setRemoving] = useState<AttachmentInfo | null>(null);
+  const [saving, setSaving] = useState<AttachmentInfo | null>(null);
   // Each read is numbered, so one that ends late (for a note closed since)
   // never replaces the list of the note now open.
   const reads = useRef(0);
@@ -126,6 +127,10 @@ export function AttachmentsBar({
   useEffect(() => {
     const read = ++reads.current;
     setList([]);
+    // A question asked about the note left behind never carries over to
+    // the next one: confirming it would save or remove the wrong file.
+    setSaving(null);
+    setRemoving(null);
     api.attachments(noteId).then(
       (l) => {
         if (alive.current && read === reads.current) setList(l);
@@ -192,7 +197,7 @@ export function AttachmentsBar({
                 icon="download"
                 label={t("attachments:save_copy_label", { name: a.name })}
                 disabled={busy !== null}
-                onClick={() => void save(a)}
+                onClick={() => setSaving(a)}
               />
             </Tooltip>
             {!readOnly && (
@@ -210,7 +215,19 @@ export function AttachmentsBar({
         ))}
       </div>
       <ConfirmDialog
-        open={!!removing}
+        open={!!saving && saving.note_id === noteId}
+        title={t("attachments:save_title")}
+        body={t("attachments:save_body", { name: saving?.name ?? "" })}
+        confirm={t("attachments:save_confirm")}
+        onClose={() => setSaving(null)}
+        onConfirm={async () => {
+          const a = saving;
+          setSaving(null);
+          if (a) await save(a);
+        }}
+      />
+      <ConfirmDialog
+        open={!!removing && removing.note_id === noteId}
         title={t("attachments:remove_title")}
         body={t("attachments:remove_body", { name: removing?.name ?? "" })}
         confirm={t("attachments:remove")}
