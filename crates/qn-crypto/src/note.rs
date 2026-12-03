@@ -95,11 +95,12 @@ impl NoteKey {
     }
 
     pub(crate) fn from_raw(raw: &[u8], version: u32) -> Result<Self, CryptoError> {
-        let arr: [u8; 32] = raw
-            .try_into()
-            .map_err(|_| CryptoError::Format("note key length"))?;
+        let arr: zeroize::Zeroizing<[u8; 32]> = zeroize::Zeroizing::new(
+            raw.try_into()
+                .map_err(|_| CryptoError::Format("note key length"))?,
+        );
         Ok(Self {
-            key: Key32::from_bytes(arr),
+            key: Key32::from_bytes(*arr),
             version,
         })
     }

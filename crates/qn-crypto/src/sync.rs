@@ -51,9 +51,10 @@ impl DeviceKey {
     }
 
     pub fn from_bytes(raw: &[u8]) -> Result<Self, CryptoError> {
-        let arr: [u8; 32] = raw
-            .try_into()
-            .map_err(|_| CryptoError::Format("device key length"))?;
+        let arr: zeroize::Zeroizing<[u8; 32]> = zeroize::Zeroizing::new(
+            raw.try_into()
+                .map_err(|_| CryptoError::Format("device key length"))?,
+        );
         Ok(Self(SigningKey::from_bytes(&arr)))
     }
 

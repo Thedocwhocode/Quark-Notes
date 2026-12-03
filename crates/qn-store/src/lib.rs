@@ -165,6 +165,20 @@ fn attachment_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<AttachmentRow>
     })
 }
 
+/// `PRAGMA key = "x'…'"` for a raw key, built without leaving an unwiped
+/// copy of the key in memory this crate frees.
+fn pragma_key(key: &Key32) -> zeroize::Zeroizing<String> {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = zeroize::Zeroizing::new(String::with_capacity(32 + 64));
+    out.push_str("PRAGMA key = \"x'");
+    for b in key.expose() {
+        out.push(char::from(HEX[usize::from(b >> 4)]));
+        out.push(char::from(HEX[usize::from(b & 0x0f)]));
+    }
+    out.push_str("'\";");
+    out
+}
+
 pub struct Store {
     conn: Connection,
 }
@@ -182,10 +196,16 @@ impl Store {
     }
 
     fn init(conn: Connection, key: &Key32) -> Result<Self> {
-        let hex: String = key.expose().iter().map(|b| format!("{b:02x}")).collect();
         // A raw 256-bit key: SQLCipher skips its own PBKDF2 since our key
-        // already came out of Argon2id + HKDF.
-        conn.execute_batch(&format!("PRAGMA key = \"x'{hex}'\";"))?;
+        // already came out of Argon2id + HKDF. The one string here that
+        // spells the key is wiped when this returns. SQLCipher keeps the
+        // key in a private heap that it wipes, but SQLite's parser makes
+        // short-lived copies of the statement and frees them unwiped; so
+        // do decrypted pages. Only SQLCipher's memory security would wipe
+        // those, at about three times the cost of every database call
+        // (finding 14 in docs/MODELO-DE-AMEACAS.md).
+        let pragma = pragma_key(key);
+        conn.execute_batch(&pragma)?;
         // Reading the schema is the cheapest way to prove the key is right.
         if conn
             .query_row("SELECT count(*) FROM sqlite_master", [], |r| {
@@ -366,6 +386,26 @@ impl Store {
         self.conn.execute(
             "INSERT OR REPLACE INTO note_keys (note_id, version, wrapped) VALUES (?1, ?2, ?3)",
             params![note_id, version, wrapped],
+        )?;
+        Ok(())
+    }
+
+    /// Stores a key version only if this note has none for it yet: a key
+    /// confirmed by the note's log, or made here, is never replaced by a
+    /// copy from elsewhere (this account's manifest).
+    pub fn add_note_key(&self, note_id: &str, version: u32, wrapped: &[u8]) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR IGNORE INTO note_keys (note_id, version, wrapped) VALUES (?1, ?2, ?3)",
+            params![note_id, version, wrapped],
+        )?;
+        Ok(())
+    }
+
+    /// Forgets one key version (one the server turned back).
+    pub fn delete_note_key(&self, note_id: &str, version: u32) -> Result<()> {
+        self.conn.execute(
+            "DELETE FROM note_keys WHERE note_id = ?1 AND version = ?2",
+            params![note_id, version],
         )?;
         Ok(())
     }
@@ -652,6 +692,9 @@ impl Store {
         self.add_member_with_role(note_id, account, code, "editor")
     }
 
+    /// Adds a member, or changes the code and role of one already here
+    /// (who keeps the key version they got first, see
+    /// [`Store::add_member_since`]). A new member counts from version 0.
     pub fn add_member_with_role(
         &self,
         note_id: &str,
@@ -660,10 +703,54 @@ impl Store {
         role: &str,
     ) -> Result<()> {
         self.conn.execute(
-            "INSERT OR REPLACE INTO note_members (note_id, account, code, role) VALUES (?1, ?2, ?3, ?4)",
+            "INSERT INTO note_members (note_id, account, code, role, since) VALUES (?1, ?2, ?3, ?4, 0)
+             ON CONFLICT (note_id, account) DO UPDATE SET code = excluded.code, role = excluded.role",
             params![note_id, account.as_slice(), code, role],
         )?;
         Ok(())
+    }
+
+    /// Adds a member who got the note's key at version `since`. Someone
+    /// already a member keeps the lower of the two: they hold the older
+    /// key too.
+    pub fn add_member_since(
+        &self,
+        note_id: &str,
+        account: &[u8; 16],
+        code: &str,
+        role: &str,
+        since: u32,
+    ) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO note_members (note_id, account, code, role, since) VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT (note_id, account) DO UPDATE SET
+                 code = excluded.code, role = excluded.role, since = MIN(since, excluded.since)",
+            params![note_id, account.as_slice(), code, role, since],
+        )?;
+        Ok(())
+    }
+
+    /// People this note is shared with: `(account, share code, the key
+    /// version they got first)`.
+    pub fn members_since(&self, note_id: &str) -> Result<Vec<([u8; 16], String, u32)>> {
+        let mut st = self.conn.prepare(
+            "SELECT account, code, since FROM note_members WHERE note_id = ?1 ORDER BY code",
+        )?;
+        let rows = st.query_map([note_id], |r| {
+            Ok((
+                r.get::<_, Vec<u8>>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, u32>(2)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (a, c, v) = row?;
+            if let Some(a) = id16(Some(a)) {
+                out.push((a, c, v));
+            }
+        }
+        Ok(out)
     }
 
     /// People this note is shared with: `(account, share code, role)`.
@@ -1546,6 +1633,21 @@ impl Store {
         Ok(())
     }
 
+    /// Raises a counter kept as four big-endian bytes, never lowering it,
+    /// in one statement: the read, the comparison and the write cannot be
+    /// split by another writer. Blobs of the same length compare byte by
+    /// byte, which for big-endian numbers is numeric order; a value of any
+    /// other length is not a counter and is replaced.
+    pub fn raise_meta_u32(&self, key: &str, value: u32) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE \
+             SET value = excluded.value \
+             WHERE length(meta.value) <> 4 OR meta.value < excluded.value",
+            params![key, value.to_be_bytes().as_slice()],
+        )?;
+        Ok(())
+    }
+
     pub fn delete_meta(&self, key: &str) -> Result<()> {
         self.conn
             .execute("DELETE FROM meta WHERE key = ?1", [key])?;
@@ -1553,11 +1655,23 @@ impl Store {
     }
 
     /// Forgets everything tied to one sync server (cursors, its name, what
-    /// was uploaded), for when the vault moves to another server.
+    /// was uploaded, which key epochs it stored), for when the vault moves
+    /// to another server: nothing the old server confirmed counts there.
+    /// The mark that a queued key epoch announces a key already held stays
+    /// while that epoch is queued: it goes to the next server as it is, and
+    /// a refusal there must not throw the key away. This relies on the
+    /// mark's value being the epoch's outbox id exactly as `outbox.id`
+    /// stores it; the Ack and a refusal delete the mark on the normal path,
+    /// and a mark left behind is removed here once its id has left the
+    /// outbox.
     pub fn clear_sync_state(&self) -> Result<()> {
         self.conn.execute_batch(
             "DELETE FROM sync_cursors;
-             DELETE FROM meta WHERE key IN ('sync_server_name', 'header_uploaded');
+             DELETE FROM meta WHERE key IN ('sync_server_name', 'header_uploaded', 'pending_revokes');
+             DELETE FROM meta WHERE key LIKE 'epoch\\_seen:%' ESCAPE '\\';
+             DELETE FROM meta WHERE key LIKE 'epoch\\_read:%' ESCAPE '\\';
+             DELETE FROM meta WHERE key LIKE 'epoch\\_reused:%' ESCAPE '\\'
+                 AND value NOT IN (SELECT id FROM outbox);
              UPDATE attachment_pieces SET pushed = 0;
              DELETE FROM attachment_inbox;",
         )?;
@@ -1658,4 +1772,20 @@ fn marked(snippet: String) -> String {
             c => c,
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_key_pragma_spells_the_raw_key_in_hex() {
+        let mut raw = [0u8; 32];
+        for (i, b) in raw.iter_mut().enumerate() {
+            *b = (i as u8).wrapping_mul(37).wrapping_add(0xa5);
+        }
+        let hex: String = raw.iter().map(|b| format!("{b:02x}")).collect();
+        let pragma = pragma_key(&Key32::from_bytes(raw));
+        assert_eq!(pragma.as_str(), format!("PRAGMA key = \"x'{hex}'\";"));
+    }
 }

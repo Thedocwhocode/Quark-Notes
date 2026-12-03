@@ -36,6 +36,9 @@ pub(crate) enum Live {
 pub(crate) struct DocHub {
     pub lock: tokio::sync::Mutex<()>,
     pub tx: broadcast::Sender<Live>,
+    /// The document's newest key version, once read from the log; changed
+    /// only while holding `lock`, next to the append that changes it.
+    pub key_version: Mutex<Option<u32>>,
 }
 
 #[derive(Default)]
@@ -54,6 +57,7 @@ impl Hub {
                 Arc::new(DocHub {
                     lock: tokio::sync::Mutex::new(()),
                     tx: broadcast::channel(DOC_CHANNEL).0,
+                    key_version: Mutex::new(None),
                 })
             })
             .clone()

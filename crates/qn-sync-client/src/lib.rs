@@ -194,10 +194,13 @@ impl SyncHandle {
     pub async fn unshare(&self, note: &str, code: &str) -> Result<(), ClientError> {
         let (note, code) = (note.to_owned(), code.to_owned());
         self.act(move |w, s| {
-            let mut out = w.unshare_note(s, &note, &code)?;
-            // The key epoch waits in the outbox; send it now.
-            out.extend(w.sync_poll(s)?);
-            Ok(out)
+            // The removal and the new key epoch are written locally in one
+            // step. The poll sends the epoch; the removal itself goes only
+            // once the server has stored it (on its `Ack`), so the server
+            // already turns back edits under the old key when the removal
+            // lands. Both are kept on disk until the server confirms them.
+            w.unshare_note(s, &note, &code)?;
+            w.sync_poll(s)
         })
         .await
     }

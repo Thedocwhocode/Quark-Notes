@@ -17,13 +17,14 @@ use qn_sync_proto::{
     AccountId, Auth, ClientMsg, DocId, ErrorCode, Fixed, Item, ItemKind, MAX_BASE, MAX_FRAME,
     MAX_SMALL_BLOB, MAX_UPDATE, PROTOCOL_VERSION, Role, ServerMsg, Sub, account_id,
     auth_transcript, decode, device_cert_bytes, device_revoke_bytes, doc_id, encode,
+    key_epoch_version, sealed_key_version,
 };
 use serde_bytes::ByteBuf;
 use tokio::sync::{broadcast, mpsc};
 use tokio::task::JoinHandle;
 
 use crate::Shared;
-use crate::hub::Live;
+use crate::hub::{DocHub, Live};
 use crate::limits::Scope;
 use crate::repo::{Access, DeviceId, Repo, RepoError};
 
@@ -428,11 +429,122 @@ impl<R: Repo> Conn<R> {
                         return Ok(());
                     }
                     let data = data.into_vec();
+                    // Key versions: an epoch must say which key it brings,
+                    // and an edit sealed under an older key than the newest
+                    // epoch is turned back, so nothing written after a
+                    // removal sits in the log under a key the removed
+                    // member still holds (the device seals it again). An
+                    // edit under a key no epoch announced is refused, so a
+                    // member cannot make the others wait for a key that
+                    // never comes. The newest version is read before
+                    // anything is stored: if that read fails, nothing was
+                    // appended and a retry starts clean.
+                    let newest = self.key_version(&hub, doc).await?;
+                    let announced = match kind {
+                        ItemKind::KeyEpoch => match key_epoch_version(&data) {
+                            // One epoch per version, each the one after the
+                            // newest: two devices of the owner that change
+                            // the key at once cannot both store a version 2
+                            // with different keys. The second is turned back
+                            // and changes the key again after the first.
+                            // A log with no epoch yet takes any version
+                            // past 1: the owner moved to this server with
+                            // a key already changed elsewhere, and announces
+                            // the key it holds before anything is sealed
+                            // under it here. At the last version there is no
+                            // next one: only a retry of the stored epoch gets
+                            // through (below, with its original Ack).
+                            Some(v)
+                                if newest.max(1).checked_add(1) == Some(v)
+                                    || (newest == 0 && v >= 2) =>
+                            {
+                                Some(v)
+                            }
+                            Some(_) => {
+                                // A retry of an epoch already stored (the Ack
+                                // was lost) gets its original Ack.
+                                let stored =
+                                    self.shared.repo.stored_seq(doc, device, update).await?;
+                                drop(_turn);
+                                return match stored {
+                                    Some(seq) => {
+                                        self.send(ServerMsg::Ack {
+                                            doc,
+                                            update,
+                                            seq,
+                                            duplicate: true,
+                                        })
+                                        .await
+                                    }
+                                    None => {
+                                        self.send(ServerMsg::EpochStale {
+                                            doc,
+                                            update,
+                                            key_version: newest,
+                                        })
+                                        .await
+                                    }
+                                };
+                            }
+                            None => {
+                                drop(_turn);
+                                self.error(
+                                    ErrorCode::BadRequest,
+                                    "a key epoch must announce its version",
+                                    Some(doc),
+                                )
+                                .await;
+                                return Ok(());
+                            }
+                        },
+                        _ => match seal_check(&data, newest) {
+                            SealCheck::Current => None,
+                            SealCheck::Stale => {
+                                // A retry of an edit stored before the key
+                                // changed (the Ack was lost with the
+                                // connection) gets its original Ack, not a
+                                // round trip to seal it again.
+                                if let Some(seq) =
+                                    self.shared.repo.stored_seq(doc, device, update).await?
+                                {
+                                    drop(_turn);
+                                    return self
+                                        .send(ServerMsg::Ack {
+                                            doc,
+                                            update,
+                                            seq,
+                                            duplicate: true,
+                                        })
+                                        .await;
+                                }
+                                drop(_turn);
+                                return self
+                                    .send(ServerMsg::Stale {
+                                        doc,
+                                        update,
+                                        key_version: newest,
+                                    })
+                                    .await;
+                            }
+                            SealCheck::Unannounced => {
+                                drop(_turn);
+                                self.error(ErrorCode::BadRequest, UNANNOUNCED, Some(doc))
+                                    .await;
+                                return Ok(());
+                            }
+                        },
+                    };
                     let a = self
                         .shared
                         .repo
                         .append(doc, device, update, data.clone(), kind)
                         .await?;
+                    if let Some(v) = announced
+                        && !a.duplicate
+                    {
+                        *hub.key_version.lock().unwrap_or_else(|e| e.into_inner()) =
+                            Some(newest.max(v));
+                    }
                     if !a.duplicate {
                         let _ = hub.tx.send(Live::Update {
                             seq: a.seq,
@@ -451,7 +563,7 @@ impl<R: Repo> Conn<R> {
                 })
                 .await
             }
-            ClientMsg::Grant { doc, member, .. } | ClientMsg::Revoke { doc, member }
+            ClientMsg::Grant { doc, member, .. } | ClientMsg::Revoke { doc, member, .. }
                 if member == account =>
             {
                 self.error(
@@ -462,7 +574,13 @@ impl<R: Repo> Conn<R> {
                 .await;
                 Ok(())
             }
-            ClientMsg::Grant { doc, member, role } => {
+            ClientMsg::Grant {
+                doc,
+                member,
+                role,
+                key_version,
+                nonce,
+            } => {
                 if !self.check_access(doc, account, Need::Owner).await? {
                     return Ok(());
                 }
@@ -474,28 +592,101 @@ impl<R: Repo> Conn<R> {
                 {
                     let hub = self.shared.hub.doc(doc);
                     let _turn = hub.lock.lock().await;
-                    self.shared.repo.set_member(doc, member, Some(role)).await?;
+                    match key_version {
+                        // A share: under the turn, so a key epoch is either
+                        // stored before this check or after the grant. It
+                        // must hand over the newest key (1 before any
+                        // epoch): an older one would leave the member in,
+                        // unable to read anything new; a newer one, not yet
+                        // stored as an epoch, could not open what the
+                        // others still write. Refused either way, and the
+                        // owner's device shares again under the newest key.
+                        Some(v) => {
+                            let newest = self.key_version(&hub, doc).await?;
+                            if v != newest.max(1) {
+                                // Their role as it stands, read under the
+                                // turn: a retried grant that went through
+                                // before (its reply lost) still counts.
+                                let member_role = match self.shared.repo.access(doc, member).await?
+                                {
+                                    Access::Editor => Some(Role::Editor),
+                                    Access::Reader => Some(Role::Reader),
+                                    _ => None,
+                                };
+                                drop(_turn);
+                                return self
+                                    .send(ServerMsg::GrantStale {
+                                        doc,
+                                        member,
+                                        key_version: newest,
+                                        nonce,
+                                        member_role,
+                                    })
+                                    .await;
+                            }
+                            self.shared.repo.set_member(doc, member, Some(role)).await?;
+                        }
+                        // A role change hands over no key: it changes an
+                        // existing member's role and keeps the point their
+                        // grant was made at, so a removal decided before
+                        // it still takes them off. It never adds anyone.
+                        None => {
+                            if !self.shared.repo.set_role(doc, member, role).await? {
+                                drop(_turn);
+                                self.error(
+                                    ErrorCode::NotFound,
+                                    "that person is not a member",
+                                    Some(doc),
+                                )
+                                .await;
+                                return Ok(());
+                            }
+                        }
+                    }
                     // A member already subscribed learns the new role at once.
                     let _ = hub.tx.send(Live::Access {
                         member,
                         writable: role == Role::Editor,
                     });
                 }
-                self.send(ServerMsg::Granted { doc, member, role }).await
+                self.send(ServerMsg::Granted {
+                    doc,
+                    member,
+                    role,
+                    nonce,
+                })
+                .await
             }
-            ClientMsg::Revoke { doc, member } => {
+            ClientMsg::Revoke {
+                doc,
+                member,
+                before,
+            } => {
                 if !self.check_access(doc, account, Need::Owner).await? {
                     return Ok(());
                 }
                 {
                     let hub = self.shared.hub.doc(doc);
                     let _turn = hub.lock.lock().await;
-                    self.shared.repo.set_member(doc, member, None).await?;
-                    let _ = hub.tx.send(Live::Revoked(member));
+                    // Under the turn, so a Grant from another device of the
+                    // owner is either before this removal or after it. A
+                    // grant made after the epoch at `before` is kept: the
+                    // removal was decided before that share. Either way the
+                    // sender gets `Revoked`, so it stops resending.
+                    let still = self.shared.repo.remove_member(doc, member, before).await?;
+                    if !still {
+                        let _ = hub.tx.send(Live::Revoked(member));
+                    }
                 }
                 self.send(ServerMsg::Revoked { doc, member }).await
             }
-            ClientMsg::SendEnvelope { to, payload } => {
+            ClientMsg::SendEnvelope {
+                to,
+                payload,
+                nonce,
+                doc,
+                key_version,
+            } => {
                 if payload.len() > MAX_SMALL_BLOB {
                     self.error(ErrorCode::TooLarge, "envelope too large", None)
                         .await;
@@ -511,18 +702,64 @@ impl<R: Repo> Conn<R> {
                         .await;
                     return Ok(());
                 }
+                let share = match (doc, key_version) {
+                    (Some(doc), Some(v)) => Some((doc, v)),
+                    (None, None) => None,
+                    _ => {
+                        self.error(
+                            ErrorCode::BadRequest,
+                            "a share names both its document and its key version",
+                            doc,
+                        )
+                        .await;
+                        return Ok(());
+                    }
+                };
+                if let Some((doc, _)) = share
+                    && !self.check_access(doc, account, Need::Owner).await?
+                {
+                    return Ok(());
+                }
                 let payload = payload.into_vec();
+                // A share's envelope is stored under the document's turn,
+                // after checking that the person is still a member and that
+                // it hands over the newest key: a key epoch stored between
+                // the grant and this envelope (another device removing
+                // someone) would otherwise leave the person in with a key
+                // that opens nothing new, and a removal landed meanwhile
+                // would let a key reach someone no longer in.
+                let hub = share.map(|(doc, _)| self.shared.hub.doc(doc));
+                let _turn = match &hub {
+                    Some(h) => Some(h.lock.lock().await),
+                    None => None,
+                };
+                if let (Some((doc, v)), Some(h)) = (share, &hub) {
+                    let member = self.shared.repo.access(doc, to).await?.can_read();
+                    let newest = self.key_version(h, doc).await?;
+                    if !member || v != newest.max(1) {
+                        drop(_turn);
+                        return self
+                            .send(ServerMsg::EnvelopeStale {
+                                to,
+                                nonce,
+                                key_version: newest,
+                                member,
+                            })
+                            .await;
+                    }
+                }
                 let id = self
                     .shared
                     .repo
                     .push_envelope(to, account, payload.clone())
                     .await?;
+                drop(_turn);
                 let _ = self.shared.hub.inbox(to).send(crate::repo::StoredEnvelope {
                     id,
                     from: account,
                     payload,
                 });
-                self.send(ServerMsg::Sent { to }).await
+                self.send(ServerMsg::Sent { to, nonce }).await
             }
             ClientMsg::AckEnvelope { id } => {
                 self.shared.repo.drop_envelope(account, id).await?;
@@ -593,6 +830,26 @@ impl<R: Repo> Conn<R> {
                 let seq = {
                     let _turn = hub.lock.lock().await;
                     let data = data.into_vec();
+                    let newest = self.key_version(&hub, doc).await?;
+                    match seal_check(&data, newest) {
+                        SealCheck::Current => {}
+                        SealCheck::Stale => {
+                            drop(_turn);
+                            return self
+                                .send(ServerMsg::Stale {
+                                    doc,
+                                    update,
+                                    key_version: newest,
+                                })
+                                .await;
+                        }
+                        SealCheck::Unannounced => {
+                            drop(_turn);
+                            self.error(ErrorCode::BadRequest, UNANNOUNCED, Some(doc))
+                                .await;
+                            return Ok(());
+                        }
+                    }
                     let seq = match self
                         .shared
                         .repo
@@ -621,6 +878,18 @@ impl<R: Repo> Conn<R> {
                 unreachable!("handled before login check")
             }
         }
+    }
+
+    /// The newest key version of `doc`, read from the log the first time and
+    /// kept in its hub after that. Call while holding the document's turn.
+    async fn key_version(&self, hub: &DocHub, doc: DocId) -> Result<u32, Fatal> {
+        let cached = *hub.key_version.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(v) = cached {
+            return Ok(v);
+        }
+        let v = self.shared.repo.newest_key_version(doc).await?;
+        *hub.key_version.lock().unwrap_or_else(|e| e.into_inner()) = Some(v);
+        Ok(v)
     }
 
     /// True if `account` has what `need` asks on `doc`. Otherwise reports
@@ -800,6 +1069,35 @@ impl<R: Repo> Conn<R> {
         });
         self.forwarders.insert(doc, handle);
         Ok(())
+    }
+}
+
+const UNANNOUNCED: &str = "sealed under a key no key epoch of this note announced";
+
+/// What the key version of an edit or base says, against the newest key
+/// epoch of its document (`newest`; 0 for a document with none).
+#[derive(Debug, PartialEq, Eq)]
+enum SealCheck {
+    /// Sealed under the newest key, or the document has no epoch.
+    Current,
+    /// Sealed under an older key, or too short to say which: the device
+    /// seals it again.
+    Stale,
+    /// Sealed under a newer key than any epoch announced: refused.
+    Unannounced,
+}
+
+fn seal_check(data: &[u8], newest: u32) -> SealCheck {
+    if newest == 0 {
+        // Notes never re-keyed, and documents that carry no key version
+        // (the manifest, attached files).
+        return SealCheck::Current;
+    }
+    match sealed_key_version(data) {
+        None => SealCheck::Stale,
+        Some(v) if v < newest => SealCheck::Stale,
+        Some(v) if v > newest => SealCheck::Unannounced,
+        Some(_) => SealCheck::Current,
     }
 }
 

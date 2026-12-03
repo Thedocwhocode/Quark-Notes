@@ -56,7 +56,7 @@ impl KeyEpoch {
         new: &NoteKey,
         recipients: &[PublicIdentity],
     ) -> Result<Self, CryptoError> {
-        if new.version != old.version.wrapping_add(1) {
+        if old.version.checked_add(1) != Some(new.version) {
             return Err(CryptoError::Format(
                 "a key epoch must follow the previous version",
             ));
@@ -189,5 +189,15 @@ mod tests {
         // Skipping a version is refused at creation.
         let far = new.rotate().unwrap();
         assert!(KeyEpoch::create(&owner, "n1", &old, &far, &[]).is_err());
+        // So is wrapping around after the last version.
+        let last = NoteKey {
+            key: old.key.clone(),
+            version: u32::MAX,
+        };
+        let zero = NoteKey {
+            key: new.key.clone(),
+            version: 0,
+        };
+        assert!(KeyEpoch::create(&owner, "n1", &last, &zero, &[]).is_err());
     }
 }

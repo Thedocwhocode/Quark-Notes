@@ -39,7 +39,7 @@ adivinhar a senha contra o Argon2id.
 | **Quem rouba o notebook desligado** | Os arquivos do cofre: `notes.db` cifrado, `vault.json` com as chaves embrulhadas, o contador de erros de senha. Os modelos de IA baixados. Arquivos que você mesmo salvou em Downloads | Nada do conteúdo sem a senha ou as 24 palavras. Cada tentativa de senha custa 64 MiB e 3 passadas de Argon2id, acima do mínimo da OWASP; o app também espera entre tentativas, mas quem copiou o arquivo não passa por essa espera |
 | **Quem usa o notebook ligado, com o cofre aberto** | Tudo o que você vê. Um programa malicioso no mesmo usuário pode ler a memória do app e dos processos auxiliares (modelo local, motor do Quarkdown) | Nada fica protegido contra quem já controla o aparelho aberto; trancar o cofre apaga as chaves da memória do núcleo em Rust (`apps/desktop/src-tauri/src/backend.rs`, `lock`) |
 | **Quem recebe uma nota compartilhada** | A nota inteira e o seu histórico, nas versões de chave que recebeu | Outras notas, a sua chave mestra, o seu manifesto |
-| **Ex-membro, depois de removido** | O que já tinha recebido até a remoção | Edições feitas depois que cada editor recebeu a chave nova: a nota troca de chave e o envelope novo não leva o nome dele (`crates/qn-crypto/src/epoch.rs`). A exceção é a janela do achado 12 |
+| **Ex-membro, depois de removido** | O que já tinha recebido até a remoção | Edições feitas depois da remoção: a nota troca de chave, o envelope novo não leva o nome dele (`crates/qn-crypto/src/epoch.rs`), e cada editor só envia edições depois de ler a troca. O limite que resta é o do achado 12 |
 | **Provedor de IA na nuvem, só se você ligar** | Tudo o que a tarefa pedida envia: a pergunta e até seis trechos das notas, a nota inteira para traduzir ou desenhar, o texto das primeiras páginas de um PDF (`crates/qn-ask/src/cloud.rs`) | Notas que nenhuma tarefa enviou. Com a nuvem desligada, nenhuma tarefa de IA envia conteúdo para fora: o modelo local roda num processo próprio, ligado ao app só por um socket privado |
 | **Crossref, OpenAlex, GROBID e Hugging Face** | Crossref e OpenAlex: o DOI que você pediu para buscar, a cada clique. GROBID: as duas primeiras páginas do PDF, só no servidor que você configurou e confirmou pelo nome. Hugging Face: qual modelo foi baixado e de qual endereço | Qualquer outro conteúdo |
 
@@ -58,7 +58,8 @@ Estes pontos foram conferidos no código e não pedem mudança:
 - **Cabeçalho do cofre com MAC e número de geração:** num aparelho que já registrou
   uma geração mais recente, um servidor que devolva um cabeçalho antigo, ainda aberto
   por uma senha vazada, é recusado (`vault.rs`). Um aparelho novo ainda não tem
-  geração registrada; esse limite está no achado 13.
+  geração registrada, mas também não herda a senha de um cabeçalho antigo (achado 13,
+  fechado na v0.9.20).
 - **Limites no Argon2id:** um cabeçalho adulterado não consegue nem enfraquecer a
   derivação (os parâmetros entram nos dados associados) nem travar o app com
   gigabytes de memória (teto em `KdfParams`).
@@ -66,7 +67,10 @@ Estes pontos foram conferidos no código e não pedem mudança:
   HPKE, recusa pontos de ordem baixa e é assinado; quem abre precisa dizer de quem
   espera o convite (`share.rs`).
 - **Chaves apagadas da memória:** `Key32` usa `zeroize` e compara em tempo constante;
-  as chaves de X25519 e Ed25519 vêm de bibliotecas que também se apagam ao sair.
+  as chaves de X25519 e Ed25519 vêm de bibliotecas que também se apagam ao sair. Desde
+  a v0.9.20, também as cópias intermediárias, a frase de recuperação interpretada e o
+  comando que entrega a chave ao SQLCipher; o que o SQLite copia por conta própria é o
+  achado 14 ([revisão das primitivas](REVISAO-DAS-PRIMITIVAS.md)).
 - **Nada em arquivo temporário:** voz, busca semântica e motor do Quarkdown trabalham
   só em memória; o modelo local recebe o texto por um socket numa pasta `0700`, que é
   apagada ao fechar (`crates/qn-ask/src/sidecar.rs`).
@@ -78,7 +82,10 @@ Estes pontos foram conferidos no código e não pedem mudança:
 Cada achado tem gravidade (alta, média, baixa ou informativa) e a entrega da fase 10
 que o fecha. Nenhum deixa o servidor, sozinho, ler o seu conteúdo. Os que expõem
 alguma coisa exigem um servidor desonesto trabalhando junto com quem é ou foi membro
-de uma nota, ou acesso ao aparelho aberto. Os de gravidade média são lugares onde a
+de uma nota, ou acesso ao aparelho aberto, com uma exceção: no achado 15 a proteção
+está nas conferências dos aparelhos do dono, não no servidor, e mesmo elas deixam uma
+janela aberta até o servidor guardar a troca refeita que exclui a pessoa (sem prazo
+fixo: se o aparelho que fez a remoção fica desligado, a janela fica aberta). Os de gravidade média são lugares onde a
 garantia depende de confiar no servidor ou onde um dado apagado ainda existe.
 
 | # | Achado | Gravidade | Onde | Entrega que fecha |
@@ -94,8 +101,10 @@ garantia depende de confiar no servidor ou onde um dado apagado ainda existe.
 | 9 | **Modo nuvem:** com a chave da Anthropic guardada e a nuvem ligada, todas as tarefas de IA passam a usá-la, sem perguntar a cada vez, e o conteúdo sai protegido só pelo TLS | Informativa (escolha sua) | `apps/desktop/src-tauri/src/ask.rs` (`cloud_llm`) | 6. Playground: mostrar com clareza o que sai e para onde |
 | 10 | **Cópias fora do cofre por pedido seu:** PDF salvo em Downloads, referências exportadas, seleção do quadro copiada para a área de transferência. Ficam em claro e não somem com "apagar para sempre" | Informativa | `apps/desktop/src-tauri/src/backend.rs` (`save_pdf`, `save_export_with`) | Aviso na tela ao salvar |
 | 11 | **Processos auxiliares sem proteção de memória:** o modelo local e o motor do Quarkdown recebem texto em claro e podem ser inspecionados por outro programa do mesmo usuário; a troca de memória do sistema (swap) também não é bloqueada. O texto mostrado na janela continua na memória do JavaScript, que não dá para apagar, até o app fechar | Informativa (exige o aparelho aberto) | `sidecar.rs`, `crates/qn-engine-client` | Documentado; sem correção planejada |
-| 12 | **Janela da troca de chave depois de remover alguém.** Um editor que ainda não recebeu a chave nova continua com a antiga e, ao conectar, envia as edições pendentes antes de a troca chegar. Só o aparelho que criou a troca segura as edições da nota até ela passar. Essas edições saem cifradas com a chave antiga, e o ex-membro consegue lê-las se o servidor colaborar com ele e lhe entregar esses textos | Baixa (exige o servidor do lado do ex-membro) | `crates/qn-core/src/sync.rs` (edições seguradas só para trocas na própria fila) | 3. Revisão das primitivas: o aparelho só envia edições de uma nota compartilhada depois de conferir que tem a versão de chave mais nova |
-| 13 | **Um aparelho novo aceita um cabeçalho antigo.** Ao entrar com a frase de recuperação, o aparelho novo aceita qualquer cabeçalho que a frase abra, inclusive uma geração anterior a uma troca de senha, porque ainda não tem uma geração registrada para comparar | Baixa (exige o servidor desonesto e não expõe conteúdo; a frase continua a mesma) | `crates/qn-core/src/workspace.rs` (`Workspace::link` chama `Vault::recover` com geração mínima zero) | 3. Revisão das primitivas: comparar a geração com a de outro aparelho da conta antes de aceitar o cabeçalho |
+| 12 | **Fechado na v0.9.20.** **Janela da troca de chave depois de remover alguém.** Um editor que ainda não recebeu a chave nova continua com a antiga e, ao conectar, envia as edições pendentes antes de a troca chegar. Só o aparelho que criou a troca segura as edições da nota até ela passar. Essas edições saem cifradas com a chave antiga, e o ex-membro consegue lê-las se o servidor colaborar com ele e lhe entregar esses textos | Baixa (exige o servidor do lado do ex-membro) | `crates/qn-core/src/sync.rs` (edições seguradas só para trocas na própria fila) | Fechado: o aparelho só envia edições de uma nota depois de ler o registro dela até o topo (`caught_up`); teste `an_editor_back_online_seals_offline_edits_with_the_key_after_a_removal`. A troca feita no mesmo instante de uma edição também está fechada: desde o protocolo 3 o servidor devolve com `Stale` toda edição ou base selada com chave mais velha que a última época. Uma edição devolvida é reenviada sozinha, já com a chave nova; uma compactação devolvida não é reenviada: o app avisa e a pessoa compacta de novo. O servidor também recusa versões que nenhuma época anunciou, desde que a nota já tenha uma época guardada (antes disso não há com o que comparar), e o aparelho pula, com aviso, uma edição assim. Uma remoção feita num aparelho do dono e que chegue atrasada não desfaz um compartilhamento feito depois noutro aparelho: o `Revoke` leva o `seq` da época e o servidor só remove concessões anteriores a ele (testes `a_late_revoke_keeps_a_later_share`, testes `stale_edits_are_turned_back`, `key_changes_under_load_never_let_an_old_key_in` e `hostile_key_epochs_and_edits_are_refused`). Resta o caso de um servidor que esconda a troca ou pule a conferência, fechado junto com o achado 1 (ver `docs/REVISAO-DAS-PRIMITIVAS.md`) |
+| 13 | **Fechado na v0.9.20.** **Um aparelho novo aceita um cabeçalho antigo.** Ao entrar com a frase de recuperação, o aparelho novo aceita qualquer cabeçalho que a frase abra, inclusive uma geração anterior a uma troca de senha, porque ainda não tem uma geração registrada para comparar | Baixa (exige o servidor desonesto e não expõe conteúdo; a frase continua a mesma) | `crates/qn-core/src/workspace.rs` (`Workspace::link` chama `Vault::recover` com geração mínima zero) | Fechado por análise e teste: ao entrar, o aparelho sorteia sal novo, embrulha a chave mestra com a própria senha e sobe a geração, então nada do cabeçalho antigo que dependa da senha sobrevive; teste `linking_from_an_old_header_keeps_none_of_its_password` |
+| 14 | **Memória liberada pelo SQLite.** O SQLite copia o texto de cada comando ao interpretá-lo, inclusive o que entrega a chave, e libera as páginas decifradas do cache sem apagá-las. Só o modo de segurança de memória do SQLCipher apagaria tudo, e ele deixou as operações de banco 3,4 vezes mais lentas na medição | Baixa (exige o aparelho aberto, como o achado 11) | `crates/qn-store/src/lib.rs` (`Store::init`) | Decisão em aberto: ligar o modo ao custo medido ou aceitar o limite ([revisão das primitivas](REVISAO-DAS-PRIMITIVAS.md#achado-14-memória-liberada-pelo-sqlite)) |
+| 15 | **A lista de membros fica em cada aparelho.** Quem você convida num aparelho não aparece na lista do seu outro aparelho, porque o manifesto leva a chave da nota mas não os membros. Uma troca de chave feita no outro aparelho (ao remover alguém, por exemplo) deixa essa pessoa sem a chave nova, e ela perde acesso ao que for escrito depois, até ser convidada de novo. Quando o primeiro aparelho lê essa troca, também a tira da sua lista, com um aviso: ele não sabe se o outro aparelho a removeu ou nunca a conheceu, e na dúvida não devolve a chave a ninguém que uma troca do dono deixou de fora | Baixa (o caso comum é perder acesso). Não exige servidor desonesto: enquanto a remoção feita num aparelho não chega ao servidor, um servidor honesto entrega à pessoa removida tudo o que for gravado, inclusive a troca de chave e as edições feitas depois pelo outro aparelho, que ainda a lista. Os aparelhos do dono reduzem o risco: nenhum guarda uma troca de chave sem ter lido antes a mais nova do registro (`members_settled` para as que o aparelho conhece; uma troca que concorre com outra já guardada é recusada pelo servidor, e o aparelho lê a vencedora e refaz a sua por cima), quem ficou de fora dela sai da lista local (`drop_members_left_out`), convites só são selados com uma chave cuja troca já foi lida (`share_key`), uma mudança de servidor com troca não lida tira quem estava antes dela (`left_out_before_move`) e o servidor recusa edições com chave velha. Mas não o fecham: se a remoção de um aparelho ainda está na fila e o outro aparelho, que ainda lista a pessoa, guarda primeiro a troca dele, a pessoa recebe essa chave e lê o que for gravado com ela até a troca refeita por cima (`rotations_owed`), que a deixa de fora, ser guardada; o aparelho que removeu não sela nada com essa chave nesse meio-tempo (teste `a_removal_that_lost_leaves_a_window_until_the_key_changes_again`). A garantia depende de todos os aparelhos do dono rodarem uma versão com essas conferências | `crates/qn-core/src/manifest.rs` (`ManifestNote` sem membros), `crates/qn-core/src/sync.rs` (`rotate` sela só para os membros locais) | Próximo PR: uma lista de membros assinada pelo dono, com marcas de remoção, que viaja no manifesto e é unida entre os aparelhos |
 
 ## Como este documento muda
 
@@ -110,4 +119,57 @@ arquivos dos três cofres, e procura dezoito frases distribuídas pelos tipos de
 prova para qualquer texto: um vazamento de outro conteúdo, por um caminho que o
 cenário não exercita, passaria. Ele confirma o que a seção "Quem pode atacar" diz
 sobre conteúdo; os metadados (tamanhos, horários, quem fala com quem) ficam para a
-entrega 4. O próximo passo é a entrega 3, a revisão das primitivas.
+entrega 4.
+
+A primeira parte da entrega 3 está feita desde a v0.9.20, em
+[REVISAO-DAS-PRIMITIVAS.md](REVISAO-DAS-PRIMITIVAS.md): nonces, dados associados,
+Argon2id, épocas e assinaturas conferidos, quatro correções, os achados 12 e 13
+fechados e o achado 14 aberto. As próximas partes fecham os achados 1 e 8.
+
+A revisão automática do PR da v0.9.20 achou dez pontos na troca de chave feita ao
+mesmo tempo em dois aparelhos do dono. Todos foram fechados antes de mesclar: o
+servidor guarda uma só época por versão, o aparelho que perde a disputa larga a sua
+troca e troca de novo por cima da vencedora, e convites e envelopes que cruzem uma
+troca voltam para ser selados com a chave nova ou descartados. O teste
+`two_devices_of_the_owner_removing_at_once_end_on_one_key_without_the_person` faz a
+disputa acontecer de verdade, num servidor real, três vezes seguidas. Ao investigar
+esses pontos apareceu o achado 15, que já existia antes deste PR e será fechado no
+próximo.
+
+Uma quarta rodada achou mais quatro pontos, fechados antes de mesclar. A marca da
+chave reanunciada num servidor novo (`epoch_reused`) fica enquanto o anúncio está na
+fila, então voltar ao servidor antigo antes do Ack, ou retomar uma mudança, não faz o
+app apagar a chave em uso diante de uma recusa. Uma mudança de servidor com a troca da
+chave mais nova ainda não lida tira da nota, antes de limpar o estado do servidor
+antigo, quem estava antes dessa chave (`left_out_before_move`), e avisa: o servidor
+novo nunca mostraria a troca. No servidor, cada tomada do banco sobe uma geração
+(`qn_writer`), e toda gravação confere na própria transação, com a linha travada para
+leitura, que a geração ainda é a sua; se a sessão do lock cair e outro processo assumir,
+as gravações do primeiro falham, e ele sai ao perceber a queda. Um servidor que
+nunca tomou o banco (embutido sem `claim_sole_writer`) também não grava. E a janela que sobra no
+achado 15 ficou descrita e fixada num teste.
+
+Uma terceira rodada da revisão achou nove pontos, fechados antes de mesclar. O
+manifesto só leva uma chave depois que o servidor guardou a troca dela
+(`unconfirmed_key_from`), uma chave reanunciada num servidor novo e recusada lá não é
+apagada (`epoch_reused`), convites e envelopes com uma chave da versão 2 em diante só são selados
+quando a troca dela já foi lida do registro (`share_key`; a chave inicial não tem troca a
+ler), convites a caminho numa mudança de servidor são
+selados de novo com a chave anunciada lá, e dois convites recusados seguidos não deixam
+a pessoa na lista. No servidor, a última versão de chave não estoura (`checked_add`) e
+um segundo processo sobre o mesmo banco é recusado ao subir (`claim_sole_writer`): o
+cache da versão de chave mais nova, a vez de cada nota e os limites ficam na memória de
+um processo, então rodar vários sobre um banco exigiria levar essas conferências para
+dentro do banco. Essa rodada também corrigiu a gravidade do achado 15: ele não exige
+servidor desonesto, e a proteção, até a lista de membros assinada, está nos aparelhos
+do dono.
+
+Uma segunda rodada da revisão achou mais três casos, fechados antes de mesclar. Dois
+aparelhos do dono que tiram pessoas diferentes ao mesmo tempo não devolvem mais a chave
+a quem o outro tirou: cada membro guarda a versão de chave que recebeu primeiro, quem
+estava antes de uma troca do dono e ficou de fora dela sai da lista local, e nenhum
+aparelho troca a chave antes de ler a troca mais nova do registro. A mudança de servidor
+ficou atômica e retomável: nada conversa com o servidor novo antes de ela terminar. E um
+convite devolvido por um servidor atrasado espera em vez de se perder. O teste
+`two_devices_of_the_owner_removing_two_people_at_once_leave_both_out` repete a disputa
+com duas pessoas diferentes, num servidor real.

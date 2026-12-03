@@ -112,12 +112,13 @@ impl WrappedAssetKey {
             &wrap_aad(&self.asset_id, self.version),
             &self.sealed,
         )?);
-        let arr: [u8; 32] = raw
-            .as_slice()
-            .try_into()
-            .map_err(|_| CryptoError::Format("asset key length"))?;
+        let arr: zeroize::Zeroizing<[u8; 32]> = zeroize::Zeroizing::new(
+            raw.as_slice()
+                .try_into()
+                .map_err(|_| CryptoError::Format("asset key length"))?,
+        );
         Ok(AssetKey {
-            key: Key32::from_bytes(arr),
+            key: Key32::from_bytes(*arr),
             version: self.version,
         })
     }

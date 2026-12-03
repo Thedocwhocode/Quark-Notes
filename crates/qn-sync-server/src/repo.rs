@@ -9,7 +9,9 @@ use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
 use std::sync::{Arc, Mutex};
 
-use qn_sync_proto::{AccountId, DeviceInfo, DocId, Fixed, ItemKind, Role, UpdateId};
+use qn_sync_proto::{
+    AccountId, DeviceInfo, DocId, Fixed, ItemKind, Role, UpdateId, key_epoch_version,
+};
 
 #[derive(Debug, thiserror::Error)]
 pub enum RepoError {
@@ -136,6 +138,15 @@ pub trait Repo: Send + Sync + 'static {
         kind: ItemKind,
     ) -> impl Future<Output = RepoResult<Appended>> + Send;
 
+    /// Where an update this device already pushed sits in the log, if it
+    /// is there: a retry is answered with its original place.
+    fn stored_seq(
+        &self,
+        doc: DocId,
+        device: DeviceId,
+        update: UpdateId,
+    ) -> impl Future<Output = RepoResult<Option<u64>>> + Send;
+
     /// Items after `since`, oldest first, skipping those `exclude` wrote.
     fn updates_since(
         &self,
@@ -144,6 +155,11 @@ pub trait Repo: Send + Sync + 'static {
         exclude: DeviceId,
         limit: u32,
     ) -> impl Future<Output = RepoResult<Vec<StoredItem>>> + Send;
+
+    /// The newest key version announced by a key epoch in the document's
+    /// log, or 0 if it has none. Epochs survive compaction, so the log
+    /// always holds the newest one.
+    fn newest_key_version(&self, doc: DocId) -> impl Future<Output = RepoResult<u32>> + Send;
 
     /// Appends `data` as a base item and deletes the edits up to `covers`,
     /// in one step. Returns the base's sequence number.
@@ -163,6 +179,26 @@ pub trait Repo: Send + Sync + 'static {
         member: AccountId,
         role: Option<Role>,
     ) -> impl Future<Output = RepoResult<()>> + Send;
+
+    /// Takes `member` off the document. With `before`, only if the member's
+    /// latest grant was made while the log's head was below `before`.
+    /// Returns whether the member is still there afterwards.
+    fn remove_member(
+        &self,
+        doc: DocId,
+        member: AccountId,
+        before: Option<u64>,
+    ) -> impl Future<Output = RepoResult<bool>> + Send;
+
+    /// Changes the role of an existing member, keeping the point its grant
+    /// was made at (a role change hands over no key). Returns false, and
+    /// changes nothing, if `member` is not a member.
+    fn set_role(
+        &self,
+        doc: DocId,
+        member: AccountId,
+        role: Role,
+    ) -> impl Future<Output = RepoResult<bool>> + Send;
 
     fn envelope_count(&self, to: AccountId) -> impl Future<Output = RepoResult<usize>> + Send;
 
@@ -185,7 +221,8 @@ pub trait Repo: Send + Sync + 'static {
 
 struct Doc {
     owner: AccountId,
-    members: HashMap<AccountId, Role>,
+    /// Each member's role and the log's head when it was last granted.
+    members: HashMap<AccountId, (Role, u64)>,
     updates: BTreeMap<u64, (DeviceId, UpdateId, Vec<u8>, ItemKind)>,
     seen: HashMap<(DeviceId, UpdateId), u64>,
     head: u64,
@@ -262,6 +299,16 @@ impl MemRepo {
             out.push(payload.clone());
         }
         out
+    }
+
+    /// Every update in every document's log, as `(document, blob)`, for
+    /// tests that look at how what reached the server was sealed.
+    pub fn logged_updates(&self) -> Vec<(DocId, Vec<u8>)> {
+        let m = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        m.docs
+            .iter()
+            .flat_map(|(id, d)| d.updates.values().map(|u| (*id, u.2.clone())))
+            .collect()
     }
 
     fn with<T>(&self, f: impl FnOnce(&mut Mem) -> RepoResult<T>) -> RepoResult<T> {
@@ -422,7 +469,7 @@ impl Repo for MemRepo {
             Ok(match m.docs.get(&doc) {
                 None => Access::NoDoc,
                 Some(d) if d.owner == account => Access::Owner,
-                Some(d) => match d.members.get(&account) {
+                Some(d) => match d.members.get(&account).map(|(r, _)| r) {
                     Some(role) => Access::of_member(*role),
                     None => Access::Denied,
                 },
@@ -464,6 +511,19 @@ impl Repo for MemRepo {
         })
     }
 
+    async fn stored_seq(
+        &self,
+        doc: DocId,
+        device: DeviceId,
+        update: UpdateId,
+    ) -> RepoResult<Option<u64>> {
+        self.with(|m| {
+            Ok(m.docs
+                .get(&doc)
+                .and_then(|d| d.seen.get(&(device, update)).copied()))
+        })
+    }
+
     async fn updates_since(
         &self,
         doc: DocId,
@@ -481,6 +541,19 @@ impl Repo for MemRepo {
                 .take(limit as usize)
                 .map(|(s, (_, _, data, kind))| (*s, data.clone(), *kind))
                 .collect())
+        })
+    }
+
+    async fn newest_key_version(&self, doc: DocId) -> RepoResult<u32> {
+        self.with(|m| {
+            Ok(m.docs
+                .get(&doc)
+                .into_iter()
+                .flat_map(|d| d.updates.values())
+                .filter(|(_, _, _, kind)| *kind == ItemKind::KeyEpoch)
+                .filter_map(|(_, _, data, _)| key_epoch_version(data))
+                .max()
+                .unwrap_or(0))
         })
     }
 
@@ -524,13 +597,51 @@ impl Repo for MemRepo {
                 .ok_or(RepoError::Conflict("no such doc"))?;
             match role {
                 Some(r) => {
-                    d.members.insert(member, r);
+                    let at = d.head;
+                    d.members.insert(member, (r, at));
                 }
                 None => {
                     d.members.remove(&member);
                 }
             }
             Ok(())
+        })
+    }
+
+    async fn remove_member(
+        &self,
+        doc: DocId,
+        member: AccountId,
+        before: Option<u64>,
+    ) -> RepoResult<bool> {
+        self.with(|m| {
+            let d = m
+                .docs
+                .get_mut(&doc)
+                .ok_or(RepoError::Conflict("no such doc"))?;
+            if let Some((_, at)) = d.members.get(&member)
+                && before.is_some_and(|b| *at >= b)
+            {
+                return Ok(true);
+            }
+            d.members.remove(&member);
+            Ok(false)
+        })
+    }
+
+    async fn set_role(&self, doc: DocId, member: AccountId, role: Role) -> RepoResult<bool> {
+        self.with(|m| {
+            let d = m
+                .docs
+                .get_mut(&doc)
+                .ok_or(RepoError::Conflict("no such doc"))?;
+            Ok(match d.members.get_mut(&member) {
+                Some((r, _)) => {
+                    *r = role;
+                    true
+                }
+                None => false,
+            })
         })
     }
 

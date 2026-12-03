@@ -56,21 +56,46 @@ pub enum ClientMsg {
         kind: ItemKind,
     },
     /// Owner only: let another account read (and, as an editor, write) the
-    /// document. Granting again changes the role.
+    /// document. Granting again changes the role. A new share names the key
+    /// version it hands the member (`key_version`): if the document already
+    /// has a newer key epoch, the member would get a key that no longer
+    /// opens new edits, so the server refuses with `GrantStale`.
     Grant {
         doc: DocId,
         member: AccountId,
         #[serde(default)]
         role: Role,
+        #[serde(default)]
+        key_version: Option<u32>,
+        /// Chosen by the device and echoed in `Granted` / `GrantStale`, so
+        /// each reply finds the share it answers (0: none, a role change).
+        #[serde(default)]
+        nonce: u64,
     },
+    /// Owner only: take a member off the document. With `before`, only a
+    /// grant made before that point in the document's log is taken off: a
+    /// removal decided on one device and sent after the key epoch that
+    /// leaves the member out (stored at `before`) does not undo a share
+    /// that another device of the owner made after that epoch.
     Revoke {
         doc: DocId,
         member: AccountId,
+        #[serde(default)]
+        before: Option<u64>,
     },
-    /// Drop a sealed share envelope in another account's inbox.
+    /// Drop a sealed share envelope in another account's inbox. A share
+    /// names the document and the key version it hands over: the server
+    /// stores it only if `to` is still a member and that is the document's
+    /// newest key, and answers `EnvelopeStale` otherwise. `nonce` is echoed.
     SendEnvelope {
         to: AccountId,
         payload: ByteBuf,
+        #[serde(default)]
+        nonce: u64,
+        #[serde(default)]
+        doc: Option<DocId>,
+        #[serde(default)]
+        key_version: Option<u32>,
     },
     AckEnvelope {
         id: u64,
@@ -105,6 +130,28 @@ pub enum ItemKind {
     KeyEpoch,
     /// A sealed snapshot that replaces the edits before it.
     Base,
+}
+
+/// The key version a note's edit or base was sealed under: the first four
+/// bytes, big-endian, which stay in clear so devices (and the server) can
+/// tell keys apart without opening anything.
+pub fn sealed_key_version(data: &[u8]) -> Option<u32> {
+    let head: [u8; 4] = data.get(..4)?.try_into().ok()?;
+    Some(u32::from_be_bytes(head))
+}
+
+/// The version a key epoch announces. Epochs are signed JSON in clear (the
+/// keys inside are sealed to each member), so the server can read which
+/// key a note is on without learning the key. `None` for anything that is
+/// not an epoch.
+pub fn key_epoch_version(data: &[u8]) -> Option<u32> {
+    #[derive(Deserialize)]
+    struct Announced {
+        version: u32,
+    }
+    serde_json::from_slice::<Announced>(data)
+        .ok()
+        .map(|a| a.version)
 }
 
 impl ItemKind {
@@ -218,6 +265,8 @@ pub enum ServerMsg {
         member: AccountId,
         #[serde(default)]
         role: Role,
+        #[serde(default)]
+        nonce: u64,
     },
     /// The owner changed this account's role on a document it follows.
     Access {
@@ -228,9 +277,44 @@ pub enum ServerMsg {
         doc: DocId,
         member: AccountId,
     },
+    /// A share was refused because the key it hands over is not the
+    /// document's newest (`key_version`; 0 if it has no key epoch): older,
+    /// or newer than any epoch stored. Nothing changed.
+    GrantStale {
+        doc: DocId,
+        member: AccountId,
+        key_version: u32,
+        #[serde(default)]
+        nonce: u64,
+        /// The person's role on the document when this share was turned
+        /// back (None: not a member). An earlier grant that went through,
+        /// its reply lost with a connection, still shows here, so the
+        /// owner's device keeps them with the role the server enforces.
+        #[serde(default)]
+        member_role: Option<Role>,
+    },
     /// The envelope was stored for `to`.
     Sent {
         to: AccountId,
+        #[serde(default)]
+        nonce: u64,
+    },
+    /// A share's envelope was not stored: `to` is no longer a member
+    /// (`member` false), or the key it hands over is not the document's
+    /// newest, `key_version` (seal it again under that key).
+    EnvelopeStale {
+        to: AccountId,
+        nonce: u64,
+        key_version: u32,
+        member: bool,
+    },
+    /// A key epoch was refused: the document already holds the epoch for
+    /// that version (another device of the owner changed the key first),
+    /// and its newest is `key_version`. Nothing was stored.
+    EpochStale {
+        doc: DocId,
+        update: UpdateId,
+        key_version: u32,
     },
     Envelope {
         id: u64,
@@ -255,6 +339,16 @@ pub enum ServerMsg {
         doc: Option<DocId>,
     },
     Pong,
+    /// The edit or base `update` was sealed under a key older than the
+    /// document's newest, `key_version`, and was not stored. The device
+    /// waits for that key (its epoch is in the log) and seals it again.
+    /// Without this, an edit sealed a moment before a key change arrived
+    /// would sit in the log under a key a removed member still holds.
+    Stale {
+        doc: DocId,
+        update: UpdateId,
+        key_version: u32,
+    },
 }
 
 fn yes() -> bool {
@@ -280,6 +374,15 @@ mod tests {
                 doc: Fixed([1; 16]),
                 member: Fixed([2; 16]),
                 role: Role::Reader,
+                key_version: Some(3),
+                nonce: 77,
+            },
+            ClientMsg::SendEnvelope {
+                to: Fixed([2; 16]),
+                payload: ByteBuf::from(vec![1; 8]),
+                nonce: 77,
+                doc: Some(Fixed([1; 16])),
+                key_version: Some(3),
             },
             ClientMsg::RevokeDevice {
                 device: Fixed([7; 32]),
@@ -314,6 +417,48 @@ mod tests {
         })
         .unwrap();
         assert!(push.len() < 170, "{}", push.len());
+    }
+
+    #[test]
+    fn stale_replies_roundtrip() {
+        for m in [
+            ServerMsg::Stale {
+                doc: Fixed([1; 16]),
+                update: Fixed([2; 16]),
+                key_version: 7,
+            },
+            ServerMsg::EpochStale {
+                doc: Fixed([1; 16]),
+                update: Fixed([2; 16]),
+                key_version: 7,
+            },
+            ServerMsg::EnvelopeStale {
+                to: Fixed([3; 16]),
+                nonce: 9,
+                key_version: 7,
+                member: true,
+            },
+            ServerMsg::GrantStale {
+                doc: Fixed([1; 16]),
+                member: Fixed([3; 16]),
+                key_version: 7,
+                nonce: 9,
+                member_role: Some(Role::Reader),
+            },
+        ] {
+            assert_eq!(decode::<ServerMsg>(&encode(&m).unwrap()).unwrap(), m);
+        }
+    }
+
+    #[test]
+    fn key_versions_are_read_from_clear_text_only() {
+        assert_eq!(sealed_key_version(&[0, 0, 0, 2, 9, 9]), Some(2));
+        assert_eq!(sealed_key_version(&[0, 0, 2]), None);
+        let epoch = br#"{"note_id":"n","version":3,"owner":{},"envelopes":[]}"#;
+        assert_eq!(key_epoch_version(epoch), Some(3));
+        assert_eq!(key_epoch_version(b"\x00\x00\x00\x03sealed"), None);
+        assert_eq!(key_epoch_version(br#"{"version":-1}"#), None);
+        assert_eq!(key_epoch_version(br#"{"version":4294967296}"#), None);
     }
 
     #[test]

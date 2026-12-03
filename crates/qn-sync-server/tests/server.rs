@@ -233,6 +233,20 @@ impl Client {
         self.recv().await
     }
 
+    /// Pushes a key epoch announcing `version`, shaped like the signed JSON
+    /// devices send (the server reads only the version).
+    async fn push_epoch(&mut self, doc: DocId, n: u8, version: u32) -> ServerMsg {
+        let epoch = format!(r#"{{"note_id":"n","version":{version},"envelopes":[]}}"#);
+        self.send(ClientMsg::Push {
+            doc,
+            update: Fixed([n; 16]),
+            data: ByteBuf::from(epoch.into_bytes()),
+            kind: ItemKind::KeyEpoch,
+        })
+        .await;
+        self.recv().await
+    }
+
     async fn expect_error(&mut self, code: ErrorCode) {
         match self.recv().await {
             ServerMsg::Error { code: c, .. } => assert_eq!(c, code),
@@ -368,6 +382,8 @@ async fn squatting_and_access(addr: SocketAddr) {
         doc: ghost,
         member: alice.account(),
         role: Role::Editor,
+        key_version: Some(1),
+        nonce: 0,
     })
     .await;
     m.expect_error(ErrorCode::NotFound).await;
@@ -400,6 +416,8 @@ async fn sharing_grant_and_revoke(addr: SocketAddr) {
         doc,
         member: bob.account(),
         role: Role::Editor,
+        key_version: Some(1),
+        nonce: 0,
     })
     .await;
     assert_eq!(
@@ -408,6 +426,7 @@ async fn sharing_grant_and_revoke(addr: SocketAddr) {
             doc,
             member: bob.account(),
             role: Role::Editor,
+            nonce: 0,
         }
     );
 
@@ -431,6 +450,8 @@ async fn sharing_grant_and_revoke(addr: SocketAddr) {
         doc,
         member: alice.account(),
         role: Role::Editor,
+        key_version: Some(1),
+        nonce: 0,
     })
     .await;
     b.expect_error(ErrorCode::Forbidden).await;
@@ -438,6 +459,7 @@ async fn sharing_grant_and_revoke(addr: SocketAddr) {
     a.send(ClientMsg::Revoke {
         doc,
         member: bob.account(),
+        before: None,
     })
     .await;
     assert!(matches!(a.recv().await, ServerMsg::Revoked { .. }));
@@ -465,6 +487,9 @@ async fn envelopes(addr: SocketAddr) {
     a.send(ClientMsg::SendEnvelope {
         to: bob.account(),
         payload: ByteBuf::from(b"sealed".to_vec()),
+        nonce: 0,
+        doc: None,
+        key_version: None,
     })
     .await;
     a.expect_error(ErrorCode::NotFound).await;
@@ -474,9 +499,18 @@ async fn envelopes(addr: SocketAddr) {
     a.send(ClientMsg::SendEnvelope {
         to: bob.account(),
         payload: ByteBuf::from(b"sealed".to_vec()),
+        nonce: 0,
+        doc: None,
+        key_version: None,
     })
     .await;
-    assert_eq!(a.recv().await, ServerMsg::Sent { to: bob.account() });
+    assert_eq!(
+        a.recv().await,
+        ServerMsg::Sent {
+            to: bob.account(),
+            nonce: 0
+        }
+    );
 
     // Stored while Bob was away, delivered on login.
     let mut b = Client::login(addr, &bob, &bob_dev).await;
@@ -492,6 +526,9 @@ async fn envelopes(addr: SocketAddr) {
     a.send(ClientMsg::SendEnvelope {
         to: bob.account(),
         payload: ByteBuf::from(b"second".to_vec()),
+        nonce: 0,
+        doc: None,
+        key_version: None,
     })
     .await;
     a.recv().await;
@@ -673,6 +710,8 @@ async fn reader_role(addr: SocketAddr) {
         doc,
         member: bob.account(),
         role: Role::Reader,
+        key_version: Some(1),
+        nonce: 0,
     })
     .await;
     assert!(matches!(
@@ -706,6 +745,8 @@ async fn reader_role(addr: SocketAddr) {
         doc,
         member: bob.account(),
         role: Role::Editor,
+        key_version: None,
+        nonce: 0,
     })
     .await;
     a.recv().await;
@@ -730,6 +771,8 @@ async fn reader_push_is_refused(addr: SocketAddr) {
         doc,
         member: bob.account(),
         role: Role::Reader,
+        key_version: Some(1),
+        nonce: 0,
     })
     .await;
     a.recv().await;
@@ -753,6 +796,8 @@ async fn key_epochs_and_compaction(addr: SocketAddr) {
         doc,
         member: bob.account(),
         role: Role::Editor,
+        key_version: Some(1),
+        nonce: 0,
     })
     .await;
     a.recv().await;
@@ -766,18 +811,18 @@ async fn key_epochs_and_compaction(addr: SocketAddr) {
         ServerMsg::Error { code, .. } => assert_eq!(code, ErrorCode::BadRequest),
         other => panic!("expected a refusal, got {other:?}"),
     }
+    assert_eq!(ack_seq(a.push_epoch(doc, 4, 2).await), (4, false));
     assert_eq!(
-        ack_seq(a.push_kind(doc, 4, ItemKind::KeyEpoch).await),
-        (4, false)
+        ack_seq(a.push(doc, 5, &sealed(2, b"edit under the new key")).await),
+        (5, false)
     );
-    a.push(doc, 5, b"edit under the new key").await;
 
     // Compaction cannot reach past the head, and only the owner compacts.
     a.send(ClientMsg::Compact {
         doc,
         covers: 99,
         update: Fixed([6; 16]),
-        data: ByteBuf::from(b"base".to_vec()),
+        data: ByteBuf::from(sealed(2, b"base")),
     })
     .await;
     a.expect_error(ErrorCode::BadRequest).await;
@@ -785,7 +830,7 @@ async fn key_epochs_and_compaction(addr: SocketAddr) {
         doc,
         covers: 5,
         update: Fixed([6; 16]),
-        data: ByteBuf::from(b"base".to_vec()),
+        data: ByteBuf::from(sealed(2, b"base")),
     })
     .await;
     b.expect_error(ErrorCode::Forbidden).await;
@@ -793,7 +838,7 @@ async fn key_epochs_and_compaction(addr: SocketAddr) {
         doc,
         covers: 5,
         update: Fixed([6; 16]),
-        data: ByteBuf::from(b"base".to_vec()),
+        data: ByteBuf::from(sealed(2, b"base")),
     })
     .await;
     assert_eq!(a.recv().await, ServerMsg::Compacted { doc, seq: 6 });
@@ -813,6 +858,945 @@ async fn key_epochs_and_compaction(addr: SocketAddr) {
         })
         .await;
     assert_eq!(items, vec![(4, ItemKind::KeyEpoch), (6, ItemKind::Base)]);
+}
+
+/// A sealed item under key `version`: the version in clear, then anything.
+fn sealed(version: u32, rest: &[u8]) -> Vec<u8> {
+    let mut v = version.to_be_bytes().to_vec();
+    v.extend_from_slice(rest);
+    v
+}
+
+async fn stale_edits_are_turned_back(addr: SocketAddr) {
+    let alice = User::new();
+    let bob = User::new();
+    let (doc, sub) = alice.doc("removal");
+    let mut a = Client::login(addr, &alice, &alice.device()).await;
+    let mut b = Client::login(addr, &bob, &bob.device()).await;
+    a.subscribe(sub.clone()).await;
+    a.send(ClientMsg::Grant {
+        doc,
+        member: bob.account(),
+        role: Role::Editor,
+        key_version: Some(1),
+        nonce: 0,
+    })
+    .await;
+    a.recv().await;
+    // The owner's other device, which follows nothing, so no live updates
+    // come between its requests and their answers.
+    let mut o = Client::login(addr, &alice, &alice.device()).await;
+
+    // Before any key change, edits under the first key go in.
+    assert_eq!(
+        ack_seq(b.push(doc, 1, &sealed(1, b"before")).await),
+        (1, false)
+    );
+
+    // An epoch that does not say which key it brings is refused.
+    match o.push_kind(doc, 2, ItemKind::KeyEpoch).await {
+        ServerMsg::Error { code, .. } => assert_eq!(code, ErrorCode::BadRequest),
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+    assert_eq!(ack_seq(o.push_epoch(doc, 3, 2).await), (2, false));
+
+    // Bob's edit stored before the change, retried because its Ack was
+    // lost: the original Ack, not a request to seal it again.
+    assert_eq!(
+        ack_seq(b.push(doc, 1, &sealed(1, b"before")).await),
+        (1, true)
+    );
+
+    // Bob had not seen it: his edit under key 1 is turned back, not stored.
+    let stale = ServerMsg::Stale {
+        doc,
+        update: Fixed([4; 16]),
+        key_version: 2,
+    };
+    assert_eq!(
+        b.push(doc, 4, &sealed(1, b"after the removal")).await,
+        stale
+    );
+    // Something that does not say its key is turned back too.
+    assert_eq!(
+        b.push(doc, 5, &[0, 0]).await,
+        ServerMsg::Stale {
+            doc,
+            update: Fixed([5; 16]),
+            key_version: 2,
+        }
+    );
+    // Sealed again under key 2, the same edit goes in.
+    assert_eq!(
+        ack_seq(b.push(doc, 4, &sealed(2, b"after the removal")).await),
+        (3, false)
+    );
+    // A replayed older epoch, or a second epoch for the version already
+    // stored (another device of the owner changing the key at the same
+    // time), is turned back: nothing is stored and the key stays.
+    for (n, v) in [(6u8, 1u32), (14, 2), (15, 4)] {
+        assert_eq!(
+            o.push_epoch(doc, n, v).await,
+            ServerMsg::EpochStale {
+                doc,
+                update: Fixed([n; 16]),
+                key_version: 2,
+            }
+        );
+    }
+    assert_eq!(
+        ack_seq(b.push(doc, 16, &sealed(2, b"still under key 2")).await),
+        (4, false)
+    );
+    assert_eq!(
+        b.push(doc, 7, &sealed(1, b"late")).await,
+        ServerMsg::Stale {
+            doc,
+            update: Fixed([7; 16]),
+            key_version: 2,
+        }
+    );
+
+    // A base sealed under the old key is turned back as well.
+    o.send(ClientMsg::Compact {
+        doc,
+        covers: 4,
+        update: Fixed([8; 16]),
+        data: ByteBuf::from(sealed(1, b"base")),
+    })
+    .await;
+    assert_eq!(
+        o.recv().await,
+        ServerMsg::Stale {
+            doc,
+            update: Fixed([8; 16]),
+            key_version: 2,
+        }
+    );
+    o.send(ClientMsg::Compact {
+        doc,
+        covers: 4,
+        update: Fixed([9; 16]),
+        data: ByteBuf::from(sealed(2, b"base")),
+    })
+    .await;
+    assert_eq!(o.recv().await, ServerMsg::Compacted { doc, seq: 5 });
+
+    // A key no epoch announced is refused outright, for edits and bases
+    // alike, and nothing is stored: a member cannot invent a version to
+    // make everyone else's honest edits look stale.
+    for (n, v) in [(10u8, 3u32), (11, 9), (12, u32::MAX)] {
+        match b.push(doc, n, &sealed(v, b"from the future")).await {
+            ServerMsg::Error { code, doc: d, .. } => {
+                assert_eq!(code, ErrorCode::BadRequest);
+                assert_eq!(d, Some(doc));
+            }
+            other => panic!("expected a refusal for key {v}, got {other:?}"),
+        }
+    }
+    o.send(ClientMsg::Compact {
+        doc,
+        covers: 5,
+        update: Fixed([13; 16]),
+        data: ByteBuf::from(sealed(7, b"base")),
+    })
+    .await;
+    match o.recv().await {
+        ServerMsg::Error { code, .. } => assert_eq!(code, ErrorCode::BadRequest),
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+    // The honest key still goes in after the refusals, right after the
+    // base: the refusals stored nothing, so the next number is 6. (A fresh
+    // id, because a compaction may forget the ids it folded in.)
+    assert_eq!(
+        ack_seq(b.push(doc, 14, &sealed(2, b"after the refusals")).await),
+        (6, false)
+    );
+
+    // Nothing under key 1 after the epoch reached the log (Bob's device
+    // reads all of it; epochs are the JSON items).
+    let (items, head) = b
+        .subscribe(Sub {
+            doc,
+            salt: None,
+            since: 0,
+        })
+        .await;
+    assert_eq!(head, 6);
+    let after_epoch: Vec<u32> = items
+        .iter()
+        .filter(|(seq, d)| *seq > 2 && d.first() != Some(&b'{'))
+        .filter_map(|(_, d)| {
+            d.get(..4)
+                .map(|h| u32::from_be_bytes(h.try_into().unwrap()))
+        })
+        .collect();
+    assert!(!after_epoch.is_empty());
+    assert!(after_epoch.iter().all(|v| *v >= 2), "{after_epoch:?}");
+}
+
+/// Load: eight editors push 40 edits each while the owner changes the key
+/// five times. Editors lag behind on purpose (half their edits use the key
+/// before the one they last heard of) and seal again when turned back. In
+/// the end every edit is stored exactly once, and no edit in the log comes
+/// after an epoch newer than its own key.
+async fn key_changes_under_load_never_let_an_old_key_in(addr: SocketAddr) {
+    const EDITORS: u8 = 8;
+    const EDITS: u8 = 40;
+    const NEWEST: u32 = 6;
+    let alice = User::new();
+    let (doc, sub) = alice.doc("load");
+    let mut a = Client::login(addr, &alice, &alice.device()).await;
+    a.subscribe(sub).await;
+    let editors: Vec<User> = (0..EDITORS).map(|_| User::new()).collect();
+    let mut sessions = Vec::new();
+    for e in &editors {
+        sessions.push(Client::login(addr, e, &e.device()).await);
+        a.send(ClientMsg::Grant {
+            doc,
+            member: e.account(),
+            role: Role::Editor,
+            key_version: Some(1),
+            nonce: 0,
+        })
+        .await;
+        // The owner's own device follows the note, so live edits may come
+        // before the answer; skip to it.
+        loop {
+            if let ServerMsg::Granted { .. } = a.recv().await {
+                break;
+            }
+        }
+    }
+
+    let mut o = Client::login(addr, &alice, &alice.device()).await;
+    // Each editor holds its first edit, sealed under key 1, until the
+    // owner's first key change is stored, so every editor is turned back
+    // at least once whatever the timing.
+    let (newest_tx, newest_rx) = tokio::sync::watch::channel(1u32);
+    let mut tasks = Vec::new();
+    for (n, mut c) in sessions.into_iter().enumerate() {
+        let mut newest_rx = newest_rx.clone();
+        tasks.push(tokio::spawn(async move {
+            newest_rx.wait_for(|v| *v >= 2).await.unwrap();
+            let mut believed = 1u32;
+            let mut seed = 0x9e37_79b9u32 ^ (n as u32 + 1);
+            let mut turned_back = 0u32;
+            for i in 0..EDITS {
+                let mut id = [0u8; 16];
+                id[0] = n as u8;
+                id[1] = i;
+                id[2] = 0xed;
+                // Spread the edits over the time the key changes take.
+                tokio::time::sleep(Duration::from_millis(2)).await;
+                loop {
+                    seed ^= seed << 13;
+                    seed ^= seed >> 17;
+                    seed ^= seed << 5;
+                    let lag = seed & 1 == 1 && believed > 1;
+                    let v = if lag { believed - 1 } else { believed };
+                    c.send(ClientMsg::Push {
+                        doc,
+                        update: Fixed(id),
+                        data: ByteBuf::from(sealed(v, &[n as u8, i])),
+                        kind: ItemKind::Data,
+                    })
+                    .await;
+                    match c.recv().await {
+                        ServerMsg::Ack { .. } => break,
+                        ServerMsg::Stale { key_version, .. } => {
+                            turned_back += 1;
+                            assert!(key_version > v);
+                            believed = believed.max(key_version);
+                        }
+                        other => panic!("unexpected answer: {other:?}"),
+                    }
+                }
+            }
+            turned_back
+        }));
+    }
+    for v in 2..=NEWEST {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        assert!(matches!(
+            o.push_epoch(doc, 200 + v as u8, v).await,
+            ServerMsg::Ack { .. }
+        ));
+        newest_tx.send_replace(v);
+    }
+    let mut turned_back = 0;
+    for t in tasks {
+        turned_back += t.await.unwrap();
+    }
+    assert!(
+        turned_back >= u32::from(EDITORS),
+        "every editor's first edit should have been turned back"
+    );
+
+    // A fresh device reads the whole log.
+    let mut f = Client::login(addr, &alice, &alice.device()).await;
+    let (items, _) = f
+        .subscribe(Sub {
+            doc,
+            salt: None,
+            since: 0,
+        })
+        .await;
+    let mut epoch = 1u32;
+    let mut edits = std::collections::HashSet::new();
+    for (seq, data) in &items {
+        if data.first() == Some(&b'{') {
+            epoch = epoch.max(qn_sync_proto::key_epoch_version(data).unwrap());
+            continue;
+        }
+        let v = qn_sync_proto::sealed_key_version(data).unwrap();
+        assert!(
+            v >= epoch,
+            "edit at {seq} under key {v} after epoch {epoch}"
+        );
+        assert!(edits.insert(data[4..].to_vec()), "edit stored twice");
+    }
+    assert_eq!(epoch, NEWEST);
+    assert_eq!(edits.len(), EDITORS as usize * EDITS as usize);
+}
+
+/// Penetration: what a removed member, a hostile editor or a hostile
+/// owner's client can try against key versions. Each attempt is refused
+/// and the server keeps serving.
+async fn hostile_key_epochs_and_edits_are_refused(addr: SocketAddr) {
+    let alice = User::new();
+    let bob = User::new();
+    let eve = User::new();
+    let (doc, sub) = alice.doc("hostile");
+    let mut b = Client::login(addr, &bob, &bob.device()).await;
+    let mut e = Client::login(addr, &eve, &eve.device()).await;
+    let mut a = Client::login(addr, &alice, &alice.device()).await;
+    a.subscribe(sub).await;
+    for member in [bob.account(), eve.account()] {
+        a.send(ClientMsg::Grant {
+            doc,
+            member,
+            role: Role::Editor,
+            key_version: Some(1),
+            nonce: 0,
+        })
+        .await;
+        a.recv().await;
+    }
+    let mut o = Client::login(addr, &alice, &alice.device()).await;
+
+    // An editor cannot announce a key change, even a well-formed one.
+    match e.push_epoch(doc, 1, 99).await {
+        ServerMsg::Error { code, .. } => assert_eq!(code, ErrorCode::Forbidden),
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+
+    // Malformed epochs from the owner's own client: refused, nothing stored.
+    let deep = "[".repeat(100_000);
+    let hostile: Vec<Vec<u8>> = vec![
+        deep.into_bytes(),
+        br#"{"version":"2"}"#.to_vec(),
+        br#"{"version":2.5}"#.to_vec(),
+        br#"{"version":-2}"#.to_vec(),
+        br#"{"version":99999999999999999999}"#.to_vec(),
+        br#"{"version":2,"version":3}"#.to_vec(),
+        br#"{"note_id":"n"}"#.to_vec(),
+        vec![0xff; 4096],
+        Vec::new(),
+    ];
+    for (i, data) in hostile.into_iter().enumerate() {
+        o.send(ClientMsg::Push {
+            doc,
+            update: Fixed([0x40 + i as u8; 16]),
+            data: ByteBuf::from(data),
+            kind: ItemKind::KeyEpoch,
+        })
+        .await;
+        o.expect_error(ErrorCode::BadRequest).await;
+        // Too many refusals end a connection; start a fresh one now and then.
+        if i % 3 == 2 {
+            o = Client::login(addr, &alice, &alice.device()).await;
+        }
+    }
+    let mut o = Client::login(addr, &alice, &alice.device()).await;
+    assert_eq!(ack_seq(o.push_epoch(doc, 2, 2).await), (1, false));
+
+    // Bob is removed. His old-key edits are refused for being removed; Eve,
+    // still an editor, cannot slip one in under the old key either, in any
+    // shape: short, empty, or with the version spelled one below.
+    a.send(ClientMsg::Revoke {
+        doc,
+        member: bob.account(),
+        before: None,
+    })
+    .await;
+    loop {
+        if let ServerMsg::Revoked { .. } = a.recv().await {
+            break;
+        }
+    }
+    match b.push(doc, 3, &sealed(1, b"removed")).await {
+        ServerMsg::Error { code, .. } => assert_eq!(code, ErrorCode::Forbidden),
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+    for (n, data) in [
+        (4u8, sealed(1, b"old")),
+        (5, sealed(0, b"zero")),
+        (6, vec![0, 0, 0]),
+        (7, Vec::new()),
+    ] {
+        assert_eq!(
+            e.push(doc, n, &data).await,
+            ServerMsg::Stale {
+                doc,
+                update: Fixed([n; 16]),
+                key_version: 2,
+            }
+        );
+    }
+    // A thousand stale pushes in a row cost the server nothing lasting and
+    // store nothing.
+    for n in 0..1000u16 {
+        let mut id = [0x77u8; 16];
+        id[..2].copy_from_slice(&n.to_be_bytes());
+        e.send(ClientMsg::Push {
+            doc,
+            update: Fixed(id),
+            data: ByteBuf::from(sealed(1, b"flood")),
+            kind: ItemKind::Data,
+        })
+        .await;
+    }
+    for _ in 0..1000 {
+        assert!(matches!(e.recv().await, ServerMsg::Stale { .. }));
+    }
+    assert_eq!(
+        ack_seq(e.push(doc, 8, &sealed(2, b"honest")).await),
+        (2, false)
+    );
+    let (_, head) = Client::login(addr, &alice, &alice.device())
+        .await
+        .subscribe(Sub {
+            doc,
+            salt: None,
+            since: 0,
+        })
+        .await;
+    assert_eq!(head, 2, "only the epoch and the honest edit were stored");
+}
+
+/// Two devices of the owner: one removes Bob (its key epoch lands first, then
+/// its `Revoke` comes late), the other shares the note with Bob again after
+/// that epoch. The late removal must not undo the later share; a grant made
+/// before the epoch (Carol's) is still taken off by it.
+async fn a_late_revoke_keeps_a_later_share(addr: SocketAddr) {
+    let alice = User::new();
+    let bob = User::new();
+    let carol = User::new();
+    let (doc, sub) = alice.doc("two devices");
+    let mut a1 = Client::login(addr, &alice, &alice.device()).await;
+    let mut a2 = Client::login(addr, &alice, &alice.device()).await;
+    let mut b = Client::login(addr, &bob, &bob.device()).await;
+    let mut c = Client::login(addr, &carol, &carol.device()).await;
+    a1.subscribe(sub).await;
+    assert_eq!(ack_seq(a1.push(doc, 1, b"hello").await), (1, false));
+    for who in [bob.account(), carol.account()] {
+        a1.send(ClientMsg::Grant {
+            doc,
+            member: who,
+            role: Role::Editor,
+            key_version: Some(1),
+            nonce: 0,
+        })
+        .await;
+        assert!(matches!(a1.recv().await, ServerMsg::Granted { .. }));
+    }
+    // Device 1 removes Bob and Carol: its epoch is stored at seq 2.
+    let (epoch_seq, _) = ack_seq(a1.push_epoch(doc, 2, 2).await);
+    assert_eq!(epoch_seq, 2);
+    // Device 2, which has not heard of the removal, shares with Bob again.
+    a2.send(ClientMsg::Grant {
+        doc,
+        member: bob.account(),
+        role: Role::Editor,
+        key_version: Some(2),
+        nonce: 0,
+    })
+    .await;
+    assert!(matches!(a2.recv().await, ServerMsg::Granted { .. }));
+    // Device 1's removals arrive late, each marked with its epoch.
+    for who in [bob.account(), carol.account()] {
+        a1.send(ClientMsg::Revoke {
+            doc,
+            member: who,
+            before: Some(epoch_seq),
+        })
+        .await;
+        loop {
+            if let ServerMsg::Revoked { member, .. } = a1.recv().await
+                && member == who
+            {
+                break;
+            }
+        }
+    }
+    // Bob keeps the later share and writes under the new key.
+    assert_eq!(
+        ack_seq(b.push(doc, 3, &sealed(2, b"still here")).await),
+        (3, false)
+    );
+    // Carol's grant came before the epoch: she is out.
+    c.send(ClientMsg::Push {
+        doc,
+        update: Fixed([4; 16]),
+        data: ByteBuf::from(sealed(2, b"let me in")),
+        kind: ItemKind::Data,
+    })
+    .await;
+    c.expect_error(ErrorCode::Forbidden).await;
+    // A removal with no mark takes Bob off whatever the order.
+    a1.send(ClientMsg::Revoke {
+        doc,
+        member: bob.account(),
+        before: None,
+    })
+    .await;
+    loop {
+        if let ServerMsg::Revoked { member, .. } = a1.recv().await
+            && member == bob.account()
+        {
+            break;
+        }
+    }
+    b.send(ClientMsg::Push {
+        doc,
+        update: Fixed([5; 16]),
+        data: ByteBuf::from(sealed(2, b"gone")),
+        kind: ItemKind::Data,
+    })
+    .await;
+    b.expect_error(ErrorCode::Forbidden).await;
+}
+
+/// A share hands the member a key. If the document already has a newer key
+/// epoch (stored by another device of the owner), that key opens nothing
+/// new: the grant is turned back and nothing changes.
+async fn a_share_under_an_old_key_is_turned_back(addr: SocketAddr) {
+    let alice = User::new();
+    let bob = User::new();
+    let (doc, sub) = alice.doc("old key share");
+    let mut a = Client::login(addr, &alice, &alice.device()).await;
+    let mut b = Client::login(addr, &bob, &bob.device()).await;
+    a.subscribe(sub).await;
+    assert_eq!(ack_seq(a.push(doc, 1, b"hello").await), (1, false));
+    // Before any epoch, the key is version 1.
+    a.send(ClientMsg::Grant {
+        doc,
+        member: bob.account(),
+        role: Role::Editor,
+        key_version: Some(1),
+        nonce: 0,
+    })
+    .await;
+    assert!(matches!(a.recv().await, ServerMsg::Granted { .. }));
+    a.send(ClientMsg::Revoke {
+        doc,
+        member: bob.account(),
+        before: None,
+    })
+    .await;
+    assert!(matches!(a.recv().await, ServerMsg::Revoked { .. }));
+    assert_eq!(ack_seq(a.push_epoch(doc, 2, 2).await), (2, false));
+    // Key 1 after epoch 2: refused, and Bob is still out.
+    a.send(ClientMsg::Grant {
+        doc,
+        member: bob.account(),
+        role: Role::Editor,
+        key_version: Some(1),
+        nonce: 0,
+    })
+    .await;
+    assert_eq!(
+        a.recv().await,
+        ServerMsg::GrantStale {
+            doc,
+            member: bob.account(),
+            key_version: 2,
+            nonce: 0,
+            member_role: None,
+        }
+    );
+    b.send(ClientMsg::Push {
+        doc,
+        update: Fixed([3; 16]),
+        data: ByteBuf::from(sealed(2, b"x")),
+        kind: ItemKind::Data,
+    })
+    .await;
+    b.expect_error(ErrorCode::Forbidden).await;
+    // Under key 2 it goes, and so does a role change, which names no key.
+    for v in [Some(2), None] {
+        a.send(ClientMsg::Grant {
+            doc,
+            member: bob.account(),
+            role: Role::Editor,
+            key_version: v,
+            nonce: 0,
+        })
+        .await;
+        assert!(matches!(a.recv().await, ServerMsg::Granted { .. }));
+    }
+    assert_eq!(ack_seq(b.push(doc, 4, &sealed(2, b"in")).await), (3, false));
+}
+
+/// Two devices of the owner change the key at the same time: only the
+/// first epoch for a version is stored. The second is turned back with the
+/// version now stored, a retry of the first gets its original Ack, and the
+/// loser's next epoch (built on the winner) goes. A log's first epoch may
+/// bring any version past 1 (an owner who moved servers announces the key
+/// it holds); after that, no skipping ahead.
+async fn one_key_epoch_per_version(addr: SocketAddr) {
+    let alice = User::new();
+    let (doc, sub) = alice.doc("one epoch");
+    let mut a1 = Client::login(addr, &alice, &alice.device()).await;
+    let mut a2 = Client::login(addr, &alice, &alice.device()).await;
+    a1.subscribe(sub.clone()).await;
+    assert_eq!(ack_seq(a1.push(doc, 1, b"hello").await), (1, false));
+    // Version 1 is never announced: it is the key a note starts with.
+    assert_eq!(
+        a2.push_epoch(doc, 8, 1).await,
+        ServerMsg::EpochStale {
+            doc,
+            update: Fixed([8; 16]),
+            key_version: 0,
+        }
+    );
+    // The first epoch in a log may bring any later version: the owner moved
+    // here with a key already changed on another server.
+    assert_eq!(ack_seq(a1.push_epoch(doc, 2, 3).await), (2, false));
+    // From then on, one per version, each the one after the newest.
+    assert_eq!(
+        a2.push_epoch(doc, 3, 3).await,
+        ServerMsg::EpochStale {
+            doc,
+            update: Fixed([3; 16]),
+            key_version: 3,
+        }
+    );
+    assert_eq!(
+        a2.push_epoch(doc, 9, 5).await,
+        ServerMsg::EpochStale {
+            doc,
+            update: Fixed([9; 16]),
+            key_version: 3,
+        }
+    );
+    // The first device's epoch sent again (its Ack was lost).
+    assert_eq!(ack_seq(a1.push_epoch(doc, 2, 3).await), (2, true));
+    // The second device, now holding the winner's key, changes it again.
+    assert_eq!(ack_seq(a2.push_epoch(doc, 4, 4).await), (3, false));
+    let mut a3 = Client::login(addr, &alice, &alice.device()).await;
+    let (items, head, _) = a3.subscribe_full(sub).await;
+    assert_eq!(head, 3);
+    let epochs: Vec<u64> = items
+        .iter()
+        .filter(|(_, k)| *k == ItemKind::KeyEpoch)
+        .map(|(seq, _)| *seq)
+        .collect();
+    assert_eq!(epochs, vec![2, 3], "one epoch per version");
+
+    // At the last version there is no next one: the server neither
+    // overflows nor wraps to 0. A retry of the stored epoch still gets its
+    // Ack, and any other epoch is turned back.
+    let (doc, sub) = alice.doc("last epoch");
+    let dev = alice.device();
+    let mut a1 = Client::login(addr, &alice, &dev).await;
+    let mut a2 = Client::login(addr, &alice, &alice.device()).await;
+    a1.subscribe(sub).await;
+    assert_eq!(ack_seq(a1.push(doc, 1, b"hello").await), (1, false));
+    assert_eq!(ack_seq(a1.push_epoch(doc, 2, u32::MAX).await), (2, false));
+    for (n, v) in [(3, u32::MAX), (4, 0), (5, 1), (6, 2)] {
+        assert_eq!(
+            a2.push_epoch(doc, n, v).await,
+            ServerMsg::EpochStale {
+                doc,
+                update: Fixed([n; 16]),
+                key_version: u32::MAX,
+            }
+        );
+    }
+    assert_eq!(ack_seq(a1.push_epoch(doc, 2, u32::MAX).await), (2, true));
+}
+
+/// A share must hand over the document's newest key: version 1 before any
+/// epoch, the newest epoch's after. Older or newer is turned back with the
+/// version the server holds, and the device's `nonce` comes back with
+/// every answer so it can tell which share was answered.
+async fn grants_hand_over_the_newest_key(addr: SocketAddr) {
+    let alice = User::new();
+    let bob = User::new();
+    let (doc, sub) = alice.doc("newest key");
+    let mut a = Client::login(addr, &alice, &alice.device()).await;
+    let _b = Client::login(addr, &bob, &bob.device()).await;
+    a.subscribe(sub).await;
+    assert_eq!(ack_seq(a.push(doc, 1, b"hello").await), (1, false));
+    let grant = |v: u32, nonce: u64| ClientMsg::Grant {
+        doc,
+        member: bob.account(),
+        role: Role::Editor,
+        key_version: Some(v),
+        nonce,
+    };
+    // Key 2 before any epoch: the server never stored it.
+    a.send(grant(2, 11)).await;
+    assert_eq!(
+        a.recv().await,
+        ServerMsg::GrantStale {
+            doc,
+            member: bob.account(),
+            key_version: 0,
+            nonce: 11,
+            member_role: None,
+        }
+    );
+    a.send(grant(1, 12)).await;
+    assert_eq!(
+        a.recv().await,
+        ServerMsg::Granted {
+            doc,
+            member: bob.account(),
+            role: Role::Editor,
+            nonce: 12,
+        }
+    );
+    assert_eq!(ack_seq(a.push_epoch(doc, 2, 2).await), (2, false));
+    // Bob is in from the grant at 12: a refusal says so, so a device whose
+    // reply to that grant was lost, retrying it after the key changed,
+    // keeps him on its list with the role the server holds.
+    for (v, nonce) in [(1, 13), (3, 14)] {
+        a.send(grant(v, nonce)).await;
+        assert_eq!(
+            a.recv().await,
+            ServerMsg::GrantStale {
+                doc,
+                member: bob.account(),
+                key_version: 2,
+                nonce,
+                member_role: Some(Role::Editor),
+            }
+        );
+    }
+    a.send(grant(2, 15)).await;
+    assert!(matches!(
+        a.recv().await,
+        ServerMsg::Granted { nonce: 15, .. }
+    ));
+}
+
+/// A role change hands over no key: it never adds someone, and it does not
+/// move the point a member's grant was made at, so a removal decided before
+/// it (marked with its epoch) still takes the member off.
+async fn a_role_change_neither_adds_nor_outlives_a_removal(addr: SocketAddr) {
+    let alice = User::new();
+    let bob = User::new();
+    let carol = User::new();
+    let (doc, sub) = alice.doc("role change");
+    let mut a1 = Client::login(addr, &alice, &alice.device()).await;
+    let mut a2 = Client::login(addr, &alice, &alice.device()).await;
+    let mut b = Client::login(addr, &bob, &bob.device()).await;
+    let mut c = Client::login(addr, &carol, &carol.device()).await;
+    a1.subscribe(sub.clone()).await;
+    assert_eq!(ack_seq(a1.push(doc, 1, b"hello").await), (1, false));
+    a1.send(ClientMsg::Grant {
+        doc,
+        member: bob.account(),
+        role: Role::Editor,
+        key_version: Some(1),
+        nonce: 1,
+    })
+    .await;
+    assert!(matches!(a1.recv().await, ServerMsg::Granted { .. }));
+    // Device 1 removes Bob: its epoch is stored at seq 2.
+    let (epoch_seq, _) = ack_seq(a1.push_epoch(doc, 2, 2).await);
+    // Device 2, which has not heard, changes Bob's role, then tries to add
+    // Carol with a role change alone.
+    for who in [bob.account(), carol.account()] {
+        a2.send(ClientMsg::Grant {
+            doc,
+            member: who,
+            role: Role::Reader,
+            key_version: None,
+            nonce: 0,
+        })
+        .await;
+    }
+    assert!(matches!(a2.recv().await, ServerMsg::Granted { .. }));
+    a2.expect_error(ErrorCode::NotFound).await;
+    // Device 1's removal arrives: Bob goes all the same.
+    a1.send(ClientMsg::Revoke {
+        doc,
+        member: bob.account(),
+        before: Some(epoch_seq),
+    })
+    .await;
+    loop {
+        match a1.recv().await {
+            ServerMsg::Revoked { member, .. } => {
+                assert_eq!(member, bob.account());
+                break;
+            }
+            ServerMsg::Updates { .. } => continue,
+            other => panic!("expected Revoked, got {other:?}"),
+        }
+    }
+    for (who, user) in [(&mut b, &bob), (&mut c, &carol)] {
+        let _ = user;
+        who.send(ClientMsg::Push {
+            doc,
+            update: Fixed([7; 16]),
+            data: ByteBuf::from(sealed(2, b"x")),
+            kind: ItemKind::Data,
+        })
+        .await;
+        // Bob may first hear of his removal; either way, nothing is stored.
+        loop {
+            match who.recv().await {
+                ServerMsg::Revoked { .. } | ServerMsg::Access { .. } => continue,
+                ServerMsg::Error { code, .. } => {
+                    assert_eq!(code, ErrorCode::Forbidden);
+                    break;
+                }
+                other => panic!("expected a refusal, got {other:?}"),
+            }
+        }
+        // Nor can either of them read it: Bob's role change did not keep
+        // him on, and the refused role change gave Carol nothing.
+        who.send(ClientMsg::Subscribe {
+            docs: vec![Sub {
+                salt: None,
+                ..sub.clone()
+            }],
+        })
+        .await;
+        loop {
+            match who.recv().await {
+                ServerMsg::Revoked { .. } | ServerMsg::Access { .. } => continue,
+                ServerMsg::Error { code, .. } => {
+                    assert_eq!(code, ErrorCode::Forbidden);
+                    break;
+                }
+                other => panic!("expected a refused read, got {other:?}"),
+            }
+        }
+    }
+}
+
+/// A share's envelope is stored only for someone still a member, and only
+/// if it hands over the newest key: a key epoch stored between the grant
+/// and the envelope (another device removing someone) turns the envelope
+/// back so the device seals it again under the new key; a removal landed
+/// meanwhile turns it back for good.
+async fn envelopes_hand_over_the_newest_key_to_members_only(addr: SocketAddr) {
+    let alice = User::new();
+    let bob = User::new();
+    let mallory = User::new();
+    let (doc, sub) = alice.doc("envelope check");
+    let mut a1 = Client::login(addr, &alice, &alice.device()).await;
+    let mut a2 = Client::login(addr, &alice, &alice.device()).await;
+    let bob_dev = bob.device();
+    let _b = Client::login(addr, &bob, &bob_dev).await;
+    let mut m = Client::login(addr, &mallory, &mallory.device()).await;
+    a1.subscribe(sub).await;
+    assert_eq!(ack_seq(a1.push(doc, 1, b"hello").await), (1, false));
+    let envelope = |v: Option<u32>, nonce: u64| ClientMsg::SendEnvelope {
+        to: bob.account(),
+        payload: ByteBuf::from(b"sealed key".to_vec()),
+        nonce,
+        doc: v.map(|_| doc),
+        key_version: v,
+    };
+    // The grant lands under key 1 ...
+    a1.send(ClientMsg::Grant {
+        doc,
+        member: bob.account(),
+        role: Role::Editor,
+        key_version: Some(1),
+        nonce: 1,
+    })
+    .await;
+    assert!(matches!(a1.recv().await, ServerMsg::Granted { .. }));
+    // ... then another device stores epoch 2 before the envelope goes.
+    assert_eq!(ack_seq(a2.push_epoch(doc, 2, 2).await), (2, false));
+    let skip_live = |m: ServerMsg| !matches!(m, ServerMsg::Updates { .. });
+    a1.send(envelope(Some(1), 21)).await;
+    let mut got = a1.recv().await;
+    while !skip_live(got.clone()) {
+        got = a1.recv().await;
+    }
+    assert_eq!(
+        got,
+        ServerMsg::EnvelopeStale {
+            to: bob.account(),
+            nonce: 21,
+            key_version: 2,
+            member: true,
+        }
+    );
+    a1.send(envelope(Some(2), 22)).await;
+    assert_eq!(
+        a1.recv().await,
+        ServerMsg::Sent {
+            to: bob.account(),
+            nonce: 22,
+        }
+    );
+    // Only the owner may name a document; half a share is refused.
+    m.send(ClientMsg::SendEnvelope {
+        to: bob.account(),
+        payload: ByteBuf::from(b"x".to_vec()),
+        nonce: 0,
+        doc: Some(doc),
+        key_version: Some(2),
+    })
+    .await;
+    m.expect_error(ErrorCode::Forbidden).await;
+    a1.send(ClientMsg::SendEnvelope {
+        to: bob.account(),
+        payload: ByteBuf::from(b"x".to_vec()),
+        nonce: 0,
+        doc: Some(doc),
+        key_version: None,
+    })
+    .await;
+    a1.expect_error(ErrorCode::BadRequest).await;
+    // Once Bob is removed, no key reaches him, not even the newest.
+    a1.send(ClientMsg::Revoke {
+        doc,
+        member: bob.account(),
+        before: None,
+    })
+    .await;
+    assert!(matches!(a1.recv().await, ServerMsg::Revoked { .. }));
+    a1.send(envelope(Some(2), 23)).await;
+    assert_eq!(
+        a1.recv().await,
+        ServerMsg::EnvelopeStale {
+            to: bob.account(),
+            nonce: 23,
+            key_version: 2,
+            member: false,
+        }
+    );
+    // Two envelopes went in all: the one stored, and none of the refused.
+    let mut b = Client::login(addr, &bob, &bob_dev).await;
+    let mut stored = 0;
+    while let Some(m) = b.try_recv(Duration::from_millis(300)).await {
+        if let ServerMsg::Envelope { payload, .. } = m {
+            assert_eq!(payload.as_ref(), b"sealed key");
+            stored += 1;
+        }
+    }
+    assert_eq!(stored, 1);
 }
 
 async fn device_revocation(addr: SocketAddr) {
@@ -941,8 +1925,59 @@ mod mem {
         reader_role,
         reader_push_is_refused,
         key_epochs_and_compaction,
+        stale_edits_are_turned_back,
+        key_changes_under_load_never_let_an_old_key_in,
+        hostile_key_epochs_and_edits_are_refused,
         device_revocation,
         header_generations,
+        a_late_revoke_keeps_a_later_share,
+        a_share_under_an_old_key_is_turned_back,
+        one_key_epoch_per_version,
+        grants_hand_over_the_newest_key,
+        a_role_change_neither_adds_nor_outlives_a_removal,
+        envelopes_hand_over_the_newest_key_to_members_only,
+    );
+}
+
+/// The newest key is read back from the log, not only remembered by the
+/// process that saw the epoch: a server started later on the same storage
+/// turns back the same stale edit.
+#[tokio::test]
+async fn a_restarted_server_reads_the_newest_key_from_the_log() {
+    let repo = MemRepo::new();
+    let alice = User::new();
+    let bob = User::new();
+    let (doc, sub) = alice.doc("restart");
+    {
+        let addr = serve(repo.clone()).await;
+        let mut a = Client::login(addr, &alice, &alice.device()).await;
+        // Bob's account exists once he has logged in.
+        Client::login(addr, &bob, &bob.device()).await;
+        a.subscribe(sub).await;
+        a.send(ClientMsg::Grant {
+            doc,
+            member: bob.account(),
+            role: Role::Editor,
+            key_version: Some(1),
+            nonce: 0,
+        })
+        .await;
+        a.recv().await;
+        assert_eq!(ack_seq(a.push_epoch(doc, 1, 2).await), (1, false));
+    }
+    let addr = serve(repo).await;
+    let mut b = Client::login(addr, &bob, &bob.device()).await;
+    assert_eq!(
+        b.push(doc, 2, &sealed(1, b"stale")).await,
+        ServerMsg::Stale {
+            doc,
+            update: Fixed([2; 16]),
+            key_version: 2,
+        }
+    );
+    assert_eq!(
+        ack_seq(b.push(doc, 2, &sealed(2, b"fresh")).await),
+        (2, false)
     );
 }
 
@@ -953,7 +1988,8 @@ where
 {
     let repo = PgRepo::connect(url)
         .await
-        .expect("connect to the test database");
+        .expect("connect to the test database")
+        .writing_without_claim_for_tests();
     repo.reset_for_tests()
         .await
         .expect("reset the test database");
@@ -983,8 +2019,182 @@ async fn database() {
     on_db(&url, reader_role).await;
     on_db(&url, reader_push_is_refused).await;
     on_db(&url, key_epochs_and_compaction).await;
+    on_db(&url, stale_edits_are_turned_back).await;
+    on_db(&url, key_changes_under_load_never_let_an_old_key_in).await;
+    on_db(&url, hostile_key_epochs_and_edits_are_refused).await;
     on_db(&url, device_revocation).await;
     on_db(&url, header_generations).await;
+    on_db(&url, a_late_revoke_keeps_a_later_share).await;
+    on_db(&url, a_share_under_an_old_key_is_turned_back).await;
+    on_db(&url, one_key_epoch_per_version).await;
+    on_db(&url, grants_hand_over_the_newest_key).await;
+    on_db(&url, a_role_change_neither_adds_nor_outlives_a_removal).await;
+    on_db(&url, envelopes_hand_over_the_newest_key_to_members_only).await;
+    one_server_process_per_database(&url).await;
+    a_claim_that_fails_halfway_lets_go_of_the_lock(&url).await;
+    an_unclaimed_server_does_not_write(&url).await;
+    a_server_whose_claim_was_lost_cannot_write(&url).await;
+}
+
+/// The database drops the session that holds the first server's claim
+/// while the process lives on; a second server then claims the database.
+/// From then on the first server's writes fail, so the two never write
+/// side by side with checks kept in separate memories.
+async fn a_server_whose_claim_was_lost_cannot_write(url: &str) {
+    let first = PgRepo::connect(url).await.expect("connect");
+    let second = PgRepo::connect(url).await.expect("connect again");
+    let admin = PgRepo::connect(url).await.expect("connect a third time");
+    let account = |b: u8| qn_sync_proto::Fixed([b; 16]);
+    let device = |b: u8| qn_sync_proto::Fixed([b; 32]);
+    let claim = first.claim_sole_writer().await.expect("the first claim");
+    assert!(
+        first
+            .register_device(account(0xa1), [1; 64], device(0xd1), [2; 64])
+            .await
+            .expect("the claim holder writes")
+    );
+    admin
+        .terminate_session_for_tests(claim.session_for_tests())
+        .await
+        .expect("end the claim's session");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !claim.lost() {
+        assert!(std::time::Instant::now() < deadline, "the loss went unseen");
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    let _taken = loop {
+        match second.claim_sole_writer().await {
+            Ok(c) => break c,
+            Err(e) => {
+                assert!(std::time::Instant::now() < deadline, "never freed: {e}");
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+        }
+    };
+    let fenced = first
+        .register_device(account(0xa2), [3; 64], device(0xd2), [4; 64])
+        .await
+        .expect_err("the first server no longer writes");
+    assert!(fenced.to_string().contains("took over"), "{fenced}");
+    let fenced = first
+        .create_doc(qn_sync_proto::Fixed([0xc1; 16]), account(0xa1))
+        .await
+        .expect_err("no write of any kind");
+    assert!(fenced.to_string().contains("took over"), "{fenced}");
+    assert!(
+        !first.account_exists(account(0xa2)).await.unwrap(),
+        "nothing it tried was kept"
+    );
+    assert!(
+        second
+            .register_device(account(0xa2), [3; 64], device(0xd2), [4; 64])
+            .await
+            .expect("the new holder writes")
+    );
+}
+
+/// A second server pointed at a database another one already serves does
+/// not start: its checks would run against its own memory. When the first
+/// one goes, the database is free again.
+/// A server that never claimed the database (embedded through `app`
+/// without `claim_sole_writer`) must not write beside one that did: its
+/// key-version cache and turns live in another memory.
+async fn an_unclaimed_server_does_not_write(url: &str) {
+    let claimed = PgRepo::connect(url).await.expect("connect");
+    let unclaimed = PgRepo::connect(url).await.expect("connect again");
+    let account = |b: u8| qn_sync_proto::Fixed([b; 16]);
+    let device = |b: u8| qn_sync_proto::Fixed([b; 32]);
+    let refused = unclaimed
+        .register_device(account(0xb1), [1; 64], device(0xe1), [2; 64])
+        .await
+        .expect_err("a write before any claim");
+    assert!(refused.to_string().contains("has not claimed"), "{refused}");
+    let claim = claimed.claim_sole_writer().await.expect("the claim");
+    let refused = unclaimed
+        .register_device(account(0xb2), [1; 64], device(0xe2), [2; 64])
+        .await
+        .expect_err("a write beside the claimed server");
+    assert!(refused.to_string().contains("has not claimed"), "{refused}");
+    assert!(
+        claimed
+            .register_device(account(0xb3), [1; 64], device(0xe3), [2; 64])
+            .await
+            .expect("the claimed server writes")
+    );
+    let stored = claimed.stored_bytes().await.expect("read every table");
+    for b in [0xb1u8, 0xb2] {
+        assert!(
+            !stored.iter().any(|v| v.as_slice() == [b; 16]),
+            "an unclaimed write was stored"
+        );
+    }
+    drop(claim);
+}
+
+/// A claim that takes the lock and then fails must not leave the lock held
+/// by a pooled connection: the next server would be refused as if another
+/// one were running.
+async fn a_claim_that_fails_halfway_lets_go_of_the_lock(url: &str) {
+    let first = PgRepo::connect(url).await.expect("connect");
+    let second = PgRepo::connect(url).await.expect("connect again");
+    first
+        .execute_for_tests("ALTER TABLE qn_writer RENAME TO qn_writer_away")
+        .await
+        .expect("move the table away");
+    let failed = first
+        .claim_sole_writer()
+        .await
+        .err()
+        .expect("a failed claim");
+    assert!(
+        !failed
+            .to_string()
+            .contains("one server process per database"),
+        "{failed}"
+    );
+    first
+        .execute_for_tests("ALTER TABLE qn_writer_away RENAME TO qn_writer")
+        .await
+        .expect("put the table back");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let claim = loop {
+        match second.claim_sole_writer().await {
+            Ok(claim) => break claim,
+            Err(e) => {
+                assert!(std::time::Instant::now() < deadline, "still held: {e}");
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+        }
+    };
+    drop(claim);
+}
+
+async fn one_server_process_per_database(url: &str) {
+    let first = PgRepo::connect(url).await.expect("connect");
+    let second = PgRepo::connect(url).await.expect("connect again");
+    let claim = first.claim_sole_writer().await.expect("the first claim");
+    let refused = second
+        .claim_sole_writer()
+        .await
+        .err()
+        .expect("a second claim");
+    assert!(
+        refused
+            .to_string()
+            .contains("one server process per database"),
+        "{refused}"
+    );
+    drop(claim);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        match second.claim_sole_writer().await {
+            Ok(_) => break,
+            Err(e) => {
+                assert!(std::time::Instant::now() < deadline, "never freed: {e}");
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+        }
+    }
 }
 
 // ------------------------------------------------------------ rate limits

@@ -215,6 +215,7 @@ fn version_one_databases_migrate() {
              CREATE TABLE note_updates (seq INTEGER PRIMARY KEY AUTOINCREMENT, note_id TEXT NOT NULL, data BLOB NOT NULL, synced INTEGER NOT NULL DEFAULT 0);
              INSERT INTO notes (id, created_at, updated_at) VALUES ('n', 1, 1);
              INSERT INTO note_updates (note_id, data) VALUES ('n', x'01');
+             CREATE TABLE meta (key TEXT PRIMARY KEY, value BLOB NOT NULL);
              PRAGMA user_version = 1;",
         )
         .unwrap();
@@ -324,6 +325,37 @@ fn note_keys_and_meta_roundtrip() {
     s.set_meta("k", b"v").unwrap();
     assert_eq!(s.meta("k").unwrap().as_deref(), Some(&b"v"[..]));
     assert_eq!(s.meta("missing").unwrap(), None);
+}
+
+/// A key from the manifest never replaces one already here (the one read
+/// from the note's log is the authority for its version); forgetting a
+/// version takes only that one; a new server forgets which epochs it saw.
+#[test]
+fn a_key_is_added_only_where_none_is_and_forgotten_by_version() {
+    let s = mem();
+    s.put_note(&note("n", None, 1)).unwrap();
+    s.put_note_key("n", 1, b"w1").unwrap();
+    s.put_note_key("n", 2, b"do log").unwrap();
+    s.add_note_key("n", 2, b"do manifesto").unwrap();
+    s.add_note_key("n", 3, b"w3").unwrap();
+    assert_eq!(
+        s.note_keys("n").unwrap(),
+        vec![
+            (1, b"w1".to_vec()),
+            (2, b"do log".to_vec()),
+            (3, b"w3".to_vec())
+        ]
+    );
+    s.delete_note_key("n", 3).unwrap();
+    assert_eq!(s.note_keys("n").unwrap().len(), 2);
+    s.raise_meta_u32("epoch_seen:n", 3).unwrap();
+    s.raise_meta_u32("epoch_seenxn", 3).unwrap();
+    s.clear_sync_state().unwrap();
+    assert_eq!(s.meta("epoch_seen:n").unwrap(), None);
+    assert!(
+        s.meta("epoch_seenxn").unwrap().is_some(),
+        "_ is not a wildcard"
+    );
 }
 
 #[test]
@@ -763,4 +795,97 @@ fn erasing_a_pdf_or_its_note_leaves_none_of_its_words_behind() {
     s.purge_note("n2").unwrap();
     assert_eq!(s.pdf_word_rows().unwrap(), 0);
     assert!(s.pdf_chunk_vectors("m").unwrap().is_empty());
+}
+
+#[test]
+fn a_raised_counter_never_goes_back() {
+    let s = mem();
+    let read = |s: &Store| {
+        s.meta("c")
+            .unwrap()
+            .map(|b| u32::from_be_bytes(b.try_into().unwrap()))
+    };
+    s.raise_meta_u32("c", 3).unwrap();
+    assert_eq!(read(&s), Some(3));
+    s.raise_meta_u32("c", 2).unwrap();
+    assert_eq!(read(&s), Some(3));
+    // Byte order, not text order: 256 is bigger than 255.
+    s.raise_meta_u32("c", 255).unwrap();
+    s.raise_meta_u32("c", 256).unwrap();
+    assert_eq!(read(&s), Some(256));
+    s.raise_meta_u32("c", u32::MAX).unwrap();
+    s.raise_meta_u32("c", 1).unwrap();
+    assert_eq!(read(&s), Some(u32::MAX));
+    // Something that is not a four-byte counter is replaced.
+    s.set_meta("c", b"junk!").unwrap();
+    s.raise_meta_u32("c", 1).unwrap();
+    assert_eq!(read(&s), Some(1));
+}
+
+#[test]
+fn a_member_keeps_the_key_version_they_got_first() {
+    let s = mem();
+    s.put_note(&note("n", None, 1)).unwrap();
+    s.add_member_since("n", &[5; 16], "qn1:a", "editor", 3)
+        .unwrap();
+    // A role change keeps it; sharing again under a newer key too (they
+    // hold the older one); under an older key lowers it.
+    s.add_member_with_role("n", &[5; 16], "qn1:a", "reader")
+        .unwrap();
+    s.add_member_since("n", &[5; 16], "qn1:a", "editor", 4)
+        .unwrap();
+    assert_eq!(
+        s.members_since("n").unwrap(),
+        vec![([5u8; 16], "qn1:a".to_string(), 3)]
+    );
+    s.add_member_since("n", &[5; 16], "qn1:a", "editor", 2)
+        .unwrap();
+    assert_eq!(s.members_since("n").unwrap()[0].2, 2);
+    assert_eq!(s.members_with_roles("n").unwrap()[0].2, "editor");
+    // Taken off and shared again: counts from the new key.
+    s.remove_member("n", &[5; 16]).unwrap();
+    s.add_member_since("n", &[5; 16], "qn1:a", "editor", 6)
+        .unwrap();
+    assert_eq!(s.members_since("n").unwrap()[0].2, 6);
+}
+
+#[test]
+fn members_from_before_count_from_zero_and_read_epochs_carry_over() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("v9.db");
+    let key = Key32::random().unwrap();
+    {
+        // A version 9 vault: no `since`, epochs read kept as `epoch_seen`.
+        let s = Store::open(&path, &key).unwrap();
+        let mut n = note("n", None, 1);
+        n.key_version = 4;
+        s.put_note(&n).unwrap();
+        s.add_member("n", &[5; 16], "qn1:a").unwrap();
+        s.raise_meta_u32("epoch_seen:n", 4).unwrap();
+    }
+    {
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        let hex: String = key.expose().iter().map(|b| format!("{b:02x}")).collect();
+        conn.execute_batch(&format!("PRAGMA key = \"x'{hex}'\";"))
+            .unwrap();
+        conn.execute_batch(
+            "ALTER TABLE note_members DROP COLUMN since;
+             DELETE FROM meta WHERE key LIKE 'epoch\\_read:%' ESCAPE '\\';
+             PRAGMA user_version = 9;",
+        )
+        .unwrap();
+    }
+    let s = Store::open(&path, &key).unwrap();
+    assert_eq!(
+        s.members_since("n").unwrap(),
+        vec![([5u8; 16], "qn1:a".to_string(), 0)]
+    );
+    assert_eq!(
+        s.meta("epoch_read:n").unwrap().as_deref(),
+        Some(4u32.to_be_bytes().as_slice())
+    );
+    // Moving to another server forgets both.
+    s.clear_sync_state().unwrap();
+    assert!(s.meta("epoch_read:n").unwrap().is_none());
+    assert!(s.meta("epoch_seen:n").unwrap().is_none());
 }

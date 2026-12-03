@@ -15,22 +15,67 @@ const PW: &str = "pão de queijo às três da tarde";
 const WAIT: Duration = Duration::from_secs(15);
 
 async fn serve() -> SocketAddr {
+    serve_keeping().await.0
+}
+
+/// A server whose repository the test can look into afterwards.
+async fn serve_keeping() -> (SocketAddr, MemRepo) {
+    let repo = MemRepo::default();
+    let served = repo.clone();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move {
         axum::serve(
             listener,
-            app(MemRepo::default(), "e2e")
-                .into_make_service_with_connect_info::<std::net::SocketAddr>(),
+            app(served, "e2e").into_make_service_with_connect_info::<std::net::SocketAddr>(),
         )
         .await
         .unwrap();
     });
-    addr
+    (addr, repo)
 }
 
 fn url(addr: SocketAddr) -> String {
     format!("ws://{addr}/v1/sync")
+}
+
+/// A relay in front of the server that the test can hold shut: while shut,
+/// bytes going either way wait in the relay (nothing is dropped), so the
+/// test decides which of two devices' messages reaches the server first.
+async fn relay(to: SocketAddr) -> (SocketAddr, tokio::sync::watch::Sender<bool>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    async fn pipe(
+        mut from: tokio::net::tcp::OwnedReadHalf,
+        mut into: tokio::net::tcp::OwnedWriteHalf,
+        mut open: tokio::sync::watch::Receiver<bool>,
+    ) {
+        let mut buf = vec![0u8; 64 * 1024];
+        loop {
+            let n = match from.read(&mut buf).await {
+                Ok(0) | Err(_) => break,
+                Ok(n) => n,
+            };
+            if open.wait_for(|o| *o).await.is_err() || into.write_all(&buf[..n]).await.is_err() {
+                break;
+            }
+        }
+        let _ = into.shutdown().await;
+    }
+    let (gate, open) = tokio::sync::watch::channel(true);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        while let Ok((inner, _)) = listener.accept().await {
+            let Ok(outer) = tokio::net::TcpStream::connect(to).await else {
+                continue;
+            };
+            let (ir, iw) = inner.into_split();
+            let (or, ow) = outer.into_split();
+            tokio::spawn(pipe(ir, ow, open.clone()));
+            tokio::spawn(pipe(or, iw, open.clone()));
+        }
+    });
+    (addr, gate)
 }
 
 struct TestHost {
@@ -551,6 +596,102 @@ async fn readers_cannot_write_and_a_removed_member_loses_new_edits() {
     caio.stop().await;
 }
 
+/// The key version an update blob was sealed with: its first four bytes.
+fn sealed_version(blob: &[u8]) -> u32 {
+    u32::from_be_bytes(blob[..4].try_into().unwrap())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_editor_back_online_seals_offline_edits_with_the_key_after_a_removal() {
+    // Threat model, finding 12: an editor that was offline while the owner
+    // removed someone must not send its pending edits under the old key,
+    // which the removed member still holds.
+    let (addr, repo) = serve_keeping().await;
+    let (mut ana, _) = Dev::create();
+    let (mut bia, _) = Dev::create();
+    let (mut caio, _) = Dev::create();
+    ana.start(addr).await;
+    bia.start(addr).await;
+    caio.start(addr).await;
+
+    let note = ana.with(|w| {
+        let n = w.create_note(None, NoteKind::Doc).unwrap();
+        w.set_note_text(&n.id, "Plano\nv1").unwrap();
+        n.id
+    });
+    ana.poke();
+    ana.until("the note on the server", |d| {
+        d.with(|w| w.store().unsynced(10).unwrap().is_empty())
+    })
+    .await;
+    let bia_code = bia.with(|w| w.my_share_code());
+    let caio_code = caio.with(|w| w.my_share_code());
+    ana.client
+        .as_ref()
+        .unwrap()
+        .share(&note, &bia_code)
+        .await
+        .unwrap();
+    ana.client
+        .as_ref()
+        .unwrap()
+        .share(&note, &caio_code)
+        .await
+        .unwrap();
+    for d in [&bia, &caio] {
+        d.until("the invite", |d| {
+            d.with(|w| w.incoming_shares().unwrap().len()) == 1
+        })
+        .await;
+        let invite = d.with(|w| w.incoming_shares().unwrap().remove(0));
+        d.with(|w| w.accept_share(invite.id).unwrap());
+        d.poke();
+        d.until("the note", |d| {
+            d.body(&note).as_deref() == Some("Plano\nv1")
+        })
+        .await;
+    }
+
+    // Caio goes offline and keeps writing.
+    caio.stop().await;
+    caio.with(|w| w.set_note_text(&note, "Plano\nsegredo-da-janela").unwrap());
+
+    // Meanwhile Ana removes Bia: version 2 of the key, for Ana and Caio.
+    ana.client
+        .as_ref()
+        .unwrap()
+        .unshare(&note, &bia_code)
+        .await
+        .unwrap();
+    ana.until("the key change reached the server", |d| {
+        d.with(|w| w.store().outbox().unwrap().is_empty())
+    })
+    .await;
+    let before: Vec<(_, Vec<u8>)> = repo.logged_updates();
+
+    caio.start(addr).await;
+    ana.until("caio's offline edit", |d| {
+        d.body(&note).as_deref() == Some("Plano\nsegredo-da-janela")
+    })
+    .await;
+    let new: Vec<u32> = repo
+        .logged_updates()
+        .into_iter()
+        .filter(|u| !before.contains(u))
+        .map(|(_, blob)| sealed_version(&blob))
+        .collect();
+    // Version 0 is the manifest; a note's edits carry their key version.
+    assert!(new.contains(&2), "caio's edit reached the server: {new:?}");
+    assert!(
+        !new.contains(&1),
+        "an edit went out under the key bia still holds: {new:?}"
+    );
+
+    ana.stop().await;
+    bia.stop().await;
+    caio.stop().await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_lost_device_can_be_revoked_from_another() {
     let addr = serve().await;
@@ -753,4 +894,348 @@ async fn an_attached_pdf_reaches_the_other_device_whole_and_its_removal_too() {
 
     a.stop().await;
     b.stop().await;
+}
+
+/// The newest key version a device holds for a note.
+fn newest_key(d: &Dev, note: &str) -> u32 {
+    d.with(|w| w.store().note_keys(note).unwrap().last().unwrap().0)
+}
+
+/// Nothing of the owner's left to send for a note: no key change queued,
+/// no removal waiting for the server.
+fn settled(d: &Dev) -> bool {
+    d.with(|w| {
+        w.store().outbox().unwrap().is_empty()
+            && w.store().meta("pending_revokes").unwrap().is_none()
+    })
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn two_devices_of_the_owner_removing_at_once_end_on_one_key_without_the_person() {
+    // CodeRabbit on PR 52: two devices of the owner that change a note's
+    // key at the same moment must not leave two different keys for one
+    // version, nor a key the removed person holds. The server keeps one
+    // epoch per version; the device turned back drops its key, takes the
+    // winner's and changes the key again on top of it. The laptop talks
+    // through a relay held shut while both remove her, so its epoch always
+    // reaches the server second and is always turned back: every round
+    // takes exactly two key changes, not two only when timing allows.
+    let addr = serve().await;
+    let (mut desk, phrase) = Dev::create();
+    let (mut bia, _) = Dev::create();
+    desk.start(addr).await;
+    bia.start(addr).await;
+    let note = desk.with(|w| {
+        let n = w.create_note(None, NoteKind::Doc).unwrap();
+        w.set_note_text(&n.id, "Ata\nv0").unwrap();
+        n.id
+    });
+    desk.poke();
+    desk.until("the note on the server", |d| {
+        d.with(|w| w.store().unsynced(10).unwrap().is_empty())
+    })
+    .await;
+    let (via, gate) = relay(addr).await;
+    let mut laptop = Dev::link(addr, &phrase).await;
+    laptop.start(via).await;
+    laptop
+        .until("the note on the laptop", |d| {
+            d.body(&note).as_deref() == Some("Ata\nv0")
+        })
+        .await;
+    let bia_code = bia.with(|w| w.my_share_code());
+    let mut current = "Ata\nv0".to_string();
+
+    for round in 1..=3u32 {
+        desk.client
+            .as_ref()
+            .unwrap()
+            .share(&note, &bia_code)
+            .await
+            .unwrap();
+        bia.until("the invite", |d| {
+            !d.with(|w| w.incoming_shares().unwrap()).is_empty()
+        })
+        .await;
+        let invite = bia.with(|w| w.incoming_shares().unwrap().remove(0));
+        bia.with(|w| w.accept_share(invite.id).unwrap());
+        bia.poke();
+        bia.until("bia reads the note", |d| {
+            d.body(&note).as_deref() == Some(current.as_str())
+        })
+        .await;
+
+        // Both of the owner's devices remove her before either hears of the
+        // other's removal: the laptop's goes out first but waits in the
+        // relay until the desk's epoch is stored.
+        laptop.until("the laptop settles first", settled).await;
+        let start = newest_key(&desk, &note);
+        laptop
+            .until("the laptop on the desk's key", |d| {
+                newest_key(d, &note) == start
+            })
+            .await;
+        gate.send_replace(false);
+        laptop
+            .client
+            .as_ref()
+            .unwrap()
+            .unshare(&note, &bia_code)
+            .await
+            .unwrap();
+        desk.client
+            .as_ref()
+            .unwrap()
+            .unshare(&note, &bia_code)
+            .await
+            .unwrap();
+        desk.poke();
+        desk.until("the desk settles", settled).await;
+        assert_eq!(newest_key(&desk, &note), start + 1);
+        gate.send_replace(true);
+        laptop.poke();
+        laptop.until("the laptop settles", settled).await;
+        laptop
+            .until("both devices on one key", |d| {
+                newest_key(d, &note) == newest_key(&desk, &note)
+            })
+            .await;
+        // Exactly two changes: the desk's, and the laptop's made again on
+        // top of it after its own was turned back.
+        let key = newest_key(&desk, &note);
+        assert_eq!(key, start + 2, "round {round}");
+
+        // What the owner writes now reaches the other device and not her.
+        let text = format!("Ata\nrodada {round} secreta");
+        desk.with(|w| w.set_note_text(&note, &text).unwrap());
+        desk.poke();
+        laptop
+            .until("the laptop reads the edit", |d| {
+                d.body(&note).as_deref() == Some(text.as_str())
+            })
+            .await;
+        // And back: each opens what the other seals, so both hold the same
+        // key for the newest version, not two.
+        let back = format!("{text}\ndo notebook");
+        laptop.with(|w| w.set_note_text(&note, &back).unwrap());
+        laptop.poke();
+        desk.until("the desk reads the laptop's edit", |d| {
+            d.body(&note).as_deref() == Some(back.as_str())
+        })
+        .await;
+        bia.until("bia sees the removal", |d| {
+            !d.with(|w| w.is_writable(&note).unwrap_or(false))
+        })
+        .await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let seen = bia.body(&note).unwrap_or_default();
+        assert!(
+            !seen.contains(&format!("rodada {round}")),
+            "round {round}: {seen}"
+        );
+        current = back;
+    }
+
+    desk.stop().await;
+    laptop.stop().await;
+    bia.stop().await;
+}
+
+/// Accepts invites on `d` until `n` were accepted. Waiting for the count,
+/// not just for the first invite, matters when several devices share at
+/// once: an invite still on its way would otherwise be left over and be
+/// taken, stale, for the next round's.
+async fn accept_invites(d: &Dev, what: &str, n: usize) {
+    let accepted = std::cell::Cell::new(0);
+    d.until(what, |d| {
+        for invite in d.with(|w| w.incoming_shares().unwrap()) {
+            d.with(|w| w.accept_share(invite.id).unwrap());
+            accepted.set(accepted.get() + 1);
+        }
+        accepted.get() >= n
+    })
+    .await;
+    assert_eq!(accepted.get(), n, "{what}: more invites than shares");
+    d.poke();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn two_devices_of_the_owner_removing_two_people_at_once_leave_both_out() {
+    // CodeRabbit on PR 52: one device of the owner takes Carol off while
+    // the other takes Bia off. Whichever epoch loses, the key change made
+    // on top of the winner must reach neither: the device that still
+    // listed the person the winner left out takes them off its list when
+    // it reads the winner's epoch. Two rounds, so the race goes both ways:
+    // each device talks through its own relay, and in each round one of
+    // them is held shut while both remove, so its epoch always reaches the
+    // server second, is turned back, and is made again on top of the
+    // winner's (not merely made after reading it).
+    let addr = serve().await;
+    let (desk_via, desk_gate) = relay(addr).await;
+    let (laptop_via, laptop_gate) = relay(addr).await;
+    let (mut desk, phrase) = Dev::create();
+    let (mut bia, _) = Dev::create();
+    let (mut carol, _) = Dev::create();
+    desk.start(desk_via).await;
+    bia.start(addr).await;
+    carol.start(addr).await;
+    let note = desk.with(|w| {
+        let n = w.create_note(None, NoteKind::Doc).unwrap();
+        w.set_note_text(&n.id, "Ata\nv0").unwrap();
+        n.id
+    });
+    desk.poke();
+    desk.until("the note on the server", |d| {
+        d.with(|w| w.store().unsynced(10).unwrap().is_empty())
+    })
+    .await;
+    let mut laptop = Dev::link(addr, &phrase).await;
+    laptop.start(laptop_via).await;
+    laptop
+        .until("the note on the laptop", |d| {
+            d.body(&note).as_deref() == Some("Ata\nv0")
+        })
+        .await;
+    let bia_code = bia.with(|w| w.my_share_code());
+    let carol_code = carol.with(|w| w.my_share_code());
+    let mut current = "Ata\nv0".to_string();
+
+    for round in 1..=2u32 {
+        // Both people are shared from both devices (each device keeps its
+        // own list), and both read the note.
+        for owner in [&desk, &laptop] {
+            for code in [&bia_code, &carol_code] {
+                owner
+                    .client
+                    .as_ref()
+                    .unwrap()
+                    .share(&note, code)
+                    .await
+                    .unwrap();
+            }
+        }
+        for (who, name) in [(&bia, "bia"), (&carol, "carol")] {
+            // One invite from each of the owner's devices.
+            accept_invites(who, name, 2).await;
+            who.until("reads the note", |d| {
+                d.body(&note).as_deref() == Some(current.as_str())
+            })
+            .await;
+        }
+        for owner in [&desk, &laptop] {
+            owner
+                .until("the shares delivered", |d| {
+                    d.with(|w| w.store().meta("pending_shares").unwrap().is_none())
+                })
+                .await;
+        }
+
+        // The desk takes Carol off while the laptop takes Bia off. Round 1
+        // holds the laptop, round 2 the desk.
+        desk.until("the desk settles first", settled).await;
+        laptop.until("the laptop settles first", settled).await;
+        let start = newest_key(&desk, &note);
+        laptop
+            .until("the laptop on the desk's key", |d| {
+                newest_key(d, &note) == start
+            })
+            .await;
+        let (held, held_gate, free) = if round % 2 == 1 {
+            (&laptop, &laptop_gate, &desk)
+        } else {
+            (&desk, &desk_gate, &laptop)
+        };
+        held_gate.send_replace(false);
+        let held_code = if round % 2 == 1 {
+            &bia_code
+        } else {
+            &carol_code
+        };
+        let free_code = if round % 2 == 1 {
+            &carol_code
+        } else {
+            &bia_code
+        };
+        held.client
+            .as_ref()
+            .unwrap()
+            .unshare(&note, held_code)
+            .await
+            .unwrap();
+        // The key the held device made for the next version, before it
+        // hears of the other's.
+        let own = held.with(|w| w.store().note_keys(&note).unwrap().last().unwrap().clone());
+        assert_eq!(own.0, start + 1);
+        free.client
+            .as_ref()
+            .unwrap()
+            .unshare(&note, free_code)
+            .await
+            .unwrap();
+        free.poke();
+        free.until("the free device settles", settled).await;
+        assert_eq!(newest_key(free, &note), start + 1, "round {round}");
+        held_gate.send_replace(true);
+        held.poke();
+        held.until("the held device settles", settled).await;
+        free.until("both devices on one key", |d| {
+            newest_key(d, &note) == newest_key(held, &note)
+        })
+        .await;
+        // Exactly two changes: the free device's, and the held device's
+        // made again on top of it after its own was turned back (its key
+        // for that version is gone, the winner's taken in its place).
+        assert_eq!(newest_key(&desk, &note), start + 2, "round {round}");
+        let replaced = held.with(|w| {
+            w.store()
+                .note_keys(&note)
+                .unwrap()
+                .into_iter()
+                .find(|(v, _)| *v == own.0)
+                .unwrap()
+        });
+        assert_ne!(replaced.1, own.1, "round {round}: turned back, not kept");
+        // Neither device lists either of them any more.
+        for (d, name) in [(&desk, "desk"), (&laptop, "laptop")] {
+            d.until(name, |d| d.with(|w| w.members(&note).unwrap().is_empty()))
+                .await;
+        }
+
+        let text = format!("Ata\nrodada {round} secreta");
+        desk.with(|w| w.set_note_text(&note, &text).unwrap());
+        desk.poke();
+        laptop
+            .until("the laptop reads the edit", |d| {
+                d.body(&note).as_deref() == Some(text.as_str())
+            })
+            .await;
+        for (who, name) in [(&bia, "bia"), (&carol, "carol")] {
+            who.until(name, |d| !d.with(|w| w.is_writable(&note).unwrap_or(false)))
+                .await;
+        }
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let sealing = newest_key(&desk, &note);
+        for who in [&bia, &carol] {
+            // Neither holds the key the owner seals under now.
+            let held = who.with(|w| {
+                w.store()
+                    .note_keys(&note)
+                    .unwrap()
+                    .last()
+                    .map_or(0, |(v, _)| *v)
+            });
+            assert!(held < sealing, "round {round}: {held} of {sealing}");
+            let seen = who.body(&note).unwrap_or_default();
+            assert!(
+                !seen.contains(&format!("rodada {round}")),
+                "round {round}: {seen}"
+            );
+        }
+        current = text;
+    }
+
+    desk.stop().await;
+    laptop.stop().await;
+    bia.stop().await;
+    carol.stop().await;
 }

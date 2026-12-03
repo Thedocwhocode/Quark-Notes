@@ -7,10 +7,10 @@
 //! and from minting accounts in bulk. Same idea as the `ACCOUNT_RATE_LIMITS`
 //! of MedGap and Vaga Zero: a count per key inside a time window.
 //!
-//! The counters live in memory, one process. Behind several replicas each
-//! one counts on its own, which only makes the ceiling looser, never
-//! tighter; put the edge (Cloudflare, the proxy) in front for the global
-//! view.
+//! The counters live in memory, in the one server process a database has
+//! (see `PgRepo::claim_sole_writer`). Servers kept apart, each with its own
+//! database, count on their own; put the edge (Cloudflare, the proxy) in
+//! front for the global view.
 
 use std::collections::HashMap;
 use std::net::IpAddr;

@@ -344,9 +344,33 @@ fn a_hostile_header_cannot_make_the_kdf_exhaust_memory_or_time() {
 }
 
 #[test]
-fn the_production_kdf_default_meets_the_owasp_floor() {
+fn the_production_kdf_default_meets_every_owasp_minimum() {
+    // OWASP Password Storage Cheat Sheet, Argon2id, as read in December
+    // 2026: any one of these (memory in KiB, passes) with one lane. The
+    // lines trade memory for passes; the default uses at least the memory
+    // of the largest line, with at least its passes, so it meets the table
+    // whichever line a reader holds it to.
+    let owasp = [
+        (47_104, 1),
+        (19_456, 2),
+        (12_288, 3),
+        (9_216, 4),
+        (7_168, 5),
+    ];
     let d = KdfParams::default();
-    assert!(d.m_kib >= 19 * 1024 && d.t >= 2 && d.p >= 1, "{d:?}");
+    assert!(d.p >= 1, "{d:?}");
+    let (m, t) = owasp
+        .iter()
+        .copied()
+        .max_by_key(|&(m, _)| m)
+        .expect("the table has lines");
+    assert!(
+        d.m_kib >= m && d.t >= t,
+        "{d:?} below the OWASP line ({m}, {t})"
+    );
+    // RFC 9106's second recommended setting is 64 MiB and three passes;
+    // the default matches it (the lanes only spread the same memory).
+    assert!(d.m_kib >= 64 * 1024 && d.t >= 3, "{d:?}");
 }
 
 #[test]
