@@ -186,12 +186,27 @@ fn pragma_key(key: &Key32) -> zeroize::Zeroizing<String> {
 /// The page cache, in KiB (finding 14).
 pub const CACHE_KIB: u32 = 512;
 
-/// What the measurement chose, before any store opened: memory security
-/// and the page cache in KiB.
+/// What the measurement chose (memory security and the page cache in
+/// KiB), and whether a store has opened yet. One lock covers both, so a
+/// choice is either in place before the first store opens or refused.
 #[cfg(feature = "medida")]
-static MEDIDA: std::sync::OnceLock<(bool, u32)> = std::sync::OnceLock::new();
+struct Medida {
+    opened: bool,
+    chosen: Option<(bool, u32)>,
+}
+
 #[cfg(feature = "medida")]
-static OPENED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static MEDIDA: std::sync::Mutex<Medida> = std::sync::Mutex::new(Medida {
+    opened: false,
+    chosen: None,
+});
+
+#[cfg(feature = "medida")]
+fn medida() -> std::sync::MutexGuard<'static, Medida> {
+    MEDIDA
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
 
 /// For the hand-run measurement only: sets memory security and the page
 /// cache for every store this process opens. SQLCipher's memory security
@@ -199,12 +214,13 @@ static OPENED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::ne
 /// so this must come before the first store opens, and fails after.
 #[cfg(feature = "medida")]
 pub fn para_medir(memory_security: bool, cache_kib: u32) -> Result<()> {
-    use std::sync::atomic::Ordering;
-    if OPENED.load(Ordering::SeqCst) || MEDIDA.set((memory_security, cache_kib)).is_err() {
+    let mut m = medida();
+    if m.opened || m.chosen.is_some() {
         return Err(StoreError::Invalid(
             "set the measurement before the first store opens, and only once".into(),
         ));
     }
+    m.chosen = Some((memory_security, cache_kib));
     Ok(())
 }
 
@@ -212,9 +228,10 @@ pub fn para_medir(memory_security: bool, cache_kib: u32) -> Result<()> {
 fn settings() -> (bool, u32) {
     #[cfg(feature = "medida")]
     {
-        OPENED.store(true, std::sync::atomic::Ordering::SeqCst);
-        if let Some(chosen) = MEDIDA.get() {
-            return *chosen;
+        let mut m = medida();
+        m.opened = true;
+        if let Some(chosen) = m.chosen {
+            return chosen;
         }
     }
     (true, CACHE_KIB)

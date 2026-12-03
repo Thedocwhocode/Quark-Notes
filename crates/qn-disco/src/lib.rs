@@ -198,10 +198,13 @@ impl Disco {
 impl Drop for Disco {
     fn drop(&mut self) {
         // Files first, then the lock's name, then the folder; the lock
-        // itself is let go only after, when the fields drop.
-        let _ = limpar(&self.sess);
-        let _ = at::unlink(&self.sess, LOCK);
-        let _ = at::rmdir(&self.root, &self.name);
+        // itself is let go only after, when the fields drop. A file that
+        // would not go keeps the lock's name, with this vault in it, so a
+        // later sweep finds the session again and retries.
+        if let Ok(true) = limpar(&self.sess) {
+            let _ = at::unlink(&self.sess, LOCK);
+            let _ = at::rmdir(&self.root, &self.name);
+        }
     }
 }
 
@@ -270,7 +273,9 @@ fn nova_sessao(
         if !at::still_named(&sess, LOCK, &lock)? {
             return Ok(None);
         }
-        at::rename(root, &staging, &name)?;
+        // The handle that comes back reaches the session under its live
+        // name: the same open folder on Unix, the new path elsewhere.
+        let sess = at::publish(root, sess, &staging, &name)?;
         Ok(Some((sess, lock)))
     })();
     match made {
@@ -358,10 +363,13 @@ fn varrer(root: &at::Handle, dono: &[u8; ID_LEN]) {
         {
             continue;
         }
-        let _ = limpar(&sess);
-        let _ = at::unlink(&sess, LOCK);
-        drop(lock);
-        let _ = at::rmdir(root, &name);
+        // Only a session left empty loses its marker; one with a file that
+        // would not go keeps it, so the next sweep tries that file again.
+        if let Ok(true) = limpar(&sess) {
+            let _ = at::unlink(&sess, LOCK);
+            drop(lock);
+            let _ = at::rmdir(root, &name);
+        }
     }
 }
 
@@ -421,24 +429,30 @@ fn ours(name: &str) -> bool {
 /// One file that cannot be wiped does not stop the rest: it is removed
 /// without the zeros, and if even that fails it is left where it is.
 /// Whatever stays behind was sealed under the key of a session that is
-/// gone, so it is noise; the next opening tries again.
-fn limpar(sess: &at::Handle) -> io::Result<()> {
+/// gone, so it is noise. `Ok(false)` says something of ours was left, so
+/// the caller keeps the session's marker and the next opening tries again.
+fn limpar(sess: &at::Handle) -> io::Result<bool> {
     limpar_com(sess, triturar)
 }
 
 fn limpar_com(
     sess: &at::Handle,
     triturar: impl Fn(&at::Handle, &str) -> io::Result<()>,
-) -> io::Result<()> {
+) -> io::Result<bool> {
+    let mut all_gone = true;
     for name in at::list(sess)? {
         if !ours(&name) {
             continue;
         }
         if triturar(sess, &name).is_err() {
-            let _ = at::unlink(sess, &name);
+            match at::unlink(sess, &name) {
+                Ok(()) => {}
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                Err(_) => all_gone = false,
+            }
         }
     }
-    Ok(())
+    Ok(all_gone)
 }
 
 /// Zeros over a file of ours, then removes it. Never follows a link, and a
@@ -564,6 +578,13 @@ mod at {
         Ok(rfs::renameat(dir, from, dir, to)?)
     }
 
+    /// Renames the session `from` to `to` inside `dir`; the open folder
+    /// still reaches it, so it is handed back as it was.
+    pub fn publish(dir: &Handle, sess: Handle, from: &str, to: &str) -> io::Result<Handle> {
+        rfs::renameat(dir, from, dir, to)?;
+        Ok(sess)
+    }
+
     pub fn unlink(dir: &Handle, name: &str) -> io::Result<()> {
         Ok(rfs::unlinkat(dir, name, AtFlags::empty())?)
     }
@@ -678,6 +699,13 @@ mod at {
         fs::rename(dir.join(from), dir.join(to))
     }
 
+    /// Renames the session `from` to `to` inside `dir`, and hands back
+    /// its new path: by path, the old one no longer leads anywhere.
+    pub fn publish(dir: &Handle, _sess: Handle, from: &str, to: &str) -> io::Result<Handle> {
+        fs::rename(dir.join(from), dir.join(to))?;
+        Ok(dir.join(to))
+    }
+
     pub fn unlink(dir: &Handle, name: &str) -> io::Result<()> {
         fs::remove_file(dir.join(name))
     }
@@ -715,14 +743,14 @@ mod tests {
         fs::write(dir.path().join(&stuck), b"old session").unwrap();
         fs::write(dir.path().join(&other), b"old session").unwrap();
         let h = at::open_dir_path(dir.path()).unwrap();
-        limpar_com(&h, |d, n| {
+        let left = limpar_com(&h, |d, n| {
             if n == stuck {
                 Err(io::Error::other("cannot write here"))
             } else {
                 triturar(d, n)
             }
-        })
-        .unwrap();
+        });
+        assert!(matches!(left, Ok(true)), "nothing of ours was left");
         assert!(
             !dir.path().join(&stuck).exists(),
             "removed without the zeros"
@@ -740,16 +768,58 @@ mod tests {
         let other = "b".repeat(32);
         fs::write(dir.path().join(&other), b"old session").unwrap();
         let h = at::open_dir_path(dir.path()).unwrap();
-        limpar_com(&h, |d, n| {
+        let left = limpar_com(&h, |d, n| {
             if n == other {
                 triturar(d, n)
             } else {
                 Err(io::Error::other("cannot write here"))
             }
-        })
-        .unwrap();
+        });
+        assert!(matches!(left, Ok(false)), "the folder was left");
         assert!(folder.exists());
         assert!(!dir.path().join(&other).exists());
+    }
+
+    /// CodeRabbit on PR 53: a session whose cleanup left a file keeps its
+    /// marker, so the next sweep, once the file can go, finishes the job.
+    #[test]
+    fn a_session_with_a_file_that_would_not_go_is_swept_again_later() {
+        let d = tempfile::tempdir().unwrap();
+        let dono = [4u8; ID_LEN];
+        let root_path = d.path().join("rascunho");
+        fs::create_dir(&root_path).unwrap();
+        let sess = root_path.join(format!("{LIVE}{}", "c".repeat(32)));
+        fs::create_dir(&sess).unwrap();
+        fs::write(sess.join(LOCK), dono).unwrap();
+        // Named like one of ours, but a folder: it will not go as a file.
+        let stuck = sess.join("d".repeat(32));
+        fs::create_dir(&stuck).unwrap();
+        fs::write(sess.join("e".repeat(32)), b"old session").unwrap();
+        let root = at::open_dir_path(&root_path).unwrap();
+        varrer(&root, &dono);
+        assert!(sess.join(LOCK).exists(), "the marker went with a file left");
+        assert!(!sess.join("e".repeat(32)).exists());
+        // Whatever kept it there clears up; the next sweep retries.
+        fs::remove_dir(&stuck).unwrap();
+        varrer(&root, &dono);
+        assert!(!sess.exists(), "the session was not swept again");
+    }
+
+    /// The same when the session's own handle closes it.
+    #[test]
+    fn closing_with_a_file_that_would_not_go_keeps_the_marker() {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path().join("rascunho");
+        let dono = [5u8; ID_LEN];
+        let disco = Disco::abrir(&dir, &dono).unwrap();
+        let sess = disco.dir().to_owned();
+        let stuck = sess.join("d".repeat(32));
+        fs::create_dir(&stuck).unwrap();
+        drop(disco);
+        assert!(sess.join(LOCK).exists(), "the marker went with a file left");
+        fs::remove_dir(&stuck).unwrap();
+        drop(Disco::abrir(&dir, &dono).unwrap());
+        assert!(!sess.exists(), "the next opening did not finish the job");
     }
 
     /// CodeRabbit on PR 53: a sweep from another opening can take a new

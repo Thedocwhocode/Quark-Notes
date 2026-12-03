@@ -18,6 +18,22 @@ const DB_FILE: &str = "notes.db";
 const SCRATCH_DIR: &str = "rascunho";
 /// Meta key of the id that marks this vault's scratch sessions.
 const SCRATCH_OWNER: &str = "scratch_owner";
+
+/// The id that marks this vault's scratch leftovers, kept in the vault
+/// itself; made and saved the first time. An error says why the scratch
+/// disk cannot open, and never stops the vault from opening.
+fn scratch_owner(store: &Store) -> std::result::Result<[u8; 16], String> {
+    match store.meta(SCRATCH_OWNER).map_err(|e| e.to_string())? {
+        Some(v) if v.len() == 16 => Ok(v.try_into().expect("16 bytes")),
+        _ => {
+            let d: [u8; 16] = qn_crypto::random_bytes().map_err(|e| e.to_string())?;
+            store
+                .set_meta(SCRATCH_OWNER, &d)
+                .map_err(|e| e.to_string())?;
+            Ok(d)
+        }
+    }
+}
 /// Fold updates into a snapshot once a note has this many.
 const COMPACT_AFTER: usize = 200;
 #[cfg(test)]
@@ -240,16 +256,12 @@ impl Workspace {
         // folder planted as a link) must not lock you out of your notes.
         // The scratch disk wipes leftovers only of the vault this id names,
         // kept inside the vault itself.
-        let dono: [u8; 16] = match store.meta(SCRATCH_OWNER)? {
-            Some(v) if v.len() == 16 => v.try_into().expect("16 bytes"),
-            _ => {
-                let d: [u8; 16] = qn_crypto::random_bytes()?;
-                store.set_meta(SCRATCH_OWNER, &d)?;
-                d
-            }
-        };
-        let rascunho =
-            qn_disco::Disco::abrir(&dir.join(SCRATCH_DIR), &dono).map_err(|e| e.to_string());
+        // Reading or saving that id is part of the same step: if it fails,
+        // the scratch disk is unavailable for this session, and the notes
+        // still open. A new id is only used once the store has kept it.
+        let rascunho = scratch_owner(&store).and_then(|dono| {
+            qn_disco::Disco::abrir(&dir.join(SCRATCH_DIR), &dono).map_err(|e| e.to_string())
+        });
         let mut ws = Self {
             dir: dir.to_owned(),
             header,
@@ -350,9 +362,8 @@ impl Workspace {
         crate::password::require_strong(new_password)?;
         let base = self.current_header()?;
         let next = Vault::change_password(&base, &self.mk, new_password, kdf)?;
-        write_header(&self.dir, &next)?;
-        self.store
-            .set_meta("seen_generation", &next.generation.to_be_bytes())?;
+        let written = write_header(&self.dir, &next)?;
+        self.remember_generation(written, &next)?;
         self.header = next;
         Ok(())
     }
@@ -375,11 +386,24 @@ impl Workspace {
             }
             Err(other) => return Err(other.into()),
         };
-        write_header(&self.dir, &next)?;
-        self.store
-            .set_meta("seen_generation", &next.generation.to_be_bytes())?;
+        let written = write_header(&self.dir, &next)?;
+        self.remember_generation(written, &next)?;
         self.header = next;
         Ok(phrase)
+    }
+
+    /// Raises the oldest header this vault will open to the one just
+    /// written, but only once the folder confirmed the write. A header that
+    /// may still go back to the old one after a power cut leaves the floor
+    /// where it was: the new header is in use now, and the old one is still
+    /// accepted if the system brings it back, so you are never locked out.
+    /// The next unlock raises the floor from whichever header is on disk.
+    fn remember_generation(&self, written: Written, next: &VaultHeader) -> Result<()> {
+        if written == Written::Durable {
+            self.store
+                .set_meta("seen_generation", &next.generation.to_be_bytes())?;
+        }
+        Ok(())
     }
 
     pub fn public_identity(&self) -> PublicIdentity {
@@ -1660,9 +1684,19 @@ fn read_header(dir: &Path) -> Result<VaultHeader> {
     Ok(serde_json::from_slice(&std::fs::read(path)?)?)
 }
 
+/// Whether a header write is known to survive a power cut.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Written {
+    /// The rename reached the disk.
+    Durable,
+    /// The new header is in place, but the folder did not confirm it: after
+    /// a power cut the system may bring back the old one.
+    Unconfirmed,
+}
+
 /// Writes atomically (temp file + rename) so a crash never leaves a
 /// half-written header, which would lock the user out.
-fn write_header(dir: &Path, header: &VaultHeader) -> Result<()> {
+fn write_header(dir: &Path, header: &VaultHeader) -> Result<Written> {
     use std::io::Write;
     let tmp = dir.join(format!("{HEADER_FILE}.tmp"));
     let mut f = std::fs::File::create(&tmp)?;
@@ -1672,16 +1706,108 @@ fn write_header(dir: &Path, header: &VaultHeader) -> Result<()> {
     f.sync_all()?;
     drop(f);
     std::fs::rename(tmp, dir.join(HEADER_FILE))?;
-    // And the rename itself, where the system lets a folder be synced.
-    if let Ok(d) = std::fs::File::open(dir) {
-        let _ = d.sync_all();
+    Ok(sync_folder(dir))
+}
+
+#[cfg(test)]
+thread_local! {
+    static FAIL_FOLDER_SYNC: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Makes the rename itself durable. On Unix a folder is synced like a file,
+/// and any failure there leaves the write unconfirmed. Elsewhere a folder
+/// cannot be opened for that, and the system's own rename is all there is.
+fn sync_folder(dir: &Path) -> Written {
+    #[cfg(test)]
+    if FAIL_FOLDER_SYNC.with(std::cell::Cell::get) {
+        return Written::Unconfirmed;
     }
-    Ok(())
+    #[cfg(unix)]
+    {
+        match std::fs::File::open(dir).and_then(|d| d.sync_all()) {
+            Ok(()) => Written::Durable,
+            Err(_) => Written::Unconfirmed,
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = dir;
+        Written::Durable
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::title_and_excerpt;
+    use super::{FAIL_FOLDER_SYNC, SCRATCH_OWNER, Workspace, scratch_owner, title_and_excerpt};
+    use crate::CoreError;
+    use qn_crypto::KdfParams;
+
+    const PW: &str = "correct horse battery staple 42";
+    const PW2: &str = "another long passphrase here 99";
+    const FAST: KdfParams = KdfParams::insecure_fast();
+
+    /// A credential change whose folder sync failed is in use, but the
+    /// header before it still opens if a power cut brings it back.
+    #[test]
+    fn an_unconfirmed_header_write_does_not_raise_the_floor() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut ws, _) = Workspace::create(dir.path(), PW, FAST).unwrap();
+        let old = std::fs::read(dir.path().join("vault.json")).unwrap();
+        FAIL_FOLDER_SYNC.with(|f| f.set(true));
+        let changed = ws.change_password(PW, PW2, FAST);
+        FAIL_FOLDER_SYNC.with(|f| f.set(false));
+        changed.unwrap();
+        // The change is in use in this handle, and the floor stayed put.
+        let old_generation = serde_json::from_slice::<super::VaultHeader>(&old)
+            .unwrap()
+            .generation;
+        assert!(ws.header.generation > old_generation);
+        let seen = ws.store.meta("seen_generation").unwrap().unwrap();
+        assert_eq!(seen, old_generation.to_be_bytes());
+        drop(ws);
+        // The power cut brings the old header back: it still opens.
+        std::fs::write(dir.path().join("vault.json"), &old).unwrap();
+        drop(Workspace::unlock(dir.path(), PW).unwrap());
+    }
+
+    /// The same change with a confirmed write raises the floor at once.
+    #[test]
+    fn a_confirmed_header_write_raises_the_floor() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut ws, _) = Workspace::create(dir.path(), PW, FAST).unwrap();
+        let old = std::fs::read(dir.path().join("vault.json")).unwrap();
+        ws.change_password(PW, PW2, FAST).unwrap();
+        let seen = ws.store.meta("seen_generation").unwrap().unwrap();
+        assert_eq!(seen, ws.header.generation.to_be_bytes());
+        drop(ws);
+        std::fs::write(dir.path().join("vault.json"), &old).unwrap();
+        assert!(matches!(
+            Workspace::unlock(dir.path(), PW),
+            Err(CoreError::StaleVault)
+        ));
+    }
+
+    #[test]
+    fn a_scratch_owner_that_cannot_be_saved_is_an_error_and_is_not_used() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = qn_crypto::Key32::from_bytes(qn_crypto::random_bytes().unwrap());
+        let store = qn_store::Store::open(&dir.path().join("cofre.db"), &key).unwrap();
+        store
+            .run_sql_for_tests(
+                "CREATE TEMP TRIGGER fail_owner BEFORE INSERT ON meta \
+                 WHEN NEW.key = 'scratch_owner' BEGIN SELECT RAISE(ABORT, 'full'); END;",
+            )
+            .unwrap();
+        assert!(scratch_owner(&store).is_err());
+        assert_eq!(store.meta(SCRATCH_OWNER).unwrap(), None);
+        store.run_sql_for_tests("DROP TRIGGER fail_owner;").unwrap();
+        let first = scratch_owner(&store).unwrap();
+        assert_eq!(scratch_owner(&store).unwrap(), first);
+        assert_eq!(
+            store.meta(SCRATCH_OWNER).unwrap().as_deref(),
+            Some(&first[..])
+        );
+    }
 
     #[test]
     fn titles_come_from_the_first_line() {

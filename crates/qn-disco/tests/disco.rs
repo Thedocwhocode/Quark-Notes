@@ -164,6 +164,8 @@ fn another_session_cannot_read_what_this_one_wrote() {
     adulterado(dois.ler(&r));
 }
 
+/// The exit status the crashing child leaves with.
+const CRASHED: i32 = 86;
 const CHILD: &str = "QN_DISCO_QUEDA";
 
 /// The crashing side: opens the disk, writes, says where, and dies on the
@@ -177,7 +179,10 @@ fn queda_filho() {
     let disco = Disco::abrir(Path::new(&dir), &DONO).unwrap();
     let r = disco.gravar(&texto(2 * PIECE, 5)).unwrap();
     println!("DEIXOU {}", disco.dir().join(r.nome()).display());
-    std::process::abort();
+    // Leaves without dropping anything, like a crash, but with an exit
+    // status of its own and no core dump: a dump taken now would copy the
+    // open session's memory to somewhere this test does not clean.
+    std::process::exit(CRASHED);
 }
 
 /// Runs `queda_filho` in a process of its own and returns the file it
@@ -188,7 +193,12 @@ fn crash_in_child(dir: &Path) -> PathBuf {
         .env(CHILD, dir)
         .output()
         .unwrap();
-    assert!(!out.status.success(), "the child was meant to crash");
+    assert_eq!(
+        out.status.code(),
+        Some(CRASHED),
+        "the child did not stop where it was meant to: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let stdout = String::from_utf8_lossy(&out.stdout);
     let left = stdout
         .lines()
@@ -294,10 +304,11 @@ fn a_planted_link_cannot_make_it_delete_anything_else() {
     symlink(&victim, stale.join(format!("{name}.tmp"))).unwrap();
     fs::hard_link(&victim, stale.join("fedcba9876543210fedcba9876543210")).unwrap();
     // A session folder that is a link to somewhere else, with a file named
-    // like ours there.
+    // like ours there and a free marker of this very vault: following the
+    // link would make it a leftover to wipe, so only refusing it keeps it.
     let elsewhere = d.path().join("documentos");
     fs::create_dir(&elsewhere).unwrap();
-    fs::write(elsewhere.join("lock"), b"").unwrap();
+    fs::write(elsewhere.join("lock"), DONO).unwrap();
     fs::write(elsewhere.join(name), b"meu").unwrap();
     symlink(&elsewhere, dir.join(format!("s{}", "2".repeat(32)))).unwrap();
     // And files that are not the disk's.

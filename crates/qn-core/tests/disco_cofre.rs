@@ -139,6 +139,8 @@ fn nothing_the_app_writes_is_in_clear() {
     );
 }
 
+/// The exit status the crashing child leaves with.
+const CRASHED: i32 = 86;
 const CHILD: &str = "QN_COFRE_QUEDA";
 
 /// The crashing side: opens the vault, writes a scratch file, says where,
@@ -153,7 +155,10 @@ fn queda_filho() {
     let disco = ws.rascunho().unwrap();
     let r = disco.gravar(SEGREDO.as_bytes()).unwrap();
     println!("DEIXOU {}", disco.dir().join(r.nome()).display());
-    std::process::abort();
+    // Leaves without dropping anything, like a crash, but with an exit
+    // status of its own and no core dump: a dump taken now would copy the
+    // open session's memory to somewhere this test does not clean.
+    std::process::exit(CRASHED);
 }
 
 #[test]
@@ -167,7 +172,12 @@ fn a_crash_leaves_scratch_noise_that_the_next_unlock_wipes() {
         .env(CHILD, dir.path())
         .output()
         .unwrap();
-    assert!(!out.status.success(), "the child was meant to crash");
+    assert_eq!(
+        out.status.code(),
+        Some(CRASHED),
+        "the child did not stop where it was meant to: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let stdout = String::from_utf8_lossy(&out.stdout);
     let left = PathBuf::from(
         stdout
