@@ -1657,13 +1657,17 @@ impl Store {
     /// Forgets everything tied to one sync server (cursors, its name, what
     /// was uploaded, which key epochs it stored), for when the vault moves
     /// to another server: nothing the old server confirmed counts there.
+    /// The mark that a queued key epoch announces a key already held stays
+    /// while that epoch is queued: it goes to the next server as it is, and
+    /// a refusal there must not throw the key away.
     pub fn clear_sync_state(&self) -> Result<()> {
         self.conn.execute_batch(
             "DELETE FROM sync_cursors;
              DELETE FROM meta WHERE key IN ('sync_server_name', 'header_uploaded', 'pending_revokes');
              DELETE FROM meta WHERE key LIKE 'epoch\\_seen:%' ESCAPE '\\';
              DELETE FROM meta WHERE key LIKE 'epoch\\_read:%' ESCAPE '\\';
-             DELETE FROM meta WHERE key LIKE 'epoch\\_reused:%' ESCAPE '\\';
+             DELETE FROM meta WHERE key LIKE 'epoch\\_reused:%' ESCAPE '\\'
+                 AND value NOT IN (SELECT id FROM outbox);
              UPDATE attachment_pieces SET pushed = 0;
              DELETE FROM attachment_inbox;",
         )?;

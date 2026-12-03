@@ -2024,6 +2024,64 @@ async fn database() {
     on_db(&url, a_role_change_neither_adds_nor_outlives_a_removal).await;
     on_db(&url, envelopes_hand_over_the_newest_key_to_members_only).await;
     one_server_process_per_database(&url).await;
+    a_server_whose_claim_was_lost_cannot_write(&url).await;
+}
+
+/// The database drops the session that holds the first server's claim
+/// while the process lives on; a second server then claims the database.
+/// From then on the first server's writes fail, so the two never write
+/// side by side with checks kept in separate memories.
+async fn a_server_whose_claim_was_lost_cannot_write(url: &str) {
+    let first = PgRepo::connect(url).await.expect("connect");
+    let second = PgRepo::connect(url).await.expect("connect again");
+    let admin = PgRepo::connect(url).await.expect("connect a third time");
+    let account = |b: u8| qn_sync_proto::Fixed([b; 16]);
+    let device = |b: u8| qn_sync_proto::Fixed([b; 32]);
+    let claim = first.claim_sole_writer().await.expect("the first claim");
+    assert!(
+        first
+            .register_device(account(0xa1), [1; 64], device(0xd1), [2; 64])
+            .await
+            .expect("the claim holder writes")
+    );
+    admin
+        .terminate_session_for_tests(claim.session_for_tests())
+        .await
+        .expect("end the claim's session");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !claim.lost() {
+        assert!(std::time::Instant::now() < deadline, "the loss went unseen");
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    let _taken = loop {
+        match second.claim_sole_writer().await {
+            Ok(c) => break c,
+            Err(e) => {
+                assert!(std::time::Instant::now() < deadline, "never freed: {e}");
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+        }
+    };
+    let fenced = first
+        .register_device(account(0xa2), [3; 64], device(0xd2), [4; 64])
+        .await
+        .expect_err("the first server no longer writes");
+    assert!(fenced.to_string().contains("took over"), "{fenced}");
+    let fenced = first
+        .create_doc(qn_sync_proto::Fixed([0xc1; 16]), account(0xa1))
+        .await
+        .expect_err("no write of any kind");
+    assert!(fenced.to_string().contains("took over"), "{fenced}");
+    assert!(
+        !first.account_exists(account(0xa2)).await.unwrap(),
+        "nothing it tried was kept"
+    );
+    assert!(
+        second
+            .register_device(account(0xa2), [3; 64], device(0xd2), [4; 64])
+            .await
+            .expect("the new holder writes")
+    );
 }
 
 /// A second server pointed at a database another one already serves does

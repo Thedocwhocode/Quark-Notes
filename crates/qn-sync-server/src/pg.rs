@@ -82,6 +82,12 @@ const MIGRATIONS: &[&[&str]] = &[
         // removal sent after a key epoch cannot undo a later share.
         "ALTER TABLE qn_members ADD COLUMN granted_at BIGINT NOT NULL DEFAULT 0",
     ],
+    &[
+        // The writer's generation: each claim of the database raises it,
+        // and every write checks it (see `PgRepo::claim_sole_writer`).
+        "CREATE TABLE IF NOT EXISTS qn_writer (generation BIGINT NOT NULL)",
+        "INSERT INTO qn_writer (generation) VALUES (0)",
+    ],
 ];
 
 const TABLES: &[&str] = &[
@@ -93,6 +99,7 @@ const TABLES: &[&str] = &[
     "qn_devices",
     "qn_accounts",
     "qn_counters",
+    "qn_writer",
     "qn_schema",
 ];
 
@@ -116,12 +123,37 @@ const SOLE_WRITER_LOCK: i64 = 0x514E_5359_4E43;
 
 /// Held while this process is the database's one writer.
 pub struct SoleWriter {
-    _client: deadpool_postgres::ClientWrapper,
+    client: deadpool_postgres::ClientWrapper,
+    pid: i32,
 }
+
+impl SoleWriter {
+    /// Whether the session holding the claim is gone (the database closed
+    /// it, or the network did): the claim went with it, and another server
+    /// may now take the database. Writes are refused by then anyway once
+    /// another server claims it (see [`PgRepo::claim_sole_writer`]); the
+    /// server stops when it sees this.
+    pub fn lost(&self) -> bool {
+        self.client.is_closed()
+    }
+
+    /// The database session that holds the claim. Tests only.
+    #[doc(hidden)]
+    pub fn session_for_tests(&self) -> i32 {
+        self.pid
+    }
+}
+
+/// What a fenced server's writes fail with.
+const FENCED: &str =
+    "another Quark Notes sync server took over this database; this one no longer writes to it";
 
 pub struct PgRepo {
     pool: Pool,
     counters: tokio::sync::Mutex<()>,
+    /// The writer generation this process claimed (0: none claimed, as in
+    /// tests that drive the storage directly).
+    generation: std::sync::atomic::AtomicI64,
 }
 
 impl PgRepo {
@@ -141,6 +173,7 @@ impl PgRepo {
         let me = Self {
             pool,
             counters: tokio::sync::Mutex::new(()),
+            generation: std::sync::atomic::AtomicI64::new(0),
         };
         me.migrate().await?;
         Ok(me)
@@ -158,8 +191,17 @@ impl PgRepo {
     /// to start, instead of quietly weakening those checks. The claim is a
     /// session lock in the database: if the process dies, its connection
     /// closes and the claim goes with it.
+    ///
+    /// The lock alone would not do if its session closed while the process
+    /// lived on (the database or the network dropped it): another server
+    /// could then claim the database while this one still wrote through its
+    /// other connections. So each claim also raises the writer generation,
+    /// and every write checks, inside its own transaction and with the row
+    /// locked for share, that the generation is still the one it claimed:
+    /// once another server has claimed the database, this one's writes
+    /// fail. A claim waits for the writes already under way to finish.
     pub async fn claim_sole_writer(&self) -> RepoResult<SoleWriter> {
-        let c = self.pool.get().await.map_err(db)?;
+        let mut c = self.pool.get().await.map_err(db)?;
         let held: bool = c
             .query_one("SELECT pg_try_advisory_lock($1)", &[&SOLE_WRITER_LOCK])
             .await
@@ -170,11 +212,50 @@ impl PgRepo {
                 "another Quark Notes sync server already uses this database; run one server process per database".into(),
             ));
         }
+        let pid: i32 = c
+            .query_one("SELECT pg_backend_pid()", &[])
+            .await
+            .map_err(db)?
+            .get(0);
+        let t = c.transaction().await.map_err(db)?;
+        t.execute("UPDATE qn_writer SET generation = generation + 1", &[])
+            .await
+            .map_err(db)?;
+        let generation: i64 = t
+            .query_one("SELECT generation FROM qn_writer", &[])
+            .await
+            .map_err(db)?
+            .get(0);
+        t.commit().await.map_err(db)?;
+        self.generation
+            .store(generation, std::sync::atomic::Ordering::SeqCst);
         // Out of the pool: dropping the guard closes this connection, which
         // ends the session and releases the lock.
         Ok(SoleWriter {
-            _client: deadpool_postgres::Object::take(c),
+            client: deadpool_postgres::Object::take(c),
+            pid,
         })
+    }
+
+    /// Fails the write in `t` if another server claimed the database after
+    /// this one (see [`PgRepo::claim_sole_writer`]). The row stays locked
+    /// for share until `t` ends, so a claim cannot slip in between this
+    /// check and the commit.
+    async fn fence(&self, t: &deadpool_postgres::Transaction<'_>) -> RepoResult<()> {
+        let mine = self.generation.load(std::sync::atomic::Ordering::SeqCst);
+        if mine == 0 {
+            return Ok(());
+        }
+        let now: Option<i64> = t
+            .query_opt("SELECT generation FROM qn_writer FOR SHARE", &[])
+            .await
+            .map_err(db)?
+            .map(|r| r.get(0));
+        if now != Some(mine) {
+            tracing::error!("{FENCED}");
+            return Err(RepoError::Db(FENCED.into()));
+        }
+        Ok(())
     }
 
     async fn migrate(&self) -> RepoResult<()> {
@@ -219,6 +300,17 @@ impl PgRepo {
         }
         drop(c);
         self.migrate().await
+    }
+
+    /// Ends another database session, as a database restart or a dropped
+    /// network would. Tests only.
+    #[doc(hidden)]
+    pub async fn terminate_session_for_tests(&self, pid: i32) -> RepoResult<()> {
+        let c = self.pool.get().await.map_err(db)?;
+        c.query_one("SELECT pg_terminate_backend($1)", &[&pid])
+            .await
+            .map_err(db)?;
+        Ok(())
     }
 
     /// Every byte the database keeps in the server's tables, one piece per
@@ -277,13 +369,16 @@ impl PgRepo {
     /// Marks a device as revoked without a signature (operators); its next
     /// login is refused.
     pub async fn force_revoke(&self, device: DeviceId) -> RepoResult<()> {
-        let c = self.pool.get().await.map_err(db)?;
-        c.execute(
+        let mut c = self.pool.get().await.map_err(db)?;
+        let t = c.transaction().await.map_err(db)?;
+        self.fence(&t).await?;
+        t.execute(
             "UPDATE qn_devices SET revoked = TRUE WHERE id = $1",
             &[&device.0.as_slice()],
         )
         .await
         .map_err(db)?;
+        t.commit().await.map_err(db)?;
         Ok(())
     }
 
@@ -291,6 +386,7 @@ impl PgRepo {
         let _g = self.counters.lock().await;
         let mut c = self.pool.get().await.map_err(db)?;
         let t = c.transaction().await.map_err(db)?;
+        self.fence(&t).await?;
         let row = t
             .query_opt("SELECT value FROM qn_counters WHERE name = $1", &[&name])
             .await
@@ -332,6 +428,7 @@ impl Repo for PgRepo {
         let _g = self.counters.lock().await;
         let mut c = self.pool.get().await.map_err(db)?;
         let t = c.transaction().await.map_err(db)?;
+        self.fence(&t).await?;
         let acc = account.0.as_slice();
         match t
             .query_opt("SELECT identity FROM qn_accounts WHERE id = $1", &[&acc])
@@ -444,14 +541,17 @@ impl Repo for PgRepo {
         device: DeviceId,
         signature: [u8; 64],
     ) -> RepoResult<bool> {
-        let c = self.pool.get().await.map_err(db)?;
-        let n = c
+        let mut c = self.pool.get().await.map_err(db)?;
+        let t = c.transaction().await.map_err(db)?;
+        self.fence(&t).await?;
+        let n = t
             .execute(
                 "UPDATE qn_devices SET revoked = TRUE, revoke_sig = $3 WHERE id = $1 AND account = $2",
                 &[&device.0.as_slice(), &account.0.as_slice(), &signature.as_slice()],
             )
             .await
             .map_err(db)?;
+        t.commit().await.map_err(db)?;
         Ok(n > 0)
     }
 
@@ -465,6 +565,7 @@ impl Repo for PgRepo {
         let _g = self.counters.lock().await;
         let mut c = self.pool.get().await.map_err(db)?;
         let t = c.transaction().await.map_err(db)?;
+        self.fence(&t).await?;
         let acc = account.0.as_slice();
         let lk = lookup.0.as_slice();
         if let Some(r) = t
@@ -512,8 +613,10 @@ impl Repo for PgRepo {
 
     async fn create_doc(&self, doc: DocId, owner: AccountId) -> RepoResult<()> {
         let _g = self.counters.lock().await;
-        let c = self.pool.get().await.map_err(db)?;
-        match c
+        let mut c = self.pool.get().await.map_err(db)?;
+        let t = c.transaction().await.map_err(db)?;
+        self.fence(&t).await?;
+        match t
             .query_opt(
                 "SELECT owner FROM qn_docs WHERE id = $1",
                 &[&doc.0.as_slice()],
@@ -526,12 +629,13 @@ impl Repo for PgRepo {
             }
             Some(_) => Ok(()),
             None => {
-                c.execute(
+                t.execute(
                     "INSERT INTO qn_docs (id, owner, head, created_at) VALUES ($1, $2, 0, $3)",
                     &[&doc.0.as_slice(), &owner.0.as_slice(), &now()],
                 )
                 .await
                 .map_err(db)?;
+                t.commit().await.map_err(db)?;
                 Ok(())
             }
         }
@@ -590,6 +694,7 @@ impl Repo for PgRepo {
     ) -> RepoResult<Appended> {
         let mut c = self.pool.get().await.map_err(db)?;
         let t = c.transaction().await.map_err(db)?;
+        self.fence(&t).await?;
         let d = doc.0.as_slice();
         if let Some(r) = t
             .query_opt(
@@ -702,6 +807,7 @@ impl Repo for PgRepo {
     ) -> RepoResult<u64> {
         let mut c = self.pool.get().await.map_err(db)?;
         let t = c.transaction().await.map_err(db)?;
+        self.fence(&t).await?;
         let d = doc.0.as_slice();
         let head: i64 = t
             .query_opt("SELECT head FROM qn_docs WHERE id = $1", &[&d])
@@ -742,10 +848,12 @@ impl Repo for PgRepo {
         role: Option<Role>,
     ) -> RepoResult<()> {
         let _g = self.counters.lock().await;
-        let c = self.pool.get().await.map_err(db)?;
+        let mut c = self.pool.get().await.map_err(db)?;
+        let t = c.transaction().await.map_err(db)?;
+        self.fence(&t).await?;
         let d = doc.0.as_slice();
         let m = member.0.as_slice();
-        let exists = c
+        let exists = t
             .query_opt(
                 "SELECT 1 FROM qn_members WHERE doc = $1 AND account = $2",
                 &[&d, &m],
@@ -755,7 +863,7 @@ impl Repo for PgRepo {
             .is_some();
         // The log's head when the grant is made (under the doc's turn, held
         // by the caller), read on its own so the statements stay plain.
-        let head: i64 = c
+        let head: i64 = t
             .query_opt("SELECT head FROM qn_docs WHERE id = $1", &[&d])
             .await
             .map_err(db)?
@@ -763,7 +871,7 @@ impl Repo for PgRepo {
             .unwrap_or(0);
         if let Some(role) = role {
             if exists {
-                c.execute(
+                t.execute(
                     "UPDATE qn_members SET role = $3, granted_at = $4 \
                      WHERE doc = $1 AND account = $2",
                     &[&d, &m, &role.code(), &head],
@@ -771,7 +879,7 @@ impl Repo for PgRepo {
                 .await
                 .map_err(db)?;
             } else {
-                c.execute(
+                t.execute(
                     "INSERT INTO qn_members (doc, account, role, granted_at) \
                      VALUES ($1, $2, $3, $4)",
                     &[&d, &m, &role.code(), &head],
@@ -780,13 +888,14 @@ impl Repo for PgRepo {
                 .map_err(db)?;
             }
         } else if exists {
-            c.execute(
+            t.execute(
                 "DELETE FROM qn_members WHERE doc = $1 AND account = $2",
                 &[&d, &m],
             )
             .await
             .map_err(db)?;
         }
+        t.commit().await.map_err(db)?;
         Ok(())
     }
 
@@ -797,13 +906,16 @@ impl Repo for PgRepo {
         payload: Vec<u8>,
     ) -> RepoResult<u64> {
         let id = self.next_counter("envelope").await?;
-        let c = self.pool.get().await.map_err(db)?;
-        c.execute(
+        let mut c = self.pool.get().await.map_err(db)?;
+        let t = c.transaction().await.map_err(db)?;
+        self.fence(&t).await?;
+        t.execute(
             "INSERT INTO qn_envelopes (id, recipient, sender, payload, created_at) VALUES ($1, $2, $3, $4, $5)",
             &[&id, &to.0.as_slice(), &from.0.as_slice(), &payload, &now()],
         )
         .await
         .map_err(db)?;
+        t.commit().await.map_err(db)?;
         Ok(id as u64)
     }
 
@@ -834,14 +946,16 @@ impl Repo for PgRepo {
         before: Option<u64>,
     ) -> RepoResult<bool> {
         let _g = self.counters.lock().await;
-        let c = self.pool.get().await.map_err(db)?;
+        let mut c = self.pool.get().await.map_err(db)?;
+        let t = c.transaction().await.map_err(db)?;
+        self.fence(&t).await?;
         let d = doc.0.as_slice();
         let m = member.0.as_slice();
         // The affected-row count says whether the member went: no read
         // follows a delete that worked, so a failed read cannot leave a
         // removal done but unannounced.
         let removed = match before {
-            None => c
+            None => t
                 .execute(
                     "DELETE FROM qn_members WHERE doc = $1 AND account = $2",
                     &[&d, &m],
@@ -850,7 +964,7 @@ impl Repo for PgRepo {
                 .map_err(db)?,
             Some(b) => {
                 let b = i64::try_from(b).unwrap_or(i64::MAX);
-                c.execute(
+                t.execute(
                     "DELETE FROM qn_members WHERE doc = $1 AND account = $2 AND granted_at < $3",
                     &[&d, &m, &b],
                 )
@@ -859,10 +973,11 @@ impl Repo for PgRepo {
             }
         };
         if removed > 0 || before.is_none() {
+            t.commit().await.map_err(db)?;
             return Ok(false);
         }
         // Nothing went under the condition: a later grant may be there.
-        let still = c
+        let still = t
             .query_opt(
                 "SELECT 1 FROM qn_members WHERE doc = $1 AND account = $2",
                 &[&d, &m],
@@ -870,19 +985,23 @@ impl Repo for PgRepo {
             .await
             .map_err(db)?
             .is_some();
+        t.commit().await.map_err(db)?;
         Ok(still)
     }
 
     async fn set_role(&self, doc: DocId, member: AccountId, role: Role) -> RepoResult<bool> {
         let _g = self.counters.lock().await;
-        let c = self.pool.get().await.map_err(db)?;
-        let changed = c
+        let mut c = self.pool.get().await.map_err(db)?;
+        let t = c.transaction().await.map_err(db)?;
+        self.fence(&t).await?;
+        let changed = t
             .execute(
                 "UPDATE qn_members SET role = $3 WHERE doc = $1 AND account = $2",
                 &[&doc.0.as_slice(), &member.0.as_slice(), &role.code()],
             )
             .await
             .map_err(db)?;
+        t.commit().await.map_err(db)?;
         Ok(changed > 0)
     }
 
@@ -899,13 +1018,16 @@ impl Repo for PgRepo {
     }
 
     async fn drop_envelope(&self, to: AccountId, id: u64) -> RepoResult<()> {
-        let c = self.pool.get().await.map_err(db)?;
-        c.execute(
+        let mut c = self.pool.get().await.map_err(db)?;
+        let t = c.transaction().await.map_err(db)?;
+        self.fence(&t).await?;
+        t.execute(
             "DELETE FROM qn_envelopes WHERE id = $1 AND recipient = $2",
             &[&(id as i64), &to.0.as_slice()],
         )
         .await
         .map_err(db)?;
+        t.commit().await.map_err(db)?;
         Ok(())
     }
 }

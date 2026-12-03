@@ -83,6 +83,19 @@ const SYNC_MOVING: &str = "sync_moving";
 /// Turning that epoch back must not forget the key: it is not a candidate
 /// made for a key change, it is the key the note already uses.
 const EPOCH_REUSED: &str = "epoch_reused:";
+/// Set when a move to another server took people off notes whose newest
+/// key's epoch had not been read here (see
+/// [`Workspace::left_out_before_move`]); the person is told at the next
+/// connection.
+const MOVE_LEFT_OUT: &str = "move_left_out";
+
+/// People taken off our notes before a move, and the shares still on their
+/// way that are left (`None`: none).
+#[derive(Default)]
+struct LeftOut {
+    members: Vec<(String, [u8; 16])>,
+    shares: Option<Vec<u8>>,
+}
 
 /// A share on its way. The grant goes first, naming the key version it
 /// hands over; the envelope with that key goes only once the server granted
@@ -466,12 +479,30 @@ impl Workspace {
         }
         let previous = self.store.meta("sync_server")?;
         if previous.as_deref() != Some(server.as_bytes()) {
+            // Leaving a server: what the old server's log could still have
+            // told us is settled here first, while this device still knows
+            // which epochs it read (a move already under way settled it).
+            let left_out = if previous.is_some() && self.store.meta(SYNC_MOVING)?.is_none() {
+                self.left_out_before_move()?
+            } else {
+                LeftOut::default()
+            };
             // A different server knows nothing of our cursors, its name or
             // our notes. The new address, the mark that the move is under
             // way and the old server's state forgotten go in one
             // transaction; the rest of the move follows and the mark goes
             // only once all of it is done.
             self.store.transaction(|st| {
+                if !left_out.members.is_empty() {
+                    for (note_id, account) in &left_out.members {
+                        st.remove_member(note_id, account)?;
+                    }
+                    match &left_out.shares {
+                        Some(bytes) => st.set_meta(PENDING_SHARES, bytes)?,
+                        None => st.delete_meta(PENDING_SHARES)?,
+                    }
+                    st.set_meta(MOVE_LEFT_OUT, b"1")?;
+                }
                 st.set_meta(SYNC_MOVING, b"1")?;
                 st.set_meta("sync_server", server.as_bytes())?;
                 st.clear_sync_state()
@@ -481,6 +512,54 @@ impl Workspace {
         self.finish_server_move()?;
         self.store.set_meta("sync_enabled", b"1")?;
         Ok(())
+    }
+
+    /// Who leaves our notes before the vault moves to another server: a
+    /// note whose newest key reached this device through the manifest
+    /// before the epoch announcing it was read here (see
+    /// [`Workspace::members_settled`]) may have left out people this
+    /// device still lists, and the new server will never show us that
+    /// epoch: the move announces the key there to the people listed here
+    /// and seals shares on their way under it. Fail closed: everyone listed
+    /// before that key leaves the list, with any share to them still on its
+    /// way, and the person is told at the next connection. Someone the
+    /// epoch kept is shared with again by hand; nobody it left out gets the
+    /// key back.
+    fn left_out_before_move(&self) -> Result<LeftOut> {
+        let mut members = Vec::new();
+        let mut docs: Vec<([u8; 16], Vec<[u8; 16]>)> = Vec::new();
+        for note_id in self.store.all_note_ids()? {
+            if self.store.note_owner(&note_id)?.is_some() || self.members_settled(&note_id)? {
+                continue;
+            }
+            let newest = self.newest_key_version(&note_id)?;
+            let gone: Vec<[u8; 16]> = self
+                .store
+                .members_since(&note_id)?
+                .into_iter()
+                .filter(|(_, _, since)| *since < newest)
+                .map(|(account, _, _)| account)
+                .collect();
+            if gone.is_empty() {
+                continue;
+            }
+            let (doc, _) = self.note_doc(&note_id)?;
+            docs.push((doc.0, gone.clone()));
+            members.extend(gone.into_iter().map(|a| (note_id.clone(), a)));
+        }
+        if members.is_empty() {
+            return Ok(LeftOut::default());
+        }
+        let mut shares = self.pending_shares()?;
+        shares.retain(|p| {
+            !docs
+                .iter()
+                .any(|(doc, gone)| p.doc == *doc && gone.contains(&p.member))
+        });
+        let shares = (!shares.is_empty())
+            .then(|| serde_json::to_vec(&shares))
+            .transpose()?;
+        Ok(LeftOut { members, shares })
     }
 
     /// Finishes a move to another server that stopped halfway (a crash, a
@@ -718,6 +797,14 @@ impl Workspace {
                     ));
                 }
                 s.phase = Phase::Ready;
+                if self.store.meta(MOVE_LEFT_OUT)?.is_some() {
+                    self.store.delete_meta(MOVE_LEFT_OUT)?;
+                    s.changes.tree = true;
+                    s.changes.errors.push(
+                        "moving to the new sync server took people off shared notes whose newest key had not fully synced here (share them again if they should keep them)"
+                            .into(),
+                    );
+                }
                 let mut out = Vec::new();
                 if let Some(link) = Vault::link_secret(&self.header, &self.mk)? {
                     let gen_bytes = self.header.generation.to_be_bytes();
@@ -4287,5 +4374,206 @@ mod stale_tests {
                 .iter()
                 .any(|(a, _)| *a == bia.0)
         );
+    }
+
+    /// Brings `w`'s note to key 2 (a removal of someone else, stored) and
+    /// moves the vault to another server without the new server's answer to
+    /// the announcement of key 2. Returns the note, its doc and the key.
+    fn key_two_then_moved(w: &mut Workspace) -> (String, DocId, NoteKey) {
+        w.enable_sync("ws://127.0.0.1:1/v1/sync").unwrap();
+        let (mut s, note_id, doc, first) = one_edit_on_its_way(w);
+        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        w.remove_and_rotate(&note_id, &[9; 16]).unwrap();
+        let (e, _) = pushed_epoch(&w.sync_poll(&mut s).unwrap()).unwrap();
+        w.sync_handle(&mut s, ack(doc, e, 2)).unwrap();
+        let key = w.note_key_version(&note_id, 2).unwrap();
+        w.enable_sync("ws://127.0.0.1:2/v1/sync").unwrap();
+        let (_, out) = reconnect(w);
+        assert_eq!(pushed_epoch(&out).expect("announced").1.version, 2);
+        (note_id, doc, key)
+    }
+
+    /// The announcement of a key we hold is turned back by the server it
+    /// went to; the key stays, and so does the manifest's copy.
+    fn refusal_keeps_the_key(w: &mut Workspace, note_id: &str, doc: DocId, key: &NoteKey) {
+        let (mut s, out) = reconnect(w);
+        let (announced, epoch) = pushed_epoch(&out).expect("still announced");
+        assert_eq!(epoch.version, 2);
+        w.sync_handle(
+            &mut s,
+            ServerMsg::EpochStale {
+                doc,
+                update: Fixed(announced),
+                key_version: 2,
+            },
+        )
+        .unwrap();
+        assert_eq!(&w.note_key_version(note_id, 2).unwrap(), key);
+        assert_eq!(w.store.note(note_id).unwrap().key_version, 2);
+        assert_eq!(manifest_key_version(w, note_id), 2);
+    }
+
+    /// The vault moves to another server and back before the first one
+    /// answered the announcement of a key we hold: the announcement still
+    /// queued goes to the server we came back to, and a refusal there keeps
+    /// the key in use.
+    #[test]
+    fn moving_back_before_the_announcement_is_stored_keeps_the_key() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = workspace(&d);
+        let (note_id, doc, key) = key_two_then_moved(&mut w);
+        w.enable_sync("ws://127.0.0.1:1/v1/sync").unwrap();
+        assert!(w.reused_epoch(&note_id).unwrap().is_some());
+        refusal_keeps_the_key(&mut w, &note_id, doc, &key);
+    }
+
+    /// A move cut short and finished again (forgetting the old server's
+    /// state once more) keeps the mark of an announcement still queued.
+    #[test]
+    fn a_move_finished_again_keeps_the_announcement_mark() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = workspace(&d);
+        let (note_id, doc, key) = key_two_then_moved(&mut w);
+        w.store.set_meta(SYNC_MOVING, b"1").unwrap();
+        w.enable_sync("ws://127.0.0.1:2/v1/sync").unwrap();
+        assert!(w.store.meta(SYNC_MOVING).unwrap().is_none());
+        assert!(w.reused_epoch(&note_id).unwrap().is_some());
+        refusal_keeps_the_key(&mut w, &note_id, doc, &key);
+    }
+
+    /// Key 2 of our note, made on another device of ours that took Bia
+    /// off, reached this device through the manifest before its epoch did,
+    /// and the vault moves to another server. The new server will never
+    /// show that epoch, so Bia leaves the list before the key is announced
+    /// there (fail closed), her share on its way goes with her, and the
+    /// person is told at the next connection. Carol, shared with after key
+    /// 2, stays.
+    #[test]
+    fn a_move_with_an_unread_epoch_takes_off_whoever_it_may_have_left_out() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = workspace(&d);
+        w.enable_sync("ws://127.0.0.1:1/v1/sync").unwrap();
+        let (b, c) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (bia_ws, carol_ws) = (workspace(&b), workspace(&c));
+        let (bia_id, carol_id) = (bia_ws.identity.public(), carol_ws.identity.public());
+        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
+        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        let out = w
+            .share_note(&s, &note_id, &share_code(&bia_id), Role::Editor)
+            .unwrap();
+        let bia = grants(&out)[0].0;
+        // The other device's key 2, without Bia, arrives by the manifest.
+        let (_, winner_key) = rival_epoch(&w, &note_id, &[w.identity.public()]);
+        w.store_note_key(&note_id, &winner_key).unwrap();
+        // Carol came after key 2 (the share helper would wait for the
+        // epoch; she is listed as of key 2 directly).
+        let carol = account_of(&carol_id);
+        w.store
+            .add_member_since(&note_id, &carol.0, &share_code(&carol_id), "editor", 2)
+            .unwrap();
+        assert_eq!(w.pending_shares().unwrap().len(), 1);
+
+        w.enable_sync("ws://127.0.0.1:2/v1/sync").unwrap();
+        let members: Vec<[u8; 16]> = w
+            .store
+            .members(&note_id)
+            .unwrap()
+            .into_iter()
+            .map(|(a, _)| a)
+            .collect();
+        assert!(!members.contains(&bia.0), "{members:?}");
+        assert!(members.contains(&carol.0), "{members:?}");
+        assert!(w.pending_shares().unwrap().is_empty());
+        let (s, out) = reconnect(&mut w);
+        let (_, epoch) = pushed_epoch(&out).expect("key 2 is announced");
+        assert_eq!(epoch.version, 2);
+        assert!(
+            epoch.key_for(&bia_ws.identity).unwrap().is_none(),
+            "left out"
+        );
+        assert!(epoch.key_for(&carol_ws.identity).unwrap().is_some());
+        assert!(grants(&out).is_empty(), "{out:?}");
+        assert_eq!(s.changes.errors.len(), 1, "{:?}", s.changes.errors);
+        assert!(s.changes.errors[0].contains("took people off"));
+        // Told once.
+        let (s, _) = reconnect(&mut w);
+        assert!(s.changes.errors.is_empty(), "{:?}", s.changes.errors);
+    }
+
+    /// A move of a vault whose keys' epochs were all read here takes no one
+    /// off and says nothing.
+    #[test]
+    fn a_move_with_every_epoch_read_keeps_the_members() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = workspace(&d);
+        w.enable_sync("ws://127.0.0.1:1/v1/sync").unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let bia_id = workspace(&other).identity.public();
+        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
+        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        let bia = share_delivered(&mut w, &mut s, &note_id, doc, &bia_id);
+        w.remove_and_rotate(&note_id, &[9; 16]).unwrap();
+        let (e, _) = pushed_epoch(&w.sync_poll(&mut s).unwrap()).unwrap();
+        w.sync_handle(&mut s, ack(doc, e, 2)).unwrap();
+        w.enable_sync("ws://127.0.0.1:2/v1/sync").unwrap();
+        assert!(
+            w.store
+                .members(&note_id)
+                .unwrap()
+                .iter()
+                .any(|(a, _)| *a == bia.0)
+        );
+        let (s, _) = reconnect(&mut w);
+        assert!(s.changes.errors.is_empty(), "{:?}", s.changes.errors);
+    }
+
+    /// Finding 15's window, pinned: our removal of Bia changes the key to
+    /// 2, but another device of ours, which still listed her, stores its
+    /// own key 2 first. Until our change on top of it (key 3) is stored,
+    /// Bia holds key 2 and can read what that other device seals under it;
+    /// this device seals nothing under key 2 meanwhile (its edits wait
+    /// behind key 3) and key 3 leaves her out.
+    #[test]
+    fn a_removal_that_lost_leaves_a_window_until_the_key_changes_again() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = workspace(&d);
+        let other = tempfile::tempdir().unwrap();
+        let bia_ws = workspace(&other);
+        let bia_id = bia_ws.identity.public();
+        let bia = account_of(&bia_id);
+        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
+        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        w.store
+            .add_member_with_role(&note_id, &bia.0, &share_code(&bia_id), "editor")
+            .unwrap();
+        let (winner, winner_key) = rival_epoch(&w, &note_id, &[w.identity.public(), bia_id]);
+        w.remove_and_rotate(&note_id, &bia.0).unwrap();
+        let (ours_id, _) = pushed_epoch(&w.sync_poll(&mut s).unwrap()).unwrap();
+        w.sync_handle(&mut s, epoch_item(doc, 2, &winner)).unwrap();
+        let out = w
+            .sync_handle(
+                &mut s,
+                ServerMsg::EpochStale {
+                    doc,
+                    update: Fixed(ours_id),
+                    key_version: 2,
+                },
+            )
+            .unwrap();
+        // The window: the winner's key opens for Bia.
+        assert_eq!(
+            winner.key_for(&bia_ws.identity).unwrap().unwrap(),
+            winner_key
+        );
+        let (again_id, again) = pushed_epoch(&out).expect("the key changes again");
+        assert_eq!(again.version, 3);
+        assert!(again.key_for(&bia_ws.identity).unwrap().is_none());
+        // An edit made in the window waits for key 3.
+        w.set_note_text(&note_id, "no meio da janela").unwrap();
+        assert!(edits(&w.sync_poll(&mut s).unwrap(), doc).is_empty());
+        let mut sent = edits(&w.sync_handle(&mut s, ack(doc, again_id, 3)).unwrap(), doc);
+        sent.extend(edits(&w.sync_poll(&mut s).unwrap(), doc));
+        assert!(!sent.is_empty(), "the edit goes once key 3 is stored");
+        assert!(sent.iter().all(|(_, v)| *v == 3), "{sent:?}");
     }
 }

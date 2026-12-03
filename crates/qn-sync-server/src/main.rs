@@ -27,12 +27,25 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         client_ip_header: std::env::var("QN_CLIENT_IP_HEADER").ok(),
         ..Options::default()
     };
-    // Kept until the server stops: see `PgRepo::claim_sole_writer`.
-    let mut _sole_writer = None;
     let router = match std::env::var("QN_DATABASE_URL") {
         Ok(url) => {
             let repo = PgRepo::connect(&url).await?;
-            _sole_writer = Some(repo.claim_sole_writer().await?);
+            // Kept until the server stops (see `PgRepo::claim_sole_writer`).
+            // If its session is lost, the claim is gone: another server
+            // may take the database, so this one stops (its writes would
+            // be refused once that happens anyway).
+            let writer = repo.claim_sole_writer().await?;
+            tokio::spawn(async move {
+                loop {
+                    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                    if writer.lost() {
+                        tracing::error!(
+                            "lost the database session that keeps this server the only one writing; stopping"
+                        );
+                        std::process::exit(1);
+                    }
+                }
+            });
             tracing::info!("storage: database");
             app_with(repo, name, options)
         }
