@@ -64,7 +64,7 @@ fn nothing_on_disk_is_in_clear() {
     let bytes = texto(3 * PIECE, 1);
     let _r = disco.gravar(&bytes).unwrap();
     let needle = b"segredo clinico";
-    for f in files(&dir) {
+    for f in files(disco.dir()) {
         let raw = fs::read(&f).unwrap();
         assert!(
             !raw.windows(needle.len()).any(|w| w == needle),
@@ -80,7 +80,7 @@ fn any_changed_byte_is_caught() {
     let dir = d.path().join("rascunho");
     let disco = Disco::abrir(&dir).unwrap();
     let r = disco.gravar(&texto(PIECE + 100, 2)).unwrap();
-    let path = dir.join(r.nome());
+    let path = disco.dir().join(r.nome());
     let good = fs::read(&path).unwrap();
     // The marker, the count, a length, the nonce, the middle, the last tag.
     for at in [0, 5, 9, 12, 40, good.len() / 2, good.len() - 1] {
@@ -113,8 +113,8 @@ fn pieces_cannot_be_dropped_reordered_swapped_or_replayed() {
     let disco = Disco::abrir(&dir).unwrap();
     let a = disco.gravar(&texto(3 * PIECE, 3)).unwrap();
     let b = disco.gravar(&texto(3 * PIECE, 4)).unwrap();
-    let pa = dir.join(a.nome());
-    let pb = dir.join(b.nome());
+    let pa = disco.dir().join(a.nome());
+    let pb = disco.dir().join(b.nome());
     let (head, ps) = pieces(&fs::read(&pa).unwrap());
     let (_, qs) = pieces(&fs::read(&pb).unwrap());
     let build = |head: &[u8], parts: &[&Vec<u8>]| {
@@ -161,18 +161,94 @@ fn another_session_cannot_read_what_this_one_wrote() {
     adulterado(dois.ler(&r));
 }
 
+const CHILD: &str = "QN_DISCO_QUEDA";
+
+/// The crashing side: opens the disk, writes, says where, and dies on the
+/// spot, with nothing run on the way out (the lock goes with the process).
+#[test]
+#[ignore = "run by a_crash_leaves_only_noise_and_the_next_session_wipes_it"]
+fn queda_filho() {
+    let Ok(dir) = std::env::var(CHILD) else {
+        return;
+    };
+    let disco = Disco::abrir(Path::new(&dir)).unwrap();
+    let r = disco.gravar(&texto(2 * PIECE, 5)).unwrap();
+    println!("DEIXOU {}", disco.dir().join(r.nome()).display());
+    std::process::abort();
+}
+
+/// Runs `queda_filho` in a process of its own and returns the file it
+/// left behind.
+fn crash_in_child(dir: &Path) -> PathBuf {
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--ignored", "--exact", "queda_filho", "--nocapture"])
+        .env(CHILD, dir)
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "the child was meant to crash");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let left = stdout
+        .lines()
+        .find_map(|l| l.strip_prefix("DEIXOU "))
+        .unwrap_or_else(|| panic!("the child said nothing: {stdout}"));
+    PathBuf::from(left)
+}
+
 #[test]
 fn a_crash_leaves_only_noise_and_the_next_session_wipes_it() {
     let d = tempfile::tempdir().unwrap();
     let dir = d.path().join("rascunho");
-    let disco = Disco::abrir(&dir).unwrap();
-    let r = disco.gravar(&texto(2 * PIECE, 5)).unwrap();
     // A crash: the process dies, the key with it, the files stay.
-    std::mem::forget(disco);
-    assert_eq!(files(&dir).len(), 1);
+    let left = crash_in_child(&dir);
+    assert!(left.exists());
+    let needle = b"segredo clinico";
+    let raw = fs::read(&left).unwrap();
+    assert!(!raw.windows(needle.len()).any(|w| w == needle));
     let next = Disco::abrir(&dir).unwrap();
-    assert_eq!(next.quantos().unwrap(), 0, "leftovers were not wiped");
-    assert!(next.ler(&r).is_err());
+    assert!(!left.exists(), "leftovers were not wiped");
+    assert!(
+        !left.parent().unwrap().exists(),
+        "the dead session's folder stayed"
+    );
+    assert_eq!(next.quantos().unwrap(), 0);
+}
+
+#[test]
+fn two_disks_on_one_folder_leave_each_other_alone() {
+    // Two windows on one vault share its scratch folder.
+    let d = tempfile::tempdir().unwrap();
+    let dir = d.path().join("rascunho");
+    let a = Disco::abrir(&dir).unwrap();
+    let ra = a.gravar(&texto(PIECE + 5, 7)).unwrap();
+    let b = Disco::abrir(&dir).unwrap();
+    assert_ne!(a.dir(), b.dir());
+    assert_eq!(
+        a.ler(&ra).unwrap().len(),
+        PIECE + 5,
+        "the second disk wiped the first"
+    );
+    let rb = b.gravar(b"do segundo").unwrap();
+    drop(b);
+    assert_eq!(
+        a.ler(&ra).unwrap().len(),
+        PIECE + 5,
+        "closing the second wiped the first"
+    );
+    let c = Disco::abrir(&dir).unwrap();
+    assert!(c.ler(&rb).is_err());
+    assert_eq!(a.quantos().unwrap(), 1);
+    drop((a, c));
+    assert!(files(&dir).is_empty());
+}
+
+#[test]
+fn a_claim_of_zero_pieces_is_refused() {
+    let d = tempfile::tempdir().unwrap();
+    let disco = Disco::abrir(&d.path().join("rascunho")).unwrap();
+    let r = disco.gravar(b"").unwrap();
+    assert!(disco.ler(&r).unwrap().is_empty());
+    fs::write(disco.dir().join(r.nome()), b"QND1\0\0\0\0").unwrap();
+    adulterado(disco.ler(&r));
 }
 
 #[test]
@@ -189,6 +265,15 @@ fn closing_the_disk_wipes_it() {
     assert!(files(&dir).is_empty());
 }
 
+/// A leftover session folder, as a crash leaves it: its lock is free.
+#[cfg(unix)]
+fn stale_session(dir: &Path, id: &str) -> PathBuf {
+    let s = dir.join(format!("s{id}"));
+    fs::create_dir_all(&s).unwrap();
+    fs::write(s.join("lock"), b"").unwrap();
+    s
+}
+
 #[cfg(unix)]
 #[test]
 fn a_planted_link_cannot_make_it_delete_anything_else() {
@@ -198,18 +283,84 @@ fn a_planted_link_cannot_make_it_delete_anything_else() {
     fs::create_dir(&dir).unwrap();
     let victim = d.path().join("tese.docx");
     fs::write(&victim, b"anos de trabalho").unwrap();
-    // Links named like the disk's own files, one of them a temp file.
     let name = "0123456789abcdef0123456789abcdef";
-    symlink(&victim, dir.join(name)).unwrap();
-    symlink(&victim, dir.join(format!("{name}.tmp"))).unwrap();
-    // And a file that is not the disk's.
+    // In a leftover session: links named like the disk's own files, one of
+    // them a temp file, and a hard link, which writing over would ruin.
+    let stale = stale_session(&dir, &"1".repeat(32));
+    symlink(&victim, stale.join(name)).unwrap();
+    symlink(&victim, stale.join(format!("{name}.tmp"))).unwrap();
+    fs::hard_link(&victim, stale.join("fedcba9876543210fedcba9876543210")).unwrap();
+    // A session folder that is a link to somewhere else, with a file named
+    // like ours there.
+    let elsewhere = d.path().join("documentos");
+    fs::create_dir(&elsewhere).unwrap();
+    fs::write(elsewhere.join("lock"), b"").unwrap();
+    fs::write(elsewhere.join(name), b"meu").unwrap();
+    symlink(&elsewhere, dir.join(format!("s{}", "2".repeat(32)))).unwrap();
+    // And files that are not the disk's.
     fs::write(dir.join("notas.txt"), b"de outra pessoa").unwrap();
+    fs::write(dir.join(name), b"tambem de outra pessoa").unwrap();
     let disco = Disco::abrir(&dir).unwrap();
     assert_eq!(fs::read(&victim).unwrap(), b"anos de trabalho");
-    assert!(!dir.join(name).exists() && fs::symlink_metadata(dir.join(name)).is_err());
+    assert!(!stale.exists(), "the leftover session stayed");
+    assert_eq!(fs::read(elsewhere.join(name)).unwrap(), b"meu");
     assert_eq!(fs::read(dir.join("notas.txt")).unwrap(), b"de outra pessoa");
+    assert_eq!(fs::read(dir.join(name)).unwrap(), b"tambem de outra pessoa");
     drop(disco);
     assert_eq!(fs::read(&victim).unwrap(), b"anos de trabalho");
+    assert_eq!(fs::read(elsewhere.join(name)).unwrap(), b"meu");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_planted_pipe_does_not_hang_the_opening() {
+    let d = tempfile::tempdir().unwrap();
+    let dir = d.path().join("rascunho");
+    let stale = stale_session(&dir, &"3".repeat(32));
+    let pipe = stale.join("0123456789abcdef0123456789abcdef");
+    let made = std::process::Command::new("mkfifo")
+        .arg(&pipe)
+        .status()
+        .expect("mkfifo is needed for this test");
+    assert!(made.success());
+    // Opened the plain way, a pipe would block until someone reads it: a
+    // hang reads here as a failure, not as a test that never ends.
+    let (tx, rx) = std::sync::mpsc::channel();
+    let d2 = dir.clone();
+    std::thread::spawn(move || tx.send(Disco::abrir(&d2).map(drop).is_ok()));
+    let opened = rx
+        .recv_timeout(std::time::Duration::from_secs(20))
+        .expect("opening hung on a planted pipe");
+    assert!(opened);
+    assert!(fs::symlink_metadata(&pipe).is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn moving_the_folder_and_planting_a_link_after_opening_changes_nothing() {
+    use std::os::unix::fs::symlink;
+    let d = tempfile::tempdir().unwrap();
+    let parent = d.path().join("cofre");
+    let disco = Disco::abrir(&parent.join("rascunho")).unwrap();
+    let r = disco.gravar(&texto(10_000, 8)).unwrap();
+    // The vault folder moves away and a link to somewhere else takes its
+    // name, with a leftover-looking session there.
+    let moved = d.path().join("cofre-movido");
+    fs::rename(&parent, &moved).unwrap();
+    let elsewhere = d.path().join("documentos");
+    fs::create_dir_all(elsewhere.join("rascunho")).unwrap();
+    symlink(&elsewhere, &parent).unwrap();
+    let name = "0123456789abcdef0123456789abcdef";
+    let bait = stale_session(&elsewhere.join("rascunho"), &"4".repeat(32));
+    fs::write(bait.join(name), b"meu").unwrap();
+    // The disk keeps working in the folder it opened.
+    assert_eq!(disco.ler(&r).unwrap().len(), 10_000);
+    let r2 = disco.gravar(b"depois").unwrap();
+    assert_eq!(disco.ler(&r2).unwrap().as_slice(), b"depois");
+    assert_eq!(disco.quantos().unwrap(), 2);
+    drop(disco);
+    assert_eq!(fs::read(bait.join(name)).unwrap(), b"meu");
+    assert!(files(&moved.join("rascunho")).is_empty());
 }
 
 #[cfg(unix)]

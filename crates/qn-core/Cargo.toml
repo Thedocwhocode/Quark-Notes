@@ -25,7 +25,7 @@ zeroize.workspace = true
 zxcvbn = "=3.1.1"
 
 [dev-dependencies]
-qn-store = { path = "../qn-store", features = ["test-faults"] }
+qn-store = { path = "../qn-store", features = ["test-faults", "medida"] }
 qn-semantic = { path = "../qn-semantic" }
 qn-crypto = { workspace = true, features = ["insecure-test-params"] }
 tempfile.workspace = true

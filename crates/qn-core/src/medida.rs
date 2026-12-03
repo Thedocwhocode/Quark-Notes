@@ -107,6 +107,9 @@ fn medida() {
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(2000);
+    // Chosen before any store opens: memory security cannot be turned off
+    // once on, and the cache counts from the very first opening.
+    qn_store::para_medir(memsec, cache_kib).unwrap();
     let dir = tempfile::tempdir().unwrap();
     let mut rng = Lcg(14);
     let ids: Vec<String> = {
@@ -136,10 +139,9 @@ fn medida() {
     for _ in 0..3 {
         let t = Instant::now();
         let mut w = Workspace::unlock(dir.path(), "senha longa de teste").unwrap();
-        w.store.set_memory_security(memsec).unwrap();
-        w.store.set_cache_kib(cache_kib).unwrap();
         unlock.push(t.elapsed());
         assert_eq!(w.store.memory_security().unwrap(), memsec);
+        assert_eq!(w.store.cache_kib().unwrap(), i64::from(cache_kib));
 
         let t = Instant::now();
         for _ in 0..20 {

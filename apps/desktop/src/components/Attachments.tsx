@@ -127,6 +127,10 @@ export function AttachmentsBar({
   useEffect(() => {
     const read = ++reads.current;
     setList([]);
+    // A question asked about the note left behind never carries over to
+    // the next one: confirming it would save or remove the wrong file.
+    setSaving(null);
+    setRemoving(null);
     api.attachments(noteId).then(
       (l) => {
         if (alive.current && read === reads.current) setList(l);
@@ -211,7 +215,7 @@ export function AttachmentsBar({
         ))}
       </div>
       <ConfirmDialog
-        open={!!saving}
+        open={!!saving && saving.note_id === noteId}
         title={t("attachments:save_title")}
         body={t("attachments:save_body", { name: saving?.name ?? "" })}
         confirm={t("attachments:save_confirm")}
@@ -223,7 +227,7 @@ export function AttachmentsBar({
         }}
       />
       <ConfirmDialog
-        open={!!removing}
+        open={!!removing && removing.note_id === noteId}
         title={t("attachments:remove_title")}
         body={t("attachments:remove_body", { name: removing?.name ?? "" })}
         confirm={t("attachments:remove")}

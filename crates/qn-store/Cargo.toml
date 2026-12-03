@@ -16,6 +16,10 @@ qn-crypto.workspace = true
 # Lets tests in other crates make the database fail on purpose (through
 # SQL triggers), to check what a failed write leaves behind.
 test-faults = []
+# Lets the hand-run measurement (qn-core's `medida`) choose the memory
+# security mode and the page cache before the first store opens. Never in
+# the app: there, memory security is always on.
+medida = []
 
 [dev-dependencies]
 tempfile.workspace = true

@@ -1,6 +1,9 @@
-//! A crash leaves no core file, in the app or in anything it starts, and
-//! a started program cannot turn core files back on. Its own test binary,
-//! because the limit stays for the whole process.
+//! A crash leaves no core file written by the kernel, in the app or in
+//! anything it starts, and a started program cannot turn core files back
+//! on. Where crashes go to a collector program instead, the zero limit is
+//! the collector's to honour, and the test checks the one thing the kernel
+//! itself enforces there: this process is not dumpable at all. Its own
+//! test binary, because the limit stays for the whole process.
 
 #![cfg(unix)]
 
@@ -19,11 +22,25 @@ fn sh(script: &str, dir: &std::path::Path) -> std::process::Output {
 fn no_core_file_after_a_crash_and_no_way_back() {
     let dir = tempfile::tempdir().unwrap();
 
+    // Where crashes go. Not being able to read it fails the test.
+    #[cfg(target_os = "linux")]
+    let pattern = std::fs::read_to_string("/proc/sys/kernel/core_pattern")
+        .expect("/proc/sys/kernel/core_pattern must be readable for this test");
+    #[cfg(target_os = "linux")]
+    let piped = pattern.trim_start().starts_with('|');
+    #[cfg(target_os = "linux")]
+    assert_eq!(qn_ask::sidecar::crash_collector(), piped);
+    #[cfg(target_os = "linux")]
+    assert!(
+        piped || !pattern.contains('/'),
+        "core files go to a fixed folder ({pattern:?}); this test only knows how to look in the working directory"
+    );
+
     // Control: where the system writes plain core files in the working
     // directory, a crash before the limit does leave one, so the check
     // after it means something.
     #[cfg(target_os = "linux")]
-    if std::fs::read_to_string("/proc/sys/kernel/core_pattern").is_ok_and(|p| p.trim() == "core") {
+    if !piped {
         let control = tempfile::tempdir().unwrap();
         sh(
             "ulimit -c unlimited 2>/dev/null; kill -SEGV $$",
@@ -70,6 +87,17 @@ fn no_core_file_after_a_crash_and_no_way_back() {
         .map(|e| e.unwrap().file_name())
         .collect();
     assert!(left.is_empty(), "core files left: {left:?}");
+
+    // With a collector, the kernel ignores the zero limit and hands the
+    // crash over: what the collector keeps of a started program is its own
+    // choice, and the app promises nothing about it. What the kernel does
+    // enforce is that a process marked not dumpable is never handed over,
+    // and the app marks itself so at start.
+    #[cfg(target_os = "linux")]
+    if piped {
+        assert!(qn_ask::sidecar::harden_process().memory_closed);
+        assert!(!nix::sys::prctl::get_dumpable().unwrap());
+    }
 
     // On Linux the kernel's own view of a child agrees.
     #[cfg(target_os = "linux")]

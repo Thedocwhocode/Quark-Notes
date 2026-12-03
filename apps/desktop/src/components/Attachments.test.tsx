@@ -120,6 +120,26 @@ describe("attachments bar", () => {
     await new Promise((r) => setTimeout(r, 0));
     expect(screen.queryByShadowText("a1.pdf")).toBeNull();
   });
+
+  it("drops a pending save or removal question when another note opens", async () => {
+    const saveAttachment = vi.fn().mockResolvedValue("/home/a/Downloads/a1.pdf");
+    const removeAttachment = vi.fn().mockResolvedValue(undefined);
+    let second: (l: AttachmentInfo[]) => void = () => {};
+    const attachments = vi.fn((id: string) =>
+      id === "n1" ? Promise.resolve([att("a1")]) : new Promise<AttachmentInfo[]>((r) => (second = r)),
+    );
+    const { rerender } = bar({ attachments, saveAttachment, removeAttachment });
+    fireEvent.click(await screen.findByShadowRole("button", { name: t("attachments:save_copy_label", { name: "a1.pdf" }) }));
+    expect(await screen.findByShadowText(t("attachments:save_body", { name: "a1.pdf" }))).toBeTruthy();
+    // Another note opens while the warning is up; its list comes later.
+    rerender("n2");
+    await act(async () => second([att("b1", "n2")]));
+    expect(await screen.findByShadowText("b1.pdf")).toBeTruthy();
+    expect(screen.queryByShadowText(t("attachments:save_body", { name: "a1.pdf" }))).toBeNull();
+    expect(screen.queryAllByShadowRole("button", { name: t("attachments:save_confirm") })).toHaveLength(0);
+    expect(saveAttachment).not.toHaveBeenCalled();
+    expect(removeAttachment).not.toHaveBeenCalled();
+  });
 });
 
 describe("attachments bar, once closed", () => {

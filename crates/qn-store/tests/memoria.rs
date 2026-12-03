@@ -80,13 +80,13 @@ fn scan(masked: &[u8]) -> usize {
         let mut pos = start;
         while pos < end {
             let want = usize::try_from((end - pos).min((PIECE + n) as u64)).unwrap();
-            let got = mem
-                .seek(SeekFrom::Start(pos))
-                .and_then(|_| mem.read(&mut buf[..want]))
-                .unwrap_or(0);
-            if got == 0 {
-                break;
-            }
+            // A part of the memory that cannot be read fails the scan: a
+            // zero must mean "looked and found nothing", never "skipped".
+            // `read_exact` goes on after a short read.
+            mem.seek(SeekFrom::Start(pos))
+                .and_then(|_| mem.read_exact(&mut buf[..want]))
+                .unwrap_or_else(|e| panic!("could not read memory {pos:#x}..{end:#x}: {e}"));
+            let got = want;
             if got >= n {
                 for i in 0..=got - n {
                     if buf[i] ^ MASK == masked[0]
@@ -100,7 +100,7 @@ fn scan(masked: &[u8]) -> usize {
                 }
             }
             buf.fill(0);
-            if got < want || got <= n {
+            if pos + got as u64 >= end || got <= n {
                 break;
             }
             pos += (got - (n - 1)) as u64;

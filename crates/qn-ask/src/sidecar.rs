@@ -576,10 +576,21 @@ pub struct Hardening {
     /// Other programs of the same user cannot attach a debugger or read
     /// the process's memory and environment (Linux only).
     pub memory_closed: bool,
-    /// A crash leaves no core file, here or in any program started from
-    /// here (the motor, the local model, the window's web processes): the
-    /// limit is zero and cannot be raised again without root.
+    /// The core-file limit is zero, soft and hard, here and in any program
+    /// started from here (the motor, the local model, the window's web
+    /// processes), and cannot be raised again without root. That stops the
+    /// core files the kernel writes itself. It is not, alone, a promise
+    /// about a crash collector: see `crash_collector`.
     pub no_core_files: bool,
+    /// The system hands crashes to a collector program (systemd-coredump,
+    /// apport) instead of writing core files (Linux, `core_pattern` starts
+    /// with `|`). The kernel does not apply the zero limit on that path:
+    /// it passes the limit to the collector, and the collector decides
+    /// what to keep. This process itself is still covered when
+    /// `memory_closed` is true, because the kernel dumps nothing of a
+    /// process marked not dumpable; for the programs started from here,
+    /// what is kept is the collector's choice.
+    pub crash_collector: bool,
 }
 
 /// Asks the system to keep other programs, even ones running as the same
@@ -592,10 +603,28 @@ pub struct Hardening {
 /// the app starts (every new program starts open again, which is why the
 /// model server's token comes down a pipe). The core-file limit does: it
 /// is set to zero, soft and hard, on every Unix, and children inherit it.
+/// Where crashes go to a collector program, the zero limit is the
+/// collector's to honour (see [`Hardening::crash_collector`]).
 pub fn harden_process() -> Hardening {
     Hardening {
         memory_closed: close_memory(),
         no_core_files: forbid_core_files(),
+        crash_collector: crash_collector(),
+    }
+}
+
+/// Whether crashes go to a collector program (Linux: `core_pattern` is a
+/// pipe). If the setting cannot be read, assumes one: a promise is
+/// narrowed, never widened, by what could not be checked.
+pub fn crash_collector() -> bool {
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    {
+        std::fs::read_to_string("/proc/sys/kernel/core_pattern")
+            .map_or(true, |p| p.trim_start().starts_with('|'))
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    {
+        false
     }
 }
 
@@ -611,9 +640,11 @@ fn close_memory() -> bool {
 }
 
 /// Sets the core-file size limit to zero, the hard limit too, so neither
-/// this process nor anything it starts can turn core files back on. A
-/// system that pipes crashes to a collector (systemd-coredump, apport)
-/// reads the same limit and keeps no memory image when it is zero.
+/// this process nor anything it starts can turn core files back on. That
+/// covers the core files the kernel writes itself. A system that pipes
+/// crashes to a collector (systemd-coredump, apport) gets the limit passed
+/// along and decides on its own what to keep; the kernel does not enforce
+/// it there. Returns whether the limit reads back as zero.
 pub fn forbid_core_files() -> bool {
     #[cfg(unix)]
     {

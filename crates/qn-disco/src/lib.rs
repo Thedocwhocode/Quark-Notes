@@ -1,7 +1,8 @@
 //! The encrypted scratch disk: the one place where Quark Notes may put a
 //! file it needs on disk for a while (a large export being assembled, a
-//! rendered page, a copy handed to another process), so nothing the vault
-//! protects ever lands on disk in clear.
+//! rendered page), so nothing the vault protects lands there in clear.
+//! A copy you choose to save outside the vault (a PDF in Downloads) is
+//! not scratch: it leaves without encryption, after a warning.
 //!
 //! How it holds up:
 //! - Every file is sealed with XChaCha20-Poly1305 under a key made fresh
@@ -13,14 +14,24 @@
 //! - A file is cut into pieces of [`PIECE`] bytes; each piece is bound to
 //!   the file's random id, its place and the number of pieces, so a piece
 //!   cannot be swapped, moved to another file, reordered, dropped or
-//!   replayed without the read failing.
+//!   replayed without the read failing. A file always has at least one
+//!   piece, so an empty claim is refused too.
 //! - Names are random and say nothing about what is inside.
-//! - Opening the disk wipes what an earlier session left behind (a crash),
-//!   touching only files with its own naming and never following a
-//!   symbolic link, so a planted link cannot make it delete anything else.
-//!   A scratch folder that is itself a link is refused.
+//! - Each open disk is a session: a folder of its own inside the scratch
+//!   folder, with a lock held for as long as the disk lives. Two disks on
+//!   the same folder (two windows on one vault) never touch each other's
+//!   files; opening wipes only sessions whose lock nobody holds any more
+//!   (a crash).
+//! - The folder is found once, by its real path, and from then on every
+//!   file is reached through the open folder itself (`openat` and family
+//!   on Unix), never by name from the top: a link swapped in anywhere
+//!   along the way later changes nothing. The scratch folder and every
+//!   session folder must be real folders, never links; files are opened
+//!   without following links, and a file with a second name elsewhere (a
+//!   planted hard link) is unlinked without the zeros, so nothing outside
+//!   the folder is ever overwritten.
 
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
@@ -34,6 +45,10 @@ const MAGIC: &[u8; 4] = b"QND1";
 const DOMAIN: &[u8] = b"quark-notes/disco/v1";
 const ID_LEN: usize = 16;
 const TMP: &str = ".tmp";
+/// A session folder in use, and one still being set up.
+const LIVE: char = 's';
+const STAGING: char = 't';
+const LOCK: &str = "lock";
 
 #[derive(Debug, thiserror::Error)]
 pub enum DiscoError {
@@ -44,6 +59,8 @@ pub enum DiscoError {
     Adulterado,
     #[error("the scratch folder is a link; refusing to use it")]
     Link,
+    #[error("the scratch folder belongs to another user; refusing to use it")]
+    NotOurs,
     #[error("the system random number generator failed")]
     Rng,
 }
@@ -74,31 +91,68 @@ impl Rascunho {
 
 /// The scratch disk of one session.
 pub struct Disco {
-    dir: PathBuf,
+    /// The scratch folder, opened.
+    root: at::Handle,
+    /// This session's folder: its name in `root`, opened, and its path
+    /// (only for showing; nothing is reached through it).
+    name: String,
+    sess: at::Handle,
+    path: PathBuf,
+    /// Held for the disk's whole life: a session whose lock is free is a
+    /// leftover any other opening may wipe.
+    _lock: File,
     key: Key32,
 }
 
 impl Disco {
     /// Opens the scratch disk in `dir` (created if missing, private to this
-    /// user) and wipes what an earlier session left there.
+    /// user) and wipes what earlier sessions left there, if nobody holds
+    /// them any more.
     pub fn abrir(dir: &Path) -> Result<Self> {
-        if fs::symlink_metadata(dir).is_ok_and(|m| m.file_type().is_symlink()) {
-            return Err(DiscoError::Link);
-        }
-        fs::create_dir_all(dir)?;
-        if fs::symlink_metadata(dir)?.file_type().is_symlink() {
-            return Err(DiscoError::Link);
-        }
-        private_dir(dir)?;
-        limpar(dir)?;
+        let root = abrir_raiz(dir)?;
+        varrer(&root);
+        let key = Key32::random()?;
+        let id: [u8; ID_LEN] = random_bytes()?;
+        let staging = format!("{STAGING}{}", hex(&id));
+        let name = format!("{LIVE}{}", hex(&id));
+        at::mkdir(&root, &staging)?;
+        // The lock is taken before the folder gets its live name, so no
+        // sweep ever finds a live session without it.
+        let made = (|| -> Result<(at::Handle, File)> {
+            let sess = at::open_dir(&root, &staging)?;
+            let lock = at::create(&sess, LOCK)?;
+            lock.try_lock().map_err(|e| match e {
+                fs::TryLockError::Error(e) => DiscoError::Io(e),
+                fs::TryLockError::WouldBlock => {
+                    DiscoError::Io(io::Error::other("a new session folder was already locked"))
+                }
+            })?;
+            at::rename(&root, &staging, &name)?;
+            Ok((sess, lock))
+        })();
+        let (sess, lock) = match made {
+            Ok(m) => m,
+            Err(e) => {
+                if let Ok(sess) = at::open_dir(&root, &staging) {
+                    let _ = at::unlink(&sess, LOCK);
+                }
+                let _ = at::rmdir(&root, &staging);
+                return Err(e);
+            }
+        };
         Ok(Self {
-            dir: dir.to_owned(),
-            key: Key32::random()?,
+            path: dir.join(&name),
+            root,
+            name,
+            sess,
+            _lock: lock,
+            key,
         })
     }
 
+    /// This session's folder, where its files are.
     pub fn dir(&self) -> &Path {
-        &self.dir
+        &self.path
     }
 
     /// Writes `bytes` sealed and returns the handle to read it back.
@@ -107,9 +161,9 @@ impl Disco {
         let total = u32::try_from(bytes.len().div_ceil(PIECE).max(1))
             .map_err(|_| DiscoError::Io(io::Error::other("file too large")))?;
         let name = hex(&id);
-        let tmp = self.dir.join(format!("{name}{TMP}"));
+        let tmp = format!("{name}{TMP}");
         let written = (|| -> Result<()> {
-            let mut f = OpenOptions::new().write(true).create_new(true).open(&tmp)?;
+            let mut f = at::create(&self.sess, &tmp)?;
             f.write_all(MAGIC)?;
             f.write_all(&total.to_le_bytes())?;
             let mut pieces = bytes.chunks(PIECE);
@@ -121,11 +175,11 @@ impl Disco {
                 f.write_all(&sealed)?;
             }
             f.sync_all()?;
-            fs::rename(&tmp, self.dir.join(&name))?;
+            at::rename(&self.sess, &tmp, &name)?;
             Ok(())
         })();
         if written.is_err() {
-            let _ = triturar(&tmp);
+            let _ = triturar(&self.sess, &tmp);
         }
         written.map(|()| Rascunho { id })
     }
@@ -134,17 +188,26 @@ impl Disco {
     /// another session.
     pub fn ler(&self, r: &Rascunho) -> Result<Zeroizing<Vec<u8>>> {
         let mut raw = Vec::new();
-        File::open(self.dir.join(r.nome()))?.read_to_end(&mut raw)?;
+        at::open_read(&self.sess, &r.nome())?.read_to_end(&mut raw)?;
         let mut rest = raw.as_slice();
         if take(&mut rest, MAGIC.len())? != MAGIC {
             return Err(DiscoError::Adulterado);
         }
         let total = u32_at(&mut rest)?;
-        let mut out = Zeroizing::new(Vec::new());
+        // Every file has at least one sealed piece; a count of zero would
+        // let an empty file through unchecked.
+        if total == 0 {
+            return Err(DiscoError::Adulterado);
+        }
+        // The clear text is shorter than what is on disk, so this buffer
+        // never grows: a move would leave clear text behind in freed
+        // memory, out of reach of the wipe.
+        let mut out = Zeroizing::new(Vec::with_capacity(raw.len()));
         for i in 0..total {
             let len = u32_at(&mut rest)? as usize;
             let sealed = take(&mut rest, len)?;
             let clear = Zeroizing::new(open(&self.key, &aad(&r.id, i, total), sealed)?);
+            debug_assert!(out.len() + clear.len() <= out.capacity());
             out.extend_from_slice(&clear);
         }
         if !rest.is_empty() {
@@ -155,23 +218,103 @@ impl Disco {
 
     /// Deletes a file: zeros over it first, then removes it.
     pub fn apagar(&self, r: Rascunho) -> Result<()> {
-        triturar(&self.dir.join(r.nome()))?;
+        triturar(&self.sess, &r.nome())?;
         Ok(())
     }
 
     /// How many files are on the disk now.
     pub fn quantos(&self) -> Result<usize> {
-        Ok(fs::read_dir(&self.dir)?
-            .filter_map(|e| e.ok())
-            .filter(|e| ours(&e.file_name().to_string_lossy()))
-            .count())
+        Ok(at::list(&self.sess)?.iter().filter(|n| ours(n)).count())
     }
 }
 
 impl Drop for Disco {
     fn drop(&mut self) {
-        let _ = limpar(&self.dir);
+        // Files first, then the lock's name, then the folder; the lock
+        // itself is let go only after, when the fields drop.
+        let _ = limpar(&self.sess);
+        let _ = at::unlink(&self.sess, LOCK);
+        let _ = at::rmdir(&self.root, &self.name);
     }
+}
+
+/// Opens the scratch folder: its parent by real path, then the folder
+/// itself inside it, never through a link, private and ours.
+fn abrir_raiz(dir: &Path) -> Result<at::Handle> {
+    let name = match dir.file_name().and_then(|n| n.to_str()) {
+        Some(n) => n,
+        None => {
+            return Err(DiscoError::Io(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "the scratch folder needs a name",
+            )));
+        }
+    };
+    let parent = match dir.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p,
+        _ => Path::new("."),
+    };
+    fs::create_dir_all(parent)?;
+    // Links along the way are resolved here, once; from now on nothing is
+    // reached by path again.
+    let parent = at::open_dir_path(&fs::canonicalize(parent)?)?;
+    match at::mkdir(&parent, name) {
+        Ok(()) => {}
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+        Err(e) => return Err(e.into()),
+    }
+    let root = at::open_dir(&parent, name).map_err(|e| {
+        if at::is_link(&parent, name) {
+            DiscoError::Link
+        } else {
+            DiscoError::Io(e)
+        }
+    })?;
+    at::make_private(&root)?;
+    Ok(root)
+}
+
+/// Wipes the sessions nobody holds any more. Best effort: what cannot be
+/// wiped now is noise under a key that is gone, and the next opening
+/// tries again.
+fn varrer(root: &at::Handle) {
+    let Ok(names) = at::list(root) else { return };
+    for name in names {
+        let Some(kind) = session_kind(&name) else {
+            continue;
+        };
+        // A link or anything that is not a folder is never entered.
+        let Ok(sess) = at::open_dir(root, &name) else {
+            continue;
+        };
+        let lock = match at::open_read(&sess, LOCK) {
+            Ok(l) => Some(l),
+            // A folder still being set up gets its lock in a moment; one
+            // already live without it was being closed.
+            Err(_) if kind == STAGING => continue,
+            Err(_) => None,
+        };
+        if let Some(l) = &lock
+            && l.try_lock().is_err()
+        {
+            continue;
+        }
+        let _ = limpar(&sess);
+        let _ = at::unlink(&sess, LOCK);
+        drop(lock);
+        let _ = at::rmdir(root, &name);
+    }
+}
+
+/// `s` or `t` followed by a session id, or nothing.
+fn session_kind(name: &str) -> Option<char> {
+    let mut chars = name.chars();
+    let kind = chars.next()?;
+    let id = chars.as_str();
+    ((kind == LIVE || kind == STAGING)
+        && id.len() == ID_LEN * 2
+        && id.bytes().all(|c| c.is_ascii_hexdigit()))
+    .then_some(kind)
 }
 
 fn aad(id: &[u8; ID_LEN], index: u32, total: u32) -> Vec<u8> {
@@ -213,48 +356,48 @@ fn ours(name: &str) -> bool {
     stem.len() == ID_LEN * 2 && stem.bytes().all(|c| c.is_ascii_hexdigit())
 }
 
-/// Wipes every file of ours in `dir`. A link is removed, never followed.
+/// Wipes every file of ours in a session folder. A link is removed, never
+/// followed.
 ///
-/// One file that cannot be wiped does not stop the rest, nor the vault from
-/// opening: it is removed without the zeros, and if even that fails it is
-/// left where it is. Whatever stays behind was sealed under the key of a
-/// session that is gone, so it is noise; the next opening tries again.
-fn limpar(dir: &Path) -> io::Result<()> {
-    limpar_com(dir, triturar)
+/// One file that cannot be wiped does not stop the rest: it is removed
+/// without the zeros, and if even that fails it is left where it is.
+/// Whatever stays behind was sealed under the key of a session that is
+/// gone, so it is noise; the next opening tries again.
+fn limpar(sess: &at::Handle) -> io::Result<()> {
+    limpar_com(sess, triturar)
 }
 
-fn limpar_com(dir: &Path, triturar: impl Fn(&Path) -> io::Result<()>) -> io::Result<()> {
-    for entry in fs::read_dir(dir)? {
-        let Ok(entry) = entry else { continue };
-        if !ours(&entry.file_name().to_string_lossy()) {
+fn limpar_com(
+    sess: &at::Handle,
+    triturar: impl Fn(&at::Handle, &str) -> io::Result<()>,
+) -> io::Result<()> {
+    for name in at::list(sess)? {
+        if !ours(&name) {
             continue;
         }
-        let path = entry.path();
-        let Ok(meta) = fs::symlink_metadata(&path) else {
-            continue;
-        };
-        let kind = meta.file_type();
-        // A link goes without being followed; a file is wiped, or removed
-        // without the zeros when wiping fails.
-        let wiped = kind.is_file() && triturar(&path).is_ok();
-        if kind.is_symlink() || (kind.is_file() && !wiped) {
-            let _ = fs::remove_file(&path);
+        if triturar(sess, &name).is_err() {
+            let _ = at::unlink(sess, &name);
         }
     }
     Ok(())
 }
 
-/// Zeros over a regular file, then removes it. Never follows a link.
-fn triturar(path: &Path) -> io::Result<()> {
-    let meta = match fs::symlink_metadata(path) {
-        Ok(m) => m,
+/// Zeros over a file of ours, then removes it. Never follows a link, and a
+/// file that also has a name elsewhere only loses this one: writing over
+/// it would write over the other.
+fn triturar(dir: &at::Handle, name: &str) -> io::Result<()> {
+    let f = match at::open_write(dir, name) {
+        Ok(f) => Some(f),
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(e) => return Err(e),
+        // A link, a pipe or a folder planted under our name: its own name
+        // goes (a folder stays, and the caller moves on).
+        Err(_) => None,
     };
-    if meta.file_type().is_file() {
-        let mut f = open_no_follow(path)?;
+    if let Some(mut f) = f
+        && at::only_name(&f)?
+    {
         let zeros = [0u8; 64 * 1024];
-        let mut left = meta.len();
+        let mut left = f.metadata()?.len();
         while left > 0 {
             let n = usize::try_from(left.min(zeros.len() as u64)).expect("bounded");
             f.write_all(&zeros[..n])?;
@@ -262,33 +405,219 @@ fn triturar(path: &Path) -> io::Result<()> {
         }
         f.sync_all()?;
     }
-    fs::remove_file(path)
+    at::unlink(dir, name)
 }
 
+/// File operations relative to an open folder.
 #[cfg(unix)]
-fn open_no_follow(path: &Path) -> io::Result<File> {
-    use std::os::unix::fs::OpenOptionsExt;
-    // O_NOFOLLOW: a link swapped in after the check is refused, not followed.
-    OpenOptions::new()
-        .write(true)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(path)
+mod at {
+    use std::fs::File;
+    use std::io;
+    use std::os::fd::OwnedFd;
+    use std::path::Path;
+
+    use rustix::fs::{self as rfs, AtFlags, FileType, Mode, OFlags};
+
+    pub type Handle = OwnedFd;
+
+    const DIR: OFlags = OFlags::DIRECTORY
+        .union(OFlags::NOFOLLOW)
+        .union(OFlags::CLOEXEC)
+        .union(OFlags::RDONLY);
+    /// Opening a planted pipe must not hang: non-blocking, and a pipe is
+    /// never read or written as a file anyway.
+    const FILE: OFlags = OFlags::NOFOLLOW
+        .union(OFlags::CLOEXEC)
+        .union(OFlags::NONBLOCK);
+
+    pub fn open_dir_path(path: &Path) -> io::Result<Handle> {
+        Ok(rfs::open(path, DIR, Mode::empty())?)
+    }
+
+    pub fn open_dir(dir: &Handle, name: &str) -> io::Result<Handle> {
+        Ok(rfs::openat(dir, name, DIR, Mode::empty())?)
+    }
+
+    pub fn is_link(dir: &Handle, name: &str) -> bool {
+        rfs::statat(dir, name, AtFlags::SYMLINK_NOFOLLOW)
+            .is_ok_and(|st| FileType::from_raw_mode(st.st_mode) == FileType::Symlink)
+    }
+
+    pub fn mkdir(dir: &Handle, name: &str) -> io::Result<()> {
+        Ok(rfs::mkdirat(dir, name, Mode::from_raw_mode(0o700))?)
+    }
+
+    /// A new file, only ours to read; fails if the name is taken.
+    pub fn create(dir: &Handle, name: &str) -> io::Result<File> {
+        let fd = rfs::openat(
+            dir,
+            name,
+            FILE | OFlags::RDWR | OFlags::CREATE | OFlags::EXCL,
+            Mode::from_raw_mode(0o600),
+        )?;
+        Ok(File::from(fd))
+    }
+
+    /// An existing regular file, for reading.
+    pub fn open_read(dir: &Handle, name: &str) -> io::Result<File> {
+        regular(rfs::openat(
+            dir,
+            name,
+            FILE | OFlags::RDONLY,
+            Mode::empty(),
+        )?)
+    }
+
+    /// An existing regular file, for writing over.
+    pub fn open_write(dir: &Handle, name: &str) -> io::Result<File> {
+        regular(rfs::openat(
+            dir,
+            name,
+            FILE | OFlags::WRONLY,
+            Mode::empty(),
+        )?)
+    }
+
+    fn regular(fd: OwnedFd) -> io::Result<File> {
+        let st = rfs::fstat(&fd)?;
+        if FileType::from_raw_mode(st.st_mode) != FileType::RegularFile {
+            return Err(io::Error::other("not a regular file"));
+        }
+        Ok(File::from(fd))
+    }
+
+    /// Whether this is the file's only name.
+    pub fn only_name(f: &File) -> io::Result<bool> {
+        Ok(rfs::fstat(f)?.st_nlink == 1)
+    }
+
+    pub fn rename(dir: &Handle, from: &str, to: &str) -> io::Result<()> {
+        Ok(rfs::renameat(dir, from, dir, to)?)
+    }
+
+    pub fn unlink(dir: &Handle, name: &str) -> io::Result<()> {
+        Ok(rfs::unlinkat(dir, name, AtFlags::empty())?)
+    }
+
+    pub fn rmdir(dir: &Handle, name: &str) -> io::Result<()> {
+        Ok(rfs::unlinkat(dir, name, AtFlags::REMOVEDIR)?)
+    }
+
+    /// The names in a folder. A name that is not UTF-8 is never one of
+    /// ours and is left out; any error reading the folder is returned.
+    pub fn list(dir: &Handle) -> io::Result<Vec<String>> {
+        let mut out = Vec::new();
+        for entry in rfs::Dir::read_from(dir)? {
+            let entry = entry?;
+            let Ok(name) = entry.file_name().to_str() else {
+                continue;
+            };
+            if name != "." && name != ".." {
+                out.push(name.to_owned());
+            }
+        }
+        Ok(out)
+    }
+
+    /// Private to this user, and refused if another user owns it.
+    pub fn make_private(dir: &Handle) -> super::Result<()> {
+        let st = rfs::fstat(dir).map_err(io::Error::from)?;
+        if st.st_uid != rustix::process::geteuid().as_raw() {
+            return Err(super::DiscoError::NotOurs);
+        }
+        rfs::fchmod(dir, Mode::from_raw_mode(0o700)).map_err(io::Error::from)?;
+        Ok(())
+    }
 }
 
+/// The same by path, where there is no `openat`. Windows makes links only
+/// with special rights; the checks for links still apply.
 #[cfg(not(unix))]
-fn open_no_follow(path: &Path) -> io::Result<File> {
-    OpenOptions::new().write(true).open(path)
-}
+mod at {
+    use std::fs::{self, File, OpenOptions};
+    use std::io;
+    use std::path::{Path, PathBuf};
 
-#[cfg(unix)]
-fn private_dir(dir: &Path) -> io::Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
-}
+    pub type Handle = PathBuf;
 
-#[cfg(not(unix))]
-fn private_dir(_dir: &Path) -> io::Result<()> {
-    Ok(())
+    pub fn open_dir_path(path: &Path) -> io::Result<Handle> {
+        dir_at(path.to_owned())
+    }
+
+    pub fn open_dir(dir: &Handle, name: &str) -> io::Result<Handle> {
+        dir_at(dir.join(name))
+    }
+
+    fn dir_at(p: PathBuf) -> io::Result<Handle> {
+        let m = fs::symlink_metadata(&p)?;
+        if m.file_type().is_symlink() || !m.is_dir() {
+            return Err(io::Error::other("not a folder"));
+        }
+        Ok(p)
+    }
+
+    pub fn is_link(dir: &Handle, name: &str) -> bool {
+        fs::symlink_metadata(dir.join(name)).is_ok_and(|m| m.file_type().is_symlink())
+    }
+
+    pub fn mkdir(dir: &Handle, name: &str) -> io::Result<()> {
+        fs::create_dir(dir.join(name))
+    }
+
+    pub fn create(dir: &Handle, name: &str) -> io::Result<File> {
+        OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(dir.join(name))
+    }
+
+    pub fn open_read(dir: &Handle, name: &str) -> io::Result<File> {
+        regular(dir.join(name))?;
+        File::open(dir.join(name))
+    }
+
+    pub fn open_write(dir: &Handle, name: &str) -> io::Result<File> {
+        regular(dir.join(name))?;
+        OpenOptions::new().write(true).open(dir.join(name))
+    }
+
+    fn regular(p: PathBuf) -> io::Result<()> {
+        if !fs::symlink_metadata(p)?.file_type().is_file() {
+            return Err(io::Error::other("not a regular file"));
+        }
+        Ok(())
+    }
+
+    pub fn only_name(_f: &File) -> io::Result<bool> {
+        Ok(true)
+    }
+
+    pub fn rename(dir: &Handle, from: &str, to: &str) -> io::Result<()> {
+        fs::rename(dir.join(from), dir.join(to))
+    }
+
+    pub fn unlink(dir: &Handle, name: &str) -> io::Result<()> {
+        fs::remove_file(dir.join(name))
+    }
+
+    pub fn rmdir(dir: &Handle, name: &str) -> io::Result<()> {
+        fs::remove_dir(dir.join(name))
+    }
+
+    pub fn list(dir: &Handle) -> io::Result<Vec<String>> {
+        let mut out = Vec::new();
+        for entry in fs::read_dir(dir)? {
+            if let Ok(name) = entry?.file_name().into_string() {
+                out.push(name);
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn make_private(_dir: &Handle) -> super::Result<()> {
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -296,24 +625,28 @@ mod tests {
     use super::*;
 
     /// Kody on PR 53: a leftover file that cannot be wiped must not keep
-    /// the vault from opening, nor the other leftovers from going.
+    /// the disk from opening, nor the other leftovers from going.
     #[test]
     fn a_leftover_that_cannot_be_wiped_is_removed_and_the_rest_still_go() {
         let dir = tempfile::tempdir().unwrap();
-        let stuck = dir.path().join("0".repeat(32));
-        let other = dir.path().join(format!("{}.tmp", "f".repeat(32)));
-        fs::write(&stuck, b"old session").unwrap();
-        fs::write(&other, b"old session").unwrap();
-        limpar_com(dir.path(), |p| {
-            if p == stuck {
+        let stuck = "0".repeat(32);
+        let other = format!("{}.tmp", "f".repeat(32));
+        fs::write(dir.path().join(&stuck), b"old session").unwrap();
+        fs::write(dir.path().join(&other), b"old session").unwrap();
+        let h = at::open_dir_path(dir.path()).unwrap();
+        limpar_com(&h, |d, n| {
+            if n == stuck {
                 Err(io::Error::other("cannot write here"))
             } else {
-                triturar(p)
+                triturar(d, n)
             }
         })
         .unwrap();
-        assert!(!stuck.exists(), "removed without the zeros");
-        assert!(!other.exists());
+        assert!(
+            !dir.path().join(&stuck).exists(),
+            "removed without the zeros"
+        );
+        assert!(!dir.path().join(&other).exists());
     }
 
     #[test]
@@ -323,18 +656,36 @@ mod tests {
         // file, and the sweep goes on past it.
         let folder = dir.path().join("a".repeat(32));
         fs::create_dir(&folder).unwrap();
-        let other = dir.path().join("b".repeat(32));
-        fs::write(&other, b"old session").unwrap();
-        limpar_com(dir.path(), |p| {
-            if p == other {
-                triturar(p)
+        let other = "b".repeat(32);
+        fs::write(dir.path().join(&other), b"old session").unwrap();
+        let h = at::open_dir_path(dir.path()).unwrap();
+        limpar_com(&h, |d, n| {
+            if n == other {
+                triturar(d, n)
             } else {
                 Err(io::Error::other("cannot write here"))
             }
         })
         .unwrap();
         assert!(folder.exists());
-        assert!(!other.exists());
-        assert!(Disco::abrir(dir.path()).is_ok());
+        assert!(!dir.path().join(&other).exists());
+    }
+
+    #[test]
+    fn only_session_names_are_swept() {
+        let id = "0123456789abcdef0123456789abcdef";
+        assert_eq!(session_kind(&format!("s{id}")), Some('s'));
+        assert_eq!(session_kind(&format!("t{id}")), Some('t'));
+        for not in [
+            id.to_owned(),
+            format!("x{id}"),
+            format!("s{id}0"),
+            format!("s{}", &id[1..]),
+            format!("s{}g", &id[1..]),
+            "lock".into(),
+            String::new(),
+        ] {
+            assert_eq!(session_kind(&not), None, "{not}");
+        }
     }
 }

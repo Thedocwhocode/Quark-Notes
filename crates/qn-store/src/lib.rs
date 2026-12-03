@@ -25,6 +25,10 @@ pub enum StoreError {
     NotFound(String),
     #[error("no randomness available: {0}")]
     Random(String),
+    /// A setting asked for at the wrong time (the measurement's, after a
+    /// store already opened).
+    #[error("{0}")]
+    Invalid(String),
 }
 
 pub type Result<T> = std::result::Result<T, StoreError>;
@@ -182,6 +186,40 @@ fn pragma_key(key: &Key32) -> zeroize::Zeroizing<String> {
 /// The page cache, in KiB (finding 14).
 pub const CACHE_KIB: u32 = 512;
 
+/// What the measurement chose, before any store opened: memory security
+/// and the page cache in KiB.
+#[cfg(feature = "medida")]
+static MEDIDA: std::sync::OnceLock<(bool, u32)> = std::sync::OnceLock::new();
+#[cfg(feature = "medida")]
+static OPENED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// For the hand-run measurement only: sets memory security and the page
+/// cache for every store this process opens. SQLCipher's memory security
+/// is one switch for the whole process and cannot be turned off once on,
+/// so this must come before the first store opens, and fails after.
+#[cfg(feature = "medida")]
+pub fn para_medir(memory_security: bool, cache_kib: u32) -> Result<()> {
+    use std::sync::atomic::Ordering;
+    if OPENED.load(Ordering::SeqCst) || MEDIDA.set((memory_security, cache_kib)).is_err() {
+        return Err(StoreError::Invalid(
+            "set the measurement before the first store opens, and only once".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Memory security and the page cache for a store opening now.
+fn settings() -> (bool, u32) {
+    #[cfg(feature = "medida")]
+    {
+        OPENED.store(true, std::sync::atomic::Ordering::SeqCst);
+        if let Some(chosen) = MEDIDA.get() {
+            return *chosen;
+        }
+    }
+    (true, CACHE_KIB)
+}
+
 pub struct Store {
     conn: Connection,
 }
@@ -208,7 +246,10 @@ impl Store {
         // third more per call (a keystroke's save goes from 26 to 36 ms),
         // not the threefold first estimated (finding 14 in
         // docs/MODELO-DE-AMEACAS.md).
-        conn.execute_batch("PRAGMA cipher_memory_security = ON;")?;
+        let (memory_security, cache_kib) = settings();
+        if memory_security {
+            conn.execute_batch("PRAGMA cipher_memory_security = ON;")?;
+        }
         // A raw 256-bit key: SQLCipher skips its own PBKDF2 since our key
         // already came out of Argon2id + HKDF. The one string here that
         // spells the key is wiped when this returns.
@@ -229,17 +270,9 @@ impl Store {
         // A smaller page cache keeps fewer decrypted pages in memory at any
         // moment. 512 KiB measured as fast as SQLite's 2 MiB default on a
         // 16 MiB vault; 256 KiB slowed the note list down.
-        conn.pragma_update(None, "cache_size", -i64::from(CACHE_KIB))?;
+        conn.pragma_update(None, "cache_size", -i64::from(cache_kib))?;
         schema::migrate(&conn)?;
         Ok(Self { conn })
-    }
-
-    /// Sets the page cache to about `kib` kibibytes. Fewer cached pages
-    /// means fewer decrypted pages left in memory (finding 14).
-    pub fn set_cache_kib(&self, kib: u32) -> Result<()> {
-        self.conn
-            .pragma_update(None, "cache_size", -i64::from(kib))?;
-        Ok(())
     }
 
     /// The page cache size in kibibytes (SQLite keeps a negative number
@@ -247,19 +280,6 @@ impl Store {
     pub fn cache_kib(&self) -> Result<i64> {
         let n: i64 = self.conn.query_row("PRAGMA cache_size", [], |r| r.get(0))?;
         Ok(if n < 0 { -n } else { n * 4 })
-    }
-
-    /// SQLCipher's memory security: every allocation is wiped on release,
-    /// statement copies and decrypted pages included. It is one switch for
-    /// the whole process and `open` turns it on; turning it off is only
-    /// for measuring its cost (finding 14).
-    pub fn set_memory_security(&self, on: bool) -> Result<()> {
-        self.conn.execute_batch(if on {
-            "PRAGMA cipher_memory_security = ON;"
-        } else {
-            "PRAGMA cipher_memory_security = OFF;"
-        })?;
-        Ok(())
     }
 
     /// Whether SQLCipher's memory security is on.

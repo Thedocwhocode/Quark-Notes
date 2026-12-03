@@ -896,9 +896,12 @@ fn a_vault_opens_with_memory_wiping_and_a_small_cache() {
     // decrypted pages sit in the cache.
     let d = tempfile::tempdir().unwrap();
     let s = Store::open(&d.path().join("db"), &Key32::from_bytes([3; 32])).unwrap();
+    // The value agreed in the review, written here and not read from the
+    // constant a change could edit.
     assert!(s.memory_security().unwrap());
-    assert_eq!(s.cache_kib().unwrap(), i64::from(CACHE_KIB));
+    assert_eq!(s.cache_kib().unwrap(), 512);
+    assert_eq!(CACHE_KIB, 512);
     let s = mem();
     assert!(s.memory_security().unwrap());
-    assert_eq!(s.cache_kib().unwrap(), i64::from(CACHE_KIB));
+    assert_eq!(s.cache_kib().unwrap(), 512);
 }

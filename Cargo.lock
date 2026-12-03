@@ -4900,6 +4900,7 @@ version = "0.1.0"
 dependencies = [
  "libc",
  "qn-crypto",
+ "rustix",
  "tempfile",
  "thiserror 2.0.21",
  "zeroize",

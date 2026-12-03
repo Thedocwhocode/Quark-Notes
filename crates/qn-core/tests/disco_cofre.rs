@@ -76,7 +76,9 @@ fn found_in_clear(dir: &Path) -> Vec<String> {
     files
         .into_iter()
         .filter(|f| {
-            let raw = fs::read(f).unwrap_or_default();
+            // A file that cannot be read is a failure, never "nothing in
+            // clear": an empty file read fine stays fine.
+            let raw = fs::read(f).unwrap_or_else(|e| panic!("could not read {}: {e}", f.display()));
             [&utf8, &utf16]
                 .iter()
                 .any(|n| raw.windows(n.len()).any(|w| w == n.as_slice()))
@@ -113,10 +115,12 @@ fn nothing_the_app_writes_is_in_clear() {
     assert!(!ws.search("Prontuario7731").unwrap().is_empty());
     let r = ws
         .rascunho()
+        .unwrap()
         .gravar(format!("{SEGREDO}\n").repeat(10_000).as_bytes())
         .unwrap();
     assert!(
         ws.rascunho()
+            .unwrap()
             .ler(&r)
             .unwrap()
             .starts_with(SEGREDO.as_bytes())
@@ -135,17 +139,79 @@ fn nothing_the_app_writes_is_in_clear() {
     );
 }
 
+const CHILD: &str = "QN_COFRE_QUEDA";
+
+/// The crashing side: opens the vault, writes a scratch file, says where,
+/// and dies on the spot, with nothing run on the way out.
+#[test]
+#[ignore = "run by a_crash_leaves_scratch_noise_that_the_next_unlock_wipes"]
+fn queda_filho() {
+    let Ok(dir) = std::env::var(CHILD) else {
+        return;
+    };
+    let ws = Workspace::unlock(Path::new(&dir), PW).unwrap();
+    let disco = ws.rascunho().unwrap();
+    let r = disco.gravar(SEGREDO.as_bytes()).unwrap();
+    println!("DEIXOU {}", disco.dir().join(r.nome()).display());
+    std::process::abort();
+}
+
 #[test]
 fn a_crash_leaves_scratch_noise_that_the_next_unlock_wipes() {
     let dir = tempfile::tempdir().unwrap();
-    let (ws, _) = Workspace::create(dir.path(), PW, FAST).unwrap();
-    let r = ws.rascunho().gravar(SEGREDO.as_bytes()).unwrap();
-    let left = dir.path().join("rascunho").join(r.nome());
-    // A crash: nothing runs on the way out.
-    std::mem::forget(ws);
+    drop(Workspace::create(dir.path(), PW, FAST).unwrap());
+    // A crash, in a process of its own: the key dies with it, the file
+    // stays, and the session's lock goes with the process.
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--ignored", "--exact", "queda_filho", "--nocapture"])
+        .env(CHILD, dir.path())
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "the child was meant to crash");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let left = PathBuf::from(
+        stdout
+            .lines()
+            .find_map(|l| l.strip_prefix("DEIXOU "))
+            .unwrap_or_else(|| panic!("the child said nothing: {stdout}")),
+    );
     assert!(left.exists());
     assert_eq!(found_in_clear(dir.path()), Vec::<String>::new());
     let ws = Workspace::unlock(dir.path(), PW).unwrap();
     assert!(!left.exists(), "the leftover of the crash is still there");
-    assert!(ws.rascunho().ler(&r).is_err());
+    assert_eq!(ws.rascunho().unwrap().quantos().unwrap(), 0);
+}
+
+/// A scratch folder that cannot open must not lock anyone out of their
+/// notes: the vault opens, and only the scratch disk says why it cannot
+/// be used. Nothing falls back to clear files.
+#[test]
+fn a_scratch_folder_that_cannot_open_does_not_lock_the_vault() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ws, _) = Workspace::create(dir.path(), PW, FAST).unwrap();
+    let n = ws.create_note(None, NoteKind::Doc).unwrap();
+    ws.set_note_text(&n.id, "# ainda aqui").unwrap();
+    drop(ws);
+    // Where the scratch folder goes, a file nobody can turn into one.
+    fs::remove_dir(dir.path().join("rascunho")).unwrap();
+    fs::write(dir.path().join("rascunho"), b"nao sou uma pasta").unwrap();
+    let mut ws = Workspace::unlock(dir.path(), PW).unwrap();
+    assert_eq!(ws.read_note(&n.id).unwrap().body, "# ainda aqui");
+    assert!(matches!(
+        ws.rascunho(),
+        Err(CoreError::ScratchUnavailable(_))
+    ));
+    assert_eq!(
+        fs::read(dir.path().join("rascunho")).unwrap(),
+        b"nao sou uma pasta"
+    );
+    drop(ws);
+    // Put right, the next unlock has it back.
+    fs::remove_file(dir.path().join("rascunho")).unwrap();
+    let ws = Workspace::unlock(dir.path(), PW).unwrap();
+    let r = ws.rascunho().unwrap().gravar(b"de volta").unwrap();
+    assert_eq!(
+        ws.rascunho().unwrap().ler(&r).unwrap().as_slice(),
+        b"de volta"
+    );
 }

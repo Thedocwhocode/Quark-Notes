@@ -97,8 +97,10 @@ pub struct Workspace {
     /// next poll follows parked notes again, since one may wait on it.
     pub(crate) unpark_wanted: bool,
     /// The encrypted scratch disk: any file the app needs on disk for a
-    /// while goes here, never in clear. Wiped when the vault locks.
-    rascunho: qn_disco::Disco,
+    /// while goes here, never in clear. Wiped when the vault locks. If it
+    /// could not open, the reason, kept for whoever asks for it: the vault
+    /// itself opens all the same, and nothing falls back to clear files.
+    rascunho: std::result::Result<qn_disco::Disco, String>,
 }
 
 impl std::fmt::Debug for Workspace {
@@ -113,9 +115,12 @@ impl Workspace {
     /// The encrypted scratch disk of this session. Files written there are
     /// sealed under a key that lives only in memory and dies with the
     /// session; the folder is wiped when the vault locks and again when it
-    /// opens, after a crash.
-    pub fn rascunho(&self) -> &qn_disco::Disco {
-        &self.rascunho
+    /// opens, after a crash. Fails, with the reason, if the disk could
+    /// not open with the vault.
+    pub fn rascunho(&self) -> Result<&qn_disco::Disco> {
+        self.rascunho
+            .as_ref()
+            .map_err(|e| CoreError::ScratchUnavailable(e.clone()))
     }
 
     pub fn exists(dir: &Path) -> bool {
@@ -229,7 +234,9 @@ impl Workspace {
         };
         let identity = Identity::from_master(&mk);
         let manifest = stored_manifest(&store, peer)?;
-        let rascunho = qn_disco::Disco::abrir(&dir.join(SCRATCH_DIR))?;
+        // A scratch folder that cannot open (a leftover that will not go, a
+        // folder planted as a link) must not lock you out of your notes.
+        let rascunho = qn_disco::Disco::abrir(&dir.join(SCRATCH_DIR)).map_err(|e| e.to_string());
         let mut ws = Self {
             dir: dir.to_owned(),
             header,
