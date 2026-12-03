@@ -67,6 +67,10 @@ pub enum ClientMsg {
         role: Role,
         #[serde(default)]
         key_version: Option<u32>,
+        /// Chosen by the device and echoed in `Granted` / `GrantStale`, so
+        /// each reply finds the share it answers (0: none, a role change).
+        #[serde(default)]
+        nonce: u64,
     },
     /// Owner only: take a member off the document. With `before`, only a
     /// grant made before that point in the document's log is taken off: a
@@ -79,10 +83,19 @@ pub enum ClientMsg {
         #[serde(default)]
         before: Option<u64>,
     },
-    /// Drop a sealed share envelope in another account's inbox.
+    /// Drop a sealed share envelope in another account's inbox. A share
+    /// names the document and the key version it hands over: the server
+    /// stores it only if `to` is still a member and that is the document's
+    /// newest key, and answers `EnvelopeStale` otherwise. `nonce` is echoed.
     SendEnvelope {
         to: AccountId,
         payload: ByteBuf,
+        #[serde(default)]
+        nonce: u64,
+        #[serde(default)]
+        doc: Option<DocId>,
+        #[serde(default)]
+        key_version: Option<u32>,
     },
     AckEnvelope {
         id: u64,
@@ -252,6 +265,8 @@ pub enum ServerMsg {
         member: AccountId,
         #[serde(default)]
         role: Role,
+        #[serde(default)]
+        nonce: u64,
     },
     /// The owner changed this account's role on a document it follows.
     Access {
@@ -262,16 +277,38 @@ pub enum ServerMsg {
         doc: DocId,
         member: AccountId,
     },
-    /// A share was refused because the key it hands over is older than the
-    /// document's newest key epoch (`key_version`). Nothing changed.
+    /// A share was refused because the key it hands over is not the
+    /// document's newest (`key_version`; 0 if it has no key epoch): older,
+    /// or newer than any epoch stored. Nothing changed.
     GrantStale {
         doc: DocId,
         member: AccountId,
         key_version: u32,
+        #[serde(default)]
+        nonce: u64,
     },
     /// The envelope was stored for `to`.
     Sent {
         to: AccountId,
+        #[serde(default)]
+        nonce: u64,
+    },
+    /// A share's envelope was not stored: `to` is no longer a member
+    /// (`member` false), or the key it hands over is not the document's
+    /// newest, `key_version` (seal it again under that key).
+    EnvelopeStale {
+        to: AccountId,
+        nonce: u64,
+        key_version: u32,
+        member: bool,
+    },
+    /// A key epoch was refused: the document already holds the epoch for
+    /// that version (another device of the owner changed the key first),
+    /// and its newest is `key_version`. Nothing was stored.
+    EpochStale {
+        doc: DocId,
+        update: UpdateId,
+        key_version: u32,
     },
     Envelope {
         id: u64,
@@ -332,6 +369,14 @@ mod tests {
                 member: Fixed([2; 16]),
                 role: Role::Reader,
                 key_version: Some(3),
+                nonce: 77,
+            },
+            ClientMsg::SendEnvelope {
+                to: Fixed([2; 16]),
+                payload: ByteBuf::from(vec![1; 8]),
+                nonce: 77,
+                doc: Some(Fixed([1; 16])),
+                key_version: Some(3),
             },
             ClientMsg::RevokeDevice {
                 device: Fixed([7; 32]),
@@ -369,13 +414,33 @@ mod tests {
     }
 
     #[test]
-    fn stale_roundtrips() {
-        let m = ServerMsg::Stale {
-            doc: Fixed([1; 16]),
-            update: Fixed([2; 16]),
-            key_version: 7,
-        };
-        assert_eq!(decode::<ServerMsg>(&encode(&m).unwrap()).unwrap(), m);
+    fn stale_replies_roundtrip() {
+        for m in [
+            ServerMsg::Stale {
+                doc: Fixed([1; 16]),
+                update: Fixed([2; 16]),
+                key_version: 7,
+            },
+            ServerMsg::EpochStale {
+                doc: Fixed([1; 16]),
+                update: Fixed([2; 16]),
+                key_version: 7,
+            },
+            ServerMsg::EnvelopeStale {
+                to: Fixed([3; 16]),
+                nonce: 9,
+                key_version: 7,
+                member: true,
+            },
+            ServerMsg::GrantStale {
+                doc: Fixed([1; 16]),
+                member: Fixed([3; 16]),
+                key_version: 7,
+                nonce: 9,
+            },
+        ] {
+            assert_eq!(decode::<ServerMsg>(&encode(&m).unwrap()).unwrap(), m);
+        }
     }
 
     #[test]

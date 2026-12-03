@@ -390,6 +390,26 @@ impl Store {
         Ok(())
     }
 
+    /// Stores a key version only if this note has none for it yet: a key
+    /// confirmed by the note's log, or made here, is never replaced by a
+    /// copy from elsewhere (this account's manifest).
+    pub fn add_note_key(&self, note_id: &str, version: u32, wrapped: &[u8]) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR IGNORE INTO note_keys (note_id, version, wrapped) VALUES (?1, ?2, ?3)",
+            params![note_id, version, wrapped],
+        )?;
+        Ok(())
+    }
+
+    /// Forgets one key version (one the server turned back).
+    pub fn delete_note_key(&self, note_id: &str, version: u32) -> Result<()> {
+        self.conn.execute(
+            "DELETE FROM note_keys WHERE note_id = ?1 AND version = ?2",
+            params![note_id, version],
+        )?;
+        Ok(())
+    }
+
     pub fn note_keys(&self, note_id: &str) -> Result<Vec<(u32, Vec<u8>)>> {
         let mut st = self.conn.prepare(
             "SELECT version, wrapped FROM note_keys WHERE note_id = ?1 ORDER BY version",
@@ -1588,11 +1608,13 @@ impl Store {
     }
 
     /// Forgets everything tied to one sync server (cursors, its name, what
-    /// was uploaded), for when the vault moves to another server.
+    /// was uploaded, which key epochs it stored), for when the vault moves
+    /// to another server: nothing the old server confirmed counts there.
     pub fn clear_sync_state(&self) -> Result<()> {
         self.conn.execute_batch(
             "DELETE FROM sync_cursors;
              DELETE FROM meta WHERE key IN ('sync_server_name', 'header_uploaded', 'pending_revokes');
+             DELETE FROM meta WHERE key LIKE 'epoch\\_seen:%' ESCAPE '\\';
              UPDATE attachment_pieces SET pushed = 0;
              DELETE FROM attachment_inbox;",
         )?;

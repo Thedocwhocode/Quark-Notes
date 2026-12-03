@@ -326,6 +326,37 @@ fn note_keys_and_meta_roundtrip() {
     assert_eq!(s.meta("missing").unwrap(), None);
 }
 
+/// A key from the manifest never replaces one already here (the one read
+/// from the note's log is the authority for its version); forgetting a
+/// version takes only that one; a new server forgets which epochs it saw.
+#[test]
+fn a_key_is_added_only_where_none_is_and_forgotten_by_version() {
+    let s = mem();
+    s.put_note(&note("n", None, 1)).unwrap();
+    s.put_note_key("n", 1, b"w1").unwrap();
+    s.put_note_key("n", 2, b"do log").unwrap();
+    s.add_note_key("n", 2, b"do manifesto").unwrap();
+    s.add_note_key("n", 3, b"w3").unwrap();
+    assert_eq!(
+        s.note_keys("n").unwrap(),
+        vec![
+            (1, b"w1".to_vec()),
+            (2, b"do log".to_vec()),
+            (3, b"w3".to_vec())
+        ]
+    );
+    s.delete_note_key("n", 3).unwrap();
+    assert_eq!(s.note_keys("n").unwrap().len(), 2);
+    s.raise_meta_u32("epoch_seen:n", 3).unwrap();
+    s.raise_meta_u32("epoch_seenxn", 3).unwrap();
+    s.clear_sync_state().unwrap();
+    assert_eq!(s.meta("epoch_seen:n").unwrap(), None);
+    assert!(
+        s.meta("epoch_seenxn").unwrap().is_some(),
+        "_ is not a wildcard"
+    );
+}
+
 #[test]
 fn unsynced_pages_past_rows_a_caller_skips() {
     let s = mem();

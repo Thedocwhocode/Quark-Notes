@@ -91,6 +91,9 @@ pub struct Workspace {
     pub(crate) fail_chat_list: bool,
     /// Passage vectors kept in memory after the first semantic search.
     pub(crate) vectors: Option<crate::semantic::VectorCache>,
+    /// A key arrived outside the sync session (an accepted invite): the
+    /// next poll follows parked notes again, since one may wait on it.
+    pub(crate) unpark_wanted: bool,
 }
 
 impl std::fmt::Debug for Workspace {
@@ -228,6 +231,7 @@ impl Workspace {
             #[cfg(test)]
             fail_chat_list: false,
             vectors: None,
+            unpark_wanted: false,
         };
         if ws.store.meta("manifest_backfilled")?.is_none() {
             // Vaults from before sync: list what is already here, once.
@@ -1206,10 +1210,12 @@ impl Workspace {
                 let mut row = row;
                 row.key_version = row.key_version.max(wrapped.version);
                 st.put_note(&row)?;
-                st.put_note_key(&n.id, wrapped.version, n.key.as_bytes())?;
+                // Never over a key already here: one taken from the note's
+                // log is the authority for its version (see `accept_epoch`).
+                st.add_note_key(&n.id, wrapped.version, n.key.as_bytes())?;
                 for old in &n.old_keys {
                     if let Ok(w) = serde_json::from_str::<WrappedNoteKey>(old) {
-                        st.put_note_key(&n.id, w.version, old.as_bytes())?;
+                        st.add_note_key(&n.id, w.version, old.as_bytes())?;
                     }
                 }
                 if let Some(owner) = n

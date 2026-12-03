@@ -798,15 +798,17 @@ impl Repo for PgRepo {
         let c = self.pool.get().await.map_err(db)?;
         let d = doc.0.as_slice();
         let m = member.0.as_slice();
-        match before {
-            None => {
-                c.execute(
+        // The affected-row count says whether the member went: no read
+        // follows a delete that worked, so a failed read cannot leave a
+        // removal done but unannounced.
+        let removed = match before {
+            None => c
+                .execute(
                     "DELETE FROM qn_members WHERE doc = $1 AND account = $2",
                     &[&d, &m],
                 )
                 .await
-                .map_err(db)?;
-            }
+                .map_err(db)?,
             Some(b) => {
                 let b = i64::try_from(b).unwrap_or(i64::MAX);
                 c.execute(
@@ -814,9 +816,13 @@ impl Repo for PgRepo {
                     &[&d, &m, &b],
                 )
                 .await
-                .map_err(db)?;
+                .map_err(db)?
             }
+        };
+        if removed > 0 || before.is_none() {
+            return Ok(false);
         }
+        // Nothing went under the condition: a later grant may be there.
         let still = c
             .query_opt(
                 "SELECT 1 FROM qn_members WHERE doc = $1 AND account = $2",
@@ -826,6 +832,19 @@ impl Repo for PgRepo {
             .map_err(db)?
             .is_some();
         Ok(still)
+    }
+
+    async fn set_role(&self, doc: DocId, member: AccountId, role: Role) -> RepoResult<bool> {
+        let _g = self.counters.lock().await;
+        let c = self.pool.get().await.map_err(db)?;
+        let changed = c
+            .execute(
+                "UPDATE qn_members SET role = $3 WHERE doc = $1 AND account = $2",
+                &[&doc.0.as_slice(), &member.0.as_slice(), &role.code()],
+            )
+            .await
+            .map_err(db)?;
+        Ok(changed > 0)
     }
 
     async fn envelope_count(&self, to: AccountId) -> RepoResult<usize> {

@@ -856,3 +856,127 @@ async fn an_attached_pdf_reaches_the_other_device_whole_and_its_removal_too() {
     a.stop().await;
     b.stop().await;
 }
+
+/// The newest key version a device holds for a note.
+fn newest_key(d: &Dev, note: &str) -> u32 {
+    d.with(|w| w.store().note_keys(note).unwrap().last().unwrap().0)
+}
+
+/// Nothing of the owner's left to send for a note: no key change queued,
+/// no removal waiting for the server.
+fn settled(d: &Dev) -> bool {
+    d.with(|w| {
+        w.store().outbox().unwrap().is_empty()
+            && w.store().meta("pending_revokes").unwrap().is_none()
+    })
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn two_devices_of_the_owner_removing_at_once_end_on_one_key_without_the_person() {
+    // CodeRabbit on PR 52: two devices of the owner that change a note's
+    // key at the same moment must not leave two different keys for one
+    // version, nor a key the removed person holds. The server keeps one
+    // epoch per version; the device turned back drops its key, takes the
+    // winner's and changes the key again on top of it. Several rounds, so
+    // the race goes both ways.
+    let addr = serve().await;
+    let (mut desk, phrase) = Dev::create();
+    let (mut bia, _) = Dev::create();
+    desk.start(addr).await;
+    bia.start(addr).await;
+    let note = desk.with(|w| {
+        let n = w.create_note(None, NoteKind::Doc).unwrap();
+        w.set_note_text(&n.id, "Ata\nv0").unwrap();
+        n.id
+    });
+    desk.poke();
+    desk.until("the note on the server", |d| {
+        d.with(|w| w.store().unsynced(10).unwrap().is_empty())
+    })
+    .await;
+    let mut laptop = Dev::link(addr, &phrase).await;
+    laptop.start(addr).await;
+    laptop
+        .until("the note on the laptop", |d| {
+            d.body(&note).as_deref() == Some("Ata\nv0")
+        })
+        .await;
+    let bia_code = bia.with(|w| w.my_share_code());
+    let mut current = "Ata\nv0".to_string();
+
+    for round in 1..=3u32 {
+        desk.client
+            .as_ref()
+            .unwrap()
+            .share(&note, &bia_code)
+            .await
+            .unwrap();
+        bia.until("the invite", |d| {
+            !d.with(|w| w.incoming_shares().unwrap()).is_empty()
+        })
+        .await;
+        let invite = bia.with(|w| w.incoming_shares().unwrap().remove(0));
+        bia.with(|w| w.accept_share(invite.id).unwrap());
+        bia.poke();
+        bia.until("bia reads the note", |d| {
+            d.body(&note).as_deref() == Some(current.as_str())
+        })
+        .await;
+
+        // Both of the owner's devices remove her at the same moment.
+        let (a, b) = tokio::join!(
+            desk.client.as_ref().unwrap().unshare(&note, &bia_code),
+            laptop.client.as_ref().unwrap().unshare(&note, &bia_code),
+        );
+        a.unwrap();
+        b.unwrap();
+        for d in [&desk, &laptop] {
+            d.poke();
+        }
+        desk.until("the desk settles", settled).await;
+        laptop.until("the laptop settles", settled).await;
+        laptop
+            .until("both devices on one key", |d| {
+                newest_key(d, &note) == newest_key(&desk, &note)
+            })
+            .await;
+        // Two changes a round at least: each device's, the one turned back
+        // made again on top of the other's.
+        let key = newest_key(&desk, &note);
+        assert!(key > 2 * round, "round {round}: key {key}");
+
+        // What the owner writes now reaches the other device and not her.
+        let text = format!("Ata\nrodada {round} secreta");
+        desk.with(|w| w.set_note_text(&note, &text).unwrap());
+        desk.poke();
+        laptop
+            .until("the laptop reads the edit", |d| {
+                d.body(&note).as_deref() == Some(text.as_str())
+            })
+            .await;
+        // And back: each opens what the other seals, so both hold the same
+        // key for the newest version, not two.
+        let back = format!("{text}\ndo notebook");
+        laptop.with(|w| w.set_note_text(&note, &back).unwrap());
+        laptop.poke();
+        desk.until("the desk reads the laptop's edit", |d| {
+            d.body(&note).as_deref() == Some(back.as_str())
+        })
+        .await;
+        bia.until("bia sees the removal", |d| {
+            !d.with(|w| w.is_writable(&note).unwrap_or(false))
+        })
+        .await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let seen = bia.body(&note).unwrap_or_default();
+        assert!(
+            !seen.contains(&format!("rodada {round}")),
+            "round {round}: {seen}"
+        );
+        current = back;
+    }
+
+    desk.stop().await;
+    laptop.stop().await;
+    bia.stop().await;
+}

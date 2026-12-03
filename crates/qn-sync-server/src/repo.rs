@@ -190,6 +190,16 @@ pub trait Repo: Send + Sync + 'static {
         before: Option<u64>,
     ) -> impl Future<Output = RepoResult<bool>> + Send;
 
+    /// Changes the role of an existing member, keeping the point its grant
+    /// was made at (a role change hands over no key). Returns false, and
+    /// changes nothing, if `member` is not a member.
+    fn set_role(
+        &self,
+        doc: DocId,
+        member: AccountId,
+        role: Role,
+    ) -> impl Future<Output = RepoResult<bool>> + Send;
+
     fn envelope_count(&self, to: AccountId) -> impl Future<Output = RepoResult<usize>> + Send;
 
     fn push_envelope(
@@ -616,6 +626,22 @@ impl Repo for MemRepo {
             }
             d.members.remove(&member);
             Ok(false)
+        })
+    }
+
+    async fn set_role(&self, doc: DocId, member: AccountId, role: Role) -> RepoResult<bool> {
+        self.with(|m| {
+            let d = m
+                .docs
+                .get_mut(&doc)
+                .ok_or(RepoError::Conflict("no such doc"))?;
+            Ok(match d.members.get_mut(&member) {
+                Some((r, _)) => {
+                    *r = role;
+                    true
+                }
+                None => false,
+            })
         })
     }
 
