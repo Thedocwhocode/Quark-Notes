@@ -889,3 +889,16 @@ fn members_from_before_count_from_zero_and_read_epochs_carry_over() {
     assert!(s.meta("epoch_read:n").unwrap().is_none());
     assert!(s.meta("epoch_seen:n").unwrap().is_none());
 }
+
+#[test]
+fn a_vault_opens_with_memory_wiping_and_a_small_cache() {
+    // Finding 14: every allocation SQLCipher frees is wiped, and fewer
+    // decrypted pages sit in the cache.
+    let d = tempfile::tempdir().unwrap();
+    let s = Store::open(&d.path().join("db"), &Key32::from_bytes([3; 32])).unwrap();
+    assert!(s.memory_security().unwrap());
+    assert_eq!(s.cache_kib().unwrap(), i64::from(CACHE_KIB));
+    let s = mem();
+    assert!(s.memory_security().unwrap());
+    assert_eq!(s.cache_kib().unwrap(), i64::from(CACHE_KIB));
+}

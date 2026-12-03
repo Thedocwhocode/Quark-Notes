@@ -179,6 +179,9 @@ fn pragma_key(key: &Key32) -> zeroize::Zeroizing<String> {
     out
 }
 
+/// The page cache, in KiB (finding 14).
+pub const CACHE_KIB: u32 = 512;
+
 pub struct Store {
     conn: Connection,
 }
@@ -196,14 +199,19 @@ impl Store {
     }
 
     fn init(conn: Connection, key: &Key32) -> Result<Self> {
+        // SQLite's parser makes short-lived copies of each statement and
+        // frees them, and so does the page cache with decrypted pages.
+        // SQLCipher's memory security wipes every allocation on release,
+        // so neither is left behind in freed memory. It is one switch for
+        // the whole process, set before the key so the key's own copies
+        // are covered too. Measured on a 16 MiB vault it costs about a
+        // third more per call (a keystroke's save goes from 26 to 36 ms),
+        // not the threefold first estimated (finding 14 in
+        // docs/MODELO-DE-AMEACAS.md).
+        conn.execute_batch("PRAGMA cipher_memory_security = ON;")?;
         // A raw 256-bit key: SQLCipher skips its own PBKDF2 since our key
         // already came out of Argon2id + HKDF. The one string here that
-        // spells the key is wiped when this returns. SQLCipher keeps the
-        // key in a private heap that it wipes, but SQLite's parser makes
-        // short-lived copies of the statement and frees them unwiped; so
-        // do decrypted pages. Only SQLCipher's memory security would wipe
-        // those, at about three times the cost of every database call
-        // (finding 14 in docs/MODELO-DE-AMEACAS.md).
+        // spells the key is wiped when this returns.
         let pragma = pragma_key(key);
         conn.execute_batch(&pragma)?;
         // Reading the schema is the cheapest way to prove the key is right.
@@ -218,8 +226,48 @@ impl Store {
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
         conn.pragma_update(None, "secure_delete", "ON")?;
+        // A smaller page cache keeps fewer decrypted pages in memory at any
+        // moment. 512 KiB measured as fast as SQLite's 2 MiB default on a
+        // 16 MiB vault; 256 KiB slowed the note list down.
+        conn.pragma_update(None, "cache_size", -i64::from(CACHE_KIB))?;
         schema::migrate(&conn)?;
         Ok(Self { conn })
+    }
+
+    /// Sets the page cache to about `kib` kibibytes. Fewer cached pages
+    /// means fewer decrypted pages left in memory (finding 14).
+    pub fn set_cache_kib(&self, kib: u32) -> Result<()> {
+        self.conn
+            .pragma_update(None, "cache_size", -i64::from(kib))?;
+        Ok(())
+    }
+
+    /// The page cache size in kibibytes (SQLite keeps a negative number
+    /// for a size in KiB, a positive one for a page count).
+    pub fn cache_kib(&self) -> Result<i64> {
+        let n: i64 = self.conn.query_row("PRAGMA cache_size", [], |r| r.get(0))?;
+        Ok(if n < 0 { -n } else { n * 4 })
+    }
+
+    /// SQLCipher's memory security: every allocation is wiped on release,
+    /// statement copies and decrypted pages included. It is one switch for
+    /// the whole process and `open` turns it on; turning it off is only
+    /// for measuring its cost (finding 14).
+    pub fn set_memory_security(&self, on: bool) -> Result<()> {
+        self.conn.execute_batch(if on {
+            "PRAGMA cipher_memory_security = ON;"
+        } else {
+            "PRAGMA cipher_memory_security = OFF;"
+        })?;
+        Ok(())
+    }
+
+    /// Whether SQLCipher's memory security is on.
+    pub fn memory_security(&self) -> Result<bool> {
+        let v: String = self
+            .conn
+            .query_row("PRAGMA cipher_memory_security", [], |r| r.get(0))?;
+        Ok(v == "1")
     }
 
     /// Runs `f` inside a transaction that commits only if `f` succeeds.

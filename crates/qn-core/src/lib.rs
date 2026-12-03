@@ -16,6 +16,8 @@ mod grobid;
 mod guard;
 mod library;
 mod manifest;
+#[cfg(test)]
+mod medida;
 mod memory;
 mod password;
 mod pdf_search;

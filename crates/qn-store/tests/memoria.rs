@@ -1,0 +1,193 @@
+//! Attack test for finding 14: someone who can read the app's memory (a
+//! memory dump, a debugger, a crash report) must not find the vault's
+//! database key in it at any time, nor the text that went through the
+//! encrypted database once the vault is closed.
+//!
+//! Each check runs in a child process that scans its own writable memory
+//! through `/proc/self/mem` for a value it only ever holds masked. A first
+//! child keeps a live copy on purpose and must be found: proof that the
+//! scan sees, so a zero elsewhere means something.
+//!
+//! What it does not cover: while the vault is open, SQLite's page cache
+//! holds the pages in use decrypted (that is what makes it readable), so
+//! open notes are in memory by design.
+#![cfg(target_os = "linux")]
+
+use std::fs::File;
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
+use std::process::Command;
+
+use qn_crypto::Key32;
+use qn_store::Store;
+use zeroize::Zeroizing;
+
+const CHILD: &str = "QN_MEMORIA_FILHO";
+const MASK: u8 = 0xA5;
+const WRITES: usize = 64;
+
+/// A random marker in hex, built in place so no other copy of it exists.
+fn marker() -> Zeroizing<Vec<u8>> {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let raw: Zeroizing<[u8; 24]> = Zeroizing::new(qn_crypto::random_bytes().unwrap());
+    let mut out = Zeroizing::new(Vec::with_capacity(48));
+    for b in raw.iter() {
+        out.push(HEX[usize::from(b >> 4)]);
+        out.push(HEX[usize::from(b & 15)]);
+    }
+    out
+}
+
+/// The key in hex, as the `PRAGMA key` statement spells it, held masked.
+fn masked_hex(key: &[u8; 32]) -> Zeroizing<Vec<u8>> {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = Zeroizing::new(Vec::with_capacity(64));
+    for b in key {
+        out.push(HEX[usize::from(b >> 4)] ^ MASK);
+        out.push(HEX[usize::from(b & 15)] ^ MASK);
+    }
+    out
+}
+
+/// Counts the places in this process's writable memory that hold the
+/// marker. The marker is only ever held masked here, so the search does not
+/// find itself, and the read buffer is wiped after each piece.
+fn scan(masked: &[u8]) -> usize {
+    let n = masked.len();
+    let maps = BufReader::new(File::open("/proc/self/maps").unwrap());
+    let mut regions = Vec::new();
+    for line in maps.lines() {
+        let line = line.unwrap();
+        let mut parts = line.split_whitespace();
+        let (Some(range), Some(perms)) = (parts.next(), parts.next()) else {
+            continue;
+        };
+        if !perms.starts_with("rw") || line.contains("[vvar") || line.contains("[vsyscall") {
+            continue;
+        }
+        let Some((a, b)) = range.split_once('-') else {
+            continue;
+        };
+        let (Ok(a), Ok(b)) = (u64::from_str_radix(a, 16), u64::from_str_radix(b, 16)) else {
+            continue;
+        };
+        regions.push((a, b));
+    }
+    let mut mem = File::open("/proc/self/mem").unwrap();
+    const PIECE: usize = 1 << 20;
+    let mut buf = vec![0u8; PIECE + n];
+    let mut hits = 0;
+    for (start, end) in regions {
+        let mut pos = start;
+        while pos < end {
+            let want = usize::try_from((end - pos).min((PIECE + n) as u64)).unwrap();
+            let got = mem
+                .seek(SeekFrom::Start(pos))
+                .and_then(|_| mem.read(&mut buf[..want]))
+                .unwrap_or(0);
+            if got == 0 {
+                break;
+            }
+            if got >= n {
+                for i in 0..=got - n {
+                    if buf[i] ^ MASK == masked[0]
+                        && buf[i..i + n]
+                            .iter()
+                            .zip(masked)
+                            .all(|(x, m)| x ^ MASK == *m)
+                    {
+                        hits += 1;
+                    }
+                }
+            }
+            buf.fill(0);
+            if got < want || got <= n {
+                break;
+            }
+            pos += (got - (n - 1)) as u64;
+        }
+    }
+    hits
+}
+
+/// The child's side: write, read back, close, scan.
+#[test]
+#[ignore = "run by leftovers_of_closed_vault_are_wiped in a child process"]
+fn memoria_filho() {
+    let Ok(mode) = std::env::var(CHILD) else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    if let Some(which) = mode.strip_prefix("chave-") {
+        let key = Key32::from_bytes(qn_crypto::random_bytes().unwrap());
+        let masked = masked_hex(key.expose());
+        let store = Store::open(&dir.path().join("cofre.db"), &key).unwrap();
+        store.set_meta("k", b"v").unwrap();
+        if which == "self" {
+            // Checking the scan: the key in hex, kept on purpose.
+            std::mem::forget(masked.iter().map(|b| b ^ MASK).collect::<Vec<u8>>());
+        }
+        println!("CHAVE {}", scan(&masked));
+        drop(store);
+        return;
+    }
+    let masked: Zeroizing<Vec<u8>> = {
+        let key = Key32::from_bytes(qn_crypto::random_bytes().unwrap());
+        let store = Store::open(&dir.path().join("cofre.db"), &key).unwrap();
+        let m = marker();
+        for i in 0..WRITES {
+            store.set_meta(&format!("k{i}"), &m).unwrap();
+            let back = Zeroizing::new(store.meta(&format!("k{i}")).unwrap().unwrap());
+            assert_eq!(back.as_slice(), m.as_slice());
+        }
+        let masked: Zeroizing<Vec<u8>> = Zeroizing::new(m.iter().map(|b| b ^ MASK).collect());
+        if mode == "self" {
+            // Checking the scan: a live copy must be found.
+            std::mem::forget(m.to_vec());
+        }
+        drop(m);
+        drop(store);
+        masked
+    };
+    println!("ACHADOS {}", scan(&masked));
+}
+
+fn run_child(mode: &str, label: &str) -> usize {
+    let out = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "memoria_filho", "--ignored", "--nocapture"])
+        .env(CHILD, mode)
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "child failed: {text}");
+    text.lines()
+        .find_map(|l| l.strip_prefix(label))
+        .and_then(|n| n.trim().parse().ok())
+        .unwrap_or_else(|| panic!("no count from the child: {text}"))
+}
+
+#[test]
+fn leftovers_of_closed_vault_are_wiped() {
+    // The scan must see a copy that is really there; otherwise it is blind
+    // and the zeros below prove nothing.
+    assert!(
+        run_child("self", "ACHADOS ") > 0,
+        "the scan missed a live copy"
+    );
+    // Once the vault is closed, nothing it wrote or read is left.
+    assert_eq!(
+        run_child("on", "ACHADOS "),
+        0,
+        "text left in memory after closing"
+    );
+    // The database key, in the hex the key statement spells, is never left
+    // in memory, even with the vault open.
+    assert!(
+        run_child("chave-self", "CHAVE ") > 0,
+        "the scan missed a live key"
+    );
+    assert_eq!(
+        run_child("chave-on", "CHAVE "),
+        0,
+        "database key left in memory"
+    );
+}

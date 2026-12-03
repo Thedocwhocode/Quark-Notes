@@ -570,19 +570,58 @@ fn knows_its_key_and_name(stranger: &Answer, a: &Answer, name: &str) -> bool {
         .is_some_and(|d| d.iter().any(|m| m["id"].as_str() == Some(name)))
 }
 
+/// What the system granted when the app closed itself off at start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Hardening {
+    /// Other programs of the same user cannot attach a debugger or read
+    /// the process's memory and environment (Linux only).
+    pub memory_closed: bool,
+    /// A crash leaves no core file, here or in any program started from
+    /// here (the motor, the local model, the window's web processes): the
+    /// limit is zero and cannot be raised again without root.
+    pub no_core_files: bool,
+}
+
 /// Asks the system to keep other programs, even ones running as the same
 /// user, out of this process's memory: no debugger can attach, its
 /// `/proc` entries (memory, environment) become root's, and a crash
-/// leaves no core file with the vault key or a token in it. Call it first
-/// thing at start. Returns whether the system took the request; only
-/// Linux has it. The server is a separate program and starts open again
-/// (every new program does), which is why its token comes down a pipe.
-pub fn harden_process() -> bool {
+/// leaves no core file with the vault key, a token or note text in it.
+/// Call it first thing at start, before any other program is started.
+///
+/// The memory switch is Linux's and does not survive into the programs
+/// the app starts (every new program starts open again, which is why the
+/// model server's token comes down a pipe). The core-file limit does: it
+/// is set to zero, soft and hard, on every Unix, and children inherit it.
+pub fn harden_process() -> Hardening {
+    Hardening {
+        memory_closed: close_memory(),
+        no_core_files: forbid_core_files(),
+    }
+}
+
+fn close_memory() -> bool {
     #[cfg(any(target_os = "linux", target_os = "android"))]
     {
         nix::sys::prctl::set_dumpable(false).is_ok()
     }
     #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    {
+        false
+    }
+}
+
+/// Sets the core-file size limit to zero, the hard limit too, so neither
+/// this process nor anything it starts can turn core files back on. A
+/// system that pipes crashes to a collector (systemd-coredump, apport)
+/// reads the same limit and keeps no memory image when it is zero.
+pub fn forbid_core_files() -> bool {
+    #[cfg(unix)]
+    {
+        use nix::sys::resource::{Resource, getrlimit, setrlimit};
+        setrlimit(Resource::RLIMIT_CORE, 0, 0).is_ok()
+            && getrlimit(Resource::RLIMIT_CORE).is_ok_and(|l| l == (0, 0))
+    }
+    #[cfg(not(unix))]
     {
         false
     }
