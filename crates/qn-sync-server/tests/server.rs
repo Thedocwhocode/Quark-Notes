@@ -1423,6 +1423,7 @@ async fn a_share_under_an_old_key_is_turned_back(addr: SocketAddr) {
             member: bob.account(),
             key_version: 2,
             nonce: 0,
+            member_role: None,
         }
     );
     b.send(ClientMsg::Push {
@@ -1555,6 +1556,7 @@ async fn grants_hand_over_the_newest_key(addr: SocketAddr) {
             member: bob.account(),
             key_version: 0,
             nonce: 11,
+            member_role: None,
         }
     );
     a.send(grant(1, 12)).await;
@@ -1568,6 +1570,9 @@ async fn grants_hand_over_the_newest_key(addr: SocketAddr) {
         }
     );
     assert_eq!(ack_seq(a.push_epoch(doc, 2, 2).await), (2, false));
+    // Bob is in from the grant at 12: a refusal says so, so a device whose
+    // reply to that grant was lost, retrying it after the key changed,
+    // keeps him on its list with the role the server holds.
     for (v, nonce) in [(1, 13), (3, 14)] {
         a.send(grant(v, nonce)).await;
         assert_eq!(
@@ -1577,6 +1582,7 @@ async fn grants_hand_over_the_newest_key(addr: SocketAddr) {
                 member: bob.account(),
                 key_version: 2,
                 nonce,
+                member_role: Some(Role::Editor),
             }
         );
     }

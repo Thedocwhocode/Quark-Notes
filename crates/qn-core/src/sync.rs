@@ -1101,12 +1101,16 @@ impl Workspace {
                 doc,
                 key_version,
                 nonce,
+                member_role,
                 ..
             } => {
                 // The share handed over a key that is not the note's newest
                 // (another device of ours changed it while this share was
-                // on its way). Nothing was granted; the person is not left
-                // with a key that no longer opens the note.
+                // on its way). Nothing was granted by it; the person is not
+                // left with a key that no longer opens the note. The server
+                // says what role they hold now: a grant of ours that went
+                // through earlier, its reply lost with a connection, keeps
+                // them in, and so they stay on our list with that role.
                 let mut pending = self.pending_shares()?;
                 if nonce != 0
                     && let Some(p) = pending
@@ -1114,8 +1118,12 @@ impl Workspace {
                         .find(|p| !p.granted && p.superseded.iter().any(|e| e.nonce == nonce))
                 {
                     // A grant this share replaced was refused: nothing
-                    // changed on the server, nor here.
+                    // changed on the server by it, nor here.
                     p.superseded.retain(|e| e.nonce != nonce);
+                    if let Some(role) = member_role {
+                        p.prev_role = Some(role);
+                        p.was_member = true;
+                    }
                     self.put_pending_shares(&pending)?;
                     return Ok(vec![]);
                 }
@@ -1131,7 +1139,11 @@ impl Workspace {
                         // again on the next connection.
                         return Ok(vec![]);
                     }
-                    let p = pending.remove(i);
+                    let mut p = pending.remove(i);
+                    if let Some(role) = member_role {
+                        p.prev_role = Some(role);
+                        p.was_member = true;
+                    }
                     let seen = match s.targets.get(&doc) {
                         Some(Target::Note(note_id)) => Some(format!("epoch_seen:{note_id}")),
                         _ => None,
@@ -3489,6 +3501,7 @@ mod stale_tests {
                     member: bia,
                     key_version: 2,
                     nonce,
+                    member_role: None,
                 },
             )
             .unwrap();
@@ -3855,6 +3868,7 @@ mod stale_tests {
                 member: bia,
                 key_version: 1,
                 nonce,
+                member_role: None,
             },
         )
         .unwrap();
@@ -3959,6 +3973,7 @@ mod stale_tests {
                 member: bia,
                 key_version: 2,
                 nonce,
+                member_role: None,
             },
         )
         .unwrap();
@@ -4762,6 +4777,7 @@ mod stale_tests {
                 member: bia,
                 key_version: 2,
                 nonce: grant_nonce(&second_out),
+                member_role: None,
             },
         )
         .unwrap();
@@ -4823,6 +4839,77 @@ mod stale_tests {
         assert!(w.pending_shares().unwrap()[0].superseded.is_empty());
     }
 
+    /// The same two shares, the first granted but its reply lost with the
+    /// connection, and another device changes the key (keeping them) before
+    /// this one reconnects: both retries are turned back as stale, and the
+    /// server says they hold the first role. They stay on the list with it.
+    #[test]
+    fn a_granted_share_whose_reply_was_lost_survives_both_retries_refused() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = workspace(&d);
+        let other = tempfile::tempdir().unwrap();
+        let code = share_code(&workspace(&other).identity.public());
+        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
+        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        let first_out = w.share_note(&s, &note_id, &code, Role::Reader).unwrap();
+        w.share_note(&s, &note_id, &code, Role::Editor).unwrap();
+        let bia = grants(&first_out)[0].0;
+        let (mut s, out) = reconnect(&mut w);
+        let nonces: Vec<u64> = out
+            .iter()
+            .filter_map(|m| match m {
+                ClientMsg::Grant { nonce, .. } => Some(*nonce),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(nonces.len(), 2);
+        for nonce in nonces {
+            w.sync_handle(
+                &mut s,
+                ServerMsg::GrantStale {
+                    doc,
+                    member: bia,
+                    key_version: 2,
+                    nonce,
+                    member_role: Some(Role::Reader),
+                },
+            )
+            .unwrap();
+        }
+        let roles = w.store.members_with_roles(&note_id).unwrap();
+        assert_eq!(roles.len(), 1);
+        assert_eq!(roles[0].0, bia.0);
+        assert_eq!(roles[0].2, "reader");
+        assert!(w.pending_shares().unwrap().is_empty());
+    }
+
+    /// A share to someone not yet a member turned back while the server
+    /// says they hold no role: they are left off, as before.
+    #[test]
+    fn a_refused_share_the_server_says_left_no_role_leaves_them_off() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = workspace(&d);
+        let other = tempfile::tempdir().unwrap();
+        let code = share_code(&workspace(&other).identity.public());
+        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
+        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        let out = w.share_note(&s, &note_id, &code, Role::Editor).unwrap();
+        let bia = grants(&out)[0].0;
+        w.sync_handle(
+            &mut s,
+            ServerMsg::GrantStale {
+                doc,
+                member: bia,
+                key_version: 2,
+                nonce: grant_nonce(&out),
+                member_role: None,
+            },
+        )
+        .unwrap();
+        assert!(w.store.members(&note_id).unwrap().is_empty());
+        assert!(w.pending_shares().unwrap().is_empty());
+    }
+
     /// Two shares to someone who is not a member, one after the other,
     /// both turned back: they are left off, not kept with the role the
     /// first share wrote down before the server answered it.
@@ -4845,6 +4932,7 @@ mod stale_tests {
                     member: bia,
                     key_version: 2,
                     nonce: grant_nonce(out),
+                    member_role: None,
                 },
             )
             .unwrap();

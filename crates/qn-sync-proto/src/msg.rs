@@ -286,6 +286,12 @@ pub enum ServerMsg {
         key_version: u32,
         #[serde(default)]
         nonce: u64,
+        /// The person's role on the document when this share was turned
+        /// back (None: not a member). An earlier grant that went through,
+        /// its reply lost with a connection, still shows here, so the
+        /// owner's device keeps them with the role the server enforces.
+        #[serde(default)]
+        member_role: Option<Role>,
     },
     /// The envelope was stored for `to`.
     Sent {
@@ -437,6 +443,7 @@ mod tests {
                 member: Fixed([3; 16]),
                 key_version: 7,
                 nonce: 9,
+                member_role: Some(Role::Reader),
             },
         ] {
             assert_eq!(decode::<ServerMsg>(&encode(&m).unwrap()).unwrap(), m);

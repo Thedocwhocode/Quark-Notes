@@ -604,6 +604,15 @@ impl<R: Repo> Conn<R> {
                         Some(v) => {
                             let newest = self.key_version(&hub, doc).await?;
                             if v != newest.max(1) {
+                                // Their role as it stands, read under the
+                                // turn: a retried grant that went through
+                                // before (its reply lost) still counts.
+                                let member_role = match self.shared.repo.access(doc, member).await?
+                                {
+                                    Access::Editor => Some(Role::Editor),
+                                    Access::Reader => Some(Role::Reader),
+                                    _ => None,
+                                };
                                 drop(_turn);
                                 return self
                                     .send(ServerMsg::GrantStale {
@@ -611,6 +620,7 @@ impl<R: Repo> Conn<R> {
                                         member,
                                         key_version: newest,
                                         nonce,
+                                        member_role,
                                     })
                                     .await;
                             }
