@@ -69,8 +69,14 @@ Estes pontos foram conferidos no código e não pedem mudança:
 - **Chaves apagadas da memória:** `Key32` usa `zeroize` e compara em tempo constante;
   as chaves de X25519 e Ed25519 vêm de bibliotecas que também se apagam ao sair. Desde
   a v0.9.20, também as cópias intermediárias, a frase de recuperação interpretada e o
-  comando que entrega a chave ao SQLCipher; o que o SQLite copia por conta própria é o
-  achado 14 ([revisão das primitivas](REVISAO-DAS-PRIMITIVAS.md)).
+  comando que entrega a chave ao SQLCipher. Desde a v0.9.21, o que o SQLite copia por
+  conta própria também é apagado (`cipher_memory_security` ligado, cache de 512 KiB), e
+  despejos de memória ficam desligados no app e nos programas que ele inicia (achado 14,
+  [revisão das primitivas](REVISAO-DAS-PRIMITIVAS.md)).
+- **Disco cifrado para o que precisa ir ao disco:** desde a v0.9.21, todo arquivo que o
+  app precise deixar no disco por um tempo passa pelo `qn-disco`, cifrado com uma chave
+  que só existe na memória da sessão; a janela não guarda perfil de navegador no disco,
+  e uma cópia sem cifra fora do cofre só sai depois de um aviso.
 - **Nada em arquivo temporário:** voz, busca semântica e motor do Quarkdown trabalham
   só em memória; o modelo local recebe o texto por um socket numa pasta `0700`, que é
   apagada ao fechar (`crates/qn-ask/src/sidecar.rs`).
@@ -124,7 +130,9 @@ entrega 4.
 A primeira parte da entrega 3 está feita desde a v0.9.20, em
 [REVISAO-DAS-PRIMITIVAS.md](REVISAO-DAS-PRIMITIVAS.md): nonces, dados associados,
 Argon2id, épocas e assinaturas conferidos, quatro correções, os achados 12 e 13
-fechados e o achado 14 aberto. As próximas partes fecham os achados 1 e 8.
+fechados e o achado 14 aberto. O achado 14 foi fechado na v0.9.21, nas quatro frentes
+(memória do SQLite, despejos de memória, janela sem perfil e cópia sem cifra só com
+aviso), com o disco cifrado `qn-disco`. As próximas partes fecham os achados 1 e 8.
 
 A revisão automática do PR da v0.9.20 achou dez pontos na troca de chave feita ao
 mesmo tempo em dois aparelhos do dono. Todos foram fechados antes de mesclar: o
