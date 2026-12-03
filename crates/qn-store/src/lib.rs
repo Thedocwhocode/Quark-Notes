@@ -237,6 +237,72 @@ fn settings() -> (bool, u32) {
     (true, CACHE_KIB)
 }
 
+/// How long the first store waits for SQLCipher's start-up begun elsewhere
+/// in the process (see [`sqlcipher_ready`]).
+const READY_TRIES: u32 = 200;
+const READY_PAUSE: std::time::Duration = std::time::Duration::from_millis(10);
+
+/// Waits, once per process, until SQLCipher can key a database. SQLite
+/// marks itself started before SQLCipher's own start-up has run (SQLCipher
+/// starts in `SQLITE_EXTRA_INIT`, after SQLite's start-up lock is let go),
+/// so a second thread opening a vault in that window was told SQLite was
+/// ready and failed to key it ("An error occurred with PRAGMA key or
+/// rekey"; SQLCipher logs "sqlcipher not initialized"). Every store opens
+/// through here: the first one keys a throwaway in-memory database, which
+/// runs the whole start-up in its thread (or waits on one already running
+/// elsewhere, trying again for a moment), and the others wait for it.
+/// Only success is kept: a start-up that failed (memory short for a
+/// moment, say) is tried again by the next opening, one at a time.
+fn sqlcipher_ready() -> Result<()> {
+    static READY: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+    static TRYING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    ready_with(&READY, &TRYING, READY_TRIES, || probe(settings().0))
+}
+
+/// [`sqlcipher_ready`] with its state and probe given, for tests.
+fn ready_with(
+    ready: &std::sync::OnceLock<()>,
+    trying: &std::sync::Mutex<()>,
+    tries: u32,
+    probe: impl Fn() -> Result<()>,
+) -> Result<()> {
+    if ready.get().is_some() {
+        return Ok(());
+    }
+    // A thread that panicked while holding it left nothing half done.
+    let _one_at_a_time = trying.lock().unwrap_or_else(|e| e.into_inner());
+    if ready.get().is_some() {
+        return Ok(());
+    }
+    let mut last = String::new();
+    for _ in 0..tries {
+        match probe() {
+            Ok(()) => {
+                let _ = ready.set(());
+                return Ok(());
+            }
+            Err(e) => last = e.to_string(),
+        }
+        std::thread::sleep(READY_PAUSE);
+    }
+    Err(StoreError::Invalid(format!(
+        "the encrypted database did not start: {last}"
+    )))
+}
+
+/// Keys a throwaway in-memory database with a key that guards nothing.
+fn probe(memory_security: bool) -> Result<()> {
+    let conn = Connection::open_in_memory()?;
+    if memory_security {
+        conn.execute_batch("PRAGMA cipher_memory_security = ON;")?;
+    }
+    conn.execute_batch(&format!("PRAGMA key = \"x'{}'\";", "00".repeat(32)))?;
+    conn.query_row("SELECT count(*) FROM sqlite_master", [], |r| {
+        r.get::<_, i64>(0)
+    })?;
+    Ok(())
+}
+
 pub struct Store {
     conn: Connection,
 }
@@ -244,12 +310,14 @@ pub struct Store {
 impl Store {
     /// Opens (or creates) the encrypted database at `path`.
     pub fn open(path: &Path, key: &Key32) -> Result<Self> {
+        sqlcipher_ready()?;
         let conn = Connection::open(path)?;
         Self::init(conn, key)
     }
 
     /// In-memory encrypted database, for tests.
     pub fn open_in_memory(key: &Key32) -> Result<Self> {
+        sqlcipher_ready()?;
         Self::init(Connection::open_in_memory()?, key)
     }
 
@@ -1872,6 +1940,33 @@ fn marked(snippet: String) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A start-up that failed is not kept: the next opening tries again
+    /// and, once it works, it is kept and never tried again.
+    #[test]
+    fn a_start_up_that_failed_is_tried_again() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        let ready = std::sync::OnceLock::new();
+        let trying = std::sync::Mutex::new(());
+        let calls = AtomicU32::new(0);
+        let failing = || {
+            calls.fetch_add(1, Ordering::SeqCst);
+            Err(StoreError::Invalid("not yet".into()))
+        };
+        let err = ready_with(&ready, &trying, 3, failing).unwrap_err();
+        assert!(err.to_string().contains("not yet"), "{err}");
+        assert_eq!(calls.load(Ordering::SeqCst), 3);
+        assert!(ready_with(&ready, &trying, 3, failing).is_err());
+        assert_eq!(calls.load(Ordering::SeqCst), 6);
+        let works = || {
+            calls.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        };
+        ready_with(&ready, &trying, 3, works).unwrap();
+        assert_eq!(calls.load(Ordering::SeqCst), 7);
+        ready_with(&ready, &trying, 3, failing).unwrap();
+        assert_eq!(calls.load(Ordering::SeqCst), 7);
+    }
 
     #[test]
     fn the_key_pragma_spells_the_raw_key_in_hex() {

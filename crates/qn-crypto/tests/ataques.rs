@@ -658,3 +658,78 @@ fn structured_but_hostile_json_never_panics() {
     let mk = MasterKey::generate().unwrap();
     assert!(Vault::change_password(&top, &mk, "x", FAST).is_err());
 }
+
+/// Someone shared after a key change is handed the older keys sealed under
+/// the newest (`NoteKey::seal_older`). Whoever holds the server sees those
+/// sealed keys; none of them opens without the newest key, as another
+/// version, for another note, or after any change to the bytes.
+#[test]
+fn an_older_key_sealed_under_the_newest_opens_only_as_itself() {
+    let v1 = NoteKey::generate().unwrap();
+    let v2 = v1.rotate().unwrap();
+    let v3 = v2.rotate().unwrap();
+    let sealed = v3.seal_older("nota-a", &v1).unwrap();
+
+    // The honest path: the very key, as version 1.
+    let opened = v3.open_older("nota-a", 1, &sealed).unwrap();
+    assert_eq!(opened, v1);
+    let edit = v1
+        .encrypt("nota-a", ContentKind::Update, b"antes da troca")
+        .unwrap();
+    assert_eq!(
+        opened
+            .decrypt("nota-a", ContentKind::Update, &edit)
+            .unwrap(),
+        b"antes da troca"
+    );
+
+    // Relabelled as another version: v2 would then read edits it never
+    // sealed, or the old key would pass for a newer one.
+    assert!(v3.open_older("nota-a", 2, &sealed).is_err());
+    // Moved to another note.
+    assert!(v3.open_older("nota-b", 1, &sealed).is_err());
+    // Opened under another key of the same note (the server swapped the
+    // sealed keys of two shares).
+    assert!(v2.open_older("nota-a", 1, &sealed).is_err());
+    // An unrelated key with the same version.
+    let stranger = NoteKey::generate()
+        .unwrap()
+        .rotate()
+        .unwrap()
+        .rotate()
+        .unwrap();
+    assert!(stranger.open_older("nota-a", 1, &sealed).is_err());
+    // Any flipped bit, and any cut.
+    for i in 0..sealed.len() {
+        let mut bad = sealed.clone();
+        bad[i] ^= 0x01;
+        assert!(v3.open_older("nota-a", 1, &bad).is_err());
+    }
+    for n in 0..sealed.len() {
+        assert!(v3.open_older("nota-a", 1, &sealed[..n]).is_err());
+    }
+    // A sealed note key is not a note: neither an edit nor a title.
+    assert!(v3.decrypt("nota-a", ContentKind::Update, &sealed).is_err());
+    assert!(v3.decrypt("nota-a", ContentKind::Meta, &sealed).is_err());
+    // And no edit opens as a sealed key.
+    let newer_edit = v3.encrypt("nota-a", ContentKind::Update, &[7; 32]).unwrap();
+    assert!(v3.open_older("nota-a", 1, &newer_edit).is_err());
+
+    // Only older keys: a key never seals itself or a newer one, and a
+    // version at or above its own is refused before any decryption.
+    assert!(v2.seal_older("nota-a", &v2).is_err());
+    assert!(v2.seal_older("nota-a", &v3).is_err());
+    assert!(v3.open_older("nota-a", 3, &sealed).is_err());
+    assert!(v3.open_older("nota-a", u32::MAX, &sealed).is_err());
+}
+
+#[test]
+fn random_bytes_never_open_as_an_older_key() {
+    let mut rng = Rng::new();
+    let v2 = NoteKey::generate().unwrap().rotate().unwrap();
+    for _ in 0..2000 {
+        let junk = rng.bytes(120);
+        let version = (rng.next() as u32) % 4;
+        assert!(v2.open_older("nota-a", version, &junk).is_err());
+    }
+}

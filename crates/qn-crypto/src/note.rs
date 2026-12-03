@@ -94,6 +94,41 @@ impl NoteKey {
         })
     }
 
+    /// Seals an older version of this note's key under this one, so whoever
+    /// is handed this key can read what was written before it (someone
+    /// shared after a key change). The AAD binds the note and both
+    /// versions: the sealed key opens only as that version of that note,
+    /// and only under this key. Only an older version is sealed.
+    pub fn seal_older(&self, note_id: &str, older: &NoteKey) -> Result<Vec<u8>, CryptoError> {
+        if older.version >= self.version {
+            return Err(CryptoError::Format("only an older key version is sealed"));
+        }
+        seal(
+            &self.key,
+            &older_aad(note_id, self.version, older.version),
+            older.key.expose(),
+        )
+    }
+
+    /// Opens an older key that [`NoteKey::seal_older`] sealed under this
+    /// one as version `version` of `note_id`.
+    pub fn open_older(
+        &self,
+        note_id: &str,
+        version: u32,
+        sealed: &[u8],
+    ) -> Result<NoteKey, CryptoError> {
+        if version >= self.version {
+            return Err(CryptoError::Format("only an older key version is sealed"));
+        }
+        let raw = zeroize::Zeroizing::new(open(
+            &self.key,
+            &older_aad(note_id, self.version, version),
+            sealed,
+        )?);
+        NoteKey::from_raw(&raw, version)
+    }
+
     pub(crate) fn from_raw(raw: &[u8], version: u32) -> Result<Self, CryptoError> {
         let arr: zeroize::Zeroizing<[u8; 32]> = zeroize::Zeroizing::new(
             raw.try_into()
@@ -104,6 +139,17 @@ impl NoteKey {
             version,
         })
     }
+}
+
+fn older_aad(note_id: &str, version: u32, older: u32) -> Vec<u8> {
+    aad(
+        "note/older-key",
+        &[
+            note_id.as_bytes(),
+            &version.to_be_bytes(),
+            &older.to_be_bytes(),
+        ],
+    )
 }
 
 fn wrap_aad(note_id: &str, version: u32) -> Vec<u8> {

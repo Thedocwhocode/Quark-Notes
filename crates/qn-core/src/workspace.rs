@@ -114,6 +114,9 @@ pub struct Workspace {
     /// A key arrived outside the sync session (an accepted invite): the
     /// next poll follows parked notes again, since one may wait on it.
     pub(crate) unpark_wanted: bool,
+    /// Notes whose log is read again from the start on the next poll:
+    /// older keys for them came in with an invite.
+    pub(crate) reread_wanted: std::collections::HashSet<qn_sync_proto::DocId>,
     /// The encrypted scratch disk: any file the app needs on disk for a
     /// while goes here, never in clear. Wiped when the vault locks. If it
     /// could not open, the reason, kept for whoever asks for it: the vault
@@ -278,6 +281,7 @@ impl Workspace {
             fail_chat_list: false,
             vectors: None,
             unpark_wanted: false,
+            reread_wanted: Default::default(),
             rascunho,
         };
         if ws.store.meta("manifest_backfilled")?.is_none() {

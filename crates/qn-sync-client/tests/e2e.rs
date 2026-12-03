@@ -1805,3 +1805,91 @@ async fn downgrade_after_a_held_share(bia_was_editor: bool) {
     bia.stop().await;
     carol.stop().await;
 }
+
+/// Someone shared after a key change reads the whole note: the edits made
+/// before the change are its history, sealed under the older key, and the
+/// invite hands that key over sealed under the newest. Someone removed and
+/// invited again reads the edits made while they were off the note.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn someone_shared_after_a_key_change_reads_the_whole_note() {
+    let addr = serve().await;
+    let (mut ana, _) = Dev::create();
+    let (mut bia, _) = Dev::create();
+    let (mut dani, _) = Dev::create();
+    ana.start(addr).await;
+    bia.start(addr).await;
+    dani.start(addr).await;
+
+    let note = ana.with(|w| {
+        let n = w.create_note(None, NoteKind::Doc).unwrap();
+        w.set_note_text(&n.id, "Plano\nv1").unwrap();
+        n.id
+    });
+    ana.poke();
+    ana.until("the note on the server", |d| {
+        d.with(|w| w.store().unsynced(10).unwrap().is_empty())
+    })
+    .await;
+    let bia_code = bia.with(|w| w.my_share_code());
+    let dani_code = dani.with(|w| w.my_share_code());
+    share_when_ready(&ana, &note, &bia_code, Role::Editor).await;
+    accept_invites(&bia, "bia's invite", 1).await;
+    bia.until("bia reads the note", |d| {
+        d.body(&note).as_deref() == Some("Plano\nv1")
+    })
+    .await;
+
+    // Bia leaves: the note changes key, and the next edit is sealed under it.
+    ana.client
+        .as_ref()
+        .unwrap()
+        .unshare(&note, &bia_code)
+        .await
+        .unwrap();
+    ana.until("the key change reached the server", |d| {
+        d.with(|w| w.store().outbox().unwrap().is_empty()) && newest_key(d, &note) == 2
+    })
+    .await;
+    ana.with(|w| w.set_note_text(&note, "Plano\nv2 sem a bia").unwrap());
+    ana.poke();
+    ana.until("the edit under key 2 on the server", |d| {
+        d.with(|w| w.store().unsynced(10).unwrap().is_empty())
+    })
+    .await;
+
+    // Dani comes in under key 2 and reads everything, key 1 included.
+    share_when_ready(&ana, &note, &dani_code, Role::Editor).await;
+    accept_invites(&dani, "dani's invite", 1).await;
+    dani.poke();
+    dani.until("dani reads the whole note", |d| {
+        d.body(&note).as_deref() == Some("Plano\nv2 sem a bia")
+    })
+    .await;
+    assert_eq!(newest_key(&dani, &note), 2);
+    // And keeps up, and can write.
+    ana.with(|w| w.set_note_text(&note, "Plano\nv3").unwrap());
+    ana.poke();
+    dani.until("dani reads the next edit", |d| {
+        d.body(&note).as_deref() == Some("Plano\nv3")
+    })
+    .await;
+    dani.with(|w| w.set_note_text(&note, "Plano\nv4 da dani").unwrap());
+    dani.poke();
+    ana.until("dani's edit", |d| {
+        d.body(&note).as_deref() == Some("Plano\nv4 da dani")
+    })
+    .await;
+
+    // Bia, invited again, reads what was written while she was off it.
+    share_when_ready(&ana, &note, &bia_code, Role::Editor).await;
+    accept_invites(&bia, "bia's second invite", 1).await;
+    bia.poke();
+    bia.until("bia reads the edits she missed", |d| {
+        d.body(&note).as_deref() == Some("Plano\nv4 da dani")
+    })
+    .await;
+
+    ana.stop().await;
+    bia.stop().await;
+    dani.stop().await;
+}
