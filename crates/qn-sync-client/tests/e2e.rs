@@ -15,18 +15,24 @@ const PW: &str = "pão de queijo às três da tarde";
 const WAIT: Duration = Duration::from_secs(15);
 
 async fn serve() -> SocketAddr {
+    serve_keeping().await.0
+}
+
+/// A server whose repository the test can look into afterwards.
+async fn serve_keeping() -> (SocketAddr, MemRepo) {
+    let repo = MemRepo::default();
+    let served = repo.clone();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move {
         axum::serve(
             listener,
-            app(MemRepo::default(), "e2e")
-                .into_make_service_with_connect_info::<std::net::SocketAddr>(),
+            app(served, "e2e").into_make_service_with_connect_info::<std::net::SocketAddr>(),
         )
         .await
         .unwrap();
     });
-    addr
+    (addr, repo)
 }
 
 fn url(addr: SocketAddr) -> String {
@@ -545,6 +551,102 @@ async fn readers_cannot_write_and_a_removed_member_loses_new_edits() {
         d.body(&note).as_deref() == Some("Plano\nv4")
     })
     .await;
+
+    ana.stop().await;
+    bia.stop().await;
+    caio.stop().await;
+}
+
+/// The key version an update blob was sealed with: its first four bytes.
+fn sealed_version(blob: &[u8]) -> u32 {
+    u32::from_be_bytes(blob[..4].try_into().unwrap())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_editor_back_online_seals_offline_edits_with_the_key_after_a_removal() {
+    // Threat model, finding 12: an editor that was offline while the owner
+    // removed someone must not send its pending edits under the old key,
+    // which the removed member still holds.
+    let (addr, repo) = serve_keeping().await;
+    let (mut ana, _) = Dev::create();
+    let (mut bia, _) = Dev::create();
+    let (mut caio, _) = Dev::create();
+    ana.start(addr).await;
+    bia.start(addr).await;
+    caio.start(addr).await;
+
+    let note = ana.with(|w| {
+        let n = w.create_note(None, NoteKind::Doc).unwrap();
+        w.set_note_text(&n.id, "Plano\nv1").unwrap();
+        n.id
+    });
+    ana.poke();
+    ana.until("the note on the server", |d| {
+        d.with(|w| w.store().unsynced(10).unwrap().is_empty())
+    })
+    .await;
+    let bia_code = bia.with(|w| w.my_share_code());
+    let caio_code = caio.with(|w| w.my_share_code());
+    ana.client
+        .as_ref()
+        .unwrap()
+        .share(&note, &bia_code)
+        .await
+        .unwrap();
+    ana.client
+        .as_ref()
+        .unwrap()
+        .share(&note, &caio_code)
+        .await
+        .unwrap();
+    for d in [&bia, &caio] {
+        d.until("the invite", |d| {
+            d.with(|w| w.incoming_shares().unwrap().len()) == 1
+        })
+        .await;
+        let invite = d.with(|w| w.incoming_shares().unwrap().remove(0));
+        d.with(|w| w.accept_share(invite.id).unwrap());
+        d.poke();
+        d.until("the note", |d| {
+            d.body(&note).as_deref() == Some("Plano\nv1")
+        })
+        .await;
+    }
+
+    // Caio goes offline and keeps writing.
+    caio.stop().await;
+    caio.with(|w| w.set_note_text(&note, "Plano\nsegredo-da-janela").unwrap());
+
+    // Meanwhile Ana removes Bia: version 2 of the key, for Ana and Caio.
+    ana.client
+        .as_ref()
+        .unwrap()
+        .unshare(&note, &bia_code)
+        .await
+        .unwrap();
+    ana.until("the key change reached the server", |d| {
+        d.with(|w| w.store().outbox().unwrap().is_empty())
+    })
+    .await;
+    let before: Vec<(_, Vec<u8>)> = repo.logged_updates();
+
+    caio.start(addr).await;
+    ana.until("caio's offline edit", |d| {
+        d.body(&note).as_deref() == Some("Plano\nsegredo-da-janela")
+    })
+    .await;
+    let new: Vec<u32> = repo
+        .logged_updates()
+        .into_iter()
+        .filter(|u| !before.contains(u))
+        .map(|(_, blob)| sealed_version(&blob))
+        .collect();
+    // Version 0 is the manifest; a note's edits carry their key version.
+    assert!(new.contains(&2), "caio's edit reached the server: {new:?}");
+    assert!(
+        !new.contains(&1),
+        "an edit went out under the key bia still holds: {new:?}"
+    );
 
     ana.stop().await;
     bia.stop().await;

@@ -1,0 +1,126 @@
+# Revisão das primitivas criptográficas
+
+Terceira entrega da [fase 10 do plano](PLANO-DE-MATURIDADE.md#fase-10--auditoria-da-criptografia-ponta-a-ponta),
+primeira parte. O [modelo de ameaças](MODELO-DE-AMEACAS.md) disse quem pode atacar; esta
+revisão abre o `qn-crypto` peça por peça e confere se cada uma faz o que promete.
+Escrita a partir do código da v0.9.19 (dezembro de 2026); as correções entraram na v0.9.20.
+
+## A ideia em uma imagem
+
+Se o modelo de ameaças é a planta do cofre com a lista de quem pode tentar arrombá-lo,
+esta revisão é o chaveiro chamado para testar cada fechadura: a combinação é longa o
+bastante? Uma chave serve só na porta dela? Quando alguém devolve a chave, ela é
+destruída ou fica esquecida numa gaveta? Cada resposta abaixo aponta o código e o teste
+que a sustentam.
+
+## O que foi conferido e está certo
+
+| Ponto | O que foi lido | Teste que garante |
+|---|---|---|
+| **Nonces nunca repetidos** | Todo texto cifrado usa XChaCha20-Poly1305 com nonce de 192 bits sorteado pelo sistema operacional a cada mensagem (`crates/qn-crypto/src/aead.rs`). Com 192 bits, a chance de dois nonces iguais em bilhões de mensagens é desprezível, mesmo com aparelhos semanas sem rede e sem contador compartilhado | `nonces_do_not_repeat_across_many_messages` |
+| **Dados associados ligando cada texto ao dono e à versão** | `aad(domain, fields)` em `lib.rs` prefixa `qn/v1/`, o domínio e cada campo com o seu tamanho, então dois contextos nunca produzem os mesmos bytes. Conteúdo de nota leva id, versão da chave e tipo; pedaço de anexo leva id, versão, posição e total; cabeçalho do cofre leva versão, id do cofre, geração, parâmetros do Argon2id e sal | `aad_is_unambiguous`, `note_ciphertext_cannot_be_moved_between_notes_kinds_or_keys`, `updates_cannot_be_replayed_into_another_note_or_relabelled`, `every_field_of_the_vault_header_is_authenticated` |
+| **Domínios de assinatura separados** | Convites e épocas assinam bytes montados por `aad` com domínios próprios (`share/sig`, `key-epoch`); certificado de aparelho, revogação e login assinam um SHA-256 com rótulo próprio. Uma assinatura feita para um fim não vale para outro | `share_envelopes_resist_forgery_redirection_and_relabelling`, `key_epochs_resist_forgery_splicing_and_relabelling` |
+| **Argon2id e a OWASP** | O padrão (64 MiB, 3 passadas, 1 faixa) atende todas as linhas da tabela da OWASP lida em dezembro de 2026 (46 MiB com 1 passada, 19 MiB com 2, 12 MiB com 3, 9 MiB com 4, 7 MiB com 5) e coincide com a segunda recomendação da RFC 9106. O piso para cofres novos (19 MiB, 2 passadas) é uma das linhas da OWASP, e o teto (1 GiB, 16 passadas, 8 faixas) impede que um cabeçalho hostil trave o app | `the_production_kdf_default_meets_every_owasp_minimum`, `a_hostile_header_cannot_make_the_kdf_exhaust_memory_or_time`, `weakening_the_kdf_in_the_header_only_breaks_the_unlock` |
+| **Troca de chave por época** | Cada `KeyEpoch` é assinada pelo dono, traz um envelope por membro e lacra a chave anterior sob a nova; a versão nova tem de ser exatamente a anterior mais um | `key_epochs_resist_forgery_splicing_and_relabelling`, `a_replayed_old_epoch_is_authentic_but_carries_its_old_version` |
+| **Convites** | Dois Diffie-Hellman (como o modo Auth do HPKE), recusa de pontos de ordem baixa, assinatura e remetente esperado | `a_low_order_key_cannot_force_a_known_shared_secret` |
+
+## O que a revisão corrigiu
+
+1. **Cópias de chave esquecidas na memória.** `Key32` já se apagava ao sair, mas várias
+   cópias intermediárias não: a saída do Argon2id, a entropia da frase de recuperação,
+   os bytes da chave mestra, do segredo de vínculo, das chaves de nota e de anexo e da
+   chave do aparelho, enquanto eram convertidos de `Vec` para `[u8; 32]`. Agora todas
+   passam por `Zeroizing` (`vault.rs`, `note.rs`, `asset.rs`, `sync.rs`, e
+   `device_key` em `crates/qn-core/src/sync.rs`).
+2. **A frase de recuperação interpretada não se apagava.** O `bip39::Mnemonic`, que guarda
+   os 24 índices de palavra (que são a própria entropia), só se apaga com o recurso
+   `zeroize` da biblioteca, que estava desligado. Ficou ligado em `Cargo.toml`, e o
+   teste `every_secret_wipes_itself_when_dropped` deixa de compilar se alguém o
+   desligar, ou o de `x25519-dalek` e `ed25519-dalek`.
+3. **A chave do SQLCipher em texto.** O comando `PRAGMA key` era montado com `format!`,
+   que deixava duas cópias da chave em hexadecimal na memória liberada. Agora é montado
+   num `Zeroizing<String>` com espaço reservado de antemão, que nunca realoca
+   (`pragma_key` em `crates/qn-store/src/lib.rs`, testado por
+   `the_key_pragma_spells_the_raw_key_in_hex`). O que o próprio SQLite copia ao ler o
+   comando é o achado 14, abaixo.
+4. **Versão de época que dava a volta.** `KeyEpoch` conferia `old.version + 1` com
+   soma que dá a volta: depois da versão 4.294.967.295 viria a 0. Na prática ninguém
+   chega lá, mas uma época da versão máxima para a zero passava na conferência. Agora a
+   soma é verificada (`checked_add` em `epoch.rs`) e o teste do arquivo cobre o caso.
+
+## Achados do modelo de ameaças fechados
+
+### Achado 12: a janela depois de remover alguém
+
+**O problema.** Ana remove Bia de uma nota. A nota ganha chave nova, e a troca (a
+época) viaja no próprio registro da nota no servidor. Caio, outro editor, estava sem
+rede e escreveu. Ao voltar, o aparelho dele enviava as edições pendentes antes de ler o
+registro, ainda com a chave antiga, que Bia conhece.
+
+**A correção.** Pense num carteiro que só sai para entregar depois de ler os avisos do
+dia: "mudou a fechadura da casa 12". Agora o aparelho só envia edições de uma nota depois
+que o servidor confirma que entregou todo o registro dela até o topo (`Subscribed`, que
+chega depois do atraso na mesma conexão). A época nova, se existir, foi lida antes, e as
+edições saem com a chave nova. A mesma espera vale para compactar o histórico
+(`caught_up` em `crates/qn-core/src/sync.rs`).
+
+**O teste.** `an_editor_back_online_seals_offline_edits_with_the_key_after_a_removal`
+(`crates/qn-sync-client/tests/e2e.rs`) monta exatamente a cena acima com um servidor de
+verdade e confere, nos bytes guardados pelo servidor, que as edições de Caio saíram na
+versão 2 da chave e nenhuma na versão 1. Sem a correção, o teste falha.
+
+**O limite que fica.** Um servidor desonesto pode esconder a época de Caio e dizer que o
+registro acabou. Nesse caso as edições saem com a chave antiga, como antes. Fechar isso
+exige que Caio saiba, por outro caminho assinado, qual é a versão mais nova; entra junto
+com o achado 1, quando cada edição passar a ser assinada contra a lista de membros do dono.
+
+### Achado 13: um aparelho novo e um cabeçalho antigo
+
+**O problema.** Um aparelho novo, que entra com as 24 palavras, ainda não tem uma geração
+de cabeçalho registrada, e por isso aceita qualquer cabeçalho que a frase abra, inclusive
+um de antes de uma troca de senha.
+
+**Por que não expõe nada.** A frase que abre o cabeçalho antigo é a frase atual da conta
+(uma frase trocada não abriria o cabeçalho de agora, e a antiga não abriria este). E
+`Workspace::link` não guarda a senha do cabeçalho recebido: chama `set_password`, que
+sorteia sal novo, recalcula o Argon2id com os parâmetros do aparelho, embrulha de novo a
+chave mestra e sobe a geração. Do cabeçalho velho não sobra nada que dependa da senha
+antiga. O pior que um servidor desonesto consegue é fazer o aparelho novo nascer com uma
+geração menor que a dos outros, e o próprio servidor honesto recusa esse cabeçalho como
+mais antigo, sem prejuízo para a conta.
+
+**O teste.** `linking_from_an_old_header_keeps_none_of_its_password`
+(`crates/qn-core/tests/workspace.rs`) troca a senha num aparelho, entra noutro com o
+cabeçalho de antes da troca e confere que o aparelho novo tem a mesma identidade, sal e
+embrulho novos, e que a senha antiga não o abre.
+
+## Novo achado
+
+### Achado 14: memória liberada pelo SQLite
+
+O SQLCipher guarda a chave do banco numa área própria que apaga ao liberar. Mas o
+SQLite, por baixo dele, faz cópias curtas do texto de cada comando ao interpretá-lo,
+inclusive do `PRAGMA key`, e libera as páginas decifradas do cache sem apagá-las. Ficam
+na memória liberada até serem reaproveitadas.
+
+Só o modo `cipher_memory_security` do SQLCipher apagaria tudo isso. Medimos: com ele
+ligado, os testes do `qn-store`, que só fazem operações de banco, ficaram 3,4 vezes mais
+lentos (de 0,16 s para 0,55 s por rodada). Chamar a função de chave do SQLCipher direto,
+sem passar pelo interpretador, exigiria código `unsafe`, que o projeto proíbe.
+
+**Gravidade baixa:** ler memória liberada do processo exige o aparelho aberto, e quem tem
+isso já lê a chave viva e as notas na tela (achado 11). Fica registrado com a decisão em
+aberto: ligar o modo ao custo medido, ou aceitar o limite e documentá-lo.
+
+## O que fica para as próximas partes da entrega 3
+
+- **Achado 1, edições assinadas.** Cada atualização passa a ser assinada com a
+  identidade Ed25519 de quem escreveu, e os aparelhos conferem a assinatura contra a
+  lista de membros assinada pelo dono. Assim um leitor, mesmo com a ajuda do servidor,
+  não consegue publicar edições. A mesma lista resolve o limite do achado 12.
+- **Achado 8, rotação da chave mestra.** Hoje a identidade (X25519 e Ed25519) é derivada
+  da chave mestra; trocar a chave mestra trocaria a conta inteira, e quem compartilha
+  notas com você deixaria de reconhecê-la. O desenho começa separando as duas: a
+  identidade passa a ser uma chave própria, embrulhada sob a chave mestra, e só então a
+  chave mestra pode ser trocada, reembrulhando localmente as chaves das notas e
+  recifrando o manifesto.

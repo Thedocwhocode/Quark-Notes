@@ -55,7 +55,27 @@ pub(crate) fn aad(domain: &str, fields: &[&[u8]]) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
-    use super::aad;
+    use super::*;
+
+    /// Compiles only while every type that holds a secret wipes itself when
+    /// dropped. Turning a library's `zeroize` feature off breaks the build
+    /// here instead of silently leaving keys in freed memory.
+    fn wipes_on_drop<T: zeroize::ZeroizeOnDrop>() {}
+
+    #[test]
+    fn every_secret_wipes_itself_when_dropped() {
+        // The key tree: Master Key, note, attachment, manifest and
+        // device-link keys all hold a `Key32`.
+        wipes_on_drop::<Key32>();
+        wipes_on_drop::<RecoveryPhrase>();
+        // What the recovery phrase is parsed into: its 24 word indices are
+        // the 256 bits of entropy themselves.
+        wipes_on_drop::<bip39::Mnemonic>();
+        // The identity and the device key.
+        wipes_on_drop::<x25519_dalek::StaticSecret>();
+        wipes_on_drop::<x25519_dalek::SharedSecret>();
+        wipes_on_drop::<ed25519_dalek::SigningKey>();
+    }
 
     #[test]
     fn aad_is_unambiguous() {

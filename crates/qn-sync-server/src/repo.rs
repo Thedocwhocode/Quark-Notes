@@ -264,6 +264,16 @@ impl MemRepo {
         out
     }
 
+    /// Every update in every document's log, as `(document, blob)`, for
+    /// tests that look at how what reached the server was sealed.
+    pub fn logged_updates(&self) -> Vec<(DocId, Vec<u8>)> {
+        let m = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        m.docs
+            .iter()
+            .flat_map(|(id, d)| d.updates.values().map(|u| (*id, u.2.clone())))
+            .collect()
+    }
+
     fn with<T>(&self, f: impl FnOnce(&mut Mem) -> RepoResult<T>) -> RepoResult<T> {
         let mut g = self
             .0

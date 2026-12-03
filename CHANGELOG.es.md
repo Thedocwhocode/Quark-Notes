@@ -11,6 +11,14 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.9.20: una revisión pieza por pieza del cifrado
+
+- Fase 10, tercera entrega, primera parte: una revisión pieza por pieza del cifrado, escrita en portugués en `docs/REVISAO-DAS-PRIMITIVAS.md`. Comprobamos que ningún número aleatorio del cifrado se repite, que cada texto cifrado queda atado a su nota y a su versión de clave, que el Argon2id que protege la contraseña cumple todas las recomendaciones actuales de OWASP y que los cambios de clave y las firmas nunca se confunden entre sí.
+- Cuando se quitaba a alguien de una nota compartida, un editor que estaba sin conexión podía, al volver, enviar las ediciones hechas sin conexión todavía con la clave antigua, que la persona quitada conoce. Ahora el dispositivo lee primero los cambios de clave que llegaron mientras estaba fuera y solo después envía, ya con la clave nueva (hallazgo 12 del modelo de amenazas).
+- Varias copias de claves quedaban olvidadas en la memoria después de usarse: la salida de Argon2id, la frase de recuperación ya interpretada, la clave de la base local como texto y las claves de notas, adjuntos y del dispositivo a mitad de la conversión. Ahora todas se borran justo después de usarse.
+- Una prueba confirma ahora que un dispositivo nuevo, si el servidor le entrega una cabecera de antes de un cambio de contraseña, no hereda la contraseña antigua: al unirse, siempre sella la clave con la nueva (hallazgo 13).
+- La revisión abrió un hallazgo nuevo de gravedad baja: SQLite, debajo de la base cifrada, deja en la memoria copias breves que no borra. Borrarlas haría la base tres veces más lenta, así que la decisión queda registrada como abierta (hallazgo 14).
+
 ### v0.9.19: una comprobación automática de que no hay nada en claro en el servidor
 
 - La segunda entrega de la fase 10 es una prueba automática que busca filtraciones de lo que escribes. En cada cambio de código, la CI monta dos dispositivos de una persona y uno de otra, escribe frases únicas en cada tipo de contenido (nombre de carpeta, título y texto de nota, texto con acentos, pizarra, nombre y contenido de PDF, conversación con la IA, recuerdo, referencia bibliográfica, plantilla de portada, nombre de contacto, una nota compartida y la edición de quien la recibe), sincroniza todo con un servidor real y graba cada byte que pasa por la red. Después busca cada frase en el tráfico, en la base de datos del servidor y en los archivos de los tres cofres. Una sola aparición rechaza el cambio. La prueba cubre esas frases y ese escenario, no cualquier texto por cualquier camino, pero es la primera vez que la promesa de "nada en claro" queda vigilada por la CI.

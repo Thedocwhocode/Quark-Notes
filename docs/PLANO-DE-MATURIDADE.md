@@ -595,7 +595,10 @@ dá desempenho e segurança de memória sem coletor de lixo.
    dois aparelhos e o servidor, mais o banco do servidor e os arquivos do cofre, e
    procura neles frases conhecidas das notas, dos títulos, dos anexos, dos áudios e
    das conversas. Uma única ocorrência reprova o teste. Ele entra no portão da CI.
-3. **Revisão das primitivas:** nonces nunca repetidos, dados associados ligando cada
+3. **Revisão das primitivas** (primeira parte feita na v0.9.20, em
+   [REVISAO-DAS-PRIMITIVAS.md](REVISAO-DAS-PRIMITIVAS.md), com os achados 12 e 13 do
+   modelo de ameaças fechados; faltam os achados 1, edições assinadas, e 8, rotação da
+   chave mestra): nonces nunca repetidos, dados associados ligando cada
    texto cifrado ao seu dono e à sua versão, parâmetros do Argon2id conferidos com a
    recomendação atual da OWASP, troca de chaves por época, chaves apagadas da memória
    (`zeroize`) ao trancar o cofre.

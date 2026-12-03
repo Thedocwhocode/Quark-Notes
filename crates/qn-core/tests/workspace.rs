@@ -570,3 +570,35 @@ fn a_right_password_clears_the_count() {
     }
     assert!(Workspace::unlock(dir.path(), PW).is_ok());
 }
+
+/// Finding 13 of the threat model: a new device has no generation of its
+/// own to compare with, so a dishonest server can hand it a header from
+/// before a password change. Linking still keeps nothing from that header
+/// that matters: the phrase that opens it is the account's phrase, and the
+/// password, its salt and its Argon2id settings are sealed again here.
+#[test]
+fn linking_from_an_old_header_keeps_none_of_its_password() {
+    let a_dir = tempfile::tempdir().unwrap();
+    let (mut a, phrase) = Workspace::create(a_dir.path(), PW, FAST).unwrap();
+    let stale = a.header().clone();
+    a.change_password(PW, PW2, FAST).unwrap();
+    assert!(a.header().generation > stale.generation);
+
+    let b_dir = tempfile::tempdir().unwrap();
+    const PW3: &str = "lua cheia sobre o rio negro";
+    let b = Workspace::link(b_dir.path(), stale.clone(), phrase.expose(), PW3, FAST).unwrap();
+    assert_eq!(b.public_identity(), a.public_identity());
+    let linked = b.header().clone();
+    assert_eq!(linked.vault_id, stale.vault_id);
+    assert_eq!(linked.generation, stale.generation + 1);
+    assert_ne!(linked.salt, stale.salt);
+    assert_ne!(linked.password_wrap, stale.password_wrap);
+    drop(b);
+
+    // The password the old header carried does not open the new device.
+    assert!(matches!(
+        Workspace::unlock(b_dir.path(), PW),
+        Err(CoreError::WrongPassword)
+    ));
+    assert!(Workspace::unlock(b_dir.path(), PW3).is_ok());
+}

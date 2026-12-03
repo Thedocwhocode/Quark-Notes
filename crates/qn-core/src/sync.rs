@@ -221,6 +221,11 @@ pub struct SyncSession {
     /// Documents waiting for a key this device does not have yet. They are
     /// followed again once a key arrives (manifest or key epoch).
     parked: HashSet<DocId>,
+    /// Documents whose log this session has read up to the head the server
+    /// gave when following them. A note's edits wait for it: a key epoch
+    /// travels in the note's own log, so an edit sealed before reading the
+    /// log could use a key that a removed member still holds.
+    caught_up: HashSet<DocId>,
     /// Whether the files whose pieces were all here when the session began
     /// have been looked at (a step that stopped before keeping them, or a
     /// note that came since).
@@ -261,6 +266,7 @@ impl SyncSession {
             in_flight: HashSet::new(),
             pieces: HashMap::new(),
             parked: HashSet::new(),
+            caught_up: HashSet::new(),
             inbox_checked: false,
             changes: SyncChanges::default(),
         }
@@ -365,10 +371,11 @@ impl Workspace {
     }
 
     fn device_key(&self) -> Result<DeviceKey> {
-        let raw = self
-            .store
-            .meta("device_key")?
-            .ok_or_else(|| CoreError::Invalid("sync is not set up on this device".into()))?;
+        let raw = zeroize::Zeroizing::new(
+            self.store
+                .meta("device_key")?
+                .ok_or_else(|| CoreError::Invalid("sync is not set up on this device".into()))?,
+        );
         Ok(DeviceKey::from_bytes(&raw)?)
     }
 
@@ -554,18 +561,16 @@ impl Workspace {
                 s.changes.tree = true;
                 Ok(vec![])
             }
-            ServerMsg::Subscribed { doc, writable, .. } | ServerMsg::Access { doc, writable } => {
-                // The server is the judge of what we may do; mirror it so
-                // the editor knows before we try.
-                if let Some(Target::Note(id)) = s.targets.get(&doc).cloned()
-                    && let Some((role, _)) = self.store.shared_access(&id)?
-                {
-                    let now = if writable { "editor" } else { "reader" };
-                    if role != now {
-                        self.store.set_shared_role(&id, now)?;
-                        s.changes.tree = true;
-                    }
-                }
+            ServerMsg::Subscribed { doc, writable, .. } => {
+                // The server sends a document's catch-up before saying it
+                // is followed, on the same connection, so every key epoch
+                // already in the log has been read by now.
+                s.caught_up.insert(doc);
+                self.mirror_role(s, doc, writable)?;
+                Ok(vec![])
+            }
+            ServerMsg::Access { doc, writable } => {
+                self.mirror_role(s, doc, writable)?;
                 Ok(vec![])
             }
             ServerMsg::Devices { items } => {
@@ -585,6 +590,21 @@ impl Workspace {
             | ServerMsg::Header { .. }
             | ServerMsg::Pong => Ok(vec![]),
         }
+    }
+
+    /// The server is the judge of what we may do; mirror it so the editor
+    /// knows before we try.
+    fn mirror_role(&mut self, s: &mut SyncSession, doc: DocId, writable: bool) -> Result<()> {
+        if let Some(Target::Note(id)) = s.targets.get(&doc).cloned()
+            && let Some((role, _)) = self.store.shared_access(&id)?
+        {
+            let now = if writable { "editor" } else { "reader" };
+            if role != now {
+                self.store.set_shared_role(&id, now)?;
+                s.changes.tree = true;
+            }
+        }
+        Ok(())
     }
 
     /// New subscriptions, pending answers to shares and local changes not
@@ -609,6 +629,8 @@ impl Workspace {
                 salt,
                 since: self.store.cursor(&doc.0)?,
             });
+            // Following it again means reading its log again first.
+            s.caught_up.remove(&doc);
             s.targets.insert(doc, target);
         }
         if !subs.is_empty() {
@@ -679,8 +701,10 @@ impl Workspace {
                     continue;
                 }
                 let (doc, _) = self.note_doc(&note_id)?;
-                if !s.targets.contains_key(&doc) {
-                    // Lost access to it (or not followed yet): keep it local.
+                if !s.targets.contains_key(&doc) || !s.caught_up.contains(&doc) {
+                    // Lost access to it, not followed yet, or its log not
+                    // read yet (a key epoch may be waiting there): keep it
+                    // local for now.
                     continue;
                 }
                 let id = match u.update_id {
@@ -1114,6 +1138,13 @@ impl Workspace {
         if !ours {
             return Err(CoreError::Invalid(
                 "only the owner can fold this note's history".into(),
+            ));
+        }
+        if !s.caught_up.contains(&doc) {
+            // Another device of ours may have changed the key; its epoch
+            // is in the log this session has not read yet.
+            return Err(CoreError::Invalid(
+                "this note is still syncing; fold its history in a moment".into(),
             ));
         }
         let covers = self.store.cursor(&doc.0)?;

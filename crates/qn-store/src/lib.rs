@@ -165,6 +165,20 @@ fn attachment_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<AttachmentRow>
     })
 }
 
+/// `PRAGMA key = "x'…'"` for a raw key, built without leaving an unwiped
+/// copy of the key in memory this crate frees.
+fn pragma_key(key: &Key32) -> zeroize::Zeroizing<String> {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = zeroize::Zeroizing::new(String::with_capacity(32 + 64));
+    out.push_str("PRAGMA key = \"x'");
+    for b in key.expose() {
+        out.push(char::from(HEX[usize::from(b >> 4)]));
+        out.push(char::from(HEX[usize::from(b & 0x0f)]));
+    }
+    out.push_str("'\";");
+    out
+}
+
 pub struct Store {
     conn: Connection,
 }
@@ -182,10 +196,16 @@ impl Store {
     }
 
     fn init(conn: Connection, key: &Key32) -> Result<Self> {
-        let hex: String = key.expose().iter().map(|b| format!("{b:02x}")).collect();
         // A raw 256-bit key: SQLCipher skips its own PBKDF2 since our key
-        // already came out of Argon2id + HKDF.
-        conn.execute_batch(&format!("PRAGMA key = \"x'{hex}'\";"))?;
+        // already came out of Argon2id + HKDF. The one string here that
+        // spells the key is wiped when this returns. SQLCipher keeps the
+        // key in a private heap that it wipes, but SQLite's parser makes
+        // short-lived copies of the statement and frees them unwiped; so
+        // do decrypted pages. Only SQLCipher's memory security would wipe
+        // those, at about three times the cost of every database call
+        // (finding 14 in docs/MODELO-DE-AMEACAS.md).
+        let pragma = pragma_key(key);
+        conn.execute_batch(&pragma)?;
         // Reading the schema is the cheapest way to prove the key is right.
         if conn
             .query_row("SELECT count(*) FROM sqlite_master", [], |r| {
@@ -1658,4 +1678,20 @@ fn marked(snippet: String) -> String {
             c => c,
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_key_pragma_spells_the_raw_key_in_hex() {
+        let mut raw = [0u8; 32];
+        for (i, b) in raw.iter_mut().enumerate() {
+            *b = (i as u8).wrapping_mul(37).wrapping_add(0xa5);
+        }
+        let hex: String = raw.iter().map(|b| format!("{b:02x}")).collect();
+        let pragma = pragma_key(&Key32::from_bytes(raw));
+        assert_eq!(pragma.as_str(), format!("PRAGMA key = \"x'{hex}'\";"));
+    }
 }

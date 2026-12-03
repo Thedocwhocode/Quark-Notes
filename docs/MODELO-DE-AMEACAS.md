@@ -39,7 +39,7 @@ adivinhar a senha contra o Argon2id.
 | **Quem rouba o notebook desligado** | Os arquivos do cofre: `notes.db` cifrado, `vault.json` com as chaves embrulhadas, o contador de erros de senha. Os modelos de IA baixados. Arquivos que você mesmo salvou em Downloads | Nada do conteúdo sem a senha ou as 24 palavras. Cada tentativa de senha custa 64 MiB e 3 passadas de Argon2id, acima do mínimo da OWASP; o app também espera entre tentativas, mas quem copiou o arquivo não passa por essa espera |
 | **Quem usa o notebook ligado, com o cofre aberto** | Tudo o que você vê. Um programa malicioso no mesmo usuário pode ler a memória do app e dos processos auxiliares (modelo local, motor do Quarkdown) | Nada fica protegido contra quem já controla o aparelho aberto; trancar o cofre apaga as chaves da memória do núcleo em Rust (`apps/desktop/src-tauri/src/backend.rs`, `lock`) |
 | **Quem recebe uma nota compartilhada** | A nota inteira e o seu histórico, nas versões de chave que recebeu | Outras notas, a sua chave mestra, o seu manifesto |
-| **Ex-membro, depois de removido** | O que já tinha recebido até a remoção | Edições feitas depois que cada editor recebeu a chave nova: a nota troca de chave e o envelope novo não leva o nome dele (`crates/qn-crypto/src/epoch.rs`). A exceção é a janela do achado 12 |
+| **Ex-membro, depois de removido** | O que já tinha recebido até a remoção | Edições feitas depois da remoção: a nota troca de chave, o envelope novo não leva o nome dele (`crates/qn-crypto/src/epoch.rs`), e cada editor só envia edições depois de ler a troca. O limite que resta é o do achado 12 |
 | **Provedor de IA na nuvem, só se você ligar** | Tudo o que a tarefa pedida envia: a pergunta e até seis trechos das notas, a nota inteira para traduzir ou desenhar, o texto das primeiras páginas de um PDF (`crates/qn-ask/src/cloud.rs`) | Notas que nenhuma tarefa enviou. Com a nuvem desligada, nenhuma tarefa de IA envia conteúdo para fora: o modelo local roda num processo próprio, ligado ao app só por um socket privado |
 | **Crossref, OpenAlex, GROBID e Hugging Face** | Crossref e OpenAlex: o DOI que você pediu para buscar, a cada clique. GROBID: as duas primeiras páginas do PDF, só no servidor que você configurou e confirmou pelo nome. Hugging Face: qual modelo foi baixado e de qual endereço | Qualquer outro conteúdo |
 
@@ -58,7 +58,8 @@ Estes pontos foram conferidos no código e não pedem mudança:
 - **Cabeçalho do cofre com MAC e número de geração:** num aparelho que já registrou
   uma geração mais recente, um servidor que devolva um cabeçalho antigo, ainda aberto
   por uma senha vazada, é recusado (`vault.rs`). Um aparelho novo ainda não tem
-  geração registrada; esse limite está no achado 13.
+  geração registrada, mas também não herda a senha de um cabeçalho antigo (achado 13,
+  fechado na v0.9.20).
 - **Limites no Argon2id:** um cabeçalho adulterado não consegue nem enfraquecer a
   derivação (os parâmetros entram nos dados associados) nem travar o app com
   gigabytes de memória (teto em `KdfParams`).
@@ -66,7 +67,10 @@ Estes pontos foram conferidos no código e não pedem mudança:
   HPKE, recusa pontos de ordem baixa e é assinado; quem abre precisa dizer de quem
   espera o convite (`share.rs`).
 - **Chaves apagadas da memória:** `Key32` usa `zeroize` e compara em tempo constante;
-  as chaves de X25519 e Ed25519 vêm de bibliotecas que também se apagam ao sair.
+  as chaves de X25519 e Ed25519 vêm de bibliotecas que também se apagam ao sair. Desde
+  a v0.9.20, também as cópias intermediárias, a frase de recuperação interpretada e o
+  comando que entrega a chave ao SQLCipher; o que o SQLite copia por conta própria é o
+  achado 14 ([revisão das primitivas](REVISAO-DAS-PRIMITIVAS.md)).
 - **Nada em arquivo temporário:** voz, busca semântica e motor do Quarkdown trabalham
   só em memória; o modelo local recebe o texto por um socket numa pasta `0700`, que é
   apagada ao fechar (`crates/qn-ask/src/sidecar.rs`).
@@ -94,8 +98,9 @@ garantia depende de confiar no servidor ou onde um dado apagado ainda existe.
 | 9 | **Modo nuvem:** com a chave da Anthropic guardada e a nuvem ligada, todas as tarefas de IA passam a usá-la, sem perguntar a cada vez, e o conteúdo sai protegido só pelo TLS | Informativa (escolha sua) | `apps/desktop/src-tauri/src/ask.rs` (`cloud_llm`) | 6. Playground: mostrar com clareza o que sai e para onde |
 | 10 | **Cópias fora do cofre por pedido seu:** PDF salvo em Downloads, referências exportadas, seleção do quadro copiada para a área de transferência. Ficam em claro e não somem com "apagar para sempre" | Informativa | `apps/desktop/src-tauri/src/backend.rs` (`save_pdf`, `save_export_with`) | Aviso na tela ao salvar |
 | 11 | **Processos auxiliares sem proteção de memória:** o modelo local e o motor do Quarkdown recebem texto em claro e podem ser inspecionados por outro programa do mesmo usuário; a troca de memória do sistema (swap) também não é bloqueada. O texto mostrado na janela continua na memória do JavaScript, que não dá para apagar, até o app fechar | Informativa (exige o aparelho aberto) | `sidecar.rs`, `crates/qn-engine-client` | Documentado; sem correção planejada |
-| 12 | **Janela da troca de chave depois de remover alguém.** Um editor que ainda não recebeu a chave nova continua com a antiga e, ao conectar, envia as edições pendentes antes de a troca chegar. Só o aparelho que criou a troca segura as edições da nota até ela passar. Essas edições saem cifradas com a chave antiga, e o ex-membro consegue lê-las se o servidor colaborar com ele e lhe entregar esses textos | Baixa (exige o servidor do lado do ex-membro) | `crates/qn-core/src/sync.rs` (edições seguradas só para trocas na própria fila) | 3. Revisão das primitivas: o aparelho só envia edições de uma nota compartilhada depois de conferir que tem a versão de chave mais nova |
-| 13 | **Um aparelho novo aceita um cabeçalho antigo.** Ao entrar com a frase de recuperação, o aparelho novo aceita qualquer cabeçalho que a frase abra, inclusive uma geração anterior a uma troca de senha, porque ainda não tem uma geração registrada para comparar | Baixa (exige o servidor desonesto e não expõe conteúdo; a frase continua a mesma) | `crates/qn-core/src/workspace.rs` (`Workspace::link` chama `Vault::recover` com geração mínima zero) | 3. Revisão das primitivas: comparar a geração com a de outro aparelho da conta antes de aceitar o cabeçalho |
+| 12 | **Fechado na v0.9.20.** **Janela da troca de chave depois de remover alguém.** Um editor que ainda não recebeu a chave nova continua com a antiga e, ao conectar, envia as edições pendentes antes de a troca chegar. Só o aparelho que criou a troca segura as edições da nota até ela passar. Essas edições saem cifradas com a chave antiga, e o ex-membro consegue lê-las se o servidor colaborar com ele e lhe entregar esses textos | Baixa (exige o servidor do lado do ex-membro) | `crates/qn-core/src/sync.rs` (edições seguradas só para trocas na própria fila) | Fechado: o aparelho só envia edições de uma nota depois de ler o registro dela até o topo (`caught_up`); teste `an_editor_back_online_seals_offline_edits_with_the_key_after_a_removal`. Resta o caso de um servidor que esconda a troca, fechado junto com o achado 1 |
+| 13 | **Fechado na v0.9.20.** **Um aparelho novo aceita um cabeçalho antigo.** Ao entrar com a frase de recuperação, o aparelho novo aceita qualquer cabeçalho que a frase abra, inclusive uma geração anterior a uma troca de senha, porque ainda não tem uma geração registrada para comparar | Baixa (exige o servidor desonesto e não expõe conteúdo; a frase continua a mesma) | `crates/qn-core/src/workspace.rs` (`Workspace::link` chama `Vault::recover` com geração mínima zero) | Fechado por análise e teste: ao entrar, o aparelho sorteia sal novo, embrulha a chave mestra com a própria senha e sobe a geração, então nada do cabeçalho antigo que dependa da senha sobrevive; teste `linking_from_an_old_header_keeps_none_of_its_password` |
+| 14 | **Memória liberada pelo SQLite.** O SQLite copia o texto de cada comando ao interpretá-lo, inclusive o que entrega a chave, e libera as páginas decifradas do cache sem apagá-las. Só o modo de segurança de memória do SQLCipher apagaria tudo, e ele deixou as operações de banco 3,4 vezes mais lentas na medição | Baixa (exige o aparelho aberto, como o achado 11) | `crates/qn-store/src/lib.rs` (`Store::init`) | Decisão em aberto: ligar o modo ao custo medido ou aceitar o limite ([revisão das primitivas](REVISAO-DAS-PRIMITIVAS.md#achado-14-memória-liberada-pelo-sqlite)) |
 
 ## Como este documento muda
 
@@ -110,4 +115,9 @@ arquivos dos três cofres, e procura dezoito frases distribuídas pelos tipos de
 prova para qualquer texto: um vazamento de outro conteúdo, por um caminho que o
 cenário não exercita, passaria. Ele confirma o que a seção "Quem pode atacar" diz
 sobre conteúdo; os metadados (tamanhos, horários, quem fala com quem) ficam para a
-entrega 4. O próximo passo é a entrega 3, a revisão das primitivas.
+entrega 4.
+
+A primeira parte da entrega 3 está feita desde a v0.9.20, em
+[REVISAO-DAS-PRIMITIVAS.md](REVISAO-DAS-PRIMITIVAS.md): nonces, dados associados,
+Argon2id, épocas e assinaturas conferidos, quatro correções, os achados 12 e 13
+fechados e o achado 14 aberto. As próximas partes fecham os achados 1 e 8.

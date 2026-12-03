@@ -9,6 +9,43 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.9.20] - 2026-12-03
+
+### Em linguagem simples
+
+#### Novidades
+
+- Terceira entrega da fase 10, primeira parte: uma revisão peça por peça da criptografia, em `docs/REVISAO-DAS-PRIMITIVAS.md`. Conferimos que nenhum número aleatório de cifra se repete, que cada texto cifrado fica preso à sua nota e à sua versão de chave, que o Argon2id que protege a senha atende todas as recomendações atuais da OWASP e que as trocas de chave e as assinaturas não se confundem entre si.
+
+#### Correções
+
+- Quando alguém era removido de uma nota compartilhada, um editor que estava sem rede podia, ao voltar, enviar as edições que fez offline ainda com a chave antiga, que a pessoa removida conhece. Agora o aparelho primeiro lê as trocas de chave que chegaram enquanto estava fora e só depois envia, já com a chave nova (achado 12 do modelo de ameaças).
+- Várias cópias de chaves ficavam esquecidas na memória depois de usadas: a saída do Argon2id, a frase de recuperação já interpretada, a chave do banco local em texto e as chaves de notas, anexos e do aparelho no meio da conversão. Agora todas são apagadas logo após o uso.
+- Confirmamos com um teste que um aparelho novo, se o servidor lhe entregar um cabeçalho de antes de uma troca de senha, não herda a senha antiga: ao entrar, ele sempre lacra a chave com a senha nova (achado 13).
+- A revisão abriu um achado novo, de gravidade baixa: o SQLite, por baixo do banco cifrado, solta na memória cópias curtas que não apaga. Apagá-las deixaria o banco três vezes mais lento, então a decisão fica registrada em aberto (achado 14).
+
+### Adicionado
+
+- `docs/REVISAO-DAS-PRIMITIVAS.md`: o que foi conferido (nonces, dados associados, domínios de assinatura, Argon2id, épocas, convites), com o código e o teste de cada ponto, as quatro correções, os achados 12 e 13 fechados, o achado 14 novo e o desenho dos achados 1 e 8.
+- `crates/qn-sync-client/tests/e2e.rs`: `an_editor_back_online_seals_offline_edits_with_the_key_after_a_removal` remove um membro enquanto outro editor está offline e confere, nos bytes guardados pelo servidor, que as edições dele saem na versão nova da chave. Falha sem a correção.
+- `crates/qn-core/tests/workspace.rs`: `linking_from_an_old_header_keeps_none_of_its_password`.
+- `crates/qn-crypto/src/lib.rs`: `every_secret_wipes_itself_when_dropped` deixa de compilar se um tipo que guarda segredo (`Key32`, `RecoveryPhrase`, `bip39::Mnemonic`, as chaves de X25519 e Ed25519) parar de se apagar.
+- `MemRepo::logged_updates`: as atualizações guardadas, para o teste ler a versão de chave de cada uma.
+
+### Mudado
+
+- `crates/qn-core/src/sync.rs`: `SyncSession` marca em `caught_up` as notas cujo registro foi lido até o topo (`Subscribed`); edições e compactação de uma nota esperam por isso.
+- `crates/qn-crypto/tests/ataques.rs`: o teste do Argon2id confere a tabela inteira da OWASP e a segunda recomendação da RFC 9106.
+- `Cargo.toml`: `bip39` com o recurso `zeroize`.
+- `docs/MODELO-DE-AMEACAS.md` e `docs/PLANO-DE-MATURIDADE.md`: achados 12 e 13 fechados, achado 14 novo, entrega 3 em andamento.
+- `README.md`: selo de versão na v0.9.20.
+
+### Corrigido
+
+- `crates/qn-crypto/src/vault.rs`, `note.rs`, `asset.rs`, `sync.rs`: cópias intermediárias de chaves em `Zeroizing`.
+- `crates/qn-store/src/lib.rs`: `pragma_key` monta o `PRAGMA key` num `Zeroizing<String>` que nunca realoca, no lugar de `format!`.
+- `crates/qn-crypto/src/epoch.rs`: a versão da época nova é conferida com `checked_add`, então a versão máxima não volta para zero.
+
 ## [v0.9.19] - 2026-12-03
 
 ### Em linguagem simples

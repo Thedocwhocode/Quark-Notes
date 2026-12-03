@@ -106,11 +106,11 @@ impl KdfParams {
         let params = Params::new(self.m_kib, self.t, self.p, Some(32))
             .map_err(|e| CryptoError::Kdf(e.to_string()))?;
         let argon = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
-        let mut out = [0u8; 32];
+        let mut out = zeroize::Zeroizing::new([0u8; 32]);
         argon
-            .hash_password_into(password.as_bytes(), salt, &mut out)
+            .hash_password_into(password.as_bytes(), salt, out.as_mut_slice())
             .map_err(|e| CryptoError::Kdf(e.to_string()))?;
-        Ok(Key32::from_bytes(out))
+        Ok(Key32::from_bytes(*out))
     }
 }
 
@@ -120,11 +120,11 @@ pub struct RecoveryPhrase(String);
 
 impl RecoveryPhrase {
     fn generate() -> Result<(Self, Key32), CryptoError> {
-        let entropy: [u8; 32] = random_bytes()?;
-        let phrase = bip39::Mnemonic::from_entropy(&entropy)
+        let entropy = zeroize::Zeroizing::new(random_bytes::<32>()?);
+        let phrase = bip39::Mnemonic::from_entropy(entropy.as_slice())
             .map_err(|_| CryptoError::InvalidRecoveryPhrase)?
             .to_string();
-        let key = Key32::from_bytes(entropy).derive("vault/recovery");
+        let key = Key32::from_bytes(*entropy).derive("vault/recovery");
         Ok((Self(phrase), key))
     }
 
@@ -160,13 +160,14 @@ impl RecoveryPhrase {
     fn key(&self) -> Result<Key32, CryptoError> {
         let m = bip39::Mnemonic::parse_normalized(&self.0)
             .map_err(|_| CryptoError::InvalidRecoveryPhrase)?;
-        let mut entropy = m.to_entropy();
-        let arr: [u8; 32] = entropy
-            .as_slice()
-            .try_into()
-            .map_err(|_| CryptoError::InvalidRecoveryPhrase)?;
-        entropy.zeroize();
-        Ok(Key32::from_bytes(arr).derive("vault/recovery"))
+        let entropy = zeroize::Zeroizing::new(m.to_entropy());
+        let arr: zeroize::Zeroizing<[u8; 32]> = zeroize::Zeroizing::new(
+            entropy
+                .as_slice()
+                .try_into()
+                .map_err(|_| CryptoError::InvalidRecoveryPhrase)?,
+        );
+        Ok(Key32::from_bytes(*arr).derive("vault/recovery"))
     }
 }
 
@@ -383,11 +384,12 @@ impl Vault {
             &header.link_aad(),
             &header.link_wrap,
         )?);
-        let arr: [u8; 32] = raw
-            .as_slice()
-            .try_into()
-            .map_err(|_| CryptoError::Format("link secret length"))?;
-        Ok(Some(LinkSecret(Key32::from_bytes(arr))))
+        let arr: zeroize::Zeroizing<[u8; 32]> = zeroize::Zeroizing::new(
+            raw.as_slice()
+                .try_into()
+                .map_err(|_| CryptoError::Format("link secret length"))?,
+        );
+        Ok(Some(LinkSecret(Key32::from_bytes(*arr))))
     }
 }
 
@@ -461,9 +463,11 @@ fn bump(generation: u64) -> Result<u64, CryptoError> {
 }
 
 fn unwrap_mk(key: &Key32, aad: &[u8], wrapped: &[u8]) -> Result<MasterKey, CryptoError> {
-    let mut raw = open(key, aad, wrapped)?;
-    let arr: Result<[u8; 32], _> = raw.as_slice().try_into();
-    raw.zeroize();
-    let arr = arr.map_err(|_| CryptoError::Format("master key length"))?;
-    Ok(MasterKey(Key32::from_bytes(arr)))
+    let raw = zeroize::Zeroizing::new(open(key, aad, wrapped)?);
+    let arr: zeroize::Zeroizing<[u8; 32]> = zeroize::Zeroizing::new(
+        raw.as_slice()
+            .try_into()
+            .map_err(|_| CryptoError::Format("master key length"))?,
+    );
+    Ok(MasterKey(Key32::from_bytes(*arr)))
 }

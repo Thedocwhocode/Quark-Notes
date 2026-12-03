@@ -11,6 +11,14 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.9.20: a piece-by-piece review of the encryption
+
+- Phase 10, third deliverable, first part: a piece-by-piece review of the encryption, written up in Portuguese in `docs/REVISAO-DAS-PRIMITIVAS.md`. We checked that no random number used in encryption ever repeats, that each encrypted text is tied to its note and key version, that the Argon2id protecting your password meets every current OWASP recommendation, and that key changes and signatures can never be mistaken for one another.
+- When someone was removed from a shared note, an editor who was offline could, on reconnecting, send the edits made offline still under the old key, which the removed person knows. Now the device first reads the key changes that arrived while it was away and only then sends, already under the new key (finding 12 of the threat model).
+- Several copies of keys were left behind in memory after use: the Argon2id output, the parsed recovery phrase, the local database key as text, and note, attachment and device keys midway through conversion. They are now all wiped right after use.
+- A test now confirms that a new device, if the server hands it a header from before a password change, does not inherit the old password: when joining, it always seals the key with the new one (finding 13).
+- The review opened one new low-severity finding: SQLite, underneath the encrypted database, leaves short copies in memory that it does not wipe. Wiping them would make the database three times slower, so the decision is recorded as open (finding 14).
+
 ### v0.9.19: an automatic check for anything in clear on the server
 
 - The second deliverable of phase 10 is an automatic test that looks for leaks of what you write. On every code change, CI sets up two devices for one person and one for another, writes unique phrases into every kind of content (folder name, note title and text, accented text, canvas, PDF name and contents, AI conversation, memory, bibliographic reference, cover template, contact name, a shared note and the recipient's edit), syncs everything through a real server and records every byte on the network. It then searches for each phrase in the traffic, in the server's database and in the files of all three vaults. A single hit fails the change. The test covers those phrases and that scenario, not any text by any path, but it is the first time the "nothing in clear" promise is watched by CI.
