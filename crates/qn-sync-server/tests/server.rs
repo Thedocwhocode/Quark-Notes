@@ -1982,7 +1982,8 @@ where
 {
     let repo = PgRepo::connect(url)
         .await
-        .expect("connect to the test database");
+        .expect("connect to the test database")
+        .writing_without_claim_for_tests();
     repo.reset_for_tests()
         .await
         .expect("reset the test database");
@@ -2025,6 +2026,7 @@ async fn database() {
     on_db(&url, envelopes_hand_over_the_newest_key_to_members_only).await;
     one_server_process_per_database(&url).await;
     a_claim_that_fails_halfway_lets_go_of_the_lock(&url).await;
+    an_unclaimed_server_does_not_write(&url).await;
     a_server_whose_claim_was_lost_cannot_write(&url).await;
 }
 
@@ -2088,6 +2090,41 @@ async fn a_server_whose_claim_was_lost_cannot_write(url: &str) {
 /// A second server pointed at a database another one already serves does
 /// not start: its checks would run against its own memory. When the first
 /// one goes, the database is free again.
+/// A server that never claimed the database (embedded through `app`
+/// without `claim_sole_writer`) must not write beside one that did: its
+/// key-version cache and turns live in another memory.
+async fn an_unclaimed_server_does_not_write(url: &str) {
+    let claimed = PgRepo::connect(url).await.expect("connect");
+    let unclaimed = PgRepo::connect(url).await.expect("connect again");
+    let account = |b: u8| qn_sync_proto::Fixed([b; 16]);
+    let device = |b: u8| qn_sync_proto::Fixed([b; 32]);
+    let refused = unclaimed
+        .register_device(account(0xb1), [1; 64], device(0xe1), [2; 64])
+        .await
+        .expect_err("a write before any claim");
+    assert!(refused.to_string().contains("has not claimed"), "{refused}");
+    let claim = claimed.claim_sole_writer().await.expect("the claim");
+    let refused = unclaimed
+        .register_device(account(0xb2), [1; 64], device(0xe2), [2; 64])
+        .await
+        .expect_err("a write beside the claimed server");
+    assert!(refused.to_string().contains("has not claimed"), "{refused}");
+    assert!(
+        claimed
+            .register_device(account(0xb3), [1; 64], device(0xe3), [2; 64])
+            .await
+            .expect("the claimed server writes")
+    );
+    let stored = claimed.stored_bytes().await.expect("read every table");
+    for b in [0xb1u8, 0xb2] {
+        assert!(
+            !stored.iter().any(|v| v.as_slice() == [b; 16]),
+            "an unclaimed write was stored"
+        );
+    }
+    drop(claim);
+}
+
 /// A claim that takes the lock and then fails must not leave the lock held
 /// by a pooled connection: the next server would be refused as if another
 /// one were running.

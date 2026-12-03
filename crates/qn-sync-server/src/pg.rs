@@ -144,6 +144,9 @@ impl SoleWriter {
     }
 }
 
+/// What a server's writes fail with before it claims the database.
+const UNCLAIMED: &str = "this Quark Notes sync server has not claimed the database (claim_sole_writer); it does not write to it";
+
 /// What a fenced server's writes fail with.
 const FENCED: &str =
     "another Quark Notes sync server took over this database; this one no longer writes to it";
@@ -151,9 +154,13 @@ const FENCED: &str =
 pub struct PgRepo {
     pool: Pool,
     counters: tokio::sync::Mutex<()>,
-    /// The writer generation this process claimed (0: none claimed, as in
-    /// tests that drive the storage directly).
+    /// The writer generation this process claimed (0: none claimed yet;
+    /// writes are refused until a claim, see [`PgRepo::fence`]).
     generation: std::sync::atomic::AtomicI64,
+    /// Tests that drive the storage or a server directly may write without
+    /// a claim ([`PgRepo::writing_without_claim_for_tests`]). Never set in
+    /// the server binary.
+    unclaimed_writes: bool,
 }
 
 impl PgRepo {
@@ -174,6 +181,7 @@ impl PgRepo {
             pool,
             counters: tokio::sync::Mutex::new(()),
             generation: std::sync::atomic::AtomicI64::new(0),
+            unclaimed_writes: false,
         };
         me.migrate().await?;
         Ok(me)
@@ -238,14 +246,31 @@ impl PgRepo {
         Ok(SoleWriter { client: c, pid })
     }
 
-    /// Fails the write in `t` if another server claimed the database after
-    /// this one (see [`PgRepo::claim_sole_writer`]). The row stays locked
-    /// for share until `t` ends, so a claim cannot slip in between this
-    /// check and the commit.
+    /// Lets this repository write without claiming the database, for tests
+    /// that drive the storage or a server directly and start several of
+    /// them one after another on the same database. The server binary
+    /// never calls this: it claims the database before serving.
+    #[doc(hidden)]
+    pub fn writing_without_claim_for_tests(mut self) -> Self {
+        self.unclaimed_writes = true;
+        self
+    }
+
+    /// Fails the write in `t` unless this process holds the database's
+    /// writer claim: before any claim (a server embedded without
+    /// [`PgRepo::claim_sole_writer`] would otherwise write beside the
+    /// claimed one, with checks kept in another memory), and once another
+    /// server has claimed the database after this one. The row stays
+    /// locked for share until `t` ends, so a claim cannot slip in between
+    /// this check and the commit.
     async fn fence(&self, t: &deadpool_postgres::Transaction<'_>) -> RepoResult<()> {
         let mine = self.generation.load(std::sync::atomic::Ordering::SeqCst);
         if mine == 0 {
-            return Ok(());
+            if self.unclaimed_writes {
+                return Ok(());
+            }
+            tracing::error!("{UNCLAIMED}");
+            return Err(RepoError::Db(UNCLAIMED.into()));
         }
         let now: Option<i64> = t
             .query_opt("SELECT generation FROM qn_writer FOR SHARE", &[])

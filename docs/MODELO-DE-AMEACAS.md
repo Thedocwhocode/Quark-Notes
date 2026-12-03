@@ -144,7 +144,8 @@ antigo, quem estava antes dessa chave (`left_out_before_move`), e avisa: o servi
 novo nunca mostraria a troca. No servidor, cada tomada do banco sobe uma geração
 (`qn_writer`), e toda gravação confere na própria transação, com a linha travada para
 leitura, que a geração ainda é a sua; se a sessão do lock cair e outro processo assumir,
-as gravações do primeiro falham, e ele sai ao perceber a queda. E a janela que sobra no
+as gravações do primeiro falham, e ele sai ao perceber a queda. Um servidor que
+nunca tomou o banco (embutido sem `claim_sole_writer`) também não grava. E a janela que sobra no
 achado 15 ficou descrita e fixada num teste.
 
 Uma terceira rodada da revisão achou nove pontos, fechados antes de mesclar. O

@@ -626,7 +626,10 @@ async fn nothing_reaches_the_database_in_clear() {
         eprintln!("skipping: QN_TEST_DATABASE_URL not set");
         return;
     };
-    let repo = PgRepo::connect(&db).await.expect("connect to the database");
+    let repo = PgRepo::connect(&db)
+        .await
+        .expect("connect to the database")
+        .writing_without_claim_for_tests();
     repo.reset_for_tests().await.expect("reset the database");
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let server = listener.local_addr().unwrap();
