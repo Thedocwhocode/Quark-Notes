@@ -1878,15 +1878,17 @@ impl Workspace {
                 None => st.delete_meta(PENDING_REVOKES)?,
             }
             st.raise_meta_u32(&seen, newest)?;
+            // The note's row names the newest key we hold, in the same
+            // transaction, so a failure never leaves it naming a key that
+            // was just forgotten.
+            let newest_held = st.note_keys(note_id)?.last().map_or(0, |(v, _)| *v);
+            let mut row = st.note(note_id)?;
+            if row.key_version != newest_held {
+                row.key_version = newest_held;
+                st.put_note(&row)?;
+            }
             Ok(())
         })?;
-        // The note's row names the newest key we hold.
-        let newest_held = self.newest_key_version(note_id)?;
-        let mut row = self.store.note(note_id)?;
-        if row.key_version != newest_held {
-            row.key_version = newest_held;
-            self.store.put_note(&row)?;
-        }
         Ok(())
     }
 
