@@ -564,8 +564,16 @@ impl Workspace {
             ServerMsg::Subscribed { doc, writable, .. } => {
                 // The server sends a document's catch-up before saying it
                 // is followed, on the same connection, so every key epoch
-                // already in the log has been read by now.
-                s.caught_up.insert(doc);
+                // that was in the log when this device subscribed has been
+                // read by now. One committed during or after the
+                // subscription comes live, after this message: it races
+                // with this device's edits exactly as it does for an editor
+                // who was already online. A catch-up that stopped at an
+                // update under a key not here yet (parked, no longer a
+                // target) is not caught up.
+                if s.targets.contains_key(&doc) {
+                    s.caught_up.insert(doc);
+                }
                 self.mirror_role(s, doc, writable)?;
                 Ok(vec![])
             }
@@ -825,6 +833,7 @@ impl Workspace {
                         // the cursor, and come back when it arrives.
                         s.parked.insert(doc);
                         s.targets.remove(&doc);
+                        s.caught_up.remove(&doc);
                         break;
                     }
                     let opened = split_update(&item.data).ok().and_then(|(version, id, _)| {
@@ -1140,9 +1149,10 @@ impl Workspace {
                 "only the owner can fold this note's history".into(),
             ));
         }
-        if !s.caught_up.contains(&doc) {
+        if !s.targets.contains_key(&doc) || !s.caught_up.contains(&doc) {
             // Another device of ours may have changed the key; its epoch
-            // is in the log this session has not read yet.
+            // is in the log this session has not read yet (or the log
+            // stopped at an update under a key not here yet).
             return Err(CoreError::Invalid(
                 "this note is still syncing; fold its history in a moment".into(),
             ));

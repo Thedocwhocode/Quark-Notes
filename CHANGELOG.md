@@ -19,7 +19,7 @@ com os nomes dos arquivos e das funções. Cada correção tem um teste que falh
 
 #### Correções
 
-- Quando alguém era removido de uma nota compartilhada, um editor que estava sem rede podia, ao voltar, enviar as edições que fez offline ainda com a chave antiga, que a pessoa removida conhece. Agora o aparelho primeiro lê as trocas de chave que chegaram enquanto estava fora e só depois envia, já com a chave nova (achado 12 do modelo de ameaças).
+- Quando alguém era removido de uma nota compartilhada, um editor que estava sem rede podia, ao voltar, enviar as edições que fez offline ainda com a chave antiga, que a pessoa removida conhece. Agora o aparelho primeiro lê as trocas de chave que chegaram enquanto estava fora e só depois envia, já com a chave nova (achado 12 do modelo de ameaças). Ficam dois limites: um servidor desonesto ainda pode esconder a troca, e uma troca feita no exato instante em que o aparelho reconecta pode cruzar com uma edição dele, como já acontecia com quem estava online.
 - Várias cópias de chaves ficavam esquecidas na memória depois de usadas: a saída do Argon2id, a frase de recuperação já interpretada, a chave do banco local em texto e as chaves de notas, anexos e do aparelho no meio da conversão. Agora todas são apagadas logo após o uso.
 - Confirmamos com um teste que um aparelho novo, se o servidor lhe entregar um cabeçalho de antes de uma troca de senha, não herda a senha antiga: ao entrar, ele sempre lacra a chave com a senha nova (achado 13).
 - A revisão abriu um achado novo, de gravidade baixa: o SQLite, por baixo do banco cifrado, solta na memória cópias curtas que não apaga. Apagá-las deixaria o banco três vezes mais lento, então a decisão fica registrada em aberto (achado 14).
@@ -34,7 +34,7 @@ com os nomes dos arquivos e das funções. Cada correção tem um teste que falh
 
 ### Mudado
 
-- `crates/qn-core/src/sync.rs`: `SyncSession` marca em `caught_up` as notas cujo registro foi lido até o topo (`Subscribed`); edições e compactação de uma nota esperam por isso.
+- `crates/qn-core/src/sync.rs`: `SyncSession` marca em `caught_up` as notas cujo registro foi lido até o topo (`Subscribed`); edições e compactação de uma nota esperam por isso. Uma nota estacionada, à espera de uma chave que ainda não chegou, deixa de contar como lida até o topo, e compactá-la é recusado.
 - `crates/qn-crypto/tests/ataques.rs`: o teste do Argon2id confere a tabela inteira da OWASP e a segunda recomendação da RFC 9106.
 - `Cargo.toml`: `bip39` com o recurso `zeroize`.
 - `docs/MODELO-DE-AMEACAS.md` e `docs/PLANO-DE-MATURIDADE.md`: achados 12 e 13 fechados, achado 14 novo, entrega 3 em andamento.

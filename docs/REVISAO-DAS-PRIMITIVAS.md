@@ -62,17 +62,28 @@ dia: "mudou a fechadura da casa 12". Agora o aparelho só envia edições de uma
 que o servidor confirma que entregou todo o registro dela até o topo (`Subscribed`, que
 chega depois do atraso na mesma conexão). A época nova, se existir, foi lida antes, e as
 edições saem com a chave nova. A mesma espera vale para compactar o histórico
-(`caught_up` em `crates/qn-core/src/sync.rs`).
+(`caught_up` em `crates/qn-core/src/sync.rs`). Se a leitura parar numa edição feita com
+uma chave que o aparelho ainda não tem (a nota fica estacionada), a nota não conta como
+lida, e nem edições nem compactação saem.
 
 **O teste.** `an_editor_back_online_seals_offline_edits_with_the_key_after_a_removal`
 (`crates/qn-sync-client/tests/e2e.rs`) monta exatamente a cena acima com um servidor de
 verdade e confere, nos bytes guardados pelo servidor, que as edições de Caio saíram na
 versão 2 da chave e nenhuma na versão 1. Sem a correção, o teste falha.
 
-**O limite que fica.** Um servidor desonesto pode esconder a época de Caio e dizer que o
-registro acabou. Nesse caso as edições saem com a chave antiga, como antes. Fechar isso
-exige que Caio saiba, por outro caminho assinado, qual é a versão mais nova; entra junto
-com o achado 1, quando cada edição passar a ser assinada contra a lista de membros do dono.
+**Os limites que ficam.** São dois.
+
+1. *Servidor desonesto.* Ele pode esconder a época de Caio e dizer que o registro acabou.
+   Nesse caso as edições saem com a chave antiga, como antes. Fechar isso exige que Caio
+   saiba, por outro caminho assinado, qual é a versão mais nova; entra junto com o achado 1,
+   quando cada edição passar a ser assinada contra a lista de membros do dono.
+2. *Troca no mesmo instante.* A correção cobre a troca que já estava no registro quando
+   Caio reconectou. Se Ana remove Bia no exato momento em que Caio reconecta, a época chega
+   ao vivo, logo depois da confirmação, e pode cruzar com uma edição que Caio já enviou com
+   a chave antiga. É a mesma corrida que sempre existiu para um editor que está online e
+   digita no instante da remoção. Um servidor honesto poderia fechá-la recusando edições
+   cifradas com uma chave mais velha que a última época da nota, e o aparelho então
+   recifraria e reenviaria; é uma mudança de protocolo, ainda não feita.
 
 ### Achado 13: um aparelho novo e um cabeçalho antigo
 
