@@ -214,18 +214,31 @@ fn ours(name: &str) -> bool {
 }
 
 /// Wipes every file of ours in `dir`. A link is removed, never followed.
+///
+/// One file that cannot be wiped does not stop the rest, nor the vault from
+/// opening: it is removed without the zeros, and if even that fails it is
+/// left where it is. Whatever stays behind was sealed under the key of a
+/// session that is gone, so it is noise; the next opening tries again.
 fn limpar(dir: &Path) -> io::Result<()> {
+    limpar_com(dir, triturar)
+}
+
+fn limpar_com(dir: &Path, triturar: impl Fn(&Path) -> io::Result<()>) -> io::Result<()> {
     for entry in fs::read_dir(dir)? {
-        let entry = entry?;
+        let Ok(entry) = entry else { continue };
         if !ours(&entry.file_name().to_string_lossy()) {
             continue;
         }
         let path = entry.path();
-        let kind = fs::symlink_metadata(&path)?.file_type();
-        if kind.is_symlink() {
-            fs::remove_file(&path)?;
-        } else if kind.is_file() {
-            triturar(&path)?;
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        let kind = meta.file_type();
+        // A link goes without being followed; a file is wiped, or removed
+        // without the zeros when wiping fails.
+        let wiped = kind.is_file() && triturar(&path).is_ok();
+        if kind.is_symlink() || (kind.is_file() && !wiped) {
+            let _ = fs::remove_file(&path);
         }
     }
     Ok(())
@@ -276,4 +289,52 @@ fn private_dir(dir: &Path) -> io::Result<()> {
 #[cfg(not(unix))]
 fn private_dir(_dir: &Path) -> io::Result<()> {
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Kody on PR 53: a leftover file that cannot be wiped must not keep
+    /// the vault from opening, nor the other leftovers from going.
+    #[test]
+    fn a_leftover_that_cannot_be_wiped_is_removed_and_the_rest_still_go() {
+        let dir = tempfile::tempdir().unwrap();
+        let stuck = dir.path().join("0".repeat(32));
+        let other = dir.path().join(format!("{}.tmp", "f".repeat(32)));
+        fs::write(&stuck, b"old session").unwrap();
+        fs::write(&other, b"old session").unwrap();
+        limpar_com(dir.path(), |p| {
+            if p == stuck {
+                Err(io::Error::other("cannot write here"))
+            } else {
+                triturar(p)
+            }
+        })
+        .unwrap();
+        assert!(!stuck.exists(), "removed without the zeros");
+        assert!(!other.exists());
+    }
+
+    #[test]
+    fn a_leftover_that_cannot_even_be_removed_does_not_stop_the_rest() {
+        let dir = tempfile::tempdir().unwrap();
+        // A folder with one of our names: neither wiped nor removed as a
+        // file, and the sweep goes on past it.
+        let folder = dir.path().join("a".repeat(32));
+        fs::create_dir(&folder).unwrap();
+        let other = dir.path().join("b".repeat(32));
+        fs::write(&other, b"old session").unwrap();
+        limpar_com(dir.path(), |p| {
+            if p == other {
+                triturar(p)
+            } else {
+                Err(io::Error::other("cannot write here"))
+            }
+        })
+        .unwrap();
+        assert!(folder.exists());
+        assert!(!other.exists());
+        assert!(Disco::abrir(dir.path()).is_ok());
+    }
 }

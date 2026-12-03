@@ -44,6 +44,7 @@ com os nomes dos arquivos e das funções. Cada correção tem um teste que falh
 - `tauri.conf.json`: `"incognito": true` na janela principal; teste `the_window_keeps_no_browser_profile_on_disk`.
 - `save_export_with`: arquivo criado com modo `0600` e `sync_all`; teste `a_copy_saved_outside_the_vault_is_readable_by_this_user_only`. `Attachments.tsx` pede confirmação antes de salvar a cópia.
 - `write_header`: `sync_all` no arquivo temporário antes do `rename` e na pasta depois.
+- `qn-disco`: a limpeza ao abrir e ao sair segue adiante quando um arquivo deixado por uma queda não pode ser triturado (remove sem os zeros, ou deixa onde está); o que sobra estava selado sob a chave de uma sessão que já morreu. Assim um rascunho antigo nunca impede o cofre de abrir (achado do Kody no PR 53). Testes `a_leftover_that_cannot_be_wiped_is_removed_and_the_rest_still_go` e `a_leftover_that_cannot_even_be_removed_does_not_stop_the_rest`; propagar o erro derruba o primeiro.
 
 ## [v0.9.20] - 2026-12-03
 
