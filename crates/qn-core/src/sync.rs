@@ -3826,6 +3826,80 @@ mod stale_tests {
         assert_eq!(w.decided_members()[&key].role, Role::Reader);
     }
 
+    /// This device changed Bia's role twice (reader, then editor) and
+    /// removed her before the server confirmed the second change. Its
+    /// confirmation, arriving after the removal changed the key, still
+    /// records the change under the key it was decided under. Another
+    /// device of ours, which had read only her first share, shares her
+    /// again as a reader under the new key, numbered below the editor
+    /// change: once both lists meet, she is a reader, as on the server.
+    #[test]
+    fn a_role_confirmed_after_a_removal_keeps_the_key_it_was_decided_under() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = workspace(&d);
+        let other = tempfile::tempdir().unwrap();
+        let bia_id = workspace(&other).identity.public();
+        let code = share_code(&bia_id);
+        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
+        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        let bia = share_delivered(&mut w, &mut s, &note_id, doc, &bia_id);
+        manifest_caught_up(&mut w, &mut s);
+        let key = (note_id.clone(), bia.0);
+        let shared_seq = w.decided_members()[&key].seq;
+        let out = w
+            .set_member_role(&mut s, &note_id, &code, Role::Reader)
+            .unwrap();
+        w.sync_handle(
+            &mut s,
+            ServerMsg::Granted {
+                doc,
+                member: bia,
+                role: Role::Reader,
+                nonce: grant_nonce(&out),
+            },
+        )
+        .unwrap();
+        let out = w
+            .set_member_role(&mut s, &note_id, &code, Role::Editor)
+            .unwrap();
+        let editor_nonce = grant_nonce(&out);
+        w.unshare_note(&s, &note_id, &code).unwrap();
+        assert_eq!(w.newest_key_version(&note_id).unwrap(), 2);
+        w.sync_handle(
+            &mut s,
+            ServerMsg::Granted {
+                doc,
+                member: bia,
+                role: Role::Editor,
+                nonce: editor_nonce,
+            },
+        )
+        .unwrap();
+        let entry = w
+            .manifest
+            .members()
+            .into_iter()
+            .find(|m| m.note == note_id && m.account == bia.to_hex())
+            .unwrap();
+        let editor = entry
+            .roles
+            .iter()
+            .find(|(_, _, role, _)| role == "editor")
+            .unwrap();
+        assert_eq!(editor.0, 1, "decided under key 1: {entry:?}");
+        // The removal, and the other device's share under key 2.
+        w.record_member_removed(&note_id, &bia.0, 2).unwrap();
+        w.record_member_added_seq(&note_id, &code, 2, Some(shared_seq + 1), Role::Reader)
+            .unwrap();
+        let got = w.decided_members()[&key].clone();
+        assert!(
+            got.seq > shared_seq + 1,
+            "the editor change is numbered higher"
+        );
+        assert!(got.active());
+        assert_eq!((got.added, got.role), (Some(2), Role::Reader));
+    }
+
     /// A share whose envelope went again under a newer key is recorded
     /// under that key with the share's own `seq`: a role change made since
     /// keeps its role. One from an older version of the app, with no record

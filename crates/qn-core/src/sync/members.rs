@@ -126,8 +126,10 @@ pub(super) struct PendingRole {
     /// decision with a higher `seq`.
     #[serde(default)]
     pub entry: Option<(u64, String)>,
-    /// The key version the entry is decided under, fixed with it (see
-    /// [`Workspace::role_version`]).
+    /// The key version the change was decided under (see
+    /// [`Workspace::role_version`]), fixed when it is queued: a removal
+    /// made before the server confirms it changes the key, and the change
+    /// still belongs to the era before that removal.
     #[serde(default)]
     pub version: u32,
 }
@@ -748,7 +750,7 @@ impl Workspace {
             role,
             nonce: share_nonce()?,
             entry: None,
-            version: 0,
+            version: self.role_version(note_id, &member)?,
         };
         let msg = role_msg(&p);
         pending.push(p);
@@ -870,7 +872,6 @@ impl Workspace {
             .expect("kept above");
         if pending[i].entry.is_none() {
             let seq = self.next_seq(&pending[i].note_id, &pending[i].member)?;
-            pending[i].version = self.role_version(&pending[i].note_id, &pending[i].member)?;
             pending[i].entry = Some((seq, entry_id()?));
             self.put_pending_roles(&pending)?;
         }
@@ -1485,7 +1486,6 @@ mod tests {
         let mut pending = w.pending_roles().unwrap();
         let seq = w.next_seq(&note, &account).unwrap();
         pending[0].entry = Some((seq, entry_id().unwrap()));
-        pending[0].version = w.role_version(&note, &account).unwrap();
         w.put_pending_roles(&pending).unwrap();
         let (seq, id) = pending[0].entry.clone().unwrap();
         w.write_member_role(&note, &account, pending[0].version, seq, &id, Role::Reader)
