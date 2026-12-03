@@ -71,19 +71,62 @@ lida, e nem edições nem compactação saem.
 verdade e confere, nos bytes guardados pelo servidor, que as edições de Caio saíram na
 versão 2 da chave e nenhuma na versão 1. Sem a correção, o teste falha.
 
-**Os limites que ficam.** São dois.
+**A troca no mesmo instante, fechada no servidor.** A primeira correção cobria a troca
+que já estava no registro quando Caio reconectou. Sobrava a corrida de sempre: se Ana
+remove Bia no exato momento em que Caio digita, a época chega ao vivo e cruza com uma
+edição que já saiu com a chave antiga. Pense numa fechadura trocada enquanto o carteiro
+está a caminho: a carta ainda foi lacrada com o selo velho. A partir do protocolo 3, o
+servidor confere o selo na porta. Dentro da vez da nota (o mesmo trinco que ordena as
+gravações), ele compara a versão de chave que viaja em claro no começo de cada edição com
+a maior versão entre as épocas já guardadas. Se a edição é mais velha, ou curta demais
+para ter versão, ele a devolve com `ServerMsg::Stale` e não grava nada. O aparelho guarda
+a versão pedida (`awaiting_key`), segura as edições daquela nota até ter a chave e as
+reenvia com o mesmo id, agora seladas com ela; como o servidor descarta duplicatas por
+(aparelho, id), nada é gravado duas vezes. A compactação passa pela mesma porta. E quem
+remove um membro passa a enviar a época antes do `Revoke`, para não abrir janela entre os
+dois.
 
-1. *Servidor desonesto.* Ele pode esconder a época de Caio e dizer que o registro acabou.
-   Nesse caso as edições saem com a chave antiga, como antes. Fechar isso exige que Caio
-   saiba, por outro caminho assinado, qual é a versão mais nova; entra junto com o achado 1,
-   quando cada edição passar a ser assinada contra a lista de membros do dono.
-2. *Troca no mesmo instante.* A correção cobre a troca que já estava no registro quando
-   Caio reconectou. Se Ana remove Bia no exato momento em que Caio reconecta, a época chega
-   ao vivo, logo depois da confirmação, e pode cruzar com uma edição que Caio já enviou com
-   a chave antiga. É a mesma corrida que sempre existiu para um editor que está online e
-   digita no instante da remoção. Um servidor honesto poderia fechá-la recusando edições
-   cifradas com uma chave mais velha que a última época da nota, e o aparelho então
-   recifraria e reenviaria; é uma mudança de protocolo, ainda não feita.
+O servidor nunca lê conteúdo para isso: a versão da edição é o prefixo de 4 bytes e a da
+época é o campo `version` do JSON assinado, ambos já em claro. Uma época sem `version`
+legível é recusada com `BadRequest`. O número fica em cache no `DocHub` e é relido do
+registro depois de um reinício (`Repo::newest_key_version`).
+
+Os testes, todos contra servidor de verdade, em memória, Postgres 18 e pgrust:
+
+- `stale_edits_are_turned_back`: edição velha, curta e vazia voltam como `Stale`; a mesma
+  edição reselada entra; uma época antiga repetida não abaixa a versão; a compactação
+  velha volta e a nova entra.
+- `a_restarted_server_reads_the_newest_key_from_the_log`: o servidor reiniciado continua
+  recusando a chave velha.
+- `key_changes_under_load_never_let_an_old_key_in` (carga): 8 editores fazem 320 edições,
+  metade sempre uma versão atrás, enquanto o dono troca a chave 5 vezes a cada 10 ms. Os
+  editores são devolvidos, reenviam, e no fim nenhuma edição guardada tem versão menor que
+  a época anterior a ela, e cada edição aparece uma vez só.
+- `hostile_key_epochs_and_edits_are_refused` (ataque): um editor tenta anunciar uma troca
+  (`Forbidden`); o cliente do dono envia épocas malformadas, com 100 mil colchetes
+  aninhados, versão em texto, fracionária, negativa, acima de 32 bits, duplicada, ausente,
+  bytes aleatórios e vazia (todas `BadRequest`, nada gravado); o membro removido tenta
+  editar (`Forbidden`); um editor ainda membro tenta passar pela chave velha com versão
+  antiga, zero, três bytes e vazio (`Stale`) e depois mil vezes seguidas. No fim o
+  registro tem só a época e a edição honesta.
+- No aparelho, `an_edit_turned_back_as_stale_waits_for_the_new_key_and_goes_again_under_it`
+  falha se a espera pela chave for retirada.
+
+**Os limites que ficam.** São dois, e nenhum é novo.
+
+1. *Servidor desonesto.* Ele pode esconder a época de Caio e dizer que o registro acabou,
+   e pode simplesmente não fazer a conferência. Fechar isso exige que Caio saiba, por
+   outro caminho assinado, qual é a versão mais nova; entra junto com o achado 1, quando
+   cada edição passar a ser assinada contra a lista de membros do dono.
+2. *Editor hostil com versão inventada.* Um editor ainda membro pode enviar uma edição com
+   um prefixo de versão absurdo, maior que qualquer época. O servidor a aceita, e os
+   outros aparelhos estacionam a nota esperando uma chave que nunca virá. Isso já era
+   possível antes, com qualquer lixo no lugar da edição, e não expõe conteúdo: é uma
+   forma de atrapalhar. Recusar versões acima da última época no servidor não serve,
+   porque o segundo aparelho do próprio dono pode receber a chave nova pelo manifesto antes
+   de a época chegar ao registro, e ficaria preso num ciclo de recusas. O fecho certo é o
+   mesmo do item 1: edições assinadas, que permitem descartar a de quem não pode escrever
+   e apontar quem mandou.
 
 ### Achado 13: um aparelho novo e um cabeçalho antigo
 

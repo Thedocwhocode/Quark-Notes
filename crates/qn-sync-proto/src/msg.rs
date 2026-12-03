@@ -107,6 +107,28 @@ pub enum ItemKind {
     Base,
 }
 
+/// The key version a note's edit or base was sealed under: the first four
+/// bytes, big-endian, which stay in clear so devices (and the server) can
+/// tell keys apart without opening anything.
+pub fn sealed_key_version(data: &[u8]) -> Option<u32> {
+    let head: [u8; 4] = data.get(..4)?.try_into().ok()?;
+    Some(u32::from_be_bytes(head))
+}
+
+/// The version a key epoch announces. Epochs are signed JSON in clear (the
+/// keys inside are sealed to each member), so the server can read which
+/// key a note is on without learning the key. `None` for anything that is
+/// not an epoch.
+pub fn key_epoch_version(data: &[u8]) -> Option<u32> {
+    #[derive(Deserialize)]
+    struct Announced {
+        version: u32,
+    }
+    serde_json::from_slice::<Announced>(data)
+        .ok()
+        .map(|a| a.version)
+}
+
 impl ItemKind {
     pub fn code(self) -> i16 {
         match self {
@@ -255,6 +277,16 @@ pub enum ServerMsg {
         doc: Option<DocId>,
     },
     Pong,
+    /// The edit or base `update` was sealed under a key older than the
+    /// document's newest, `key_version`, and was not stored. The device
+    /// waits for that key (its epoch is in the log) and seals it again.
+    /// Without this, an edit sealed a moment before a key change arrived
+    /// would sit in the log under a key a removed member still holds.
+    Stale {
+        doc: DocId,
+        update: UpdateId,
+        key_version: u32,
+    },
 }
 
 fn yes() -> bool {
@@ -314,6 +346,27 @@ mod tests {
         })
         .unwrap();
         assert!(push.len() < 170, "{}", push.len());
+    }
+
+    #[test]
+    fn stale_roundtrips() {
+        let m = ServerMsg::Stale {
+            doc: Fixed([1; 16]),
+            update: Fixed([2; 16]),
+            key_version: 7,
+        };
+        assert_eq!(decode::<ServerMsg>(&encode(&m).unwrap()).unwrap(), m);
+    }
+
+    #[test]
+    fn key_versions_are_read_from_clear_text_only() {
+        assert_eq!(sealed_key_version(&[0, 0, 0, 2, 9, 9]), Some(2));
+        assert_eq!(sealed_key_version(&[0, 0, 2]), None);
+        let epoch = br#"{"note_id":"n","version":3,"owner":{},"envelopes":[]}"#;
+        assert_eq!(key_epoch_version(epoch), Some(3));
+        assert_eq!(key_epoch_version(b"\x00\x00\x00\x03sealed"), None);
+        assert_eq!(key_epoch_version(br#"{"version":-1}"#), None);
+        assert_eq!(key_epoch_version(br#"{"version":4294967296}"#), None);
     }
 
     #[test]

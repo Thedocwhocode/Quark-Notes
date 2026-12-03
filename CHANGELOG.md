@@ -19,7 +19,9 @@ com os nomes dos arquivos e das funções. Cada correção tem um teste que falh
 
 #### Correções
 
-- Quando alguém era removido de uma nota compartilhada, um editor que estava sem rede podia, ao voltar, enviar as edições que fez offline ainda com a chave antiga, que a pessoa removida conhece. Agora o aparelho primeiro lê as trocas de chave que chegaram enquanto estava fora e só depois envia, já com a chave nova (achado 12 do modelo de ameaças). Ficam dois limites: um servidor desonesto ainda pode esconder a troca, e uma troca feita no exato instante em que o aparelho reconecta pode cruzar com uma edição dele, como já acontecia com quem estava online.
+- Quando alguém era removido de uma nota compartilhada, um editor que estava sem rede podia, ao voltar, enviar as edições que fez offline ainda com a chave antiga, que a pessoa removida conhece. Agora o aparelho primeiro lê as trocas de chave que chegaram enquanto estava fora e só depois envia, já com a chave nova (achado 12 do modelo de ameaças). Fica um limite: um servidor desonesto ainda pode esconder a troca.
+- Fechamos também o caso que sobrava, o de quem estava online: uma troca de chave podia cruzar com uma edição que já estava a caminho, e essa edição ficava guardada com a chave antiga. Agora o servidor recusa qualquer edição selada com uma chave mais velha que a última troca da nota e avisa o aparelho, que espera a chave nova e envia a mesma edição de novo, já com ela. Quem remove um membro também passa a enviar a troca de chave antes da remoção, para não sobrar janela entre as duas. Testamos com servidor real, sob carga (8 editores e 320 edições enquanto a chave troca 5 vezes) e com ataques simulados: membro removido, editor que tenta anunciar uma troca, trocas malformadas e mil edições velhas seguidas. Nenhuma edição com chave velha entrou.
+- **Atenção ao atualizar:** o protocolo de sincronização passou para a versão 3. O servidor e o app precisam ser atualizados juntos; um app antigo não conversa com um servidor novo, e o contrário também.
 - Várias cópias de chaves ficavam esquecidas na memória depois de usadas: a saída do Argon2id, a frase de recuperação já interpretada, a chave do banco local em texto e as chaves de notas, anexos e do aparelho no meio da conversão. Agora todas são apagadas logo após o uso.
 - Confirmamos com um teste que um aparelho novo, se o servidor lhe entregar um cabeçalho de antes de uma troca de senha, não herda a senha antiga: ao entrar, ele sempre lacra a chave com a senha nova (achado 13).
 - A revisão abriu um achado novo, de gravidade baixa: o SQLite, por baixo do banco cifrado, solta na memória cópias curtas que não apaga. Apagá-las deixaria o banco três vezes mais lento, então a decisão fica registrada em aberto (achado 14).
@@ -31,10 +33,18 @@ com os nomes dos arquivos e das funções. Cada correção tem um teste que falh
 - `crates/qn-core/tests/workspace.rs`: `linking_from_an_old_header_keeps_none_of_its_password`.
 - `crates/qn-crypto/src/lib.rs`: `every_secret_wipes_itself_when_dropped` deixa de compilar se um tipo que guarda segredo (`Key32`, `RecoveryPhrase`, `bip39::Mnemonic`, as chaves de X25519 e Ed25519) parar de se apagar.
 - `MemRepo::logged_updates`: as atualizações guardadas, para o teste ler a versão de chave de cada uma.
+- `crates/qn-sync-proto/src/msg.rs`: `ServerMsg::Stale { doc, update, key_version }`, a resposta do servidor a uma edição selada com chave velha; `sealed_key_version` e `key_epoch_version` leem a versão só do que já viaja em claro (o prefixo de 4 bytes e o campo `version` da época).
+- `crates/qn-sync-server/src/repo.rs` e `pg.rs`: `Repo::newest_key_version`, a maior versão entre as épocas guardadas de uma nota; `DocHub` guarda esse número em cache e o servidor o relê depois de reiniciar.
+- `crates/qn-sync-server/tests/server.rs`: `stale_edits_are_turned_back`, `a_restarted_server_reads_the_newest_key_from_the_log`, `key_changes_under_load_never_let_an_old_key_in` (carga) e `hostile_key_epochs_and_edits_are_refused` (ataques), em memória, Postgres 18 e pgrust.
+- `crates/qn-core/src/sync.rs`: `an_edit_turned_back_as_stale_waits_for_the_new_key_and_goes_again_under_it`, que falha sem a espera pela chave nova, e `a_fold_turned_back_as_stale_is_reported`.
 
 ### Mudado
 
 - `crates/qn-core/src/sync.rs`: `SyncSession` marca em `caught_up` as notas cujo registro foi lido até o topo (`Subscribed`); edições e compactação de uma nota esperam por isso. Uma nota estacionada, à espera de uma chave que ainda não chegou, deixa de contar como lida até o topo, e compactá-la é recusado.
+- `crates/qn-sync-proto/src/lib.rs`: `PROTOCOL_VERSION` passa para 3.
+- `crates/qn-sync-server/src/conn.rs`: dentro da vez da nota, `Push` e `Compact` recusam com `Stale` dados e bases seladas com versão menor que a última época, ou curtas demais para ter versão; uma época sem `version` legível é recusada com `BadRequest`.
+- `crates/qn-core/src/sync.rs`: ao receber `Stale`, a sessão guarda em `awaiting_key` a versão pedida, segura as edições da nota até ter essa chave e as reenvia com o mesmo id, já seladas com ela.
+- `crates/qn-sync-client/src/lib.rs`: `unshare` envia a época antes do `Revoke`.
 - `crates/qn-crypto/tests/ataques.rs`: o teste do Argon2id confere a tabela inteira da OWASP e a segunda recomendação da RFC 9106.
 - `Cargo.toml`: `bip39` com o recurso `zeroize`.
 - `docs/MODELO-DE-AMEACAS.md` e `docs/PLANO-DE-MATURIDADE.md`: achados 12 e 13 fechados, achado 14 novo, entrega 3 em andamento.

@@ -9,7 +9,9 @@ use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
 use std::sync::{Arc, Mutex};
 
-use qn_sync_proto::{AccountId, DeviceInfo, DocId, Fixed, ItemKind, Role, UpdateId};
+use qn_sync_proto::{
+    AccountId, DeviceInfo, DocId, Fixed, ItemKind, Role, UpdateId, key_epoch_version,
+};
 
 #[derive(Debug, thiserror::Error)]
 pub enum RepoError {
@@ -144,6 +146,11 @@ pub trait Repo: Send + Sync + 'static {
         exclude: DeviceId,
         limit: u32,
     ) -> impl Future<Output = RepoResult<Vec<StoredItem>>> + Send;
+
+    /// The newest key version announced by a key epoch in the document's
+    /// log, or 0 if it has none. Epochs survive compaction, so the log
+    /// always holds the newest one.
+    fn newest_key_version(&self, doc: DocId) -> impl Future<Output = RepoResult<u32>> + Send;
 
     /// Appends `data` as a base item and deletes the edits up to `covers`,
     /// in one step. Returns the base's sequence number.
@@ -491,6 +498,19 @@ impl Repo for MemRepo {
                 .take(limit as usize)
                 .map(|(s, (_, _, data, kind))| (*s, data.clone(), *kind))
                 .collect())
+        })
+    }
+
+    async fn newest_key_version(&self, doc: DocId) -> RepoResult<u32> {
+        self.with(|m| {
+            Ok(m.docs
+                .get(&doc)
+                .into_iter()
+                .flat_map(|d| d.updates.values())
+                .filter(|(_, _, _, kind)| *kind == ItemKind::KeyEpoch)
+                .filter_map(|(_, _, data, _)| key_epoch_version(data))
+                .max()
+                .unwrap_or(0))
         })
     }
 

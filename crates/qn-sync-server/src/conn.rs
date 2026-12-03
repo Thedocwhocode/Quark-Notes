@@ -17,13 +17,14 @@ use qn_sync_proto::{
     AccountId, Auth, ClientMsg, DocId, ErrorCode, Fixed, Item, ItemKind, MAX_BASE, MAX_FRAME,
     MAX_SMALL_BLOB, MAX_UPDATE, PROTOCOL_VERSION, Role, ServerMsg, Sub, account_id,
     auth_transcript, decode, device_cert_bytes, device_revoke_bytes, doc_id, encode,
+    key_epoch_version, sealed_key_version,
 };
 use serde_bytes::ByteBuf;
 use tokio::sync::{broadcast, mpsc};
 use tokio::task::JoinHandle;
 
 use crate::Shared;
-use crate::hub::Live;
+use crate::hub::{DocHub, Live};
 use crate::limits::Scope;
 use crate::repo::{Access, DeviceId, Repo, RepoError};
 
@@ -428,11 +429,52 @@ impl<R: Repo> Conn<R> {
                         return Ok(());
                     }
                     let data = data.into_vec();
+                    // Key versions: an epoch must say which key it brings,
+                    // and an edit sealed under an older key than the newest
+                    // epoch is turned back, so nothing written after a
+                    // removal sits in the log under a key the removed
+                    // member still holds (the device seals it again).
+                    let announced = match kind {
+                        ItemKind::KeyEpoch => match key_epoch_version(&data) {
+                            Some(v) => Some(v),
+                            None => {
+                                drop(_turn);
+                                self.error(
+                                    ErrorCode::BadRequest,
+                                    "a key epoch must announce its version",
+                                    Some(doc),
+                                )
+                                .await;
+                                return Ok(());
+                            }
+                        },
+                        _ => {
+                            let newest = self.key_version(&hub, doc).await?;
+                            if is_stale(&data, newest) {
+                                drop(_turn);
+                                return self
+                                    .send(ServerMsg::Stale {
+                                        doc,
+                                        update,
+                                        key_version: newest,
+                                    })
+                                    .await;
+                            }
+                            None
+                        }
+                    };
                     let a = self
                         .shared
                         .repo
                         .append(doc, device, update, data.clone(), kind)
                         .await?;
+                    if let Some(v) = announced
+                        && !a.duplicate
+                    {
+                        let newest = self.key_version(&hub, doc).await?;
+                        *hub.key_version.lock().unwrap_or_else(|e| e.into_inner()) =
+                            Some(newest.max(v));
+                    }
                     if !a.duplicate {
                         let _ = hub.tx.send(Live::Update {
                             seq: a.seq,
@@ -593,6 +635,17 @@ impl<R: Repo> Conn<R> {
                 let seq = {
                     let _turn = hub.lock.lock().await;
                     let data = data.into_vec();
+                    let newest = self.key_version(&hub, doc).await?;
+                    if is_stale(&data, newest) {
+                        drop(_turn);
+                        return self
+                            .send(ServerMsg::Stale {
+                                doc,
+                                update,
+                                key_version: newest,
+                            })
+                            .await;
+                    }
                     let seq = match self
                         .shared
                         .repo
@@ -621,6 +674,18 @@ impl<R: Repo> Conn<R> {
                 unreachable!("handled before login check")
             }
         }
+    }
+
+    /// The newest key version of `doc`, read from the log the first time and
+    /// kept in its hub after that. Call while holding the document's turn.
+    async fn key_version(&self, hub: &DocHub, doc: DocId) -> Result<u32, Fatal> {
+        let cached = *hub.key_version.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(v) = cached {
+            return Ok(v);
+        }
+        let v = self.shared.repo.newest_key_version(doc).await?;
+        *hub.key_version.lock().unwrap_or_else(|e| e.into_inner()) = Some(v);
+        Ok(v)
     }
 
     /// True if `account` has what `need` asks on `doc`. Otherwise reports
@@ -806,6 +871,13 @@ impl<R: Repo> Conn<R> {
 /// Splits a page of items into messages that each fit in a frame. An item
 /// too large to share a message goes alone; every item the server takes
 /// (at most [`MAX_BASE`]) fits alone.
+/// True if an edit or base must be turned back: the document has a key
+/// epoch (`newest` above 0) and `data` was sealed under an older key, or
+/// does not say which.
+fn is_stale(data: &[u8], newest: u32) -> bool {
+    newest > 0 && sealed_key_version(data).is_none_or(|v| v < newest)
+}
+
 fn in_frames(page: Vec<(u64, Vec<u8>, ItemKind)>) -> Vec<Vec<Item>> {
     let mut out: Vec<Vec<Item>> = Vec::new();
     let mut current: Vec<Item> = Vec::new();

@@ -233,6 +233,20 @@ impl Client {
         self.recv().await
     }
 
+    /// Pushes a key epoch announcing `version`, shaped like the signed JSON
+    /// devices send (the server reads only the version).
+    async fn push_epoch(&mut self, doc: DocId, n: u8, version: u32) -> ServerMsg {
+        let epoch = format!(r#"{{"note_id":"n","version":{version},"envelopes":[]}}"#);
+        self.send(ClientMsg::Push {
+            doc,
+            update: Fixed([n; 16]),
+            data: ByteBuf::from(epoch.into_bytes()),
+            kind: ItemKind::KeyEpoch,
+        })
+        .await;
+        self.recv().await
+    }
+
     async fn expect_error(&mut self, code: ErrorCode) {
         match self.recv().await {
             ServerMsg::Error { code: c, .. } => assert_eq!(c, code),
@@ -766,10 +780,7 @@ async fn key_epochs_and_compaction(addr: SocketAddr) {
         ServerMsg::Error { code, .. } => assert_eq!(code, ErrorCode::BadRequest),
         other => panic!("expected a refusal, got {other:?}"),
     }
-    assert_eq!(
-        ack_seq(a.push_kind(doc, 4, ItemKind::KeyEpoch).await),
-        (4, false)
-    );
+    assert_eq!(ack_seq(a.push_epoch(doc, 4, 2).await), (4, false));
     a.push(doc, 5, b"edit under the new key").await;
 
     // Compaction cannot reach past the head, and only the owner compacts.
@@ -813,6 +824,364 @@ async fn key_epochs_and_compaction(addr: SocketAddr) {
         })
         .await;
     assert_eq!(items, vec![(4, ItemKind::KeyEpoch), (6, ItemKind::Base)]);
+}
+
+/// A sealed item under key `version`: the version in clear, then anything.
+fn sealed(version: u32, rest: &[u8]) -> Vec<u8> {
+    let mut v = version.to_be_bytes().to_vec();
+    v.extend_from_slice(rest);
+    v
+}
+
+async fn stale_edits_are_turned_back(addr: SocketAddr) {
+    let alice = User::new();
+    let bob = User::new();
+    let (doc, sub) = alice.doc("removal");
+    let mut a = Client::login(addr, &alice, &alice.device()).await;
+    let mut b = Client::login(addr, &bob, &bob.device()).await;
+    a.subscribe(sub.clone()).await;
+    a.send(ClientMsg::Grant {
+        doc,
+        member: bob.account(),
+        role: Role::Editor,
+    })
+    .await;
+    a.recv().await;
+    // The owner's other device, which follows nothing, so no live updates
+    // come between its requests and their answers.
+    let mut o = Client::login(addr, &alice, &alice.device()).await;
+
+    // Before any key change, edits under the first key go in.
+    assert_eq!(
+        ack_seq(b.push(doc, 1, &sealed(1, b"before")).await),
+        (1, false)
+    );
+
+    // An epoch that does not say which key it brings is refused.
+    match o.push_kind(doc, 2, ItemKind::KeyEpoch).await {
+        ServerMsg::Error { code, .. } => assert_eq!(code, ErrorCode::BadRequest),
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+    assert_eq!(ack_seq(o.push_epoch(doc, 3, 2).await), (2, false));
+
+    // Bob had not seen it: his edit under key 1 is turned back, not stored.
+    let stale = ServerMsg::Stale {
+        doc,
+        update: Fixed([4; 16]),
+        key_version: 2,
+    };
+    assert_eq!(
+        b.push(doc, 4, &sealed(1, b"after the removal")).await,
+        stale
+    );
+    // Something that does not say its key is turned back too.
+    assert_eq!(
+        b.push(doc, 5, &[0, 0]).await,
+        ServerMsg::Stale {
+            doc,
+            update: Fixed([5; 16]),
+            key_version: 2,
+        }
+    );
+    // Sealed again under key 2, the same edit goes in.
+    assert_eq!(
+        ack_seq(b.push(doc, 4, &sealed(2, b"after the removal")).await),
+        (3, false)
+    );
+    // A replayed older epoch does not move the key back.
+    assert_eq!(ack_seq(o.push_epoch(doc, 6, 1).await), (4, false));
+    assert_eq!(
+        b.push(doc, 7, &sealed(1, b"late")).await,
+        ServerMsg::Stale {
+            doc,
+            update: Fixed([7; 16]),
+            key_version: 2,
+        }
+    );
+
+    // A base sealed under the old key is turned back as well.
+    o.send(ClientMsg::Compact {
+        doc,
+        covers: 4,
+        update: Fixed([8; 16]),
+        data: ByteBuf::from(sealed(1, b"base")),
+    })
+    .await;
+    assert_eq!(
+        o.recv().await,
+        ServerMsg::Stale {
+            doc,
+            update: Fixed([8; 16]),
+            key_version: 2,
+        }
+    );
+    o.send(ClientMsg::Compact {
+        doc,
+        covers: 4,
+        update: Fixed([9; 16]),
+        data: ByteBuf::from(sealed(2, b"base")),
+    })
+    .await;
+    assert_eq!(o.recv().await, ServerMsg::Compacted { doc, seq: 5 });
+
+    // Nothing under key 1 after the epoch reached the log (Bob's device
+    // reads all of it; epochs are the JSON items).
+    let (items, head) = b
+        .subscribe(Sub {
+            doc,
+            salt: None,
+            since: 0,
+        })
+        .await;
+    assert_eq!(head, 5);
+    let after_epoch: Vec<u32> = items
+        .iter()
+        .filter(|(seq, d)| *seq > 2 && d.first() != Some(&b'{'))
+        .filter_map(|(_, d)| {
+            d.get(..4)
+                .map(|h| u32::from_be_bytes(h.try_into().unwrap()))
+        })
+        .collect();
+    assert!(!after_epoch.is_empty());
+    assert!(after_epoch.iter().all(|v| *v >= 2), "{after_epoch:?}");
+}
+
+/// Load: eight editors push 40 edits each while the owner changes the key
+/// five times. Editors lag behind on purpose (half their edits use the key
+/// before the one they last heard of) and seal again when turned back. In
+/// the end every edit is stored exactly once, and no edit in the log comes
+/// after an epoch newer than its own key.
+async fn key_changes_under_load_never_let_an_old_key_in(addr: SocketAddr) {
+    const EDITORS: u8 = 8;
+    const EDITS: u8 = 40;
+    const NEWEST: u32 = 6;
+    let alice = User::new();
+    let (doc, sub) = alice.doc("load");
+    let mut a = Client::login(addr, &alice, &alice.device()).await;
+    a.subscribe(sub).await;
+    let editors: Vec<User> = (0..EDITORS).map(|_| User::new()).collect();
+    let mut sessions = Vec::new();
+    for e in &editors {
+        sessions.push(Client::login(addr, e, &e.device()).await);
+        a.send(ClientMsg::Grant {
+            doc,
+            member: e.account(),
+            role: Role::Editor,
+        })
+        .await;
+        // The owner's own device follows the note, so live edits may come
+        // before the answer; skip to it.
+        loop {
+            if let ServerMsg::Granted { .. } = a.recv().await {
+                break;
+            }
+        }
+    }
+
+    let mut o = Client::login(addr, &alice, &alice.device()).await;
+    let mut tasks = Vec::new();
+    for (n, mut c) in sessions.into_iter().enumerate() {
+        tasks.push(tokio::spawn(async move {
+            let mut believed = 1u32;
+            let mut seed = 0x9e37_79b9u32 ^ (n as u32 + 1);
+            let mut turned_back = 0u32;
+            for i in 0..EDITS {
+                let mut id = [0u8; 16];
+                id[0] = n as u8;
+                id[1] = i;
+                id[2] = 0xed;
+                // Spread the edits over the time the key changes take.
+                tokio::time::sleep(Duration::from_millis(2)).await;
+                loop {
+                    seed ^= seed << 13;
+                    seed ^= seed >> 17;
+                    seed ^= seed << 5;
+                    let lag = seed & 1 == 1 && believed > 1;
+                    let v = if lag { believed - 1 } else { believed };
+                    c.send(ClientMsg::Push {
+                        doc,
+                        update: Fixed(id),
+                        data: ByteBuf::from(sealed(v, &[n as u8, i])),
+                        kind: ItemKind::Data,
+                    })
+                    .await;
+                    match c.recv().await {
+                        ServerMsg::Ack { .. } => break,
+                        ServerMsg::Stale { key_version, .. } => {
+                            turned_back += 1;
+                            assert!(key_version > v);
+                            believed = believed.max(key_version);
+                        }
+                        other => panic!("unexpected answer: {other:?}"),
+                    }
+                }
+            }
+            turned_back
+        }));
+    }
+    for v in 2..=NEWEST {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        assert!(matches!(
+            o.push_epoch(doc, 200 + v as u8, v).await,
+            ServerMsg::Ack { .. }
+        ));
+    }
+    let mut turned_back = 0;
+    for t in tasks {
+        turned_back += t.await.unwrap();
+    }
+    assert!(
+        turned_back > 0,
+        "the lagging editors were never turned back"
+    );
+
+    // A fresh device reads the whole log.
+    let mut f = Client::login(addr, &alice, &alice.device()).await;
+    let (items, _) = f
+        .subscribe(Sub {
+            doc,
+            salt: None,
+            since: 0,
+        })
+        .await;
+    let mut epoch = 1u32;
+    let mut edits = std::collections::HashSet::new();
+    for (seq, data) in &items {
+        if data.first() == Some(&b'{') {
+            epoch = epoch.max(qn_sync_proto::key_epoch_version(data).unwrap());
+            continue;
+        }
+        let v = qn_sync_proto::sealed_key_version(data).unwrap();
+        assert!(
+            v >= epoch,
+            "edit at {seq} under key {v} after epoch {epoch}"
+        );
+        assert!(edits.insert(data[4..].to_vec()), "edit stored twice");
+    }
+    assert_eq!(epoch, NEWEST);
+    assert_eq!(edits.len(), EDITORS as usize * EDITS as usize);
+}
+
+/// Penetration: what a removed member, a hostile editor or a hostile
+/// owner's client can try against key versions. Each attempt is refused
+/// and the server keeps serving.
+async fn hostile_key_epochs_and_edits_are_refused(addr: SocketAddr) {
+    let alice = User::new();
+    let bob = User::new();
+    let eve = User::new();
+    let (doc, sub) = alice.doc("hostile");
+    let mut b = Client::login(addr, &bob, &bob.device()).await;
+    let mut e = Client::login(addr, &eve, &eve.device()).await;
+    let mut a = Client::login(addr, &alice, &alice.device()).await;
+    a.subscribe(sub).await;
+    for member in [bob.account(), eve.account()] {
+        a.send(ClientMsg::Grant {
+            doc,
+            member,
+            role: Role::Editor,
+        })
+        .await;
+        a.recv().await;
+    }
+    let mut o = Client::login(addr, &alice, &alice.device()).await;
+
+    // An editor cannot announce a key change, even a well-formed one.
+    match e.push_epoch(doc, 1, 99).await {
+        ServerMsg::Error { code, .. } => assert_eq!(code, ErrorCode::Forbidden),
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+
+    // Malformed epochs from the owner's own client: refused, nothing stored.
+    let deep = "[".repeat(100_000);
+    let hostile: Vec<Vec<u8>> = vec![
+        deep.into_bytes(),
+        br#"{"version":"2"}"#.to_vec(),
+        br#"{"version":2.5}"#.to_vec(),
+        br#"{"version":-2}"#.to_vec(),
+        br#"{"version":99999999999999999999}"#.to_vec(),
+        br#"{"version":2,"version":3}"#.to_vec(),
+        br#"{"note_id":"n"}"#.to_vec(),
+        vec![0xff; 4096],
+        Vec::new(),
+    ];
+    for (i, data) in hostile.into_iter().enumerate() {
+        o.send(ClientMsg::Push {
+            doc,
+            update: Fixed([0x40 + i as u8; 16]),
+            data: ByteBuf::from(data),
+            kind: ItemKind::KeyEpoch,
+        })
+        .await;
+        o.expect_error(ErrorCode::BadRequest).await;
+        // Too many refusals end a connection; start a fresh one now and then.
+        if i % 3 == 2 {
+            o = Client::login(addr, &alice, &alice.device()).await;
+        }
+    }
+    let mut o = Client::login(addr, &alice, &alice.device()).await;
+    assert_eq!(ack_seq(o.push_epoch(doc, 2, 2).await), (1, false));
+
+    // Bob is removed. His old-key edits are refused for being removed; Eve,
+    // still an editor, cannot slip one in under the old key either, in any
+    // shape: short, empty, or with the version spelled one below.
+    a.send(ClientMsg::Revoke {
+        doc,
+        member: bob.account(),
+    })
+    .await;
+    loop {
+        if let ServerMsg::Revoked { .. } = a.recv().await {
+            break;
+        }
+    }
+    match b.push(doc, 3, &sealed(1, b"removed")).await {
+        ServerMsg::Error { code, .. } => assert_eq!(code, ErrorCode::Forbidden),
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+    for (n, data) in [
+        (4u8, sealed(1, b"old")),
+        (5, sealed(0, b"zero")),
+        (6, vec![0, 0, 0]),
+        (7, Vec::new()),
+    ] {
+        assert_eq!(
+            e.push(doc, n, &data).await,
+            ServerMsg::Stale {
+                doc,
+                update: Fixed([n; 16]),
+                key_version: 2,
+            }
+        );
+    }
+    // A thousand stale pushes in a row cost the server nothing lasting and
+    // store nothing.
+    for n in 0..1000u16 {
+        let mut id = [0x77u8; 16];
+        id[..2].copy_from_slice(&n.to_be_bytes());
+        e.send(ClientMsg::Push {
+            doc,
+            update: Fixed(id),
+            data: ByteBuf::from(sealed(1, b"flood")),
+            kind: ItemKind::Data,
+        })
+        .await;
+    }
+    for _ in 0..1000 {
+        assert!(matches!(e.recv().await, ServerMsg::Stale { .. }));
+    }
+    assert_eq!(
+        ack_seq(e.push(doc, 8, &sealed(2, b"honest")).await),
+        (2, false)
+    );
+    let (_, head) = Client::login(addr, &alice, &alice.device())
+        .await
+        .subscribe(Sub {
+            doc,
+            salt: None,
+            since: 0,
+        })
+        .await;
+    assert_eq!(head, 2, "only the epoch and the honest edit were stored");
 }
 
 async fn device_revocation(addr: SocketAddr) {
@@ -941,8 +1310,51 @@ mod mem {
         reader_role,
         reader_push_is_refused,
         key_epochs_and_compaction,
+        stale_edits_are_turned_back,
+        key_changes_under_load_never_let_an_old_key_in,
+        hostile_key_epochs_and_edits_are_refused,
         device_revocation,
         header_generations,
+    );
+}
+
+/// The newest key is read back from the log, not only remembered by the
+/// process that saw the epoch: a server started later on the same storage
+/// turns back the same stale edit.
+#[tokio::test]
+async fn a_restarted_server_reads_the_newest_key_from_the_log() {
+    let repo = MemRepo::new();
+    let alice = User::new();
+    let bob = User::new();
+    let (doc, sub) = alice.doc("restart");
+    {
+        let addr = serve(repo.clone()).await;
+        let mut a = Client::login(addr, &alice, &alice.device()).await;
+        // Bob's account exists once he has logged in.
+        Client::login(addr, &bob, &bob.device()).await;
+        a.subscribe(sub).await;
+        a.send(ClientMsg::Grant {
+            doc,
+            member: bob.account(),
+            role: Role::Editor,
+        })
+        .await;
+        a.recv().await;
+        assert_eq!(ack_seq(a.push_epoch(doc, 1, 2).await), (1, false));
+    }
+    let addr = serve(repo).await;
+    let mut b = Client::login(addr, &bob, &bob.device()).await;
+    assert_eq!(
+        b.push(doc, 2, &sealed(1, b"stale")).await,
+        ServerMsg::Stale {
+            doc,
+            update: Fixed([2; 16]),
+            key_version: 2,
+        }
+    );
+    assert_eq!(
+        ack_seq(b.push(doc, 2, &sealed(2, b"fresh")).await),
+        (2, false)
     );
 }
 
@@ -983,6 +1395,9 @@ async fn database() {
     on_db(&url, reader_role).await;
     on_db(&url, reader_push_is_refused).await;
     on_db(&url, key_epochs_and_compaction).await;
+    on_db(&url, stale_edits_are_turned_back).await;
+    on_db(&url, key_changes_under_load_never_let_an_old_key_in).await;
+    on_db(&url, hostile_key_epochs_and_edits_are_refused).await;
     on_db(&url, device_revocation).await;
     on_db(&url, header_generations).await;
 }

@@ -226,6 +226,10 @@ pub struct SyncSession {
     /// travels in the note's own log, so an edit sealed before reading the
     /// log could use a key that a removed member still holds.
     caught_up: HashSet<DocId>,
+    /// Notes whose edit the server turned back as sealed under an older key
+    /// than the note's newest, with that version. Their edits wait until
+    /// this device holds that key (its epoch is in the log, on its way).
+    awaiting_key: HashMap<DocId, u32>,
     /// Whether the files whose pieces were all here when the session began
     /// have been looked at (a step that stopped before keeping them, or a
     /// note that came since).
@@ -267,6 +271,7 @@ impl SyncSession {
             pieces: HashMap::new(),
             parked: HashSet::new(),
             caught_up: HashSet::new(),
+            awaiting_key: HashMap::new(),
             inbox_checked: false,
             changes: SyncChanges::default(),
         }
@@ -527,6 +532,11 @@ impl Workspace {
                     return Ok(vec![]);
                 };
                 self.receive(s, doc, &target, items)?;
+                if s.awaiting_key.contains_key(&doc) && s.is_ready() {
+                    // The key change an edit was turned back for may have
+                    // just come: seal it again under the new key.
+                    return self.sync_poll(s);
+                }
                 if target == Target::Manifest && s.is_ready() {
                     // The manifest may have brought notes to follow.
                     return self.sync_poll(s);
@@ -590,6 +600,24 @@ impl Workspace {
             ServerMsg::Error { code, message, .. } => {
                 s.changes.errors.push(error_text(code, &message));
                 Ok(vec![])
+            }
+            ServerMsg::Stale {
+                doc,
+                update,
+                key_version,
+            } => {
+                // Nothing was stored. The edit stays local and goes again,
+                // sealed under the newer key, once that key is here.
+                let wanted = s.awaiting_key.entry(doc).or_insert(0);
+                *wanted = (*wanted).max(key_version);
+                if !s.in_flight.remove(&update.0) {
+                    // Not an edit of ours on its way: a fold of the history.
+                    s.changes.errors.push(
+                        "the note's key changed while its history was being folded; fold it again in a moment"
+                            .into(),
+                    );
+                }
+                self.sync_poll(s)
             }
             ServerMsg::Granted { .. }
             | ServerMsg::Revoked { .. }
@@ -714,6 +742,14 @@ impl Workspace {
                     // read yet (a key epoch may be waiting there): keep it
                     // local for now.
                     continue;
+                }
+                if let Some(&wanted) = s.awaiting_key.get(&doc) {
+                    if self.newest_key_version(&note_id)? < wanted {
+                        // The server turned an edit back for a newer key
+                        // that has not reached us yet.
+                        continue;
+                    }
+                    s.awaiting_key.remove(&doc);
                 }
                 let id = match u.update_id {
                     Some(id) => id,
@@ -1546,5 +1582,127 @@ mod url_tests {
         ] {
             assert!(check_server_url(bad).is_err(), "{bad}");
         }
+    }
+}
+
+#[cfg(test)]
+mod stale_tests {
+    use super::*;
+    use crate::{KdfParams, NoteKind};
+
+    const PASSWORD: &str = "senha-de-teste-longa";
+
+    fn edits(out: &[ClientMsg], doc: DocId) -> Vec<([u8; 16], u32)> {
+        out.iter()
+            .filter_map(|m| match m {
+                ClientMsg::Push {
+                    doc: d,
+                    update,
+                    data,
+                    kind: ItemKind::Data,
+                } if *d == doc => Some((update.0, split_update(data).unwrap().0)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// A note followed and caught up, with one edit sent under key 1.
+    fn one_edit_on_its_way(w: &mut Workspace) -> (SyncSession, String, DocId, [u8; 16]) {
+        let note = w.create_note(None, NoteKind::Doc).unwrap();
+        w.set_note_text(&note.id, "antes da troca").unwrap();
+        let (doc, _) = w.note_doc(&note.id).unwrap();
+        let mut s = SyncSession::ready_for_tests();
+        w.sync_poll(&mut s).unwrap();
+        w.sync_handle(
+            &mut s,
+            ServerMsg::Subscribed {
+                doc,
+                head: 0,
+                writable: true,
+            },
+        )
+        .unwrap();
+        let sent = edits(&w.sync_poll(&mut s).unwrap(), doc);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].1, 1);
+        (s, note.id, doc, sent[0].0)
+    }
+
+    #[test]
+    fn an_edit_turned_back_as_stale_waits_for_the_new_key_and_goes_again_under_it() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = Workspace::create(d.path(), PASSWORD, KdfParams::insecure_fast())
+            .unwrap()
+            .0;
+        let (mut s, note_id, doc, update) = one_edit_on_its_way(&mut w);
+
+        // The server had a newer key for the note: nothing was stored.
+        let out = w
+            .sync_handle(
+                &mut s,
+                ServerMsg::Stale {
+                    doc,
+                    update: Fixed(update),
+                    key_version: 2,
+                },
+            )
+            .unwrap();
+        // Not sent again under key 1, now or on the next poll.
+        assert!(edits(&out, doc).is_empty());
+        assert!(edits(&w.sync_poll(&mut s).unwrap(), doc).is_empty());
+        assert!(s.awaiting_key.contains_key(&doc));
+
+        // The new key arrives (here: this account rotates it; another
+        // device's epoch lands the same way, through the note's log).
+        w.remove_and_rotate(&note_id, &[9; 16]).unwrap();
+        assert_eq!(w.newest_key_version(&note_id).unwrap(), 2);
+        let out = w.sync_poll(&mut s).unwrap();
+        let epoch = out
+            .iter()
+            .find_map(|m| match m {
+                ClientMsg::Push {
+                    update,
+                    kind: ItemKind::KeyEpoch,
+                    ..
+                } => Some(update.0),
+                _ => None,
+            })
+            .expect("the epoch goes first");
+        assert!(edits(&out, doc).is_empty(), "edits wait behind the epoch");
+        let out = w
+            .sync_handle(
+                &mut s,
+                ServerMsg::Ack {
+                    doc,
+                    update: Fixed(epoch),
+                    seq: 1,
+                    duplicate: false,
+                },
+            )
+            .unwrap();
+        // The same edit, sealed again under key 2.
+        assert_eq!(edits(&out, doc), vec![(update, 2)]);
+        assert!(!s.awaiting_key.contains_key(&doc));
+    }
+
+    #[test]
+    fn a_fold_turned_back_as_stale_is_reported() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = Workspace::create(d.path(), PASSWORD, KdfParams::insecure_fast())
+            .unwrap()
+            .0;
+        let (mut s, _, doc, _) = one_edit_on_its_way(&mut w);
+        w.sync_handle(
+            &mut s,
+            ServerMsg::Stale {
+                doc,
+                update: Fixed([7; 16]),
+                key_version: 2,
+            },
+        )
+        .unwrap();
+        let errors = s.take_changes().errors;
+        assert_eq!(errors.len(), 1);
+        assert!(errors[0].contains("fold it again"), "{errors:?}");
     }
 }

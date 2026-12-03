@@ -612,6 +612,22 @@ impl Repo for PgRepo {
             .collect())
     }
 
+    async fn newest_key_version(&self, doc: DocId) -> RepoResult<u32> {
+        let c = self.pool.get().await.map_err(db)?;
+        let rows = c
+            .query(
+                "SELECT data FROM qn_updates WHERE doc = $1 AND kind = $2",
+                &[&doc.0.as_slice(), &ItemKind::KeyEpoch.code()],
+            )
+            .await
+            .map_err(db)?;
+        Ok(rows
+            .iter()
+            .filter_map(|r| qn_sync_proto::key_epoch_version(r.get::<_, &[u8]>(0)))
+            .max()
+            .unwrap_or(0))
+    }
+
     async fn compact(
         &self,
         doc: DocId,
