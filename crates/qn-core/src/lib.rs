@@ -10,6 +10,7 @@ mod attachment;
 mod cloud;
 mod cover;
 mod doc;
+mod edits;
 mod error;
 pub mod folder_style;
 mod grobid;

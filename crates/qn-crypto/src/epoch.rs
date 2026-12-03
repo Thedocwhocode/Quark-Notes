@@ -14,8 +14,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    CryptoError, Identity, NoteKey, PublicIdentity, ShareEnvelope, aad, open, open_share, seal,
-    seal_share,
+    CryptoError, EditorPass, Identity, NoteKey, PASS_LEN, PublicIdentity, ShareEnvelope, aad, open,
+    open_share, seal, seal_share,
 };
 
 /// Context bytes signed inside the envelopes of an epoch.
@@ -32,6 +32,22 @@ pub struct KeyEpoch {
     pub prev: Vec<u8>,
     #[serde(with = "crate::b64")]
     pub signature: Vec<u8>,
+    /// Set on epochs made since signed edits: from this key on, the note
+    /// takes only signed edits. Covered by the signature, so a server
+    /// cannot take it off to let unsigned bytes back in.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub signed: bool,
+    /// The editors' passes for this key (see [`EditorPass`]), sealed under
+    /// it so the server does not learn who may edit.
+    #[serde(default, skip_serializing_if = "Vec::is_empty", with = "crate::b64")]
+    pub passes: Vec<u8>,
+}
+
+fn passes_aad(note_id: &str, version: u32) -> Vec<u8> {
+    aad(
+        "note/editor-passes",
+        &[note_id.as_bytes(), &version.to_be_bytes()],
+    )
 }
 
 fn prev_aad(note_id: &str, new_v: u32, old_v: u32) -> Vec<u8> {
@@ -49,12 +65,40 @@ impl KeyEpoch {
     /// Builds the epoch for `new` (the version after `old`), with one
     /// envelope per recipient. Include the owner among the recipients so the
     /// owner's other devices learn the key from the log too.
+    ///
+    /// This is the epoch from before signed edits, which leaves the note
+    /// open to unsigned updates; new key changes use
+    /// [`KeyEpoch::create_signed`].
     pub fn create(
         owner: &Identity,
         note_id: &str,
         old: &NoteKey,
         new: &NoteKey,
         recipients: &[PublicIdentity],
+    ) -> Result<Self, CryptoError> {
+        Self::build(owner, note_id, old, new, recipients, None)
+    }
+
+    /// The same, for a note that takes only signed edits from `new` on,
+    /// with a pass for each of `editors` (the owner needs none).
+    pub fn create_signed(
+        owner: &Identity,
+        note_id: &str,
+        old: &NoteKey,
+        new: &NoteKey,
+        recipients: &[PublicIdentity],
+        editors: &[PublicIdentity],
+    ) -> Result<Self, CryptoError> {
+        Self::build(owner, note_id, old, new, recipients, Some(editors))
+    }
+
+    fn build(
+        owner: &Identity,
+        note_id: &str,
+        old: &NoteKey,
+        new: &NoteKey,
+        recipients: &[PublicIdentity],
+        editors: Option<&[PublicIdentity]>,
     ) -> Result<Self, CryptoError> {
         if old.version.checked_add(1) != Some(new.version) {
             return Err(CryptoError::Format(
@@ -77,7 +121,21 @@ impl KeyEpoch {
             envelopes,
             prev,
             signature: Vec::new(),
+            signed: editors.is_some(),
+            passes: Vec::new(),
         };
+        if let Some(editors) = editors.filter(|e| !e.is_empty()) {
+            let mut plain =
+                zeroize::Zeroizing::new(Vec::with_capacity(editors.len() * (64 + PASS_LEN)));
+            for e in editors {
+                plain.extend_from_slice(&e.x25519);
+                plain.extend_from_slice(&e.ed25519);
+                plain.extend_from_slice(
+                    &EditorPass::issue(owner, note_id, new.version, e).to_bytes(),
+                );
+            }
+            epoch.passes = seal(&new.key, &passes_aad(note_id, new.version), &plain)?;
+        }
         epoch.signature = owner.sign(&epoch.signed_bytes()).to_vec();
         Ok(epoch)
     }
@@ -94,6 +152,12 @@ impl KeyEpoch {
         for e in &self.envelopes {
             fields.push(&e.recipient_x25519);
             fields.push(&e.signature);
+        }
+        // Epochs from before signed edits keep the bytes they were signed
+        // over; a signed one adds a marker and its passes.
+        if self.signed {
+            fields.push(b"signed-edits");
+            fields.push(&self.passes);
         }
         aad("key-epoch", &fields)
     }
@@ -124,6 +188,47 @@ impl KeyEpoch {
             Some(e) => open_share(me, e, &self.owner).map(Some),
             None => Ok(None),
         }
+    }
+
+    /// The editors' passes this epoch carries, opened with its key. Each is
+    /// checked: signed by this epoch's owner for this note and version. An
+    /// epoch from before signed edits carries none. Call
+    /// [`KeyEpoch::verify`] first.
+    pub fn editor_passes(
+        &self,
+        new: &NoteKey,
+    ) -> Result<Vec<(PublicIdentity, EditorPass)>, CryptoError> {
+        if new.version != self.version {
+            return Err(CryptoError::Format("wrong key for this epoch"));
+        }
+        if self.passes.is_empty() {
+            return Ok(Vec::new());
+        }
+        let plain = zeroize::Zeroizing::new(open(
+            &new.key,
+            &passes_aad(&self.note_id, self.version),
+            &self.passes,
+        )?);
+        if plain.len() % (64 + PASS_LEN) != 0 {
+            return Err(CryptoError::Format("editor passes have the wrong length"));
+        }
+        let (chunks, rest) = plain.as_chunks::<{ 64 + PASS_LEN }>();
+        debug_assert!(rest.is_empty(), "length checked above");
+        chunks
+            .iter()
+            .map(|c| {
+                let editor = PublicIdentity {
+                    x25519: c[..32].try_into().expect("32 bytes"),
+                    ed25519: c[32..64].try_into().expect("32 bytes"),
+                };
+                let pass = EditorPass::from_bytes(&c[64..])?;
+                if pass.owner != self.owner {
+                    return Err(CryptoError::Signature);
+                }
+                pass.verify(&self.note_id, self.version, &editor)?;
+                Ok((editor, pass))
+            })
+            .collect()
     }
 
     /// The key before this epoch's, recovered with this epoch's key.
@@ -164,6 +269,53 @@ mod tests {
         assert_eq!(epoch.key_for(&owner).unwrap(), Some(new.clone()));
         assert_eq!(epoch.key_for(&leaves).unwrap(), None);
         assert_eq!(epoch.previous(&new).unwrap(), old);
+    }
+
+    #[test]
+    fn a_signed_epoch_carries_passes_only_for_its_editors() {
+        let (owner, bia, dan) = (person(), person(), person());
+        let old = NoteKey::generate().unwrap();
+        let new = old.rotate().unwrap();
+        let to = [owner.public(), bia.public(), dan.public()];
+        let epoch =
+            KeyEpoch::create_signed(&owner, "n1", &old, &new, &to, &[bia.public()]).unwrap();
+        epoch.verify(&owner.public()).unwrap();
+        assert!(epoch.signed);
+        let passes = epoch.editor_passes(&new).unwrap();
+        assert_eq!(passes.len(), 1);
+        assert_eq!(passes[0].0, bia.public());
+        assert!(passes[0].1.verify("n1", new.version, &bia.public()).is_ok());
+        // Through JSON, as it travels.
+        let back: KeyEpoch = serde_json::from_slice(&serde_json::to_vec(&epoch).unwrap()).unwrap();
+        back.verify(&owner.public()).unwrap();
+        assert_eq!(back.editor_passes(&new).unwrap(), passes);
+        // The old key does not open them.
+        assert!(epoch.editor_passes(&old).is_err());
+
+        // Taking the mark off, or the passes, or swapping them for others,
+        // breaks the owner's signature.
+        let mut unmarked = epoch.clone();
+        unmarked.signed = false;
+        assert!(unmarked.verify(&owner.public()).is_err());
+        let mut emptied = epoch.clone();
+        emptied.passes.clear();
+        assert!(emptied.verify(&owner.public()).is_err());
+        let other =
+            KeyEpoch::create_signed(&owner, "n1", &old, &new, &to, &[dan.public()]).unwrap();
+        let mut swapped = epoch.clone();
+        swapped.passes = other.passes.clone();
+        assert!(swapped.verify(&owner.public()).is_err());
+
+        // No editors: still marked, with no passes.
+        let alone = KeyEpoch::create_signed(&owner, "n1", &old, &new, &to, &[]).unwrap();
+        alone.verify(&owner.public()).unwrap();
+        assert!(alone.signed && alone.editor_passes(&new).unwrap().is_empty());
+        // An epoch from before signed edits: unmarked, no passes, and its
+        // JSON has neither field, as older apps wrote it.
+        let legacy = KeyEpoch::create(&owner, "n1", &old, &new, &to).unwrap();
+        assert!(!legacy.signed && legacy.editor_passes(&new).unwrap().is_empty());
+        let json = String::from_utf8(serde_json::to_vec(&legacy).unwrap()).unwrap();
+        assert!(!json.contains("signed") && !json.contains("passes"));
     }
 
     #[test]

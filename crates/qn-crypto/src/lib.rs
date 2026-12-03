@@ -24,6 +24,7 @@ mod keys;
 mod members;
 mod note;
 mod share;
+mod signed;
 mod sync;
 mod vault;
 
@@ -38,6 +39,7 @@ pub use keys::{Key32, MasterKey, random_bytes};
 pub use members::MemberEvent;
 pub use note::{ContentKind, NoteKey, WrappedNoteKey};
 pub use share::{ShareEnvelope, open_share, seal_share};
+pub use signed::{EditorPass, PASS_LEN, SIGNED_MAGIC, Signed, open_signed, sign_edit};
 pub use sync::{DeviceKey, ManifestKey, split_update};
 pub use vault::{KdfParams, LinkSecret, RecoveryPhrase, Vault, VaultHeader};
 
