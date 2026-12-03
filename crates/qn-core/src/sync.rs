@@ -20,7 +20,8 @@ use qn_crypto::{
 };
 use qn_sync_proto::{
     AccountId, Auth, ClientMsg, DeviceInfo, DocId, ErrorCode, Fixed, Item, ItemKind, MANIFEST_SALT,
-    PROTOCOL_VERSION, Role, ServerMsg, Sub, account_id, asset_salt, doc_id, doc_salt,
+    MAX_SMALL_BLOB, PROTOCOL_VERSION, Role, ServerMsg, Sub, account_id, asset_salt, doc_id,
+    doc_salt,
 };
 use serde::{Deserialize, Serialize};
 use serde_bytes::ByteBuf;
@@ -339,6 +340,9 @@ struct OlderKey {
 /// The most older keys an invite may carry. A note changes key once per
 /// removal; an invite past this is refused rather than read.
 const MAX_OLDER_KEYS: usize = 4096;
+
+/// What `,"older":[]` adds to the payload: the field and its brackets.
+const OLDER_FIELD: usize = r#","older":[]"#.len();
 
 #[derive(Serialize, Deserialize)]
 struct ShareMeta {
@@ -1429,6 +1433,13 @@ impl Workspace {
         if std::mem::take(&mut self.unpark_wanted) {
             s.unpark();
         }
+        // Notes whose older keys just came in: followed again from the
+        // start of their log (the cursor is already back in the vault).
+        for doc in std::mem::take(&mut self.reread_wanted) {
+            s.targets.remove(&doc);
+            s.parked.remove(&doc);
+            s.caught_up.remove(&doc);
+        }
         // Removals whose key change is queued, not yet in the manifest. A
         // failed write does not hold up the rest of the poll (edits, grants,
         // key changes); the next poll writes them. Only the key repairs
@@ -2262,22 +2273,45 @@ impl Workspace {
             kind: row.kind.as_str().into(),
             title: row.title,
         })?;
-        let mut older = Vec::new();
-        for (version, raw) in self.store.note_keys(note_id)? {
+        let mut payload = SharePayload {
+            envelope,
+            meta: key.encrypt(note_id, ContentKind::Meta, &meta)?,
+            older: Vec::new(),
+        };
+        // The older keys go newest first, as many as fit under the
+        // server's limit for an envelope: past it the server turns the
+        // envelope back after the grant, and the person would be in without
+        // a key. A note that changed key a few hundred times hands over its
+        // most recent history and leaves out the oldest.
+        let mut size = serde_json::to_vec(&payload)?.len();
+        let mut held = self.store.note_keys(note_id)?;
+        held.reverse();
+        for (version, raw) in held {
             if version >= key.version {
                 continue;
             }
             let wrapped: WrappedNoteKey = serde_json::from_slice(&raw)?;
-            older.push(OlderKey {
+            let entry = OlderKey {
                 version,
                 sealed: key.seal_older(note_id, &wrapped.unwrap(&self.mk)?)?,
-            });
+            };
+            // The entry and the comma before it (or the field's name and
+            // brackets, for the first).
+            let grows = serde_json::to_vec(&entry)?.len()
+                + if payload.older.is_empty() {
+                    OLDER_FIELD
+                } else {
+                    1
+                };
+            if size + grows > MAX_SMALL_BLOB {
+                break;
+            }
+            size += grows;
+            payload.older.push(entry);
         }
-        Ok(serde_json::to_vec(&SharePayload {
-            envelope,
-            meta: key.encrypt(note_id, ContentKind::Meta, &meta)?,
-            older,
-        })?)
+        let bytes = serde_json::to_vec(&payload)?;
+        debug_assert!(bytes.len() == size || payload.older.is_empty());
+        Ok(bytes)
     }
 
     /// The older keys an invite carries, opened under the key it hands
@@ -3205,8 +3239,21 @@ impl Workspace {
             .into_iter()
             .map(|(v, _)| v)
             .collect();
+        let mut filled = false;
         for k in older.iter().filter(|k| !held.contains(&k.version)) {
             self.store_note_key(&note_id, k)?;
+            filled = true;
+        }
+        if filled {
+            // Edits under those keys may already have gone by: an invite
+            // from an older app brought only the newest key, and the log was
+            // read past what did not open. The note's log is read again
+            // from the start (edits already here are taken once). The cursor
+            // goes back in the vault first, so a session that ends before
+            // the next poll still starts over.
+            let (doc, _) = self.note_doc(&note_id)?;
+            self.store.reset_cursor(&doc.0)?;
+            self.reread_wanted.insert(doc);
         }
         if !following {
             self.store
@@ -5506,8 +5553,8 @@ mod stale_tests {
         };
         let relabelled = {
             let mut v = good.clone();
-            v["older"][0]["version"] = 2.into();
-            v["older"][1]["version"] = 1.into();
+            v["older"][0]["version"] = good["older"][1]["version"].clone();
+            v["older"][1]["version"] = good["older"][0]["version"].clone();
             v
         };
         let at_the_top = {
@@ -5600,6 +5647,123 @@ mod stale_tests {
         carla.accept_share(1).unwrap();
         assert_eq!(carla.newest_key_version(&note.id).unwrap(), 2);
         assert_eq!(carla.store.note_keys(&note.id).unwrap().len(), 1);
+    }
+
+    /// A note that changed key many times still fits its invite under the
+    /// server's limit for an envelope: the most recent older keys go, the
+    /// oldest stay out, and the person reads the recent history.
+    #[test]
+    fn an_invite_with_a_long_key_history_fits_the_envelope_limit() {
+        let d = tempfile::tempdir().unwrap();
+        let mut owner = workspace(&d);
+        let other = tempfile::tempdir().unwrap();
+        let mut carla = workspace(&other);
+        let note = owner.create_note(None, NoteKind::Doc).unwrap();
+        for _ in 0..600 {
+            let next = owner.note_key(&note.id).unwrap().rotate().unwrap();
+            owner.store_note_key(&note.id, &next).unwrap();
+        }
+        let key = owner.note_key(&note.id).unwrap();
+        assert_eq!(key.version, 601);
+        let payload = owner
+            .share_payload(&note.id, &carla.identity.public(), Role::Editor, &key)
+            .unwrap();
+        assert!(payload.len() <= MAX_SMALL_BLOB, "{}", payload.len());
+        let p: SharePayload = serde_json::from_slice(&payload).unwrap();
+        let carried: Vec<u32> = p.older.iter().map(|o| o.version).collect();
+        assert!(
+            carried.len() > 100 && carried.len() < 600,
+            "{}",
+            carried.len()
+        );
+        let expected: Vec<u32> = (601 - carried.len() as u32..601).rev().collect();
+        assert_eq!(carried, expected, "the newest older keys, newest first");
+        carla
+            .store
+            .put_incoming_share(1, &owner.account().0, &payload, now_ms())
+            .unwrap();
+        carla.accept_share(1).unwrap();
+        let held = carla.store.note_keys(&note.id).unwrap();
+        assert_eq!(held.len(), carried.len() + 1);
+        assert_eq!(held.first().unwrap().0, 601 - carried.len() as u32);
+        assert_eq!(held.last().unwrap().0, 601);
+    }
+
+    /// Someone who took an invite from an older app (only the newest key)
+    /// read the log past the edits under older keys. A later invite that
+    /// brings those keys sends the note's log back to the start, on the
+    /// next poll and in the vault, so that history is read after all.
+    #[test]
+    fn older_keys_from_a_later_invite_read_the_log_again() {
+        let d = tempfile::tempdir().unwrap();
+        let mut owner = workspace(&d);
+        let other = tempfile::tempdir().unwrap();
+        let mut bia = workspace(&other);
+        let note = owner.create_note(None, NoteKind::Doc).unwrap();
+        owner.remove_and_rotate(&note.id, &[9; 16]).unwrap();
+        let key = owner.note_key(&note.id).unwrap();
+        let full = owner
+            .share_payload(&note.id, &bia.identity.public(), Role::Editor, &key)
+            .unwrap();
+        let mut legacy: serde_json::Value = serde_json::from_slice(&full).unwrap();
+        assert!(legacy.as_object_mut().unwrap().remove("older").is_some());
+        bia.store
+            .put_incoming_share(
+                1,
+                &owner.account().0,
+                &serde_json::to_vec(&legacy).unwrap(),
+                now_ms(),
+            )
+            .unwrap();
+        bia.accept_share(1).unwrap();
+        assert_eq!(bia.store.note_keys(&note.id).unwrap().len(), 1);
+        assert!(bia.reread_wanted.is_empty());
+
+        let (doc, _) = bia.note_doc(&note.id).unwrap();
+        let mut s = SyncSession::ready_for_tests();
+        bia.sync_poll(&mut s).unwrap();
+        assert!(s.targets.contains_key(&doc));
+        s.caught_up.insert(doc);
+        bia.store.advance_cursor(&doc.0, 7).unwrap();
+        // Read past: nothing asks for the note again.
+        assert!(
+            !bia.sync_poll(&mut s)
+                .unwrap()
+                .iter()
+                .any(|m| matches!(m, ClientMsg::Subscribe { .. }))
+        );
+
+        let full = owner
+            .share_payload(&note.id, &bia.identity.public(), Role::Editor, &key)
+            .unwrap();
+        bia.store
+            .put_incoming_share(2, &owner.account().0, &full, now_ms())
+            .unwrap();
+        bia.accept_share(2).unwrap();
+        assert_eq!(bia.store.note_keys(&note.id).unwrap().len(), 2);
+        assert_eq!(bia.store.cursor(&doc.0).unwrap(), 0);
+        let out = bia.sync_poll(&mut s).unwrap();
+        assert!(
+            out.iter().any(|m| matches!(
+                m,
+                ClientMsg::Subscribe { docs } if docs.iter().any(|d| d.doc == doc && d.since == 0)
+            )),
+            "{out:?}"
+        );
+        assert!(!s.caught_up.contains(&doc));
+        assert!(bia.reread_wanted.is_empty());
+
+        // An invite that brings nothing new leaves the cursor alone.
+        bia.store.advance_cursor(&doc.0, 9).unwrap();
+        let again = owner
+            .share_payload(&note.id, &bia.identity.public(), Role::Editor, &key)
+            .unwrap();
+        bia.store
+            .put_incoming_share(3, &owner.account().0, &again, now_ms())
+            .unwrap();
+        bia.accept_share(3).unwrap();
+        assert_eq!(bia.store.cursor(&doc.0).unwrap(), 9);
+        assert!(bia.reread_wanted.is_empty());
     }
 
     /// A newer key that arrives with an accepted invite follows a note that

@@ -251,23 +251,43 @@ const READY_PAUSE: std::time::Duration = std::time::Duration::from_millis(10);
 /// through here: the first one keys a throwaway in-memory database, which
 /// runs the whole start-up in its thread (or waits on one already running
 /// elsewhere, trying again for a moment), and the others wait for it.
+/// Only success is kept: a start-up that failed (memory short for a
+/// moment, say) is tried again by the next opening, one at a time.
 fn sqlcipher_ready() -> Result<()> {
-    static READY: std::sync::OnceLock<std::result::Result<(), String>> = std::sync::OnceLock::new();
-    READY
-        .get_or_init(|| {
-            let (memory_security, _) = settings();
-            let mut last = String::new();
-            for _ in 0..READY_TRIES {
-                match probe(memory_security) {
-                    Ok(()) => return Ok(()),
-                    Err(e) => last = e.to_string(),
-                }
-                std::thread::sleep(READY_PAUSE);
+    static READY: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+    static TRYING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    ready_with(&READY, &TRYING, READY_TRIES, || probe(settings().0))
+}
+
+/// [`sqlcipher_ready`] with its state and probe given, for tests.
+fn ready_with(
+    ready: &std::sync::OnceLock<()>,
+    trying: &std::sync::Mutex<()>,
+    tries: u32,
+    probe: impl Fn() -> Result<()>,
+) -> Result<()> {
+    if ready.get().is_some() {
+        return Ok(());
+    }
+    // A thread that panicked while holding it left nothing half done.
+    let _one_at_a_time = trying.lock().unwrap_or_else(|e| e.into_inner());
+    if ready.get().is_some() {
+        return Ok(());
+    }
+    let mut last = String::new();
+    for _ in 0..tries {
+        match probe() {
+            Ok(()) => {
+                let _ = ready.set(());
+                return Ok(());
             }
-            Err(last)
-        })
-        .clone()
-        .map_err(|e| StoreError::Invalid(format!("the encrypted database did not start: {e}")))
+            Err(e) => last = e.to_string(),
+        }
+        std::thread::sleep(READY_PAUSE);
+    }
+    Err(StoreError::Invalid(format!(
+        "the encrypted database did not start: {last}"
+    )))
 }
 
 /// Keys a throwaway in-memory database with a key that guards nothing.
@@ -1920,6 +1940,33 @@ fn marked(snippet: String) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A start-up that failed is not kept: the next opening tries again
+    /// and, once it works, it is kept and never tried again.
+    #[test]
+    fn a_start_up_that_failed_is_tried_again() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        let ready = std::sync::OnceLock::new();
+        let trying = std::sync::Mutex::new(());
+        let calls = AtomicU32::new(0);
+        let failing = || {
+            calls.fetch_add(1, Ordering::SeqCst);
+            Err(StoreError::Invalid("not yet".into()))
+        };
+        let err = ready_with(&ready, &trying, 3, failing).unwrap_err();
+        assert!(err.to_string().contains("not yet"), "{err}");
+        assert_eq!(calls.load(Ordering::SeqCst), 3);
+        assert!(ready_with(&ready, &trying, 3, failing).is_err());
+        assert_eq!(calls.load(Ordering::SeqCst), 6);
+        let works = || {
+            calls.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        };
+        ready_with(&ready, &trying, 3, works).unwrap();
+        assert_eq!(calls.load(Ordering::SeqCst), 7);
+        ready_with(&ready, &trying, 3, failing).unwrap();
+        assert_eq!(calls.load(Ordering::SeqCst), 7);
+    }
 
     #[test]
     fn the_key_pragma_spells_the_raw_key_in_hex() {
