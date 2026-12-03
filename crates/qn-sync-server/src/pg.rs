@@ -111,6 +111,14 @@ fn fixed<const N: usize>(v: Vec<u8>) -> RepoResult<Fixed<N>> {
     Fixed::try_from(v.as_slice()).map_err(|_| RepoError::Db("bad id length in database".into()))
 }
 
+/// The lock key of [`PgRepo::claim_sole_writer`] ("QNSYNC" in ASCII).
+const SOLE_WRITER_LOCK: i64 = 0x514E_5359_4E43;
+
+/// Held while this process is the database's one writer.
+pub struct SoleWriter {
+    _client: deadpool_postgres::ClientWrapper,
+}
+
 pub struct PgRepo {
     pool: Pool,
     counters: tokio::sync::Mutex<()>,
@@ -136,6 +144,37 @@ impl PgRepo {
         };
         me.migrate().await?;
         Ok(me)
+    }
+
+    /// Claims this database for this server process, until the returned
+    /// guard is dropped (the server keeps it for as long as it runs).
+    ///
+    /// One process per database: what keeps key epochs one per version,
+    /// edits behind the newest key and grants and removals in order is the
+    /// per-document turn and the newest key version each process keeps in
+    /// memory. A second process writing to the same database would check
+    /// against its own memory and let through what the first one already
+    /// turned back. So a second server pointed at a claimed database fails
+    /// to start, instead of quietly weakening those checks. The claim is a
+    /// session lock in the database: if the process dies, its connection
+    /// closes and the claim goes with it.
+    pub async fn claim_sole_writer(&self) -> RepoResult<SoleWriter> {
+        let c = self.pool.get().await.map_err(db)?;
+        let held: bool = c
+            .query_one("SELECT pg_try_advisory_lock($1)", &[&SOLE_WRITER_LOCK])
+            .await
+            .map_err(db)?
+            .get(0);
+        if !held {
+            return Err(RepoError::Db(
+                "another Quark Notes sync server already uses this database; run one server process per database".into(),
+            ));
+        }
+        // Out of the pool: dropping the guard closes this connection, which
+        // ends the session and releases the lock.
+        Ok(SoleWriter {
+            _client: deadpool_postgres::Object::take(c),
+        })
     }
 
     async fn migrate(&self) -> RepoResult<()> {

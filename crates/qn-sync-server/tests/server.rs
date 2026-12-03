@@ -1503,6 +1503,28 @@ async fn one_key_epoch_per_version(addr: SocketAddr) {
         .map(|(seq, _)| *seq)
         .collect();
     assert_eq!(epochs, vec![2, 3], "one epoch per version");
+
+    // At the last version there is no next one: the server neither
+    // overflows nor wraps to 0. A retry of the stored epoch still gets its
+    // Ack, and any other epoch is turned back.
+    let (doc, sub) = alice.doc("last epoch");
+    let dev = alice.device();
+    let mut a1 = Client::login(addr, &alice, &dev).await;
+    let mut a2 = Client::login(addr, &alice, &alice.device()).await;
+    a1.subscribe(sub).await;
+    assert_eq!(ack_seq(a1.push(doc, 1, b"hello").await), (1, false));
+    assert_eq!(ack_seq(a1.push_epoch(doc, 2, u32::MAX).await), (2, false));
+    for (n, v) in [(3, u32::MAX), (4, 0), (5, 1), (6, 2)] {
+        assert_eq!(
+            a2.push_epoch(doc, n, v).await,
+            ServerMsg::EpochStale {
+                doc,
+                update: Fixed([n; 16]),
+                key_version: u32::MAX,
+            }
+        );
+    }
+    assert_eq!(ack_seq(a1.push_epoch(doc, 2, u32::MAX).await), (2, true));
 }
 
 /// A share must hand over the document's newest key: version 1 before any
@@ -1577,7 +1599,7 @@ async fn a_role_change_neither_adds_nor_outlives_a_removal(addr: SocketAddr) {
     let mut a2 = Client::login(addr, &alice, &alice.device()).await;
     let mut b = Client::login(addr, &bob, &bob.device()).await;
     let mut c = Client::login(addr, &carol, &carol.device()).await;
-    a1.subscribe(sub).await;
+    a1.subscribe(sub.clone()).await;
     assert_eq!(ack_seq(a1.push(doc, 1, b"hello").await), (1, false));
     a1.send(ClientMsg::Grant {
         doc,
@@ -1639,6 +1661,25 @@ async fn a_role_change_neither_adds_nor_outlives_a_removal(addr: SocketAddr) {
                     break;
                 }
                 other => panic!("expected a refusal, got {other:?}"),
+            }
+        }
+        // Nor can either of them read it: Bob's role change did not keep
+        // him on, and the refused role change gave Carol nothing.
+        who.send(ClientMsg::Subscribe {
+            docs: vec![Sub {
+                salt: None,
+                ..sub.clone()
+            }],
+        })
+        .await;
+        loop {
+            match who.recv().await {
+                ServerMsg::Revoked { .. } | ServerMsg::Access { .. } => continue,
+                ServerMsg::Error { code, .. } => {
+                    assert_eq!(code, ErrorCode::Forbidden);
+                    break;
+                }
+                other => panic!("expected a refused read, got {other:?}"),
             }
         }
     }
@@ -1982,6 +2023,38 @@ async fn database() {
     on_db(&url, grants_hand_over_the_newest_key).await;
     on_db(&url, a_role_change_neither_adds_nor_outlives_a_removal).await;
     on_db(&url, envelopes_hand_over_the_newest_key_to_members_only).await;
+    one_server_process_per_database(&url).await;
+}
+
+/// A second server pointed at a database another one already serves does
+/// not start: its checks would run against its own memory. When the first
+/// one goes, the database is free again.
+async fn one_server_process_per_database(url: &str) {
+    let first = PgRepo::connect(url).await.expect("connect");
+    let second = PgRepo::connect(url).await.expect("connect again");
+    let claim = first.claim_sole_writer().await.expect("the first claim");
+    let refused = second
+        .claim_sole_writer()
+        .await
+        .err()
+        .expect("a second claim");
+    assert!(
+        refused
+            .to_string()
+            .contains("one server process per database"),
+        "{refused}"
+    );
+    drop(claim);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        match second.claim_sole_writer().await {
+            Ok(_) => break,
+            Err(e) => {
+                assert!(std::time::Instant::now() < deadline, "never freed: {e}");
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+        }
+    }
 }
 
 // ------------------------------------------------------------ rate limits

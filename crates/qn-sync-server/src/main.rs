@@ -27,9 +27,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         client_ip_header: std::env::var("QN_CLIENT_IP_HEADER").ok(),
         ..Options::default()
     };
+    // Kept until the server stops: see `PgRepo::claim_sole_writer`.
+    let mut _sole_writer = None;
     let router = match std::env::var("QN_DATABASE_URL") {
         Ok(url) => {
             let repo = PgRepo::connect(&url).await?;
+            _sole_writer = Some(repo.claim_sole_writer().await?);
             tracing::info!("storage: database");
             app_with(repo, name, options)
         }

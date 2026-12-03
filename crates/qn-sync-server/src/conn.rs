@@ -451,8 +451,15 @@ impl<R: Repo> Conn<R> {
                             // past 1: the owner moved to this server with
                             // a key already changed elsewhere, and announces
                             // the key it holds before anything is sealed
-                            // under it here.
-                            Some(v) if v == newest.max(1) + 1 || (newest == 0 && v >= 2) => Some(v),
+                            // under it here. At the last version there is no
+                            // next one: only a retry of the stored epoch gets
+                            // through (below, with its original Ack).
+                            Some(v)
+                                if newest.max(1).checked_add(1) == Some(v)
+                                    || (newest == 0 && v >= 2) =>
+                            {
+                                Some(v)
+                            }
                             Some(_) => {
                                 // A retry of an epoch already stored (the Ack
                                 // was lost) gets its original Ack.

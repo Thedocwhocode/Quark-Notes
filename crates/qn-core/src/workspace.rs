@@ -1106,6 +1106,11 @@ impl Workspace {
     pub(crate) fn manifest_note(&self, id: &str) -> Result<ManifestNote> {
         let row = self.store.note(id)?;
         let mut keys = self.store.note_keys(id)?;
+        // Only keys the server confirmed: a key change of ours still queued
+        // may yet be turned back (see `unconfirmed_key_from`).
+        if let Some(from) = self.unconfirmed_key_from(id)? {
+            keys.retain(|(v, _)| *v < from);
+        }
         let (_, key) = keys
             .pop()
             .ok_or_else(|| CoreError::NotFound(format!("key for note {id}")))?;

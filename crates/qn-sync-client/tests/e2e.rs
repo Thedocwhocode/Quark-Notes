@@ -39,6 +39,45 @@ fn url(addr: SocketAddr) -> String {
     format!("ws://{addr}/v1/sync")
 }
 
+/// A relay in front of the server that the test can hold shut: while shut,
+/// bytes going either way wait in the relay (nothing is dropped), so the
+/// test decides which of two devices' messages reaches the server first.
+async fn relay(to: SocketAddr) -> (SocketAddr, tokio::sync::watch::Sender<bool>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    async fn pipe(
+        mut from: tokio::net::tcp::OwnedReadHalf,
+        mut into: tokio::net::tcp::OwnedWriteHalf,
+        mut open: tokio::sync::watch::Receiver<bool>,
+    ) {
+        let mut buf = vec![0u8; 64 * 1024];
+        loop {
+            let n = match from.read(&mut buf).await {
+                Ok(0) | Err(_) => break,
+                Ok(n) => n,
+            };
+            if open.wait_for(|o| *o).await.is_err() || into.write_all(&buf[..n]).await.is_err() {
+                break;
+            }
+        }
+        let _ = into.shutdown().await;
+    }
+    let (gate, open) = tokio::sync::watch::channel(true);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        while let Ok((inner, _)) = listener.accept().await {
+            let Ok(outer) = tokio::net::TcpStream::connect(to).await else {
+                continue;
+            };
+            let (ir, iw) = inner.into_split();
+            let (or, ow) = outer.into_split();
+            tokio::spawn(pipe(ir, ow, open.clone()));
+            tokio::spawn(pipe(or, iw, open.clone()));
+        }
+    });
+    (addr, gate)
+}
+
 struct TestHost {
     ws: Mutex<Option<Workspace>>,
     events: Mutex<Vec<Event>>,
@@ -877,8 +916,10 @@ async fn two_devices_of_the_owner_removing_at_once_end_on_one_key_without_the_pe
     // key at the same moment must not leave two different keys for one
     // version, nor a key the removed person holds. The server keeps one
     // epoch per version; the device turned back drops its key, takes the
-    // winner's and changes the key again on top of it. Several rounds, so
-    // the race goes both ways.
+    // winner's and changes the key again on top of it. The laptop talks
+    // through a relay held shut while both remove her, so its epoch always
+    // reaches the server second and is always turned back: every round
+    // takes exactly two key changes, not two only when timing allows.
     let addr = serve().await;
     let (mut desk, phrase) = Dev::create();
     let (mut bia, _) = Dev::create();
@@ -894,8 +935,9 @@ async fn two_devices_of_the_owner_removing_at_once_end_on_one_key_without_the_pe
         d.with(|w| w.store().unsynced(10).unwrap().is_empty())
     })
     .await;
+    let (via, gate) = relay(addr).await;
     let mut laptop = Dev::link(addr, &phrase).await;
-    laptop.start(addr).await;
+    laptop.start(via).await;
     laptop
         .until("the note on the laptop", |d| {
             d.body(&note).as_deref() == Some("Ata\nv0")
@@ -923,27 +965,45 @@ async fn two_devices_of_the_owner_removing_at_once_end_on_one_key_without_the_pe
         })
         .await;
 
-        // Both of the owner's devices remove her at the same moment.
-        let (a, b) = tokio::join!(
-            desk.client.as_ref().unwrap().unshare(&note, &bia_code),
-            laptop.client.as_ref().unwrap().unshare(&note, &bia_code),
-        );
-        a.unwrap();
-        b.unwrap();
-        for d in [&desk, &laptop] {
-            d.poke();
-        }
+        // Both of the owner's devices remove her before either hears of the
+        // other's removal: the laptop's goes out first but waits in the
+        // relay until the desk's epoch is stored.
+        laptop.until("the laptop settles first", settled).await;
+        let start = newest_key(&desk, &note);
+        laptop
+            .until("the laptop on the desk's key", |d| {
+                newest_key(d, &note) == start
+            })
+            .await;
+        gate.send_replace(false);
+        laptop
+            .client
+            .as_ref()
+            .unwrap()
+            .unshare(&note, &bia_code)
+            .await
+            .unwrap();
+        desk.client
+            .as_ref()
+            .unwrap()
+            .unshare(&note, &bia_code)
+            .await
+            .unwrap();
+        desk.poke();
         desk.until("the desk settles", settled).await;
+        assert_eq!(newest_key(&desk, &note), start + 1);
+        gate.send_replace(true);
+        laptop.poke();
         laptop.until("the laptop settles", settled).await;
         laptop
             .until("both devices on one key", |d| {
                 newest_key(d, &note) == newest_key(&desk, &note)
             })
             .await;
-        // Two changes a round at least: each device's, the one turned back
-        // made again on top of the other's.
+        // Exactly two changes: the desk's, and the laptop's made again on
+        // top of it after its own was turned back.
         let key = newest_key(&desk, &note);
-        assert!(key > 2 * round, "round {round}: key {key}");
+        assert_eq!(key, start + 2, "round {round}");
 
         // What the owner writes now reaches the other device and not her.
         let text = format!("Ata\nrodada {round} secreta");
@@ -981,15 +1041,21 @@ async fn two_devices_of_the_owner_removing_at_once_end_on_one_key_without_the_pe
     bia.stop().await;
 }
 
-/// Accepts every invite waiting on `d`.
-async fn accept_invites(d: &Dev, what: &str) {
+/// Accepts invites on `d` until `n` were accepted. Waiting for the count,
+/// not just for the first invite, matters when several devices share at
+/// once: an invite still on its way would otherwise be left over and be
+/// taken, stale, for the next round's.
+async fn accept_invites(d: &Dev, what: &str, n: usize) {
+    let accepted = std::cell::Cell::new(0);
     d.until(what, |d| {
-        !d.with(|w| w.incoming_shares().unwrap()).is_empty()
+        for invite in d.with(|w| w.incoming_shares().unwrap()) {
+            d.with(|w| w.accept_share(invite.id).unwrap());
+            accepted.set(accepted.get() + 1);
+        }
+        accepted.get() >= n
     })
     .await;
-    for invite in d.with(|w| w.incoming_shares().unwrap()) {
-        d.with(|w| w.accept_share(invite.id).unwrap());
-    }
+    assert_eq!(accepted.get(), n, "{what}: more invites than shares");
     d.poke();
 }
 
@@ -1043,7 +1109,8 @@ async fn two_devices_of_the_owner_removing_two_people_at_once_leave_both_out() {
             }
         }
         for (who, name) in [(&bia, "bia"), (&carol, "carol")] {
-            accept_invites(who, name).await;
+            // One invite from each of the owner's devices.
+            accept_invites(who, name, 2).await;
             who.until("reads the note", |d| {
                 d.body(&note).as_deref() == Some(current.as_str())
             })

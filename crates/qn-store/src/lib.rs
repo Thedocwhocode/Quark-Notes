@@ -1663,6 +1663,7 @@ impl Store {
              DELETE FROM meta WHERE key IN ('sync_server_name', 'header_uploaded', 'pending_revokes');
              DELETE FROM meta WHERE key LIKE 'epoch\\_seen:%' ESCAPE '\\';
              DELETE FROM meta WHERE key LIKE 'epoch\\_read:%' ESCAPE '\\';
+             DELETE FROM meta WHERE key LIKE 'epoch\\_reused:%' ESCAPE '\\';
              UPDATE attachment_pieces SET pushed = 0;
              DELETE FROM attachment_inbox;",
         )?;
