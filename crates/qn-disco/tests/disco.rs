@@ -496,3 +496,31 @@ fn a_lockless_session_with_files_in_it_is_not_entered() {
     let _disco = Disco::abrir(&dir, &DONO).unwrap();
     assert_eq!(fs::read(odd.join(name)).unwrap(), b"sem trava");
 }
+
+/// CodeRabbit on PR 53: a process of the same user copies a vault's marker
+/// into a decoy session and points the scratch folder's parent there
+/// before the next opening. The sweep takes the decoy for a leftover, and
+/// all it can remove are names planted there: a link loses only its own
+/// name, and a file with another name elsewhere is not written over.
+#[cfg(unix)]
+#[test]
+fn a_copied_marker_behind_a_redirected_folder_costs_only_what_was_planted() {
+    use std::os::unix::fs::symlink;
+    let d = tempfile::tempdir().unwrap();
+    let real = d.path().join("cofre");
+    drop(Disco::abrir(&real.join("rascunho"), &DONO).unwrap());
+    let victim = d.path().join("tese.docx");
+    fs::write(&victim, b"anos de trabalho").unwrap();
+    // The decoy, with the copied marker and names like the disk's own.
+    let decoy = d.path().join("isca");
+    let s = decoy.join("rascunho").join(format!("s{}", "9".repeat(32)));
+    fs::create_dir_all(&s).unwrap();
+    fs::write(s.join("lock"), DONO).unwrap();
+    symlink(&victim, s.join("0".repeat(32))).unwrap();
+    fs::hard_link(&victim, s.join("1".repeat(32))).unwrap();
+    // The vault's folder now leads to the decoy.
+    let via = d.path().join("atalho");
+    symlink(&decoy, &via).unwrap();
+    drop(Disco::abrir(&via.join("rascunho"), &DONO).unwrap());
+    assert_eq!(fs::read(&victim).unwrap(), b"anos de trabalho");
+}
