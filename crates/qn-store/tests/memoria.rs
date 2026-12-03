@@ -76,10 +76,13 @@ fn writable() -> Vec<(u64, u64, String)> {
 }
 
 /// Reads `buf.len()` bytes at `pos`. A page that cannot be read is
-/// zeroed only if it is no longer mapped writable (a thread of the test
-/// harness that ended took its stack with it, say) or is device memory,
-/// which never holds the heap: anything else fails the scan, so a zero
-/// means "looked and found nothing", never "skipped".
+/// zeroed only when it cannot hold anything: it is no longer mapped
+/// writable (a thread of the test harness ended and took its stack), it is
+/// device memory, or it is a guard page at the low end of a mapping (newer
+/// C libraries mark a thread stack's guard inside the stack's own mapping,
+/// and any access to it faults, so the process itself never stored a byte
+/// there). Anything else fails the scan, so a zero means "looked and found
+/// nothing", never "skipped".
 fn read_at(mem: &mut File, pos: u64, buf: &mut [u8]) {
     if mem
         .seek(SeekFrom::Start(pos))
@@ -99,7 +102,10 @@ fn read_at(mem: &mut File, pos: u64, buf: &mut [u8]) {
             .and_then(|_| mem.read_exact(page))
         {
             page.fill(0);
-            if let Some((_, _, line)) = writable().into_iter().find(|(a, b, _)| *a <= at && at < *b)
+            const GUARD: u64 = 64 * 1024;
+            if let Some((start, _, line)) =
+                writable().into_iter().find(|(a, b, _)| *a <= at && at < *b)
+                && at - start >= GUARD
                 && !line
                     .split_whitespace()
                     .nth(5)
