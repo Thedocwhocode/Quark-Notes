@@ -1120,10 +1120,8 @@ impl Workspace {
                     // A grant this share replaced was refused: nothing
                     // changed on the server by it, nor here.
                     p.superseded.retain(|e| e.nonce != nonce);
-                    if let Some(role) = member_role {
-                        p.prev_role = Some(role);
-                        p.was_member = true;
-                    }
+                    p.prev_role = member_role;
+                    p.was_member = member_role.is_some();
                     self.put_pending_shares(&pending)?;
                     return Ok(vec![]);
                 }
@@ -1140,10 +1138,12 @@ impl Workspace {
                         return Ok(vec![]);
                     }
                     let mut p = pending.remove(i);
-                    if let Some(role) = member_role {
-                        p.prev_role = Some(role);
-                        p.was_member = true;
-                    }
+                    // The server's answer wins over what we wrote down when
+                    // the share was made: a removal made since, on another
+                    // device, takes them off; a grant of ours that went
+                    // through keeps them in with its role.
+                    p.prev_role = member_role;
+                    p.was_member = member_role.is_some();
                     let seen = match s.targets.get(&doc) {
                         Some(Target::Note(note_id)) => Some(format!("epoch_seen:{note_id}")),
                         _ => None,
@@ -3973,7 +3973,7 @@ mod stale_tests {
                 member: bia,
                 key_version: 2,
                 nonce,
-                member_role: None,
+                member_role: Some(Role::Reader),
             },
         )
         .unwrap();
@@ -3981,6 +3981,55 @@ mod stale_tests {
         assert_eq!(roles.len(), 1);
         assert_eq!(roles[0].0, bia.0);
         assert_eq!(roles[0].2, "reader");
+        assert!(w.pending_shares().unwrap().is_empty());
+    }
+
+    /// The same role change, but another device of ours removed them before
+    /// the server turned the share back: the server says they hold no role,
+    /// and they leave our list, not kept with the role written down when
+    /// the share was made.
+    #[test]
+    fn a_turned_back_share_to_someone_removed_meanwhile_takes_them_off() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = workspace(&d);
+        let other = tempfile::tempdir().unwrap();
+        let code = share_code(&workspace(&other).identity.public());
+        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
+        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        let out = w.share_note(&s, &note_id, &code, Role::Reader).unwrap();
+        let bia = grants(&out)[0].0;
+        let nonce = grant_nonce(&out);
+        w.sync_handle(
+            &mut s,
+            ServerMsg::Granted {
+                doc,
+                member: bia,
+                role: Role::Reader,
+                nonce,
+            },
+        )
+        .unwrap();
+        w.sync_handle(&mut s, ServerMsg::Sent { to: bia, nonce })
+            .unwrap();
+        let out = w.share_note(&s, &note_id, &code, Role::Editor).unwrap();
+        w.sync_handle(
+            &mut s,
+            ServerMsg::GrantStale {
+                doc,
+                member: bia,
+                key_version: 2,
+                nonce: grant_nonce(&out),
+                member_role: None,
+            },
+        )
+        .unwrap();
+        assert!(
+            !w.store
+                .members(&note_id)
+                .unwrap()
+                .iter()
+                .any(|(a, _)| *a == bia.0)
+        );
         assert!(w.pending_shares().unwrap().is_empty());
     }
 
@@ -4777,7 +4826,7 @@ mod stale_tests {
                 member: bia,
                 key_version: 2,
                 nonce: grant_nonce(&second_out),
-                member_role: None,
+                member_role: Some(Role::Reader),
             },
         )
         .unwrap();
@@ -4880,6 +4929,53 @@ mod stale_tests {
         assert_eq!(roles.len(), 1);
         assert_eq!(roles[0].0, bia.0);
         assert_eq!(roles[0].2, "reader");
+        assert!(w.pending_shares().unwrap().is_empty());
+    }
+
+    /// The replaced grant's retry is turned back while they still hold it,
+    /// then a removal on another device goes through before the
+    /// replacement's retry is turned back: the last answer counts, and they
+    /// leave our list.
+    #[test]
+    fn a_removal_between_two_refused_retries_takes_them_off() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = workspace(&d);
+        let other = tempfile::tempdir().unwrap();
+        let code = share_code(&workspace(&other).identity.public());
+        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
+        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        let first_out = w.share_note(&s, &note_id, &code, Role::Reader).unwrap();
+        w.share_note(&s, &note_id, &code, Role::Editor).unwrap();
+        let bia = grants(&first_out)[0].0;
+        let (mut s, out) = reconnect(&mut w);
+        let nonces: Vec<u64> = out
+            .iter()
+            .filter_map(|m| match m {
+                ClientMsg::Grant { nonce, .. } => Some(*nonce),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(nonces.len(), 2);
+        for (nonce, member_role) in nonces.into_iter().zip([Some(Role::Reader), None]) {
+            w.sync_handle(
+                &mut s,
+                ServerMsg::GrantStale {
+                    doc,
+                    member: bia,
+                    key_version: 2,
+                    nonce,
+                    member_role,
+                },
+            )
+            .unwrap();
+        }
+        assert!(
+            !w.store
+                .members(&note_id)
+                .unwrap()
+                .iter()
+                .any(|(a, _)| *a == bia.0)
+        );
         assert!(w.pending_shares().unwrap().is_empty());
     }
 
