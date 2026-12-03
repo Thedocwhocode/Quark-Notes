@@ -2636,15 +2636,16 @@ impl Workspace {
             ));
         }
         self.members_read(s)?;
-        let Some(before) = self
+        let Some((code_before, role_before)) = self
             .store
             .members_with_roles(note_id)?
             .into_iter()
             .find(|(a, _, _)| *a == member.0)
-            .map(|(_, _, r)| role_of(&r))
+            .map(|(_, c, r)| (c, r))
         else {
             return Err(CoreError::NotFound("that person is not a member".into()));
         };
+        let before = role_of(&role_before);
         // A new role changes the key too (below): an editor's pass is for
         // one key, so a new editor needs one and someone made a reader
         // must be left with none for the key in use. Checked first, so a
@@ -2666,11 +2667,25 @@ impl Workspace {
         // The list shows the new role in the same transaction that queues
         // its grant.
         let code = code.trim();
+        let queued_before = self.store.meta(members::PENDING_ROLES)?;
         let msg = self.queue_role_with(doc.0, note_id, member.0, role, |st| {
             st.add_member_with_role(note_id, &member.0, code, role_name(role))
         })?;
-        if before != role {
-            self.rotate(note_id, None)?;
+        if before != role
+            && let Err(e) = self.rotate(note_id, None)
+        {
+            // The key change saves nothing when it fails (one transaction),
+            // so the role goes back as it was, with the queue: a role shown
+            // and sent without its key change would leave a new editor
+            // without a pass, or a new reader still holding one.
+            self.store.transaction(|st| {
+                st.add_member_with_role(note_id, &member.0, &code_before, &role_before)?;
+                match &queued_before {
+                    Some(bytes) => st.set_meta(members::PENDING_ROLES, bytes),
+                    None => st.delete_meta(members::PENDING_ROLES),
+                }
+            })?;
+            return Err(e);
         }
         if self.share_on_its_way(doc.0, member.0)? {
             if let ClientMsg::Grant { nonce, .. } = &msg {
@@ -4129,6 +4144,58 @@ mod stale_tests {
         assert_eq!(w.pending_roles().unwrap().len(), 1);
         w.share_note(&s, &note_id, &code, Role::Editor).unwrap();
         assert!(w.pending_roles().unwrap().is_empty());
+    }
+
+    /// Kody on PR 56: the role is saved and queued before the key change
+    /// it needs. If that key change fails, the role goes back as it was,
+    /// nothing is queued for the server, and the key stays the same.
+    #[test]
+    fn a_role_change_whose_key_change_fails_is_undone() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = workspace(&d);
+        let other = tempfile::tempdir().unwrap();
+        let code = share_code(&workspace(&other).identity.public());
+        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
+        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        let out = w.share_note(&s, &note_id, &code, Role::Reader).unwrap();
+        let bia = grants(&out)[0].0;
+        w.sync_handle(
+            &mut s,
+            ServerMsg::Granted {
+                doc,
+                member: bia,
+                role: Role::Reader,
+                nonce: grant_nonce(&out),
+            },
+        )
+        .unwrap();
+        let keys_before = w.store.note_keys(&note_id).unwrap().len();
+        let queued_before = w.pending_roles().unwrap().len();
+        w.store
+            .run_sql_for_tests(
+                "CREATE TEMP TRIGGER fail_keys BEFORE INSERT ON note_keys \
+                 BEGIN SELECT RAISE(ABORT, 'falha de teste'); END;",
+            )
+            .unwrap();
+        assert!(
+            w.set_member_role(&mut s, &note_id, &code, Role::Editor)
+                .is_err()
+        );
+        let role = w
+            .store
+            .members_with_roles(&note_id)
+            .unwrap()
+            .into_iter()
+            .find(|(a, _, _)| *a == bia.0)
+            .map(|(_, _, r)| r);
+        assert_eq!(role.as_deref(), Some("reader"));
+        assert_eq!(w.pending_roles().unwrap().len(), queued_before);
+        assert_eq!(w.store.note_keys(&note_id).unwrap().len(), keys_before);
+        // Once the key can change again, the role change goes through.
+        w.store.run_sql_for_tests("DROP TRIGGER fail_keys").unwrap();
+        w.set_member_role(&mut s, &note_id, &code, Role::Editor)
+            .unwrap();
+        assert_eq!(w.store.note_keys(&note_id).unwrap().len(), keys_before + 1);
     }
 
     /// A role change made after a share whose envelope is still on its way
