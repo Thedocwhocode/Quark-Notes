@@ -14,7 +14,9 @@ The analogy is a building with a master key cabinet:
 4. **Each device** has an Ed25519 identity that signs the authentication of every connection; the server checks the signature without being able to read the content.
 
 What the server sees: random identifiers, sizes and timestamps. What it
-never sees: titles, text, drawings, contact names or keys.
+never sees: titles, text, drawings, contact names or keys. The full list of who can
+attack, what each one can see and what is still to be closed is in the
+[threat model](MODELO-DE-AMEACAS.md) (in Portuguese).
 
 **The vault's doors** follow the same sign-in standard as MedGap and Vaga Zero
 (OWASP ASVS), adapted to an app with no email accounts:

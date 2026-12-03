@@ -1,0 +1,101 @@
+# Modelo de ameaças do Quark Notes
+
+Primeira entrega da [fase 10 do plano](PLANO-DE-MATURIDADE.md#fase-10--auditoria-da-criptografia-ponta-a-ponta):
+quem pode tentar ler as suas notas, o que cada um consegue ver hoje e o que ainda
+falta fechar. Cada afirmação aponta para o código que a sustenta, para que qualquer
+pessoa possa conferir. Escrito a partir do código da v0.9.17 (dezembro de 2026).
+
+## A ideia em uma imagem
+
+Pense num cofre de banco com caixas individuais. O banco (o servidor do Sync) guarda
+as caixas, sabe quantas são, quando cada uma foi aberta e quem tem acesso a qual, mas
+não tem a chave de nenhuma. Um modelo de ameaças é a lista honesta de quem pode
+tentar abrir uma caixa: o próprio banco, um ladrão que leva o cofre inteiro, alguém
+que rouba a sua bolsa com a chave dentro, um parente a quem você emprestou uma cópia.
+Para cada um, a pergunta é a mesma: **o que ele consegue ver, e o que não consegue?**
+
+## O que está sendo protegido
+
+| Ativo | Onde vive |
+|---|---|
+| Texto, títulos e quadros das notas | No aparelho, dentro do `notes.db` (SQLCipher); no servidor, só como atualizações cifradas com a chave da nota |
+| PDFs e outros anexos | Em pedaços cifrados com uma chave por arquivo (`crates/qn-crypto/src/asset.rs`) |
+| Vetores da busca semântica, transcrições de voz, conversas e lembranças do agente | Dentro do `notes.db`; conversas e lembranças são notas de tipo próprio (`crates/qn-core/src/memory.rs`) |
+| Nomes de pastas, nomes de anexos, DOIs, modelos de capa | No manifesto, cifrado com uma chave derivada da chave mestra (`crates/qn-crypto/src/sync.rs`, `ManifestKey`) |
+| Chave mestra, identidade e chaves das notas | Só na memória enquanto o cofre está aberto; no disco e no servidor, sempre embrulhadas |
+| Senha e 24 palavras | Nunca gravadas; a senha passa pelo Argon2id e é apagada da memória (`crates/qn-crypto/src/vault.rs`) |
+
+## Quem pode atacar
+
+Cada linha é um atacante diferente. "Vê" quer dizer o que ele obtém sem quebrar a
+criptografia; "não vê" é o que exigiria quebrar XChaCha20-Poly1305, X25519, Ed25519 ou
+adivinhar a senha contra o Argon2id.
+
+| Atacante | Vê | Não vê |
+|---|---|---|
+| **Operador do servidor do Sync** | Quais contas existem, os aparelhos de cada uma, quantos documentos cada conta tem, o tamanho e a hora de cada atualização, quem é membro de qual documento e com que papel, quem mandou convite para quem (tabelas em `crates/qn-sync-server/src/pg.rs`) | Títulos, textos, quadros, anexos, nomes de pastas, chaves. Não consegue forjar um convite (assinado com Ed25519) nem mover uma atualização para outra nota (dados associados ligam nota, versão da chave e id da atualização) |
+| **Quem rouba o banco do servidor** | O mesmo que o operador, uma única vez | O mesmo que o operador. O cabeçalho do cofre guardado lá vai selado com uma chave derivada das 24 palavras, então nem dá para tentar adivinhar a senha a partir dele (`LinkSecret` em `vault.rs`) |
+| **Quem escuta a rede** | Com `wss://`, só o endereço do servidor e o volume de tráfego. Com `ws://`, que o app só aceita em `localhost` ou rede privada, também as mensagens do protocolo, que já são cifradas por dentro (`crates/qn-core/src/sync.rs`) | Conteúdo, em qualquer dos dois casos |
+| **Quem rouba o notebook desligado** | Os arquivos do cofre: `notes.db` cifrado, `vault.json` com as chaves embrulhadas, o contador de erros de senha. Os modelos de IA baixados. Arquivos que você mesmo salvou em Downloads | Nada do conteúdo sem a senha ou as 24 palavras. Cada tentativa de senha custa 64 MiB e 3 passadas de Argon2id, acima do mínimo da OWASP; o app também espera entre tentativas, mas quem copiou o arquivo não passa por essa espera |
+| **Quem usa o notebook ligado, com o cofre aberto** | Tudo o que você vê. Um programa malicioso no mesmo usuário pode ler a memória do app e dos processos auxiliares (modelo local, motor do Quarkdown) | Nada fica protegido contra quem já controla o aparelho aberto; trancar o cofre apaga as chaves da memória do núcleo em Rust (`apps/desktop/src-tauri/src/backend.rs`, `lock`) |
+| **Quem recebe uma nota compartilhada** | A nota inteira e o seu histórico, nas versões de chave que recebeu | Outras notas, a sua chave mestra, o seu manifesto |
+| **Ex-membro, depois de removido** | O que já tinha recebido até a remoção | Edições feitas depois: a nota troca de chave e o envelope novo não leva o nome dele (`crates/qn-crypto/src/epoch.rs`) |
+| **Provedor de IA na nuvem, só se você ligar** | Tudo o que a tarefa pedida envia: a pergunta e até seis trechos das notas, a nota inteira para traduzir ou desenhar, o texto das primeiras páginas de um PDF (`crates/qn-ask/src/cloud.rs`) | Notas que nenhuma tarefa enviou. Com a nuvem desligada, nada sai: o modelo local roda num processo próprio, ligado ao app só por um socket privado |
+| **Crossref, OpenAlex, GROBID e Hugging Face** | Crossref e OpenAlex: o DOI que você pediu para buscar, a cada clique. GROBID: as duas primeiras páginas do PDF, só no servidor que você configurou e confirmou pelo nome. Hugging Face: qual modelo foi baixado e de qual endereço | Qualquer outro conteúdo |
+
+## O que já está bem resolvido
+
+Estes pontos foram conferidos no código e não pedem mudança:
+
+- **Um nonce novo de 192 bits por mensagem**, sorteado pelo sistema operacional, de
+  modo que aparelhos que ficam semanas desconectados nunca repetem nonce
+  (`crates/qn-crypto/src/aead.rs`).
+- **Dados associados em tudo:** cada texto cifrado carrega, sem ambiguidade, a nota,
+  a versão da chave e o tipo de conteúdo; um pedaço de anexo carrega também a sua
+  posição e o total de pedaços (`aad` em `crates/qn-crypto/src/lib.rs`, `asset.rs`).
+- **Chaves separadas por função:** a chave mestra só entra no HKDF; notas, anexos,
+  manifesto, banco local e identidade usam subchaves diferentes (`keys.rs`).
+- **Cabeçalho do cofre com MAC e número de geração:** um servidor que devolva um
+  cabeçalho antigo, ainda aberto por uma senha vazada, é recusado (`vault.rs`).
+- **Limites no Argon2id:** um cabeçalho adulterado não consegue nem enfraquecer a
+  derivação (os parâmetros entram nos dados associados) nem travar o app com
+  gigabytes de memória (teto em `KdfParams`).
+- **Convites autenticados:** o envelope usa dois Diffie-Hellman, como o modo Auth do
+  HPKE, recusa pontos de ordem baixa e é assinado; quem abre precisa dizer de quem
+  espera o convite (`share.rs`).
+- **Chaves apagadas da memória:** `Key32` usa `zeroize` e compara em tempo constante;
+  as chaves de X25519 e Ed25519 vêm de bibliotecas que também se apagam ao sair.
+- **Nada em arquivo temporário:** voz, busca semântica e motor do Quarkdown trabalham
+  só em memória; o modelo local recebe o texto por um socket numa pasta `0700`, que é
+  apagada ao fechar (`crates/qn-ask/src/sidecar.rs`).
+- **Janela sem rede:** a política de segurança da janela só permite falar com o
+  próprio app, e o front-end não grava nada em `localStorage` nem em `IndexedDB`.
+
+## Achados
+
+Cada achado tem gravidade (alta, média, baixa ou informativa) e a entrega da fase 10
+que o fecha. Nenhum é grave no sentido de expor conteúdo a quem não deveria vê-lo;
+os de gravidade média são lugares onde a garantia depende de confiar no servidor ou
+onde um dado apagado ainda existe.
+
+| # | Achado | Gravidade | Onde | Entrega que fecha |
+|---|---|---|---|---|
+| 1 | **O papel de leitor é garantido pelo servidor, não pela criptografia.** Leitor e editor recebem a mesma chave da nota; quem impede o leitor de gravar é o servidor, ao conferir o papel antes de aceitar a atualização. Um servidor desonesto, ou um leitor que conte com a ajuda dele, consegue publicar edições que os outros aparelhos aceitam | Média | `crates/qn-sync-server/src/conn.rs` (`Need::Write`); atualizações não são assinadas por quem escreveu | 3. Revisão das primitivas: assinar cada atualização com a identidade do autor e conferir contra a lista de membros assinada pelo dono |
+| 2 | **Apagar para sempre não apaga no servidor.** O protocolo não tem mensagem de apagar; as cópias cifradas da nota e dos anexos ficam lá | Média | `crates/qn-sync-proto/src/msg.rs` | 7. Apagar no servidor |
+| 3 | **Conversas guardam o título de notas apagadas** e respostas que citaram essas notas | Baixa (fica cifrado no aparelho) | `crates/qn-core/src/memory.rs` (`ChatSource`) | 7. Apagar no servidor, estendido às conversas locais |
+| 4 | **O histórico do manifesto pode guardar nomes já apagados.** O manifesto é exportado como retrato do Loro, que costuma levar o histórico de edições; nomes de pastas, anexos e DOIs removidos podem continuar lá, cifrados. É uma inferência sobre a biblioteca, a confirmar com teste | Baixa | `crates/qn-core/src/manifest.rs` | 7. Compactação do manifesto |
+| 5 | **Fila de envio sem vínculo com a nota:** uma troca de chave pendente sobrevive a uma nota apagada | Baixa | `crates/qn-store/src/schema.rs` (`outbox`) | 7. Apagar no servidor |
+| 6 | **Metadados que o servidor deduz:** tamanho exato de cada anexo (o último pedaço não é preenchido), tamanho e hora de cada edição, quantas notas cada conta tem e quem compartilha com quem. Os convites e as trocas de chave vão ao servidor com o id da nota e o papel em claro; como o id é um UUIDv7, ele revela também quando a nota foi criada | Baixa | `asset.rs`, `share.rs`, `crates/qn-core/src/sync.rs` (`ShareContext`), `crates/qn-core/src/lib.rs` (`new_id`) | 4. Vazamento de metadados |
+| 7 | **Envelopes guardados hoje poderão ser abertos por um computador quântico grande** ("guardar agora, decifrar depois"), porque usam só X25519 | Baixa hoje, cresce com o tempo | `share.rs`, `epoch.rs` | 8. Preparação pós-quântica (X25519 + ML-KEM-1024) |
+| 8 | **Não há rotação da chave mestra** depois de um comprometimento; trocar a senha só reembrulha a mesma chave | Baixa | Comentário no topo de `vault.rs` | 3. Revisão das primitivas |
+| 9 | **Modo nuvem:** com a chave da Anthropic guardada e a nuvem ligada, todas as tarefas de IA passam a usá-la, sem perguntar a cada vez, e o conteúdo sai protegido só pelo TLS | Informativa (escolha sua) | `apps/desktop/src-tauri/src/ask.rs` (`cloud_llm`) | 6. Playground: mostrar com clareza o que sai e para onde |
+| 10 | **Cópias fora do cofre por pedido seu:** PDF salvo em Downloads, referências exportadas, seleção do quadro copiada para a área de transferência. Ficam em claro e não somem com "apagar para sempre" | Informativa | `apps/desktop/src-tauri/src/backend.rs` (`save_pdf`, `save_export_with`) | Aviso na tela ao salvar |
+| 11 | **Processos auxiliares sem proteção de memória:** o modelo local e o motor do Quarkdown recebem texto em claro e podem ser inspecionados por outro programa do mesmo usuário; a troca de memória do sistema (swap) também não é bloqueada. O texto mostrado na janela continua na memória do JavaScript, que não dá para apagar, até o app fechar | Informativa (exige o aparelho aberto) | `sidecar.rs`, `crates/qn-engine-client` | Documentado; sem correção planejada |
+
+## Como este documento muda
+
+A cada entrega da fase 10, a linha do achado correspondente ganha a versão que o
+fechou, e o teste que prova a correção. O próximo passo é a entrega 2: um teste de
+ponta a ponta que grava o tráfego entre dois aparelhos e o servidor, o banco do
+servidor e os arquivos do cofre, e procura neles frases conhecidas de cada tipo de
+conteúdo. Uma única ocorrência reprova a CI.

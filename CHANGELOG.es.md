@@ -11,6 +11,12 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.9.18: la fase 10 empieza con el modelo de amenazas
+
+- Empezó la fase 10, la auditoría del cifrado. Su primera entrega es el modelo de amenazas: una página que enumera quién podría intentar leer tus notas (el servidor de Sync, quien robe su base de datos, quien escuche la red, quien robe el portátil apagado o use el encendido, quien reciba una nota compartida, el proveedor de IA en la nube cuando lo activas) y dice, para cada uno, qué puede ver y qué no, señalando el código que respalda cada respuesta. La página está en portugués.
+- La página trae once hallazgos, ninguno que exponga contenido a quien no debería verlo. Los dos más importantes: el rol de lector hoy lo garantiza el servidor, no el cifrado; y "eliminar para siempre" todavía no elimina las copias cifradas en el servidor. Cada hallazgo ya indica la entrega de la fase 10 que lo cerrará.
+- Solo documentación: ningún código de la app cambió en esta versión.
+
 ### v0.9.17: el README se vuelve vitrina
 
 - El README pasó a ser la vitrina del proyecto: abre con lo que hace Quark Notes y por qué es diferente, muestra cada parte de la app con las capturas (documentos y portadas, pizarra, IA local, biblioteca científica, compartir, seguridad e idiomas) y termina con cuatro comandos para empezar. Quedó con cerca de un cuarto de su tamaño.

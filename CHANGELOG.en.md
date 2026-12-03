@@ -11,6 +11,12 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.9.18: phase 10 begins with the threat model
+
+- Phase 10, the encryption audit, has started. Its first deliverable is the threat model: a page that lists who could try to read your notes (the Sync server, whoever steals its database, whoever listens on the network, whoever steals the laptop switched off or uses it switched on, whoever receives a shared note, the cloud AI provider when you turn it on) and says, for each one, what they can and cannot see, pointing to the code behind each answer. The page is in Portuguese.
+- The page lists eleven findings, none of which exposes content to someone who should not see it. The two most important: the reader role is enforced today by the server, not by the encryption; and "delete forever" does not yet delete the encrypted copies on the server. Each finding already names the phase 10 deliverable that will close it.
+- Documentation only: no app code changed in this version.
+
 ### v0.9.17: the README becomes a showcase
 
 - The README is now the project's showcase: it opens with what Quark Notes does and why it is different, shows each part of the app with screenshots (documents and covers, canvas, local AI, scientific library, sharing, security and languages) and ends with four commands to get started. It is about a quarter of its old size.

@@ -14,7 +14,9 @@ A analogia é a de um prédio com chaveiro mestre:
 4. **Cada aparelho** tem uma identidade Ed25519 que assina a autenticação de cada conexão; o servidor confere a assinatura sem conseguir ler o conteúdo.
 
 O que o servidor vê: identificadores aleatórios, tamanhos e horários. O que ele
-nunca vê: títulos, textos, desenhos, nomes de contatos ou chaves.
+nunca vê: títulos, textos, desenhos, nomes de contatos ou chaves. A lista completa de
+quem pode atacar, do que cada um consegue ver e do que ainda falta fechar está no
+[modelo de ameaças](MODELO-DE-AMEACAS.md).
 
 **As portas do cofre** seguem o mesmo padrão de entrada do MedGap e do Vaga Zero
 (OWASP ASVS), adaptado a um app sem contas por e-mail:
