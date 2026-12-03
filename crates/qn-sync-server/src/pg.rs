@@ -177,6 +177,59 @@ impl PgRepo {
         self.migrate().await
     }
 
+    /// Every byte the database keeps in the server's tables, one piece per
+    /// non-null value: byte columns as stored, text as UTF-8, numbers and
+    /// flags in decimal. For audits such as the test that searches the
+    /// server for anything in clear. Reads whole tables: not for production.
+    pub async fn stored_bytes(&self) -> RepoResult<Vec<Vec<u8>>> {
+        use tokio_postgres::types::Type;
+        let c = self.pool.get().await.map_err(db)?;
+        let mut out = Vec::new();
+        for t in TABLES {
+            for row in c
+                .query(&format!("SELECT * FROM {t}"), &[])
+                .await
+                .map_err(db)?
+            {
+                for (i, col) in row.columns().iter().enumerate() {
+                    let ty = col.type_();
+                    let piece: Option<Vec<u8>> = if *ty == Type::BYTEA {
+                        row.try_get::<_, Option<Vec<u8>>>(i).map_err(db)?
+                    } else if *ty == Type::TEXT || *ty == Type::VARCHAR {
+                        row.try_get::<_, Option<String>>(i)
+                            .map_err(db)?
+                            .map(String::into_bytes)
+                    } else if *ty == Type::INT8 {
+                        row.try_get::<_, Option<i64>>(i)
+                            .map_err(db)?
+                            .map(|v| v.to_string().into_bytes())
+                    } else if *ty == Type::INT4 {
+                        row.try_get::<_, Option<i32>>(i)
+                            .map_err(db)?
+                            .map(|v| v.to_string().into_bytes())
+                    } else if *ty == Type::INT2 {
+                        row.try_get::<_, Option<i16>>(i)
+                            .map_err(db)?
+                            .map(|v| v.to_string().into_bytes())
+                    } else if *ty == Type::BOOL {
+                        row.try_get::<_, Option<bool>>(i)
+                            .map_err(db)?
+                            .map(|v| v.to_string().into_bytes())
+                    } else {
+                        // A column of a type this list does not know would
+                        // escape the search: fail loudly instead.
+                        return Err(RepoError::Db(format!(
+                            "stored_bytes: {t}.{} has type {ty}, add it here",
+                            col.name()
+                        )));
+                    };
+                    out.extend(piece);
+                }
+            }
+        }
+        Ok(out)
+    }
+
     /// Marks a device as revoked without a signature (operators); its next
     /// login is refused.
     pub async fn force_revoke(&self, device: DeviceId) -> RepoResult<()> {

@@ -9,6 +9,28 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.9.19] - 2026-12-03
+
+### Em linguagem simples
+
+#### Novidades
+
+- A segunda entrega da fase 10 é uma prova automática de que o servidor nunca vê o que você escreve. A cada mudança no código, a CI monta dois aparelhos de uma pessoa e um de outra, escreve neles frases únicas em cada tipo de conteúdo (nome de pasta, título e texto de nota, texto com acento, quadro, nome e conteúdo de PDF, conversa com a IA, lembrança, referência bibliográfica, modelo de capa, nome de contato, nota compartilhada e a edição de quem a recebeu), sincroniza tudo por um servidor de verdade e grava cada byte que passa pela rede. Depois procura cada frase no tráfego, no banco do servidor e nos arquivos dos três cofres. Uma única ocorrência reprova a mudança.
+- Para não ser uma prova que passa por estar cega, o teste confere que enxerga: o nome do servidor, que viaja em claro de propósito, precisa ser encontrado, e cada registro guardado pelo servidor precisa aparecer no tráfego decifrado da camada WebSocket. Também conferimos à mão que ele reprova quando uma frase vaza na rede, no cofre ou no banco.
+- O teste roda contra o servidor em memória e contra Postgres 18 e pgrust. Os áudios não entram porque o app nunca os guarda: a voz é transcrita na memória, e o que sobra é o texto da nota, que o teste cobre.
+
+### Adicionado
+
+- `crates/qn-sync-client/tests/nada_em_claro.rs`: um relé TCP grava o tráfego entre os aparelhos e o servidor, um leitor de quadros WebSocket tira a máscara do que o cliente envia, e o teste procura dezoito frases no tráfego (bruto e sem máscara), no que o repositório guarda e em todos os arquivos dos cofres. Controles positivos: o nome do servidor e os registros guardados. Uma variante roda contra banco real quando `QN_TEST_DATABASE_URL` está definida.
+- `MemRepo::stored_bytes` e `PgRepo::stored_bytes`: devolvem cada campo guardado, para o teste ler o banco inteiro. No Postgres, um tipo de coluna não previsto faz o teste falhar em vez de ser pulado.
+
+### Mudado
+
+- `MemRepo` passa a ser `Clone`, com os dados compartilhados entre as cópias, para o teste olhar dentro dele.
+- `.github/workflows/ci.yml`: o job `sync-db` roda o teste também contra Postgres 18 e pgrust.
+- `docs/PLANO-DE-MATURIDADE.md` e `docs/MODELO-DE-AMEACAS.md`: a entrega 2 da fase 10 aparece como feita.
+- `README.md`: selo de versão na v0.9.19.
+
 ## [v0.9.18] - 2026-12-03
 
 ### Em linguagem simples

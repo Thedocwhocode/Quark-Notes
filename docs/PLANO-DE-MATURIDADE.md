@@ -589,7 +589,9 @@ dá desempenho e segurança de memória sem coletor de lixo.
    com treze achados ligados às entregas abaixo): quem pode atacar (operador do servidor, quem rouba
    o banco, quem rouba o notebook desligado, quem rouba o notebook ligado, quem recebe
    uma nota compartilhada) e o que cada um consegue ou não consegue ver.
-2. **Teste de "nada em claro":** um teste de ponta a ponta grava todo o tráfego entre
+2. **Teste de "nada em claro"** (feito na v0.9.19, em
+   `crates/qn-sync-client/tests/nada_em_claro.rs`; os áudios não entram porque o app nunca
+   os guarda, e o texto que a voz produz está coberto): um teste de ponta a ponta grava todo o tráfego entre
    dois aparelhos e o servidor, mais o banco do servidor e os arquivos do cofre, e
    procura neles frases conhecidas das notas, dos títulos, dos anexos, dos áudios e
    das conversas. Uma única ocorrência reprova o teste. Ele entra no portão da CI.

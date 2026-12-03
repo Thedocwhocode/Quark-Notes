@@ -11,6 +11,12 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.9.19: an automatic proof that the server sees nothing in clear
+
+- The second deliverable of phase 10 is an automatic proof that the server never sees what you write. On every code change, CI sets up two devices for one person and one for another, writes unique phrases into every kind of content (folder name, note title and text, accented text, canvas, PDF name and contents, AI conversation, memory, bibliographic reference, cover template, contact name, a shared note and the recipient's edit), syncs everything through a real server and records every byte on the network. It then searches for each phrase in the traffic, in the server's database and in the files of all three vaults. A single hit fails the change.
+- So that it is not a proof that passes because it is blind, the test checks that it can see: the server's name, which travels in clear on purpose, must be found, and every record the server stores must show up in the decoded WebSocket traffic. We also checked by hand that it fails when a phrase leaks onto the network, into a vault or into the database.
+- The test runs against the in-memory server and against Postgres 18 and pgrust. Audio is not included because the app never stores it: voice is transcribed in memory, and what remains is the note text, which the test covers.
+
 ### v0.9.18: phase 10 begins with the threat model
 
 - Phase 10, the encryption audit, has started. Its first deliverable is the threat model: a page that lists who could try to read your notes (the Sync server, whoever steals its database, whoever listens on the network, whoever steals the laptop switched off or uses it switched on, whoever receives a shared note, the cloud AI provider when you turn it on) and says, for each one, what they can and cannot see, pointing to the code behind each answer. The page is in Portuguese.

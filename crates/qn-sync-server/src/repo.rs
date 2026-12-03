@@ -7,7 +7,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use qn_sync_proto::{AccountId, DeviceInfo, DocId, Fixed, ItemKind, Role, UpdateId};
 
@@ -216,12 +216,52 @@ struct Mem {
 }
 
 /// Everything in memory. Lost on restart; for tests and local trials.
-#[derive(Default)]
-pub struct MemRepo(Mutex<Mem>);
+/// Clones share the same data, so a test can keep one to look inside.
+#[derive(Clone, Default)]
+pub struct MemRepo(Arc<Mutex<Mem>>);
 
 impl MemRepo {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Every byte this repository keeps, one piece per stored field:
+    /// account keys, headers, document logs, members, envelopes. Counters,
+    /// flags and timestamps are numbers and are left out. For audits such as
+    /// the test that searches the server for anything in clear.
+    pub fn stored_bytes(&self) -> Vec<Vec<u8>> {
+        // A poisoned lock still holds the data, and an audit must see it.
+        let m = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let mut out: Vec<Vec<u8>> = Vec::new();
+        for (id, key) in &m.accounts {
+            out.push(id.0.to_vec());
+            out.push(key.to_vec());
+        }
+        for (id, d) in &m.devices {
+            out.push(id.0.to_vec());
+            out.push(d.account.0.to_vec());
+        }
+        for (lookup, (account, blob, _)) in &m.headers {
+            out.push(lookup.0.to_vec());
+            out.push(account.0.to_vec());
+            out.push(blob.clone());
+        }
+        for (id, d) in &m.docs {
+            out.push(id.0.to_vec());
+            out.push(d.owner.0.to_vec());
+            out.extend(d.members.keys().map(|a| a.0.to_vec()));
+            for (device, update, data, _) in d.updates.values() {
+                out.push(device.0.to_vec());
+                out.push(update.0.to_vec());
+                out.push(data.clone());
+            }
+        }
+        for (to, from, payload) in m.envelopes.values() {
+            out.push(to.0.to_vec());
+            out.push(from.0.to_vec());
+            out.push(payload.clone());
+        }
+        out
     }
 
     fn with<T>(&self, f: impl FnOnce(&mut Mem) -> RepoResult<T>) -> RepoResult<T> {

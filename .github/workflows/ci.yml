@@ -238,3 +238,5 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Sync server against ${{ matrix.db }}
         run: cargo test --locked -p qn-sync-server --test server database
+      - name: Nothing in clear in ${{ matrix.db }}
+        run: cargo test --locked -p qn-sync-client --test nada_em_claro database
