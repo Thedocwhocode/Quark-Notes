@@ -363,8 +363,8 @@ impl Workspace {
         let base = self.current_header()?;
         let next = Vault::change_password(&base, &self.mk, new_password, kdf)?;
         let written = write_header(&self.dir, &next)?;
-        self.remember_generation(written, &next)?;
         self.header = next;
+        self.remember_generation(written);
         Ok(())
     }
 
@@ -387,8 +387,8 @@ impl Workspace {
             Err(other) => return Err(other.into()),
         };
         let written = write_header(&self.dir, &next)?;
-        self.remember_generation(written, &next)?;
         self.header = next;
+        self.remember_generation(written);
         Ok(phrase)
     }
 
@@ -398,12 +398,21 @@ impl Workspace {
     /// where it was: the new header is in use now, and the old one is still
     /// accepted if the system brings it back, so you are never locked out.
     /// The next unlock raises the floor from whichever header is on disk.
-    fn remember_generation(&self, written: Written, next: &VaultHeader) -> Result<()> {
+    ///
+    /// Runs after the new header is on disk and in `self.header`, and
+    /// cannot fail: by then the change has happened (the new password is
+    /// the one that opens, the old phrase no longer does), so an error here
+    /// would tell the caller it did not, and a new recovery phrase would be
+    /// lost before anyone saw it. A floor that could not be saved is treated
+    /// like an unconfirmed write: it stays where it was until the next
+    /// unlock raises it.
+    fn remember_generation(&self, written: Written) {
         if written == Written::Durable {
-            self.store
-                .set_meta("seen_generation", &next.generation.to_be_bytes())?;
+            // Same outcome as `Written::Unconfirmed` if the save fails.
+            let _ = self
+                .store
+                .set_meta("seen_generation", &self.header.generation.to_be_bytes());
         }
-        Ok(())
     }
 
     pub fn public_identity(&self) -> PublicIdentity {
@@ -1768,6 +1777,38 @@ mod tests {
         // The power cut brings the old header back: it still opens.
         std::fs::write(dir.path().join("vault.json"), &old).unwrap();
         drop(Workspace::unlock(dir.path(), PW).unwrap());
+    }
+
+    /// A floor that cannot be saved after a confirmed write does not undo
+    /// what is already on disk: the call succeeds, this handle uses the new
+    /// header, and a new recovery phrase reaches the caller. The floor stays
+    /// put, like after an unconfirmed write.
+    #[test]
+    fn a_floor_that_cannot_be_saved_keeps_the_new_header_and_the_new_phrase() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut ws, old_phrase) = Workspace::create(dir.path(), PW, FAST).unwrap();
+        let before = ws.store.meta("seen_generation").unwrap();
+        ws.store
+            .run_sql_for_tests(
+                "CREATE TEMP TRIGGER no_floor_i BEFORE INSERT ON meta \
+                 WHEN NEW.key = 'seen_generation' BEGIN SELECT RAISE(ABORT, 'full'); END; \
+                 CREATE TEMP TRIGGER no_floor_u BEFORE UPDATE ON meta \
+                 WHEN NEW.key = 'seen_generation' BEGIN SELECT RAISE(ABORT, 'full'); END;",
+            )
+            .unwrap();
+        ws.change_password(PW, PW2, FAST).unwrap();
+        let phrase = ws.rotate_recovery(PW2).unwrap();
+        // This handle holds exactly the header on disk.
+        let disk: super::VaultHeader =
+            serde_json::from_slice(&std::fs::read(dir.path().join("vault.json")).unwrap()).unwrap();
+        assert_eq!(ws.header.generation, disk.generation);
+        assert_eq!(ws.store.meta("seen_generation").unwrap(), before);
+        // A later change on the same handle still goes through.
+        ws.change_password(PW2, PW, FAST).unwrap();
+        drop(ws);
+        // The phrase that came back is the one that recovers the vault.
+        drop(Workspace::recover(dir.path(), phrase.expose(), PW2, FAST).unwrap());
+        assert!(Workspace::recover(dir.path(), old_phrase.expose(), PW2, FAST).is_err());
     }
 
     /// The same change with a confirmed write raises the floor at once.
