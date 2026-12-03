@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 qn-crypto.workspace = true
 qn-store = { path = "../qn-store" }
+qn-disco = { path = "../qn-disco" }
 qn-cite = { path = "../qn-cite" }
 qn-semantic = { path = "../qn-semantic" }
 qn-sync-proto = { path = "../qn-sync-proto" }

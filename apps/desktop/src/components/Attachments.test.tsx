@@ -37,6 +37,11 @@ function bar(extra: Partial<Api>, props: { noteId?: string; readOnly?: boolean }
 
 afterEach(() => vi.restoreAllMocks());
 
+async function confirmSave() {
+  const confirm = await screen.findAllByShadowRole("button", { name: t("attachments:save_confirm") });
+  fireEvent.click(confirm[confirm.length - 1]);
+}
+
 describe("attachments bar", () => {
   it("shows nothing for a note without PDFs", async () => {
     const attachments = vi.fn().mockResolvedValue([]);
@@ -45,12 +50,25 @@ describe("attachments bar", () => {
     expect(view.container.textContent).toBe("");
   });
 
-  it("saves a copy and says where it went", async () => {
+  it("saves a copy only after warning that it leaves the vault unencrypted, and says where it went", async () => {
     const saveAttachment = vi.fn().mockResolvedValue("/home/a/Downloads/a1.pdf");
     const { onNotice } = bar({ attachments: vi.fn().mockResolvedValue([att("a1")]), saveAttachment });
     fireEvent.click(await screen.findByShadowRole("button", { name: t("attachments:save_copy_label", { name: "a1.pdf" }) }));
+    expect(await screen.findByShadowText(t("attachments:save_body", { name: "a1.pdf" }))).toBeTruthy();
+    expect(saveAttachment).not.toHaveBeenCalled();
+    await confirmSave();
     await waitFor(() => expect(onNotice).toHaveBeenCalledWith(t("attachments:saved", { path: "/home/a/Downloads/a1.pdf" })));
     expect(saveAttachment).toHaveBeenCalledWith("a1");
+  });
+
+  it("saves nothing when the warning is turned down", async () => {
+    const saveAttachment = vi.fn().mockResolvedValue("/home/a/Downloads/a1.pdf");
+    bar({ attachments: vi.fn().mockResolvedValue([att("a1")]), saveAttachment });
+    fireEvent.click(await screen.findByShadowRole("button", { name: t("attachments:save_copy_label", { name: "a1.pdf" }) }));
+    const cancel = await screen.findAllByShadowRole("button", { name: t("ui:cancel") });
+    fireEvent.click(cancel[cancel.length - 1]);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(saveAttachment).not.toHaveBeenCalled();
   });
 
   it("removes a PDF only after the person confirms", async () => {
@@ -74,6 +92,7 @@ describe("attachments bar", () => {
     const button = (key: string, name: string) =>
       screen.getByShadowRole("button", { name: t(key, { name }) }) as HTMLButtonElement;
     fireEvent.click(await screen.findByShadowRole("button", { name: t("attachments:save_copy_label", { name: "a1.pdf" }) }));
+    await confirmSave();
     // A removal started on the other row now would end while the save is
     // still running, and a later one would clear the first one's hold.
     await waitFor(() => expect(button("attachments:remove_label", "a2.pdf").disabled).toBe(true));
@@ -113,6 +132,7 @@ describe("attachments bar, once closed", () => {
 
     const first = bar({ attachments, saveAttachment, removeAttachment });
     fireEvent.click(await screen.findByShadowRole("button", { name: t("attachments:save_copy_label", { name: "a1.pdf" }) }));
+    await confirmSave();
     await waitFor(() => expect(saveAttachment).toHaveBeenCalledWith("a1"));
     first.view.unmount();
     await act(async () => saved("/home/a/Downloads/a1.pdf"));

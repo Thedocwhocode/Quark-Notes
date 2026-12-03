@@ -116,6 +116,7 @@ export function AttachmentsBar({
   const [list, setList] = useState<AttachmentInfo[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
   const [removing, setRemoving] = useState<AttachmentInfo | null>(null);
+  const [saving, setSaving] = useState<AttachmentInfo | null>(null);
   // Each read is numbered, so one that ends late (for a note closed since)
   // never replaces the list of the note now open.
   const reads = useRef(0);
@@ -192,7 +193,7 @@ export function AttachmentsBar({
                 icon="download"
                 label={t("attachments:save_copy_label", { name: a.name })}
                 disabled={busy !== null}
-                onClick={() => void save(a)}
+                onClick={() => setSaving(a)}
               />
             </Tooltip>
             {!readOnly && (
@@ -209,6 +210,18 @@ export function AttachmentsBar({
           </div>
         ))}
       </div>
+      <ConfirmDialog
+        open={!!saving}
+        title={t("attachments:save_title")}
+        body={t("attachments:save_body", { name: saving?.name ?? "" })}
+        confirm={t("attachments:save_confirm")}
+        onClose={() => setSaving(null)}
+        onConfirm={async () => {
+          const a = saving;
+          setSaving(null);
+          if (a) await save(a);
+        }}
+      />
       <ConfirmDialog
         open={!!removing}
         title={t("attachments:remove_title")}

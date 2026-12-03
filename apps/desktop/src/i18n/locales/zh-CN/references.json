@@ -2,7 +2,7 @@
   "import_title": "导入参考文献",
   "export_title": "导出参考文献",
   "import_body": "选择从 Zotero、Mendeley 或 EndNote 导出的文件（BibTeX、RIS 或 CSL-JSON）。每条参考文献都会在「{{folder}}」中成为一条笔记，并保存其信息；库中已有的条目会被跳过。",
-  "export_body": "以所选格式导出「{{folder}}」中的参考文献。不是通过导入得到的笔记不会包含在内。",
+  "export_body": "以所选格式导出「{{folder}}」中的参考文献。不是通过导入得到的笔记不会包含在内。保存的文件位于保险库之外，未加密。",
   "choose_file": "选择文件",
   "importing": "正在导入…",
   "exporting": "正在导出…",

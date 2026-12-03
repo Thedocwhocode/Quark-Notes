@@ -41,6 +41,8 @@ pub enum CoreError {
     Crdt(String),
     #[error("file error: {0}")]
     Io(#[from] std::io::Error),
+    #[error(transparent)]
+    Disco(#[from] qn_disco::DiscoError),
     #[error("JSON error: {0}")]
     Json(#[from] serde_json::Error),
 }

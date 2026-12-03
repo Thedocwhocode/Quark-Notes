@@ -2,7 +2,7 @@
   "import_title": "Import references",
   "export_title": "Export references",
   "import_body": "Choose a file exported from Zotero, Mendeley or EndNote (BibTeX, RIS or CSL-JSON). Each reference becomes a note in \"{{folder}}\", with its record kept; anything already in the vault is left out.",
-  "export_body": "The references in \"{{folder}}\" in the format you choose. Notes that did not come from an import are left out.",
+  "export_body": "The references in \"{{folder}}\" in the format you choose. Notes that did not come from an import are left out. The saved file sits outside the vault, unencrypted.",
   "choose_file": "Choose file",
   "importing": "Importing…",
   "exporting": "Exporting…",

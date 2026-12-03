@@ -14,6 +14,8 @@ use crate::{CoreError, NoteDoc, Result, TextEdit, new_id, now_ms};
 
 const HEADER_FILE: &str = "vault.json";
 const DB_FILE: &str = "notes.db";
+/// The encrypted scratch disk's folder, inside the vault folder.
+const SCRATCH_DIR: &str = "rascunho";
 /// Fold updates into a snapshot once a note has this many.
 const COMPACT_AFTER: usize = 200;
 #[cfg(test)]
@@ -94,6 +96,9 @@ pub struct Workspace {
     /// A key arrived outside the sync session (an accepted invite): the
     /// next poll follows parked notes again, since one may wait on it.
     pub(crate) unpark_wanted: bool,
+    /// The encrypted scratch disk: any file the app needs on disk for a
+    /// while goes here, never in clear. Wiped when the vault locks.
+    rascunho: qn_disco::Disco,
 }
 
 impl std::fmt::Debug for Workspace {
@@ -105,6 +110,14 @@ impl std::fmt::Debug for Workspace {
 }
 
 impl Workspace {
+    /// The encrypted scratch disk of this session. Files written there are
+    /// sealed under a key that lives only in memory and dies with the
+    /// session; the folder is wiped when the vault locks and again when it
+    /// opens, after a crash.
+    pub fn rascunho(&self) -> &qn_disco::Disco {
+        &self.rascunho
+    }
+
     pub fn exists(dir: &Path) -> bool {
         dir.join(HEADER_FILE).is_file()
     }
@@ -216,6 +229,7 @@ impl Workspace {
         };
         let identity = Identity::from_master(&mk);
         let manifest = stored_manifest(&store, peer)?;
+        let rascunho = qn_disco::Disco::abrir(&dir.join(SCRATCH_DIR))?;
         let mut ws = Self {
             dir: dir.to_owned(),
             header,
@@ -232,6 +246,7 @@ impl Workspace {
             fail_chat_list: false,
             vectors: None,
             unpark_wanted: false,
+            rascunho,
         };
         if ws.store.meta("manifest_backfilled")?.is_none() {
             // Vaults from before sync: list what is already here, once.
@@ -1628,9 +1643,19 @@ fn read_header(dir: &Path) -> Result<VaultHeader> {
 /// Writes atomically (temp file + rename) so a crash never leaves a
 /// half-written header, which would lock the user out.
 fn write_header(dir: &Path, header: &VaultHeader) -> Result<()> {
+    use std::io::Write;
     let tmp = dir.join(format!("{HEADER_FILE}.tmp"));
-    std::fs::write(&tmp, serde_json::to_vec_pretty(header)?)?;
+    let mut f = std::fs::File::create(&tmp)?;
+    f.write_all(&serde_json::to_vec_pretty(header)?)?;
+    // On disk before the rename, so a power cut cannot leave an empty
+    // header in place of the old one.
+    f.sync_all()?;
+    drop(f);
     std::fs::rename(tmp, dir.join(HEADER_FILE))?;
+    // And the rename itself, where the system lets a folder be synced.
+    if let Ok(d) = std::fs::File::open(dir) {
+        let _ = d.sync_all();
+    }
     Ok(())
 }
 
