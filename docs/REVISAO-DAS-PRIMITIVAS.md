@@ -242,7 +242,7 @@ cofre de 16 MiB, abrir, buscar e salvar ficaram cerca de 40% mais lentos (de 26 
 para 36 a 47 ms), imperceptível no uso. Um teste de ataque varre a memória do próprio
 processo e não acha o texto nem a chave depois de fechar o cofre; a chave em texto nunca
 aparece. Junto vieram o limite de despejo de memória em zero (quando o sistema entrega as
-quedas a um coletor, quem decide é o coletor; o app em si fica não despejável), a janela
+quedas a um coletor, quem decide é o coletor; o app em si fica não despejável quando o sistema aceita a marcação, e avisa no registro quando não aceita), a janela
 sem perfil de navegador no disco, aviso antes de salvar uma cópia sem cifra fora do cofre
 (a seleção do quadro copiada ainda não avisa) e o disco cifrado `qn-disco` para tudo o
 que precise ir ao disco. Fica o limite do funcionamento: com o cofre aberto, as páginas

@@ -51,8 +51,8 @@ fn masked_hex(key: &[u8; 32]) -> Zeroizing<Vec<u8>> {
 /// Counts the places in this process's writable memory that hold the
 /// marker. The marker is only ever held masked here, so the search does not
 /// find itself, and the read buffer is wiped after each piece.
-fn scan(masked: &[u8]) -> usize {
-    let n = masked.len();
+/// The writable mappings now: `(start, end, the maps line)`.
+fn writable() -> Vec<(u64, u64, String)> {
     let maps = BufReader::new(File::open("/proc/self/maps").unwrap());
     let mut regions = Vec::new();
     for line in maps.lines() {
@@ -70,22 +70,60 @@ fn scan(masked: &[u8]) -> usize {
         let (Ok(a), Ok(b)) = (u64::from_str_radix(a, 16), u64::from_str_radix(b, 16)) else {
             continue;
         };
-        regions.push((a, b));
+        regions.push((a, b, line.clone()));
     }
+    regions
+}
+
+/// Reads `buf.len()` bytes at `pos`. A page that cannot be read is
+/// zeroed only if it is no longer mapped writable (a thread of the test
+/// harness that ended took its stack with it, say) or is device memory,
+/// which never holds the heap: anything else fails the scan, so a zero
+/// means "looked and found nothing", never "skipped".
+fn read_at(mem: &mut File, pos: u64, buf: &mut [u8]) {
+    if mem
+        .seek(SeekFrom::Start(pos))
+        .and_then(|_| mem.read_exact(buf))
+        .is_ok()
+    {
+        return;
+    }
+    const PAGE: usize = 4096;
+    let mut off = 0;
+    while off < buf.len() {
+        let len = (PAGE - (pos as usize + off) % PAGE).min(buf.len() - off);
+        let at = pos + off as u64;
+        let page = &mut buf[off..off + len];
+        if let Err(e) = mem
+            .seek(SeekFrom::Start(at))
+            .and_then(|_| mem.read_exact(page))
+        {
+            page.fill(0);
+            if let Some((_, _, line)) = writable().into_iter().find(|(a, b, _)| *a <= at && at < *b)
+                && !line
+                    .split_whitespace()
+                    .nth(5)
+                    .is_some_and(|p| p.starts_with("/dev/"))
+            {
+                panic!("could not read memory at {at:#x} ({line}): {e}");
+            }
+        }
+        off += len;
+    }
+}
+
+fn scan(masked: &[u8]) -> usize {
+    let n = masked.len();
+    let regions = writable();
     let mut mem = File::open("/proc/self/mem").unwrap();
     const PIECE: usize = 1 << 20;
     let mut buf = vec![0u8; PIECE + n];
     let mut hits = 0;
-    for (start, end) in regions {
+    for (start, end, _) in regions {
         let mut pos = start;
         while pos < end {
             let want = usize::try_from((end - pos).min((PIECE + n) as u64)).unwrap();
-            // A part of the memory that cannot be read fails the scan: a
-            // zero must mean "looked and found nothing", never "skipped".
-            // `read_exact` goes on after a short read.
-            mem.seek(SeekFrom::Start(pos))
-                .and_then(|_| mem.read_exact(&mut buf[..want]))
-                .unwrap_or_else(|e| panic!("could not read memory {pos:#x}..{end:#x}: {e}"));
+            read_at(&mut mem, pos, &mut buf[..want]);
             let got = want;
             if got >= n {
                 for i in 0..=got - n {
@@ -158,7 +196,11 @@ fn run_child(mode: &str, label: &str) -> usize {
         .output()
         .unwrap();
     let text = String::from_utf8_lossy(&out.stdout);
-    assert!(out.status.success(), "child failed: {text}");
+    assert!(
+        out.status.success(),
+        "child failed: {text}\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     text.lines()
         .find_map(|l| l.strip_prefix(label))
         .and_then(|n| n.trim().parse().ok())

@@ -21,7 +21,9 @@
 //!   folder, with a lock held for as long as the disk lives. Two disks on
 //!   the same folder (two windows on one vault) never touch each other's
 //!   files; opening wipes only sessions whose lock nobody holds any more
-//!   (a crash).
+//!   (a crash), and only those of the same vault: each lock names its
+//!   vault, so a scratch folder reached through a redirected path never
+//!   costs another vault anything.
 //! - The folder is found once, by its real path, and from then on every
 //!   file is reached through the open folder itself (`openat` and family
 //!   on Unix), never by name from the top: a link swapped in anywhere
@@ -29,7 +31,10 @@
 //!   session folder must be real folders, never links; files are opened
 //!   without following links, and a file with a second name elsewhere (a
 //!   planted hard link) is unlinked without the zeros, so nothing outside
-//!   the folder is ever overwritten.
+//!   the folder is ever overwritten. Where the number of names cannot be
+//!   checked (off Unix), files are unlinked without the zeros too; off
+//!   Unix the folder is also reached by path, without the descriptor
+//!   guarantees above.
 
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
@@ -106,48 +111,10 @@ pub struct Disco {
 
 impl Disco {
     /// Opens the scratch disk in `dir` (created if missing, private to this
-    /// user) and wipes what earlier sessions left there, if nobody holds
-    /// them any more.
-    pub fn abrir(dir: &Path) -> Result<Self> {
-        let root = abrir_raiz(dir)?;
-        varrer(&root);
-        let key = Key32::random()?;
-        let id: [u8; ID_LEN] = random_bytes()?;
-        let staging = format!("{STAGING}{}", hex(&id));
-        let name = format!("{LIVE}{}", hex(&id));
-        at::mkdir(&root, &staging)?;
-        // The lock is taken before the folder gets its live name, so no
-        // sweep ever finds a live session without it.
-        let made = (|| -> Result<(at::Handle, File)> {
-            let sess = at::open_dir(&root, &staging)?;
-            let lock = at::create(&sess, LOCK)?;
-            lock.try_lock().map_err(|e| match e {
-                fs::TryLockError::Error(e) => DiscoError::Io(e),
-                fs::TryLockError::WouldBlock => {
-                    DiscoError::Io(io::Error::other("a new session folder was already locked"))
-                }
-            })?;
-            at::rename(&root, &staging, &name)?;
-            Ok((sess, lock))
-        })();
-        let (sess, lock) = match made {
-            Ok(m) => m,
-            Err(e) => {
-                if let Ok(sess) = at::open_dir(&root, &staging) {
-                    let _ = at::unlink(&sess, LOCK);
-                }
-                let _ = at::rmdir(&root, &staging);
-                return Err(e);
-            }
-        };
-        Ok(Self {
-            path: dir.join(&name),
-            root,
-            name,
-            sess,
-            _lock: lock,
-            key,
-        })
+    /// user) for the vault `dono` names, and wipes what earlier sessions of
+    /// that vault left there, if nobody holds them any more.
+    pub fn abrir(dir: &Path, dono: &[u8; ID_LEN]) -> Result<Self> {
+        abrir_com(dir, dono, &mut |_, _| {})
     }
 
     /// This session's folder, where its files are.
@@ -238,6 +205,86 @@ impl Drop for Disco {
     }
 }
 
+/// [`Disco::abrir`], with `antes_de_travar` run between creating a new
+/// session's lock and taking it (where a test puts a rival sweep).
+fn abrir_com(
+    dir: &Path,
+    dono: &[u8; ID_LEN],
+    antes_de_travar: &mut dyn FnMut(&at::Handle, &str),
+) -> Result<Disco> {
+    let root = abrir_raiz(dir)?;
+    varrer(&root, dono);
+    let key = Key32::random()?;
+    // A sweep from another opening can take a lock in the moment between
+    // its creation and ours; that session is dropped and a new one made.
+    let mut tries = 0;
+    let (name, sess, lock) = loop {
+        tries += 1;
+        match nova_sessao(&root, dono, antes_de_travar) {
+            Ok(Some(made)) => break made,
+            Ok(None) if tries < 4 => continue,
+            Ok(None) => {
+                return Err(DiscoError::Io(io::Error::other(
+                    "could not hold a new session folder",
+                )));
+            }
+            Err(e) => return Err(e),
+        }
+    };
+    Ok(Disco {
+        path: dir.join(&name),
+        root,
+        name,
+        sess,
+        _lock: lock,
+        key,
+    })
+}
+
+/// Makes one session folder: created under its staging name, locked, the
+/// lock checked to still be its own, and only then given its live name.
+/// `None` when a sweep got to the lock first.
+fn nova_sessao(
+    root: &at::Handle,
+    dono: &[u8; ID_LEN],
+    antes_de_travar: &mut dyn FnMut(&at::Handle, &str),
+) -> Result<Option<(String, at::Handle, File)>> {
+    let id: [u8; ID_LEN] = random_bytes()?;
+    let staging = format!("{STAGING}{}", hex(&id));
+    let name = format!("{LIVE}{}", hex(&id));
+    at::mkdir(root, &staging)?;
+    // The lock is taken before the folder gets its live name, so no sweep
+    // ever finds a live session without it.
+    let made = (|| -> Result<Option<(at::Handle, File)>> {
+        let sess = at::open_dir(root, &staging)?;
+        let mut lock = at::create(&sess, LOCK)?;
+        lock.write_all(dono)?;
+        antes_de_travar(root, &staging);
+        match lock.try_lock() {
+            Ok(()) => {}
+            Err(fs::TryLockError::WouldBlock) => return Ok(None),
+            Err(fs::TryLockError::Error(e)) => return Err(e.into()),
+        }
+        // A sweep that took the lock first and let it go has already
+        // removed its name: holding it would guard nothing.
+        if !at::still_named(&sess, LOCK, &lock)? {
+            return Ok(None);
+        }
+        at::rename(root, &staging, &name)?;
+        Ok(Some((sess, lock)))
+    })();
+    match made {
+        Ok(Some((sess, lock))) => Ok(Some((name, sess, lock))),
+        other => {
+            if let Ok(sess) = at::open_dir(root, &staging) {
+                let _ = at::unlink(&sess, LOCK);
+            }
+            let _ = at::rmdir(root, &staging);
+            other.map(|_| None)
+        }
+    }
+}
+
 /// Opens the scratch folder: its parent by real path, then the folder
 /// itself inside it, never through a link, private and ours.
 fn abrir_raiz(dir: &Path) -> Result<at::Handle> {
@@ -274,10 +321,12 @@ fn abrir_raiz(dir: &Path) -> Result<at::Handle> {
     Ok(root)
 }
 
-/// Wipes the sessions nobody holds any more. Best effort: what cannot be
-/// wiped now is noise under a key that is gone, and the next opening
-/// tries again.
-fn varrer(root: &at::Handle) {
+/// Wipes the sessions of vault `dono` that nobody holds any more. Best
+/// effort: what cannot be wiped now is noise under a key that is gone, and
+/// the next opening tries again. A session whose lock names another vault
+/// is left alone; one with no lock at all (closed half way: its files were
+/// wiped before the lock went) only loses its folder, if it is empty.
+fn varrer(root: &at::Handle, dono: &[u8; ID_LEN]) {
     let Ok(names) = at::list(root) else { return };
     for name in names {
         let Some(kind) = session_kind(&name) else {
@@ -287,15 +336,25 @@ fn varrer(root: &at::Handle) {
         let Ok(sess) = at::open_dir(root, &name) else {
             continue;
         };
-        let lock = match at::open_read(&sess, LOCK) {
-            Ok(l) => Some(l),
+        let mut lock = match at::open_read(&sess, LOCK) {
+            Ok(l) => l,
             // A folder still being set up gets its lock in a moment; one
-            // already live without it was being closed.
-            Err(_) if kind == STAGING => continue,
-            Err(_) => None,
+            // already live without it was being closed, and its files are
+            // gone: an empty folder is all there is to remove.
+            Err(_) => {
+                if kind == LIVE {
+                    let _ = at::rmdir(root, &name);
+                }
+                continue;
+            }
         };
-        if let Some(l) = &lock
-            && l.try_lock().is_err()
+        let mut owner = Vec::with_capacity(ID_LEN + 1);
+        if (&mut lock)
+            .take(ID_LEN as u64 + 1)
+            .read_to_end(&mut owner)
+            .is_err()
+            || owner.as_slice() != dono.as_slice()
+            || lock.try_lock().is_err()
         {
             continue;
         }
@@ -491,6 +550,16 @@ mod at {
         Ok(rfs::fstat(f)?.st_nlink == 1)
     }
 
+    /// Whether `name` in `dir` is still this very file.
+    pub fn still_named(dir: &Handle, name: &str, f: &File) -> io::Result<bool> {
+        let held = rfs::fstat(f)?;
+        match rfs::statat(dir, name, AtFlags::SYMLINK_NOFOLLOW) {
+            Ok(st) => Ok(held.st_nlink > 0 && st.st_dev == held.st_dev && st.st_ino == held.st_ino),
+            Err(rustix::io::Errno::NOENT) => Ok(false),
+            Err(e) => Err(e.into()),
+        }
+    }
+
     pub fn rename(dir: &Handle, from: &str, to: &str) -> io::Result<()> {
         Ok(rfs::renameat(dir, from, dir, to)?)
     }
@@ -589,8 +658,20 @@ mod at {
         Ok(())
     }
 
+    /// Off Unix the number of names is not checked, so no file counts as
+    /// having only one: it is unlinked without the zeros.
     pub fn only_name(_f: &File) -> io::Result<bool> {
-        Ok(true)
+        Ok(false)
+    }
+
+    /// Whether `name` in `dir` still exists (off Unix the file itself
+    /// cannot be compared).
+    pub fn still_named(dir: &Handle, name: &str, _f: &File) -> io::Result<bool> {
+        match fs::symlink_metadata(dir.join(name)) {
+            Ok(m) => Ok(m.file_type().is_file()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(e),
+        }
     }
 
     pub fn rename(dir: &Handle, from: &str, to: &str) -> io::Result<()> {
@@ -669,6 +750,45 @@ mod tests {
         .unwrap();
         assert!(folder.exists());
         assert!(!dir.path().join(&other).exists());
+    }
+
+    /// CodeRabbit on PR 53: a sweep from another opening can take a new
+    /// session's lock in the moment before its maker does, remove its name
+    /// and let go. The maker must not then go live holding a lock with no
+    /// name, which the next sweep would read as a session being closed.
+    #[test]
+    fn a_sweep_between_making_the_lock_and_taking_it_does_not_leave_a_session_unguarded() {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path().join("rascunho");
+        let dono = [3u8; ID_LEN];
+        let mut raced = 0;
+        let a = abrir_com(&dir, &dono, &mut |root, staging| {
+            raced += 1;
+            if raced > 1 {
+                return;
+            }
+            // The rival: takes the lock, removes its name, lets go, and has
+            // not removed the folder yet.
+            let sess = at::open_dir(root, staging).unwrap();
+            let l = at::open_read(&sess, LOCK).unwrap();
+            l.try_lock().unwrap();
+            at::unlink(&sess, LOCK).unwrap();
+            drop(l);
+        })
+        .unwrap();
+        assert_eq!(raced, 2, "the session was made again");
+        assert!(a.dir().join(LOCK).exists(), "the live session has no lock");
+        let staging: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .filter(|n| n.starts_with(STAGING))
+            .collect();
+        assert!(staging.is_empty(), "{staging:?}");
+        let r = a.gravar(b"vivo").unwrap();
+        let b = Disco::abrir(&dir, &dono).unwrap();
+        assert_eq!(a.ler(&r).unwrap().as_slice(), b"vivo");
+        drop(b);
+        assert_eq!(a.ler(&r).unwrap().as_slice(), b"vivo");
     }
 
     #[test]

@@ -16,6 +16,8 @@ const HEADER_FILE: &str = "vault.json";
 const DB_FILE: &str = "notes.db";
 /// The encrypted scratch disk's folder, inside the vault folder.
 const SCRATCH_DIR: &str = "rascunho";
+/// Meta key of the id that marks this vault's scratch sessions.
+const SCRATCH_OWNER: &str = "scratch_owner";
 /// Fold updates into a snapshot once a note has this many.
 const COMPACT_AFTER: usize = 200;
 #[cfg(test)]
@@ -236,7 +238,18 @@ impl Workspace {
         let manifest = stored_manifest(&store, peer)?;
         // A scratch folder that cannot open (a leftover that will not go, a
         // folder planted as a link) must not lock you out of your notes.
-        let rascunho = qn_disco::Disco::abrir(&dir.join(SCRATCH_DIR)).map_err(|e| e.to_string());
+        // The scratch disk wipes leftovers only of the vault this id names,
+        // kept inside the vault itself.
+        let dono: [u8; 16] = match store.meta(SCRATCH_OWNER)? {
+            Some(v) if v.len() == 16 => v.try_into().expect("16 bytes"),
+            _ => {
+                let d: [u8; 16] = qn_crypto::random_bytes()?;
+                store.set_meta(SCRATCH_OWNER, &d)?;
+                d
+            }
+        };
+        let rascunho =
+            qn_disco::Disco::abrir(&dir.join(SCRATCH_DIR), &dono).map_err(|e| e.to_string());
         let mut ws = Self {
             dir: dir.to_owned(),
             header,
