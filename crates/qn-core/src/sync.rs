@@ -1411,6 +1411,8 @@ impl Workspace {
         if std::mem::take(&mut self.unpark_wanted) {
             s.unpark();
         }
+        // Removals whose key change is queued, not yet in the manifest.
+        self.record_removals()?;
         // Removals whose epoch lost to another device's: the key changes
         // again, on top of the winner's, once that key is here.
         self.rotations_owed(s)?;
@@ -1864,6 +1866,14 @@ impl Workspace {
         if self.epochs_made(note_id)?.contains(&epoch.version) {
             return Ok(());
         }
+        // One of ours that the server stored, whose answer this device has
+        // not read yet (lost with the connection): it is still queued here.
+        // Read back before the answer, it is ours all the same, and the
+        // answer owes its key to whoever was listed after it was built
+        // (see `owe_missed_by_epoch`).
+        if self.epoch_still_queued(note_id, epoch)? {
+            return Ok(());
+        }
         let kept: HashSet<[u8; 32]> = epoch.envelopes.iter().map(|e| e.recipient_x25519).collect();
         let left_out = |code: &str| parse_share_code(code).is_ok_and(|p| !kept.contains(&p.x25519));
         let gone: Vec<[u8; 16]> = self
@@ -1884,7 +1894,12 @@ impl Workspace {
                 out.push(account);
             }
         }
+        // Who this epoch handed its key to is kept too: someone whose share
+        // under an older key is read here only later, and who is missing
+        // from it, is left out of it as well (see `epoch_kept`).
+        let (kept_key, kept_meta) = self.epochs_kept_with(note_id, epoch.version, &kept)?;
         if out.is_empty() {
+            self.store.set_meta(&kept_key, &kept_meta)?;
             return Ok(());
         }
         let people: Vec<([u8; 16], u32)> = out.iter().map(|a| (*a, epoch.version)).collect();
@@ -1902,6 +1917,7 @@ impl Workspace {
                 st.remove_member(note_id, account)?;
             }
             st.set_meta(&meta_key, &meta)?;
+            st.set_meta(&kept_key, &kept_meta)?;
             if shares_changed {
                 match &shares {
                     Some(bytes) => st.set_meta(PENDING_SHARES, bytes)?,
@@ -1918,6 +1934,17 @@ impl Workspace {
             );
         }
         Ok(())
+    }
+
+    /// Whether `epoch` is one of ours still in the outbox (same version and
+    /// signature).
+    fn epoch_still_queued(&self, note_id: &str, epoch: &KeyEpoch) -> Result<bool> {
+        Ok(self.store.outbox()?.into_iter().any(|(_, n, kind, data)| {
+            n == note_id
+                && ItemKind::from_code(kind as i16) == ItemKind::KeyEpoch
+                && serde_json::from_slice::<KeyEpoch>(&data)
+                    .is_ok_and(|q| q.version == epoch.version && q.signature == epoch.signature)
+        }))
     }
 
     /// The key to seal edits under: the newest one whose epoch the server
@@ -2429,8 +2456,6 @@ impl Workspace {
         {
             return Err(CoreError::NotFound("that person is not a member".into()));
         }
-        self.store
-            .add_member_with_role(note_id, &member.0, code.trim(), role_name(role))?;
         // A role change hands over no key, so it names no version, and the
         // server only changes the role of someone already a member. It
         // stays queued, and goes again on every connection, until the
@@ -2439,7 +2464,12 @@ impl Workspace {
         // a share to them waits for its grant's answer (a grant held back
         // behind a key change goes later, and would put the share's role
         // back), the change waits for that answer.
-        let msg = self.queue_role(doc.0, note_id, member.0, role)?;
+        // The list shows the new role in the same transaction that queues
+        // its grant.
+        let code = code.trim();
+        let msg = self.queue_role_with(doc.0, note_id, member.0, role, |st| {
+            st.add_member_with_role(note_id, &member.0, code, role_name(role))
+        })?;
         if self.share_on_its_way(doc.0, member.0)? {
             if let ClientMsg::Grant { nonce, .. } = &msg {
                 s.roles_held.insert(*nonce);
@@ -2532,12 +2562,6 @@ impl Workspace {
         }
         let old = self.note_key(note_id)?;
         let new = old.rotate()?;
-        // The removal goes into the manifest first, for the account's
-        // other devices: if what follows fails, the person is still out
-        // by the owner's word, and trying again does the rest.
-        if let Some(removed) = removed {
-            self.record_member_removed(note_id, removed, new.version)?;
-        }
         let mut recipients = vec![self.identity.public()];
         let mut listed = HashSet::new();
         for (account, code) in self.store.members(note_id)? {
@@ -2559,12 +2583,25 @@ impl Workspace {
         pending.retain(|p| {
             !(p.doc == doc.0 && p.rotate_after.is_some() && listed.contains(&p.member))
         });
-        for p in pending
-            .iter()
-            .filter(|p| p.doc == doc.0 && p.rotate_after.is_some())
-        {
-            self.record_member_removed(note_id, &p.member, new.version)?;
-        }
+        // The removals go into the manifest, for the account's other
+        // devices, only together with the key change that carries them: a
+        // list of them is saved in the same transaction, and written into
+        // the manifest right after (or on a later poll). A key change that
+        // fails leaves no removal behind for the other devices to apply.
+        let mut to_record = self.removals_to_record()?;
+        to_record.extend(
+            removed
+                .into_iter()
+                .copied()
+                .chain(
+                    pending
+                        .iter()
+                        .filter(|p| p.doc == doc.0 && p.rotate_after.is_some())
+                        .map(|p| p.member),
+                )
+                .map(|member| (note_id.to_owned(), member, new.version)),
+        );
+        let to_record = serde_json::to_vec(&to_record)?;
         let epoch = serde_json::to_vec(&KeyEpoch::create(
             &self.identity,
             note_id,
@@ -2629,8 +2666,13 @@ impl Workspace {
                 row.key_version = wrapped.version;
                 st.put_note(&row)?;
             }
+            st.set_meta(members::REMOVALS_TO_RECORD, &to_record)?;
             Ok(())
         })?;
+        // The key change is saved, with the removals still to record: if
+        // writing them fails now, the next poll (or reading the manifest)
+        // writes them, and the owner is not asked to remove them again.
+        let _ = self.record_removals();
         Ok(())
     }
 
@@ -4545,6 +4587,34 @@ mod stale_tests {
         assert!(w.store.members(&note_id).unwrap().is_empty());
     }
 
+    /// Another device's epoch read here before a share it leaves out (made
+    /// on a third device under an older key) still keeps that person out
+    /// once the share arrives: the order the two reach this device in does
+    /// not change who gets the next key. A share under that epoch's key
+    /// brings them in.
+    #[test]
+    fn another_devices_epoch_keeps_out_a_share_read_after_it() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = workspace(&d);
+        let c = tempfile::tempdir().unwrap();
+        let carol_id = workspace(&c).identity.public();
+        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
+        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        let (winner, _) = rival_epoch(&w, &note_id, &[w.identity.public()]);
+        w.sync_handle(&mut s, epoch_item(doc, 2, &winner)).unwrap();
+        assert!(s.changes.errors.is_empty(), "{:?}", s.changes.errors);
+        // Carol's share under key 1, read only now.
+        w.record_member_added(&note_id, &share_code(&carol_id), 1, Role::Editor)
+            .unwrap();
+        assert!(!w.project_members().unwrap(), "Carol stays out");
+        assert!(w.store.members(&note_id).unwrap().is_empty());
+        // Shared again under key 2: in.
+        w.record_member_added(&note_id, &share_code(&carol_id), 2, Role::Editor)
+            .unwrap();
+        assert!(w.project_members().unwrap());
+        assert_eq!(w.store.members(&note_id).unwrap().len(), 1);
+    }
+
     /// Someone shared on another device under an older key, read here only
     /// after this device's own epoch left them out, is owed the newest
     /// key: reading that epoch back changes nothing, and the next poll
@@ -4615,6 +4685,113 @@ mod stale_tests {
         let out = w.sync_poll(&mut s).unwrap();
         assert_eq!(grants(&out), vec![(dan, Some(2))]);
         assert!(w.reshares().unwrap().is_empty());
+    }
+
+    /// A role change to someone owed the newest key, not yet confirmed by
+    /// the server, holds back the share that hands it over: the manifest
+    /// still names the old role, and a share now would carry it and take
+    /// the change off the queue. Once the change is confirmed, the share
+    /// goes with the new role.
+    #[test]
+    fn a_share_owed_by_our_epoch_waits_for_a_role_change_on_its_way() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = workspace(&d);
+        let (b, c) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (bia_id, dan_ws) = (workspace(&b).identity.public(), workspace(&c));
+        let dan_id = dan_ws.identity.public();
+        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
+        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        share_delivered(&mut w, &mut s, &note_id, doc, &bia_id);
+        manifest_caught_up(&mut w, &mut s);
+        w.unshare_note(&s, &note_id, &share_code(&bia_id)).unwrap();
+        let (ours_id, _) = pushed_epoch(&w.sync_poll(&mut s).unwrap()).unwrap();
+        // Dan, shared as an editor on another device under key 1.
+        w.record_member_added(&note_id, &share_code(&dan_id), 1, Role::Editor)
+            .unwrap();
+        assert!(w.project_members().unwrap());
+        let dan = account_of(&dan_id);
+        let bia = account_of(&bia_id);
+        // Made a reader here; the server has not confirmed it yet.
+        let out = w
+            .set_member_role(&mut s, &note_id, &share_code(&dan_id), Role::Reader)
+            .unwrap();
+        let role_nonce = grant_nonce(&out);
+        w.sync_handle(&mut s, ack(doc, ours_id, 2)).unwrap();
+        assert_eq!(w.reshares().unwrap().len(), 1, "Dan is owed key 2");
+        w.sync_handle(&mut s, ServerMsg::Revoked { doc, member: bia })
+            .unwrap();
+        let out = w.sync_poll(&mut s).unwrap();
+        assert!(grants(&out).is_empty(), "the share waits: {out:?}");
+        assert_eq!(w.reshares().unwrap().len(), 1);
+        assert_eq!(w.pending_roles().unwrap().len(), 1, "the change stays");
+        w.sync_handle(
+            &mut s,
+            ServerMsg::Granted {
+                doc,
+                member: dan,
+                role: Role::Reader,
+                nonce: role_nonce,
+            },
+        )
+        .unwrap();
+        let out = w.sync_poll(&mut s).unwrap();
+        let shared: Vec<_> = out
+            .iter()
+            .filter_map(|m| match m {
+                ClientMsg::Grant {
+                    member,
+                    key_version,
+                    role,
+                    ..
+                } => Some((*member, *key_version, *role)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(shared, vec![(dan, Some(2), Role::Reader)]);
+        assert!(w.reshares().unwrap().is_empty());
+    }
+
+    /// Our own epoch read back from the log before the server's answer to
+    /// it (the answer lost with the connection, the epoch sent again) is
+    /// still ours: it takes no one off who was listed after it was built,
+    /// and the answer then owes them its key.
+    #[test]
+    fn our_epoch_read_back_before_its_answer_takes_no_one_off() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = workspace(&d);
+        let (b, c) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (bia_id, dan_ws) = (workspace(&b).identity.public(), workspace(&c));
+        let dan_id = dan_ws.identity.public();
+        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
+        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        share_delivered(&mut w, &mut s, &note_id, doc, &bia_id);
+        manifest_caught_up(&mut w, &mut s);
+        w.unshare_note(&s, &note_id, &share_code(&bia_id)).unwrap();
+        let (ours_id, ours) = pushed_epoch(&w.sync_poll(&mut s).unwrap()).unwrap();
+        // Dan, shared on another device under key 1, listed here now.
+        w.record_member_added(&note_id, &share_code(&dan_id), 1, Role::Reader)
+            .unwrap();
+        assert!(w.project_members().unwrap());
+        let dan = account_of(&dan_id);
+        // Our epoch, read back before its answer.
+        w.accept_epoch(&mut s, &note_id, &serde_json::to_vec(&ours).unwrap())
+            .unwrap();
+        assert_eq!(w.store.members(&note_id).unwrap().len(), 1, "Dan stays");
+        assert!(w.left_out(&note_id).unwrap().is_empty());
+        assert!(s.changes.errors.is_empty(), "{:?}", s.changes.errors);
+        // The answer owes Dan the new key.
+        w.sync_handle(&mut s, ack(doc, ours_id, 2)).unwrap();
+        assert_eq!(w.reshares().unwrap().len(), 1, "Dan is owed key 2");
+        w.sync_handle(
+            &mut s,
+            ServerMsg::Revoked {
+                doc,
+                member: account_of(&bia_id),
+            },
+        )
+        .unwrap();
+        let out = w.sync_poll(&mut s).unwrap();
+        assert_eq!(grants(&out), vec![(dan, Some(2))]);
     }
 
     /// A removal of Dan on another note, still waiting for the server,
