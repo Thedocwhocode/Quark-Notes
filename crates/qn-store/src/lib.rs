@@ -237,6 +237,52 @@ fn settings() -> (bool, u32) {
     (true, CACHE_KIB)
 }
 
+/// How long the first store waits for SQLCipher's start-up begun elsewhere
+/// in the process (see [`sqlcipher_ready`]).
+const READY_TRIES: u32 = 200;
+const READY_PAUSE: std::time::Duration = std::time::Duration::from_millis(10);
+
+/// Waits, once per process, until SQLCipher can key a database. SQLite
+/// marks itself started before SQLCipher's own start-up has run (SQLCipher
+/// starts in `SQLITE_EXTRA_INIT`, after SQLite's start-up lock is let go),
+/// so a second thread opening a vault in that window was told SQLite was
+/// ready and failed to key it ("An error occurred with PRAGMA key or
+/// rekey"; SQLCipher logs "sqlcipher not initialized"). Every store opens
+/// through here: the first one keys a throwaway in-memory database, which
+/// runs the whole start-up in its thread (or waits on one already running
+/// elsewhere, trying again for a moment), and the others wait for it.
+fn sqlcipher_ready() -> Result<()> {
+    static READY: std::sync::OnceLock<std::result::Result<(), String>> = std::sync::OnceLock::new();
+    READY
+        .get_or_init(|| {
+            let (memory_security, _) = settings();
+            let mut last = String::new();
+            for _ in 0..READY_TRIES {
+                match probe(memory_security) {
+                    Ok(()) => return Ok(()),
+                    Err(e) => last = e.to_string(),
+                }
+                std::thread::sleep(READY_PAUSE);
+            }
+            Err(last)
+        })
+        .clone()
+        .map_err(|e| StoreError::Invalid(format!("the encrypted database did not start: {e}")))
+}
+
+/// Keys a throwaway in-memory database with a key that guards nothing.
+fn probe(memory_security: bool) -> Result<()> {
+    let conn = Connection::open_in_memory()?;
+    if memory_security {
+        conn.execute_batch("PRAGMA cipher_memory_security = ON;")?;
+    }
+    conn.execute_batch(&format!("PRAGMA key = \"x'{}'\";", "00".repeat(32)))?;
+    conn.query_row("SELECT count(*) FROM sqlite_master", [], |r| {
+        r.get::<_, i64>(0)
+    })?;
+    Ok(())
+}
+
 pub struct Store {
     conn: Connection,
 }
@@ -244,12 +290,14 @@ pub struct Store {
 impl Store {
     /// Opens (or creates) the encrypted database at `path`.
     pub fn open(path: &Path, key: &Key32) -> Result<Self> {
+        sqlcipher_ready()?;
         let conn = Connection::open(path)?;
         Self::init(conn, key)
     }
 
     /// In-memory encrypted database, for tests.
     pub fn open_in_memory(key: &Key32) -> Result<Self> {
+        sqlcipher_ready()?;
         Self::init(Connection::open_in_memory()?, key)
     }
 

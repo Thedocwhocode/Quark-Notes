@@ -314,13 +314,31 @@ fn role_of(name: &str) -> Role {
 }
 
 /// What the envelope payload carries: the sealed key, plus the note's kind
-/// and title sealed under that same key so the server learns neither.
+/// and title sealed under that same key so the server learns neither, and
+/// the note's older keys sealed under it too: what was written before a key
+/// change is the note's history, and someone shared after the change needs
+/// it to read the note at all. An invite from an older app carries none.
 #[derive(Serialize, Deserialize)]
 struct SharePayload {
     envelope: ShareEnvelope,
     #[serde(with = "serde_bytes")]
     meta: Vec<u8>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    older: Vec<OlderKey>,
 }
+
+/// One older version of the note's key, sealed under the key the envelope
+/// carries (see [`NoteKey::seal_older`]).
+#[derive(Serialize, Deserialize)]
+struct OlderKey {
+    version: u32,
+    #[serde(with = "serde_bytes")]
+    sealed: Vec<u8>,
+}
+
+/// The most older keys an invite may carry. A note changes key once per
+/// removal; an invite past this is refused rather than read.
+const MAX_OLDER_KEYS: usize = 4096;
 
 #[derive(Serialize, Deserialize)]
 struct ShareMeta {
@@ -2244,10 +2262,51 @@ impl Workspace {
             kind: row.kind.as_str().into(),
             title: row.title,
         })?;
+        let mut older = Vec::new();
+        for (version, raw) in self.store.note_keys(note_id)? {
+            if version >= key.version {
+                continue;
+            }
+            let wrapped: WrappedNoteKey = serde_json::from_slice(&raw)?;
+            older.push(OlderKey {
+                version,
+                sealed: key.seal_older(note_id, &wrapped.unwrap(&self.mk)?)?,
+            });
+        }
         Ok(serde_json::to_vec(&SharePayload {
             envelope,
             meta: key.encrypt(note_id, ContentKind::Meta, &meta)?,
+            older,
         })?)
+    }
+
+    /// The older keys an invite carries, opened under the key it hands
+    /// over. Any one that does not open, a version at or above that key,
+    /// a version twice or too many of them refuse the whole invite: the
+    /// owner's app seals every one of them, so a failure here is a payload
+    /// someone changed on the way.
+    fn open_older_keys(p: &SharePayload, key: &NoteKey) -> Result<Vec<NoteKey>> {
+        if p.older.len() > MAX_OLDER_KEYS {
+            return Err(CoreError::Invalid(
+                "the invite carries too many keys".into(),
+            ));
+        }
+        let mut seen = HashSet::new();
+        let mut out = Vec::with_capacity(p.older.len());
+        for o in &p.older {
+            if !seen.insert(o.version) {
+                return Err(CoreError::Invalid(
+                    "the invite carries a key version twice".into(),
+                ));
+            }
+            let older = key
+                .open_older(&p.envelope.note_id, o.version, &o.sealed)
+                .map_err(|_| {
+                    CoreError::Invalid("one of the invite's older keys does not open".into())
+                })?;
+            out.push(older);
+        }
+        Ok(out)
     }
 
     fn pending_shares(&self) -> Result<Vec<PendingShare>> {
@@ -3102,6 +3161,8 @@ impl Workspace {
             .find(|r| r.id == id && r.answer.is_none())
             .ok_or_else(|| CoreError::NotFound(format!("share {id}")))?;
         let (p, key, meta, ctx) = self.open_payload(&row.sender, &row.payload)?;
+        // Every older key is checked before anything is written.
+        let older = Self::open_older_keys(&p, &key)?;
         // Only look here; the invite is marked answered at the end, so a
         // write that fails halfway leaves it open to try again.
         if !ctx.envelope_id.is_empty() && self.store.share_seen(ctx.envelope_id.as_bytes())? {
@@ -3134,6 +3195,18 @@ impl Workspace {
             // A retry after a failure past the note's rows: the manifest
             // entry may be the part that never got written.
             self.mirror_note(&note_id)?;
+        }
+        // The note's history, written under keys from before the one handed
+        // over. A version this vault already holds keeps its key: the
+        // invite only fills in what is missing.
+        let held: HashSet<u32> = self
+            .store
+            .note_keys(&note_id)?
+            .into_iter()
+            .map(|(v, _)| v)
+            .collect();
+        for k in older.iter().filter(|k| !held.contains(&k.version)) {
+            self.store_note_key(&note_id, k)?;
         }
         if !following {
             self.store
@@ -5331,6 +5404,202 @@ mod stale_tests {
         invite(&owner, 3, &bia);
         bia.accept_share(3).unwrap();
         assert!(bia.is_writable(&note.id).unwrap());
+    }
+    /// Someone shared after a key change is handed the older keys too,
+    /// each sealed under the newest: what was written before the change is
+    /// the note's history, and without it the note does not open at all.
+    /// Someone invited again keeps the keys they held and gets the ones
+    /// they missed while they were off the note.
+    #[test]
+    fn an_invite_after_a_key_change_hands_over_the_older_keys() {
+        let d = tempfile::tempdir().unwrap();
+        let mut owner = workspace(&d);
+        let note = owner.create_note(None, NoteKind::Doc).unwrap();
+        let invite = |owner: &Workspace, id: u64, to: &Workspace| {
+            let key = owner.note_key(&note.id).unwrap();
+            let payload = owner
+                .share_payload(&note.id, &to.identity.public(), Role::Editor, &key)
+                .unwrap();
+            to.store
+                .put_incoming_share(id, &owner.account().0, &payload, now_ms())
+                .unwrap();
+        };
+        let versions = |w: &Workspace| -> Vec<u32> {
+            w.store
+                .note_keys(&note.id)
+                .unwrap()
+                .into_iter()
+                .map(|(v, _)| v)
+                .collect()
+        };
+        let other = tempfile::tempdir().unwrap();
+        let mut bia = workspace(&other);
+        invite(&owner, 1, &bia);
+        bia.accept_share(1).unwrap();
+        let first = owner.note_key_version(&note.id, 1).unwrap();
+        let edit = first
+            .encrypt(&note.id, ContentKind::Update, b"escrito antes")
+            .unwrap();
+        owner.remove_and_rotate(&note.id, &bia.account().0).unwrap();
+        owner.remove_and_rotate(&note.id, &[9; 16]).unwrap();
+        assert_eq!(versions(&owner), vec![1, 2, 3]);
+
+        // A newcomer, shared under key 3, reads what key 1 sealed.
+        let third = tempfile::tempdir().unwrap();
+        let mut carla = workspace(&third);
+        invite(&owner, 1, &carla);
+        carla.accept_share(1).unwrap();
+        assert_eq!(versions(&carla), vec![1, 2, 3]);
+        assert_eq!(carla.newest_key_version(&note.id).unwrap(), 3);
+        let held = carla.note_key_version(&note.id, 1).unwrap();
+        assert_eq!(
+            held.decrypt(&note.id, ContentKind::Update, &edit).unwrap(),
+            b"escrito antes"
+        );
+        for v in [1, 2, 3] {
+            assert_eq!(
+                carla.note_key_version(&note.id, v).unwrap(),
+                owner.note_key_version(&note.id, v).unwrap()
+            );
+        }
+
+        // Bia, invited again, keeps her key 1 and gets key 2, which she
+        // never held.
+        let bias_first = bia.store.note_keys(&note.id).unwrap()[0].1.clone();
+        invite(&owner, 2, &bia);
+        bia.accept_share(2).unwrap();
+        assert_eq!(versions(&bia), vec![1, 2, 3]);
+        assert_eq!(bia.store.note_keys(&note.id).unwrap()[0].1, bias_first);
+        assert_eq!(
+            bia.note_key_version(&note.id, 2).unwrap(),
+            owner.note_key_version(&note.id, 2).unwrap()
+        );
+    }
+
+    /// An invite whose older keys someone changed on the way is refused
+    /// whole and stays open, with nothing written: a key that does not open,
+    /// one relabelled as another version, one at the version handed over,
+    /// the same version twice, or more of them than any note could have.
+    #[test]
+    fn an_invite_whose_older_keys_were_changed_is_refused_and_stays_open() {
+        let d = tempfile::tempdir().unwrap();
+        let mut owner = workspace(&d);
+        let note = owner.create_note(None, NoteKind::Doc).unwrap();
+        owner.remove_and_rotate(&note.id, &[8; 16]).unwrap();
+        owner.remove_and_rotate(&note.id, &[9; 16]).unwrap();
+        let key = owner.note_key(&note.id).unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let mut carla = workspace(&other);
+        let good: serde_json::Value = serde_json::from_slice(
+            &owner
+                .share_payload(&note.id, &carla.identity.public(), Role::Editor, &key)
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(good["older"].as_array().unwrap().len(), 2);
+        let flipped = {
+            let mut v = good.clone();
+            let b = v["older"][0]["sealed"].as_array_mut().unwrap();
+            let x = b[5].as_u64().unwrap() ^ 1;
+            b[5] = x.into();
+            v
+        };
+        let relabelled = {
+            let mut v = good.clone();
+            v["older"][0]["version"] = 2.into();
+            v["older"][1]["version"] = 1.into();
+            v
+        };
+        let at_the_top = {
+            let mut v = good.clone();
+            v["older"][1]["version"] = 3.into();
+            v
+        };
+        let twice = {
+            let mut v = good.clone();
+            let first = v["older"][0].clone();
+            v["older"].as_array_mut().unwrap().push(first);
+            v
+        };
+        let too_many = {
+            let mut v = good.clone();
+            let first = v["older"][0].clone();
+            v["older"] = serde_json::Value::Array(vec![first; MAX_OLDER_KEYS + 1]);
+            v
+        };
+        for (id, bad) in [flipped, relabelled, at_the_top, twice, too_many]
+            .into_iter()
+            .enumerate()
+        {
+            let id = id as u64 + 1;
+            carla
+                .store
+                .put_incoming_share(
+                    id,
+                    &owner.account().0,
+                    &serde_json::to_vec(&bad).unwrap(),
+                    now_ms(),
+                )
+                .unwrap();
+            assert!(carla.accept_share(id).is_err(), "invite {id} was taken");
+            assert!(
+                carla.store.note(&note.id).is_err(),
+                "invite {id} wrote the note"
+            );
+            assert!(
+                carla
+                    .store
+                    .incoming_shares()
+                    .unwrap()
+                    .iter()
+                    .any(|r| r.id == id && r.answer.is_none()),
+                "invite {id} was closed"
+            );
+        }
+        // The untouched invite still works.
+        carla
+            .store
+            .put_incoming_share(
+                99,
+                &owner.account().0,
+                &serde_json::to_vec(&good).unwrap(),
+                now_ms(),
+            )
+            .unwrap();
+        carla.accept_share(99).unwrap();
+        assert_eq!(carla.store.note_keys(&note.id).unwrap().len(), 3);
+    }
+
+    /// An invite from an app made before invites carried older keys still
+    /// opens, with the one key it hands over.
+    #[test]
+    fn an_invite_without_older_keys_still_opens() {
+        let d = tempfile::tempdir().unwrap();
+        let mut owner = workspace(&d);
+        let note = owner.create_note(None, NoteKind::Doc).unwrap();
+        owner.remove_and_rotate(&note.id, &[9; 16]).unwrap();
+        let key = owner.note_key(&note.id).unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let mut carla = workspace(&other);
+        let mut v: serde_json::Value = serde_json::from_slice(
+            &owner
+                .share_payload(&note.id, &carla.identity.public(), Role::Editor, &key)
+                .unwrap(),
+        )
+        .unwrap();
+        v.as_object_mut().unwrap().remove("older");
+        carla
+            .store
+            .put_incoming_share(
+                1,
+                &owner.account().0,
+                &serde_json::to_vec(&v).unwrap(),
+                now_ms(),
+            )
+            .unwrap();
+        carla.accept_share(1).unwrap();
+        assert_eq!(carla.newest_key_version(&note.id).unwrap(), 2);
+        assert_eq!(carla.store.note_keys(&note.id).unwrap().len(), 1);
     }
 
     /// A newer key that arrives with an accepted invite follows a note that
