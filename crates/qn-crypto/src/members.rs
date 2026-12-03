@@ -29,8 +29,14 @@ pub enum MemberEvent<'a> {
     /// highest `seq` of the decisions about them the deciding device had
     /// read, so the role of the newest decision wins: a share made after a
     /// role change carries its own role, and a role change made after a
-    /// share replaces the share's.
-    Role { seq: u64, role: &'a str },
+    /// share replaces the share's. `version` is the newest key of the note
+    /// the deciding device knew (its own or one a share it read handed
+    /// over): a removal at a newer version ends what this decision says.
+    Role {
+        version: u32,
+        seq: u64,
+        role: &'a str,
+    },
 }
 
 fn message(note_id: &str, account: &[u8; 16], event: &MemberEvent<'_>) -> Vec<u8> {
@@ -55,11 +61,12 @@ fn message(note_id: &str, account: &[u8; 16], event: &MemberEvent<'_>) -> Vec<u8
             "member/removed",
             &[note_id.as_bytes(), account, &version.to_be_bytes()],
         ),
-        MemberEvent::Role { seq, role } => aad(
+        MemberEvent::Role { version, seq, role } => aad(
             "member/role",
             &[
                 note_id.as_bytes(),
                 account,
+                &version.to_be_bytes(),
                 &seq.to_be_bytes(),
                 role.as_bytes(),
             ],
@@ -164,6 +171,7 @@ mod tests {
                 note,
                 bia,
                 MemberEvent::Role {
+                    version: 3,
                     seq: 5,
                     role: "editor",
                 },
@@ -172,6 +180,20 @@ mod tests {
         for (n, a, e) in changed {
             assert!(public.verify_member(n, &a, &e, &sig).is_err(), "{e:?}");
         }
+        // A role change is bound to the key version it was decided under.
+        let role = MemberEvent::Role {
+            version: 2,
+            seq: 5,
+            role: "reader",
+        };
+        let role_sig = owner.sign_member(note, &bia, &role);
+        assert!(public.verify_member(note, &bia, &role, &role_sig).is_ok());
+        let later = MemberEvent::Role {
+            version: 3,
+            seq: 5,
+            role: "reader",
+        };
+        assert!(public.verify_member(note, &bia, &later, &role_sig).is_err());
         // Nor does anyone else's signature pass for the owner's.
         let other = identity().sign_member(note, &bia, &added);
         assert!(public.verify_member(note, &bia, &added, &other).is_err());

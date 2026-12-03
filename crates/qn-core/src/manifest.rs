@@ -95,8 +95,9 @@ pub struct ManifestMember {
     pub added: Vec<(u32, u64, String, String)>,
     /// `(key version, signature)` for each removal.
     pub removed: Vec<(u32, String)>,
-    /// `(seq, role, signature)` for each role change.
-    pub roles: Vec<(u64, String, String)>,
+    /// `(key version, seq, role, signature)` for each role change: the
+    /// version is the newest key the deciding device knew.
+    pub roles: Vec<(u32, u64, String, String)>,
 }
 
 pub struct Manifest {
@@ -444,11 +445,14 @@ impl Manifest {
         set(&m, &format!("r{version}"), LoroValue::from(sig))
     }
 
-    /// Records what `account` may do on `note` from decision `seq` on.
+    /// Records what `account` may do on `note` from decision `seq` on,
+    /// decided under the key of `version`.
+    #[allow(clippy::too_many_arguments)]
     pub fn put_member_role(
         &self,
         note: &str,
         account: &str,
+        version: u32,
         seq: u64,
         id: &str,
         role: &str,
@@ -456,7 +460,11 @@ impl Manifest {
     ) -> Result<()> {
         let m = self.member_map(note, account)?;
         let entry = serde_json::json!({ "role": role, "sig": sig }).to_string();
-        set(&m, &format!("o{seq}.{id}"), LoroValue::from(entry.as_str()))
+        set(
+            &m,
+            &format!("o{version}.{seq}.{id}"),
+            LoroValue::from(entry.as_str()),
+        )
     }
 
     /// Every person recorded on our notes, unchecked: the signatures are
@@ -495,13 +503,18 @@ impl Manifest {
                     k.strip_prefix('r').and_then(|n| n.parse::<u32>().ok())
                 {
                     m.removed.push((version, text.to_string()));
-                } else if let Some(seq) = k
-                    .strip_prefix('o')
-                    .and_then(|r| r.split('.').next())
-                    .and_then(|n| n.parse::<u64>().ok())
-                    && let Ok(e) = serde_json::from_str::<Entry>(text)
-                {
-                    m.roles.push((seq, e.role, e.sig));
+                } else if let Some(rest) = k.strip_prefix('o') {
+                    let mut parts = rest.splitn(3, '.');
+                    let (Some(Ok(version)), Some(Ok(seq)), Some(_)) = (
+                        parts.next().map(str::parse::<u32>),
+                        parts.next().map(str::parse::<u64>),
+                        parts.next(),
+                    ) else {
+                        continue;
+                    };
+                    if let Ok(e) = serde_json::from_str::<Entry>(text) {
+                        m.roles.push((version, seq, e.role, e.sig));
+                    }
                 }
             }
             m.added.sort();

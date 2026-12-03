@@ -398,6 +398,10 @@ pub struct SyncSession {
     /// change of ours is queued for the note and its newest key's epoch is
     /// read here (see [`Workspace::grant_ready`]).
     grants_held: HashSet<u64>,
+    /// Role changes this session holds back, by nonce, while a share to
+    /// the same person on the same note waits for the server's answer to
+    /// its grant (see [`Workspace::roles_released`]).
+    roles_held: HashSet<u64>,
     /// Whether the files whose pieces were all here when the session began
     /// have been looked at (a step that stopped before keeping them, or a
     /// note that came since).
@@ -429,8 +433,14 @@ impl SyncSession {
                 }
                 // Asked again on the next poll, not only on the next
                 // connection.
-                ClientMsg::Grant { nonce, .. } if *nonce != 0 => {
-                    self.grants_held.insert(*nonce);
+                ClientMsg::Grant {
+                    nonce, key_version, ..
+                } if *nonce != 0 => {
+                    if key_version.is_some() {
+                        self.grants_held.insert(*nonce);
+                    } else {
+                        self.roles_held.insert(*nonce);
+                    }
                 }
                 _ => {}
             }
@@ -448,6 +458,7 @@ impl SyncSession {
             awaiting_key: HashMap::new(),
             epochs_in_flight: HashMap::new(),
             grants_held: HashSet::new(),
+            roles_held: HashSet::new(),
             inbox_checked: false,
             changes: SyncChanges::default(),
         }
@@ -909,7 +920,7 @@ impl Workspace {
                 out.extend(shares);
                 // Role changes the server has not confirmed (see
                 // `set_member_role`).
-                out.extend(self.roles_owed()?);
+                out.extend(self.roles_owed(s)?);
                 Ok(out)
             }
             ServerMsg::Ack { update, seq, .. } => {
@@ -1186,6 +1197,8 @@ impl Workspace {
                 if changed {
                     self.put_pending_shares(&pending)?;
                 }
+                // A role change made after this share goes now, after it.
+                out.extend(self.roles_released(s)?);
                 Ok(out)
             }
             ServerMsg::Sent { to, nonce } => {
@@ -1407,6 +1420,9 @@ impl Workspace {
         // Grants held back behind a key change of ours, now stored or
         // turned back.
         out.extend(self.grants_released(s)?);
+        // Role changes held back behind a share to the same person, now
+        // answered.
+        out.extend(self.roles_released(s)?);
         let mut subs = Vec::new();
         for (doc, target, salt) in self.all_targets()? {
             if s.targets.contains_key(&doc) || s.parked.contains(&doc) {
@@ -2387,7 +2403,7 @@ impl Workspace {
     /// Changes what a member may do (reader or editor).
     pub fn set_member_role(
         &mut self,
-        s: &SyncSession,
+        s: &mut SyncSession,
         note_id: &str,
         code: &str,
         role: Role,
@@ -2419,8 +2435,18 @@ impl Workspace {
         // server only changes the role of someone already a member. It
         // stays queued, and goes again on every connection, until the
         // server applies it; only then does the manifest record it, so the
-        // other devices never show a role the server does not hold.
-        Ok(vec![self.queue_role(doc.0, note_id, member.0, role)?])
+        // other devices never show a role the server does not hold. While
+        // a share to them waits for its grant's answer (a grant held back
+        // behind a key change goes later, and would put the share's role
+        // back), the change waits for that answer.
+        let msg = self.queue_role(doc.0, note_id, member.0, role)?;
+        if self.share_on_its_way(doc.0, member.0)? {
+            if let ClientMsg::Grant { nonce, .. } = &msg {
+                s.roles_held.insert(*nonce);
+            }
+            return Ok(vec![]);
+        }
+        Ok(vec![msg])
     }
 
     /// Removes someone from a note: the server stops serving it to them, and
@@ -3693,7 +3719,7 @@ mod stale_tests {
         let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
         w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
         w.share_note(&s, &note_id, &code, Role::Editor).unwrap();
-        w.set_member_role(&s, &note_id, &code, Role::Reader)
+        w.set_member_role(&mut s, &note_id, &code, Role::Reader)
             .unwrap();
         assert_eq!(w.pending_roles().unwrap().len(), 1);
         w.share_note(&s, &note_id, &code, Role::Editor).unwrap();
@@ -3726,13 +3752,78 @@ mod stale_tests {
         .unwrap();
         // The envelope has not gone through yet; a downgrade is queued.
         let out = w
-            .set_member_role(&s, &note_id, &code, Role::Reader)
+            .set_member_role(&mut s, &note_id, &code, Role::Reader)
             .unwrap();
         let role_nonce = grant_nonce(&out);
         let (_s, out) = reconnect(&mut w);
         assert!(grants(&out).contains(&(bia, None)), "{out:?}");
         assert_eq!(w.pending_roles().unwrap().len(), 1);
         assert_eq!(w.pending_roles().unwrap()[0].nonce, role_nonce);
+    }
+
+    /// A role change made while a share to the same person waits for its
+    /// grant's answer waits too, on this connection and the next. That
+    /// grant may be held back behind a key change of ours and go after a
+    /// role change sent first; the server would then put the share's role
+    /// back on top of the newer one. The answer releases the change, after
+    /// the envelope, so the server applies the two in the order decided.
+    #[test]
+    fn a_role_change_waits_for_a_share_still_on_its_way() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = workspace(&d);
+        let other = tempfile::tempdir().unwrap();
+        let code = share_code(&workspace(&other).identity.public());
+        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
+        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        let out = w.share_note(&s, &note_id, &code, Role::Editor).unwrap();
+        let bia = grants(&out)[0].0;
+        let nonce = grant_nonce(&out);
+        let out = w
+            .set_member_role(&mut s, &note_id, &code, Role::Reader)
+            .unwrap();
+        assert!(out.is_empty(), "{out:?}");
+        assert_eq!(w.pending_roles().unwrap().len(), 1);
+        // The next connection sends the grant again, not the change.
+        let (mut s, out) = reconnect(&mut w);
+        assert_eq!(grants(&out), vec![(bia, Some(1))], "{out:?}");
+        let out = w.sync_poll(&mut s).unwrap();
+        assert!(!grants(&out).contains(&(bia, None)), "{out:?}");
+        // The grant's answer: the envelope, then the change.
+        let out = w
+            .sync_handle(
+                &mut s,
+                ServerMsg::Granted {
+                    doc,
+                    member: bia,
+                    role: Role::Editor,
+                    nonce,
+                },
+            )
+            .unwrap();
+        assert_eq!(envelopes(&out).len(), 1, "{out:?}");
+        assert_eq!(grants(&out), vec![(bia, None)], "{out:?}");
+        let envelope_at = out
+            .iter()
+            .position(|m| matches!(m, ClientMsg::SendEnvelope { .. }))
+            .unwrap();
+        let role_at = out
+            .iter()
+            .position(|m| matches!(m, ClientMsg::Grant { .. }))
+            .unwrap();
+        assert!(envelope_at < role_at);
+        w.sync_handle(
+            &mut s,
+            ServerMsg::Granted {
+                doc,
+                member: bia,
+                role: Role::Reader,
+                nonce: grant_nonce(&out),
+            },
+        )
+        .unwrap();
+        assert!(w.pending_roles().unwrap().is_empty());
+        let key = (note_id.clone(), bia.0);
+        assert_eq!(w.decided_members()[&key].role, Role::Reader);
     }
 
     /// A share whose envelope went again under a newer key is recorded
@@ -3761,7 +3852,7 @@ mod stale_tests {
         )
         .unwrap();
         let out = w
-            .set_member_role(&s, &note_id, &code, Role::Reader)
+            .set_member_role(&mut s, &note_id, &code, Role::Reader)
             .unwrap();
         w.sync_handle(
             &mut s,
@@ -3846,7 +3937,7 @@ mod stale_tests {
             .to_string();
         assert!(err.contains("still syncing"), "{err}");
         assert!(
-            w.set_member_role(&s, &note_id, &code, Role::Reader)
+            w.set_member_role(&mut s, &note_id, &code, Role::Reader)
                 .unwrap_err()
                 .to_string()
                 .contains("still syncing")
@@ -4450,6 +4541,43 @@ mod stale_tests {
         let out = w.sync_poll(&mut s).unwrap();
         assert_eq!(grants(&out), vec![(dan, Some(2))]);
         assert!(w.reshares().unwrap().is_empty());
+    }
+
+    /// A removal of Dan on another note, still waiting for the server,
+    /// says nothing about this one: listed here while this note's epoch
+    /// was on its way, Dan is still owed its newest key.
+    #[test]
+    fn a_removal_on_another_note_does_not_leave_someone_out_of_this_one() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = workspace(&d);
+        let (b, c) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (bia_id, dan_ws) = (workspace(&b).identity.public(), workspace(&c));
+        let dan_id = dan_ws.identity.public();
+        let dan = account_of(&dan_id);
+        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
+        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        share_delivered(&mut w, &mut s, &note_id, doc, &bia_id);
+        manifest_caught_up(&mut w, &mut s);
+        w.unshare_note(&s, &note_id, &share_code(&bia_id)).unwrap();
+        let (ours_id, _) = pushed_epoch(&w.sync_poll(&mut s).unwrap()).unwrap();
+        // Dan is being removed from another note.
+        let mut revokes = w.pending_revokes().unwrap();
+        revokes.push(PendingRevoke {
+            epoch: [3; 16],
+            doc: [0xEE; 16],
+            member: dan.0,
+            epoch_stored: false,
+            epoch_seq: None,
+            rotate_after: None,
+        });
+        w.put_pending_revokes(&revokes).unwrap();
+        // Dan, shared on another device under key 1, listed here now.
+        w.record_member_added(&note_id, &share_code(&dan_id), 1, Role::Reader)
+            .unwrap();
+        assert!(w.project_members().unwrap());
+        w.sync_handle(&mut s, ack(doc, ours_id, 2)).unwrap();
+        let owed = w.reshares().unwrap();
+        assert_eq!(owed.len(), 1, "Dan is owed key 2 of this note");
     }
 
     /// A removal whose epoch lost, with the person shared again since on
