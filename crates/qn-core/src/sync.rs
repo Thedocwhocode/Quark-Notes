@@ -27,6 +27,8 @@ use serde_bytes::ByteBuf;
 
 use crate::{CoreError, Result, Workspace, now_ms};
 
+mod members;
+
 /// How many updates one poll pushes at most; the rest go on the next poll.
 const PUSH_BATCH: u32 = 256;
 /// How many pages of edits one poll looks through at most.
@@ -93,7 +95,8 @@ const MOVE_LEFT_OUT: &str = "move_left_out";
 /// way that are left (`None`: none).
 #[derive(Default)]
 struct LeftOut {
-    members: Vec<(String, [u8; 16])>,
+    /// `(note, account, the key version they are left out of)`.
+    members: Vec<(String, [u8; 16], u32)>,
     shares: Option<Vec<u8>>,
 }
 
@@ -532,6 +535,11 @@ impl Workspace {
             } else {
                 LeftOut::default()
             };
+            // Out on every device of ours too, so the shared member list
+            // does not bring them back here (finding 15).
+            for (note_id, account, version) in &left_out.members {
+                self.record_member_removed(note_id, account, *version)?;
+            }
             // A different server knows nothing of our cursors, its name or
             // our notes. The new address, the mark that the move is under
             // way and the old server's state forgotten go in one
@@ -539,7 +547,7 @@ impl Workspace {
             // only once all of it is done.
             self.store.transaction(|st| {
                 if !left_out.members.is_empty() {
-                    for (note_id, account) in &left_out.members {
+                    for (note_id, account, _) in &left_out.members {
                         st.remove_member(note_id, account)?;
                     }
                     match &left_out.shares {
@@ -590,7 +598,7 @@ impl Workspace {
             }
             let (doc, _) = self.note_doc(&note_id)?;
             docs.push((doc.0, gone.clone()));
-            members.extend(gone.into_iter().map(|a| (note_id.clone(), a)));
+            members.extend(gone.into_iter().map(|a| (note_id.clone(), a, newest)));
         }
         if members.is_empty() {
             return Ok(LeftOut::default());
@@ -853,6 +861,13 @@ impl Workspace {
                             .into(),
                     );
                 }
+                // The shared member list (finding 15): this device's list
+                // goes into the manifest once, and what the manifest holds
+                // already (perhaps read by an older version) comes back in.
+                self.backfill_members()?;
+                if self.project_members()? {
+                    s.changes.tree = true;
+                }
                 let mut out = Vec::new();
                 if let Some(link) = Vault::link_secret(&self.header, &self.mk)? {
                     let gen_bytes = self.header.generation.to_be_bytes();
@@ -1059,10 +1074,18 @@ impl Workspace {
                 if nonce == 0 {
                     return Ok(out);
                 }
+                let mut granted = None;
                 if let Some(p) = pending.iter_mut().find(|p| p.nonce == nonce && !p.granted) {
                     p.granted = true;
                     p.superseded.clear();
                     out.push(envelope_msg(p));
+                    granted = Some((
+                        p.note_id.clone(),
+                        p.code.clone(),
+                        p.member,
+                        p.key_version,
+                        p.role,
+                    ));
                     self.put_pending_shares(&pending)?;
                 } else if let Some(p) = pending
                     .iter_mut()
@@ -1077,8 +1100,32 @@ impl Workspace {
                         let earlier = p.superseded.remove(i);
                         p.prev_role = Some(earlier.role);
                         p.was_member = true;
+                        granted = Some((
+                            p.note_id.clone(),
+                            p.code.clone(),
+                            p.member,
+                            earlier.key_version,
+                            earlier.role,
+                        ));
                     }
                     self.put_pending_shares(&pending)?;
+                }
+                // The server holds them now: the account's other devices
+                // learn of it through the manifest (finding 15).
+                if let Some((note_id, code, member, version, role)) = granted {
+                    let code = if code.is_empty() {
+                        self.store
+                            .members(&note_id)?
+                            .into_iter()
+                            .find(|(a, _)| *a == member)
+                            .map(|(_, c)| c)
+                            .unwrap_or_default()
+                    } else {
+                        code
+                    };
+                    if !code.is_empty() {
+                        self.record_member_added(&note_id, &code, version, role)?;
+                    }
                 }
                 Ok(out)
             }
@@ -1575,6 +1622,8 @@ impl Workspace {
             // reads its list of files again too.
             let erased = self.project_manifest()?;
             s.changes.attachments.extend(erased);
+            // Who has our notes, as the account's other devices decided.
+            self.project_members()?;
             let files = self.project_attachments(&mut s.changes.errors)?;
             s.changes.attachments.extend(files);
             s.changes.tree = true;
@@ -1706,6 +1755,12 @@ impl Workspace {
             .collect();
         if gone.is_empty() {
             return Ok(());
+        }
+        // Out on every device of ours until shared again: they do not
+        // hold this key, and a device that still listed them must not
+        // hand them a later one.
+        for account in &gone {
+            self.record_member_removed(note_id, account, epoch.version)?;
         }
         let (doc, _) = self.note_doc(note_id)?;
         let mut shares = self.pending_shares()?;
@@ -2187,6 +2242,7 @@ impl Workspace {
         }
         self.store
             .add_member_with_role(note_id, &member.0, code.trim(), role_name(role))?;
+        self.record_member_role(note_id, &member.0, role)?;
         // A role change hands over no key, so it names no version, and the
         // server only changes the role of someone already a member.
         Ok(vec![ClientMsg::Grant {
@@ -2213,6 +2269,14 @@ impl Workspace {
         if !ours {
             return Err(CoreError::Invalid(
                 "only the owner can change who has this note".into(),
+            ));
+        }
+        // The new key goes to everyone on the list, so the list must hold
+        // what the account's other devices decided: someone shared there
+        // and not yet read here would be left without it.
+        if !s.caught_up.contains(&self.manifest_doc()) {
+            return Err(CoreError::Invalid(
+                "the list of people on your notes is still syncing; try again in a moment".into(),
             ));
         }
         // The removal itself waits for the server to store the new key
@@ -2277,6 +2341,12 @@ impl Workspace {
         }
         let old = self.note_key(note_id)?;
         let new = old.rotate()?;
+        // The removal goes into the manifest first, for the account's
+        // other devices: if what follows fails, the person is still out
+        // by the owner's word, and trying again does the rest.
+        if let Some(removed) = removed {
+            self.record_member_removed(note_id, removed, new.version)?;
+        }
         let mut recipients = vec![self.identity.public()];
         for (account, code) in self.store.members(note_id)? {
             if Some(&account) == removed {
@@ -2948,6 +3018,23 @@ mod stale_tests {
     use crate::{KdfParams, NoteKind};
 
     const PASSWORD: &str = "senha-de-teste-longa";
+
+    /// The account's manifest has been read on this connection, as the
+    /// server says by following it: only then may a key change name who
+    /// stays.
+    fn manifest_caught_up(w: &mut Workspace, s: &mut SyncSession) {
+        let doc = w.manifest_doc();
+        assert!(s.targets.contains_key(&doc), "the manifest is followed");
+        w.sync_handle(
+            s,
+            ServerMsg::Subscribed {
+                doc,
+                head: 0,
+                writable: true,
+            },
+        )
+        .unwrap();
+    }
 
     fn edits(out: &[ClientMsg], doc: DocId) -> Vec<([u8; 16], u32)> {
         out.iter()
@@ -3723,6 +3810,30 @@ mod stale_tests {
         member
     }
 
+    /// Someone shared from another device of the account is on the list
+    /// only once the manifest is read here. Until then a removal is
+    /// refused, since its new key would skip them, and nothing changes.
+    #[test]
+    fn a_removal_waits_until_the_manifest_has_been_read() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = workspace(&d);
+        let b = tempfile::tempdir().unwrap();
+        let bia_id = workspace(&b).identity.public();
+        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
+        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        share_delivered(&mut w, &mut s, &note_id, doc, &bia_id);
+        let err = w
+            .unshare_note(&s, &note_id, &share_code(&bia_id))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("still syncing"), "{err}");
+        assert_eq!(w.store.members(&note_id).unwrap().len(), 1, "Bia");
+        assert!(pushed_epoch(&w.sync_poll(&mut s).unwrap()).is_none());
+        manifest_caught_up(&mut w, &mut s);
+        w.unshare_note(&s, &note_id, &share_code(&bia_id)).unwrap();
+        assert!(pushed_epoch(&w.sync_poll(&mut s).unwrap()).is_some());
+    }
+
     /// Two devices of the owner take two different people off at once:
     /// the other device's epoch wins, taking Carol off and keeping Bia;
     /// ours, taking Bia off, lost. The key changes again on top of the
@@ -3743,6 +3854,7 @@ mod stale_tests {
         let carol = share_delivered(&mut w, &mut s, &note_id, doc, &carol_id);
         // The other device's epoch: Carol off, Bia kept.
         let (winner, winner_key) = rival_epoch(&w, &note_id, &[w.identity.public(), bia_id]);
+        manifest_caught_up(&mut w, &mut s);
         w.unshare_note(&s, &note_id, &share_code(&bia_id)).unwrap();
         let (ours_id, _) = pushed_epoch(&w.sync_poll(&mut s).unwrap()).unwrap();
         w.sync_handle(
@@ -3822,6 +3934,7 @@ mod stale_tests {
         assert!(members.contains(&dan.0) && members.contains(&account_of(&bia_id).0));
         assert!(s.changes.errors.is_empty(), "{:?}", s.changes.errors);
         // Our own key change keeps both.
+        manifest_caught_up(&mut w, &mut s);
         w.unshare_note(&s, &note_id, &share_code(&bia_id)).unwrap();
         let (_, ours) = pushed_epoch(&w.sync_poll(&mut s).unwrap()).unwrap();
         assert!(ours.key_for(&dan_ws.identity).unwrap().is_some());
@@ -3880,6 +3993,7 @@ mod stale_tests {
         let (mut s, out) = reconnect(&mut w);
         assert_eq!(grants(&out), vec![(bia, Some(2))]);
         // Key 2 is ours and stored: a key change here may build on it.
+        manifest_caught_up(&mut w, &mut s);
         w.unshare_note(&s, &note_id, &share_code(&bia_ws.identity.public()))
             .unwrap();
         let (_, next) = pushed_epoch(&w.sync_poll(&mut s).unwrap()).unwrap();

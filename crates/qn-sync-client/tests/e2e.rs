@@ -1239,3 +1239,140 @@ async fn two_devices_of_the_owner_removing_two_people_at_once_leave_both_out() {
     bia.stop().await;
     carol.stop().await;
 }
+
+fn listed(d: &Dev, note: &str) -> usize {
+    d.with(|w| w.store().members(note).unwrap().len())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_share_made_on_one_device_survives_a_key_change_on_another() {
+    // Finding 15: each device kept its own member list, so a key change on
+    // the laptop sealed the new key only for the people the laptop had
+    // shared with. Bia, shared on the desk, lost access the moment the
+    // laptop took Carol off. The list now travels signed in the manifest:
+    // the laptop's key change reaches Bia, and a removal on the desk
+    // leaves the laptop's list too.
+    let addr = serve().await;
+    let (mut desk, phrase) = Dev::create();
+    let (mut bia, _) = Dev::create();
+    let (mut carol, _) = Dev::create();
+    desk.start(addr).await;
+    bia.start(addr).await;
+    carol.start(addr).await;
+    let note = desk.with(|w| {
+        let n = w.create_note(None, NoteKind::Doc).unwrap();
+        w.set_note_text(&n.id, "Ata\nv0").unwrap();
+        n.id
+    });
+    desk.poke();
+    desk.until("the note on the server", |d| {
+        d.with(|w| w.store().unsynced(10).unwrap().is_empty())
+    })
+    .await;
+    let mut laptop = Dev::link(addr, &phrase).await;
+    laptop.start(addr).await;
+    laptop
+        .until("the note on the laptop", |d| {
+            d.body(&note).as_deref() == Some("Ata\nv0")
+        })
+        .await;
+
+    // Both shared on the desk, after the laptop was linked.
+    let bia_code = bia.with(|w| w.my_share_code());
+    let carol_code = carol.with(|w| w.my_share_code());
+    for code in [&bia_code, &carol_code] {
+        desk.client
+            .as_ref()
+            .unwrap()
+            .share(&note, code)
+            .await
+            .unwrap();
+    }
+    accept_invites(&bia, "bia's invite", 1).await;
+    accept_invites(&carol, "carol's invite", 1).await;
+    for (d, who) in [(&bia, "bia"), (&carol, "carol")] {
+        d.until(&format!("{who} reads the note"), |d| {
+            d.body(&note).as_deref() == Some("Ata\nv0")
+        })
+        .await;
+    }
+    desk.until("the desk settles", settled).await;
+    laptop
+        .until("both on the laptop's list", |d| listed(d, &note) == 2)
+        .await;
+
+    // The laptop takes Carol off: the new key still reaches Bia.
+    laptop.until("the laptop settles", settled).await;
+    let start = newest_key(&laptop, &note);
+    laptop
+        .client
+        .as_ref()
+        .unwrap()
+        .unshare(&note, &carol_code)
+        .await
+        .unwrap();
+    laptop.poke();
+    laptop
+        .until("the laptop's new key", |d| {
+            newest_key(d, &note) == start + 1
+        })
+        .await;
+    laptop.until("the laptop settles", settled).await;
+    desk.until("the desk's list drops carol", |d| listed(d, &note) == 1)
+        .await;
+    let text = "Ata\ndepois da troca de chave".to_string();
+    laptop.with(|w| w.set_note_text(&note, &text).unwrap());
+    laptop.poke();
+    bia.until("bia reads the edit under the new key", |d| {
+        d.body(&note).as_deref() == Some(text.as_str())
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(
+        !carol.body(&note).unwrap_or_default().contains("depois"),
+        "carol was taken off"
+    );
+
+    // The desk takes Bia off: she leaves the laptop's list, and what the
+    // laptop writes next does not reach her.
+    desk.until("the desk on the laptop's key", |d| {
+        newest_key(d, &note) == start + 1
+    })
+    .await;
+    desk.until("the desk settles", settled).await;
+    desk.client
+        .as_ref()
+        .unwrap()
+        .unshare(&note, &bia_code)
+        .await
+        .unwrap();
+    desk.poke();
+    desk.until("the desk settles", settled).await;
+    laptop
+        .until("the laptop's list drops bia", |d| listed(d, &note) == 0)
+        .await;
+    laptop
+        .until("the laptop on the desk's key", |d| {
+            newest_key(d, &note) == newest_key(&desk, &note)
+        })
+        .await;
+    let secret = format!("{text}\nsó para o dono");
+    laptop.with(|w| w.set_note_text(&note, &secret).unwrap());
+    laptop.poke();
+    desk.until("the desk reads the laptop's edit", |d| {
+        d.body(&note).as_deref() == Some(secret.as_str())
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(
+        !bia.body(&note)
+            .unwrap_or_default()
+            .contains("só para o dono"),
+        "bia was taken off"
+    );
+
+    desk.stop().await;
+    laptop.stop().await;
+    bia.stop().await;
+    carol.stop().await;
+}

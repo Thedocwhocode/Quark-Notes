@@ -9,6 +9,19 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.9.22] - 2026-12-03
+
+### Em linguagem simples
+
+#### Correções
+
+- **Quem você convida aparece em todos os seus aparelhos.** Antes, a lista de pessoas com acesso a uma nota compartilhada ficava só no aparelho onde você fez o convite. Se o outro aparelho trocasse a chave da nota (por exemplo, ao tirar alguém), a pessoa convidada no primeiro ficava sem a chave nova e perdia o acesso sem ninguém perceber. Agora cada convite, remoção e mudança de papel vai junto com a nota, assinado por você, e todos os seus aparelhos chegam à mesma lista. Dois aparelhos decidindo ao mesmo tempo não apagam a decisão um do outro, e uma decisão que não traz a sua assinatura é ignorada. Fica um limite: uma remoção feita num aparelho sem internet só chega aos outros quando ele se conecta; até lá, uma troca de chave feita em outro aparelho ainda inclui a pessoa, e a remoção, quando chega, a tira da lista na troca seguinte.
+
+### Corrigido
+
+- Achado 15 do modelo de ameaças. `crates/qn-crypto/src/members.rs`: `MemberEvent` (convite, remoção, papel), assinado com a identidade Ed25519 do dono; o código de convite tem de nomear a conta do evento. `crates/qn-core/src/manifest.rs`: o manifesto da nota leva `members`, uma lista que só cresce. `crates/qn-core/src/sync/members.rs`: `project_members` aplica as decisões à lista local (a pessoa está dentro enquanto o convite mais novo entregou uma chave pelo menos tão nova quanto a remoção mais nova) e `backfill_members` passa a lista de cofres antigos ao manifesto uma vez. `unshare_note` espera ter lido o manifesto antes de trocar a chave.
+- Testes: em `crates/qn-core/src/sync/members.rs`, convite, remoção e papel decididos em outro aparelho, remoção que não tira quem foi listado com chave mais nova, remoção que vale mesmo sem convite registrado (`a_removal_with_no_recorded_share_still_takes_them_off`), decisão assinada por outra conta, para outra versão ou arquivada sob outra conta (nenhuma muda nada), e a passagem única de cofres antigos; em `crates/qn-crypto/src/members.rs`, `a_decision_verifies_only_as_it_was_signed`; e o ponta a ponta `a_share_made_on_one_device_survives_a_key_change_on_another` em `crates/qn-sync-client/tests/e2e.rs`.
+
 ## [v0.9.21] - 2026-12-03
 
 ### Em linguagem simples
