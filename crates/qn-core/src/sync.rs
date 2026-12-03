@@ -752,13 +752,30 @@ impl Workspace {
                     .position(|p| p.doc == doc.0 && p.member == member.0 && !p.granted)
                 {
                     let p = pending.remove(i);
+                    let seen = match s.targets.get(&doc) {
+                        Some(Target::Note(note_id)) => Some(format!("epoch_seen:{note_id}")),
+                        _ => None,
+                    };
+                    let rest = (!pending.is_empty())
+                        .then(|| serde_json::to_vec(&pending))
+                        .transpose()?;
+                    // One transaction: the local member, the pending list and
+                    // the epoch go back together or not at all.
+                    self.store.transaction(|st| {
+                        if !p.was_member {
+                            st.remove_member(&p.note_id, &p.member)?;
+                        }
+                        match &rest {
+                            Some(bytes) => st.set_meta(PENDING_SHARES, bytes)?,
+                            None => st.delete_meta(PENDING_SHARES)?,
+                        }
+                        if let Some(key) = &seen {
+                            st.raise_meta_u32(key, key_version)?;
+                        }
+                        Ok(())
+                    })?;
                     if !p.was_member {
-                        self.store.remove_member(&p.note_id, &p.member)?;
                         s.changes.tree = true;
-                    }
-                    self.put_pending_shares(&pending)?;
-                    if let Some(Target::Note(note_id)) = s.targets.get(&doc).cloned() {
-                        self.raise_epoch_seen(&note_id, key_version)?;
                     }
                     s.changes.errors.push(
                         "the note's key changed on another of your devices while you were sharing it; share it again once it has synced"
