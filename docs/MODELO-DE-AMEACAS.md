@@ -100,7 +100,14 @@ garantia depende de confiar no servidor ou onde um dado apagado ainda existe.
 ## Como este documento muda
 
 A cada entrega da fase 10, a linha do achado correspondente ganha a versão que o
-fechou, e o teste que prova a correção. O próximo passo é a entrega 2: um teste de
-ponta a ponta que grava o tráfego entre dois aparelhos e o servidor, o banco do
-servidor e os arquivos do cofre, e procura neles frases conhecidas de cada tipo de
-conteúdo. Uma única ocorrência reprova a CI.
+fechou, e o teste que prova a correção.
+
+A entrega 2 está feita desde a v0.9.19: `crates/qn-sync-client/tests/nada_em_claro.rs`
+grava o tráfego entre dois aparelhos de uma conta, um aparelho de outra pessoa e o
+servidor, lê o banco do servidor inteiro (em memória, Postgres 18 e pgrust) e os
+arquivos dos três cofres, e procura dezoito frases distribuídas pelos tipos de conteúdo. Uma
+única ocorrência reprova a CI. É uma rede de segurança para essas frases, não uma
+prova para qualquer texto: um vazamento de outro conteúdo, por um caminho que o
+cenário não exercita, passaria. Ele confirma o que a seção "Quem pode atacar" diz
+sobre conteúdo; os metadados (tamanhos, horários, quem fala com quem) ficam para a
+entrega 4. O próximo passo é a entrega 3, a revisão das primitivas.

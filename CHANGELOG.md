@@ -9,6 +9,28 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.9.19] - 2026-12-03
+
+### Em linguagem simples
+
+#### Novidades
+
+- A segunda entrega da fase 10 é um teste automático que procura vazamentos do que você escreve. A cada mudança no código, a CI monta dois aparelhos de uma pessoa e um de outra, escreve neles frases únicas em cada tipo de conteúdo (nome de pasta, título e texto de nota, texto com acento, quadro, nome e conteúdo de PDF, conversa com a IA, lembrança, referência bibliográfica, modelo de capa, nome de contato, nota compartilhada e a edição de quem a recebeu), sincroniza tudo por um servidor de verdade e grava cada byte que passa pela rede. Depois procura cada frase no tráfego, no banco do servidor e nos arquivos dos três cofres. Uma única ocorrência reprova a mudança. O teste cobre essas frases e esse cenário, não qualquer texto por qualquer caminho, mas é a primeira vez que a promessa de "nada em claro" fica sob vigilância da CI.
+- Para não ser um teste que passa por estar cego, ele confere que enxerga: o nome do servidor, que viaja em claro de propósito, precisa ser encontrado, e cada registro de 64 bytes ou mais guardado pelo servidor (os conteúdos cifrados, os cabeçalhos e as chaves) precisa aparecer no tráfego decifrado da camada WebSocket. A identidade de cada conta, que o servidor guarda como duas chaves públicas juntas, vale quando as duas metades aparecem. Também conferimos à mão que ele reprova quando uma frase vaza na rede, no cofre ou no banco.
+- O teste roda contra o servidor em memória e contra Postgres 18 e pgrust. Os áudios não entram porque o app nunca os guarda: a voz é transcrita na memória, e o que sobra é o texto da nota, que o teste cobre.
+
+### Adicionado
+
+- `crates/qn-sync-client/tests/nada_em_claro.rs`: um relé TCP grava o tráfego entre os aparelhos e o servidor, um leitor de quadros WebSocket tira a máscara do que o cliente envia, e o teste procura dezoito frases no tráfego (bruto e sem máscara), no que o repositório guarda e em todos os arquivos dos cofres; um arquivo que não puder ser lido reprova o teste. Controles positivos: o nome do servidor e os registros guardados de 64 bytes ou mais. Uma variante roda contra banco real quando `QN_TEST_DATABASE_URL` está definida.
+- `MemRepo::stored_bytes` e `PgRepo::stored_bytes`: devolvem o que o servidor guarda, para o teste ler o banco inteiro. O do Postgres lê todas as colunas de todas as tabelas, e um tipo de coluna não previsto faz o teste falhar em vez de ser pulado. O da memória devolve todos os campos de bytes e deixa de fora contadores, sinalizadores e horários, que são números.
+
+### Mudado
+
+- `MemRepo` passa a ser `Clone`, com os dados compartilhados entre as cópias, para o teste olhar dentro dele.
+- `.github/workflows/ci.yml`: o job `sync-db` roda o teste também contra Postgres 18 e pgrust.
+- `docs/PLANO-DE-MATURIDADE.md` e `docs/MODELO-DE-AMEACAS.md`: a entrega 2 da fase 10 aparece como feita.
+- `README.md`: selo de versão na v0.9.19.
+
 ## [v0.9.18] - 2026-12-03
 
 ### Em linguagem simples

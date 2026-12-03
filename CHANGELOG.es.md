@@ -11,6 +11,12 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.9.19: una comprobación automática de que no hay nada en claro en el servidor
+
+- La segunda entrega de la fase 10 es una prueba automática que busca filtraciones de lo que escribes. En cada cambio de código, la CI monta dos dispositivos de una persona y uno de otra, escribe frases únicas en cada tipo de contenido (nombre de carpeta, título y texto de nota, texto con acentos, pizarra, nombre y contenido de PDF, conversación con la IA, recuerdo, referencia bibliográfica, plantilla de portada, nombre de contacto, una nota compartida y la edición de quien la recibe), sincroniza todo con un servidor real y graba cada byte que pasa por la red. Después busca cada frase en el tráfico, en la base de datos del servidor y en los archivos de los tres cofres. Una sola aparición rechaza el cambio. La prueba cubre esas frases y ese escenario, no cualquier texto por cualquier camino, pero es la primera vez que la promesa de "nada en claro" queda vigilada por la CI.
+- Para que no sea una prueba que pasa por estar ciega, comprueba que ve: el nombre del servidor, que viaja en claro a propósito, tiene que encontrarse, y cada registro de 64 bytes o más que guarda el servidor (contenidos cifrados, cabeceras y claves) tiene que aparecer en el tráfico WebSocket descifrado. La identidad de cada cuenta, que el servidor guarda como dos claves públicas unidas, cuenta cuando aparecen las dos mitades. También comprobamos a mano que falla cuando una frase se filtra a la red, a un cofre o a la base de datos.
+- La prueba corre contra el servidor en memoria y contra Postgres 18 y pgrust. Los audios no entran porque la app nunca los guarda: la voz se transcribe en memoria, y lo que queda es el texto de la nota, que la prueba cubre.
+
 ### v0.9.18: la fase 10 empieza con el modelo de amenazas
 
 - Empezó la fase 10, la auditoría del cifrado. Su primera entrega es el modelo de amenazas: una página que enumera quién podría intentar leer tus notas (el servidor de Sync, quien robe su base de datos, quien escuche la red, quien robe el portátil apagado o use el encendido, quien reciba una nota compartida, el proveedor de IA en la nube cuando lo activas) y dice, para cada uno, qué puede ver y qué no, señalando el código que respalda cada respuesta. La página está en portugués.
