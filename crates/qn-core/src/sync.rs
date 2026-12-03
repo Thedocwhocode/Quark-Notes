@@ -246,6 +246,9 @@ pub struct SyncSession {
     /// than the note's newest, with that version. Their edits wait until
     /// this device holds that key (its epoch is in the log, on its way).
     awaiting_key: HashMap<DocId, u32>,
+    /// Our key epochs on their way, by update id: the note and the version
+    /// they announce, so the `Ack` records the version as announced.
+    epochs_in_flight: HashMap<[u8; 16], (String, u32)>,
     /// Whether the files whose pieces were all here when the session began
     /// have been looked at (a step that stopped before keeping them, or a
     /// note that came since).
@@ -268,6 +271,7 @@ impl SyncSession {
                 ClientMsg::Push { update, .. } => {
                     self.in_flight.remove(&update.0);
                     self.pieces.remove(&update.0);
+                    self.epochs_in_flight.remove(&update.0);
                 }
                 ClientMsg::Subscribe { docs } => {
                     for sub in docs {
@@ -288,6 +292,7 @@ impl SyncSession {
             parked: HashSet::new(),
             caught_up: HashSet::new(),
             awaiting_key: HashMap::new(),
+            epochs_in_flight: HashMap::new(),
             inbox_checked: false,
             changes: SyncChanges::default(),
         }
@@ -541,6 +546,10 @@ impl Workspace {
                 // holds the new key, so it already refuses the old one. It is
                 // marked before the epoch leaves the outbox, so a crash in
                 // between sends the removal again rather than never.
+                if let Some((note_id, v)) = s.epochs_in_flight.remove(&update.0) {
+                    // Stored: from now on we may seal under this key.
+                    self.raise_epoch_seen(&note_id, v)?;
+                }
                 let mut out = Vec::new();
                 let mut pending = self.pending_revokes()?;
                 let mut changed = false;
@@ -648,6 +657,11 @@ impl Workspace {
                 // sealed under the newer key, once that key is here.
                 let wanted = s.awaiting_key.entry(doc).or_insert(0);
                 *wanted = (*wanted).max(key_version);
+                // The server holds an epoch for that version: sealing under
+                // it is allowed as soon as we have the key.
+                if let Some(Target::Note(note_id)) = s.targets.get(&doc).cloned() {
+                    self.raise_epoch_seen(&note_id, key_version)?;
+                }
                 if !s.in_flight.remove(&update.0) {
                     // Not an edit of ours on its way: a fold of the history.
                     s.changes.errors.push(
@@ -748,11 +762,17 @@ impl Workspace {
             if !s.targets.contains_key(&doc) || !s.in_flight.insert(id) {
                 continue;
             }
+            let kind = ItemKind::from_code(kind as i16);
+            if kind == ItemKind::KeyEpoch
+                && let Some(v) = qn_sync_proto::key_epoch_version(&data)
+            {
+                s.epochs_in_flight.insert(id, (note_id.clone(), v));
+            }
             out.push(ClientMsg::Push {
                 doc,
                 update: Fixed(id),
                 data: ByteBuf::from(data),
-                kind: ItemKind::from_code(kind as i16),
+                kind,
             });
         }
         // Edits, oldest first, in pages. Rows that cannot go now (a note we
@@ -805,7 +825,7 @@ impl Workspace {
                 budget -= 1;
                 if s.in_flight.insert(id) {
                     if !keys.contains_key(&note_id) {
-                        keys.insert(note_id.clone(), self.note_key(&note_id)?);
+                        keys.insert(note_id.clone(), self.sealing_key(&note_id)?);
                     }
                     let key = &keys[&note_id];
                     out.push(ClientMsg::Push {
@@ -910,6 +930,21 @@ impl Workspace {
                     let newest = self.newest_key_version(note_id)?;
                     if let Some(v) = version
                         && v > newest
+                        && v > self.epoch_seen(note_id)?.max(1)
+                    {
+                        // Sealed under a key no epoch in the note's log
+                        // announced, and honest devices never seal ahead of
+                        // one: someone who can write sent it to make us wait
+                        // for a key that will never come. Skip it.
+                        s.changes.errors.push(
+                            "an update to a note named a key the note never announced and was skipped"
+                                .into(),
+                        );
+                        cursor = item.seq;
+                        continue;
+                    }
+                    if let Some(v) = version
+                        && v > newest
                     {
                         // Sealed under a key we do not have yet (it travels
                         // in the manifest or a key epoch): stop here, keep
@@ -992,6 +1027,44 @@ impl Workspace {
         Ok(true)
     }
 
+    /// The newest key version announced by a key epoch the server stored
+    /// for this note (0 if none we know of).
+    fn epoch_seen(&self, note_id: &str) -> Result<u32> {
+        Ok(self
+            .store
+            .meta(&format!("epoch_seen:{note_id}"))?
+            .and_then(|b| <[u8; 4]>::try_from(b.as_slice()).ok())
+            .map(u32::from_be_bytes)
+            .unwrap_or(0))
+    }
+
+    fn raise_epoch_seen(&self, note_id: &str, version: u32) -> Result<()> {
+        if version > self.epoch_seen(note_id)? {
+            self.store
+                .set_meta(&format!("epoch_seen:{note_id}"), &version.to_be_bytes())?;
+        }
+        Ok(())
+    }
+
+    /// The key to seal edits under: the newest one whose epoch the server
+    /// already stored (version 1 needs none). A key that only reached us
+    /// through this account's manifest, before its epoch is in the log,
+    /// waits; the server would refuse it, and the other members could not
+    /// open it yet. With no key that old (a member who joined later), the
+    /// oldest key we hold, which an epoch in the log did announce.
+    pub(crate) fn sealing_key(&self, note_id: &str) -> Result<NoteKey> {
+        let cap = self.epoch_seen(note_id)?.max(1);
+        let keys = self.store.note_keys(note_id)?;
+        let version = keys
+            .iter()
+            .rev()
+            .find(|(v, _)| *v <= cap)
+            .or_else(|| keys.first())
+            .map(|(v, _)| *v)
+            .ok_or_else(|| CoreError::NotFound(format!("key for note {note_id}")))?;
+        self.note_key_version(note_id, version)
+    }
+
     fn newest_key_version(&self, note_id: &str) -> Result<u32> {
         Ok(self
             .store
@@ -1013,6 +1086,8 @@ impl Workspace {
             return Err(CoreError::Invalid("it is not from the note's owner".into()));
         }
         epoch.verify(&epoch.owner)?;
+        // Announced in the note's log, whether or not the key is for us.
+        self.raise_epoch_seen(note_id, epoch.version)?;
         if epoch.version <= self.newest_key_version(note_id)? {
             return Ok(()); // Already have it (our own, or a replay).
         }
@@ -1068,6 +1143,14 @@ impl Workspace {
         if !ours {
             return Err(CoreError::Invalid(
                 "only the owner can share this note".into(),
+            ));
+        }
+        // A removal the server has not confirmed would land after this
+        // grant and undo it, and its new key may not be stored yet.
+        if self.pending_revokes()?.iter().any(|p| p.doc == doc.0) {
+            return Err(CoreError::Invalid(
+                "a removal from this note is still on its way to the server; share it again in a moment"
+                    .into(),
             ));
         }
         let row = self.store.note(note_id)?;
@@ -1276,12 +1359,23 @@ impl Workspace {
                 "this note is still syncing; fold its history in a moment".into(),
             ));
         }
+        if self.store.outbox()?.iter().any(|(_, n, kind, _)| {
+            n == note_id && ItemKind::from_code(*kind as i16) == ItemKind::KeyEpoch
+        }) {
+            // A new key of ours is not stored yet: a fold now would be
+            // sealed under the old key, which a member just removed holds,
+            // and would carry the edits made since.
+            return Err(CoreError::Invalid(
+                "the note's new key is still on its way to the server; fold its history in a moment"
+                    .into(),
+            ));
+        }
         let covers = self.store.cursor(&doc.0)?;
         if covers == 0 {
             return Ok(vec![]);
         }
         let snapshot = self.note_snapshot(note_id)?;
-        let key = self.note_key(note_id)?;
+        let key = self.sealing_key(note_id)?;
         let id: [u8; 16] = qn_crypto::random_bytes()?;
         Ok(vec![ClientMsg::Compact {
             doc,
@@ -1897,5 +1991,155 @@ mod stale_tests {
         let errors = s.take_changes().errors;
         assert_eq!(errors.len(), 1);
         assert!(errors[0].contains("fold it again"), "{errors:?}");
+    }
+
+    fn workspace(d: &tempfile::TempDir) -> Workspace {
+        Workspace::create(d.path(), PASSWORD, KdfParams::insecure_fast())
+            .unwrap()
+            .0
+    }
+
+    fn ack(doc: DocId, update: [u8; 16], seq: u64) -> ServerMsg {
+        ServerMsg::Ack {
+            doc,
+            update: Fixed(update),
+            seq,
+            duplicate: false,
+        }
+    }
+
+    #[test]
+    fn a_new_key_is_used_only_once_the_server_stored_its_epoch() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = workspace(&d);
+        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
+        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        w.remove_and_rotate(&note_id, &[9; 16]).unwrap();
+        assert_eq!(w.newest_key_version(&note_id).unwrap(), 2);
+
+        // Held here, not yet announced in the log: edits and folds keep
+        // to key 1, and nothing goes out under key 2 before the epoch.
+        assert_eq!(w.sealing_key(&note_id).unwrap().version, 1);
+        w.set_note_text(&note_id, "depois da troca").unwrap();
+        let out = w.sync_poll(&mut s).unwrap();
+        let epoch = epoch_push(&out).expect("the epoch goes out");
+        assert!(edits(&out, doc).is_empty(), "edits wait behind the epoch");
+        let fold = w.compact_note(&s, &note_id).unwrap_err().to_string();
+        assert!(fold.contains("new key is still on its way"), "{fold}");
+
+        // Stored: from now on, key 2.
+        let out = w.sync_handle(&mut s, ack(doc, epoch, 2)).unwrap();
+        assert_eq!(w.sealing_key(&note_id).unwrap().version, 2);
+        let sent = edits(&out, doc);
+        assert!(!sent.is_empty());
+        assert!(sent.iter().all(|(_, v)| *v == 2), "{sent:?}");
+        assert!(w.compact_note(&s, &note_id).is_ok());
+    }
+
+    #[test]
+    fn a_key_known_from_the_manifest_waits_for_its_epoch_in_the_log() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = workspace(&d);
+        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
+        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        // Another device of ours changed the key: it reached this device
+        // through the manifest, its epoch not in the log yet (here: our
+        // own epoch, taken out of the outbox as if it were another's).
+        w.remove_and_rotate(&note_id, &[9; 16]).unwrap();
+        for (id, n, _, _) in w.store.outbox().unwrap() {
+            if n == note_id {
+                w.store.drop_outbox(&id).unwrap();
+            }
+        }
+        w.set_note_text(&note_id, "da outra janela").unwrap();
+        let sent = edits(&w.sync_poll(&mut s).unwrap(), doc);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].1, 1, "sealed under the key the log announced");
+        let pending = sent[0].0;
+
+        // The server stored that epoch and turns the edit back: the epoch
+        // counts as announced, and the edit goes again under key 2.
+        let out = w
+            .sync_handle(
+                &mut s,
+                ServerMsg::Stale {
+                    doc,
+                    update: Fixed(pending),
+                    key_version: 2,
+                },
+            )
+            .unwrap();
+        let again: Vec<_> = edits(&out, doc)
+            .into_iter()
+            .chain(edits(&w.sync_poll(&mut s).unwrap(), doc))
+            .collect();
+        assert_eq!(again, vec![(pending, 2)]);
+    }
+
+    #[test]
+    fn an_update_under_a_key_never_announced_is_skipped_not_waited_for() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = workspace(&d);
+        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
+        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        let invented = |v: u32| {
+            let mut b = v.to_be_bytes().to_vec();
+            b.extend_from_slice(&[7; 16]);
+            b.extend_from_slice(b"nothing anyone can open");
+            b
+        };
+        let updates = |seq: u64, data: Vec<u8>| ServerMsg::Updates {
+            doc,
+            items: vec![Item {
+                seq,
+                data: ByteBuf::from(data),
+                kind: ItemKind::Data,
+            }],
+            live: true,
+        };
+
+        // Key 5, which no epoch in the log announced: skipped, the note
+        // keeps syncing and the cursor moves past it.
+        w.sync_handle(&mut s, updates(2, invented(5))).unwrap();
+        let errors = s.take_changes().errors;
+        assert!(
+            errors.iter().any(|e| e.contains("never announced")),
+            "{errors:?}"
+        );
+        assert!(s.caught_up.contains(&doc) && !s.parked.contains(&doc));
+        assert_eq!(w.store.cursor(&doc.0).unwrap(), 2);
+
+        // Once an epoch announced key 5 but the key is not here yet, the
+        // same kind of update waits for it instead.
+        w.raise_epoch_seen(&note_id, 5).unwrap();
+        w.sync_handle(&mut s, updates(3, invented(5))).unwrap();
+        assert!(s.parked.contains(&doc));
+        assert_eq!(w.store.cursor(&doc.0).unwrap(), 2);
+    }
+
+    #[test]
+    fn sharing_waits_until_a_removal_is_confirmed() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = workspace(&d);
+        let other = tempfile::tempdir().unwrap();
+        let code = share_code(&workspace(&other).identity.public());
+        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
+        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        let bia = Fixed([9u8; 16]);
+        w.remove_and_rotate(&note_id, &bia.0).unwrap();
+
+        let refused = w
+            .share_note(&s, &note_id, &code, Role::Editor)
+            .unwrap_err()
+            .to_string();
+        assert!(refused.contains("still on its way"), "{refused}");
+
+        let epoch = epoch_push(&w.sync_poll(&mut s).unwrap()).unwrap();
+        w.sync_handle(&mut s, ack(doc, epoch, 2)).unwrap();
+        // The epoch is stored but the removal is not confirmed yet.
+        assert!(w.share_note(&s, &note_id, &code, Role::Editor).is_err());
+        w.sync_handle(&mut s, ServerMsg::Revoked { doc, member: bia })
+            .unwrap();
+        assert!(w.share_note(&s, &note_id, &code, Role::Editor).is_ok());
     }
 }

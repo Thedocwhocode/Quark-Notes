@@ -433,7 +433,13 @@ impl<R: Repo> Conn<R> {
                     // and an edit sealed under an older key than the newest
                     // epoch is turned back, so nothing written after a
                     // removal sits in the log under a key the removed
-                    // member still holds (the device seals it again).
+                    // member still holds (the device seals it again). An
+                    // edit under a key no epoch announced is refused, so a
+                    // member cannot make the others wait for a key that
+                    // never comes. The newest version is read before
+                    // anything is stored: if that read fails, nothing was
+                    // appended and a retry starts clean.
+                    let newest = self.key_version(&hub, doc).await?;
                     let announced = match kind {
                         ItemKind::KeyEpoch => match key_epoch_version(&data) {
                             Some(v) => Some(v),
@@ -448,9 +454,9 @@ impl<R: Repo> Conn<R> {
                                 return Ok(());
                             }
                         },
-                        _ => {
-                            let newest = self.key_version(&hub, doc).await?;
-                            if is_stale(&data, newest) {
+                        _ => match seal_check(&data, newest) {
+                            SealCheck::Current => None,
+                            SealCheck::Stale => {
                                 drop(_turn);
                                 return self
                                     .send(ServerMsg::Stale {
@@ -460,8 +466,13 @@ impl<R: Repo> Conn<R> {
                                     })
                                     .await;
                             }
-                            None
-                        }
+                            SealCheck::Unannounced => {
+                                drop(_turn);
+                                self.error(ErrorCode::BadRequest, UNANNOUNCED, Some(doc))
+                                    .await;
+                                return Ok(());
+                            }
+                        },
                     };
                     let a = self
                         .shared
@@ -471,7 +482,6 @@ impl<R: Repo> Conn<R> {
                     if let Some(v) = announced
                         && !a.duplicate
                     {
-                        let newest = self.key_version(&hub, doc).await?;
                         *hub.key_version.lock().unwrap_or_else(|e| e.into_inner()) =
                             Some(newest.max(v));
                     }
@@ -636,15 +646,24 @@ impl<R: Repo> Conn<R> {
                     let _turn = hub.lock.lock().await;
                     let data = data.into_vec();
                     let newest = self.key_version(&hub, doc).await?;
-                    if is_stale(&data, newest) {
-                        drop(_turn);
-                        return self
-                            .send(ServerMsg::Stale {
-                                doc,
-                                update,
-                                key_version: newest,
-                            })
-                            .await;
+                    match seal_check(&data, newest) {
+                        SealCheck::Current => {}
+                        SealCheck::Stale => {
+                            drop(_turn);
+                            return self
+                                .send(ServerMsg::Stale {
+                                    doc,
+                                    update,
+                                    key_version: newest,
+                                })
+                                .await;
+                        }
+                        SealCheck::Unannounced => {
+                            drop(_turn);
+                            self.error(ErrorCode::BadRequest, UNANNOUNCED, Some(doc))
+                                .await;
+                            return Ok(());
+                        }
                     }
                     let seq = match self
                         .shared
@@ -868,16 +887,38 @@ impl<R: Repo> Conn<R> {
     }
 }
 
+const UNANNOUNCED: &str = "sealed under a key no key epoch of this note announced";
+
+/// What the key version of an edit or base says, against the newest key
+/// epoch of its document (`newest`; 0 for a document with none).
+#[derive(Debug, PartialEq, Eq)]
+enum SealCheck {
+    /// Sealed under the newest key, or the document has no epoch.
+    Current,
+    /// Sealed under an older key, or too short to say which: the device
+    /// seals it again.
+    Stale,
+    /// Sealed under a newer key than any epoch announced: refused.
+    Unannounced,
+}
+
+fn seal_check(data: &[u8], newest: u32) -> SealCheck {
+    if newest == 0 {
+        // Notes never re-keyed, and documents that carry no key version
+        // (the manifest, attached files).
+        return SealCheck::Current;
+    }
+    match sealed_key_version(data) {
+        None => SealCheck::Stale,
+        Some(v) if v < newest => SealCheck::Stale,
+        Some(v) if v > newest => SealCheck::Unannounced,
+        Some(_) => SealCheck::Current,
+    }
+}
+
 /// Splits a page of items into messages that each fit in a frame. An item
 /// too large to share a message goes alone; every item the server takes
 /// (at most [`MAX_BASE`]) fits alone.
-/// True if an edit or base must be turned back: the document has a key
-/// epoch (`newest` above 0) and `data` was sealed under an older key, or
-/// does not say which.
-fn is_stale(data: &[u8], newest: u32) -> bool {
-    newest > 0 && sealed_key_version(data).is_none_or(|v| v < newest)
-}
-
 fn in_frames(page: Vec<(u64, Vec<u8>, ItemKind)>) -> Vec<Vec<Item>> {
     let mut out: Vec<Vec<Item>> = Vec::new();
     let mut current: Vec<Item> = Vec::new();

@@ -781,14 +781,17 @@ async fn key_epochs_and_compaction(addr: SocketAddr) {
         other => panic!("expected a refusal, got {other:?}"),
     }
     assert_eq!(ack_seq(a.push_epoch(doc, 4, 2).await), (4, false));
-    a.push(doc, 5, b"edit under the new key").await;
+    assert_eq!(
+        ack_seq(a.push(doc, 5, &sealed(2, b"edit under the new key")).await),
+        (5, false)
+    );
 
     // Compaction cannot reach past the head, and only the owner compacts.
     a.send(ClientMsg::Compact {
         doc,
         covers: 99,
         update: Fixed([6; 16]),
-        data: ByteBuf::from(b"base".to_vec()),
+        data: ByteBuf::from(sealed(2, b"base")),
     })
     .await;
     a.expect_error(ErrorCode::BadRequest).await;
@@ -796,7 +799,7 @@ async fn key_epochs_and_compaction(addr: SocketAddr) {
         doc,
         covers: 5,
         update: Fixed([6; 16]),
-        data: ByteBuf::from(b"base".to_vec()),
+        data: ByteBuf::from(sealed(2, b"base")),
     })
     .await;
     b.expect_error(ErrorCode::Forbidden).await;
@@ -804,7 +807,7 @@ async fn key_epochs_and_compaction(addr: SocketAddr) {
         doc,
         covers: 5,
         update: Fixed([6; 16]),
-        data: ByteBuf::from(b"base".to_vec()),
+        data: ByteBuf::from(sealed(2, b"base")),
     })
     .await;
     assert_eq!(a.recv().await, ServerMsg::Compacted { doc, seq: 6 });
@@ -924,6 +927,35 @@ async fn stale_edits_are_turned_back(addr: SocketAddr) {
     .await;
     assert_eq!(o.recv().await, ServerMsg::Compacted { doc, seq: 5 });
 
+    // A key no epoch announced is refused outright, for edits and bases
+    // alike, and nothing is stored: a member cannot invent a version to
+    // make everyone else's honest edits look stale.
+    for (n, v) in [(10u8, 3u32), (11, 9), (12, u32::MAX)] {
+        match b.push(doc, n, &sealed(v, b"from the future")).await {
+            ServerMsg::Error { code, doc: d, .. } => {
+                assert_eq!(code, ErrorCode::BadRequest);
+                assert_eq!(d, Some(doc));
+            }
+            other => panic!("expected a refusal for key {v}, got {other:?}"),
+        }
+    }
+    o.send(ClientMsg::Compact {
+        doc,
+        covers: 5,
+        update: Fixed([13; 16]),
+        data: ByteBuf::from(sealed(7, b"base")),
+    })
+    .await;
+    match o.recv().await {
+        ServerMsg::Error { code, .. } => assert_eq!(code, ErrorCode::BadRequest),
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+    // The honest key still goes in after the refusals.
+    assert_eq!(
+        ack_seq(b.push(doc, 4, &sealed(2, b"after the removal")).await),
+        (3, true)
+    );
+
     // Nothing under key 1 after the epoch reached the log (Bob's device
     // reads all of it; epochs are the JSON items).
     let (items, head) = b
@@ -979,9 +1011,15 @@ async fn key_changes_under_load_never_let_an_old_key_in(addr: SocketAddr) {
     }
 
     let mut o = Client::login(addr, &alice, &alice.device()).await;
+    // Each editor holds its first edit, sealed under key 1, until the
+    // owner's first key change is stored, so every editor is turned back
+    // at least once whatever the timing.
+    let (newest_tx, newest_rx) = tokio::sync::watch::channel(1u32);
     let mut tasks = Vec::new();
     for (n, mut c) in sessions.into_iter().enumerate() {
+        let mut newest_rx = newest_rx.clone();
         tasks.push(tokio::spawn(async move {
+            newest_rx.wait_for(|v| *v >= 2).await.unwrap();
             let mut believed = 1u32;
             let mut seed = 0x9e37_79b9u32 ^ (n as u32 + 1);
             let mut turned_back = 0u32;
@@ -1025,14 +1063,15 @@ async fn key_changes_under_load_never_let_an_old_key_in(addr: SocketAddr) {
             o.push_epoch(doc, 200 + v as u8, v).await,
             ServerMsg::Ack { .. }
         ));
+        newest_tx.send_replace(v);
     }
     let mut turned_back = 0;
     for t in tasks {
         turned_back += t.await.unwrap();
     }
     assert!(
-        turned_back > 0,
-        "the lagging editors were never turned back"
+        turned_back >= u32::from(EDITORS),
+        "every editor's first edit should have been turned back"
     );
 
     // A fresh device reads the whole log.

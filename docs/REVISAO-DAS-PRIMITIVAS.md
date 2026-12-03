@@ -121,21 +121,57 @@ Os testes, todos contra servidor de verdade, em memória, Postgres 18 e pgrust:
 - No aparelho, `an_edit_turned_back_as_stale_waits_for_the_new_key_and_goes_again_under_it`
   falha se a espera pela chave for retirada.
 
-**Os limites que ficam.** São dois, e nenhum é novo.
+**Os limites que ficam.** O primeiro continua aberto; o segundo e o terceiro foram
+fechados nesta mesma versão.
 
 1. *Servidor desonesto.* Ele pode esconder a época de Caio e dizer que o registro acabou,
    e pode simplesmente não fazer a conferência. Fechar isso exige que Caio saiba, por
    outro caminho assinado, qual é a versão mais nova; entra junto com o achado 1, quando
    cada edição passar a ser assinada contra a lista de membros do dono.
 2. *Editor hostil com versão inventada.* Um editor ainda membro pode enviar uma edição com
-   um prefixo de versão absurdo, maior que qualquer época. O servidor a aceita, e os
-   outros aparelhos estacionam a nota esperando uma chave que nunca virá. Isso já era
-   possível antes, com qualquer lixo no lugar da edição, e não expõe conteúdo: é uma
-   forma de atrapalhar. Recusar versões acima da última época no servidor não serve,
-   porque o segundo aparelho do próprio dono pode receber a chave nova pelo manifesto antes
-   de a época chegar ao registro, e ficaria preso num ciclo de recusas. O fecho certo é o
-   mesmo do item 1: edições assinadas, que permitem descartar a de quem não pode escrever
-   e apontar quem mandou.
+   um prefixo de versão absurdo, maior que qualquer época, para que os outros aparelhos
+   estacionem a nota esperando uma chave que nunca virá. Isso não expõe conteúdo, é uma
+   forma de atrapalhar, e com servidor honesto está **fechado**, em três camadas:
+   - *O servidor recusa.* Dentro da vez da nota, `Push` e `Compact` recusam com
+     `BadRequest`, sem gravar nada, um dado ou uma base com versão acima da última época
+     guardada (`seal_check` em `crates/qn-sync-server/src/conn.rs`). A versão é lida antes
+     de gravar, então uma leitura que falhe para o envio inteiro, e uma nova tentativa
+     grava e avisa os outros aparelhos normalmente. Numa nota que nunca trocou de chave o
+     servidor não tem época com que comparar (ele não distingue uma nota de um anexo ou do
+     manifesto), e quem segura é a terceira camada.
+   - *Nenhum aparelho honesto sela à frente.* Antes isso não podia ser recusado, porque o
+     segundo aparelho do dono recebe a chave nova pelo manifesto antes de a época chegar
+     ao registro e ficaria preso num ciclo de recusas. Agora cada aparelho guarda, por
+     nota, a maior versão que uma época guardada pelo servidor anunciou (`epoch_seen`: ao
+     aceitar uma época do registro, ao receber o `Ack` da própria época ou um `Stale`), e
+     `sealing_key` sela só com a chave mais nova até essa versão. Uma chave que chegou só
+     pelo manifesto espera a época; se o servidor já a tiver, ele devolve com `Stale` e o
+     aparelho sela de novo com ela.
+   - *O aparelho pula em vez de esperar.* Uma edição com versão acima de toda época que o
+     aparelho viu anunciada é pulada, com aviso, e a nota continua sincronizando. Se a
+     época existe e só a chave ainda não chegou, o aparelho espera, como antes.
+
+   O que resta é de novo o servidor desonesto: ele pode deixar de recusar e entregar a
+   edição inventada, e então ela só é pulada e avisada. Assinar as edições (achado 1)
+   permite apontar o autor, mas não impede, sozinha, que um editor autorizado assine uma
+   versão inventada; quem recusa é a conferência acima, feita no servidor e repetida em
+   cada aparelho.
+
+   Testes: no servidor, `stale_edits_are_turned_back` envia edições com as versões 3, 9 e
+   a máxima e uma base com a versão 7 depois de uma época 2 (todas `BadRequest`, nada
+   gravado, e a edição honesta continua entrando). No aparelho,
+   `a_new_key_is_used_only_once_the_server_stored_its_epoch`,
+   `a_key_known_from_the_manifest_waits_for_its_epoch_in_the_log` e
+   `an_update_under_a_key_never_announced_is_skipped_not_waited_for`. Cada proteção foi
+   conferida retirando-a: o teste correspondente falha.
+
+3. *Recompartilhar antes de a remoção ser confirmada.* Se o dono compartilhasse a nota de
+   novo com a mesma pessoa antes de o servidor confirmar a remoção, a remoção pendente
+   chegaria depois do convite novo e o desfaria. `share_note` agora recusa compartilhar
+   uma nota enquanto houver remoção dela a caminho, com um aviso para tentar de novo em
+   instantes (`sharing_waits_until_a_removal_is_confirmed`). Pelo mesmo motivo,
+   compactar a nota espera a época nova ser guardada: antes disso a base sairia com a
+   chave velha, que a pessoa removida conhece.
 
 ### Achado 13: um aparelho novo e um cabeçalho antigo
 
