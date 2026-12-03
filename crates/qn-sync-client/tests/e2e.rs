@@ -43,25 +43,72 @@ fn url(addr: SocketAddr) -> String {
 /// bytes going either way wait in the relay (nothing is dropped), so the
 /// test decides which of two devices' messages reaches the server first.
 async fn relay(to: SocketAddr) -> (SocketAddr, tokio::sync::watch::Sender<bool>) {
+    let (gate, open) = tokio::sync::watch::channel(true);
+    let (_cut, era) = tokio::sync::watch::channel(0u64);
+    (relay_with(to, open.clone(), open, era).await, gate)
+}
+
+/// [`relay`], plus a cut: bumping it drops every connection made before,
+/// with whatever waits in the relay for them, as a connection lost before
+/// those bytes left the device would.
+async fn relay_cut(
+    to: SocketAddr,
+) -> (
+    SocketAddr,
+    tokio::sync::watch::Sender<bool>,
+    tokio::sync::watch::Sender<u64>,
+) {
+    let (gate, open) = tokio::sync::watch::channel(true);
+    let (cut, era) = tokio::sync::watch::channel(0u64);
+    (relay_with(to, open.clone(), open, era).await, gate, cut)
+}
+
+/// A relay with a gate for each way: `up` holds what the device sends,
+/// `down` what the server sends back. With only `down` shut, the server
+/// gets the device's messages and acts on them, and the device hears
+/// nothing of it yet.
+async fn relay_split(
+    to: SocketAddr,
+) -> (
+    SocketAddr,
+    tokio::sync::watch::Sender<bool>,
+    tokio::sync::watch::Sender<bool>,
+) {
+    let (up, up_open) = tokio::sync::watch::channel(true);
+    let (down, down_open) = tokio::sync::watch::channel(true);
+    let (_cut, era) = tokio::sync::watch::channel(0u64);
+    (relay_with(to, up_open, down_open, era).await, up, down)
+}
+
+async fn relay_with(
+    to: SocketAddr,
+    up: tokio::sync::watch::Receiver<bool>,
+    down: tokio::sync::watch::Receiver<bool>,
+    era: tokio::sync::watch::Receiver<u64>,
+) -> SocketAddr {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     async fn pipe(
         mut from: tokio::net::tcp::OwnedReadHalf,
         mut into: tokio::net::tcp::OwnedWriteHalf,
         mut open: tokio::sync::watch::Receiver<bool>,
+        era: tokio::sync::watch::Receiver<u64>,
     ) {
+        let born = *era.borrow();
         let mut buf = vec![0u8; 64 * 1024];
         loop {
             let n = match from.read(&mut buf).await {
                 Ok(0) | Err(_) => break,
                 Ok(n) => n,
             };
-            if open.wait_for(|o| *o).await.is_err() || into.write_all(&buf[..n]).await.is_err() {
+            if open.wait_for(|o| *o).await.is_err()
+                || *era.borrow() != born
+                || into.write_all(&buf[..n]).await.is_err()
+            {
                 break;
             }
         }
         let _ = into.shutdown().await;
     }
-    let (gate, open) = tokio::sync::watch::channel(true);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move {
@@ -71,11 +118,11 @@ async fn relay(to: SocketAddr) -> (SocketAddr, tokio::sync::watch::Sender<bool>)
             };
             let (ir, iw) = inner.into_split();
             let (or, ow) = outer.into_split();
-            tokio::spawn(pipe(ir, ow, open.clone()));
-            tokio::spawn(pipe(or, iw, open.clone()));
+            tokio::spawn(pipe(ir, ow, up.clone(), era.clone()));
+            tokio::spawn(pipe(or, iw, down.clone(), era.clone()));
         }
     });
-    (addr, gate)
+    addr
 }
 
 struct TestHost {
@@ -1236,6 +1283,525 @@ async fn two_devices_of_the_owner_removing_two_people_at_once_leave_both_out() {
 
     desk.stop().await;
     laptop.stop().await;
+    bia.stop().await;
+    carol.stop().await;
+}
+
+fn listed(d: &Dev, note: &str) -> usize {
+    d.with(|w| w.store().members(note).unwrap().len())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_share_made_on_one_device_survives_a_key_change_on_another() {
+    // Finding 15: each device kept its own member list, so a key change on
+    // the laptop sealed the new key only for the people the laptop had
+    // shared with. Bia, shared on the desk, lost access the moment the
+    // laptop took Carol off. The list now travels signed in the manifest:
+    // the laptop's key change reaches Bia, and a removal on the desk
+    // leaves the laptop's list too.
+    let addr = serve().await;
+    let (mut desk, phrase) = Dev::create();
+    let (mut bia, _) = Dev::create();
+    let (mut carol, _) = Dev::create();
+    desk.start(addr).await;
+    bia.start(addr).await;
+    carol.start(addr).await;
+    let note = desk.with(|w| {
+        let n = w.create_note(None, NoteKind::Doc).unwrap();
+        w.set_note_text(&n.id, "Ata\nv0").unwrap();
+        n.id
+    });
+    desk.poke();
+    desk.until("the note on the server", |d| {
+        d.with(|w| w.store().unsynced(10).unwrap().is_empty())
+    })
+    .await;
+    let mut laptop = Dev::link(addr, &phrase).await;
+    laptop.start(addr).await;
+    laptop
+        .until("the note on the laptop", |d| {
+            d.body(&note).as_deref() == Some("Ata\nv0")
+        })
+        .await;
+
+    // Both shared on the desk, after the laptop was linked.
+    let bia_code = bia.with(|w| w.my_share_code());
+    let carol_code = carol.with(|w| w.my_share_code());
+    for code in [&bia_code, &carol_code] {
+        desk.client
+            .as_ref()
+            .unwrap()
+            .share(&note, code)
+            .await
+            .unwrap();
+    }
+    accept_invites(&bia, "bia's invite", 1).await;
+    accept_invites(&carol, "carol's invite", 1).await;
+    for (d, who) in [(&bia, "bia"), (&carol, "carol")] {
+        d.until(&format!("{who} reads the note"), |d| {
+            d.body(&note).as_deref() == Some("Ata\nv0")
+        })
+        .await;
+    }
+    desk.until("the desk settles", settled).await;
+    laptop
+        .until("both on the laptop's list", |d| listed(d, &note) == 2)
+        .await;
+
+    // The laptop takes Carol off: the new key still reaches Bia.
+    laptop.until("the laptop settles", settled).await;
+    let start = newest_key(&laptop, &note);
+    laptop
+        .client
+        .as_ref()
+        .unwrap()
+        .unshare(&note, &carol_code)
+        .await
+        .unwrap();
+    laptop.poke();
+    laptop
+        .until("the laptop's new key", |d| {
+            newest_key(d, &note) == start + 1
+        })
+        .await;
+    laptop.until("the laptop settles", settled).await;
+    desk.until("the desk's list drops carol", |d| listed(d, &note) == 1)
+        .await;
+    let text = "Ata\ndepois da troca de chave".to_string();
+    laptop.with(|w| w.set_note_text(&note, &text).unwrap());
+    laptop.poke();
+    bia.until("bia reads the edit under the new key", |d| {
+        d.body(&note).as_deref() == Some(text.as_str())
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(
+        !carol.body(&note).unwrap_or_default().contains("depois"),
+        "carol was taken off"
+    );
+
+    // The desk takes Bia off: she leaves the laptop's list, and what the
+    // laptop writes next does not reach her.
+    desk.until("the desk on the laptop's key", |d| {
+        newest_key(d, &note) == start + 1
+    })
+    .await;
+    desk.until("the desk settles", settled).await;
+    // The laptop's key can reach the desk through the manifest before its
+    // epoch does; until the desk reads that epoch it refuses to change the
+    // key, so it asks again while the epoch is on its way.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        match desk
+            .client
+            .as_ref()
+            .unwrap()
+            .unshare(&note, &bia_code)
+            .await
+        {
+            Ok(()) => break,
+            Err(e)
+                if e.to_string().contains("still on its way")
+                    && tokio::time::Instant::now() < deadline =>
+            {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            Err(e) => panic!("the desk could not take bia off: {e}"),
+        }
+    }
+    desk.poke();
+    desk.until("the desk settles", settled).await;
+    laptop
+        .until("the laptop's list drops bia", |d| listed(d, &note) == 0)
+        .await;
+    laptop
+        .until("the laptop on the desk's key", |d| {
+            newest_key(d, &note) == newest_key(&desk, &note)
+        })
+        .await;
+    let secret = format!("{text}\nsó para o dono");
+    laptop.with(|w| w.set_note_text(&note, &secret).unwrap());
+    laptop.poke();
+    desk.until("the desk reads the laptop's edit", |d| {
+        d.body(&note).as_deref() == Some(secret.as_str())
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(
+        !bia.body(&note)
+            .unwrap_or_default()
+            .contains("só para o dono"),
+        "bia was taken off"
+    );
+
+    desk.stop().await;
+    laptop.stop().await;
+    bia.stop().await;
+    carol.stop().await;
+}
+
+/// The roles a device lists for a note, in their share codes' order.
+fn roles_listed(d: &Dev, note: &str) -> Vec<String> {
+    d.with(|w| w.members(note).unwrap())
+        .into_iter()
+        .map(|m| m.role)
+        .collect()
+}
+
+/// Asks the owner's device to share again until it may: it refuses while a
+/// key it read through the manifest has not yet arrived as an epoch.
+async fn share_when_ready(d: &Dev, note: &str, code: &str, role: Role) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        match d.client.as_ref().unwrap().share_as(note, code, role).await {
+            Ok(()) => return,
+            Err(e)
+                if e.to_string().contains("still on its way")
+                    && tokio::time::Instant::now() < deadline =>
+            {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            Err(e) => panic!("could not share again: {e}"),
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_role_confirmed_after_a_removal_does_not_outrank_another_devices_new_share() {
+    // CodeRabbit on PR 54: the desk changes Bia's role and removes her
+    // before it hears the server applied the change; the laptop, which has
+    // not read that change, reads the new key and shares her again. The
+    // desk's change, confirmed only then, must not outrank the new share:
+    // not in either device's list, and not on the server. The desk talks
+    // through a relay whose way back is held shut, so the server applies
+    // what the desk sends while the desk hears nothing of it. Two rounds:
+    // the change from before the removal is first broader than the new
+    // share (Editor, then shared again as Reader), then narrower (Reader,
+    // then shared again as Editor), where a tie between the two would
+    // pick the wrong one: only the removal's key era decides.
+    let (addr, repo) = serve_keeping().await;
+    let (via, _up, down) = relay_split(addr).await;
+    let (mut desk, phrase) = Dev::create();
+    let (mut bia, _) = Dev::create();
+    desk.start(via).await;
+    bia.start(addr).await;
+    let note = desk.with(|w| {
+        let n = w.create_note(None, NoteKind::Doc).unwrap();
+        w.set_note_text(&n.id, "Ata\nv0").unwrap();
+        n.id
+    });
+    desk.poke();
+    desk.until("the note on the server", |d| {
+        d.with(|w| w.store().unsynced(10).unwrap().is_empty())
+    })
+    .await;
+    let mut laptop = Dev::link(addr, &phrase).await;
+    laptop.start(addr).await;
+    laptop
+        .until("the note on the laptop", |d| {
+            d.body(&note).as_deref() == Some("Ata\nv0")
+        })
+        .await;
+    let bia_code = bia.with(|w| w.my_share_code());
+    let bia_account = bia.with(|w| w.account());
+    let on_server = || -> Vec<Role> {
+        repo.roles_of(bia_account)
+            .into_iter()
+            .map(|(_, r)| r)
+            .collect()
+    };
+    desk.client
+        .as_ref()
+        .unwrap()
+        .share_as(&note, &bia_code, Role::Reader)
+        .await
+        .unwrap();
+    accept_invites(&bia, "bia's invite", 1).await;
+    bia.poke();
+    bia.until("bia reads the note", |d| {
+        d.body(&note).as_deref() == Some("Ata\nv0")
+    })
+    .await;
+    desk.until("the desk settles", settled).await;
+    laptop
+        .until("bia on the laptop's list", |d| listed(d, &note) == 1)
+        .await;
+
+    let name = |r: Role| match r {
+        Role::Editor => "editor",
+        Role::Reader => "reader",
+    };
+    for (round, before, again) in [
+        (1u32, Role::Editor, Role::Reader),
+        (2, Role::Reader, Role::Editor),
+    ] {
+        // Round 2 starts from an editor, so the change made before the
+        // removal narrows her role.
+        if before == Role::Reader {
+            desk.client
+                .as_ref()
+                .unwrap()
+                .set_role(&note, &bia_code, Role::Editor)
+                .await
+                .unwrap();
+            desk.until("the desk settles", settled).await;
+            laptop
+                .until("the laptop lists her as an editor", |d| {
+                    roles_listed(d, &note) == ["editor"]
+                })
+                .await;
+            assert_eq!(on_server(), [Role::Editor]);
+        }
+        laptop.until("the laptop settles", settled).await;
+        let start = newest_key(&desk, &note);
+        laptop
+            .until("the laptop on the desk's key", |d| {
+                newest_key(d, &note) == start
+            })
+            .await;
+
+        // The desk changes her role and removes her; the server applies
+        // both, and the desk hears of neither.
+        down.send_replace(false);
+        let desk_client = desk.client.as_ref().unwrap();
+        desk_client
+            .set_role(&note, &bia_code, before)
+            .await
+            .unwrap();
+        desk_client.unshare(&note, &bia_code).await.unwrap();
+        desk.poke();
+        let deadline = tokio::time::Instant::now() + WAIT;
+        while on_server() != [before] {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "round {round}: the server never applied the change: {:?}",
+                on_server()
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        laptop
+            .until("the laptop reads the new key", |d| {
+                newest_key(d, &note) == start + 1
+            })
+            .await;
+        laptop
+            .until("the laptop reads the removal", |d| listed(d, &note) == 0)
+            .await;
+
+        // The laptop shares her again under the new key, without having
+        // read the desk's role change (only confirmed later).
+        share_when_ready(&laptop, &note, &bia_code, again).await;
+        laptop.until("the laptop settles", settled).await;
+        accept_invites(&bia, "bia's new invite", 1).await;
+        bia.poke();
+
+        // Now the desk hears it all: the role change is confirmed after the
+        // removal and the new share.
+        down.send_replace(true);
+        desk.poke();
+        desk.until("the desk settles", settled).await;
+        for (d, who) in [(&desk, "desk"), (&laptop, "laptop")] {
+            d.until(
+                &format!("round {round}: the {who} lists the new share"),
+                |d| roles_listed(d, &note) == [name(again)],
+            )
+            .await;
+        }
+        let deadline = tokio::time::Instant::now() + WAIT;
+        while on_server() != [again] {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "round {round}: the server keeps {:?}, not {again:?}",
+                on_server()
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        bia.until("bia's vault follows the server", |d| {
+            d.with(|w| w.is_writable(&note).unwrap_or(false)) == (again == Role::Editor)
+        })
+        .await;
+        // She is back under the new key: what the laptop writes reaches her.
+        let text = format!("Ata\nrodada {round}");
+        laptop.with(|w| w.set_note_text(&note, &text).unwrap());
+        laptop.poke();
+        bia.until("bia reads the edit under the new key", |d| {
+            d.body(&note).as_deref() == Some(text.as_str())
+        })
+        .await;
+        // And it holds: a while later, still the new share's role.
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert_eq!(on_server(), [again], "round {round}");
+        assert_eq!(roles_listed(&desk, &note), [name(again)], "round {round}");
+        assert_eq!(roles_listed(&laptop, &note), [name(again)], "round {round}");
+        desk.until("the desk on the new key", |d| {
+            newest_key(d, &note) == start + 1
+        })
+        .await;
+    }
+
+    desk.stop().await;
+    laptop.stop().await;
+    bia.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_downgrade_after_a_share_held_behind_a_key_change_ends_as_reader_on_the_server() {
+    downgrade_after_a_held_share(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_downgrade_of_an_editor_shared_again_behind_a_key_change_ends_as_reader() {
+    // The same, with Bia already an editor on the server: the share is a
+    // second one to her, so a downgrade that went ahead of its grant would
+    // be undone by it, and the server would keep her an editor.
+    downgrade_after_a_held_share(true).await;
+}
+
+async fn downgrade_after_a_held_share(bia_was_editor: bool) {
+    // CodeRabbit on PR 54: Carol is an editor. The owner shares the note
+    // with Bia as an editor, takes Carol off (a key change, not yet
+    // stored, that the share's grant must wait for) and then makes Bia a
+    // reader. The
+    // server must end with Bia a reader: the downgrade waits for the
+    // share's grant instead of going ahead of it. The owner talks through
+    // a relay held shut while all three are made; the connection is then
+    // lost with all of it still in the relay, so nothing reached the
+    // server and the reconnect sends it again: the key change first, the
+    // share held behind it, the downgrade held behind the share.
+    let (addr, repo) = serve_keeping().await;
+    let (via, gate, cut) = relay_cut(addr).await;
+    let (mut ana, _) = Dev::create();
+    let (mut bia, _) = Dev::create();
+    let (mut carol, _) = Dev::create();
+    ana.start(via).await;
+    bia.start(addr).await;
+    carol.start(addr).await;
+    let note = ana.with(|w| {
+        let n = w.create_note(None, NoteKind::Doc).unwrap();
+        w.set_note_text(&n.id, "Plano\nv1").unwrap();
+        n.id
+    });
+    ana.poke();
+    ana.until("the note on the server", |d| {
+        d.with(|w| w.store().unsynced(10).unwrap().is_empty())
+    })
+    .await;
+    let bia_code = bia.with(|w| w.my_share_code());
+    let carol_code = carol.with(|w| w.my_share_code());
+    let bia_account = bia.with(|w| w.account());
+    let carol_account = carol.with(|w| w.account());
+    let on_server = |who| -> Vec<Role> { repo.roles_of(who).into_iter().map(|(_, r)| r).collect() };
+    ana.client
+        .as_ref()
+        .unwrap()
+        .share(&note, &carol_code)
+        .await
+        .unwrap();
+    accept_invites(&carol, "carol's invite", 1).await;
+    carol.poke();
+    carol
+        .until("carol reads the note", |d| {
+            d.body(&note).as_deref() == Some("Plano\nv1")
+        })
+        .await;
+    ana.until("ana settles", settled).await;
+    assert_eq!(on_server(carol_account), [Role::Editor]);
+    let bia_before: Vec<Role> = if bia_was_editor {
+        ana.client
+            .as_ref()
+            .unwrap()
+            .share(&note, &bia_code)
+            .await
+            .unwrap();
+        accept_invites(&bia, "bia's first invite", 1).await;
+        bia.until("bia reads the note", |d| {
+            d.body(&note).as_deref() == Some("Plano\nv1")
+        })
+        .await;
+        ana.until("ana settles", settled).await;
+        assert!(bia.with(|w| w.is_writable(&note).unwrap()));
+        vec![Role::Editor]
+    } else {
+        Vec::new()
+    };
+    assert_eq!(on_server(bia_account), bia_before);
+
+    gate.send_replace(false);
+    let client = ana.client.as_ref().unwrap();
+    client.share(&note, &bia_code).await.unwrap();
+    client.unshare(&note, &carol_code).await.unwrap();
+    client
+        .set_role(&note, &bia_code, Role::Reader)
+        .await
+        .unwrap();
+    assert_eq!(roles_listed(&ana, &note), ["reader"]);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(
+        on_server(bia_account),
+        bia_before,
+        "nothing reached the server yet"
+    );
+
+    // The connection is lost before any of it left the relay.
+    drop(ana.client.take());
+    ana.host.events.lock().unwrap().clear();
+    cut.send_replace(1);
+    gate.send_replace(true);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(
+        on_server(bia_account),
+        bia_before,
+        "the lost bytes never arrived"
+    );
+    assert_eq!(on_server(carol_account), [Role::Editor]);
+    ana.start(via).await;
+    ana.poke();
+    ana.until("ana settles", settled).await;
+    let deadline = tokio::time::Instant::now() + WAIT;
+    while on_server(bia_account) != [Role::Reader] || !on_server(carol_account).is_empty() {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the server has bia {:?} and carol {:?}",
+            on_server(bia_account),
+            on_server(carol_account)
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    // Her share hands over the key made when Carol left, and Carol never
+    // gets it. (A second share to her may come as an invite again.)
+    bia.until("bia holds the new key", |d| {
+        for invite in d.with(|w| w.incoming_shares().unwrap()) {
+            d.with(|w| w.accept_share(invite.id).unwrap());
+            d.poke();
+        }
+        d.with(|w| w.store().note_keys(&note).unwrap())
+            .iter()
+            .any(|(v, _)| *v == 2)
+    })
+    .await;
+    assert!(
+        !carol
+            .with(|w| w.store().note_keys(&note).unwrap())
+            .iter()
+            .any(|(v, _)| *v == 2),
+        "carol was taken off"
+    );
+    bia.until("bia's vault follows the server", |d| {
+        !d.with(|w| w.is_writable(&note).unwrap_or(true))
+    })
+    .await;
+    // Ana reconnects once more: nothing queued brings back the editor role.
+    ana.stop().await;
+    ana.start(via).await;
+    ana.poke();
+    ana.until("ana settles", settled).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(on_server(bia_account), [Role::Reader]);
+    assert!(on_server(carol_account).is_empty());
+    assert_eq!(roles_listed(&ana, &note), ["reader"]);
+    assert!(!bia.with(|w| w.is_writable(&note).unwrap()));
+
+    ana.stop().await;
     bia.stop().await;
     carol.stop().await;
 }

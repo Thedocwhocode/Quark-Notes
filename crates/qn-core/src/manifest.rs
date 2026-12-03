@@ -78,6 +78,28 @@ pub struct ManifestCover {
     pub created: i64,
 }
 
+/// One person on one of our notes, as the owner's devices recorded it:
+/// every share (`added`), removal (`removed`) and role change (`roles`),
+/// each with the owner's signature (base64). Every decision is its own
+/// entry, under a key no other decision uses, so two devices that decide
+/// at the same time both keep theirs; what they add up to is worked out on
+/// reading (see [`crate::Workspace::decided_members`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ManifestMember {
+    pub note: String,
+    /// Their account id (hex).
+    pub account: String,
+    /// Their share code.
+    pub code: Option<String>,
+    /// `(key version, seq, role, signature)` for each share.
+    pub added: Vec<(u32, u64, String, String)>,
+    /// `(key version, signature)` for each removal.
+    pub removed: Vec<(u32, String)>,
+    /// `(key version, seq, role, signature)` for each role change: the
+    /// version is the newest key the deciding device knew.
+    pub roles: Vec<(u32, u64, String, String)>,
+}
+
 pub struct Manifest {
     doc: LoroDoc,
 }
@@ -377,6 +399,130 @@ impl Manifest {
                 })
             })
             .collect()
+    }
+
+    fn member_map(&self, note: &str, account: &str) -> Result<LoroMap> {
+        self.doc
+            .get_map("members")
+            .ensure_mergeable_map(&format!("{note}/{account}"))
+            .map_err(crdt)
+    }
+
+    /// Records that `account` was given the key of `version` on `note`.
+    /// `id` makes the entry's key unique (two devices may record a share
+    /// under the same key version, with different roles).
+    #[allow(clippy::too_many_arguments)]
+    pub fn put_member_added(
+        &self,
+        note: &str,
+        account: &str,
+        code: &str,
+        version: u32,
+        seq: u64,
+        id: &str,
+        role: &str,
+        sig: &str,
+    ) -> Result<()> {
+        let m = self.member_map(note, account)?;
+        set(&m, "code", LoroValue::from(code))?;
+        let entry = serde_json::json!({ "role": role, "sig": sig }).to_string();
+        set(
+            &m,
+            &format!("a{version}.{seq}.{id}"),
+            LoroValue::from(entry.as_str()),
+        )
+    }
+
+    /// Records that `account` was left out of the key of `version` on `note`.
+    pub fn put_member_removed(
+        &self,
+        note: &str,
+        account: &str,
+        version: u32,
+        sig: &str,
+    ) -> Result<()> {
+        let m = self.member_map(note, account)?;
+        set(&m, &format!("r{version}"), LoroValue::from(sig))
+    }
+
+    /// Records what `account` may do on `note` from decision `seq` on,
+    /// decided under the key of `version`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn put_member_role(
+        &self,
+        note: &str,
+        account: &str,
+        version: u32,
+        seq: u64,
+        id: &str,
+        role: &str,
+        sig: &str,
+    ) -> Result<()> {
+        let m = self.member_map(note, account)?;
+        let entry = serde_json::json!({ "role": role, "sig": sig }).to_string();
+        set(
+            &m,
+            &format!("o{version}.{seq}.{id}"),
+            LoroValue::from(entry.as_str()),
+        )
+    }
+
+    /// Every person recorded on our notes, unchecked: the signatures are
+    /// for the caller to verify.
+    pub fn members(&self) -> Vec<ManifestMember> {
+        #[derive(serde::Deserialize)]
+        struct Entry {
+            role: String,
+            sig: String,
+        }
+        let mut out = Vec::new();
+        for (key, f) in entries(self.doc.get_map("members").get_deep_value()) {
+            let Some((note, account)) = key.split_once('/') else {
+                continue;
+            };
+            let mut m = ManifestMember {
+                note: note.to_owned(),
+                account: account.to_owned(),
+                code: field_str(&f, "code"),
+                ..Default::default()
+            };
+            for (k, v) in &f {
+                let LoroValue::String(text) = v else { continue };
+                if let Some(rest) = k.strip_prefix('a') {
+                    let mut parts = rest.splitn(3, '.');
+                    let (Some(Ok(version)), Some(Ok(seq))) = (
+                        parts.next().map(str::parse::<u32>),
+                        parts.next().map(str::parse::<u64>),
+                    ) else {
+                        continue;
+                    };
+                    if let Ok(e) = serde_json::from_str::<Entry>(text) {
+                        m.added.push((version, seq, e.role, e.sig));
+                    }
+                } else if let Some(version) =
+                    k.strip_prefix('r').and_then(|n| n.parse::<u32>().ok())
+                {
+                    m.removed.push((version, text.to_string()));
+                } else if let Some(rest) = k.strip_prefix('o') {
+                    let mut parts = rest.splitn(3, '.');
+                    let (Some(Ok(version)), Some(Ok(seq)), Some(_)) = (
+                        parts.next().map(str::parse::<u32>),
+                        parts.next().map(str::parse::<u64>),
+                        parts.next(),
+                    ) else {
+                        continue;
+                    };
+                    if let Ok(e) = serde_json::from_str::<Entry>(text) {
+                        m.roles.push((version, seq, e.role, e.sig));
+                    }
+                }
+            }
+            m.added.sort();
+            m.removed.sort();
+            m.roles.sort();
+            out.push(m);
+        }
+        out
     }
 
     pub fn import(&self, update: &[u8]) -> Result<()> {

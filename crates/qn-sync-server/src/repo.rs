@@ -311,6 +311,16 @@ impl MemRepo {
             .collect()
     }
 
+    /// The role `account` holds on every document it is a member of, for
+    /// tests that check what the server enforces, not what a vault shows.
+    pub fn roles_of(&self, account: AccountId) -> Vec<(DocId, Role)> {
+        let m = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        m.docs
+            .iter()
+            .filter_map(|(id, d)| d.members.get(&account).map(|(r, _)| (*id, *r)))
+            .collect()
+    }
+
     fn with<T>(&self, f: impl FnOnce(&mut Mem) -> RepoResult<T>) -> RepoResult<T> {
         let mut g = self
             .0
