@@ -3239,21 +3239,25 @@ impl Workspace {
             .into_iter()
             .map(|(v, _)| v)
             .collect();
-        let mut filled = false;
-        for k in older.iter().filter(|k| !held.contains(&k.version)) {
-            self.store_note_key(&note_id, k)?;
-            filled = true;
-        }
-        if filled {
+        let missing: Vec<&NoteKey> = older
+            .iter()
+            .filter(|k| !held.contains(&k.version))
+            .collect();
+        if !missing.is_empty() {
             // Edits under those keys may already have gone by: an invite
             // from an older app brought only the newest key, and the log was
             // read past what did not open. The note's log is read again
             // from the start (edits already here are taken once). The cursor
-            // goes back in the vault first, so a session that ends before
-            // the next poll still starts over.
+            // goes back in the vault before any key is written, so a fill
+            // cut short (the invite stays open and the retry finds a key
+            // still missing) or a session that ends before the next poll
+            // still starts over.
             let (doc, _) = self.note_doc(&note_id)?;
             self.store.reset_cursor(&doc.0)?;
             self.reread_wanted.insert(doc);
+        }
+        for k in missing {
+            self.store_note_key(&note_id, k)?;
         }
         if !following {
             self.store
@@ -5752,6 +5756,56 @@ mod stale_tests {
         );
         assert!(!s.caught_up.contains(&doc));
         assert!(bia.reread_wanted.is_empty());
+
+        // A fill cut short halfway: the cursor already went back, and the
+        // retry, with a key still missing, sends it back again.
+        let third = tempfile::tempdir().unwrap();
+        let mut carla = workspace(&third);
+        owner.remove_and_rotate(&note.id, &[8; 16]).unwrap();
+        let key3 = owner.note_key(&note.id).unwrap();
+        let legacy = {
+            let full = owner
+                .share_payload(&note.id, &carla.identity.public(), Role::Editor, &key3)
+                .unwrap();
+            let mut v: serde_json::Value = serde_json::from_slice(&full).unwrap();
+            v.as_object_mut().unwrap().remove("older");
+            serde_json::to_vec(&v).unwrap()
+        };
+        carla
+            .store
+            .put_incoming_share(1, &owner.account().0, &legacy, now_ms())
+            .unwrap();
+        carla.accept_share(1).unwrap();
+        let (cdoc, _) = carla.note_doc(&note.id).unwrap();
+        carla.store.advance_cursor(&cdoc.0, 7).unwrap();
+        let full = owner
+            .share_payload(&note.id, &carla.identity.public(), Role::Editor, &key3)
+            .unwrap();
+        carla
+            .store
+            .put_incoming_share(2, &owner.account().0, &full, now_ms())
+            .unwrap();
+        // The newest older key (2) goes in first; the oldest (1) fails.
+        carla
+            .store
+            .run_sql_for_tests(
+                "CREATE TEMP TRIGGER fail_key BEFORE INSERT ON note_keys \
+                 WHEN NEW.version = 1 BEGIN SELECT RAISE(ABORT, 'falha de teste'); END;",
+            )
+            .unwrap();
+        assert!(carla.accept_share(2).is_err());
+        assert_eq!(carla.store.cursor(&cdoc.0).unwrap(), 0);
+        carla
+            .store
+            .run_sql_for_tests("DROP TRIGGER fail_key;")
+            .unwrap();
+        // A poll in between reads the log past again.
+        carla.reread_wanted.clear();
+        carla.store.advance_cursor(&cdoc.0, 7).unwrap();
+        carla.accept_share(2).unwrap();
+        assert_eq!(carla.store.note_keys(&note.id).unwrap().len(), 3);
+        assert_eq!(carla.store.cursor(&cdoc.0).unwrap(), 0);
+        assert!(carla.reread_wanted.contains(&cdoc));
 
         // An invite that brings nothing new leaves the cursor alone.
         bia.store.advance_cursor(&doc.0, 9).unwrap();
