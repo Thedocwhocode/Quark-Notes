@@ -1659,7 +1659,11 @@ impl Store {
     /// to another server: nothing the old server confirmed counts there.
     /// The mark that a queued key epoch announces a key already held stays
     /// while that epoch is queued: it goes to the next server as it is, and
-    /// a refusal there must not throw the key away.
+    /// a refusal there must not throw the key away. This relies on the
+    /// mark's value being the epoch's outbox id exactly as `outbox.id`
+    /// stores it; the Ack and a refusal delete the mark on the normal path,
+    /// and a mark left behind is removed here once its id has left the
+    /// outbox.
     pub fn clear_sync_state(&self) -> Result<()> {
         self.conn.execute_batch(
             "DELETE FROM sync_cursors;

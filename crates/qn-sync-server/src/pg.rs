@@ -201,7 +201,11 @@ impl PgRepo {
     /// once another server has claimed the database, this one's writes
     /// fail. A claim waits for the writes already under way to finish.
     pub async fn claim_sole_writer(&self) -> RepoResult<SoleWriter> {
-        let mut c = self.pool.get().await.map_err(db)?;
+        // Out of the pool from the start: whatever happens below, dropping
+        // this connection closes the session, so a lock taken here never
+        // goes back to the pool still held (which would make the next claim
+        // see "another server" where there is none).
+        let mut c = deadpool_postgres::Object::take(self.pool.get().await.map_err(db)?);
         let held: bool = c
             .query_one("SELECT pg_try_advisory_lock($1)", &[&SOLE_WRITER_LOCK])
             .await
@@ -229,12 +233,9 @@ impl PgRepo {
         t.commit().await.map_err(db)?;
         self.generation
             .store(generation, std::sync::atomic::Ordering::SeqCst);
-        // Out of the pool: dropping the guard closes this connection, which
-        // ends the session and releases the lock.
-        Ok(SoleWriter {
-            client: deadpool_postgres::Object::take(c),
-            pid,
-        })
+        // Dropping the guard closes this connection, which ends the session
+        // and releases the lock.
+        Ok(SoleWriter { client: c, pid })
     }
 
     /// Fails the write in `t` if another server claimed the database after
@@ -300,6 +301,13 @@ impl PgRepo {
         }
         drop(c);
         self.migrate().await
+    }
+
+    /// Runs one SQL statement on a pooled connection. Tests only.
+    #[doc(hidden)]
+    pub async fn execute_for_tests(&self, sql: &str) -> RepoResult<()> {
+        let c = self.pool.get().await.map_err(db)?;
+        c.batch_execute(sql).await.map_err(db)
     }
 
     /// Ends another database session, as a database restart or a dropped

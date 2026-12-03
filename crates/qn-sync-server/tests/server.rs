@@ -2024,6 +2024,7 @@ async fn database() {
     on_db(&url, a_role_change_neither_adds_nor_outlives_a_removal).await;
     on_db(&url, envelopes_hand_over_the_newest_key_to_members_only).await;
     one_server_process_per_database(&url).await;
+    a_claim_that_fails_halfway_lets_go_of_the_lock(&url).await;
     a_server_whose_claim_was_lost_cannot_write(&url).await;
 }
 
@@ -2087,6 +2088,44 @@ async fn a_server_whose_claim_was_lost_cannot_write(url: &str) {
 /// A second server pointed at a database another one already serves does
 /// not start: its checks would run against its own memory. When the first
 /// one goes, the database is free again.
+/// A claim that takes the lock and then fails must not leave the lock held
+/// by a pooled connection: the next server would be refused as if another
+/// one were running.
+async fn a_claim_that_fails_halfway_lets_go_of_the_lock(url: &str) {
+    let first = PgRepo::connect(url).await.expect("connect");
+    let second = PgRepo::connect(url).await.expect("connect again");
+    first
+        .execute_for_tests("ALTER TABLE qn_writer RENAME TO qn_writer_away")
+        .await
+        .expect("move the table away");
+    let failed = first
+        .claim_sole_writer()
+        .await
+        .err()
+        .expect("a failed claim");
+    assert!(
+        !failed
+            .to_string()
+            .contains("one server process per database"),
+        "{failed}"
+    );
+    first
+        .execute_for_tests("ALTER TABLE qn_writer_away RENAME TO qn_writer")
+        .await
+        .expect("put the table back");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let claim = loop {
+        match second.claim_sole_writer().await {
+            Ok(claim) => break claim,
+            Err(e) => {
+                assert!(std::time::Instant::now() < deadline, "still held: {e}");
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+        }
+    };
+    drop(claim);
+}
+
 async fn one_server_process_per_database(url: &str) {
     let first = PgRepo::connect(url).await.expect("connect");
     let second = PgRepo::connect(url).await.expect("connect again");
