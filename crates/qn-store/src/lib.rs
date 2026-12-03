@@ -692,6 +692,9 @@ impl Store {
         self.add_member_with_role(note_id, account, code, "editor")
     }
 
+    /// Adds a member, or changes the code and role of one already here
+    /// (who keeps the key version they got first, see
+    /// [`Store::add_member_since`]). A new member counts from version 0.
     pub fn add_member_with_role(
         &self,
         note_id: &str,
@@ -700,10 +703,54 @@ impl Store {
         role: &str,
     ) -> Result<()> {
         self.conn.execute(
-            "INSERT OR REPLACE INTO note_members (note_id, account, code, role) VALUES (?1, ?2, ?3, ?4)",
+            "INSERT INTO note_members (note_id, account, code, role, since) VALUES (?1, ?2, ?3, ?4, 0)
+             ON CONFLICT (note_id, account) DO UPDATE SET code = excluded.code, role = excluded.role",
             params![note_id, account.as_slice(), code, role],
         )?;
         Ok(())
+    }
+
+    /// Adds a member who got the note's key at version `since`. Someone
+    /// already a member keeps the lower of the two: they hold the older
+    /// key too.
+    pub fn add_member_since(
+        &self,
+        note_id: &str,
+        account: &[u8; 16],
+        code: &str,
+        role: &str,
+        since: u32,
+    ) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO note_members (note_id, account, code, role, since) VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT (note_id, account) DO UPDATE SET
+                 code = excluded.code, role = excluded.role, since = MIN(since, excluded.since)",
+            params![note_id, account.as_slice(), code, role, since],
+        )?;
+        Ok(())
+    }
+
+    /// People this note is shared with: `(account, share code, the key
+    /// version they got first)`.
+    pub fn members_since(&self, note_id: &str) -> Result<Vec<([u8; 16], String, u32)>> {
+        let mut st = self.conn.prepare(
+            "SELECT account, code, since FROM note_members WHERE note_id = ?1 ORDER BY code",
+        )?;
+        let rows = st.query_map([note_id], |r| {
+            Ok((
+                r.get::<_, Vec<u8>>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, u32>(2)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (a, c, v) = row?;
+            if let Some(a) = id16(Some(a)) {
+                out.push((a, c, v));
+            }
+        }
+        Ok(out)
     }
 
     /// People this note is shared with: `(account, share code, role)`.
@@ -1615,6 +1662,7 @@ impl Store {
             "DELETE FROM sync_cursors;
              DELETE FROM meta WHERE key IN ('sync_server_name', 'header_uploaded', 'pending_revokes');
              DELETE FROM meta WHERE key LIKE 'epoch\\_seen:%' ESCAPE '\\';
+             DELETE FROM meta WHERE key LIKE 'epoch\\_read:%' ESCAPE '\\';
              UPDATE attachment_pieces SET pushed = 0;
              DELETE FROM attachment_inbox;",
         )?;

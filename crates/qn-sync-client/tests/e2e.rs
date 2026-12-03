@@ -980,3 +980,153 @@ async fn two_devices_of_the_owner_removing_at_once_end_on_one_key_without_the_pe
     laptop.stop().await;
     bia.stop().await;
 }
+
+/// Accepts every invite waiting on `d`.
+async fn accept_invites(d: &Dev, what: &str) {
+    d.until(what, |d| {
+        !d.with(|w| w.incoming_shares().unwrap()).is_empty()
+    })
+    .await;
+    for invite in d.with(|w| w.incoming_shares().unwrap()) {
+        d.with(|w| w.accept_share(invite.id).unwrap());
+    }
+    d.poke();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn two_devices_of_the_owner_removing_two_people_at_once_leave_both_out() {
+    // CodeRabbit on PR 52: one device of the owner takes Carol off while
+    // the other takes Bia off. Whichever epoch loses, the key change made
+    // on top of the winner must reach neither: the device that still
+    // listed the person the winner left out takes them off its list when
+    // it reads the winner's epoch. Two rounds, so the race goes both ways.
+    let addr = serve().await;
+    let (mut desk, phrase) = Dev::create();
+    let (mut bia, _) = Dev::create();
+    let (mut carol, _) = Dev::create();
+    desk.start(addr).await;
+    bia.start(addr).await;
+    carol.start(addr).await;
+    let note = desk.with(|w| {
+        let n = w.create_note(None, NoteKind::Doc).unwrap();
+        w.set_note_text(&n.id, "Ata\nv0").unwrap();
+        n.id
+    });
+    desk.poke();
+    desk.until("the note on the server", |d| {
+        d.with(|w| w.store().unsynced(10).unwrap().is_empty())
+    })
+    .await;
+    let mut laptop = Dev::link(addr, &phrase).await;
+    laptop.start(addr).await;
+    laptop
+        .until("the note on the laptop", |d| {
+            d.body(&note).as_deref() == Some("Ata\nv0")
+        })
+        .await;
+    let bia_code = bia.with(|w| w.my_share_code());
+    let carol_code = carol.with(|w| w.my_share_code());
+    let mut current = "Ata\nv0".to_string();
+
+    for round in 1..=2u32 {
+        // Both people are shared from both devices (each device keeps its
+        // own list), and both read the note.
+        for owner in [&desk, &laptop] {
+            for code in [&bia_code, &carol_code] {
+                owner
+                    .client
+                    .as_ref()
+                    .unwrap()
+                    .share(&note, code)
+                    .await
+                    .unwrap();
+            }
+        }
+        for (who, name) in [(&bia, "bia"), (&carol, "carol")] {
+            accept_invites(who, name).await;
+            who.until("reads the note", |d| {
+                d.body(&note).as_deref() == Some(current.as_str())
+            })
+            .await;
+        }
+        for owner in [&desk, &laptop] {
+            owner
+                .until("the shares delivered", |d| {
+                    d.with(|w| w.store().meta("pending_shares").unwrap().is_none())
+                })
+                .await;
+        }
+
+        // The desk takes Carol off while the laptop takes Bia off.
+        let (desk_client, laptop_client) = (
+            desk.client.as_ref().unwrap(),
+            laptop.client.as_ref().unwrap(),
+        );
+        let (first, second) = if round % 2 == 1 {
+            (
+                desk_client.unshare(&note, &carol_code),
+                laptop_client.unshare(&note, &bia_code),
+            )
+        } else {
+            (
+                laptop_client.unshare(&note, &bia_code),
+                desk_client.unshare(&note, &carol_code),
+            )
+        };
+        let (a, b) = tokio::join!(first, second);
+        a.unwrap();
+        b.unwrap();
+        for d in [&desk, &laptop] {
+            d.poke();
+        }
+        desk.until("the desk settles", settled).await;
+        laptop.until("the laptop settles", settled).await;
+        laptop
+            .until("both devices on one key", |d| {
+                newest_key(d, &note) == newest_key(&desk, &note)
+            })
+            .await;
+        // Neither device lists either of them any more.
+        for (d, name) in [(&desk, "desk"), (&laptop, "laptop")] {
+            d.until(name, |d| d.with(|w| w.members(&note).unwrap().is_empty()))
+                .await;
+        }
+
+        let text = format!("Ata\nrodada {round} secreta");
+        desk.with(|w| w.set_note_text(&note, &text).unwrap());
+        desk.poke();
+        laptop
+            .until("the laptop reads the edit", |d| {
+                d.body(&note).as_deref() == Some(text.as_str())
+            })
+            .await;
+        for (who, name) in [(&bia, "bia"), (&carol, "carol")] {
+            who.until(name, |d| !d.with(|w| w.is_writable(&note).unwrap_or(false)))
+                .await;
+        }
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let sealing = newest_key(&desk, &note);
+        for who in [&bia, &carol] {
+            // Neither holds the key the owner seals under now.
+            let held = who.with(|w| {
+                w.store()
+                    .note_keys(&note)
+                    .unwrap()
+                    .last()
+                    .map_or(0, |(v, _)| *v)
+            });
+            assert!(held < sealing, "round {round}: {held} of {sealing}");
+            let seen = who.body(&note).unwrap_or_default();
+            assert!(
+                !seen.contains(&format!("rodada {round}")),
+                "round {round}: {seen}"
+            );
+        }
+        current = text;
+    }
+
+    desk.stop().await;
+    laptop.stop().await;
+    bia.stop().await;
+    carol.stop().await;
+}

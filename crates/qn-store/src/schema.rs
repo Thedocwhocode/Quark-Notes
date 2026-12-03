@@ -179,6 +179,17 @@ const MIGRATIONS: &[&str] = &[
     CREATE TRIGGER attachment_chunks_out AFTER DELETE ON attachment_chunks BEGIN
         INSERT INTO attachment_fts (attachment_fts, rowid, text) VALUES ('delete', old.id, old.text);
     END;",
+    // 10: which key version each member got first (`since`), so a key
+    // change made on another of the owner's devices that leaves out
+    // someone listed here before that key takes them off this list too.
+    // Members kept from before count from 0: they were there before any
+    // key change. `epoch_read:<note>` is the newest key epoch this device
+    // read from the note's log (or the server stored for it); until now
+    // `epoch_seen` meant just that.
+    "ALTER TABLE note_members ADD COLUMN since INTEGER NOT NULL DEFAULT 0;
+    INSERT OR IGNORE INTO meta (key, value)
+        SELECT 'epoch_read:' || substr(key, 12), value FROM meta
+        WHERE key LIKE 'epoch\\_seen:%' ESCAPE '\\';",
 ];
 
 pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
