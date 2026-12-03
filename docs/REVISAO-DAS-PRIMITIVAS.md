@@ -173,6 +173,17 @@ fechados nesta mesma versão.
    compactar a nota espera a época nova ser guardada: antes disso a base sairia com a
    chave velha, que a pessoa removida conhece.
 
+   Essa trava vive num aparelho só. Com dois aparelhos do dono, o aparelho A podia ter a
+   remoção a caminho enquanto o aparelho B, que ainda não sabia dela, compartilhava a
+   nota de novo com a mesma pessoa; o `Revoke` atrasado de A desfazia o convite de B. A
+   ordem agora é decidida no servidor: cada `Grant` grava a cabeça do registro naquele
+   momento (`granted_at`, sob a vez da nota), e o `Revoke` leva o `seq` em que a época de
+   A foi guardada (`before`). O servidor só tira quem foi convidado antes desse ponto; um
+   convite feito depois da época foi decidido depois da remoção e fica. O dono recebe
+   `Revoked` nos dois casos, para parar de reenviar. Um `Revoke` sem `before` (de antes
+   desta mudança) remove como antes. Teste `a_late_revoke_keeps_a_later_share`, em
+   memória e no Postgres; retirando a condição, ele falha.
+
 ### Achado 13: um aparelho novo e um cabeçalho antigo
 
 **O problema.** Um aparelho novo, que entra com as 24 palavras, ainda não tem uma geração

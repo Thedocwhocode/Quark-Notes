@@ -82,6 +82,11 @@ struct PendingRevoke {
     doc: [u8; 16],
     member: [u8; 16],
     epoch_stored: bool,
+    /// Where the server stored the epoch in the note's log. The removal
+    /// carries it, so it takes off only a grant made before that point: a
+    /// share another device of ours made after the epoch stays.
+    #[serde(default)]
+    epoch_seq: Option<u64>,
 }
 
 fn account_of(id: &PublicIdentity) -> AccountId {
@@ -554,13 +559,15 @@ impl Workspace {
                 let mut pending = self.pending_revokes()?;
                 let mut changed = false;
                 for p in pending.iter_mut().filter(|p| p.epoch == update.0) {
-                    if !p.epoch_stored {
+                    if !p.epoch_stored || p.epoch_seq != Some(seq) {
                         p.epoch_stored = true;
+                        p.epoch_seq = Some(seq);
                         changed = true;
                     }
                     out.push(ClientMsg::Revoke {
                         doc: Fixed(p.doc),
                         member: Fixed(p.member),
+                        before: p.epoch_seq,
                     });
                 }
                 if changed {
@@ -1269,6 +1276,7 @@ impl Workspace {
             .map(|p| ClientMsg::Revoke {
                 doc: Fixed(p.doc),
                 member: Fixed(p.member),
+                before: p.epoch_seq,
             })
             .collect())
     }
@@ -1308,6 +1316,7 @@ impl Workspace {
             doc: doc.0,
             member: *removed,
             epoch_stored: false,
+            epoch_seq: None,
         });
         let pending = serde_json::to_vec(&pending)?;
         self.store.transaction(|st| {
@@ -1864,7 +1873,16 @@ mod stale_tests {
     fn revokes(out: &[ClientMsg]) -> Vec<(DocId, AccountId)> {
         out.iter()
             .filter_map(|m| match m {
-                ClientMsg::Revoke { doc, member } => Some((*doc, *member)),
+                ClientMsg::Revoke { doc, member, .. } => Some((*doc, *member)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn revoke_marks(out: &[ClientMsg]) -> Vec<Option<u64>> {
+        out.iter()
+            .filter_map(|m| match m {
+                ClientMsg::Revoke { before, .. } => Some(*before),
                 _ => None,
             })
             .collect()
@@ -1933,16 +1951,21 @@ mod stale_tests {
                 ServerMsg::Ack {
                     doc,
                     update: Fixed(epoch),
-                    seq: 1,
+                    seq: 7,
                     duplicate: false,
                 },
             )
             .unwrap();
         assert_eq!(revokes(&out), vec![(doc, bia)]);
+        // It carries where the epoch sits in the log, so the server keeps a
+        // share made after it from another device of ours.
+        assert_eq!(revoke_marks(&out), vec![Some(7)]);
 
-        // The connection drops before the server confirms: it goes again.
+        // The connection drops before the server confirms: it goes again,
+        // with the same mark, read back from disk.
         let (mut s, out) = reconnect(&mut w);
         assert_eq!(revokes(&out), vec![(doc, bia)]);
+        assert_eq!(revoke_marks(&out), vec![Some(7)]);
 
         // Confirmed: it is never sent again.
         w.sync_handle(&mut s, ServerMsg::Revoked { doc, member: bia })

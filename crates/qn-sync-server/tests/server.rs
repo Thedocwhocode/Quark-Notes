@@ -452,6 +452,7 @@ async fn sharing_grant_and_revoke(addr: SocketAddr) {
     a.send(ClientMsg::Revoke {
         doc,
         member: bob.account(),
+        before: None,
     })
     .await;
     assert!(matches!(a.recv().await, ServerMsg::Revoked { .. }));
@@ -1175,6 +1176,7 @@ async fn hostile_key_epochs_and_edits_are_refused(addr: SocketAddr) {
     a.send(ClientMsg::Revoke {
         doc,
         member: bob.account(),
+        before: None,
     })
     .await;
     loop {
@@ -1230,6 +1232,95 @@ async fn hostile_key_epochs_and_edits_are_refused(addr: SocketAddr) {
         })
         .await;
     assert_eq!(head, 2, "only the epoch and the honest edit were stored");
+}
+
+/// Two devices of the owner: one removes Bob (its key epoch lands first, then
+/// its `Revoke` comes late), the other shares the note with Bob again after
+/// that epoch. The late removal must not undo the later share; a grant made
+/// before the epoch (Carol's) is still taken off by it.
+async fn a_late_revoke_keeps_a_later_share(addr: SocketAddr) {
+    let alice = User::new();
+    let bob = User::new();
+    let carol = User::new();
+    let (doc, sub) = alice.doc("two devices");
+    let mut a1 = Client::login(addr, &alice, &alice.device()).await;
+    let mut a2 = Client::login(addr, &alice, &alice.device()).await;
+    let mut b = Client::login(addr, &bob, &bob.device()).await;
+    let mut c = Client::login(addr, &carol, &carol.device()).await;
+    a1.subscribe(sub).await;
+    assert_eq!(ack_seq(a1.push(doc, 1, b"hello").await), (1, false));
+    for who in [bob.account(), carol.account()] {
+        a1.send(ClientMsg::Grant {
+            doc,
+            member: who,
+            role: Role::Editor,
+        })
+        .await;
+        assert!(matches!(a1.recv().await, ServerMsg::Granted { .. }));
+    }
+    // Device 1 removes Bob and Carol: its epoch is stored at seq 2.
+    let (epoch_seq, _) = ack_seq(a1.push_epoch(doc, 2, 2).await);
+    assert_eq!(epoch_seq, 2);
+    // Device 2, which has not heard of the removal, shares with Bob again.
+    a2.send(ClientMsg::Grant {
+        doc,
+        member: bob.account(),
+        role: Role::Editor,
+    })
+    .await;
+    assert!(matches!(a2.recv().await, ServerMsg::Granted { .. }));
+    // Device 1's removals arrive late, each marked with its epoch.
+    for who in [bob.account(), carol.account()] {
+        a1.send(ClientMsg::Revoke {
+            doc,
+            member: who,
+            before: Some(epoch_seq),
+        })
+        .await;
+        loop {
+            if let ServerMsg::Revoked { member, .. } = a1.recv().await
+                && member == who
+            {
+                break;
+            }
+        }
+    }
+    // Bob keeps the later share and writes under the new key.
+    assert_eq!(
+        ack_seq(b.push(doc, 3, &sealed(2, b"still here")).await),
+        (3, false)
+    );
+    // Carol's grant came before the epoch: she is out.
+    c.send(ClientMsg::Push {
+        doc,
+        update: Fixed([4; 16]),
+        data: ByteBuf::from(sealed(2, b"let me in")),
+        kind: ItemKind::Data,
+    })
+    .await;
+    c.expect_error(ErrorCode::Forbidden).await;
+    // A removal with no mark takes Bob off whatever the order.
+    a1.send(ClientMsg::Revoke {
+        doc,
+        member: bob.account(),
+        before: None,
+    })
+    .await;
+    loop {
+        if let ServerMsg::Revoked { member, .. } = a1.recv().await
+            && member == bob.account()
+        {
+            break;
+        }
+    }
+    b.send(ClientMsg::Push {
+        doc,
+        update: Fixed([5; 16]),
+        data: ByteBuf::from(sealed(2, b"gone")),
+        kind: ItemKind::Data,
+    })
+    .await;
+    b.expect_error(ErrorCode::Forbidden).await;
 }
 
 async fn device_revocation(addr: SocketAddr) {
@@ -1363,6 +1454,7 @@ mod mem {
         hostile_key_epochs_and_edits_are_refused,
         device_revocation,
         header_generations,
+        a_late_revoke_keeps_a_later_share,
     );
 }
 
@@ -1448,6 +1540,7 @@ async fn database() {
     on_db(&url, hostile_key_epochs_and_edits_are_refused).await;
     on_db(&url, device_revocation).await;
     on_db(&url, header_generations).await;
+    on_db(&url, a_late_revoke_keeps_a_later_share).await;
 }
 
 // ------------------------------------------------------------ rate limits

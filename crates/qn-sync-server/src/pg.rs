@@ -77,6 +77,11 @@ const MIGRATIONS: &[&[&str]] = &[
         "ALTER TABLE qn_devices ADD COLUMN last_seen BIGINT NOT NULL DEFAULT 0",
         "ALTER TABLE qn_headers ADD COLUMN generation BIGINT NOT NULL DEFAULT 0",
     ],
+    &[
+        // Protocol 3: the log's head at each member's latest grant, so a
+        // removal sent after a key epoch cannot undo a later share.
+        "ALTER TABLE qn_members ADD COLUMN granted_at BIGINT NOT NULL DEFAULT 0",
+    ],
 ];
 
 const TABLES: &[&str] = &[
@@ -709,18 +714,28 @@ impl Repo for PgRepo {
             .await
             .map_err(db)?
             .is_some();
+        // The log's head when the grant is made (under the doc's turn, held
+        // by the caller), read on its own so the statements stay plain.
+        let head: i64 = c
+            .query_opt("SELECT head FROM qn_docs WHERE id = $1", &[&d])
+            .await
+            .map_err(db)?
+            .map(|r| r.get(0))
+            .unwrap_or(0);
         if let Some(role) = role {
             if exists {
                 c.execute(
-                    "UPDATE qn_members SET role = $3 WHERE doc = $1 AND account = $2",
-                    &[&d, &m, &role.code()],
+                    "UPDATE qn_members SET role = $3, granted_at = $4 \
+                     WHERE doc = $1 AND account = $2",
+                    &[&d, &m, &role.code(), &head],
                 )
                 .await
                 .map_err(db)?;
             } else {
                 c.execute(
-                    "INSERT INTO qn_members (doc, account, role) VALUES ($1, $2, $3)",
-                    &[&d, &m, &role.code()],
+                    "INSERT INTO qn_members (doc, account, role, granted_at) \
+                     VALUES ($1, $2, $3, $4)",
+                    &[&d, &m, &role.code(), &head],
                 )
                 .await
                 .map_err(db)?;
@@ -771,6 +786,46 @@ impl Repo for PgRepo {
                 })
             })
             .collect()
+    }
+
+    async fn remove_member(
+        &self,
+        doc: DocId,
+        member: AccountId,
+        before: Option<u64>,
+    ) -> RepoResult<bool> {
+        let _g = self.counters.lock().await;
+        let c = self.pool.get().await.map_err(db)?;
+        let d = doc.0.as_slice();
+        let m = member.0.as_slice();
+        match before {
+            None => {
+                c.execute(
+                    "DELETE FROM qn_members WHERE doc = $1 AND account = $2",
+                    &[&d, &m],
+                )
+                .await
+                .map_err(db)?;
+            }
+            Some(b) => {
+                let b = i64::try_from(b).unwrap_or(i64::MAX);
+                c.execute(
+                    "DELETE FROM qn_members WHERE doc = $1 AND account = $2 AND granted_at < $3",
+                    &[&d, &m, &b],
+                )
+                .await
+                .map_err(db)?;
+            }
+        }
+        let still = c
+            .query_opt(
+                "SELECT 1 FROM qn_members WHERE doc = $1 AND account = $2",
+                &[&d, &m],
+            )
+            .await
+            .map_err(db)?
+            .is_some();
+        Ok(still)
     }
 
     async fn envelope_count(&self, to: AccountId) -> RepoResult<usize> {

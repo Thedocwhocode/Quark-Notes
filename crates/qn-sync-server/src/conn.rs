@@ -520,7 +520,7 @@ impl<R: Repo> Conn<R> {
                 })
                 .await
             }
-            ClientMsg::Grant { doc, member, .. } | ClientMsg::Revoke { doc, member }
+            ClientMsg::Grant { doc, member, .. } | ClientMsg::Revoke { doc, member, .. }
                 if member == account =>
             {
                 self.error(
@@ -552,15 +552,26 @@ impl<R: Repo> Conn<R> {
                 }
                 self.send(ServerMsg::Granted { doc, member, role }).await
             }
-            ClientMsg::Revoke { doc, member } => {
+            ClientMsg::Revoke {
+                doc,
+                member,
+                before,
+            } => {
                 if !self.check_access(doc, account, Need::Owner).await? {
                     return Ok(());
                 }
                 {
                     let hub = self.shared.hub.doc(doc);
                     let _turn = hub.lock.lock().await;
-                    self.shared.repo.set_member(doc, member, None).await?;
-                    let _ = hub.tx.send(Live::Revoked(member));
+                    // Under the turn, so a Grant from another device of the
+                    // owner is either before this removal or after it. A
+                    // grant made after the epoch at `before` is kept: the
+                    // removal was decided before that share. Either way the
+                    // sender gets `Revoked`, so it stops resending.
+                    let still = self.shared.repo.remove_member(doc, member, before).await?;
+                    if !still {
+                        let _ = hub.tx.send(Live::Revoked(member));
+                    }
                 }
                 self.send(ServerMsg::Revoked { doc, member }).await
             }

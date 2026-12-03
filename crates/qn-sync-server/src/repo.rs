@@ -180,6 +180,16 @@ pub trait Repo: Send + Sync + 'static {
         role: Option<Role>,
     ) -> impl Future<Output = RepoResult<()>> + Send;
 
+    /// Takes `member` off the document. With `before`, only if the member's
+    /// latest grant was made while the log's head was below `before`.
+    /// Returns whether the member is still there afterwards.
+    fn remove_member(
+        &self,
+        doc: DocId,
+        member: AccountId,
+        before: Option<u64>,
+    ) -> impl Future<Output = RepoResult<bool>> + Send;
+
     fn envelope_count(&self, to: AccountId) -> impl Future<Output = RepoResult<usize>> + Send;
 
     fn push_envelope(
@@ -201,7 +211,8 @@ pub trait Repo: Send + Sync + 'static {
 
 struct Doc {
     owner: AccountId,
-    members: HashMap<AccountId, Role>,
+    /// Each member's role and the log's head when it was last granted.
+    members: HashMap<AccountId, (Role, u64)>,
     updates: BTreeMap<u64, (DeviceId, UpdateId, Vec<u8>, ItemKind)>,
     seen: HashMap<(DeviceId, UpdateId), u64>,
     head: u64,
@@ -448,7 +459,7 @@ impl Repo for MemRepo {
             Ok(match m.docs.get(&doc) {
                 None => Access::NoDoc,
                 Some(d) if d.owner == account => Access::Owner,
-                Some(d) => match d.members.get(&account) {
+                Some(d) => match d.members.get(&account).map(|(r, _)| r) {
                     Some(role) => Access::of_member(*role),
                     None => Access::Denied,
                 },
@@ -576,13 +587,35 @@ impl Repo for MemRepo {
                 .ok_or(RepoError::Conflict("no such doc"))?;
             match role {
                 Some(r) => {
-                    d.members.insert(member, r);
+                    let at = d.head;
+                    d.members.insert(member, (r, at));
                 }
                 None => {
                     d.members.remove(&member);
                 }
             }
             Ok(())
+        })
+    }
+
+    async fn remove_member(
+        &self,
+        doc: DocId,
+        member: AccountId,
+        before: Option<u64>,
+    ) -> RepoResult<bool> {
+        self.with(|m| {
+            let d = m
+                .docs
+                .get_mut(&doc)
+                .ok_or(RepoError::Conflict("no such doc"))?;
+            if let Some((_, at)) = d.members.get(&member)
+                && before.is_some_and(|b| *at >= b)
+            {
+                return Ok(true);
+            }
+            d.members.remove(&member);
+            Ok(false)
         })
     }
 

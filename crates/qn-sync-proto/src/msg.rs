@@ -63,9 +63,16 @@ pub enum ClientMsg {
         #[serde(default)]
         role: Role,
     },
+    /// Owner only: take a member off the document. With `before`, only a
+    /// grant made before that point in the document's log is taken off: a
+    /// removal decided on one device and sent after the key epoch that
+    /// leaves the member out (stored at `before`) does not undo a share
+    /// that another device of the owner made after that epoch.
     Revoke {
         doc: DocId,
         member: AccountId,
+        #[serde(default)]
+        before: Option<u64>,
     },
     /// Drop a sealed share envelope in another account's inbox.
     SendEnvelope {
