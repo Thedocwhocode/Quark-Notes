@@ -457,6 +457,23 @@ impl<R: Repo> Conn<R> {
                         _ => match seal_check(&data, newest) {
                             SealCheck::Current => None,
                             SealCheck::Stale => {
+                                // A retry of an edit stored before the key
+                                // changed (the Ack was lost with the
+                                // connection) gets its original Ack, not a
+                                // round trip to seal it again.
+                                if let Some(seq) =
+                                    self.shared.repo.stored_seq(doc, device, update).await?
+                                {
+                                    drop(_turn);
+                                    return self
+                                        .send(ServerMsg::Ack {
+                                            doc,
+                                            update,
+                                            seq,
+                                            duplicate: true,
+                                        })
+                                        .await;
+                                }
                                 drop(_turn);
                                 return self
                                     .send(ServerMsg::Stale {

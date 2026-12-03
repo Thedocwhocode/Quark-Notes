@@ -1038,12 +1038,11 @@ impl Workspace {
             .unwrap_or(0))
     }
 
+    /// Only ever moves up, in one statement (see `raise_meta_u32`).
     fn raise_epoch_seen(&self, note_id: &str, version: u32) -> Result<()> {
-        if version > self.epoch_seen(note_id)? {
-            self.store
-                .set_meta(&format!("epoch_seen:{note_id}"), &version.to_be_bytes())?;
-        }
-        Ok(())
+        Ok(self
+            .store
+            .raise_meta_u32(&format!("epoch_seen:{note_id}"), version)?)
     }
 
     /// The key to seal edits under: the newest one whose epoch the server
@@ -1970,6 +1969,49 @@ mod stale_tests {
         assert!(revokes(&out).is_empty());
         assert!(revokes(&w.sync_poll(&mut s).unwrap()).is_empty());
         assert_eq!(w.pending_revokes().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_removal_on_a_parked_note_waits_for_its_epoch() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = workspace(&d);
+        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
+        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        // An update under a key that an epoch announced but that is not
+        // here yet parks the note.
+        w.raise_epoch_seen(&note_id, 3).unwrap();
+        let mut sealed = 3u32.to_be_bytes().to_vec();
+        sealed.extend_from_slice(&[7; 16]);
+        sealed.extend_from_slice(b"not openable here yet");
+        w.sync_handle(
+            &mut s,
+            ServerMsg::Updates {
+                doc,
+                items: vec![Item {
+                    seq: 2,
+                    data: ByteBuf::from(sealed),
+                    kind: ItemKind::Data,
+                }],
+                live: true,
+            },
+        )
+        .unwrap();
+        assert!(s.parked.contains(&doc));
+
+        // A removal on the parked note: no Revoke goes, from the poll or
+        // from a new connection, while the epoch is not stored.
+        let bia = Fixed([9u8; 16]);
+        w.remove_and_rotate(&note_id, &bia.0).unwrap();
+        let epoch = w.pending_revokes().unwrap()[0].epoch;
+        let out = w.sync_poll(&mut s).unwrap();
+        assert!(revokes(&out).is_empty(), "{out:?}");
+        let (mut s, out) = reconnect(&mut w);
+        assert!(revokes(&out).is_empty(), "{out:?}");
+        assert!(revokes(&w.sync_poll(&mut s).unwrap()).is_empty());
+
+        // The server stores the epoch: now the removal goes.
+        let out = w.sync_handle(&mut s, ack(doc, epoch, 3)).unwrap();
+        assert_eq!(revokes(&out), vec![(doc, bia)]);
     }
 
     #[test]

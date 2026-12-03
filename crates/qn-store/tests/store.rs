@@ -764,3 +764,28 @@ fn erasing_a_pdf_or_its_note_leaves_none_of_its_words_behind() {
     assert_eq!(s.pdf_word_rows().unwrap(), 0);
     assert!(s.pdf_chunk_vectors("m").unwrap().is_empty());
 }
+
+#[test]
+fn a_raised_counter_never_goes_back() {
+    let s = mem();
+    let read = |s: &Store| {
+        s.meta("c")
+            .unwrap()
+            .map(|b| u32::from_be_bytes(b.try_into().unwrap()))
+    };
+    s.raise_meta_u32("c", 3).unwrap();
+    assert_eq!(read(&s), Some(3));
+    s.raise_meta_u32("c", 2).unwrap();
+    assert_eq!(read(&s), Some(3));
+    // Byte order, not text order: 256 is bigger than 255.
+    s.raise_meta_u32("c", 255).unwrap();
+    s.raise_meta_u32("c", 256).unwrap();
+    assert_eq!(read(&s), Some(256));
+    s.raise_meta_u32("c", u32::MAX).unwrap();
+    s.raise_meta_u32("c", 1).unwrap();
+    assert_eq!(read(&s), Some(u32::MAX));
+    // Something that is not a four-byte counter is replaced.
+    s.set_meta("c", b"junk!").unwrap();
+    s.raise_meta_u32("c", 1).unwrap();
+    assert_eq!(read(&s), Some(1));
+}

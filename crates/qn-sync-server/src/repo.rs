@@ -138,6 +138,15 @@ pub trait Repo: Send + Sync + 'static {
         kind: ItemKind,
     ) -> impl Future<Output = RepoResult<Appended>> + Send;
 
+    /// Where an update this device already pushed sits in the log, if it
+    /// is there: a retry is answered with its original place.
+    fn stored_seq(
+        &self,
+        doc: DocId,
+        device: DeviceId,
+        update: UpdateId,
+    ) -> impl Future<Output = RepoResult<Option<u64>>> + Send;
+
     /// Items after `since`, oldest first, skipping those `exclude` wrote.
     fn updates_since(
         &self,
@@ -478,6 +487,19 @@ impl Repo for MemRepo {
                 seq,
                 duplicate: false,
             })
+        })
+    }
+
+    async fn stored_seq(
+        &self,
+        doc: DocId,
+        device: DeviceId,
+        update: UpdateId,
+    ) -> RepoResult<Option<u64>> {
+        self.with(|m| {
+            Ok(m.docs
+                .get(&doc)
+                .and_then(|d| d.seen.get(&(device, update)).copied()))
         })
     }
 

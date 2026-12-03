@@ -1566,6 +1566,21 @@ impl Store {
         Ok(())
     }
 
+    /// Raises a counter kept as four big-endian bytes, never lowering it,
+    /// in one statement: the read, the comparison and the write cannot be
+    /// split by another writer. Blobs of the same length compare byte by
+    /// byte, which for big-endian numbers is numeric order; a value of any
+    /// other length is not a counter and is replaced.
+    pub fn raise_meta_u32(&self, key: &str, value: u32) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE \
+             SET value = excluded.value \
+             WHERE length(meta.value) <> 4 OR meta.value < excluded.value",
+            params![key, value.to_be_bytes().as_slice()],
+        )?;
+        Ok(())
+    }
+
     pub fn delete_meta(&self, key: &str) -> Result<()> {
         self.conn
             .execute("DELETE FROM meta WHERE key = ?1", [key])?;

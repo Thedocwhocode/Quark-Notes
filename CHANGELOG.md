@@ -61,6 +61,9 @@ com os nomes dos arquivos e das funções. Cada correção tem um teste que falh
 - `crates/qn-crypto/src/vault.rs`, `note.rs`, `asset.rs`, `sync.rs`: cópias intermediárias de chaves em `Zeroizing`.
 - `crates/qn-store/src/lib.rs`: `pragma_key` monta o `PRAGMA key` num `Zeroizing<String>` que nunca realoca, no lugar de `format!`.
 - `crates/qn-crypto/src/epoch.rs`: a versão da época nova é conferida com `checked_add`, então a versão máxima não volta para zero.
+- `crates/qn-sync-server/src/conn.rs`, `repo.rs`, `pg.rs`: um reenvio de edição já guardada antes da troca de chave (o Ack se perdeu com a conexão) recebe o Ack original (`stored_seq`) em vez de `Stale`.
+- `crates/qn-store/src/lib.rs`: `raise_meta_u32` sobe o contador `epoch_seen` numa só instrução SQL, sem janela entre ler, comparar e gravar.
+- `crates/qn-sync-server/tests/server.rs`: o teste de chaves no Postgres não depende mais de o banco lembrar ids de edições já compactadas.
 
 ## [v0.9.19] - 2026-12-03
 

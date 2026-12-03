@@ -583,6 +583,26 @@ impl Repo for PgRepo {
         })
     }
 
+    async fn stored_seq(
+        &self,
+        doc: DocId,
+        device: DeviceId,
+        update: UpdateId,
+    ) -> RepoResult<Option<u64>> {
+        let c = self.pool.get().await.map_err(db)?;
+        Ok(c.query_opt(
+            "SELECT seq FROM qn_updates WHERE doc = $1 AND device = $2 AND update_id = $3",
+            &[
+                &doc.0.as_slice(),
+                &device.0.as_slice(),
+                &update.0.as_slice(),
+            ],
+        )
+        .await
+        .map_err(db)?
+        .map(|r| r.get::<_, i64>(0) as u64))
+    }
+
     async fn updates_since(
         &self,
         doc: DocId,

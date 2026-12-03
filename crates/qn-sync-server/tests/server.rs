@@ -867,6 +867,13 @@ async fn stale_edits_are_turned_back(addr: SocketAddr) {
     }
     assert_eq!(ack_seq(o.push_epoch(doc, 3, 2).await), (2, false));
 
+    // Bob's edit stored before the change, retried because its Ack was
+    // lost: the original Ack, not a request to seal it again.
+    assert_eq!(
+        ack_seq(b.push(doc, 1, &sealed(1, b"before")).await),
+        (1, true)
+    );
+
     // Bob had not seen it: his edit under key 1 is turned back, not stored.
     let stale = ServerMsg::Stale {
         doc,
@@ -950,10 +957,12 @@ async fn stale_edits_are_turned_back(addr: SocketAddr) {
         ServerMsg::Error { code, .. } => assert_eq!(code, ErrorCode::BadRequest),
         other => panic!("expected a refusal, got {other:?}"),
     }
-    // The honest key still goes in after the refusals.
+    // The honest key still goes in after the refusals, right after the
+    // base: the refusals stored nothing, so the next number is 6. (A fresh
+    // id, because a compaction may forget the ids it folded in.)
     assert_eq!(
-        ack_seq(b.push(doc, 4, &sealed(2, b"after the removal")).await),
-        (3, true)
+        ack_seq(b.push(doc, 14, &sealed(2, b"after the refusals")).await),
+        (6, false)
     );
 
     // Nothing under key 1 after the epoch reached the log (Bob's device
@@ -965,7 +974,7 @@ async fn stale_edits_are_turned_back(addr: SocketAddr) {
             since: 0,
         })
         .await;
-    assert_eq!(head, 5);
+    assert_eq!(head, 6);
     let after_epoch: Vec<u32> = items
         .iter()
         .filter(|(seq, d)| *seq > 2 && d.first() != Some(&b'{'))
