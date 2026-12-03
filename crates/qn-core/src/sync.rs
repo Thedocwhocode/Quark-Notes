@@ -842,13 +842,17 @@ impl Workspace {
                 // holds the new key, so it already refuses the old one. It is
                 // marked before the epoch leaves the outbox, so a crash in
                 // between sends the removal again rather than never.
+                // The mark of an announcement goes with its outbox entry, in
+                // one transaction below: a stop in between must not leave the
+                // epoch queued without its mark (a refusal would then throw
+                // the key in use away).
+                let mut reused_mark = None;
                 if let Some((note_id, v)) = s.epochs_in_flight.remove(&update.0) {
                     // Stored: from now on we may seal under this key.
                     self.raise_epoch_seen(&note_id, v)?;
                     self.raise_epoch_read(&note_id, v)?;
                     if self.reused_epoch(&note_id)? == Some(update.0) {
-                        self.store
-                            .delete_meta(&format!("{EPOCH_REUSED}{note_id}"))?;
+                        reused_mark = Some(format!("{EPOCH_REUSED}{note_id}"));
                     }
                     // Only now does the key go to the manifest, for this
                     // account's other devices: an epoch the server turned
@@ -873,8 +877,14 @@ impl Workspace {
                 if changed {
                     self.put_pending_revokes(&pending)?;
                 }
-                self.store.mark_pushed(&update.0)?;
-                self.store.drop_outbox(&update.0)?;
+                self.store.transaction(|st| {
+                    st.mark_pushed(&update.0)?;
+                    st.drop_outbox(&update.0)?;
+                    if let Some(mark) = &reused_mark {
+                        st.delete_meta(mark)?;
+                    }
+                    Ok(())
+                })?;
                 if s.in_flight.remove(&update.0) {
                     // A key epoch going through frees the note's held edits.
                     out.extend(self.sync_poll(s)?);
@@ -4424,6 +4434,32 @@ mod stale_tests {
         let (note_id, doc, key) = key_two_then_moved(&mut w);
         w.enable_sync("ws://127.0.0.1:1/v1/sync").unwrap();
         assert!(w.reused_epoch(&note_id).unwrap().is_some());
+        refusal_keeps_the_key(&mut w, &note_id, doc, &key);
+    }
+
+    /// The app stops while handling the new server's Ack of an announcement,
+    /// before the epoch leaves the outbox, and the vault moves back to the
+    /// first server: the mark is still there with its epoch, so a refusal
+    /// there keeps the key in use.
+    #[test]
+    fn a_stop_while_storing_the_announcement_ack_keeps_the_mark() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = workspace(&d);
+        let (note_id, doc, key) = key_two_then_moved(&mut w);
+        let (mut s, out) = reconnect(&mut w);
+        let (announced, _) = pushed_epoch(&out).expect("announced");
+        w.store
+            .run_sql_for_tests(
+                "CREATE TRIGGER stop_here BEFORE DELETE ON outbox \
+                 BEGIN SELECT RAISE(ABORT, 'stopped'); END;",
+            )
+            .unwrap();
+        assert!(w.sync_handle(&mut s, ack(doc, announced, 3)).is_err());
+        w.store
+            .run_sql_for_tests("DROP TRIGGER stop_here;")
+            .unwrap();
+        assert_eq!(w.reused_epoch(&note_id).unwrap(), Some(announced));
+        w.enable_sync("ws://127.0.0.1:1/v1/sync").unwrap();
         refusal_keeps_the_key(&mut w, &note_id, doc, &key);
     }
 
