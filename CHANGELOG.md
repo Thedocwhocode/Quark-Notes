@@ -9,6 +9,42 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.9.21] - 2026-12-03
+
+### Em linguagem simples
+
+#### Novidades
+
+- **Disco cifrado em Rust.** Uma peça nova, `qn-disco`, passa a ser o único lugar onde o app pode deixar um arquivo no disco por um tempo (uma exportação grande sendo montada, uma página renderizada, uma cópia entregue a outro programa). Tudo entra cifrado, com uma chave que só existe na memória e morre quando o cofre fecha: o que sobrar no disco depois de uma queda é ruído, e a pasta é apagada ao fechar e de novo ao abrir. Testamos com ataques (um byte trocado, um pedaço cortado, trocado de lugar, trocado com o de outro arquivo ou repetido, o arquivo de outra sessão, links plantados para fazer o app apagar arquivos de fora da pasta) e com carga (2.000 arquivos gravados e lidos por 8 linhas ao mesmo tempo; 64 MiB gravados em cerca de 0,2 s). Nenhum ataque passou.
+- **Nada em claro na pasta do cofre.** Um teste novo escreve uma nota, anexa um PDF, busca, grava no disco cifrado e depois procura o texto em todos os arquivos da pasta do cofre, com ele aberto e depois fechado. Não acha nada.
+
+#### Correções
+
+- Fechamos o achado 14 do modelo de ameaças, nas quatro frentes:
+  - **Memória:** o modo de segurança de memória do SQLCipher agora fica ligado, e o cache do banco caiu para 512 KiB. Medimos num cofre de 16 MiB: abrir passou de 34 para 47 ms, buscar de 30 para 41 ms e salvar a cada tecla de 26 para 36 ms, cerca de 40% a mais e imperceptível no uso. A medição anterior, de 3,4 vezes, vinha de testes que só abrem e fecham bancos. Um teste de ataque lê a memória do próprio processo procurando o texto e a chave: depois de fechar o cofre, nenhuma cópia; a chave em texto nunca aparece, nem com o cofre aberto. Fica o limite que vem do próprio funcionamento: com o cofre aberto, as páginas em uso estão decifradas na memória.
+  - **Despejos de memória:** uma queda do app, ou de um programa que ele inicia (o motor do Quarkdown, o modelo local), não gera mais arquivo de despejo com a chave ou o texto das notas.
+  - **Janela sem perfil:** a janela do app não guarda mais cache, cookies nem armazenamento do navegador no disco.
+  - **Cópia sem cifra só com aviso:** salvar a cópia de um PDF em Downloads agora pede confirmação e explica que ela sai do cofre sem cifra; o arquivo salvo só pode ser lido pelo seu usuário. A exportação de referências também avisa.
+- O cabeçalho do cofre agora é gravado até o disco antes de substituir o anterior, então uma queda de energia no meio não deixa um cabeçalho vazio no lugar.
+
+### Adicionado
+
+- `crates/qn-disco`: `Disco::abrir`, `gravar`, `ler`, `apagar`. Cada arquivo leva um id aleatório de 16 bytes e é cortado em pedaços de 1 MiB, cada um selado com XChaCha20-Poly1305 sob uma `Key32` da sessão, com o id, a posição e o total nos dados associados. Ao abrir e ao sair, apaga só arquivos com o próprio formato de nome, nunca segue link (`O_NOFOLLOW`) e recusa uma pasta que seja link; a pasta fica `0700`.
+- `crates/qn-disco/tests/disco.rs`: 11 testes de uso, carga e ataque; os de troca de pedaço, lixo no fim e link plantado foram conferidos retirando a proteção.
+- `Workspace::rascunho`: o disco cifrado da sessão, em `<cofre>/rascunho`.
+- `crates/qn-core/tests/disco_cofre.rs`: `nothing_the_app_writes_is_in_clear` (UTF-8 e UTF-16, cofre aberto e fechado) e `a_crash_leaves_scratch_noise_that_the_next_unlock_wipes`.
+- `crates/qn-store/tests/memoria.rs`: o teste de ataque à memória, num processo filho que varre `/proc/self/mem`; um controle com uma cópia viva prova que a varredura enxerga.
+- `crates/qn-ask/tests/sem_core_dump.rs` e `crates/qn-core/src/medida.rs` (a medição, ignorada por padrão).
+- `.claude/skills/rust-quark-notes`: regras de trabalho para o Rust do projeto.
+
+### Mudado
+
+- `Store::init`: `PRAGMA cipher_memory_security = ON` antes da chave e `cache_size = -512` (`CACHE_KIB`).
+- `harden_process` devolve `Hardening` e também zera `RLIMIT_CORE`, flexível e rígido, herdado pelos filhos.
+- `tauri.conf.json`: `"incognito": true` na janela principal; teste `the_window_keeps_no_browser_profile_on_disk`.
+- `save_export_with`: arquivo criado com modo `0600` e `sync_all`; teste `a_copy_saved_outside_the_vault_is_readable_by_this_user_only`. `Attachments.tsx` pede confirmação antes de salvar a cópia.
+- `write_header`: `sync_all` no arquivo temporário antes do `rename` e na pasta depois.
+
 ## [v0.9.20] - 2026-12-03
 
 ### Em linguagem simples
