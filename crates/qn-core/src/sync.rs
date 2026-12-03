@@ -1411,14 +1411,26 @@ impl Workspace {
         if std::mem::take(&mut self.unpark_wanted) {
             s.unpark();
         }
-        // Removals whose key change is queued, not yet in the manifest.
-        self.record_removals()?;
+        // Removals whose key change is queued, not yet in the manifest. A
+        // failed write does not hold up the rest of the poll (edits, grants,
+        // key changes); the next poll writes them. Only the key repairs
+        // below wait for it: they read who is in from the manifest, which
+        // would still count the person just removed.
+        let removals_recorded = match self.record_removals() {
+            Ok(()) => true,
+            Err(e) => {
+                eprintln!("could not record removals in the manifest: {e}");
+                false
+            }
+        };
         // Removals whose epoch lost to another device's: the key changes
         // again, on top of the winner's, once that key is here.
         self.rotations_owed(s)?;
         let mut out = self.reseal_envelopes()?;
         // People one of our key changes left out without our deciding it.
-        out.extend(self.reshares_owed(s)?);
+        if removals_recorded {
+            out.extend(self.reshares_owed(s)?);
+        }
         // Grants held back behind a key change of ours, now stored or
         // turned back.
         out.extend(self.grants_released(s)?);
@@ -3099,6 +3111,13 @@ impl Workspace {
             ));
         }
         let note_id = p.envelope.note_id.clone();
+        // A note this vault already follows has its role from the server
+        // (`Subscribed` and `Access`), which knows of every role change
+        // made after this envelope was sealed: the owner may have shared it
+        // again and then made them a reader. The envelope's role only
+        // stands in until the server says, for a new note or one they were
+        // taken off.
+        let following = matches!(self.store.shared_access(&note_id)?, Some((_, false)));
         if self.store.note(&note_id).is_err() {
             let kind = if meta.kind == "canvas" {
                 qn_store::NoteKind::Canvas
@@ -3116,8 +3135,10 @@ impl Workspace {
             // entry may be the part that never got written.
             self.mirror_note(&note_id)?;
         }
-        self.store
-            .set_shared_role(&note_id, role_name(role_of(&ctx.role)))?;
+        if !following {
+            self.store
+                .set_shared_role(&note_id, role_name(role_of(&ctx.role)))?;
+        }
         self.store.set_shared_revoked(&note_id, false)?;
         self.store
             .remember_contact(&row.sender, &share_code(&p.envelope.sender), now_ms())?;
@@ -3320,6 +3341,25 @@ mod stale_tests {
         assert_eq!(sent.len(), 1);
         assert_eq!(sent[0].1, 1);
         (s, note.id, doc, sent[0].0)
+    }
+
+    /// A removal that cannot be written into the manifest does not stop
+    /// the poll: edits still go out, and the next poll writes it.
+    #[test]
+    fn a_removal_that_cannot_be_recorded_does_not_hold_up_the_poll() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = Workspace::create(d.path(), PASSWORD, KdfParams::insecure_fast())
+            .unwrap()
+            .0;
+        let (mut s, note, doc, _) = one_edit_on_its_way(&mut w);
+        // Unreadable: writing it into the manifest fails.
+        w.store
+            .set_meta(members::REMOVALS_TO_RECORD, b"not json")
+            .unwrap();
+        w.set_note_text(&note, "depois da falha").unwrap();
+        let out = w.sync_poll(&mut s).unwrap();
+        assert_eq!(edits(&out, doc).len(), 1, "the new edit still goes out");
+        assert!(w.store.meta(members::REMOVALS_TO_RECORD).unwrap().is_some());
     }
 
     #[test]
@@ -5251,6 +5291,46 @@ mod stale_tests {
             })
             .collect();
         assert_eq!(sent, vec![Some(2)], "{out:?}");
+    }
+
+    /// CodeRabbit on PR 54: a second invite to a note already followed
+    /// (the owner shared it again, then made them a reader) does not bring
+    /// back the editor role sealed in it: the server's word stands. One
+    /// after they were taken off does set the role, until the server says.
+    #[test]
+    fn an_invite_to_a_note_already_followed_keeps_the_role_the_server_gave() {
+        let d = tempfile::tempdir().unwrap();
+        let mut owner = workspace(&d);
+        let other = tempfile::tempdir().unwrap();
+        let mut bia = workspace(&other);
+        let bia_id = bia.identity.public();
+        let note = owner.create_note(None, NoteKind::Doc).unwrap();
+        let invite = |owner: &Workspace, id: u64, bia: &Workspace| {
+            let key = owner.note_key(&note.id).unwrap();
+            let payload = owner
+                .share_payload(&note.id, &bia_id, Role::Editor, &key)
+                .unwrap();
+            bia.store
+                .put_incoming_share(id, &owner.account().0, &payload, now_ms())
+                .unwrap();
+        };
+        invite(&owner, 1, &bia);
+        bia.accept_share(1).unwrap();
+        assert!(bia.is_writable(&note.id).unwrap());
+        // The server made her a reader (`Access`).
+        bia.store.set_shared_role(&note.id, "reader").unwrap();
+        owner.remove_and_rotate(&note.id, &[9; 16]).unwrap();
+        invite(&owner, 2, &bia);
+        bia.accept_share(2).unwrap();
+        assert_eq!(bia.newest_key_version(&note.id).unwrap(), 2);
+        assert!(!bia.is_writable(&note.id).unwrap());
+        // Taken off, then invited again: the invite's role, until the
+        // server says.
+        bia.store.set_shared_revoked(&note.id, true).unwrap();
+        owner.remove_and_rotate(&note.id, &[8; 16]).unwrap();
+        invite(&owner, 3, &bia);
+        bia.accept_share(3).unwrap();
+        assert!(bia.is_writable(&note.id).unwrap());
     }
 
     /// A newer key that arrives with an accepted invite follows a note that

@@ -1646,6 +1646,18 @@ async fn a_role_confirmed_after_a_removal_does_not_outrank_another_devices_new_s
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_downgrade_after_a_share_held_behind_a_key_change_ends_as_reader_on_the_server() {
+    downgrade_after_a_held_share(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_downgrade_of_an_editor_shared_again_behind_a_key_change_ends_as_reader() {
+    // The same, with Bia already an editor on the server: the share is a
+    // second one to her, so a downgrade that went ahead of its grant would
+    // be undone by it, and the server would keep her an editor.
+    downgrade_after_a_held_share(true).await;
+}
+
+async fn downgrade_after_a_held_share(bia_was_editor: bool) {
     // CodeRabbit on PR 54: Carol is an editor. The owner shares the note
     // with Bia as an editor, takes Carol off (a key change, not yet
     // stored, that the share's grant must wait for) and then makes Bia a
@@ -1694,6 +1706,25 @@ async fn a_downgrade_after_a_share_held_behind_a_key_change_ends_as_reader_on_th
         .await;
     ana.until("ana settles", settled).await;
     assert_eq!(on_server(carol_account), [Role::Editor]);
+    let bia_before: Vec<Role> = if bia_was_editor {
+        ana.client
+            .as_ref()
+            .unwrap()
+            .share(&note, &bia_code)
+            .await
+            .unwrap();
+        accept_invites(&bia, "bia's first invite", 1).await;
+        bia.until("bia reads the note", |d| {
+            d.body(&note).as_deref() == Some("Plano\nv1")
+        })
+        .await;
+        ana.until("ana settles", settled).await;
+        assert!(bia.with(|w| w.is_writable(&note).unwrap()));
+        vec![Role::Editor]
+    } else {
+        Vec::new()
+    };
+    assert_eq!(on_server(bia_account), bia_before);
 
     gate.send_replace(false);
     let client = ana.client.as_ref().unwrap();
@@ -1705,8 +1736,9 @@ async fn a_downgrade_after_a_share_held_behind_a_key_change_ends_as_reader_on_th
         .unwrap();
     assert_eq!(roles_listed(&ana, &note), ["reader"]);
     tokio::time::sleep(Duration::from_millis(200)).await;
-    assert!(
-        on_server(bia_account).is_empty(),
+    assert_eq!(
+        on_server(bia_account),
+        bia_before,
         "nothing reached the server yet"
     );
 
@@ -1716,8 +1748,9 @@ async fn a_downgrade_after_a_share_held_behind_a_key_change_ends_as_reader_on_th
     cut.send_replace(1);
     gate.send_replace(true);
     tokio::time::sleep(Duration::from_millis(200)).await;
-    assert!(
-        on_server(bia_account).is_empty(),
+    assert_eq!(
+        on_server(bia_account),
+        bia_before,
         "the lost bytes never arrived"
     );
     assert_eq!(on_server(carol_account), [Role::Editor]);
@@ -1734,11 +1767,13 @@ async fn a_downgrade_after_a_share_held_behind_a_key_change_ends_as_reader_on_th
         );
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    accept_invites(&bia, "bia's invite", 1).await;
-    bia.poke();
     // Her share hands over the key made when Carol left, and Carol never
-    // gets it.
+    // gets it. (A second share to her may come as an invite again.)
     bia.until("bia holds the new key", |d| {
+        for invite in d.with(|w| w.incoming_shares().unwrap()) {
+            d.with(|w| w.accept_share(invite.id).unwrap());
+            d.poke();
+        }
         d.with(|w| w.store().note_keys(&note).unwrap())
             .iter()
             .any(|(v, _)| *v == 2)
