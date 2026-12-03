@@ -39,8 +39,8 @@ adivinhar a senha contra o Argon2id.
 | **Quem rouba o notebook desligado** | Os arquivos do cofre: `notes.db` cifrado, `vault.json` com as chaves embrulhadas, o contador de erros de senha. Os modelos de IA baixados. Arquivos que você mesmo salvou em Downloads | Nada do conteúdo sem a senha ou as 24 palavras. Cada tentativa de senha custa 64 MiB e 3 passadas de Argon2id, acima do mínimo da OWASP; o app também espera entre tentativas, mas quem copiou o arquivo não passa por essa espera |
 | **Quem usa o notebook ligado, com o cofre aberto** | Tudo o que você vê. Um programa malicioso no mesmo usuário pode ler a memória do app e dos processos auxiliares (modelo local, motor do Quarkdown) | Nada fica protegido contra quem já controla o aparelho aberto; trancar o cofre apaga as chaves da memória do núcleo em Rust (`apps/desktop/src-tauri/src/backend.rs`, `lock`) |
 | **Quem recebe uma nota compartilhada** | A nota inteira e o seu histórico, nas versões de chave que recebeu | Outras notas, a sua chave mestra, o seu manifesto |
-| **Ex-membro, depois de removido** | O que já tinha recebido até a remoção | Edições feitas depois: a nota troca de chave e o envelope novo não leva o nome dele (`crates/qn-crypto/src/epoch.rs`) |
-| **Provedor de IA na nuvem, só se você ligar** | Tudo o que a tarefa pedida envia: a pergunta e até seis trechos das notas, a nota inteira para traduzir ou desenhar, o texto das primeiras páginas de um PDF (`crates/qn-ask/src/cloud.rs`) | Notas que nenhuma tarefa enviou. Com a nuvem desligada, nada sai: o modelo local roda num processo próprio, ligado ao app só por um socket privado |
+| **Ex-membro, depois de removido** | O que já tinha recebido até a remoção | Edições feitas depois que cada editor recebeu a chave nova: a nota troca de chave e o envelope novo não leva o nome dele (`crates/qn-crypto/src/epoch.rs`). A exceção é a janela do achado 12 |
+| **Provedor de IA na nuvem, só se você ligar** | Tudo o que a tarefa pedida envia: a pergunta e até seis trechos das notas, a nota inteira para traduzir ou desenhar, o texto das primeiras páginas de um PDF (`crates/qn-ask/src/cloud.rs`) | Notas que nenhuma tarefa enviou. Com a nuvem desligada, nenhuma tarefa de IA envia conteúdo para fora: o modelo local roda num processo próprio, ligado ao app só por um socket privado |
 | **Crossref, OpenAlex, GROBID e Hugging Face** | Crossref e OpenAlex: o DOI que você pediu para buscar, a cada clique. GROBID: as duas primeiras páginas do PDF, só no servidor que você configurou e confirmou pelo nome. Hugging Face: qual modelo foi baixado e de qual endereço | Qualquer outro conteúdo |
 
 ## O que já está bem resolvido
@@ -55,8 +55,10 @@ Estes pontos foram conferidos no código e não pedem mudança:
   posição e o total de pedaços (`aad` em `crates/qn-crypto/src/lib.rs`, `asset.rs`).
 - **Chaves separadas por função:** a chave mestra só entra no HKDF; notas, anexos,
   manifesto, banco local e identidade usam subchaves diferentes (`keys.rs`).
-- **Cabeçalho do cofre com MAC e número de geração:** um servidor que devolva um
-  cabeçalho antigo, ainda aberto por uma senha vazada, é recusado (`vault.rs`).
+- **Cabeçalho do cofre com MAC e número de geração:** num aparelho que já registrou
+  uma geração mais recente, um servidor que devolva um cabeçalho antigo, ainda aberto
+  por uma senha vazada, é recusado (`vault.rs`). Um aparelho novo ainda não tem
+  geração registrada; esse limite está no achado 13.
 - **Limites no Argon2id:** um cabeçalho adulterado não consegue nem enfraquecer a
   derivação (os parâmetros entram nos dados associados) nem travar o app com
   gigabytes de memória (teto em `KdfParams`).
@@ -74,9 +76,10 @@ Estes pontos foram conferidos no código e não pedem mudança:
 ## Achados
 
 Cada achado tem gravidade (alta, média, baixa ou informativa) e a entrega da fase 10
-que o fecha. Nenhum é grave no sentido de expor conteúdo a quem não deveria vê-lo;
-os de gravidade média são lugares onde a garantia depende de confiar no servidor ou
-onde um dado apagado ainda existe.
+que o fecha. Nenhum deixa o servidor, sozinho, ler o seu conteúdo. Os que expõem
+alguma coisa exigem um servidor desonesto trabalhando junto com quem é ou foi membro
+de uma nota, ou acesso ao aparelho aberto. Os de gravidade média são lugares onde a
+garantia depende de confiar no servidor ou onde um dado apagado ainda existe.
 
 | # | Achado | Gravidade | Onde | Entrega que fecha |
 |---|---|---|---|---|
@@ -91,6 +94,8 @@ onde um dado apagado ainda existe.
 | 9 | **Modo nuvem:** com a chave da Anthropic guardada e a nuvem ligada, todas as tarefas de IA passam a usá-la, sem perguntar a cada vez, e o conteúdo sai protegido só pelo TLS | Informativa (escolha sua) | `apps/desktop/src-tauri/src/ask.rs` (`cloud_llm`) | 6. Playground: mostrar com clareza o que sai e para onde |
 | 10 | **Cópias fora do cofre por pedido seu:** PDF salvo em Downloads, referências exportadas, seleção do quadro copiada para a área de transferência. Ficam em claro e não somem com "apagar para sempre" | Informativa | `apps/desktop/src-tauri/src/backend.rs` (`save_pdf`, `save_export_with`) | Aviso na tela ao salvar |
 | 11 | **Processos auxiliares sem proteção de memória:** o modelo local e o motor do Quarkdown recebem texto em claro e podem ser inspecionados por outro programa do mesmo usuário; a troca de memória do sistema (swap) também não é bloqueada. O texto mostrado na janela continua na memória do JavaScript, que não dá para apagar, até o app fechar | Informativa (exige o aparelho aberto) | `sidecar.rs`, `crates/qn-engine-client` | Documentado; sem correção planejada |
+| 12 | **Janela da troca de chave depois de remover alguém.** Um editor que ainda não recebeu a chave nova continua com a antiga e, ao conectar, envia as edições pendentes antes de a troca chegar. Só o aparelho que criou a troca segura as edições da nota até ela passar. Essas edições saem cifradas com a chave antiga, e o ex-membro consegue lê-las se o servidor colaborar com ele e lhe entregar esses textos | Baixa (exige o servidor do lado do ex-membro) | `crates/qn-core/src/sync.rs` (edições seguradas só para trocas na própria fila) | 3. Revisão das primitivas: o aparelho só envia edições de uma nota compartilhada depois de conferir que tem a versão de chave mais nova |
+| 13 | **Um aparelho novo aceita um cabeçalho antigo.** Ao entrar com a frase de recuperação, o aparelho novo aceita qualquer cabeçalho que a frase abra, inclusive uma geração anterior a uma troca de senha, porque ainda não tem uma geração registrada para comparar | Baixa (exige o servidor desonesto e não expõe conteúdo; a frase continua a mesma) | `crates/qn-core/src/workspace.rs` (`Workspace::link` chama `Vault::recover` com geração mínima zero) | 3. Revisão das primitivas: comparar a geração com a de outro aparelho da conta antes de aceitar o cabeçalho |
 
 ## Como este documento muda
 

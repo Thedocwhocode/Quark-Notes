@@ -586,7 +586,7 @@ dá desempenho e segurança de memória sem coletor de lixo.
 **Entregas:**
 
 1. **Modelo de ameaças escrito** (feito na v0.9.18, em [MODELO-DE-AMEACAS.md](MODELO-DE-AMEACAS.md),
-   com onze achados ligados às entregas abaixo): quem pode atacar (operador do servidor, quem rouba
+   com treze achados ligados às entregas abaixo): quem pode atacar (operador do servidor, quem rouba
    o banco, quem rouba o notebook desligado, quem rouba o notebook ligado, quem recebe
    uma nota compartilhada) e o que cada um consegue ou não consegue ver.
 2. **Teste de "nada em claro":** um teste de ponta a ponta grava todo o tráfego entre

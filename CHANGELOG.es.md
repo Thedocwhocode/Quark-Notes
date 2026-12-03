@@ -14,7 +14,7 @@ Volver al [README](README.es.md).
 ### v0.9.18: la fase 10 empieza con el modelo de amenazas
 
 - Empezó la fase 10, la auditoría del cifrado. Su primera entrega es el modelo de amenazas: una página que enumera quién podría intentar leer tus notas (el servidor de Sync, quien robe su base de datos, quien escuche la red, quien robe el portátil apagado o use el encendido, quien reciba una nota compartida, el proveedor de IA en la nube cuando lo activas) y dice, para cada uno, qué puede ver y qué no, señalando el código que respalda cada respuesta. La página está en portugués.
-- La página trae once hallazgos, ninguno que exponga contenido a quien no debería verlo. Los dos más importantes: el rol de lector hoy lo garantiza el servidor, no el cifrado; y "eliminar para siempre" todavía no elimina las copias cifradas en el servidor. Cada hallazgo ya indica la entrega de la fase 10 que lo cerrará.
+- La página trae trece hallazgos. Ninguno permite que el servidor, por sí solo, lea tu contenido; los que exponen algo requieren un servidor deshonesto que colabore con alguien que es o fue miembro de una nota, o acceso al dispositivo desbloqueado. Los dos más importantes: el rol de lector hoy lo garantiza el servidor, no el cifrado; y "eliminar para siempre" todavía no elimina las copias cifradas en el servidor. Cada hallazgo ya indica la entrega de la fase 10 que lo cerrará.
 - Solo documentación: ningún código de la app cambió en esta versión.
 
 ### v0.9.17: el README se vuelve vitrina

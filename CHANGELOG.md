@@ -16,12 +16,12 @@ com os nomes dos arquivos e das funções. Cada correção tem um teste que falh
 #### Novidades
 
 - Começou a fase 10, a auditoria da criptografia. A primeira entrega é o modelo de ameaças: uma página que lista quem poderia tentar ler as suas notas (o servidor do Sync, quem rouba o banco dele, quem escuta a rede, quem rouba o notebook desligado ou usa o ligado, quem recebe uma nota compartilhada, o provedor de IA na nuvem quando você o liga) e diz, para cada um, o que consegue ver e o que não consegue, apontando o código que sustenta cada resposta.
-- A página traz onze achados, nenhum que exponha conteúdo a quem não deveria vê-lo. Os dois mais importantes: o papel de leitor hoje é garantido pelo servidor, e não pela criptografia; e "apagar para sempre" ainda não apaga as cópias cifradas no servidor. Cada achado já aponta a entrega da fase 10 que vai fechá-lo.
+- A página traz treze achados. Nenhum deixa o servidor, sozinho, ler o seu conteúdo; os que expõem alguma coisa exigem um servidor desonesto trabalhando junto com quem é ou foi membro de uma nota, ou acesso ao aparelho aberto. Os dois mais importantes: o papel de leitor hoje é garantido pelo servidor, e não pela criptografia; e "apagar para sempre" ainda não apaga as cópias cifradas no servidor. Cada achado já aponta a entrega da fase 10 que vai fechá-lo.
 - Só documentação: nenhum código do app mudou nesta versão.
 
 ### Adicionado
 
-- `docs/MODELO-DE-AMEACAS.md`: ativos protegidos, nove atacantes com o que cada um vê e não vê, o que já está bem resolvido e onze achados com gravidade, arquivo e entrega que fecha cada um.
+- `docs/MODELO-DE-AMEACAS.md`: ativos protegidos, nove atacantes com o que cada um vê e não vê, o que já está bem resolvido e treze achados com gravidade, arquivo e entrega que fecha cada um.
 
 ### Mudado
 
