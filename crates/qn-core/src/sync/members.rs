@@ -162,17 +162,27 @@ impl Workspace {
     }
 
     /// The next `seq` for a decision about `account` on `note_id`.
-    fn next_seq(&self, note_id: &str, account: &[u8; 16]) -> u64 {
+    fn next_seq(&self, note_id: &str, account: &[u8; 16]) -> Result<u64> {
         let who = hex(account);
-        self.manifest
+        let read = self
+            .manifest
             .members()
             .iter()
             .filter(|m| m.note == note_id && m.account == who)
             .filter_map(|m| self.decide(m))
             .map(|(_, d)| d.seq)
             .max()
-            .unwrap_or(0)
-            .saturating_add(1)
+            .unwrap_or(0);
+        // A role change the server applied whose entry is fixed but not yet
+        // written counts too, so nothing is numbered on its `seq`.
+        let fixed = self
+            .pending_roles()?
+            .iter()
+            .filter(|p| p.note_id == note_id && p.member == *account)
+            .filter_map(|p| p.entry.as_ref().map(|(seq, _)| *seq))
+            .max()
+            .unwrap_or(0);
+        Ok(read.max(fixed).saturating_add(1))
     }
 
     /// Records in the manifest that `code` was given the key of `version`
@@ -208,7 +218,7 @@ impl Workspace {
         let code = code.trim();
         let seq = match seq {
             Some(seq) => seq,
-            None => self.next_seq(note_id, &account),
+            None => self.next_seq(note_id, &account)?,
         };
         let added = MemberEvent::Added {
             version,
@@ -252,7 +262,7 @@ impl Workspace {
         account: &[u8; 16],
         role: Role,
     ) -> Result<()> {
-        let seq = self.next_seq(note_id, account);
+        let seq = self.next_seq(note_id, account)?;
         let id = entry_id()?;
         self.write_member_role(note_id, account, seq, &id, role)
     }
@@ -672,7 +682,11 @@ impl Workspace {
         role: Role,
     ) -> Result<ClientMsg> {
         let mut pending = self.pending_roles()?;
-        pending.retain(|p| !(p.doc == doc && p.member == member));
+        // A newer change replaces one still waiting for the server. One the
+        // server already applied keeps its own fixed entry and is finished
+        // as it is (its older `seq` ranks below this one); the new change
+        // gets an entry of its own once the server applies it.
+        pending.retain(|p| !(p.doc == doc && p.member == member && p.entry.is_none()));
         let p = PendingRole {
             doc,
             member,
@@ -730,8 +744,32 @@ impl Workspace {
         let Some(i) = pending.iter().position(|p| p.nonce == nonce) else {
             return Ok(false);
         };
+        // An older change to the same person, applied but not finished
+        // (cut short before its entry was written), is finished first: the
+        // entry fixed below is then numbered after it, never on the same
+        // `seq`.
+        let (note_id, member) = (pending[i].note_id.clone(), pending[i].member);
+        let earlier: Vec<PendingRole> = pending
+            .iter()
+            .filter(|p| {
+                p.nonce != nonce && p.entry.is_some() && p.note_id == note_id && p.member == member
+            })
+            .cloned()
+            .collect();
+        if !earlier.is_empty() {
+            for p in &earlier {
+                let (seq, id) = p.entry.as_ref().expect("filtered");
+                self.write_member_role(&p.note_id, &p.member, *seq, id, p.role)?;
+            }
+            pending.retain(|p| !earlier.iter().any(|e| e.nonce == p.nonce));
+            self.put_pending_roles(&pending)?;
+        }
+        let i = pending
+            .iter()
+            .position(|p| p.nonce == nonce)
+            .expect("kept above");
         if pending[i].entry.is_none() {
-            let seq = self.next_seq(&pending[i].note_id, &pending[i].member);
+            let seq = self.next_seq(&pending[i].note_id, &pending[i].member)?;
             pending[i].entry = Some((seq, entry_id()?));
             self.put_pending_roles(&pending)?;
         }
@@ -1279,7 +1317,7 @@ mod tests {
         };
         // The first two steps of a confirmation, then a stop.
         let mut pending = w.pending_roles().unwrap();
-        let seq = w.next_seq(&note, &account);
+        let seq = w.next_seq(&note, &account).unwrap();
         pending[0].entry = Some((seq, entry_id().unwrap()));
         w.put_pending_roles(&pending).unwrap();
         let (seq, id) = pending[0].entry.clone().unwrap();
@@ -1305,6 +1343,92 @@ mod tests {
         assert_eq!(
             w.decided_members()[&(note.clone(), account)].role,
             Role::Reader
+        );
+    }
+
+    /// A newer role change queued while an older one's confirmation was cut
+    /// short: the older keeps its fixed entry and is finished with its own
+    /// role before the newer is recorded; the newer gets an entry of its
+    /// own, numbered after it, and its role holds. No entry is reused with
+    /// another role, and no two share a `seq`.
+    #[test]
+    fn a_newer_role_change_gets_its_own_entry_after_one_cut_short() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = workspace(&d);
+        let note = w.create_note(None, NoteKind::Doc).unwrap().id;
+        let (_b, bia) = person();
+        let code = super::super::share_code(&bia);
+        let account = account_of(&bia).0;
+        w.store
+            .add_member_since(&note, &account, &code, "editor", 1)
+            .unwrap();
+        w.record_member_added(&note, &code, 1, Role::Editor)
+            .unwrap();
+        let doc = w.note_doc(&note).unwrap().0.0;
+        w.queue_role(doc, &note, account, Role::Reader).unwrap();
+        // The server applied it; its entry was fixed, then a stop.
+        let mut pending = w.pending_roles().unwrap();
+        let seq = w.next_seq(&note, &account).unwrap();
+        let old = (seq, entry_id().unwrap());
+        pending[0].entry = Some(old.clone());
+        w.put_pending_roles(&pending).unwrap();
+        // Back to editor.
+        let ClientMsg::Grant { nonce, .. } =
+            w.queue_role(doc, &note, account, Role::Editor).unwrap()
+        else {
+            panic!("a role change is a grant");
+        };
+        let pending = w.pending_roles().unwrap();
+        assert_eq!(pending.len(), 2);
+        let newer = pending.iter().find(|p| p.nonce == nonce).unwrap();
+        assert_eq!(newer.entry, None);
+        // Its answer finishes the older one first, then records itself
+        // after it.
+        assert!(w.role_applied(nonce).unwrap());
+        assert!(w.pending_roles().unwrap().is_empty());
+        let m = w
+            .manifest
+            .members()
+            .into_iter()
+            .find(|m| m.note == note && m.account == hex(&account))
+            .unwrap();
+        assert_eq!(m.roles.len(), 2);
+        assert_eq!(
+            w.decided_members()[&(note.clone(), account)].role,
+            Role::Editor
+        );
+    }
+
+    /// A share granted while a role change the server already applied is
+    /// still unfinished here (its entry fixed, not written) is numbered
+    /// after that entry, so the share's role holds once both are written.
+    #[test]
+    fn a_share_is_numbered_after_a_role_change_cut_short() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = workspace(&d);
+        let note = w.create_note(None, NoteKind::Doc).unwrap().id;
+        let (_b, bia) = person();
+        let code = super::super::share_code(&bia);
+        let account = account_of(&bia).0;
+        w.store
+            .add_member_since(&note, &account, &code, "editor", 1)
+            .unwrap();
+        w.record_member_added(&note, &code, 1, Role::Editor)
+            .unwrap();
+        let doc = w.note_doc(&note).unwrap().0.0;
+        w.queue_role(doc, &note, account, Role::Reader).unwrap();
+        let mut pending = w.pending_roles().unwrap();
+        let fixed = w.next_seq(&note, &account).unwrap();
+        pending[0].entry = Some((fixed, entry_id().unwrap()));
+        w.put_pending_roles(&pending).unwrap();
+        let seq = w
+            .record_member_added_seq(&note, &code, 1, None, Role::Editor)
+            .unwrap();
+        assert!(seq > fixed, "{seq} after {fixed}");
+        assert!(w.roles_owed().unwrap().is_empty());
+        assert_eq!(
+            w.decided_members()[&(note.clone(), account)].role,
+            Role::Editor
         );
     }
 
