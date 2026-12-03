@@ -336,12 +336,20 @@ fn pdf_with(text: &str) -> Vec<u8> {
     out
 }
 
+/// Every file under `dir`. A file or folder that cannot be read fails the
+/// test, so the search never passes by skipping part of the vault.
 fn files_under(dir: &Path, out: &mut Vec<(String, Vec<u8>)>) {
-    for entry in std::fs::read_dir(dir).unwrap().flatten() {
-        let p = entry.path();
+    let entries =
+        std::fs::read_dir(dir).unwrap_or_else(|e| panic!("cannot list {}: {e}", dir.display()));
+    for entry in entries {
+        let p = entry
+            .unwrap_or_else(|e| panic!("cannot read an entry of {}: {e}", dir.display()))
+            .path();
         if p.is_dir() {
             files_under(&p, out);
-        } else if let Ok(bytes) = std::fs::read(&p) {
+        } else {
+            let bytes =
+                std::fs::read(&p).unwrap_or_else(|e| panic!("cannot read {}: {e}", p.display()));
             out.push((p.display().to_string(), bytes));
         }
     }

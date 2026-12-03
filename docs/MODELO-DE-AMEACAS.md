@@ -105,7 +105,9 @@ fechou, e o teste que prova a correção.
 A entrega 2 está feita desde a v0.9.19: `crates/qn-sync-client/tests/nada_em_claro.rs`
 grava o tráfego entre dois aparelhos de uma conta, um aparelho de outra pessoa e o
 servidor, lê o banco do servidor inteiro (em memória, Postgres 18 e pgrust) e os
-arquivos dos três cofres, e procura dezoito frases de cada tipo de conteúdo. Uma
-única ocorrência reprova a CI. Ele confirma o que a seção "Quem pode atacar" diz
+arquivos dos três cofres, e procura dezoito frases distribuídas pelos tipos de conteúdo. Uma
+única ocorrência reprova a CI. É uma rede de segurança para essas frases, não uma
+prova para qualquer texto: um vazamento de outro conteúdo, por um caminho que o
+cenário não exercita, passaria. Ele confirma o que a seção "Quem pode atacar" diz
 sobre conteúdo; os metadados (tamanhos, horários, quem fala com quem) ficam para a
 entrega 4. O próximo passo é a entrega 3, a revisão das primitivas.
