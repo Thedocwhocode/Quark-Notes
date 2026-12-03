@@ -14,7 +14,9 @@ La analogía es la de un edificio con un llavero maestro:
 4. **Cada dispositivo** tiene una identidad Ed25519 que firma la autenticación de cada conexión; el servidor verifica la firma sin poder leer el contenido.
 
 Lo que ve el servidor: identificadores aleatorios, tamaños y horarios. Lo que
-nunca ve: títulos, textos, dibujos, nombres de contactos ni claves.
+nunca ve: títulos, textos, dibujos, nombres de contactos ni claves. La lista completa de
+quién puede atacar, qué ve cada uno y qué falta cerrar está en el
+[modelo de amenazas](MODELO-DE-AMEACAS.md) (en portugués).
 
 **Las puertas de la bóveda** siguen el mismo patrón de acceso de MedGap y de Vaga Zero
 (OWASP ASVS), adaptado a una app sin cuentas por correo electrónico:
