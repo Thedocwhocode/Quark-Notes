@@ -531,7 +531,12 @@ impl<R: Repo> Conn<R> {
                 .await;
                 Ok(())
             }
-            ClientMsg::Grant { doc, member, role } => {
+            ClientMsg::Grant {
+                doc,
+                member,
+                role,
+                key_version,
+            } => {
                 if !self.check_access(doc, account, Need::Owner).await? {
                     return Ok(());
                 }
@@ -543,6 +548,24 @@ impl<R: Repo> Conn<R> {
                 {
                     let hub = self.shared.hub.doc(doc);
                     let _turn = hub.lock.lock().await;
+                    // Under the turn, so a key epoch is either stored before
+                    // this check or after the grant. A share handing over a
+                    // key older than the newest epoch would leave the member
+                    // in, unable to read anything new: refused, and the
+                    // owner's device shares again under the new key.
+                    if let Some(v) = key_version {
+                        let newest = self.key_version(&hub, doc).await?;
+                        if v < newest {
+                            drop(_turn);
+                            return self
+                                .send(ServerMsg::GrantStale {
+                                    doc,
+                                    member,
+                                    key_version: newest,
+                                })
+                                .await;
+                        }
+                    }
                     self.shared.repo.set_member(doc, member, Some(role)).await?;
                     // A member already subscribed learns the new role at once.
                     let _ = hub.tx.send(Live::Access {

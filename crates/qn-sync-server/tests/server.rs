@@ -382,6 +382,7 @@ async fn squatting_and_access(addr: SocketAddr) {
         doc: ghost,
         member: alice.account(),
         role: Role::Editor,
+        key_version: None,
     })
     .await;
     m.expect_error(ErrorCode::NotFound).await;
@@ -414,6 +415,7 @@ async fn sharing_grant_and_revoke(addr: SocketAddr) {
         doc,
         member: bob.account(),
         role: Role::Editor,
+        key_version: None,
     })
     .await;
     assert_eq!(
@@ -445,6 +447,7 @@ async fn sharing_grant_and_revoke(addr: SocketAddr) {
         doc,
         member: alice.account(),
         role: Role::Editor,
+        key_version: None,
     })
     .await;
     b.expect_error(ErrorCode::Forbidden).await;
@@ -688,6 +691,7 @@ async fn reader_role(addr: SocketAddr) {
         doc,
         member: bob.account(),
         role: Role::Reader,
+        key_version: None,
     })
     .await;
     assert!(matches!(
@@ -721,6 +725,7 @@ async fn reader_role(addr: SocketAddr) {
         doc,
         member: bob.account(),
         role: Role::Editor,
+        key_version: None,
     })
     .await;
     a.recv().await;
@@ -745,6 +750,7 @@ async fn reader_push_is_refused(addr: SocketAddr) {
         doc,
         member: bob.account(),
         role: Role::Reader,
+        key_version: None,
     })
     .await;
     a.recv().await;
@@ -768,6 +774,7 @@ async fn key_epochs_and_compaction(addr: SocketAddr) {
         doc,
         member: bob.account(),
         role: Role::Editor,
+        key_version: None,
     })
     .await;
     a.recv().await;
@@ -848,6 +855,7 @@ async fn stale_edits_are_turned_back(addr: SocketAddr) {
         doc,
         member: bob.account(),
         role: Role::Editor,
+        key_version: None,
     })
     .await;
     a.recv().await;
@@ -1009,6 +1017,7 @@ async fn key_changes_under_load_never_let_an_old_key_in(addr: SocketAddr) {
             doc,
             member: e.account(),
             role: Role::Editor,
+            key_version: None,
         })
         .await;
         // The owner's own device follows the note, so live edits may come
@@ -1128,6 +1137,7 @@ async fn hostile_key_epochs_and_edits_are_refused(addr: SocketAddr) {
             doc,
             member,
             role: Role::Editor,
+            key_version: None,
         })
         .await;
         a.recv().await;
@@ -1254,6 +1264,7 @@ async fn a_late_revoke_keeps_a_later_share(addr: SocketAddr) {
             doc,
             member: who,
             role: Role::Editor,
+            key_version: None,
         })
         .await;
         assert!(matches!(a1.recv().await, ServerMsg::Granted { .. }));
@@ -1266,6 +1277,7 @@ async fn a_late_revoke_keeps_a_later_share(addr: SocketAddr) {
         doc,
         member: bob.account(),
         role: Role::Editor,
+        key_version: None,
     })
     .await;
     assert!(matches!(a2.recv().await, ServerMsg::Granted { .. }));
@@ -1321,6 +1333,72 @@ async fn a_late_revoke_keeps_a_later_share(addr: SocketAddr) {
     })
     .await;
     b.expect_error(ErrorCode::Forbidden).await;
+}
+
+/// A share hands the member a key. If the document already has a newer key
+/// epoch (stored by another device of the owner), that key opens nothing
+/// new: the grant is turned back and nothing changes.
+async fn a_share_under_an_old_key_is_turned_back(addr: SocketAddr) {
+    let alice = User::new();
+    let bob = User::new();
+    let (doc, sub) = alice.doc("old key share");
+    let mut a = Client::login(addr, &alice, &alice.device()).await;
+    let mut b = Client::login(addr, &bob, &bob.device()).await;
+    a.subscribe(sub).await;
+    assert_eq!(ack_seq(a.push(doc, 1, b"hello").await), (1, false));
+    // Before any epoch, any version goes.
+    a.send(ClientMsg::Grant {
+        doc,
+        member: bob.account(),
+        role: Role::Editor,
+        key_version: Some(1),
+    })
+    .await;
+    assert!(matches!(a.recv().await, ServerMsg::Granted { .. }));
+    a.send(ClientMsg::Revoke {
+        doc,
+        member: bob.account(),
+        before: None,
+    })
+    .await;
+    assert!(matches!(a.recv().await, ServerMsg::Revoked { .. }));
+    assert_eq!(ack_seq(a.push_epoch(doc, 2, 2).await), (2, false));
+    // Key 1 after epoch 2: refused, and Bob is still out.
+    a.send(ClientMsg::Grant {
+        doc,
+        member: bob.account(),
+        role: Role::Editor,
+        key_version: Some(1),
+    })
+    .await;
+    assert_eq!(
+        a.recv().await,
+        ServerMsg::GrantStale {
+            doc,
+            member: bob.account(),
+            key_version: 2,
+        }
+    );
+    b.send(ClientMsg::Push {
+        doc,
+        update: Fixed([3; 16]),
+        data: ByteBuf::from(sealed(2, b"x")),
+        kind: ItemKind::Data,
+    })
+    .await;
+    b.expect_error(ErrorCode::Forbidden).await;
+    // Under key 2 it goes, and so does a role change, which names no key.
+    for v in [Some(2), None] {
+        a.send(ClientMsg::Grant {
+            doc,
+            member: bob.account(),
+            role: Role::Editor,
+            key_version: v,
+        })
+        .await;
+        assert!(matches!(a.recv().await, ServerMsg::Granted { .. }));
+    }
+    assert_eq!(ack_seq(b.push(doc, 4, &sealed(2, b"in")).await), (3, false));
 }
 
 async fn device_revocation(addr: SocketAddr) {
@@ -1455,6 +1533,7 @@ mod mem {
         device_revocation,
         header_generations,
         a_late_revoke_keeps_a_later_share,
+        a_share_under_an_old_key_is_turned_back,
     );
 }
 
@@ -1477,6 +1556,7 @@ async fn a_restarted_server_reads_the_newest_key_from_the_log() {
             doc,
             member: bob.account(),
             role: Role::Editor,
+            key_version: None,
         })
         .await;
         a.recv().await;
@@ -1541,6 +1621,7 @@ async fn database() {
     on_db(&url, device_revocation).await;
     on_db(&url, header_generations).await;
     on_db(&url, a_late_revoke_keeps_a_later_share).await;
+    on_db(&url, a_share_under_an_old_key_is_turned_back).await;
 }
 
 // ------------------------------------------------------------ rate limits

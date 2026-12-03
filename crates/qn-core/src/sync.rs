@@ -71,6 +71,28 @@ pub const MAX_CONTACT_NAME: usize = 60;
 /// Where the removals still owed to the server are kept (in `meta`).
 const PENDING_REVOKES: &str = "pending_revokes";
 
+/// Where the shares not yet delivered are kept (in `meta`).
+const PENDING_SHARES: &str = "pending_shares";
+
+/// A share on its way. The grant goes first, naming the key version it
+/// hands over; the envelope with that key goes only once the server granted
+/// access, so a grant the server turns back (another device of ours stored
+/// a newer key in the meantime) never leaves the person with a key that no
+/// longer opens the note. Kept on disk until the server stored the
+/// envelope, and sent again on every connection until then.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct PendingShare {
+    doc: [u8; 16],
+    member: [u8; 16],
+    note_id: String,
+    role: Role,
+    key_version: u32,
+    payload: Vec<u8>,
+    /// Was the person already a member before this share?
+    was_member: bool,
+    granted: bool,
+}
+
 /// A removal the server has not confirmed yet. The `Revoke` goes out only
 /// once the server has stored the key epoch that leaves the removed member
 /// out (`epoch_stored`), so from the moment the removal lands the server
@@ -534,6 +556,8 @@ impl Workspace {
                 out.extend(self.sync_poll(s)?);
                 // Removals confirmed by no server yet, whose epoch is stored.
                 out.extend(self.revokes_owed()?);
+                // Shares not delivered yet.
+                out.extend(self.shares_owed()?);
                 Ok(out)
             }
             ServerMsg::Ack { update, seq, .. } => {
@@ -688,11 +712,62 @@ impl Workspace {
                 }
                 Ok(vec![])
             }
-            ServerMsg::Granted { .. }
-            | ServerMsg::Sent { .. }
-            | ServerMsg::Compacted { .. }
-            | ServerMsg::Header { .. }
-            | ServerMsg::Pong => Ok(vec![]),
+            ServerMsg::Granted { doc, member, .. } => {
+                // Access is in place: the key can go.
+                let mut pending = self.pending_shares()?;
+                let mut out = Vec::new();
+                if let Some(p) = pending
+                    .iter_mut()
+                    .find(|p| p.doc == doc.0 && p.member == member.0 && !p.granted)
+                {
+                    p.granted = true;
+                    out.push(ClientMsg::SendEnvelope {
+                        to: member,
+                        payload: ByteBuf::from(p.payload.clone()),
+                    });
+                    self.put_pending_shares(&pending)?;
+                }
+                Ok(out)
+            }
+            ServerMsg::Sent { to } => {
+                // Envelopes are answered in the order they went.
+                let mut pending = self.pending_shares()?;
+                if let Some(i) = pending.iter().position(|p| p.granted && p.member == to.0) {
+                    pending.remove(i);
+                    self.put_pending_shares(&pending)?;
+                }
+                Ok(vec![])
+            }
+            ServerMsg::GrantStale {
+                doc,
+                member,
+                key_version,
+            } => {
+                // Another device of ours gave the note a newer key while this
+                // share was on its way. Nothing was granted; the person is
+                // not left with a key that no longer opens the note.
+                let mut pending = self.pending_shares()?;
+                if let Some(i) = pending
+                    .iter()
+                    .position(|p| p.doc == doc.0 && p.member == member.0 && !p.granted)
+                {
+                    let p = pending.remove(i);
+                    if !p.was_member {
+                        self.store.remove_member(&p.note_id, &p.member)?;
+                        s.changes.tree = true;
+                    }
+                    self.put_pending_shares(&pending)?;
+                    if let Some(Target::Note(note_id)) = s.targets.get(&doc).cloned() {
+                        self.raise_epoch_seen(&note_id, key_version)?;
+                    }
+                    s.changes.errors.push(
+                        "the note's key changed on another of your devices while you were sharing it; share it again once it has synced"
+                            .into(),
+                    );
+                }
+                Ok(vec![])
+            }
+            ServerMsg::Compacted { .. } | ServerMsg::Header { .. } | ServerMsg::Pong => Ok(vec![]),
         }
     }
 
@@ -1183,16 +1258,77 @@ impl Workspace {
         })?;
         let member = account_of(&recipient);
         let code = share_code(&recipient);
-        self.store
-            .add_member_with_role(note_id, &member.0, &code, role_name(role))?;
-        self.store.remember_contact(&member.0, &code, now_ms())?;
-        Ok(vec![
-            ClientMsg::Grant { doc, member, role },
-            ClientMsg::SendEnvelope {
-                to: member,
-                payload: ByteBuf::from(payload),
-            },
-        ])
+        let was_member = self
+            .store
+            .members(note_id)?
+            .iter()
+            .any(|(a, _)| *a == member.0);
+        let mut pending = self.pending_shares()?;
+        // A share to the same person still on its way is replaced.
+        pending.retain(|p| !(p.doc == doc.0 && p.member == member.0));
+        pending.push(PendingShare {
+            doc: doc.0,
+            member: member.0,
+            note_id: note_id.to_owned(),
+            role,
+            key_version: key.version,
+            payload,
+            was_member,
+            granted: false,
+        });
+        let pending = serde_json::to_vec(&pending)?;
+        self.store.transaction(|st| {
+            st.add_member_with_role(note_id, &member.0, &code, role_name(role))?;
+            st.remember_contact(&member.0, &code, now_ms())?;
+            st.set_meta(PENDING_SHARES, &pending)
+        })?;
+        Ok(vec![ClientMsg::Grant {
+            doc,
+            member,
+            role,
+            key_version: Some(key.version),
+        }])
+    }
+
+    fn pending_shares(&self) -> Result<Vec<PendingShare>> {
+        match self.store.meta(PENDING_SHARES)? {
+            Some(bytes) => Ok(serde_json::from_slice(&bytes)?),
+            None => Ok(Vec::new()),
+        }
+    }
+
+    fn put_pending_shares(&self, pending: &[PendingShare]) -> Result<()> {
+        if pending.is_empty() {
+            self.store.delete_meta(PENDING_SHARES)
+        } else {
+            self.store
+                .set_meta(PENDING_SHARES, &serde_json::to_vec(pending)?)
+        }
+        .map_err(Into::into)
+    }
+
+    /// What every share still on its way needs next: the grant, or, once
+    /// granted, the envelope.
+    fn shares_owed(&self) -> Result<Vec<ClientMsg>> {
+        Ok(self
+            .pending_shares()?
+            .into_iter()
+            .map(|p| {
+                if p.granted {
+                    ClientMsg::SendEnvelope {
+                        to: Fixed(p.member),
+                        payload: ByteBuf::from(p.payload),
+                    }
+                } else {
+                    ClientMsg::Grant {
+                        doc: Fixed(p.doc),
+                        member: Fixed(p.member),
+                        role: p.role,
+                        key_version: Some(p.key_version),
+                    }
+                }
+            })
+            .collect())
     }
 
     /// Changes what a member may do (reader or editor).
@@ -1225,7 +1361,13 @@ impl Workspace {
         }
         self.store
             .add_member_with_role(note_id, &member.0, code.trim(), role_name(role))?;
-        Ok(vec![ClientMsg::Grant { doc, member, role }])
+        // A role change hands over no key, so it names no version.
+        Ok(vec![ClientMsg::Grant {
+            doc,
+            member,
+            role,
+            key_version: None,
+        }])
     }
 
     /// Removes someone from a note: the server stops serving it to them, and
@@ -1319,9 +1461,15 @@ impl Workspace {
             epoch_seq: None,
         });
         let pending = serde_json::to_vec(&pending)?;
+        // A share to the person being removed, still on its way, is dropped:
+        // its key must not reach them.
+        let mut shares = self.pending_shares()?;
+        shares.retain(|p| !(p.doc == doc.0 && &p.member == removed));
+        let shares = serde_json::to_vec(&shares)?;
         self.store.transaction(|st| {
             st.remove_member(note_id, removed)?;
             st.set_meta(PENDING_REVOKES, &pending)?;
+            st.set_meta(PENDING_SHARES, &shares)?;
             st.put_outbox(
                 &id,
                 note_id,
@@ -2206,5 +2354,155 @@ mod stale_tests {
         w.sync_handle(&mut s, ServerMsg::Revoked { doc, member: bia })
             .unwrap();
         assert!(w.share_note(&s, &note_id, &code, Role::Editor).is_ok());
+    }
+
+    fn envelopes(out: &[ClientMsg]) -> Vec<AccountId> {
+        out.iter()
+            .filter_map(|m| match m {
+                ClientMsg::SendEnvelope { to, .. } => Some(*to),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn grants(out: &[ClientMsg]) -> Vec<(AccountId, Option<u32>)> {
+        out.iter()
+            .filter_map(|m| match m {
+                ClientMsg::Grant {
+                    member,
+                    key_version,
+                    ..
+                } => Some((*member, *key_version)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_share_hands_over_its_key_only_after_the_server_grants_access() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = workspace(&d);
+        let other = tempfile::tempdir().unwrap();
+        let code = share_code(&workspace(&other).identity.public());
+        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
+        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+
+        // First the grant, naming the key it will hand over; no key yet.
+        let out = w.share_note(&s, &note_id, &code, Role::Editor).unwrap();
+        let bia = grants(&out)[0].0;
+        assert_eq!(grants(&out), vec![(bia, Some(1))]);
+        assert!(envelopes(&out).is_empty());
+        // The connection drops before the answer: the grant goes again.
+        let (mut s, out) = reconnect(&mut w);
+        assert_eq!(grants(&out), vec![(bia, Some(1))]);
+        assert!(envelopes(&out).is_empty());
+
+        // Granted: now the key goes, and again on a new connection until
+        // the server stored it.
+        let out = w
+            .sync_handle(
+                &mut s,
+                ServerMsg::Granted {
+                    doc,
+                    member: bia,
+                    role: Role::Editor,
+                },
+            )
+            .unwrap();
+        assert_eq!(envelopes(&out), vec![bia]);
+        let (mut s, out) = reconnect(&mut w);
+        assert_eq!(envelopes(&out), vec![bia]);
+        assert!(grants(&out).is_empty());
+        w.sync_handle(&mut s, ServerMsg::Sent { to: bia }).unwrap();
+        let (_, out) = reconnect(&mut w);
+        assert!(envelopes(&out).is_empty() && grants(&out).is_empty());
+        assert!(w.pending_shares().unwrap().is_empty());
+        assert!(
+            w.store
+                .members(&note_id)
+                .unwrap()
+                .iter()
+                .any(|(a, _)| *a == bia.0)
+        );
+    }
+
+    #[test]
+    fn a_share_under_a_key_another_device_replaced_is_undone_not_delivered() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = workspace(&d);
+        let other = tempfile::tempdir().unwrap();
+        let code = share_code(&workspace(&other).identity.public());
+        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
+        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        let out = w.share_note(&s, &note_id, &code, Role::Editor).unwrap();
+        let bia = grants(&out)[0].0;
+
+        // Another device of ours stored key 2 first: the grant is turned
+        // back. No key goes, the person is taken off here, and we are told.
+        let out = w
+            .sync_handle(
+                &mut s,
+                ServerMsg::GrantStale {
+                    doc,
+                    member: bia,
+                    key_version: 2,
+                },
+            )
+            .unwrap();
+        assert!(envelopes(&out).is_empty());
+        assert!(w.pending_shares().unwrap().is_empty());
+        assert!(
+            !w.store
+                .members(&note_id)
+                .unwrap()
+                .iter()
+                .any(|(a, _)| *a == bia.0)
+        );
+        assert!(
+            s.changes
+                .errors
+                .iter()
+                .any(|e| e.contains("share it again"))
+        );
+        // A late Granted for it hands nothing over.
+        let out = w
+            .sync_handle(
+                &mut s,
+                ServerMsg::Granted {
+                    doc,
+                    member: bia,
+                    role: Role::Editor,
+                },
+            )
+            .unwrap();
+        assert!(envelopes(&out).is_empty());
+    }
+
+    #[test]
+    fn removing_someone_drops_a_share_to_them_still_on_its_way() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = workspace(&d);
+        let other = tempfile::tempdir().unwrap();
+        let code = share_code(&workspace(&other).identity.public());
+        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
+        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        let out = w.share_note(&s, &note_id, &code, Role::Editor).unwrap();
+        let bia = grants(&out)[0].0;
+        w.remove_and_rotate(&note_id, &bia.0).unwrap();
+        let out = w
+            .sync_handle(
+                &mut s,
+                ServerMsg::Granted {
+                    doc,
+                    member: bia,
+                    role: Role::Editor,
+                },
+            )
+            .unwrap();
+        assert!(
+            envelopes(&out).is_empty(),
+            "the old key must not reach them"
+        );
+        assert!(w.pending_shares().unwrap().is_empty());
     }
 }

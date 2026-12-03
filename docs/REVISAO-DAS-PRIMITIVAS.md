@@ -184,6 +184,21 @@ fechados nesta mesma versão.
    desta mudança) remove como antes. Teste `a_late_revoke_keeps_a_later_share`, em
    memória e no Postgres; retirando a condição, ele falha.
 
+   Manter o acesso não basta se a chave entregue for a velha: B podia selar o convite
+   com a chave anterior à época de A, que deixa a pessoa de fora, e ela ficaria dentro
+   sem conseguir ler nada novo. Agora o `Grant` de um convite diz a versão da chave que
+   entrega (`key_version`); sob a vez da nota, o servidor recusa com `GrantStale` se já
+   houver época mais nova, e nada muda. O envelope com a chave só sai depois do
+   `Granted`, guardado no cofre até o servidor responder `Sent` e reenviado a cada
+   conexão, então uma recusa nunca deixa uma chave velha na caixa da pessoa. Recusado,
+   o aparelho tira a pessoa da lista local (se ela não era membro antes) e pede para
+   compartilhar de novo depois de sincronizar. Testes `a_share_under_an_old_key_is_turned_back`
+   (memória e Postgres), `a_share_hands_over_its_key_only_after_the_server_grants_access`,
+   `a_share_under_a_key_another_device_replaced_is_undone_not_delivered`,
+   `removing_someone_drops_a_share_to_them_still_on_its_way` e, com dois computadores da
+   mesma conta, a destinatária e um servidor real,
+   `a_share_from_another_computer_after_a_removal_hands_over_the_new_key`.
+
 ### Achado 13: um aparelho novo e um cabeçalho antigo
 
 **O problema.** Um aparelho novo, que entra com as 24 palavras, ainda não tem uma geração

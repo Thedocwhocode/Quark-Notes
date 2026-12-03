@@ -218,6 +218,89 @@ async fn sharing_a_note_between_two_people() {
     assert!(left.is_empty());
 }
 
+/// Two computers of Ana and Bia's: one of Ana's takes Bia off (new key),
+/// the other shares with her again afterwards. Bia gets the new key, not
+/// the one she lost, and reads what was written after the change.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_share_from_another_computer_after_a_removal_hands_over_the_new_key() {
+    let url = serve().await;
+    let (ana, bia) = (pc(), pc());
+    let words = ana.b.create("pão de queijo às três da tarde").unwrap();
+    bia.b.create("cavalo correto bateria grampo").unwrap();
+    ana.b.sync_enable(&url).unwrap();
+    bia.b.sync_enable(&url).unwrap();
+    let n = ana.b.create_note(None, "doc").unwrap();
+    ana.b.set_note_text(&n.id, "# Pauta\n\nitem 1").unwrap();
+    until("both online", || {
+        ana.state() == "online" && bia.state() == "online"
+    })
+    .await;
+    let ana2 = pc();
+    ana2.b
+        .link_device(&url, &words.join(" "), "cavalo correto bateria grampo")
+        .await
+        .unwrap();
+    until("the note on Ana's second computer", || {
+        ana2.b
+            .read_note(&n.id)
+            .map(|c| c.body.contains("item 1"))
+            .unwrap_or(false)
+    })
+    .await;
+
+    let code = bia.b.sync_info().unwrap().share_code;
+    ana.b.share_note(&n.id, &code, "editor").await.unwrap();
+    until("the first invite", || {
+        bia.b
+            .incoming_shares()
+            .map(|s| s.len() == 1)
+            .unwrap_or(false)
+    })
+    .await;
+    let invite = bia.b.incoming_shares().unwrap().remove(0);
+    let note = bia.b.accept_share(invite.id).unwrap();
+    until("the text at Bia", || {
+        bia.b
+            .read_note(&note)
+            .map(|c| c.body.contains("item 1"))
+            .unwrap_or(false)
+    })
+    .await;
+
+    // Ana's first computer takes Bia off and writes under the new key.
+    ana.b.unshare_note(&n.id, &code).await.unwrap();
+    ana.b
+        .set_note_text(&n.id, "# Pauta\n\nitem 1\nitem 2 sem a Bia")
+        .unwrap();
+    until("the new text on Ana's second computer", || {
+        ana2.b
+            .read_note(&n.id)
+            .map(|c| c.body.contains("item 2 sem a Bia"))
+            .unwrap_or(false)
+    })
+    .await;
+
+    // The second computer shares with Bia again: she reads the new text.
+    let members = ana2.b.share_note(&n.id, &code, "editor").await.unwrap();
+    assert!(members.iter().any(|m| m.code == code));
+    until("the second invite", || {
+        bia.b
+            .incoming_shares()
+            .map(|s| !s.is_empty())
+            .unwrap_or(false)
+    })
+    .await;
+    let invite = bia.b.incoming_shares().unwrap().remove(0);
+    let note = bia.b.accept_share(invite.id).unwrap();
+    until("the text written after the removal, at Bia", || {
+        bia.b
+            .read_note(&note)
+            .map(|c| c.body.contains("item 2 sem a Bia"))
+            .unwrap_or(false)
+    })
+    .await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn linking_explains_what_went_wrong() {
     let url = serve().await;

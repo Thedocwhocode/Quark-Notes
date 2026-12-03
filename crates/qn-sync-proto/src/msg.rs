@@ -56,12 +56,17 @@ pub enum ClientMsg {
         kind: ItemKind,
     },
     /// Owner only: let another account read (and, as an editor, write) the
-    /// document. Granting again changes the role.
+    /// document. Granting again changes the role. A new share names the key
+    /// version it hands the member (`key_version`): if the document already
+    /// has a newer key epoch, the member would get a key that no longer
+    /// opens new edits, so the server refuses with `GrantStale`.
     Grant {
         doc: DocId,
         member: AccountId,
         #[serde(default)]
         role: Role,
+        #[serde(default)]
+        key_version: Option<u32>,
     },
     /// Owner only: take a member off the document. With `before`, only a
     /// grant made before that point in the document's log is taken off: a
@@ -257,6 +262,13 @@ pub enum ServerMsg {
         doc: DocId,
         member: AccountId,
     },
+    /// A share was refused because the key it hands over is older than the
+    /// document's newest key epoch (`key_version`). Nothing changed.
+    GrantStale {
+        doc: DocId,
+        member: AccountId,
+        key_version: u32,
+    },
     /// The envelope was stored for `to`.
     Sent {
         to: AccountId,
@@ -319,6 +331,7 @@ mod tests {
                 doc: Fixed([1; 16]),
                 member: Fixed([2; 16]),
                 role: Role::Reader,
+                key_version: Some(3),
             },
             ClientMsg::RevokeDevice {
                 device: Fixed([7; 32]),
