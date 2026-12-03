@@ -1065,12 +1065,18 @@ async fn two_devices_of_the_owner_removing_two_people_at_once_leave_both_out() {
     // the other takes Bia off. Whichever epoch loses, the key change made
     // on top of the winner must reach neither: the device that still
     // listed the person the winner left out takes them off its list when
-    // it reads the winner's epoch. Two rounds, so the race goes both ways.
+    // it reads the winner's epoch. Two rounds, so the race goes both ways:
+    // each device talks through its own relay, and in each round one of
+    // them is held shut while both remove, so its epoch always reaches the
+    // server second, is turned back, and is made again on top of the
+    // winner's (not merely made after reading it).
     let addr = serve().await;
+    let (desk_via, desk_gate) = relay(addr).await;
+    let (laptop_via, laptop_gate) = relay(addr).await;
     let (mut desk, phrase) = Dev::create();
     let (mut bia, _) = Dev::create();
     let (mut carol, _) = Dev::create();
-    desk.start(addr).await;
+    desk.start(desk_via).await;
     bia.start(addr).await;
     carol.start(addr).await;
     let note = desk.with(|w| {
@@ -1084,7 +1090,7 @@ async fn two_devices_of_the_owner_removing_two_people_at_once_leave_both_out() {
     })
     .await;
     let mut laptop = Dev::link(addr, &phrase).await;
-    laptop.start(addr).await;
+    laptop.start(laptop_via).await;
     laptop
         .until("the note on the laptop", |d| {
             d.body(&note).as_deref() == Some("Ata\nv0")
@@ -1124,35 +1130,71 @@ async fn two_devices_of_the_owner_removing_two_people_at_once_leave_both_out() {
                 .await;
         }
 
-        // The desk takes Carol off while the laptop takes Bia off.
-        let (desk_client, laptop_client) = (
-            desk.client.as_ref().unwrap(),
-            laptop.client.as_ref().unwrap(),
-        );
-        let (first, second) = if round % 2 == 1 {
-            (
-                desk_client.unshare(&note, &carol_code),
-                laptop_client.unshare(&note, &bia_code),
-            )
-        } else {
-            (
-                laptop_client.unshare(&note, &bia_code),
-                desk_client.unshare(&note, &carol_code),
-            )
-        };
-        let (a, b) = tokio::join!(first, second);
-        a.unwrap();
-        b.unwrap();
-        for d in [&desk, &laptop] {
-            d.poke();
-        }
-        desk.until("the desk settles", settled).await;
-        laptop.until("the laptop settles", settled).await;
+        // The desk takes Carol off while the laptop takes Bia off. Round 1
+        // holds the laptop, round 2 the desk.
+        desk.until("the desk settles first", settled).await;
+        laptop.until("the laptop settles first", settled).await;
+        let start = newest_key(&desk, &note);
         laptop
-            .until("both devices on one key", |d| {
-                newest_key(d, &note) == newest_key(&desk, &note)
+            .until("the laptop on the desk's key", |d| {
+                newest_key(d, &note) == start
             })
             .await;
+        let (held, held_gate, free) = if round % 2 == 1 {
+            (&laptop, &laptop_gate, &desk)
+        } else {
+            (&desk, &desk_gate, &laptop)
+        };
+        held_gate.send_replace(false);
+        let held_code = if round % 2 == 1 {
+            &bia_code
+        } else {
+            &carol_code
+        };
+        let free_code = if round % 2 == 1 {
+            &carol_code
+        } else {
+            &bia_code
+        };
+        held.client
+            .as_ref()
+            .unwrap()
+            .unshare(&note, held_code)
+            .await
+            .unwrap();
+        // The key the held device made for the next version, before it
+        // hears of the other's.
+        let own = held.with(|w| w.store().note_keys(&note).unwrap().last().unwrap().clone());
+        assert_eq!(own.0, start + 1);
+        free.client
+            .as_ref()
+            .unwrap()
+            .unshare(&note, free_code)
+            .await
+            .unwrap();
+        free.poke();
+        free.until("the free device settles", settled).await;
+        assert_eq!(newest_key(free, &note), start + 1, "round {round}");
+        held_gate.send_replace(true);
+        held.poke();
+        held.until("the held device settles", settled).await;
+        free.until("both devices on one key", |d| {
+            newest_key(d, &note) == newest_key(held, &note)
+        })
+        .await;
+        // Exactly two changes: the free device's, and the held device's
+        // made again on top of it after its own was turned back (its key
+        // for that version is gone, the winner's taken in its place).
+        assert_eq!(newest_key(&desk, &note), start + 2, "round {round}");
+        let replaced = held.with(|w| {
+            w.store()
+                .note_keys(&note)
+                .unwrap()
+                .into_iter()
+                .find(|(v, _)| *v == own.0)
+                .unwrap()
+        });
+        assert_ne!(replaced.1, own.1, "round {round}: turned back, not kept");
         // Neither device lists either of them any more.
         for (d, name) in [(&desk, "desk"), (&laptop, "laptop")] {
             d.until(name, |d| d.with(|w| w.members(&note).unwrap().is_empty()))
