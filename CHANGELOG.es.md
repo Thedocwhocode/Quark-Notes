@@ -11,6 +11,12 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.9.43: una pantalla muestra lo que el servidor recibe de cada nota
+
+- **Una pantalla muestra lo que el servidor recibe de cada nota.** En el editor, el botón del ojo abre "Lo que ve el servidor de esta nota": a la izquierda, la nota como tú la ves; a la derecha, lo que el servidor de Sync recibiría por ella. Es como sostener un sobre cerrado junto a la carta que va dentro. El sobre no es un dibujo: la app firma y cifra una copia entera de la nota por el mismo camino que cada edición, muestra los bytes y los descarta; no se envía nada. Se ve lo que va en claro (la versión de la clave, un número sorteado de la pieza, el nombre del documento en el servidor, que es un código, y la cuenta, que es un seudónimo) y lo que va sellado (el texto y su firma). "Cifrar de nuevo" sella otra vez y todos los bytes cambian, con el mismo tamaño.
+- **La propia pantalla revisa el sobre.** Tres comprobaciones corren sobre los bytes reales: el sobre se vuelve a abrir con la clave de la nota, no se abre con otra clave y ninguna palabra de la nota aparece en claro en lo que iría al servidor. Si alguna falla, la pantalla muestra la alarma.
+- **La pantalla avisa cuando la IA en la nube está encendida.** En ese caso, las tareas de IA (preguntar, resumir, traducir) envían el texto a Anthropic protegido solo por TLS, como cualquier sitio seguro, y no por este sobre. La pantalla lo dice con todas las letras y que se apaga en Pregunta a tus notas. Con Sync apagado, avisa que nada sale del dispositivo.
+
 ### v0.9.42: miles de entradas dañadas contra todo lo que llega de fuera, y control de las bibliotecas
 
 - **Las pruebas ahora intentan miles de entradas dañadas en todo lo que llega de fuera.** Antes, las pruebas de ataque probaban trucos conocidos uno a uno. Ahora todo lo que la app abre desde el servidor, el disco u otra persona (ediciones, la lista de notas, PDF, invitaciones, cambios de clave, la cabecera de la bóveda y los mensajes de Sync) pasa por miles de versiones alteradas: un bit cambiado, un corte, bytes de más. Ninguna puede abrirse ni tumbar la app, como probar una cerradura no solo con las cinco ganzúas del cerrajero sino con miles de llaves casi correctas.

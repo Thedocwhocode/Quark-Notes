@@ -1133,7 +1133,7 @@ impl Workspace {
 
     /// The server document of a note, and whether the note is ours (a note
     /// shared with us lives under its owner's account).
-    fn note_doc(&self, note_id: &str) -> Result<(DocId, bool)> {
+    pub(crate) fn note_doc(&self, note_id: &str) -> Result<(DocId, bool)> {
         let salt = doc_salt(note_id);
         Ok(match self.store.note_owner(note_id)? {
             Some(owner) => (doc_id(&Fixed(owner), &salt), false),
@@ -4841,6 +4841,24 @@ mod stale_tests {
             .0
     }
 
+    /// Two fresh vaults, the owner's and Bia's, each in its own folder
+    /// (returned so it lives as long as the test), and a new document of
+    /// the owner's: the cast most sharing tests start from.
+    fn owner_bia_and_note() -> (
+        tempfile::TempDir,
+        Workspace,
+        tempfile::TempDir,
+        Workspace,
+        crate::NoteSummary,
+    ) {
+        let d = tempfile::tempdir().unwrap();
+        let mut owner = workspace(&d);
+        let other = tempfile::tempdir().unwrap();
+        let bia = workspace(&other);
+        let note = owner.create_note(None, NoteKind::Doc).unwrap();
+        (d, owner, other, bia, note)
+    }
+
     /// Leaves in `to`'s inbox the invite numbered `id` that `owner` sends
     /// for the note `note_id` as `role`, under the note's newest key, as
     /// the server hands it over.
@@ -6722,11 +6740,7 @@ mod stale_tests {
     /// after they were taken off does set the role, until the server says.
     #[test]
     fn an_invite_to_a_note_already_followed_keeps_the_role_the_server_gave() {
-        let d = tempfile::tempdir().unwrap();
-        let mut owner = workspace(&d);
-        let other = tempfile::tempdir().unwrap();
-        let mut bia = workspace(&other);
-        let note = owner.create_note(None, NoteKind::Doc).unwrap();
+        let (_d, mut owner, _other, mut bia, note) = owner_bia_and_note();
         invite(&owner, &note.id, 1, &bia, Role::Editor);
         bia.accept_share(1).unwrap();
         assert!(bia.is_writable(&note.id).unwrap());
@@ -6979,11 +6993,7 @@ mod stale_tests {
     /// next poll and in the vault, so that history is read after all.
     #[test]
     fn older_keys_from_a_later_invite_read_the_log_again() {
-        let d = tempfile::tempdir().unwrap();
-        let mut owner = workspace(&d);
-        let other = tempfile::tempdir().unwrap();
-        let mut bia = workspace(&other);
-        let note = owner.create_note(None, NoteKind::Doc).unwrap();
+        let (_d, mut owner, _other, mut bia, note) = owner_bia_and_note();
         owner.remove_and_rotate(&note.id, &[9; 16]).unwrap();
         let key = owner.note_key(&note.id).unwrap();
         let full = owner
@@ -7176,11 +7186,7 @@ mod stale_tests {
     /// was waiting for it again on the next poll.
     #[test]
     fn an_invite_with_a_newer_key_follows_a_parked_note_again() {
-        let d = tempfile::tempdir().unwrap();
-        let mut owner = workspace(&d);
-        let other = tempfile::tempdir().unwrap();
-        let mut bia = workspace(&other);
-        let note = owner.create_note(None, NoteKind::Doc).unwrap();
+        let (_d, mut owner, _other, mut bia, note) = owner_bia_and_note();
         invite(&owner, &note.id, 1, &bia, Role::Editor);
         bia.accept_share(1).unwrap();
         assert!(!bia.unpark_wanted);
@@ -8768,5 +8774,29 @@ mod stale_tests {
             assert!(!header(&w.sync_poll(&mut s).unwrap()), "stops once refused");
             assert!(s.changes.errors.is_empty(), "{:?}", s.changes.errors);
         }
+    }
+
+    /// The playground builds nothing for a note shared to read only, and
+    /// says why; the owner's copy of the same note gets its envelope, and
+    /// both name the same server document.
+    #[test]
+    fn the_playground_holds_back_a_note_shared_to_read() {
+        let (_d, mut owner, _other, mut bia, note) = owner_bia_and_note();
+        owner
+            .set_note_text(&note.id, "Lactato acima de quatro pede reavaliação")
+            .unwrap();
+        invite(&owner, &note.id, 1, &bia, Role::Reader);
+        bia.accept_share(1).unwrap();
+        let theirs = bia.playground(&note.id).unwrap();
+        assert_eq!(theirs.held, Some(crate::Held::ReadOnly));
+        assert!(theirs.sealed.is_none() && theirs.checks.is_none());
+        let ours = owner.playground(&note.id).unwrap();
+        assert_eq!(ours.held, None);
+        let checks = ours.checks.unwrap();
+        assert!(checks.opens_with_key && checks.other_key_refused);
+        assert_eq!(checks.words_looked_for, 5);
+        assert!(checks.words_found.is_empty(), "{:?}", checks.words_found);
+        assert_eq!(ours.doc, theirs.doc, "one server document for both");
+        assert_eq!(ours.account, owner.account().to_hex());
     }
 }

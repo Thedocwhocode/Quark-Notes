@@ -46,6 +46,7 @@ import { SemanticDialog } from "../components/SemanticDialog";
 import { VoiceDialog } from "../components/VoiceDialog";
 import { AskDialog } from "../components/AskDialog";
 import { TranslateDialog, doneNotice } from "../components/TranslateDialog";
+import { PlaygroundDialog } from "../components/PlaygroundDialog";
 
 const CanvasEditor = lazy(() =>
   import("../canvas/CanvasEditor").then((m) => ({ default: m.CanvasEditor })),
@@ -379,6 +380,8 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
   );
   const [openNote, setOpenNote] = useState<NoteSummary | null>(null);
   const [translating, setTranslating] = useState<NoteSummary | null>(null);
+  // The note shown beside what the sync server would receive for it.
+  const [peeking, setPeeking] = useState<NoteSummary | null>(null);
   useEffect(() => {
     if (selectedNote) setOpenNote(selectedNote);
   }, [selectedNote]);
@@ -470,6 +473,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
           onSummary={onSummary}
           remoteVersion={remote[n.id] ?? 0}
           onShare={canShare(n) ? () => setSharing(n) : undefined}
+          onPlayground={() => setPeeking(n)}
         />
       </Suspense>
     ) : (
@@ -483,6 +487,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         onShare={canShare(n) ? () => setSharing(n) : undefined}
         onVoiceSetup={() => setVoiceOpen(true)}
         onTranslate={() => setTranslating(n)}
+        onPlayground={() => setPeeking(n)}
         onNoteMade={(made) =>
           showMade(made.id, made.folder_id, (opened) => (opened ? t("tools:made") : t("tools:made_listed")))
         }
@@ -821,6 +826,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
           setLibrary(false);
         }}
       />
+      <PlaygroundDialog noteId={peeking?.id ?? null} kind={peeking?.kind ?? "doc"} onClose={() => setPeeking(null)} />
       <TranslateDialog
         note={translating}
         onClose={() => setTranslating(null)}

@@ -9,6 +9,29 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.9.43] - 2026-12-04
+
+### Em linguagem simples
+
+#### Adicionado
+
+- **Uma tela mostra o que o servidor recebe de cada nota.** No editor, o botão de olho abre "O que o servidor vê desta nota": à esquerda, a nota como você a vê; à direita, o que o servidor do Sync receberia por ela. É como segurar um envelope lacrado ao lado da carta que vai dentro. O envelope não é um desenho: o app assina e cifra uma cópia inteira da nota pelo mesmo caminho de cada edição, mostra os bytes e joga fora; nada é enviado. Dá para ver o que vai em claro (a versão da chave, um número sorteado da peça, o nome do documento no servidor, que é um código, e a conta, que é um pseudônimo) e o que vai lacrado (o texto e sua assinatura). "Cifrar de novo" lacra outra vez e todos os bytes mudam, com o mesmo tamanho.
+- **A própria tela confere o envelope.** Três checagens rodam nos bytes de verdade: o envelope abre de volta com a chave da nota, não abre com outra chave e nenhuma palavra da nota aparece em claro no que iria ao servidor. Se alguma falhar, a tela mostra o alarme.
+- **A tela avisa quando a IA na nuvem está ligada.** Nesse caso, as tarefas de IA (perguntar, resumir, traduzir) mandam o texto à Anthropic protegido só pelo TLS, como qualquer site seguro, e não por este envelope. A tela diz isso com todas as letras e que se desliga em Pergunte às notas. Com o Sync desligado, ela avisa que nada sai do aparelho.
+
+### Adicionado
+
+- `crates/qn-core/src/playground.rs`: `Workspace::playground(id)` lê a nota, sela o estado inteiro (`note_snapshot`) com `sign_outgoing` e `NoteKey::seal_update`, codifica o `ClientMsg::Push` e devolve `Playground` (texto, documento e conta em hex, `Sealed` com versão, id da peça, nonce, os primeiros `CIPHER_HEAD` = 96 bytes do texto cifrado e seu tamanho, etiqueta e os tamanhos em claro, assinado, blob e quadro, `Checks` e `sync_on`/`cloud_on`). `Held::ReadOnly` para nota compartilhada só para leitura e `Held::AwaitingPass` para editor sem o passe do dono. As conferências (`check_blob`) abrem com a chave, tentam outra chave da mesma versão e procuram no blob até 64 palavras de 4 letras ou mais. Testes em `playground.rs`, `tests/playground.rs` e `the_playground_holds_back_a_note_shared_to_read` (`sync.rs`).
+- `qn_sync_proto::to_hex`, usado por `Fixed::to_hex` e pelo playground.
+- Comando Tauri `note_playground` e `Backend::playground`.
+- `apps/desktop/src/components/PlaygroundDialog.tsx` (com testes), `PlaygroundButton` no editor de documento e no quadro, textos em `i18n/locales/*/playground.json` nos quatro idiomas e estilos `.qn-pg-*`.
+
+### Mudado
+
+- `ShareButton.tsx`: os quatro botões do editor (compartilhar, traduzir, assistente e playground) usam um só `NoteToolButton`; `DocEditor` ganhou `afterFlush`, que grava o texto pendente antes de abrir tradução, assistente ou playground, no lugar da mesma lógica repetida.
+- `sync.rs` (testes): `owner_bia_and_note` monta o dono, a Bia e uma nota para quatro testes de compartilhamento que repetiam as mesmas cinco linhas; a duplicação em Rust caiu de 1662 para 1639 linhas e a base de `scripts/qualidade-base.json` acompanhou.
+- `docs/PLANO-DE-MATURIDADE.md`: entrega 6 da fase 10 feita. `docs/MODELO-DE-AMEACAS.md`: achado 9 com a mitigação feita.
+
 ## [v0.9.42] - 2026-12-04
 
 ### Em linguagem simples

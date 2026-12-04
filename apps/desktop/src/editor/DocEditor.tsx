@@ -38,7 +38,7 @@ import {
   TEMPLATES,
   toggleWrap,
 } from "./commands";
-import { AssistantButton, ShareButton, TranslateButton } from "../components/ShareButton";
+import { AssistantButton, PlaygroundButton, ShareButton, TranslateButton } from "../components/ShareButton";
 import { ToolsDialog } from "../components/ToolsDialog";
 import { placeBlock } from "./insert";
 import { VoiceButtons } from "../components/VoiceButtons";
@@ -72,6 +72,8 @@ export interface DocEditorProps {
   onVoiceSetup?: () => void;
   /** Opens "Traduzir nota"; no button without it. */
   onTranslate?: () => void;
+  /** Opens "O que o servidor vê"; no button without it. */
+  onPlayground?: () => void;
   /**
    * A new note was made from an "Assistente" draft. No assistant button
    * without it.
@@ -106,6 +108,7 @@ export function DocEditor({
   onShare,
   onVoiceSetup,
   onTranslate,
+  onPlayground,
   onNoteMade,
   attach,
 }: DocEditorProps) {
@@ -394,6 +397,20 @@ export function DocEditor({
     view.focus();
   }, []);
 
+  /**
+   * Runs `then` once what was just typed has reached the store, so a tool
+   * reads the note as it is on the screen. If another note was opened, or
+   * the editor closed, meanwhile, the click is dropped: it was for the note
+   * that went.
+   */
+  const afterFlush = (then: () => void) => {
+    const queue = queueRef.current;
+    if (!queue) return then();
+    void queue.flush().then(() => {
+      if (queueRef.current === queue) then();
+    });
+  };
+
   const diagnostics: Diagnostic[] = rendered?.diagnostics ?? [];
   const showEditor = mode !== "preview";
   const showPreview = mode !== "edit";
@@ -415,36 +432,12 @@ export function DocEditor({
               />
             )}
             {onTranslate && (
-              <TranslateButton
-                onClick={() => {
-                  // What was just typed reaches the store first, so the
-                  // translation reads the note as it is on the screen. If
-                  // another note was opened meanwhile, the click is dropped.
-                  const queue = queueRef.current;
-                  if (queue)
-                    void queue.flush().then(() => {
-                      if (queueRef.current === queue) onTranslate();
-                    });
-                  else onTranslate();
-                }}
-              />
+              <TranslateButton onClick={() => afterFlush(onTranslate)} />
             )}
             {onNoteMade && (
-              <AssistantButton
-                onClick={() => {
-                  // What was just typed reaches the store first, so the
-                  // model reads the note as it is on the screen. If another
-                  // note was opened, or the editor closed, meanwhile, the
-                  // click is dropped: it was for the note that went.
-                  const queue = queueRef.current;
-                  if (queue)
-                    void queue.flush().then(() => {
-                      if (queueRef.current === queue) setAssisting(true);
-                    });
-                  else setAssisting(true);
-                }}
-              />
+              <AssistantButton onClick={() => afterFlush(() => setAssisting(true))} />
             )}
+            {onPlayground && <PlaygroundButton onClick={() => afterFlush(onPlayground)} />}
             {attach}
             {onShare && <ShareButton onClick={onShare} />}
           </>

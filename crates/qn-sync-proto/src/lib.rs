@@ -13,7 +13,7 @@ mod bytes;
 mod ids;
 mod msg;
 
-pub use bytes::Fixed;
+pub use bytes::{Fixed, to_hex};
 pub use ids::{
     AccountId, DocId, MANIFEST_SALT, Salt, UpdateId, account_close_bytes, account_id, asset_salt,
     auth_transcript, device_cert_bytes, device_revoke_bytes, doc_id, doc_salt,

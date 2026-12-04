@@ -11,6 +11,7 @@ import type {
   AskStatus,
   CloudStatus,
   TranslateOutcome,
+  Playground,
   DiagramOutcome,
   BoardShape,
   BoardOutcome,
@@ -119,6 +120,8 @@ export const api = {
   createNote: (folderId: string | null, kind: NoteKind) =>
     invoke<NoteSummary>("note_create", { folderId, kind }),
   readNote: (id: string) => invoke<NoteContent>("note_read", { id }),
+  /** The note beside what the sync server would receive for it, sealed and checked by the real path; nothing is sent. */
+  notePlayground: (id: string) => invoke<Playground>("note_playground", { id }),
   /** `base` is the version of the text the edits were made on. */
   editNote: (id: string, base: string, edits: TextEdit[]) =>
     invoke<Edited>("note_edit", { id, base, edits }),
