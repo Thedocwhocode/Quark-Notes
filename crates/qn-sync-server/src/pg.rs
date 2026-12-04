@@ -13,7 +13,8 @@ use qn_sync_proto::{AccountId, DeviceInfo, DocId, Fixed, ItemKind, Role, UpdateI
 use tokio_postgres::NoTls;
 
 use crate::repo::{
-    Access, Appended, DeviceId, Repo, RepoError, RepoResult, StoredEnvelope, StoredItem,
+    Access, Appended, ClosedAccount, DeviceId, Repo, RepoError, RepoResult, StoredEnvelope,
+    StoredItem,
 };
 
 /// Ordered migrations. Never edit one that shipped; append a new one.
@@ -87,6 +88,10 @@ const MIGRATIONS: &[&[&str]] = &[
         // and every write checks it (see `PgRepo::claim_sole_writer`).
         "CREATE TABLE IF NOT EXISTS qn_writer (generation BIGINT NOT NULL)",
         "INSERT INTO qn_writer (generation) VALUES (0)",
+    ],
+    &[
+        // Protocol 4: an account closed for good (0 while it is open).
+        "ALTER TABLE qn_accounts ADD COLUMN closed_at BIGINT NOT NULL DEFAULT 0",
     ],
 ];
 
@@ -464,13 +469,19 @@ impl Repo for PgRepo {
         self.fence(&t).await?;
         let acc = account.0.as_slice();
         match t
-            .query_opt("SELECT identity FROM qn_accounts WHERE id = $1", &[&acc])
+            .query_opt(
+                "SELECT identity, closed_at FROM qn_accounts WHERE id = $1",
+                &[&acc],
+            )
             .await
             .map_err(db)?
         {
             Some(r) => {
                 if r.get::<_, Vec<u8>>(0) != identity.as_slice() {
                     return Err(RepoError::Conflict("account id clash"));
+                }
+                if r.get::<_, i64>(1) != 0 {
+                    return Err(RepoError::Closed);
                 }
             }
             None => {
@@ -529,6 +540,116 @@ impl Repo for PgRepo {
         .await
         .map_err(db)?
         .is_some())
+    }
+
+    async fn is_closed(&self, account: AccountId) -> RepoResult<bool> {
+        let c = self.pool.get().await.map_err(db)?;
+        Ok(c.query_opt(
+            "SELECT closed_at FROM qn_accounts WHERE id = $1",
+            &[&account.0.as_slice()],
+        )
+        .await
+        .map_err(db)?
+        .is_some_and(|r| r.get::<_, i64>(0) != 0))
+    }
+
+    async fn owned_docs(&self, account: AccountId) -> RepoResult<Vec<DocId>> {
+        let c = self.pool.get().await.map_err(db)?;
+        c.query(
+            "SELECT id FROM qn_docs WHERE owner = $1 ORDER BY id",
+            &[&account.0.as_slice()],
+        )
+        .await
+        .map_err(db)?
+        .into_iter()
+        .map(|r| fixed(r.get(0)))
+        .collect()
+    }
+
+    async fn close_account(&self, account: AccountId) -> RepoResult<Option<ClosedAccount>> {
+        // Under the same mutex as logins, grants and envelopes, so none of
+        // them lands between the check and the deletes.
+        let _g = self.counters.lock().await;
+        let mut c = self.pool.get().await.map_err(db)?;
+        let t = c.transaction().await.map_err(db)?;
+        self.fence(&t).await?;
+        let acc = account.0.as_slice();
+        let open = t
+            .query_opt("SELECT closed_at FROM qn_accounts WHERE id = $1", &[&acc])
+            .await
+            .map_err(db)?
+            .is_some_and(|r| r.get::<_, i64>(0) == 0);
+        if !open {
+            return Ok(None);
+        }
+        t.execute(
+            "UPDATE qn_accounts SET closed_at = $2 WHERE id = $1",
+            &[&acc, &now().max(1)],
+        )
+        .await
+        .map_err(db)?;
+        let mut out = ClosedAccount::default();
+        for r in t
+            .query(
+                "SELECT id FROM qn_devices WHERE account = $1 ORDER BY id",
+                &[&acc],
+            )
+            .await
+            .map_err(db)?
+        {
+            out.devices.push(fixed(r.get(0))?);
+        }
+        t.execute(
+            "UPDATE qn_devices SET revoked = TRUE WHERE account = $1",
+            &[&acc],
+        )
+        .await
+        .map_err(db)?;
+        t.execute("DELETE FROM qn_headers WHERE account = $1", &[&acc])
+            .await
+            .map_err(db)?;
+        // Locking the rows waits for an append already writing to one of
+        // these documents, and holds back the next until this commits; the
+        // deletes below then see every update that made it in.
+        let docs = t
+            .query(
+                "SELECT id FROM qn_docs WHERE owner = $1 ORDER BY id FOR UPDATE",
+                &[&acc],
+            )
+            .await
+            .map_err(db)?;
+        for r in docs {
+            let id: Vec<u8> = r.get(0);
+            let mut members = Vec::new();
+            for m in t
+                .query(
+                    "SELECT account FROM qn_members WHERE doc = $1 ORDER BY account",
+                    &[&id],
+                )
+                .await
+                .map_err(db)?
+            {
+                members.push(fixed(m.get(0))?);
+            }
+            t.execute("DELETE FROM qn_updates WHERE doc = $1", &[&id])
+                .await
+                .map_err(db)?;
+            t.execute("DELETE FROM qn_members WHERE doc = $1", &[&id])
+                .await
+                .map_err(db)?;
+            t.execute("DELETE FROM qn_docs WHERE id = $1", &[&id])
+                .await
+                .map_err(db)?;
+            out.docs.push((fixed(id)?, members));
+        }
+        t.execute("DELETE FROM qn_members WHERE account = $1", &[&acc])
+            .await
+            .map_err(db)?;
+        t.execute("DELETE FROM qn_envelopes WHERE recipient = $1", &[&acc])
+            .await
+            .map_err(db)?;
+        t.commit().await.map_err(db)?;
+        Ok(Some(out))
     }
 
     async fn identity(&self, account: AccountId) -> RepoResult<Option<[u8; 64]>> {
@@ -649,6 +770,16 @@ impl Repo for PgRepo {
         let mut c = self.pool.get().await.map_err(db)?;
         let t = c.transaction().await.map_err(db)?;
         self.fence(&t).await?;
+        if t.query_opt(
+            "SELECT closed_at FROM qn_accounts WHERE id = $1",
+            &[&owner.0.as_slice()],
+        )
+        .await
+        .map_err(db)?
+        .is_some_and(|r| r.get::<_, i64>(0) != 0)
+        {
+            return Err(RepoError::Closed);
+        }
         match t
             .query_opt(
                 "SELECT owner FROM qn_docs WHERE id = $1",
@@ -749,9 +880,15 @@ impl Repo for PgRepo {
             .ok_or(RepoError::Conflict("no such doc"))?
             .get(0);
         let seq = head + 1;
-        t.execute("UPDATE qn_docs SET head = $2 WHERE id = $1", &[&d, &seq])
+        // Zero rows: the document was deleted (its account closed) after
+        // the head was read.
+        if t.execute("UPDATE qn_docs SET head = $2 WHERE id = $1", &[&d, &seq])
             .await
-            .map_err(db)?;
+            .map_err(db)?
+            == 0
+        {
+            return Err(RepoError::Conflict("no such doc"));
+        }
         t.execute(
             "INSERT INTO qn_updates (doc, seq, device, update_id, data, created_at, kind) VALUES ($1, $2, $3, $4, $5, $6, $7)",
             &[&d, &seq, &device.0.as_slice(), &update.0.as_slice(), &data, &now(), &kind.code()],
@@ -886,6 +1023,14 @@ impl Repo for PgRepo {
         self.fence(&t).await?;
         let d = doc.0.as_slice();
         let m = member.0.as_slice();
+        if role.is_some()
+            && t.query_opt("SELECT closed_at FROM qn_accounts WHERE id = $1", &[&m])
+                .await
+                .map_err(db)?
+                .is_some_and(|r| r.get::<_, i64>(0) != 0)
+        {
+            return Err(RepoError::Closed);
+        }
         let exists = t
             .query_opt(
                 "SELECT 1 FROM qn_members WHERE doc = $1 AND account = $2",
@@ -939,9 +1084,20 @@ impl Repo for PgRepo {
         payload: Vec<u8>,
     ) -> RepoResult<u64> {
         let id = self.next_counter("envelope").await?;
+        let _g = self.counters.lock().await;
         let mut c = self.pool.get().await.map_err(db)?;
         let t = c.transaction().await.map_err(db)?;
         self.fence(&t).await?;
+        if t.query_opt(
+            "SELECT closed_at FROM qn_accounts WHERE id = $1",
+            &[&to.0.as_slice()],
+        )
+        .await
+        .map_err(db)?
+        .is_some_and(|r| r.get::<_, i64>(0) != 0)
+        {
+            return Err(RepoError::Closed);
+        }
         t.execute(
             "INSERT INTO qn_envelopes (id, recipient, sender, payload, created_at) VALUES ($1, $2, $3, $4, $5)",
             &[&id, &to.0.as_slice(), &from.0.as_slice(), &payload, &now()],

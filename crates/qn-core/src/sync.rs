@@ -429,6 +429,11 @@ pub struct SyncSession {
     /// Documents waiting for a key this device does not have yet. They are
     /// followed again once a key arrives (manifest or key epoch).
     parked: HashSet<DocId>,
+    /// Subscriptions sent and not answered yet, with the count of
+    /// [`SyncSession::unpark`] calls when each went out.
+    subscribing: HashMap<DocId, u64>,
+    /// How many times parked documents were followed again.
+    unparks: u64,
     /// Documents whose log this session has read up to the head the server
     /// gave when following them. A note's edits wait for it: a key epoch
     /// travels in the note's own log, so an edit sealed before reading the
@@ -476,6 +481,7 @@ impl SyncSession {
                 ClientMsg::Subscribe { docs } => {
                     for sub in docs {
                         self.targets.remove(&sub.doc);
+                        self.subscribing.remove(&sub.doc);
                     }
                 }
                 // Asked again on the next poll, not only on the next
@@ -501,6 +507,8 @@ impl SyncSession {
             in_flight: HashSet::new(),
             pieces: HashMap::new(),
             parked: HashSet::new(),
+            subscribing: HashMap::new(),
+            unparks: 0,
             caught_up: HashSet::new(),
             awaiting_key: HashMap::new(),
             epochs_in_flight: HashMap::new(),
@@ -538,6 +546,7 @@ impl SyncSession {
 
     /// Follows parked documents again from their cursor.
     fn unpark(&mut self) {
+        self.unparks += 1;
         for doc in self.parked.drain() {
             self.targets.remove(&doc);
         }
@@ -553,6 +562,7 @@ fn error_text(code: ErrorCode, message: &str) -> String {
         ErrorCode::TooLarge => "too large",
         ErrorCode::Unsupported => "this server version is not supported",
         ErrorCode::Internal => "the server had a problem",
+        ErrorCode::AccountClosed => "this account was closed after its keys were changed",
     };
     format!("{what} ({message})")
 }
@@ -1099,6 +1109,7 @@ impl Workspace {
                 Ok(vec![])
             }
             ServerMsg::Revoked { doc, member } if member == self.account() => {
+                s.subscribing.remove(&doc);
                 // We lost access to a shared note. Keep our copy, read-only;
                 // stop following it for this session. A parked note (waiting
                 // for a key) is no longer in the targets, so look it up.
@@ -1118,6 +1129,7 @@ impl Workspace {
                 Ok(vec![])
             }
             ServerMsg::Subscribed { doc, writable, .. } => {
+                s.subscribing.remove(&doc);
                 // The server sends a document's catch-up before saying it
                 // is followed, on the same connection, so every key epoch
                 // that was in the log when this device subscribed has been
@@ -1143,7 +1155,32 @@ impl Workspace {
                 Ok(vec![])
             }
             ServerMsg::DeviceRevoked { .. } => Ok(vec![ClientMsg::ListDevices]),
-            ServerMsg::Error { code, message, .. } => {
+            ServerMsg::Error { code, message, doc } => {
+                // A subscription the server turned down (we were taken off
+                // the note, or it is not ours to follow) is not followed in
+                // this session. Kept as followed, an invite that let us back
+                // in would never subscribe it again. It waits, parked, for a
+                // newer key; if one already came while the answer was on its
+                // way, the next poll asks again.
+                if let Some(d) = doc
+                    && let Some(sent_at) = s.subscribing.remove(&d)
+                {
+                    let target = s.targets.remove(&d);
+                    s.caught_up.remove(&d);
+                    let outdated = sent_at != s.unparks;
+                    if !outdated {
+                        s.parked.insert(d);
+                    }
+                    // Being turned away from a note we were taken off, or
+                    // an answer to an ask made before an invite let us back
+                    // in, is what we expect, not an error to show.
+                    if code == ErrorCode::Forbidden
+                        && let Some(Target::Note(id)) = target
+                        && (outdated || matches!(self.store.shared_access(&id)?, Some((_, true))))
+                    {
+                        return Ok(vec![]);
+                    }
+                }
                 s.changes.errors.push(error_text(code, &message));
                 Ok(vec![])
             }
@@ -1443,7 +1480,10 @@ impl Workspace {
                 }
                 self.sync_poll(s)
             }
-            ServerMsg::Compacted { .. } | ServerMsg::Header { .. } | ServerMsg::Pong => Ok(vec![]),
+            ServerMsg::Compacted { .. }
+            | ServerMsg::Header { .. }
+            | ServerMsg::Pong
+            | ServerMsg::AccountClosed => Ok(vec![]),
         }
     }
 
@@ -1526,6 +1566,7 @@ impl Workspace {
             });
             // Following it again means reading its log again first.
             s.caught_up.remove(&doc);
+            s.subscribing.insert(doc, s.unparks);
             s.targets.insert(doc, target);
         }
         if !subs.is_empty() {
@@ -6664,6 +6705,88 @@ mod stale_tests {
         bia.accept_share(3).unwrap();
         assert_eq!(bia.store.cursor(&doc.0).unwrap(), 9);
         assert!(bia.reread_wanted.is_empty());
+    }
+
+    /// Taken off a note, a device may ask to follow it again before it is
+    /// let back in; the server turns that down. An invite that lets it back
+    /// in afterwards, with a newer key, follows the note again, whether the
+    /// refusal came before the invite or after it.
+    #[test]
+    fn a_refused_subscription_is_followed_again_after_an_invite() {
+        for refusal_after_invite in [false, true] {
+            let d = tempfile::tempdir().unwrap();
+            let mut owner = workspace(&d);
+            let other = tempfile::tempdir().unwrap();
+            let mut bia = workspace(&other);
+            let bia_id = bia.identity.public();
+            let note = owner.create_note(None, NoteKind::Doc).unwrap();
+            let invite = |owner: &Workspace, id: u64, bia: &Workspace| {
+                let key = owner.note_key(&note.id).unwrap();
+                let payload = owner
+                    .share_payload(&note.id, &bia_id, Role::Editor, &key)
+                    .unwrap();
+                bia.store
+                    .put_incoming_share(id, &owner.account().0, &payload, now_ms())
+                    .unwrap();
+            };
+            invite(&owner, 1, &bia);
+            bia.accept_share(1).unwrap();
+            let (doc, _) = bia.note_doc(&note.id).unwrap();
+            let subscribes = |out: &[ClientMsg]| {
+                out.iter().any(|m| {
+                    matches!(m, ClientMsg::Subscribe { docs } if docs.iter().any(|x| x.doc == doc))
+                })
+            };
+            let mut s = SyncSession::ready_for_tests();
+            assert!(subscribes(&bia.sync_poll(&mut s).unwrap()));
+            bia.sync_handle(
+                &mut s,
+                ServerMsg::Subscribed {
+                    doc,
+                    head: 0,
+                    writable: true,
+                },
+            )
+            .unwrap();
+            bia.sync_handle(
+                &mut s,
+                ServerMsg::Revoked {
+                    doc,
+                    member: bia.account(),
+                },
+            )
+            .unwrap();
+            // Taken off: the next poll asks again, and the server says no.
+            assert!(subscribes(&bia.sync_poll(&mut s).unwrap()));
+            let refusal = ServerMsg::Error {
+                code: ErrorCode::Forbidden,
+                message: "not allowed on this document".into(),
+                doc: Some(doc),
+            };
+            owner.remove_and_rotate(&note.id, &[9; 16]).unwrap();
+            invite(&owner, 2, &bia);
+            if refusal_after_invite {
+                bia.accept_share(2).unwrap();
+                bia.sync_poll(&mut s).unwrap();
+                bia.sync_handle(&mut s, refusal).unwrap();
+            } else {
+                bia.sync_handle(&mut s, refusal).unwrap();
+                // Not asked again while nothing changed.
+                assert!(!subscribes(&bia.sync_poll(&mut s).unwrap()));
+                bia.accept_share(2).unwrap();
+            }
+            // Expected after a removal: no error to show.
+            let errors = s.take_changes().errors;
+            assert!(
+                errors.is_empty(),
+                "refusal after invite {refusal_after_invite}: {errors:?}"
+            );
+            let out = bia.sync_poll(&mut s).unwrap();
+            assert!(
+                subscribes(&out),
+                "refusal after invite {refusal_after_invite}: {out:?}"
+            );
+        }
     }
 
     /// A newer key that arrives with an accepted invite follows a note that

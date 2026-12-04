@@ -1897,6 +1897,167 @@ async fn header_generations(addr: SocketAddr) {
     ));
 }
 
+/// Closing an account after its keys were changed: the server forgets what
+/// it held for the account, ends its sessions and refuses it from then on,
+/// while what it already sent to others stays theirs.
+async fn account_closing(addr: SocketAddr) {
+    let alice = User::new();
+    let bob = User::new();
+    let carol = User::new();
+    let laptop = alice.device();
+    let phone = alice.device();
+    let carol_dev = carol.device();
+    let mut l = Client::login(addr, &alice, &laptop).await;
+    let mut p = Client::login(addr, &alice, &phone).await;
+    let mut b = Client::login(addr, &bob, &bob.device()).await;
+    drop(Client::login(addr, &carol, &carol_dev).await);
+
+    // Alice owns a note shared with Bob, and is a member of one of his.
+    let (doc, sub) = alice.doc("shared");
+    l.subscribe(sub).await;
+    l.push(doc, 1, b"hello").await;
+    l.send(ClientMsg::Grant {
+        doc,
+        member: bob.account(),
+        role: Role::Editor,
+        key_version: Some(1),
+        nonce: 0,
+    })
+    .await;
+    assert!(matches!(l.recv().await, ServerMsg::Granted { .. }));
+    let member_sub = Sub {
+        doc,
+        salt: None,
+        since: 0,
+    };
+    b.subscribe(member_sub.clone()).await;
+    let (bobs, bobs_sub) = bob.doc("bobs");
+    b.subscribe(bobs_sub).await;
+    b.send(ClientMsg::Grant {
+        doc: bobs,
+        member: alice.account(),
+        role: Role::Editor,
+        key_version: Some(1),
+        nonce: 0,
+    })
+    .await;
+    assert!(matches!(b.recv().await, ServerMsg::Granted { .. }));
+    // A key handed to Carol before the change, still waiting for her.
+    l.send(ClientMsg::SendEnvelope {
+        to: carol.account(),
+        payload: ByteBuf::from(b"handover".to_vec()),
+        nonce: 0,
+        doc: None,
+        key_version: None,
+    })
+    .await;
+    assert!(matches!(l.recv().await, ServerMsg::Sent { .. }));
+
+    // Someone else's signature does not close Alice's account, and the
+    // session goes on.
+    l.send(ClientMsg::CloseAccount {
+        signature: Fixed(bob.id.sign_account_close()),
+    })
+    .await;
+    l.expect_error(ErrorCode::AuthFailed).await;
+    l.send(ClientMsg::Ping).await;
+    assert_eq!(l.recv().await, ServerMsg::Pong);
+
+    l.send(ClientMsg::CloseAccount {
+        signature: Fixed(alice.id.sign_account_close()),
+    })
+    .await;
+    assert_eq!(l.recv().await, ServerMsg::AccountClosed);
+    assert!(l.closed().await);
+    // The phone is told why its session ended.
+    p.expect_error(ErrorCode::AccountClosed).await;
+    assert!(p.closed().await);
+    // Bob, following the deleted note, keeps his copy read-only.
+    assert_eq!(
+        b.recv().await,
+        ServerMsg::Revoked {
+            doc,
+            member: bob.account()
+        }
+    );
+
+    // Neither a known device nor a newly certified one logs in again.
+    for dev in [&laptop, &alice.device()] {
+        let (mut c, nonce) = Client::connect(addr).await;
+        c.send_auth(&alice, dev, &nonce, None).await;
+        c.expect_error(ErrorCode::AccountClosed).await;
+        assert!(c.closed().await);
+    }
+    // Nothing can be shared or sent to the closed account.
+    b.send(ClientMsg::Grant {
+        doc: bobs,
+        member: alice.account(),
+        role: Role::Reader,
+        key_version: Some(1),
+        nonce: 1,
+    })
+    .await;
+    b.expect_error(ErrorCode::AccountClosed).await;
+    b.send(ClientMsg::SendEnvelope {
+        to: alice.account(),
+        payload: ByteBuf::from(b"sealed".to_vec()),
+        nonce: 2,
+        doc: None,
+        key_version: None,
+    })
+    .await;
+    b.expect_error(ErrorCode::AccountClosed).await;
+    // Bob's own note no longer lists Alice, and her note is gone.
+    b.send(ClientMsg::Subscribe {
+        docs: vec![member_sub],
+    })
+    .await;
+    assert!(matches!(b.recv().await, ServerMsg::Error { .. }));
+    b.send(ClientMsg::Ping).await;
+    assert_eq!(b.recv().await, ServerMsg::Pong);
+
+    // What Alice sent before stays with Carol.
+    let mut c = Client::login(addr, &carol, &carol_dev).await;
+    match c.recv().await {
+        ServerMsg::Envelope { from, payload, .. } => {
+            assert_eq!(from, alice.account());
+            assert_eq!(payload.as_ref(), b"handover");
+        }
+        other => panic!("expected the envelope, got {other:?}"),
+    }
+}
+
+/// Two sessions of one account close it at the same time: one closes it,
+/// the other is told it is already closed; neither is left half way.
+async fn closing_twice_at_once(addr: SocketAddr) {
+    let alice = User::new();
+    let mut l = Client::login(addr, &alice, &alice.device()).await;
+    let mut p = Client::login(addr, &alice, &alice.device()).await;
+    for i in 0..4u8 {
+        let (doc, sub) = alice.doc(&format!("n{i}"));
+        l.subscribe(sub).await;
+        l.push(doc, 1, b"x").await;
+    }
+    let close = ClientMsg::CloseAccount {
+        signature: Fixed(alice.id.sign_account_close()),
+    };
+    l.send(close.clone()).await;
+    p.send(close).await;
+    let mut closed = 0;
+    for c in [&mut l, &mut p] {
+        match c.recv().await {
+            ServerMsg::AccountClosed => closed += 1,
+            ServerMsg::Error {
+                code: ErrorCode::AccountClosed,
+                ..
+            } => {}
+            other => panic!("expected the account closed, got {other:?}"),
+        }
+        assert!(c.closed().await);
+    }
+    assert_eq!(closed, 1);
+}
+
 // ------------------------------------------------------------------ runners
 
 macro_rules! mem_tests {
@@ -1936,6 +2097,8 @@ mod mem {
         grants_hand_over_the_newest_key,
         a_role_change_neither_adds_nor_outlives_a_removal,
         envelopes_hand_over_the_newest_key_to_members_only,
+        account_closing,
+        closing_twice_at_once,
     );
 }
 
@@ -2030,6 +2193,9 @@ async fn database() {
     on_db(&url, grants_hand_over_the_newest_key).await;
     on_db(&url, a_role_change_neither_adds_nor_outlives_a_removal).await;
     on_db(&url, envelopes_hand_over_the_newest_key_to_members_only).await;
+    on_db(&url, account_closing).await;
+    on_db(&url, closing_twice_at_once).await;
+    closing_is_refused_the_second_time(&url).await;
     one_server_process_per_database(&url).await;
     a_claim_that_fails_halfway_lets_go_of_the_lock(&url).await;
     an_unclaimed_server_does_not_write(&url).await;
@@ -2366,4 +2532,60 @@ async fn only_the_last_address_field_counts() {
         }
         other => panic!("expected the limit, got {:?}", other.map(|_| ())),
     }
+}
+
+/// The repository closes an account once: the second call finds it closed
+/// and changes nothing.
+async fn closing_is_refused_the_second_time_on<R: Repo>(repo: R) {
+    let account = qn_sync_proto::Fixed([0xc7; 16]);
+    let device = qn_sync_proto::Fixed([0xe7; 32]);
+    let doc = qn_sync_proto::Fixed([0xf7; 16]);
+    assert!(
+        repo.register_device(account, [1; 64], device, [2; 64])
+            .await
+            .unwrap()
+    );
+    repo.create_doc(doc, account).await.unwrap();
+    assert!(!repo.is_closed(account).await.unwrap());
+    let first = repo.close_account(account).await.unwrap().expect("closed");
+    assert_eq!(first.devices, vec![device]);
+    assert_eq!(first.docs, vec![(doc, vec![])]);
+    // A document of the closed account is neither made again nor written.
+    assert!(matches!(
+        repo.create_doc(doc, account).await,
+        Err(qn_sync_server::RepoError::Closed)
+    ));
+    assert!(repo.owned_docs(account).await.unwrap().is_empty());
+    assert!(
+        repo.append(
+            doc,
+            device,
+            qn_sync_proto::Fixed([1; 16]),
+            vec![1],
+            ItemKind::Data
+        )
+        .await
+        .is_err()
+    );
+    assert!(repo.is_closed(account).await.unwrap());
+    assert_eq!(repo.close_account(account).await.unwrap(), None);
+    assert!(matches!(
+        repo.register_device(account, [1; 64], device, [2; 64])
+            .await,
+        Err(qn_sync_server::RepoError::Closed)
+    ));
+}
+
+#[tokio::test]
+async fn closing_is_refused_the_second_time_in_memory() {
+    closing_is_refused_the_second_time_on(MemRepo::new()).await;
+}
+
+async fn closing_is_refused_the_second_time(url: &str) {
+    let repo = PgRepo::connect(url)
+        .await
+        .expect("connect to the test database")
+        .writing_without_claim_for_tests();
+    repo.reset_for_tests().await.expect("reset");
+    closing_is_refused_the_second_time_on(repo).await;
 }

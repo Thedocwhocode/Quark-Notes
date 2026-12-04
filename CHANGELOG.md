@@ -9,6 +9,28 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.9.25] - 2026-12-04
+
+### Em linguagem simples
+
+#### Preparação
+
+- **Primeiro passo para trocar a chave mestra da conta.** Hoje, se alguém copiar a sua chave mestra, trocar a senha não adianta: a senha só tranca de novo a mesma chave. A solução escolhida é a troca completa: chave mestra, identidade e frase de recuperação novas, com as suas notas e compartilhamentos levados para a conta nova. Esta versão traz a primeira parte, no servidor: uma conta antiga pode ser encerrada de vez, a pedido assinado por ela mesma. O servidor desconecta todos os aparelhos dela, apaga o que guardava da conta (notas cifradas, cabeçalhos, convites que esperavam por ela) e passa a recusá-la; quem tinha uma nota compartilhada por essa conta fica com a sua cópia, só para leitura, como depois de qualquer remoção, e o que ela já tinha enviado a outras pessoas continua com elas. A troca em si, no app, chega nas próximas versões.
+- **Atualize o servidor e todos os aparelhos juntos.** O servidor e o app passam a falar a versão 4 do protocolo; um aparelho com versão anterior do app não conecta a um servidor atualizado, e vice-versa, até os dois estarem na mesma versão.
+
+#### Correções
+
+- **Quem é convidado de novo para uma nota volta a recebê-la sempre.** Se você era removido de uma nota compartilhada e convidado de novo logo em seguida, às vezes o seu aparelho ficava com a nota parada: as edições novas não chegavam e aparecia "não permitido" sem motivo. Agora o aparelho volta a seguir a nota assim que o convite chega, e uma recusa antiga do servidor não aparece mais como erro.
+
+### Adicionado
+
+- Achado 8 do modelo de ameaças, parte 1 (encerrar a conta antiga). `crates/qn-sync-proto`: `ClientMsg::CloseAccount { signature }`, assinatura Ed25519 da identidade sobre `account_close_bytes(conta)` (domínio `account-close`); `ErrorCode::AccountClosed`; `ServerMsg::AccountClosed`; `PROTOCOL_VERSION` 4. `crates/qn-crypto/src/sync.rs`: `Identity::sign_account_close`. `crates/qn-sync-server/src/repo.rs`: `Repo::is_closed`, `owned_docs` e `close_account` (devolve `ClosedAccount` com os aparelhos revogados e, por nota apagada, os membros que a seguiam; `None` se a conta já estava encerrada); `register_device`, `create_doc`, `set_member` e `push_envelope` respondem `RepoError::Closed` para uma conta encerrada. `crates/qn-sync-server/src/pg.rs`: migração 5 (`qn_accounts.closed_at`); `close_account` numa só transação, com a cerca do servidor único, revoga os aparelhos e apaga cabeçalhos, as notas da conta (atualizações, membros e a nota), as participações dela em notas de outros e a caixa de entrada, mantendo os envelopes que ela enviou; as notas são travadas (`FOR UPDATE`) antes de apagar, o que espera uma gravação já em curso e segura a seguinte, e uma gravação que encontre a nota já apagada recebe "no such doc" em vez de deixar atualização órfã; a conferência de conta encerrada em `set_member` e `push_envelope` corre sob o mesmo cadeado dos contadores, para não cruzar com o encerramento. `crates/qn-sync-server/src/conn.rs`: confere a assinatura pela identidade guardada da conta (`verify_strict`); segura a vez de cada nota da conta, em ordem, enquanto ela é apagada; avisa com `Revoked` quem seguia cada nota apagada; responde `AccountClosed` e fecha a sessão, e encerra as outras sessões da conta, que recebem `AccountClosed` em vez de "aparelho revogado"; login, convite e envelope para uma conta encerrada recebem `AccountClosed`. `crates/qn-core/src/sync.rs`: texto do erro novo.
+- Testes em `crates/qn-sync-server/tests/server.rs`, na memória e no banco (Postgres 16 e pgrust 0.4 localmente; Postgres 18 e pgrust no CI): `account_closing` (assinatura de outra pessoa recusada sem derrubar a sessão; o outro aparelho é avisado e cai; quem seguia a nota recebe `Revoked`; nem aparelho conhecido nem aparelho novo entram; convite e envelope para a conta encerrada recusados; a nota apagada some; o envelope que a conta enviou antes continua com quem o recebeu), `closing_twice_at_once` (dois aparelhos encerram ao mesmo tempo: um encerra, o outro ouve que já estava encerrada, os dois caem) e `closing_is_refused_the_second_time_*` (no repositório).
+
+### Corrigido
+
+- Teste instável achado na verificação completa (`someone_shared_after_a_key_change_reads_the_whole_note`, em `crates/qn-sync-client/tests/e2e.rs`, falhava sob carga). Depois de um `Revoked`, o poll pedia a nota de novo; o servidor respondia `Forbidden`, e a nota ficava para sempre em `targets` sem ser seguida: o convite seguinte só a tirava da espera, e ela nunca era pedida outra vez. `crates/qn-core/src/sync.rs`: `SyncSession` guarda quando cada pedido de nota saiu (`subscribing`, contado por `unparks`); uma recusa com nota tira a nota de `targets` e de `caught_up`, e a põe em espera só se nenhum convite chegou depois do pedido. A recusa não vira erro na tela quando é antiga ou quando a nota foi removida para nós. Teste determinístico `a_refused_subscription_is_followed_again_after_an_invite`, com a recusa chegando antes e depois do convite (duas sabotagens pegas); a suíte ponta a ponta passou cinco vezes seguidas depois da correção.
+
 ## [v0.9.24] - 2026-12-03
 
 ### Em linguagem simples

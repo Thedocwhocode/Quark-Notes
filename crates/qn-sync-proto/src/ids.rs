@@ -70,6 +70,11 @@ pub fn device_revoke_bytes(account: &AccountId, device: &[u8; 32]) -> Vec<u8> {
     tagged("device-revoke", &[&account.0, device]).to_vec()
 }
 
+/// What the identity key signs to close its account for good.
+pub fn account_close_bytes(account: &AccountId) -> Vec<u8> {
+    tagged("account-close", &[&account.0]).to_vec()
+}
+
 /// What the device key signs to log in: both nonces bind it to this
 /// connection, the server name stops relaying to another server.
 pub fn auth_transcript(
@@ -119,5 +124,10 @@ mod tests {
         assert_ne!(base, auth_transcript("t", &[0; 32], &[1; 32], &a, &[3; 32]));
         assert_ne!(base, auth_transcript("s", &[1; 32], &[0; 32], &a, &[3; 32]));
         assert_ne!(base, device_cert_bytes(&a, &[3; 32]));
+        assert_ne!(account_close_bytes(&a), device_revoke_bytes(&a, &[0; 32]));
+        assert_ne!(
+            account_close_bytes(&a),
+            account_close_bytes(&account_id(&[2; 32], &[1; 32]))
+        );
     }
 }

@@ -5,7 +5,7 @@
 //! pgrust. The server process serialises writes per document itself, so a
 //! repo never has to resolve races between two appends to the same doc.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::future::Future;
 use std::sync::{Arc, Mutex};
 
@@ -19,6 +19,9 @@ pub enum RepoError {
     Db(String),
     #[error("{0}")]
     Conflict(&'static str),
+    /// The account was closed for good (protocol 4).
+    #[error("this account was closed")]
+    Closed,
 }
 
 pub type RepoResult<T> = Result<T, RepoError>;
@@ -61,6 +64,14 @@ pub struct StoredEnvelope {
     pub payload: Vec<u8>,
 }
 
+/// What closing an account took away: its devices, whose live sessions
+/// end, and each document it owned with the members who lose it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ClosedAccount {
+    pub devices: Vec<DeviceId>,
+    pub docs: Vec<(DocId, Vec<AccountId>)>,
+}
+
 /// Outcome of an append: the update's sequence number, and whether the
 /// server already had it (a device resending after a lost Ack).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -71,7 +82,8 @@ pub struct Appended {
 
 pub trait Repo: Send + Sync + 'static {
     /// Records an account (its public identity keys) and one of its devices,
-    /// and when it was last seen. Returns false if the device was revoked.
+    /// and when it was last seen. Returns false if the device was revoked,
+    /// and [`RepoError::Closed`] if the account was closed.
     fn register_device(
         &self,
         account: AccountId,
@@ -81,6 +93,23 @@ pub trait Repo: Send + Sync + 'static {
     ) -> impl Future<Output = RepoResult<bool>> + Send;
 
     fn account_exists(&self, account: AccountId) -> impl Future<Output = RepoResult<bool>> + Send;
+
+    /// Whether the account was closed for good.
+    fn is_closed(&self, account: AccountId) -> impl Future<Output = RepoResult<bool>> + Send;
+
+    /// The documents the account owns.
+    fn owned_docs(&self, account: AccountId)
+    -> impl Future<Output = RepoResult<Vec<DocId>>> + Send;
+
+    /// Closes the account for good, in one step: logins are refused from
+    /// now on, every device is revoked, and what it owned is deleted (its
+    /// documents with their logs and members, its memberships in other
+    /// people's documents, its inbox and its vault headers). Envelopes it
+    /// sent stay with their recipients. `None` if it was already closed.
+    fn close_account(
+        &self,
+        account: AccountId,
+    ) -> impl Future<Output = RepoResult<Option<ClosedAccount>>> + Send;
 
     /// The account's public identity keys (X25519 ‖ Ed25519).
     fn identity(
@@ -115,6 +144,7 @@ pub trait Repo: Send + Sync + 'static {
     -> impl Future<Output = RepoResult<Option<Vec<u8>>>> + Send;
 
     /// Creates the doc for `owner`; no-op if it exists with that owner.
+    /// `Err(Closed)` once the owner's account was closed.
     fn create_doc(
         &self,
         doc: DocId,
@@ -173,6 +203,7 @@ pub trait Repo: Send + Sync + 'static {
     ) -> impl Future<Output = RepoResult<u64>> + Send;
 
     /// Adds or changes a member (`Some(role)`) or removes one (`None`).
+    /// Adding a closed account fails with [`RepoError::Closed`].
     fn set_member(
         &self,
         doc: DocId,
@@ -202,6 +233,7 @@ pub trait Repo: Send + Sync + 'static {
 
     fn envelope_count(&self, to: AccountId) -> impl Future<Output = RepoResult<usize>> + Send;
 
+    /// Fails with [`RepoError::Closed`] if `to` was closed.
     fn push_envelope(
         &self,
         to: AccountId,
@@ -245,6 +277,7 @@ fn now() -> i64 {
 #[derive(Default)]
 struct Mem {
     accounts: HashMap<AccountId, [u8; 64]>,
+    closed: HashSet<AccountId>,
     devices: HashMap<DeviceId, Device>,
     headers: HashMap<Fixed<32>, (AccountId, Vec<u8>, u64)>,
     docs: HashMap<DocId, Doc>,
@@ -348,6 +381,9 @@ impl Repo for MemRepo {
         _cert: [u8; 64],
     ) -> RepoResult<bool> {
         self.with(|m| {
+            if m.closed.contains(&account) {
+                return Err(RepoError::Closed);
+            }
             match m.accounts.get(&account) {
                 Some(existing) if existing != &identity => {
                     return Err(RepoError::Conflict("account id clash"));
@@ -385,6 +421,59 @@ impl Repo for MemRepo {
 
     async fn account_exists(&self, account: AccountId) -> RepoResult<bool> {
         self.with(|m| Ok(m.accounts.contains_key(&account)))
+    }
+
+    async fn is_closed(&self, account: AccountId) -> RepoResult<bool> {
+        self.with(|m| Ok(m.closed.contains(&account)))
+    }
+
+    async fn owned_docs(&self, account: AccountId) -> RepoResult<Vec<DocId>> {
+        self.with(|m| {
+            let mut out: Vec<DocId> = m
+                .docs
+                .iter()
+                .filter(|(_, d)| d.owner == account)
+                .map(|(id, _)| *id)
+                .collect();
+            out.sort_by_key(|d| d.0);
+            Ok(out)
+        })
+    }
+
+    async fn close_account(&self, account: AccountId) -> RepoResult<Option<ClosedAccount>> {
+        self.with(|m| {
+            if !m.closed.insert(account) {
+                return Ok(None);
+            }
+            let mut out = ClosedAccount::default();
+            for (id, d) in m.devices.iter_mut() {
+                if d.account == account {
+                    d.revoked = true;
+                    out.devices.push(*id);
+                }
+            }
+            out.devices.sort_by_key(|d| d.0);
+            m.headers.retain(|_, (owner, _, _)| owner != &account);
+            let owned: Vec<DocId> = m
+                .docs
+                .iter()
+                .filter(|(_, d)| d.owner == account)
+                .map(|(id, _)| *id)
+                .collect();
+            for id in owned {
+                if let Some(d) = m.docs.remove(&id) {
+                    let mut members: Vec<AccountId> = d.members.into_keys().collect();
+                    members.sort_by_key(|a| a.0);
+                    out.docs.push((id, members));
+                }
+            }
+            out.docs.sort_by_key(|(id, _)| id.0);
+            for d in m.docs.values_mut() {
+                d.members.remove(&account);
+            }
+            m.envelopes.retain(|_, (to, _, _)| to != &account);
+            Ok(Some(out))
+        })
     }
 
     async fn identity(&self, account: AccountId) -> RepoResult<Option<[u8; 64]>> {
@@ -456,6 +545,7 @@ impl Repo for MemRepo {
 
     async fn create_doc(&self, doc: DocId, owner: AccountId) -> RepoResult<()> {
         self.with(|m| match m.docs.get(&doc) {
+            _ if m.closed.contains(&owner) => Err(RepoError::Closed),
             Some(d) if d.owner != owner => Err(RepoError::Conflict("doc has another owner")),
             Some(_) => Ok(()),
             None => {
@@ -601,6 +691,9 @@ impl Repo for MemRepo {
         role: Option<Role>,
     ) -> RepoResult<()> {
         self.with(|m| {
+            if role.is_some() && m.closed.contains(&member) {
+                return Err(RepoError::Closed);
+            }
             let d = m
                 .docs
                 .get_mut(&doc)
@@ -666,6 +759,9 @@ impl Repo for MemRepo {
         payload: Vec<u8>,
     ) -> RepoResult<u64> {
         self.with(|m| {
+            if m.closed.contains(&to) {
+                return Err(RepoError::Closed);
+            }
             m.next_envelope += 1;
             let id = m.next_envelope;
             m.envelopes.insert(id, (to, from, payload));
