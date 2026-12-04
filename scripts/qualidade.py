@@ -408,17 +408,41 @@ def is_comment(line: str) -> bool:
     return s.startswith(("//", "/*", "*/", "* ")) or s == "*"
 
 
-def _strip_line(line: str, rust: bool, depth: int) -> tuple[str, int]:
-    """O código de uma linha e quantos `/*` seguem abertos no fim dela.
+# Onde uma linha parou: quantos `/* */` seguem abertos, e o que fecha o
+# texto entre aspas que segue aberto (None se nenhum) e se esse texto é cru
+# (o `r"..."` / `r#"..."#` do Rust, em que `\` não escapa nada).
+Scan = tuple[int, str | None, bool]
+START: Scan = (0, None, False)
+# O começo de um texto cru do Rust: `r"`, `r#"`, `br##"`...
+RUST_RAW = re.compile(r'b?r(#*)"')
 
-    `depth` diz quantos blocos `/* */` já vinham abertos das linhas de cima.
-    Aspas são respeitadas: `"//"` dentro de um texto não é comentário. No
-    TypeScript `'...'` e `` `...` `` também são texto; no Rust o apóstrofo
-    abre um caractere (`'"'`, `'\\n'`) ou é um tempo de vida (`'a`), e um
-    `/*` dentro de outro bloco aninha, como o compilador faz."""
+
+def _strip_line(line: str, rust: bool, scan: Scan) -> tuple[str, Scan]:
+    """O código de uma linha, sem os comentários, e onde ela parou.
+
+    `scan` diz onde a linha de cima parou: dentro de quantos blocos
+    `/* */` e dentro de que texto. Texto conta como código (as palavras
+    dele ficam) e `//` ou `/*` dentro dele não abrem comentário. No
+    TypeScript `'...'` e `"..."` acabam na linha e `` `...` `` pode seguir
+    nas de baixo; no Rust `"..."` e o texto cru seguem até fechar, o
+    apóstrofo abre um caractere (`'"'`, `'\\n'`) ou é um tempo de vida
+    (`'a`), e um `/*` dentro de outro bloco aninha, como o compilador faz."""
+    depth, close, raw = scan
     out: list[str] = []
     i, n = 0, len(line)
     while i < n:
+        if close is not None:
+            if not raw and line[i] == "\\":
+                out.append(line[i : i + 2])
+                i += 2
+            elif line.startswith(close, i):
+                out.append(close)
+                i += len(close)
+                close, raw = None, False
+            else:
+                out.append(line[i])
+                i += 1
+            continue
         if depth:
             if line.startswith("*/", i):
                 depth -= 1
@@ -438,6 +462,13 @@ def _strip_line(line: str, rust: bool, depth: int) -> tuple[str, int]:
             depth = 1
             i += 2
             continue
+        if rust and c in "br" and not (i and (line[i - 1].isalnum() or line[i - 1] == "_")):
+            m = RUST_RAW.match(line, i)
+            if m:
+                out.append(m.group())
+                i = m.end()
+                close, raw = '"' + m.group(1), True
+                continue
         if c == "'" and rust:
             # Um caractere: 'x' ou com escape; senão é um tempo de vida.
             if line.startswith("\\", i + 1):
@@ -454,21 +485,21 @@ def _strip_line(line: str, rust: bool, depth: int) -> tuple[str, int]:
             i += 1
             continue
         if c == '"' or (not rust and c in "'`"):
-            j = i + 1
-            while j < n and line[j] != c:
-                j += 2 if line[j] == "\\" else 1
-            out.append(line[i : j + 1])
-            i = j + 1
+            out.append(c)
+            i += 1
+            close = c
             continue
         out.append(c)
         i += 1
-    return "".join(out), depth
+    if close is not None and not rust and close != "`":
+        close = None  # no TypeScript só o `` ` `` passa da linha
+    return "".join(out), (depth, close, raw)
 
 
 def strip_comment(line: str, rust: bool = True) -> str:
     """A linha sem o comentário que ela traz: o resto depois de `//` e cada
     trecho `/* ... */` (um `/*` que não fecha na linha corta o resto)."""
-    return _strip_line(line, rust, 0)[0]
+    return _strip_line(line, rust, START)[0]
 
 
 def code_lines(text: str, rust: bool = True) -> list[str]:
@@ -476,16 +507,18 @@ def code_lines(text: str, rust: bool = True) -> list[str]:
 
     Tira `//`, `/* */` e o bloco que atravessa linhas: o que fica entre um
     `/*` e o `*/` de linhas abaixo some, e o código depois do `*/` volta a
-    contar. Uma linha solta que é o miolo de um bloco (`* texto`, `*/`)
-    também sai, para trechos recortados de um arquivo."""
+    contar. Um texto entre aspas que atravessa linhas também é seguido, para
+    um `/*` dentro dele não esconder o código de baixo. Uma linha solta que
+    é o miolo de um bloco (`* texto`, `*/`) também sai, para trechos
+    recortados de um arquivo."""
     out: list[str] = []
-    depth = 0
+    scan = START
     for line in text.splitlines():
         s = line.strip()
-        if not depth and (s.startswith(("* ", "*/")) or s == "*"):
+        if scan == START and (s.startswith(("* ", "*/")) or s == "*"):
             out.append("")
             continue
-        code, depth = _strip_line(line, rust, depth)
+        code, scan = _strip_line(line, rust, scan)
         out.append(code)
     return out
 

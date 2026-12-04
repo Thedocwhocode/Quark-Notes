@@ -253,6 +253,19 @@ class MortasRust(unittest.TestCase):
         self.assertEqual(dead, [("crates/x/src/a.rs", 2, "sozinha")])
         self.assertIn("outra", Q.code_words(other))
 
+    def test_comment_marks_in_a_text_of_several_lines_are_text(self):
+        # Um `/*` dentro de um texto que atravessa linhas não abre comentário.
+        ts = "const m = `\n/* dentro do texto\n`;\napi.usada();\n"
+        self.assertIn("usada", Q.code_words(ts, rust=False))
+        rs = 'let m = "\n/* dentro do texto\n";\ndepois();\n'
+        self.assertIn("depois", Q.code_words(rs))
+        raw = 'let m = r#"\n/* "cru" \\\n"#;\ndepois();\n'
+        self.assertIn("depois", Q.code_words(raw))
+        # No TypeScript aspas simples e duplas acabam na linha.
+        self.assertIn("depois", Q.code_words("const a = 'aberta\ndepois();\n", rust=False))
+        # Uma palavra terminada em r antes de aspas não é texto cru.
+        self.assertIn("depois", Q.code_words('let s = for"x"; depois();'))
+
     def test_rust_block_comments_nest(self):
         # No Rust `/* /* */ */` é um bloco só; no TypeScript o primeiro `*/` fecha.
         self.assertEqual(Q.code_words("/* a /* b */ sozinha() */ depois();"), ["depois"])
@@ -299,6 +312,10 @@ class MortasApi(unittest.TestCase):
     def test_a_key_cited_only_in_a_block_of_lines_is_dead(self):
         app = {"apps/desktop/src/A.tsx": "api.porDentro(); /*\napi.interna()\n*/\n"}
         self.assertEqual(Q.dead_api_keys(API, app), [(5, "morta"), (7, "interna")])
+
+    def test_a_key_used_after_a_text_of_several_lines_is_alive(self):
+        app = {"apps/desktop/src/A.tsx": "api.porDentro(); api.interna();\nconst m = `\n/* texto\n`;\napi.morta();\n"}
+        self.assertEqual(Q.dead_api_keys(API, app), [])
 
 LIB = """\
 fn run() {
