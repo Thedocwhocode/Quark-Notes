@@ -205,6 +205,19 @@ impl SyncHandle {
         .await
     }
 
+    /// Accepts the notice that someone on our notes changed their keys
+    /// ([`Workspace::incoming_handovers`]): their old identity comes off
+    /// those notes under a new key, and they are shared again with the new
+    /// one, with the same role, once the removal is through. Needs a live
+    /// connection, with the list of people read.
+    pub async fn accept_handover(&self, id: u64) -> Result<(), ClientError> {
+        self.act(move |w, s| {
+            w.accept_handover(s, id)?;
+            w.sync_poll(s)
+        })
+        .await
+    }
+
     /// Makes a member a reader or an editor.
     pub async fn set_role(&self, note: &str, code: &str, role: Role) -> Result<(), ClientError> {
         let (note, code) = (note.to_owned(), code.to_owned());

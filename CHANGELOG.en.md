@@ -11,6 +11,14 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.9.29: fifth step toward changing the master key, notes others shared with you follow you too
+
+- **Fifth step toward changing the master key: notes other people shared with you follow you too.** A vault holding notes shared by others can now change its keys. After the change, the app sends each owner of those notes a notice signed by your old identity and your new one, the same "change-of-address card" as the previous version, now the other way round. You keep reading your copy meanwhile.
+- **The owner decides.** The notice reaches the owner as a separate request, not as an invite. When they accept, their app takes your old identity off the note (the note gets a new key, so whoever stole the old key reads nothing written from then on) and shares it again with your new identity, with the same role. You get that invite as a move from the owner you already know, accept it, and edits flow both ways again. The new contact keeps the name the owner gave you, but starts unverified.
+- **The same care against a stolen key.** Two notices that move the same person to different identities are held until the owner turns down the wrong one; a notice whose signature does not hold, sent from an account other than the new identity's, or from someone on none of the owner's notes is dropped without changing anything.
+- **The change waits for the notices.** While one of your notices has not reached the server yet, or the owner has not finished sharing a note again after accepting someone's notice, a new change of keys waits. A notice the server never takes (the owner's account may be closed) is given up after five connections.
+- **No screen yet.** Neither the change nor the answer to a notice has a screen in the app yet; they come in part 3. Whoever gets the notice needs Quark Notes v0.9.29 or newer: an older app turns the notice down without changing anything, and the person who changed keys misses new edits on that note until the owner updates.
+
 ### v0.9.28: fourth step toward changing the master key, notes you share follow you to the new identity
 
 - **Fourth step toward changing the master key: notes you share follow you to the new identity.** A vault that shares your notes with other people can now change its keys too. After the change, the app invites again, from the new account, everyone who was on your notes, with the same role (reader or editor) and the note's new key. Whoever was on your list stays on it, on your other devices too.
