@@ -16,6 +16,7 @@ interface Quick {
   run: (v: EditorView) => void;
 }
 
+/** The bar's quick formatting buttons, in the given language, with "sep" between groups. */
 const quick = (t: I18n["t"]): (Quick | "sep")[] => [
   { label: t("functionbar:heading"), icon: { glyph: "H1" }, run: (v) => toggleLinePrefix(v, "# ") },
   { label: t("functionbar:subheading"), icon: { glyph: "H2" }, run: (v) => toggleLinePrefix(v, "## ") },
@@ -47,10 +48,13 @@ export interface FunctionBarProps {
   readOnly?: boolean;
 }
 
+/** Lower case with the accents taken off, for the function search. */
 function normalize(s: string) {
   return s.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
 }
 
+/** The editor's top bar: quick formatting, the "Funções" panel with every engine
+ * function by category and search, and the view mode. Locked in preview or read-only. */
 export function FunctionBar({ catalog, getView, mode, onMode, trailing, readOnly = false }: FunctionBarProps) {
   const { t } = useT();
   const basicSection = basicSectionLabel(t);

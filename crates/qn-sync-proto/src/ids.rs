@@ -20,6 +20,8 @@ pub type UpdateId = Fixed<16>;
 /// never do because their salt is a hash.
 pub const MANIFEST_SALT: Salt = Fixed([0; 16]);
 
+/// SHA-256 of `qn/v1/` and `domain`, then each field with its length before it, so
+/// no two lists of fields hash alike.
 fn tagged(domain: &str, fields: &[&[u8]]) -> [u8; 32] {
     let mut h = Sha256::new();
     h.update(b"qn/v1/");
@@ -31,6 +33,7 @@ fn tagged(domain: &str, fields: &[&[u8]]) -> [u8; 32] {
     h.finalize().into()
 }
 
+/// The first 16 bytes of a hash.
 fn first16(d: [u8; 32]) -> Fixed<16> {
     let mut out = [0u8; 16];
     out.copy_from_slice(&d[..16]);

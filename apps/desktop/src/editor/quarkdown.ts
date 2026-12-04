@@ -35,6 +35,8 @@ const mathMatcher = new MatchDecorator({
   decoration: () => mathMark,
 });
 
+/** A view plugin that keeps the marks of one regex matcher up to date as the text
+ * and the viewport change. */
 function matcherPlugin(m: MatchDecorator) {
   return ViewPlugin.fromClass(
     class {
@@ -77,6 +79,9 @@ const hidden = Decoration.replace({});
 const bullet = Decoration.replace({ widget: new BulletWidget() });
 const HIDE_MARKS = new Set(["EmphasisMark", "CodeMark", "StrikethroughMark"]);
 
+/** The live preview's decorations for the visible `ranges`: heading, quote and code
+ * lines get their classes, and Markdown marks are hidden (bullets drawn as dots) except
+ * on lines with the cursor or a selection. */
 export function livePreviewDecorations(state: EditorState, ranges: readonly { from: number; to: number }[]): DecorationSet {
   const active = activeLines(state);
   const found: { from: number; to: number; deco: Decoration }[] = [];
@@ -203,6 +208,8 @@ export const editorTheme = EditorView.theme({
   ".cm-completionInfo": { fontFamily: "var(--qn-sans)", padding: "8px 12px", maxWidth: "280px" },
 });
 
+/** The editor's Quarkdown language: Markdown without indented code blocks, function
+ * calls, named arguments and math highlighted, the live preview and line wrapping. */
 export function quarkdown(): Extension {
   return [
     // The engine has no indented code blocks: indentation is how a call's

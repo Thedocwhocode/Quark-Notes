@@ -39,6 +39,7 @@ fn is_suffix(word: &str, roman: bool) -> bool {
 }
 
 impl Name {
+    /// A person's name from the given and family names, trimmed.
     pub fn new(given: &str, family: &str) -> Name {
         Name {
             family: family.trim().into(),
@@ -47,6 +48,7 @@ impl Name {
         }
     }
 
+    /// A name kept whole, as an organization's is, trimmed.
     pub fn literal(name: &str) -> Name {
         Name {
             literal: name.trim().into(),
@@ -83,6 +85,7 @@ impl Name {
         out
     }
 
+    /// Whether the name has no part at all.
     pub fn is_empty(&self) -> bool {
         self.family.is_empty()
             && self.given.is_empty()

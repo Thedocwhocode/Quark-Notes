@@ -12,6 +12,9 @@ import { errorText } from "../lib/api";
 import type { CarryLeft } from "../lib/types";
 import { PasswordField } from "./PasswordFields";
 
+/** Brings this device back after another device changed the vault's master key: the new
+ * 24 words and this device's password join the new account, and `onDone` hears what is left
+ * to carry over. */
 export function RelinkDialog({ open, onClose, onDone }: { open: boolean; onClose: () => void; onDone: (left: CarryLeft | null) => void }) {
   const api = useApi();
   const { t } = useT();

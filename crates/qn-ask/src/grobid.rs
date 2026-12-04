@@ -53,6 +53,8 @@ pub struct Grobid {
 }
 
 impl Grobid {
+    /// A client for this GROBID server: plain HTTP and no proxy only for one on this
+    /// computer, no redirects, and BibTeX asked for.
     pub fn new(server: &GrobidServer) -> Self {
         let mut config = ureq::Agent::config_builder()
             // Only this computer may be reached over plain http (the

@@ -133,6 +133,8 @@ export interface CoverThumbProps {
   label?: string;
 }
 
+/** A cover drawn by the engine at `width`: the page laid out at its own size and scaled
+ * down in a shadow root, sanitized and with every outside address dropped. */
 export function CoverThumb({ cover, width, label }: CoverThumbProps) {
   const host = useRef<HTMLDivElement>(null);
   const page = useRef<HTMLDivElement | null>(null);

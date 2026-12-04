@@ -10,6 +10,8 @@ import { errorText } from "../lib/api";
 import { useT } from "../i18n";
 import type { GrobidView } from "../lib/types";
 
+/** Sets or forgets this device's GROBID server; Rust checks the address and keeps it
+ * in the vault on this device only. */
 export function GrobidPanel({
   server,
   onChanged,

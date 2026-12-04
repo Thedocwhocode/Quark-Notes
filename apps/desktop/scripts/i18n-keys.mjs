@@ -8,6 +8,8 @@
 
 const SEGMENT = /^[A-Za-z0-9_-]$/;
 
+/** Whether `key` fits a template's literal parts, each `${...}` between them standing
+ * for one or more key segment characters. */
 function fits(quasis, key) {
   const [head, ...rest] = quasis;
   if (!key.startsWith(head)) return false;

@@ -12,6 +12,7 @@ import { DownloadProgress, ModelFrame } from "./modelRows";
 /** The spoken languages, in the order the picker shows them. */
 const LANGUAGES: VoiceLanguage[] = ["pt", "en", "es", "zh", "auto"];
 
+/** One Whisper model in the list, with its buttons to download, use or delete it. */
 function ModelRow({
   model,
   status,
@@ -74,6 +75,7 @@ function ModelRow({
   );
 }
 
+/** "Voz": chooses, downloads and removes the Whisper model and sets the spoken language. */
 export function VoiceDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const api = useApi();
   const { t, locale } = useT();

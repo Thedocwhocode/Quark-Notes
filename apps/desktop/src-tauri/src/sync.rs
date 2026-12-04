@@ -62,6 +62,7 @@ pub struct MemberDto {
     pub name: String,
 }
 
+/// The role the window names, "editor" or "reader"; anything else is refused.
 fn parse_role(role: &str) -> CmdResult<Role> {
     match role {
         "editor" => Ok(Role::Editor),
@@ -105,6 +106,8 @@ impl Default for SyncState {
     }
 }
 
+/// What the sync screen shows, from the vault's settings and the client's status. The
+/// account counts as closed as soon as the client's error says so.
 fn build_info(base: &BaseInfo, status: &Status) -> SyncInfo {
     let enabled = base.server.is_some();
     // The vault records the closed account once the server says so; the
@@ -152,6 +155,7 @@ pub(crate) async fn linked_header_blob(server: &str, phrase: &str) -> CmdResult<
         .ok_or_else(|| Msg::new("link_phrase_unknown"))
 }
 
+/// A sync client error as the message the window shows.
 pub fn client_error(e: ClientError) -> Msg {
     match e {
         ClientError::Core(e) => user_error(e),
@@ -164,11 +168,14 @@ pub fn client_error(e: ClientError) -> Msg {
     }
 }
 
+/// The message for sharing while sync is off: it needs the server.
 fn not_syncing() -> Msg {
     Msg::new("sync_needed_to_share")
 }
 
 impl ClientHost {
+    /// Whether this host still belongs to the running client. A replaced or stopped client
+    /// must not touch the vault, and its events are ignored.
     fn current(&self) -> bool {
         self.backend.sync_state().generation == self.generation
     }
@@ -229,6 +236,7 @@ impl Host for ClientHost {
 }
 
 impl Backend {
+    /// The sync state, behind its lock; a panic elsewhere never poisons it for good.
     pub(crate) fn sync_state(&self) -> std::sync::MutexGuard<'_, SyncState> {
         self.sync
             .lock()
@@ -249,10 +257,12 @@ impl Backend {
         }
     }
 
+    /// A handle to the running client, if sync is on.
     fn handle(&self) -> Option<SyncHandle> {
         self.sync_state().client.as_ref().map(SyncClient::handle)
     }
 
+    /// [`Backend::handle`] for the rest of the crate.
     pub(crate) fn sync_handle(&self) -> Option<SyncHandle> {
         self.handle()
     }
@@ -264,6 +274,8 @@ impl Backend {
         }
     }
 
+    /// What the sync screen shows. Also keeps it for later events, without forgetting a
+    /// closed account that the client recorded after the vault was read.
     pub fn sync_info(&self) -> CmdResult<SyncInfo> {
         let mut base = self.with(|ws| {
             Ok(BaseInfo {
@@ -304,6 +316,8 @@ impl Backend {
         self.start_client(server);
     }
 
+    /// Starts a client for `server` in place of any running one. Without a Tokio runtime
+    /// it stops sync instead, so the screen says it is stopped.
     fn start_client(self: &Arc<Self>, server: String) {
         let Ok(rt) = tokio::runtime::Handle::try_current() else {
             // No runtime to run on: the screen says sync is stopped.
@@ -323,6 +337,8 @@ impl Backend {
         drop(old);
     }
 
+    /// Stops the client, if any. The generation moves on first, so the old client's last
+    /// events change nothing.
     pub(crate) fn stop_client(&self) {
         let mut st = self.sync_state();
         st.generation += 1;
@@ -332,6 +348,8 @@ impl Backend {
         drop(old);
     }
 
+    /// Turns sync on with `server`. The old client stops before the vault points elsewhere;
+    /// if the vault refuses, the old setup starts again.
     pub fn sync_enable(self: &Arc<Self>, server: &str) -> CmdResult<SyncInfo> {
         let server = check_server_url(server).map_err(user_error)?;
         // The old client stops before the vault points elsewhere, so it can
@@ -346,6 +364,7 @@ impl Backend {
         self.sync_info()
     }
 
+    /// Stops the client and switches sync off on this device; the window hears the new status.
     pub fn sync_disable(&self) -> CmdResult<SyncInfo> {
         self.stop_client();
         self.with(qn_core::Workspace::disable_sync)?;
@@ -354,6 +373,8 @@ impl Backend {
         Ok(info)
     }
 
+    /// Shares note `id` with share code `code` as `role`, then returns the note's people.
+    /// Needs sync.
     pub async fn share_note(&self, id: &str, code: &str, role: &str) -> CmdResult<Vec<MemberDto>> {
         let role = parse_role(role)?;
         let h = self.handle().ok_or_else(not_syncing)?;
@@ -363,6 +384,7 @@ impl Backend {
         self.members(id)
     }
 
+    /// Changes the role of `code` on note `id`, then returns the note's people. Needs sync.
     pub async fn set_member_role(
         &self,
         id: &str,
@@ -382,6 +404,7 @@ impl Backend {
         h.list_devices().await.map_err(client_error)
     }
 
+    /// Revokes another device of this account, by the hex id from the list. Needs sync.
     pub async fn revoke_device(&self, device: &str) -> CmdResult<()> {
         let h = self.handle().ok_or_else(not_syncing)?;
         h.revoke_device(device).await.map_err(client_error)
@@ -393,10 +416,12 @@ impl Backend {
         h.compact(id).await.map_err(client_error)
     }
 
+    /// The saved contacts, each with the fingerprint of its share code.
     pub fn contacts(&self) -> CmdResult<Vec<Contact>> {
         self.with(|ws| ws.contacts())
     }
 
+    /// Names a person (an empty name clears it) and returns the contacts.
     pub fn name_contact(&self, code: &str, name: &str) -> CmdResult<Vec<Contact>> {
         self.with(|ws| {
             ws.name_contact(code, name)?;
@@ -404,6 +429,7 @@ impl Backend {
         })
     }
 
+    /// Marks a person as verified or not, and returns the contacts.
     pub fn verify_contact(&self, code: &str, verified: bool) -> CmdResult<Vec<Contact>> {
         self.with(|ws| {
             ws.verify_contact(code, verified)?;
@@ -411,16 +437,20 @@ impl Backend {
         })
     }
 
+    /// Whether this device may change note `id`.
     pub fn note_writable(&self, id: &str) -> CmdResult<bool> {
         self.with(|ws| ws.is_writable(id))
     }
 
+    /// Removes `code` from note `id`, which gets a new key, then returns the note's people.
+    /// Needs sync.
     pub async fn unshare_note(&self, id: &str, code: &str) -> CmdResult<Vec<MemberDto>> {
         let h = self.handle().ok_or_else(not_syncing)?;
         h.unshare(id, code).await.map_err(client_error)?;
         self.members(id)
     }
 
+    /// The people on note `id`, with role, name and fingerprint.
     pub fn members(&self, id: &str) -> CmdResult<Vec<MemberDto>> {
         self.with(|ws| {
             Ok(ws
@@ -436,6 +466,7 @@ impl Backend {
         })
     }
 
+    /// Shares waiting for an answer, as the window lists them.
     pub fn incoming_shares(&self) -> CmdResult<Vec<IncomingShareDto>> {
         self.with(|ws| {
             Ok(ws
@@ -456,12 +487,14 @@ impl Backend {
         })
     }
 
+    /// Adds a shared note to this vault, tells sync, and returns the note's id.
     pub fn accept_share(&self, id: u64) -> CmdResult<String> {
         let note = self.with(|ws| ws.accept_share(id))?;
         self.poke();
         Ok(note)
     }
 
+    /// Turns a share down and tells sync.
     pub fn decline_share(&self, id: u64) -> CmdResult<()> {
         self.with(|ws| ws.decline_share(id))?;
         self.poke();

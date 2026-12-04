@@ -129,6 +129,8 @@ const packages = import.meta.glob("./pkg/qn_canvas.js");
 
 let loading: Promise<CanvasModule> | null = null;
 
+/** Loads the canvas WebAssembly module once and shares it; a failed load is forgotten,
+ * so the next call tries again. */
 export function loadCanvasModule(): Promise<CanvasModule> {
   loading ??= (async () => {
     const load = packages["./pkg/qn_canvas.js"];

@@ -11,6 +11,8 @@ export interface TabsProps {
   style?: CSSProperties;
 }
 
+/** Material tabs controlled by `value`: a click asks the parent through `onChange` and
+ * the tab moves only when the parent passes the new value. */
 export function Tabs({ value, onChange, tabs, ...rest }: TabsProps) {
   // The newest `value`, read after md has put the old tab back.
   const current = useRef(value);

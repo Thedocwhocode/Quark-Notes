@@ -131,6 +131,8 @@ export interface IconButtonProps {
   id?: string;
 }
 
+/** A Material icon button named by `label`. A toggle is controlled from React, so the
+ * element never flips `selected` on its own. */
 export function IconButton({
   label,
   icon,

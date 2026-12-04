@@ -159,6 +159,8 @@ pub fn draw(
     })
 }
 
+/// Asks the model for the diagram's source and gives the reply, cut or whole; the
+/// check that follows decides whether it is enough.
 fn ask(llm: &dyn Llm, user: &str, keep_going: &dyn Fn() -> bool) -> Result<String> {
     let (outcome, reply, full) =
         crate::llm::capped_reply(llm, REPLY_TOKENS, SYSTEM, user, REPLY_BYTES, keep_going);

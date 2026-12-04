@@ -19,6 +19,8 @@ export interface ChipProps {
   "aria-label"?: string;
 }
 
+/** A filter chip when `selected` is given, an assist chip with `onClick`, otherwise a
+ * static label. */
 export function Chip({ label, onClick, selected, icon, tone, outlined, disabled, title, style, ...rest }: ChipProps) {
   const toneClass = tone ? `qn-tone-${tone}` : "";
   if (selected !== undefined) {

@@ -11,6 +11,7 @@ export interface NameDialogProps {
   onSubmit: (name: string) => void;
 }
 
+/** A small dialog that asks for a name (a folder's, say), starting from `initial`. */
 export function NameDialog({ open, title, initial = "", confirm, onClose, onSubmit }: NameDialogProps) {
   const { t } = useT();
   const [name, setName] = useState(initial);
@@ -50,6 +51,7 @@ export interface ConfirmDialogProps {
   onConfirm: () => void;
 }
 
+/** A small dialog that asks the person to confirm an action before it happens. */
 export function ConfirmDialog({ open, title, body, confirm, onClose, onConfirm }: ConfirmDialogProps) {
   const { t } = useT();
   return (

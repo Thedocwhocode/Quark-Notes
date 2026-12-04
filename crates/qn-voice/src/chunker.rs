@@ -21,6 +21,7 @@ pub fn audible(pcm: &[f32]) -> bool {
     pcm.chunks(FRAME).any(|f| rms(f) >= QUIET)
 }
 
+/// How many samples at 16 kHz make `n` milliseconds.
 const fn ms(n: u64) -> usize {
     (n * RATE as u64 / 1000) as usize
 }
@@ -97,6 +98,8 @@ impl Chunker {
             .map_or(end, |at| at + FRAME)
     }
 
+    /// Takes the first `n` samples as a piece; `None` (and the samples zeroed) when the
+    /// piece holds nothing loud enough to be speech.
     fn take(&mut self, n: usize) -> Option<Pcm> {
         let rest = self.buf.split_off(n);
         let piece = std::mem::replace(&mut self.buf, rest);

@@ -25,6 +25,7 @@ pub struct Rate {
 }
 
 impl Rate {
+    /// At most `max` events a minute.
     pub const fn per_minute(max: u32) -> Self {
         Self {
             max,
@@ -32,6 +33,7 @@ impl Rate {
         }
     }
 
+    /// At most `max` events in each window of `minutes` minutes.
     pub const fn per_minutes(max: u32, minutes: u64) -> Self {
         Self {
             max,
@@ -99,6 +101,7 @@ pub(crate) struct Limiter {
 }
 
 impl Limiter {
+    /// A limiter with these limits and no events counted yet.
     pub(crate) fn new(limits: Limits) -> Self {
         Self {
             limits,
@@ -106,6 +109,7 @@ impl Limiter {
         }
     }
 
+    /// The limit for one scope.
     fn rate(&self, scope: Scope) -> Rate {
         match scope {
             Scope::Connection => self.limits.connections,
@@ -136,6 +140,8 @@ impl Limiter {
             .is_some_and(|w| now.duration_since(w.start) < rate.window && w.count >= rate.max)
     }
 
+    /// [`Limiter::hit`] at the instant `now`. Once many addresses are counted, ended
+    /// windows are swept out, at most once every `SWEEP_EVERY`.
     fn hit_at(&self, scope: Scope, ip: IpAddr, now: Instant) -> bool {
         let rate = self.rate(scope);
         let mut guard = self

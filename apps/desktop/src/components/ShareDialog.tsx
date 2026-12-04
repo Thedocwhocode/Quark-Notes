@@ -7,6 +7,8 @@ import { errorText } from "../lib/api";
 import type { Member, NoteSummary, Role } from "../lib/types";
 import { useT } from "../i18n";
 
+/** Shares `note` with people by share code, lists who has it and their role, and folds
+ * the server's history of it. Changing anything needs sync online. */
 export function ShareDialog({
   note,
   online,

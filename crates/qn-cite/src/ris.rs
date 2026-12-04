@@ -4,6 +4,7 @@
 use crate::{CiteError, Date, Kind, Name, Reference, Result, normalize_doi};
 use std::fmt::Write as _;
 
+/// The kind of reference an RIS `TY` stands for; an unknown one is a document.
 fn kind_of(ty: &str) -> Kind {
     match ty {
         "JOUR" | "JFULL" | "EJOUR" => Kind::Article,
@@ -47,6 +48,8 @@ const OTHER_TYPES: &[(&str, &str)] = &[
     ("STAND", "standard"),
 ];
 
+/// The RIS `TY` a kind of reference is written as, by its CSL type first and then by
+/// its base kind.
 fn ty_of(kind: &Kind) -> &'static str {
     match kind.csl() {
         "article-magazine" => return "MGZN",
@@ -201,6 +204,8 @@ pub fn from_ris(text: &str) -> Result<Vec<Reference>> {
     Ok(refs)
 }
 
+/// The tags of one RIS record as a Reference: the first tag in priority order
+/// wins, and repeated tags (authors, keywords, notes) are all kept.
 fn fields_to_reference(fields: &[(String, String)]) -> Reference {
     let all = |tags: &[&str]| -> Vec<String> {
         fields

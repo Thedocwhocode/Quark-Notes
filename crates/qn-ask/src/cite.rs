@@ -60,6 +60,8 @@ pub fn marks(text: &str) -> Vec<Mark> {
     out
 }
 
+/// The numbers inside one pair of brackets: plain numbers from 1 and short ranges
+/// (up to 11 numbers), split by commas or semicolons; `None` for anything else.
 fn parse_inner(inner: &str) -> Option<Vec<usize>> {
     if inner.trim().is_empty() || inner.len() > 40 {
         return None;

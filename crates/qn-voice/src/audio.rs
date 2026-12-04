@@ -20,6 +20,7 @@ pub const RATE: u32 = 16_000;
 pub struct Pcm(Vec<f32>);
 
 impl Pcm {
+    /// Wraps samples that are already 16 kHz mono.
     pub fn new(samples: Vec<f32>) -> Self {
         Self(samples)
     }
@@ -99,6 +100,8 @@ pub struct Resampler {
 }
 
 impl Resampler {
+    /// A resampler from `from` Hz to 16 kHz; one that passes samples through untouched
+    /// when the rate is already 16 kHz or unknown (0).
     pub fn new(from: u32) -> Self {
         let passthrough = from == RATE || from == 0;
         let step = if passthrough {
@@ -160,6 +163,8 @@ impl Resampler {
         out
     }
 
+    /// The output sample at input position `t`: a windowed-sinc sum over the input
+    /// around it that it still holds, up to sample `last`, scaled by its weights.
     fn sample_at(&self, t: f64, last: i64) -> f32 {
         let centre = t.floor() as i64;
         let mut acc = 0.0f64;
@@ -198,6 +203,7 @@ impl Drop for Resampler {
     }
 }
 
+/// The normalized sinc, sin(πx)/(πx), with 1 at 0.
 fn sinc(x: f64) -> f64 {
     if x.abs() < 1e-9 {
         1.0

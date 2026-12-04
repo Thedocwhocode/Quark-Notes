@@ -64,10 +64,13 @@ impl std::fmt::Debug for CloudLlm {
 }
 
 impl CloudLlm {
+    /// A client for Anthropic's API with this key, over HTTPS only.
     pub fn new(key: Zeroizing<String>) -> Self {
         Self::at(key, ENDPOINT, true)
     }
 
+    /// A client for the API at `endpoint`; tests pass a local one with `https_only` off,
+    /// which also bypasses any proxy.
     fn at(key: Zeroizing<String>, endpoint: &str, https_only: bool) -> Self {
         let mut config = ureq::Agent::config_builder()
             .https_only(https_only)
@@ -88,6 +91,8 @@ impl CloudLlm {
         }
     }
 
+    /// Sends one streamed request and hands each piece of text to `sink`. A failed
+    /// connection or a status other than 200 is a cloud error the person can read.
     fn stream(
         &self,
         max_tokens: u64,

@@ -12,6 +12,9 @@ use std::net::SocketAddr;
 
 use qn_sync_server::{MemRepo, Options, PgRepo, app_with};
 
+/// Starts the sync server: listens on `QN_BIND`, keeps data in Postgres when
+/// `QN_DATABASE_URL` is set (and stops if it loses its claim on it) or in memory
+/// otherwise, and shuts down on Ctrl-C.
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt()

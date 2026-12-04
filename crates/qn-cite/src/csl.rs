@@ -93,6 +93,8 @@ const NAME_KEYS: &[&str] = &[
     "literal",
 ];
 
+/// The people under `key` (author, editor): a `literal` name stays whole, and keys
+/// this app does not read are kept in the name's `extra`. Empty names are dropped.
 fn names(item: &Map<String, Value>, key: &str) -> Vec<Name> {
     let Some(Value::Array(list)) = item.get(key) else {
         return Vec::new();
@@ -133,6 +135,8 @@ fn names(item: &Map<String, Value>, key: &str) -> Vec<Name> {
         .collect()
 }
 
+/// The issued date: from `date-parts` (a month or day out of range is dropped), or
+/// else read from `raw` or `literal`.
 fn date(item: &Map<String, Value>) -> Option<Date> {
     let issued = item.get("issued")?;
     let num = |v: &Value| -> Option<i64> {
@@ -163,6 +167,8 @@ fn date(item: &Map<String, Value>) -> Option<Date> {
         .find_map(|k| issued.get(*k).and_then(Value::as_str).and_then(Date::parse))
 }
 
+/// One CSL-JSON item as a Reference; unknown keys, and an issued date written in a
+/// way the Reference cannot hold, are kept in `extra`.
 fn item_to_reference(item: &Map<String, Value>) -> Reference {
     let keywords = split_keywords(&text(item, "keyword"));
     let issued = date(item);
@@ -223,6 +229,7 @@ pub(crate) fn date_value(d: Date) -> Value {
     json!({ "date-parts": [parts] })
 }
 
+/// A name as CSL-JSON: a literal alone, or its parts, plus the keys kept in `extra`.
 fn name_value(n: &Name) -> Value {
     let mut m = Map::new();
     if !n.literal.is_empty() {
@@ -252,6 +259,8 @@ fn name_value(n: &Name) -> Value {
     Value::Object(m)
 }
 
+/// A Reference as a CSL-JSON item: empty fields left out, the issued date as the
+/// source wrote it while it still says the same, and `extra` added for keys not set.
 fn reference_to_item(r: &Reference) -> Value {
     let mut item = Map::new();
     let mut put = |k: &str, v: &str| {

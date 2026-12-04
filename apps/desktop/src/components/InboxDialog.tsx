@@ -20,6 +20,8 @@ export interface InboxDialogProps {
   onAnswered: (acceptedNote: string | null) => void;
 }
 
+/** Shares offered by other people and notices of changed keys from people on our notes,
+ * each to accept or turn down. Nothing changes until one is accepted here. */
 export function InboxDialog({
   open,
   shares,

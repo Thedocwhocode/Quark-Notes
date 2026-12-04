@@ -44,6 +44,7 @@ function panelKinds(state: CanvasState): Kind[] {
 
 const FILLED: ReadonlySet<Kind> = new Set<Kind>(["rectangle", "ellipse", "diamond"]);
 
+/** A small titled group of controls in the style panel. */
 function Section({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div style={{ marginBottom: 10 }}>
@@ -53,6 +54,7 @@ function Section({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
+/** A row of color buttons that work as one radio group, each named by its color. */
 function Swatches({ colors, value, onPick, label }: { colors: string[]; value: string; onPick: (c: string) => void; label: string }) {
   const { t } = useT();
   const name = (c: string) => (COLOR_KEYS[c] ? t(`canvas:color_${COLOR_KEYS[c]}`) : c);
@@ -83,6 +85,8 @@ function Swatches({ colors, value, onPick, label }: { colors: string[]; value: s
   );
 }
 
+/** A segmented choice between a few values; numbers are carried as string keys and
+ * mapped back through the options. */
 function Choice<T extends string | number>({
   value,
   options,
@@ -121,6 +125,8 @@ export interface StyleActions {
   onLock: () => void;
 }
 
+/** The style and arrange controls for the selected shapes, or for the next shape of the
+ * active tool; shows only the controls those kinds of shape have, and nothing for none. */
 export function StylePanel({ state, ...a }: { state: CanvasState } & StyleActions) {
   const { t } = useT();
   const kinds = panelKinds(state);

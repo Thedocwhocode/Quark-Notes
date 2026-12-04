@@ -189,6 +189,7 @@ export function basicSectionLabel(t: (key: string) => string = i18n.t): string {
   return t("commands:basic_section");
 }
 
+/** A basic block whose label and summary are read in the current language each time. */
 function basic(id: string, key: string, run: (view: EditorView) => void): BasicBlock {
   return {
     id,
@@ -219,6 +220,8 @@ export const BASIC_BLOCKS: BasicBlock[] = [
   basic("rule", "rule", (v) => insertTemplate(v, TEMPLATES.rule, true)),
 ];
 
+/** How well a basic block matches what was typed after "/": 3 when its label starts
+ * with it, 2 when a word does, 1 for any other match (or nothing typed), 0 for none. */
 export function basicMatches(block: BasicBlock, query: string): number {
   const q = normalize(query);
   if (!q) return 1;
@@ -229,10 +232,13 @@ export function basicMatches(block: BasicBlock, query: string): number {
   return 0;
 }
 
+/** Lower case with the accents taken off, so "título" matches "titulo". */
 function normalize(s: string): string {
   return s.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
 }
 
+/** How well a catalog entry matches the query, ranked like `basicMatches`, by its
+ * label or its engine name. */
 function score(entry: CatalogEntry, q: string): number {
   if (!q) return 1;
   const label = normalize(entry.label);
@@ -243,6 +249,8 @@ function score(entry: CatalogEntry, q: string): number {
   return 0;
 }
 
+/** A catalog entry as a completion: picking it removes the typed text and inserts the
+ * function's snippet. */
 function toCompletion(entry: CatalogEntry, rank: number): Completion {
   return {
     label: entry.label,

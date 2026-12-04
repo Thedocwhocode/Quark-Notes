@@ -7,6 +7,7 @@ import type { VaultStatus } from "./lib/types";
 import { CreateVault, LinkDevice, Recover, Unlock } from "./screens/Vault";
 import { WorkspaceScreen } from "./screens/Workspace";
 
+/** Whether the system asks for a dark theme, following it when it changes. */
 function usePrefersDark(): boolean {
   const query = typeof window !== "undefined" && window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
   const [dark, setDark] = useState(query?.matches ?? false);
@@ -19,6 +20,8 @@ function usePrefersDark(): boolean {
   return dark;
 }
 
+/** The app's root: picks the screen from the vault's status (create or link, unlock or
+ * recover, or the workspace) and gives every screen the API and the theme. */
 export function App({ api }: { api: Api }) {
   const { t } = useT();
   const dark = usePrefersDark();

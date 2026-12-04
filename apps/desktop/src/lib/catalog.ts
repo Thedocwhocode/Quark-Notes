@@ -25,11 +25,15 @@ export function hasCopy(name: string): boolean {
   return i18n.hasKey(`catalog:fn_${id}_label`) && i18n.hasKey(`catalog:fn_${id}_summary`);
 }
 
+/** The function's label in the current language, or its engine name when the locale
+ * files have none. */
 function label(f: FunctionInfo): string {
   const id = catalogId(f.name);
   return i18n.hasKey(`catalog:fn_${id}_label`) ? i18n.t(`catalog:fn_${id}_label`) : f.name;
 }
 
+/** The function's summary in the current language, or the engine's own when the locale
+ * files have none. */
 function summary(f: FunctionInfo): string {
   const id = catalogId(f.name);
   return i18n.hasKey(`catalog:fn_${id}_summary`) ? i18n.t(`catalog:fn_${id}_summary`) : f.summary;
@@ -60,6 +64,8 @@ export function buildCatalog(fns: FunctionInfo[]): CatalogEntry[] {
   }));
 }
 
+/** Catalog entries grouped by category: the known categories in their fixed order, then
+ * any others in the order they first appear. */
 export function groupByCategory(entries: CatalogEntry[]): [string, CatalogEntry[]][] {
   const map = new Map<string, CatalogEntry[]>();
   for (const e of entries) {

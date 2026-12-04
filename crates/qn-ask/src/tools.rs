@@ -51,6 +51,7 @@ impl Tool {
         Self::ALL.into_iter().find(|t| t.code() == code)
     }
 
+    /// The tool's name as the window and the commands write it.
     pub fn code(self) -> &'static str {
         match self {
             Tool::Summary => "summary",
@@ -64,6 +65,7 @@ impl Tool {
         self == Tool::Passage
     }
 
+    /// The instruction the model is given for this tool.
     fn system(self) -> &'static str {
         match self {
             Tool::Summary => SUMMARY,
@@ -366,6 +368,8 @@ fn task_line(line: &str) -> Option<(bool, &str)> {
     Some((false, rest.trim()))
 }
 
+/// Asks the model for this tool and gives the reply, cut to `REPLY_BYTES`, with
+/// whether it was cut (by the cap or by the server's token budget).
 fn ask(
     llm: &dyn Llm,
     tool: Tool,

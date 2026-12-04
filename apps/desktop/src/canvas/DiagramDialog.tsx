@@ -33,6 +33,8 @@ export function problemText(t: I18n["t"], code: string, line: number | null): st
   return line == null ? what : t("diagram:at_line", { line, what });
 }
 
+/** "Diagrama": a flowchart for the board, sketched by the local model from a note (never
+ * the board itself) or pasted as Mermaid, and put on the board through `onInsert`. */
 export function DiagramDialog({
   open,
   boardId,

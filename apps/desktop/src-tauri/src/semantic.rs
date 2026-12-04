@@ -67,6 +67,7 @@ pub struct SemanticStatus {
 }
 
 impl Backend {
+    /// The semantic search state, behind its lock; a panic elsewhere never poisons it.
     fn semantic_state(&self) -> std::sync::MutexGuard<'_, SemanticState> {
         self.semantic
             .lock()
@@ -79,6 +80,8 @@ impl Backend {
         self.semantic_state().models_dir = Some(dir.into());
     }
 
+    /// The folder all model files go in: the one the app set, or ".modelos" inside the
+    /// vault folder when none was set.
     pub(crate) fn models_root(&self) -> PathBuf {
         self.semantic_state()
             .models_dir
@@ -86,10 +89,12 @@ impl Backend {
             .unwrap_or_else(|| self.dir().join(".modelos"))
     }
 
+    /// The semantic model's own folder, named after its repository.
     fn model_dir(&self) -> PathBuf {
         self.models_root().join(MODEL.repo.replace('/', "--"))
     }
 
+    /// Writes whether semantic search is on, beside the models.
     fn save_settings(&self, enabled: bool) -> CmdResult<()> {
         let root = self.models_root();
         let bytes = serde_json::to_vec(&Settings { enabled }).map_err(Msg::internal)?;
@@ -98,6 +103,7 @@ impl Backend {
             .map_err(|e| Msg::new("semantic_settings_save_failed").with("detail", e))
     }
 
+    /// The saved semantic search setting; off when missing or unreadable.
     fn read_settings(root: &Path) -> Settings {
         std::fs::read(root.join(SETTINGS_FILE))
             .ok()
@@ -129,6 +135,8 @@ impl Backend {
         self.start_worker();
     }
 
+    /// Starts the indexer thread once. It indexes in small steps, waits when there is
+    /// nothing to do, and keeps the last error for the status.
     fn start_worker(self: &Arc<Self>) {
         let mut st = self.semantic_state();
         if st.worker {
@@ -154,6 +162,7 @@ impl Backend {
             .expect("start the indexer thread");
     }
 
+    /// Loads the semantic model on a thread of its own, unless it is loaded or loading.
     fn load_model(self: &Arc<Self>) {
         let generation = {
             let mut st = self.semantic_state();
@@ -205,6 +214,8 @@ impl Backend {
         }
     }
 
+    /// Makes the vectors of the next batch of notes. The vault is let go while the model
+    /// works and taken again to store each note's vectors; returns how many notes it did.
     fn index_notes_step(&self) -> CmdResult<usize> {
         let Some(e) = self.embedder() else {
             return Ok(0);
@@ -310,6 +321,8 @@ impl Backend {
         })
     }
 
+    /// Where semantic search stands: the model on disk, on, ready, loading or
+    /// downloading, and how many notes and PDFs are indexed for it.
     pub fn semantic_status(&self) -> CmdResult<SemanticStatus> {
         let installed = MODEL.is_installed(&self.model_dir());
         let ((indexed, total), (pdf_indexed, pdf_total)) = {
@@ -381,6 +394,8 @@ impl Backend {
         Ok(())
     }
 
+    /// Switches semantic search on or off; on, with the model on disk, loads it and
+    /// starts the indexer. The switch holds for the session even if it cannot be saved.
     pub fn semantic_enable(self: &Arc<Self>, on: bool) -> CmdResult<()> {
         // The switch works for this session even if the preference
         // cannot be written; the error says it will not survive a restart.

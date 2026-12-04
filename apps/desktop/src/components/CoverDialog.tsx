@@ -24,6 +24,7 @@ export function lineCol(text: string, offset: number): { line: number; col: numb
   return { line: before.length, col: before[before.length - 1].length + 1 };
 }
 
+/** Whether two cover choices are the same: the same kind and, for a template, the same one. */
 function sameChoice(a: CoverChoice, b: CoverChoice): boolean {
   if (a.choice !== b.choice) return false;
   return a.choice !== "template" || (b.choice === "template" && a.template === b.template);
@@ -66,6 +67,8 @@ export function CoverButton({
   );
 }
 
+/** "Capa": the gallery of cover templates drawn with this note's data, and the template
+ * editor. Open while `noteId` is set. */
 export function CoverDialog({
   noteId,
   readOnly,
@@ -430,6 +433,7 @@ export function CoverDialog({
   );
 }
 
+/** The engine's problems with a template being written, each with its line and column. */
 function DiagnosticList({ source, items }: { source: string; items: Diagnostic[] }) {
   const { t } = useT();
   return (

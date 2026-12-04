@@ -39,6 +39,7 @@ export function fold(s: string): string {
   return s.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase();
 }
 
+/** A year typed in the filter, or null when it is empty or not a number of up to four digits. */
 function year(s: string): number | null {
   const t = s.trim();
   if (!/^\d{1,4}$/.test(t)) return null;
@@ -161,6 +162,8 @@ export interface LibraryViewProps {
   onClose: () => void;
 }
 
+/** The library table of `folder` and its sub-folders: sort by any column, filter by
+ * words, kind of study and years, find words inside the PDFs, and open an article's note. */
 export function LibraryView({ title, folder, folders, version, onOpen, onClose }: LibraryViewProps) {
   const api = useApi();
   const { t, locale } = useT();

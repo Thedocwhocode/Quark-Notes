@@ -62,6 +62,7 @@ impl Format {
         }
     }
 
+    /// The format's name as the app and the commands write it.
     pub fn name(self) -> &'static str {
         match self {
             Format::Bibtex => "bibtex",
@@ -202,6 +203,7 @@ pub enum Kind {
 }
 
 impl Kind {
+    /// The CSL type for this kind; a kind CSL has no name for here keeps its own.
     pub fn csl(&self) -> &str {
         match self {
             Kind::Article => "article-journal",
@@ -262,6 +264,7 @@ pub struct Date {
 }
 
 impl Date {
+    /// A date with only a year.
     pub fn year(year: i32) -> Date {
         Date {
             year,
@@ -333,6 +336,8 @@ const MONTHS: [&str; 12] = [
     "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
 ];
 
+/// A month's number from "1" to "12" or from a name that starts with its English
+/// abbreviation ("Mar", "march"); `None` otherwise.
 fn month_of(s: &str) -> Option<u8> {
     if let Ok(n) = s.parse::<u8>() {
         return (1..=12).contains(&n).then_some(n);
@@ -685,6 +690,7 @@ pub(crate) fn join_grouped(keywords: &[String], enc: impl Fn(&str, bool) -> Stri
         .join(", ")
 }
 
+/// The letters added to a repeated citation key: 0 is "a", 25 is "z", 26 is "aa".
 fn suffix(mut n: u32) -> String {
     // a, b, ..., z, aa, ab, ...
     let mut s = Vec::new();

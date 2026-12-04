@@ -131,6 +131,7 @@ impl SyncClient {
         }
     }
 
+    /// A handle for sending the client commands; it can be cloned and kept elsewhere.
     pub fn handle(&self) -> SyncHandle {
         self.handle.clone()
     }
@@ -263,6 +264,8 @@ impl SyncHandle {
         .await
     }
 
+    /// Runs `f` on the workspace inside the live session and sends the messages it
+    /// gives; `Stopped` when the client is gone.
     async fn act(
         &self,
         f: impl FnOnce(&mut Workspace, &mut SyncSession) -> Result<Vec<ClientMsg>, CoreError>
@@ -280,17 +283,20 @@ impl SyncHandle {
     }
 }
 
+/// Installs rustls's ring provider, once; later calls do nothing.
 fn install_crypto() {
     // tokio-tungstenite's rustls build leaves the provider choice to us.
     let _ = rustls::crypto::ring::default_provider().install_default();
 }
 
+/// The WebSocket settings: messages and frames capped at the protocol's `MAX_FRAME`.
 fn ws_config() -> WebSocketConfig {
     WebSocketConfig::default()
         .max_message_size(Some(qn_core::proto::MAX_FRAME))
         .max_frame_size(Some(qn_core::proto::MAX_FRAME))
 }
 
+/// Opens the WebSocket to `url`; `Timeout` after `CONNECT_TIMEOUT`.
 async fn dial(url: &str) -> Result<Socket, ClientError> {
     install_crypto();
     let connect = tokio_tungstenite::connect_async_with_config(url, Some(ws_config()), true);
@@ -301,6 +307,8 @@ async fn dial(url: &str) -> Result<Socket, ClientError> {
     }
 }
 
+/// Sends the messages as binary frames, flushed once at the end; `Closed` when the
+/// socket is gone.
 async fn send(ws: &mut Socket, msgs: Vec<ClientMsg>) -> Result<(), ClientError> {
     for m in msgs {
         let frame = encode(&m).map_err(|e| ClientError::Protocol(e.to_string()))?;
@@ -375,6 +383,7 @@ enum Exit {
     Locked,
 }
 
+/// `d` plus a random part of up to a quarter of it.
 fn jitter(d: Duration) -> Duration {
     // Up to a quarter more, so many devices do not knock at once.
     let mut b = [0u8; 2];
@@ -383,6 +392,9 @@ fn jitter(d: Duration) -> Duration {
     d + d * frac as u32 / 1000
 }
 
+/// The client's loop: runs a session, and after each failure waits a backoff that
+/// doubles up to `MAX_RETRY` (reset after a stable session) before trying again. Stops
+/// on `Stop`, when the client is dropped, or when the workspace is locked.
 async fn run<H: Host>(host: Arc<H>, url: String, mut rx: mpsc::UnboundedReceiver<Cmd>) {
     let mut pause = FIRST_RETRY;
     loop {
@@ -476,6 +488,9 @@ async fn poll_and_send<H: Host>(
     send_step(host, ws, out, notes_changed).await.err().map(Err)
 }
 
+/// One connection to the server: handles its messages, the app's commands, pings
+/// and polls until it fails or is told to stop; what it changed here reaches the app
+/// either way.
 async fn session<H: Host>(
     host: &H,
     url: &str,

@@ -46,6 +46,7 @@ export function detectLocale(preferred: readonly string[] = typeof navigator !==
   return "en";
 }
 
+/** Whether `v` is one of the app's four languages. */
 function isLocale(v: unknown): v is Locale {
   return typeof v === "string" && (LOCALES as readonly string[]).includes(v);
 }
@@ -66,15 +67,18 @@ export function keepLocaleWith(save: Keeper): void {
   keeper = save;
 }
 
+/** Sets the page's `lang`, so screen readers and the browser read it in that language. */
 function applyDocumentLang(locale: Locale) {
   if (typeof document !== "undefined") document.documentElement.lang = locale;
 }
 applyDocumentLang(current);
 
+/** The interface language now in use. */
 export function getLocale(): Locale {
   return current;
 }
 
+/** Switches to `locale` and tells every listener; does nothing if it is already the one. */
 function apply(locale: Locale) {
   if (locale === current) return;
   current = locale;
@@ -92,10 +96,13 @@ function apply(locale: Locale) {
  * language for this session only; the next launch follows the system
  * again, which is still a working app. */
 let lastSeq = 0;
+/** The next place in this page's order of language choices. */
 function nextSeq(): number {
   lastSeq += 1;
   return lastSeq;
 }
+/** Hands the choice to the keeper, if any, with its place in the order. A keeper that
+ * fails or throws changes nothing. */
 function save(locale: Locale) {
   if (!keeper) return;
   const seq = nextSeq();
@@ -138,11 +145,13 @@ export function restoreSavedLocale(load: Promise<unknown>, waitMs = 300): Promis
   return Promise.race([restored, new Promise<void>((done) => setTimeout(done, waitMs))]);
 }
 
+/** Calls `listener` whenever the language changes; returns the way to stop. */
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);
 }
 
+/** The phrase for `key` in one language's namespace `ns`, if it has one. */
 function lookup(locale: string, ns: string, key: string): string | undefined {
   return catalogs[locale]?.[ns]?.[key];
 }
@@ -152,11 +161,14 @@ function find(locale: Locale, ns: string, key: string): string | undefined {
   return lookup(locale, ns, key) ?? lookup("en", ns, key) ?? lookup("pt-BR", ns, key);
 }
 
+/** Splits "ns:key" into its namespace and key; with no colon the namespace is "common". */
 function split(full: string): [string, string] {
   const i = full.indexOf(":");
   return i < 0 ? ["common", full] : [full.slice(0, i), full.slice(i + 1)];
 }
 
+/** The phrase for `full` in `locale`, with the plural form `vars.count` calls for
+ * (a `_zero` form first when the count is 0), falling back to the plain key. */
 function pick(locale: Locale, full: string, vars?: Vars): string | undefined {
   const [ns, key] = split(full);
   const count = vars?.count;
@@ -178,10 +190,13 @@ export function hasKey(full: string): boolean {
   return key in dict || `${key}_other` in dict;
 }
 
+/** A value as the phrase shows it: numbers written the way the language writes them. */
 function show(locale: Locale, value: string | number): string {
   return typeof value === "number" ? new Intl.NumberFormat(locale).format(value) : value;
 }
 
+/** The phrase for `full` with its `{{name}}` values filled in; the key itself when
+ * no language has it. */
 function translate(locale: Locale, full: string, vars?: Vars): string {
   const phrase = pick(locale, full, vars);
   if (phrase === undefined) return full;
@@ -212,6 +227,7 @@ interface Formats {
   list: (items: string[]) => string;
 }
 
+/** Number, date and list formatters for `locale`. */
 function formats(locale: Locale): Formats {
   return {
     number: (n, options) => new Intl.NumberFormat(locale, options).format(n),
@@ -259,6 +275,7 @@ export interface AppMessage {
   notes?: { id: string; title: string }[];
 }
 
+/** Whether `v` looks like a message from Rust: an object with a string `code`. */
 export function isAppMessage(v: unknown): v is AppMessage {
   return typeof v === "object" && v !== null && typeof (v as AppMessage).code === "string";
 }

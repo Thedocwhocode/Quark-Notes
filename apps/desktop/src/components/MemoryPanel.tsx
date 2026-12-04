@@ -13,6 +13,8 @@ import type { Fact } from "../lib/types";
 /** The longest memory, as the vault takes it. */
 const MAX_FACT_CHARS = 500;
 
+/** What the assistant remembers: the list, and the means to add, rewrite and forget each
+ * item. Forgetting asks once, in place, since it is for good on every device. */
 export function MemoryPanel({ onBack }: { onBack: () => void }) {
   const api = useApi();
   const { t } = useT();

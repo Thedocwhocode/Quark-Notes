@@ -12,8 +12,11 @@ pub trait Embedder: Send + Sync {
     /// cannot be compared, so the store keeps this beside every vector and
     /// re-indexes when it changes.
     fn model_id(&self) -> &str;
+    /// The length of the vectors it makes.
     fn dim(&self) -> usize;
+    /// One vector for each text to be stored, in the same order.
     fn embed_passages(&self, texts: &[String]) -> Result<Vec<Vec<f32>>>;
+    /// The vector for what is asked.
     fn embed_query(&self, query: &str) -> Result<Vec<f32>>;
 
     /// How far below the best match a note may score and still count as
@@ -36,10 +39,13 @@ pub struct HashEmbedder {
 impl HashEmbedder {
     pub const ID: &'static str = "teste-hash-v1";
 
+    /// A hashing embedder whose vectors have `dim` numbers (at least 8).
     pub fn new(dim: usize) -> Self {
         Self { dim: dim.max(8) }
     }
 
+    /// The text's vector: each word and each three-letter piece of it (accents off,
+    /// lower case) hashed into it, then normalized to length 1.
     fn vector(&self, text: &str) -> Vec<f32> {
         let mut v = vec![0.0f32; self.dim];
         let folded: String = text
@@ -62,6 +68,7 @@ impl HashEmbedder {
         v
     }
 
+    /// Adds `weight` to the place the piece hashes to, with a sign the hash also picks.
     fn add(&self, v: &mut [f32], piece: &[u8], weight: f32) {
         // FNV-1a: stable across runs and platforms, unlike std's hasher.
         let mut h: u64 = 0xcbf2_9ce4_8422_2325;

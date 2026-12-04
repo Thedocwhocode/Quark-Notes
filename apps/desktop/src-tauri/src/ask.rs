@@ -377,6 +377,8 @@ pub struct GrobidView {
 }
 
 impl GrobidView {
+    /// The view of a GROBID server the window shows: its address, its host and whether it
+    /// is on this computer.
     fn of(s: &GrobidServer) -> Self {
         Self {
             url: s.base.clone(),
@@ -399,6 +401,7 @@ pub struct CloudStatus {
     pub model: &'static str,
 }
 
+/// The local model with this id, or `model_unknown`.
 fn find(id: &str) -> CmdResult<&'static LlmModel> {
     model::find(id).ok_or_else(|| Msg::new("model_unknown").with("id", id))
 }
@@ -412,6 +415,7 @@ fn download_cause(e: AskError) -> Msg {
     }
 }
 
+/// A model error as the message the window shows; the cloud's refusals each have their own.
 fn ask_error(e: AskError) -> Msg {
     match e {
         AskError::Cancelled => Msg::new("question_cancelled"),
@@ -506,6 +510,7 @@ fn there(path: &std::path::Path) -> std::io::Result<bool> {
     }
 }
 
+/// Deletes a file; one already gone counts as deleted.
 fn remove_if_there(path: &std::path::Path) -> std::io::Result<()> {
     match std::fs::remove_file(path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -549,6 +554,7 @@ fn first_pdf(ws: &qn_core::Workspace, id: &str) -> CmdResult<qn_core::Attachment
 }
 
 impl Backend {
+    /// The assistant's state, behind its lock; a panic elsewhere never poisons it.
     fn ask_state(&self) -> std::sync::MutexGuard<'_, AskState> {
         self.ask
             .lock()
@@ -619,6 +625,7 @@ impl Backend {
         read(ws).map_err(user_error)
     }
 
+    /// Where the assistant's events go (the window). Set once at start.
     pub fn set_ask_notifier(&self, f: impl Fn(AskEvent) + Send + Sync + 'static) {
         self.ask_state().notifier = Some(Arc::new(f));
     }
@@ -683,10 +690,12 @@ impl Backend {
         }))
     }
 
+    /// The cloud settings kept in the vault: whether there is a key and whether it is on.
     fn cloud_choice(&self) -> CmdResult<qn_core::CloudChoice> {
         self.with(|ws| ws.cloud_choice())
     }
 
+    /// Whether a cloud key is kept, whether the cloud is on, and its model.
     pub fn cloud_status(&self) -> CmdResult<CloudStatus> {
         let c = self.cloud_choice()?;
         Ok(CloudStatus {
@@ -726,6 +735,7 @@ impl Backend {
         self.models_root().join("llm")
     }
 
+    /// A copy of the local model choice, read from disk the first time.
     fn ask_settings(&self) -> Settings {
         let mut st = self.ask_state();
         self.settings_in(&mut st).clone()
@@ -819,6 +829,8 @@ impl Backend {
         true
     }
 
+    /// Where "Pergunte às notas" stands: each local model and whether it is on disk, the
+    /// recommended one for this machine, the choice, and whether a model is ready or busy.
     pub fn ask_status(&self) -> CmdResult<AskStatus> {
         let cloud = match self.lock_ws().as_ref() {
             Some(ws) => ws.cloud_choice().map_err(user_error)?.on,
@@ -1090,6 +1102,9 @@ impl Backend {
         Ok(engine as Arc<dyn Llm>)
     }
 
+    /// Starts llama-server with the chosen model, after checking the file, the server
+    /// and the processor. Stops early when the start is no longer wanted (a lock, a new
+    /// choice); the process is recorded so a lock can kill it.
     fn start_engine(
         &self,
         generation: u64,
@@ -1222,6 +1237,9 @@ impl Backend {
         result
     }
 
+    /// The body of [`Backend::ask_in`]: reads the conversation and the memories, answers
+    /// (or keeps a "remember" request without the model), and adds the exchange to the
+    /// conversation. Every step checks the session, so a lock cuts it off.
     fn answer_in(
         self: &Arc<Self>,
         question: &str,
@@ -1350,6 +1368,9 @@ fn keep_exchange(
 }
 
 impl Backend {
+    /// Finds the passages for `question` (with the previous question too, for a follow-up),
+    /// shows them, and lets the model answer from them, piece by piece. With no passages the
+    /// model is not woken: the answer says it is not in the notes.
     fn answer_question(
         self: &Arc<Self>,
         question: &str,
@@ -1435,30 +1456,37 @@ impl Backend {
 
     // ------------------------------------------------- conversations, memories
 
+    /// The conversations, most recent first.
     pub fn ask_conversations(&self) -> CmdResult<Vec<ChatSummary>> {
         self.with(|ws| ws.chats())
     }
 
+    /// The messages of conversation `id`, oldest first.
     pub fn ask_conversation(&self, id: &str) -> CmdResult<Vec<ChatMessage>> {
         self.with(|ws| ws.chat(id))
     }
 
+    /// Erases a conversation for good and tells sync.
     pub fn ask_delete_conversation(&self, id: &str) -> CmdResult<()> {
         self.change(|ws| ws.delete_chat(id))
     }
 
+    /// Everything the assistant remembers, newest first.
     pub fn memory_list(&self) -> CmdResult<Vec<Fact>> {
         self.with(qn_core::Workspace::facts)
     }
 
+    /// Keeps `text` for the assistant to remember and tells sync.
     pub fn memory_add(&self, text: &str) -> CmdResult<Fact> {
         self.change(|ws| ws.remember(text))
     }
 
+    /// Rewrites a memory, which gets a new id, and tells sync.
     pub fn memory_edit(&self, id: &str, text: &str) -> CmdResult<Fact> {
         self.change(|ws| ws.edit_fact(id, text))
     }
 
+    /// Forgets a memory and tells sync.
     pub fn memory_delete(&self, id: &str) -> CmdResult<()> {
         self.change(|ws| ws.forget_fact(id))
     }
@@ -1522,6 +1550,9 @@ impl Backend {
         result
     }
 
+    /// The body of [`Backend::note_translate_as`]: translates a text note with the model
+    /// and saves it as a new note in the same folder, with a line naming the original. A stop
+    /// that comes before the note is made makes none.
     fn translate_in(
         self: &Arc<Self>,
         id: &str,
@@ -1652,6 +1683,8 @@ impl Backend {
         result
     }
 
+    /// The body of [`Backend::note_diagram_as`]: the model sketches a text note as Mermaid
+    /// that the canvas reader accepts. Nothing is written.
     fn diagram_in(
         self: &Arc<Self>,
         id: &str,
@@ -1750,6 +1783,8 @@ impl Backend {
         result
     }
 
+    /// The body of [`Backend::board_arrange_as`]: the model turns `request` into board
+    /// actions for the listed shapes, checked by the canvas reader. Nothing is written.
     fn arrange_in(
         self: &Arc<Self>,
         shapes: &[BoardShape],
@@ -1828,6 +1863,8 @@ pub struct ReferenceView {
 }
 
 impl ReferenceView {
+    /// The record as the reference panel shows it, with trimmed fields and a DOI that does
+    /// not read as one marked as such.
     fn of(r: &qn_cite::Reference) -> Self {
         Self {
             title: r.title.trim().to_owned(),
@@ -1941,6 +1978,8 @@ impl Backend {
         result
     }
 
+    /// The body of [`Backend::note_tool_as`]: the model writes a draft from a text note
+    /// outside the trash. Nothing is written.
     fn tool_in(
         self: &Arc<Self>,
         id: &str,
@@ -2305,6 +2344,9 @@ impl Backend {
         result
     }
 
+    /// The body of [`Backend::reference_read_as`]: the model reads the first pages of PDF
+    /// `pdf` and fills the record's empty fields. A DOI printed in the pages comes back to be
+    /// checked when the record has none.
     fn read_in(
         self: &Arc<Self>,
         id: &str,
@@ -2356,6 +2398,7 @@ pub struct SummaryView {
 }
 
 impl SummaryView {
+    /// The summary as the window shows it: the outline's code and its fields.
     fn of(s: &qn_core::Summary) -> Self {
         Self {
             outline: s.outline.code().to_owned(),
@@ -2444,6 +2487,9 @@ impl Backend {
         result
     }
 
+    /// The body of [`Backend::summary_make_as`]: the model reads the first pages of PDF
+    /// `pdf` into a summary in `outline` (or the one the kind of study it finds calls for) and
+    /// keeps it, leaving the fields the person corrected as they are.
     fn summarize_in(
         self: &Arc<Self>,
         id: &str,

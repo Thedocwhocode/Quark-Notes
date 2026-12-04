@@ -14,6 +14,8 @@ import { PasswordField } from "./PasswordFields";
 
 type Step = "intro" | "words" | "confirm";
 
+/** Changes the master key in three steps: the password, the new 24 words, and typing them
+ * back. Nothing changes until the last step, and cancelling keeps the old words. */
 export function RotateKeysDialog({ open, onClose, onDone }: { open: boolean; onClose: () => void; onDone: () => void }) {
   const api = useApi();
   const { t } = useT();

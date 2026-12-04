@@ -75,6 +75,8 @@ export function Snackbar({
   );
 }
 
+/** The snackbar itself: closes after `autoHideDuration`, but not while the pointer is
+ * over it or the focus is inside. */
 function SnackbarSurface({ onClose, autoHideDuration, children }: { onClose: () => void; autoHideDuration: number; children: ReactNode }) {
   // Hover and focus are tracked apart: the pointer leaving must not restart the
   // timer while a keyboard user is still inside, and the other way round.
@@ -121,6 +123,7 @@ export function Badge({ count, children, label }: { count: number; children: Rea
 
 /** Whether the app is drawn dark; set once by App from the system setting. */
 export const DarkContext = createContext(false);
+/** Whether the app is drawn dark. */
 export const useDark = () => useContext(DarkContext);
 
 const FOCUSABLE = "button, input, select, textarea, a[href], [tabindex]";
@@ -136,6 +139,7 @@ function focusTarget(anchor: HTMLElement): HTMLElement | null {
   return null;
 }
 
+/** The first Material element inside `host` other than an icon, if any. */
 function mdElement(host: HTMLElement) {
   return [...host.querySelectorAll("*")].find((e) => e.localName.startsWith("md-") && e.localName !== "md-icon") as
     | (Element & { updateComplete?: Promise<unknown> })

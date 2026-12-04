@@ -48,6 +48,8 @@ pub fn to_bytes(v: &[f32]) -> Vec<u8> {
     v.iter().flat_map(|x| x.to_le_bytes()).collect()
 }
 
+/// A stored vector read back from little-endian f32s; trailing bytes that make no
+/// whole number are ignored.
 pub fn from_bytes(b: &[u8]) -> Vec<f32> {
     let (whole, _rest) = b.as_chunks::<4>();
     whole.iter().map(|c| f32::from_le_bytes(*c)).collect()

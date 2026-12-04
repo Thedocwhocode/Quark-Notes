@@ -38,18 +38,25 @@ async fn blocking<T: Send + 'static>(
         .map_err(Msg::internal)?
 }
 
+/// Whether there is a vault and whether it is open: "none", "locked" or "unlocked".
 #[tauri::command]
 async fn vault_status(b: B<'_>) -> CmdResult<&'static str> {
     blocking(&b, |b| Ok(b.status())).await
 }
+/// Creates the vault with `password` and opens it. Returns the recovery phrase, word by
+/// word, for the window to show once.
 #[tauri::command]
 async fn vault_create(b: B<'_>, password: Secret) -> CmdResult<backend::Words> {
     blocking(&b, move |b| b.create(password.expose())).await
 }
+/// Opens the vault with its password and starts sync if this vault has it on. A wrong
+/// password counts toward the wait between tries.
 #[tauri::command]
 async fn vault_unlock(b: B<'_>, password: Secret) -> CmdResult<()> {
     blocking(&b, move |b| b.unlock(password.expose())).await
 }
+/// Opens the vault with the recovery phrase and makes `new_password` its password;
+/// wrong phrases count toward the same wait as wrong passwords.
 #[tauri::command]
 async fn vault_recover(b: B<'_>, phrase: Secret, new_password: Secret) -> CmdResult<()> {
     blocking(&b, move |b| {
@@ -57,6 +64,7 @@ async fn vault_recover(b: B<'_>, phrase: Secret, new_password: Secret) -> CmdRes
     })
     .await
 }
+/// Locks the vault: stops sync, ends the assistant's session and wipes the keys from memory.
 #[tauri::command]
 async fn vault_lock(b: B<'_>) -> CmdResult<()> {
     blocking(&b, |b| {
@@ -65,6 +73,8 @@ async fn vault_lock(b: B<'_>) -> CmdResult<()> {
     })
     .await
 }
+/// Changes the vault's password; asks for the current one, and wrong answers count
+/// toward the same wait as at the door.
 #[tauri::command]
 async fn change_password(
     b: B<'_>,
@@ -88,30 +98,40 @@ async fn password_check(password: Secret) -> CmdResult<backend::PasswordCheckDto
 async fn locale_get(b: B<'_>) -> CmdResult<Option<String>> {
     blocking(&b, |b| Ok(b.locale())).await
 }
+/// A number for this window page, higher than any page before it in this run,
+/// so [`locale_set`] can tell an old page's language choice from a newer one.
 #[tauri::command]
 async fn locale_epoch(b: B<'_>) -> CmdResult<u64> {
     Ok(b.locale_epoch())
 }
+/// Keeps the language choice for the next launch, unless a newer page or a later
+/// choice on the same page (`epoch`, then `seq`) already wrote one.
 #[tauri::command]
 async fn locale_set(b: B<'_>, locale: String, epoch: u64, seq: u64) -> CmdResult<()> {
     blocking(&b, move |b| b.set_locale(&locale, epoch, seq)).await
 }
+/// The fingerprint of this vault's public identity, for comparing with a contact out of band.
 #[tauri::command]
 async fn identity_fingerprint(b: B<'_>) -> CmdResult<String> {
     blocking(&b, |b| b.fingerprint()).await
 }
+/// Every folder of the vault, in the order the store keeps them.
 #[tauri::command]
 async fn folders_list(b: B<'_>) -> CmdResult<Vec<FolderDto>> {
     blocking(&b, |b| b.folders()).await
 }
+/// Makes a folder at the end of the list, inside `parent_id` when given.
 #[tauri::command]
 async fn folder_create(b: B<'_>, name: String, parent_id: Option<String>) -> CmdResult<FolderDto> {
     blocking(&b, move |b| b.create_folder(&name, parent_id.as_deref())).await
 }
+/// Renames a folder, after the same checks as a new name; tells sync to push.
 #[tauri::command]
 async fn folder_rename(b: B<'_>, id: String, name: String) -> CmdResult<FolderDto> {
     blocking(&b, move |b| b.rename_folder(&id, &name)).await
 }
+/// Sets a folder's icon and color (`None` takes either off); refused when the window
+/// could not draw them.
 #[tauri::command]
 async fn folder_set_style(
     b: B<'_>,
@@ -124,26 +144,34 @@ async fn folder_set_style(
     })
     .await
 }
+/// Deletes a folder; its notes go to the root and its sub-folders move up.
 #[tauri::command]
 async fn folder_delete(b: B<'_>, id: String) -> CmdResult<()> {
     blocking(&b, move |b| b.delete_folder(&id)).await
 }
+/// The notes outside the trash: all of them with no `folder`, the ones in no folder
+/// with `Some("")`, otherwise the ones in that folder.
 #[tauri::command]
 async fn notes_list(b: B<'_>, folder: Option<String>) -> CmdResult<Vec<NoteSummary>> {
     blocking(&b, move |b| b.notes(folder.as_deref())).await
 }
+/// The notes in the trash.
 #[tauri::command]
 async fn notes_trashed(b: B<'_>) -> CmdResult<Vec<NoteSummary>> {
     blocking(&b, |b| b.trashed()).await
 }
+/// A new empty note of `kind` ("doc" or "canvas") in `folder_id`; any other kind is refused.
 #[tauri::command]
 async fn note_create(b: B<'_>, folder_id: Option<String>, kind: String) -> CmdResult<NoteSummary> {
     blocking(&b, move |b| b.create_note(folder_id.as_deref(), &kind)).await
 }
+/// A note's summary, its text and the version the editor sends back with its edits.
 #[tauri::command]
 async fn note_read(b: B<'_>, id: String) -> CmdResult<NoteContent> {
     blocking(&b, move |b| b.read_note(&id)).await
 }
+/// Applies the editor's edits, made on the text at version `base`, and returns the new
+/// summary with the version the editor now shows.
 #[tauri::command]
 async fn note_edit(
     b: B<'_>,
@@ -153,6 +181,8 @@ async fn note_edit(
 ) -> CmdResult<backend::Edited> {
     blocking(&b, move |b| b.edit_note_at(&id, &base, &edits)).await
 }
+/// Reads a BibTeX, RIS or CSL-JSON text into one note per new reference in `folder_id`,
+/// and reports what was added and what was skipped.
 #[tauri::command]
 async fn references_import(
     b: B<'_>,
@@ -164,6 +194,7 @@ async fn references_import(
     })
     .await
 }
+/// The references of `folder` (or of the whole vault) as text in `format`.
 #[tauri::command]
 async fn references_export(b: B<'_>, folder: Option<String>, format: String) -> CmdResult<String> {
     blocking(&b, move |b| b.export_references(folder.as_deref(), &format)).await
@@ -215,6 +246,7 @@ async fn pdf_add(b: B<'_>, request: tauri::ipc::Request<'_>) -> CmdResult<qn_cor
     })
     .await
 }
+/// The attachments of note `note_id`, oldest first.
 #[tauri::command]
 async fn attachments_list(b: B<'_>, note_id: String) -> CmdResult<Vec<qn_core::AttachmentInfo>> {
     blocking(&b, move |b| b.attachments(&note_id)).await
@@ -233,30 +265,38 @@ async fn attachment_save(app: tauri::AppHandle, b: B<'_>, id: String) -> CmdResu
     })
     .await
 }
+/// Erases an attachment for good, here and on the account's other devices.
 #[tauri::command]
 async fn attachment_remove(b: B<'_>, id: String) -> CmdResult<()> {
     blocking(&b, move |b| b.remove_attachment(&id)).await
 }
+/// Moves a note to another folder, or out of any with `None`.
 #[tauri::command]
 async fn note_move(b: B<'_>, id: String, folder_id: Option<String>) -> CmdResult<NoteSummary> {
     blocking(&b, move |b| b.move_note(&id, folder_id.as_deref())).await
 }
+/// Pins a note to the top of its list, or unpins it.
 #[tauri::command]
 async fn note_pin(b: B<'_>, id: String, pinned: bool) -> CmdResult<NoteSummary> {
     blocking(&b, move |b| b.pin_note(&id, pinned)).await
 }
+/// Moves a note to the trash.
 #[tauri::command]
 async fn note_trash(b: B<'_>, id: String) -> CmdResult<NoteSummary> {
     blocking(&b, move |b| b.trash_note(&id)).await
 }
+/// Takes a note back out of the trash.
 #[tauri::command]
 async fn note_restore(b: B<'_>, id: String) -> CmdResult<NoteSummary> {
     blocking(&b, move |b| b.restore_note(&id)).await
 }
+/// Deletes a note for good; only a note already in the trash.
 #[tauri::command]
 async fn note_purge(b: B<'_>, id: String) -> CmdResult<()> {
     blocking(&b, move |b| b.purge_note(&id)).await
 }
+/// The search bar: notes found by their words, and by meaning too once the
+/// semantic model is ready.
 #[tauri::command]
 async fn search(b: B<'_>, query: String) -> CmdResult<Vec<SearchHit>> {
     blocking(&b, move |b| b.search(&query)).await
@@ -280,14 +320,18 @@ async fn cover_save(
     })
     .await
 }
+/// Deletes one of the account's cover templates; notes that used it take the default
+/// cover again.
 #[tauri::command]
 async fn cover_delete(b: B<'_>, id: String) -> CmdResult<()> {
     blocking(&b, move |b| b.cover_delete(&id)).await
 }
+/// Note `id`'s cover: what was chosen and the template in effect.
 #[tauri::command]
 async fn note_cover(b: B<'_>, id: String) -> CmdResult<qn_core::NoteCover> {
     blocking(&b, move |b| b.note_cover(&id)).await
 }
+/// Sets note `id`'s cover and returns the cover now in effect.
 #[tauri::command]
 async fn note_cover_set(
     b: B<'_>,
@@ -329,47 +373,65 @@ async fn cover_preview(
 async fn pdf_search(b: B<'_>, query: String) -> CmdResult<Vec<PdfHit>> {
     blocking(&b, move |b| b.search_pdfs(&query)).await
 }
+/// Where semantic search stands: model on disk, switched on, loaded, downloading,
+/// and how many notes and PDFs are indexed.
 #[tauri::command]
 async fn semantic_status(b: B<'_>) -> CmdResult<SemanticStatus> {
     blocking(&b, |b| b.semantic_status()).await
 }
+/// Starts downloading the semantic search model in the background; it is checked
+/// against its pinned SHA-256 and then switched on.
 #[tauri::command]
 async fn semantic_download(b: B<'_>) -> CmdResult<()> {
     blocking(&b, backend::Backend::semantic_download).await
 }
+/// Switches semantic search on or off; on, with the model on disk, also loads it and
+/// starts the indexer. The switch holds for this session even if it cannot be saved.
 #[tauri::command]
 async fn semantic_enable(b: B<'_>, on: bool) -> CmdResult<()> {
     blocking(&b, move |b| b.semantic_enable(on)).await
 }
+/// Switches semantic search off and deletes the model files; the vectors stay in the vault.
 #[tauri::command]
 async fn semantic_remove(b: B<'_>) -> CmdResult<()> {
     blocking(&b, |b| b.semantic_remove()).await
 }
+/// Where "Pergunte às notas" stands: the local models and which is on disk or chosen,
+/// the machine's memory and processors, and whether a model is ready or downloading.
 #[tauri::command]
 async fn ask_status(b: B<'_>) -> CmdResult<AskStatus> {
     blocking(&b, |b| b.ask_status()).await
 }
+/// Whether a cloud key is kept and the cloud is switched on, and which cloud model it uses.
 #[tauri::command]
 async fn cloud_status(b: B<'_>) -> CmdResult<ask::CloudStatus> {
     blocking(&b, |b| b.cloud_status()).await
 }
+/// Keeps the user's cloud key, encrypted in the vault; does not switch the cloud on.
+/// The key is wiped from memory once kept.
 #[tauri::command]
 async fn cloud_set_key(b: B<'_>, key: String) -> CmdResult<()> {
     let key = zeroize::Zeroizing::new(key);
     blocking(&b, move |b| b.cloud_set_key(key)).await
 }
+/// Erases the cloud key and switches the cloud off.
 #[tauri::command]
 async fn cloud_forget_key(b: B<'_>) -> CmdResult<()> {
     blocking(&b, |b| b.cloud_forget_key()).await
 }
+/// Switches the cloud on or off; a job already running keeps the model it started with.
 #[tauri::command]
 async fn cloud_use(b: B<'_>, on: bool) -> CmdResult<()> {
     blocking(&b, move |b| b.cloud_use(on)).await
 }
+/// Starts downloading local model `id` in the background; it is checked against its
+/// pinned SHA-256 and then chosen.
 #[tauri::command]
 async fn ask_download(b: B<'_>, id: String) -> CmdResult<()> {
     blocking(&b, move |b| b.ask_download(&id)).await
 }
+/// Stops the model download under way; one that lands before the file is in place
+/// always wins.
 #[tauri::command]
 async fn ask_cancel_download(b: B<'_>) -> CmdResult<()> {
     blocking(&b, |b| {
@@ -378,18 +440,23 @@ async fn ask_cancel_download(b: B<'_>) -> CmdResult<()> {
     })
     .await
 }
+/// Switches to a local model already on disk; the next question starts it.
 #[tauri::command]
 async fn ask_choose(b: B<'_>, id: String) -> CmdResult<()> {
     blocking(&b, move |b| b.ask_choose(&id)).await
 }
+/// Deletes a local model's file; if it was the chosen one, nothing is chosen.
 #[tauri::command]
 async fn ask_remove(b: B<'_>, id: String) -> CmdResult<()> {
     blocking(&b, move |b| b.ask_remove(&id)).await
 }
+/// Loads the chosen model in the background so the first question does not wait.
 #[tauri::command]
 async fn ask_prepare(b: B<'_>) -> CmdResult<()> {
     blocking(&b, backend::Backend::ask_prepare).await
 }
+/// Answers `question` from the notes, in `conversation` or a new one. The text and the
+/// passages arrive as events; only the citation numbers and the conversation come back here.
 #[tauri::command]
 async fn ask_question(
     b: B<'_>,
@@ -404,6 +471,8 @@ async fn ask_question(
     })
     .await
 }
+/// Translates note `id` into `target` with the local model, as a new note in the same
+/// folder, and returns its id. `job` lets the window stop this one alone.
 #[tauri::command]
 async fn note_translate(
     b: B<'_>,
@@ -416,6 +485,8 @@ async fn note_translate(
     // its stop reaches nothing else.
     blocking(&b, move |b| b.note_translate_as(&id, &target, job)).await
 }
+/// Sketches note `id` as a Mermaid flowchart with the local model; the window puts it
+/// on the board. Nothing is written to the vault.
 #[tauri::command]
 async fn note_diagram(b: B<'_>, id: String, job: Option<u64>) -> CmdResult<ask::DiagramOutcome> {
     // Only Mermaid text crosses back; the board stores it through its own
@@ -423,6 +494,8 @@ async fn note_diagram(b: B<'_>, id: String, job: Option<u64>) -> CmdResult<ask::
     // reaches nothing else.
     blocking(&b, move |b| b.note_diagram_as(&id, job)).await
 }
+/// Turns `request` into checked board actions (connect, align, distribute, add) on
+/// `shapes` with the local model; the window carries them out. Nothing is written to the vault.
 #[tauri::command]
 async fn board_arrange(
     b: B<'_>,
@@ -435,6 +508,8 @@ async fn board_arrange(
     // the window's tag for this one, so its stop reaches nothing else.
     blocking(&b, move |b| b.board_arrange_as(&shapes, &request, job)).await
 }
+/// Writes a draft from note `id` with one of the text tools (`summary`, `tasks`,
+/// `passage`); nothing is written until the window keeps it.
 #[tauri::command]
 async fn note_tool(
     b: B<'_>,
@@ -531,6 +606,8 @@ async fn reference_grobid(
 ) -> CmdResult<ask::ReferenceFilled> {
     blocking(&b, move |b| b.reference_grobid(&id, host.as_deref())).await
 }
+/// Keeps a text tool's draft as a new note beside note `id`, with a first and a last
+/// line in `locale` saying which tool wrote it and from which note.
 #[tauri::command]
 async fn note_tool_save(
     b: B<'_>,
@@ -541,34 +618,43 @@ async fn note_tool_save(
 ) -> CmdResult<NoteSummary> {
     blocking(&b, move |b| b.note_tool_save(&id, &tool, &text, &locale)).await
 }
+/// The assistant's conversations, most recent first.
 #[tauri::command]
 async fn ask_conversations(b: B<'_>) -> CmdResult<Vec<qn_core::ChatSummary>> {
     blocking(&b, |b| b.ask_conversations()).await
 }
+/// The messages of one conversation, oldest first.
 #[tauri::command]
 async fn ask_conversation(b: B<'_>, id: String) -> CmdResult<Vec<qn_core::ChatMessage>> {
     blocking(&b, move |b| b.ask_conversation(&id)).await
 }
+/// Erases a conversation for good.
 #[tauri::command]
 async fn ask_delete_conversation(b: B<'_>, id: String) -> CmdResult<()> {
     blocking(&b, move |b| b.ask_delete_conversation(&id)).await
 }
+/// Everything the assistant remembers, newest first.
 #[tauri::command]
 async fn memory_list(b: B<'_>) -> CmdResult<Vec<qn_core::Fact>> {
     blocking(&b, |b| b.memory_list()).await
 }
+/// Adds something for the assistant to remember.
 #[tauri::command]
 async fn memory_add(b: B<'_>, text: String) -> CmdResult<qn_core::Fact> {
     blocking(&b, move |b| b.memory_add(&text)).await
 }
+/// Rewrites a memory; it comes back with a new id and the old wording is gone.
 #[tauri::command]
 async fn memory_edit(b: B<'_>, id: String, text: String) -> CmdResult<qn_core::Fact> {
     blocking(&b, move |b| b.memory_edit(&id, &text)).await
 }
+/// Forgets a memory.
 #[tauri::command]
 async fn memory_delete(b: B<'_>, id: String) -> CmdResult<()> {
     blocking(&b, move |b| b.memory_delete(&id)).await
 }
+/// Stops the job tagged `job`, or, without a tag, whatever holds the model (usually
+/// the answer being written).
 #[tauri::command]
 async fn ask_cancel(b: B<'_>, job: Option<u64>) -> CmdResult<()> {
     // With a translation's tag, only that translation; without, whatever
@@ -582,22 +668,30 @@ async fn ask_cancel(b: B<'_>, job: Option<u64>) -> CmdResult<()> {
     })
     .await
 }
+/// Where dictation stands: the Whisper models and which is on disk or chosen, the
+/// language, and whether a model is ready, loading, downloading or recording.
 #[tauri::command]
 async fn voice_status(b: B<'_>) -> CmdResult<VoiceStatus> {
     blocking(&b, |b| b.voice_status()).await
 }
+/// Starts downloading Whisper model `id` and the voice detector in the background,
+/// then switches to that model.
 #[tauri::command]
 async fn voice_download(b: B<'_>, id: String) -> CmdResult<()> {
     blocking(&b, move |b| b.voice_download(&id)).await
 }
+/// Switches to a Whisper model already on disk.
 #[tauri::command]
 async fn voice_choose(b: B<'_>, id: String) -> CmdResult<()> {
     blocking(&b, move |b| b.voice_choose(&id)).await
 }
+/// Sets the language dictation listens for ("auto" lets Whisper tell); one it does
+/// not know is refused.
 #[tauri::command]
 async fn voice_language(b: B<'_>, language: String) -> CmdResult<()> {
     blocking(&b, move |b| b.voice_language(&language)).await
 }
+/// Deletes a Whisper model; the voice detector goes too when no model is left.
 #[tauri::command]
 async fn voice_remove(b: B<'_>, id: String) -> CmdResult<()> {
     blocking(&b, move |b| b.voice_remove(&id)).await
@@ -618,18 +712,22 @@ async fn voice_transcribe_audio(b: B<'_>, request: tauri::ipc::Request<'_>) -> C
         .map(str::to_owned);
     blocking(&b, move |b| b.voice_transcribe(bytes, extension.as_deref())).await
 }
+/// Starts listening to the microphone; text arrives as events while the person talks.
 #[tauri::command]
 async fn dictation_start(b: B<'_>) -> CmdResult<()> {
     blocking(&b, |b| b.dictation_start()).await
 }
+/// Stops listening and returns the text of what was said last.
 #[tauri::command]
 async fn dictation_stop(b: B<'_>) -> CmdResult<String> {
     blocking(&b, |b| b.dictation_stop()).await
 }
+/// The elements of canvas note `id`, as `(id, json)` pairs sorted by id.
 #[tauri::command]
 async fn canvas_elements(b: B<'_>, id: String) -> CmdResult<Vec<CanvasElement>> {
     blocking(&b, move |b| b.canvas_elements(&id)).await
 }
+/// Writes and removes canvas elements of note `id` in one batch and tells sync to push.
 #[tauri::command]
 async fn canvas_apply(
     b: B<'_>,
@@ -639,18 +737,25 @@ async fn canvas_apply(
 ) -> CmdResult<NoteSummary> {
     blocking(&b, move |b| b.canvas_apply(&id, puts, removes)).await
 }
+/// What the sync screen shows: on or off, the server, the connection state and its
+/// error, this vault's share code and fingerprint, and whether the account was closed.
 #[tauri::command]
 async fn sync_info(b: B<'_>) -> CmdResult<SyncInfo> {
     blocking(&b, |b| b.sync_info()).await
 }
+/// Turns sync on with `server` and starts the client; the old client stops before the
+/// vault points elsewhere.
 #[tauri::command]
 async fn sync_enable(b: B<'_>, server: String) -> CmdResult<SyncInfo> {
     blocking(&b, move |b| b.sync_enable(&server)).await
 }
+/// Stops the client and switches sync off on this device; the setup stays.
 #[tauri::command]
 async fn sync_disable(b: B<'_>) -> CmdResult<SyncInfo> {
     blocking(&b, |b| b.sync_disable()).await
 }
+/// Shares note `id` with the person whose share code is `code`, as an editor or a
+/// reader. Needs sync; returns the note's people.
 #[tauri::command]
 async fn note_share(
     b: B<'_>,
@@ -661,6 +766,7 @@ async fn note_share(
     b.share_note(&id, &code, role.as_deref().unwrap_or("editor"))
         .await
 }
+/// Changes the role ("editor" or "reader") of a person on note `id`; needs sync.
 #[tauri::command]
 async fn note_set_role(
     b: B<'_>,
@@ -670,74 +776,97 @@ async fn note_set_role(
 ) -> CmdResult<Vec<MemberDto>> {
     b.set_member_role(&id, &code, &role).await
 }
+/// Whether this device may change note `id`: false for a note shared with us as a
+/// reader, or one whose owner removed us.
 #[tauri::command]
 async fn note_writable(b: B<'_>, id: String) -> CmdResult<bool> {
     blocking(&b, move |b| b.note_writable(&id)).await
 }
+/// Asks the server to fold its history of note `id`; needs sync.
 #[tauri::command]
 async fn note_compact(b: B<'_>, id: String) -> CmdResult<()> {
     b.compact_note(&id).await
 }
+/// The saved contacts, each with the fingerprint of its share code.
 #[tauri::command]
 async fn contacts_list(b: B<'_>) -> CmdResult<Vec<Contact>> {
     blocking(&b, |b| b.contacts()).await
 }
+/// Marks a person as verified (or not), after comparing fingerprints out of band.
 #[tauri::command]
 async fn contact_verify(b: B<'_>, code: String, verified: bool) -> CmdResult<Vec<Contact>> {
     blocking(&b, move |b| b.verify_contact(&code, verified)).await
 }
+/// Gives a person a name that stays in this vault; an empty name clears it.
 #[tauri::command]
 async fn contact_name(b: B<'_>, code: String, name: String) -> CmdResult<Vec<Contact>> {
     blocking(&b, move |b| b.name_contact(&code, &name)).await
 }
+/// Asks the server for this account's devices; the list arrives later as a sync event.
 #[tauri::command]
 async fn devices_list(b: B<'_>) -> CmdResult<()> {
     b.list_devices().await
 }
+/// Revokes another device of this account, by the hex id from the device list;
+/// needs sync.
 #[tauri::command]
 async fn device_revoke(b: B<'_>, device: String) -> CmdResult<()> {
     b.revoke_device(&device).await
 }
+/// Removes a person from note `id` and gives the note a new key only the remaining
+/// members get; needs sync.
 #[tauri::command]
 async fn note_unshare(b: B<'_>, id: String, code: String) -> CmdResult<Vec<MemberDto>> {
     b.unshare_note(&id, &code).await
 }
+/// The people on note `id`, with their role, name and fingerprint.
 #[tauri::command]
 async fn note_members(b: B<'_>, id: String) -> CmdResult<Vec<MemberDto>> {
     blocking(&b, move |b| b.members(&id)).await
 }
+/// Shares from other people waiting for an answer.
 #[tauri::command]
 async fn shares_incoming(b: B<'_>) -> CmdResult<Vec<IncomingShareDto>> {
     blocking(&b, |b| b.incoming_shares()).await
 }
+/// Adds a shared note to this vault and returns its id.
 #[tauri::command]
 async fn share_accept(b: B<'_>, id: u64) -> CmdResult<String> {
     blocking(&b, move |b| b.accept_share(id)).await
 }
+/// Turns a share down; the same invite sent again is declined too.
 #[tauri::command]
 async fn share_decline(b: B<'_>, id: u64) -> CmdResult<()> {
     blocking(&b, move |b| b.decline_share(id)).await
 }
+/// Starts a change of the master key: checks the password and returns the new
+/// recovery phrase, which opens nothing until it is typed back.
 #[tauri::command]
 async fn master_rotation_begin(b: B<'_>, password: Secret) -> CmdResult<backend::Words> {
     blocking(&b, move |b| b.begin_master_rotation(password.expose())).await
 }
+/// Whether a change of the master key waits for its phrase to be typed back.
 #[tauri::command]
 async fn master_rotation_pending(b: B<'_>) -> CmdResult<bool> {
     blocking(&b, |b| b.master_rotation_pending()).await
 }
+/// Drops a change of the master key not yet confirmed; its phrase opens nothing.
 #[tauri::command]
 async fn master_rotation_cancel(b: B<'_>) -> CmdResult<()> {
     blocking(&b, |b| b.cancel_master_rotation()).await
 }
+/// Finishes the change of the master key with the new phrase typed back.
 #[tauri::command]
 async fn master_rotation_confirm(b: B<'_>, phrase: Secret) -> CmdResult<()> {
     blocking(&b, move |b| b.confirm_master_rotation(phrase.expose())).await
 }
+/// What is still to be brought over from before the vault's keys changed.
 #[tauri::command]
 async fn carry_left(b: B<'_>) -> CmdResult<keys::CarryDto> {
     blocking(&b, |b| b.carry_left()).await
 }
+/// Joins the account the vault moved to after another device changed its keys: the
+/// new phrase finds that header on the sync server and `password` becomes this device's.
 #[tauri::command]
 async fn vault_relink(b: B<'_>, phrase: Secret, password: Secret) -> CmdResult<()> {
     let backend = Arc::clone(b.inner());
@@ -745,18 +874,24 @@ async fn vault_relink(b: B<'_>, phrase: Secret, password: Secret) -> CmdResult<(
         .relink_device(phrase.expose(), password.expose())
         .await
 }
+/// Notices of a change of keys from people on our notes, waiting for an answer.
 #[tauri::command]
 async fn handovers_incoming(b: B<'_>) -> CmdResult<Vec<keys::IncomingHandoverDto>> {
     blocking(&b, |b| b.incoming_handovers()).await
 }
+/// Takes the old identity off our notes and shares them with the new one; needs the
+/// server, since each note's key changes.
 #[tauri::command]
 async fn handover_accept(b: B<'_>, id: u64) -> CmdResult<()> {
     b.accept_handover(id).await
 }
+/// Turns down a notice of a change of keys: nothing changes on our notes.
 #[tauri::command]
 async fn handover_decline(b: B<'_>, id: u64) -> CmdResult<()> {
     blocking(&b, move |b| b.decline_handover(id)).await
 }
+/// Sets this computer up as another device of an existing account: the recovery phrase
+/// opens the header the other device left on `server`, and `password` becomes this device's.
 #[tauri::command]
 async fn vault_link(b: B<'_>, server: String, phrase: Secret, password: Secret) -> CmdResult<()> {
     let backend = Arc::clone(b.inner());
@@ -764,10 +899,14 @@ async fn vault_link(b: B<'_>, server: String, phrase: Secret, password: Secret) 
         .link_device(&server, phrase.expose(), password.expose())
         .await
 }
+/// The engine's list of functions with their snippets, which the window's catalog
+/// adds its own copy to.
 #[tauri::command]
 async fn engine_functions(b: B<'_>) -> CmdResult<Vec<FunctionInfo>> {
     blocking(&b, |b| b.functions()).await
 }
+/// Renders `source` with the engine; diagnostics come back in the UTF-16 positions
+/// the editor uses.
 #[tauri::command]
 async fn engine_render(b: B<'_>, source: String, doctype: Option<String>) -> CmdResult<Rendered> {
     blocking(&b, move |b| b.render(source, doctype)).await

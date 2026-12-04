@@ -70,6 +70,7 @@ pub struct ServerConfig {
 }
 
 impl ServerConfig {
+    /// A config with a context of 8192 tokens and three minutes to load the model.
     pub fn new(exe: PathBuf, model: PathBuf, threads: usize) -> Self {
         Self {
             exe,
@@ -249,6 +250,8 @@ impl LlamaServer {
         }
     }
 
+    /// Starts llama-server on a Unix socket in a private folder, offline and with an
+    /// empty environment, hands it the token through stdin and keeps its last log lines.
     #[cfg(unix)]
     fn spawn(
         cfg: &ServerConfig,
@@ -339,6 +342,8 @@ impl LlamaServer {
         Ok(server)
     }
 
+    /// Waits until the server answers its health check and proves it is ours; fails
+    /// if it exits, the wait passes `timeout`, or `keep_going` turns false.
     #[cfg(unix)]
     fn wait_ready(&self, timeout: Duration, keep_going: &impl Fn() -> bool) -> Result<()> {
         let start = Instant::now();
@@ -435,6 +440,7 @@ impl LlamaServer {
         &self.socket
     }
 
+    /// The token the server asks every request for.
     pub fn token(&self) -> &str {
         &self.token
     }
@@ -461,6 +467,7 @@ impl LlamaServer {
 pub struct PeerCheck(Arc<dyn Fn(Option<i32>) -> bool + Send + Sync>);
 
 impl PeerCheck {
+    /// Whether the process with this id (from the connection's peer) is our server.
     pub fn is_ours(&self, peer: Option<i32>) -> bool {
         (self.0)(peer)
     }
@@ -646,6 +653,8 @@ pub fn crash_collector() -> bool {
     }
 }
 
+/// Marks this process not dumpable (Linux only), so other programs cannot read its
+/// memory; false where it could not be done.
 fn close_memory() -> bool {
     #[cfg(any(target_os = "linux", target_os = "android"))]
     {

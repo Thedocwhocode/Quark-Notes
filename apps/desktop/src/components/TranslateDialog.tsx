@@ -29,6 +29,8 @@ export function doneNotice(t: I18n["t"], kept: number, opened: boolean): string 
   return kept > 0 ? t("translate:saved_kept", { count: kept }) : t("translate:saved");
 }
 
+/** "Traduzir nota": translates `note` with the local model into a new note beside it;
+ * the original is never touched. */
 export function TranslateDialog({
   note,
   onClose,

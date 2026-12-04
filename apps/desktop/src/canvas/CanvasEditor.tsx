@@ -42,6 +42,7 @@ const TOOLS: { tool: Tool; name: string; keys: string[]; icon: ReactNode }[] = [
 
 const DARK_FILTER = "invert(93%) hue-rotate(180deg)";
 
+/** Whether keys typed at `t` go into a text field, so the board's shortcuts leave them alone. */
 function inEditable(t: EventTarget | null) {
   return t instanceof HTMLElement && (t.isContentEditable || t.tagName === "INPUT" || t.tagName === "TEXTAREA");
 }
@@ -63,6 +64,9 @@ function readerOutcome(change: () => number): InsertResult {
 
 const REMOTE_RETRY = 400;
 
+/** The whiteboard of canvas note `noteId`: draws with the Rust canvas module, shows the
+ * tools, style panel and dialogs, and stores what changed in the vault. Another device's
+ * change comes in when `remoteVersion` goes up. */
 export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, onShare }: { noteId: string; onSummary: (n: NoteSummary) => void; remoteVersion?: number; onShare?: () => void }) {
   const api = useApi();
   const { t, tr } = useT();

@@ -42,8 +42,10 @@ function branches(node) {
 }
 
 const problems = [];
+/** Records a problem at `where`; the check fails at the end if any were recorded. */
 const fail = (where, what) => problems.push(`${where}: ${what}`);
 
+/** Every file under `dir`, in all its sub-folders, that `test` accepts. */
 function walkFiles(dir, test) {
   const out = [];
   for (const name of readdirSync(dir)) {
@@ -83,6 +85,7 @@ for (const locale of readdirSync(LOCALES_DIR)) {
 }
 for (const locale of LOCALES) if (!catalogs[locale]) fail(`locales/${locale}`, "pasta do idioma não existe");
 
+/** The `{{name}}` values a phrase uses. */
 const placeholders = (s) => new Set([...s.matchAll(/\{\{\s*(\w+)\s*\}\}/g)].map((m) => m[1]));
 const base = catalogs[BASE] ?? {};
 
@@ -93,6 +96,7 @@ for (const [ns, dict] of Object.entries(base)) {
   for (const k of Object.keys(dict)) set.add(k.replace(PLURAL, ""));
   baseKeys.set(ns, set);
 }
+/** Whether a Portuguese key comes in plural forms (it has an `_other` form). */
 const isPlural = (ns, key) => `${key}_other` in (base[ns] ?? {});
 
 for (const locale of LOCALES) {
@@ -142,6 +146,8 @@ for (const locale of LOCALES) {
 const used = new Set(); // "ns:key"
 const patterns = []; // keys built from templates, as patterns (i18n-keys.mjs)
 
+/** Whether "ns:key" (or a bare key, in "common") has a phrase in Portuguese, in any
+ * plural form. */
 function keyExists(full) {
   const i = full.indexOf(":");
   const [ns, key] = i < 0 ? ["common", full] : [full.slice(0, i), full.slice(i + 1)];
@@ -149,6 +155,8 @@ function keyExists(full) {
 }
 
 const SENTENCE = /\p{L}{2,}[\s\u00a0]+\p{L}{2,}/u;
+/** Whether a string reads as words for a person (two words or more, starting with a
+ * capital, an accent or ending in punctuation) rather than a class name, a color or a path. */
 function looksLikePhrase(s) {
   const text = s.trim();
   if (!text || !/\p{L}/u.test(text)) return false;
@@ -157,10 +165,14 @@ function looksLikePhrase(s) {
   return SENTENCE.test(text) && (/^\p{Lu}/u.test(text) || /[À-ɏ]/.test(text) || /[.?!:…]$/.test(text));
 }
 
+/** Whether a call's callee is one of `names`, called bare (`t(...)`) or as a method
+ * (`i18n.t(...)`). */
 const isCallTo = (callee, names) =>
   (callee.type === "Identifier" && names.includes(callee.name)) ||
   (callee.type === "MemberExpression" && !callee.computed && callee.property.type === "Identifier" && names.includes(callee.property.name));
 
+/** Walks the syntax tree depth first, calling `fn` on each node with its parent; `fn`
+ * returning false skips that node's children. */
 function visit(node, fn, parent = null) {
   if (!node || typeof node.type !== "string") return;
   if (fn(node, parent) === false) return;

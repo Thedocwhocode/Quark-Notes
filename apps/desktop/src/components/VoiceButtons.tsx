@@ -15,11 +15,14 @@ const AUDIO_ACCEPT = ".wav,.mp3,.m4a,.aac,.ogg,.oga,.flac,audio/*";
 /** Larger files are refused here, before reading them into memory. */
 export const MAX_AUDIO_BYTES = 500_000_000;
 
+/** A file name's extension in lower case, or "" when it has none. */
 function extensionOf(name: string): string {
   const dot = name.lastIndexOf(".");
   return dot >= 0 ? name.slice(dot + 1).toLowerCase() : "";
 }
 
+/** The microphone that dictates at the cursor and the button that transcribes an audio
+ * file. Until a Whisper model is ready, both open the "Voz" dialog instead. */
 export function VoiceButtons({
   getView,
   disabled = false,

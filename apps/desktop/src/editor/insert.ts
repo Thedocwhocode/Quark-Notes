@@ -13,6 +13,7 @@
 
 type Kind = { code: string; n: number } | "math3" | "math2";
 
+/** How far a line is indented, counting a tab as four spaces. */
 function indentWidth(line: string): number {
   let w = 0;
   for (const c of line) {
@@ -48,6 +49,7 @@ function quoteSplit(line: string): [number, string] {
   return [depth, line.slice(i)];
 }
 
+/** The code or formula block a line opens, if any: a fence, `$$$` or a lone `$$`. */
 function openedBy(content: string): Kind | null {
   const t = content.trim();
   if (t.startsWith("$$$")) return "math3";
@@ -56,6 +58,8 @@ function openedBy(content: string): Kind | null {
   return f ? { code: f.c, n: f.n } : null;
 }
 
+/** Whether a line closes a block of `kind`: the same fence character, at least as many
+ * and nothing else, or the matching math line. */
 function closedBy(kind: Kind, content: string): boolean {
   const t = content.trim();
   if (kind === "math3") return t.startsWith("$$$");

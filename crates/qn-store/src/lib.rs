@@ -59,6 +59,7 @@ pub enum NoteKind {
 }
 
 impl NoteKind {
+    /// The kind as the `notes.kind` column stores it.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Doc => "doc",
@@ -150,6 +151,7 @@ pub struct IncomingShare {
     pub answer: Option<String>,
 }
 
+/// A 16-byte id read from a blob column; `None` when missing or of another length.
 fn id16(v: Option<Vec<u8>>) -> Option<[u8; 16]> {
     v.and_then(|v| v.try_into().ok())
 }
@@ -178,6 +180,7 @@ fn piece_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<(String, u32, u32)> {
 const ATTACHMENT_SELECT: &str =
     "SELECT id, note_id, name, mime, size, sha256, doi, key, created_at FROM attachments";
 
+/// An attachment row read in the column order of `ATTACHMENT_SELECT`.
 fn attachment_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<AttachmentRow> {
     Ok(AttachmentRow {
         id: r.get(0)?,
@@ -224,6 +227,8 @@ static MEDIDA: std::sync::Mutex<Medida> = std::sync::Mutex::new(Medida {
     chosen: None,
 });
 
+/// The measurement's choice and whether a store opened yet, behind their lock; a panic
+/// elsewhere never poisons it.
 #[cfg(feature = "medida")]
 fn medida() -> std::sync::MutexGuard<'static, Medida> {
     MEDIDA
@@ -365,6 +370,8 @@ impl Store {
         Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
 
+    /// Keys a fresh connection, proves the key by reading the schema (`WrongKey` otherwise),
+    /// sets WAL, foreign keys, secure delete and the page cache, and runs the migrations.
     fn init(conn: Connection, key: &Key32) -> Result<Self> {
         // SQLite's parser makes short-lived copies of each statement and
         // frees them, and so does the page cache with decrypted pages.
@@ -490,6 +497,7 @@ impl Store {
 
     // ---------------------------------------------------------------- folders
 
+    /// Writes a folder, replacing the one with the same id.
     pub fn put_folder(&self, f: &Folder) -> Result<()> {
         self.conn.execute(
             "INSERT INTO folders (id, parent_id, name, sort, icon, color)
@@ -501,6 +509,7 @@ impl Store {
         Ok(())
     }
 
+    /// Every folder, by its sort order and then by name.
     pub fn folders(&self) -> Result<Vec<Folder>> {
         let mut st = self.conn.prepare(
             "SELECT id, parent_id, name, sort, icon, color FROM folders ORDER BY sort, name",
@@ -543,6 +552,8 @@ impl Store {
 
     // ------------------------------------------------------------------ notes
 
+    /// Writes a note's row, replacing the one with the same id; `created_at` is kept from
+    /// the first write.
     pub fn put_note(&self, n: &NoteRow) -> Result<()> {
         self.conn.execute(
             "INSERT INTO notes (id, folder_id, kind, title, excerpt, pinned, created_at, updated_at, trashed_at, key_version)
@@ -565,6 +576,7 @@ impl Store {
         Ok(())
     }
 
+    /// The note with this id, trashed or not; `NotFound` when there is none.
     pub fn note(&self, id: &str) -> Result<NoteRow> {
         self.conn
             .query_row(&format!("{NOTE_SELECT} WHERE id = ?1"), [id], note_from_row)
@@ -605,6 +617,7 @@ impl Store {
         Ok(rows)
     }
 
+    /// The notes in the trash, most recently trashed first (conversations and memories left out).
     pub fn trashed(&self) -> Result<Vec<NoteRow>> {
         let mut st = self.conn.prepare(&format!(
             "{NOTE_SELECT} WHERE trashed_at IS NOT NULL AND {NOTES_ONLY} ORDER BY trashed_at DESC"
@@ -633,6 +646,7 @@ impl Store {
 
     // --------------------------------------------------------------- note keys
 
+    /// Keeps a note's key of `version`, wrapped, replacing one of the same version.
     pub fn put_note_key(&self, note_id: &str, version: u32, wrapped: &[u8]) -> Result<()> {
         self.conn.execute(
             "INSERT OR REPLACE INTO note_keys (note_id, version, wrapped) VALUES (?1, ?2, ?3)",
@@ -670,6 +684,7 @@ impl Store {
         Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
 
+    /// Every wrapped key of a note, oldest version first.
     pub fn note_keys(&self, note_id: &str) -> Result<Vec<(u32, Vec<u8>)>> {
         let mut st = self.conn.prepare(
             "SELECT version, wrapped FROM note_keys WHERE note_id = ?1 ORDER BY version",
@@ -704,6 +719,7 @@ impl Store {
         Ok((n == 1).then(|| self.conn.last_insert_rowid()))
     }
 
+    /// A note's CRDT updates, in the order they were written.
     pub fn updates(&self, note_id: &str) -> Result<Vec<UpdateRow>> {
         let mut st = self.conn.prepare(
             "SELECT seq, data, synced, update_id FROM note_updates WHERE note_id = ?1 ORDER BY seq",
@@ -778,6 +794,7 @@ impl Store {
         Ok(())
     }
 
+    /// Marks these note updates as sent to the server.
     pub fn mark_synced(&self, seqs: &[i64]) -> Result<()> {
         let mut st = self
             .conn
@@ -804,6 +821,7 @@ impl Store {
         Ok(n == 1)
     }
 
+    /// The manifest's CRDT updates, in the order they were written.
     pub fn manifest_updates(&self) -> Result<Vec<UpdateRow>> {
         let mut st = self
             .conn
@@ -812,6 +830,7 @@ impl Store {
         Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
 
+    /// Up to `limit` manifest updates not yet sent, oldest first.
     pub fn unsynced_manifest(&self, limit: u32) -> Result<Vec<UpdateRow>> {
         Ok(self
             .manifest_updates()?
@@ -833,6 +852,7 @@ impl Store {
 
     // ------------------------------------------------------------ sync state
 
+    /// How far this device has read document `doc` on the server; 0 before the first read.
     pub fn cursor(&self, doc: &[u8; 16]) -> Result<u64> {
         Ok(self
             .conn
@@ -883,6 +903,7 @@ impl Store {
         Ok(out)
     }
 
+    /// The account that owns a note shared with us, or `None` for one of our own.
     pub fn note_owner(&self, note_id: &str) -> Result<Option<[u8; 16]>> {
         Ok(id16(
             self.conn
@@ -895,6 +916,7 @@ impl Store {
         ))
     }
 
+    /// Records the account that owns a shared note, keeping its role and revoked flag.
     pub fn set_note_owner(&self, note_id: &str, owner: &[u8; 16]) -> Result<()> {
         // An upsert, so the role and revoked flag survive a manifest replay.
         self.conn.execute(
@@ -918,6 +940,7 @@ impl Store {
             .optional()?)
     }
 
+    /// Sets our role ("editor" or "reader") on a note shared with us.
     pub fn set_shared_role(&self, note_id: &str, role: &str) -> Result<()> {
         self.conn.execute(
             "UPDATE shared_notes SET role = ?2 WHERE note_id = ?1",
@@ -926,6 +949,7 @@ impl Store {
         Ok(())
     }
 
+    /// Records whether the owner removed us from a note shared with us.
     pub fn set_shared_revoked(&self, note_id: &str, revoked: bool) -> Result<()> {
         self.conn.execute(
             "UPDATE shared_notes SET revoked = ?2 WHERE note_id = ?1",
@@ -1079,6 +1103,7 @@ impl Store {
         Ok(out)
     }
 
+    /// Sets the name the user gave a contact; `NotFound` when the contact is unknown.
     pub fn set_contact_name(&self, account: &[u8; 16], name: &str) -> Result<()> {
         let n = self.conn.execute(
             "UPDATE contacts SET name = ?2 WHERE account = ?1",
@@ -1090,6 +1115,7 @@ impl Store {
         Ok(())
     }
 
+    /// Marks a contact as verified or not; `NotFound` when the contact is unknown.
     pub fn set_contact_verified(&self, account: &[u8; 16], verified: bool) -> Result<()> {
         let n = self.conn.execute(
             "UPDATE contacts SET verified = ?2 WHERE account = ?1",
@@ -1113,6 +1139,7 @@ impl Store {
         Ok(n == 1)
     }
 
+    /// Whether this invite was answered before.
     pub fn share_seen(&self, envelope_id: &[u8]) -> Result<bool> {
         Ok(self
             .conn
@@ -1166,6 +1193,7 @@ impl Store {
         Ok(out)
     }
 
+    /// Removes a message from the outbox once it was sent.
     pub fn drop_outbox(&self, id: &[u8; 16]) -> Result<()> {
         self.conn
             .execute("DELETE FROM outbox WHERE id = ?1", [id.as_slice()])?;
@@ -1182,6 +1210,7 @@ impl Store {
         Ok(())
     }
 
+    /// Takes an account off a note's members.
     pub fn remove_member(&self, note_id: &str, account: &[u8; 16]) -> Result<()> {
         self.conn.execute(
             "DELETE FROM note_members WHERE note_id = ?1 AND account = ?2",
@@ -1224,6 +1253,8 @@ impl Store {
         Ok(n == 1)
     }
 
+    /// The share invites received, oldest first, with their answer if they have one. A
+    /// row whose sender is not a 16-byte id is skipped.
     pub fn incoming_shares(&self) -> Result<Vec<IncomingShare>> {
         let mut st = self.conn.prepare(
             "SELECT id, sender, payload, received_at, answer FROM incoming_shares ORDER BY id",
@@ -1253,6 +1284,7 @@ impl Store {
         Ok(out)
     }
 
+    /// Records the answer to a received invite; `NotFound` when there is no such invite.
     pub fn answer_incoming_share(&self, id: u64, answer: &str) -> Result<()> {
         let n = self.conn.execute(
             "UPDATE incoming_shares SET answer = ?2 WHERE id = ?1",
@@ -1264,12 +1296,14 @@ impl Store {
         Ok(())
     }
 
+    /// Removes a received invite.
     pub fn drop_incoming_share(&self, id: u64) -> Result<()> {
         self.conn
             .execute("DELETE FROM incoming_shares WHERE id = ?1", [id as i64])?;
         Ok(())
     }
 
+    /// A note's compacted CRDT snapshot, if it has one.
     pub fn snapshot(&self, note_id: &str) -> Result<Option<Vec<u8>>> {
         Ok(self
             .conn
@@ -1402,6 +1436,7 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// The text of passage `seq` of a note, if it was indexed.
     pub fn chunk_text(&self, note_id: &str, seq: u32) -> Result<Option<String>> {
         Ok(self
             .conn
@@ -1442,6 +1477,9 @@ impl Store {
         self.insert_attachment(row, pieces, true)
     }
 
+    /// The shared body of [`Store::put_attachment`] and [`Store::put_received_attachment`]:
+    /// the row and its pieces in one transaction; `pushed` marks the pieces as already on the
+    /// server and clears the inbox entry waiting for them.
     fn insert_attachment(
         &mut self,
         row: &AttachmentRow,
@@ -1602,6 +1640,7 @@ impl Store {
         Ok(())
     }
 
+    /// The attachment with this id; `NotFound` when there is none.
     pub fn attachment(&self, id: &str) -> Result<AttachmentRow> {
         self.conn
             .query_row(
@@ -1755,6 +1794,7 @@ impl Store {
 
     // ------------------------------------------------------------------ search
 
+    /// Puts a note's title and text in the full-text index, in place of what was there.
     pub fn index_text(&self, note_id: &str, title: &str, body: &str) -> Result<()> {
         self.conn
             .execute("DELETE FROM notes_fts WHERE note_id = ?1", [note_id])?;
@@ -1958,6 +1998,7 @@ impl Store {
 
     // -------------------------------------------------------------- key/value
 
+    /// Writes a key/value setting, replacing any value it had.
     pub fn set_meta(&self, key: &str, value: &[u8]) -> Result<()> {
         self.conn.execute(
             "INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = ?2",
@@ -1981,6 +2022,7 @@ impl Store {
         Ok(())
     }
 
+    /// Removes a key/value setting, if there is one.
     pub fn delete_meta(&self, key: &str) -> Result<()> {
         self.conn
             .execute("DELETE FROM meta WHERE key = ?1", [key])?;
@@ -2018,6 +2060,7 @@ impl Store {
         self.ids("SELECT id FROM notes ORDER BY id")
     }
 
+    /// The value of a key/value setting, if set.
     pub fn meta(&self, key: &str) -> Result<Option<Vec<u8>>> {
         Ok(self
             .conn
@@ -2031,6 +2074,8 @@ const NOTE_ORDER: &str = "ORDER BY pinned DESC, updated_at DESC";
 /// Leaves out the assistant's conversations and memories.
 const NOTES_ONLY: &str = "kind IN ('doc', 'canvas')";
 
+/// A note row read in the column order of `NOTE_SELECT`; an unknown kind (from a newer
+/// version) reads as a text note.
 fn note_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<NoteRow> {
     Ok(NoteRow {
         id: r.get(0)?,

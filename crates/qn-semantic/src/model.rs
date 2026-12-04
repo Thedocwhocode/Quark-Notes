@@ -59,6 +59,8 @@ pub const E5_SMALL: ModelSpec = ModelSpec {
 };
 
 impl ModelSpec {
+    /// Where one of the model's files is downloaded from: its repository at a fixed
+    /// revision on Hugging Face.
     pub fn url(&self, file: &ModelFile) -> String {
         format!(
             "https://huggingface.co/{}/resolve/{}/{}",
@@ -98,6 +100,7 @@ impl ModelSpec {
     }
 }
 
+/// The SHA-256 of a file, in lower-case hex, read in 64 KiB pieces.
 pub fn sha256_file(path: &Path) -> Result<String> {
     let mut r = BufReader::new(File::open(path)?);
     let mut h = Sha256::new();
@@ -112,6 +115,7 @@ pub fn sha256_file(path: &Path) -> Result<String> {
     Ok(hex(&h.finalize()))
 }
 
+/// Bytes as lower-case hex.
 fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
