@@ -252,7 +252,7 @@ impl Backend {
     }
 
     pub fn sync_info(&self) -> CmdResult<SyncInfo> {
-        let base = self.with(|ws| {
+        let mut base = self.with(|ws| {
             Ok(BaseInfo {
                 server: ws.sync_config()?.map(|c| c.server),
                 share_code: ws.my_share_code(),
@@ -261,6 +261,18 @@ impl Backend {
             })
         })?;
         let mut st = self.sync_state();
+        // The vault was read before this lock was taken: a closure the
+        // client recorded in between (`Event::Changes`) is newer than that
+        // read, and a closed account never opens again. The flag stays for
+        // the same identity; joining the new keys makes a new identity
+        // (another fingerprint), which starts from the vault's own answer.
+        if st
+            .base
+            .as_ref()
+            .is_some_and(|old| old.account_closed && old.fingerprint == base.fingerprint)
+        {
+            base.account_closed = true;
+        }
         let info = build_info(&base, &st.status);
         st.base = Some(base);
         Ok(info)
@@ -483,5 +495,41 @@ impl Backend {
         .map_err(Msg::internal)??;
         self.start_sync_if_enabled();
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use qn_core::KdfParams;
+    use qn_engine_client::EngineClient;
+
+    /// The client can record the closed account (`Event::Changes`) after
+    /// `sync_info` read the vault and before it took the sync lock. The
+    /// cached screen info must not lose that closure to the older read; a
+    /// new identity (joining the new keys) starts from the vault's answer.
+    #[test]
+    fn a_closure_seen_while_the_vault_was_read_stays_for_the_same_identity() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = Backend::new(
+            dir.path().join("vault"),
+            EngineClient::new(dir.path().join("sem-motor")),
+            KdfParams::insecure_fast(),
+        );
+        b.create("pão de queijo às três da tarde").unwrap();
+        b.with(|ws| ws.enable_sync("ws://127.0.0.1:9")).unwrap();
+        assert!(!b.sync_info().unwrap().account_closed);
+        // The closure reaches the cache; the vault read already done says
+        // nothing of it yet.
+        b.sync_state().base.as_mut().unwrap().account_closed = true;
+        assert!(
+            b.sync_info().unwrap().account_closed,
+            "a closed account never opens again"
+        );
+        b.sync_state().base.as_mut().unwrap().fingerprint = "outra identidade".into();
+        assert!(
+            !b.sync_info().unwrap().account_closed,
+            "a new identity starts from the vault's answer"
+        );
     }
 }

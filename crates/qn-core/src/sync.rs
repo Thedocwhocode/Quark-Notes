@@ -28,7 +28,7 @@ use serde_bytes::ByteBuf;
 
 use crate::{CoreError, Result, Workspace, now_ms};
 
-mod carry;
+pub(crate) mod carry;
 use carry::ACCOUNT_CLOSED_HERE;
 pub use carry::CarryLeft;
 mod handover;
@@ -1842,8 +1842,25 @@ impl Workspace {
     /// New subscriptions, pending answers to shares and local changes not
     /// yet on the server. Call after local edits and on a timer.
     pub fn sync_poll(&mut self, s: &mut SyncSession) -> Result<Vec<ClientMsg>> {
+        let mut out = Vec::new();
+        match self.poll_into(s, &mut out) {
+            Ok(()) => Ok(out),
+            Err(e) => {
+                // Nothing built here is sent. What it claimed (a header's
+                // generation, pushes on their way, documents followed) is
+                // given back, so a later poll of this same connection sends
+                // it: the command paths keep the connection after an error.
+                s.release(&out);
+                Err(e)
+            }
+        }
+    }
+
+    /// The work of [`Workspace::sync_poll`], adding to `out` as it goes so
+    /// that a failure half way can give back what was claimed.
+    fn poll_into(&mut self, s: &mut SyncSession, out: &mut Vec<ClientMsg>) -> Result<()> {
         if !s.is_ready() {
-            return Ok(vec![]);
+            return Ok(());
         }
         self.no_move_halfway()?;
         self.same_account(s)?;
@@ -1881,7 +1898,7 @@ impl Workspace {
         self.role_rekeys_owed(s)?;
         // Our notes shared before signed edits move to a signed key.
         self.signing_owed(s)?;
-        let mut out = self.reseal_envelopes()?;
+        out.extend(self.reseal_envelopes()?);
         // People one of our key changes left out without our deciding it.
         if removals_recorded {
             out.extend(self.reshares_owed(s)?);
@@ -2055,8 +2072,8 @@ impl Workspace {
                 break;
             }
         }
-        self.push_pieces(s, &mut out)?;
-        Ok(out)
+        self.push_pieces(s, out)?;
+        Ok(())
     }
 
     /// Sends the next pieces of attached files, oldest file first, keeping
@@ -8945,6 +8962,23 @@ mod stale_tests {
                     .iter()
                     .any(|m| matches!(m, ClientMsg::PutHeader { .. })),
                 "once per connection"
+            );
+            // A poll that fails after building the header (here, reading
+            // the answered shares fails) gives its claim back: the next
+            // poll of this same connection sends it.
+            let mut s = SyncSession::ready_for_tests();
+            w.sync_poll(&mut s).unwrap();
+            manifest_caught_up(&mut w, &mut s);
+            w.store
+                .run_sql_for_tests("ALTER TABLE incoming_shares RENAME TO incoming_shares_fora")
+                .unwrap();
+            assert!(w.sync_poll(&mut s).is_err());
+            w.store
+                .run_sql_for_tests("ALTER TABLE incoming_shares_fora RENAME TO incoming_shares")
+                .unwrap();
+            assert!(
+                header(&w.sync_poll(&mut s).unwrap()),
+                "after a failed poll, the next one sends it"
             );
             // The server answers nothing when it stores it: a connection
             // that dropped may have lost it, so the next one sends it again.

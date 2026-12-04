@@ -2533,6 +2533,23 @@ async fn an_old_device_joins_the_new_keys_and_brings_what_only_it_had() {
         left.notes == 0 && left.files == 0
     })
     .await;
+    // The open screen hears of what was put back: the new note and the
+    // note whose file came back are reported as changed on B itself.
+    b.until("B's screen told of what came back", |d| {
+        d.host
+            .events
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|e| matches!(e, Event::Changes(c) if c.notes.contains(&fresh)))
+            && d.host
+                .events
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|e| matches!(e, Event::Changes(c) if c.attachments.contains(&kept)))
+    })
+    .await;
     assert!(
         a.body(&gone).is_none() && b.body(&gone).is_none(),
         "the note deleted on purpose stays deleted"
@@ -2728,8 +2745,10 @@ async fn joining_the_new_keys_does_not_double_a_pdf_kept_on_both_sides() {
     let header = Workspace::open_linked_header(&new_phrase, &blob).unwrap();
     b.with(|w| w.relink(header, &new_phrase, "cavalo correto bateria grampo", FAST))
         .unwrap();
-    b.start(addr).await;
+    // Measured from before the connection opens: the first tick of the
+    // 5 s timer then falls past the bound, so only the prompt poll passes.
     let started = std::time::Instant::now();
+    b.start(addr).await;
     a.until("B's edit in the trashed note", |d| {
         d.body(&binned).as_deref() == Some("# Lixeira\nmexida em B")
     })

@@ -517,6 +517,9 @@ async fn session<H: Host>(
                 if let Err(e) = send(&mut ws, out).await {
                     break Err(e);
                 }
+                // What the poll changed here (notes put back from before a
+                // change of keys) reaches the screen now.
+                emit_changes(host, &mut s);
             }
             _ = ping.tick() => {
                 if last_heard.elapsed() > SILENCE_LIMIT {
@@ -536,6 +539,9 @@ async fn session<H: Host>(
                 if let Err(e) = send(&mut ws, out).await {
                     break Err(e);
                 }
+                // What the poll changed here (notes put back from before a
+                // change of keys) reaches the screen now.
+                emit_changes(host, &mut s);
             }
         }
     };

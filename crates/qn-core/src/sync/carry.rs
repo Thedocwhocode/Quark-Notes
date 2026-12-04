@@ -34,7 +34,7 @@ use qn_crypto::{
     CryptoError, Identity, KdfParams, MasterKey, RecoveryPhrase, Vault, VaultHeader,
     WrappedAssetKey, file_fingerprint,
 };
-use qn_store::{NoteKind, Store};
+use qn_store::{NoteKind, Store, StoreError};
 use serde::{Deserialize, Serialize};
 
 use super::{ACCOUNT_CLOSE, SyncSession, Target};
@@ -103,6 +103,39 @@ pub struct CarryLeft {
     pub waiting_for_owners: usize,
     /// Attached files not put back yet.
     pub files: usize,
+}
+
+/// Wraps again, under `new_mk`, the keys of the files still waiting in a
+/// carry, inside the database copy a change of keys made on this device
+/// is building (`build_rekeyed_copy`): a joining of new keys that had not
+/// put everything back yet. Left under the old Master Key, the next carry
+/// poll could not open them and would let the files go. A key that does
+/// not open under `old_mk` now is left as it is: no device can open that
+/// file, and the carry lets it go as before. Any other failure stops the
+/// change before the copy takes the original's place.
+pub(crate) fn rewrap_carried_files(
+    st: &Store,
+    old_mk: &MasterKey,
+    new_mk: &MasterKey,
+) -> std::result::Result<(), StoreError> {
+    let Some(raw) = st.meta(CARRY_FILES)? else {
+        return Ok(());
+    };
+    let bad = |e: &dyn std::fmt::Display| StoreError::Invalid(format!("carried file key: {e}"));
+    let mut files: Vec<CarriedFile> = serde_json::from_slice(&raw).map_err(|e| bad(&e))?;
+    for f in &mut files {
+        let key = serde_json::from_str::<WrappedAssetKey>(&f.key)
+            .ok()
+            .filter(|w| w.asset_id == f.id)
+            .and_then(|w| w.unwrap(old_mk).ok());
+        let Some(key) = key else { continue };
+        let again = key.wrap(new_mk, &f.id).map_err(|e| bad(&e))?;
+        f.key = serde_json::to_string(&again).map_err(|e| bad(&e))?;
+    }
+    st.set_meta(
+        CARRY_FILES,
+        &serde_json::to_vec(&files).expect("plain data serializes"),
+    )
 }
 
 impl Workspace {
@@ -441,7 +474,7 @@ impl Workspace {
     /// for its own log to be read, so only what the new account lacks is
     /// sent. One item's failure leaves it for the next poll and never stops
     /// the poll.
-    pub(crate) fn carry_owed(&mut self, s: &SyncSession) -> Result<()> {
+    pub(crate) fn carry_owed(&mut self, s: &mut SyncSession) -> Result<()> {
         let notes = self.carried_notes()?;
         let files = self.carried_files()?;
         if notes.is_empty() && files.is_empty() {
@@ -466,6 +499,12 @@ impl Workspace {
                 // list, so the list is still written below and the next try
                 // (a merge that adds nothing) drops it then.
                 Ok(true) => {
+                    // Put back or merged here: the open screen hears of it
+                    // like any note that changed.
+                    if self.store.note(&n.id).is_ok() {
+                        s.changes.notes.insert(n.id.clone());
+                        s.changes.tree = true;
+                    }
                     if let Err(e) = self.store.delete_meta(&format!("{CARRY_NOTE}{}", n.id)) {
                         eprintln!(
                             "Quark Notes: could not drop a merged note kept from before the change of keys ({e})"
@@ -492,6 +531,9 @@ impl Workspace {
             }
             match self.carry_file(&f, &merged) {
                 Ok(true) => {
+                    if self.store.note(&f.note).is_ok() {
+                        s.changes.attachments.insert(f.note.clone());
+                    }
                     let mut kept = None;
                     for i in 0..f.pieces {
                         if let Err(e) = self
@@ -589,8 +631,9 @@ impl Workspace {
         let made_key = format!("{CARRY_MADE}{}", n.id);
         // Marks kept from an earlier change of keys win over the list's,
         // which may have been written before they were set.
-        let made = match self.store.meta(&made_key)? {
-            Some(raw) => serde_json::from_slice(&raw)?,
+        let inherited = self.store.meta(&made_key)?;
+        let made = match &inherited {
+            Some(raw) => serde_json::from_slice(raw)?,
             None => MadeHere {
                 pinned: entry.pinned,
                 trashed: entry.trashed.is_some(),
@@ -609,7 +652,12 @@ impl Workspace {
         }
         if let Err(e) = self.mirror_note(&row.id) {
             self.drop_unlisted(&row.id);
-            let _ = self.store.delete_meta(&made_key);
+            // Only a mark this try wrote goes: one kept from an earlier
+            // change of keys must still put the note in the trash or pin
+            // it on the retry.
+            if inherited.is_none() {
+                let _ = self.store.delete_meta(&made_key);
+            }
             return Err(e);
         }
         self.merge_carried(&n.id, &snapshot)?;
@@ -718,8 +766,13 @@ impl Workspace {
         {
             return Ok(true);
         }
-        let Ok(note) = self.store.note(&f.note) else {
-            return Ok(true);
+        // Its note gone for good lets the file go. Any other failure to
+        // read the note keeps the file for the next poll: its pieces may be
+        // the only copy.
+        let note = match self.store.note(&f.note) {
+            Ok(note) => note,
+            Err(StoreError::NotFound(_)) => return Ok(true),
+            Err(e) => return Err(e.into()),
         };
         if note.trashed_at.is_some() {
             return Ok(false);
@@ -759,6 +812,156 @@ mod tests {
 
     fn listed(w: &Workspace, id: &str) -> crate::manifest::ManifestNote {
         w.manifest.notes().into_iter().find(|n| n.id == id).unwrap()
+    }
+
+    fn vault(dir: &Path) -> Workspace {
+        Workspace::create(dir, "senha-de-teste-longa", KdfParams::insecure_fast())
+            .unwrap()
+            .0
+    }
+
+    /// What the device that changed the keys lists: the manifest a carry
+    /// is decided against.
+    fn listing_of(w: &Workspace) -> Manifest {
+        Manifest::load(w.peer, Some(&w.manifest.snapshot().unwrap()), &[]).unwrap()
+    }
+
+    const FAIL_MANIFEST: &str = "CREATE TEMP TRIGGER fail_manifest BEFORE INSERT ON manifest_updates \
+        BEGIN SELECT RAISE(ABORT, 'falha de teste'); END;";
+
+    /// A carried file whose note cannot be read just now (the store failed)
+    /// waits for the next poll: its pieces may be the only copy. Only a note
+    /// that is not here at all lets it go.
+    #[test]
+    fn a_carried_file_waits_while_its_note_cannot_be_read() {
+        let (d1, d2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let mut other = vault(d1.path());
+        let note = other.create_note(None, NoteKind::Doc).unwrap().id;
+        let pdf = crate::attachment::tests::pdf("Artigo", None, "um");
+        let id = match other.attach_pdf(&note, "artigo.pdf", &pdf).unwrap() {
+            crate::PdfAdded::Kept { attachment, .. } => attachment.id,
+            got => panic!("expected Kept, got {got:?}"),
+        };
+        let merged = listing_of(&other);
+        let mut w = vault(d2.path());
+        let f = CarriedFile {
+            id,
+            note,
+            name: "artigo.pdf".into(),
+            sha256: file_fingerprint(&pdf),
+            key: String::new(),
+            pieces: 1,
+        };
+        w.store
+            .run_sql_for_tests("ALTER TABLE notes RENAME TO notes_fora")
+            .unwrap();
+        assert!(
+            w.carry_file(&f, &merged).is_err(),
+            "a failed read keeps the file"
+        );
+        w.store
+            .run_sql_for_tests("ALTER TABLE notes_fora RENAME TO notes")
+            .unwrap();
+        assert!(
+            w.carry_file(&f, &merged).unwrap(),
+            "a note not here lets the file go"
+        );
+    }
+
+    /// The pin and trash a note kept from an earlier change of keys are
+    /// not lost when putting the note back fails half way: the retry still
+    /// puts it in the trash, here and in the manifest.
+    #[test]
+    fn a_mark_from_an_earlier_change_survives_a_failed_try() {
+        let (d1, d2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let mut other = vault(d1.path());
+        let id = other.create_note(None, NoteKind::Doc).unwrap().id;
+        other.set_note_text(&id, "# Na lixeira").unwrap();
+        let snapshot = other.peek_doc(&id, |d| d.snapshot()).unwrap().unwrap();
+        let merged = listing_of(&other);
+        let mut w = vault(d2.path());
+        w.store
+            .set_meta(&format!("{CARRY_NOTE}{id}"), &snapshot)
+            .unwrap();
+        let made_key = format!("{CARRY_MADE}{id}");
+        let made = MadeHere {
+            pinned: false,
+            trashed: true,
+        };
+        w.store
+            .set_meta(&made_key, &serde_json::to_vec(&made).unwrap())
+            .unwrap();
+        let n = CarriedNote {
+            id: id.clone(),
+            kind: NoteKind::Doc.as_str().into(),
+            received: false,
+        };
+        let caught = HashSet::new();
+        w.store.run_sql_for_tests(FAIL_MANIFEST).unwrap();
+        assert!(w.carry_note(&n, &merged, &caught).is_err());
+        assert!(
+            w.store.meta(&made_key).unwrap().is_some(),
+            "the mark from the earlier change stays for the retry"
+        );
+        w.store
+            .run_sql_for_tests("DROP TRIGGER fail_manifest")
+            .unwrap();
+        assert!(w.carry_note(&n, &merged, &caught).unwrap());
+        assert!(w.store.note(&id).unwrap().trashed_at.is_some());
+        assert!(
+            listed(&w, &id).trashed.is_some(),
+            "in the trash for the others too"
+        );
+        assert_eq!(w.read_note(&id).unwrap().body, "# Na lixeira");
+    }
+
+    /// A change of keys made on this device before a joining of new keys
+    /// put every file back: the files still waiting open under the new
+    /// Master Key, so the next carry poll can put them back.
+    #[test]
+    fn a_change_of_keys_here_keeps_the_waiting_files_open() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = vault(d.path());
+        let bytes = crate::attachment::tests::pdf("Artigo", None, "dois");
+        let id = "arquivo-que-espera".to_owned();
+        let key = qn_crypto::AssetKey::generate().unwrap();
+        let pieces = key.seal_file(&id, &bytes).unwrap();
+        let f = CarriedFile {
+            id: id.clone(),
+            note: "nota".into(),
+            name: "artigo.pdf".into(),
+            sha256: file_fingerprint(&bytes),
+            key: serde_json::to_string(&key.wrap(&w.mk, &id).unwrap()).unwrap(),
+            pieces: pieces.len() as u32,
+        };
+        for (i, p) in pieces.iter().enumerate() {
+            w.store
+                .set_meta(&format!("{CARRY_PIECE}{id}/{i}"), p)
+                .unwrap();
+        }
+        w.store
+            .set_meta(CARRY_FILES, &serde_json::to_vec(&vec![f]).unwrap())
+            .unwrap();
+        let phrase = w.begin_master_rotation("senha-de-teste-longa").unwrap();
+        w.confirm_master_rotation(phrase.expose()).unwrap();
+        let waiting = w.carried_files().unwrap();
+        assert_eq!(waiting.len(), 1);
+        let mut kept = Vec::new();
+        for i in 0..waiting[0].pieces {
+            kept.push(
+                w.store
+                    .meta(&format!("{CARRY_PIECE}{id}/{i}"))
+                    .unwrap()
+                    .unwrap(),
+            );
+        }
+        let opened = serde_json::from_str::<WrappedAssetKey>(&waiting[0].key)
+            .unwrap()
+            .unwrap(&w.mk)
+            .expect("the key opens under the new Master Key")
+            .open_file(&id, &kept)
+            .unwrap();
+        assert_eq!(opened, bytes);
     }
 
     /// A note brought back in the trash: an earlier try put it in the

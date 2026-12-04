@@ -109,9 +109,16 @@ impl Workspace {
         Ok(phrase)
     }
 
-    /// Whether a change of keys waits for its phrase.
+    /// Whether a change of keys waits for its phrase. A new header beside
+    /// the vault that is no newer than the one in use is not one: it is the
+    /// copy a finished change keeps until its header is known to be on disk
+    /// (see `finish`).
     pub fn master_rotation_pending(&self) -> bool {
-        self.dir.join(HEADER_NEXT).is_file()
+        let Ok(raw) = std::fs::read(self.dir.join(HEADER_NEXT)) else {
+            return false;
+        };
+        serde_json::from_slice::<VaultHeader>(&raw)
+            .map_or(true, |next| next.generation > self.header.generation)
     }
 
     /// Drops a change of keys not yet confirmed: its phrase opens nothing.
@@ -334,6 +341,9 @@ impl Workspace {
                         .map_err(|e| StoreError::Invalid(format!("file key: {e}")))?;
                     st.set_attachment_key(&row.id, &bytes)?;
                 }
+                // Files still waiting to be put back by an earlier joining
+                // of new keys keep opening under the new Master Key.
+                crate::sync::carry::rewrap_carried_files(st, old_mk, new_mk)?;
                 // An owner's pass to edit a note shared with us names the
                 // old identity: an edit signed by the new one with it would
                 // be turned away by everyone, and it would keep out the
@@ -606,11 +616,15 @@ pub(crate) fn lock_and_open_again() -> CoreError {
 }
 
 /// Puts the new header in place and removes what the change left beside
-/// the vault.
+/// the vault. The new header beside it goes only once the header in place
+/// is known to be on disk: until then it is the only copy the next unlock
+/// can be sure to find, and that unlock finishes again (`settle`).
 pub(crate) fn finish(dir: &Path, next: &VaultHeader) -> Result<Written> {
     let written = write_header(dir, next)?;
-    remove_if_there(&dir.join(HEADER_NEXT))?;
     remove_if_there(&dir.join(DB_NEXT))?;
+    if written == Written::Durable {
+        remove_if_there(&dir.join(HEADER_NEXT))?;
+    }
     let _ = sync_folder(dir);
     Ok(written)
 }
@@ -719,6 +733,53 @@ mod tests {
         let phrase = ws.begin_master_rotation(PW).unwrap();
         ws.confirm_master_rotation(phrase.expose()).unwrap();
         assert_ne!(header(d.path()), old_header);
+    }
+
+    /// The new header beside the vault stays until the header in place is
+    /// known to be on disk: a power cut could otherwise lose both. Once it
+    /// is no newer than the header in use, it is not a change waiting for
+    /// its phrase, and the next unlock clears it.
+    #[test]
+    fn the_new_header_stays_beside_the_vault_until_it_is_on_disk() {
+        let d = tempfile::tempdir().unwrap();
+        let (mut ws, m) = vault(d.path());
+        let phrase = ws.begin_master_rotation(PW).unwrap();
+        ws.confirm_master_rotation(phrase.expose()).unwrap();
+        let current = header(d.path());
+        let leave_beside = || {
+            super::write_file(
+                d.path(),
+                HEADER_NEXT,
+                &serde_json::to_vec_pretty(&current).unwrap(),
+            )
+            .unwrap()
+        };
+
+        leave_beside();
+        crate::workspace::FAIL_FOLDER_SYNC.with(|f| f.set(true));
+        let written = super::finish(d.path(), &current);
+        crate::workspace::FAIL_FOLDER_SYNC.with(|f| f.set(false));
+        assert_eq!(written.unwrap(), crate::workspace::Written::Unconfirmed);
+        assert!(
+            d.path().join(HEADER_NEXT).exists(),
+            "kept while the header may not be on disk"
+        );
+        assert!(
+            !ws.master_rotation_pending(),
+            "no newer than the header in use: nothing waits for a phrase"
+        );
+        assert_eq!(
+            super::finish(d.path(), &current).unwrap(),
+            crate::workspace::Written::Durable
+        );
+        assert!(!d.path().join(HEADER_NEXT).exists());
+
+        leave_beside();
+        drop(ws);
+        let mut ws = Workspace::unlock(d.path(), PW).unwrap();
+        assert!(!d.path().join(HEADER_NEXT).exists(), "the unlock clears it");
+        assert!(!ws.master_rotation_pending());
+        assert_reads(&mut ws, &m);
     }
 
     fn copy_tree(from: &std::path::Path, to: &std::path::Path) {

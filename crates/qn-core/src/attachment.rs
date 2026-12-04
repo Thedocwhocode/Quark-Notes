@@ -235,8 +235,13 @@ impl Workspace {
         }
         self.ensure_writable(note_id)?;
         let sha = file_fingerprint(bytes);
-        if self.store.attachment_by_sha256(&sha)?.is_some() {
-            return Ok(());
+        if let Some(found) = self.store.attachment_by_sha256(&sha)? {
+            // The same bytes are here already. A row of ours that the
+            // manifest does not list was left by an earlier try whose
+            // manifest write failed and whose undo failed too: list it now,
+            // or the carry would let go of the only copy the other devices
+            // could get.
+            return self.list_left_out(&found);
         }
         let doi = normalize_doi(&qn_cite::read_pdf(bytes).reference.doi);
         self.keep(note_id, name, bytes, sha, doi)?;
@@ -464,17 +469,33 @@ impl Workspace {
 
     /// What the vault already keeps for this file (`doi` = `None`) or for
     /// this article.
-    fn already_kept(&self, sha: &str, doi: Option<&str>) -> Result<Option<PdfAdded>> {
+    fn already_kept(&mut self, sha: &str, doi: Option<&str>) -> Result<Option<PdfAdded>> {
         let (found, same_file) = match doi {
             None => (self.store.attachment_by_sha256(sha)?, true),
             Some(doi) => (self.store.attachment_by_doi(doi)?, false),
         };
         let Some(found) = found else { return Ok(None) };
+        // Shown as kept, so it must reach the other devices too.
+        self.list_left_out(&found)?;
         Ok(Some(PdfAdded::AlreadyKept {
             note: self.store.note(&found.note_id)?.into(),
             attachment: found.into(),
             same_file,
         }))
+    }
+
+    /// Writes the manifest entry of a file of one of our own notes that is
+    /// kept here but not listed (see [`Workspace::keep`]). A file already
+    /// listed, or one on a note shared with us (listed in its owner's
+    /// manifest, never ours), is left as it is.
+    fn list_left_out(&mut self, row: &AttachmentRow) -> Result<()> {
+        if self.manifest.attachment(&row.id).is_some()
+            || self.store.note_owner(&row.note_id)?.is_some()
+        {
+            return Ok(());
+        }
+        let entry = self.manifest_attachment(row)?;
+        self.write_manifest(|_, m| m.put_attachment(&entry))
     }
 
     /// Seals and keeps the file on `note_id`.
@@ -1860,6 +1881,38 @@ pub(crate) mod tests {
         assert!(
             !s.followed_for_tests()
                 .contains(&doc_id(&w.account(), &asset_salt(&other.id)))
+        );
+    }
+
+    /// A file kept here that the manifest does not list (an earlier try
+    /// failed to write the manifest and failed to undo too) is listed the
+    /// next time the same bytes come: by a carry after a change of keys,
+    /// or by the person adding the same file again, which shows it as
+    /// kept and so must reach the other devices.
+    #[test]
+    fn a_file_kept_but_not_listed_is_listed_when_it_comes_again() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = ws(d.path());
+        let bytes = pdf("Esquecido", None, "e");
+        let (note, att, _) = kept(w.add_pdf(None, "a.pdf", &bytes).unwrap());
+        w.write_manifest(|_, m| m.remove_attachment(&att.id))
+            .unwrap();
+        w.attach_carried(&note.id, "a.pdf", &bytes).unwrap();
+        assert!(
+            w.manifest.attachment(&att.id).is_some(),
+            "listed by the carry"
+        );
+        assert_eq!(w.attachments(&note.id).unwrap().len(), 1, "not kept twice");
+
+        w.write_manifest(|_, m| m.remove_attachment(&att.id))
+            .unwrap();
+        assert!(matches!(
+            w.attach_pdf(&note.id, "a.pdf", &bytes).unwrap(),
+            PdfAdded::AlreadyKept { .. }
+        ));
+        assert!(
+            w.manifest.attachment(&att.id).is_some(),
+            "listed when added again"
         );
     }
 
