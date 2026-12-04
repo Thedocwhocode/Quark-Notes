@@ -41,9 +41,9 @@ Duas defesas existem, e cada uma tem preço:
 Antes de cifrar, o conteúdo cresce até um de poucos tamanhos
 (`crates/qn-crypto/src/pad.rs`):
 
-- até **512 bytes**, tudo vira 512: uma edição de uma letra e um parágrafo curto têm o
-  mesmo tamanho;
-- de 512 bytes a **4 KiB**, a próxima potência de dois (1, 2 ou 4 KiB);
+- até **511 bytes** de conteúdo (o marcador do fim ocupa o último byte), tudo vira 512:
+  uma edição de uma letra e um parágrafo curto têm o mesmo tamanho;
+- daí até **4 KiB**, a próxima potência de dois (1, 2 ou 4 KiB);
 - acima disso, o **Padmé** (Nikitin e colegas, PETS 2019): guarda só os bits mais altos
   do tamanho, desperdiça no máximo cerca de 12% e deixa o servidor com informação da
   ordem de log log n bits sobre o tamanho.
@@ -57,7 +57,9 @@ manifesto (`ManifestKey::seal`) e para os títulos que vão dentro de um convite
 (`NoteKey::encrypt`). O preenchimento nunca empurra um texto cifrado para além do limite
 que o servidor aceitava antes: uma edição que cabia nos 8 MiB continua cabendo, e um
 estado inteiro maior que isso cresce no máximo até o limite de 16 MiB
-(`sync_ceiling`).
+(`sync_ceiling`). Um conteúdo que já ocupa o limite inteiro, sem lugar nem para o
+marcador, é selado como antes, sem preenchimento, e chega ao servidor com o tamanho de
+sempre.
 
 Nos **anexos**, o arquivo continua em pedaços de 1 MiB, e só o último muda: num arquivo
 de um pedaço, ele é preenchido como qualquer conteúdo; num arquivo de vários pedaços,
@@ -67,7 +69,9 @@ ele é preenchido até um pedaço inteiro. O servidor passa a saber só "este PD
 **Compatibilidade.** O que foi selado com preenchimento usa dados associados novos
 (`sync/update/padded`, `sync/manifest/padded`, `note/content/padded`,
 `asset/piece/padded`). Na abertura, o app tenta a forma nova e, se ela não confere, a
-antiga, então tudo o que já está no servidor continua abrindo. Um texto preenchido
+antiga, então tudo o que já está no servidor continua abrindo. O preenchimento vale
+para o que for gravado a partir da v0.9.41: o que já está no servidor guarda o tamanho
+antigo até ser regravado (uma nova edição, a compactação ou um anexo enviado de novo). Um texto preenchido
 nunca abre como um antigo, nem o contrário. Aparelhos com a v0.9.40 ou mais antiga não
 abrem o que a v0.9.41 sela: **todos os aparelhos e as pessoas com quem você compartilha
 precisam atualizar juntos**, como nas trocas de protocolo anteriores.
@@ -75,7 +79,8 @@ precisam atualizar juntos**, como nas trocas de protocolo anteriores.
 ### 2. Ids aleatórios
 
 Notas, pastas e anexos novos ganham ids UUIDv4, sorteados (`crates/qn-core/src/lib.rs`,
-`new_id`). O id de uma nota que vai num convite não diz mais quando ela foi criada.
+`new_id`). O id de uma nota nova que vai num convite não diz mais quando ela foi
+criada; as notas criadas antes continuam com o id UUIDv7, que ainda mostra essa hora.
 Nenhuma lista do app ordenava só pelo id; ele era só desempate depois da data. As notas
 já existentes mantêm o id que têm, porque trocar o id de uma nota sincronizada mudaria
 o documento dela no servidor e o que os outros aparelhos e membros conhecem.

@@ -17,6 +17,8 @@ use hmac::{Hmac, KeyInit, Mac};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use zeroize::Zeroizing;
+
 use crate::pad::{pad_to, padded_len, unpad};
 use crate::{CryptoError, Key32, MasterKey, aad, open, seal};
 
@@ -73,7 +75,7 @@ impl AssetKey {
                 } else {
                     ASSET_PIECE_MAX
                 };
-                seal(&self.key, &aad, &pad_to(p, target))
+                seal(&self.key, &aad, &Zeroizing::new(pad_to(p, target)))
             })
             .collect()
     }
@@ -337,14 +339,36 @@ mod tests {
         );
     }
 
+    /// Files sealed by v0.9.40 (merge base 88020e2, before padding) with
+    /// `AssetKey { key: [9; 32], version: 2 }` as asset "a1", recorded once
+    /// so the reference does not go through the helpers this change edits.
+    const SMALL_BEFORE_PADDING: &str =
+        "FkGlop8GD+X7+J1itkiosrdb61bmY0V1wDcQmtZaNz6gH+m8Dj6cWlrJtEfIZCkzAqi70Whh";
+    const EMPTY_BEFORE_PADDING: &str = "5/1A13UJjOhX2wrTWF0nhIGVxTLbyhqWw/xsFeYkK1REZCj1la+n2g==";
+
     #[test]
-    fn a_file_sealed_before_padding_still_opens_and_the_two_forms_never_mix() {
+    fn a_file_sealed_before_padding_still_opens() {
+        use base64::Engine;
+        let k = AssetKey {
+            key: Key32::from_bytes([9; 32]),
+            version: 2,
+        };
+        let piece = |s: &str| base64::engine::general_purpose::STANDARD.decode(s).unwrap();
+        let small = vec![piece(SMALL_BEFORE_PADDING)];
+        assert_eq!(k.open_file("a1", &small).unwrap(), b"%PDF-1.4 velho");
+        assert!(k.open_file("a2", &small).is_err());
+        let empty = vec![piece(EMPTY_BEFORE_PADDING)];
+        assert_eq!(k.open_file("a1", &empty).unwrap(), b"");
+    }
+
+    #[test]
+    fn files_of_several_pieces_open_in_either_form_and_the_forms_never_mix() {
         let k = AssetKey::generate().unwrap();
-        for len in [0, 10, ASSET_CHUNK, ASSET_CHUNK * 2 + 17] {
-            let data: Vec<u8> = (0..len).map(|i| (i % 253) as u8).collect();
-            let old = seal_legacy(&k, "a1", &data);
-            assert_eq!(k.open_file("a1", &old).unwrap(), data, "{len}");
-        }
+        // Several pieces in the old form (too big to record as a fixture;
+        // the fixed small files above pin the old associated data).
+        let data: Vec<u8> = (0..ASSET_CHUNK * 2 + 17).map(|i| (i % 253) as u8).collect();
+        let old = seal_legacy(&k, "a1", &data);
+        assert_eq!(k.open_file("a1", &old).unwrap(), data);
         // A legacy piece in a padded file, or the reverse, does not open.
         let data = vec![4u8; ASSET_CHUNK + 9];
         let new = k.seal_file("a1", &data).unwrap();

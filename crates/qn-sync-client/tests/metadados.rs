@@ -25,8 +25,8 @@ use std::time::Duration;
 
 use common::{Dev, pdf_with_content, serve};
 use qn_core::NoteKind;
-use qn_crypto::{ASSET_CHUNK, ASSET_PIECE_MAX, NONCE_LEN, PAD_FLOOR, TAG_LEN, padded_len};
-use qn_sync_proto::{MANIFEST_SALT, doc_id, doc_salt};
+use qn_crypto::{ASSET_CHUNK, ASSET_PIECE_MAX, NONCE_LEN, TAG_LEN};
+use qn_sync_proto::{MANIFEST_SALT, asset_salt, doc_id, doc_salt};
 use qn_sync_server::MemRepo;
 
 /// How long a device waits for something before the test fails.
@@ -42,19 +42,42 @@ const PIECE_OVERHEAD: usize = 8 + NONCE_LEN + TAG_LEN;
 /// Note bodies from empty to about twenty kilobytes.
 const BODY_LENGTHS: [usize; 8] = [0, 5, 40, 150, 450, 1_500, 6_000, 20_000];
 
+/// The padded size of content that, with its marker byte, is `n` bytes
+/// long, written here from the specification and not taken from
+/// `qn_crypto::padded_len`, so a bug there cannot agree with itself: 512
+/// bytes at least, then the next power of two up to 4 KiB, then Padmé
+/// (keep the top `floor(log2(e)) + 1` bits of the length, where `e` is the
+/// position of its highest bit, and round the rest up).
+fn bucket(n: usize) -> usize {
+    if n <= 512 {
+        return 512;
+    }
+    if n <= 4096 {
+        let mut p = 1;
+        while p < n {
+            p *= 2;
+        }
+        return p;
+    }
+    let e = (n as f64).log2().floor() as u32;
+    let kept = (e as f64).log2().floor() as u32 + 1;
+    let step = 1usize << (e - kept);
+    n.div_ceil(step) * step
+}
+
 /// Whether `n` is a size padding produces: one it would leave as it is.
 fn is_bucket(n: usize) -> bool {
-    padded_len(n) == n
+    bucket(n) == n
 }
 
 /// A PDF whose size pads to the same bucket as `other` but is not the
 /// same size: the server must not tell the two apart.
 fn pdf_in_the_same_bucket_as(other: &[u8]) -> Vec<u8> {
-    let target = padded_len(other.len() + 1);
+    let target = bucket(other.len() + 1);
     // At least a kilobyte apart, so the sizes differ by more than noise.
     (1_000..3_000)
         .map(|extra| pdf_with_content(&"b".repeat(300_000 + extra)))
-        .find(|p| p.len() != other.len() && padded_len(p.len() + 1) == target)
+        .find(|p| p.len() != other.len() && bucket(p.len() + 1) == target)
         .expect("a size in the same bucket")
 }
 
@@ -69,7 +92,7 @@ async fn the_server_sees_only_padded_sizes_and_random_note_ids() {
 
     let (mut dev, _) = Dev::create();
     let account = dev.with(|w| w.account());
-    let notes: Vec<String> = dev.with(|w| {
+    let (notes, files): (Vec<String>, Vec<String>) = dev.with(|w| {
         let ids = BODY_LENGTHS
             .iter()
             .map(|&len| {
@@ -78,20 +101,26 @@ async fn the_server_sees_only_padded_sizes_and_random_note_ids() {
                 n.id
             })
             .collect();
-        for (name, pdf) in [
+        let files = [
             ("pequeno.pdf", &small_pdf),
             ("vizinho.pdf", &near_pdf),
             ("grande.pdf", &big_pdf),
-        ] {
-            assert!(matches!(
-                w.add_pdf(None, name, pdf).unwrap(),
-                qn_core::PdfAdded::Kept { .. }
-            ));
-        }
-        ids
+        ]
+        .into_iter()
+        .map(|(name, pdf)| match w.add_pdf(None, name, pdf).unwrap() {
+            qn_core::PdfAdded::Kept { attachment, .. } => attachment.id,
+            _ => panic!("{name} was not kept"),
+        })
+        .collect();
+        (ids, files)
     });
     dev.start(addr).await;
-    dev.sent("every note and file sent").await;
+    dev.sent("every note sent").await;
+    // Updates and file pieces go in separate queues: wait for both.
+    dev.until("every file piece sent", |d| {
+        d.with(|w| w.store().unpushed_pieces(10).unwrap().is_empty())
+    })
+    .await;
 
     // New notes have random ids: the version digit of a UUID v4 is 4.
     for id in &notes {
@@ -99,16 +128,24 @@ async fn the_server_sees_only_padded_sizes_and_random_note_ids() {
         assert_eq!(id, '4', "a note id that is not UUID v4");
     }
 
-    // Every blob the server keeps has a padded size.
+    // Every blob the server keeps has a padded size, checked by what its
+    // document holds: a file's pieces, or a note's or the manifest's edits.
     let logged = repo.logged_updates();
+    let file_docs: Vec<_> = files
+        .iter()
+        .map(|id| doc_id(&account, &asset_salt(id)))
+        .collect();
     let mut sizes: BTreeMap<usize, usize> = BTreeMap::new();
     let mut odd = Vec::new();
-    for (_, blob) in &logged {
+    for (doc, blob) in &logged {
         *sizes.entry(blob.len()).or_default() += 1;
-        let as_sync = blob.len().checked_sub(SYNC_OVERHEAD);
-        let as_piece = blob.len().checked_sub(PIECE_OVERHEAD);
-        let padded = as_sync.is_some_and(is_bucket)
-            || as_piece.is_some_and(|n| is_bucket(n) || n == ASSET_PIECE_MAX);
+        let padded = if file_docs.contains(doc) {
+            blob.len()
+                .checked_sub(PIECE_OVERHEAD)
+                .is_some_and(|n| is_bucket(n) || n == ASSET_CHUNK || n == ASSET_PIECE_MAX)
+        } else {
+            blob.len().checked_sub(SYNC_OVERHEAD).is_some_and(is_bucket)
+        };
         if !padded {
             odd.push(blob.len());
         }
@@ -145,7 +182,7 @@ async fn the_server_sees_only_padded_sizes_and_random_note_ids() {
     );
     // The four shortest notes, empty to 150 characters, look the same:
     // each is blobs of the smallest padded size.
-    let floor = SYNC_OVERHEAD + PAD_FLOOR;
+    let floor = SYNC_OVERHEAD + 512;
     for (got, len) in by_note.iter().zip(BODY_LENGTHS).take(4) {
         assert!(
             !got.is_empty() && got.iter().all(|&n| n == floor),
@@ -162,7 +199,7 @@ async fn the_server_sees_only_padded_sizes_and_random_note_ids() {
     ] {
         let pieces = pdf.len().div_ceil(ASSET_CHUNK);
         let kept = if pieces == 1 {
-            padded_len(pdf.len() + 1)
+            bucket(pdf.len() + 1)
         } else {
             (pieces - 1) * ASSET_CHUNK + ASSET_PIECE_MAX
         };
@@ -174,7 +211,7 @@ async fn the_server_sees_only_padded_sizes_and_random_note_ids() {
     }
 
     // The two close PDFs: same sealed size on the server.
-    let piece_len = |pdf: &[u8]| PIECE_OVERHEAD + padded_len(pdf.len() + 1);
+    let piece_len = |pdf: &[u8]| PIECE_OVERHEAD + bucket(pdf.len() + 1);
     assert_eq!(piece_len(&small_pdf), piece_len(&near_pdf));
     for pdf in [&small_pdf, &near_pdf] {
         assert!(

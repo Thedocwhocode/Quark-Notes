@@ -82,8 +82,13 @@ impl NoteKey {
         kind: ContentKind,
         plaintext: &[u8],
     ) -> Result<Vec<u8>, CryptoError> {
-        let aad = self.content_aad("note/content/padded", note_id, kind);
-        seal_padded(&self.key, &aad, plaintext, usize::MAX)
+        seal_padded(
+            &self.key,
+            &self.content_aad("note/content/padded", note_id, kind),
+            &self.content_aad("note/content", note_id, kind),
+            plaintext,
+            usize::MAX,
+        )
     }
 
     /// Opens content sealed by [`NoteKey::encrypt`] for the same note and
@@ -214,6 +219,39 @@ impl WrappedNoteKey {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `NoteKey { key: [7; 32], version: 3 }.encrypt("n1", Meta, "titulo
+    /// antigo")`, sealed by v0.9.40 (merge base 88020e2, before padding)
+    /// and recorded once, so the reference does not go through the helpers
+    /// this change edits.
+    const META_BEFORE_PADDING: &str =
+        "iAFn8Yde7F3FSYBeTsEYdBUWVglL8S3e5/iMAQD9dnyFY3NuW9wpMQVpPHi4KQTMcALm54o=";
+
+    #[test]
+    fn content_sealed_before_padding_still_opens_and_new_content_is_padded() {
+        use base64::Engine;
+        let key = NoteKey {
+            key: Key32::from_bytes([7; 32]),
+            version: 3,
+        };
+        let old = base64::engine::general_purpose::STANDARD
+            .decode(META_BEFORE_PADDING)
+            .unwrap();
+        assert_eq!(
+            key.decrypt("n1", ContentKind::Meta, &old).unwrap(),
+            b"titulo antigo"
+        );
+        assert!(key.decrypt("n1", ContentKind::Update, &old).is_err());
+        let new = key.encrypt("n1", ContentKind::Meta, b"titulo").unwrap();
+        assert_eq!(
+            new.len(),
+            crate::NONCE_LEN + crate::PAD_FLOOR + crate::TAG_LEN
+        );
+        assert_eq!(
+            key.decrypt("n1", ContentKind::Meta, &new).unwrap(),
+            b"titulo"
+        );
+    }
 
     #[test]
     fn a_carried_note_gets_the_same_key_on_every_device_and_no_other() {

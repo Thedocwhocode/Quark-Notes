@@ -15,14 +15,14 @@ com os nomes dos arquivos e das funções. Cada correção tem um teste que falh
 
 #### Mudado
 
-- **O servidor do Sync deixou de saber o tamanho do que você escreve.** A criptografia já escondia o que cada nota diz, mas não o tamanho: um texto cifrado tinha exatamente o comprimento do conteúdo, e o servidor sabia quanto cada nota e cada edição tinham, ao byte. Agora, antes de cifrar, tudo cresce até um de poucos tamanhos, como envelopes vendidos só em poucos formatos: até 512 bytes, tudo vira 512, então uma edição de uma letra e um parágrafo curto são iguais por fora; depois, 1, 2 e 4 KiB; acima disso, faixas que crescem no máximo cerca de 12%. Vale para as edições, os estados inteiros das notas, a lista de notas e pastas e os títulos que vão nos convites.
+- **O servidor do Sync deixou de saber o tamanho do que você escreve.** A criptografia já escondia o que cada nota diz, mas não o tamanho: um texto cifrado tinha exatamente o comprimento do conteúdo, e o servidor sabia quanto cada nota e cada edição tinham, ao byte. Agora, antes de cifrar, tudo cresce até um de poucos tamanhos, como envelopes vendidos só em poucos formatos: até 511 bytes, tudo vira 512 (o último byte guarda o marcador do fim), então uma edição de uma letra e um parágrafo curto são iguais por fora; depois, 1, 2 e 4 KiB; acima disso, faixas que crescem no máximo cerca de 12%. Vale para as edições, os estados inteiros das notas, a lista de notas e pastas e os títulos que vão nos convites.
 - **O tamanho exato dos PDFs também sumiu.** O último pedaço de cada arquivo passa a ser preenchido: um PDF pequeno vai para uma faixa, e um de vários megabytes mostra só quantos pedaços tem. Antes, o tamanho ao byte bastava para reconhecer um artigo público conhecido.
-- **Notas, pastas e anexos novos ganham ids sorteados.** O id antigo levava a hora em que a nota foi criada, e ele vai visível num convite; agora não diz nada. As notas que já existem mantêm o id que têm.
+- **Notas, pastas e anexos novos ganham ids sorteados.** O id antigo levava a hora em que a nota foi criada, e ele vai visível num convite; agora não diz nada. As notas que já existem mantêm o id que têm, que ainda mostra quando foram criadas.
 - O documento [docs/METADADOS.md](docs/METADADOS.md) mostra o que o servidor via antes, o que mudou, o que fica à vista e por quê, e quanto isso custa. Um teste novo mede o que o servidor guarda e reprova a CI se algum tamanho escapar do preenchimento.
 
 #### Limites conhecidos
 
-- **Todos os aparelhos e as pessoas com quem você compartilha precisam atualizar juntos.** O que a v0.9.41 sela não abre na v0.9.40 nem antes. O que já está no servidor continua abrindo na versão nova.
+- **Todos os aparelhos e as pessoas com quem você compartilha precisam atualizar juntos.** O que a v0.9.41 sela não abre na v0.9.40 nem antes. O que já está no servidor continua abrindo na versão nova, mas guarda o tamanho antigo até ser regravado: o preenchimento vale para o que for gravado a partir da v0.9.41. Um conteúdo que já ocupa o limite inteiro de tamanho vai sem preenchimento, como antes.
 - Ficam à vista, de propósito: a hora de cada edição (mandar em lotes atrasaria a edição a dois em tempo real), quantas notas e quantos anexos a conta tem, quem compartilha com quem, o número de pedaços de um anexo e os campos que o convite ainda leva em claro, que passam para dentro da parte cifrada na entrega 8.
 - O preenchimento gasta espaço: até 512 bytes por edição pequena, no máximo cerca de 12% nas notas grandes, e até 1 MiB a mais por PDF de vários pedaços, no servidor e no aparelho.
 
@@ -40,6 +40,7 @@ com os nomes dos arquivos e das funções. Cada correção tem um teste que falh
 - `crates/qn-core/src/lib.rs`: `new_id` gera UUIDv4; `Cargo.toml` troca a feature `v7` do `uuid` por `v4`.
 - `crates/qn-core/src/attachment.rs`: `MAX_SEALED_PIECE` acompanha `ASSET_PIECE_MAX`.
 - `docs/MODELO-DE-AMEACAS.md`: achado 6 tratado; `docs/PLANO-DE-MATURIDADE.md`: entrega 4 da fase 10 feita.
+- Revisão do CodeRabbit no PR 74: `seal_padded` recebe também os dados associados antigos e sela sem preenchimento o conteúdo que não deixa lugar para o marcador (`plain.len() >= ceiling`), então um texto no limite exato de 8 MiB continua sendo aceito; `sync_ceiling` passa a usar `len + BLOB_OVERHEAD <= MAX_UPDATE` (teste da fronteira exata, abrindo cada texto); o texto preenchido fica em `Zeroizing` em `seal_padded` e no último pedaço dos anexos; os testes de compatibilidade abrem textos de referência gravados pela versão anterior (`sealed_before_padding`, `META_BEFORE_PADDING`, `SMALL_BEFORE_PADDING`, `EMPTY_BEFORE_PADDING`), em vez de recriar a forma antiga com o código novo; `tests/metadados.rs` espera a fila de pedaços esvaziar, confere o formato de cada documento pelo tipo (anexo ou nota) e calcula as faixas com uma fórmula própria, independente de `padded_len`.
 
 ## [v0.9.40] - 2026-12-04
 

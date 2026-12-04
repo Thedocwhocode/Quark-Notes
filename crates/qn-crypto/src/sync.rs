@@ -26,11 +26,12 @@ const HEADER_LEN: usize = 4 + 16;
 const BLOB_OVERHEAD: usize = HEADER_LEN + NONCE_LEN + TAG_LEN;
 
 /// How far padding may grow a synced plaintext of `len` bytes: up to the
-/// server's limit for an update when it fits one, otherwise up to the
-/// limit for a base (a fold of a long history). Padding never pushes a
-/// blob the server would have taken over the limit it fell under.
+/// server's limit for an update when it fitted one unpadded, otherwise up
+/// to the limit for a base (a fold of a long history). Padding never pushes
+/// a blob the server would have taken over the limit it fell under; content
+/// with no room left for the marker is sealed unpadded (see `seal_padded`).
 fn sync_ceiling(len: usize) -> usize {
-    if len + 1 + BLOB_OVERHEAD <= MAX_UPDATE {
+    if len + BLOB_OVERHEAD <= MAX_UPDATE {
         MAX_UPDATE - BLOB_OVERHEAD
     } else {
         MAX_BASE - BLOB_OVERHEAD
@@ -158,8 +159,13 @@ impl NoteKey {
         id: &UpdateId,
         data: &[u8],
     ) -> Result<Vec<u8>, CryptoError> {
-        let aad = Self::sync_aad("sync/update/padded", note_id, self.version, id);
-        let sealed = seal_padded(&self.key, &aad, data, sync_ceiling(data.len()))?;
+        let sealed = seal_padded(
+            &self.key,
+            &Self::sync_aad("sync/update/padded", note_id, self.version, id),
+            &Self::sync_aad("sync/update", note_id, self.version, id),
+            data,
+            sync_ceiling(data.len()),
+        )?;
         Ok(join(self.version, id, sealed))
     }
 
@@ -200,8 +206,13 @@ impl ManifestKey {
     /// Seals one manifest entry under its update id (key version 0),
     /// padded so its size says less about what changed.
     pub fn seal(&self, id: &UpdateId, data: &[u8]) -> Result<Vec<u8>, CryptoError> {
-        let aad = Self::aad("sync/manifest/padded", id);
-        let sealed = seal_padded(&self.0, &aad, data, sync_ceiling(data.len()))?;
+        let sealed = seal_padded(
+            &self.0,
+            &Self::aad("sync/manifest/padded", id),
+            &Self::aad("sync/manifest", id),
+            data,
+            sync_ceiling(data.len()),
+        )?;
         Ok(join(0, id, sealed))
     }
 
@@ -289,45 +300,73 @@ mod tests {
         assert_eq!(short.len(), long.len());
         assert_eq!(short.len(), BLOB_OVERHEAD + crate::PAD_FLOOR);
         assert_eq!(key.open_update("n1", &long).unwrap(), vec![b'x'; 400]);
-        // What an app before padding sealed opens all the same.
-        let legacy = join(
-            key.version,
-            &id,
-            crate::seal(
-                &key.key,
-                &NoteKey::sync_aad("sync/update", "n1", key.version, &id),
-                b"antes",
-            )
-            .unwrap(),
-        );
-        assert_eq!(key.open_update("n1", &legacy).unwrap(), b"antes");
         // The manifest too.
         let mk = MasterKey::generate().unwrap();
-        let m = mk.manifest_key();
         assert_eq!(
-            m.seal(&id, b"m").unwrap().len(),
+            mk.manifest_key().seal(&id, b"m").unwrap().len(),
             BLOB_OVERHEAD + crate::PAD_FLOOR
         );
-        let old = join(
-            0,
-            &id,
-            crate::seal(&m.0, &ManifestKey::aad("sync/manifest", &id), b"m").unwrap(),
+    }
+
+    /// Blobs sealed by v0.9.40 (merge base 88020e2, before padding), with
+    /// fixed keys, recorded once and pasted here: the reference does not go
+    /// through the helpers this change edits.
+    mod sealed_before_padding {
+        /// `NoteKey { key: [7; 32], version: 3 }.seal_update("n1", [7; 16], "antes")`.
+        pub const UPDATE: &str = "AAAAAwcHBwcHBwcHBwcHBwcHBwfBU++8Izn8/PulW0w9eErMjDJTfpmNnZgS3lyQ0UyykwhEcCFD7FXt5szbFQw=";
+        /// `MasterKey([8; 32]).manifest_key().seal([7; 16], "m")`.
+        pub const MANIFEST: &str =
+            "AAAAAAcHBwcHBwcHBwcHBwcHBwcpNT4DVsrHiKN6XI1UMMfw6Z3JI+kF1ktjbmzBjcXyd4+g91LrEMKlpA==";
+    }
+
+    /// Decodes a fixture.
+    fn b64(s: &str) -> Vec<u8> {
+        use base64::Engine;
+        base64::engine::general_purpose::STANDARD.decode(s).unwrap()
+    }
+
+    #[test]
+    fn blobs_sealed_before_padding_still_open() {
+        let key = NoteKey {
+            key: Key32::from_bytes([7; 32]),
+            version: 3,
+        };
+        let update = b64(sealed_before_padding::UPDATE);
+        assert_eq!(key.open_update("n1", &update).unwrap(), b"antes");
+        assert!(key.open_update("n2", &update).is_err());
+        let manifest = MasterKey(Key32::from_bytes([8; 32])).manifest_key();
+        assert_eq!(
+            manifest
+                .open(&b64(sealed_before_padding::MANIFEST))
+                .unwrap(),
+            b"m"
         );
-        assert_eq!(m.open(&old).unwrap(), b"m");
     }
 
     #[test]
     fn padding_never_pushes_a_blob_over_the_limit_it_fell_under() {
+        let key = NoteKey::generate().unwrap();
+        let seal_len = |len: usize| {
+            let blob = key
+                .seal_update("n1", &Fixed([1; 16]), &vec![0u8; len])
+                .unwrap();
+            assert_eq!(key.open_update("n1", &blob).unwrap().len(), len);
+            blob.len()
+        };
         // Just under the update limit: padding stops at the limit.
         let len = MAX_UPDATE - BLOB_OVERHEAD - 10;
         assert_eq!(sync_ceiling(len), MAX_UPDATE - BLOB_OVERHEAD);
-        let key = NoteKey::generate().unwrap();
-        let blob = key
-            .seal_update("n1", &Fixed([1; 16]), &vec![0u8; len])
-            .unwrap();
-        assert_eq!(blob.len(), MAX_UPDATE);
-        // A base bigger than an update pads up to the base limit at most.
+        assert_eq!(seal_len(len), MAX_UPDATE);
+        // Exactly the largest update the server took before padding: no
+        // room for the marker, so it goes unpadded and stays at the limit.
+        let len = MAX_UPDATE - BLOB_OVERHEAD;
+        assert_eq!(sync_ceiling(len), MAX_UPDATE - BLOB_OVERHEAD);
+        assert_eq!(seal_len(len), MAX_UPDATE);
+        // A base bigger than an update pads up to the base limit at most,
+        // and the largest base the server took still fits.
         assert_eq!(sync_ceiling(MAX_UPDATE), MAX_BASE - BLOB_OVERHEAD);
+        assert_eq!(seal_len(MAX_BASE - BLOB_OVERHEAD - 5), MAX_BASE);
+        assert_eq!(seal_len(MAX_BASE - BLOB_OVERHEAD), MAX_BASE);
     }
 
     #[test]

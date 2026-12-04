@@ -11,8 +11,9 @@
 //!
 //! The sizes:
 //!
-//! - up to [`FLOOR`] bytes, everything is [`FLOOR`]: a short edit of a few
-//!   letters and a long paragraph look the same;
+//! - content of up to [`FLOOR`] - 1 bytes (the marker byte below takes the
+//!   last one) becomes [`FLOOR`]: a short edit of a few letters and a long
+//!   paragraph look the same;
 //! - up to [`POW2_UNTIL`], the next power of two;
 //! - above that, Padmé (Nikitin et al., "Reducing Metadata Leakage from
 //!   Encrypted Files and Communication with PURBs", PETS 2019): it keeps
@@ -23,6 +24,8 @@
 //! then zeros. Unpadding reads from the end, so it needs no length field.
 //! It runs only after the AEAD tag was checked, on bytes nobody but the
 //! key holder could have written.
+
+use zeroize::Zeroizing;
 
 use crate::{CryptoError, Key32, open, seal};
 
@@ -97,16 +100,28 @@ pub fn unpad(mut padded: Vec<u8>) -> Result<Vec<u8>, CryptoError> {
     Ok(padded)
 }
 
-/// Pads `plain` (see [`pad`]) and seals it bound to `aad`, which must be
-/// the padded form's own associated data: a padded and an unpadded
-/// ciphertext then never open as each other.
+/// Pads `plain` (see [`pad`]) and seals it bound to `padded_aad`, the
+/// padded form's own associated data: a padded and an unpadded ciphertext
+/// then never open as each other.
+///
+/// Content that leaves no room under `ceiling` for even the one marker
+/// byte is sealed unpadded under `legacy_aad`, the way apps before padding
+/// sealed it: a blob of exactly the largest size the server took must still
+/// be taken. Such content sits at a size limit, so its length tells the
+/// server little more than a padded one would; [`open_padded`] reads both.
+///
+/// The padded copy of the plaintext is wiped when it is dropped.
 pub(crate) fn seal_padded(
     key: &Key32,
-    aad: &[u8],
+    padded_aad: &[u8],
+    legacy_aad: &[u8],
     plain: &[u8],
     ceiling: usize,
 ) -> Result<Vec<u8>, CryptoError> {
-    seal(key, aad, &pad(plain, ceiling))
+    if plain.len() >= ceiling {
+        return seal(key, legacy_aad, plain);
+    }
+    seal(key, padded_aad, &Zeroizing::new(pad(plain, ceiling)))
 }
 
 /// Opens what [`seal_padded`] sealed under `padded_aad`, or, failing that,
@@ -178,7 +193,7 @@ mod tests {
     #[test]
     fn padded_and_legacy_ciphertexts_each_open_as_themselves() {
         let k = Key32::random().unwrap();
-        let padded = seal_padded(&k, b"new", b"texto", usize::MAX).unwrap();
+        let padded = seal_padded(&k, b"new", b"old", b"texto", usize::MAX).unwrap();
         assert_eq!(padded.len(), crate::NONCE_LEN + FLOOR + crate::TAG_LEN);
         assert_eq!(open_padded(&k, b"new", b"old", &padded).unwrap(), b"texto");
         let legacy = seal(&k, b"old", b"texto").unwrap();
@@ -187,6 +202,24 @@ mod tests {
         assert!(open(&k, b"old", &padded).is_err());
         assert!(open(&k, b"new", &legacy).is_err());
         assert!(open_padded(&k, b"x", b"y", &padded).is_err());
+    }
+
+    #[test]
+    fn content_with_no_room_for_the_marker_is_sealed_as_before_padding() {
+        let k = Key32::random().unwrap();
+        // Exactly at the ceiling: the marker would push it one byte over,
+        // so it goes unpadded under the old data and stays at the ceiling.
+        let at = vec![3u8; 600];
+        let sealed = seal_padded(&k, b"new", b"old", &at, 600).unwrap();
+        assert_eq!(sealed.len(), crate::NONCE_LEN + 600 + crate::TAG_LEN);
+        assert!(open(&k, b"old", &sealed).is_ok());
+        assert_eq!(open_padded(&k, b"new", b"old", &sealed).unwrap(), at);
+        // One byte under: room for the marker, so padded as usual.
+        let under = vec![3u8; 599];
+        let sealed = seal_padded(&k, b"new", b"old", &under, 600).unwrap();
+        assert_eq!(sealed.len(), crate::NONCE_LEN + 600 + crate::TAG_LEN);
+        assert!(open(&k, b"new", &sealed).is_ok());
+        assert_eq!(open_padded(&k, b"new", b"old", &sealed).unwrap(), under);
     }
 
     #[test]
