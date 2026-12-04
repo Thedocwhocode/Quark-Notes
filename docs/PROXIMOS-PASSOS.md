@@ -4,7 +4,7 @@ Voltar ao [README](../README.md)
 
 
 O caminho completo até o app ficar maduro para ser aberto está no
-[plano de maturidade](PLANO-DE-MATURIDADE.md), em dezoito fases (de 0 a 17) que entregam,
+[plano de maturidade](PLANO-DE-MATURIDADE.md), em vinte fases (de 0 a 19) que entregam,
 cada uma, algo que funciona sozinho. Uma delas, a fase 9, traz a aba **Científico**: uma
 biblioteca de artigos em que a IA local preenche metadados e um resumo estruturado
 (PICOT ou outro roteiro adequado), com pastas personalizadas por ícones e cores e
@@ -53,11 +53,11 @@ O ditado e a transcrição de áudio locais já estão no app desde a v0.3.1. Fa
 
 | Funcionalidade | Por que importa | Encaixe na arquitetura |
 |---|---|---|
-| Backlinks e grafo | Base de quem organiza conhecimento | Índice local derivado do CRDT |
+| Backlinks e grafo | Base de quem organiza conhecimento | Índice local derivado do CRDT (fase 18) |
 | Linha do tempo de versões | Recuperar o que se apagou | O Loro já guarda o histórico |
 | Comentários em fio | Revisão entre editor e leitor | Comentários como outro documento CRDT da nota |
 | Anexos cifrados e anotação de PDF | Leitura científica | Chave por arquivo, como as notas |
 | Flashcards com repetição espaçada | Estudo (por exemplo, medicina) | Cartões gerados a partir das notas |
-| Publicação na web | Mostrar uma nota a quem não usa o app | Exporta HTML do motor e publica por link |
+| Publicação na web | Mostrar uma nota a quem não usa o app | Exporta HTML do motor e publica por link (fase 19, avaliação primeiro) |
 | App mobile e web clipper | Capturar no celular e no navegador | Tauri 2 já suporta mobile |
 | Espelho em Markdown e PDF paginado | Não prender ninguém num formato fechado | Exportação pelo motor |

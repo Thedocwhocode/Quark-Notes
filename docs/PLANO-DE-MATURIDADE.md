@@ -36,6 +36,8 @@ ser verificado.
 - [Fase 15 · Referências e ABNT](#fase-15--referências-e-abnt)
 - [Fase 16 · Leitura e revisão de literatura](#fase-16--leitura-e-revisão-de-literatura)
 - [Fase 17 · Escrita de tese e artigo](#fase-17--escrita-de-tese-e-artigo)
+- [Fase 18 · Backlinks e grafo](#fase-18--backlinks-e-grafo)
+- [Fase 19 · Publicação na web (avaliação)](#fase-19--publicação-na-web-avaliação)
 - [Requisitos para rodar](#requisitos-para-rodar)
 - [Custo do Sync](#custo-do-sync)
 - [Riscos e decisões em aberto](#riscos-e-decisões-em-aberto)
@@ -72,13 +74,15 @@ segue o mesmo princípio: o áudio é transcrito no próprio aparelho.
 | 8 | Portão de abertura: critérios para abrir o projeto | todas | nenhum |
 | 9 | Aba Científico: biblioteca de artigos, pastas com ícones e cores, capas | fases 2 e 4, anexos cifrados | o mesmo da fase 4 |
 | 10 | Auditoria da criptografia ponta a ponta, com um playground que mostra o que o servidor vê | todas as anteriores | nenhum |
-| 11 | Modelos de página, novos tipos de nota, IA na escrita, servidor MCP e CLI para agentes | fase 2; fase 4 para a IA na escrita | o mesmo da fase 4 para a IA |
+| 11 | Modelos de página, novos tipos de nota, IA na escrita, servidor MCP e CLI para agentes, com um painel em Configurações para ligar cada um e criar tokens | fase 2; fase 4 para a IA na escrita | o mesmo da fase 4 para a IA |
 | 12 | Interface migrada do MUI para o Material Web, os componentes oficiais do Material 3 | nada | nenhum |
 | 13 | Dia a dia: planejador, tarefas, pomodoro, QR code e encurtador de link | nada para o núcleo; fase 0 para o encurtador; fase 4 para a ajuda opcional do modelo | nenhum |
 | 14 | Defesa dos arquivos enviados à nuvem: o servidor não interpreta, cotas, isolamento, inspeção no aparelho | fase 0 para o deploy; fase 10 para o manifesto e os envelopes híbridos | nenhum |
 | 15 | Referências e ABNT: motor de citações CSL, verificador, ponte com o Zotero, citar por DOI ou PMID, alerta de retratação | fase 9 | nenhum |
 | 16 | Leitura e revisão de literatura: destaques que viram notas, matriz de extração, triagem e PRISMA 2020, revisão espaçada | fases 9 e 15; fase 10 para a triagem a dois; fase 14 para abrir no leitor PDFs de outras pessoas | o mesmo da fase 4 para o preenchimento pela IA |
 | 17 | Escrita de tese e artigo: modo tese ABNT, capítulos e versões, revisão do orientador, saída em DOCX e PDF | fases 15 e 16; fase 10 para a revisão compartilhada | nenhum |
+| 18 | Backlinks e grafo: links entre notas, referências de volta, grafo local e global, quadro de cartões | nada para os links; fase 11 para filtrar por etiqueta | nenhum |
+| 19 | Publicação na web, primeiro como avaliação: exportar o site de graça e, na versão em nuvem paga, publicar por link | fases 0, 10 e 14; cobrança antes da versão paga | nenhum no aparelho; um serviço separado na nuvem |
 
 As fases 0 a 3 são independentes e podem andar em paralelo. Cada uma entrega algo
 que funciona sozinho: se o trabalho parasse em qualquer fase, o produto já seria
@@ -90,6 +94,11 @@ abertura, e o encurtador de link espera a VPS da fase 0.
 A fase 14 prepara uma versão em nuvem: o que endurece o servidor (cotas, autorização,
 isolamento do processo) entra junto com o deploy no Dokploy, e o resto antes de
 qualquer versão em nuvem aberta ao público.
+As fases 18 e 19 entraram em 04/12/2026, no fim da fila, depois das acadêmicas. A 18
+não depende de nada que falte e pode subir na fila se fizer falta antes. A 19 começa
+por uma avaliação: a publicação por link só sai depois da versão em nuvem (fases 0 e
+14) e da cobrança. O painel de agentes de IA não virou fase nova: entrou na fase 11,
+que já trazia o servidor MCP e a CLI.
 
 ## Arquitetura da IA e da voz locais
 
@@ -739,6 +748,30 @@ que você já usa, sem abrir mão de o cofre continuar cifrado e local.
 9. **Guia de integração** no repositório, com o trecho de configuração pronto para
    cada agente: Cursor, Claude Code, Codex e qualquer outro que use MCP por `stdio`
    ou HTTP.
+10. **Painel "Agentes de IA" em Configurações**, o lugar único onde se decide quem de
+    fora conversa com o app:
+    - **Duas chaves de liga e desliga, ambas desligadas de início:** "Permitir agentes
+      de IA (MCP)" e "Permitir a CLI `qn`". Desligada, a porta nem abre: não há socket
+      nem porta HTTP escutando, e não só um "não" na resposta.
+    - **Criar token:** um nome ("Claude Code no notebook"), o que ele pode (só ler e
+      buscar, ou também escrever pedindo confirmação no app), as pastas que ele
+      enxerga e quando vence (30 dias por padrão; "nunca" exige marcar de propósito).
+      O token aparece uma única vez, com botão de copiar e o trecho de configuração do
+      agente já preenchido; o cofre guarda só o resumo dele (hash), como um site
+      guarda a senha.
+    - **Lista de tokens:** nome, permissões, pastas, último uso e um botão de revogar,
+      que corta na hora inclusive uma conexão aberta.
+    - **Histórico:** cada pedido de agente (ferramenta, nota, aceito ou recusado), lido
+      do registro dentro do cofre da entrega 7, com filtro por token.
+    - **Trancar o cofre desliga tudo:** com o cofre trancado, o servidor não responde e
+      a CLI recebe "cofre trancado", sem pedir a senha.
+    - **Só neste aparelho:** chaves e tokens não sincronizam. Ligar o acesso de agentes
+      no notebook não liga no celular, porque cada aparelho tem o seu risco.
+
+> **Analogia do painel.** É o quadro de chaves da portaria: você decide se a portaria
+> abre para entregadores (a chave geral), faz um crachá para cada um com os andares que
+> ele pode visitar e a validade, vê no livro quem entrou e quando, e recolhe um crachá
+> a qualquer hora. À noite, com o prédio trancado, nenhum crachá abre a porta.
 
 ### Cuidados
 
@@ -754,7 +787,10 @@ que você já usa, sem abrir mão de o cofre continuar cifrado e local.
 **Pronto quando:** os cinco tipos de nota e as cinco visões funcionam e sincronizam
 cifrados; os oito modelos estão na galeria; o Claude Code e o Cursor conseguem buscar
 e ler uma nota pelo MCP com um token de leitura e são barrados ao tentar escrever sem a
-sua confirmação; e a CLI faz o mesmo pelo terminal.
+sua confirmação; e a CLI faz o mesmo pelo terminal. Com as duas chaves do painel
+desligadas, nenhuma porta escuta no aparelho (conferido com `ss`/`netstat` no teste);
+um token revogado ou vencido é recusado na hora, até numa conexão aberta; e o token
+nunca aparece em claro no banco, no log nem no histórico.
 
 ## Fase 12 · Interface em Material 3 com o Material Web
 
@@ -1356,6 +1392,169 @@ noutro aparelho, chegam ao orientando e são aceitos sem que o servidor veja o t
 - **DOCX fiel:** o Word interpreta estilos de um jeito próprio; a conferência é feita
   abrindo o arquivo de verdade, não só lendo o XML.
 
+## Fase 18 · Backlinks e grafo
+
+**Objetivo:** ligar as notas entre si e mostrar essas ligações, para que o Quark Notes
+sirva também para organizar conhecimento, como o Logseq e o Heptabase, sem que o
+índice de ligações saia do cofre.
+
+> **Analogia.** Hoje cada nota é uma ficha solta numa gaveta. Os links são as setas que
+> você desenha de uma ficha para outra; os backlinks são o verso da ficha, onde aparece
+> sozinho quem aponta para ela; e o grafo é a parede de investigação, com as fichas
+> presas e os barbantes entre elas, que mostra de longe o que se agrupa e o que ficou
+> isolado.
+
+### Inspirações e o que dá para aproveitar de cada uma
+
+| Projeto | Licença | O que inspira | Como usar |
+|---|---|---|---|
+| [Logseq](https://github.com/logseq/logseq) | AGPL-3.0 | Link `[[nota]]` que cria a nota se ela não existe, painel de referências de volta e de menções sem link no pé da página, grafo da página e grafo geral | Só as ideias; nada de código |
+| [Heptabase](https://heptabase.com) | proprietário | Quadros onde as notas são cartões, a mesma nota em vários quadros, setas entre cartões com rótulo, mapa dos quadros | Só as ideias |
+
+### O que entra
+
+1. **Links entre notas.** Digitar `[[` abre a busca de notas (a mesma da fase 2) e
+   insere o link. O link guarda o **id** da nota, não o título: renomear não quebra
+   nada, e o texto mostra sempre o título atual. `[[Título que não existe]]` oferece
+   criar a nota. Funciona em notas de texto, no Quarkdown e nos cartões do quadro.
+   Link para um título dentro da nota (`[[nota#seção]]`) entra se o Quarkdown expuser
+   as âncoras sem esforço; senão, fica para depois.
+2. **Referências de volta (backlinks).** No pé de cada nota, a lista de quem aponta
+   para ela, com o parágrafo em volta de cada link, e a lista de **menções sem link**
+   (notas que citam o título sem `[[ ]]`), com um botão para virar link.
+3. **Índice local e cifrado.** As ligações são lidas do texto de cada nota (o CRDT do
+   Loro), gravadas numa tabela dentro do mesmo SQLCipher e refeitas a cada edição, só
+   no aparelho. O servidor de sincronização continua vendo só blocos cifrados: ele não
+   sabe quem aponta para quem. Numa nota compartilhada, o link para uma nota que a
+   outra pessoa não tem aparece como "nota que você não tem", sem título.
+4. **Grafo da nota e grafo geral.** O da nota mostra os vizinhos até dois passos; o
+   geral, o cofre inteiro, com filtros por pasta, etiqueta (fase 11), tipo de nota e
+   data, cores por pasta e o tamanho do ponto pelo número de ligações. Clicar abre a
+   nota. O desenho usa o motor do quadro que o app já tem (`qn-canvas`) ou uma
+   biblioteca de grafo, escolhida no PR, com aprovação se for dependência nova.
+5. **Quadro de cartões, como no Heptabase.** Arrastar notas para um quadro do app vira
+   cartão que mostra a nota de verdade (editar no cartão edita a nota); a mesma nota em
+   vários quadros; setas entre cartões, com rótulo, que também contam como ligação nos
+   backlinks e no grafo.
+6. **Sugestões por sentido:** "notas parecidas que ainda não estão ligadas",
+   calculadas pelos embeddings locais que a busca semântica (fase 2) já mantém, como
+   sugestão que você aceita.
+
+### Entregas, em PRs separados
+
+1. Links `[[ ]]` por id, com renomear seguro, e o índice local cifrado.
+2. Painel de referências de volta e de menções sem link.
+3. Grafo da nota e grafo geral, com filtros.
+4. Quadro de cartões com notas vivas e setas que contam como ligação.
+5. Sugestões de ligação pela busca semântica.
+
+**Pronto quando:** renomear uma nota mantém todos os links que apontam para ela; o
+painel de backlinks de uma nota com 50 referências abre em menos de 100 ms num cofre de
+10.000 notas (medido, não estimado); o grafo geral desse cofre abre e se move sem
+travar; o teste da fase 10 que procura texto em claro no tráfego e no servidor continua
+sem achar títulos nem ligações; e uma nota compartilhada não revela, a quem a recebe,
+os títulos das notas que ele não tem.
+
+**Custo estimado:** médio. O índice e os backlinks são o miolo; o grafo grande e o
+quadro de cartões são os pedaços mais trabalhosos.
+
+### Riscos
+
+- **Desempenho do grafo:** um cofre grande pede um desenho em WebGL ou no canvas, com
+  o cálculo de posição fora da linha da interface. O teste de 10.000 notas decide.
+- **Links em notas compartilhadas:** um link carrega o id de outra nota. O id não diz
+  nada do conteúdo, mas o título mostrado vem só do cofre de quem lê.
+- **Licença:** o Logseq é AGPL-3.0; dele vêm só ideias.
+
+## Fase 19 · Publicação na web (avaliação)
+
+**Objetivo:** decidir como mostrar uma nota a quem não usa o app, sem enfraquecer a
+promessa de que o servidor de sincronização não lê nada. Esta fase começa por uma
+avaliação escrita; a construção vem depois dela, e a parte hospedada só na versão em
+nuvem paga.
+
+> **Analogia.** Publicar é tirar uma página do cofre e colar na vitrine da loja. A
+> vitrine fica do lado de fora, na rua, de propósito: o que está nela qualquer um lê. Por
+> isso a vitrine não pode ser o mesmo cofre com a porta aberta; é outro móvel, noutro
+> lugar, e só recebe a cópia que você escolheu pôr ali.
+
+### O ponto de partida
+
+Uma nota publicada deixa de ser cifrada ponta a ponta para quem tem o link, por
+escolha sua. Daí saem três regras:
+
+- **Outro serviço, outro domínio.** A publicação mora num serviço separado do servidor
+  de sincronização, com banco e domínio próprios. O Sync continua sem ver texto em
+  claro, e uma falha na vitrine não abre o cofre.
+- **A página é montada no aparelho.** O app gera o HTML com o motor Quarkdown e envia
+  só a página pronta. O serviço de publicação não recebe a chave nem o resto do cofre.
+- **Publicar é um ato explícito, por nota**, com aviso claro na primeira vez, e
+  despublicar apaga a cópia publicada.
+
+### As opções avaliadas
+
+1. **Exportar o site (gratuito, no aparelho).** O app gera uma pasta com HTML, CSS e
+   imagens de uma nota ou de uma pasta inteira, com os links da fase 18 virando links
+   entre páginas. Você hospeda onde quiser (GitHub Pages, Cloudflare Pages, a VPS da
+   fase 0). Não depende de nuvem nem de cobrança, e pode sair antes da versão paga.
+2. **Publicar por link (versão em nuvem paga).** Um clique envia a página pronta e
+   devolve um endereço do tipo `pub.<domínio>/<código>`. Inclui:
+   - **despublicar** e **validade** (o link morre numa data);
+   - **página com senha cifrada no próprio navegador:** a página vai cifrada e a chave
+     viaja depois do `#` do endereço, parte que o navegador nunca envia ao servidor
+     (é o que o Notesnook faz nas suas páginas publicadas com senha). Assim nem o
+     serviço de publicação lê uma página protegida;
+   - **fora dos buscadores** por padrão (`noindex`), com opção de indexar;
+   - **domínio próprio** numa etapa posterior, com certificado automático.
+3. **Site do cofre (depois).** Uma pasta inteira como site com menu e busca, como um
+   pequeno "Obsidian Publish". Fica para depois de medir o uso da opção 2.
+
+### O que precisaríamos para a versão paga
+
+- **O serviço:** um processo em Rust (axum, como o Sync), atrás do mesmo Dokploy, com
+  armazenamento de objetos para as páginas e uma CDN na frente.
+- **Segurança da vitrine:** conteúdo de usuário servido num domínio só para isso;
+  política de conteúdo rígida (sem scripts, a não ser o de abrir a página com senha,
+  servido pelo próprio serviço); HTML limpo antes de publicar; anexos passando pela
+  defesa da fase 14 (sem executáveis, tipos conferidos, tamanho limitado).
+- **Abuso e lei:** canal de denúncia, retirada de conteúdo ilegal e o registro mínimo
+  que a lei pede (Marco Civil da Internet e LGPD), avaliados com orientação jurídica
+  antes de abrir; limites por conta para impedir que a vitrine vire depósito de spam.
+- **Cobrança:** a conta da nuvem ligada a um plano, por um meio de pagamento brasileiro
+  e um internacional, escolhidos na fase de cobrança; o plano diz quantas páginas e
+  quanto espaço cabem. O pagamento fica separado do conteúdo: o serviço de cobrança
+  não vê nota nenhuma.
+- **Custo:** armazenamento e tráfego de páginas pequenas custam pouco; o que pesa é
+  imagem e anexo, por isso entram no limite do plano. O número vai na avaliação, medido
+  na VPS da fase 0, e não estimado aqui.
+
+### Entregas
+
+1. **A avaliação escrita** (`docs/PUBLICACAO-NA-WEB.md`): as três opções, a ameaça de
+   cada uma no modelo de ameaças da fase 10, o custo medido e a recomendação.
+2. **Exportar o site**, gratuito, no aparelho.
+3. **Publicar por link**, na versão em nuvem paga, só depois das fases 0 e 14 e da
+   cobrança.
+
+**Pronto quando (avaliação):** o documento está no repositório com a recomendação e o
+custo medido, e as linhas novas do modelo de ameaças (vitrine, página com senha,
+abuso) estão escritas. **Pronto quando (construção):** um site exportado abre sem
+internet com os links entre notas funcionando; uma página publicada com senha não pode
+ser lida a partir do que o servidor guarda (teste igual ao da fase 10); despublicar
+apaga a página do armazenamento e da CDN; e o teste que procura texto em claro no
+Sync continua sem achar nada de uma nota publicada.
+
+**Custo estimado:** a avaliação e o exportar são pequenos; o publicar por link é
+médio, e a parte de abuso e cobrança é a mais demorada.
+
+### Riscos
+
+- **Promessa de privacidade:** a frase "o servidor não lê suas notas" continua
+  verdadeira para o Sync, mas precisa de uma exceção clara para o que você publica.
+  O aviso na primeira publicação e a página de segurança dizem isso com todas as letras.
+- **Responsabilidade pelo conteúdo:** hospedar páginas públicas traz obrigações que um
+  cofre cifrado não tem. Por isso a avaliação vem antes do código.
+
 ## Requisitos para rodar
 
 O app se adapta à máquina, como um carro que liga o modo econômico sozinho: na
@@ -1478,6 +1677,12 @@ máquina do usuário.
 - **Dependências das fases acadêmicas:** a `hayagriva` (fase 15), o PDF.js e a `fsrs`
   (fase 16) e o que gerar o DOCX (fase 17) entram só com aprovação e licença conferida; até lá, a
   fase anda pelo que não depende delas.
+- **Acesso de agentes de IA (fase 11):** um agente com token de escrita é uma porta a
+  mais. Por isso as duas chaves vêm desligadas, cada token tem pastas e validade, e
+  toda escrita pede confirmação no app.
+- **Publicação na web (fase 19):** é a única saída de texto em claro por escolha sua, e
+  traz obrigações legais de quem hospeda conteúdo público. Fica numa avaliação antes
+  de qualquer código, e a parte hospedada só na versão paga.
 - **Licença:** abrir o projeto exige decidir a licença do app. Até lá, ele continua
   proprietário e só o motor `engine/` é GPL-3.0.
 
@@ -1515,3 +1720,7 @@ máquina do usuário.
   só como referência de funções, Scrivener, Overleaf (controle de alterações), Quarto
   (referências cruzadas e saída em Word), Elicit, Rayyan (triagem), ResearchRabbit e
   Readwise (revisão de destaques), nas páginas de documentação de cada um.
+- Fases 18 e 19 (escritas em 04/12/2026, a conferir nas páginas de cada projeto no PR
+  de cada fase): Logseq em github.com/logseq/logseq (AGPL-3.0); Heptabase em
+  heptabase.com (proprietário), só como referência de funções; páginas publicadas com
+  senha do Notesnook em help.notesnook.com, só como referência de funções.

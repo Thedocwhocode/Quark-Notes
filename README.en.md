@@ -200,11 +200,13 @@ sources and where the others are ahead: **[full comparison](docs/COMPARACAO.en.m
 
 ![Maturity plan phases](docs/diagrams/plano-maturidade.png)
 
-The [maturity plan](docs/PLANO-DE-MATURIDADE.md) (in Portuguese) has eighteen
+The [maturity plan](docs/PLANO-DE-MATURIDADE.md) (in Portuguese) has twenty
 phases, each delivering something that works on its own. The next ones bring an
-audit of the cryptography, AI models and agents, a day planner and, finally,
-tools for master's degrees, PhDs and papers: ABNT references, literature reviews
-and thesis assembly. What changes in each version is in the
+audit of the cryptography, AI models and agents (with a panel to turn on access
+for outside agents through MCP and the CLI), a day planner, tools for master's
+degrees, PhDs and papers (ABNT references, literature reviews and thesis
+assembly) and, finally, backlinks with a note graph and publishing notes on the
+web. What changes in each version is in the
 **[CHANGELOG](CHANGELOG.en.md)**.
 
 ## Start in four commands
