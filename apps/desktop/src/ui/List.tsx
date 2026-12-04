@@ -1,5 +1,4 @@
-import { Children } from "react";
-import type { CSSProperties, KeyboardEvent, MouseEvent, ReactNode } from "react";
+import { Children, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import "@material/web/ripple/ripple.js";
 import "@material/web/focus/md-focus-ring.js";
 

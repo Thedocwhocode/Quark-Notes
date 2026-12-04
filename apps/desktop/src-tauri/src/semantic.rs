@@ -68,7 +68,9 @@ pub struct SemanticStatus {
 
 impl Backend {
     fn semantic_state(&self) -> std::sync::MutexGuard<'_, SemanticState> {
-        self.semantic.lock().unwrap_or_else(|p| p.into_inner())
+        self.semantic
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// Where model files go: beside the vault folder, never inside it, so

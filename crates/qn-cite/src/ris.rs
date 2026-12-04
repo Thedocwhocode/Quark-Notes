@@ -2,6 +2,7 @@
 //! export: one "XX  - value" line per field, from "TY" to "ER".
 
 use crate::{CiteError, Date, Kind, Name, Reference, Result, normalize_doi};
+use std::fmt::Write as _;
 
 fn kind_of(ty: &str) -> Kind {
     match ty {
@@ -249,12 +250,11 @@ fn fields_to_reference(fields: &[(String, String)]) -> Reference {
     for value in all(&["SN"]) {
         for sn in value.split([',', ';', ' ']).filter(|v| !v.is_empty()) {
             match standard_number(sn) {
-                Some(true) => issn.push(sn.to_string()),
                 Some(false) => isbn.push(sn.to_string()),
                 None if matches!(kind.base(), Kind::Book | Kind::Chapter) => {
                     isbn.push(sn.to_string())
                 }
-                None => issn.push(sn.to_string()),
+                Some(true) | None => issn.push(sn.to_string()),
             }
         }
     }
@@ -381,7 +381,7 @@ pub fn to_ris(refs: &[Reference]) -> String {
         let mut line = |tag: &str, value: &str| {
             let value = value.split_whitespace().collect::<Vec<_>>().join(" ");
             if !value.is_empty() {
-                out += &format!("{tag}  - {value}\r\n");
+                let _ = write!(out, "{tag}  - {value}\r\n");
             }
         };
         line("TY", ty_of(&r.kind));

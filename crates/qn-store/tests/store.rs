@@ -522,7 +522,7 @@ fn passages_are_not_readable_in_the_file() {
         .unwrap();
     }
     let raw = std::fs::read(&path).unwrap();
-    let needle = "arterial sist".as_bytes();
+    let needle = b"arterial sist";
     assert!(!raw.windows(needle.len()).any(|w| w == needle));
     let pattern = 0.123_456_7f32.to_le_bytes().repeat(4);
     assert!(!raw.windows(pattern.len()).any(|w| w == pattern.as_slice()));

@@ -502,7 +502,7 @@ impl Workspace {
             return Err(CoreError::Invalid(format!("not a folder color: {c:?}")));
         }
         f.icon = icon.map(Into::into);
-        f.color = color.map(|c| c.to_ascii_lowercase());
+        f.color = color.map(str::to_ascii_lowercase);
         self.save_folder(&f, Some(&before))?;
         Ok(f)
     }

@@ -41,6 +41,7 @@
 //! there.
 
 use std::collections::VecDeque;
+use std::fmt::Write as _;
 use std::io::{BufRead, BufReader};
 #[cfg(unix)]
 use std::io::{Read, Write};
@@ -128,7 +129,7 @@ fn random_hex(n: usize) -> Result<Zeroizing<String>> {
     getrandom::fill(raw.as_mut()).map_err(|e| AskError::Server(format!("random: {e}")))?;
     let mut s = Zeroizing::new(String::with_capacity(2 * n));
     for b in raw.iter() {
-        s.push_str(&format!("{b:02x}"));
+        let _ = write!(s, "{b:02x}");
     }
     Ok(s)
 }
@@ -168,7 +169,8 @@ fn private_dir() -> Result<PathBuf> {
                 }
                 return Ok(dir);
             }
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            // Taken: the next name is tried at the top of the loop.
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
             Err(e) => return Err(e.into()),
         }
     }
@@ -320,8 +322,13 @@ impl LlamaServer {
             std::thread::Builder::new()
                 .name("llama-log".into())
                 .spawn(move || {
-                    for line in BufReader::new(err).lines().map_while(|l| l.ok()) {
-                        let mut l = log.lock().unwrap_or_else(|p| p.into_inner());
+                    for line in BufReader::new(err)
+                        .lines()
+                        .map_while(std::result::Result::ok)
+                    {
+                        let mut l = log
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
                         if l.len() == LOG_LINES {
                             l.pop_front();
                         }
@@ -400,7 +407,10 @@ impl LlamaServer {
     /// still has in memory leave with it, and so does its private folder.
     /// Later requests fail at once.
     pub fn stop(&self) {
-        let mut c = self.child.lock().unwrap_or_else(|p| p.into_inner());
+        let mut c = self
+            .child
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let _ = c.kill();
         let _ = c.wait();
         let _ = std::fs::remove_dir_all(&self.dir);
@@ -413,7 +423,10 @@ impl LlamaServer {
 
     /// The server's process is still running.
     pub fn is_running(&self) -> bool {
-        let mut c = self.child.lock().unwrap_or_else(|p| p.into_inner());
+        let mut c = self
+            .child
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         matches!(c.try_wait(), Ok(None))
     }
 
@@ -428,7 +441,10 @@ impl LlamaServer {
 
     /// The last lines the server logged, for an error message.
     pub fn log_tail(&self) -> String {
-        let l = self.log.lock().unwrap_or_else(|p| p.into_inner());
+        let l = self
+            .log
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         l.iter()
             .rev()
             .take(5)
@@ -467,7 +483,9 @@ impl std::fmt::Debug for PeerCheck {
 /// the child's lock: an unreaped child keeps its number, so no other
 /// process can be wearing it at that moment.
 fn is_running_child(child: &Mutex<Child>, peer: Option<i32>) -> bool {
-    let mut c = child.lock().unwrap_or_else(|p| p.into_inner());
+    let mut c = child
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let Ok(id) = i32::try_from(c.id()) else {
         return false;
     };
@@ -525,7 +543,7 @@ fn request(
                 NOT_OURS,
             ));
         }
-        req.push_str(&format!("Authorization: Bearer {t}\r\n"));
+        let _ = writeln!(req, "Authorization: Bearer {t}\r");
     }
     req.push_str("\r\n");
     s.set_write_timeout(Some(RESPONSE_DEADLINE))?;

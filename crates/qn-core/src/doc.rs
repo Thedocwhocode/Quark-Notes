@@ -197,7 +197,7 @@ impl NoteDoc {
         if let LoroValue::Map(m) = self.doc.get_map("elements").get_value() {
             for (k, v) in m.iter() {
                 if let LoroValue::String(s) = v {
-                    out.push((k.to_string(), s.to_string()));
+                    out.push((k.clone(), s.to_string()));
                 }
             }
         }

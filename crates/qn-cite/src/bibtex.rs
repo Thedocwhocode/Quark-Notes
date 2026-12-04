@@ -8,6 +8,7 @@
 //! and current BibTeX read.
 
 use std::collections::HashMap;
+use std::fmt::Write as _;
 
 use unicode_normalization::UnicodeNormalization;
 
@@ -36,8 +37,7 @@ pub fn from_bibtex(text: &str) -> Result<Vec<Reference>> {
         };
         p.i += 1;
         match kind.as_str() {
-            "comment" => p.skip_group(close)?,
-            "preamble" => p.skip_group(close)?,
+            "comment" | "preamble" => p.skip_group(close)?,
             "string" => {
                 p.ws();
                 let name = p.ident().to_ascii_lowercase();
@@ -651,10 +651,11 @@ fn decode_with(raw: &str, dashes: bool, depth: usize) -> String {
                     i += 1;
                     let (base, used) = accent_arg(&chars[i..], next.is_ascii_alphabetic(), depth);
                     i += used;
-                    let mut composed = base.clone();
-                    if let Some(first) = base.chars().next() {
-                        composed = format!("{first}{mark}{}", &base[first.len_utf8()..]);
-                    }
+                    // The mark goes right after the first letter of its argument.
+                    let composed = match base.chars().next() {
+                        Some(first) => format!("{first}{mark}{}", &base[first.len_utf8()..]),
+                        None => base,
+                    };
                     out.extend(composed.nfc());
                 } else if next.is_ascii_alphabetic() {
                     let start = i;
@@ -892,11 +893,11 @@ pub fn to_bibtex(refs: &[Reference]) -> String {
             "phdthesis" => thesis_entry(r),
             e => e,
         };
-        out += &format!("@{entry}{{{},\n", r.id);
+        let _ = writeln!(out, "@{entry}{{{},", r.id);
         let head = out.len();
         let mut field = |name: &str, value: String| {
             if !value.is_empty() {
-                out += &format!("  {name} = {{{value}}},\n");
+                let _ = writeln!(out, "  {name} = {{{value}}},");
             }
         };
         let names = |list: &[Name]| -> String {
@@ -916,7 +917,6 @@ pub fn to_bibtex(refs: &[Reference]) -> String {
         field("editor", names(&r.editors));
         let kind = r.kind.base();
         let container = match kind {
-            Kind::Article | Kind::Preprint => "journal",
             Kind::Chapter | Kind::Conference => "booktitle",
             _ => "journal",
         };
@@ -974,8 +974,8 @@ pub fn to_bibtex(refs: &[Reference]) -> String {
         if let Some(d) = r.extra.get("accessed").and_then(accessed) {
             field("urldate", d.iso());
         }
-        if let Some(m) = r.issued.and_then(|d| d.month_macro()) {
-            out += &format!("  month = {m},\n");
+        if let Some(m) = r.issued.and_then(Date::month_macro) {
+            let _ = writeln!(out, "  month = {m},");
         }
         // An entry with no field at all is skipped by readers, this one
         // included: an empty title keeps the reference in the file.
@@ -1354,7 +1354,7 @@ Texto solto entre entradas, com um @ no meio.
     fn macros_cannot_blow_up() {
         let mut text = String::from("@string{m0 = \"xxxxxxxxxxxxxxxx\"}\n");
         for i in 1..40 {
-            text += &format!("@string{{m{i} = m{p} # m{p}}}\n", p = i - 1);
+            let _ = writeln!(text, "@string{{m{i} = m{p} # m{p}}}", p = i - 1);
         }
         text += "@article{a, title = m39}\n";
         let err = from_bibtex(&text).unwrap_err();

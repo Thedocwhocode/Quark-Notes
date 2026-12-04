@@ -6,8 +6,8 @@ import { useT } from "../i18n";
 import type { Arrowhead, CanvasState, CanvasStyle, FillStyle, Kind, StrokeStyle, TextAlign, Tool } from "./wasm";
 
 // Open Color shades (MIT), readable on white and after the dark-mode inversion.
-export const STROKES = ["#1e1e1e", "#e03131", "#2f9e44", "#1971c2", "#f08c00", "#6741d9"];
-export const FILLS = ["transparent", "#ffc9c9", "#b2f2bb", "#a5d8ff", "#ffec99", "#e5dbff"];
+const STROKES = ["#1e1e1e", "#e03131", "#2f9e44", "#1971c2", "#f08c00", "#6741d9"];
+const FILLS = ["transparent", "#ffc9c9", "#b2f2bb", "#a5d8ff", "#ffec99", "#e5dbff"];
 
 /** The translation key of each color's name. */
 const COLOR_KEYS: Record<string, string> = {
@@ -36,13 +36,13 @@ const SHAPE_TOOLS: Partial<Record<Tool, Kind>> = {
 };
 
 /** Which kinds the panel is about: the selection, or the active tool. */
-export function panelKinds(state: CanvasState): Kind[] {
+function panelKinds(state: CanvasState): Kind[] {
   if (state.selection > 0) return state.kinds;
   const k = SHAPE_TOOLS[state.tool];
   return k ? [k] : [];
 }
 
-const FILLED: Kind[] = ["rectangle", "ellipse", "diamond"];
+const FILLED: ReadonlySet<Kind> = new Set<Kind>(["rectangle", "ellipse", "diamond"]);
 
 function Section({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -128,7 +128,7 @@ export function StylePanel({ state, ...a }: { state: CanvasState } & StyleAction
   const s = state.style;
   const set = (patch: Partial<CanvasStyle>) => a.onStyle({ ...s, ...patch });
   const onlyText = kinds.every((k) => k === "text");
-  const hasFill = kinds.some((k) => FILLED.includes(k));
+  const hasFill = kinds.some((k) => FILLED.has(k));
   const hasText = kinds.includes("text");
   const hasArrow = kinds.includes("arrow");
   const sketchy = kinds.some((k) => k !== "text" && k !== "freedraw");

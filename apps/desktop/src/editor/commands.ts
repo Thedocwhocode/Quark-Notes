@@ -296,7 +296,8 @@ export function dotSource(getCatalog: () => CatalogEntry[]) {
     const q = m.text.slice(dot + 1).toLowerCase();
     const options = getCatalog()
       .filter((e) => e.name.startsWith(q))
-      .map((e) => ({ ...toCompletion(e, 0), label: "." + e.name, detail: e.label }));
+      // toCompletion makes a new object each time: filled in place, not copied.
+      .map((e) => Object.assign(toCompletion(e, 0), { label: "." + e.name, detail: e.label }));
     return { from: m.from + dot, options, filter: false };
   };
 }

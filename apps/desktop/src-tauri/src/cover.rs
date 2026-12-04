@@ -31,7 +31,7 @@ pub struct CoverRendered {
 
 impl Backend {
     pub fn cover_templates(&self) -> CmdResult<Vec<CoverTemplate>> {
-        self.with(|ws| ws.cover_templates())
+        self.with(qn_core::Workspace::cover_templates)
     }
 
     pub fn cover_save(

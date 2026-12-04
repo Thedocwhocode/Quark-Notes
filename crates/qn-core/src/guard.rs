@@ -48,7 +48,8 @@ static TURN: Mutex<()> = Mutex::new(());
 /// Holds the turn for one try. Take it before [`check`] and keep it until
 /// [`failed`] or [`succeeded`] has run.
 pub(crate) fn turn() -> MutexGuard<'static, ()> {
-    TURN.lock().unwrap_or_else(|p| p.into_inner())
+    TURN.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 fn write(dir: &Path, s: &State) {

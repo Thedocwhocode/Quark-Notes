@@ -1841,7 +1841,7 @@ mod tests {
         let mut pending = w.pending_roles().unwrap();
         let seq = w.next_seq(&note, &account).unwrap();
         let old = (seq, entry_id().unwrap());
-        pending[0].entry = Some(old.clone());
+        pending[0].entry = Some(old);
         w.put_pending_roles(&pending).unwrap();
         // Back to editor.
         let ClientMsg::Grant { nonce, .. } =
@@ -2009,7 +2009,7 @@ mod tests {
             granted: false,
             nonce: 7,
             prev_role: Some(Role::Editor),
-            code: carol_code.clone(),
+            code: carol_code,
             reseal_for: None,
             superseded: vec![],
             recorded: None,

@@ -302,8 +302,8 @@ mod tests {
         assert!(emptied.verify(&owner.public()).is_err());
         let other =
             KeyEpoch::create_signed(&owner, "n1", &old, &new, &to, &[dan.public()]).unwrap();
-        let mut swapped = epoch.clone();
-        swapped.passes = other.passes.clone();
+        let mut swapped = epoch;
+        swapped.passes = other.passes;
         assert!(swapped.verify(&owner.public()).is_err());
 
         // No editors: still marked, with no passes.
@@ -343,11 +343,11 @@ mod tests {
         assert!(KeyEpoch::create(&owner, "n1", &old, &far, &[]).is_err());
         // So is wrapping around after the last version.
         let last = NoteKey {
-            key: old.key.clone(),
+            key: old.key,
             version: u32::MAX,
         };
         let zero = NoteKey {
-            key: new.key.clone(),
+            key: new.key,
             version: 0,
         };
         assert!(KeyEpoch::create(&owner, "n1", &last, &zero, &[]).is_err());

@@ -340,7 +340,7 @@ fn a_planted_pipe_does_not_hang_the_opening() {
     // Opened the plain way, a pipe would block until someone reads it: a
     // hang reads here as a failure, not as a test that never ends.
     let (tx, rx) = std::sync::mpsc::channel();
-    let d2 = dir.clone();
+    let d2 = dir;
     std::thread::spawn(move || tx.send(Disco::abrir(&d2, &DONO).map(drop).is_ok()));
     let opened = rx
         .recv_timeout(std::time::Duration::from_secs(20))

@@ -16,7 +16,6 @@ baixar = ["dep:ureq"]
 [dependencies]
 sha2.workspace = true
 thiserror.workspace = true
-serde.workspace = true
 unicode-normalization.workspace = true
 candle-core = { version = "0.11.1", optional = true }
 candle-nn = { version = "0.11.1", optional = true }

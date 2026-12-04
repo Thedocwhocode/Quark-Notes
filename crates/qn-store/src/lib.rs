@@ -272,7 +272,9 @@ fn ready_with(
         return Ok(());
     }
     // A thread that panicked while holding it left nothing half done.
-    let _one_at_a_time = trying.lock().unwrap_or_else(|e| e.into_inner());
+    let _one_at_a_time = trying
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if ready.get().is_some() {
         return Ok(());
     }
@@ -433,7 +435,7 @@ impl Store {
             Ok(())
         })();
         let detached = self.conn.execute_batch("DETACH DATABASE rekeyed");
-        let done = copied.and(detached.map_err(StoreError::from));
+        let done = copied.and_then(|_| detached.map_err(StoreError::from));
         if let Err(e) = done {
             let _ = std::fs::remove_file(path);
             return Err(e);

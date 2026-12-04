@@ -1,5 +1,4 @@
-import { useRef } from "react";
-import type { CSSProperties, ReactNode } from "react";
+import { useRef, type CSSProperties, type ReactNode } from "react";
 import "@material/web/tabs/tabs.js";
 import "@material/web/tabs/primary-tab.js";
 

@@ -51,7 +51,10 @@ pub(crate) struct Hub {
 
 impl Hub {
     pub fn doc(&self, doc: DocId) -> Arc<DocHub> {
-        let mut docs = self.docs.lock().unwrap_or_else(|e| e.into_inner());
+        let mut docs = self
+            .docs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         docs.entry(doc)
             .or_insert_with(|| {
                 Arc::new(DocHub {
@@ -67,7 +70,10 @@ impl Hub {
     /// so [`Hub::sweep`] cannot drop the channel between lookup and
     /// subscription (which would leave the receiver on a dead channel).
     pub fn subscribe_inbox(&self, account: AccountId) -> broadcast::Receiver<StoredEnvelope> {
-        let mut map = self.inboxes.lock().unwrap_or_else(|e| e.into_inner());
+        let mut map = self
+            .inboxes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         map.entry(account)
             .or_insert_with(|| broadcast::channel(INBOX_CHANNEL).0)
             .subscribe()
@@ -76,21 +82,30 @@ impl Hub {
     /// A receiver for one account's device revocations; see
     /// [`Hub::subscribe_inbox`] for why it is taken under the lock.
     pub fn subscribe_account(&self, account: AccountId) -> broadcast::Receiver<DeviceId> {
-        let mut map = self.accounts.lock().unwrap_or_else(|e| e.into_inner());
+        let mut map = self
+            .accounts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         map.entry(account)
             .or_insert_with(|| broadcast::channel(16).0)
             .subscribe()
     }
 
     pub fn inbox(&self, account: AccountId) -> broadcast::Sender<StoredEnvelope> {
-        let mut map = self.inboxes.lock().unwrap_or_else(|e| e.into_inner());
+        let mut map = self
+            .inboxes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         map.entry(account)
             .or_insert_with(|| broadcast::channel(INBOX_CHANNEL).0)
             .clone()
     }
 
     pub fn account(&self, account: AccountId) -> broadcast::Sender<DeviceId> {
-        let mut map = self.accounts.lock().unwrap_or_else(|e| e.into_inner());
+        let mut map = self
+            .accounts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         map.entry(account)
             .or_insert_with(|| broadcast::channel(16).0)
             .clone()
@@ -98,13 +113,22 @@ impl Hub {
 
     /// Forgets channels nobody listens to, so memory follows live use.
     pub fn sweep(&self) {
-        let mut docs = self.docs.lock().unwrap_or_else(|e| e.into_inner());
+        let mut docs = self
+            .docs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         docs.retain(|_, h| Arc::strong_count(h) > 1 || h.tx.receiver_count() > 0);
         drop(docs);
-        let mut map = self.inboxes.lock().unwrap_or_else(|e| e.into_inner());
+        let mut map = self
+            .inboxes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         map.retain(|_, tx| tx.receiver_count() > 0);
         drop(map);
-        let mut map = self.accounts.lock().unwrap_or_else(|e| e.into_inner());
+        let mut map = self
+            .accounts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         map.retain(|_, tx| tx.receiver_count() > 0);
     }
 

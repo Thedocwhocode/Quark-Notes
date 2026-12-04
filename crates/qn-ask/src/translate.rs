@@ -29,6 +29,7 @@
 //!    and no formula is silently broken.
 
 use std::collections::HashMap;
+use std::fmt::Write as _;
 use std::ops::ControlFlow;
 
 use crate::{Llm, Result};
@@ -793,7 +794,7 @@ impl Protected {
         let mut out = String::with_capacity(reply.len() + 8);
         for (bar, cell) in cells(reply, &is_bar) {
             if let Some(n) = bar {
-                out.push_str(&format!("⟦{n}⟧"));
+                let _ = write!(out, "⟦{n}⟧");
             }
             let Some((_, was)) = sent_cells.iter().find(|(b, _)| *b == bar) else {
                 out.push_str(cell);
@@ -1258,7 +1259,7 @@ fn protect(words: &str, table: bool) -> Protected {
                 text.push_str(&words[plain..i]);
                 boxes.push(words[i..e].to_owned());
                 let n = boxes.len();
-                text.push_str(&format!("⟦{n}⟧"));
+                let _ = write!(text, "⟦{n}⟧");
                 if b[i] == b']'
                     && let Some(k) = openers.iter().position(|o| o.2 == i)
                 {
@@ -1597,7 +1598,9 @@ fn hard_split(s: &str, max: usize) -> Vec<String> {
     while let Some(c) = rest.chars().next() {
         // A whole mark, or one character.
         let len = match c {
-            '⟦' => rest.find('⟧').map_or(c.len_utf8(), |j| j + '⟧'.len_utf8()),
+            '⟦' => rest
+                .find('⟧')
+                .map_or_else(|| c.len_utf8(), |j| j + '⟧'.len_utf8()),
             _ => c.len_utf8(),
         };
         let (token, after) = rest.split_at(len);

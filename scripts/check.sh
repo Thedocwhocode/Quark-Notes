@@ -78,7 +78,21 @@ if [ -f pnpm-workspace.yaml ]; then
   pnpm -r --if-present build
 fi
 
-# 7. Licenças: política, modelos revisados e docs/LICENCAS.md em dia.
+# 7. Qualidade: código morto, repetido ou sem explicação. Não quebra nada
+#    hoje, mas com o tempo deixa o código difícil de manter.
+#    Depois do frontend, porque usa as ferramentas que o pnpm instalou.
+step "Qualidade"
+pnpm exec knip --no-progress            # arquivos, exports e dependências sem uso (TS)
+if ! command -v cargo-machete >/dev/null; then
+  echo "falta o cargo-machete: cargo install cargo-machete --version 0.10.1 --locked" >&2
+  exit 1
+fi
+cargo machete                           # dependências Rust sem uso
+python3 -m unittest -q scripts/qualidade_test.py
+python3 scripts/qualidade.py duplicacao  # catraca do jscpd e cópia em código novo
+python3 scripts/qualidade.py comentarios # toda função nova com comentário acima
+
+# 8. Licenças: política, modelos revisados e docs/LICENCAS.md em dia.
 #    Depois do frontend, porque lê as dependências que o pnpm instalou.
 step "Licenças"
 python3 -m unittest -q scripts/licencas_test.py

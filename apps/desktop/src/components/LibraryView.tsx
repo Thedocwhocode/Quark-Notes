@@ -46,12 +46,12 @@ function year(s: string): number | null {
 }
 
 /** The pause after the last key before the PDFs are searched, in ms. */
-export const PDF_SEARCH_DELAY = 250;
+const PDF_SEARCH_DELAY = 250;
 
 /** The table's least width, in px, without and with the folder column: the
  *  title keeps at least {@link LIBRARY_TITLE_MIN} of it. */
-export const LIBRARY_MIN_WIDTH = 680;
-export const LIBRARY_MIN_WIDTH_FOLDERS = 760;
+const LIBRARY_MIN_WIDTH = 680;
+const LIBRARY_MIN_WIDTH_FOLDERS = 760;
 export const LIBRARY_TITLE_MIN = 200;
 
 /**
@@ -188,6 +188,7 @@ export function LibraryView({ title, folder, folders, version, onOpen, onClose }
     );
     // Leaving the screen, or another place or version, voids this read.
     return () => {
+      // oxlint-disable-next-line react-hooks/exhaustive-deps -- a counter of reads: bumping it on cleanup is what voids the read
       reads.current++;
     };
   }, [api, folder, version]);
@@ -214,6 +215,7 @@ export function LibraryView({ title, folder, folders, version, onOpen, onClose }
     }, PDF_SEARCH_DELAY);
     return () => {
       clearTimeout(timer);
+      // oxlint-disable-next-line react-hooks/exhaustive-deps -- a counter of searches: bumping it on cleanup is what voids the search
       pdfReads.current++;
     };
   }, [api, query, version]);
@@ -248,8 +250,10 @@ export function LibraryView({ title, folder, folders, version, onOpen, onClose }
     // mean the same come instead, still within the kind and the years.
     const meaningOnly = passed.length === 0 && byMeaning.size > 0;
     if (meaningOnly) passed = filterRows(rows, filter, byMeaning);
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- the labels follow `locale` and `folderName`, listed instead
     return [sortRows(passed, order, locale, studyLabel, folderLabel), meaningOnly && passed.length > 0];
     // studyLabel and folderLabel follow the language, as `locale` does.
+  // oxlint-disable-next-line react-hooks/exhaustive-deps -- `folderName` stands for `folderLabel`, which is remade at every render
   }, [rows, filter, byWords, byMeaning, order.key, order.dir, locale, folderName]);
 
   // The other words columns take shares of the table and the numbers a fixed

@@ -330,7 +330,6 @@ fn a_reading_waits_for_no_one_and_says_who_holds_the_model() {
 
     let reading = {
         let b = Arc::clone(&b);
-        let id = id.clone();
         std::thread::spawn(move || b.reference_read_as(&id, None))
     };
     asked.recv().unwrap();

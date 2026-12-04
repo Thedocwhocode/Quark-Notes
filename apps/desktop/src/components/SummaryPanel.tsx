@@ -19,7 +19,7 @@ import type { Outline, SummaryMade, SummaryView } from "../lib/types";
 
 const OUTLINES: Outline[] = ["picot", "peco", "pird", "spider", "pcc", "omrc"];
 /** The longest text a field keeps (the core clips at the same length). */
-export const MAX_FIELD_TEXT = 600;
+const MAX_FIELD_TEXT = 600;
 
 type Choice = Outline | "auto";
 

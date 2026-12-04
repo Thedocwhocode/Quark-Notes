@@ -30,7 +30,7 @@ import {
 import { SetIcon } from "./FolderIcon";
 
 /** How many icons the grid shows at once. */
-export const ICON_LIMIT = 120;
+const ICON_LIMIT = 120;
 
 type SetFilter = "all" | IconSet;
 
@@ -81,7 +81,7 @@ export function FolderStyleDialog({
     return () => {
       live = false;
     };
-    // Reset only when a folder is opened, not when it changes on save.
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- the form is filled once per opening, from the folder as it was then
   }, [folder?.id, open]);
 
   const shown = useMemo(() => {

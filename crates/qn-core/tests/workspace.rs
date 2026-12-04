@@ -54,7 +54,7 @@ fn notes_survive_restart_and_edits_count_utf16() {
     {
         let (mut ws, _) = Workspace::create(dir.path(), PW, FAST).unwrap();
         let n = ws.create_note(None, NoteKind::Doc).unwrap();
-        note_id = n.id.clone();
+        note_id = n.id;
         ws.edit_note(&note_id, &[edit(0, 0, "# Viagem 🚀\nlevar mapa")])
             .unwrap();
         // The emoji is two UTF-16 units: "# Viagem " (9) + 2 = 11.

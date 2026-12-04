@@ -429,7 +429,13 @@ mod tests {
     impl Replies {
         fn new(replies: &[&str]) -> Self {
             Replies {
-                left: Mutex::new(replies.iter().rev().map(|s| s.to_string()).collect()),
+                left: Mutex::new(
+                    replies
+                        .iter()
+                        .rev()
+                        .map(std::string::ToString::to_string)
+                        .collect(),
+                ),
                 asked: Mutex::new(Vec::new()),
             }
         }
@@ -541,7 +547,12 @@ mod tests {
             pages,
         )
         .unwrap();
-        let names: Vec<_> = f.reference.authors.iter().map(|n| n.display()).collect();
+        let names: Vec<_> = f
+            .reference
+            .authors
+            .iter()
+            .map(qn_cite::Name::display)
+            .collect();
         assert_eq!(f.reference.authors.len(), 2, "{names:?}");
         assert_eq!(f.reference.authors[0].family, "李");
         assert_eq!(f.reference.authors[0].given, "明");

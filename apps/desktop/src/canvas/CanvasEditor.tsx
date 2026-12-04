@@ -2,8 +2,7 @@
 // in Rust (crates/qn-canvas, compiled to WebAssembly); this component only
 // forwards input, overlays a text box while typing, shows the toolbars and
 // stores what changed in the encrypted vault.
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { CSSProperties, ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Alert, Button, Divider, Icon, IconButton, Progress, Snackbar, Tooltip, useDark } from "../ui";
 import { useApi } from "../lib/context";
 import { useT } from "../i18n";
@@ -14,13 +13,21 @@ import { Persister } from "./persist";
 import { StylePanel } from "./StylePanel";
 import { DiagramDialog, type InsertResult } from "./DiagramDialog";
 import { ArrangeDialog, type ListedShape, type ListedUnit } from "./ArrangeDialog";
-import { loadCanvasModule, randomSeed } from "./wasm";
-import type { CanvasApp, CanvasChange, CanvasState, CanvasStyle, TextEditInfo, Tool } from "./wasm";
+import {
+  loadCanvasModule,
+  randomSeed,
+  type CanvasApp,
+  type CanvasChange,
+  type CanvasState,
+  type CanvasStyle,
+  type TextEditInfo,
+  type Tool,
+} from "./wasm";
 
 const diamond = <Icon name="crop_square" size={20} style={{ transform: "rotate(45deg) scale(0.85)" }} />;
 
 /** The tools, with the translation key of their names and their shortcut keys. */
-export const TOOLS: { tool: Tool; name: string; keys: string[]; icon: ReactNode }[] = [
+const TOOLS: { tool: Tool; name: string; keys: string[]; icon: ReactNode }[] = [
   { tool: "hand", name: "hand", keys: ["H"], icon: <Icon name="pan_tool" size={20} /> },
   { tool: "select", name: "select", keys: ["V", "1"], icon: <Icon name="near_me" size={20} style={{ transform: "scaleX(-1)" }} /> },
   { tool: "rectangle", name: "rectangle", keys: ["R", "2"], icon: <Icon name="crop_square" size={20} /> },
@@ -345,6 +352,7 @@ export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, onShare }: 
       textRef.current.focus();
       textRef.current.select();
     }
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- runs when the box opens or closes, not at every key typed in it
   }, [text?.id]);
 
   const commitText = () => {

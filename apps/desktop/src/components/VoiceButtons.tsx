@@ -11,7 +11,7 @@ import { insertDictation } from "../editor/commands";
 import { useT, showMessage, type AppMessage } from "../i18n";
 
 /** What the file picker offers; Rust decides what it can actually read. */
-export const AUDIO_ACCEPT = ".wav,.mp3,.m4a,.aac,.ogg,.oga,.flac,audio/*";
+const AUDIO_ACCEPT = ".wav,.mp3,.m4a,.aac,.ogg,.oga,.flac,audio/*";
 /** Larger files are refused here, before reading them into memory. */
 export const MAX_AUDIO_BYTES = 500_000_000;
 

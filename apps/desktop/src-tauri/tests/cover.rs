@@ -72,12 +72,7 @@ fn every_template_of_the_app_draws_the_note_s_data_as_plain_text() {
     // whiteboard none, and a note that does not exist is skipped.
     let plain = b.create_note(Some(&folder.id), "doc").unwrap();
     let board = b.create_note(None, "canvas").unwrap();
-    let ids = vec![
-        art.clone(),
-        plain.id.clone(),
-        board.id.clone(),
-        "nada".into(),
-    ];
+    let ids = vec![art.clone(), plain.id.clone(), board.id, "nada".into()];
     let list = b.covers(&ids, &ctx()).unwrap();
     assert_eq!(list.len(), 1);
     assert_eq!(list[0].note_id, art);
@@ -88,7 +83,7 @@ fn every_template_of_the_app_draws_the_note_s_data_as_plain_text() {
     let list = b.covers(&ids, &ctx()).unwrap();
     assert_eq!(list.len(), 2);
 
-    let too_many = vec![art.clone(); MAX_COVERS_PER_CALL + 1];
+    let too_many = vec![art; MAX_COVERS_PER_CALL + 1];
     assert!(b.covers(&too_many, &ctx()).is_err());
 }
 

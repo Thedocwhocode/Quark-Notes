@@ -225,7 +225,7 @@ fn abrir_com(
         tries += 1;
         match nova_sessao(&root, dono, antes_de_travar) {
             Ok(Some(made)) => break made,
-            Ok(None) if tries < 4 => continue,
+            Ok(None) if tries < 4 => {} // Another try, at the top of the loop.
             Ok(None) => {
                 return Err(DiscoError::Io(io::Error::other(
                     "could not hold a new session folder",

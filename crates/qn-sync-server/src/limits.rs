@@ -126,7 +126,10 @@ impl Limiter {
     pub(crate) fn blocked(&self, scope: Scope, ip: IpAddr) -> bool {
         let rate = self.rate(scope);
         let now = Instant::now();
-        let counters = self.windows.lock().unwrap_or_else(|p| p.into_inner());
+        let counters = self
+            .windows
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         counters
             .map
             .get(&(scope, ip))
@@ -135,7 +138,10 @@ impl Limiter {
 
     fn hit_at(&self, scope: Scope, ip: IpAddr, now: Instant) -> bool {
         let rate = self.rate(scope);
-        let mut guard = self.windows.lock().unwrap_or_else(|p| p.into_inner());
+        let mut guard = self
+            .windows
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let counters = &mut *guard;
         let due = counters
             .last_sweep

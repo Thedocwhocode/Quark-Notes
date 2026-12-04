@@ -12,6 +12,7 @@ export function useStamp(...watched: unknown[]): () => () => boolean {
     if (first.current) first.current = false;
     else changes.current += 1;
     // The values watched are the dependencies, whatever they are.
+  // oxlint-disable-next-line react-hooks/exhaustive-deps -- the values watched are the dependencies, whatever they are
   }, watched);
   return useCallback(() => {
     const at = changes.current;

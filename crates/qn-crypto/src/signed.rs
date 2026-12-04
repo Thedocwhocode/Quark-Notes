@@ -263,7 +263,7 @@ mod tests {
                 "cut at {cut}"
             );
         }
-        let mut longer = signed.clone();
+        let mut longer = signed;
         longer.push(0);
         assert!(open_signed("n1", 3, &id, &longer).is_err());
     }

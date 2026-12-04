@@ -13,7 +13,7 @@ import {
 } from "@material/material-color-utilities";
 
 /** The app's brand: a warm terracotta, with an indigo second voice. */
-export const BRAND = { primary: "#c8462b", secondary: "#3f5bb8" } as const;
+const BRAND = { primary: "#c8462b", secondary: "#3f5bb8" } as const;
 
 const ROLES = [
   "primary", "onPrimary", "primaryContainer", "onPrimaryContainer",
@@ -32,7 +32,7 @@ const ROLES = [
 const kebab = (s: string) => s.replace(/[A-Z]/g, (c) => "-" + c.toLowerCase());
 
 /** The scheme for one mode: brand hues kept (fidelity), neutrals warm. */
-export function scheme(dark: boolean): DynamicScheme {
+function scheme(dark: boolean): DynamicScheme {
   const primary = Hct.fromInt(argbFromHex(BRAND.primary));
   const secondary = Hct.fromInt(argbFromHex(BRAND.secondary));
   return new DynamicScheme({
@@ -62,7 +62,7 @@ export function colorTokens(dark: boolean): Record<string, string> {
 const SANS = '"Inter Variable", "Inter", system-ui, -apple-system, "Segoe UI", sans-serif';
 
 /** Type and shape: Inter everywhere, corners a little softer than M3's. */
-export const STATIC_TOKENS: Record<string, string> = {
+const STATIC_TOKENS: Record<string, string> = {
   "--md-ref-typeface-brand": SANS,
   "--md-ref-typeface-plain": SANS,
   "--md-sys-shape-corner-extra-small": "4px",

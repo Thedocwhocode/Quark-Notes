@@ -66,7 +66,7 @@ import type {
 
 /** Headers for a PDF upload: names are URI-encoded, since headers carry
  *  only ASCII and a file or folder name may not. */
-export function pdfHeaders(name: string, extra: Record<string, string>): Record<string, string> {
+function pdfHeaders(name: string, extra: Record<string, string>): Record<string, string> {
   const out: Record<string, string> = { "x-nome": encodeURIComponent(name) };
   for (const [k, v] of Object.entries(extra)) out[k] = encodeURIComponent(v);
   return out;

@@ -1,0 +1,26 @@
+// knip procura arquivos, exports e dependências que ninguém usa (código
+// morto que cresce com o tempo). Roda na CI pelo scripts/check.sh.
+// Cada exceção abaixo diz por que o knip não enxerga o uso.
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "workspaces": {
+    ".": {
+      // Chamado pelo scripts/qualidade/duplicacao.py, não por um script do package.json.
+      "ignoreDependencies": ["jscpd"]
+    },
+    "apps/desktop": {
+      // Tipos dos scripts .mjs para os testes em TypeScript; nada os importa pelo nome.
+      "ignore": ["scripts/*.d.mts"],
+      "ignoreDependencies": [
+        // Fontes: entram pelo @import do src/styles.css.
+        "@fontsource-variable/caveat",
+        "@fontsource-variable/inter",
+        "@fontsource-variable/jetbrains-mono",
+        // Ícones das pastas: lidos do disco pelo scripts/folder-icons.mjs na hora do build.
+        "@tabler/icons",
+        "healthicons",
+        "lucide-static"
+      ]
+    }
+  }
+}

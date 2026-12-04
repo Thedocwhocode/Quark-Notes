@@ -1,0 +1,67 @@
+// Código repetido, redundante ou que gasta à toa no app (pedido de
+// 4/12/2026). Roda em `pnpm lint` e no portão (scripts/check.sh); qualquer
+// erro barra a mudança. Um `// oxlint-disable-next-line regra -- motivo`
+// pontual precisa dizer por que aquele caso é o certo.
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["react", "typescript", "unicorn", "oxc"],
+  "categories": { "correctness": "off" },
+  "ignorePatterns": ["dist/**", "src/canvas/pkg/**"],
+  "rules": {
+    "no-useless-return": "error",
+    "no-useless-concat": "error",
+    "no-useless-escape": "error",
+    "no-useless-rename": "error",
+    "no-useless-computed-key": "error",
+    "no-useless-constructor": "error",
+    "no-useless-catch": "error",
+    "no-useless-call": "error",
+    "no-useless-backreference": "error",
+    "no-useless-assignment": "error",
+    "no-lone-blocks": "error",
+    "no-lonely-if": "error",
+    "no-else-return": "error",
+    "no-unneeded-ternary": "error",
+    "no-extra-boolean-cast": "error",
+    "no-self-compare": "error",
+    "no-self-assign": "error",
+    "no-dupe-else-if": "error",
+    "no-dupe-keys": "error",
+    "no-duplicate-case": "error",
+    "no-duplicate-imports": "error",
+    "no-unused-expressions": "error",
+    "no-unreachable": "error",
+    "prefer-const": "error",
+    "no-var": "error",
+    "typescript/no-unnecessary-type-constraint": "error",
+    "typescript/no-useless-empty-export": "error",
+    "typescript/no-duplicate-enum-values": "error",
+    "unicorn/no-useless-spread": "error",
+    "unicorn/no-useless-fallback-in-spread": "error",
+    "unicorn/no-useless-length-check": "error",
+    "unicorn/no-useless-promise-resolve-reject": "error",
+    "unicorn/no-useless-switch-case": "error",
+    "unicorn/no-unnecessary-await": "error",
+    "unicorn/prefer-set-has": "error",
+    "unicorn/prefer-array-flat-map": "error",
+    "unicorn/prefer-array-some": "error",
+    "unicorn/prefer-array-find": "error",
+    "oxc/no-map-spread": "error",
+    "oxc/no-accumulating-spread": "error",
+    "react/jsx-no-useless-fragment": "error",
+    "react/jsx-no-constructed-context-values": "error",
+    "react-hooks/rules-of-hooks": "error",
+    "react-hooks/exhaustive-deps": "error"
+  },
+  // Nos testes, o embrulho de contexto é montado uma vez por teste, e a
+  // cópia de objetos em `map` só monta dados de exemplo.
+  "overrides": [
+    {
+      "files": ["**/*.test.ts", "**/*.test.tsx", "src/test/**"],
+      "rules": {
+        "react/jsx-no-constructed-context-values": "off",
+        "oxc/no-map-spread": "off"
+      }
+    }
+  ]
+}

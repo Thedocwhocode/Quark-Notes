@@ -14,7 +14,7 @@ export interface TreeNode {
 }
 
 /** Builds the folder tree; orphans (parent missing) go to the top level. */
-export function buildTree(folders: Folder[], locale: string = getLocale()): TreeNode[] {
+function buildTree(folders: Folder[], locale: string = getLocale()): TreeNode[] {
   const byId = new Map(folders.map((f) => [f.id, { folder: f, children: [] as TreeNode[] }]));
   const roots: TreeNode[] = [];
   for (const node of byId.values()) {

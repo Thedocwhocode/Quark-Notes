@@ -28,6 +28,7 @@
 //! list the record already uses.
 
 use std::collections::HashSet;
+use std::fmt::Write as _;
 use std::ops::ControlFlow;
 
 use qn_cite::fold;
@@ -257,7 +258,7 @@ fn weigh(pages: &[(u32, String)]) -> Vec<(u32, String)> {
 fn wrap(pages: &[(u32, String)]) -> String {
     let mut out = String::from("<pages>\n");
     for (n, text) in pages {
-        out.push_str(&format!("<page n=\"{n}\">\n{}\n</page>\n", fence(text)));
+        let _ = writeln!(out, "<page n=\"{n}\">\n{}\n</page>", fence(text));
     }
     out.push_str("</pages>");
     out
@@ -588,7 +589,10 @@ fn ground(text: &str, page: Option<u32>, quote: &str, printed: &Printed) -> Opti
         .filter_map(|p| p.folded.find(&q).map(|at| (p, at)))
         .collect();
     let (on, at) = match page {
-        Some(n) => found.iter().find(|(p, _)| p.n == n).or(found.first()),
+        Some(n) => found
+            .iter()
+            .find(|(p, _)| p.n == n)
+            .or_else(|| found.first()),
         None => found.first(),
     }
     .copied()?;

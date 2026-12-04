@@ -212,7 +212,7 @@ pub fn download_with(
     let part = dir.join(format!("{}.part", file.name));
     // Removes the half-written file on every early return (network cut,
     // full disk, wrong checksum, cancel); disarmed only once renamed.
-    let guard = PartGuard(Some(part.clone()));
+    let guard = PartGuard(Some(part));
     let resp = agent
         .get(&file.url())
         .call()

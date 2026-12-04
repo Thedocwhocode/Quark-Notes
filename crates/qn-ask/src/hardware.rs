@@ -22,7 +22,7 @@ pub fn measure() -> Machine {
     Machine {
         ram: sys.total_memory(),
         available: sys.available_memory(),
-        cpus: std::thread::available_parallelism().map_or(1, |n| n.get()),
+        cpus: std::thread::available_parallelism().map_or(1, std::num::NonZero::get),
     }
 }
 

@@ -233,7 +233,7 @@ export interface ChatSummary {
 }
 
 /** A note an earlier answer cited: its title, not the passage. */
-export interface ChatSource {
+interface ChatSource {
   n: number;
   note_id: string;
   title: string;
@@ -432,7 +432,7 @@ export interface Diagnostic {
   end: number;
 }
 
-export interface OutlineEntry {
+interface OutlineEntry {
   level: number;
   number: string | null;
   text: string;
@@ -471,7 +471,7 @@ export interface CanvasElement {
   json: string;
 }
 
-export type SyncState = "off" | "connecting" | "online" | "offline";
+type SyncState = "off" | "connecting" | "online" | "offline";
 
 export interface SyncInfo {
   enabled: boolean;
@@ -509,7 +509,7 @@ export interface IncomingHandover {
 }
 
 /** What a sync round changed, so the window refreshes only that. */
-export interface SyncChanges {
+interface SyncChanges {
   notes: string[];
   tree: boolean;
   shares: boolean;

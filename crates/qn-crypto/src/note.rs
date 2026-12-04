@@ -198,7 +198,7 @@ mod tests {
     fn a_carried_note_gets_the_same_key_on_every_device_and_no_other() {
         let mk = MasterKey::generate().unwrap();
         let a = mk.carried_note_key("n1");
-        assert_eq!(a, mk.clone().carried_note_key("n1"));
+        assert_eq!(a, mk.carried_note_key("n1"));
         assert_eq!(a.version, 1);
         assert_ne!(a, mk.carried_note_key("n2"));
         assert_ne!(a, MasterKey::generate().unwrap().carried_note_key("n1"));

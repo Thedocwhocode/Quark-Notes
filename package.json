@@ -6,5 +6,9 @@
     "dev": "pnpm --filter @quark/desktop tauri dev",
     "typecheck": "pnpm -r --if-present typecheck",
     "test": "pnpm -r --if-present test"
+  },
+  "devDependencies": {
+    "jscpd": "5.4.3",
+    "knip": "6.51.1"
   }
 }

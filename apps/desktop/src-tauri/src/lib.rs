@@ -205,7 +205,14 @@ async fn pdf_add(b: B<'_>, request: tauri::ipc::Request<'_>) -> CmdResult<qn_cor
     let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
         return Err(Msg::new("attachment_not_bytes"));
     };
-    let header = |key: &str| backend::header_text(request.headers().get(key).map(|v| v.as_bytes()));
+    let header = |key: &str| {
+        backend::header_text(
+            request
+                .headers()
+                .get(key)
+                .map(tauri::http::HeaderValue::as_bytes),
+        )
+    };
     let note = header("x-nota")?;
     let folder = header("x-pasta")?;
     let name = header("x-nome")?.unwrap_or_default();
@@ -336,7 +343,7 @@ async fn semantic_status(b: B<'_>) -> CmdResult<SemanticStatus> {
 }
 #[tauri::command]
 async fn semantic_download(b: B<'_>) -> CmdResult<()> {
-    blocking(&b, |b| b.semantic_download()).await
+    blocking(&b, backend::Backend::semantic_download).await
 }
 #[tauri::command]
 async fn semantic_enable(b: B<'_>, on: bool) -> CmdResult<()> {
@@ -389,7 +396,7 @@ async fn ask_remove(b: B<'_>, id: String) -> CmdResult<()> {
 }
 #[tauri::command]
 async fn ask_prepare(b: B<'_>) -> CmdResult<()> {
-    blocking(&b, |b| b.ask_prepare()).await
+    blocking(&b, backend::Backend::ask_prepare).await
 }
 #[tauri::command]
 async fn ask_question(
@@ -789,7 +796,7 @@ async fn engine_render(b: B<'_>, source: String, doctype: Option<String>) -> Cmd
 
 /// What the system refused of [`qn_ask::sidecar::harden_process`], in
 /// words for the log.
-fn hardening_warnings(h: &qn_ask::sidecar::Hardening) -> Vec<&'static str> {
+fn hardening_warnings(h: qn_ask::sidecar::Hardening) -> Vec<&'static str> {
     let mut out = Vec::new();
     if cfg!(any(target_os = "linux", target_os = "android")) && !h.memory_closed {
         out.push(
@@ -811,7 +818,7 @@ pub fn run() {
     let hardening = qn_ask::sidecar::harden_process();
     // A refusal is said out loud: the protections the notes describe hold
     // only when the system accepted them.
-    for warning in hardening_warnings(&hardening) {
+    for warning in hardening_warnings(hardening) {
         eprintln!("Quark Notes: {warning}");
     }
     tauri::Builder::default()
@@ -987,7 +994,7 @@ mod hardening_tests {
             no_core_files: true,
             crash_collector: false,
         };
-        assert!(hardening_warnings(&all).is_empty());
+        assert!(hardening_warnings(all).is_empty());
         let refused = Hardening {
             memory_closed: false,
             no_core_files: false,
@@ -995,6 +1002,6 @@ mod hardening_tests {
         };
         let expected = usize::from(cfg!(any(target_os = "linux", target_os = "android")))
             + usize::from(cfg!(unix));
-        assert_eq!(hardening_warnings(&refused).len(), expected);
+        assert_eq!(hardening_warnings(refused).len(), expected);
     }
 }

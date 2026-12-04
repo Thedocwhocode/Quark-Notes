@@ -106,7 +106,7 @@ mod tests {
             old: h.new,
             new: h.old,
             old_sig: h.new_sig.clone(),
-            new_sig: h.old_sig.clone(),
+            new_sig: h.old_sig,
         };
         assert!(reversed.verify().is_err());
     }

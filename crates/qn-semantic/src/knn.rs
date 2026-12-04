@@ -15,7 +15,9 @@ pub fn dot(a: &[f32], b: &[f32]) -> f32 {
 pub fn normalize(v: &mut [f32]) {
     let n = dot(v, v).sqrt();
     if n > 0.0 {
-        v.iter_mut().for_each(|x| *x /= n);
+        for x in v.iter_mut() {
+            *x /= n;
+        }
     }
 }
 

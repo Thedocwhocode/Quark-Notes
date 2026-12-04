@@ -9,6 +9,7 @@
 //! with the reason, and a second refusal is reported instead of guessed
 //! at. Whatever lands, lands in one step, so one Ctrl+Z takes it away.
 
+use std::fmt::Write as _;
 use std::ops::ControlFlow;
 
 use crate::{Llm, Result};
@@ -85,11 +86,11 @@ pub fn prompt(shapes: &[Listed], request: &str) -> String {
         if label.is_empty() {
             label = "(no words)".into();
         }
-        out.push_str(&format!("{}. {kind}: {label}\n", i + 1));
+        let _ = writeln!(out, "{}. {kind}: {label}", i + 1);
     }
     let request = request.split_whitespace().collect::<Vec<_>>().join(" ");
     let request: String = request.chars().take(REQUEST_CHARS).collect();
-    out.push_str(&format!("\nRequest: {request}"));
+    let _ = write!(out, "\nRequest: {request}");
     out
 }
 
@@ -391,7 +392,7 @@ mod tests {
                 },
                 Listed {
                     kind: "weird".into(),
-                    label: long.clone(),
+                    label: long,
                 },
                 Listed {
                     kind: "text".into(),

@@ -76,9 +76,11 @@ export function Popover({ anchor, open, onClose, children, width = 360, maxHeigh
   // own (picking an item puts it in the editor), it stays there.
   useEffect(() => {
     if (!shown) return;
+    // The panel as it was while shown: by cleanup time the ref may already be empty.
+    const el = panel.current;
     return () => {
       const now = document.activeElement;
-      const lost = !now || now === document.body || !now.isConnected || panel.current?.contains(now);
+      const lost = !now || now === document.body || !now.isConnected || el?.contains(now);
       if (lost && anchor?.isConnected) anchor.focus();
     };
   }, [shown, anchor]);

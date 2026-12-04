@@ -89,6 +89,7 @@ export function TextField({
     }
     (ref as { current: HTMLElement | null }).current = own.current;
     return () => {
+      // oxlint-disable-next-line react-hooks/exhaustive-deps -- clears the caller's ref, which is what it should point to on cleanup
       (ref as { current: HTMLElement | null }).current = null;
     };
   }, [ref]);

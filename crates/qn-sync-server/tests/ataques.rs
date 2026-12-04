@@ -111,7 +111,7 @@ impl Client {
             match frame.ok()? {
                 Message::Binary(b) => return Some(decode(&b).unwrap()),
                 Message::Close(_) => return None,
-                _ => continue,
+                _ => {} // Not it yet: wait for the next one.
             }
         }
     }
@@ -127,7 +127,7 @@ impl Client {
         loop {
             match self.recv().await {
                 None => return true,
-                Some(ServerMsg::Error { .. }) => continue,
+                Some(ServerMsg::Error { .. }) => {} // Not it yet: wait for the next one.
                 Some(other) => panic!("expected a close, got {other:?}"),
             }
         }

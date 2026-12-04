@@ -29,6 +29,12 @@ fn primeira_abertura_filho() {
     }
     let dir = tempfile::tempdir().unwrap();
     let start = Arc::new(Barrier::new(THREADS));
+    // Every thread must be started before any is joined: they all wait at the
+    // barrier, so joining while the iterator still spawns would wait forever.
+    #[allow(
+        clippy::needless_collect,
+        reason = "the collect starts every thread before the first join"
+    )]
     let handles: Vec<_> = (0..THREADS)
         .map(|i| {
             let start = Arc::clone(&start);
