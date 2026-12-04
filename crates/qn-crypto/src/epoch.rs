@@ -148,8 +148,10 @@ impl KeyEpoch {
     }
 
     /// The exact bytes the owner signs: note, owner, previous key, version,
-    /// every envelope and, for signed-edit epochs, the passes, so no field
-    /// can change without breaking the signature.
+    /// each envelope's recipient and signature (not the whole envelope) and,
+    /// for signed-edit epochs, the passes. The rest of an envelope, its
+    /// sealed key included, is covered by the envelope's own signature,
+    /// which is checked when it is opened in [`KeyEpoch::key_for`].
     fn signed_bytes(&self) -> Vec<u8> {
         let mut fields: Vec<&[u8]> = vec![
             self.note_id.as_bytes(),
@@ -172,7 +174,10 @@ impl KeyEpoch {
         aad("key-epoch", &fields)
     }
 
-    /// Checks the epoch was signed by `owner` and every envelope in it too.
+    /// Checks the epoch was signed by `owner` and that every envelope in it
+    /// names this note, version, owner and the epoch context. Each
+    /// envelope's own signature is checked when it is opened, in
+    /// [`KeyEpoch::key_for`].
     pub fn verify(&self, owner: &PublicIdentity) -> Result<(), CryptoError> {
         if &self.owner != owner {
             return Err(CryptoError::Signature);

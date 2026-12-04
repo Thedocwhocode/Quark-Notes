@@ -237,7 +237,9 @@ impl VaultHeader {
         aad("vault/link", &[&[self.version], &self.vault_id])
     }
 
-    /// HMAC over every header field, keyed from the Master Key.
+    /// HMAC over every header field but `mac` itself, keyed from the Master
+    /// Key. `link_wrap` is left out entirely when it is empty, so headers
+    /// made before that field existed keep their MAC.
     fn compute_mac(&self, mk: &MasterKey) -> Vec<u8> {
         let key = mk.derive("vault/header-mac");
         let mut m =

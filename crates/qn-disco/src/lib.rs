@@ -683,13 +683,17 @@ mod at {
             .open(dir.join(name))
     }
 
-    /// Opens an existing regular file for reading, refusing a link.
+    /// Opens an existing regular file for reading. The name is checked
+    /// with `regular` first, so a link found then is refused, but the check
+    /// and the open are two steps: a name swapped for a link in between is
+    /// followed.
     pub fn open_read(dir: &Handle, name: &str) -> io::Result<File> {
         regular(dir.join(name))?;
         File::open(dir.join(name))
     }
 
-    /// Opens an existing regular file for writing, refusing a link.
+    /// Opens an existing regular file for writing. As in `open_read`, the
+    /// link check comes before the open and is not atomic.
     pub fn open_write(dir: &Handle, name: &str) -> io::Result<File> {
         regular(dir.join(name))?;
         OpenOptions::new().write(true).open(dir.join(name))
