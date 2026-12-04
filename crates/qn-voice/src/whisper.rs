@@ -42,7 +42,7 @@ impl WhisperTranscriber {
 
 fn threads() -> i32 {
     std::thread::available_parallelism()
-        .map_or(4, |n| n.get())
+        .map_or(4, std::num::NonZero::get)
         .clamp(1, 8) as i32
 }
 

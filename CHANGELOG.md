@@ -9,6 +9,36 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.9.31] - 2026-12-04
+
+### Em linguagem simples
+
+#### Novidade
+
+- **O código passou a ser vigiado contra repetição, desperdício e falta de explicação.** Nada muda no app para quem usa. A cada mudança, a checagem automática agora também procura código repetido (o mesmo trecho em dois lugares), código redundante ou ineficiente (cópias desnecessárias, voltas que não fazem nada, partes que ninguém usa) e funções novas sem um comentário dizendo o que fazem. Código assim funciona hoje, mas com o tempo vira um "monstro" difícil de manter; pegar cedo sai mais barato.
+- **Como funciona a vigilância.** O que já existe ganhou uma linha de base: hoje há 5.696 linhas repetidas e 1.040 funções antigas sem comentário. Esses números só podem cair: uma mudança que aumente qualquer um deles reprova, e quem tira repetição ou comenta funções antigas trava o ganho. Código novo é mais exigente: copiar um trecho que já existe ou criar uma função sem comentário reprova na hora, mesmo que o total continue abaixo da linha de base.
+- **Uma primeira faxina.** Para as regras novas passarem, cerca de 330 pontos do código foram ajustados sem mudar o que o app faz: cópias de dados que não precisavam existir, desvios repetidos, textos montados de um jeito mais lento, 31 itens exportados que ninguém usava de fora e duas dependências que nada usava (uma em Rust e uma no app).
+
+#### Limites conhecidos
+
+- As 1.040 funções antigas sem comentário vão ganhar os comentários aos poucos, em mudanças próprias, parte por parte do código, para cada uma ser revisada com calma.
+- As 5.696 linhas repetidas de hoje (a maior parte em testes) também saem aos poucos. A regra garante que não aumentam.
+- A checagem de comentários olha funções. Uma regra difícil de entender no meio de uma função ainda depende de quem revisa.
+
+### Adicionado
+
+- `scripts/qualidade.py`, com testes em `scripts/qualidade_test.py`, e a linha de base em `scripts/qualidade-base.json`. `duplicacao` roda o jscpd 5.4.3 (Rust, TypeScript, TSX e JavaScript em `crates/`, `apps/desktop/src`, `apps/desktop/src-tauri/src`, `apps/desktop/src-tauri/tests` e `apps/desktop/scripts`, mínimos de 5 linhas e 50 símbolos) e reprova se as linhas duplicadas de uma linguagem passarem da base ou se um lado de um trecho repetido for todo feito de linhas que a mudança acrescentou. `comentarios` reprova se o total de funções sem comentário acima passar da base ou se uma função nova (ou cuja assinatura mudou) não tiver comentário; ficam de fora testes (`#[test]`, `#[tokio::test]`, `#[cfg(test)]`, `mod tests`, pastas `tests/` e arquivos `.test.ts(x)`), métodos de `impl Trait for Tipo` e, no TypeScript, o que fica dentro de outra função. Os dois aceitam `--atualizar` para regravar a base. "Mudança" é a diferença para `QN_BASE` (na CI, `HEAD^1` do commit de merge do PR, ou o commit antes do push em `main`) ou, localmente, para o ponto em que o ramo saiu de `origin/main`, com a árvore de trabalho e os arquivos novos fora do git.
+- `knip.jsonc` (knip 6.51.1): arquivos, exports e dependências do TypeScript que ninguém usa. Cada exceção diz por que o knip não vê o uso (fontes pelo `@import` do CSS, pacotes de ícones lidos pelo `scripts/folder-icons.mjs`, o jscpd chamado pelo script Python).
+- `apps/desktop/.oxlintrc.json` (oxlint 1.96.0): regras de código redundante e ineficiente no frontend (`no-useless-*`, `no-lonely-if`, `no-else-return`, `no-duplicate-imports`, `prefer-set-has`, `no-accumulating-spread`, `jsx-no-useless-fragment`, `jsx-no-constructed-context-values`, as regras dos hooks do React e outras). Roda no `pnpm lint` do app, depois do `i18n-check`.
+- `[workspace.lints.clippy]` no `Cargo.toml`: 27 lints de redundância e eficiência (`match_same_arms`, `branches_sharing_code`, `redundant_clone`, `implicit_clone`, `assigning_clones`, `or_fun_call`, `format_push_string`, `needless_collect`, `unnecessary_wraps`, `trivially_copy_pass_by_ref`, `large_types_passed_by_value` e outros), que o portão roda com `-D warnings`. Valem para todas as crates do workspace proprietário; o motor (`engine/`) tem portão próprio.
+- `scripts/check.sh` ganha a etapa "Qualidade" (knip, cargo-machete 0.10.1, os testes e os dois portões de `qualidade.py`), depois do frontend. Na CI, o job `gate` passa a clonar o histórico inteiro (`fetch-depth: 0`), define `QN_BASE` e instala o cargo-machete na versão fixa.
+
+### Mudado
+
+- Correções do que as regras novas acharam, sem mudar comportamento: `clone_from`/`clone_into` no lugar de atribuir um clone, `unwrap_or_else`/`or_else` no lugar de calcular o valor padrão sempre, `write!`/`writeln!` no lugar de `push_str(&format!(..))`, braços de `match` iguais juntados, clones redundantes tirados, funções que não usavam `self` viraram associadas (`Scan::shape`, `Scan::link` em `qn-canvas/src/mermaid.rs`, `verify_model` em `src-tauri/src/ask.rs`), `hardening_warnings` recebe `Hardening` por valor. Onde a regra não cabe há `#[allow]` com o motivo (o `serialize_with` do serde em `qn-core/src/summary.rs`; o `serde_bytes` que `qn-sync-client` não declara; o `collect` de `qn-store/tests/primeira_abertura.rs`, que abre todas as threads antes do primeiro `join`: tirá-lo, como o `needless_collect` sugere, faz a primeira thread esperar para sempre na barreira, e a checagem local travou assim antes da correção).
+- Frontend: `else` depois de `return` tirado, imports de tipo juntados, `FILLED` em `StylePanel` virou `ReadonlySet`, o efeito do `Popover` guarda o elemento antes da limpeza, e os efeitos que de propósito não seguem todas as dependências dizem por quê ao lado da lista (`oxlint-disable-next-line react-hooks/exhaustive-deps -- motivo`).
+- Exports sem uso de fora viraram locais (31, de `MAX_REQUEST` a `STATIC_TOKENS`), e saíram o `fmt()` solto de `src/i18n/index.ts` (o `useT()` já entrega `fmt`), `MIN_PASSWORD` (a regra de tamanho vive no Rust, `MIN_PASSWORD_CHARS`), a dependência `serde` de `qn-semantic` e `@lezer/markdown` do app.
+
 ## [v0.9.30] - 2026-12-04
 
 ### Em linguagem simples

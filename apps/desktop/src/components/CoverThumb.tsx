@@ -18,7 +18,7 @@ const LINKING = ["src", "href", "xlink:href", "poster", "background", "action", 
 
 /** The cover's HTML, sanitized, with every address that leaves the page
  * taken out: a picture with one goes, a link keeps its text. */
-export function coverHtml(html: string): string {
+function coverHtml(html: string): string {
   const box = document.createElement("template");
   box.innerHTML = sanitize(html);
   for (const el of box.content.querySelectorAll("*")) {
@@ -48,7 +48,7 @@ export const FIT_MIN = 0.5;
  * it, the tallest first, so the authors and the date are not hidden by the
  * bottom of the page.
  */
-export function fitCover(page: HTMLElement): number {
+function fitCover(page: HTMLElement): number {
   for (const b of page.querySelectorAll<HTMLElement>("[data-qn-lines]")) delete b.dataset.qnLines;
   const heads = [...page.querySelectorAll<HTMLElement>("h1, h2, h3")];
   for (const h of heads) h.style.fontSize = "";

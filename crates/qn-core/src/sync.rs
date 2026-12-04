@@ -1999,7 +1999,7 @@ impl Workspace {
             if kind == ItemKind::KeyEpoch
                 && let Some(v) = qn_sync_proto::key_epoch_version(&data)
             {
-                s.epochs_in_flight.insert(id, (note_id.clone(), v));
+                s.epochs_in_flight.insert(id, (note_id, v));
             }
             out.push(ClientMsg::Push {
                 doc,
@@ -2173,7 +2173,6 @@ impl Workspace {
                 continue;
             }
             match (target, item.kind) {
-                (Target::Manifest, ItemKind::KeyEpoch) => {}
                 (Target::Manifest, ItemKind::Data | ItemKind::Base) => {
                     let Ok(plain) = self.mk.manifest_key().open(&item.data) else {
                         s.changes.errors.push(
@@ -2283,7 +2282,8 @@ impl Workspace {
                         );
                     }
                 }
-                (Target::Attachment(_), ItemKind::KeyEpoch | ItemKind::Base) => {}
+                (Target::Manifest, ItemKind::KeyEpoch)
+                | (Target::Attachment(_), ItemKind::KeyEpoch | ItemKind::Base) => {}
             }
             cursor = item.seq;
         }
@@ -2570,7 +2570,7 @@ impl Workspace {
         if epoch.note_id != note_id {
             return Err(CoreError::Invalid("it names another note".into()));
         }
-        let owner = owner.unwrap_or(self.account().0);
+        let owner = owner.unwrap_or_else(|| self.account().0);
         if account_of(&epoch.owner).0 != owner {
             return Err(CoreError::Invalid("it is not from the note's owner".into()));
         }
@@ -4229,7 +4229,7 @@ impl Workspace {
         self.store.set_shared_revoked(&note_id, false)?;
         self.store
             .remember_contact(&row.sender, &share_code(&p.envelope.sender), now_ms())?;
-        let envelope_id = ctx.envelope_id.clone();
+        let envelope_id = ctx.envelope_id;
         self.store.transaction(|st| {
             if !envelope_id.is_empty() {
                 st.mark_share_seen(envelope_id.as_bytes(), now_ms())?;
@@ -5973,7 +5973,7 @@ mod stale_tests {
                 key_version: 2,
             };
             let out = if stale_first {
-                let out = w.sync_handle(&mut s, stale.clone()).unwrap();
+                let out = w.sync_handle(&mut s, stale).unwrap();
                 // Ours is gone, key and all; the removal waits.
                 assert!(pushed_epoch(&out).is_none());
                 assert_eq!(w.newest_key_version(&note_id).unwrap(), 1);
@@ -8773,7 +8773,7 @@ mod stale_tests {
         bia.accept_share(1).unwrap();
         let mn = bia.manifest_note(&note.id).unwrap();
         assert_eq!(mn.signed_from, Some(1));
-        let text = mn.pass.clone().expect("the manifest carries the pass");
+        let text = mn.pass.expect("the manifest carries the pass");
         assert_eq!(Some(text.clone()), bia.editor_pass_text(&note.id).unwrap());
 
         // As another device of Bia's that has not got it yet.
@@ -8809,20 +8809,16 @@ mod stale_tests {
     }
 
     /// The server's refusal of a header older than the one it holds.
-    struct HeaderOlder;
-
-    impl HeaderOlder {
-        fn send(&self, w: &mut Workspace, s: &mut SyncSession) {
-            w.sync_handle(
-                s,
-                ServerMsg::Error {
-                    code: ErrorCode::Forbidden,
-                    message: HEADER_OLDER.into(),
-                    doc: None,
-                },
-            )
-            .unwrap();
-        }
+    fn refuse_older_header(w: &mut Workspace, s: &mut SyncSession) {
+        w.sync_handle(
+            s,
+            ServerMsg::Error {
+                code: ErrorCode::Forbidden,
+                message: HEADER_OLDER.into(),
+                doc: None,
+            },
+        )
+        .unwrap();
     }
 
     /// After the vault's keys changed, the next connection logs in as the
@@ -9071,7 +9067,6 @@ mod stale_tests {
             // generation before the answer to the older one comes. That
             // answer marks the older one only; the newer one, which may
             // be lost with the connection, goes again on the next one.
-            let refused = HeaderOlder;
             let second = "uma segunda senha nova para o teste";
             let third = "uma terceira senha nova para o teste";
             w.change_password(
@@ -9096,7 +9091,7 @@ mod stale_tests {
                 header(&w.sync_poll(&mut s).unwrap()),
                 "the newer one goes before the answer to the older"
             );
-            refused.send(&mut w, &mut s);
+            refuse_older_header(&mut w, &mut s);
             assert_eq!(
                 w.store.meta(HEADER_SUPERSEDED).unwrap().as_deref(),
                 Some(&older.to_be_bytes()[..]),
@@ -9114,7 +9109,7 @@ mod stale_tests {
                 "the newer one goes again on the next connection"
             );
             // Refused in turn: now it stops.
-            refused.send(&mut w, &mut s);
+            refuse_older_header(&mut w, &mut s);
             assert_eq!(
                 w.store.meta(HEADER_SUPERSEDED).unwrap().as_deref(),
                 Some(&newer.to_be_bytes()[..])

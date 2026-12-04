@@ -15,6 +15,7 @@
 //!   `- [ ] task`; a reply with none is asked again once, with the reason.
 //! - A reply that runs past [`REPLY_BYTES`] is cut at a line end.
 
+use std::fmt::Write as _;
 use std::ops::ControlFlow;
 
 use crate::diagram::note_text;
@@ -186,7 +187,7 @@ pub fn write(
     let mut first = format!("<note>\n{}\n</note>", fence_note(&note));
     if tool.needs_request() {
         let request = request.ok_or_else(|| AskError::Llm("a passage needs a request".into()))?;
-        first.push_str(&format!("\n\nRequest: {request}"));
+        let _ = write!(first, "\n\nRequest: {request}");
     }
     let (reply, full) = ask(llm, tool, &first, keep_going)?;
     let problem = match check(tool, &reply, full) {
@@ -291,7 +292,7 @@ pub fn check(tool: Tool, reply: &str, full: bool) -> std::result::Result<Option<
             Some(at) => text.truncate(at),
             None => return Err("it was too long".into()),
         }
-        text = text.trim_end().to_owned();
+        text.truncate(text.trim_end().len());
         text = unwrap_open(&text);
     }
     match tool {

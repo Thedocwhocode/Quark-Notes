@@ -206,7 +206,7 @@ function translateRich(locale: Locale, full: string, vars: Record<string, ReactN
   return createElement(Fragment, null, ...parts.map((p, i) => createElement(Fragment, { key: i }, p)));
 }
 
-export interface Formats {
+interface Formats {
   number: (n: number, options?: Intl.NumberFormatOptions) => string;
   date: (value: number | Date, options?: Intl.DateTimeFormatOptions) => string;
   list: (items: string[]) => string;
@@ -223,10 +223,6 @@ function formats(locale: Locale): Formats {
 /** Translates in the current language, outside React (errors, tests). */
 export function t(key: string, vars?: Vars): string {
   return translate(current, key, vars);
-}
-
-export function fmt(): Formats {
-  return formats(current);
 }
 
 export interface I18n {

@@ -189,11 +189,8 @@ fn entries(root: LoroValue) -> Vec<(String, Fields)> {
     if let LoroValue::Map(m) = root {
         for (k, v) in m.iter() {
             if let LoroValue::Map(fields) = v {
-                let f: Fields = fields
-                    .iter()
-                    .map(|(k, v)| (k.to_string(), v.clone()))
-                    .collect();
-                out.push((k.to_string(), f));
+                let f: Fields = fields.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+                out.push((k.clone(), f));
             }
         }
     }
@@ -925,7 +922,7 @@ mod tests {
         assert_eq!(get("b").as_deref(), Some("a"));
         assert_eq!(get("c"), None);
         assert_eq!(get("d").as_deref(), Some("c"));
-        let mut reversed = fs.clone();
+        let mut reversed = fs;
         reversed.reverse();
         assert_eq!(sane_parents(&reversed), p);
     }

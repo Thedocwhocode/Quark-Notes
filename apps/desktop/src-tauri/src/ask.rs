@@ -515,7 +515,9 @@ fn remove_if_there(path: &std::path::Path) -> std::io::Result<()> {
 
 impl Backend {
     fn ask_state(&self) -> std::sync::MutexGuard<'_, AskState> {
-        self.ask.lock().unwrap_or_else(|p| p.into_inner())
+        self.ask
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     pub fn set_ask_notifier(&self, f: impl Fn(AskEvent) + Send + Sync + 'static) {
@@ -1019,7 +1021,7 @@ impl Backend {
             return Err(Msg::new("vault_was_locked"));
         }
         // The file first: a damaged model is what the person can fix.
-        self.verify_model(m, &dir)?;
+        Self::verify_model(m, &dir)?;
         let exe = llama_server_path().ok_or_else(|| Msg::new("llama_server_missing"))?;
         if !hardware::cpu_supported() {
             return Err(Msg::new("cpu_unsupported"));
@@ -1051,7 +1053,7 @@ impl Backend {
     /// start. No shortcut by size or file times: a copy altered within
     /// the file system's timestamp tick would slip past one. The read
     /// also warms the page cache the server then loads the model from.
-    fn verify_model(&self, m: &'static LlmModel, dir: &std::path::Path) -> CmdResult<()> {
+    fn verify_model(m: &'static LlmModel, dir: &std::path::Path) -> CmdResult<()> {
         m.file.verify(dir).map_err(ask_error)
     }
 
@@ -1241,7 +1243,7 @@ fn keep_exchange(
             seq: s.seq,
         })
         .collect();
-    reply.cited = answer.cited.clone();
+    reply.cited.clone_from(&answer.cited);
     reply.not_found = answer.not_found;
     reply.remembered = remembered.map(|f| f.text.clone());
     // Both or neither: a question is never kept without its answer. A new
@@ -1356,7 +1358,7 @@ impl Backend {
     }
 
     pub fn memory_list(&self) -> CmdResult<Vec<Fact>> {
-        self.with(|ws| ws.facts())
+        self.with(qn_core::Workspace::facts)
     }
 
     pub fn memory_add(&self, text: &str) -> CmdResult<Fact> {
@@ -1826,7 +1828,7 @@ impl ReferenceView {
             title: r.title.trim().to_owned(),
             title_from_file: r.extra.get(qn_core::TITLE_FROM_FILE)
                 == Some(&serde_json::Value::Bool(true)),
-            authors: r.authors.iter().map(|n| n.display()).collect(),
+            authors: r.authors.iter().map(qn_cite::Name::display).collect(),
             journal: r.container.trim().to_owned(),
             year: r.issued.map(|d| d.year),
             doi: r.doi.clone(),
@@ -2423,7 +2425,7 @@ impl Backend {
                 let mut out = self.fill(
                     id,
                     &found.reference,
-                    found.study.map(|s| s.code()),
+                    found.study.map(qn_ask::metadata::Study::code),
                     found.dropped,
                 )?;
                 if out.reference.doi.trim().is_empty() || out.reference.doi_invalid {
@@ -2609,7 +2611,7 @@ impl Backend {
                     return Err(ask_error(AskError::Cancelled));
                 }
                 classified = study.map_err(ask_error)?;
-                qn_core::Outline::for_study(classified.map(|s| s.code()))
+                qn_core::Outline::for_study(classified.map(qn_ask::metadata::Study::code))
             }
         };
         let reading = summary::read(llm.as_ref(), &pages, outline, &keep_going);

@@ -392,7 +392,7 @@ impl Editor {
             .keys()
             .chain(new.keys())
             .filter(|id| old.get(*id) != new.get(*id))
-            .map(|id| id.to_string())
+            .map(std::string::ToString::to_string)
             .collect();
         if !changed.is_empty() {
             for stack in [&mut self.undo, &mut self.redo] {
@@ -793,7 +793,10 @@ impl Editor {
             self.touch_all(&originals);
             match h {
                 Handle::Rotate => {
-                    let center = self.selection_bounds().map(|b| b.center()).unwrap_or(p);
+                    let center = self
+                        .selection_bounds()
+                        .map(super::geom::Rect::center)
+                        .unwrap_or(p);
                     let center = if originals.len() == 1 {
                         originals[0].center()
                     } else {
@@ -1007,15 +1010,17 @@ impl Editor {
             } => {
                 let mut world = original.world_points();
                 if index < world.len() {
-                    let mut target = p;
-                    if m.shift && world.len() > 1 {
+                    // Shift snaps the point to an angle from its neighbour.
+                    let target = if m.shift && world.len() > 1 {
                         let anchor = if index == 0 {
                             world[1]
                         } else {
                             world[index - 1]
                         };
-                        target = snap_to_angle(anchor, p);
-                    }
+                        snap_to_angle(anchor, p)
+                    } else {
+                        p
+                    };
                     world[index] = target;
                     let mut e = (*original).clone();
                     e.set_world_points(&world);
@@ -1116,7 +1121,6 @@ impl Editor {
                 }
                 self.commit();
             }
-            Gesture::Freedraw { .. } => self.commit(),
             Gesture::Erase { hits } => {
                 for id in hits {
                     self.remove(&id);
@@ -1332,10 +1336,10 @@ impl Editor {
             {
                 if owner.group_ids.is_empty() {
                     owner.group_ids.push(self.new_id());
-                    e.group_ids = owner.group_ids.clone();
+                    e.group_ids.clone_from(&owner.group_ids);
                     self.put(owner);
                 } else {
-                    e.group_ids = owner.group_ids.clone();
+                    e.group_ids.clone_from(&owner.group_ids);
                 }
             }
             self.put(e);
@@ -1569,7 +1573,7 @@ impl Editor {
             added.push(e.id.clone());
             self.put(e);
         }
-        self.selection = added.clone();
+        self.selection.clone_from(&added);
         self.tool = Tool::Select;
         self.commit();
         let fits = |ed: &Self| {
@@ -1852,9 +1856,9 @@ impl Editor {
             return;
         }
         let sel: HashSet<String> = self.selection.iter().cloned().collect();
-        let mut order: Vec<Element> = self.els.clone();
+        let order: Vec<Element> = self.els.clone();
         let (mut moving, rest): (Vec<Element>, Vec<Element>) =
-            order.drain(..).partition(|e| sel.contains(&e.id));
+            order.into_iter().partition(|e| sel.contains(&e.id));
         let mut rest = rest;
         let insert_at = if to_end {
             if forward { rest.len() } else { 0 }
@@ -2465,7 +2469,7 @@ mod tests {
         let b = rect(&mut ed, (100.0, 0.0), (150.0, 50.0));
         let c = rect(&mut ed, (300.0, 0.0), (350.0, 50.0));
         drag(&mut ed, (-10.0, -10.0), (200.0, 80.0), NO);
-        assert_eq!(ed.selection, vec![a.clone(), b.clone()]);
+        assert_eq!(ed.selection, vec![a, b.clone()]);
         ed.group();
         ed.clear_selection();
         drag(&mut ed, (0.0, 25.0), (0.0, 125.0), NO);
@@ -2925,7 +2929,7 @@ mod tests {
         ed.clear_selection();
         let loose = rect(&mut ed, (900.0, 900.0), (950.0, 950.0));
         let locked = rect(&mut ed, (1000.0, 900.0), (1050.0, 950.0));
-        ed.selection = vec![locked.clone()];
+        ed.selection = vec![locked];
         ed.toggle_lock();
         ed.clear_selection();
         let list = ed.shapes();
@@ -2938,7 +2942,7 @@ mod tests {
         assert_eq!(list[2].id, loose);
         assert_eq!(list[2].label, "");
         // With a pick, only what is picked.
-        ed.selection = vec![loose.clone()];
+        ed.selection = vec![loose];
         assert_eq!(ed.shapes().len(), 1);
     }
 

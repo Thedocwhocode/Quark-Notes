@@ -1,0 +1,194 @@
+#!/usr/bin/env python3
+"""Testes do portão de qualidade de scripts/qualidade.py.
+
+    python3 -m unittest scripts/qualidade_test.py
+"""
+
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import qualidade as Q  # noqa: E402
+
+DIFF = """\
+diff --git a/crates/x/src/a.rs b/crates/x/src/a.rs
+--- a/crates/x/src/a.rs
++++ b/crates/x/src/a.rs
+@@ -3,0 +4,2 @@ fn old() {
++fn new_one() {}
++fn new_two() {}
+@@ -10 +12 @@
++    changed();
+diff --git a/gone.rs b/gone.rs
+--- a/gone.rs
++++ /dev/null
+@@ -1,3 +0,0 @@
+-fn gone() {}
+diff --git a/novo.ts b/novo.ts
+--- /dev/null
++++ b/novo.ts
+@@ -0,0 +1,3 @@
++a
++b
++c
+"""
+
+
+class Diff(unittest.TestCase):
+    def test_added_lines_per_file(self):
+        added = Q.parse_added(DIFF)
+        self.assertEqual(added["crates/x/src/a.rs"], {4, 5, 12})
+        self.assertEqual(added["novo.ts"], {1, 2, 3})
+
+    def test_a_deleted_file_adds_nothing(self):
+        self.assertNotIn("gone.rs", Q.parse_added(DIFF))
+
+    def test_a_pure_deletion_hunk_adds_nothing(self):
+        diff = "+++ b/a.rs\n@@ -5,2 +4,0 @@\n-x\n-y\n"
+        self.assertEqual(Q.parse_added(diff).get("a.rs", set()), set())
+
+
+def report(dups, formats):
+    return {"statistics": {"formats": {f: {"duplicatedLines": n} for f, n in formats.items()}}, "duplicates": dups}
+
+
+def dup(a, b, lines=6, fmt="rust"):
+    side = lambda s: {"name": s[0], "start": s[1], "end": s[2]}  # noqa: E731
+    return {"format": fmt, "lines": lines, "firstFile": side(a), "secondFile": side(b)}
+
+
+class Duplicacao(unittest.TestCase):
+    def test_report_paths_become_relative_to_the_repo(self):
+        absolute = str(Q.ROOT / "crates" / "x" / "src" / "a.rs")
+        _, clones = Q.read_report(report([dup((absolute, 1, 6), ("crates/y.rs", 10, 15))], {"rust": 12}))
+        self.assertEqual(clones[0].a, Q.Side("crates/x/src/a.rs", 1, 6))
+        self.assertEqual(clones[0].b, Q.Side("crates/y.rs", 10, 15))
+
+    def test_the_ratchet_fails_only_when_a_language_grows(self):
+        self.assertEqual(Q.over_baseline({"rust": 100, "tsx": 10}, {"rust": 100, "tsx": 12}), [])
+        self.assertEqual(len(Q.over_baseline({"rust": 101}, {"rust": 100})), 1)
+        # Uma linguagem que a base ainda não tem começa em zero.
+        self.assertEqual(len(Q.over_baseline({"javascript": 6}, {"rust": 100})), 1)
+
+    def test_a_clone_with_one_side_all_new_is_new_code(self):
+        _, clones = Q.read_report(report([dup(("a.rs", 10, 15), ("b.rs", 1, 6))], {}))
+        self.assertEqual(Q.new_clones(clones, {"b.rs": set(range(1, 7))}), clones)
+
+    def test_a_clone_touched_only_in_part_is_left_to_the_ratchet(self):
+        _, clones = Q.read_report(report([dup(("a.rs", 10, 15), ("b.rs", 1, 6))], {}))
+        self.assertEqual(Q.new_clones(clones, {"b.rs": {1, 2, 3}, "a.rs": {15}}), [])
+        self.assertEqual(Q.new_clones(clones, {}), [])
+
+
+RUST = """\
+/// Documentada.
+pub fn documented() {}
+
+pub(crate) async fn bare() {}
+
+// Comentário comum também vale.
+#[inline]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "a assinatura vem de fora"
+)]
+fn with_attributes() {}
+
+impl Display for Thing {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        Ok(())
+    }
+}
+
+impl<T> From<T> for Wrapper<T>
+where
+    T: Clone,
+{
+    fn from(t: T) -> Self {
+        Self(t)
+    }
+}
+
+impl Thing {
+    fn inherent(&self) {}
+}
+
+#[cfg(not(test))]
+fn not_a_test() {}
+
+#[cfg(test)]
+mod tests {
+    fn helper() {}
+
+    #[test]
+    fn it_works() {}
+}
+
+#[tokio::test]
+async fn a_tokio_test() {}
+"""
+
+
+class ComentariosRust(unittest.TestCase):
+    def missing(self, text=RUST):
+        lines = set(range(1, len(text.splitlines()) + 1))
+        return [name for _, name in Q.missing_comments("crates/x/src/lib.rs", text, lines)]
+
+    def test_functions_without_a_comment_are_listed(self):
+        self.assertEqual(self.missing(), ["bare", "inherent", "not_a_test"])
+
+    def test_trait_impls_and_tests_need_none(self):
+        missing = self.missing()
+        for name in ("fmt", "from", "helper", "it_works", "a_tokio_test"):
+            self.assertNotIn(name, missing)
+
+    def test_only_added_lines_count(self):
+        text = "fn old() {}\nfn new() {}\n"
+        self.assertEqual(Q.missing_comments("crates/x/src/lib.rs", text, {2}), [(2, "new")])
+
+    def test_a_blank_line_breaks_the_comment(self):
+        text = "// solto\n\nfn far() {}\n"
+        self.assertEqual(self.missing(text), ["far"])
+
+    def test_test_files_are_skipped(self):
+        self.assertEqual(Q.missing_comments("crates/x/tests/e2e.rs", "fn bare() {}\n", {1}), [])
+
+
+TS = """\
+/** Documentado. */
+export function Documented() {}
+
+export function Bare() {
+  const inner = () => 1;
+  function nested() {}
+}
+
+// Uma seta comentada.
+export const arrow = (a: number) => a + 1;
+
+const typed: Handler = async (e) => {};
+const multiline = (
+  a: number,
+) => a;
+const props = ({
+  a,
+}: Props) => a;
+export const LIMIT = 12;
+const sum = (A + B) * 2;
+"""
+
+
+class ComentariosTs(unittest.TestCase):
+    def test_top_level_functions_without_a_comment_are_listed(self):
+        lines = set(range(1, len(TS.splitlines()) + 1))
+        missing = [name for _, name in Q.missing_comments("apps/desktop/src/x.tsx", TS, lines)]
+        self.assertEqual(missing, ["Bare", "typed", "multiline", "props"])
+
+    def test_test_files_are_skipped(self):
+        self.assertEqual(Q.missing_comments("apps/desktop/src/x.test.ts", "export function a() {}\n", {1}), [])
+        self.assertEqual(Q.missing_comments("apps/desktop/src/test/setup.ts", "export function a() {}\n", {1}), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

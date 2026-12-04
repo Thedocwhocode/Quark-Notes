@@ -51,7 +51,7 @@ function matcherPlugin(m: MatchDecorator) {
 }
 
 /** Lines that hold a cursor or touch a selection keep their raw marks. */
-export function activeLines(state: EditorState): Set<number> {
+function activeLines(state: EditorState): Set<number> {
   const lines = new Set<number>();
   for (const r of state.selection.ranges) {
     const a = state.doc.lineAt(r.from).number;

@@ -301,7 +301,10 @@ impl MemRepo {
     /// the test that searches the server for anything in clear.
     pub fn stored_bytes(&self) -> Vec<Vec<u8>> {
         // A poisoned lock still holds the data, and an audit must see it.
-        let m = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let m = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut out: Vec<Vec<u8>> = Vec::new();
         for (id, key) in &m.accounts {
             out.push(id.0.to_vec());
@@ -337,7 +340,10 @@ impl MemRepo {
     /// Every update in every document's log, as `(document, blob)`, for
     /// tests that look at how what reached the server was sealed.
     pub fn logged_updates(&self) -> Vec<(DocId, Vec<u8>)> {
-        let m = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let m = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         m.docs
             .iter()
             .flat_map(|(id, d)| d.updates.values().map(|u| (*id, u.2.clone())))
@@ -347,7 +353,10 @@ impl MemRepo {
     /// The role `account` holds on every document it is a member of, for
     /// tests that check what the server enforces, not what a vault shows.
     pub fn roles_of(&self, account: AccountId) -> Vec<(DocId, Role)> {
-        let m = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let m = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         m.docs
             .iter()
             .filter_map(|(id, d)| d.members.get(&account).map(|(r, _)| (*id, *r)))

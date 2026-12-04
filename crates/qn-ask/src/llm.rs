@@ -82,7 +82,10 @@ impl Llm for ScriptedLlm {
         sink: &mut dyn FnMut(&str) -> ControlFlow<()>,
         keep_going: &dyn Fn() -> bool,
     ) -> Result<()> {
-        *self.seen.lock().unwrap_or_else(|p| p.into_inner()) =
+        *self
+            .seen
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) =
             Some((system.to_owned(), user.to_owned()));
         if !keep_going() {
             return Err(crate::AskError::Cancelled);
@@ -132,7 +135,12 @@ pub struct ScriptedReplies {
 impl ScriptedReplies {
     pub fn new(replies: &[&str]) -> Self {
         Self {
-            left: std::sync::Mutex::new(replies.iter().map(|r| r.to_string()).collect()),
+            left: std::sync::Mutex::new(
+                replies
+                    .iter()
+                    .map(std::string::ToString::to_string)
+                    .collect(),
+            ),
             ..Default::default()
         }
     }
@@ -148,14 +156,17 @@ impl Llm for ScriptedReplies {
     ) -> Result<()> {
         self.asked
             .lock()
-            .unwrap_or_else(|p| p.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .push((system.to_owned(), user.to_owned()));
         let reply = {
-            let mut last = self.last.lock().unwrap_or_else(|p| p.into_inner());
+            let mut last = self
+                .last
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if let Some(next) = self
                 .left
                 .lock()
-                .unwrap_or_else(|p| p.into_inner())
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .pop_front()
             {
                 *last = next;
@@ -225,7 +236,11 @@ mod rig {
     /// now, not at the next question. Like hanging up the phone instead of
     /// just putting it down on the table.
     async fn hang_up(conns: &Conns) {
-        let open = std::mem::take(&mut *conns.lock().unwrap_or_else(|p| p.into_inner()));
+        let open = std::mem::take(
+            &mut *conns
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        );
         for task in open {
             task.abort();
             let _ = task.await;
@@ -250,7 +265,7 @@ mod rig {
             };
             let mut cfg = OpenAIConfig::with_key(&LLAMACPP, token.to_owned());
             // Only the path counts; the host is never looked up.
-            cfg.base_url = "http://localhost/v1".to_owned();
+            "http://localhost/v1".clone_into(&mut cfg.base_url);
             let model = cfg.connect(http).chat(LLAMA_CPP);
             let rt = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
@@ -300,7 +315,10 @@ mod rig {
             if !keep_going() {
                 return Err(AskError::Cancelled);
             }
-            let _one = self.calls.lock().unwrap_or_else(|p| p.into_inner());
+            let _one = self
+                .calls
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             self.rt.block_on(async {
                 let answer = self.talk(req, sink, keep_going).await;
                 hang_up(&self.conns).await;
@@ -420,7 +438,10 @@ mod rig {
                     let _ = conn.await;
                 });
                 {
-                    let mut open = self.conns.lock().unwrap_or_else(|p| p.into_inner());
+                    let mut open = self
+                        .conns
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
                     open.retain(|t| !t.is_finished());
                     open.push(task);
                 }
@@ -446,7 +467,7 @@ mod rig {
             Limited::new(body, MAX_BODY)
                 .collect()
                 .await
-                .map(|c| c.to_bytes())
+                .map(http_body_util::Collected::to_bytes)
                 .map_err(Error::transient)
         }
 

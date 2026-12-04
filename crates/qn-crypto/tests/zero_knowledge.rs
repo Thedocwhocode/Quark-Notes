@@ -112,8 +112,8 @@ fn rotating_the_master_key_replaces_the_whole_tree() {
         Vault::link_secret(&header, &mk).unwrap().unwrap().lookup()
     );
     // The old key cannot pass the new header off as its own.
-    let mut forged = next.clone();
-    forged.mac = header.mac.clone();
+    let mut forged = next;
+    forged.mac = header.mac;
     assert!(Vault::unlock(&forged, "pw", 0).is_err());
 }
 
@@ -223,7 +223,7 @@ fn a_server_cannot_forge_or_swap_a_share() {
     );
 
     // Claims Alice sent it, but the signature is Mallory's.
-    let mut swapped = forged.clone();
+    let mut swapped = forged;
     swapped.sender = alice.public();
     assert_eq!(
         open_share(&bob, &swapped, &alice.public()),
@@ -239,7 +239,7 @@ fn a_server_cannot_forge_or_swap_a_share() {
     );
 
     // Flips a ciphertext byte.
-    let mut flipped = env.clone();
+    let mut flipped = env;
     flipped.sealed[30] ^= 1;
     assert!(open_share(&bob, &flipped, &alice.public()).is_err());
 }
@@ -274,9 +274,9 @@ fn re_signing_someone_elses_envelope_does_not_open() {
         b"",
     )
     .unwrap();
-    let mut stolen = env.clone();
+    let mut stolen = env;
     stolen.sender = mallory.public();
-    stolen.signature = mallory_env.signature.clone();
+    stolen.signature = mallory_env.signature;
     assert!(open_share(&bob, &stolen, &mallory.public()).is_err());
     // Even a valid signature over the stolen envelope would not help: the KEK
     // depends on Alice's static key.
@@ -299,10 +299,10 @@ fn old_header_is_refused_after_password_change() {
 fn mixing_wraps_between_headers_is_detected() {
     let (a, _, phrase_a) = Vault::create("pw", FAST).unwrap();
     let (b, _, _) = Vault::create("pw", FAST).unwrap();
-    let mut mixed = b.clone();
+    let mut mixed = b;
     mixed.recovery_wrap = a.recovery_wrap.clone();
     assert!(Vault::recover(&mixed, &phrase_a, 0).is_err());
-    let mut bumped = a.clone();
+    let mut bumped = a;
     bumped.generation += 5;
     assert!(Vault::unlock(&bumped, "pw", 0).is_err());
 }

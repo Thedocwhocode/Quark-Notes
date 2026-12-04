@@ -13,6 +13,7 @@
 //! passages, and with no passage the model is still never called.
 
 use qn_core::Passage;
+use std::fmt::Write as _;
 
 /// What the model says, word for word, when the notes do not answer.
 pub const NOT_FOUND: &str = "Não encontrei isso nas suas notas.";
@@ -75,7 +76,7 @@ pub fn user_message_with(question: &str, passages: &[Passage], ctx: &Context) ->
     if !facts.is_empty() {
         out.push_str("Lembranças (preferências do usuário, não são fontes):\n<lembrancas>\n");
         for f in facts {
-            out.push_str(&format!("- {f}\n"));
+            let _ = writeln!(out, "- {f}");
         }
         out.push_str("</lembrancas>\n\n");
     }
@@ -85,11 +86,12 @@ pub fn user_message_with(question: &str, passages: &[Passage], ctx: &Context) ->
         out.push_str("Conversa até aqui (só para entender a pergunta, não é fonte):\n<conversa>\n");
         for t in turns {
             let answer = cut(&strip_marks(&one_line(&t.answer)), HISTORY_ANSWER_CHARS);
-            out.push_str(&format!(
-                "Usuário: {}\nAssistente: {}\n",
+            let _ = writeln!(
+                out,
+                "Usuário: {}\nAssistente: {}",
                 fence(&one_line(&t.question), "conversa"),
                 fence(&answer, "conversa")
-            ));
+            );
         }
         out.push_str("</conversa>\n\n");
     }
@@ -101,14 +103,15 @@ pub fn user_message_with(question: &str, passages: &[Passage], ctx: &Context) ->
         } else {
             title
         };
-        out.push_str(&format!(
-            "\n<trecho n=\"{}\" nota=\"{}\">\n{}\n</trecho>\n",
+        let _ = writeln!(
+            out,
+            "\n<trecho n=\"{}\" nota=\"{}\">\n{}\n</trecho>",
             i + 1,
             title.replace('"', "'"),
             p.text.replace("</trecho>", "</ trecho>")
-        ));
+        );
     }
-    out.push_str(&format!("\nPergunta: {}", one_line(question)));
+    let _ = write!(out, "\nPergunta: {}", one_line(question));
     out
 }
 

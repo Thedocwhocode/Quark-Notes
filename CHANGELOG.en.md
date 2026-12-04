@@ -11,6 +11,13 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.9.31: the code is now watched for repetition, waste and missing explanations
+
+- **The code is now watched for repetition, waste and missing explanations.** Nothing changes in the app for you. On every change, the automatic check now also looks for repeated code (the same piece in two places), redundant or wasteful code (needless copies, detours that do nothing, parts nobody uses) and new functions without a comment saying what they do. Code like that works today, but over time it becomes a "monster" that is hard to maintain; catching it early is cheaper.
+- **How the watch works.** What already exists got a baseline: today there are 5,696 repeated lines and 1,040 older functions without a comment. These numbers can only go down: a change that raises either one fails, and whoever removes repetition or comments older functions locks in the gain. New code is held to more: copying a piece that already exists, or adding a function without a comment, fails right away, even if the total stays under the baseline.
+- **A first cleanup.** For the new rules to pass, about 330 spots in the code were adjusted without changing what the app does: copies of data that did not need to exist, repeated branches, text built in a slower way, 31 exported items nobody used from outside, and two dependencies nothing used (one in Rust, one in the app).
+- **Known limits.** The 1,040 older functions without a comment will get them little by little, in changes of their own, one part of the code at a time, so each can be reviewed calmly. Today's repeated lines (mostly in tests) will also go gradually; the rule makes sure they do not grow. The comment check looks at functions; a hard-to-follow rule in the middle of a function still depends on the reviewer.
+
 ### v0.9.30: you can now change the master key in the app, and your other devices come along
 
 - **You can now change the master key in the app.** A new button in the sidebar, "Change the master key", walks you through three steps: confirm your password, write down the 24 new words and type them back. Nothing changes until the last step; cancelling before that keeps the old words working. It is for when the old words may have leaked: the new keys do not come from them, and the app asks the sync server to close the old account once this device reaches it. Until the server confirms, the old account is still there; if the connection drops first, the app asks again on the next one. A device that has not joined the new keys yet, and a copy of the vault made before the change, still open with the old words, and whatever someone already saw or copied before the change is not protected again.

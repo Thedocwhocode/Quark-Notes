@@ -51,7 +51,10 @@ impl Backend {
         if !LOCALES.contains(&locale) {
             return Err(Msg::new("invalid_input").with("detail", locale));
         }
-        let mut last = self.locale_seq.lock().unwrap_or_else(|p| p.into_inner());
+        let mut last = self
+            .locale_seq
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if (epoch, seq) <= *last {
             return Ok(());
         }

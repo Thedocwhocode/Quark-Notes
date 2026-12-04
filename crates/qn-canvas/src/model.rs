@@ -343,9 +343,9 @@ impl Element {
     }
 
     pub fn apply_style(&mut self, s: &Style) {
-        self.stroke_color = s.stroke_color.clone();
+        self.stroke_color.clone_from(&s.stroke_color);
         if self.kind.has_fill() {
-            self.background_color = s.background_color.clone();
+            self.background_color.clone_from(&s.background_color);
             self.fill_style = s.fill_style;
         }
         self.stroke_width = s.stroke_width;

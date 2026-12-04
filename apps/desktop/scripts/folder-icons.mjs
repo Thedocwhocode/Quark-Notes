@@ -26,7 +26,7 @@ const STROKE = {
 };
 
 /** The sets, with the attributes every icon of the set draws with. */
-export const SETS = {
+const SETS = {
   tabler: { viewBox: "0 0 24 24", root: STROKE },
   phosphor: { viewBox: "0 0 256 256", root: { fill: "currentColor" } },
   lucide: { viewBox: "0 0 24 24", root: STROKE },
@@ -41,7 +41,7 @@ const PACKAGES = { tabler: "@tabler/icons", phosphor: "@phosphor-icons/core", lu
  * inside the app, so their notice travels with them (as data, which no
  * minifier drops).
  */
-export function license(set) {
+function license(set) {
   const dir = pkgDir(PACKAGES[set]);
   const pkg = JSON.parse(readFileSync(path.join(dir, "package.json"), "utf8"));
   return { spdx: pkg.license, version: pkg.version, text: readFileSync(path.join(dir, "LICENSE"), "utf8") };

@@ -8,7 +8,7 @@ import type { SyncInfo } from "../lib/types";
 import { t as translate, useT, type I18n, messageText } from "../i18n";
 
 /** The chip tone for each state color of `syncLabel`. */
-export const SYNC_TONE = { default: undefined, success: "success", warning: "warning", info: "primary" } as const;
+const SYNC_TONE = { default: undefined, success: "success", warning: "warning", info: "primary" } as const;
 
 /** Pass the `t` of `useT()` from a component, so the label follows a language change. */
 export function syncLabel(info: SyncInfo | null, t: I18n["t"] = translate): {

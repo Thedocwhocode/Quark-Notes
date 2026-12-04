@@ -54,7 +54,8 @@ export function turnsOf(messages: ChatMessage[]): Turn[] {
 // The code Rust sends when a question is stopped: nothing to show.
 const CANCELLED = "question_cancelled";
 
-export function gigabytes(bytes: number, locale: string = getLocale()): string {
+/** A model size in whole gigabytes, written the way the app's language writes numbers. */
+function gigabytes(bytes: number, locale: string = getLocale()): string {
   return `${Math.round(bytes / 1024 ** 3).toLocaleString(locale)} GB`;
 }
 
@@ -244,8 +245,9 @@ export function AskDialog({
       // The pieces of a question asked under an older number (the dialog
       // moved to another conversation, or closed and opened again) belong
       // to that one: they must not write over what is shown now.
-      else if (streaming.current !== loads.current) return;
-      else if (e.tipo === "fontes") {
+      else if (streaming.current !== loads.current) {
+        /* an older question's piece: dropped */
+      } else if (e.tipo === "fontes") {
         setLoadingModel(false);
         setSources(e.fontes);
       } else if (e.tipo === "texto") setText((prev) => prev + e.texto);

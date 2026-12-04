@@ -19,7 +19,7 @@ fn embedder() -> E5Embedder {
 }
 
 fn best(e: &E5Embedder, query: &str, notes: &[&str]) -> usize {
-    let notes: Vec<String> = notes.iter().map(|s| s.to_string()).collect();
+    let notes: Vec<String> = notes.iter().map(std::string::ToString::to_string).collect();
     let vecs = e.embed_passages(&notes).unwrap();
     let q = e.embed_query(query).unwrap();
     top_k(&q, vecs.iter().map(Vec::as_slice), 1)[0].0
@@ -63,13 +63,13 @@ fn the_score_window_keeps_synonyms_beside_exact_matches_and_drops_noise() {
         "Receita de bolo de cenoura com cobertura de chocolate",
     ]
     .iter()
-    .map(|s| s.to_string())
+    .map(std::string::ToString::to_string)
     .collect();
     let v = e.embed_passages(&notes).unwrap();
     let q = e.embed_query("hipertensão").unwrap();
     let s: Vec<f32> = v.iter().map(|p| dot(&q, p)).collect();
     eprintln!("scores: {s:?}");
-    let best = s.iter().cloned().fold(f32::MIN, f32::max);
+    let best = s.iter().copied().fold(f32::MIN, f32::max);
     let w = e.score_window();
     assert!(
         s[1] >= best - w,

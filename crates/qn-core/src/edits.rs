@@ -145,7 +145,7 @@ impl Workspace {
         let owner = self
             .store
             .note_owner(note_id)?
-            .unwrap_or(account_of(&self.identity.public()).0);
+            .unwrap_or_else(|| account_of(&self.identity.public()).0);
         Ok(account_of(who).0 == owner)
     }
 

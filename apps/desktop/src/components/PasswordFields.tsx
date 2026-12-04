@@ -7,8 +7,6 @@ import { useApi } from "../lib/context";
 import type { PasswordCheck } from "../lib/types";
 import { messageText, useT, type Locale } from "../i18n";
 
-export const MIN_PASSWORD = 12;
-
 /** A password box with a show/hide toggle (fewer typos, no paste-and-pray). */
 export function PasswordField({
   label,

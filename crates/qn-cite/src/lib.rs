@@ -275,7 +275,7 @@ impl Date {
     /// day out of range is dropped rather than kept wrong.
     pub fn parse(s: &str) -> Option<Date> {
         let s = s.trim();
-        let digits: String = s.chars().take_while(|c| c.is_ascii_digit()).collect();
+        let digits: String = s.chars().take_while(char::is_ascii_digit).collect();
         if digits.len() != 4 {
             // "c2019", "[2019]": find the first run of four digits.
             let bytes = s.as_bytes();
@@ -310,7 +310,7 @@ impl Date {
     /// The day, when it is in range and the month is valid.
     pub fn valid_day(&self) -> Option<u8> {
         self.valid_month()
-            .and(self.day.filter(|d| (1..=31).contains(d)))
+            .and_then(|_| self.day.filter(|d| (1..=31).contains(d)))
     }
 
     /// ISO form with as much precision as known: "2021", "2021-03",
@@ -324,7 +324,7 @@ impl Date {
     }
 
     /// The three-letter month BibTeX's macros use ("mar").
-    pub(crate) fn month_macro(&self) -> Option<&'static str> {
+    pub(crate) fn month_macro(self) -> Option<&'static str> {
         self.valid_month().map(|m| MONTHS[usize::from(m) - 1])
     }
 }
@@ -416,8 +416,8 @@ impl Reference {
     pub fn make_key(&self) -> String {
         let ascii = |s: &str| -> String {
             s.nfkd()
-                .filter(|c| c.is_ascii_alphanumeric())
-                .flat_map(|c| c.to_lowercase())
+                .filter(char::is_ascii_alphanumeric)
+                .flat_map(char::to_lowercase)
                 .collect()
         };
         let author = self
@@ -990,7 +990,7 @@ mod tests {
             &["a\\\\{b", "c\\\\"],
         ];
         for k in cases {
-            let k: Vec<String> = k.iter().map(|s| s.to_string()).collect();
+            let k: Vec<String> = k.iter().map(std::string::ToString::to_string).collect();
             let joined = join_keywords(&k);
             assert_eq!(split_keywords(&joined), k, "{joined}");
         }

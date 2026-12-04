@@ -130,7 +130,9 @@ fn date_parts(v: &Value) -> Option<Date> {
         .filter(|y| (1000..=9999).contains(y))?;
     let small = |i: usize| num(i).and_then(|n| u8::try_from(n).ok());
     let month = small(1).filter(|m| (1..=12).contains(m));
-    let day = month.and(small(2)).filter(|d| (1..=31).contains(d));
+    let day = month
+        .and_then(|_| small(2))
+        .filter(|d| (1..=31).contains(d));
     Some(Date { year, month, day })
 }
 
@@ -223,11 +225,10 @@ fn reference(name: &str) -> Option<char> {
                 Some(hex) if !hex.is_empty() && hex.chars().all(|c| c.is_ascii_hexdigit()) => {
                     u32::from_str_radix(hex, 16).ok()?
                 }
-                Some(_) => return None,
                 None if !num.is_empty() && num.chars().all(|c| c.is_ascii_digit()) => {
                     num.parse().ok()?
                 }
-                None => return None,
+                Some(_) | None => return None,
             };
             char::from_u32(code)?
         }

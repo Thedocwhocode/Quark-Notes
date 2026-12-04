@@ -505,7 +505,7 @@ impl Parser {
             if s.done() {
                 return Ok(());
             }
-            let link = self.link(&mut s)?.ok_or_else(|| s.fail())?;
+            let link = Self::link(&mut s)?.ok_or_else(|| s.fail())?;
             s.ws();
             let right = self.group(&mut s)?;
             for &a in &left {
@@ -553,7 +553,7 @@ impl Parser {
             return Err(s.fail());
         }
         let id: String = s.c[from..s.i].iter().collect();
-        let shape = self.shape(s)?;
+        let shape = Self::shape(s)?;
         // `A:::name` gives the box a style class; the class is left out.
         if s.starts(":::") {
             s.i += 3;
@@ -592,7 +592,7 @@ impl Parser {
     }
 
     /// The outline and label right after an id, if there is one.
-    fn shape(&mut self, s: &mut Scan<'_>) -> Result<Option<(String, Shape)>, Problem> {
+    fn shape(s: &mut Scan<'_>) -> Result<Option<(String, Shape)>, Problem> {
         // Longest opener first, so `((` is not read as `(`.
         const SHAPES: &[(&str, &[&str], Shape)] = &[
             ("(((", &[")))"], Shape::Ellipse),
@@ -642,7 +642,7 @@ impl Parser {
 
     /// A link such as `-->`, `-.->`, `==>`, `---`, `-- text -->` or
     /// `-->|text|`. `None` when the cursor is not at one.
-    fn link(&mut self, s: &mut Scan<'_>) -> Result<Option<Link>, Problem> {
+    fn link(s: &mut Scan<'_>) -> Result<Option<Link>, Problem> {
         let back = s.i;
         let mut start = None;
         if s.peek() == Some('<') {
@@ -1611,7 +1611,7 @@ pub(crate) fn arrow_mid(a: &Element) -> Pt {
     let pts = a.world_points();
     pts.windows(2)
         .max_by(|x, y| (x[1] - x[0]).len().total_cmp(&(y[1] - y[0]).len()))
-        .map_or(a.origin(), |w| (w[0] + w[1]) * 0.5)
+        .map_or_else(|| a.origin(), |w| (w[0] + w[1]) * 0.5)
 }
 
 #[cfg(test)]

@@ -34,7 +34,7 @@ pub fn normalize_doi(s: &str) -> Option<String> {
             break;
         }
     }
-    scan(rest, |c| c.is_whitespace())
+    scan(rest, char::is_whitespace)
 }
 
 /// The first DOI in `text`, canonical. In running text a DOI also ends at a

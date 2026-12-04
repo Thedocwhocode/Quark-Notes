@@ -243,7 +243,9 @@ impl Backend {
     pub(crate) fn lock_ws(&self) -> std::sync::MutexGuard<'_, Option<Workspace>> {
         // A panic while holding the lock leaves the data intact (each call is
         // its own transaction), so recover the guard instead of poisoning the app.
-        self.ws.lock().unwrap_or_else(|p| p.into_inner())
+        self.ws
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     pub(crate) fn with<T>(
@@ -619,7 +621,8 @@ fn save_export_with(
                 }
                 return Ok(path);
             }
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            // Taken: the next name is tried at the top of the loop.
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
             Err(e) => return Err(Msg::new("export_save_failed").with("detail", e)),
         }
     }

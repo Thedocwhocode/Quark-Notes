@@ -270,7 +270,7 @@ mod tests {
         let as_note = crate::WrappedNoteKey {
             note_id: "n1".into(),
             version: w.version,
-            sealed: w.sealed.clone(),
+            sealed: w.sealed,
         };
         assert!(as_note.unwrap(&m).is_err());
     }

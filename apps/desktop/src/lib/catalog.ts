@@ -17,7 +17,7 @@ export function categoryLabel(category: string, t: (key: string) => string = i18
   return i18n.hasKey(`catalog:category_${category}`) ? t(`catalog:category_${category}`) : category;
 }
 
-export const CATEGORY_ORDER = ["text", "layout", "document", "references", "slides", "logic", "math"];
+const CATEGORY_ORDER = ["text", "layout", "document", "references", "slides", "logic", "math"];
 
 /** Whether the locale files describe this engine function. */
 export function hasCopy(name: string): boolean {

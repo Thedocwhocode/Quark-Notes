@@ -110,7 +110,10 @@ pub fn check_password(password: &str) -> PasswordCheck {
     }
     let entropy = zxcvbn::zxcvbn(password, CONTEXT_WORDS);
     let score = u8::from(entropy.score());
-    let hint = entropy.feedback().and_then(|f| f.warning()).map(hint_code);
+    let hint = entropy
+        .feedback()
+        .and_then(zxcvbn::feedback::Feedback::warning)
+        .map(hint_code);
     let problem = if password.chars().count() < MIN_PASSWORD_CHARS {
         Some(WeakPassword::TooShort)
     } else if password.chars().all(|c| c.is_ascii_digit()) {

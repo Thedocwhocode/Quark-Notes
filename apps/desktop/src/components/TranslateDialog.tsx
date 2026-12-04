@@ -84,8 +84,7 @@ export function TranslateDialog({
     return () => {
       alive = false;
     };
-    // The language picked is reset only when the dialog opens, not when
-    // the app's language changes while it is up.
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- the language is reset when the dialog opens, not when the app's language changes
   }, [api, open]);
 
   useEffect(() => {

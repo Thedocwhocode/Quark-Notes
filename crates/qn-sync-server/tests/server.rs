@@ -147,7 +147,7 @@ impl Client {
             match frame.ok()? {
                 Message::Binary(b) => return Some(decode(&b).unwrap()),
                 Message::Close(_) => return None,
-                _ => continue,
+                _ => {} // Not it yet: wait for the next one.
             }
         }
     }
@@ -1645,7 +1645,7 @@ async fn a_role_change_neither_adds_nor_outlives_a_removal(addr: SocketAddr) {
                 assert_eq!(member, bob.account());
                 break;
             }
-            ServerMsg::Updates { .. } => continue,
+            ServerMsg::Updates { .. } => {} // Not it yet: wait for the next one.
             other => panic!("expected Revoked, got {other:?}"),
         }
     }
@@ -1661,7 +1661,7 @@ async fn a_role_change_neither_adds_nor_outlives_a_removal(addr: SocketAddr) {
         // Bob may first hear of his removal; either way, nothing is stored.
         loop {
             match who.recv().await {
-                ServerMsg::Revoked { .. } | ServerMsg::Access { .. } => continue,
+                ServerMsg::Revoked { .. } | ServerMsg::Access { .. } => {} // Not it yet: wait for the next one.
                 ServerMsg::Error { code, .. } => {
                     assert_eq!(code, ErrorCode::Forbidden);
                     break;
@@ -1680,7 +1680,7 @@ async fn a_role_change_neither_adds_nor_outlives_a_removal(addr: SocketAddr) {
         .await;
         loop {
             match who.recv().await {
-                ServerMsg::Revoked { .. } | ServerMsg::Access { .. } => continue,
+                ServerMsg::Revoked { .. } | ServerMsg::Access { .. } => {} // Not it yet: wait for the next one.
                 ServerMsg::Error { code, .. } => {
                     assert_eq!(code, ErrorCode::Forbidden);
                     break;

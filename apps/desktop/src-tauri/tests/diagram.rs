@@ -235,7 +235,7 @@ fn a_stop_tagged_for_another_job_leaves_the_diagram_running() {
 
     // Its own tag stops it.
     let b3 = Arc::clone(&b);
-    let id = n.id.clone();
+    let id = n.id;
     let job = std::thread::spawn(move || b3.note_diagram_as(&id, Some(9)));
     on_start
         .recv_timeout(WAIT)

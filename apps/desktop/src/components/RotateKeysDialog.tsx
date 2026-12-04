@@ -49,14 +49,13 @@ export function RotateKeysDialog({ open, onClose, onDone }: { open: boolean; onC
       return () => {
         current = false;
       };
-    } else {
-      setStep("intro");
-      setPassword("");
-      setWords([]);
-      setSaved(false);
-      setTyped("");
-      setError(null);
     }
+    setStep("intro");
+    setPassword("");
+    setWords([]);
+    setSaved(false);
+    setTyped("");
+    setError(null);
   }, [open, api]);
 
   const count = typed.trim().split(/\s+/).filter(Boolean).length;

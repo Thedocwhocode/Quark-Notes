@@ -315,11 +315,10 @@ async fn send(ws: &mut Socket, msgs: Vec<ClientMsg>) -> Result<(), ClientError> 
 async fn next_msg(ws: &mut Socket) -> Result<ServerMsg, ClientError> {
     loop {
         match ws.next().await {
-            None | Some(Err(_)) => return Err(ClientError::Closed),
             Some(Ok(Message::Binary(b))) => {
                 return decode(&b).map_err(|e| ClientError::Protocol(e.to_string()));
             }
-            Some(Ok(Message::Close(_))) => return Err(ClientError::Closed),
+            None | Some(Err(_)) | Some(Ok(Message::Close(_))) => return Err(ClientError::Closed),
             Some(Ok(_)) => {}
         }
     }
@@ -353,7 +352,12 @@ pub async fn fetch_header(url: &str, lookup: [u8; 32]) -> Result<Option<Vec<u8>>
         .await?;
         loop {
             match next_msg(&mut ws).await? {
-                ServerMsg::Header { blob } => return Ok(blob.map(|b| b.into_vec())),
+                ServerMsg::Header { blob } => {
+                    // A closure, as this crate does not name `serde_bytes`.
+                    #[allow(clippy::redundant_closure_for_method_calls)]
+                    let blob = blob.map(|b| b.into_vec());
+                    return Ok(blob);
+                }
                 ServerMsg::Error { message, .. } => return Err(ClientError::Protocol(message)),
                 _ => {}
             }

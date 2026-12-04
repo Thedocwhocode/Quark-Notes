@@ -557,7 +557,9 @@ impl<R: Repo> Conn<R> {
                     if let Some(v) = announced
                         && !a.duplicate
                     {
-                        *hub.key_version.lock().unwrap_or_else(|e| e.into_inner()) =
+                        *hub.key_version
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner) =
                             Some(newest.max(v));
                     }
                     if !a.duplicate {
@@ -896,7 +898,9 @@ impl<R: Repo> Conn<R> {
                         Some((_, h)) => h.clone(),
                         None => self.shared.hub.doc(*doc),
                     };
-                    *hub.key_version.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                    *hub.key_version
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
                     for m in members {
                         let _ = hub.tx.send(Live::Revoked(*m));
                     }
@@ -984,12 +988,17 @@ impl<R: Repo> Conn<R> {
     /// The newest key version of `doc`, read from the log the first time and
     /// kept in its hub after that. Call while holding the document's turn.
     async fn key_version(&self, hub: &DocHub, doc: DocId) -> Result<u32, Fatal> {
-        let cached = *hub.key_version.lock().unwrap_or_else(|e| e.into_inner());
+        let cached = *hub
+            .key_version
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(v) = cached {
             return Ok(v);
         }
         let v = self.shared.repo.newest_key_version(doc).await?;
-        *hub.key_version.lock().unwrap_or_else(|e| e.into_inner()) = Some(v);
+        *hub.key_version
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(v);
         Ok(v)
     }
 
@@ -1155,14 +1164,13 @@ impl<R: Repo> Conn<R> {
                         let _ = tx.send(Out::Msg(ServerMsg::Revoked { doc, member })).await;
                         break;
                     }
-                    Ok(Live::Revoked(_)) => {}
                     Ok(Live::Access { member, writable }) if member == account => {
                         let m = ServerMsg::Access { doc, writable };
                         if tx.send(Out::Msg(m)).await.is_err() {
                             break;
                         }
                     }
-                    Ok(Live::Access { .. }) => {}
+                    Ok(Live::Revoked(_)) | Ok(Live::Access { .. }) => {}
                     // Fell behind: drop the connection; the client
                     // reconnects and catches up from its cursor.
                     Err(broadcast::error::RecvError::Lagged(_)) => {

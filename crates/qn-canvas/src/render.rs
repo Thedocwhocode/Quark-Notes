@@ -277,7 +277,7 @@ pub fn draw_element(e: &Element) -> Vec<Cmd> {
                             });
                             let d = g.ellipse(tip.x, tip.y, r * 2.0, r * 2.0, &oo);
                             let mut tmp = e.clone();
-                            tmp.background_color = e.stroke_color.clone();
+                            tmp.background_color.clone_from(&e.stroke_color);
                             drawable_cmds(&d, &tmp, &mut out);
                             continue;
                         }
@@ -338,8 +338,9 @@ pub fn smooth_path(pts: &[Pt]) -> Vec<PathOp> {
         let m = (a + b) * 0.5;
         // Quadratic a→m with control a, written as a cubic.
         let prev = match path.last() {
-            Some(PathOp::Move(x, y) | PathOp::Line(x, y)) => pt(*x, *y),
-            Some(PathOp::Cubic(.., x, y)) => pt(*x, *y),
+            Some(PathOp::Move(x, y) | PathOp::Line(x, y)) | Some(PathOp::Cubic(.., x, y)) => {
+                pt(*x, *y)
+            }
             _ => a,
         };
         let c1 = prev + (a - prev) * (2.0 / 3.0);

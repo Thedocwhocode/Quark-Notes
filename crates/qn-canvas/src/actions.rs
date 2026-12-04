@@ -222,7 +222,7 @@ fn unmarked(line: &str) -> &str {
         let digits = t.chars().take_while(char::is_ascii_digit).count();
         match t[digits..]
             .strip_prefix(". ")
-            .or(t[digits..].strip_prefix(") "))
+            .or_else(|| t[digits..].strip_prefix(") "))
         {
             Some(r) if digits > 0 => r,
             _ => t,

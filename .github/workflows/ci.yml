@@ -15,8 +15,17 @@ concurrency:
 jobs:
   gate:
     runs-on: ubuntu-latest
+    env:
+      # Base for the checks that look only at new code (scripts/qualidade.py).
+      # In a PR the checkout is the merge commit, whose first parent is main as
+      # it is now, so HEAD^1 gives exactly what the PR changes; on a push to
+      # main it is the commit before the push.
+      QN_BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          # The whole history, so the base above is in the clone.
+          fetch-depth: 0
       - name: System libraries for Tauri (WebKitGTK)
         run: |
           sudo apt-get update
@@ -36,6 +45,11 @@ jobs:
           want=$(grep -E '^wasm-bindgen *=' crates/qn-canvas/Cargo.toml | sed -E 's/.*"=?([0-9.]+)".*/\1/')
           if [ "$(wasm-bindgen --version 2>/dev/null | awk '{print $2}')" != "$want" ]; then
             cargo install wasm-bindgen-cli --version "$want" --locked
+          fi
+      - name: cargo-machete (Rust dependencies nobody uses)
+        run: |
+          if [ "$(cargo machete --version 2>/dev/null)" != "0.10.1" ]; then
+            cargo install cargo-machete --version 0.10.1 --locked
           fi
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v6

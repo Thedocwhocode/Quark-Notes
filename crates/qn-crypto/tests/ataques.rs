@@ -307,7 +307,7 @@ fn weakening_the_kdf_in_the_header_only_breaks_the_unlock() {
         p: 1,
     };
     let (header, _mk, _) = Vault::create("pw", strong).unwrap();
-    let mut weak = header.clone();
+    let mut weak = header;
     weak.kdf = FAST;
     assert!(Vault::unlock(&weak, "pw", 0).is_err());
 }
@@ -393,7 +393,11 @@ fn the_linked_header_blob_resists_tampering_and_other_phrases() {
 #[test]
 fn recovery_phrases_with_a_wrong_word_or_length_are_refused() {
     let (header, _, phrase) = Vault::create("pw", FAST).unwrap();
-    let words: Vec<String> = phrase.words().iter().map(|w| w.to_string()).collect();
+    let words: Vec<String> = phrase
+        .words()
+        .iter()
+        .map(std::string::ToString::to_string)
+        .collect();
     for i in 0..words.len() {
         let mut typo = words.clone();
         typo[i] = if words[i] == "zoo" { "abandon" } else { "zoo" }.into();
@@ -404,7 +408,7 @@ fn recovery_phrases_with_a_wrong_word_or_length_are_refused() {
         }
     }
     assert!(RecoveryPhrase::parse(&words[..23].join(" ")).is_err());
-    let mut long = words.clone();
+    let mut long = words;
     long.push("abandon".into());
     assert!(RecoveryPhrase::parse(&long.join(" ")).is_err());
     // A valid 12-word BIP-39 phrase is still refused (128-bit entropy).
@@ -441,7 +445,7 @@ fn share_envelopes_resist_forgery_redirection_and_relabelling() {
         open_share(&bob, &forged, &alice.public()),
         Err(CryptoError::Signature)
     );
-    let mut claims_alice = forged.clone();
+    let mut claims_alice = forged;
     claims_alice.sender = alice.public();
     assert!(open_share(&bob, &claims_alice, &alice.public()).is_err());
 
@@ -642,7 +646,7 @@ fn structured_but_hostile_json_never_panics() {
             v
         },
         {
-            let mut v = good.clone();
+            let mut v = good;
             v["kdf"] = serde_json::json!({"m_kib": 0, "t": 0, "p": 0});
             v
         },
@@ -653,7 +657,7 @@ fn structured_but_hostile_json_never_panics() {
         }
     }
     // Generation at the ceiling cannot be bumped into a wrap-around.
-    let mut top = header.clone();
+    let mut top = header;
     top.generation = u64::MAX;
     let mk = MasterKey::generate().unwrap();
     assert!(Vault::change_password(&top, &mk, "x", FAST).is_err());
@@ -777,7 +781,7 @@ fn a_reader_holding_the_note_key_cannot_write_as_an_editor() {
     let copied = sign_edit(&reader, "n1", v, &id, Some(&editor_pass), b"loro-forged");
     assert!(open_signed("n1", v, &id, &copied).is_err());
     // The editor's name over the reader's signature does not open.
-    let mut borrowed = own.clone();
+    let mut borrowed = own;
     let p = editor.public();
     borrowed[5..37].copy_from_slice(&p.x25519);
     borrowed[37..69].copy_from_slice(&p.ed25519);
@@ -800,7 +804,7 @@ fn a_reader_holding_the_note_key_cannot_write_as_an_editor() {
         &[reader.public()],
     )
     .unwrap();
-    let mut patched = epoch.clone();
+    let mut patched = epoch;
     patched.passes = mine.passes;
     assert!(patched.verify(&owner.public()).is_err());
 }
@@ -851,7 +855,7 @@ fn signed_plaintexts_fail_closed_under_fuzz() {
     // A flip in the magic itself turns it into a legacy update, so the app
     // must refuse legacy updates in a note that takes only signed edits.
     // That rule lives in qn-core and is tested there.
-    let mut demoted = with_pass.clone();
+    let mut demoted = with_pass;
     demoted[0] ^= 1;
     assert!(matches!(
         open_signed("n1", 7, &id, &demoted).unwrap(),

@@ -12,7 +12,7 @@ import { isAppMessage, useT } from "../i18n";
 import type { Folder, ImportReport, ReferenceFormat } from "../lib/types";
 
 /** What the file picker offers; Rust tells the format from the text. */
-export const REFERENCE_ACCEPT = ".bib,.bibtex,.ris,.json,.txt";
+const REFERENCE_ACCEPT = ".bib,.bibtex,.ris,.json,.txt";
 
 /** The largest file the import takes, as Rust checks it again. */
 export const MAX_IMPORT_BYTES = 20 * 1024 * 1024;

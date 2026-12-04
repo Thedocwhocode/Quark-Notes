@@ -30,7 +30,7 @@ export function SetIcon({ catalog, shapes, size = 20, color }: { catalog: Pick<I
  * Loads a set for a component, or gives null while it loads or failed. A
  * load that failed here is picked up when a later try anywhere succeeds.
  */
-export function useIconSet(set: IconSet | null): IconCatalog | null {
+function useIconSet(set: IconSet | null): IconCatalog | null {
   const [state, setState] = useState<{ set: IconSet; catalog: IconCatalog } | null>(null);
   useEffect(() => {
     if (!set) return;

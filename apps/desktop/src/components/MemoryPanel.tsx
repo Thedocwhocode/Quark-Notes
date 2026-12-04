@@ -10,7 +10,7 @@ import { useT } from "../i18n";
 import type { Fact } from "../lib/types";
 
 /** The longest memory, as the vault takes it. */
-export const MAX_FACT_CHARS = 500;
+const MAX_FACT_CHARS = 500;
 
 export function MemoryPanel({ onBack }: { onBack: () => void }) {
   const api = useApi();

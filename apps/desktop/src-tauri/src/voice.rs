@@ -115,7 +115,9 @@ fn find(id: &str) -> CmdResult<&'static WhisperModel> {
 
 impl Backend {
     fn voice_state(&self) -> std::sync::MutexGuard<'_, VoiceState> {
-        self.voice.lock().unwrap_or_else(|p| p.into_inner())
+        self.voice
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// Whisper files sit beside the search model, outside the vault.

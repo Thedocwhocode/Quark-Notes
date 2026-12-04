@@ -4,7 +4,7 @@ import "@material/web/focus/md-focus-ring.js";
 import { Icon } from "./Icon";
 import type { IconName } from "./icons";
 
-export interface SegmentOption<T extends string> {
+interface SegmentOption<T extends string> {
   value: T;
   /** Visible text; with only an icon, `label` names the segment for screen readers. */
   text?: ReactNode;

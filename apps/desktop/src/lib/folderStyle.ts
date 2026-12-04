@@ -154,7 +154,7 @@ export const SIDEBAR = { light: "#f3f1ed", dark: "#18191c" } as const;
  * English, so each theme is a list of English words an icon's name, tags or
  * category may hold (a word with "-" needs all its parts).
  */
-export const THEMES = {
+const THEMES = {
   health: ["health", "medical", "medicine", "hospital", "heart", "pill", "stethoscope", "doctor", "nurse", "vaccine", "syringe", "body", "lungs", "tooth", "brain", "blood", "virus", "dna", "ambulance", "first-aid", "clinic"],
   study: ["book", "school", "education", "study", "student", "graduation", "notebook", "pencil", "library", "learn", "teacher", "certificate", "exam", "bookmark"],
   science: ["science", "flask", "atom", "microscope", "test-tube", "chemistry", "physics", "lab", "planet", "telescope", "math", "calculator", "formula", "molecule"],

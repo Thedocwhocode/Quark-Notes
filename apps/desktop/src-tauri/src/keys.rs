@@ -62,7 +62,7 @@ impl Backend {
     }
 
     pub fn cancel_master_rotation(&self) -> CmdResult<()> {
-        self.with(|ws| ws.cancel_master_rotation())
+        self.with(qn_core::Workspace::cancel_master_rotation)
     }
 
     /// Makes the change, with the new phrase typed back. The client stops

@@ -30,7 +30,7 @@ export type ListedUnit = Pick<ListedShape, "id" | "members">;
 /** The most shapes one request may name, as the core allows. */
 export const MAX_SHAPES = 40;
 /** The longest request, in characters, as the core allows. */
-export const MAX_REQUEST = 500;
+const MAX_REQUEST = 500;
 
 /** The board's complaint, in the window's language, with its line if it has one. */
 export function actionsProblemText(t: I18n["t"], code: string, line: number | null): string {

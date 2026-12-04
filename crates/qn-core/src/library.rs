@@ -323,16 +323,16 @@ impl Workspace {
         let mut set = Vec::new();
         let from_file = r.extra.get(TITLE_FROM_FILE) == Some(&serde_json::Value::Bool(true));
         if !found.title.trim().is_empty() && (r.title.trim().is_empty() || from_file) {
-            r.title = found.title.trim().to_owned();
+            found.title.trim().clone_into(&mut r.title);
             r.extra.remove(TITLE_FROM_FILE);
             set.push("title");
         }
         if r.authors.is_empty() && !found.authors.is_empty() {
-            r.authors = found.authors.clone();
+            r.authors.clone_from(&found.authors);
             set.push("authors");
         }
         if r.container.trim().is_empty() && !found.container.trim().is_empty() {
-            r.container = found.container.trim().to_owned();
+            found.container.trim().clone_into(&mut r.container);
             set.push("journal");
         }
         if r.issued.is_none()
@@ -367,7 +367,7 @@ impl Workspace {
             ("publisher", &mut r.publisher, &found.publisher),
         ] {
             if mine.trim().is_empty() && !theirs.trim().is_empty() {
-                *mine = theirs.trim().to_owned();
+                theirs.trim().clone_into(mine);
                 set.push(code);
             }
         }

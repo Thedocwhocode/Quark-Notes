@@ -178,6 +178,8 @@ pub struct Summary {
     pub fields: Vec<SummaryField>,
 }
 
+// serde's `serialize_with` hands the field by reference, small as it is.
+#[allow(clippy::trivially_copy_pass_by_ref)]
 fn outline_code<S: serde::Serializer>(o: &Outline, s: S) -> std::result::Result<S::Ok, S::Error> {
     s.serialize_str(o.code())
 }

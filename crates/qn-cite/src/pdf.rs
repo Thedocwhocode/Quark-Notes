@@ -3085,7 +3085,7 @@ mod tests {
     fn object_stream(n: usize, plain: usize, length: Option<&str>) -> Vec<u8> {
         let mut s = Stream::new(dictionary! {}, vec![b' '; plain]);
         s.compress().unwrap();
-        let length = length.map_or(s.content.len().to_string(), str::to_string);
+        let length = length.map_or_else(|| s.content.len().to_string(), str::to_string);
         let mut out = format!(
             "{n} 0 obj\n<</Type/ObjStm/N 1/First 4/Filter/FlateDecode/Length {length}>>stream\n"
         )
@@ -3146,7 +3146,9 @@ mod tests {
         let total = MAX_LENGTH_INFLATE_TOTAL;
         let file = |streams: &[Vec<u8>]| {
             let mut out = b"%PDF-1.5\n".to_vec();
-            streams.iter().for_each(|s| out.extend_from_slice(s));
+            for s in streams.iter() {
+                out.extend_from_slice(s);
+            }
             out.extend(lengths_elsewhere(1000));
             out
         };

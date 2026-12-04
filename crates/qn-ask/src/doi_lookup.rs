@@ -15,6 +15,7 @@
 //! DOI that was sent. Like the cloud model it reuses the `ureq` client
 //! that downloads the models, so the lookup adds no crate to the build.
 
+use std::fmt::Write as _;
 use std::time::{Duration, Instant};
 
 use qn_cite::Reference;
@@ -227,7 +228,7 @@ fn encode(doi: &str) -> Option<String> {
         if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~' | b'/') {
             out.push(b as char);
         } else {
-            out.push_str(&format!("%{b:02X}"));
+            let _ = write!(out, "%{b:02X}");
         }
     }
     Some(out)

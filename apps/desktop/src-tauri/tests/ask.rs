@@ -258,7 +258,7 @@ fn a_removal_cut_short_puts_the_model_back() {
     std::fs::write(&file, b"novo").unwrap();
     std::fs::write(&aside, b"velho").unwrap();
     let b = backend(&tmp.path().join("outra"));
-    b.set_models_dir(models.clone());
+    b.set_models_dir(models);
     let _ = b.ask_status().unwrap();
     assert_eq!(std::fs::read(&file).unwrap(), b"novo");
     assert!(!aside.exists());
@@ -439,7 +439,7 @@ fn a_conversation_carries_on_after_the_vault_is_locked_and_opened_again() {
     assert_eq!(messages[1].sources[0].note_id, cardio.id);
     // The conversation is not a note.
     let notes: Vec<_> = b.notes(None).unwrap().into_iter().map(|n| n.id).collect();
-    assert_eq!(notes, vec![cardio.id.clone()]);
+    assert_eq!(notes, vec![cardio.id]);
 
     b.ask_delete_conversation(&first.conversation).unwrap();
     assert!(b.ask_conversations().unwrap().is_empty());
@@ -468,7 +468,11 @@ fn asking_to_remember_keeps_it_without_the_model_and_later_answers_read_it() {
         AskEvent::Texto { texto } => h.lock().unwrap().push_str(&texto),
         // Marked as a kept memory from the first event, so the window
         // never shows the bare fact as if it were an answer.
-        AskEvent::Lembrado { fato } => h.lock().unwrap().push_str(&format!("lembrado: {fato}")),
+        AskEvent::Lembrado { fato } => {
+            let mut heard = h.lock().unwrap();
+            heard.push_str("lembrado: ");
+            heard.push_str(&fato);
+        }
         _ => {}
     });
 
@@ -748,7 +752,7 @@ fn locking_in_the_middle_of_a_translation_makes_no_note_and_shows_nothing_after(
     b.set_ask_notifier(move |e| h.lock().unwrap().push(e));
 
     let b2 = Arc::clone(&b);
-    let id = n.id.clone();
+    let id = n.id;
     let job = std::thread::spawn(move || b2.note_translate(&id, "en"));
     started(&on_start);
     b.lock();
@@ -901,7 +905,7 @@ fn a_stop_for_one_translation_reaches_no_other_job() {
     // A translation's own stop still stops it, and leaves no note.
     let before = b.notes(None).unwrap().len();
     let b2 = Arc::clone(&b);
-    let id = n.id.clone();
+    let id = n.id;
     let job = std::thread::spawn(move || b2.note_translate_as(&id, "es", Some(9)));
     started(&on_start);
     b.ask_cancel_job(9);

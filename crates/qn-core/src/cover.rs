@@ -540,7 +540,7 @@ impl Workspace {
                     .authors
                     .iter()
                     .take(MAX_COVER_AUTHORS)
-                    .map(|n| n.display())
+                    .map(qn_cite::Name::display)
                     .collect();
                 if r.authors.len() > MAX_COVER_AUTHORS {
                     names.push("et al.".into());
@@ -649,7 +649,7 @@ mod tests {
             },
             ManifestCover {
                 source: "x".repeat(MAX_COVER_SOURCE + 1),
-                ..ok.clone()
+                ..ok
             },
         ] {
             assert_eq!(custom_of(bad), None);

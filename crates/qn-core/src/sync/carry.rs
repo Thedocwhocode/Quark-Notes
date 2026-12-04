@@ -315,23 +315,24 @@ impl Workspace {
             let row = self.store.note(&id)?;
             let received = self.store.note_owner(&id)?.is_some();
             let before = earlier.remove(&id);
-            let mut live = true;
-            if received {
+            let live = if received {
                 // Edits sent already live on the owner's account, which
                 // stays: only edits still here need to travel. A note shared
                 // to read only, or no longer, can take none of ours.
                 let unsent = self.store.updates(&id)?.iter().any(|u| !u.synced);
-                live = unsent
+                unsent
                     && match self.ensure_writable(&id) {
                         Ok(()) => true,
                         Err(CoreError::ReadOnly(_)) => false,
                         Err(e) => return Err(e),
-                    };
-            }
+                    }
+            } else {
+                true
+            };
             let snapshot = match (live, &before) {
-                (true, None) => self.peek_doc(&id, |d| d.snapshot())??,
+                (true, None) => self.peek_doc(&id, NoteDoc::snapshot)??,
                 (true, Some((_, older))) => {
-                    let mine = self.peek_doc(&id, |d| d.snapshot())??;
+                    let mine = self.peek_doc(&id, NoteDoc::snapshot)??;
                     NoteDoc::load(self.peer, Some(&mine), std::slice::from_ref(older))?
                         .snapshot()?
                 }
@@ -726,7 +727,7 @@ impl Workspace {
         let mut chain = Vec::new();
         let mut seen = HashSet::new();
         let mut at = Some(id.to_owned());
-        while let Some(cur) = at {
+        while let Some(cur) = at.take() {
             if self.require_folder(&cur).is_ok() || !seen.insert(cur.clone()) {
                 break;
             }
@@ -734,7 +735,7 @@ impl Workspace {
                 break;
             };
             chain.push(f.clone());
-            at = f.parent.clone();
+            at.clone_from(&f.parent);
         }
         if chain.first().is_none_or(|f| f.id != id) {
             return Ok(None);
@@ -797,9 +798,8 @@ impl Workspace {
             return Ok(true);
         };
         match self.attach_carried(&f.note, &f.name, &bytes) {
-            Ok(()) => Ok(true),
             Err(CoreError::Attachment(AttachmentError::InTrash)) => Ok(false),
-            Err(CoreError::Attachment(_) | CoreError::ReadOnly(_)) => Ok(true),
+            Ok(()) | Err(CoreError::Attachment(_) | CoreError::ReadOnly(_)) => Ok(true),
             Err(e) => Err(e),
         }
     }
@@ -877,7 +877,7 @@ mod tests {
         let mut other = vault(d1.path());
         let id = other.create_note(None, NoteKind::Doc).unwrap().id;
         other.set_note_text(&id, "# Na lixeira").unwrap();
-        let snapshot = other.peek_doc(&id, |d| d.snapshot()).unwrap().unwrap();
+        let snapshot = other.peek_doc(&id, NoteDoc::snapshot).unwrap().unwrap();
         let merged = listing_of(&other);
         let mut w = vault(d2.path());
         w.store

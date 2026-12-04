@@ -219,7 +219,9 @@ impl Host for ClientHost {
 
 impl Backend {
     pub(crate) fn sync_state(&self) -> std::sync::MutexGuard<'_, SyncState> {
-        self.sync.lock().unwrap_or_else(|p| p.into_inner())
+        self.sync
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// Where sync events go (the window). Set once at start.
@@ -335,7 +337,7 @@ impl Backend {
 
     pub fn sync_disable(&self) -> CmdResult<SyncInfo> {
         self.stop_client();
-        self.with(|ws| ws.disable_sync())?;
+        self.with(qn_core::Workspace::disable_sync)?;
         let info = self.sync_info()?;
         self.notify(UiEvent::Status(info.clone()));
         Ok(info)
