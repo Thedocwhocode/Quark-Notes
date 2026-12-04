@@ -643,6 +643,144 @@ async fn readers_cannot_write_and_a_removed_member_loses_new_edits() {
     caio.stop().await;
 }
 
+/// Finding 1: a reader holds the same note key as an editor, so only the
+/// server kept them from writing. Here the server itself is dishonest: it
+/// slips into the note's log an edit the reader signed, one with no
+/// signature at all, and one sealed under a key that was never announced.
+/// Ana (the owner) and Bia (an editor) leave all three out and keep
+/// syncing; Bia's own edit, signed with Ana's pass, still reaches Ana.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_reader_and_a_dishonest_server_cannot_slip_an_edit_into_a_note() {
+    use qn_core::proto::{Fixed, ItemKind, doc_id, doc_salt};
+    use qn_sync_server::Repo;
+
+    let (addr, repo) = serve_keeping().await;
+    let (mut ana, _) = Dev::create();
+    let (mut bia, _) = Dev::create();
+    let (mut caio, _) = Dev::create();
+    ana.start(addr).await;
+    bia.start(addr).await;
+    caio.start(addr).await;
+    let note = ana.with(|w| {
+        let n = w.create_note(None, NoteKind::Doc).unwrap();
+        w.set_note_text(&n.id, "Ata\nv1").unwrap();
+        n.id
+    });
+    ana.poke();
+    ana.until("the note on the server", |d| {
+        d.with(|w| w.store().unsynced(10).unwrap().is_empty())
+    })
+    .await;
+    let bia_code = bia.with(|w| w.my_share_code());
+    let caio_code = caio.with(|w| w.my_share_code());
+    let ana_client = ana.client.as_ref().unwrap();
+    ana_client.share(&note, &bia_code).await.unwrap();
+    ana_client
+        .share_as(&note, &caio_code, Role::Reader)
+        .await
+        .unwrap();
+    for d in [&bia, &caio] {
+        d.until("the invite", |d| {
+            d.with(|w| w.incoming_shares().unwrap().len()) == 1
+        })
+        .await;
+        let id = d.with(|w| w.incoming_shares().unwrap().remove(0).id);
+        d.with(|w| w.accept_share(id).unwrap());
+        d.poke();
+        d.until("the note", |d| d.body(&note).as_deref() == Some("Ata\nv1"))
+            .await;
+    }
+
+    // Caio's attack material: a real CRDT edit from a scratch note of his
+    // own, and the note's key, which as a reader he holds.
+    let crdt = caio.with(|w| {
+        let n = w.create_note(None, NoteKind::Doc).unwrap();
+        w.set_note_text(&n.id, "invasão do leitor").unwrap();
+        w.store()
+            .unsynced(100)
+            .unwrap()
+            .into_iter()
+            .find(|(id, _)| *id == n.id)
+            .unwrap()
+            .1
+            .data
+    });
+    let (version, signed, unsigned, ahead) = caio.with(|w| {
+        let key = w.note_key(&note).unwrap();
+        let signed_id = [0xc1; 16];
+        let plain = w
+            .signed_edit_for_tests(&note, key.version, signed_id, &crdt)
+            .unwrap();
+        let signed = key.seal_update(&note, &Fixed(signed_id), &plain).unwrap();
+        let unsigned = key.seal_update(&note, &Fixed([0xc2; 16]), &crdt).unwrap();
+        // A key version nobody announced, to make the others wait forever.
+        let mut ahead = (key.version + 7).to_be_bytes().to_vec();
+        ahead.extend_from_slice(&[0xc3; 16]);
+        ahead.extend_from_slice(b"wait for me");
+        (key.version, signed, unsigned, ahead)
+    });
+    assert!(version >= 1);
+
+    // The dishonest server writes them straight into the note's log, past
+    // its own role check.
+    ana.stop().await;
+    bia.stop().await;
+    let doc = doc_id(&ana.with(|w| w.account()), &doc_salt(&note));
+    for (n, blob) in [signed, unsigned, ahead].into_iter().enumerate() {
+        let id = [0xd0 + n as u8; 16];
+        repo.append(doc, Fixed([0xee; 32]), Fixed(id), blob, ItemKind::Data)
+            .await
+            .unwrap();
+    }
+    ana.start(addr).await;
+    bia.start(addr).await;
+
+    // Bia writes after them; once her edit reaches Ana, both have read
+    // past the forged items.
+    bia.with(|w| w.set_note_text(&note, "Ata\nv2 da Bia").unwrap());
+    bia.poke();
+    ana.until("bia's edit", |d| {
+        d.body(&note).as_deref() == Some("Ata\nv2 da Bia")
+    })
+    .await;
+    for d in [&ana, &bia] {
+        let body = d.body(&note).unwrap();
+        assert!(!body.contains("invasão"), "{body}");
+        // Bia's edit rewrote the whole text, so the body alone does not
+        // prove it: none of the forged updates is kept in the vault.
+        let kept: Vec<_> = d.with(|w| {
+            w.store()
+                .updates(&note)
+                .unwrap()
+                .into_iter()
+                .filter_map(|u| u.update_id)
+                .collect()
+        });
+        for forged in [[0xc1; 16], [0xc2; 16], [0xc3; 16]] {
+            assert!(!kept.contains(&forged), "a forged update was kept");
+        }
+        let errors: Vec<String> = d
+            .host
+            .events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|e| match e {
+                Event::Changes(c) => Some(c.errors.clone()),
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        for why in ["did not let write", "unsigned update", "never announced"] {
+            assert!(errors.iter().any(|e| e.contains(why)), "{why}: {errors:?}");
+        }
+    }
+
+    ana.stop().await;
+    bia.stop().await;
+    caio.stop().await;
+}
+
 /// The key version an update blob was sealed with: its first four bytes.
 fn sealed_version(blob: &[u8]) -> u32 {
     u32::from_be_bytes(blob[..4].try_into().unwrap())
@@ -1468,17 +1606,24 @@ async fn share_when_ready(d: &Dev, note: &str, code: &str, role: Role) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_role_confirmed_after_a_removal_does_not_outrank_another_devices_new_share() {
-    // CodeRabbit on PR 54: the desk changes Bia's role and removes her
-    // before it hears the server applied the change; the laptop, which has
-    // not read that change, reads the new key and shares her again. The
-    // desk's change, confirmed only then, must not outrank the new share:
-    // not in either device's list, and not on the server. The desk talks
-    // through a relay whose way back is held shut, so the server applies
-    // what the desk sends while the desk hears nothing of it. Two rounds:
-    // the change from before the removal is first broader than the new
-    // share (Editor, then shared again as Reader), then narrower (Reader,
-    // then shared again as Editor), where a tie between the two would
-    // pick the wrong one: only the removal's key era decides.
+    // CodeRabbit on PR 54: the desk changes Bia's role before it hears the
+    // server applied the change; meanwhile she is removed and shared again
+    // under the removal's key. The desk's change, confirmed only then,
+    // must not outrank the new share: not in either device's list, and not
+    // on the server. The desk talks through a relay whose way back is held
+    // shut, so the server applies what the desk sends while the desk hears
+    // nothing of it. Since v0.9.24 a role change also changes the key, and
+    // a device sends one key change at a time: a removal queued on the
+    // desk behind its role change could not reach the server while the
+    // desk hears nothing, and a share again on the laptop is refused until
+    // that removal's key is there (unit test
+    // `sharing_again_waits_for_the_key_of_a_removal_made_on_another_device`).
+    // So the laptop, which reads the desk's new key, removes her and
+    // shares her again. Two rounds: the change from before the removal is
+    // first broader than the new share (Editor, then shared again as
+    // Reader), then narrower (Reader, then shared again as Editor), where
+    // a tie between the two would pick the wrong one: only the removal's
+    // key era decides.
     let (addr, repo) = serve_keeping().await;
     let (via, _up, down) = relay_split(addr).await;
     let (mut desk, phrase) = Dev::create();
@@ -1560,15 +1705,14 @@ async fn a_role_confirmed_after_a_removal_does_not_outrank_another_devices_new_s
             })
             .await;
 
-        // The desk changes her role and removes her; the server applies
-        // both, and the desk hears of neither.
+        // The desk changes her role; the server applies it and stores the
+        // new key, and the desk hears of neither.
         down.send_replace(false);
         let desk_client = desk.client.as_ref().unwrap();
         desk_client
             .set_role(&note, &bia_code, before)
             .await
             .unwrap();
-        desk_client.unshare(&note, &bia_code).await.unwrap();
         desk.poke();
         let deadline = tokio::time::Instant::now() + WAIT;
         while on_server() != [before] {
@@ -1584,12 +1728,23 @@ async fn a_role_confirmed_after_a_removal_does_not_outrank_another_devices_new_s
                 newest_key(d, &note) == start + 1
             })
             .await;
-        laptop
-            .until("the laptop reads the removal", |d| listed(d, &note) == 0)
-            .await;
 
-        // The laptop shares her again under the new key, without having
-        // read the desk's role change (only confirmed later).
+        // The laptop removes her (a key change of its own) and shares her
+        // again under that key, without having read the desk's role change
+        // (only confirmed later).
+        laptop
+            .client
+            .as_ref()
+            .unwrap()
+            .unshare(&note, &bia_code)
+            .await
+            .unwrap();
+        laptop.until("the laptop settles", settled).await;
+        laptop
+            .until("the laptop on the removal's key", |d| {
+                newest_key(d, &note) == start + 2 && listed(d, &note) == 0
+            })
+            .await;
         share_when_ready(&laptop, &note, &bia_code, again).await;
         laptop.until("the laptop settles", settled).await;
         accept_invites(&bia, "bia's new invite", 1).await;
@@ -1633,8 +1788,8 @@ async fn a_role_confirmed_after_a_removal_does_not_outrank_another_devices_new_s
         assert_eq!(on_server(), [again], "round {round}");
         assert_eq!(roles_listed(&desk, &note), [name(again)], "round {round}");
         assert_eq!(roles_listed(&laptop, &note), [name(again)], "round {round}");
-        desk.until("the desk on the new key", |d| {
-            newest_key(d, &note) == start + 1
+        desk.until("the desk on the removal's key", |d| {
+            newest_key(d, &note) == start + 2
         })
         .await;
     }

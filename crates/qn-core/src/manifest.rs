@@ -42,6 +42,12 @@ pub struct ManifestNote {
     /// Earlier versions of the key (wrapped JSON, oldest first), so a new
     /// device can still open edits made before a rotation.
     pub old_keys: Vec<String>,
+    /// The first key version from which the note takes only signed edits,
+    /// once a device of the account learned it (see `edits.rs`).
+    pub signed_from: Option<u32>,
+    /// The owner's newest pass letting this account edit a note shared with
+    /// it: `"<version>:<hex>"`.
+    pub pass: Option<String>,
 }
 
 /// A file attached to a note, as the account's other devices learn of it.
@@ -257,6 +263,14 @@ impl Manifest {
             let old = serde_json::to_string(&n.old_keys)?;
             set(&m, "old_keys", LoroValue::from(old.as_str()))?;
         }
+        // Written only when known: a device that has not learned them yet
+        // does not erase what another wrote.
+        if let Some(v) = n.signed_from {
+            set(&m, "signed_from", LoroValue::from(i64::from(v)))?;
+        }
+        if let Some(p) = &n.pass {
+            set(&m, "pass", LoroValue::from(p.as_str()))?;
+        }
         set(&m, "owner", opt_str(&n.owner))
     }
 
@@ -395,6 +409,8 @@ impl Manifest {
                     old_keys: field_str(&f, "old_keys")
                         .and_then(|j| serde_json::from_str(&j).ok())
                         .unwrap_or_default(),
+                    signed_from: field_i64(&f, "signed_from").and_then(|v| u32::try_from(v).ok()),
+                    pass: field_str(&f, "pass"),
                     id,
                 })
             })
@@ -646,6 +662,8 @@ mod tests {
             key: "{}".into(),
             owner: None,
             old_keys: vec![],
+            signed_from: None,
+            pass: None,
         }
     }
 

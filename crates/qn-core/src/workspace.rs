@@ -616,10 +616,18 @@ impl Workspace {
         let key = NoteKey::generate()?;
         let wrapped = key.wrap(&self.mk, &id)?;
         let wrapped = serde_json::to_vec(&wrapped).map(|w| (wrapped.version, w))?;
+        // A note made by this version takes only signed edits from its
+        // first key on (see `edits.rs`).
         let made = self
             .store
             .put_note(&row)
             .and_then(|()| self.store.put_note_key(&id, wrapped.0, &wrapped.1))
+            .and_then(|()| {
+                self.store.set_meta(
+                    &format!("{}{id}", crate::edits::SIGNED_FROM),
+                    &1u32.to_be_bytes(),
+                )
+            })
             .map_err(CoreError::from)
             .and_then(|()| NoteDoc::new(self.peer));
         match made {
@@ -1211,6 +1219,8 @@ impl Workspace {
                 .note_owner(id)?
                 .map(|o| qn_sync_proto::Fixed(o).to_hex()),
             old_keys,
+            signed_from: self.signed_from(id)?,
+            pass: self.editor_pass_text(id)?,
         })
     }
 
@@ -1323,6 +1333,20 @@ impl Workspace {
                 self.docs.remove(&id);
                 self.forget_vectors(&id);
                 erased.insert(id);
+            }
+        }
+        // What another of our devices learned about signed edits: from
+        // which key a note takes only signed edits, and our pass to edit a
+        // note shared with us. Both are checked again here.
+        for n in &notes {
+            if erased.contains(&n.id) || self.store.note(&n.id).is_err() {
+                continue;
+            }
+            if let Some(v) = n.signed_from {
+                self.lower_signed_from(&n.id, v)?;
+            }
+            if let Some(p) = &n.pass {
+                self.take_editor_pass_text(&n.id, p)?;
             }
         }
         self.retype_from_manifest()?;

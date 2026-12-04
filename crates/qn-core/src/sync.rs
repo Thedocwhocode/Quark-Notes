@@ -14,9 +14,9 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use qn_crypto::{
-    ContentKind, DeviceKey, KeyEpoch, NoteKey, PublicIdentity, RecoveryPhrase, ShareEnvelope,
-    Vault, VaultHeader, WrappedNoteKey, open_share, piece_blob, seal_share, split_piece,
-    split_update,
+    ContentKind, DeviceKey, EditorPass, KeyEpoch, NoteKey, PublicIdentity, RecoveryPhrase,
+    ShareEnvelope, Vault, VaultHeader, WrappedNoteKey, open_share, piece_blob, seal_share,
+    split_piece, split_update,
 };
 use qn_sync_proto::{
     AccountId, Auth, ClientMsg, DeviceInfo, DocId, ErrorCode, Fixed, Item, ItemKind, MANIFEST_SALT,
@@ -76,6 +76,24 @@ const PENDING_REVOKES: &str = "pending_revokes";
 
 /// Where the shares not yet delivered are kept (in `meta`).
 const PENDING_SHARES: &str = "pending_shares";
+/// Meta key: our notes whose key must change because someone's role there
+/// changed, each with the epoch of ours that does it once one is queued.
+/// Saved with the role change, and cleared only when the server stores
+/// that epoch: a key change that fails, or that loses to another device's
+/// epoch (which may still hold the old editor's pass), is made again.
+const ROLE_REKEYS: &str = "role_rekeys";
+
+/// One entry of [`ROLE_REKEYS`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct RoleRekey {
+    note_id: String,
+    epoch: Option<[u8; 16]>,
+    /// After our epoch lost: the winner's version, whose epoch must be
+    /// read here before the key changes again on top of it (trying the
+    /// same version again would only lose again).
+    #[serde(default)]
+    after: Option<u32>,
+}
 
 /// Set (in `meta`) while the vault moves to another sync server, until
 /// every step of the move is done (see `Workspace::finish_server_move`).
@@ -230,7 +248,7 @@ struct PendingRevoke {
     rotate_after: Option<u32>,
 }
 
-fn account_of(id: &PublicIdentity) -> AccountId {
+pub(crate) fn account_of(id: &PublicIdentity) -> AccountId {
     account_id(&id.x25519, &id.ed25519)
 }
 
@@ -297,6 +315,13 @@ struct ShareContext {
     role: String,
     envelope_id: String,
     issued_at: i64,
+    /// From which key version the note takes only signed edits, as the
+    /// owner knows it (see `edits.rs`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    signed_from: Option<u32>,
+    /// For an editor: the owner's pass for the key handed over, hex.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pass: Option<String>,
 }
 
 fn role_name(role: Role) -> &'static str {
@@ -732,12 +757,14 @@ impl Workspace {
                     recipients.push(p);
                 }
             }
-            let epoch = serde_json::to_vec(&KeyEpoch::create(
+            let editors = self.note_editors(&note_id)?;
+            let epoch = serde_json::to_vec(&KeyEpoch::create_signed(
                 &self.identity,
                 &note_id,
                 &prev,
                 &key,
                 &recipients,
+                &editors,
             )?)?;
             let id: [u8; 16] = qn_crypto::random_bytes()?;
             self.store.transaction(|st| {
@@ -774,7 +801,8 @@ impl Workspace {
                     parse_share_code(&p.code),
                 )
             {
-                p.payload = self.share_payload(&p.note_id, &recipient, p.role, &key)?;
+                let role = self.sealing_role(p)?;
+                p.payload = self.share_payload(&p.note_id, &recipient, role, &key)?;
                 p.key_version = newest;
             }
         }
@@ -983,6 +1011,12 @@ impl Workspace {
                         .and_then(|(_, _, _, data)| serde_json::from_slice::<KeyEpoch>(&data).ok());
                     if let Some(epoch) = sent {
                         self.owe_missed_by_epoch(&note_id, &epoch)?;
+                        // Ours and stored: from this key on, the note takes
+                        // only signed edits here too, without waiting for
+                        // the epoch to come back from the log.
+                        if epoch.signed {
+                            self.lower_signed_from(&note_id, v)?;
+                        }
                     }
                     if self.reused_epoch(&note_id)? == Some(update.0) {
                         reused_mark = Some(format!("{EPOCH_REUSED}{note_id}"));
@@ -1010,7 +1044,17 @@ impl Workspace {
                 if changed {
                     self.put_pending_revokes(&pending)?;
                 }
+                // A key change owed by a role change is done once stored.
+                let mut rekeys = self.role_rekeys()?;
+                let owed = rekeys.len();
+                rekeys.retain(|r| r.epoch != Some(update.0));
+                let rekeys = (rekeys.len() != owed)
+                    .then(|| serde_json::to_vec(&rekeys))
+                    .transpose()?;
                 self.store.transaction(|st| {
+                    if let Some(bytes) = &rekeys {
+                        st.set_meta(ROLE_REKEYS, bytes)?;
+                    }
                     st.mark_pushed(&update.0)?;
                     st.drop_outbox(&update.0)?;
                     if let Some(mark) = &reused_mark {
@@ -1455,6 +1499,10 @@ impl Workspace {
         // Removals whose epoch lost to another device's: the key changes
         // again, on top of the winner's, once that key is here.
         self.rotations_owed(s)?;
+        // Key changes owed by role changes that failed or lost.
+        self.role_rekeys_owed(s)?;
+        // Our notes shared before signed edits move to a signed key.
+        self.signing_owed(s)?;
         let mut out = self.reseal_envelopes()?;
         // People one of our key changes left out without our deciding it.
         if removals_recorded {
@@ -1584,19 +1632,27 @@ impl Workspace {
                     Some(id) => id,
                     None => self.store.ensure_update_id(u.seq)?,
                 };
-                budget -= 1;
-                if s.in_flight.insert(id) {
+                if !s.in_flight.contains(&id) {
                     if !keys.contains_key(&note_id) {
                         keys.insert(note_id.clone(), self.sealing_key(&note_id)?);
                     }
                     let key = &keys[&note_id];
+                    // Signed by us; an editor's edit carries the owner's
+                    // pass for this key, and waits here until it comes.
+                    let Some(plain) =
+                        self.sign_outgoing(&note_id, key.version, &Fixed(id), &u.data)?
+                    else {
+                        continue;
+                    };
+                    s.in_flight.insert(id);
                     out.push(ClientMsg::Push {
                         doc,
                         update: Fixed(id),
-                        data: ByteBuf::from(key.seal_update(&note_id, &Fixed(id), &u.data)?),
+                        data: ByteBuf::from(key.seal_update(&note_id, &Fixed(id), &plain)?),
                         kind: ItemKind::Data,
                     });
                 }
+                budget -= 1;
                 if budget == 0 {
                     break 'pages;
                 }
@@ -1740,16 +1796,27 @@ impl Workspace {
                     let opened = split_update(&item.data).ok().and_then(|(version, id, _)| {
                         let key = self.note_key_version(note_id, version).ok()?;
                         let plain = key.open_update(note_id, &item.data).ok()?;
-                        Some((id, plain))
+                        Some((version, id, plain))
                     });
-                    let Some((id, plain)) = opened else {
+                    let Some((version, id, plain)) = opened else {
                         s.changes
                             .errors
                             .push("an update to a note could not be opened and was skipped".into());
                         cursor = item.seq;
                         continue;
                     };
-                    if self.import_remote(note_id, &plain, id.0)? {
+                    // Taken only from the owner or someone holding the
+                    // owner's pass for this key, once the note takes only
+                    // signed edits.
+                    let data = match self.check_incoming(note_id, version, &id, &plain)? {
+                        Ok(data) => data,
+                        Err(why) => {
+                            s.changes.errors.push(why.into());
+                            cursor = item.seq;
+                            continue;
+                        }
+                    };
+                    if self.import_remote(note_id, data, id.0)? {
                         s.changes.notes.insert(note_id.clone());
                         s.changes.tree = true;
                     }
@@ -2078,6 +2145,36 @@ impl Workspace {
                 return Ok(());
             }
         };
+        // Signed by the owner with the rest of the epoch: from this key on,
+        // the note takes only signed edits, and here is our pass if we may
+        // edit under it.
+        let mut learned = false;
+        if epoch.signed {
+            learned |= self.lower_signed_from(note_id, epoch.version)?;
+        }
+        if let Some(key) = &key {
+            let me = self.identity.public();
+            match epoch.editor_passes(key) {
+                Ok(passes) => {
+                    for (editor, pass) in passes {
+                        if editor == me {
+                            learned |= self.keep_editor_pass(note_id, epoch.version, &pass)?;
+                        }
+                    }
+                }
+                Err(e) => s.changes.errors.push(format!(
+                    "the editors' passes in a key change were refused: {e}"
+                )),
+            }
+        }
+        // On every read of a signed epoch, not only when something was
+        // learned now: a read cut short after saving these but before the
+        // manifest was written learns nothing the second time, and the
+        // other devices would never hear of them. Writing the same entry
+        // again changes nothing in the manifest.
+        if (learned || epoch.signed) && self.store.note(note_id).is_ok() {
+            self.mirror_note(note_id)?;
+        }
         match key {
             Some(key) if key.version <= newest => {
                 // Ours, a replay, or a version we hold a different key for:
@@ -2176,8 +2273,41 @@ impl Workspace {
         // newer one that only reached us through the manifest would be
         // turned back, or could hand the key to someone that epoch left out.
         let key = self.share_key(note_id)?;
-        let payload = self.share_payload(note_id, &recipient, role, &key)?;
         let member = account_of(&recipient);
+        // A removal of this person decided on another of our devices may
+        // name a key whose epoch has not reached the server yet (that
+        // device sends one key change at a time). A share under an older
+        // key counts for nothing against it (see `members`), so it would
+        // be lost without a word: it waits for that key instead.
+        if self
+            .decided_members()
+            .get(&(note_id.to_owned(), member.0))
+            .and_then(|d| d.removed)
+            .is_some_and(|removed| removed > key.version)
+        {
+            return Err(CoreError::Invalid(
+                "this person's removal, made on another of your devices, is still on its way here; share it again once it has synced"
+                    .into(),
+            ));
+        }
+        // Sharing again as a reader with someone who may hold an editor's
+        // pass (this device lists them as an editor, maybe from a share
+        // still on its way) changes the key, as a role change does: their
+        // pass is for one key, and the new key's epoch gives them none.
+        let rekey = role == Role::Reader
+            && self
+                .store
+                .members_with_roles(note_id)?
+                .into_iter()
+                .any(|(a, _, r)| a == member.0 && role_of(&r) == Role::Editor);
+        if rekey && !self.members_settled(note_id)? {
+            return Err(CoreError::Invalid(
+                "this note's newest key, made on another of your devices, is still on its way here; try again once it has synced"
+                    .into(),
+            ));
+        }
+        let rekeys = rekey.then(|| self.role_rekeys_owing(note_id)).transpose()?;
+        let payload = self.share_payload(note_id, &recipient, role, &key)?;
         let code = share_code(&recipient);
         let mut pending = self.pending_shares()?;
         // What the server last confirmed for them: a share to them still
@@ -2243,13 +2373,44 @@ impl Workspace {
             st.add_member_since(note_id, &member.0, &code, role_name(role), key.version)?;
             st.remember_contact(&member.0, &code, now_ms())?;
             st.set_meta(PENDING_SHARES, &pending)?;
+            if let Some(bytes) = &rekeys {
+                st.set_meta(ROLE_REKEYS, bytes)?;
+            }
             match &roles {
                 Some(Some(bytes)) => st.set_meta(members::PENDING_ROLES, bytes),
                 Some(None) => st.delete_meta(members::PENDING_ROLES),
                 None => Ok(()),
             }
         })?;
+        // The key change is owed (saved above): if it fails now, the next
+        // poll makes it (`role_rekeys_owed`).
+        if rekey && let Err(e) = self.rotate(note_id, None) {
+            eprintln!("could not change the key after a role change, will try again: {e}");
+        }
         Ok(vec![grant])
+    }
+
+    /// The role a share still on its way is sealed with when it goes again
+    /// under a newer key: never more than the person's role here now. A
+    /// change to reader made after the share made that newer key, and its
+    /// epoch gave them no pass; sealing the share's own older role would
+    /// hand them one for it. The grant keeps the share's role, so the
+    /// server applies the share and then the change, in that order.
+    fn sealing_role(&self, p: &PendingShare) -> Result<Role> {
+        if p.role == Role::Reader {
+            return Ok(Role::Reader);
+        }
+        let now = self
+            .store
+            .members_with_roles(&p.note_id)?
+            .into_iter()
+            .find(|(a, _, _)| *a == p.member)
+            .map(|(_, _, r)| role_of(&r));
+        Ok(if now == Some(Role::Reader) {
+            Role::Reader
+        } else {
+            p.role
+        })
     }
 
     /// The envelope that hands `key` to `recipient`, with the note's kind
@@ -2263,10 +2424,16 @@ impl Workspace {
     ) -> Result<Vec<u8>> {
         let row = self.store.note(note_id)?;
         let envelope_id: [u8; 16] = qn_crypto::random_bytes()?;
+        let pass = (role == Role::Editor).then(|| {
+            Fixed(EditorPass::issue(&self.identity, note_id, key.version, recipient).to_bytes())
+                .to_hex()
+        });
         let context = serde_json::to_vec(&ShareContext {
             role: role_name(role).into(),
             envelope_id: Fixed(envelope_id).to_hex(),
             issued_at: now_ms(),
+            signed_from: self.signed_from(note_id)?,
+            pass,
         })?;
         let envelope = seal_share(&self.identity, recipient, note_id, key, &context)?;
         let meta = serde_json::to_vec(&ShareMeta {
@@ -2450,7 +2617,8 @@ impl Workspace {
             role: p.role,
             key_version: p.key_version,
         });
-        p.payload = self.share_payload(&p.note_id, &recipient, p.role, &key)?;
+        let role = self.sealing_role(p)?;
+        p.payload = self.share_payload(&p.note_id, &recipient, role, &key)?;
         p.key_version = key.version;
         p.nonce = share_nonce()?;
         Ok(Some(true))
@@ -2514,7 +2682,8 @@ impl Workspace {
                 dropped.push(i);
                 continue;
             };
-            p.payload = self.share_payload(&p.note_id, &recipient, p.role, &key)?;
+            let role = self.sealing_role(p)?;
+            p.payload = self.share_payload(&p.note_id, &recipient, role, &key)?;
             p.key_version = key.version;
             p.nonce = share_nonce()?;
             p.reseal_for = None;
@@ -2553,13 +2722,25 @@ impl Workspace {
             ));
         }
         self.members_read(s)?;
-        if !self
+        let Some((code_before, role_before)) = self
             .store
-            .members(note_id)?
-            .iter()
-            .any(|(a, _)| *a == member.0)
-        {
+            .members_with_roles(note_id)?
+            .into_iter()
+            .find(|(a, _, _)| *a == member.0)
+            .map(|(_, c, r)| (c, r))
+        else {
             return Err(CoreError::NotFound("that person is not a member".into()));
+        };
+        let before = role_of(&role_before);
+        // A new role changes the key too (below): an editor's pass is for
+        // one key, so a new editor needs one and someone made a reader
+        // must be left with none for the key in use. Checked first, so a
+        // role is never queued without its key change.
+        if before != role && !self.members_settled(note_id)? {
+            return Err(CoreError::Invalid(
+                "this note's newest key, made on another of your devices, is still on its way here; try again once it has synced"
+                    .into(),
+            ));
         }
         // A role change hands over no key, so it names no version, and the
         // server only changes the role of someone already a member. It
@@ -2572,9 +2753,38 @@ impl Workspace {
         // The list shows the new role in the same transaction that queues
         // its grant.
         let code = code.trim();
+        let queued_before = self.store.meta(members::PENDING_ROLES)?;
+        let rekeys_before = self.store.meta(ROLE_REKEYS)?;
+        let rekeys = (before != role)
+            .then(|| self.role_rekeys_owing(note_id))
+            .transpose()?;
         let msg = self.queue_role_with(doc.0, note_id, member.0, role, |st| {
-            st.add_member_with_role(note_id, &member.0, code, role_name(role))
+            st.add_member_with_role(note_id, &member.0, code, role_name(role))?;
+            match &rekeys {
+                Some(bytes) => st.set_meta(ROLE_REKEYS, bytes),
+                None => Ok(()),
+            }
         })?;
+        if before != role
+            && let Err(e) = self.rotate(note_id, None)
+        {
+            // The key change saves nothing when it fails (one transaction),
+            // so the role goes back as it was, with the queue: a role shown
+            // and sent without its key change would leave a new editor
+            // without a pass, or a new reader still holding one.
+            self.store.transaction(|st| {
+                st.add_member_with_role(note_id, &member.0, &code_before, &role_before)?;
+                match &rekeys_before {
+                    Some(bytes) => st.set_meta(ROLE_REKEYS, bytes)?,
+                    None => st.delete_meta(ROLE_REKEYS)?,
+                }
+                match &queued_before {
+                    Some(bytes) => st.set_meta(members::PENDING_ROLES, bytes),
+                    None => st.delete_meta(members::PENDING_ROLES),
+                }
+            })?;
+            return Err(e);
+        }
         if self.share_on_its_way(doc.0, member.0)? {
             if let ClientMsg::Grant { nonce, .. } = &msg {
                 s.roles_held.insert(*nonce);
@@ -2707,17 +2917,37 @@ impl Workspace {
                 .map(|member| (note_id.to_owned(), member, new.version)),
         );
         let to_record = serde_json::to_vec(&to_record)?;
-        let epoch = serde_json::to_vec(&KeyEpoch::create(
+        // A pass for every editor who keeps the note: someone removed, or
+        // made a reader, gets none for the new key.
+        let editors: Vec<PublicIdentity> = self
+            .note_editors(note_id)?
+            .into_iter()
+            .filter(|e| Some(&account_of(e).0) != removed)
+            .collect();
+        let epoch = serde_json::to_vec(&KeyEpoch::create_signed(
             &self.identity,
             note_id,
             &old,
             &new,
             &recipients,
+            &editors,
         )?)?;
         let wrapped = new.wrap(&self.mk, note_id)?;
         let wrapped_bytes = serde_json::to_vec(&wrapped)?;
         let mut row = self.store.note(note_id)?;
         let id: [u8; 16] = qn_crypto::random_bytes()?;
+        // Any key change made now gives passes from the roles saved now, so
+        // it does what a role change owed (see `ROLE_REKEYS`).
+        let mut rekeys = self.role_rekeys()?;
+        let mut rekey_owed = false;
+        for r in rekeys.iter_mut().filter(|r| r.note_id == note_id) {
+            r.epoch = Some(id);
+            r.after = None;
+            rekey_owed = true;
+        }
+        let rekeys = rekey_owed
+            .then(|| serde_json::to_vec(&rekeys))
+            .transpose()?;
         for p in pending
             .iter_mut()
             .filter(|p| p.doc == doc.0 && p.rotate_after.is_some())
@@ -2772,6 +3002,9 @@ impl Workspace {
                 st.put_note(&row)?;
             }
             st.set_meta(members::REMOVALS_TO_RECORD, &to_record)?;
+            if let Some(bytes) = &rekeys {
+                st.set_meta(ROLE_REKEYS, bytes)?;
+            }
             Ok(())
         })?;
         // The key change is saved, with the removals still to record: if
@@ -2828,10 +3061,27 @@ impl Workspace {
         let pending = (!pending.is_empty())
             .then(|| serde_json::to_vec(&pending))
             .transpose()?;
+        // A key change owed by a role change whose epoch lost is owed again,
+        // on top of the winner's key: that epoch may still hold the old
+        // editor's pass.
+        let mut rekeys = self.role_rekeys()?;
+        let mut reopened = false;
+        for r in rekeys
+            .iter_mut()
+            .filter(|r| r.epoch.is_some_and(|e| ids.contains(&e)))
+        {
+            r.epoch = None;
+            r.after = Some(newest);
+            reopened = true;
+        }
+        let rekeys = reopened.then(|| serde_json::to_vec(&rekeys)).transpose()?;
         let seen = format!("epoch_seen:{note_id}");
         self.store.transaction(|st| {
             for id in &ids {
                 st.drop_outbox(id)?;
+            }
+            if let Some(bytes) = &rekeys {
+                st.set_meta(ROLE_REKEYS, bytes)?;
             }
             if reused.is_some_and(|r| ids.contains(&r)) {
                 st.delete_meta(&format!("{EPOCH_REUSED}{note_id}"))?;
@@ -2922,6 +3172,136 @@ impl Workspace {
         Ok(())
     }
 
+    /// Moves each of our notes that is shared and does not yet take only
+    /// signed edits (made by an older version of the app) to a new key whose
+    /// epoch is marked signed, with a pass for each editor. Once that epoch
+    /// is read back here and by the members, the note takes only signed
+    /// edits from the new key on. Waits for the same things a removal's key
+    /// change waits for, so it never stops a poll.
+    fn signing_owed(&mut self, s: &SyncSession) -> Result<()> {
+        // The passes come from the roles listed here, which another device
+        // may have changed in the manifest not read yet: a pass given now
+        // to someone made a reader there would let them keep editing.
+        if !s.caught_up.contains(&self.manifest_doc()) {
+            return Ok(());
+        }
+        let queued: HashSet<String> = self
+            .store
+            .outbox()?
+            .into_iter()
+            .filter(|(_, _, kind, _)| ItemKind::from_code(*kind as i16) == ItemKind::KeyEpoch)
+            .map(|(_, n, _, _)| n)
+            .collect();
+        let revoking: HashSet<[u8; 16]> = self.pending_revokes()?.iter().map(|p| p.doc).collect();
+        let notes: Vec<(DocId, String)> = s
+            .targets
+            .iter()
+            .filter_map(|(doc, t)| match t {
+                Target::Note(n) if s.caught_up.contains(doc) => Some((*doc, n.clone())),
+                _ => None,
+            })
+            .collect();
+        for (doc, note_id) in notes {
+            if self.store.note_owner(&note_id)?.is_some()
+                || self.signed_from(&note_id)?.is_some()
+                || queued.contains(&note_id)
+                || revoking.contains(&doc.0)
+                || self.store.members(&note_id)?.is_empty()
+                || !self.members_settled(&note_id)?
+            {
+                continue;
+            }
+            let newest = self.newest_key_version(&note_id)?;
+            if newest >= 2 && self.epoch_read(&note_id)? < newest {
+                continue;
+            }
+            // One note's failure must not stop the poll: the note stays
+            // unsigned and the next poll tries again.
+            if let Err(e) = self.rotate(&note_id, None) {
+                eprintln!("could not move a shared note to a signed key, will try again: {e}");
+            }
+        }
+        Ok(())
+    }
+
+    fn role_rekeys(&self) -> Result<Vec<RoleRekey>> {
+        Ok(match self.store.meta(ROLE_REKEYS)? {
+            Some(bytes) => serde_json::from_slice(&bytes)?,
+            None => Vec::new(),
+        })
+    }
+
+    /// The list of owed key changes with `note_id` owing one (no epoch
+    /// yet), to save in the same transaction as the role change.
+    fn role_rekeys_owing(&self, note_id: &str) -> Result<Vec<u8>> {
+        let mut all = self.role_rekeys()?;
+        all.retain(|r| r.note_id != note_id);
+        all.push(RoleRekey {
+            note_id: note_id.to_owned(),
+            epoch: None,
+            after: None,
+        });
+        Ok(serde_json::to_vec(&all)?)
+    }
+
+    /// Makes the key changes that role changes still owe (see
+    /// [`ROLE_REKEYS`]): one that failed when the role changed, or whose
+    /// epoch lost to another device's. Waits for what any key change here
+    /// waits for (the list read, the newest key's epoch read, no key change
+    /// of ours queued), so it never stops a poll.
+    fn role_rekeys_owed(&mut self, s: &SyncSession) -> Result<()> {
+        let owed = self.role_rekeys()?;
+        if owed.is_empty() || !s.caught_up.contains(&self.manifest_doc()) {
+            return Ok(());
+        }
+        let epochs: Vec<([u8; 16], String)> = self
+            .store
+            .outbox()?
+            .into_iter()
+            .filter(|(_, _, kind, _)| ItemKind::from_code(*kind as i16) == ItemKind::KeyEpoch)
+            .map(|(id, n, _, _)| (id, n))
+            .collect();
+        let mut gone = Vec::new();
+        for r in owed {
+            if r.epoch
+                .is_some_and(|e| epochs.iter().any(|(id, _)| *id == e))
+            {
+                continue; // On its way.
+            }
+            // A note no longer here, or not ours, owes nothing.
+            if self.store.note(&r.note_id).is_err() || self.store.note_owner(&r.note_id)?.is_some()
+            {
+                gone.push(r.note_id);
+                continue;
+            }
+            let (doc, _) = self.note_doc(&r.note_id)?;
+            if let Some(winner) = r.after
+                && (self.newest_key_version(&r.note_id)? < winner
+                    || self.epoch_read(&r.note_id)? < winner)
+            {
+                continue; // The winner's epoch is not read here yet.
+            }
+            if !s.caught_up.contains(&doc)
+                || epochs.iter().any(|(_, n)| *n == r.note_id)
+                || !self.members_settled(&r.note_id)?
+            {
+                continue;
+            }
+            // One note's failure must not stop the poll for the others:
+            // the entry stays owed and the next poll tries again.
+            if let Err(e) = self.rotate(&r.note_id, None) {
+                eprintln!("could not change a note's key after a role change, will try again: {e}");
+            }
+        }
+        if !gone.is_empty() {
+            let mut all = self.role_rekeys()?;
+            all.retain(|r| !gone.contains(&r.note_id));
+            self.store
+                .set_meta(ROLE_REKEYS, &serde_json::to_vec(&all)?)?;
+        }
+        Ok(())
+    }
+
     /// Whether a removal or a turned-back envelope waits on a newer key of
     /// the note behind `doc`.
     fn waits_on_key(&self, doc: &DocId) -> Result<bool> {
@@ -2979,11 +3359,15 @@ impl Workspace {
         let snapshot = self.note_snapshot(note_id)?;
         let key = self.sealing_key(note_id)?;
         let id: [u8; 16] = qn_crypto::random_bytes()?;
+        // Ours, so always signed and never held back.
+        let signed = self
+            .sign_outgoing(note_id, key.version, &Fixed(id), &snapshot)?
+            .ok_or_else(|| CoreError::Invalid("the owner's fold could not be signed".into()))?;
         Ok(vec![ClientMsg::Compact {
             doc,
             covers,
             update: Fixed(id),
-            data: ByteBuf::from(key.seal_update(note_id, &Fixed(id), &snapshot)?),
+            data: ByteBuf::from(key.seal_update(note_id, &Fixed(id), &signed)?),
         }])
     }
 
@@ -3141,6 +3525,8 @@ impl Workspace {
                 role: "editor".into(),
                 envelope_id: String::new(),
                 issued_at: 0,
+                signed_from: None,
+                pass: None,
             }
         } else {
             serde_json::from_slice(&p.envelope.context)?
@@ -3206,6 +3592,19 @@ impl Workspace {
             ));
         }
         let note_id = p.envelope.note_id.clone();
+        // An invite to a note this vault already has counts only from that
+        // note's owner. Anyone else who holds its key (a member) could
+        // otherwise hand over keys of their making, or say the note takes
+        // only signed edits from an earlier key, and the note's real
+        // history would be left out. Our own notes take no invite.
+        if self.store.note(&note_id).is_ok() && self.store.note_owner(&note_id)? != Some(row.sender)
+        {
+            self.store.answer_incoming_share(id, "decline")?;
+            return Err(CoreError::Invalid(
+                "this invite names a note that belongs to someone else, so it was turned down"
+                    .into(),
+            ));
+        }
         // A note this vault already follows has its role from the server
         // (`Subscribed` and `Access`), which knows of every role change
         // made after this envelope was sealed: the owner may have shared it
@@ -3258,6 +3657,23 @@ impl Workspace {
         }
         for k in missing {
             self.store_note_key(&note_id, k)?;
+        }
+        // Both signed with the envelope, by the note's owner.
+        let mut learned = false;
+        if let Some(v) = ctx.signed_from {
+            learned |= self.lower_signed_from(&note_id, v)?;
+        }
+        if role_of(&ctx.role) == Role::Editor
+            && let Some(pass) = ctx
+                .pass
+                .as_deref()
+                .and_then(Fixed::<{ qn_crypto::PASS_LEN }>::from_hex)
+                .and_then(|b| EditorPass::from_bytes(&b.0).ok())
+        {
+            learned |= self.keep_editor_pass(&note_id, key.version, &pass)?;
+        }
+        if learned {
+            self.mirror_note(&note_id)?;
         }
         if !following {
             self.store
@@ -3409,7 +3825,9 @@ mod url_tests {
 #[cfg(test)]
 mod stale_tests {
     use super::*;
+    use crate::edits::{BAD_SIGNATURE, NOT_AN_EDITOR, UNSIGNED_REFUSED};
     use crate::{KdfParams, NoteKind};
+    use qn_crypto::{Signed, open_signed, sign_edit};
 
     const PASSWORD: &str = "senha-de-teste-longa";
 
@@ -3856,6 +4274,33 @@ mod stale_tests {
     }
 
     #[test]
+    fn sharing_again_waits_for_the_key_of_a_removal_made_on_another_device() {
+        // The desk removed Bia under key 3, and its manifest says so, but
+        // key 3's epoch has not reached the server: here the newest key is
+        // still 1. A share now would hand over key 1, older than the
+        // removal, and count for nothing: it is refused, not lost.
+        let d = tempfile::tempdir().unwrap();
+        let mut w = workspace(&d);
+        let other = tempfile::tempdir().unwrap();
+        let bia = workspace(&other).identity.public();
+        let code = share_code(&bia);
+        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
+        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        w.record_member_removed(&note_id, &account_of(&bia).0, 3)
+            .unwrap();
+        let refused = w
+            .share_note(&s, &note_id, &code, Role::Editor)
+            .unwrap_err()
+            .to_string();
+        assert!(refused.contains("removal"), "{refused}");
+        assert!(refused.contains("still on its way"), "{refused}");
+        // Someone else is shared as before.
+        let third = tempfile::tempdir().unwrap();
+        let carol = share_code(&workspace(&third).identity.public());
+        assert!(w.share_note(&s, &note_id, &carol, Role::Reader).is_ok());
+    }
+
+    #[test]
     fn sharing_waits_until_a_removal_is_confirmed() {
         let d = tempfile::tempdir().unwrap();
         let mut w = workspace(&d);
@@ -3932,6 +4377,371 @@ mod stale_tests {
         assert!(w.pending_roles().unwrap().is_empty());
     }
 
+    /// Kody on PR 56: the role is saved and queued before the key change
+    /// it needs. If that key change fails, the role goes back as it was,
+    /// nothing is queued for the server, and the key stays the same.
+    #[test]
+    fn a_role_change_whose_key_change_fails_is_undone() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = workspace(&d);
+        let other = tempfile::tempdir().unwrap();
+        let code = share_code(&workspace(&other).identity.public());
+        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
+        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        let out = w.share_note(&s, &note_id, &code, Role::Reader).unwrap();
+        let bia = grants(&out)[0].0;
+        w.sync_handle(
+            &mut s,
+            ServerMsg::Granted {
+                doc,
+                member: bia,
+                role: Role::Reader,
+                nonce: grant_nonce(&out),
+            },
+        )
+        .unwrap();
+        let keys_before = w.store.note_keys(&note_id).unwrap().len();
+        let queued_before = w.pending_roles().unwrap().len();
+        w.store
+            .run_sql_for_tests(
+                "CREATE TEMP TRIGGER fail_keys BEFORE INSERT ON note_keys \
+                 BEGIN SELECT RAISE(ABORT, 'falha de teste'); END;",
+            )
+            .unwrap();
+        assert!(
+            w.set_member_role(&mut s, &note_id, &code, Role::Editor)
+                .is_err()
+        );
+        let role = w
+            .store
+            .members_with_roles(&note_id)
+            .unwrap()
+            .into_iter()
+            .find(|(a, _, _)| *a == bia.0)
+            .map(|(_, _, r)| r);
+        assert_eq!(role.as_deref(), Some("reader"));
+        assert_eq!(w.pending_roles().unwrap().len(), queued_before);
+        assert_eq!(w.store.note_keys(&note_id).unwrap().len(), keys_before);
+        // Once the key can change again, the role change goes through.
+        w.store.run_sql_for_tests("DROP TRIGGER fail_keys").unwrap();
+        w.set_member_role(&mut s, &note_id, &code, Role::Editor)
+            .unwrap();
+        assert_eq!(w.store.note_keys(&note_id).unwrap().len(), keys_before + 1);
+    }
+
+    /// CodeRabbit on PR 56: sharing again as a reader with someone who
+    /// edits changes the key, as a role change does. Their pass is for one
+    /// key; the new key's epoch gives them none. The key change is owed
+    /// until the server stores it.
+    #[test]
+    fn sharing_again_as_a_reader_with_an_editor_changes_the_key() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = workspace(&d);
+        let other = tempfile::tempdir().unwrap();
+        let bia_ws = workspace(&other);
+        let bia_id = bia_ws.identity.public();
+        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
+        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        share_delivered(&mut w, &mut s, &note_id, doc, &bia_id);
+        let before = w.newest_key_version(&note_id).unwrap();
+        let mut out = w
+            .share_note(&s, &note_id, &share_code(&bia_id), Role::Reader)
+            .unwrap();
+        out.extend(w.sync_poll(&mut s).unwrap());
+        let (eid, epoch) = pushed_epoch(&out).expect("the key changes");
+        assert_eq!(epoch.version, before + 1);
+        let key = w.note_key_version(&note_id, epoch.version).unwrap();
+        assert!(
+            epoch
+                .editor_passes(&key)
+                .unwrap()
+                .iter()
+                .all(|(who, _)| *who != bia_id),
+            "no pass for her under the new key"
+        );
+        assert!(
+            epoch.key_for(&bia_ws.identity).unwrap().is_some(),
+            "she still reads"
+        );
+        assert_eq!(w.role_rekeys().unwrap()[0].epoch, Some(eid));
+        w.sync_handle(&mut s, ack(doc, eid, 2)).unwrap();
+        assert!(w.role_rekeys().unwrap().is_empty(), "done once stored");
+    }
+
+    /// CodeRabbit on PR 56: the key change of a role change loses to
+    /// another device of ours, whose epoch (made before it knew of the
+    /// change) still gives the old editor a pass. The change is owed again
+    /// and waits for the winner's epoch; then the key changes on top of it,
+    /// with no pass for her, and only that epoch, once stored, settles it.
+    #[test]
+    fn a_role_change_whose_key_change_lost_changes_the_key_again() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = workspace(&d);
+        let other = tempfile::tempdir().unwrap();
+        let bia_id = workspace(&other).identity.public();
+        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
+        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        share_delivered(&mut w, &mut s, &note_id, doc, &bia_id);
+        let old = w.note_key(&note_id).unwrap();
+        let won = old.rotate().unwrap();
+        let winner = KeyEpoch::create_signed(
+            &w.identity,
+            &note_id,
+            &old,
+            &won,
+            &[w.identity.public(), bia_id],
+            &[bia_id],
+        )
+        .unwrap();
+        let mut out = w
+            .set_member_role(&mut s, &note_id, &share_code(&bia_id), Role::Reader)
+            .unwrap();
+        out.extend(w.sync_poll(&mut s).unwrap());
+        let (ours, _) = pushed_epoch(&out).expect("the role change moves the key");
+        let out = w
+            .sync_handle(
+                &mut s,
+                ServerMsg::EpochStale {
+                    doc,
+                    update: Fixed(ours),
+                    key_version: won.version,
+                },
+            )
+            .unwrap();
+        // Owed again, and not tried under the version that just lost.
+        assert!(pushed_epoch(&out).is_none(), "{out:?}");
+        let owed = w.role_rekeys().unwrap();
+        assert_eq!(owed[0].epoch, None);
+        assert_eq!(owed[0].after, Some(won.version));
+        let mut out = w.sync_handle(&mut s, epoch_item(doc, 2, &winner)).unwrap();
+        out.extend(w.sync_poll(&mut s).unwrap());
+        let (again_id, again) = pushed_epoch(&out).expect("the key changes again");
+        assert_eq!(again.version, won.version + 1);
+        let key = w.note_key_version(&note_id, again.version).unwrap();
+        assert!(
+            again
+                .editor_passes(&key)
+                .unwrap()
+                .iter()
+                .all(|(who, _)| *who != bia_id)
+        );
+        w.sync_handle(&mut s, ack(doc, again_id, 3)).unwrap();
+        assert!(w.role_rekeys().unwrap().is_empty());
+    }
+
+    /// Kody on PR 56: an owed key change that fails leaves the poll going
+    /// (the rest of the poll still runs) and stays owed until it works.
+    #[test]
+    fn an_owed_key_change_that_fails_does_not_stop_the_poll() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = workspace(&d);
+        let other = tempfile::tempdir().unwrap();
+        let bia_id = workspace(&other).identity.public();
+        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
+        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        share_delivered(&mut w, &mut s, &note_id, doc, &bia_id);
+        let owed = w.role_rekeys_owing(&note_id).unwrap();
+        w.store.set_meta(ROLE_REKEYS, &owed).unwrap();
+        w.store
+            .run_sql_for_tests(
+                "CREATE TEMP TRIGGER fail_keys BEFORE INSERT ON note_keys \
+                 BEGIN SELECT RAISE(ABORT, 'falha de teste'); END;",
+            )
+            .unwrap();
+        let out = w.sync_poll(&mut s).expect("the poll goes on");
+        assert!(pushed_epoch(&out).is_none());
+        assert_eq!(w.role_rekeys().unwrap()[0].epoch, None, "still owed");
+        w.store.run_sql_for_tests("DROP TRIGGER fail_keys").unwrap();
+        let out = w.sync_poll(&mut s).unwrap();
+        let (eid, _) = pushed_epoch(&out).expect("tried again");
+        assert_eq!(w.role_rekeys().unwrap()[0].epoch, Some(eid));
+    }
+
+    /// CodeRabbit on PR 56: a note shared before signed edits moves to a
+    /// signed key only once the account's list is read here: the passes
+    /// come from the roles listed, which another device may have changed.
+    #[test]
+    fn moving_a_note_to_a_signed_key_waits_for_the_list() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = workspace(&d);
+        let other = tempfile::tempdir().unwrap();
+        let bia_id = workspace(&other).identity.public();
+        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
+        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        share_delivered(&mut w, &mut s, &note_id, doc, &bia_id);
+        w.store
+            .run_sql_for_tests(&format!(
+                "DELETE FROM meta WHERE key = '{}{note_id}';",
+                crate::edits::SIGNED_FROM
+            ))
+            .unwrap();
+        s.caught_up.remove(&w.manifest_doc());
+        w.sync_poll(&mut s).unwrap();
+        assert!(!w.queued_key_changes().unwrap().contains(&note_id));
+        manifest_caught_up(&mut w, &mut s);
+        w.sync_poll(&mut s).unwrap();
+        assert!(w.queued_key_changes().unwrap().contains(&note_id));
+    }
+
+    /// Kody on PR 56: moving an old shared note to a signed key that fails
+    /// leaves the poll going, and the next poll tries again.
+    #[test]
+    fn moving_a_note_to_a_signed_key_that_fails_does_not_stop_the_poll() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = workspace(&d);
+        let other = tempfile::tempdir().unwrap();
+        let bia_id = workspace(&other).identity.public();
+        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
+        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        share_delivered(&mut w, &mut s, &note_id, doc, &bia_id);
+        w.store
+            .run_sql_for_tests(&format!(
+                "DELETE FROM meta WHERE key = '{}{note_id}';",
+                crate::edits::SIGNED_FROM
+            ))
+            .unwrap();
+        w.store
+            .run_sql_for_tests(
+                "CREATE TEMP TRIGGER fail_keys BEFORE INSERT ON note_keys \
+                 BEGIN SELECT RAISE(ABORT, 'falha de teste'); END;",
+            )
+            .unwrap();
+        w.sync_poll(&mut s).expect("the poll goes on");
+        assert!(!w.queued_key_changes().unwrap().contains(&note_id));
+        w.store.run_sql_for_tests("DROP TRIGGER fail_keys").unwrap();
+        w.sync_poll(&mut s).unwrap();
+        assert!(w.queued_key_changes().unwrap().contains(&note_id));
+    }
+
+    /// CodeRabbit on PR 56: an invite naming a note this vault already has
+    /// counts only from that note's owner. A member holds the note's key
+    /// and could hand over a key of her own making; our own notes take no
+    /// invite at all.
+    #[test]
+    fn an_invite_to_a_note_here_counts_only_from_its_owner() {
+        let d = tempfile::tempdir().unwrap();
+        let mut ana = workspace(&d);
+        let note = ana.create_note(None, NoteKind::Doc).unwrap();
+        let key = ana.note_key(&note.id).unwrap();
+        let cd = tempfile::tempdir().unwrap();
+        let mut carla = workspace(&cd);
+        let invite = ana
+            .share_payload(&note.id, &carla.identity.public(), Role::Editor, &key)
+            .unwrap();
+        carla
+            .store
+            .put_incoming_share(1, &ana.account().0, &invite, now_ms())
+            .unwrap();
+        carla.accept_share(1).unwrap();
+        let md = tempfile::tempdir().unwrap();
+        let mallory = workspace(&md);
+        let forged = key.rotate().unwrap();
+        let forge = |to: &PublicIdentity| {
+            let ctx = serde_json::to_vec(&ShareContext {
+                role: "editor".into(),
+                envelope_id: Fixed(qn_crypto::random_bytes::<16>().unwrap()).to_hex(),
+                issued_at: now_ms(),
+                signed_from: Some(1),
+                pass: None,
+            })
+            .unwrap();
+            let meta = serde_json::to_vec(&ShareMeta {
+                kind: "doc".into(),
+                title: "falsa".into(),
+            })
+            .unwrap();
+            serde_json::to_vec(&SharePayload {
+                envelope: seal_share(&mallory.identity, to, &note.id, &forged, &ctx).unwrap(),
+                meta: forged.encrypt(&note.id, ContentKind::Meta, &meta).unwrap(),
+                older: Vec::new(),
+            })
+            .unwrap()
+        };
+        let to_carla = forge(&carla.identity.public());
+        carla
+            .store
+            .put_incoming_share(2, &mallory.account().0, &to_carla, now_ms())
+            .unwrap();
+        let refused = carla.accept_share(2).unwrap_err().to_string();
+        assert!(refused.contains("belongs to someone else"), "{refused}");
+        assert_eq!(
+            carla.newest_key_version(&note.id).unwrap(),
+            1,
+            "no key of hers"
+        );
+        let to_ana = forge(&ana.identity.public());
+        ana.store
+            .put_incoming_share(3, &mallory.account().0, &to_ana, now_ms())
+            .unwrap();
+        assert!(ana.accept_share(3).is_err());
+        assert_eq!(ana.newest_key_version(&note.id).unwrap(), 1);
+        // The owner's own invites still count.
+        let again = ana
+            .share_payload(&note.id, &carla.identity.public(), Role::Editor, &key)
+            .unwrap();
+        carla
+            .store
+            .put_incoming_share(4, &ana.account().0, &again, now_ms())
+            .unwrap();
+        assert!(carla.accept_share(4).is_ok());
+    }
+
+    /// CodeRabbit on PR 56: a signed epoch read again after a read cut
+    /// short (what it taught was saved, the manifest not written) still
+    /// reaches the manifest, for the account's other devices.
+    #[test]
+    fn a_signed_epoch_read_again_still_reaches_the_manifest() {
+        let d = tempfile::tempdir().unwrap();
+        let mut ana = workspace(&d);
+        let note = ana.create_note(None, NoteKind::Doc).unwrap();
+        // A note from before signed edits: the invite says nothing of them.
+        ana.store
+            .run_sql_for_tests(&format!(
+                "DELETE FROM meta WHERE key = '{}{}';",
+                crate::edits::SIGNED_FROM,
+                note.id
+            ))
+            .unwrap();
+        let old = ana.note_key(&note.id).unwrap();
+        let cd = tempfile::tempdir().unwrap();
+        let mut carla = workspace(&cd);
+        let invite = ana
+            .share_payload(&note.id, &carla.identity.public(), Role::Reader, &old)
+            .unwrap();
+        carla
+            .store
+            .put_incoming_share(1, &ana.account().0, &invite, now_ms())
+            .unwrap();
+        carla.accept_share(1).unwrap();
+        let signed_in_manifest = |c: &Workspace| {
+            c.manifest
+                .notes()
+                .into_iter()
+                .find(|n| n.id == note.id)
+                .unwrap()
+                .signed_from
+        };
+        assert_eq!(signed_in_manifest(&carla), None);
+        let new = old.rotate().unwrap();
+        let epoch = KeyEpoch::create_signed(
+            &ana.identity,
+            &note.id,
+            &old,
+            &new,
+            &[ana.identity.public(), carla.identity.public()],
+            &[],
+        )
+        .unwrap();
+        // The first read stored the key and saved this, then stopped
+        // before the manifest: read again, the key is already held.
+        carla.store_note_key(&note.id, &new).unwrap();
+        carla.lower_signed_from(&note.id, new.version).unwrap();
+        assert_eq!(signed_in_manifest(&carla), None);
+        let mut s = SyncSession::ready_for_tests();
+        carla.apply_epoch(&mut s, &note.id, &epoch).unwrap();
+        assert_eq!(signed_in_manifest(&carla), Some(new.version));
+    }
+
     /// A role change made after a share whose envelope is still on its way
     /// keeps waiting for the server, and goes again on the next connection
     /// (after that share), not dropped because a share is pending.
@@ -3978,20 +4788,52 @@ mod stale_tests {
         let d = tempfile::tempdir().unwrap();
         let mut w = workspace(&d);
         let other = tempfile::tempdir().unwrap();
-        let code = share_code(&workspace(&other).identity.public());
+        let bia_ws = workspace(&other);
+        let code = share_code(&bia_ws.identity.public());
         let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
         w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
         let out = w.share_note(&s, &note_id, &code, Role::Editor).unwrap();
         let bia = grants(&out)[0].0;
-        let nonce = grant_nonce(&out);
         let out = w
             .set_member_role(&mut s, &note_id, &code, Role::Reader)
             .unwrap();
         assert!(out.is_empty(), "{out:?}");
         assert_eq!(w.pending_roles().unwrap().len(), 1);
-        // The next connection sends the grant again, not the change.
+        // The role change also gave the note a new key (an editor's pass is
+        // for one key). The next connection sends that key first, then the
+        // grant again, never the change.
         let (mut s, out) = reconnect(&mut w);
-        assert_eq!(grants(&out), vec![(bia, Some(1))], "{out:?}");
+        let epoch = epoch_push(&out).expect("the new key goes out");
+        assert!(grants(&out).is_empty(), "{out:?}");
+        let out = w
+            .sync_handle(
+                &mut s,
+                ServerMsg::Ack {
+                    doc,
+                    update: Fixed(epoch),
+                    seq: 2,
+                    duplicate: false,
+                },
+            )
+            .unwrap();
+        let mut sent = out;
+        sent.extend(w.sync_poll(&mut s).unwrap());
+        // The share is sealed again under the new key, as a reader's: the
+        // change to reader made that key, and its epoch gave her no pass,
+        // so the share sealed again must not give her one either
+        // (CodeRabbit on PR 56).
+        assert_eq!(grants(&sent), vec![(bia, Some(2))], "{sent:?}");
+        let resealed = w
+            .pending_shares()
+            .unwrap()
+            .into_iter()
+            .find(|p| p.member == bia.0)
+            .unwrap();
+        let (_, _, _, ctx) = bia_ws
+            .open_payload(&account_of(&w.identity.public()).0, &resealed.payload)
+            .unwrap();
+        assert!(ctx.pass.is_none(), "no pass for the key made by the change");
+        assert_eq!(ctx.role, "reader");
         let out = w.sync_poll(&mut s).unwrap();
         assert!(!grants(&out).contains(&(bia, None)), "{out:?}");
         // The grant's answer: the envelope, then the change.
@@ -4002,7 +4844,7 @@ mod stale_tests {
                     doc,
                     member: bia,
                     role: Role::Editor,
-                    nonce,
+                    nonce: grant_nonce(&sent),
                 },
             )
             .unwrap();
@@ -4070,7 +4912,9 @@ mod stale_tests {
             .unwrap();
         let editor_nonce = grant_nonce(&out);
         w.unshare_note(&s, &note_id, &code).unwrap();
-        assert_eq!(w.newest_key_version(&note_id).unwrap(), 2);
+        // Each role change gave the note a new key (an editor's pass is for
+        // one key), and the removal another: 2, 3, then 4.
+        assert_eq!(w.newest_key_version(&note_id).unwrap(), 4);
         w.sync_handle(
             &mut s,
             ServerMsg::Granted {
@@ -4092,10 +4936,12 @@ mod stale_tests {
             .iter()
             .find(|(_, _, role, _)| role == "editor")
             .unwrap();
-        assert_eq!(editor.0, 1, "decided under key 1: {entry:?}");
-        // The removal, and the other device's share under key 2.
-        w.record_member_removed(&note_id, &bia.0, 2).unwrap();
-        w.record_member_added_seq(&note_id, &code, 2, Some(shared_seq + 1), Role::Reader)
+        // The reader change moved the note to key 2, so the editor change
+        // was decided under it.
+        assert_eq!(editor.0, 2, "decided under key 2: {entry:?}");
+        // The removal, and the other device's share under the newest key.
+        w.record_member_removed(&note_id, &bia.0, 4).unwrap();
+        w.record_member_added_seq(&note_id, &code, 4, Some(shared_seq + 1), Role::Reader)
             .unwrap();
         let got = w.decided_members()[&key].clone();
         assert!(
@@ -4103,7 +4949,7 @@ mod stale_tests {
             "the editor change is numbered higher"
         );
         assert!(got.active());
-        assert_eq!((got.added, got.role), (Some(2), Role::Reader));
+        assert_eq!((got.added, got.role), (Some(4), Role::Reader));
     }
 
     /// A share whose envelope went again under a newer key is recorded
@@ -6884,5 +7730,383 @@ mod stale_tests {
         sent.extend(edits(&w.sync_poll(&mut s).unwrap(), doc));
         assert!(!sent.is_empty(), "the edit goes once key 3 is stored");
         assert!(sent.iter().all(|(_, v)| *v == 3), "{sent:?}");
+    }
+
+    // ---- Signed edits (finding 1 of the threat model) ----
+
+    /// Bia's CRDT bytes: a real edit made on her own device.
+    fn edit_by(d: &tempfile::TempDir, text: &str) -> (Workspace, Vec<u8>) {
+        let mut w = workspace(d);
+        let n = w.create_note(None, NoteKind::Doc).unwrap();
+        w.set_note_text(&n.id, text).unwrap();
+        let bytes = w.doc(&n.id).unwrap().export_all().unwrap();
+        (w, bytes)
+    }
+
+    fn one_update(doc: DocId, seq: u64, blob: Vec<u8>) -> ServerMsg {
+        ServerMsg::Updates {
+            doc,
+            items: vec![Item {
+                seq,
+                data: ByteBuf::from(blob),
+                kind: ItemKind::Data,
+            }],
+            live: true,
+        }
+    }
+
+    /// The pushed data of every edit in `out`.
+    fn pushed_data(out: &[ClientMsg], doc: DocId) -> Vec<Vec<u8>> {
+        out.iter()
+            .filter_map(|m| match m {
+                ClientMsg::Push {
+                    doc: d,
+                    data,
+                    kind: ItemKind::Data,
+                    ..
+                } if *d == doc => Some(data.to_vec()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// A note made now signs its own edits and, from its first key on,
+    /// takes an edit only from its owner or from someone holding the
+    /// owner's pass for that key. A reader holds the same key, and a
+    /// dishonest server can hand on whatever it likes: neither can slip in
+    /// an unsigned update, an edit with no pass, a pass they wrote
+    /// themselves, or a tampered edit. Each is skipped and the note goes
+    /// on syncing past it.
+    #[test]
+    fn a_note_made_now_takes_only_edits_its_owner_allowed() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = workspace(&d);
+        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
+        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        assert_eq!(w.signed_from(&note_id).unwrap(), Some(1));
+        let key = w.note_key_version(&note_id, 1).unwrap();
+
+        // Our own edit goes signed by us, with no pass.
+        w.set_note_text(&note_id, "minha").unwrap();
+        let sent = pushed_data(&w.sync_poll(&mut s).unwrap(), doc);
+        assert_eq!(sent.len(), 1);
+        let (_, id, _) = split_update(&sent[0]).unwrap();
+        let plain = key.open_update(&note_id, &sent[0]).unwrap();
+        match open_signed(&note_id, 1, &id, &plain).unwrap() {
+            Signed::Edit { author, pass, .. } => {
+                assert_eq!(author, w.identity.public());
+                assert!(pass.is_none());
+            }
+            Signed::Legacy(_) => panic!("our edit went unsigned"),
+        }
+
+        let bd = tempfile::tempdir().unwrap();
+        let (bia, crdt) = edit_by(&bd, "escrito pela Bia");
+        let md = tempfile::tempdir().unwrap();
+        let mallory = workspace(&md);
+        let mut seq = 1;
+        let mut send = |w: &mut Workspace, s: &mut SyncSession, plain: Vec<u8>, id: [u8; 16]| {
+            seq += 1;
+            let blob = key.seal_update(&note_id, &Fixed(id), &plain).unwrap();
+            w.sync_handle(s, one_update(doc, seq, blob)).unwrap();
+            assert_eq!(w.store.cursor(&doc.0).unwrap(), seq, "it moves past");
+            s.take_changes().errors
+        };
+        let body = |w: &mut Workspace| w.read_note(&note_id).unwrap().body;
+
+        // Unsigned, as an older app (or anyone with the key) would seal it.
+        let errors = send(&mut w, &mut s, crdt.clone(), [1; 16]);
+        assert!(errors.contains(&UNSIGNED_REFUSED.to_string()), "{errors:?}");
+        // Signed by Bia, with no pass.
+        let id = [2; 16];
+        let plain = sign_edit(&bia.identity, &note_id, 1, &Fixed(id), None, &crdt);
+        let errors = send(&mut w, &mut s, plain, id);
+        assert!(errors.contains(&NOT_AN_EDITOR.to_string()), "{errors:?}");
+        // With a pass Mallory wrote for her.
+        let id = [3; 16];
+        let forged = EditorPass::issue(&mallory.identity, &note_id, 1, &bia.identity.public());
+        let plain = sign_edit(&bia.identity, &note_id, 1, &Fixed(id), Some(&forged), &crdt);
+        let errors = send(&mut w, &mut s, plain, id);
+        assert!(errors.contains(&NOT_AN_EDITOR.to_string()), "{errors:?}");
+        // A real pass, but the edit tampered with on the way.
+        let id = [4; 16];
+        let pass = EditorPass::issue(&w.identity, &note_id, 1, &bia.identity.public());
+        let mut plain = sign_edit(&bia.identity, &note_id, 1, &Fixed(id), Some(&pass), &crdt);
+        let last = plain.len() - 1;
+        plain[last] ^= 1;
+        let errors = send(&mut w, &mut s, plain, id);
+        assert!(errors.contains(&BAD_SIGNATURE.to_string()), "{errors:?}");
+        assert!(!body(&mut w).contains("Bia"), "none of it got in");
+
+        // The owner's pass: taken.
+        let id = [5; 16];
+        let plain = sign_edit(&bia.identity, &note_id, 1, &Fixed(id), Some(&pass), &crdt);
+        let errors = send(&mut w, &mut s, plain, id);
+        assert!(errors.is_empty(), "{errors:?}");
+        assert!(body(&mut w).contains("escrito pela Bia"));
+        assert!(s.caught_up.contains(&doc) && !s.parked.contains(&doc));
+    }
+
+    /// A note from before this version takes unsigned updates under the
+    /// keys it had then (its history), and only signed ones from the key
+    /// it moved to on.
+    #[test]
+    fn unsigned_updates_are_taken_only_under_keys_from_before_the_switch() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = workspace(&d);
+        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
+        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        // As a note made by an older app.
+        w.store
+            .run_sql_for_tests(&format!(
+                "DELETE FROM meta WHERE key = '{}{note_id}';",
+                crate::edits::SIGNED_FROM
+            ))
+            .unwrap();
+        assert_eq!(w.signed_from(&note_id).unwrap(), None);
+        let bd = tempfile::tempdir().unwrap();
+        let (_, crdt) = edit_by(&bd, "historia antiga");
+        let k1 = w.note_key_version(&note_id, 1).unwrap();
+        let blob = k1.seal_update(&note_id, &Fixed([1; 16]), &crdt).unwrap();
+        w.sync_handle(&mut s, one_update(doc, 2, blob)).unwrap();
+        assert!(s.take_changes().errors.is_empty());
+        assert!(
+            w.read_note(&note_id)
+                .unwrap()
+                .body
+                .contains("historia antiga")
+        );
+
+        // The key changes, marked signed: key 2 on takes only signed edits,
+        // key 1 still takes its history.
+        w.remove_and_rotate(&note_id, &[9; 16]).unwrap();
+        let (eid, epoch) = pushed_epoch(&w.sync_poll(&mut s).unwrap()).unwrap();
+        assert!(epoch.signed);
+        w.sync_handle(&mut s, ack(doc, eid, 3)).unwrap();
+        assert_eq!(w.signed_from(&note_id).unwrap(), Some(2));
+        let bd2 = tempfile::tempdir().unwrap();
+        let (_, more) = edit_by(&bd2, "mais historia");
+        let blob = k1.seal_update(&note_id, &Fixed([2; 16]), &more).unwrap();
+        w.sync_handle(&mut s, one_update(doc, 4, blob)).unwrap();
+        assert!(s.take_changes().errors.is_empty());
+        let bd3 = tempfile::tempdir().unwrap();
+        let (_, late) = edit_by(&bd3, "tarde demais");
+        let k2 = w.note_key_version(&note_id, 2).unwrap();
+        let blob = k2.seal_update(&note_id, &Fixed([3; 16]), &late).unwrap();
+        w.sync_handle(&mut s, one_update(doc, 5, blob)).unwrap();
+        assert!(
+            s.take_changes()
+                .errors
+                .contains(&UNSIGNED_REFUSED.to_string())
+        );
+        let body = w.read_note(&note_id).unwrap().body;
+        assert!(body.contains("mais historia") && !body.contains("tarde demais"));
+    }
+
+    /// A note shared before this version moves to a signed key the first
+    /// time its owner's device syncs it, once the member list is read,
+    /// and only once. The new key carries a pass for each editor and none
+    /// for a reader; a later downgrade leaves the next key without one.
+    #[test]
+    fn a_shared_note_from_before_moves_to_a_signed_key_with_passes_for_editors_only() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = workspace(&d);
+        let bd = tempfile::tempdir().unwrap();
+        let bia = workspace(&bd).identity.public();
+        let cd = tempfile::tempdir().unwrap();
+        let carla = workspace(&cd).identity.public();
+        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
+        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        share_delivered(&mut w, &mut s, &note_id, doc, &bia);
+        let out = w
+            .share_note(&s, &note_id, &share_code(&carla), Role::Reader)
+            .unwrap();
+        let carla_acc = grants(&out)[0].0;
+        let nonce = grant_nonce(&out);
+        w.sync_handle(
+            &mut s,
+            ServerMsg::Granted {
+                doc,
+                member: carla_acc,
+                role: Role::Reader,
+                nonce,
+            },
+        )
+        .unwrap();
+        w.sync_handle(
+            &mut s,
+            ServerMsg::Sent {
+                to: carla_acc,
+                nonce,
+            },
+        )
+        .unwrap();
+        manifest_caught_up(&mut w, &mut s);
+        w.store
+            .run_sql_for_tests(&format!(
+                "DELETE FROM meta WHERE key = '{}{note_id}';",
+                crate::edits::SIGNED_FROM
+            ))
+            .unwrap();
+
+        let (eid, epoch) = pushed_epoch(&w.sync_poll(&mut s).unwrap()).expect("moved to a new key");
+        assert!(epoch.signed);
+        assert_eq!(epoch.version, 2);
+        let k2 = w.note_key_version(&note_id, 2).unwrap();
+        let passes = epoch.editor_passes(&k2).unwrap();
+        let holders: Vec<PublicIdentity> = passes.iter().map(|(who, _)| *who).collect();
+        assert_eq!(holders, vec![bia], "Bia edits, Carla only reads");
+        assert!(passes[0].1.verify(&note_id, 2, &bia).is_ok());
+        // Only once, and from key 2 on this device takes only signed edits.
+        w.sync_handle(&mut s, ack(doc, eid, 2)).unwrap();
+        assert_eq!(w.signed_from(&note_id).unwrap(), Some(2));
+        assert!(pushed_epoch(&w.sync_poll(&mut s).unwrap()).is_none());
+
+        // Bia made a reader: the next key leaves her pass out.
+        let out = w
+            .set_member_role(&mut s, &note_id, &share_code(&bia), Role::Reader)
+            .unwrap();
+        let mut sent = out;
+        sent.extend(w.sync_poll(&mut s).unwrap());
+        let (_, next) = pushed_epoch(&sent).expect("the role change moves the key");
+        let k3 = w.note_key_version(&note_id, 3).unwrap();
+        assert!(next.signed);
+        assert!(next.editor_passes(&k3).unwrap().is_empty());
+    }
+
+    /// An invited editor learns, inside the owner's signature, from which
+    /// key the note is signed and gets the owner's pass for the key it was
+    /// shared under: their edits go signed with it and the owner takes
+    /// them. Under a newer key with no pass yet, their edits wait; the key
+    /// change that carries their pass lets them go. A reader gets no pass
+    /// and their edits never leave.
+    #[test]
+    fn an_editors_edits_go_with_the_owners_pass_and_wait_without_it() {
+        let d = tempfile::tempdir().unwrap();
+        let mut owner = workspace(&d);
+        let note = owner.create_note(None, NoteKind::Doc).unwrap();
+        let invite = |owner: &Workspace, id: u64, to: &Workspace, role: Role| {
+            let key = owner.note_key(&note.id).unwrap();
+            let payload = owner
+                .share_payload(&note.id, &to.identity.public(), role, &key)
+                .unwrap();
+            to.store
+                .put_incoming_share(id, &owner.account().0, &payload, now_ms())
+                .unwrap();
+        };
+        let bd = tempfile::tempdir().unwrap();
+        let mut bia = workspace(&bd);
+        invite(&owner, 1, &bia, Role::Editor);
+        bia.accept_share(1).unwrap();
+        assert_eq!(bia.signed_from(&note.id).unwrap(), Some(1));
+        assert_eq!(bia.editor_pass(&note.id).unwrap().map(|(v, _)| v), Some(1));
+
+        let id = Fixed([1; 16]);
+        let plain = bia
+            .sign_outgoing(&note.id, 1, &id, b"crdt")
+            .unwrap()
+            .expect("signed with the pass");
+        assert_eq!(
+            owner.check_incoming(&note.id, 1, &id, &plain).unwrap(),
+            Ok(&b"crdt"[..])
+        );
+
+        // Key 2, with Bia's pass inside: until it reaches her, her edits
+        // under key 2 wait; once it does, they go.
+        let old = owner.note_key(&note.id).unwrap();
+        let new = old.rotate().unwrap();
+        let epoch = KeyEpoch::create_signed(
+            &owner.identity,
+            &note.id,
+            &old,
+            &new,
+            &[owner.identity.public(), bia.identity.public()],
+            &[bia.identity.public()],
+        )
+        .unwrap();
+        assert_eq!(bia.sign_outgoing(&note.id, 2, &id, b"crdt").unwrap(), None);
+        let mut gone = SyncSession::new();
+        let (bdoc, _) = bia.note_doc(&note.id).unwrap();
+        gone.targets.insert(bdoc, Target::Note(note.id.clone()));
+        bia.accept_epoch(&mut gone, &note.id, &serde_json::to_vec(&epoch).unwrap())
+            .unwrap();
+        assert_eq!(bia.editor_pass(&note.id).unwrap().map(|(v, _)| v), Some(2));
+        let plain = bia
+            .sign_outgoing(&note.id, 2, &id, b"crdt")
+            .unwrap()
+            .expect("now it goes");
+        owner.store_note_key(&note.id, &new).unwrap();
+        assert_eq!(
+            owner.check_incoming(&note.id, 2, &id, &plain).unwrap(),
+            Ok(&b"crdt"[..])
+        );
+        // The pass for key 2 is no pass for key 1 or 3.
+        assert_eq!(bia.sign_outgoing(&note.id, 3, &id, b"crdt").unwrap(), None);
+
+        // A reader: no pass, nothing leaves.
+        let cd = tempfile::tempdir().unwrap();
+        let mut carla = workspace(&cd);
+        invite(&owner, 2, &carla, Role::Reader);
+        carla.accept_share(2).unwrap();
+        assert!(carla.editor_pass(&note.id).unwrap().is_none());
+        assert_eq!(
+            carla.sign_outgoing(&note.id, 2, &id, b"crdt").unwrap(),
+            None
+        );
+    }
+
+    /// The pass travels to the account's other devices through the
+    /// manifest, as text. One for someone else, or one the note's owner
+    /// did not sign, is not kept; an older one never replaces a newer one.
+    #[test]
+    fn a_pass_from_the_manifest_is_kept_only_if_it_holds() {
+        let d = tempfile::tempdir().unwrap();
+        let mut owner = workspace(&d);
+        let note = owner.create_note(None, NoteKind::Doc).unwrap();
+        let bd = tempfile::tempdir().unwrap();
+        let mut bia = workspace(&bd);
+        let key = owner.note_key(&note.id).unwrap();
+        let payload = owner
+            .share_payload(&note.id, &bia.identity.public(), Role::Editor, &key)
+            .unwrap();
+        bia.store
+            .put_incoming_share(1, &owner.account().0, &payload, now_ms())
+            .unwrap();
+        bia.accept_share(1).unwrap();
+        let mn = bia.manifest_note(&note.id).unwrap();
+        assert_eq!(mn.signed_from, Some(1));
+        let text = mn.pass.clone().expect("the manifest carries the pass");
+        assert_eq!(Some(text.clone()), bia.editor_pass_text(&note.id).unwrap());
+
+        // As another device of Bia's that has not got it yet.
+        let clear = format!(
+            "DELETE FROM meta WHERE key = '{}{}';",
+            crate::edits::EDITOR_PASS,
+            note.id
+        );
+        bia.store.run_sql_for_tests(&clear).unwrap();
+        bia.take_editor_pass_text(&note.id, &text).unwrap();
+        assert_eq!(bia.editor_pass_text(&note.id).unwrap(), Some(text.clone()));
+
+        // Someone else's pass, one Bia wrote herself, and junk.
+        bia.store.run_sql_for_tests(&clear).unwrap();
+        let cd = tempfile::tempdir().unwrap();
+        let carla = workspace(&cd).identity.public();
+        let theirs = EditorPass::issue(&owner.identity, &note.id, 1, &carla);
+        let own = EditorPass::issue(&bia.identity, &note.id, 1, &bia.identity.public());
+        for p in [theirs, own] {
+            let t = format!("1:{}", Fixed(p.to_bytes()).to_hex());
+            bia.take_editor_pass_text(&note.id, &t).unwrap();
+        }
+        bia.take_editor_pass_text(&note.id, "1:zz").unwrap();
+        bia.take_editor_pass_text(&note.id, "nada").unwrap();
+        assert_eq!(bia.editor_pass(&note.id).unwrap(), None);
+
+        // Newer stays.
+        let p2 = EditorPass::issue(&owner.identity, &note.id, 2, &bia.identity.public());
+        bia.take_editor_pass_text(&note.id, &format!("2:{}", Fixed(p2.to_bytes()).to_hex()))
+            .unwrap();
+        bia.take_editor_pass_text(&note.id, &text).unwrap();
+        assert_eq!(bia.editor_pass(&note.id).unwrap().map(|(v, _)| v), Some(2));
     }
 }
