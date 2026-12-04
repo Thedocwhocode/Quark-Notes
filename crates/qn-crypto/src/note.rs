@@ -18,6 +18,8 @@ pub enum ContentKind {
 }
 
 impl ContentKind {
+    /// The label each kind of content puts in its AAD, so an update can never
+    /// be opened as a snapshot or any other kind.
     fn tag(self) -> &'static [u8] {
         match self {
             Self::Update => b"update",
@@ -51,6 +53,7 @@ impl MasterKey {
 }
 
 impl NoteKey {
+    /// A fresh random key for a new note, at version 1.
     pub fn generate() -> Result<Self, CryptoError> {
         Ok(Self {
             key: Key32::random()?,
@@ -70,6 +73,7 @@ impl NoteKey {
         })
     }
 
+    /// Seals one piece of this note's content of the given kind.
     pub fn encrypt(
         &self,
         note_id: &str,
@@ -79,6 +83,7 @@ impl NoteKey {
         seal(&self.key, &self.content_aad(note_id, kind), plaintext)
     }
 
+    /// Opens content sealed by [`NoteKey::encrypt`] for the same note and kind.
     pub fn decrypt(
         &self,
         note_id: &str,
@@ -88,6 +93,7 @@ impl NoteKey {
         open(&self.key, &self.content_aad(note_id, kind), sealed)
     }
 
+    /// Binds sealed content to the note, the key version and the content kind.
     fn content_aad(&self, note_id: &str, kind: ContentKind) -> Vec<u8> {
         aad(
             "note/content",
@@ -144,6 +150,7 @@ impl NoteKey {
         NoteKey::from_raw(&raw, version)
     }
 
+    /// Builds a key from 32 raw bytes, refusing any other length.
     pub(crate) fn from_raw(raw: &[u8], version: u32) -> Result<Self, CryptoError> {
         let arr: zeroize::Zeroizing<[u8; 32]> = zeroize::Zeroizing::new(
             raw.try_into()
@@ -156,6 +163,7 @@ impl NoteKey {
     }
 }
 
+/// Binds an older key, sealed under a newer one, to the note and both versions.
 fn older_aad(note_id: &str, version: u32, older: u32) -> Vec<u8> {
     aad(
         "note/older-key",
@@ -167,6 +175,7 @@ fn older_aad(note_id: &str, version: u32, older: u32) -> Vec<u8> {
     )
 }
 
+/// Binds a wrapped note key to its note and key version.
 fn wrap_aad(note_id: &str, version: u32) -> Vec<u8> {
     aad("note/key", &[note_id.as_bytes(), &version.to_be_bytes()])
 }
@@ -180,6 +189,7 @@ pub struct WrappedNoteKey {
 }
 
 impl WrappedNoteKey {
+    /// Opens this note key with the owner's Master Key.
     pub fn unwrap(&self, mk: &MasterKey) -> Result<NoteKey, CryptoError> {
         let raw = zeroize::Zeroizing::new(open(
             &mk.note_wrap_key(),

@@ -15,12 +15,15 @@ pub struct Identity {
 }
 
 impl Identity {
+    /// Derives this account's X25519 and Ed25519 keys from the Master Key,
+    /// so the same vault always gives the same identity.
     pub fn from_master(mk: &MasterKey) -> Self {
         let dh = StaticSecret::from(*mk.derive("identity/x25519").expose());
         let sign = SigningKey::from_bytes(mk.derive("identity/ed25519").expose());
         Self { dh, sign }
     }
 
+    /// The public half of the identity, safe to share with others.
     pub fn public(&self) -> PublicIdentity {
         PublicIdentity {
             x25519: PublicKey::from(&self.dh).to_bytes(),
@@ -28,6 +31,7 @@ impl Identity {
         }
     }
 
+    /// Signs a message with the identity's Ed25519 key.
     pub(crate) fn sign(&self, msg: &[u8]) -> [u8; 64] {
         self.sign.sign(msg).to_bytes()
     }
@@ -67,6 +71,8 @@ impl PublicIdentity {
             .join(" ")
     }
 
+    /// Checks an Ed25519 signature made by this identity (strict check,
+    /// so malleable signatures are refused).
     pub(crate) fn verify(&self, msg: &[u8], sig: &[u8]) -> Result<(), CryptoError> {
         let vk = VerifyingKey::from_bytes(&self.ed25519).map_err(|_| CryptoError::Signature)?;
         let sig: [u8; 64] = sig.try_into().map_err(|_| CryptoError::Signature)?;

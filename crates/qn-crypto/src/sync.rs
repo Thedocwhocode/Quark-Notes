@@ -19,12 +19,14 @@ use crate::{CryptoError, Identity, Key32, MasterKey, NoteKey, PublicIdentity, aa
 const HEADER_LEN: usize = 4 + 16;
 
 impl PublicIdentity {
+    /// The account id the sync server knows this identity by.
     pub fn account_id(&self) -> AccountId {
         account_id(&self.x25519, &self.ed25519)
     }
 }
 
 impl Identity {
+    /// The account id of this identity's public half.
     pub fn account_id(&self) -> AccountId {
         self.public().account_id()
     }
@@ -50,6 +52,7 @@ impl Identity {
 pub struct DeviceKey(SigningKey);
 
 impl DeviceKey {
+    /// A new random signing key for this device.
     pub fn generate() -> Result<Self, CryptoError> {
         let mut raw = zeroize::Zeroizing::new(crate::random_bytes::<32>()?);
         let key = SigningKey::from_bytes(&raw);
@@ -57,6 +60,7 @@ impl DeviceKey {
         Ok(Self(key))
     }
 
+    /// Loads a stored device key, refusing any length but 32 bytes.
     pub fn from_bytes(raw: &[u8]) -> Result<Self, CryptoError> {
         let arr: zeroize::Zeroizing<[u8; 32]> = zeroize::Zeroizing::new(
             raw.try_into()
@@ -65,10 +69,12 @@ impl DeviceKey {
         Ok(Self(SigningKey::from_bytes(&arr)))
     }
 
+    /// The raw device key for storage; it is wiped when dropped.
     pub fn to_bytes(&self) -> zeroize::Zeroizing<[u8; 32]> {
         zeroize::Zeroizing::new(self.0.to_bytes())
     }
 
+    /// The device's public key, which the account certifies.
     pub fn public(&self) -> [u8; 32] {
         self.0.verifying_key().to_bytes()
     }
@@ -108,6 +114,8 @@ pub fn split_update(blob: &[u8]) -> Result<(u32, UpdateId, &[u8]), CryptoError> 
     Ok((version, id, &blob[HEADER_LEN..]))
 }
 
+/// Prefixes sealed bytes with the key version and update id, the header
+/// that `split_update` reads back.
 fn join(version: u32, id: &UpdateId, sealed: Vec<u8>) -> Vec<u8> {
     let mut out = Vec::with_capacity(HEADER_LEN + sealed.len());
     out.extend_from_slice(&version.to_be_bytes());
@@ -117,6 +125,7 @@ fn join(version: u32, id: &UpdateId, sealed: Vec<u8>) -> Vec<u8> {
 }
 
 impl NoteKey {
+    /// Binds a sealed update to its note, key version and update id.
     fn sync_aad(note_id: &str, version: u32, id: &UpdateId) -> Vec<u8> {
         aad(
             "sync/update",
@@ -151,20 +160,24 @@ impl NoteKey {
 pub struct ManifestKey(Key32);
 
 impl MasterKey {
+    /// The key that seals this account's private manifest on the server.
     pub fn manifest_key(&self) -> ManifestKey {
         ManifestKey(self.derive("sync/manifest"))
     }
 }
 
 impl ManifestKey {
+    /// Binds a sealed manifest entry to its update id.
     fn aad(id: &UpdateId) -> Vec<u8> {
         aad("sync/manifest", &[&id.0])
     }
 
+    /// Seals one manifest entry under its update id (key version 0).
     pub fn seal(&self, id: &UpdateId, data: &[u8]) -> Result<Vec<u8>, CryptoError> {
         Ok(join(0, id, seal(&self.0, &Self::aad(id), data)?))
     }
 
+    /// Opens a manifest entry, refusing anything not sealed as one.
     pub fn open(&self, blob: &[u8]) -> Result<Vec<u8>, CryptoError> {
         let (version, id, sealed) = split_update(blob)?;
         if version != 0 {

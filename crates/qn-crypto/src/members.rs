@@ -39,6 +39,8 @@ pub enum MemberEvent<'a> {
     },
 }
 
+/// The bytes the owner signs for one change to a note's member list,
+/// with a separate domain for each kind of change.
 fn message(note_id: &str, account: &[u8; 16], event: &MemberEvent<'_>) -> Vec<u8> {
     match event {
         MemberEvent::Added {

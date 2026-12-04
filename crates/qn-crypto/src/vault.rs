@@ -69,6 +69,8 @@ impl KdfParams {
         }
     }
 
+    /// Refuses parameters so large that a forged header could freeze the
+    /// device while deriving the key.
     fn check_ceiling(&self) -> Result<(), CryptoError> {
         if self.m_kib > Self::MAX.m_kib || self.t > Self::MAX.t || self.p > Self::MAX.p {
             return Err(CryptoError::Kdf(
@@ -78,6 +80,8 @@ impl KdfParams {
         Ok(())
     }
 
+    /// Refuses parameters weaker than the security floor (except in test
+    /// builds that ask for fast parameters).
     fn check_floor(&self) -> Result<(), CryptoError> {
         if cfg!(feature = "insecure-test-params") {
             return Ok(());
@@ -90,6 +94,7 @@ impl KdfParams {
         Ok(())
     }
 
+    /// The parameters as 12 bytes, for AADs and the header MAC.
     fn bytes(&self) -> [u8; 12] {
         let mut b = [0u8; 12];
         b[..4].copy_from_slice(&self.m_kib.to_be_bytes());
@@ -98,6 +103,7 @@ impl KdfParams {
         b
     }
 
+    /// Derives the password key with Argon2id after checking the ceiling.
     fn derive(&self, password: &str, salt: &[u8; 16]) -> Result<Key32, CryptoError> {
         self.check_ceiling()?;
         // NFKC so "é" typed as one code point (Windows) or two (macOS) gives
@@ -119,6 +125,7 @@ impl KdfParams {
 pub struct RecoveryPhrase(String);
 
 impl RecoveryPhrase {
+    /// A new 24-word phrase from 32 random bytes, with the key it opens.
     fn generate() -> Result<(Self, Key32), CryptoError> {
         let entropy = zeroize::Zeroizing::new(random_bytes::<32>()?);
         let phrase = bip39::Mnemonic::from_entropy(entropy.as_slice())
@@ -144,10 +151,12 @@ impl RecoveryPhrase {
         Ok(Self(normalized.to_string()))
     }
 
+    /// The phrase split into its words, for showing them to the user.
     pub fn words(&self) -> Vec<&str> {
         self.0.split(' ').collect()
     }
 
+    /// The phrase as one string; callers keep it only as long as they need it.
     pub fn expose(&self) -> &str {
         &self.0
     }
@@ -157,6 +166,7 @@ impl RecoveryPhrase {
         Ok(link_from_recovery(&self.key()?))
     }
 
+    /// The key this phrase opens, from the entropy the words encode.
     fn key(&self) -> Result<Key32, CryptoError> {
         let m = bip39::Mnemonic::parse_normalized(&self.0)
             .map_err(|_| CryptoError::InvalidRecoveryPhrase)?;
@@ -202,6 +212,8 @@ pub struct VaultHeader {
 }
 
 impl VaultHeader {
+    /// Binds the password wrap to the vault, its generation and the exact
+    /// KDF parameters and salt, so none of them can be swapped.
     fn password_aad(&self) -> Vec<u8> {
         aad(
             "vault/mk/password",
@@ -215,14 +227,17 @@ impl VaultHeader {
         )
     }
 
+    /// Binds the recovery wrap to this vault.
     fn recovery_aad(&self) -> Vec<u8> {
         aad("vault/mk/recovery", &[&[self.version], &self.vault_id])
     }
 
+    /// Binds the sealed device-link secret to this vault.
     fn link_aad(&self) -> Vec<u8> {
         aad("vault/link", &[&[self.version], &self.vault_id])
     }
 
+    /// HMAC over every header field, keyed from the Master Key.
     fn compute_mac(&self, mk: &MasterKey) -> Vec<u8> {
         let key = mk.derive("vault/header-mac");
         let mut m =
@@ -248,6 +263,7 @@ impl VaultHeader {
         m.finalize().into_bytes().to_vec()
     }
 
+    /// Writes the header MAC after a change.
     fn seal_mac(&mut self, mk: &MasterKey) {
         self.mac = self.compute_mac(mk);
     }
@@ -309,6 +325,8 @@ impl Vault {
         Ok(mk)
     }
 
+    /// Opens the vault with the recovery phrase when the password is lost,
+    /// after the same version and rollback checks as the password path.
     pub fn recover(
         header: &VaultHeader,
         phrase: &RecoveryPhrase,
@@ -427,6 +445,9 @@ impl Vault {
 }
 
 impl VaultHeader {
+    /// Stores the device-link secret from the recovery key, sealed under a
+    /// key from the Master Key, so a device opened with the password can
+    /// still publish the header for a new device without keeping the phrase.
     fn set_link(&mut self, mk: &MasterKey, rk: &Key32) -> Result<(), CryptoError> {
         let link = link_from_recovery(rk);
         self.link_wrap = seal(
@@ -438,6 +459,7 @@ impl VaultHeader {
     }
 }
 
+/// The device-link secret every device derives from the recovery key.
 fn link_from_recovery(rk: &Key32) -> LinkSecret {
     LinkSecret(rk.derive("sync/link"))
 }
@@ -454,6 +476,7 @@ impl LinkSecret {
         *self.0.derive("sync/link/lookup").expose()
     }
 
+    /// Seals the vault header for the server, under a key from this secret.
     pub fn seal_header(&self, header: &VaultHeader) -> Result<Vec<u8>, CryptoError> {
         let json = serde_json::to_vec(header).map_err(|_| CryptoError::Format("header json"))?;
         seal(
@@ -463,6 +486,7 @@ impl LinkSecret {
         )
     }
 
+    /// Opens a header sealed by [`LinkSecret::seal_header`].
     pub fn open_header(&self, blob: &[u8]) -> Result<VaultHeader, CryptoError> {
         let json = open(
             &self.0.derive("sync/link/header"),
@@ -479,6 +503,8 @@ impl std::fmt::Debug for LinkSecret {
     }
 }
 
+/// Refuses an unknown vault version or a header older than one this
+/// device has already seen (a rollback).
 fn check_header(header: &VaultHeader, min_generation: u64) -> Result<(), CryptoError> {
     if header.version != VAULT_VERSION {
         return Err(CryptoError::Format("unsupported vault version"));
@@ -489,12 +515,14 @@ fn check_header(header: &VaultHeader, min_generation: u64) -> Result<(), CryptoE
     Ok(())
 }
 
+/// The next header generation, refusing to wrap around.
 fn bump(generation: u64) -> Result<u64, CryptoError> {
     generation
         .checked_add(1)
         .ok_or(CryptoError::Format("vault generation overflow"))
 }
 
+/// Opens a wrapped Master Key, refusing any length but 32 bytes.
 fn unwrap_mk(key: &Key32, aad: &[u8], wrapped: &[u8]) -> Result<MasterKey, CryptoError> {
     let raw = zeroize::Zeroizing::new(open(key, aad, wrapped)?);
     let arr: zeroize::Zeroizing<[u8; 32]> = zeroize::Zeroizing::new(

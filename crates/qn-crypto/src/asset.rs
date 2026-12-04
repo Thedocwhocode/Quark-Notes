@@ -23,6 +23,7 @@ pub struct AssetKey {
 }
 
 impl AssetKey {
+    /// A fresh random key for a new attached file, at version 1.
     pub fn generate() -> Result<Self, CryptoError> {
         Ok(Self {
             key: Key32::random()?,
@@ -65,6 +66,8 @@ impl AssetKey {
         Ok(out)
     }
 
+    /// Binds one sealed piece to its file, key version, position and the
+    /// file's piece count, so pieces cannot be swapped, dropped or reordered.
     fn piece_aad(&self, asset_id: &str, index: u32, total: u32) -> Vec<u8> {
         aad(
             "asset/piece",
@@ -93,6 +96,7 @@ impl AssetKey {
     }
 }
 
+/// Binds a wrapped file key to its file and key version.
 fn wrap_aad(asset_id: &str, version: u32) -> Vec<u8> {
     aad("asset/key", &[asset_id.as_bytes(), &version.to_be_bytes()])
 }
@@ -106,6 +110,7 @@ pub struct WrappedAssetKey {
 }
 
 impl WrappedAssetKey {
+    /// Opens this file key with the owner's Master Key.
     pub fn unwrap(&self, mk: &MasterKey) -> Result<AssetKey, CryptoError> {
         let raw = zeroize::Zeroizing::new(open(
             &mk.asset_wrap_key(),
@@ -140,12 +145,15 @@ pub fn file_fingerprint(bytes: &[u8]) -> String {
 pub struct AssetIndex(Key32);
 
 impl MasterKey {
+    /// The keyed hash this account uses to name its files without showing
+    /// their plain hashes to the server.
     pub fn asset_index(&self) -> AssetIndex {
         AssetIndex(self.derive("assets/keyed-hash"))
     }
 }
 
 impl AssetIndex {
+    /// HMAC-SHA256 over the domain-separated fields.
     fn mac(&self, domain: &str, fields: &[&[u8]]) -> [u8; 32] {
         let mut m =
             Hmac::<Sha256>::new_from_slice(self.0.expose()).expect("HMAC takes any key length");

@@ -26,14 +26,17 @@ impl PartialEq for Key32 {
 impl Eq for Key32 {}
 
 impl Key32 {
+    /// Wraps 32 raw bytes as a key.
     pub fn from_bytes(bytes: [u8; 32]) -> Self {
         Self(bytes)
     }
 
+    /// A new key from the operating system's secure random source.
     pub fn random() -> Result<Self, CryptoError> {
         Ok(Self(random_bytes()?))
     }
 
+    /// The raw bytes; callers keep them only as long as they need them.
     pub fn expose(&self) -> &[u8; 32] {
         &self.0
     }
@@ -65,6 +68,7 @@ impl std::fmt::Debug for Key32 {
 pub struct MasterKey(pub(crate) Key32);
 
 impl MasterKey {
+    /// A new random Master Key for a new vault.
     pub fn generate() -> Result<Self, CryptoError> {
         Ok(Self(Key32::random()?))
     }
@@ -74,10 +78,12 @@ impl MasterKey {
         self.0.derive("db/sqlcipher")
     }
 
+    /// A sub-key for one purpose, named by its label (HKDF).
     pub(crate) fn derive(&self, label: &str) -> Key32 {
         self.0.derive(label)
     }
 
+    /// The underlying key, for code inside this crate only.
     pub(crate) fn key(&self) -> &Key32 {
         &self.0
     }
