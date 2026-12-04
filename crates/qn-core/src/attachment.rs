@@ -1270,6 +1270,33 @@ pub(crate) mod tests {
         assert!(w.store.copies_to_push().unwrap().is_empty());
     }
 
+    #[test]
+    fn a_copy_queued_halfway_keeps_what_was_queued_before() {
+        let d = tempfile::tempdir().unwrap();
+        let w = ws(d.path());
+        w.store.put_copy_pieces("b", &[b"r0".to_vec()]).unwrap();
+        w.store
+            .run_sql_for_tests(
+                "CREATE TRIGGER no_second_piece BEFORE INSERT ON attachment_copies
+                 WHEN new.seq = 1 BEGIN SELECT RAISE(ABORT, 'full disk'); END;",
+            )
+            .unwrap();
+        // Alone and inside a transaction, a failed put undoes its delete.
+        assert!(
+            w.store
+                .put_copy_pieces("b", &[b"s0".to_vec(), b"s1".to_vec()])
+                .is_err()
+        );
+        let mut w = w;
+        assert!(
+            w.store
+                .transaction(|st| st.put_copy_pieces("b", &[b"t0".to_vec(), b"t1".to_vec()]))
+                .is_err()
+        );
+        assert_eq!(w.store.copy_pieces(10).unwrap(), vec![("b".into(), 0, 1)]);
+        assert_eq!(w.store.copy_piece("b", 0).unwrap(), b"r0");
+    }
+
     /// Takes the file off this device as if it had never come, keeping it
     /// in the manifest, and returns its sealed pieces as the server would
     /// send them.

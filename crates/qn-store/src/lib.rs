@@ -1668,20 +1668,37 @@ impl Store {
     // ------------------------------------------------- copies of listed files
 
     /// Queues the pieces of a listed file kept here under another id,
-    /// sealed again under its own key, in place of any queued before.
+    /// sealed again under its own key, in place of any queued before. All
+    /// or nothing: a savepoint (which also nests inside a transaction)
+    /// puts the old pieces back if a write fails halfway.
     pub fn put_copy_pieces(&self, id: &str, pieces: &[Vec<u8>]) -> Result<()> {
-        self.conn.execute(
-            "DELETE FROM attachment_copies WHERE attachment_id = ?1",
-            [id],
-        )?;
-        let total = pieces.len() as i64;
-        let mut st = self.conn.prepare(
-            "INSERT INTO attachment_copies (attachment_id, seq, total, data) VALUES (?1, ?2, ?3, ?4)",
-        )?;
-        for (i, p) in pieces.iter().enumerate() {
-            st.execute(params![id, i as i64, total, p])?;
+        self.conn.execute_batch("SAVEPOINT put_copy_pieces")?;
+        let written = (|| -> Result<()> {
+            self.conn.execute(
+                "DELETE FROM attachment_copies WHERE attachment_id = ?1",
+                [id],
+            )?;
+            let total = pieces.len() as i64;
+            let mut st = self.conn.prepare(
+                "INSERT INTO attachment_copies (attachment_id, seq, total, data) VALUES (?1, ?2, ?3, ?4)",
+            )?;
+            for (i, p) in pieces.iter().enumerate() {
+                st.execute(params![id, i as i64, total, p])?;
+            }
+            Ok(())
+        })();
+        match written {
+            Ok(()) => {
+                self.conn.execute_batch("RELEASE put_copy_pieces")?;
+                Ok(())
+            }
+            Err(e) => {
+                let _ = self
+                    .conn
+                    .execute_batch("ROLLBACK TO put_copy_pieces; RELEASE put_copy_pieces");
+                Err(e)
+            }
         }
-        Ok(())
     }
 
     /// Queued pieces of listed copies, as `(file, place, how many pieces the
