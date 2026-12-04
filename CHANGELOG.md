@@ -9,6 +9,28 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.9.44] - 2026-12-04
+
+### Em linguagem simples
+
+#### Adicionado
+
+- **Um fuzzer agora vasculha tudo o que chega de fora, aprendendo com cada tentativa.** Os testes da v0.9.42 já tentavam milhares de entradas estragadas, mas às cegas, como quem testa mil chaves ao acaso. O novo teste é o serralheiro que encosta o ouvido na fechadura: quando uma entrada faz o código seguir por um caminho novo, ele a guarda e varia a partir dela, entrando cada vez mais fundo. Ele roda nas mensagens do Sync, nos dados cifrados, nas edições assinadas e nos convites e trocas de chave. Nas primeiras rodadas foram mais de 15 milhões de entradas, sem nenhuma falha.
+- **Ele roda sozinho no GitHub:** um minuto por leitor em cada mudança e dez minutos toda segunda de manhã. É ferramenta de quem desenvolve: não entra no app nem muda nada para quem usa.
+
+### Adicionado
+
+- `fuzz/`: workspace próprio do `cargo-fuzz` (libFuzzer, `libfuzzer-sys` 0.4.13, Rust nightly fixado em `fuzz/rust-toolchain.toml`), fora do workspace do app. Quatro alvos em `fuzz/fuzz_targets/`: `quadros_sync` (`ClientMsg` e `ServerMsg` decodificam e recodificam igual; `sealed_key_version`), `blobs_selados` (nenhum abridor de blob aceita bytes forjados; `unpad` devolve um prefixo), `edicoes_assinadas` (`open_signed` nunca devolve `Signed::Edit` de bytes crus; `EditorPass::from_bytes` só com `PASS_LEN`) e `json_de_fora` (`ShareEnvelope` forjado não abre, `KeyEpoch` forjada não passa na assinatura do dono, `RecoveryPhrase::parse`).
+- `fuzz/semear/`: gera o corpus inicial com um exemplo válido de cada formato, no Rust estável.
+- `scripts/seguranca/fuzz.sh [segundos]`: instala o `cargo-fuzz` fixado (`CARGO_FUZZ_VERSION=0.13.2` em `versoes.env`), semeia e roda cada alvo com as checagens de estouro de inteiro ligadas.
+- Job `fuzz` em `.github/workflows/seguranca.yml`: formato e clippy dos alvos, 60 s por alvo em PR e push, 600 s na rodada semanal, entradas que derrubam um alvo como artefato.
+- `docs/FUZZING.md`: como rodar, sementes, o que fazer quando um alvo cai.
+
+### Mudado
+
+- `Cargo.toml`: `fuzz` no `exclude` do workspace. `scripts/qualidade.py`: os alvos e o gerador entram na checagem de comentários, duplicação e código morto.
+- `docs/PLANO-DE-MATURIDADE.md`: o `cargo-fuzz` aprovado e feito na entrega 5 da fase 10 e no item 3 da fase 14 (faltam o tempo máximo por mensagem e o teto de pedaços dos anexos).
+
 ## [v0.9.43] - 2026-12-04
 
 ### Em linguagem simples

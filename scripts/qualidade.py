@@ -61,7 +61,7 @@ BASELINE = ROOT / "scripts" / "qualidade-base.json"
 
 # Onde vive o código do app. O motor (engine/) é outro projeto, GPL, com
 # portão próprio; o que é gerado (pkg/, dist/, target/) não é escrito à mão.
-SCAN_DIRS = ["crates", "apps/desktop/src", "apps/desktop/src-tauri/src", "apps/desktop/src-tauri/tests", "apps/desktop/scripts"]
+SCAN_DIRS = ["crates", "fuzz/fuzz_targets", "fuzz/semear/src", "apps/desktop/src", "apps/desktop/src-tauri/src", "apps/desktop/src-tauri/tests", "apps/desktop/scripts"]
 JSCPD_FORMATS = "rust,typescript,tsx,javascript"
 JSCPD_IGNORE = "**/node_modules/**,**/dist/**,**/target/**,**/pkg/**,**/*.d.mts,**/*.d.ts"
 # Os mínimos padrão do jscpd: 5 linhas e 50 símbolos repetidos.
@@ -394,7 +394,7 @@ API_KEY = re.compile(r"^  (\w+)\s*:")
 API_FILE = "apps/desktop/src/lib/api.ts"
 TAURI_LIB = "apps/desktop/src-tauri/src/lib.rs"
 # Onde o Rust do app vive (o motor, em engine/, tem portão próprio).
-RUST_DIRS = ["crates", "apps/desktop/src-tauri"]
+RUST_DIRS = ["crates", "fuzz", "apps/desktop/src-tauri"]
 FRONT_DIR = "apps/desktop/src"
 FRONT_SUFFIXES = (".ts", ".tsx", ".mjs")
 

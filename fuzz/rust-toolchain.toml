@@ -1,0 +1,5 @@
+# libFuzzer precisa de opções do compilador que só o nightly tem. A data
+# fica fixa para o resultado não mudar de um dia para o outro.
+[toolchain]
+channel = "nightly-2026-11-20"
+profile = "minimal"

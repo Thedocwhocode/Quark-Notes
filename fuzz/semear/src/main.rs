@@ -1,0 +1,131 @@
+//! Writes the starting corpus of each fuzz target into `corpus/<target>/`:
+//! real frames, sealed blobs, signed edits and JSON, made with throwaway
+//! keys. libFuzzer then mutates them, so it explores the code behind a
+//! valid header instead of spending hours finding one byte by byte.
+//!
+//! Usage (from `fuzz/`): `cargo +1.100.1 run -p qn-fuzz-semear`.
+
+use std::fs;
+use std::path::Path;
+
+use qn_crypto::{
+    ContentKind, EditorPass, Identity, KdfParams, KeyEpoch, MasterKey, NoteKey, Vault, piece_blob,
+    seal_share, sign_edit,
+};
+use qn_sync_proto::{ClientMsg, Fixed, Item, ItemKind, ServerMsg, encode};
+use serde_bytes::ByteBuf;
+
+/// A fresh identity, as a device makes from its Master Key.
+fn person() -> Identity {
+    Identity::from_master(&MasterKey::generate().expect("master key"))
+}
+
+/// Writes `seeds` as `corpus/<target>/seed-<n>`, replacing older seeds.
+fn write(target: &str, seeds: &[Vec<u8>]) {
+    let dir = Path::new("corpus").join(target);
+    fs::create_dir_all(&dir).expect("corpus folder");
+    for (n, seed) in seeds.iter().enumerate() {
+        fs::write(dir.join(format!("seed-{n}")), seed).expect("seed file");
+    }
+    println!("{target}: {} seeds", seeds.len());
+}
+
+/// One message of each common kind, from both sides of the connection.
+fn frames(blob: &[u8]) -> Vec<Vec<u8>> {
+    let (doc, update) = (Fixed([1; 16]), Fixed([2; 16]));
+    let client = [ClientMsg::Push {
+        doc,
+        update,
+        data: ByteBuf::from(blob.to_vec()),
+        kind: ItemKind::Data,
+    }];
+    let server = [
+        ServerMsg::Ack {
+            doc,
+            update,
+            seq: 7,
+            duplicate: false,
+        },
+        ServerMsg::Updates {
+            doc,
+            items: vec![Item {
+                seq: 1,
+                data: ByteBuf::from(blob.to_vec()),
+                kind: ItemKind::Data,
+            }],
+            live: true,
+        },
+        ServerMsg::Subscribed {
+            doc,
+            head: 3,
+            writable: true,
+        },
+        ServerMsg::Header {
+            blob: Some(ByteBuf::from(blob.to_vec())),
+        },
+    ];
+    let mut out: Vec<Vec<u8>> = client.iter().map(|m| encode(m).expect("frame")).collect();
+    out.extend(server.iter().map(|m| encode(m).expect("frame")));
+    out
+}
+
+/// Gera um exemplo válido de cada formato e grava em `corpus/<alvo>/`, para o
+/// fuzzer começar de dentro do formato e não de bytes ao acaso.
+fn main() {
+    let fast = KdfParams::insecure_fast();
+    let (header, _, phrase) = Vault::create("pw", fast).expect("vault");
+    let mk = MasterKey::generate().expect("master key");
+    let note = NoteKey::generate().expect("note key");
+    let id = Fixed([5; 16]);
+    let update = note
+        .seal_update("n", &id, b"loro-update-bytes")
+        .expect("update");
+    let blobs = vec![
+        update.clone(),
+        note.encrypt("n", ContentKind::Meta, b"{\"title\":\"Nota\"}")
+            .expect("content"),
+        mk.manifest_key()
+            .seal(&id, b"manifest-entry")
+            .expect("manifest"),
+        phrase
+            .link_secret()
+            .expect("link")
+            .seal_header(&header)
+            .expect("header"),
+        piece_blob(0, 2, &update),
+    ];
+    write("blobs_selados", &blobs);
+    write("quadros_sync", &frames(&update));
+
+    let (owner, editor, member) = (person(), person(), person());
+    let pass = EditorPass::issue(&owner, "n1", 7, &editor.public());
+    write(
+        "edicoes_assinadas",
+        &[
+            sign_edit(&editor, "n1", 7, &id, Some(&pass), b"loro-update-bytes"),
+            sign_edit(&owner, "n1", 7, &id, None, b"loro-update-bytes"),
+            pass.to_bytes().to_vec(),
+            b"legacy-loro-bytes".to_vec(),
+        ],
+    );
+
+    let envelope = seal_share(&owner, &member.public(), "nota", &note, b"ctx").expect("share");
+    let newer = note.rotate().expect("rotate");
+    let epoch = KeyEpoch::create(
+        &owner,
+        "n1",
+        &note,
+        &newer,
+        &[owner.public(), member.public()],
+    )
+    .expect("epoch");
+    write(
+        "json_de_fora",
+        &[
+            serde_json::to_vec(&header).expect("json"),
+            serde_json::to_vec(&envelope).expect("json"),
+            serde_json::to_vec(&epoch).expect("json"),
+            phrase.words().join(" ").into_bytes(),
+        ],
+    );
+}

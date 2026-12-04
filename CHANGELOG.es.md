@@ -11,6 +11,11 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.9.44: un fuzzer ahora revisa todo lo que llega de fuera
+
+- **Un fuzzer ahora revisa todo lo que llega de fuera, aprendiendo de cada intento.** Las pruebas de la v0.9.42 ya probaban miles de entradas dañadas, pero a ciegas, como quien prueba mil llaves al azar. La prueba nueva es el cerrajero que acerca el oído a la cerradura: cuando una entrada hace que el código siga un camino nuevo, la guarda y varía a partir de ella, entrando cada vez más hondo. Corre sobre los mensajes del Sync, los datos cifrados, las ediciones firmadas, las invitaciones y los cambios de clave. Las primeras rondas probaron más de 15 millones de entradas, sin ningún fallo.
+- **Corre solo en GitHub:** un minuto por lector en cada cambio y diez minutos cada lunes por la mañana. Es una herramienta de desarrollo: no va en la app ni cambia nada para quien la usa.
+
 ### v0.9.43: una pantalla muestra lo que el servidor recibe de cada nota
 
 - **Una pantalla muestra lo que el servidor recibe de cada nota.** En el editor, el botón del ojo abre "Lo que ve el servidor de esta nota": a la izquierda, la nota como tú la ves; a la derecha, lo que el servidor de Sync recibiría por ella. Es como sostener un sobre cerrado junto a la carta que va dentro. El sobre no es un dibujo: la app firma y cifra una copia entera de la nota por el mismo camino que cada edición, muestra los bytes y los descarta; no se envía nada. Se ve lo que va en claro (la versión de la clave, un número sorteado de la pieza, el nombre del documento en el servidor, que es un código, y la cuenta, que es un seudónimo) y lo que va sellado (el texto y su firma). "Cifrar de nuevo" sella otra vez y todos los bytes cambian, con el mismo tamaño.
