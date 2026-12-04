@@ -148,7 +148,12 @@ impl Workspace {
     /// - invites not answered yet: sealed to the old identity and kept in
     ///   the old account's inbox, which closing deletes;
     /// - shares, removals and role changes still on their way to the
-    ///   server: each was made for the old account's documents.
+    ///   server: each was made for the old account's documents;
+    /// - a note of ours whose newest key reached this device through the
+    ///   manifest before the epoch announcing it was read here
+    ///   ([`Workspace::members_settled`]): that epoch may have left out
+    ///   someone still listed here, and the move would hand them the new
+    ///   key and invite them again. Connecting reads the epoch.
     pub(crate) fn sharing_holds_rotation(&self) -> Result<Option<&'static str>> {
         if !self.store.shared_notes()?.is_empty() {
             return Ok(Some(
@@ -175,6 +180,16 @@ impl Workspace {
             return Ok(Some(
                 "changes to who is on your notes are still on their way to the sync server: connect and let them finish first",
             ));
+        }
+        for note_id in self.store.all_note_ids()? {
+            if self.store.note_owner(&note_id)?.is_none()
+                && !self.store.members(&note_id)?.is_empty()
+                && !self.members_settled(&note_id)?
+            {
+                return Ok(Some(
+                    "who is on one of your notes is still being settled with the sync server: connect and let it finish first",
+                ));
+            }
         }
         Ok(None)
     }

@@ -1053,9 +1053,10 @@ mod tests {
     }
 
     /// What the change of keys cannot carry over yet holds it, at both
-    /// steps: notes others shared here, invites still unanswered, and
-    /// changes to members still on their way to the server. People on the
-    /// user's own notes no longer do.
+    /// steps: notes others shared here, invites still unanswered, changes
+    /// to members still on their way to the server, and a shared note
+    /// whose newest key is not settled here yet. People on the user's own
+    /// notes no longer do.
     #[test]
     fn what_sharing_cannot_carry_yet_holds_the_rotation() {
         let d = tempfile::tempdir().unwrap();
@@ -1085,6 +1086,18 @@ mod tests {
         ws.store.set_meta("removals_to_record", &owed).unwrap();
         refused(&mut ws, "still on their way");
         ws.store.set_meta("removals_to_record", b"[]").unwrap();
+        // A newer key of a shared note that came through the manifest
+        // before its epoch was read here: the epoch may have left out
+        // someone still listed, who must not get the new key.
+        let shared = ws.create_note(None, crate::NoteKind::Doc).unwrap().id;
+        ws.store.add_member(&shared, &[7u8; 16], "codigo").unwrap();
+        let newer = ws.note_key(&shared).unwrap().rotate().unwrap();
+        ws.store_note_key(&shared, &newer).unwrap();
+        refused(&mut ws, "still being settled");
+        // Without anyone listed there is nobody to hand the key to.
+        ws.store
+            .run_sql_for_tests("DELETE FROM note_members")
+            .unwrap();
         // The same checks hold at the second step.
         let phrase = ws.begin_master_rotation(PW).unwrap();
         ws.store
