@@ -273,9 +273,17 @@ em uso estão decifradas na memória.
   manifesto refeitos dentro da cópia, e a cópia posta no lugar num `rename`, com a
   próxima abertura terminando ou descartando uma troca interrompida. A parte 2b, na
   v0.9.27, leva um cofre que sincroniza para a conta nova: antes da troca o app guarda
-  o que encerra a conta antiga (a chave de aparelho antiga, o certificado dela e a
-  assinatura de `account_close_bytes` pela identidade antiga, que não servem para
-  assinar mais nada); a chave mais nova de cada nota sobe uma versão, e a época que a
+  o que encerra a conta antiga (uma chave de aparelho feita só para esse login, o
+  certificado dela pela identidade antiga e a assinatura de `account_close_bytes` pela
+  identidade antiga). A assinatura de encerramento não serve para assinar mais nada,
+  mas a chave e o certificado entram na conta antiga: até o servidor confirmar o
+  encerramento, quem copiasse o registro (guardado só dentro do banco cifrado) poderia
+  entrar nela como um aparelho, ver o que ela tem cifrado e encerrá-la, nada além do
+  que a identidade antiga já permitia; se o encerramento nunca chegar ao servidor,
+  essa janela não fecha. A chave é nova, e não a deste aparelho, porque outro aparelho
+  pode ter revogado este enquanto estava desligado, e uma chave revogada nunca mais
+  entra, o que deixaria o encerramento travado para sempre; a chave antiga deste
+  aparelho não fica guardada depois da troca. A chave mais nova de cada nota sobe uma versão, e a época que a
   entrega vai só para a identidade nova e sela a chave anterior sob a nova, então quem
   tem a chave mestra antiga não chega às chaves novas; a primeira conexão entra como a
   conta antiga só para encerrá-la, e a seguinte enche a conta nova. As chaves dos

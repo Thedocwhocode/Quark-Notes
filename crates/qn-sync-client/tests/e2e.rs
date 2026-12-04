@@ -2133,3 +2133,98 @@ async fn changing_the_keys_moves_the_vault_to_a_new_account_and_closes_the_old_o
     b.stop().await;
     c.stop().await;
 }
+
+/// A device revoked by another while it was offline still closes the old
+/// account after changing its keys: the closing login uses a key of its
+/// own, which no revocation names.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_device_revoked_while_offline_still_closes_the_old_account() {
+    let (addr, repo) = serve_keeping().await;
+    let (mut a, old_phrase) = Dev::create();
+    let note = a.with(|w| {
+        let n = w.create_note(None, NoteKind::Doc).unwrap();
+        w.set_note_text(&n.id, "# Antes\nda troca").unwrap();
+        n.id
+    });
+    a.start(addr).await;
+    let mut b = Dev::link(addr, &old_phrase).await;
+    b.start(addr).await;
+    b.until("the note on the other device", |d| {
+        d.body(&note).as_deref() == Some("# Antes\nda troca")
+    })
+    .await;
+    a.stop().await;
+
+    let devices = |d: &Dev| {
+        d.host
+            .events
+            .lock()
+            .unwrap()
+            .iter()
+            .rev()
+            .find_map(|e| match e {
+                Event::Changes(c) => c.devices.clone(),
+                _ => None,
+            })
+    };
+    b.client.as_ref().unwrap().list_devices().await.unwrap();
+    b.until("the device list", |d| {
+        devices(d).is_some_and(|v| v.len() == 2)
+    })
+    .await;
+    let a_device = devices(&b)
+        .unwrap()
+        .into_iter()
+        .find(|d| !d.this_device)
+        .unwrap()
+        .id;
+    b.client
+        .as_ref()
+        .unwrap()
+        .revoke_device(&a_device)
+        .await
+        .unwrap();
+    b.client.as_ref().unwrap().list_devices().await.unwrap();
+    b.until("A's device revoked", |d| {
+        devices(d).is_some_and(|v| v.iter().any(|x| x.id == a_device && x.revoked))
+    })
+    .await;
+
+    let old_account = a.with(|w| w.account());
+    let new_phrase = a.with(|w| {
+        let p = w.begin_master_rotation(PW).unwrap();
+        w.confirm_master_rotation(p.expose()).unwrap();
+        p.expose().to_owned()
+    });
+    a.start(addr).await;
+    let deadline = tokio::time::Instant::now() + WAIT;
+    while !repo.is_closed(old_account).await.unwrap() {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the old account was never closed"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let new_lookup = Workspace::link_lookup(&new_phrase).unwrap();
+    while fetch_header(&url(addr), new_lookup)
+        .await
+        .unwrap()
+        .is_none()
+    {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "no header for the new phrase"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let mut c = Dev::link(addr, &new_phrase).await;
+    c.start(addr).await;
+    c.until("the note under the new account", |d| {
+        d.body(&note).as_deref() == Some("# Antes\nda troca")
+    })
+    .await;
+
+    a.stop().await;
+    b.stop().await;
+    c.stop().await;
+}

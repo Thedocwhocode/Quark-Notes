@@ -33,7 +33,7 @@
 //! notes, in either direction, is refused for now: handing those over to
 //! the new identity comes with the next part of this change.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use qn_crypto::{
@@ -153,9 +153,11 @@ impl Workspace {
     }
 
     /// What this version cannot change keys for yet: a vault that shares
-    /// notes (handing them over to the new identity comes next), and a
-    /// vault whose previous change has not closed its old account on the
-    /// server yet (a second change would lose that close).
+    /// notes (handing them over to the new identity comes next), a vault
+    /// whose previous change has not closed its old account on the server
+    /// yet (a second change would lose that close), and a vault with
+    /// attached files still only on the server (closing the old account
+    /// deletes them there, and the new account could not supply them).
     fn refuse_for_now(&self) -> Result<()> {
         if self.store.meta(ACCOUNT_CLOSE)?.is_some() {
             return Err(CoreError::Invalid(
@@ -169,7 +171,34 @@ impl Workspace {
                     .into(),
             ));
         }
+        if self.files_still_on_the_server()? {
+            return Err(CoreError::Invalid(
+                "some attached files have not finished downloading to this device: sync until they open here, then change the keys"
+                    .into(),
+            ));
+        }
         Ok(())
+    }
+
+    /// Whether the manifest lists a file this device does not keep: its
+    /// pieces are only on the server (or half in the inbox). A file kept
+    /// here under another id (the same file attached twice) counts as
+    /// kept: the manifest's keyed name for it matches one kept here.
+    fn files_still_on_the_server(&self) -> Result<bool> {
+        let listed = self.manifest.attachments();
+        if listed.is_empty() {
+            return Ok(false);
+        }
+        let index = self.mk.asset_index();
+        let kept: HashSet<String> = self
+            .store
+            .all_attachments()?
+            .iter()
+            .map(|row| index.fingerprint(&row.sha256))
+            .collect();
+        Ok(listed.iter().any(|entry| {
+            self.store.attachment(&entry.id).is_err() && !kept.contains(&entry.fingerprint)
+        }))
     }
 
     /// Copies the database to `notes.db.next` under the new key and redoes
@@ -182,7 +211,7 @@ impl Workspace {
         // A vault that syncs moves to a new account: what closing the old
         // one takes is made now, while the old identity is at hand.
         let close = match self.store.meta("device_key")? {
-            Some(_) => Some(zeroize::Zeroizing::new(self.account_close_record()?)),
+            Some(_) => Some(self.account_close_record()?),
             None => None,
         };
         let built = (|| -> Result<()> {
@@ -825,6 +854,11 @@ mod tests {
             .map(|n| ws.store.note(n).unwrap().key_version)
             .collect();
         let old_account = ws.account();
+        // The record fits the room reserved for it, so writing it never
+        // moved the buffer that holds the closing login's key.
+        let record = ws.account_close_record().unwrap();
+        assert!(record.len() * 2 < record.capacity(), "{}", record.len());
+        drop(record);
         // A key change still queued under the old identity's signature.
         let stale = [0xab; 16];
         ws.store
@@ -867,12 +901,13 @@ mod tests {
             serde_json::to_value(old_identity).unwrap()
         );
         let kept: Vec<u8> = serde_json::from_value(close["device"].clone()).unwrap();
-        assert_eq!(
-            kept, old_device,
-            "the close logs in with the old device key"
-        );
         let new_device = ws.store.meta("device_key").unwrap().unwrap();
         assert_ne!(new_device, old_device);
+        assert_ne!(
+            kept, old_device,
+            "the close logs in with a key of its own, never one that may be revoked"
+        );
+        assert_ne!(kept, new_device);
         assert_eq!(
             ws.store.meta("sync_server").unwrap().as_deref(),
             Some(b"ws://127.0.0.1:1/v1/sync".as_slice())
@@ -1005,5 +1040,82 @@ mod tests {
             panic!("{out:?}")
         };
         assert_eq!(auth.identity_ed25519.0, old_identity.ed25519);
+    }
+
+    /// A session already logged in when the keys change belongs to the old
+    /// account: it refuses to go on, so nothing sealed with the new keys
+    /// travels on it and the next connection closes the old account first.
+    #[test]
+    fn a_session_open_during_the_change_stops_instead_of_speaking_for_the_new_account() {
+        let d = tempfile::tempdir().unwrap();
+        let (mut ws, m) = vault(d.path());
+        ws.enable_sync("ws://127.0.0.1:1/v1/sync").unwrap();
+        let mut s = SyncSession::new();
+        let out = ws
+            .sync_handle(
+                &mut s,
+                ServerMsg::Challenge {
+                    protocol: PROTOCOL_VERSION,
+                    server_name: "teste".into(),
+                    nonce: Fixed([7; 32]),
+                },
+            )
+            .unwrap();
+        assert!(matches!(out.as_slice(), [ClientMsg::Auth(_)]));
+        let old = ws.account();
+        ws.sync_handle(&mut s, ServerMsg::Welcome { account: old })
+            .unwrap();
+        assert!(s.is_ready());
+        ws.sync_poll(&mut s).unwrap();
+
+        let phrase = ws.begin_master_rotation(PW).unwrap();
+        ws.confirm_master_rotation(phrase.expose()).unwrap();
+        ws.set_note_text(&m.note, "escrito com as chaves novas")
+            .unwrap();
+
+        let e = ws.sync_poll(&mut s).unwrap_err();
+        assert!(
+            e.to_string()
+                .contains("connecting again as the new account"),
+            "{e}"
+        );
+        let e = ws.sync_handle(&mut s, ServerMsg::Pong).unwrap_err();
+        assert!(e.to_string().contains("keys changed"), "{e}");
+        assert!(ws.list_devices(&s).is_err());
+        assert!(ws.compact_manifest_remote(&s).is_err());
+        // Nothing was claimed for that connection: the edit and the new
+        // keys still wait in the outbox for the new account.
+        assert!(!ws.store.outbox().unwrap().is_empty());
+        assert!(ws.store.meta(ACCOUNT_CLOSE).unwrap().is_some());
+    }
+
+    /// A file the manifest lists that this device does not keep would be
+    /// lost when the old account closes: the change waits until it is here.
+    #[test]
+    fn files_still_on_the_server_hold_the_change_back() {
+        let d = tempfile::tempdir().unwrap();
+        let (mut ws, m) = vault(d.path());
+        ws.enable_sync("ws://127.0.0.1:1/v1/sync").unwrap();
+        assert!(ws.manifest.attachment(&m.file).is_some());
+        // As if it came from another device and its pieces were still on
+        // their way: listed, not kept.
+        ws.store.delete_attachment(&m.file).unwrap();
+        let e = ws.begin_master_rotation(PW).unwrap_err();
+        assert!(e.to_string().contains("not finished downloading"), "{e}");
+        assert!(!ws.master_rotation_pending());
+        // The same file kept here under another id counts as kept.
+        let other = match ws.add_pdf(None, "b.pdf", &m.bytes).unwrap() {
+            PdfAdded::Kept { attachment, .. } => attachment.id,
+            other => panic!("{other:?}"),
+        };
+        assert_ne!(other, m.file);
+        assert!(ws.manifest.attachment(&m.file).is_some(), "still listed");
+        let phrase = ws.begin_master_rotation(PW).unwrap();
+        // A file that went missing meanwhile is caught at confirmation.
+        ws.store.delete_attachment(&other).unwrap();
+        let old = ws.public_identity();
+        let e = ws.confirm_master_rotation(phrase.expose()).unwrap_err();
+        assert!(e.to_string().contains("not finished downloading"), "{e}");
+        assert_eq!(ws.public_identity(), old);
     }
 }

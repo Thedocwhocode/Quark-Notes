@@ -114,14 +114,27 @@ pub(crate) const ACCOUNT_MOVING: &str = "account_moving";
 pub(crate) const ACCOUNT_CLOSE: &str = "account_close";
 
 /// Everything a session needs to log in as the old account one last time
-/// and close it: its public identity, this device's old key with the old
-/// identity's certificate for it, and the old identity's signature on the
-/// request. None of it can sign anything else in the old identity's name.
-#[derive(Serialize, Deserialize)]
+/// and close it: its public identity, a device key made only for that
+/// login with the old identity's certificate for it, and the old
+/// identity's signature on the request. None of it can sign anything else
+/// in the old identity's name.
+///
+/// The key is a new one, not this device's: another device may have
+/// revoked this one while it was offline, and a revoked key never logs in
+/// again, which would leave the close stuck for good. A fresh key gives no
+/// power the old identity did not already have (it could certify any
+/// device), and the close ends the account it logs in to.
+#[derive(Serialize, Deserialize, zeroize::Zeroize, zeroize::ZeroizeOnDrop)]
 pub(crate) struct AccountClose {
+    #[zeroize(skip)]
     identity: PublicIdentity,
-    device: Vec<u8>,
+    /// The closing login's secret key, wiped when the record is dropped.
+    /// A fixed array, so reading it back never grows a buffer that would
+    /// leave pieces of the key in freed memory.
+    device: [u8; 32],
+    #[zeroize(skip)]
     cert: Vec<u8>,
+    #[zeroize(skip)]
     signature: Vec<u8>,
 }
 
@@ -146,6 +159,9 @@ impl AccountClose {
 /// [`Workspace::left_out_before_move`]); the person is told at the next
 /// connection.
 const MOVE_LEFT_OUT: &str = "move_left_out";
+
+/// Room reserved for a written [`AccountClose`] record, well above its size.
+const CLOSE_RECORD_ROOM: usize = 4096;
 
 /// People taken off our notes before a move, and the shares still on their
 /// way that are left (`None`: none).
@@ -500,6 +516,11 @@ pub struct SyncSession {
     /// have been looked at (a step that stopped before keeping them, or a
     /// note that came since).
     inbox_checked: bool,
+    /// The account the server welcomed this session as. The vault's keys
+    /// can change while the session is open (finding 8): from then on the
+    /// connection belongs to an account the vault no longer is, and the
+    /// session refuses to go on (see [`Workspace::same_account`]).
+    account: Option<AccountId>,
     changes: SyncChanges,
 }
 
@@ -557,6 +578,7 @@ impl SyncSession {
             grants_held: HashSet::new(),
             roles_held: HashSet::new(),
             inbox_checked: false,
+            account: None,
             changes: SyncChanges::default(),
         }
     }
@@ -612,6 +634,26 @@ fn error_text(code: ErrorCode, message: &str) -> String {
 impl Workspace {
     pub fn account(&self) -> AccountId {
         self.identity.account_id()
+    }
+
+    /// Refuses a session logged in as an account the vault no longer is:
+    /// after a change of keys (finding 8), nothing sealed with the new keys
+    /// may travel on the connection the old account opened, and nothing the
+    /// server sends there is about this vault any more. The caller drops
+    /// the connection, and the next one closes the old account first.
+    fn same_account(&self, s: &SyncSession) -> Result<()> {
+        match s.account {
+            Some(a) if a != self.account() => Err(CoreError::Invalid(
+                "the vault's keys changed while connected: connecting again as the new account"
+                    .into(),
+            )),
+            // Only the welcome makes a session ready, and it records the
+            // account; tests drive sessions made ready without one.
+            None if !cfg!(test) => Err(CoreError::Invalid(
+                "a sync session was ready without knowing its account".into(),
+            )),
+            _ => Ok(()),
+        }
     }
 
     pub fn my_share_code(&self) -> String {
@@ -817,15 +859,20 @@ impl Workspace {
 
     /// The record that closes the account in use now, for a change of the
     /// vault's keys about to replace it (see [`AccountClose`]).
-    pub(crate) fn account_close_record(&self) -> Result<Vec<u8>> {
-        let device = self.device_key()?;
+    pub(crate) fn account_close_record(&self) -> Result<zeroize::Zeroizing<Vec<u8>>> {
+        let device = DeviceKey::generate()?;
         let record = AccountClose {
             identity: self.identity.public(),
-            device: device.to_bytes().to_vec(),
+            device: *device.to_bytes(),
             cert: self.identity.certify_device(&device.public()).to_vec(),
             signature: self.identity.sign_account_close().to_vec(),
         };
-        Ok(serde_json::to_vec(&record)?)
+        // Written into room reserved up front (the record takes about a
+        // kilobyte), so the buffer holding the key never moves and leaves
+        // no copy behind; it is wiped when dropped.
+        let mut out = zeroize::Zeroizing::new(Vec::with_capacity(CLOSE_RECORD_ROOM));
+        serde_json::to_writer(&mut *out, &record)?;
+        Ok(out)
     }
 
     /// Whether this vault shares notes in either direction, or has a share
@@ -1033,6 +1080,9 @@ impl Workspace {
     /// Handles one message from the server and returns the replies.
     pub fn sync_handle(&mut self, s: &mut SyncSession, msg: ServerMsg) -> Result<Vec<ClientMsg>> {
         self.no_move_halfway()?;
+        if s.is_ready() {
+            self.same_account(s)?;
+        }
         // A session that logged in as the old account only closes it.
         if matches!(s.phase, Phase::ClosingAwaitWelcome | Phase::Closing) {
             match &msg {
@@ -1096,16 +1146,12 @@ impl Workspace {
                 // After the vault's keys changed, the old account is closed
                 // first, in a session of its own.
                 let (public, device, cert, phase) = match self.account_close()? {
-                    Some(close) => {
-                        let raw = zeroize::Zeroizing::new(close.device.clone());
-                        let cert = close.cert()?;
-                        (
-                            close.identity,
-                            DeviceKey::from_bytes(&raw)?,
-                            cert,
-                            Phase::ClosingAwaitWelcome,
-                        )
-                    }
+                    Some(close) => (
+                        close.identity,
+                        DeviceKey::from_bytes(&close.device)?,
+                        close.cert()?,
+                        Phase::ClosingAwaitWelcome,
+                    ),
                     None => {
                         let device = self.device_key()?;
                         let cert = self.identity.certify_device(&device.public());
@@ -1131,6 +1177,7 @@ impl Workspace {
                     ));
                 }
                 s.phase = Phase::Ready;
+                s.account = Some(account);
                 if self.store.meta(MOVE_LEFT_OUT)?.is_some() {
                     self.store.delete_meta(MOVE_LEFT_OUT)?;
                     s.changes.tree = true;
@@ -1697,6 +1744,7 @@ impl Workspace {
             return Ok(vec![]);
         }
         self.no_move_halfway()?;
+        self.same_account(s)?;
         if !s.inbox_checked {
             s.inbox_checked = true;
             let files = self.finish_inbox(&mut s.changes.errors)?;
@@ -2473,6 +2521,7 @@ impl Workspace {
                 "connect to the sync server to share".into(),
             ));
         }
+        self.same_account(s)?;
         let recipient = parse_share_code(code)?;
         if recipient == self.identity.public() {
             return Err(CoreError::Invalid("that is your own share code".into()));
@@ -2943,6 +2992,7 @@ impl Workspace {
                 "connect to the sync server to change sharing".into(),
             ));
         }
+        self.same_account(s)?;
         let member = account_of(&parse_share_code(code)?);
         let (doc, ours) = self.note_doc(note_id)?;
         if !ours {
@@ -3033,6 +3083,7 @@ impl Workspace {
                 "connect to the sync server to stop sharing".into(),
             ));
         }
+        self.same_account(s)?;
         let member = account_of(&parse_share_code(code)?);
         let (_, ours) = self.note_doc(note_id)?;
         if !ours {
@@ -3555,6 +3606,7 @@ impl Workspace {
                 "connect to the sync server to fold the history".into(),
             ));
         }
+        self.same_account(s)?;
         self.store.note(note_id)?;
         let (doc, ours) = self.note_doc(note_id)?;
         if !ours {
@@ -3607,6 +3659,7 @@ impl Workspace {
                 "connect to the sync server to fold the history".into(),
             ));
         }
+        self.same_account(s)?;
         let doc = self.manifest_doc();
         let covers = self.store.cursor(&doc.0)?;
         if covers == 0 {
@@ -3630,6 +3683,7 @@ impl Workspace {
                 "connect to the sync server to see your devices".into(),
             ));
         }
+        self.same_account(s)?;
         Ok(vec![ClientMsg::ListDevices])
     }
 
@@ -3642,6 +3696,7 @@ impl Workspace {
                 "connect to the sync server to revoke a device".into(),
             ));
         }
+        self.same_account(s)?;
         let device = Fixed::<32>::from_hex(device_hex.trim())
             .ok_or_else(|| CoreError::Invalid("not a device id".into()))?;
         if device.0 == self.device_key()?.public() {
@@ -8432,8 +8487,7 @@ mod stale_tests {
             w.enable_sync("ws://127.0.0.1:1/v1/sync").unwrap();
             let old = w.identity.public();
             let old_account = w.account();
-            let old_device = w.device_key().unwrap();
-            let old_cert = w.identity.certify_device(&old_device.public());
+            let old_device = w.device_key().unwrap().public();
             let old_close = w.identity.sign_account_close();
             let phrase = w.begin_master_rotation(PASSWORD).unwrap();
             w.confirm_master_rotation(phrase.expose()).unwrap();
@@ -8467,8 +8521,17 @@ mod stale_tests {
             let a = auth(w.sync_handle(&mut s, challenge()).unwrap());
             assert_eq!(a.identity_ed25519.0, old.ed25519);
             assert_eq!(a.identity_x25519.0, old.x25519);
-            assert_eq!(a.device.0, old_device.public());
-            assert_eq!(a.cert.0, old_cert);
+            // A key made for this login alone, certified by the old
+            // identity, so a revoked device key cannot hold the close up.
+            assert_ne!(a.device.0, old_device);
+            assert_ne!(a.device.0, w.device_key().unwrap().public());
+            ed25519_dalek::VerifyingKey::from_bytes(&old.ed25519)
+                .unwrap()
+                .verify_strict(
+                    &qn_sync_proto::device_cert_bytes(&old_account, &a.device.0),
+                    &ed25519_dalek::Signature::from_bytes(&a.cert.0),
+                )
+                .expect("the old identity certifies the closing key");
             assert!(!s.is_ready());
             assert!(w.sync_poll(&mut s).unwrap().is_empty(), "nothing else goes");
             let out = w
@@ -8520,7 +8583,7 @@ mod stale_tests {
             let mut s = SyncSession::new();
             let a = auth(w.sync_handle(&mut s, challenge()).unwrap());
             assert_eq!(a.identity_ed25519.0, w.identity.public().ed25519);
-            assert_ne!(a.device.0, old_device.public());
+            assert_ne!(a.device.0, old_device);
             let out = w
                 .sync_handle(
                     &mut s,
