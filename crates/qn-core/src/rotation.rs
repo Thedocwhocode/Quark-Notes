@@ -45,6 +45,7 @@ use qn_sync_proto::ItemKind;
 
 use crate::sync::{ACCOUNT_CLOSE, ACCOUNT_MOVING};
 
+use crate::manifest::ManifestAttachment;
 use crate::workspace::{DB_FILE, Written, read_header, stored_manifest, sync_folder, write_header};
 use crate::{CoreError, Result, Workspace};
 
@@ -214,6 +215,31 @@ impl Workspace {
             Some(_) => Some(self.account_close_record()?),
             None => None,
         };
+        // A file listed under another id than the one it is kept under here
+        // (added on two devices at once) keeps its listing: its key is
+        // wrapped again and its keyed name made anew, and the new account
+        // gets its pieces from here (`queue_listed_copies`). One whose key
+        // does not open with the vault's could be opened by no device of the
+        // account: it is not listed again.
+        let mut copies = Vec::new();
+        let mut unopenable = Vec::new();
+        let new_index = new_mk.asset_index();
+        for (entry, kept) in self.listed_copies()? {
+            let key = serde_json::from_str::<WrappedAssetKey>(&entry.key)
+                .ok()
+                .filter(|w| w.asset_id == entry.id)
+                .and_then(|w| w.unwrap(&self.mk).ok());
+            let Some(key) = key else {
+                unopenable.push(entry.id);
+                continue;
+            };
+            let key = serde_json::to_string(&key.wrap(new_mk, &entry.id)?)?;
+            copies.push(ManifestAttachment {
+                key,
+                fingerprint: new_index.fingerprint(&kept.sha256),
+                ..entry
+            });
+        }
         let built = (|| -> Result<()> {
             self.store
                 .export_rekeyed(&copy_path, &new_mk.database_key())?;
@@ -299,7 +325,7 @@ impl Workspace {
             let old_mk = std::mem::replace(&mut self.mk, new_mk.clone());
             let manifest = std::mem::replace(&mut self.manifest, copy_manifest);
             let stale = self.manifest_stale;
-            let rewritten = self.rewrite_manifest_keys();
+            let rewritten = self.rewrite_manifest_keys(&copies, &unopenable);
             let copy = std::mem::replace(&mut self.store, original);
             self.mk = old_mk;
             self.manifest = manifest;
@@ -318,8 +344,13 @@ impl Workspace {
     }
 
     /// Puts each stored note and file into the manifest again, so its key
-    /// and keyed name are the ones the store holds now.
-    fn rewrite_manifest_keys(&mut self) -> Result<()> {
+    /// and keyed name are the ones the store holds now, with the listed
+    /// copies made for the new keys; files no device could open go.
+    fn rewrite_manifest_keys(
+        &mut self,
+        copies: &[ManifestAttachment],
+        unopenable: &[String],
+    ) -> Result<()> {
         self.manifest_stale = false;
         let notes = self.store.all_note_ids()?;
         let files = self.store.all_attachments()?;
@@ -329,6 +360,12 @@ impl Workspace {
             }
             for row in &files {
                 m.put_attachment(&ws.manifest_attachment(row)?)?;
+            }
+            for entry in copies {
+                m.put_attachment(entry)?;
+            }
+            for id in unopenable {
+                m.remove_attachment(id)?;
             }
             Ok(())
         })
@@ -1117,5 +1154,71 @@ mod tests {
         let e = ws.confirm_master_rotation(phrase.expose()).unwrap_err();
         assert!(e.to_string().contains("not finished downloading"), "{e}");
         assert_eq!(ws.public_identity(), old);
+    }
+
+    #[test]
+    fn a_file_listed_twice_keeps_both_listings_on_the_new_account() {
+        let d = tempfile::tempdir().unwrap();
+        let (mut ws, m) = vault(d.path());
+        ws.enable_sync("ws://127.0.0.1:1/v1/sync").unwrap();
+        // As if another device had added the same file at the same moment:
+        // listed under its own id and key, kept here once.
+        let twin_key = qn_crypto::AssetKey::generate().unwrap();
+        let twin = crate::new_id();
+        let mut listed = ws.manifest.attachment(&m.file).unwrap();
+        listed.id = twin.clone();
+        listed.key = serde_json::to_string(&twin_key.wrap(&ws.mk, &twin).unwrap()).unwrap();
+        ws.write_manifest(|_, man| man.put_attachment(&listed))
+            .unwrap();
+        // And one whose key opens with no key of this vault: no device of
+        // the account could ever open it.
+        let lost = crate::new_id();
+        let mut broken = listed.clone();
+        broken.id = lost.clone();
+        let stranger = qn_crypto::MasterKey::generate().unwrap();
+        broken.key = serde_json::to_string(&twin_key.wrap(&stranger, &lost).unwrap()).unwrap();
+        ws.write_manifest(|_, man| man.put_attachment(&broken))
+            .unwrap();
+
+        let phrase = ws.begin_master_rotation(PW).unwrap();
+        ws.confirm_master_rotation(phrase.expose()).unwrap();
+        let sha = qn_crypto::file_fingerprint(&m.bytes);
+        let entry = ws
+            .manifest
+            .attachment(&twin)
+            .expect("the twin stays listed");
+        assert_eq!(entry.fingerprint, ws.mk.asset_index().fingerprint(&sha));
+        assert_ne!(entry.fingerprint, listed.fingerprint);
+        assert_eq!(
+            (entry.note.as_str(), entry.pieces),
+            (listed.note.as_str(), listed.pieces)
+        );
+        let wrapped: qn_crypto::WrappedAssetKey = serde_json::from_str(&entry.key).unwrap();
+        assert_eq!(wrapped.asset_id, twin);
+        let key = wrapped.unwrap(&ws.mk).unwrap();
+        assert!(
+            ws.manifest.attachment(&lost).is_none(),
+            "nobody could open it"
+        );
+
+        // The new account gets the twin's pieces from here.
+        ws.finish_account_move().unwrap();
+        assert_eq!(ws.store.copies_to_push().unwrap(), vec![twin.clone()]);
+        let pieces: Vec<Vec<u8>> = (0..entry.pieces)
+            .map(|i| ws.store.copy_piece(&twin, i).unwrap())
+            .collect();
+        assert_eq!(key.open_file(&twin, &pieces).unwrap(), m.bytes);
+        // A device of the new account that keeps only the twin keeps it as
+        // the file: here, once the copy kept under the other id is gone.
+        ws.store.delete_attachment(&m.file).unwrap();
+        for (i, p) in pieces.iter().enumerate() {
+            ws.store
+                .put_inbox_piece(&twin, i as u32, entry.pieces, p)
+                .unwrap();
+        }
+        assert!(ws.finish_attachment(&entry).unwrap().is_some());
+        assert_eq!(ws.attachment_file(&twin).unwrap().1, m.bytes);
+        // And a later change of keys finds nothing missing.
+        assert!(!ws.files_still_on_the_server().unwrap());
     }
 }

@@ -810,6 +810,7 @@ impl Workspace {
         self.store.clear_sync_state()?;
         self.seed_sync()?;
         self.restart_on_new_server()?;
+        self.queue_listed_copies()?;
         self.store.delete_meta(SYNC_MOVING)?;
         Ok(())
     }
@@ -853,6 +854,7 @@ impl Workspace {
         })?;
         self.seed_sync()?;
         self.restart_on_new_server()?;
+        self.queue_listed_copies()?;
         self.store.delete_meta(ACCOUNT_MOVING)?;
         Ok(())
     }
@@ -1050,6 +1052,7 @@ impl Workspace {
             }
         }
         let mut files: BTreeSet<String> = self.store.attachments_to_push()?.into_iter().collect();
+        files.extend(self.store.copies_to_push()?);
         let listed = self.manifest.attachments();
         if !listed.is_empty() {
             // A file is fetched only when this device has its note and has
@@ -1221,6 +1224,9 @@ impl Workspace {
             ServerMsg::Ack { update, seq, .. } => {
                 if let Some((file, place)) = s.pieces.remove(&update.0) {
                     self.store.mark_piece_pushed(&file, place)?;
+                    // A piece of a listed copy is not kept here: it goes
+                    // once the server has it.
+                    self.store.drop_copy_piece(&file, place)?;
                     // This device holds the whole file, so nothing in its
                     // document is news here: the cursor moves past what was
                     // sent, and a later connection does not fetch it back.
@@ -1972,6 +1978,33 @@ impl Workspace {
                 kind: ItemKind::Data,
             });
         }
+        // Then the pieces of listed copies, the same way. A copy no longer
+        // listed is dropped: its file was removed.
+        for (file, seq, total) in self.store.copy_pieces(PIECE_SCAN)? {
+            if s.pieces.len() >= PIECES_IN_FLIGHT {
+                break;
+            }
+            if self.manifest.attachment(&file).is_none() {
+                self.store.drop_copies(&file)?;
+                continue;
+            }
+            let (doc, _) = self.asset_doc(&file);
+            if !s.targets.contains_key(&doc) {
+                continue;
+            }
+            let id = index.piece_id(&file, seq);
+            if s.pieces.contains_key(&id) {
+                continue;
+            }
+            let sealed = self.store.copy_piece(&file, seq)?;
+            s.pieces.insert(id, (file, seq));
+            out.push(ClientMsg::Push {
+                doc,
+                update: Fixed(id),
+                data: ByteBuf::from(piece_blob(seq, total, &sealed)),
+                kind: ItemKind::Data,
+            });
+        }
         Ok(())
     }
 
@@ -1987,9 +2020,11 @@ impl Workspace {
         // For a file's pieces: what the manifest says of the file, read
         // once, and whether it is already kept here.
         let file = match target {
+            // A listed copy whose pieces this device is sending holds the
+            // whole file already (kept under another id).
             Target::Attachment(id) => Some((
                 self.manifest.attachment(id),
-                self.store.attachment(id).is_ok(),
+                self.store.attachment(id).is_ok() || self.store.has_copies(id)?,
             )),
             _ => None,
         };

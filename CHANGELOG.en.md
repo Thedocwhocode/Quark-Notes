@@ -22,6 +22,7 @@ Back to the [README](README.en.md).
 - **A revoked device does not block the close.** If another device revoked this one while it was off, the close still works: the app logs in to the old account with a key made only for that, which no revocation knows.
 - **A connection open during the change stops.** If the app is connected when the keys change, that connection stops instead of sending anything for the new account over the old account's connection, and the next one follows the right order: close first, then join the new account.
 - **Files keep the key they already had.** A PDF does not change after it is added, so anyone holding the old key could already read it before the change, and changing its key would hide nothing. Its key is locked again under the new master key, and files added after the change get new keys.
+- **The same PDF added on two devices at once stays in both places.** It is then listed twice, under two internal names, but each device keeps only one copy. When the keys change, and also when the vault moves to another server, both entries move to the new place, and this device sends again, from the copy it keeps, the pieces of the one it does not keep. A device that has only the other one can still open it, even after the first is deleted. Before, moving to another server left that second entry without its pieces on the new server.
 
 ### v0.9.26: second step toward changing the master key, the change on your own device
 

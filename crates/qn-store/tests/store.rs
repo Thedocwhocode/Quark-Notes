@@ -934,7 +934,8 @@ fn members_from_before_count_from_zero_and_read_epochs_carry_over() {
         conn.execute_batch(&format!("PRAGMA key = \"x'{hex}'\";"))
             .unwrap();
         conn.execute_batch(
-            "ALTER TABLE note_members DROP COLUMN since;
+            "DROP TABLE attachment_copies;
+             ALTER TABLE note_members DROP COLUMN since;
              DELETE FROM meta WHERE key LIKE 'epoch\\_read:%' ESCAPE '\\';
              PRAGMA user_version = 9;",
         )
@@ -969,4 +970,34 @@ fn a_vault_opens_with_memory_wiping_and_a_small_cache() {
     let s = mem();
     assert!(s.memory_security().unwrap());
     assert_eq!(s.cache_kib().unwrap(), 512);
+}
+
+/// Pieces of a listed copy wait until the server has each one, are put
+/// again whole, and a move to another server forgets them (they are sealed
+/// again for it).
+#[test]
+fn copies_of_listed_files_wait_until_sent() {
+    let s = mem();
+    assert!(s.copies_to_push().unwrap().is_empty());
+    s.put_copy_pieces("b", &[b"p0".to_vec(), b"p1".to_vec(), b"p2".to_vec()])
+        .unwrap();
+    s.put_copy_pieces("a", &[b"q0".to_vec()]).unwrap();
+    assert_eq!(s.copies_to_push().unwrap(), vec!["a", "b"]);
+    assert!(s.has_copies("b").unwrap() && !s.has_copies("c").unwrap());
+    assert_eq!(
+        s.copy_pieces(3).unwrap(),
+        vec![("a".into(), 0, 1), ("b".into(), 0, 3), ("b".into(), 1, 3)]
+    );
+    assert_eq!(s.copy_piece("b", 2).unwrap(), b"p2");
+    s.drop_copy_piece("b", 0).unwrap();
+    // The count stays the file's, not what is left of it.
+    assert_eq!(s.copy_pieces(10).unwrap()[1], ("b".into(), 1, 3));
+    assert!(matches!(s.copy_piece("b", 0), Err(StoreError::NotFound(_))));
+    // Put again, it replaces what was there.
+    s.put_copy_pieces("b", &[b"r0".to_vec()]).unwrap();
+    assert_eq!(s.copy_pieces(10).unwrap()[1], ("b".into(), 0, 1));
+    s.drop_copies("a").unwrap();
+    assert_eq!(s.copies_to_push().unwrap(), vec!["b"]);
+    s.clear_sync_state().unwrap();
+    assert!(s.copies_to_push().unwrap().is_empty());
 }
