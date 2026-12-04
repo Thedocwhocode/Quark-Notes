@@ -12,21 +12,76 @@
 //! stolen, so two cards that send one person to two places are both held
 //! until the user throws the wrong one away.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use qn_crypto::{IdentityHandover, PublicIdentity};
-use qn_sync_proto::Fixed;
+use qn_store::IncomingShare as InboxRow;
+use qn_sync_proto::{ClientMsg, Fixed};
+use serde::{Deserialize, Serialize};
+use serde_bytes::ByteBuf;
 
 use super::{
-    IDENTITY_HANDOVER, PendingShare, ShareContext, account_of, parse_share_code, role_of,
-    share_code, share_nonce,
+    IDENTITY_HANDOVER, IncomingHandover, PendingShare, ShareContext, SyncSession, account_of,
+    parse_share_code, role_of, share_code, share_nonce,
 };
-use crate::{Result, Workspace, now_ms};
+use crate::{CoreError, Result, Workspace, now_ms};
 
 /// Meta key: the moves this vault followed, as old account (hex) to the
 /// new identity's share code. Once one is followed, an invite that sends
 /// the same old identity anywhere else is held, whatever note it names.
 const MOVES_TAKEN: &str = "identity_moves_taken";
+
+/// Meta key: the owners of notes shared with us still to be told of our
+/// change of keys ([`NoticeOwed`]).
+const NOTICES_OWED: &str = "identity_notices_owed";
+
+/// Meta key: our notes to share again with someone's new identity, once
+/// the removal of their old one is through ([`HandoverOwed`]).
+const HANDOVERS_OWED: &str = "identity_handovers_owed";
+
+/// How many sessions a notice is sent in before it is given up: the
+/// owner's account may be gone (closed after a change of keys of theirs),
+/// and the server's refusal names no notice.
+const NOTICE_TRIES: u32 = 5;
+
+/// What a notice carries in the envelope: our handover, nothing else. It
+/// is signed by both identities, so neither the server nor anyone else
+/// can make one; it holds only public keys, so it is not sealed (the
+/// server already sees the new account write to the same people). An app
+/// from before this version does not read it as an invite and drops it.
+#[derive(Serialize, Deserialize)]
+struct HandoverNotice {
+    identity_handover: IdentityHandover,
+}
+
+/// Whether an inbox payload is a notice of someone's change of keys, not
+/// an invite: those are listed apart ([`Workspace::incoming_handovers`]).
+pub(super) fn is_notice(payload: &[u8]) -> bool {
+    serde_json::from_slice::<HandoverNotice>(payload).is_ok()
+}
+
+/// A notice still to send to the owner of a note shared with us.
+#[derive(Clone, Serialize, Deserialize)]
+struct NoticeOwed {
+    /// The owner's account, hex.
+    to: String,
+    nonce: u64,
+    /// Sessions it was sent in so far.
+    tries: u32,
+}
+
+/// One of our notes to share again with a new identity, with the role
+/// the old one had.
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
+struct HandoverOwed {
+    note_id: String,
+    /// The new identity's share code.
+    code: String,
+    role: String,
+    /// The old identity's account, hex: the share waits while it is still
+    /// listed on the note.
+    old: String,
+}
 
 impl Workspace {
     /// This vault's own handover, once its keys changed: carried by every
@@ -94,11 +149,15 @@ impl Workspace {
             if row.id == skip || row.answer.is_some() {
                 continue;
             }
-            let Ok((p, _, _, ctx)) = self.open_payload(&row.sender, &row.payload) else {
-                continue;
-            };
-            if let Some(other) =
+            let other = if is_notice(&row.payload) {
+                self.notice_in_row(&row)?
+            } else {
+                let Ok((p, _, _, ctx)) = self.open_payload(&row.sender, &row.payload) else {
+                    continue;
+                };
                 self.move_in_invite(&p.envelope.note_id, &p.envelope.sender, &ctx)?
+            };
+            if let Some(other) = other
                 && other.old == h.old
                 && other.new != h.new
             {
@@ -114,6 +173,15 @@ impl Workspace {
     /// under the new code with the name the user gave them, not yet
     /// verified: the new fingerprint is still to be compared.
     pub(super) fn take_move(&mut self, note_id: &str, h: &IdentityHandover) -> Result<()> {
+        self.remember_move(h, Some(note_id))
+    }
+
+    /// Remembers that the user followed `h`: later moves of the same old
+    /// identity elsewhere are held, and the person is remembered under the
+    /// new code with the name the user gave them, not yet verified. With
+    /// `note_id`, that note's owner becomes the new account, in the same
+    /// write.
+    fn remember_move(&mut self, h: &IdentityHandover, note_id: Option<&str>) -> Result<()> {
         let old = account_of(&h.old).0;
         let new = account_of(&h.new).0;
         let code = share_code(&h.new);
@@ -126,7 +194,9 @@ impl Workspace {
             .map(|c| c.name)
             .unwrap_or_default();
         self.store.transaction(|st| {
-            st.set_note_owner(note_id, &new)?;
+            if let Some(note_id) = note_id {
+                st.set_note_owner(note_id, &new)?;
+            }
             st.set_meta(MOVES_TAKEN, &taken)?;
             st.remember_contact(&new, &code, now_ms())?;
             if !name.is_empty() && st.contact(&new)?.is_some_and(|c| c.name.is_empty()) {
@@ -138,14 +208,358 @@ impl Workspace {
     }
 }
 
+/// Telling the owners of notes shared with us about our change of keys,
+/// and, as an owner, following someone on our notes to their new keys.
+///
+/// Analogy: the same change-of-address card, the other way round. When we
+/// move, we post the card to everyone who lent us a key to their place
+/// (the owners of notes shared with us); each of them decides whether to
+/// cut a new key for our new address. Their app takes the old address off
+/// the note (the note moves to a new key, so a stolen old key opens
+/// nothing written from then on) and shares it again with the new one,
+/// with the same role.
+impl Workspace {
+    fn notices_owed_list(&self) -> Result<Vec<NoticeOwed>> {
+        match self.store.meta(NOTICES_OWED)? {
+            Some(bytes) => Ok(serde_json::from_slice(&bytes)?),
+            None => Ok(Vec::new()),
+        }
+    }
+
+    fn put_notices_owed(&self, owed: &[NoticeOwed]) -> Result<()> {
+        if owed.is_empty() {
+            self.store.delete_meta(NOTICES_OWED)?;
+        } else {
+            self.store
+                .set_meta(NOTICES_OWED, &serde_json::to_vec(owed)?)?;
+        }
+        Ok(())
+    }
+
+    /// After a change of keys moved the vault to a new account, the owner
+    /// of each note shared with us (and not taken back from us) is owed a
+    /// notice with our handover, once per owner. Running again adds no
+    /// owner twice.
+    pub(super) fn notify_owners_after_account_move(&mut self) -> Result<()> {
+        if self.own_handover()?.is_none() {
+            return Ok(());
+        }
+        let mut owners = BTreeSet::new();
+        for (note_id, owner) in self.store.shared_notes()? {
+            if matches!(self.store.shared_access(&note_id)?, Some((_, false))) {
+                owners.insert(Fixed(owner).to_hex());
+            }
+        }
+        let mut owed = self.notices_owed_list()?;
+        let before = owed.len();
+        for to in owners {
+            if owed.iter().any(|n| n.to == to) {
+                continue;
+            }
+            owed.push(NoticeOwed {
+                to,
+                nonce: share_nonce()?,
+                tries: 0,
+            });
+        }
+        if owed.len() != before {
+            self.put_notices_owed(&owed)?;
+        }
+        Ok(())
+    }
+
+    /// The notices to send in this session: each once per session, and
+    /// given up after [`NOTICE_TRIES`] sessions without the server's
+    /// `Sent`.
+    pub(super) fn notices_owed(&mut self, s: &mut SyncSession) -> Result<Vec<ClientMsg>> {
+        let mut owed = self.notices_owed_list()?;
+        if owed.is_empty() {
+            return Ok(vec![]);
+        }
+        let Some(h) = self.own_handover()? else {
+            // A later change of keys replaced the identity this handover
+            // was for: there is nothing true left to tell.
+            self.put_notices_owed(&[])?;
+            return Ok(vec![]);
+        };
+        let payload = serde_json::to_vec(&HandoverNotice {
+            identity_handover: h,
+        })?;
+        let mut out = Vec::new();
+        let mut changed = false;
+        owed.retain_mut(|n| {
+            if s.notices_sent.contains(&n.nonce) {
+                return true;
+            }
+            if n.tries >= NOTICE_TRIES {
+                changed = true;
+                return false;
+            }
+            let Some(to) = Fixed::<16>::from_hex(&n.to) else {
+                changed = true;
+                return false;
+            };
+            n.tries += 1;
+            changed = true;
+            s.notices_sent.insert(n.nonce);
+            out.push(ClientMsg::SendEnvelope {
+                to,
+                payload: ByteBuf::from(payload.clone()),
+                nonce: n.nonce,
+                doc: None,
+                key_version: None,
+            });
+            true
+        });
+        if changed {
+            self.put_notices_owed(&owed)?;
+        }
+        Ok(out)
+    }
+
+    /// The server took one of our notices: it is no longer owed. Whether
+    /// `nonce` was a notice's.
+    pub(super) fn notice_sent(&mut self, nonce: u64) -> Result<bool> {
+        if nonce == 0 {
+            return Ok(false);
+        }
+        let mut owed = self.notices_owed_list()?;
+        let before = owed.len();
+        owed.retain(|n| n.nonce != nonce);
+        if owed.len() == before {
+            return Ok(false);
+        }
+        self.put_notices_owed(&owed)?;
+        Ok(true)
+    }
+
+    /// Our own notes `old` is on, with its role on each.
+    fn notes_with_member(&self, old: &[u8; 16]) -> Result<Vec<(String, String)>> {
+        let mut out = Vec::new();
+        for note_id in self.store.all_note_ids()? {
+            if self.store.note_owner(&note_id)?.is_some() {
+                continue;
+            }
+            if let Some((_, _, role)) = self
+                .store
+                .members_with_roles(&note_id)?
+                .into_iter()
+                .find(|(a, _, _)| a == old)
+            {
+                out.push((note_id, role));
+            }
+        }
+        Ok(out)
+    }
+
+    /// The handover a notice in the inbox carries, if it holds: both
+    /// signatures, sent from the new identity's account, neither identity
+    /// ours, and the old one on at least one of our notes. `None`
+    /// otherwise: it asks nothing of this vault.
+    fn notice_in_row(&self, row: &InboxRow) -> Result<Option<IdentityHandover>> {
+        let Ok(notice) = serde_json::from_slice::<HandoverNotice>(&row.payload) else {
+            return Ok(None);
+        };
+        let h = notice.identity_handover;
+        let me = self.identity.public();
+        if account_of(&h.new).0 != row.sender
+            || h.new == me
+            || h.old == me
+            || h.verify().is_err()
+            || self.notes_with_member(&account_of(&h.old).0)?.is_empty()
+        {
+            return Ok(None);
+        }
+        Ok(Some(h))
+    }
+
+    /// Notices of a change of keys from someone on our notes, waiting for
+    /// an answer. One that asks nothing of this vault is dropped.
+    pub fn incoming_handovers(&self) -> Result<Vec<IncomingHandover>> {
+        let mut out = Vec::new();
+        for row in self.store.incoming_shares()? {
+            if row.answer.is_some() || !is_notice(&row.payload) {
+                continue;
+            }
+            let Some(h) = self.notice_in_row(&row)? else {
+                self.store.answer_incoming_share(row.id, "decline")?;
+                continue;
+            };
+            let old = account_of(&h.old).0;
+            let mut notes = Vec::new();
+            for (note_id, _) in self.notes_with_member(&old)? {
+                notes.push(self.store.note(&note_id)?.title);
+            }
+            out.push(IncomingHandover {
+                id: row.id,
+                from_code: share_code(&h.new),
+                from_fingerprint: h.new.fingerprint(),
+                moved_from_code: share_code(&h.old),
+                moved_from_name: self
+                    .store
+                    .contact(&old)?
+                    .map(|c| c.name)
+                    .unwrap_or_default(),
+                notes,
+                disputed: self.move_disputed(&h, row.id)?,
+            });
+        }
+        Ok(out)
+    }
+
+    /// Follows someone on our notes to their new keys: their old identity
+    /// is taken off each of our notes it is on (each moves to a new key,
+    /// as any removal does), and each is shared again with the new
+    /// identity, with the role the old one had, once that removal is
+    /// through (`handovers_owed`). Returns the notes. Needs the sync
+    /// server: a removal reads who is on the note first.
+    pub fn accept_handover(&mut self, s: &SyncSession, id: u64) -> Result<Vec<String>> {
+        if !s.is_ready() {
+            return Err(CoreError::Invalid(
+                "connect to the sync server to answer this".into(),
+            ));
+        }
+        self.same_account(s)?;
+        let row = self
+            .store
+            .incoming_shares()?
+            .into_iter()
+            .find(|r| r.id == id && r.answer.is_none() && is_notice(&r.payload))
+            .ok_or_else(|| CoreError::NotFound(format!("notice {id}")))?;
+        let Some(h) = self.notice_in_row(&row)? else {
+            self.store.answer_incoming_share(id, "decline")?;
+            return Err(CoreError::Invalid(
+                "this notice does not hold, or names no one on your notes, so it was turned down"
+                    .into(),
+            ));
+        };
+        if self.move_disputed(&h, id)? {
+            return Err(CoreError::Invalid(
+                "another message says this person moved to a different identity: compare fingerprints with them and decline the wrong one first"
+                    .into(),
+            ));
+        }
+        self.members_read(s)?;
+        let old = account_of(&h.old).0;
+        let code = share_code(&h.new);
+        let notes = self.notes_with_member(&old)?;
+        // Every note's key change is checked for before any is made: one
+        // refused halfway would leave the others moved and this one not.
+        for (note_id, _) in &notes {
+            if !self.members_settled(note_id)? {
+                return Err(CoreError::Invalid(
+                    "a newest key of one of these notes, made on another of your devices, is still on its way here; try again once it has synced"
+                        .into(),
+                ));
+            }
+        }
+        // Owed before any removal: a write that fails halfway leaves the
+        // notice open, and answering it again finds the notes still to do
+        // (one already done no longer lists the old identity, and is owed
+        // already).
+        let mut owed = self.handovers_owed_list()?;
+        for (note_id, role) in &notes {
+            let item = HandoverOwed {
+                note_id: note_id.clone(),
+                code: code.clone(),
+                role: role.clone(),
+                old: Fixed(old).to_hex(),
+            };
+            if !owed.contains(&item) {
+                owed.push(item);
+            }
+        }
+        self.put_handovers_owed(&owed)?;
+        for (note_id, _) in &notes {
+            self.remove_and_rotate(note_id, &old)?;
+        }
+        self.remember_move(&h, None)?;
+        self.store.answer_incoming_share(id, "accept")?;
+        Ok(notes.into_iter().map(|(n, _)| n).collect())
+    }
+
+    /// Turns down a notice: nothing changes on our notes.
+    pub fn decline_handover(&mut self, id: u64) -> Result<()> {
+        Ok(self.store.answer_incoming_share(id, "decline")?)
+    }
+
+    fn handovers_owed_list(&self) -> Result<Vec<HandoverOwed>> {
+        match self.store.meta(HANDOVERS_OWED)? {
+            Some(bytes) => Ok(serde_json::from_slice(&bytes)?),
+            None => Ok(Vec::new()),
+        }
+    }
+
+    fn put_handovers_owed(&self, owed: &[HandoverOwed]) -> Result<()> {
+        if owed.is_empty() {
+            self.store.delete_meta(HANDOVERS_OWED)?;
+        } else {
+            self.store
+                .set_meta(HANDOVERS_OWED, &serde_json::to_vec(owed)?)?;
+        }
+        Ok(())
+    }
+
+    /// Shares owed to new identities, each once the removal of the old
+    /// one from that note is confirmed by the server: a share before it
+    /// would be refused (`share_note`), and its key would be the one the
+    /// old identity still holds. One whose old identity is still listed
+    /// (a removal that failed halfway; answering the notice again makes
+    /// it) waits too. A note deleted meanwhile is dropped; one that cannot
+    /// be shared yet waits for the next poll.
+    pub(super) fn handovers_owed(&mut self, s: &SyncSession) -> Result<Vec<ClientMsg>> {
+        let owed = self.handovers_owed_list()?;
+        if owed.is_empty() || self.members_read(s).is_err() {
+            return Ok(vec![]);
+        }
+        let revoking: HashSet<[u8; 16]> =
+            self.pending_revokes()?.into_iter().map(|p| p.doc).collect();
+        let mut out = Vec::new();
+        let mut left = Vec::new();
+        for item in owed {
+            let Ok((doc, ours)) = self.note_doc(&item.note_id) else {
+                continue;
+            };
+            if !ours {
+                continue;
+            }
+            let still_listed = Fixed::<16>::from_hex(&item.old).is_some_and(|old| {
+                self.store
+                    .members(&item.note_id)
+                    .is_ok_and(|m| m.iter().any(|(a, _)| *a == old.0))
+            });
+            if revoking.contains(&doc.0) || still_listed {
+                left.push(item);
+                continue;
+            }
+            match self.share_note(s, &item.note_id, &item.code, role_of(&item.role)) {
+                Ok(msgs) => out.extend(msgs),
+                Err(e) => {
+                    eprintln!(
+                        "could not share a note again after a change of keys, will try again: {e}"
+                    );
+                    left.push(item);
+                }
+            }
+        }
+        self.put_handovers_owed(&left)?;
+        Ok(out)
+    }
+
+    /// Whether a notice or a share again after a change of keys is still
+    /// owed by this vault.
+    fn identity_changes_owed(&self) -> Result<bool> {
+        Ok(!self.notices_owed_list()?.is_empty() || !self.handovers_owed_list()?.is_empty())
+    }
+}
+
 impl Workspace {
     /// What, about sharing, keeps this vault from changing its keys now,
     /// in words for the person; `None` when nothing does. Notes of our own
-    /// shared with others follow the change (`reshare_after_account_move`);
-    /// these do not yet:
-    /// - notes others shared with us (their owners have to be told of our
-    ///   new identity, which comes next);
-    /// - invites not answered yet: sealed to the old identity and kept in
+    /// shared with others follow the change (`reshare_after_account_move`),
+    /// and the owners of notes shared with us are told of it
+    /// (`notify_owners_after_account_move`); these do not:
+    /// - invites and notices not answered yet: sealed to the old identity and kept in
     ///   the old account's inbox, which closing deletes;
     /// - shares, removals and role changes still on their way to the
     ///   server: each was made for the old account's documents;
@@ -153,13 +567,10 @@ impl Workspace {
     ///   manifest before the epoch announcing it was read here
     ///   ([`Workspace::members_settled`]): that epoch may have left out
     ///   someone still listed here, and the move would hand them the new
-    ///   key and invite them again. Connecting reads the epoch.
+    ///   key and invite them again. Connecting reads the epoch;
+    /// - notices of a change of keys still to send, ours or a share again
+    ///   after someone else's: each is made for the account in use now.
     pub(crate) fn sharing_holds_rotation(&self) -> Result<Option<&'static str>> {
-        if !self.store.shared_notes()?.is_empty() {
-            return Ok(Some(
-                "notes other people shared with you cannot follow a change of keys yet",
-            ));
-        }
         if self
             .store
             .incoming_shares()?
@@ -176,6 +587,7 @@ impl Workspace {
             || !self.role_rekeys()?.is_empty()
             || !self.reshares()?.is_empty()
             || !self.removals_to_record()?.is_empty()
+            || self.identity_changes_owed()?
         {
             return Ok(Some(
                 "changes to who is on your notes are still on their way to the sync server: connect and let them finish first",
@@ -598,5 +1010,294 @@ mod tests {
             carla.store.note_owner(&note).unwrap(),
             Some(ana.account().0)
         );
+    }
+
+    /// Ana's note shared with Carla as an editor, on both sides: Carla
+    /// holds it, Ana lists her (recorded like any delivered share) under
+    /// the name "Carla".
+    fn anas_note_with_carla(ana: &mut Workspace, carla: &mut Workspace, id: u64) -> String {
+        let note = carla_with_anas_note(ana, carla, id);
+        let code = share_code(&carla.identity.public());
+        let account = account_of(&carla.identity.public()).0;
+        ana.store
+            .add_member_since(&note, &account, &code, "editor", 1)
+            .unwrap();
+        ana.record_member_added(&note, &code, 1, Role::Editor)
+            .unwrap();
+        ana.name_contact(&code, "Carla").unwrap();
+        note
+    }
+
+    /// A session ready to change who is on our notes: logged in, the
+    /// manifest read.
+    fn session_with_list_read(w: &Workspace) -> SyncSession {
+        let mut s = SyncSession::ready_for_tests();
+        s.caught_up.insert(w.manifest_doc());
+        s
+    }
+
+    /// A notice of `h`, as the new identity's account drops it in `to`'s
+    /// inbox.
+    fn put_notice(to: &mut Workspace, id: u64, from: &[u8; 16], h: &IdentityHandover) {
+        let payload = serde_json::to_vec(&HandoverNotice {
+            identity_handover: h.clone(),
+        })
+        .unwrap();
+        to.store
+            .put_incoming_share(id, from, &payload, now_ms())
+            .unwrap();
+    }
+
+    fn answer(w: &Workspace, id: u64) -> Option<String> {
+        w.store
+            .incoming_shares()
+            .unwrap()
+            .into_iter()
+            .find(|r| r.id == id)
+            .and_then(|r| r.answer)
+    }
+
+    /// The whole path with no server between, the other way round: Carla,
+    /// on Ana's note, changes her keys. Her app tells Ana once, and Ana's
+    /// app, when Ana accepts, takes Carla's old identity off the note and
+    /// shares it again with the new one, with the same role, once the
+    /// removal is through. Carla keeps her copy to read meanwhile.
+    #[test]
+    fn a_member_who_changed_keys_tells_the_owner_who_shares_again() {
+        let (ad, cd) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (mut ana, mut carla) = (workspace(&ad), workspace(&cd));
+        ana.enable_sync(SERVER).unwrap();
+        carla.enable_sync(SERVER).unwrap();
+        let note = anas_note_with_carla(&mut ana, &mut carla, 1);
+        let old_carla = carla.identity.public();
+        let old_account = account_of(&old_carla).0;
+        // Carla's pass to edit under key 1 names her old identity.
+        let pass = qn_crypto::EditorPass::issue(&ana.identity, &note, 1, &old_carla);
+        carla.keep_editor_pass(&note, 1, &pass).unwrap();
+        assert!(carla.editor_pass(&note).unwrap().is_some());
+
+        let phrase = carla.begin_master_rotation(PASSWORD).unwrap();
+        carla.confirm_master_rotation(phrase.expose()).unwrap();
+        let new_carla = carla.identity.public();
+        assert_ne!(new_carla, old_carla);
+        assert!(
+            carla.editor_pass(&note).unwrap().is_none(),
+            "a pass for the old identity is of no use to the new one"
+        );
+        carla.finish_account_move().unwrap();
+        carla.read_note(&note).unwrap();
+
+        // One notice to Ana's account, once per session.
+        let mut s = SyncSession::ready_for_tests();
+        let out = carla.notices_owed(&mut s).unwrap();
+        assert_eq!(out.len(), 1);
+        let (payload, nonce) = match &out[0] {
+            ClientMsg::SendEnvelope {
+                to,
+                payload,
+                nonce,
+                doc: None,
+                key_version: None,
+            } => {
+                assert_eq!(*to, ana.account());
+                (payload.to_vec(), *nonce)
+            }
+            other => panic!("{other:?}"),
+        };
+        assert!(carla.notices_owed(&mut s).unwrap().is_empty());
+        // Running the move's last step again adds no owner twice.
+        carla.notify_owners_after_account_move().unwrap();
+        assert_eq!(carla.notices_owed_list().unwrap().len(), 1);
+        // A second change of keys waits until the notice is through.
+        let held = carla.sharing_holds_rotation().unwrap().unwrap();
+        assert!(held.contains("still on their way"), "{held}");
+
+        ana.store
+            .put_incoming_share(7, &carla.account().0, &payload, now_ms())
+            .unwrap();
+        assert!(
+            ana.incoming_shares().unwrap().is_empty(),
+            "a notice is not an invite"
+        );
+        assert_eq!(answer(&ana, 7), None, "and is not turned down as one");
+        let shown = ana.incoming_handovers().unwrap();
+        assert_eq!(shown.len(), 1);
+        assert_eq!(shown[0].moved_from_code, share_code(&old_carla));
+        assert_eq!(shown[0].moved_from_name, "Carla");
+        assert_eq!(shown[0].from_code, share_code(&new_carla));
+        assert_eq!(shown[0].from_fingerprint, new_carla.fingerprint());
+        assert_eq!(shown[0].notes, vec!["Projeto".to_string()]);
+        assert!(!shown[0].disputed);
+
+        // Answering needs the server, with the list of people read.
+        assert!(ana.accept_handover(&SyncSession::new(), 7).is_err());
+        let e = ana
+            .accept_handover(&SyncSession::ready_for_tests(), 7)
+            .unwrap_err();
+        assert!(e.to_string().contains("still syncing"), "{e}");
+        let sa = session_with_list_read(&ana);
+        assert_eq!(ana.accept_handover(&sa, 7).unwrap(), vec![note.clone()]);
+        assert_eq!(answer(&ana, 7).as_deref(), Some("accept"));
+        assert!(ana.incoming_handovers().unwrap().is_empty());
+        assert!(
+            ana.pending_revokes()
+                .unwrap()
+                .iter()
+                .any(|p| p.member == old_account),
+            "the old identity comes off the note, under a new key"
+        );
+        // The share again waits for that removal.
+        assert!(ana.handovers_owed(&sa).unwrap().is_empty());
+        assert_eq!(ana.handovers_owed_list().unwrap().len(), 1);
+        assert!(ana.identity_changes_owed().unwrap());
+        assert!(ana.sharing_holds_rotation().unwrap().is_some());
+        // The server confirmed the removal.
+        ana.put_pending_revokes(&[]).unwrap();
+        // While the old identity is still listed (a removal that failed
+        // halfway), the share again waits.
+        let old_code = share_code(&old_carla);
+        ana.store
+            .add_member_since(&note, &old_account, &old_code, "editor", 1)
+            .unwrap();
+        assert!(ana.handovers_owed(&sa).unwrap().is_empty());
+        ana.store.remove_member(&note, &old_account).unwrap();
+        let out = ana.handovers_owed(&sa).unwrap();
+        assert!(
+            out.iter().any(|m| matches!(
+                m,
+                ClientMsg::Grant { member, role: Role::Editor, .. } if *member == carla.account()
+            )),
+            "{out:?}"
+        );
+        assert!(ana.handovers_owed_list().unwrap().is_empty());
+        assert!(!ana.identity_changes_owed().unwrap());
+        let pending = ana.pending_shares().unwrap();
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].member, carla.account().0);
+        assert_eq!(pending[0].role, Role::Editor);
+        let contact = ana.store.contact(&carla.account().0).unwrap().unwrap();
+        assert_eq!(
+            contact.name, "Carla",
+            "the name she gave Carla carries over"
+        );
+        assert!(!contact.verified, "the new fingerprint is still to compare");
+
+        // The server took Carla's notice: it is no longer owed.
+        assert!(carla.notice_sent(nonce).unwrap());
+        assert!(carla.notices_owed_list().unwrap().is_empty());
+        assert!(!carla.notice_sent(nonce).unwrap());
+        assert_eq!(carla.sharing_holds_rotation().unwrap(), None);
+    }
+
+    /// A notice is given up after a few sessions without the server's
+    /// word that it was delivered: the owner's account may be gone.
+    #[test]
+    fn a_notice_the_server_never_takes_is_given_up() {
+        let (ad, cd) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (mut ana, mut carla) = (workspace(&ad), workspace(&cd));
+        carla.enable_sync(SERVER).unwrap();
+        anas_note_with_carla(&mut ana, &mut carla, 1);
+        let phrase = carla.begin_master_rotation(PASSWORD).unwrap();
+        carla.confirm_master_rotation(phrase.expose()).unwrap();
+        carla.finish_account_move().unwrap();
+        for _ in 0..NOTICE_TRIES {
+            let mut s = SyncSession::ready_for_tests();
+            assert_eq!(carla.notices_owed(&mut s).unwrap().len(), 1);
+        }
+        let mut s = SyncSession::ready_for_tests();
+        assert!(carla.notices_owed(&mut s).unwrap().is_empty());
+        assert!(carla.notices_owed_list().unwrap().is_empty());
+    }
+
+    /// A notice that does not hold, or asks nothing of this vault, is
+    /// dropped without a word, and cannot be accepted.
+    #[test]
+    fn a_notice_that_asks_nothing_is_dropped() {
+        let dirs: Vec<_> = (0..5).map(|_| tempfile::tempdir().unwrap()).collect();
+        let mut ana = workspace(&dirs[0]);
+        let mut carla = workspace(&dirs[1]);
+        let carla2 = workspace(&dirs[2]);
+        let mallory = workspace(&dirs[3]);
+        let bob = workspace(&dirs[4]);
+        anas_note_with_carla(&mut ana, &mut carla, 1);
+        let honest = IdentityHandover::create(&carla.identity, &carla2.identity).unwrap();
+        let mut broken = honest.clone();
+        broken.new_sig = broken.old_sig.clone();
+        let cases = [
+            // A signature that does not hold.
+            (2, carla2.account().0, broken),
+            // From an account other than the new identity's.
+            (3, mallory.account().0, honest.clone()),
+            // Someone on none of Ana's notes.
+            (
+                4,
+                carla2.account().0,
+                IdentityHandover::create(&bob.identity, &carla2.identity).unwrap(),
+            ),
+            // Moving someone to Ana herself.
+            (
+                5,
+                ana.account().0,
+                IdentityHandover::create(&carla.identity, &ana.identity).unwrap(),
+            ),
+        ];
+        let sa = session_with_list_read(&ana);
+        for (id, from, h) in cases {
+            put_notice(&mut ana, id, &from, &h);
+            assert!(ana.accept_handover(&sa, id).is_err(), "case {id}");
+            assert_eq!(answer(&ana, id).as_deref(), Some("decline"), "case {id}");
+        }
+        put_notice(&mut ana, 6, &mallory.account().0, &honest);
+        assert!(ana.incoming_handovers().unwrap().is_empty());
+        assert_eq!(answer(&ana, 6).as_deref(), Some("decline"));
+        assert!(ana.pending_revokes().unwrap().is_empty());
+        assert!(ana.handovers_owed_list().unwrap().is_empty());
+    }
+
+    /// Someone holding Carla's stolen old key can sign a handover to
+    /// themselves. While two notices move Carla to different identities,
+    /// neither is accepted; the user turns the wrong one down, and once
+    /// one is followed, any later move of the same old identity elsewhere
+    /// is held.
+    #[test]
+    fn a_rival_notice_waits_for_the_user() {
+        let dirs: Vec<_> = (0..5).map(|_| tempfile::tempdir().unwrap()).collect();
+        let mut ana = workspace(&dirs[0]);
+        let mut carla = workspace(&dirs[1]);
+        let carla2 = workspace(&dirs[2]);
+        let mallory = workspace(&dirs[3]);
+        let eve = workspace(&dirs[4]);
+        anas_note_with_carla(&mut ana, &mut carla, 1);
+        let honest = IdentityHandover::create(&carla.identity, &carla2.identity).unwrap();
+        let stolen = IdentityHandover::create(&carla.identity, &mallory.identity).unwrap();
+        put_notice(&mut ana, 2, &carla2.account().0, &honest);
+        put_notice(&mut ana, 3, &mallory.account().0, &stolen);
+        let shown = ana.incoming_handovers().unwrap();
+        assert_eq!(shown.len(), 2);
+        assert!(shown.iter().all(|h| h.disputed));
+        let sa = session_with_list_read(&ana);
+        for id in [2, 3] {
+            let e = ana.accept_handover(&sa, id).unwrap_err().to_string();
+            assert!(e.contains("different identity"), "{e}");
+        }
+        assert!(ana.pending_revokes().unwrap().is_empty());
+        ana.decline_handover(3).unwrap();
+        assert!(!ana.incoming_handovers().unwrap()[0].disputed);
+        ana.accept_handover(&sa, 2).unwrap();
+        // A later move of the same old identity elsewhere is held.
+        let later = IdentityHandover::create(&carla.identity, &eve.identity).unwrap();
+        ana.put_pending_revokes(&[]).unwrap();
+        // Carla's old identity is off the note now; a second note keeps
+        // her on, so the later notice still names someone listed.
+        let other = ana.create_note(None, NoteKind::Doc).unwrap().id;
+        let old_code = share_code(&carla.identity.public());
+        ana.store
+            .add_member_since(&other, &carla.account().0, &old_code, "reader", 1)
+            .unwrap();
+        put_notice(&mut ana, 4, &eve.account().0, &later);
+        let shown = ana.incoming_handovers().unwrap();
+        assert_eq!(shown.len(), 1);
+        assert!(shown[0].disputed);
+        assert!(ana.accept_handover(&sa, 4).is_err());
     }
 }

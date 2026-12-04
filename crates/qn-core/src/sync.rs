@@ -29,6 +29,7 @@ use serde_bytes::ByteBuf;
 use crate::{CoreError, Result, Workspace, now_ms};
 
 mod handover;
+use handover::is_notice;
 mod members;
 
 /// How many updates one poll pushes at most; the rest go on the next poll.
@@ -348,6 +349,29 @@ pub struct IncomingShare {
     pub move_disputed: bool,
 }
 
+/// Someone on our notes changed their vault's keys and says so: their old
+/// identity hands over to the new one (both signed). Accepting takes the
+/// old identity off each of our notes it is on (the note moves to a new
+/// key) and shares those notes again with the new one, with the same role.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct IncomingHandover {
+    pub id: u64,
+    /// The new identity's share code.
+    pub from_code: String,
+    /// Compare this with the person out of band before accepting.
+    pub from_fingerprint: String,
+    /// The old identity's share code, the one on our notes.
+    pub moved_from_code: String,
+    /// The name the user gave the old identity, or empty.
+    pub moved_from_name: String,
+    /// The titles of our notes the old identity is on.
+    pub notes: Vec<String>,
+    /// Another notice or invite says the same old identity moved
+    /// somewhere else: neither can be accepted until the user declines the
+    /// wrong one.
+    pub disputed: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Member {
     pub code: String,
@@ -535,6 +559,9 @@ pub struct SyncSession {
     /// the same person on the same note waits for the server's answer to
     /// its grant (see [`Workspace::roles_released`]).
     roles_held: HashSet<u64>,
+    /// Notices of our change of keys sent in this session, by nonce: each
+    /// goes once per session (see [`Workspace::notices_owed`]).
+    notices_sent: HashSet<u64>,
     /// Whether the files whose pieces were all here when the session began
     /// have been looked at (a step that stopped before keeping them, or a
     /// note that came since).
@@ -600,6 +627,7 @@ impl SyncSession {
             epochs_in_flight: HashMap::new(),
             grants_held: HashSet::new(),
             roles_held: HashSet::new(),
+            notices_sent: HashSet::new(),
             inbox_checked: false,
             account: None,
             changes: SyncChanges::default(),
@@ -878,6 +906,7 @@ impl Workspace {
         self.seed_sync()?;
         self.restart_on_new_server()?;
         self.reshare_after_account_move()?;
+        self.notify_owners_after_account_move()?;
         self.queue_listed_copies()?;
         self.store.delete_meta(ACCOUNT_MOVING)?;
         Ok(())
@@ -1545,6 +1574,9 @@ impl Workspace {
                 Ok(out)
             }
             ServerMsg::Sent { to, nonce } => {
+                if self.notice_sent(nonce)? {
+                    return Ok(vec![]);
+                }
                 let mut pending = self.pending_shares()?;
                 // Shares carry a nonce; an envelope sent without one (an
                 // older device) is matched as before, oldest first.
@@ -1795,6 +1827,11 @@ impl Workspace {
         // Role changes held back behind a share to the same person, now
         // answered.
         out.extend(self.roles_released(s)?);
+        // Our notes shared again with someone who changed their keys, once
+        // their old identity's removal is through.
+        out.extend(self.handovers_owed(s)?);
+        // The owners of notes shared with us, told of our change of keys.
+        out.extend(self.notices_owed(s)?);
         let mut subs = Vec::new();
         for (doc, target, salt) in self.all_targets()? {
             if s.targets.contains_key(&doc) || s.parked.contains(&doc) {
@@ -3858,7 +3895,7 @@ impl Workspace {
     pub fn incoming_shares(&self) -> Result<Vec<IncomingShare>> {
         let mut out = Vec::new();
         for row in self.store.incoming_shares()? {
-            if row.answer.is_some() {
+            if row.answer.is_some() || is_notice(&row.payload) {
                 continue;
             }
             match self.open_payload(&row.sender, &row.payload) {

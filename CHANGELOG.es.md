@@ -11,6 +11,14 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.9.29: quinto paso para cambiar la clave maestra, las notas que otros compartieron contigo también te siguen
+
+- **Quinto paso para cambiar la clave maestra: las notas que otras personas compartieron contigo también te siguen.** Una bóveda con notas recibidas de otros ya puede cambiar sus claves. Después del cambio, la app envía a cada dueño de esas notas un aviso firmado por tu identidad antigua y por la nueva, la misma "tarjeta de cambio de dirección" de la versión anterior, ahora en sentido contrario. Mientras tanto sigues leyendo tu copia.
+- **El dueño decide.** El aviso llega al dueño como una solicitud aparte, no como una invitación. Al aceptarlo, su app quita tu identidad antigua de la nota (la nota recibe una clave nueva, así que quien robó la clave antigua no lee nada escrito desde entonces) y la comparte de nuevo con tu identidad nueva, con el mismo rol. Recibes esa invitación como una mudanza del dueño que ya conoces, la aceptas y las ediciones vuelven a ir y venir. El contacto nuevo conserva el nombre que el dueño te dio, pero empieza sin verificar.
+- **Los mismos cuidados contra una clave robada.** Dos avisos que llevan a la misma persona a identidades distintas quedan retenidos hasta que el dueño rechace el equivocado; un aviso cuya firma no cuadra, enviado desde otra cuenta que no sea la de la identidad nueva, o de alguien que no está en ninguna nota del dueño, se descarta sin cambiar nada.
+- **El cambio espera a los avisos.** Mientras un aviso tuyo no haya llegado al servidor, o el dueño no haya terminado de compartir de nuevo una nota tras aceptar el aviso de alguien, un nuevo cambio de claves espera. Un aviso que el servidor nunca acepta (la cuenta del dueño puede estar cerrada) se abandona tras cinco conexiones.
+- **Todavía sin pantalla.** Ni el cambio ni la respuesta al aviso tienen pantalla en la app todavía; llegan en la parte 3. Quien recibe el aviso necesita Quark Notes v0.9.29 o más nuevo: una app más antigua rechaza el aviso sin cambiar nada, y quien cambió de claves se queda sin las ediciones nuevas de esa nota hasta que el dueño actualice.
+
 ### v0.9.28: cuarto paso para cambiar la clave maestra, las notas que compartes te siguen a la identidad nueva
 
 - **Cuarto paso para cambiar la clave maestra: las notas que compartes te siguen a la identidad nueva.** Una bóveda que comparte tus notas con otras personas ahora también puede cambiar sus claves. Después del cambio, la app vuelve a invitar, desde la cuenta nueva, a cada persona que estaba en tus notas, con el mismo papel (lector o editor) y la clave nueva de la nota. Quien estaba en tu lista sigue en ella, también en tus otros dispositivos.

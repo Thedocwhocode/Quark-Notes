@@ -301,5 +301,10 @@ em uso estão decifradas na memória.
   mudança seguida decidir as seguintes e começa o contato novo como não conferido.
   As decisões de membros do manifesto são conferidas com a identidade antiga antes de
   serem assinadas pela nova, para que a troca não dê valor a uma entrada forjada. A
-  parte 2c-2 (notas que outros compartilharam com o usuário) e a parte 3 (a tela da
-  troca) vêm a seguir.
+  parte 2c-2, na v0.9.29, usa o mesmo aviso no sentido contrário: a conta nova o manda
+  a cada dono de nota recebida, sem selar (só chaves públicas e as duas assinaturas),
+  e o app do dono só o aceita se a conta de quem manda for a da identidade nova, se as
+  duas assinaturas conferirem e se a identidade antiga estiver numa nota dele. Aceitar
+  tira a identidade antiga com troca de chave, como qualquer remoção, antes de
+  compartilhar de novo com a nova, então a chave antiga roubada não abre o que vier
+  depois. A parte 3 (a tela da troca) vem a seguir.

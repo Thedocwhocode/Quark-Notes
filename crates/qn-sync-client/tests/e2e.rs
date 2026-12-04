@@ -2315,6 +2315,108 @@ async fn a_shared_note_follows_its_owner_to_new_keys() {
     bia.stop().await;
 }
 
+/// Bia, an editor on Ana's note, changes her keys. Her app tells Ana;
+/// Ana accepts, and her app takes Bia's old identity off the note and
+/// shares it again with the new one. Bia accepts that invite, shown as
+/// Ana's, and edits keep flowing both ways, signed by the new identity.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_member_who_changes_keys_is_shared_again_by_the_owner() {
+    let (addr, repo) = serve_keeping().await;
+    let (mut ana, _) = Dev::create();
+    let (mut bia, _) = Dev::create();
+    ana.start(addr).await;
+    bia.start(addr).await;
+    let note = ana.with(|w| {
+        let n = w.create_note(None, NoteKind::Doc).unwrap();
+        w.set_note_text(&n.id, "# Plano\nantes da troca").unwrap();
+        n.id
+    });
+    ana.poke();
+    ana.until("ana's note on the server", |d| {
+        d.with(|w| w.store().unsynced(10).unwrap().is_empty())
+    })
+    .await;
+    let old_bia = bia.with(|w| w.my_share_code());
+    share_when_ready(&ana, &note, &old_bia, Role::Editor).await;
+    accept_invites(&bia, "ana's invite", 1).await;
+    bia.until("the shared note's text", |d| {
+        d.body(&note).as_deref() == Some("# Plano\nantes da troca")
+    })
+    .await;
+    ana.with(|w| w.name_contact(&old_bia, "Bia").unwrap());
+    bia.with(|w| w.name_contact(&ana_code_of(&ana), "Ana").unwrap());
+    ana.until("the share delivered", |d| {
+        d.with(|w| w.store().meta("pending_shares").unwrap().is_none())
+    })
+    .await;
+    bia.stop().await;
+
+    let old_account = bia.with(|w| w.account());
+    bia.with(|w| {
+        let p = w.begin_master_rotation(PW).unwrap();
+        w.confirm_master_rotation(p.expose()).unwrap();
+    });
+    let new_bia = bia.with(|w| w.my_share_code());
+    assert_ne!(new_bia, old_bia);
+    bia.start(addr).await;
+    assert!(repo.is_closed(old_account).await.unwrap());
+    bia.until("the notice to ana sent", |d| {
+        d.with(|w| w.store().meta("identity_notices_owed").unwrap().is_none())
+    })
+    .await;
+
+    ana.until("bia's notice", |d| {
+        d.with(|w| w.incoming_handovers().unwrap().len()) == 1
+    })
+    .await;
+    assert!(ana.with(|w| w.incoming_shares().unwrap()).is_empty());
+    let notice = ana.with(|w| w.incoming_handovers().unwrap()).remove(0);
+    assert_eq!(notice.moved_from_code, old_bia);
+    assert_eq!(notice.moved_from_name, "Bia");
+    assert_eq!(notice.from_code, new_bia);
+    assert!(!notice.disputed);
+    ana.client
+        .as_ref()
+        .unwrap()
+        .accept_handover(notice.id)
+        .await
+        .unwrap();
+    ana.poke();
+    ana.until("bia shared again on her new keys", |d| {
+        d.with(|w| {
+            w.store().meta("identity_handovers_owed").unwrap().is_none()
+                && w.store().meta("pending_shares").unwrap().is_none()
+                && w.store().meta("pending_revokes").unwrap().is_none()
+        })
+    })
+    .await;
+    let members = ana.with(|w| w.members(&note).unwrap());
+    assert_eq!(members.len(), 1, "only the new identity");
+    assert_eq!(members[0].code, new_bia);
+    assert_eq!(members[0].role, "editor");
+    assert_eq!(members[0].name, "Bia");
+
+    accept_invites(&bia, "ana's invite to the new keys", 1).await;
+    ana.with(|w| w.set_note_text(&note, "# Plano\ndepois da troca").unwrap());
+    ana.poke();
+    bia.until("what ana wrote after the change", |d| {
+        d.body(&note).as_deref() == Some("# Plano\ndepois da troca")
+    })
+    .await;
+    bia.with(|w| {
+        w.set_note_text(&note, "# Plano\ndepois da troca\ne da Bia")
+            .unwrap()
+    });
+    bia.poke();
+    ana.until("bia's edit from her new keys", |d| {
+        d.body(&note).as_deref() == Some("# Plano\ndepois da troca\ne da Bia")
+    })
+    .await;
+
+    ana.stop().await;
+    bia.stop().await;
+}
+
 fn ana_code_of(d: &Dev) -> String {
     d.with(|w| w.my_share_code())
 }

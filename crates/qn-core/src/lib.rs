@@ -59,8 +59,8 @@ pub use summary::{
     read_key,
 };
 pub use sync::{
-    Contact, DeviceView, IncomingShare, Member, SyncChanges, SyncConfig, SyncSession,
-    check_server_url, parse_share_code, share_code,
+    Contact, DeviceView, IncomingHandover, IncomingShare, Member, SyncChanges, SyncConfig,
+    SyncSession, check_server_url, parse_share_code, share_code,
 };
 pub use workspace::{NoteContent, NoteSummary, SearchHit, Workspace};
 

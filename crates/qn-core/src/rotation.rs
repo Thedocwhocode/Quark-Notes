@@ -35,9 +35,12 @@
 //! old identity's handover to the new one (signed by both), the list of
 //! people on each note is signed again by the new identity, and the new
 //! account invites each of them again with the handover inside, so their
-//! app moves the note to the new account (`sync/handover.rs`). Notes
-//! others shared with the person cannot follow yet, nor can shares still
-//! on their way: such a vault is refused for now.
+//! app moves the note to the new account (`sync/handover.rs`). The owner
+//! of each note shared with the person gets a notice with the same
+//! handover; once they accept it, their app takes the old identity off
+//! the note and shares it again with the new one. Until then the note
+//! stays here as it was, to read. Shares and invites still on their way
+//! cannot follow: such a vault is refused for now.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -51,6 +54,7 @@ use qn_crypto::{
 use qn_store::{Store, StoreError};
 use qn_sync_proto::{Fixed, ItemKind};
 
+use crate::edits::EDITOR_PASS;
 use crate::sync::{ACCOUNT_CLOSE, ACCOUNT_MOVING, IDENTITY_HANDOVER};
 
 use crate::manifest::{ManifestAttachment, MemberRecord};
@@ -161,9 +165,8 @@ impl Workspace {
         self.swap_in(next, new_mk)
     }
 
-    /// What this version cannot change keys for yet: a vault with notes
-    /// others shared with it, invites unanswered or sharing changes still
-    /// on their way (see [`Workspace::sharing_holds_rotation`]), a vault
+    /// What this version cannot change keys for yet: a vault with invites
+    /// or notices unanswered, or sharing changes still on their way (see [`Workspace::sharing_holds_rotation`]), a vault
     /// whose previous change has not closed its old account on the server
     /// yet (a second change would lose that close), and a vault with
     /// attached files still only on the server (closing the old account
@@ -315,6 +318,15 @@ impl Workspace {
                     let bytes = serde_json::to_vec(&again)
                         .map_err(|e| StoreError::Invalid(format!("file key: {e}")))?;
                     st.set_attachment_key(&row.id, &bytes)?;
+                }
+                // An owner's pass to edit a note shared with us names the
+                // old identity: an edit signed by the new one with it would
+                // be turned away by everyone, and it would keep out the
+                // owner's pass for the new identity under the same key
+                // (`keep_editor_pass` takes only a newer one). The owner
+                // cuts a new pass when they share the note again.
+                for (note_id, _) in st.shared_notes()? {
+                    st.delete_meta(&format!("{EDITOR_PASS}{note_id}"))?;
                 }
                 if let Some(close) = &close {
                     // Key changes queued under the old identity's signature
@@ -1053,10 +1065,11 @@ mod tests {
     }
 
     /// What the change of keys cannot carry over yet holds it, at both
-    /// steps: notes others shared here, invites still unanswered, changes
-    /// to members still on their way to the server, and a shared note
-    /// whose newest key is not settled here yet. People on the user's own
-    /// notes no longer do.
+    /// steps: invites and notices still unanswered, changes to members
+    /// still on their way to the server (notices of an earlier change
+    /// included), and a shared note whose newest key is not settled here
+    /// yet. People on the user's own notes, and notes others shared here,
+    /// no longer do.
     #[test]
     fn what_sharing_cannot_carry_yet_holds_the_rotation() {
         let d = tempfile::tempdir().unwrap();
@@ -1068,13 +1081,26 @@ mod tests {
             assert!(!ws.master_rotation_pending());
         };
         let old = ws.public_identity();
-        // A note someone else shared here.
+        // A note someone else shared here holds nothing: its owner is told
+        // of the change once the vault is on its new account.
         let theirs = ws.create_note(None, crate::NoteKind::Doc).unwrap();
         ws.store.set_note_owner(&theirs.id, &[9u8; 16]).unwrap();
-        refused(&mut ws, "other people shared with you");
-        ws.store
-            .run_sql_for_tests("DELETE FROM shared_notes")
-            .unwrap();
+        // Notices of a change of keys still to send, or a note still to
+        // share again after someone else's: made for the account in use.
+        for (key, owed) in [
+            (
+                "identity_notices_owed",
+                r#"[{"to":"09090909090909090909090909090909","nonce":1,"tries":0}]"#,
+            ),
+            (
+                "identity_handovers_owed",
+                r#"[{"note_id":"n","code":"c","role":"editor","old":"00"}]"#,
+            ),
+        ] {
+            ws.store.set_meta(key, owed.as_bytes()).unwrap();
+            refused(&mut ws, "still on their way");
+            ws.store.delete_meta(key).unwrap();
+        }
         // An invite still unanswered is addressed to the old keys.
         ws.store
             .put_incoming_share(1, &[9u8; 16], b"convite", 0)
