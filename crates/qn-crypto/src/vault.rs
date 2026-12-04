@@ -369,6 +369,39 @@ impl Vault {
         Ok((next, phrase))
     }
 
+    /// Replaces the whole key tree (finding 8): a new Master Key, and with
+    /// it a new identity, database key and note-key wraps, and a new
+    /// recovery phrase. The password stays the same and is sealed again
+    /// under a fresh salt. The vault id stays, so the header still names
+    /// the same vault and its generation keeps counting up: a device that
+    /// saw the new header refuses the old one, which the old phrase opens.
+    ///
+    /// Nothing opens the new header with the old Master Key or the old
+    /// phrase, so someone who learned either learns nothing of the new
+    /// tree. A wrong password is refused before anything is made.
+    pub fn rotate_master(
+        header: &VaultHeader,
+        mk: &MasterKey,
+        password: &str,
+    ) -> Result<(VaultHeader, MasterKey, RecoveryPhrase), CryptoError> {
+        let kek = header.kdf.derive(password, &header.salt)?;
+        if unwrap_mk(&kek, &header.password_aad(), &header.password_wrap)? != *mk {
+            return Err(CryptoError::Decrypt);
+        }
+        header.kdf.check_floor()?;
+        let new_mk = MasterKey::generate()?;
+        let (phrase, rk) = RecoveryPhrase::generate()?;
+        let mut next = header.clone();
+        next.generation = bump(header.generation)?;
+        next.salt = random_bytes()?;
+        let kek = next.kdf.derive(password, &next.salt)?;
+        next.password_wrap = seal(&kek, &next.password_aad(), new_mk.key().expose())?;
+        next.recovery_wrap = seal(&rk, &next.recovery_aad(), new_mk.key().expose())?;
+        next.set_link(&new_mk, &rk)?;
+        next.seal_mac(&new_mk);
+        Ok((next, new_mk, phrase))
+    }
+
     /// The device-link secret, if this vault has one (vaults made before
     /// device linking get it on their next recovery-phrase rotation).
     pub fn link_secret(

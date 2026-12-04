@@ -12,8 +12,8 @@ use crate::folder_style;
 use crate::manifest::{Manifest, ManifestFolder, ManifestNote, sane_parents};
 use crate::{CoreError, NoteDoc, Result, TextEdit, new_id, now_ms};
 
-const HEADER_FILE: &str = "vault.json";
-const DB_FILE: &str = "notes.db";
+pub(crate) const HEADER_FILE: &str = "vault.json";
+pub(crate) const DB_FILE: &str = "notes.db";
 /// The encrypted scratch disk's folder, inside the vault folder.
 const SCRATCH_DIR: &str = "rascunho";
 /// Meta key of the id that marks this vault's scratch sessions.
@@ -91,12 +91,12 @@ pub struct SearchHit {
 
 /// An unlocked vault. Dropping it wipes the keys from memory.
 pub struct Workspace {
-    dir: PathBuf,
+    pub(crate) dir: PathBuf,
     pub(crate) header: VaultHeader,
     pub(crate) mk: MasterKey,
     pub(crate) identity: Identity,
     pub(crate) store: Store,
-    peer: u64,
+    pub(crate) peer: u64,
     pub(crate) docs: HashMap<String, NoteDoc>,
     pub(crate) manifest: Manifest,
     /// The manifest in memory may hold a change that was never stored,
@@ -205,34 +205,48 @@ impl Workspace {
             Err(other) => return Err(other.into()),
         };
         crate::guard::succeeded(dir);
-        Self::open(dir, header, mk)
+        // A change of keys may have stopped half way (finding 8): the same
+        // password opens its new header too.
+        let s = crate::rotation::settle(dir, header, mk, |next| Vault::unlock(next, password, 0))?;
+        Self::open(dir, s.header, s.mk)
     }
 
     /// Opens the vault with the recovery phrase and sets a new password.
     /// Wrong phrases count toward the same wait as wrong passwords.
     pub fn recover(dir: &Path, phrase: &str, new_password: &str, kdf: KdfParams) -> Result<Self> {
-        let header = read_header(dir)?;
+        let (header, next) = crate::rotation::header_and_next(dir)?;
         crate::password::require_strong(new_password)?;
         // A phrase that does not parse (a typo, a word off the list) tells
         // nothing about the vault, so it does not count as a guess.
         let phrase = RecoveryPhrase::parse(phrase).map_err(|_| CoreError::WrongRecoveryPhrase)?;
         let _turn = crate::guard::turn();
         crate::guard::check(dir)?;
-        let mk = match Vault::recover(&header, &phrase, 0) {
-            Ok(mk) => mk,
-            Err(CryptoError::Decrypt) => {
-                crate::guard::failed(dir);
-                return Err(CoreError::WrongRecoveryPhrase);
+        // The phrase may be the one that came with a change of keys that
+        // stopped half way (finding 8): it opens only the new header.
+        let settled = match Vault::recover(&header, &phrase, 0) {
+            Ok(mk) => {
+                crate::guard::succeeded(dir);
+                crate::rotation::settle(dir, header, mk, |n| Vault::recover(n, &phrase, 0))?
             }
+            Err(CryptoError::Decrypt) => match next.map(|n| (Vault::recover(&n, &phrase, 0), n)) {
+                Some((Ok(new_mk), n)) => {
+                    crate::guard::succeeded(dir);
+                    crate::rotation::settle_from_next(dir, n, new_mk)?
+                }
+                Some((Err(CryptoError::Decrypt), _)) | None => {
+                    crate::guard::failed(dir);
+                    return Err(CoreError::WrongRecoveryPhrase);
+                }
+                Some((Err(other), _)) => return Err(other.into()),
+            },
             Err(other) => return Err(other.into()),
         };
-        crate::guard::succeeded(dir);
-        let mut ws = Self::open(dir, header, mk)?;
+        let mut ws = Self::open(dir, settled.header, settled.mk)?;
         ws.set_password(new_password, kdf)?;
         Ok(ws)
     }
 
-    fn open(dir: &Path, header: VaultHeader, mk: MasterKey) -> Result<Self> {
+    pub(crate) fn open(dir: &Path, header: VaultHeader, mk: MasterKey) -> Result<Self> {
         let store = Store::open(&dir.join(DB_FILE), &mk.database_key())?;
         // Rollback guard: the database (encrypted, local) remembers the
         // newest header generation this device has seen.
@@ -352,7 +366,7 @@ impl Workspace {
     /// phrase). Refuses a file from another vault or an older generation.
     /// Callers that write hold `guard::turn()`, so nothing in this process
     /// writes between this read and their write.
-    fn current_header(&self) -> Result<VaultHeader> {
+    pub(crate) fn current_header(&self) -> Result<VaultHeader> {
         let disk = read_header(&self.dir)?;
         if disk.vault_id != self.header.vault_id || disk.generation < self.header.generation {
             return Err(CoreError::StaleVault);
@@ -410,7 +424,7 @@ impl Workspace {
     /// lost before anyone saw it. A floor that could not be saved is treated
     /// like an unconfirmed write: it stays where it was until the next
     /// unlock raises it.
-    fn remember_generation(&self, written: Written) {
+    pub(crate) fn remember_generation(&self, written: Written) {
         if written == Written::Durable {
             // Same outcome as `Written::Unconfirmed` if the save fails, but
             // said in the log, so a database that keeps failing is noticed.
@@ -1524,7 +1538,7 @@ impl Workspace {
 
 /// The manifest as the store keeps it: the last snapshot and every
 /// update written after it.
-fn stored_manifest(store: &Store, peer: u64) -> Result<Manifest> {
+pub(crate) fn stored_manifest(store: &Store, peer: u64) -> Result<Manifest> {
     let snapshot = store.meta("manifest_snapshot")?;
     let updates: Vec<Vec<u8>> = store
         .manifest_updates()?
@@ -1720,7 +1734,7 @@ fn plain_line(line: &str) -> String {
         .join(" ")
 }
 
-fn read_header(dir: &Path) -> Result<VaultHeader> {
+pub(crate) fn read_header(dir: &Path) -> Result<VaultHeader> {
     let path = dir.join(HEADER_FILE);
     if !path.is_file() {
         return Err(CoreError::NoVault);
@@ -1730,7 +1744,7 @@ fn read_header(dir: &Path) -> Result<VaultHeader> {
 
 /// Whether a header write is known to survive a power cut.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Written {
+pub(crate) enum Written {
     /// The rename reached the disk.
     Durable,
     /// The new header is in place, but the folder did not confirm it: after
@@ -1740,7 +1754,7 @@ enum Written {
 
 /// Writes atomically (temp file + rename) so a crash never leaves a
 /// half-written header, which would lock the user out.
-fn write_header(dir: &Path, header: &VaultHeader) -> Result<Written> {
+pub(crate) fn write_header(dir: &Path, header: &VaultHeader) -> Result<Written> {
     use std::io::Write;
     let tmp = dir.join(format!("{HEADER_FILE}.tmp"));
     let mut f = std::fs::File::create(&tmp)?;
@@ -1761,7 +1775,7 @@ thread_local! {
 /// Makes the rename itself durable. On Unix a folder is synced like a file,
 /// and any failure there leaves the write unconfirmed. Elsewhere a folder
 /// cannot be opened for that, and the system's own rename is all there is.
-fn sync_folder(dir: &Path) -> Written {
+pub(crate) fn sync_folder(dir: &Path) -> Written {
     #[cfg(test)]
     if FAIL_FOLDER_SYNC.with(std::cell::Cell::get) {
         return Written::Unconfirmed;

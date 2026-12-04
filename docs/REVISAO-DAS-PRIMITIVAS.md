@@ -266,5 +266,12 @@ em uso estão decifradas na memória.
   `ClientMsg::CloseAccount`): só a identidade da conta assina o pedido, o servidor
   revoga todos os aparelhos e apaga cabeçalhos, notas, participações e caixa de
   entrada da conta, e recusa a conta daí em diante; o que ela já entregou a outros
-  fica com eles. As partes 2 (o app migra para a conta nova) e 3 (a tela da troca)
-  vêm a seguir.
+  fica com eles. A parte 2a, na v0.9.26, é a troca no aparelho
+  (`Vault::rotate_master` e `crates/qn-core/src/rotation.rs`): cabeçalho novo
+  guardado ao lado do cofre até a frase nova ser digitada de volta; o banco copiado
+  sob a chave nova com `sqlcipher_export`, as chaves de notas e arquivos e o
+  manifesto refeitos dentro da cópia, e a cópia posta no lugar num `rename`, com a
+  próxima abertura terminando ou descartando uma troca interrompida. Por enquanto só
+  vale para cofres que nunca sincronizaram. As partes 2b (a sincronização passa para
+  a conta nova e a antiga é encerrada), 2c (aviso de passagem assinado pelas duas
+  identidades e notas compartilhadas devolvidas) e 3 (a tela da troca) vêm a seguir.

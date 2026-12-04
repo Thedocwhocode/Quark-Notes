@@ -22,6 +22,7 @@ mod medida;
 mod memory;
 mod password;
 mod pdf_search;
+mod rotation;
 mod semantic;
 mod summary;
 mod sync;

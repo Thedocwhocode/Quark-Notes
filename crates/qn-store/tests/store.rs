@@ -20,6 +20,71 @@ fn mem() -> Store {
     Store::open_in_memory(&Key32::random().unwrap()).unwrap()
 }
 
+/// Finding 8: the copy under a new key holds everything, opens only with
+/// that key, and leaves the original as it was.
+#[test]
+fn export_rekeyed_copies_everything_under_the_new_key_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("notes.db");
+    let copy = dir.path().join("notes.db.next");
+    let old = Key32::random().unwrap();
+    let new = Key32::random().unwrap();
+    let s = Store::open(&path, &old).unwrap();
+    s.put_note(&note("n1", None, 1)).unwrap();
+    s.index_text("n1", "Segredo", "PALAVRA-UNICA-QUE-NAO-PODE-VAZAR")
+        .unwrap();
+    s.put_note_key("n1", 1, b"wrapped-1").unwrap();
+    s.put_note_key("n1", 2, b"wrapped-2").unwrap();
+    s.set_meta("seen_generation", b"7").unwrap();
+    s.export_rekeyed(&copy, &new).unwrap();
+    // A second export onto the same file is refused, not merged.
+    assert!(s.export_rekeyed(&copy, &new).is_err());
+    drop(s);
+
+    let raw = std::fs::read(&copy).unwrap();
+    assert!(!raw.windows(13).any(|w| w == b"PALAVRA-UNICA"));
+    assert!(matches!(
+        Store::open(&copy, &old),
+        Err(StoreError::WrongKey)
+    ));
+    let c = Store::open(&copy, &new).unwrap();
+    assert_eq!(c.note("n1").unwrap().title, "title n1");
+    assert_eq!(
+        c.all_note_keys().unwrap(),
+        vec![
+            ("n1".to_owned(), 1, b"wrapped-1".to_vec()),
+            ("n1".to_owned(), 2, b"wrapped-2".to_vec()),
+        ]
+    );
+    assert_eq!(c.meta("seen_generation").unwrap().unwrap(), b"7");
+    assert!(!c.search("PALAVRA", 5).unwrap().is_empty());
+    drop(c);
+    // The original still opens with its own key, untouched.
+    let o = Store::open(&path, &old).unwrap();
+    assert_eq!(o.note("n1").unwrap().title, "title n1");
+    assert!(matches!(
+        Store::open(&path, &new),
+        Err(StoreError::WrongKey)
+    ));
+    drop(o);
+    // The schema version came along, so opening the copy migrated nothing.
+    let ver = |p: &std::path::Path, k: &Key32| {
+        let s = Store::open(p, k).unwrap();
+        s.schema_version().unwrap()
+    };
+    assert_eq!(ver(&copy, &new), ver(&path, &old));
+}
+
+/// The stand-in a vault's handle holds while its database file is swapped
+/// refuses every write, so nothing written to it is lost in silence.
+#[test]
+fn a_closed_store_refuses_every_write() {
+    let s = Store::closed().unwrap();
+    assert!(s.put_note(&note("n1", None, 1)).is_err());
+    assert!(s.set_meta("k", b"v").is_err());
+    assert!(s.note("n1").is_err());
+}
+
 #[test]
 fn file_on_disk_is_encrypted_and_needs_the_key() {
     let dir = tempfile::tempdir().unwrap();
