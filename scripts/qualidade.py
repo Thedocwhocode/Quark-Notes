@@ -408,13 +408,62 @@ def is_comment(line: str) -> bool:
     return s.startswith(("//", "/*", "*/", "* ")) or s == "*"
 
 
-def code_words(text: str) -> list[str]:
-    """As palavras do código de um arquivo, sem as linhas de comentário e sem
-    o nome de cada função na linha em que ela é definida."""
+def strip_comment(line: str, rust: bool = True) -> str:
+    """A linha sem o comentário que ela traz: o resto depois de `//` e cada
+    trecho `/* ... */` (um `/*` que não fecha na linha corta o resto).
+
+    Aspas são respeitadas: `"//"` dentro de um texto não é comentário. No
+    TypeScript `'...'` e `` `...` `` também são texto; no Rust o apóstrofo
+    abre um caractere (`'"'`, `'\\n'`) ou é um tempo de vida (`'a`)."""
+    out: list[str] = []
+    i, n = 0, len(line)
+    while i < n:
+        c = line[i]
+        if c == "/" and line.startswith("//", i):
+            break
+        if c == "/" and line.startswith("/*", i):
+            end = line.find("*/", i + 2)
+            if end < 0:
+                break
+            out.append(" ")
+            i = end + 2
+            continue
+        if c == "'" and rust:
+            # Um caractere: 'x' ou com escape; senão é um tempo de vida.
+            if line.startswith("\\", i + 1):
+                end = line.find("'", i + 3)
+            elif i + 2 < n and line[i + 2] == "'":
+                end = i + 2
+            else:
+                end = -1
+            if end >= 0:
+                out.append(line[i : end + 1])
+                i = end + 1
+                continue
+            out.append(c)
+            i += 1
+            continue
+        if c == '"' or (not rust and c in "'`"):
+            j = i + 1
+            while j < n and line[j] != c:
+                j += 2 if line[j] == "\\" else 1
+            out.append(line[i : j + 1])
+            i = j + 1
+            continue
+        out.append(c)
+        i += 1
+    return "".join(out)
+
+
+def code_words(text: str, rust: bool = True) -> list[str]:
+    """As palavras do código de um arquivo, sem os comentários (linhas
+    inteiras ou o fim de uma linha de código) e sem o nome de cada função
+    na linha em que ela é definida."""
     words: list[str] = []
     for line in text.splitlines():
         if is_comment(line):
             continue
+        line = strip_comment(line, rust)
         defined = {m.group(1) for m in FN_NAME.finditer(line)}
         words += [w for w in WORD.findall(line) if w not in defined]
     return words
@@ -427,8 +476,8 @@ def dead_rust(files: dict[str, str]) -> list[tuple[str, int, str]]:
     o frontend chama pelo nome as funções que o `#[wasm_bindgen]` exporta.
     """
     used: set[str] = set()
-    for text in files.values():
-        used.update(code_words(text))
+    for path, text in files.items():
+        used.update(code_words(text, rust=path.endswith(".rs")))
     dead = []
     for path, text in sorted(files.items()):
         if not path.endswith(".rs"):
@@ -463,12 +512,12 @@ def dead_api_keys(api_text: str, others: dict[str, str]) -> list[tuple[int, str]
     define (uma chave pode chamar outra)."""
     used: set[str] = set()
     for text in others.values():
-        used.update(code_words(text))
+        used.update(code_words(text, rust=False))
     keys = api_keys(api_text)
     defining = dict(keys)
     for i, line in enumerate(api_text.splitlines()):
         if not is_comment(line):
-            words = WORD.findall(line)
+            words = WORD.findall(strip_comment(line, rust=False))
             if i + 1 in defining:  # inclui o nome repetido num texto, como em invoke("x")
                 words = [w for w in words if w != defining[i + 1]]
             used.update(words)
@@ -488,7 +537,8 @@ def dead_commands(lib_text: str, front: dict[str, str]) -> list[str]:
     """Os comandos registrados que o frontend nunca chama pelo nome, entre aspas."""
     called: set[str] = set()
     for text in front.values():
-        called.update(re.findall(r"""["'`](\w+)["'`]""", text))
+        code = "\n".join(strip_comment(l, rust=False) for l in text.splitlines() if not is_comment(l))
+        called.update(re.findall(r"""["'`](\w+)["'`]""", code))
     return [c for c in tauri_commands(lib_text) if c not in called]
 
 
