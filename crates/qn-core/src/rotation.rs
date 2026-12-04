@@ -29,23 +29,31 @@
 //! in the same hands as the old Master Key), and a record that lets the
 //! next session log in as the old account one last time and close it. The
 //! old account's sync state is then forgotten and everything is queued for
-//! the new one (`Workspace::finish_account_move`). A vault that shares
-//! notes, in either direction, is refused for now: handing those over to
-//! the new identity comes with the next part of this change.
+//! the new one (`Workspace::finish_account_move`).
+//!
+//! The person's own notes shared with others follow: the copy keeps the
+//! old identity's handover to the new one (signed by both), the list of
+//! people on each note is signed again by the new identity, and the new
+//! account invites each of them again with the handover inside, so their
+//! app moves the note to the new account (`sync/handover.rs`). Notes
+//! others shared with the person cannot follow yet, nor can shares still
+//! on their way: such a vault is refused for now.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use qn_crypto::{
-    CryptoError, DeviceKey, Identity, MasterKey, NoteKey, RecoveryPhrase, Vault, VaultHeader,
-    WrappedAssetKey, WrappedNoteKey,
+    CryptoError, DeviceKey, Identity, IdentityHandover, MasterKey, MemberEvent, NoteKey,
+    RecoveryPhrase, Vault, VaultHeader, WrappedAssetKey, WrappedNoteKey,
 };
 use qn_store::{Store, StoreError};
-use qn_sync_proto::ItemKind;
+use qn_sync_proto::{Fixed, ItemKind};
 
-use crate::sync::{ACCOUNT_CLOSE, ACCOUNT_MOVING};
+use crate::sync::{ACCOUNT_CLOSE, ACCOUNT_MOVING, IDENTITY_HANDOVER};
 
-use crate::manifest::ManifestAttachment;
+use crate::manifest::{ManifestAttachment, MemberRecord};
 use crate::workspace::{DB_FILE, Written, read_header, stored_manifest, sync_folder, write_header};
 use crate::{CoreError, Result, Workspace};
 
@@ -153,8 +161,9 @@ impl Workspace {
         self.swap_in(next, new_mk)
     }
 
-    /// What this version cannot change keys for yet: a vault that shares
-    /// notes (handing them over to the new identity comes next), a vault
+    /// What this version cannot change keys for yet: a vault with notes
+    /// others shared with it, invites unanswered or sharing changes still
+    /// on their way (see [`Workspace::sharing_holds_rotation`]), a vault
     /// whose previous change has not closed its old account on the server
     /// yet (a second change would lose that close), and a vault with
     /// attached files still only on the server (closing the old account
@@ -166,11 +175,8 @@ impl Workspace {
                     .into(),
             ));
         }
-        if self.shares_anything()? {
-            return Err(CoreError::Invalid(
-                "this vault shares notes: changing its keys also hands them over to the new identity, which this version cannot do yet"
-                    .into(),
-            ));
+        if let Some(why) = self.sharing_holds_rotation()? {
+            return Err(CoreError::Invalid(why.into()));
         }
         if self.files_still_on_the_server()? {
             return Err(CoreError::Invalid(
@@ -213,6 +219,17 @@ impl Workspace {
         // one takes is made now, while the old identity is at hand.
         let close = match self.store.meta("device_key")? {
             Some(_) => Some(self.account_close_record()?),
+            None => None,
+        };
+        // The new identity, which signs the list of people on our notes
+        // again; for a vault that syncs, with the old identity's handover to
+        // it, which the new account's invites carry to those people.
+        let new_identity = Identity::from_master(new_mk);
+        let handover = match &close {
+            Some(_) => Some(serde_json::to_vec(&IdentityHandover::create(
+                &self.identity,
+                &new_identity,
+            )?)?),
             None => None,
         };
         // A file listed under another id than the one it is kept under here
@@ -314,6 +331,9 @@ impl Workspace {
                     st.set_meta(ACCOUNT_CLOSE, close)?;
                     st.set_meta(ACCOUNT_MOVING, b"1")?;
                 }
+                if let Some(h) = &handover {
+                    st.set_meta(IDENTITY_HANDOVER, h)?;
+                }
                 st.set_meta("seen_generation", &next.generation.to_be_bytes())
             })?;
             // The manifest lists each note's and file's key and the file's
@@ -325,7 +345,7 @@ impl Workspace {
             let old_mk = std::mem::replace(&mut self.mk, new_mk.clone());
             let manifest = std::mem::replace(&mut self.manifest, copy_manifest);
             let stale = self.manifest_stale;
-            let rewritten = self.rewrite_manifest_keys(&copies, &unopenable);
+            let rewritten = self.rewrite_manifest_keys(&copies, &unopenable, &new_identity);
             let copy = std::mem::replace(&mut self.store, original);
             self.mk = old_mk;
             self.manifest = manifest;
@@ -345,11 +365,16 @@ impl Workspace {
 
     /// Puts each stored note and file into the manifest again, so its key
     /// and keyed name are the ones the store holds now, with the listed
-    /// copies made for the new keys; files no device could open go.
+    /// copies made for the new keys; files no device could open go. Each
+    /// decision about the people on our notes that the old identity signed
+    /// is signed again by `new`, which every device checks them against
+    /// from now on; one the old identity did not sign decided nothing and
+    /// is left as it is.
     fn rewrite_manifest_keys(
         &mut self,
         copies: &[ManifestAttachment],
         unopenable: &[String],
+        new: &Identity,
     ) -> Result<()> {
         self.manifest_stale = false;
         let notes = self.store.all_note_ids()?;
@@ -367,6 +392,30 @@ impl Workspace {
             for id in unopenable {
                 m.remove_attachment(id)?;
             }
+            let old = ws.identity.public();
+            m.resign_members(|note, account, record, sig| {
+                let account = Fixed::<16>::from_hex(account)?.0;
+                let event = match *record {
+                    MemberRecord::Added {
+                        version,
+                        seq,
+                        role,
+                        code,
+                    } => MemberEvent::Added {
+                        version,
+                        seq,
+                        role,
+                        code,
+                    },
+                    MemberRecord::Removed { version } => MemberEvent::Removed { version },
+                    MemberRecord::Role { version, seq, role } => {
+                        MemberEvent::Role { version, seq, role }
+                    }
+                };
+                let sig = STANDARD.decode(sig).ok()?;
+                old.verify_member(note, &account, &event, &sig).ok()?;
+                Some(STANDARD.encode(new.sign_member(note, &account, &event)))
+            })?;
             Ok(())
         })
     }
@@ -1003,35 +1052,56 @@ mod tests {
         assert!(ws.confirm_master_rotation(phrase.expose()).is_err());
     }
 
-    /// Handing shared notes over to the new identity comes in a later
-    /// version: a vault that shares anything is refused for now.
+    /// What the change of keys cannot carry over yet holds it, at both
+    /// steps: notes others shared here, invites still unanswered, and
+    /// changes to members still on their way to the server. People on the
+    /// user's own notes no longer do.
     #[test]
-    fn a_vault_that_shares_notes_is_refused_for_now() {
+    fn what_sharing_cannot_carry_yet_holds_the_rotation() {
         let d = tempfile::tempdir().unwrap();
         let (mut ws, m) = vault(d.path());
         ws.enable_sync("ws://127.0.0.1:1/v1/sync").unwrap();
-        ws.store.add_member(&m.note, &[9u8; 16], "codigo").unwrap();
-        let e = ws.begin_master_rotation(PW).unwrap_err();
-        assert!(e.to_string().contains("shares notes"), "{e}");
-        assert!(!ws.master_rotation_pending());
+        let refused = |ws: &mut Workspace, why: &str| {
+            let e = ws.begin_master_rotation(PW).unwrap_err();
+            assert!(e.to_string().contains(why), "{e}");
+            assert!(!ws.master_rotation_pending());
+        };
         let old = ws.public_identity();
+        // A note someone else shared here.
+        let theirs = ws.create_note(None, crate::NoteKind::Doc).unwrap();
+        ws.store.set_note_owner(&theirs.id, &[9u8; 16]).unwrap();
+        refused(&mut ws, "other people shared with you");
         ws.store
-            .run_sql_for_tests("DELETE FROM note_members")
+            .run_sql_for_tests("DELETE FROM shared_notes")
             .unwrap();
-        let phrase = ws.begin_master_rotation(PW).unwrap();
-        ws.store.add_member(&m.note, &[9u8; 16], "codigo").unwrap();
-        assert!(ws.confirm_master_rotation(phrase.expose()).is_err());
-        assert_eq!(ws.public_identity(), old);
-        ws.store
-            .run_sql_for_tests("DELETE FROM note_members")
-            .unwrap();
-        // An invite still unanswered is addressed to the old account.
+        // An invite still unanswered is addressed to the old keys.
         ws.store
             .put_incoming_share(1, &[9u8; 16], b"convite", 0)
             .unwrap();
-        let e = ws.confirm_master_rotation(phrase.expose()).unwrap_err();
-        assert!(e.to_string().contains("shares notes"), "{e}");
+        refused(&mut ws, "answer the invites");
         ws.store.answer_incoming_share(1, "decline").unwrap();
+        // A removal not yet recorded on the server.
+        let owed = serde_json::to_vec(&[("n", [1u8; 16], 2u32)]).unwrap();
+        ws.store.set_meta("removals_to_record", &owed).unwrap();
+        refused(&mut ws, "still on their way");
+        ws.store.set_meta("removals_to_record", b"[]").unwrap();
+        // The same checks hold at the second step.
+        let phrase = ws.begin_master_rotation(PW).unwrap();
+        ws.store
+            .put_incoming_share(2, &[9u8; 16], b"convite", 0)
+            .unwrap();
+        let e = ws.confirm_master_rotation(phrase.expose()).unwrap_err();
+        assert!(e.to_string().contains("answer the invites"), "{e}");
+        assert_eq!(ws.public_identity(), old);
+        ws.store.answer_incoming_share(2, "decline").unwrap();
+        // People on the user's own notes are invited again by the new
+        // account, so they no longer hold it.
+        let bia = qn_crypto::Identity::from_master(&qn_crypto::MasterKey::generate().unwrap());
+        let bia_code = crate::sync::share_code(&bia.public());
+        let bia_account = crate::sync::account_of(&bia.public()).0;
+        ws.store
+            .add_member(&m.note, &bia_account, &bia_code)
+            .unwrap();
         ws.confirm_master_rotation(phrase.expose()).unwrap();
         assert_ne!(ws.public_identity(), old);
     }

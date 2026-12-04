@@ -1,0 +1,587 @@
+//! Following a note's owner to their new identity, after they changed
+//! their vault's keys (finding 8, part 2c).
+//!
+//! Analogy: a friend moves house and sends a change-of-address card,
+//! signed with both the old key and the new one. Notes they shared with
+//! us lived at the old address (the old account), which is now closed.
+//! Their app invites everyone on their notes again from the new address,
+//! with the card inside the invite; ours checks the card against the
+//! owner it knows for that note and, once the user accepts, moves the
+//! note to the new address. The card proves the old key agreed; only
+//! comparing the new safety number in person proves the old key was not
+//! stolen, so two cards that send one person to two places are both held
+//! until the user throws the wrong one away.
+
+use std::collections::HashMap;
+
+use qn_crypto::{IdentityHandover, PublicIdentity};
+use qn_sync_proto::Fixed;
+
+use super::{
+    IDENTITY_HANDOVER, PendingShare, ShareContext, account_of, parse_share_code, role_of,
+    share_code, share_nonce,
+};
+use crate::{Result, Workspace, now_ms};
+
+/// Meta key: the moves this vault followed, as old account (hex) to the
+/// new identity's share code. Once one is followed, an invite that sends
+/// the same old identity anywhere else is held, whatever note it names.
+const MOVES_TAKEN: &str = "identity_moves_taken";
+
+impl Workspace {
+    /// This vault's own handover, once its keys changed: carried by every
+    /// invite it seals from then on. One made for an identity no longer
+    /// in use (a later change replaced it) is not carried.
+    pub(super) fn own_handover(&self) -> Result<Option<IdentityHandover>> {
+        let Some(raw) = self.store.meta(IDENTITY_HANDOVER)? else {
+            return Ok(None);
+        };
+        let h: IdentityHandover = serde_json::from_slice(&raw)?;
+        Ok((h.new == self.identity.public()).then_some(h))
+    }
+
+    fn moves_taken(&self) -> Result<HashMap<String, String>> {
+        match self.store.meta(MOVES_TAKEN)? {
+            Some(bytes) => Ok(serde_json::from_slice(&bytes)?),
+            None => Ok(HashMap::new()),
+        }
+    }
+
+    /// The move an invite asks for: the note is here and someone else's,
+    /// the invite comes from another identity than the owner this vault
+    /// knows, and it carries that owner's handover to it, both signatures
+    /// holding. `None` when the invite moves nothing; it is then an
+    /// ordinary invite (and one to a note here from anyone but its owner
+    /// is turned down).
+    pub(super) fn move_in_invite(
+        &self,
+        note_id: &str,
+        sender: &PublicIdentity,
+        ctx: &ShareContext,
+    ) -> Result<Option<IdentityHandover>> {
+        let Some(h) = &ctx.handover else {
+            return Ok(None);
+        };
+        if self.store.note(note_id).is_err() {
+            return Ok(None);
+        }
+        let Some(owner) = self.store.note_owner(note_id)? else {
+            return Ok(None);
+        };
+        if owner == account_of(sender).0
+            || h.new != *sender
+            || account_of(&h.old).0 != owner
+            || h.verify().is_err()
+        {
+            return Ok(None);
+        }
+        Ok(Some(h.clone()))
+    }
+
+    /// Whether the move cannot be taken as it is: this vault already
+    /// followed the same old identity to another one, or (before any was
+    /// followed) another invite still waiting (`skip`: this one's inbox
+    /// id) moves it to another. One of the two was made by someone holding
+    /// a stolen old key.
+    pub(super) fn move_disputed(&self, h: &IdentityHandover, skip: u64) -> Result<bool> {
+        let old = Fixed(account_of(&h.old).0).to_hex();
+        // Once the user followed it, that choice settles every later
+        // invite: the same move goes through, any other is held.
+        if let Some(taken) = self.moves_taken()?.get(&old) {
+            return Ok(*taken != share_code(&h.new));
+        }
+        for row in self.store.incoming_shares()? {
+            if row.id == skip || row.answer.is_some() {
+                continue;
+            }
+            let Ok((p, _, _, ctx)) = self.open_payload(&row.sender, &row.payload) else {
+                continue;
+            };
+            if let Some(other) =
+                self.move_in_invite(&p.envelope.note_id, &p.envelope.sender, &ctx)?
+                && other.old == h.old
+                && other.new != h.new
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Moves `note_id` to the handover's new identity: its owner becomes
+    /// the new account (whose document the note is now read from and
+    /// written to), the move is remembered, and the person is remembered
+    /// under the new code with the name the user gave them, not yet
+    /// verified: the new fingerprint is still to be compared.
+    pub(super) fn take_move(&mut self, note_id: &str, h: &IdentityHandover) -> Result<()> {
+        let old = account_of(&h.old).0;
+        let new = account_of(&h.new).0;
+        let code = share_code(&h.new);
+        let mut taken = self.moves_taken()?;
+        taken.insert(Fixed(old).to_hex(), code.clone());
+        let taken = serde_json::to_vec(&taken)?;
+        let name = self
+            .store
+            .contact(&old)?
+            .map(|c| c.name)
+            .unwrap_or_default();
+        self.store.transaction(|st| {
+            st.set_note_owner(note_id, &new)?;
+            st.set_meta(MOVES_TAKEN, &taken)?;
+            st.remember_contact(&new, &code, now_ms())?;
+            if !name.is_empty() && st.contact(&new)?.is_some_and(|c| c.name.is_empty()) {
+                st.set_contact_name(&new, &name)?;
+            }
+            Ok(())
+        })?;
+        Ok(())
+    }
+}
+
+impl Workspace {
+    /// What, about sharing, keeps this vault from changing its keys now,
+    /// in words for the person; `None` when nothing does. Notes of our own
+    /// shared with others follow the change (`reshare_after_account_move`);
+    /// these do not yet:
+    /// - notes others shared with us (their owners have to be told of our
+    ///   new identity, which comes next);
+    /// - invites not answered yet: sealed to the old identity and kept in
+    ///   the old account's inbox, which closing deletes;
+    /// - shares, removals and role changes still on their way to the
+    ///   server: each was made for the old account's documents.
+    pub(crate) fn sharing_holds_rotation(&self) -> Result<Option<&'static str>> {
+        if !self.store.shared_notes()?.is_empty() {
+            return Ok(Some(
+                "notes other people shared with you cannot follow a change of keys yet",
+            ));
+        }
+        if self
+            .store
+            .incoming_shares()?
+            .iter()
+            .any(|r| r.answer.is_none())
+        {
+            return Ok(Some(
+                "answer the invites waiting for you first: they are addressed to your current keys",
+            ));
+        }
+        if !self.pending_shares()?.is_empty()
+            || !self.pending_revokes()?.is_empty()
+            || !self.pending_roles()?.is_empty()
+            || !self.role_rekeys()?.is_empty()
+            || !self.reshares()?.is_empty()
+            || !self.removals_to_record()?.is_empty()
+        {
+            return Ok(Some(
+                "changes to who is on your notes are still on their way to the sync server: connect and let them finish first",
+            ));
+        }
+        Ok(None)
+    }
+
+    /// After a change of keys moved the vault to a new account, everyone
+    /// on our notes is invited again from it, with the role they have and
+    /// the note's newest key (made for the new account, see
+    /// `build_rekeyed_copy`). The invite carries our handover
+    /// (`share_payload`), so their app moves the note they already have
+    /// to the new account instead of turning the invite down. Each goes
+    /// out like any share: its grant waits for the key's epoch, queued by
+    /// `restart_on_new_server`. Running again adds nothing twice.
+    pub(super) fn reshare_after_account_move(&mut self) -> Result<()> {
+        let mut pending = self.pending_shares()?;
+        let before = pending.len();
+        for note_id in self.store.all_note_ids()? {
+            if self.store.note_owner(&note_id)?.is_some() {
+                continue;
+            }
+            let members = self.store.members_with_roles(&note_id)?;
+            if members.is_empty() {
+                continue;
+            }
+            let (doc, _) = self.note_doc(&note_id)?;
+            let key = self.note_key_version(&note_id, self.newest_key_version(&note_id)?)?;
+            for (member, code, role) in members {
+                if pending.iter().any(|p| p.doc == doc.0 && p.member == member) {
+                    continue;
+                }
+                let Ok(recipient) = parse_share_code(&code) else {
+                    continue;
+                };
+                let role = role_of(&role);
+                pending.push(PendingShare {
+                    doc: doc.0,
+                    member,
+                    note_id: note_id.clone(),
+                    role,
+                    key_version: key.version,
+                    payload: self.share_payload(&note_id, &recipient, role, &key)?,
+                    was_member: true,
+                    granted: false,
+                    nonce: share_nonce()?,
+                    prev_role: Some(role),
+                    code: share_code(&recipient),
+                    reseal_for: None,
+                    superseded: Vec::new(),
+                    recorded: None,
+                    recorded_seq: None,
+                });
+            }
+        }
+        if pending.len() != before {
+            self.put_pending_shares(&pending)?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{ShareMeta, SharePayload};
+    use super::*;
+    use crate::NoteKind;
+    use qn_crypto::{ContentKind, KdfParams, NoteKey, seal_share};
+    use qn_sync_proto::Role;
+
+    const PASSWORD: &str = "correct horse battery staple 42";
+    const SERVER: &str = "ws://127.0.0.1:1/v1/sync";
+
+    fn workspace(d: &tempfile::TempDir) -> Workspace {
+        Workspace::create(d.path(), PASSWORD, KdfParams::insecure_fast())
+            .unwrap()
+            .0
+    }
+
+    /// An invite sealed by `from`, carrying `handover` in its context.
+    fn invite(
+        from: &Workspace,
+        to: &PublicIdentity,
+        note_id: &str,
+        key: &NoteKey,
+        handover: Option<IdentityHandover>,
+    ) -> Vec<u8> {
+        let ctx = serde_json::to_vec(&ShareContext {
+            role: "editor".into(),
+            envelope_id: Fixed(qn_crypto::random_bytes::<16>().unwrap()).to_hex(),
+            issued_at: now_ms(),
+            signed_from: None,
+            pass: None,
+            handover,
+        })
+        .unwrap();
+        let meta = serde_json::to_vec(&ShareMeta {
+            kind: "doc".into(),
+            title: "Projeto".into(),
+        })
+        .unwrap();
+        serde_json::to_vec(&SharePayload {
+            envelope: seal_share(&from.identity, to, note_id, key, &ctx).unwrap(),
+            meta: key.encrypt(note_id, ContentKind::Meta, &meta).unwrap(),
+            older: Vec::new(),
+        })
+        .unwrap()
+    }
+
+    /// Carla holds Ana's note, accepted from Ana's invite.
+    fn carla_with_anas_note(ana: &mut Workspace, carla: &mut Workspace, id: u64) -> String {
+        let note = ana.create_note(None, NoteKind::Doc).unwrap();
+        ana.set_note_text(&note.id, "# Projeto\nantes").unwrap();
+        let key = ana.note_key(&note.id).unwrap();
+        let first = ana
+            .share_payload(&note.id, &carla.identity.public(), Role::Editor, &key)
+            .unwrap();
+        carla
+            .store
+            .put_incoming_share(id, &ana.account().0, &first, now_ms())
+            .unwrap();
+        carla.accept_share(id).unwrap();
+        carla
+            .name_contact(&share_code(&ana.identity.public()), "Ana")
+            .unwrap();
+        note.id
+    }
+
+    /// The whole path with no server between: Ana shares a note with
+    /// Carla, changes her keys, and Carla's app moves the note to Ana's
+    /// new account when Carla accepts the new invite, which shows it as a
+    /// move from the Ana she knows.
+    #[test]
+    fn an_owners_shared_notes_follow_them_to_the_new_identity() {
+        let (ad, cd, md) = (
+            tempfile::tempdir().unwrap(),
+            tempfile::tempdir().unwrap(),
+            tempfile::tempdir().unwrap(),
+        );
+        let (mut ana, mut carla, mallory) = (workspace(&ad), workspace(&cd), workspace(&md));
+        ana.enable_sync(SERVER).unwrap();
+        let note = carla_with_anas_note(&mut ana, &mut carla, 1);
+        let carla_code = share_code(&carla.identity.public());
+        let carla_account = account_of(&carla.identity.public()).0;
+        // On Ana's side, Carla is on the note as an editor, recorded like
+        // any delivered share.
+        ana.store
+            .add_member_since(&note, &carla_account, &carla_code, "editor", 1)
+            .unwrap();
+        ana.record_member_added(&note, &carla_code, 1, Role::Editor)
+            .unwrap();
+        // A record Ana never signed decides nothing, before or after.
+        let dan_d = tempfile::tempdir().unwrap();
+        let dan = workspace(&dan_d);
+        let dan_code = share_code(&dan.identity.public());
+        let dan_account = account_of(&dan.identity.public()).0;
+        let forged = qn_crypto::MemberEvent::Added {
+            version: 1,
+            seq: 1,
+            role: "editor",
+            code: &dan_code,
+        };
+        let sig = base64::Engine::encode(
+            &base64::engine::general_purpose::STANDARD,
+            mallory.identity.sign_member(&note, &dan_account, &forged),
+        );
+        ana.write_manifest(|_, m| {
+            m.put_member_added(
+                &note,
+                &Fixed(dan_account).to_hex(),
+                &dan_code,
+                1,
+                1,
+                "falso",
+                "editor",
+                &sig,
+            )
+        })
+        .unwrap();
+        let decided = |w: &Workspace| -> Vec<[u8; 16]> {
+            let mut v: Vec<[u8; 16]> = w
+                .decided_members()
+                .into_iter()
+                .filter(|((n, _), d)| *n == note && d.active())
+                .map(|((_, a), _)| a)
+                .collect();
+            v.sort();
+            v
+        };
+        assert_eq!(decided(&ana), vec![carla_account]);
+        let old_ana = ana.identity.public();
+        let (old_doc, _) = carla.note_doc(&note).unwrap();
+
+        let phrase = ana.begin_master_rotation(PASSWORD).unwrap();
+        ana.confirm_master_rotation(phrase.expose()).unwrap();
+        let new_ana = ana.identity.public();
+        assert_ne!(new_ana, old_ana);
+
+        // Ana's list still counts Carla, signed again by the new identity,
+        // and still not Dan.
+        assert_eq!(decided(&ana), vec![carla_account]);
+        let h = ana.own_handover().unwrap().expect("a handover is kept");
+        h.verify().unwrap();
+        assert_eq!((h.old, h.new), (old_ana, new_ana));
+
+        // The new account invites Carla again, at the note's new place,
+        // under the key made for it.
+        let pending = ana.pending_shares().unwrap();
+        assert_eq!(pending.len(), 1);
+        let p = &pending[0];
+        let (new_doc, ours) = ana.note_doc(&note).unwrap();
+        assert!(ours);
+        assert_ne!(new_doc, old_doc);
+        assert_eq!(p.doc, new_doc.0);
+        assert_eq!(p.member, carla_account);
+        assert_eq!(p.role, Role::Editor);
+        assert!(p.was_member && !p.granted);
+        let newest = ana.newest_key_version(&note).unwrap();
+        assert_eq!(p.key_version, newest);
+        assert_eq!(newest, 2, "one version up for the new account");
+        // Running the move's last step again adds nothing twice.
+        ana.reshare_after_account_move().unwrap();
+        assert_eq!(ana.pending_shares().unwrap().len(), 1);
+
+        carla
+            .store
+            .put_incoming_share(2, &ana.account().0, &p.payload, now_ms())
+            .unwrap();
+        let inbox = carla.incoming_shares().unwrap();
+        assert_eq!(inbox.len(), 1);
+        assert_eq!(inbox[0].moved_from_code, Some(share_code(&old_ana)));
+        assert_eq!(inbox[0].moved_from_name, "Ana");
+        assert_eq!(inbox[0].from_fingerprint, new_ana.fingerprint());
+        assert!(!inbox[0].move_disputed);
+        assert!(!inbox[0].known_sender, "the new identity is new to Carla");
+
+        assert_eq!(carla.accept_share(2).unwrap(), note);
+        assert_eq!(
+            carla.store.note_owner(&note).unwrap(),
+            Some(ana.account().0)
+        );
+        let (doc_now, ours) = carla.note_doc(&note).unwrap();
+        assert!(!ours);
+        assert_eq!(doc_now, new_doc, "Carla follows the note at its new place");
+        assert!(carla.reread_wanted.contains(&new_doc));
+        assert_eq!(carla.newest_key_version(&note).unwrap(), newest);
+        assert_eq!(
+            carla.store.shared_access(&note).unwrap(),
+            Some(("editor".into(), false))
+        );
+        let contact = carla.store.contact(&ana.account().0).unwrap().unwrap();
+        assert_eq!(contact.name, "Ana", "the name she gave Ana carries over");
+        assert!(!contact.verified, "the new fingerprint is still to compare");
+        // The text itself comes from the sync server, under the keys she
+        // keeps; the note stays hers to open.
+        carla.read_note(&note).unwrap();
+        // Her other devices learn the new owner from the manifest.
+        let listed = carla
+            .manifest
+            .notes()
+            .into_iter()
+            .find(|n| n.id == note)
+            .unwrap();
+        assert_eq!(listed.owner, Some(Fixed(ana.account().0).to_hex()));
+        assert!(carla.incoming_shares().unwrap().is_empty());
+    }
+
+    /// Someone holding Ana's stolen old key can sign a handover to
+    /// themselves. While two invites move Ana to different identities,
+    /// neither is taken; once the user turned the wrong one down and
+    /// followed the other, that choice settles every later invite.
+    #[test]
+    fn a_rival_move_of_the_same_identity_waits_for_the_user() {
+        let dirs: Vec<_> = (0..4).map(|_| tempfile::tempdir().unwrap()).collect();
+        let mut ana = workspace(&dirs[0]);
+        let mut carla = workspace(&dirs[1]);
+        let ana2 = workspace(&dirs[2]);
+        let mallory = workspace(&dirs[3]);
+        let note = carla_with_anas_note(&mut ana, &mut carla, 100);
+        let other = carla_with_anas_note(&mut ana, &mut carla, 101);
+        let to = carla.identity.public();
+        let key = ana.note_key(&note).unwrap().rotate().unwrap();
+        let honest = IdentityHandover::create(&ana.identity, &ana2.identity).unwrap();
+        let stolen = IdentityHandover::create(&ana.identity, &mallory.identity).unwrap();
+        let put = |c: &mut Workspace, id: u64, from: &Workspace, n: &str, h: &IdentityHandover| {
+            let bytes = invite(from, &to, n, &key, Some(h.clone()));
+            c.store
+                .put_incoming_share(id, &from.account().0, &bytes, now_ms())
+                .unwrap();
+        };
+        put(&mut carla, 2, &ana2, &note, &honest);
+        put(&mut carla, 3, &mallory, &note, &stolen);
+        let inbox = carla.incoming_shares().unwrap();
+        assert_eq!(inbox.len(), 2);
+        assert!(inbox.iter().all(|s| s.move_disputed));
+        for id in [2, 3] {
+            let e = carla.accept_share(id).unwrap_err().to_string();
+            assert!(e.contains("decline the wrong invite"), "{e}");
+        }
+        assert_eq!(carla.incoming_shares().unwrap().len(), 2, "both stay open");
+        assert_eq!(
+            carla.store.note_owner(&note).unwrap(),
+            Some(ana.account().0)
+        );
+
+        carla.decline_share(3).unwrap();
+        assert!(!carla.incoming_shares().unwrap()[0].move_disputed);
+        carla.accept_share(2).unwrap();
+        assert_eq!(
+            carla.store.note_owner(&note).unwrap(),
+            Some(ana2.account().0)
+        );
+
+        // Mallory again, for the other note: held, since Carla followed Ana
+        // elsewhere. Ana's real invite for it goes through even while
+        // Mallory's waits.
+        put(&mut carla, 4, &mallory, &other, &stolen);
+        put(&mut carla, 5, &ana2, &other, &honest);
+        let inbox = carla.incoming_shares().unwrap();
+        let disputed = |id| inbox.iter().find(|s| s.id == id).unwrap().move_disputed;
+        assert!(disputed(4));
+        assert!(!disputed(5));
+        assert!(carla.accept_share(4).is_err());
+        assert_eq!(
+            carla.store.note_owner(&other).unwrap(),
+            Some(ana.account().0)
+        );
+        carla.accept_share(5).unwrap();
+        assert_eq!(
+            carla.store.note_owner(&other).unwrap(),
+            Some(ana2.account().0)
+        );
+        // Mallory's for the first note, now Ana's new one's: an invite to a
+        // note here from someone other than its owner, turned down.
+        put(&mut carla, 6, &mallory, &note, &stolen);
+        let e = carla.accept_share(6).unwrap_err().to_string();
+        assert!(e.contains("belongs to someone else"), "{e}");
+        assert_eq!(
+            carla.store.note_owner(&note).unwrap(),
+            Some(ana2.account().0)
+        );
+    }
+
+    /// A handover that does not hold moves nothing, and the invite is
+    /// what it would be without one.
+    #[test]
+    fn a_handover_that_does_not_hold_moves_nothing() {
+        let dirs: Vec<_> = (0..5).map(|_| tempfile::tempdir().unwrap()).collect();
+        let mut ana = workspace(&dirs[0]);
+        let mut carla = workspace(&dirs[1]);
+        let ana2 = workspace(&dirs[2]);
+        let mallory = workspace(&dirs[3]);
+        let bob = workspace(&dirs[4]);
+        let note = carla_with_anas_note(&mut ana, &mut carla, 1);
+        let to = carla.identity.public();
+        let key = ana.note_key(&note).unwrap().rotate().unwrap();
+        let honest = IdentityHandover::create(&ana.identity, &ana2.identity).unwrap();
+        let mut broken = honest.clone();
+        broken.new_sig = broken.old_sig.clone();
+        let cases = [
+            // A signature that does not hold.
+            (2, &ana2, broken),
+            // From someone who is not the note's owner.
+            (
+                3,
+                &ana2,
+                IdentityHandover::create(&bob.identity, &ana2.identity).unwrap(),
+            ),
+            // Sealed by someone other than the handover's new identity.
+            (4, &mallory, honest.clone()),
+        ];
+        for (id, from, h) in cases {
+            let bytes = invite(from, &to, &note, &key, Some(h));
+            carla
+                .store
+                .put_incoming_share(id, &from.account().0, &bytes, now_ms())
+                .unwrap();
+            let shown = carla
+                .incoming_shares()
+                .unwrap()
+                .into_iter()
+                .find(|s| s.id == id)
+                .unwrap();
+            assert_eq!(shown.moved_from_code, None, "case {id}");
+            let e = carla.accept_share(id).unwrap_err().to_string();
+            assert!(e.contains("belongs to someone else"), "case {id}: {e}");
+            assert_eq!(
+                carla.store.note_owner(&note).unwrap(),
+                Some(ana.account().0)
+            );
+            assert_eq!(carla.newest_key_version(&note).unwrap(), 1);
+        }
+        // A note not here: an ordinary invite, the handover aside.
+        let fresh = "nota-nova";
+        let new_key = NoteKey::generate().unwrap();
+        let bytes = invite(&ana2, &to, fresh, &new_key, Some(honest));
+        carla
+            .store
+            .put_incoming_share(5, &ana2.account().0, &bytes, now_ms())
+            .unwrap();
+        let shown = carla.incoming_shares().unwrap();
+        assert_eq!(shown[0].moved_from_code, None);
+        assert_eq!(carla.accept_share(5).unwrap(), fresh);
+        assert_eq!(
+            carla.store.note_owner(fresh).unwrap(),
+            Some(ana2.account().0)
+        );
+        assert_eq!(
+            carla.store.note_owner(&note).unwrap(),
+            Some(ana.account().0)
+        );
+    }
+}

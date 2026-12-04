@@ -14,9 +14,9 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use qn_crypto::{
-    ContentKind, DeviceKey, EditorPass, KeyEpoch, NoteKey, PublicIdentity, RecoveryPhrase,
-    ShareEnvelope, Vault, VaultHeader, WrappedNoteKey, open_share, piece_blob, seal_share,
-    split_piece, split_update,
+    ContentKind, DeviceKey, EditorPass, IdentityHandover, KeyEpoch, NoteKey, PublicIdentity,
+    RecoveryPhrase, ShareEnvelope, Vault, VaultHeader, WrappedNoteKey, open_share, piece_blob,
+    seal_share, split_piece, split_update,
 };
 use qn_sync_proto::{
     AccountId, Auth, ClientMsg, DeviceInfo, DocId, ErrorCode, Fixed, Item, ItemKind, MANIFEST_SALT,
@@ -28,6 +28,7 @@ use serde_bytes::ByteBuf;
 
 use crate::{CoreError, Result, Workspace, now_ms};
 
+mod handover;
 mod members;
 
 /// How many updates one poll pushes at most; the rest go on the next poll.
@@ -112,6 +113,11 @@ pub(crate) const ACCOUNT_MOVING: &str = "account_moving";
 /// [`AccountClose`]), made while the old identity was still at hand and
 /// kept until the server confirms the account is closed.
 pub(crate) const ACCOUNT_CLOSE: &str = "account_close";
+/// The old identity's handover to the new one (an [`IdentityHandover`]),
+/// made during the change of keys of a vault that syncs. Every invite this
+/// vault seals afterwards carries it, so the people on its notes follow
+/// them to the new account (see `sync/handover.rs`).
+pub(crate) const IDENTITY_HANDOVER: &str = "identity_handover";
 
 /// Everything a session needs to log in as the old account one last time
 /// and close it: its public identity, a device key made only for that
@@ -328,6 +334,18 @@ pub struct IncomingShare {
     pub verified_sender: bool,
     /// The name the user gave this person, or empty.
     pub from_name: String,
+    /// For an invite to a note this vault already has, from its owner's
+    /// new identity after they changed their keys: the old identity's
+    /// share code. Accepting moves the note to the new identity; compare
+    /// the new fingerprint with them first.
+    pub moved_from_code: Option<String>,
+    /// The name the user gave the old identity, or empty.
+    pub moved_from_name: String,
+    /// Another invite says the same old identity moved somewhere else:
+    /// one of the two was not made by the person. Neither can be
+    /// accepted until the user, after comparing fingerprints, declines
+    /// the wrong one.
+    pub move_disputed: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -375,6 +393,11 @@ struct ShareContext {
     /// For an editor: the owner's pass for the key handed over, hex.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pass: Option<String>,
+    /// The owner's old identity handing over to the one that sealed this
+    /// invite, after the owner changed their vault's keys: lets a note
+    /// already shared under the old identity follow it to the new account.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    handover: Option<IdentityHandover>,
 }
 
 fn role_name(role: Role) -> &'static str {
@@ -854,6 +877,7 @@ impl Workspace {
         })?;
         self.seed_sync()?;
         self.restart_on_new_server()?;
+        self.reshare_after_account_move()?;
         self.queue_listed_copies()?;
         self.store.delete_meta(ACCOUNT_MOVING)?;
         Ok(())
@@ -875,31 +899,6 @@ impl Workspace {
         let mut out = zeroize::Zeroizing::new(Vec::with_capacity(CLOSE_RECORD_ROOM));
         serde_json::to_writer(&mut *out, &record)?;
         Ok(out)
-    }
-
-    /// Whether this vault shares notes in either direction, or has a share
-    /// on its way or an invite unanswered: changing its keys would also
-    /// have to hand those over.
-    pub(crate) fn shares_anything(&self) -> Result<bool> {
-        if !self.store.shared_notes()?.is_empty() || !self.pending_shares()?.is_empty() {
-            return Ok(true);
-        }
-        // An invite not answered yet is addressed to the old account, which
-        // closing deletes with its inbox.
-        if self
-            .store
-            .incoming_shares()?
-            .iter()
-            .any(|r| r.answer.is_none())
-        {
-            return Ok(true);
-        }
-        for note_id in self.store.all_note_ids()? {
-            if !self.store.members(&note_id)?.is_empty() {
-                return Ok(true);
-            }
-        }
-        Ok(false)
     }
 
     fn account_close(&self) -> Result<Option<AccountClose>> {
@@ -2747,6 +2746,7 @@ impl Workspace {
             issued_at: now_ms(),
             signed_from: self.signed_from(note_id)?,
             pass,
+            handover: self.own_handover()?,
         })?;
         let envelope = seal_share(&self.identity, recipient, note_id, key, &context)?;
         let meta = serde_json::to_vec(&ShareMeta {
@@ -3846,6 +3846,7 @@ impl Workspace {
                 issued_at: 0,
                 signed_from: None,
                 pass: None,
+                handover: None,
             }
         } else {
             serde_json::from_slice(&p.envelope.context)?
@@ -3870,6 +3871,20 @@ impl Workspace {
                 }
                 Ok((p, _, meta, ctx)) => {
                     let contact = self.store.contact(&row.sender)?;
+                    let moved =
+                        self.move_in_invite(&p.envelope.note_id, &p.envelope.sender, &ctx)?;
+                    let move_disputed = match &moved {
+                        Some(h) => self.move_disputed(h, row.id)?,
+                        None => false,
+                    };
+                    let moved_from_name = match &moved {
+                        Some(h) => self
+                            .store
+                            .contact(&account_of(&h.old).0)?
+                            .map(|c| c.name)
+                            .unwrap_or_default(),
+                        None => String::new(),
+                    };
                     out.push(IncomingShare {
                         id: row.id,
                         title: meta.title,
@@ -3880,6 +3895,9 @@ impl Workspace {
                         known_sender: contact.is_some(),
                         verified_sender: contact.as_ref().is_some_and(|c| c.verified),
                         from_name: contact.map(|c| c.name).unwrap_or_default(),
+                        moved_from_code: moved.as_ref().map(|h| share_code(&h.old)),
+                        moved_from_name,
+                        move_disputed,
                     })
                 }
                 Err(_) => {
@@ -3911,12 +3929,27 @@ impl Workspace {
             ));
         }
         let note_id = p.envelope.note_id.clone();
+        // From the owner's new identity, after they changed their keys: the
+        // old identity's handover lets the note follow them. Two invites
+        // that move the same identity to different places (one was made
+        // with a stolen key) wait for the user to turn the wrong one down.
+        let moved = self.move_in_invite(&note_id, &p.envelope.sender, &ctx)?;
+        if let Some(h) = &moved
+            && self.move_disputed(h, id)?
+        {
+            return Err(CoreError::Invalid(
+                "another invite says this person moved to a different identity: compare fingerprints with them and decline the wrong invite first"
+                    .into(),
+            ));
+        }
         // An invite to a note this vault already has counts only from that
         // note's owner. Anyone else who holds its key (a member) could
         // otherwise hand over keys of their making, or say the note takes
         // only signed edits from an earlier key, and the note's real
         // history would be left out. Our own notes take no invite.
-        if self.store.note(&note_id).is_ok() && self.store.note_owner(&note_id)? != Some(row.sender)
+        if moved.is_none()
+            && self.store.note(&note_id).is_ok()
+            && self.store.note_owner(&note_id)? != Some(row.sender)
         {
             self.store.answer_incoming_share(id, "decline")?;
             return Err(CoreError::Invalid(
@@ -3930,8 +3963,17 @@ impl Workspace {
         // again and then made them a reader. The envelope's role only
         // stands in until the server says, for a new note or one they were
         // taken off.
-        let following = matches!(self.store.shared_access(&note_id)?, Some((_, false)));
-        if self.store.note(&note_id).is_err() {
+        // A note that moved is followed anew, at the new account: the
+        // envelope's role stands in there too until the server says.
+        let following =
+            moved.is_none() && matches!(self.store.shared_access(&note_id)?, Some((_, false)));
+        if let Some(h) = &moved {
+            self.take_move(&note_id, h)?;
+            if key.version > self.newest_key_version(&note_id)? {
+                self.store_note_key(&note_id, &key)?;
+            }
+            self.unpark_wanted = true;
+        } else if self.store.note(&note_id).is_err() {
             let kind = if meta.kind == "canvas" {
                 qn_store::NoteKind::Canvas
             } else {
@@ -3961,7 +4003,8 @@ impl Workspace {
             .iter()
             .filter(|k| !held.contains(&k.version))
             .collect();
-        if !missing.is_empty() {
+        if !missing.is_empty() || moved.is_some() {
+            // A note that moved is read from the start at its new place.
             // Edits under those keys may already have gone by: an invite
             // from an older app brought only the newest key, and the log was
             // read past what did not open. The note's log is read again
@@ -3991,7 +4034,9 @@ impl Workspace {
         {
             learned |= self.keep_editor_pass(&note_id, key.version, &pass)?;
         }
-        if learned {
+        // A move reaches the account's other devices through the manifest,
+        // which names the note's new owner.
+        if learned || moved.is_some() {
             self.mirror_note(&note_id)?;
         }
         if !following {
@@ -4962,6 +5007,7 @@ mod stale_tests {
                 issued_at: now_ms(),
                 signed_from: Some(1),
                 pass: None,
+                handover: None,
             })
             .unwrap();
             let meta = serde_json::to_vec(&ShareMeta {

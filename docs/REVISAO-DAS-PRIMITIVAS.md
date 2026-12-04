@@ -289,5 +289,17 @@ em uso estão decifradas na memória.
   conta antiga só para encerrá-la, e a seguinte enche a conta nova. As chaves dos
   arquivos são só embrulhadas de novo: um arquivo não muda depois de adicionado, então
   quem tinha a chave antiga já podia lê-lo. Cofres com compartilhamentos ainda são
-  recusados. As partes 2c (aviso de passagem assinado pelas duas identidades e notas
-  compartilhadas devolvidas) e 3 (a tela da troca) vêm a seguir.
+  recusados até a parte 2c. A parte 2c-1, na v0.9.28, traz o aviso de passagem
+  (`IdentityHandover`, `crates/qn-crypto/src/handover.rs`): as identidades antiga e
+  nova assinam, cada uma com sua chave Ed25519, a mesma mensagem com rótulo próprio
+  (`aad("identity-handover", ...)` sobre as quatro chaves públicas), então a assinatura
+  não pode ser confundida com nenhuma outra do app, nenhum dos lados pode ser trocado
+  sem invalidá-la e a mesma identidade não passa para si mesma. O aviso prova que a
+  chave antiga concordou, não que o dono legítimo concordou: quem roubou a chave antiga
+  também assina um. Por isso o app de quem recebe só segue um aviso para o dono que
+  já conhece daquela nota, retém dois avisos rivais até a pessoa escolher, deixa uma
+  mudança seguida decidir as seguintes e começa o contato novo como não conferido.
+  As decisões de membros do manifesto são conferidas com a identidade antiga antes de
+  serem assinadas pela nova, para que a troca não dê valor a uma entrada forjada. A
+  parte 2c-2 (notas que outros compartilharam com o usuário) e a parte 3 (a tela da
+  troca) vêm a seguir.
