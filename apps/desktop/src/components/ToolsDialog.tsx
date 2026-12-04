@@ -16,6 +16,8 @@ import type { NoteSummary, TextTool } from "../lib/types";
 /** The longest request for a passage, as the core counts it (characters). */
 export const REQUEST_CHARS = 400;
 
+/** "Assistente": the local model's text tools for note `noteId`. The draft changes nothing
+ * until the person puts it in the note or keeps it as a new note. */
 export function ToolsDialog({
   noteId,
   canInsert,

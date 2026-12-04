@@ -204,6 +204,8 @@ const MIGRATIONS: &[&str] = &[
     );",
 ];
 
+/// Runs the migrations this database has not had yet, each with its version bump in one
+/// transaction, so a crash leaves it at a known version.
 pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     let current: usize =
         conn.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? as usize;

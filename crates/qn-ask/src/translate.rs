@@ -58,6 +58,7 @@ impl Target {
         Self::ALL.into_iter().find(|t| t.code() == code)
     }
 
+    /// The language's code, as the window and the locale files write it.
     pub fn code(self) -> &'static str {
         match self {
             Target::PtBr => "pt-BR",
@@ -291,6 +292,8 @@ enum Seg {
 }
 
 impl Seg {
+    /// How many model calls the segment takes: none for kept text, one for a group of
+    /// lines, one per piece for a long line.
     fn calls(&self) -> usize {
         match self {
             Seg::Fixed(_) | Seg::Stuck(_) => 0,
@@ -334,6 +337,7 @@ fn fence_of(line: &str) -> Option<(char, usize)> {
     (n >= 3).then_some((c, n))
 }
 
+/// How far a line is indented, counting a tab as four spaces.
 fn indent_width(line: &str) -> usize {
     let mut w = 0;
     for c in line.chars() {
@@ -377,6 +381,7 @@ enum Kind {
 }
 
 impl Kind {
+    /// The block a line opens, if any: a code fence, `$$$`, or `$$` alone.
     fn opened_by(content: &str) -> Option<Kind> {
         let t = content.trim();
         if t.starts_with("$$$") {
@@ -388,6 +393,8 @@ impl Kind {
         }
     }
 
+    /// Whether a line closes a block of this kind: the same fence character, at least
+    /// as many and nothing else, or the matching math line.
     fn closed_by(self, content: &str) -> bool {
         let t = content.trim();
         match self {
@@ -462,6 +469,8 @@ struct Blocks {
 }
 
 impl Blocks {
+    /// Reads the next line and says where it stands among code and formula blocks,
+    /// opening or closing the block it tracks.
     fn step(&mut self, line: &str) -> Step {
         let (depth, inner) = quote_split(line);
         if let Some((kind, at, column)) = self.open {
@@ -545,6 +554,8 @@ fn is_block_call(t: &str) -> bool {
         })
 }
 
+/// Whether a trimmed line is a table's rule row (`|---|:--:|`), with no words to
+/// translate.
 fn is_table_rule(t: &str) -> bool {
     t.starts_with('|') && t.contains('-') && t.chars().all(|c| "|-: ".contains(c))
 }
@@ -1015,6 +1026,7 @@ struct Dollars {
 }
 
 impl Dollars {
+    /// Finds, in one pass, every `$` where a formula on this line could close.
     fn of(s: &str) -> Self {
         let b = s.as_bytes();
         let mut tight = Vec::new();
@@ -1078,6 +1090,8 @@ struct Brackets {
 }
 
 impl Brackets {
+    /// Matches every `(` with its `)` in one pass; the `]` of links are found later, as
+    /// they are asked for.
     fn of(s: &str) -> Self {
         let mut parens = HashMap::new();
         let mut open = Vec::new();

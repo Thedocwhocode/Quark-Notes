@@ -9,6 +9,22 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.9.40] - 2026-12-04
+
+### Em linguagem simples
+
+#### Mudado
+
+- **Toda função antiga agora tem um comentário que diz o que ela faz.** Nada muda no app para quem usa: as telas, a sincronização, os arquivos gravados e o que vai pela rede são os mesmos, porque só entraram comentários. Faltava explicação em 584 funções antigas, espalhadas pelo app (os comandos que as janelas chamam, a sincronização, as chaves, a voz, a busca por sentido, o "Pergunte às notas"), pelas janelas, pelo banco local, pelas referências bibliográficas e pelo servidor de sincronização. Cada uma ganhou de uma a três linhas em palavras simples: o que devolve, quando falha e o porquê do que não é óbvio, escritas depois de ler a função. Seis comentários que tinham ficado soltos, longe da função ou do tipo que explicam, voltaram para o lugar certo. Quem for mexer no código acha a explicação logo acima de cada função, e a linha de base caiu de 584 para 0: daqui em diante nenhuma função fica sem comentário.
+
+### Mudado
+
+- `apps/desktop/src-tauri/src`: comentários em 236 funções, entre elas os 98 comandos de `lib.rs` e as de `backend.rs` (46), `ask.rs` (28), `sync.rs` (25), `voice.rs` (14), `semantic.rs` (10), `cover.rs`, `keys.rs`, `mic.rs`, `main.rs` e `msg.rs`.
+- `apps/desktop/src` e `apps/desktop/scripts`: comentários JSDoc em 121 funções (editor, `i18n/index.ts`, `lib/`, telas, janelas, quadros, prévia, `ui/` e os scripts `.mjs`). Em `lib/folderStyle.ts`, `screens/Workspace.tsx`, `components/PasswordFields.tsx` e `lib/types.ts`, seis comentários soltos foram para cima da função ou da interface que descrevem (`folderColor`, `withoutNote`, `NewPasswordField`, `ImportReport`, `DiagramOutcome`, `ToolOutcome`).
+- `crates/`: comentários `///` em `qn-ask` (48), `qn-cite` (45), `qn-store` (39), `qn-sync-server` (37), `qn-voice` (18), `qn-semantic` (12), `qn-sync-proto` (9), `qn-sync-client` (9) e `qn-engine-client` (7).
+- Só comentários: nenhuma linha de código mudou, e `cargo fmt`, `cargo clippy`, `pnpm typecheck` e `pnpm lint` passam como antes.
+- `scripts/qualidade-base.json`: funções sem comentário de 584 para 0; a duplicação em Rust cai de 1.671 para 1.668 linhas, porque os comentários separam alguns blocos parecidos.
+
 ## [v0.9.39] - 2026-12-04
 
 ### Em linguagem simples

@@ -8,6 +8,8 @@ import { errorText } from "../lib/api";
 import { NewPasswordField, PasswordField, usePasswordCheck } from "../components/PasswordFields";
 import { LanguageMenu } from "../components/LanguagePicker";
 
+/** The card every vault screen sits in: the app's name, the language menu, a title and
+ * a subtitle. */
 function Shell({ title, subtitle, children }: { title: string; subtitle: string; children: ReactNode }) {
   return (
     <div style={{ height: "100%", display: "grid", placeItems: "center", background: "var(--md-sys-color-surface)", padding: 16, overflow: "auto" }}>
@@ -32,6 +34,8 @@ function Shell({ title, subtitle, children }: { title: string; subtitle: string;
   );
 }
 
+/** The first screen: a new vault with a password typed twice, then its 24 words shown
+ * once until the person says they saved them. Can also go to linking another device. */
 export function CreateVault({ onDone, onLink }: { onDone: () => void; onLink?: () => void }) {
   const api = useApi();
   const { t } = useT();
@@ -119,6 +123,7 @@ export function CreateVault({ onDone, onLink }: { onDone: () => void; onLink?: (
   );
 }
 
+/** Opens the vault with its password, with a way to "Esqueci a senha". */
 export function Unlock({ onDone, onRecover }: { onDone: () => void; onRecover: () => void }) {
   const api = useApi();
   const { t } = useT();
@@ -221,6 +226,8 @@ export function Recover({ onDone, onCancel }: { onDone: () => void; onCancel: ()
   );
 }
 
+/** Sets this computer up as another device of an existing account, with the sync server's
+ * address, the 24 words and a password for this device. */
 export function LinkDevice({ onDone, onCancel }: { onDone: () => void; onCancel: () => void }) {
   const api = useApi();
   const { t } = useT();

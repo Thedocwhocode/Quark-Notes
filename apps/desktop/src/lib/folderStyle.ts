@@ -121,12 +121,13 @@ export const PALETTE_NAMES = Object.keys(PALETTE) as PaletteName[];
 
 const HEX = /^#[0-9a-fA-F]{6}$/;
 
-/** The color to draw a folder with in this theme, or null for the default. */
 /** A palette color's name, and not a name every object has ("constructor"). */
 export function isPaletteName(color: string): color is PaletteName {
   return Object.hasOwn(PALETTE, color);
 }
 
+/** The color to draw a folder with in this theme, or null for the default:
+ * a palette name in its light or dark shade, or a `#rrggbb` color in lower case. */
 export function folderColor(color: string | null | undefined, dark: boolean): string | null {
   if (!color) return null;
   if (isPaletteName(color)) return PALETTE[color][dark ? "dark" : "light"];
@@ -179,6 +180,7 @@ export interface FoundIcon {
   shapes: IconShape[];
 }
 
+/** Lower case with the accents taken off, for matching icon names and tags. */
 const fold = (s: string) =>
   s
     .normalize("NFD")

@@ -57,6 +57,7 @@ export interface SidebarProps {
   onInbox?: () => void;
 }
 
+/** The cloud icon that says how sync stands: off, online, connecting or offline. */
 function SyncIcon({ info }: { info: SyncInfo | null | undefined }) {
   if (!info || info.state === "off") return <Icon name="cloud" />;
   if (info.state === "online") return <Icon name="cloud_done" style={{ color: "var(--qn-math)" }} />;
@@ -64,6 +65,8 @@ function SyncIcon({ info }: { info: SyncInfo | null | undefined }) {
   return <Icon name="cloud_off" style={{ color: "var(--qn-warning, #a86a00)" }} />;
 }
 
+/** The left column: search, all notes and the trash, the folder tree with each
+ * folder's menu, and the menus for sync, the assistant's tools and the vault's security. */
 export function Sidebar({ folders, place, onPlace, onNewFolder, onRenameFolder, onDeleteFolder, onFolderStyle, onImportReferences, onExportReferences, onAddPdf, onLock, onChangePassword, onRotateKeys, onSemantic, onAsk, onVoice, sync, inboxCount = 0, onSync, onInbox }: SidebarProps) {
   const { t, locale } = useT();
   const tree = useMemo(() => buildTree(folders, locale), [folders, locale]);

@@ -114,6 +114,8 @@ impl<R: Repo> FromRequestParts<Arc<Shared<R>>> for ClientIp {
     }
 }
 
+/// Accepts a WebSocket from a known client address that is under the rate limits,
+/// and hands it to the connection loop; otherwise answers 403 or 429.
 async fn ws_handler<R: Repo>(
     State(shared): State<Arc<Shared<R>>>,
     ClientIp(ip): ClientIp,

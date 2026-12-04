@@ -29,7 +29,6 @@ export interface NoteSummary {
 
 export type ReferenceFormat = "bibtex" | "ris" | "csl-json";
 
-/** What an import of references did. */
 /** A PDF kept in the vault, attached to a note. */
 export interface AttachmentInfo {
   id: string;
@@ -67,6 +66,7 @@ export type PdfAdded =
       same_file: boolean;
     };
 
+/** What an import of references did. */
 export interface ImportReport {
   /** The format the file was read as. */
   format: ReferenceFormat;
@@ -280,7 +280,6 @@ export interface TranslateOutcome {
   kept: number;
 }
 
-/** A flowchart the model sketched from a note, already checked by the canvas reader. */
 /** A shape on the board as "Organizar" lists it: what it is and the words in it. */
 export interface BoardShape {
   kind: string;
@@ -292,6 +291,7 @@ export interface BoardOutcome {
   actions: string;
 }
 
+/** A flowchart the model sketched from a note, already checked by the canvas reader. */
 export interface DiagramOutcome {
   mermaid: string;
   /** The model read only the start of a long note. */
@@ -301,7 +301,6 @@ export interface DiagramOutcome {
 /** One of the text tools of "Assistente". */
 export type TextTool = "summary" | "tasks" | "passage";
 
-/** A draft a text tool wrote from a note, already checked by the core. Nothing is written yet. */
 /** The kinds of study the model sorts an article into. */
 export type StudyType =
   | "intervention"
@@ -413,6 +412,7 @@ export interface SummaryMade {
   study: StudyType | null;
 }
 
+/** A draft a text tool wrote from a note, already checked by the core. Nothing is written yet. */
 export interface ToolOutcome {
   text: string;
   /** The model read only the start of a long note. */

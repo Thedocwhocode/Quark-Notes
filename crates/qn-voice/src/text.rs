@@ -35,6 +35,8 @@ const CREDITS: &[&str] = &[
     "inscrevase no canal",
 ];
 
+/// Lower case without Portuguese accents, keeping only letters, digits and single
+/// spaces, to compare a segment with the known filler phrases.
 fn fold(s: &str) -> String {
     s.to_lowercase()
         .chars()
@@ -102,6 +104,7 @@ pub fn timestamped(segments: &[Segment]) -> String {
         .join("\n")
 }
 
+/// A time in milliseconds as `mm:ss`, or `hh:mm:ss` when `long`.
 fn stamp(ms: u64, long: bool) -> String {
     let s = ms / 1000;
     if long {

@@ -33,6 +33,8 @@ export function pdfOutcome(r: PdfAdded, t: (key: string, vars?: Vars) => string)
   return main;
 }
 
+/** "Adicionar PDF": picks an article's PDF for `folder`; Rust puts it on the note the
+ * vault has for the article or on a new one, and the dialog says what happened. */
 export function PdfDialog({
   folder,
   onClose,

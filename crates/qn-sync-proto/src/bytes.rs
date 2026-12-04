@@ -7,14 +7,17 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 pub struct Fixed<const N: usize>(pub [u8; N]);
 
 impl<const N: usize> Fixed<N> {
+    /// The bytes as an array.
     pub fn as_bytes(&self) -> &[u8; N] {
         &self.0
     }
 
+    /// The bytes as lower-case hex.
     pub fn to_hex(&self) -> String {
         self.0.iter().map(|b| format!("{b:02x}")).collect()
     }
 
+    /// The bytes from exactly `2 * N` hex digits; `None` for anything else.
     pub fn from_hex(s: &str) -> Option<Self> {
         if s.len() != N * 2 || !s.is_ascii() {
             return None;

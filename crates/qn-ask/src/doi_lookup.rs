@@ -38,6 +38,7 @@ pub enum Service {
 }
 
 impl Service {
+    /// The service a code names (`crossref` or `openalex`), if any.
     pub fn parse(s: &str) -> Option<Service> {
         match s {
             "crossref" => Some(Service::Crossref),
@@ -46,6 +47,7 @@ impl Service {
         }
     }
 
+    /// The service's code, as `parse` reads it.
     pub fn code(self) -> &'static str {
         match self {
             Service::Crossref => "crossref",
@@ -93,6 +95,7 @@ impl Default for Lookup {
 }
 
 impl Lookup {
+    /// A lookup on the real Crossref and OpenAlex, over HTTPS only.
     pub fn new() -> Self {
         Self::at(CROSSREF, OPENALEX, true)
     }

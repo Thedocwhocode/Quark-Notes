@@ -59,6 +59,8 @@ const ATTRIBUTES = new Map(
 const PAINT = new Set(["none", "currentColor"]);
 const NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 
+/** The folder an installed package lives in, also for a package whose exports hide
+ * its package.json. */
 function pkgDir(name) {
   try {
     return path.dirname(require.resolve(`${name}/package.json`));
@@ -131,6 +133,8 @@ export function shapes(svg, viewBox) {
   return list.length ? list : null;
 }
 
+/** The words an icon is found by: the given parts in lower case, split on dashes and
+ * other separators, each once, without the "*new*" marker. */
 const words = (...parts) =>
   [...new Set(parts.flat().filter(Boolean).join(" ").toLowerCase().replace(/[-_/&,]+/g, " ").split(/\s+/))]
     .filter((w) => w && w !== "*new*")

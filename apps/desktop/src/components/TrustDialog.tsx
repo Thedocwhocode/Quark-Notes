@@ -55,6 +55,8 @@ function ContactName({
   );
 }
 
+/** The people this vault deals with, to name and mark as verified, and this account's
+ * devices, where a lost one can be revoked. */
 export function TrustDialog({
   open,
   online,

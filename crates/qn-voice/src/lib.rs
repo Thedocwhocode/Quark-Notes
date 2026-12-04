@@ -63,6 +63,7 @@ pub struct Options {
 pub trait Transcriber: Send + Sync {
     /// Names the model, for the status line.
     fn model_id(&self) -> &str;
+    /// Turns 16 kHz mono samples into timed segments of text.
     fn transcribe(&self, pcm: &[f32], opts: &Options) -> Result<Vec<Segment>>;
 }
 

@@ -34,6 +34,8 @@ const ICON_LIMIT = 120;
 
 type SetFilter = "all" | IconSet;
 
+/** "Ícone e cor…": picks a folder's icon from the app's icon sets, by name or theme,
+ * and its color. Open while `folder` is set. */
 export function FolderStyleDialog({
   folder,
   onClose,

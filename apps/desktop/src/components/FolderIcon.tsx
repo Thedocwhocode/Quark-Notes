@@ -5,6 +5,7 @@ import { createElement, useEffect, useState, type ReactNode } from "react";
 import { Icon, useDark } from "../ui";
 import { findIcon, folderColor, loadSet, onSetLoaded, parseIcon, type IconCatalog, type IconSet, type IconShape } from "../lib/folderStyle";
 
+/** Icon shapes, given as plain `[tag, attributes, children]` data, as React SVG elements. */
 function draw(shapes: IconShape[]): ReactNode[] {
   return shapes.map(([tag, attrs, children], i) => createElement(tag, { key: i, ...attrs }, children ? draw(children) : undefined));
 }

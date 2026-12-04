@@ -9,10 +9,13 @@ import { errorText } from "../lib/api";
 import { getLocale, useT, showMessage } from "../i18n";
 import type { SemanticStatus } from "../lib/types";
 
+/** A byte count as whole megabytes (of 1,000,000 bytes), written for `locale`. */
 export function megabytes(bytes: number, locale: string = getLocale()): string {
   return `${Math.round(bytes / 1_000_000).toLocaleString(locale)} MB`;
 }
 
+/** "Busca por sentido": downloads, switches on or off and removes the local search model,
+ * and shows how far indexing has got. */
 export function SemanticDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const api = useApi();
   const { t, locale } = useT();

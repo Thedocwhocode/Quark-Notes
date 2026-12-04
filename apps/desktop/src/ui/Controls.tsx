@@ -15,6 +15,7 @@ export interface SwitchProps {
   disabled?: boolean;
 }
 
+/** A Material switch controlled by `checked`: a change the parent refuses is put back. */
 export function Switch({ checked, onChange, label, disabled, ...rest }: SwitchProps) {
   // The inner input cannot see a label outside its shadow root: name it too.
   const name = rest["aria-label"] ?? (typeof label === "string" ? label : undefined);
@@ -52,6 +53,7 @@ export interface CheckboxProps {
   disabled?: boolean;
 }
 
+/** A Material checkbox, with its label beside it when one is given. */
 export function Checkbox({ checked, onChange, label, disabled, ...rest }: CheckboxProps) {
   const name = rest["aria-label"] ?? (typeof label === "string" ? label : undefined);
   const box = (
@@ -85,6 +87,7 @@ export interface SliderProps {
   style?: CSSProperties;
 }
 
+/** A Material slider that reports each value as it moves. */
 export function Slider({ value, onChange, labeled, ...rest }: SliderProps) {
   return (
     <md-slider
@@ -114,6 +117,7 @@ export interface ProgressProps {
   className?: string;
 }
 
+/** A linear or circular progress bar; without `value` it spins with no known end. */
 export function Progress({ value, kind = "linear", size, style, tone, className, ...rest }: ProgressProps) {
   const classes = [tone ? `qn-tone-${tone}` : "", className ?? ""].join(" ").trim() || undefined;
   const indeterminate = value === undefined;

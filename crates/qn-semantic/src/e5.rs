@@ -27,6 +27,7 @@ pub struct E5Embedder {
     dim: usize,
 }
 
+/// Any error from the model or tokenizer as a [`SemanticError::Model`].
 fn model_err(e: impl std::fmt::Display) -> SemanticError {
     SemanticError::Model(e.to_string())
 }
@@ -70,6 +71,8 @@ impl E5Embedder {
         })
     }
 
+    /// The texts as vectors, in batches: the model's output averaged over the real
+    /// tokens (padding left out) and normalized to length 1.
     fn encode(&self, texts: Vec<String>) -> Result<Vec<Vec<f32>>> {
         let mut out = Vec::with_capacity(texts.len());
         for batch in texts.chunks(BATCH) {

@@ -66,6 +66,8 @@ interface CoverCache {
   map: Map<string, { at: number; cover: CoverRendered | null }>;
 }
 
+/** The open vault: the sidebar, the note list and the open note's editor, with the
+ * dialogs and sync events that change them. `onLocked` runs once the vault locks. */
 export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
   const api = useApi();
   const { t } = i18n.useT();
@@ -877,7 +879,6 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
   );
 }
 
-/** The lists of notes left by imports, without the note `id`. */
 /**
  * The list with an edited note's new summary in place, moved to the top of
  * its pinned or unpinned group. A note the list does not show (one opened
@@ -892,6 +893,8 @@ export function withSummary(list: NoteSummary[], n: NoteSummary): NoteSummary[] 
   return n.pinned ? [n, ...pinned, ...others] : [...pinned, n, ...others];
 }
 
+/** The lists of notes left by imports, without the note `id`; the same object when
+ * no list had it, and a folder left with none drops out. */
 function withoutNote(lists: Record<string, LeftNote[]>, id: string): Record<string, LeftNote[]> {
   let changed = false;
   const out: Record<string, LeftNote[]> = {};

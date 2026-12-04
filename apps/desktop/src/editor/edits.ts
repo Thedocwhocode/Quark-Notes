@@ -4,6 +4,8 @@
 import type { ChangeSet } from "@codemirror/state";
 import type { TextEdit } from "../lib/types";
 
+/** A CodeMirror change set as the edits Rust applies, in order, each with positions
+ * in the text as it stands after the edits before it. */
 export function changesToEdits(changes: ChangeSet): TextEdit[] {
   const edits: TextEdit[] = [];
   let delta = 0;
@@ -100,9 +102,11 @@ export function minimalChange(before: string, after: string): TextEdit | null {
   return { from: start, to: endB, insert: after.slice(start, endA) };
 }
 
+/** Whether a UTF-16 code unit is the first half of a surrogate pair. */
 function isHigh(c: number) {
   return c >= 0xd800 && c <= 0xdbff;
 }
+/** Whether a UTF-16 code unit is the second half of a surrogate pair. */
 function isLow(c: number) {
   return c >= 0xdc00 && c <= 0xdfff;
 }

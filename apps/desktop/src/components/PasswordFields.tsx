@@ -101,7 +101,6 @@ export function usePasswordCheck(pw: string): PasswordCheck | null {
   return state && state.pw === pw ? state.check : null;
 }
 
-/** A new password: the box, the meter and the reason it is refused. */
 /** Why Rust refused the password: what makes it guessable first, then the rule. */
 function checkReason(check: PasswordCheck | null, locale: Locale): string | undefined {
   if (!check?.problem) return undefined;
@@ -109,6 +108,7 @@ function checkReason(check: PasswordCheck | null, locale: Locale): string | unde
   return check.hint ? `${messageText(check.hint, locale)} ${rule}` : rule;
 }
 
+/** A new password: the box, the meter and the reason it is refused. */
 export function NewPasswordField({
   value,
   onChange,

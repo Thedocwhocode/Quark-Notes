@@ -81,6 +81,7 @@ export interface DocEditorProps {
   attach?: ReactNode;
 }
 
+/** The extensions that make the editor read-only (or editable again), swapped in a compartment. */
 const lockable = (ro: boolean) => [
   EditorState.readOnly.of(ro),
   EditorView.editable.of(!ro),
@@ -92,6 +93,9 @@ const editorPhrases = (t: I18n["t"]) => [
   placeholder(t("editor:placeholder")),
 ];
 
+/** A note's editor: CodeMirror with the function bar, the engine's preview beside it and
+ * the note's buttons. Each keystroke goes to Rust as an edit; another device's change
+ * comes in when `remoteVersion` goes up. */
 export function DocEditor({
   noteId,
   catalog,

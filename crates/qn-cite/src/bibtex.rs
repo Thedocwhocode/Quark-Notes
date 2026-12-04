@@ -100,10 +100,12 @@ const MAX_VALUE: usize = 1 << 20;
 const MAX_EXPANDED: usize = 64 << 20;
 
 impl Parser<'_> {
+    /// The byte at the cursor, or `None` at the end of the text.
     fn peek(&self) -> Option<u8> {
         self.s.get(self.i).copied()
     }
 
+    /// The line the cursor is on, counting from 1, for error messages.
     fn line(&self) -> usize {
         self.s[..self.i.min(self.s.len())]
             .iter()
@@ -112,6 +114,7 @@ impl Parser<'_> {
             + 1
     }
 
+    /// A BibTeX error at the cursor's line, with `why` as the reason.
     fn err(&self, why: &str) -> CiteError {
         CiteError::Bibtex {
             line: self.line(),
@@ -119,12 +122,14 @@ impl Parser<'_> {
         }
     }
 
+    /// Moves the cursor past any white space.
     fn ws(&mut self) {
         while self.peek().is_some_and(|c| c.is_ascii_whitespace()) {
             self.i += 1;
         }
     }
 
+    /// Skips white space and then the byte `c`; an error naming `c` when another byte is there.
     fn expect(&mut self, c: u8) -> Result<()> {
         self.ws();
         if self.peek() == Some(c) {
@@ -135,6 +140,8 @@ impl Parser<'_> {
         }
     }
 
+    /// Reads an entry type, key or field name: letters, digits and `_ - : . + /`.
+    /// Empty when the cursor is on none of them.
     fn ident(&mut self) -> &str {
         let start = self.i;
         while self.peek().is_some_and(|c| {
@@ -145,6 +152,7 @@ impl Parser<'_> {
         &self.text[start..self.i]
     }
 
+    /// Reads up to (not including) the first of `stops`, or to the end of the text.
     fn until(&mut self, stops: &[u8]) -> &str {
         let start = self.i;
         while self.peek().is_some_and(|c| !stops.contains(&c)) {
@@ -203,6 +211,8 @@ impl Parser<'_> {
         Err(self.err("braces not closed"))
     }
 
+    /// Reads a `"..."` value after its opening quote, up to the quote outside braces;
+    /// a backslash escapes the next byte. An error when the quote is never closed.
     fn quoted(&mut self) -> Result<String> {
         let start = self.i;
         let mut depth = 0usize;
@@ -260,6 +270,7 @@ impl Parser<'_> {
     }
 }
 
+/// The month macros BibTeX defines (`jan` to `dec`), each as its number.
 fn month_macros() -> HashMap<String, String> {
     crate::MONTHS
         .iter()
@@ -268,6 +279,7 @@ fn month_macros() -> HashMap<String, String> {
         .collect()
 }
 
+/// The kind of reference a BibTeX entry type stands for; an unknown type is a document.
 fn kind_of(entry: &str) -> Kind {
     match entry {
         "article" => Kind::Article,
@@ -283,6 +295,8 @@ fn kind_of(entry: &str) -> Kind {
     }
 }
 
+/// The BibTeX entry type a kind of reference is written as; a kind with no type of
+/// its own is `misc`, and a thesis is `phdthesis` until `thesis_entry` settles it.
 fn entry_of(kind: &Kind) -> &'static str {
     match kind.base() {
         Kind::Article => "article",
@@ -378,6 +392,9 @@ fn outer_group(s: &str) -> bool {
     false
 }
 
+/// One BibTeX entry as a Reference: fields decoded from LaTeX, the first of the
+/// alternative names that is there (`journal` or `journaltitle`, ...), and a date
+/// built from `date`, `year`, `month` and `day`.
 fn entry_to_reference(entry: &str, key: String, fields: &[(String, String)]) -> Reference {
     let get = |names: &[&str]| -> String {
         names
@@ -469,6 +486,8 @@ const EXTRA: &[(&str, &str)] = &[
     ("primaryclass", "primaryclass"),
 ];
 
+/// The fields kept in `extra` under their CSL name: those in `EXTRA`, `urldate` as
+/// `accessed`, and `type` as the genre (a master's thesis with no type gets one).
 fn extra_of(
     entry: &str,
     fields: &[(String, String)],
@@ -537,6 +556,7 @@ fn thesis_entry(r: &Reference) -> &'static str {
 /// The genre a @mastersthesis entry gets, so it is written back as one.
 const MASTERS: &str = "Master's thesis";
 
+/// Whether a thesis genre names a master's degree (in English, Portuguese or Spanish).
 fn is_masters(genre: &str) -> bool {
     let g = genre.to_lowercase();
     g.contains("master") || g.contains("mestrado") || g.contains("maestr")
@@ -598,6 +618,8 @@ fn paragraphs(raw: &str) -> String {
     out.join("\n\n")
 }
 
+/// A page range decoded from LaTeX, with every kind of dash as a plain "-" and no
+/// spaces around it.
 fn decode_pages(raw: &str) -> String {
     let s = decode_with(raw, false, 0);
     let s = s.replace("--", "-").replace(['–', '—'], "-");
@@ -618,6 +640,8 @@ pub(crate) fn decode(raw: &str) -> String {
 /// hostile file from overflowing the stack.
 const MAX_DEPTH: usize = 16;
 
+/// [`decode`]'s work: `dashes` turns `--` and `---` into en and em dashes. Past
+/// `MAX_DEPTH` nested accents the rest only loses its braces and backslashes.
 fn decode_with(raw: &str, dashes: bool, depth: usize) -> String {
     if depth > MAX_DEPTH {
         return raw
@@ -696,6 +720,7 @@ fn decode_with(raw: &str, dashes: bool, depth: usize) -> String {
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// The combining mark a LaTeX accent command (`\'`, `\"`, `\c`, ...) puts on a letter.
 fn accent(c: char) -> Option<char> {
     Some(match c {
         '\'' => '\u{301}',
@@ -759,6 +784,8 @@ fn accent_arg(rest: &[char], letter_command: bool, depth: usize) -> (String, usi
     }
 }
 
+/// The text a LaTeX symbol command stands for (`\ss` is ß, `\o` is ø, ...); `None`
+/// for any other command.
 fn symbol(name: &str) -> Option<&'static str> {
     Some(match name {
         "ss" => "ß",

@@ -166,6 +166,8 @@ pub fn classify(
     Ok(study_of(&reply).ok().flatten())
 }
 
+/// The study kind the reply names under `study_type`; `None` when it names none,
+/// and the reason when the value is not one of the kinds listed.
 fn study_of(reply: &str) -> std::result::Result<Option<Study>, String> {
     let map = object(reply)?;
     match map.get("study_type") {
@@ -281,6 +283,8 @@ fn fence(text: &str) -> String {
     out
 }
 
+/// Asks the model and gives its reply, stopped at `bytes`. A reply cut for length is
+/// given as it is, for the check that follows to turn down when it is not a whole object.
 fn ask(
     llm: &dyn Llm,
     system: &str,
@@ -355,6 +359,8 @@ struct Printed {
 }
 
 impl Printed {
+    /// The pages ready to compare, each also folded; they count as Portuguese when at
+    /// least two common Portuguese words show up in them.
     fn of(pages: &[(u32, String)]) -> Self {
         let mut marks = HashSet::new();
         let pages = pages
@@ -613,6 +619,8 @@ fn string(
     }
 }
 
+/// The page a field's `page` names, as a number or a string of digits; `None` when
+/// it names none or can't be read, and the reason when it has another type.
 fn page_of(field: &Map<String, Value>, key: &str) -> std::result::Result<Option<u32>, String> {
     match field.get("page") {
         None | Some(Value::Null) => Ok(None),
@@ -622,6 +630,7 @@ fn page_of(field: &Map<String, Value>, key: &str) -> std::result::Result<Option<
     }
 }
 
+/// The text on one line, cut to `max` characters, for an error message.
 fn clip(s: &str, max: usize) -> String {
     let one = s.split_whitespace().collect::<Vec<_>>().join(" ");
     one.chars().take(max).collect()

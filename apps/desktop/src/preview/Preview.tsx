@@ -9,6 +9,8 @@ import { DOC_CSS } from "./docStyles";
 import type { Rendered } from "../lib/types";
 import { byteToUtf16 } from "../lib/offsets";
 
+/** The engine's HTML with scripts, styles, frames, forms and `srcset` taken out; keeps
+ * the `data-*` attributes the preview reads. */
 export function sanitize(html: string): string {
   return DOMPurify.sanitize(html, {
     USE_PROFILES: { html: true },
@@ -46,6 +48,8 @@ export interface PreviewProps {
   cursor?: number;
 }
 
+/** The engine's rendering of the note, in a shadow root: math typeset, a click on a block
+ * jumps to its place in the text, and the block under the editor's cursor kept in view. */
 export function Preview({ rendered, source, onJump, cursor }: PreviewProps) {
   const host = useRef<HTMLDivElement>(null);
   const shadow = useRef<ShadowRoot | null>(null);

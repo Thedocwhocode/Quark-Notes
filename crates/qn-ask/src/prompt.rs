@@ -109,6 +109,7 @@ pub fn user_message_with(question: &str, passages: &[Passage], ctx: &Context) ->
     out
 }
 
+/// The text on one line, with runs of white space as single spaces.
 fn one_line(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
@@ -140,6 +141,7 @@ fn strip_marks(s: &str) -> String {
     one_line(&out.replace(" .", ".").replace(" ,", ","))
 }
 
+/// The text cut to `max` characters, with "…" when something was cut.
 fn cut(s: &str, max: usize) -> String {
     if s.chars().count() <= max {
         return s.to_owned();

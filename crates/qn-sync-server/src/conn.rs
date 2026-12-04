@@ -89,6 +89,9 @@ struct Conn<R: Repo> {
     strikes: u32,
 }
 
+/// One client's connection: sends the login challenge, then reads and handles binary
+/// frames until the client goes, stays idle too long or makes `MAX_STRIKES` mistakes.
+/// Its forwarders stop with it.
 pub(crate) async fn run<R: Repo>(socket: WebSocket, shared: Arc<Shared<R>>, ip: IpAddr) {
     let (mut sink, mut stream) = socket.split();
     let (tx, mut rx) = mpsc::channel::<Out>(1024);
@@ -170,10 +173,12 @@ pub(crate) async fn run<R: Repo>(socket: WebSocket, shared: Arc<Shared<R>>, ip: 
 }
 
 impl<R: Repo> Conn<R> {
+    /// Queues a message to the client; `Fatal` once the connection is gone.
     async fn send(&self, m: ServerMsg) -> Result<(), Fatal> {
         self.tx.send(Out::Msg(m)).await.map_err(|_| Fatal)
     }
 
+    /// Sends the client an error and counts a strike against the connection.
     async fn error(&mut self, code: ErrorCode, message: &str, doc: Option<DocId>) {
         self.strikes += 1;
         let _ = self
@@ -185,6 +190,8 @@ impl<R: Repo> Conn<R> {
             .await;
     }
 
+    /// Answers one message: ping and header fetches need no login, `Auth` logs in, and
+    /// everything else waits for it.
     async fn handle(&mut self, msg: ClientMsg) -> Result<(), Fatal> {
         match msg {
             ClientMsg::Ping => self.send(ServerMsg::Pong).await,
@@ -215,6 +222,9 @@ impl<R: Repo> Conn<R> {
         }
     }
 
+    /// Logs in: checks the device certificate and the signed challenge, limits new
+    /// accounts per address, registers the device (refused if revoked), then sends what
+    /// waits in the inbox and forwards new envelopes until the device is revoked.
     async fn auth(&mut self, a: Auth) -> Result<(), Fatal> {
         let Phase::Fresh { nonce } = self.phase else {
             self.error(ErrorCode::BadRequest, "already logged in", None)
@@ -368,6 +378,7 @@ impl<R: Repo> Conn<R> {
         Ok(())
     }
 
+    /// Handles a message from a logged-in device of `account`.
     async fn authed(
         &mut self,
         account: AccountId,
@@ -1024,6 +1035,8 @@ impl<R: Repo> Conn<R> {
         Ok(self.access_for(doc, account, need).await?.is_some())
     }
 
+    /// The account's access to the document when it meets `need`; otherwise sends the
+    /// error and gives `None`.
     async fn access_for(
         &mut self,
         doc: DocId,
@@ -1063,6 +1076,9 @@ impl<R: Repo> Conn<R> {
         })
     }
 
+    /// Starts sending the client a document's updates after `since`, then each new one
+    /// live. With a salt the document is the account's own: its id must come from the salt, and
+    /// it is created if new.
     async fn subscribe(
         &mut self,
         account: AccountId,
@@ -1212,6 +1228,8 @@ enum SealCheck {
     Unannounced,
 }
 
+/// Checks the key version an edit or base was sealed with against the document's
+/// newest key epoch (0 means none, so anything passes).
 fn seal_check(data: &[u8], newest: u32) -> SealCheck {
     if newest == 0 {
         // Notes never re-keyed, and documents that carry no key version

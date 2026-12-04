@@ -9,6 +9,8 @@ import { useT } from "../i18n";
 import { errorText } from "../lib/api";
 import { NewPasswordField, PasswordField, usePasswordCheck } from "./PasswordFields";
 
+/** Changes the vault's password after asking for the current one; the 24 words still
+ * open the vault afterwards. */
 export function ChangePasswordDialog({ open, onClose, onChanged }: { open: boolean; onClose: () => void; onChanged: () => void }) {
   const api = useApi();
   const { t } = useT();

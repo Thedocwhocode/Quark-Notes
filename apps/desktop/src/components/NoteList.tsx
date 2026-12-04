@@ -8,6 +8,7 @@ import { getLocale, useT, type Locale } from "../i18n";
  * every note on every render, and building a formatter costs far more than
  * using one. */
 const formatters = new Map<Locale, { time: Intl.DateTimeFormat; date: Intl.DateTimeFormat }>();
+/** The cached time and date formatters for `locale`, built on first use. */
 function formattersFor(locale: Locale) {
   let f = formatters.get(locale);
   if (!f) {
@@ -73,6 +74,9 @@ export interface NoteListProps {
   onLibrary?: () => void;
 }
 
+/** The list of notes beside the editor: titles, excerpts or search snippets, covers and
+ * dates, each note's menu (pin, move, share, trash or restore) and the buttons for a new
+ * note or canvas. */
 export function NoteList(props: NoteListProps) {
   const { title, notes, snippets, byMeaning, pdfPages, covers, selectedId, folders, inTrash, canCreate, onSelect, onCreate, library, onLibrary } = props;
   const { t, locale } = useT();

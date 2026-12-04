@@ -67,6 +67,8 @@ pub(crate) struct Hub {
 }
 
 impl Hub {
+    /// The live state of one document (its turn lock, its update channel and its key
+    /// version), made the first time it is asked for.
     pub fn doc(&self, doc: DocId) -> Arc<DocHub> {
         let mut docs = self
             .docs
@@ -101,6 +103,7 @@ impl Hub {
         on_channel(&self.accounts, account, 16, broadcast::Sender::subscribe)
     }
 
+    /// The channel that hands new envelopes to the account's live connections.
     pub fn inbox(&self, account: AccountId) -> broadcast::Sender<StoredEnvelope> {
         on_channel(
             &self.inboxes,
@@ -110,6 +113,7 @@ impl Hub {
         )
     }
 
+    /// The channel that tells the account's live connections which device was revoked.
     pub fn account(&self, account: AccountId) -> broadcast::Sender<DeviceId> {
         on_channel(&self.accounts, account, 16, broadcast::Sender::clone)
     }

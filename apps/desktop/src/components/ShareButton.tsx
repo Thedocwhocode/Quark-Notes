@@ -3,6 +3,7 @@
 import { IconButton, Tooltip } from "../ui";
 import { useT } from "../i18n";
 
+/** The share button on a note's toolbar. */
 export function ShareButton({ onClick }: { onClick: () => void }) {
   const { t } = useT();
   return (
@@ -22,6 +23,7 @@ export function TranslateButton({ onClick, disabled }: { onClick: () => void; di
   );
 }
 
+/** "Assistente", beside the share button: opens the text tools. */
 export function AssistantButton({ onClick, disabled }: { onClick: () => void; disabled?: boolean }) {
   const { t } = useT();
   return (

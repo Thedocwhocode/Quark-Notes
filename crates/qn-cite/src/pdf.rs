@@ -198,6 +198,8 @@ const MAX_FORMS: usize = 4096;
 /// For each kind of resource, the names a content stream uses.
 type Used = BTreeMap<&'static [u8], BTreeSet<Vec<u8>>>;
 
+/// Records the name `operand` holds as one of the resources of `kind` a content stream
+/// uses; any other operand is ignored.
 fn note(used: &mut Used, kind: &'static [u8], operand: Option<&Object>) {
     if let Some(Object::Name(name)) = operand {
         used.entry(kind).or_default().insert(name.clone());
@@ -1029,6 +1031,8 @@ pub fn first_pages_pdf(bytes: &[u8], pages: u32) -> Option<Vec<u8>> {
         .flatten()
 }
 
+/// [`first_pages_pdf`] within a budget of `total` bytes for the object streams;
+/// `None` for a file it should not copy.
 fn cut_pages(bytes: &[u8], pages: u32, total: usize) -> Option<Vec<u8>> {
     if pages == 0 || names_encrypt(bytes) {
         return None;
@@ -1071,6 +1075,8 @@ fn cut_pages(bytes: &[u8], pages: u32, total: usize) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// [`first_pages_texts`] within a budget of `total` bytes for the object streams;
+/// empty for a file that will not open.
 fn pages_text(bytes: &[u8], pages: u32, max_chars: usize, total: usize) -> Vec<(u32, String)> {
     let Some(options) = load_options(bytes, total) else {
         return Vec::new();
@@ -1314,10 +1320,12 @@ fn exact_length(bytes: &[u8], dict: &Dictionary, data: usize) -> Option<usize> {
 /// parentheses inside a string.
 const NESTING: usize = 100;
 
+/// Whether a byte is white space to PDF.
 fn is_white(c: u8) -> bool {
     b" \t\n\r\0\x0C".contains(&c)
 }
 
+/// Whether a byte is a regular character to PDF: neither white space nor a delimiter.
 fn is_regular(c: u8) -> bool {
     !is_white(c) && !b"()<>[]{}/%".contains(&c)
 }
@@ -1348,6 +1356,7 @@ struct Scan<'a> {
 const RUNS: usize = 4;
 
 impl<'a> Scan<'a> {
+    /// A scan of `bytes` that has looked at nothing yet.
     fn new(bytes: &'a [u8]) -> Self {
         Scan {
             bytes,
@@ -1507,6 +1516,8 @@ impl<'a> Scan<'a> {
         Some((object, self.space(j)))
     }
 
+    /// The object `word` stands for when the bytes at `i` start with it, and the index
+    /// after it.
     fn keyword(&mut self, i: usize, word: &[u8], object: Object) -> Option<(Object, usize)> {
         self.steps += word.len();
         self.bytes[i..]
@@ -1514,6 +1525,8 @@ impl<'a> Scan<'a> {
             .then_some((object, i + word.len()))
     }
 
+    /// An indirect reference ("12 0 R") at `i`, and the index after it; `None` when
+    /// the bytes there are not one.
     fn reference_object(&mut self, i: usize) -> Option<(Object, usize)> {
         let (number, j) = self.unsigned(i)?;
         let j = self.space(j);
@@ -1745,6 +1758,9 @@ fn count_streams(bytes: &[u8]) -> usize {
         .count()
 }
 
+/// [`read_bounded`]'s work: the DOI, title, authors and the rest from the XMP
+/// metadata, then the document info, then a DOI printed on the first pages. An
+/// encrypted file that cannot be read safely is marked encrypted with nothing else.
 fn read_inner(bytes: &[u8], total: usize) -> PdfDetails {
     let Some(options) = load_options(bytes, total) else {
         return PdfDetails {
@@ -2761,6 +2777,7 @@ mod tests {
         type3_pdf_with(first, vec![97.into(), "a".into(), "b".into(), "c".into()])
     }
 
+    /// [`type3_pdf`] with the font's own `Differences` encoding array.
     fn type3_pdf_with(first: &str, differences: Vec<Object>) -> Vec<u8> {
         let mut doc = Document::with_version("1.5");
         let pages_id = doc.new_object_id();

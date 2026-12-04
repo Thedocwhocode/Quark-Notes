@@ -44,6 +44,7 @@ export interface SyncDialogProps {
   onRelink?: () => void;
 }
 
+/** Turns sync on or off with a server address and shows this vault's share code. */
 export function SyncDialog({
   open,
   info,

@@ -30,10 +30,13 @@ pub struct CoverRendered {
 }
 
 impl Backend {
+    /// The app's cover templates, then the account's, by name.
     pub fn cover_templates(&self) -> CmdResult<Vec<CoverTemplate>> {
         self.with(qn_core::Workspace::cover_templates)
     }
 
+    /// Keeps a cover template: a new one when `id` is none, otherwise the account's
+    /// template `id`, rewritten. The app's own cannot be changed.
     pub fn cover_save(
         &self,
         id: Option<&str>,
@@ -44,14 +47,17 @@ impl Backend {
         self.change(|ws| ws.save_cover_template(id, name, kind, source))
     }
 
+    /// Deletes the account's template `id`; notes that used it take the default cover again.
     pub fn cover_delete(&self, id: &str) -> CmdResult<()> {
         self.change(|ws| ws.delete_cover_template(id))
     }
 
+    /// Note `id`'s cover: what was chosen and the template in effect.
     pub fn note_cover(&self, id: &str) -> CmdResult<NoteCover> {
         self.with(|ws| ws.note_cover(id))
     }
 
+    /// Sets note `id`'s cover and tells sync to push.
     pub fn note_cover_set(&self, id: &str, choice: &CoverChoice) -> CmdResult<NoteCover> {
         self.change(|ws| ws.set_note_cover(id, choice))
     }
@@ -96,6 +102,8 @@ impl Backend {
             .transpose()
     }
 
+    /// Renders one cover request with the engine, with its diagnostics moved to the UTF-16
+    /// positions the editor uses.
     fn draw_cover(&self, note_id: String, r: CoverRequest) -> CmdResult<CoverRendered> {
         let req = RenderRequest {
             source: r.source,

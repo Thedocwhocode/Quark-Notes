@@ -52,6 +52,7 @@ pub struct NoteRef {
 }
 
 impl Msg {
+    /// A message with its code and nothing else; add values with [`Msg::with`] and [`Msg::number`].
     pub fn new(code: &'static str) -> Self {
         Self {
             code,

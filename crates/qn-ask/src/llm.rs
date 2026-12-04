@@ -122,6 +122,7 @@ pub struct ScriptedLlm {
 }
 
 impl ScriptedLlm {
+    /// A scripted model that always answers `reply`.
     pub fn new(reply: &str) -> Self {
         Self {
             reply: reply.into(),
@@ -189,6 +190,7 @@ pub struct ScriptedReplies {
 }
 
 impl ScriptedReplies {
+    /// A scripted model that gives these replies in order, one per question.
     pub fn new(replies: &[&str]) -> Self {
         Self {
             left: std::sync::Mutex::new(
@@ -509,6 +511,7 @@ mod rig {
             }
         }
 
+        /// The whole response body, refused past `MAX_BODY` bytes.
         async fn read_whole(body: Incoming) -> Result<Bytes> {
             Limited::new(body, MAX_BODY)
                 .collect()

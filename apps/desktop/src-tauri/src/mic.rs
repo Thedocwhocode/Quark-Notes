@@ -62,6 +62,8 @@ impl Microphone for DefaultMicrophone {
     }
 }
 
+/// Opens the default input device in its own sample format and starts the stream.
+/// Returns the stream, which must stay on this thread, and its sample rate.
 fn start(belt: Sender<Vec<f32>>) -> Result<(cpal::Stream, u32), Msg> {
     let device = cpal::default_host()
         .default_input_device()
@@ -82,6 +84,8 @@ fn start(belt: Sender<Vec<f32>>) -> Result<(cpal::Stream, u32), Msg> {
     Ok((stream, rate))
 }
 
+/// An input stream that mixes each frame down to one channel of `f32` samples and sends
+/// it down `belt`.
 fn build<T>(
     device: &cpal::Device,
     config: &StreamConfig,

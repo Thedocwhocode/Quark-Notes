@@ -42,6 +42,8 @@ export function madeText(m: SummaryMade, t: (key: string, vars?: Vars) => string
   return parts.join(" ");
 }
 
+/** The structured summary of a reference note, under its record: "Resumir pelo PDF",
+ * each field with where in the pages it came from, and the person's corrections. */
 export function SummaryPanel({
   noteId,
   version,

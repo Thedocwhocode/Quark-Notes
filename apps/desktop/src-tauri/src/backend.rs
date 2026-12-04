@@ -55,6 +55,7 @@ pub struct CanvasElement {
 pub struct Secret(String);
 
 impl Secret {
+    /// The secret as text, for the one core call that needs it. Never log or keep it.
     pub fn expose(&self) -> &str {
         &self.0
     }
@@ -67,6 +68,7 @@ impl Secret {
 pub struct Words(Vec<String>);
 
 impl Words {
+    /// Copies the recovery phrase's words into owned strings for the trip to the window.
     pub(crate) fn of(words: Vec<&str>) -> Self {
         Self(words.into_iter().map(str::to_owned).collect())
     }
@@ -111,6 +113,8 @@ pub fn user_error(e: CoreError) -> Msg {
     }
 }
 
+/// A reference import's refusal as the message the window shows, with the limit it hit
+/// when there is one.
 fn import_error(e: ImportError) -> Msg {
     match e {
         ImportError::TooLarge => Msg::new("import_too_large")
@@ -124,6 +128,7 @@ fn import_error(e: ImportError) -> Msg {
     }
 }
 
+/// A refused attachment as the message the window shows; each refusal has its own code.
 fn attachment_error(e: AttachmentError) -> Msg {
     match e {
         AttachmentError::TooLarge => Msg::new("attachment_too_large")
@@ -135,6 +140,7 @@ fn attachment_error(e: AttachmentError) -> Msg {
     }
 }
 
+/// Why a password was refused, as the message the window shows.
 pub fn weak_password(why: WeakPassword) -> Msg {
     Msg::new(match why {
         WeakPassword::TooShort => "password_too_short",
@@ -155,6 +161,8 @@ pub struct PasswordCheckDto {
     pub hint: Option<Msg>,
 }
 
+/// Grades `password` for the strength meter with the same check that refuses a weak
+/// password; a guessable one also carries a hint saying why.
 pub fn password_check(password: &str) -> PasswordCheckDto {
     let c = qn_core::check_password(password);
     PasswordCheckDto {
@@ -168,6 +176,8 @@ pub fn password_check(password: &str) -> PasswordCheckDto {
     }
 }
 
+/// The message for the strength checker's hint `code`; an unknown code reads as plain
+/// "guessable".
 fn password_hint(code: &'static str) -> Msg {
     Msg::new(match code {
         "keyboard_rows" => "password_hint_keyboard_rows",
@@ -185,10 +195,12 @@ fn password_hint(code: &'static str) -> Msg {
     })
 }
 
+/// An engine failure as a message, with the engine's own words as the detail.
 fn engine_error(e: EngineError) -> Msg {
     Msg::new("engine").with("detail", e)
 }
 
+/// The message for a call that needs the vault while it is locked.
 pub(crate) fn locked() -> Msg {
     Msg::new("vault_locked")
 }
@@ -217,6 +229,8 @@ pub struct Backend {
 }
 
 impl Backend {
+    /// A backend for the vault in `dir`, locked, with nothing started yet: no sync, models
+    /// or microphone until the app sets them up.
     pub fn new(dir: impl Into<PathBuf>, engine: EngineClient, kdf: KdfParams) -> Self {
         Self {
             dir: dir.into(),
@@ -232,14 +246,17 @@ impl Backend {
         }
     }
 
+    /// The vault's folder.
     pub fn dir(&self) -> &Path {
         &self.dir
     }
 
+    /// The key derivation settings for new vaults and new passwords.
     pub(crate) fn kdf(&self) -> KdfParams {
         self.kdf
     }
 
+    /// The open vault, if any, behind its lock. A panic elsewhere never poisons it for good.
     pub(crate) fn lock_ws(&self) -> std::sync::MutexGuard<'_, Option<Workspace>> {
         // A panic while holding the lock leaves the data intact (each call is
         // its own transaction), so recover the guard instead of poisoning the app.
@@ -248,6 +265,8 @@ impl Backend {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
+    /// Runs `f` on the open vault, turning its errors into messages; fails with `vault_locked`
+    /// when no vault is open. For reads: [`Backend::change`] also tells sync.
     pub(crate) fn with<T>(
         &self,
         f: impl FnOnce(&mut Workspace) -> qn_core::Result<T>,
@@ -270,6 +289,7 @@ impl Backend {
         out
     }
 
+    /// "unlocked" while the vault is open, "locked" when one is on disk, "none" otherwise.
     pub fn status(&self) -> &'static str {
         if self.lock_ws().is_some() {
             "unlocked"
@@ -280,6 +300,8 @@ impl Backend {
         }
     }
 
+    /// Creates the vault folder and a vault in it, and keeps it open. Returns the recovery
+    /// phrase, word by word.
     pub fn create(&self, password: &str) -> CmdResult<Words> {
         std::fs::create_dir_all(&self.dir).map_err(|e| user_error(e.into()))?;
         let (ws, phrase) = Workspace::create(&self.dir, password, self.kdf).map_err(user_error)?;
@@ -288,6 +310,7 @@ impl Backend {
         Ok(words)
     }
 
+    /// Opens the vault with its password and starts sync if the vault has it on.
     pub fn unlock(self: &Arc<Self>, password: &str) -> CmdResult<()> {
         let ws = Workspace::unlock(&self.dir, password).map_err(user_error)?;
         *self.lock_ws() = Some(ws);
@@ -295,6 +318,8 @@ impl Backend {
         Ok(())
     }
 
+    /// Opens the vault with the recovery phrase, sets `new_password`, and starts sync if the
+    /// vault has it on.
     pub fn recover(self: &Arc<Self>, phrase: &str, new_password: &str) -> CmdResult<()> {
         let ws =
             Workspace::recover(&self.dir, phrase, new_password, self.kdf).map_err(user_error)?;
@@ -315,27 +340,33 @@ impl Backend {
         *ws = None;
     }
 
+    /// Changes the vault's password, sealed with this backend's key settings.
     pub fn change_password(&self, current_password: &str, new_password: &str) -> CmdResult<()> {
         let kdf = self.kdf;
         self.with(|ws| ws.change_password(current_password, new_password, kdf))
     }
 
+    /// The fingerprint of this vault's public identity.
     pub fn fingerprint(&self) -> CmdResult<String> {
         self.with(|ws| Ok(ws.public_identity().fingerprint()))
     }
 
+    /// Every folder, as the window lists them.
     pub fn folders(&self) -> CmdResult<Vec<FolderDto>> {
         self.with(|ws| Ok(ws.folders()?.into_iter().map(Into::into).collect()))
     }
 
+    /// A new folder at the end of the list, inside `parent_id` when given.
     pub fn create_folder(&self, name: &str, parent_id: Option<&str>) -> CmdResult<FolderDto> {
         self.change(|ws| ws.create_folder(name, parent_id).map(Into::into))
     }
 
+    /// Renames a folder and tells sync to push.
     pub fn rename_folder(&self, id: &str, name: &str) -> CmdResult<FolderDto> {
         self.change(|ws| ws.rename_folder(id, name).map(Into::into))
     }
 
+    /// Sets a folder's icon and color (`None` takes either off) and tells sync to push.
     pub fn set_folder_style(
         &self,
         id: &str,
@@ -345,18 +376,22 @@ impl Backend {
         self.change(|ws| ws.set_folder_style(id, icon, color).map(Into::into))
     }
 
+    /// Deletes a folder; its notes go to the root and its sub-folders move up.
     pub fn delete_folder(&self, id: &str) -> CmdResult<()> {
         self.change(|ws| ws.delete_folder(id))
     }
 
+    /// The notes outside the trash, of `folder` (`Some("")` for no folder, `None` for all).
     pub fn notes(&self, folder: Option<&str>) -> CmdResult<Vec<NoteSummary>> {
         self.with(|ws| ws.notes(folder))
     }
 
+    /// The notes in the trash.
     pub fn trashed(&self) -> CmdResult<Vec<NoteSummary>> {
         self.with(|ws| ws.trashed())
     }
 
+    /// A new empty note of `kind`, "doc" or "canvas"; any other kind is refused.
     pub fn create_note(&self, folder_id: Option<&str>, kind: &str) -> CmdResult<NoteSummary> {
         let kind = match kind {
             "doc" => NoteKind::Doc,
@@ -366,10 +401,13 @@ impl Backend {
         self.change(|ws| ws.create_note(folder_id, kind))
     }
 
+    /// A note's summary, text and the version the editor sends back with its edits.
     pub fn read_note(&self, id: &str) -> CmdResult<NoteContent> {
         self.with(|ws| ws.read_note(id))
     }
 
+    /// Applies editor edits with no base version, for the tests; the window uses
+    /// [`Backend::edit_note_at`].
     pub fn edit_note(&self, id: &str, edits: &[TextEdit]) -> CmdResult<NoteSummary> {
         self.change(|ws| ws.edit_note(id, edits))
     }
@@ -386,6 +424,7 @@ impl Backend {
         self.change(|ws| ws.set_note_text(id, text))
     }
 
+    /// Reads a BibTeX, RIS or CSL-JSON text into new reference notes in `folder_id`.
     pub fn import_references(
         &self,
         folder_id: Option<&str>,
@@ -394,10 +433,13 @@ impl Backend {
         self.change(|ws| ws.import_references(folder_id, text))
     }
 
+    /// The references of `folder` (all of them with `None`) as text in `format`.
     pub fn export_references(&self, folder: Option<&str>, format: &str) -> CmdResult<String> {
         self.with(|ws| ws.export_references(folder, format))
     }
 
+    /// Adds a PDF to `folder_id`: on the reference the vault already has for the article,
+    /// or on a new one made from the file.
     pub fn add_pdf(
         &self,
         folder_id: Option<&str>,
@@ -407,42 +449,53 @@ impl Backend {
         self.change(|ws| ws.add_pdf(folder_id, name, bytes))
     }
 
+    /// Attaches a PDF to note `note_id`, unless the vault already has it or a PDF of the
+    /// same article.
     pub fn attach_pdf(&self, note_id: &str, name: &str, bytes: &[u8]) -> CmdResult<PdfAdded> {
         self.change(|ws| ws.attach_pdf(note_id, name, bytes))
     }
 
+    /// A note's attachments, oldest first.
     pub fn attachments(&self, note_id: &str) -> CmdResult<Vec<AttachmentInfo>> {
         self.with(|ws| ws.attachments(note_id))
     }
 
+    /// An attachment's details and its bytes, opened.
     pub fn attachment_file(&self, id: &str) -> CmdResult<(AttachmentInfo, Vec<u8>)> {
         self.with(|ws| ws.attachment_file(id))
     }
 
+    /// Erases an attachment for good, here and on the account's other devices.
     pub fn remove_attachment(&self, id: &str) -> CmdResult<()> {
         self.change(|ws| ws.remove_attachment(id))
     }
 
+    /// Moves a note to another folder, or out of any with `None`.
     pub fn move_note(&self, id: &str, folder_id: Option<&str>) -> CmdResult<NoteSummary> {
         self.change(|ws| ws.rename_note_folder(id, folder_id))
     }
 
+    /// Pins a note to the top of its list, or unpins it.
     pub fn pin_note(&self, id: &str, pinned: bool) -> CmdResult<NoteSummary> {
         self.change(|ws| ws.set_pinned(id, pinned))
     }
 
+    /// Moves a note to the trash.
     pub fn trash_note(&self, id: &str) -> CmdResult<NoteSummary> {
         self.change(|ws| ws.trash_note(id))
     }
 
+    /// Takes a note back out of the trash.
     pub fn restore_note(&self, id: &str) -> CmdResult<NoteSummary> {
         self.change(|ws| ws.restore_note(id))
     }
 
+    /// Deletes a note for good; only a note already in the trash.
     pub fn purge_note(&self, id: &str) -> CmdResult<()> {
         self.change(|ws| ws.purge_note(id))
     }
 
+    /// The elements of canvas note `id`, as `(id, json)` pairs.
     pub fn canvas_elements(&self, id: &str) -> CmdResult<Vec<CanvasElement>> {
         self.with(|ws| {
             Ok(ws
@@ -459,6 +512,7 @@ impl Backend {
         self.change(|ws| ws.canvas_put(id, element_id, json))
     }
 
+    /// Writes `puts` and removes `removes` on canvas note `id` in one change.
     pub fn canvas_apply(
         &self,
         id: &str,
@@ -474,6 +528,7 @@ impl Backend {
         self.engine.render(req).map_err(engine_error)
     }
 
+    /// The engine's list of functions.
     pub fn functions(&self) -> CmdResult<Vec<FunctionInfo>> {
         self.engine.functions().map_err(engine_error)
     }
@@ -563,6 +618,9 @@ pub fn header_text(raw: Option<&[u8]>) -> CmdResult<Option<String>> {
 /// leaving room for " (999)" and the extension.
 const MAX_STEM: usize = 150;
 
+/// The shared body of [`save_export`] and [`save_pdf`]: cleans `name` (or takes
+/// `fallback`), adds " (2)" and so on until a name is free, and writes with `write` into a
+/// file only this user can read. A write that fails leaves no file.
 fn save_export_with(
     dir: &Path,
     name: &str,

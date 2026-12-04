@@ -94,6 +94,8 @@ struct Process {
 }
 
 impl Process {
+    /// Starts the engine with piped stdin and stdout (retrying briefly while its file
+    /// is busy) and a thread that hands each reply to the call waiting on its `id`.
     fn spawn(path: &PathBuf) -> Result<Self> {
         // "Text file busy": the file was just written and another process,
         // forked in that instant, still holds it open (an update replacing
@@ -167,6 +169,8 @@ pub struct EngineClient {
 }
 
 impl EngineClient {
+    /// A client for the engine at `path`, started on the first call; calls time out
+    /// after 5 seconds.
     pub fn new(path: impl Into<PathBuf>) -> Self {
         Self {
             path: path.into(),
@@ -177,11 +181,13 @@ impl EngineClient {
         }
     }
 
+    /// The same client with another time limit for each call.
     pub fn with_timeout(mut self, timeout: Duration) -> Self {
         self.timeout = timeout;
         self
     }
 
+    /// Checks that the engine answers.
     pub fn ping(&self) -> Result<()> {
         self.call(json!({ "op": "ping" })).map(|_| ())
     }
@@ -211,6 +217,7 @@ impl EngineClient {
         Ok(list)
     }
 
+    /// Asks the engine to render a document.
     pub fn render(&self, req: &RenderRequest) -> Result<Rendered> {
         let mut msg =
             serde_json::to_value(req).map_err(|e| EngineError::Protocol(e.to_string()))?;
@@ -219,6 +226,9 @@ impl EngineClient {
         serde_json::from_value(v).map_err(|e| EngineError::Protocol(e.to_string()))
     }
 
+    /// Sends one request with a new id and waits for its reply. A timeout or a dead
+    /// engine drops the process (the next call starts a new one); a reply without
+    /// `ok: true` is the engine's error.
     fn call(&self, mut msg: Value) -> Result<Value> {
         let id = {
             let mut n = self.next_id.lock().expect("lock");
@@ -252,6 +262,8 @@ impl EngineClient {
         }
     }
 
+    /// Writes the request to the engine, starting it if needed, and gives the channel its
+    /// reply comes on. A broken pipe gets one new process and one retry, then `Gone`.
     fn send(&self, id: u64, msg: &Value) -> Result<Receiver<Value>> {
         let mut line =
             serde_json::to_string(msg).map_err(|e| EngineError::Protocol(e.to_string()))?;

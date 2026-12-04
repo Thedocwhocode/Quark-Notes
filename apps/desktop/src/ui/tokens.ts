@@ -29,6 +29,7 @@ const ROLES = [
   "outline", "outlineVariant", "shadow", "scrim", "surfaceTint",
 ] as const;
 
+/** A camelCase name in kebab-case, for the CSS variable names. */
 const kebab = (s: string) => s.replace(/[A-Z]/g, (c) => "-" + c.toLowerCase());
 
 /** The scheme for one mode: brand hues kept (fidelity), neutrals warm. */

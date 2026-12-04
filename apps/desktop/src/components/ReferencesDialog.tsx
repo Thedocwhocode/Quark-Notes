@@ -32,6 +32,8 @@ export function exportName(folder: string, format: ReferenceFormat): string {
   return `${base || "referencias"}.${EXTENSION[format]}`;
 }
 
+/** "Importar referências" or "Exportar referências" for `folder`: reads a BibTeX, RIS
+ * or CSL-JSON library into notes, or saves the folder's references in one of them. */
 export function ReferencesDialog({
   mode,
   folder,

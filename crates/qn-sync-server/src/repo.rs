@@ -38,14 +38,17 @@ pub enum Access {
 }
 
 impl Access {
+    /// Whether this access lets the account read the document.
     pub fn can_read(self) -> bool {
         matches!(self, Self::Owner | Self::Editor | Self::Reader)
     }
 
+    /// Whether this access lets the account write to the document: owner or editor.
     pub fn can_write(self) -> bool {
         matches!(self, Self::Owner | Self::Editor)
     }
 
+    /// The access a member of a document has with this role.
     fn of_member(role: Role) -> Self {
         match role {
             Role::Editor => Self::Editor,
@@ -92,6 +95,7 @@ pub trait Repo: Send + Sync + 'static {
         cert: [u8; 64],
     ) -> impl Future<Output = RepoResult<bool>> + Send;
 
+    /// Whether the server knows the account (it registered a device once).
     fn account_exists(&self, account: AccountId) -> impl Future<Output = RepoResult<bool>> + Send;
 
     /// Whether the account was closed for good.
@@ -117,6 +121,7 @@ pub trait Repo: Send + Sync + 'static {
         account: AccountId,
     ) -> impl Future<Output = RepoResult<Option<[u8; 64]>>> + Send;
 
+    /// The account's devices, revoked ones included, oldest first.
     fn devices(
         &self,
         account: AccountId,
@@ -140,6 +145,7 @@ pub trait Repo: Send + Sync + 'static {
         generation: u64,
     ) -> impl Future<Output = RepoResult<()>> + Send;
 
+    /// The header stored under this lookup key, if any.
     fn header(&self, lookup: Fixed<32>)
     -> impl Future<Output = RepoResult<Option<Vec<u8>>>> + Send;
 
@@ -151,14 +157,19 @@ pub trait Repo: Send + Sync + 'static {
         owner: AccountId,
     ) -> impl Future<Output = RepoResult<()>> + Send;
 
+    /// What the account may do with the document: owner, member by role, `Denied`, or
+    /// `NoDoc` when it does not exist.
     fn access(
         &self,
         doc: DocId,
         account: AccountId,
     ) -> impl Future<Output = RepoResult<Access>> + Send;
 
+    /// The sequence number of the document's newest update; 0 for an empty or unknown one.
     fn head(&self, doc: DocId) -> impl Future<Output = RepoResult<u64>> + Send;
 
+    /// Adds an update to the document's log and gives its sequence number; an update
+    /// this device already pushed keeps its place and is marked a duplicate.
     fn append(
         &self,
         doc: DocId,
@@ -231,6 +242,7 @@ pub trait Repo: Send + Sync + 'static {
         role: Role,
     ) -> impl Future<Output = RepoResult<bool>> + Send;
 
+    /// How many envelopes wait in the account's inbox.
     fn envelope_count(&self, to: AccountId) -> impl Future<Output = RepoResult<usize>> + Send;
 
     /// Fails with [`RepoError::Closed`] if `to` was closed.
@@ -241,11 +253,13 @@ pub trait Repo: Send + Sync + 'static {
         payload: Vec<u8>,
     ) -> impl Future<Output = RepoResult<u64>> + Send;
 
+    /// The envelopes waiting in the account's inbox, oldest first.
     fn envelopes(
         &self,
         to: AccountId,
     ) -> impl Future<Output = RepoResult<Vec<StoredEnvelope>>> + Send;
 
+    /// Removes an envelope from the account's inbox; one that is not theirs is left alone.
     fn drop_envelope(&self, to: AccountId, id: u64) -> impl Future<Output = RepoResult<()>> + Send;
 }
 
@@ -292,6 +306,7 @@ struct Mem {
 pub struct MemRepo(Arc<Mutex<Mem>>);
 
 impl MemRepo {
+    /// An empty store.
     pub fn new() -> Self {
         Self::default()
     }
@@ -364,6 +379,7 @@ impl MemRepo {
             .collect()
     }
 
+    /// Runs `f` on the data with the lock held; a lock poisoned by a panic is a `Db` error.
     fn with<T>(&self, f: impl FnOnce(&mut Mem) -> RepoResult<T>) -> RepoResult<T> {
         let mut g = self
             .0

@@ -59,6 +59,8 @@ function gigabytes(bytes: number, locale: string = getLocale()): string {
   return `${Math.round(bytes / 1024 ** 3).toLocaleString(locale)} GB`;
 }
 
+/** One local model in the list: its name and size in this language, whether it is
+ * recommended or in use, and its buttons to download, use or delete it. */
 function ModelRow({
   model,
   status,
@@ -138,6 +140,8 @@ function ModelRow({
   );
 }
 
+/** An answer with each citation number turned into a chip that opens the note it came
+ * from; a number with no source stays plain text. */
 function AnswerText({
   text,
   sources,
@@ -173,6 +177,8 @@ function AnswerText({
   );
 }
 
+/** "Pergunte às notas": asks the local (or cloud) model about the notes, in a
+ * conversation kept in the vault, with the models, conversations and memories beside it. */
 export function AskDialog({
   open,
   onClose,

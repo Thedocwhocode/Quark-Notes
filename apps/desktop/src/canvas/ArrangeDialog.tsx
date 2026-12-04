@@ -56,6 +56,8 @@ export function actionsProblemText(t: I18n["t"], code: string, line: number | nu
   return line == null ? what : t("arrange:at_line", { line, what });
 }
 
+/** "Organizar": the person writes what to do with the board's shapes, the local model
+ * turns it into actions on the listed shapes, and `onApply` carries them out as one step. */
 export function ArrangeDialog({
   open,
   list,

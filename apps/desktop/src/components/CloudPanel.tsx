@@ -9,6 +9,8 @@ import { errorText } from "../lib/api";
 import { useT } from "../i18n";
 import type { CloudStatus } from "../lib/types";
 
+/** The cloud model's settings: paste or forget the user's Anthropic key and switch the
+ * cloud on or off. The key goes into the vault and never comes back to the window. */
 export function CloudPanel({ onChanged, disabled }: { onChanged: () => void; disabled?: boolean }) {
   const api = useApi();
   const { t } = useT();

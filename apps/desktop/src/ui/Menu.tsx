@@ -43,6 +43,8 @@ export interface MenuItemProps {
   onMouseDown?: (e: MouseEvent<HTMLElement>) => void;
 }
 
+/** One item of a Material menu, with an optional icon and second line; a disabled one
+ * ignores clicks. */
 export function MenuItem({ onClick, icon, disabled, tone, children, keepOpen, supporting, onMouseDown }: MenuItemProps) {
   return (
     <md-menu-item

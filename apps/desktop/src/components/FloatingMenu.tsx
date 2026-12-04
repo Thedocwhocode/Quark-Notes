@@ -14,6 +14,8 @@ export interface FloatingMenuProps {
   catalog: CatalogEntry[];
 }
 
+/** The bubble over a selection in the editor, at `top` and `left`: formatting and the
+ * inline text functions, one click each, without taking the focus from the text. */
 export function FloatingMenu({ view, top, left, catalog }: FloatingMenuProps) {
   const { t } = useT();
   const [more, setMore] = useState<HTMLElement | null>(null);

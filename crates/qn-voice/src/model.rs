@@ -92,6 +92,7 @@ pub const VAD: RemoteFile = RemoteFile {
     bytes: 885_098,
 };
 
+/// The model with this id, if the app offers it.
 pub fn find(id: &str) -> Option<&'static WhisperModel> {
     MODELS.iter().find(|m| m.id == id)
 }
@@ -102,16 +103,19 @@ impl WhisperModel {
         [&self.file, &VAD]
     }
 
+    /// How much the model downloads: its weights and the voice detector together.
     pub fn bytes(&self) -> u64 {
         self.file.bytes + VAD.bytes
     }
 
+    /// Whether every file the model needs is in `dir` with its expected size.
     pub fn is_installed(&self, dir: &Path) -> bool {
         self.files().iter().all(|f| f.is_installed(dir))
     }
 }
 
 impl RemoteFile {
+    /// Where the file is downloaded from: its repository at a fixed revision on Hugging Face.
     pub fn url(&self) -> String {
         format!(
             "https://huggingface.co/{}/resolve/{}/{}",
@@ -125,6 +129,8 @@ impl RemoteFile {
         std::fs::metadata(dir.join(self.name)).is_ok_and(|m| m.is_file() && m.len() == self.bytes)
     }
 
+    /// Checks the file in `dir` byte by byte against its SHA-256; `NotInstalled` when
+    /// it is missing, `Checksum` when it differs.
     pub fn verify(&self, dir: &Path) -> Result<()> {
         let path = dir.join(self.name);
         if !path.is_file() {
@@ -141,6 +147,7 @@ impl RemoteFile {
     }
 }
 
+/// The SHA-256 of a file, in lower-case hex, read in 64 KiB pieces.
 pub fn sha256_file(path: &Path) -> Result<String> {
     let mut r = BufReader::new(File::open(path)?);
     let mut h = Sha256::new();
@@ -155,6 +162,7 @@ pub fn sha256_file(path: &Path) -> Result<String> {
     Ok(hex(&h.finalize()))
 }
 
+/// Bytes as lower-case hex.
 fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
@@ -225,6 +233,7 @@ struct PartGuard(Option<std::path::PathBuf>);
 
 #[cfg(feature = "baixar")]
 impl PartGuard {
+    /// Keeps the file: the guard no longer deletes it when dropped.
     fn disarm(mut self) {
         self.0 = None;
     }

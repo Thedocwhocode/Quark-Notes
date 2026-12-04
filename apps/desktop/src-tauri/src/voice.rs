@@ -109,11 +109,13 @@ pub struct VoiceStatus {
     pub error: Option<Msg>,
 }
 
+/// The Whisper model with this id, or `voice_model_unknown`.
 fn find(id: &str) -> CmdResult<&'static WhisperModel> {
     model::find(id).ok_or_else(|| Msg::new("voice_model_unknown").with("id", id))
 }
 
 impl Backend {
+    /// The dictation state, behind its lock; a panic elsewhere never poisons it for good.
     fn voice_state(&self) -> std::sync::MutexGuard<'_, VoiceState> {
         self.voice
             .lock()
@@ -125,6 +127,7 @@ impl Backend {
         self.models_root().join("whisper")
     }
 
+    /// Writes the dictation choice (model and language) beside the models.
     fn save_voice_settings(&self, s: &Settings) -> CmdResult<()> {
         let root = self.models_root();
         let bytes = serde_json::to_vec(s).map_err(Msg::internal)?;
@@ -133,10 +136,12 @@ impl Backend {
             .map_err(|e| Msg::new("voice_settings_save_failed").with("detail", e))
     }
 
+    /// The microphone dictation listens to. Set once at start; the tests give a recorded one.
     pub fn set_microphone(&self, m: Arc<dyn Microphone>) {
         self.voice_state().microphone = Some(m);
     }
 
+    /// Where dictation events go (the window). Set once at start.
     pub fn set_voice_notifier(&self, f: impl Fn(VoiceEvent) + Send + Sync + 'static) {
         self.voice_state().notifier = Some(Arc::new(f));
     }
@@ -146,6 +151,7 @@ impl Backend {
         self.voice_state().transcriber = Some(t);
     }
 
+    /// The language dictation listens for, the default when none was chosen.
     fn language(st: &VoiceState) -> String {
         st.settings
             .language
@@ -153,6 +159,8 @@ impl Backend {
             .unwrap_or_else(|| DEFAULT_LANGUAGE.to_owned())
     }
 
+    /// Whisper's options for `language` ("auto" lets Whisper tell), with `prompt` as the text
+    /// said just before, which dictation passes so each piece carries on from it.
     fn options(language: &str, prompt: Option<String>) -> Options {
         Options {
             language: (language != "auto").then(|| language.to_owned()),
@@ -193,6 +201,8 @@ impl Backend {
         st.generation
     }
 
+    /// Loads Whisper model `m` on a thread of its own; the result is dropped if the choice
+    /// changed meanwhile (see [`Backend::finish_voice_load`]).
     fn load_voice(self: &Arc<Self>, m: &'static WhisperModel, generation: u64) {
         let b = Arc::clone(self);
         std::thread::spawn(move || {
@@ -223,6 +233,8 @@ impl Backend {
         }
     }
 
+    /// Where dictation stands: each model and whether it is on disk, the choice, the
+    /// language, and whether it is ready, loading, downloading or recording.
     pub fn voice_status(&self) -> CmdResult<VoiceStatus> {
         let dir = self.voice_dir();
         let models = MODELS
@@ -298,6 +310,7 @@ impl Backend {
         saved
     }
 
+    /// Sets and saves the language dictation listens for; one outside the list is refused.
     pub fn voice_language(&self, language: &str) -> CmdResult<()> {
         if !LANGUAGES.contains(&language) {
             return Err(Msg::new("voice_language_unsupported").with("language", language));
@@ -332,6 +345,8 @@ impl Backend {
         saved
     }
 
+    /// The loaded Whisper model and the language to use, or why there is none yet
+    /// (still loading, or no model).
     fn transcriber(&self) -> CmdResult<(Arc<dyn Transcriber>, String)> {
         let st = self.voice_state();
         let t = st.transcriber.clone().ok_or_else(|| {
@@ -475,6 +490,7 @@ fn dictate(
     }
 }
 
+/// Deletes a model file; one already gone counts as deleted.
 fn remove_file(path: &std::path::Path) -> CmdResult<()> {
     match std::fs::remove_file(path) {
         Ok(()) => Ok(()),
@@ -483,6 +499,8 @@ fn remove_file(path: &std::path::Path) -> CmdResult<()> {
     }
 }
 
+/// Downloads Whisper model `m`'s files into `dir`, checked against their pinned
+/// SHA-256s, reporting progress.
 fn download(
     m: &'static WhisperModel,
     dir: &std::path::Path,
@@ -500,6 +518,7 @@ fn download_cause(e: qn_voice::VoiceError) -> Msg {
     }
 }
 
+/// Loads Whisper model `m` from `dir`, with the voice detector beside it.
 fn load_whisper(
     m: &'static WhisperModel,
     dir: &std::path::Path,

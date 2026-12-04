@@ -165,6 +165,7 @@ pub fn key_epoch_version(data: &[u8]) -> Option<u32> {
 }
 
 impl ItemKind {
+    /// The kind as stored in the database's `kind` column.
     pub fn code(self) -> i16 {
         match self {
             Self::Data => 0,
@@ -173,6 +174,7 @@ impl ItemKind {
         }
     }
 
+    /// The kind a stored code stands for; an unknown code reads as data.
     pub fn from_code(code: i16) -> Self {
         match code {
             1 => Self::KeyEpoch,
@@ -191,6 +193,7 @@ pub enum Role {
 }
 
 impl Role {
+    /// The role as stored in the database.
     pub fn code(self) -> i16 {
         match self {
             Self::Editor => 1,
@@ -366,6 +369,7 @@ pub enum ServerMsg {
     },
 }
 
+/// `true`, the default for a `writable` that an older server leaves out.
 fn yes() -> bool {
     true
 }

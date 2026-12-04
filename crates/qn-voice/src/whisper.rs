@@ -40,6 +40,8 @@ impl WhisperTranscriber {
     }
 }
 
+/// How many threads Whisper uses: the cores this machine offers, from 1 to 8 (4
+/// when it can't tell).
 fn threads() -> i32 {
     std::thread::available_parallelism()
         .map_or(4, std::num::NonZero::get)

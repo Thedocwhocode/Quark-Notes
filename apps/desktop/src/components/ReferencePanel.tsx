@@ -138,6 +138,8 @@ export function lookedUpText(
     : t("reference:lookup_nothing_new", { service: name });
 }
 
+/** The article record of a reference note, above its text: how full it is, its fields
+ * on demand, and the ways to fill the empty ones (the PDF, a DOI lookup, GROBID). */
 export function ReferencePanel({
   noteId,
   version,

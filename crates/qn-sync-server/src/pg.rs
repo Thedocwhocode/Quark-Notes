@@ -108,6 +108,7 @@ const TABLES: &[&str] = &[
     "qn_schema",
 ];
 
+/// A database error as a [`RepoError::Db`] with its message.
 fn db(e: impl std::fmt::Display) -> RepoError {
     RepoError::Db(e.to_string())
 }
@@ -122,6 +123,7 @@ async fn account_closed(t: &deadpool_postgres::Transaction<'_>, id: &[u8]) -> Re
     )
 }
 
+/// A fixed-length id read from a `bytea` column; a `Db` error when its length is wrong.
 fn fixed<const N: usize>(v: Vec<u8>) -> RepoResult<Fixed<N>> {
     Fixed::try_from(v.as_slice()).map_err(|_| RepoError::Db("bad id length in database".into()))
 }
@@ -292,6 +294,8 @@ impl PgRepo {
         Ok(())
     }
 
+    /// Runs the migrations this database has not had yet, each with its version bump in
+    /// one transaction.
     async fn migrate(&self) -> RepoResult<()> {
         let mut c = self.pool.get().await.map_err(db)?;
         c.batch_execute("CREATE TABLE IF NOT EXISTS qn_schema (version BIGINT NOT NULL)")
@@ -407,6 +411,8 @@ impl PgRepo {
         Ok(out)
     }
 
+    /// The next value of the named counter (1 for a new one), taken in a transaction
+    /// that checks this server still holds the database.
     async fn next_counter(&self, name: &str) -> RepoResult<i64> {
         let _g = self.counters.lock().await;
         let mut c = self.pool.get().await.map_err(db)?;

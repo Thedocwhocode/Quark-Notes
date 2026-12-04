@@ -56,10 +56,12 @@ impl Backend {
         self.with(|ws| Ok(Words::of(ws.begin_master_rotation(password)?.words())))
     }
 
+    /// Whether a change of the master key waits for its phrase.
     pub fn master_rotation_pending(&self) -> CmdResult<bool> {
         self.with(|ws| Ok(ws.master_rotation_pending()))
     }
 
+    /// Drops a change of the master key not yet confirmed.
     pub fn cancel_master_rotation(&self) -> CmdResult<()> {
         self.with(qn_core::Workspace::cancel_master_rotation)
     }
@@ -81,6 +83,7 @@ impl Backend {
         self.with(|ws| ws.account_closed_here())
     }
 
+    /// What is still to be brought over from before the vault's keys changed.
     pub fn carry_left(&self) -> CmdResult<CarryDto> {
         self.with(|ws| Ok(ws.carry_left()?.into()))
     }
@@ -112,6 +115,7 @@ impl Backend {
         done.map_err(Msg::internal)?
     }
 
+    /// Notices of a change of keys from people on our notes, as the window lists them.
     pub fn incoming_handovers(&self) -> CmdResult<Vec<IncomingHandoverDto>> {
         self.with(|ws| {
             Ok(ws
@@ -139,6 +143,7 @@ impl Backend {
         h.accept_handover(id).await.map_err(client_error)
     }
 
+    /// Turns down a notice of a change of keys and tells sync.
     pub fn decline_handover(&self, id: u64) -> CmdResult<()> {
         self.with(|ws| ws.decline_handover(id))?;
         self.poke();

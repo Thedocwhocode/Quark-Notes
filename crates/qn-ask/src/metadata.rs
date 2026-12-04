@@ -92,6 +92,7 @@ impl Study {
         }
     }
 
+    /// The study kind a code stands for; case, `_` and spaces are forgiven.
     pub fn parse(code: &str) -> Option<Self> {
         let code = code.trim().to_ascii_lowercase().replace(['_', ' '], "-");
         Self::ALL.into_iter().find(|s| s.code() == code)
@@ -184,6 +185,8 @@ fn fence(text: &str) -> String {
     out
 }
 
+/// Asks the model for the record and gives its reply; one cut for length is still
+/// given, for the check to turn down when it is not a whole object.
 fn ask(llm: &dyn Llm, user: &str, keep_going: &dyn Fn() -> bool) -> Result<String> {
     let (outcome, reply, full) =
         crate::llm::capped_reply(llm, REPLY_TOKENS, SYSTEM, user, REPLY_BYTES, keep_going);
@@ -392,6 +395,7 @@ fn string(
     }
 }
 
+/// A value trimmed and cut to `MAX_VALUE` characters.
 fn clip(s: &str) -> String {
     s.trim().chars().take(MAX_VALUE).collect()
 }
