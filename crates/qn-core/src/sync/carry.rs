@@ -384,7 +384,17 @@ impl Workspace {
         let mut notes_left = Vec::new();
         for n in notes {
             match self.carry_note(&n, &merged, &caught) {
-                Ok(true) => self.store.delete_meta(&format!("{CARRY_NOTE}{}", n.id))?,
+                // Merged: its history goes. If that fails it stays on the
+                // list, so the list is still written below and the next try
+                // (a merge that adds nothing) drops it then.
+                Ok(true) => {
+                    if let Err(e) = self.store.delete_meta(&format!("{CARRY_NOTE}{}", n.id)) {
+                        eprintln!(
+                            "Quark Notes: could not drop a merged note kept from before the change of keys ({e})"
+                        );
+                        notes_left.push(n);
+                    }
+                }
                 Ok(false) => notes_left.push(n),
                 Err(e) => {
                     eprintln!(
@@ -404,9 +414,20 @@ impl Workspace {
             }
             match self.carry_file(&f, &merged) {
                 Ok(true) => {
+                    let mut kept = None;
                     for i in 0..f.pieces {
-                        self.store
-                            .delete_meta(&format!("{CARRY_PIECE}{}/{i}", f.id))?;
+                        if let Err(e) = self
+                            .store
+                            .delete_meta(&format!("{CARRY_PIECE}{}/{i}", f.id))
+                        {
+                            kept = Some(e);
+                        }
+                    }
+                    if let Some(e) = kept {
+                        eprintln!(
+                            "Quark Notes: could not drop a carried file's pieces after it was listed ({e})"
+                        );
+                        files_left.push(f);
                     }
                 }
                 Ok(false) => files_left.push(f),

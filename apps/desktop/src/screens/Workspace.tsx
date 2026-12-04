@@ -287,6 +287,28 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
     setRemote((r) => ({ ...r, [id]: (r[id] ?? 0) + 1 }));
     void loadNotesRef.current();
   }, []);
+  // The inbox is read on opening, when the server says it changed and after
+  // each answer, and those reads can end in any order. Each list's reads
+  // are numbered and only the newest one is shown, like a queue ticket:
+  // an answer to an older ticket is thrown away. Says null when overtaken.
+  const inboxReads = useRef({ shares: 0, handovers: 0 });
+  const readShares = useCallback(() => {
+    const n = ++inboxReads.current.shares;
+    return api.sharesIncoming().then((s) => {
+      if (n !== inboxReads.current.shares) return null;
+      setShares(s);
+      return s;
+    });
+  }, [api]);
+  const readHandovers = useCallback(() => {
+    const n = ++inboxReads.current.handovers;
+    return api.handoversIncoming().then((h) => {
+      if (n !== inboxReads.current.handovers) return null;
+      setHandovers(h);
+      return h;
+    });
+  }, [api]);
+
   useEffect(() => {
     let off: (() => void) | null = null;
     let alive = true;
@@ -294,14 +316,8 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
       (i) => alive && setSync(i),
       () => undefined,
     );
-    api.sharesIncoming().then(
-      (s) => alive && setShares(s),
-      () => undefined,
-    );
-    api.handoversIncoming().then(
-      (h) => alive && setHandovers(h),
-      () => undefined,
-    );
+    readShares().catch(() => undefined);
+    readHandovers().catch(() => undefined);
     void api
       .onSync((e) => {
         if (e.kind === "status") {
@@ -316,8 +332,8 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         }
         if (e.tree || e.notes.length > 0) void loadNotesRef.current();
         if (e.shares) {
-          api.sharesIncoming().then(setShares, () => undefined);
-          api.handoversIncoming().then(setHandovers, () => undefined);
+          readShares().catch(() => undefined);
+          readHandovers().catch(() => undefined);
         }
         if (e.notes.length > 0)
           setRemote((r) => {
@@ -345,11 +361,15 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         },
         () => undefined,
       );
+    const reads = inboxReads.current;
     return () => {
       alive = false;
       off?.();
+      // Reads still on their way when the window goes show nothing.
+      reads.shares++;
+      reads.handovers++;
     };
-  }, [api]);
+  }, [api, readShares, readHandovers]);
 
   const selectedNote = useMemo(
     () => notes.find((n) => n.id === selected) ?? null,
@@ -761,11 +781,10 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         online={sync?.state === "online"}
         onClose={() => setInboxOpen(false)}
         onAnswered={(accepted) => {
-          Promise.all([api.sharesIncoming(), api.handoversIncoming()]).then(([left, moved]) => {
-            setShares(left);
-            setHandovers(moved);
-            // Nothing else waiting: back to the note just accepted.
-            if (left.length === 0 && moved.length === 0) setInboxOpen(false);
+          Promise.all([readShares(), readHandovers()]).then(([left, moved]) => {
+            // Nothing else waiting: back to the note just accepted. A read
+            // overtaken by a newer one decides nothing.
+            if (left && moved && left.length === 0 && moved.length === 0) setInboxOpen(false);
           }, fail);
           if (accepted) {
             go({ kind: "all" });

@@ -4,7 +4,7 @@
 // then you get the new key (the words) and try it in the lock (typing them
 // back) before the old one stops working. Until that last step nothing
 // changes, and cancelling leaves the old words as they were.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Alert, Button, Checkbox, Dialog, TextField } from "../ui";
 import { useApi } from "../lib/context";
 import { useT } from "../i18n";
@@ -24,10 +24,31 @@ export function RotateKeysDialog({ open, onClose, onDone }: { open: boolean; onC
   const [pending, setPending] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // The window can close (the vault locked) while an answer is on its way.
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (open) {
-      api.masterRotationPending().then(setPending, () => setPending(false));
+      // Only the answer to this opening counts: closing and opening again,
+      // or a new api, drops a slower answer to an earlier one.
+      let current = true;
+      api.masterRotationPending().then(
+        (p) => {
+          if (current) setPending(p);
+        },
+        () => {
+          if (current) setPending(false);
+        },
+      );
+      return () => {
+        current = false;
+      };
     } else {
       setStep("intro");
       setPassword("");
@@ -46,15 +67,17 @@ export function RotateKeysDialog({ open, onClose, onDone }: { open: boolean; onC
     try {
       await f();
     } catch (e) {
-      setError(errorText(e));
+      if (alive.current) setError(errorText(e));
     } finally {
-      setBusy(false);
+      if (alive.current) setBusy(false);
     }
   }
 
   const begin = () =>
     run(async () => {
-      setWords(await api.masterRotationBegin(password));
+      const next = await api.masterRotationBegin(password);
+      if (!alive.current) return;
+      setWords(next);
       setPassword("");
       setStep("words");
     });
@@ -62,7 +85,7 @@ export function RotateKeysDialog({ open, onClose, onDone }: { open: boolean; onC
   const confirm = () =>
     run(async () => {
       await api.masterRotationConfirm(typed.trim().toLowerCase());
-      onDone();
+      if (alive.current) onDone();
     });
 
   // Leaving after the words were shown drops the change: those words then
@@ -74,7 +97,7 @@ export function RotateKeysDialog({ open, onClose, onDone }: { open: boolean; onC
     }
     void run(async () => {
       await api.masterRotationCancel();
-      onClose();
+      if (alive.current) onClose();
     });
   };
 

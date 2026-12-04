@@ -3,7 +3,7 @@
 // changed: your things are still inside, and with the new key (the new 24
 // words, from whoever changed them) you get back in and carry along what
 // you wrote here while away.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Alert, Button, Dialog, TextField } from "../ui";
 import { useApi } from "../lib/context";
 import { useT } from "../i18n";
@@ -18,6 +18,14 @@ export function RelinkDialog({ open, onClose, onDone }: { open: boolean; onClose
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // The window can close (the vault locked) while the server answers.
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (!open) {
@@ -36,11 +44,12 @@ export function RelinkDialog({ open, onClose, onDone }: { open: boolean; onClose
     setError(null);
     try {
       await api.vaultRelink(phrase.trim().toLowerCase(), password);
-      onDone(await api.carryLeft().catch(() => null));
+      const left = await api.carryLeft().catch(() => null);
+      if (alive.current) onDone(left);
     } catch (e) {
-      setError(errorText(e));
+      if (alive.current) setError(errorText(e));
     } finally {
-      setBusy(false);
+      if (alive.current) setBusy(false);
     }
   }
 
