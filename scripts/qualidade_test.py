@@ -245,6 +245,19 @@ class MortasRust(unittest.TestCase):
         dead = Q.dead_rust({"crates/x/src/a.rs": RUST_A, "crates/y/src/b.rs": other, "apps/desktop/src/c.ts": FRONT})
         self.assertEqual(dead, [("crates/x/src/a.rs", 2, "sozinha")])
 
+    def test_a_block_comment_across_lines_is_not_a_use(self):
+        # Um `/*` que só fecha linhas abaixo esconde o que está no meio, e o
+        # código depois do `*/` volta a contar.
+        other = "fn main() { let n = 0; /*\nsozinha()\n*/ outra(); }\n"
+        dead = Q.dead_rust({"crates/x/src/a.rs": RUST_A, "crates/y/src/b.rs": other, "apps/desktop/src/c.ts": FRONT})
+        self.assertEqual(dead, [("crates/x/src/a.rs", 2, "sozinha")])
+        self.assertIn("outra", Q.code_words(other))
+
+    def test_rust_block_comments_nest(self):
+        # No Rust `/* /* */ */` é um bloco só; no TypeScript o primeiro `*/` fecha.
+        self.assertEqual(Q.code_words("/* a /* b */ sozinha() */ depois();"), ["depois"])
+        self.assertIn("sozinha", Q.code_words("/* a /* b */ sozinha(); depois();", rust=False))
+
     def test_comment_marks_inside_text_are_code(self):
         # `//` e `/*` dentro de aspas não abrem comentário.
         self.assertIn("depois", Q.code_words('let u = "http://x"; depois();'))
@@ -283,6 +296,10 @@ class MortasApi(unittest.TestCase):
         self.assertEqual(Q.dead_api_keys(API, app), [(5, "morta"), (7, "interna")])
 
 
+    def test_a_key_cited_only_in_a_block_of_lines_is_dead(self):
+        app = {"apps/desktop/src/A.tsx": "api.porDentro(); /*\napi.interna()\n*/\n"}
+        self.assertEqual(Q.dead_api_keys(API, app), [(5, "morta"), (7, "interna")])
+
 LIB = """\
 fn run() {
     tauri::Builder::default()
@@ -303,6 +320,10 @@ class MortasComandos(unittest.TestCase):
 
     def test_command_never_invoked_by_name_is_dead(self):
         front = {"apps/desktop/src/lib/api.ts": 'invoke("usada");\ninvoke(`outra`);\nconst esquecida = 1;\n'}
+        self.assertEqual(Q.dead_commands(LIB, front), ["esquecida"])
+
+    def test_a_command_named_only_in_a_block_of_lines_is_dead(self):
+        front = {"apps/desktop/src/lib/api.ts": 'invoke("usada"); /*\ninvoke("esquecida")\n*/ invoke(`outra`);\n'}
         self.assertEqual(Q.dead_commands(LIB, front), ["esquecida"])
 
     def test_a_command_named_only_in_a_comment_is_dead(self):

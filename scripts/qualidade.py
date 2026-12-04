@@ -408,25 +408,35 @@ def is_comment(line: str) -> bool:
     return s.startswith(("//", "/*", "*/", "* ")) or s == "*"
 
 
-def strip_comment(line: str, rust: bool = True) -> str:
-    """A linha sem o comentário que ela traz: o resto depois de `//` e cada
-    trecho `/* ... */` (um `/*` que não fecha na linha corta o resto).
+def _strip_line(line: str, rust: bool, depth: int) -> tuple[str, int]:
+    """O código de uma linha e quantos `/*` seguem abertos no fim dela.
 
+    `depth` diz quantos blocos `/* */` já vinham abertos das linhas de cima.
     Aspas são respeitadas: `"//"` dentro de um texto não é comentário. No
     TypeScript `'...'` e `` `...` `` também são texto; no Rust o apóstrofo
-    abre um caractere (`'"'`, `'\\n'`) ou é um tempo de vida (`'a`)."""
+    abre um caractere (`'"'`, `'\\n'`) ou é um tempo de vida (`'a`), e um
+    `/*` dentro de outro bloco aninha, como o compilador faz."""
     out: list[str] = []
     i, n = 0, len(line)
     while i < n:
+        if depth:
+            if line.startswith("*/", i):
+                depth -= 1
+                i += 2
+                if not depth:
+                    out.append(" ")
+            elif rust and line.startswith("/*", i):
+                depth += 1
+                i += 2
+            else:
+                i += 1
+            continue
         c = line[i]
         if c == "/" and line.startswith("//", i):
             break
         if c == "/" and line.startswith("/*", i):
-            end = line.find("*/", i + 2)
-            if end < 0:
-                break
-            out.append(" ")
-            i = end + 2
+            depth = 1
+            i += 2
             continue
         if c == "'" and rust:
             # Um caractere: 'x' ou com escape; senão é um tempo de vida.
@@ -452,18 +462,40 @@ def strip_comment(line: str, rust: bool = True) -> str:
             continue
         out.append(c)
         i += 1
-    return "".join(out)
+    return "".join(out), depth
+
+
+def strip_comment(line: str, rust: bool = True) -> str:
+    """A linha sem o comentário que ela traz: o resto depois de `//` e cada
+    trecho `/* ... */` (um `/*` que não fecha na linha corta o resto)."""
+    return _strip_line(line, rust, 0)[0]
+
+
+def code_lines(text: str, rust: bool = True) -> list[str]:
+    """Cada linha do arquivo só com o código, na mesma ordem e quantidade.
+
+    Tira `//`, `/* */` e o bloco que atravessa linhas: o que fica entre um
+    `/*` e o `*/` de linhas abaixo some, e o código depois do `*/` volta a
+    contar. Uma linha solta que é o miolo de um bloco (`* texto`, `*/`)
+    também sai, para trechos recortados de um arquivo."""
+    out: list[str] = []
+    depth = 0
+    for line in text.splitlines():
+        s = line.strip()
+        if not depth and (s.startswith(("* ", "*/")) or s == "*"):
+            out.append("")
+            continue
+        code, depth = _strip_line(line, rust, depth)
+        out.append(code)
+    return out
 
 
 def code_words(text: str, rust: bool = True) -> list[str]:
     """As palavras do código de um arquivo, sem os comentários (linhas
-    inteiras ou o fim de uma linha de código) e sem o nome de cada função
-    na linha em que ela é definida."""
+    inteiras, o fim de uma linha de código ou blocos de várias linhas) e sem
+    o nome de cada função na linha em que ela é definida."""
     words: list[str] = []
-    for line in text.splitlines():
-        if is_comment(line):
-            continue
-        line = strip_comment(line, rust)
+    for line in code_lines(text, rust):
         defined = {m.group(1) for m in FN_NAME.finditer(line)}
         words += [w for w in WORD.findall(line) if w not in defined]
     return words
@@ -515,12 +547,11 @@ def dead_api_keys(api_text: str, others: dict[str, str]) -> list[tuple[int, str]
         used.update(code_words(text, rust=False))
     keys = api_keys(api_text)
     defining = dict(keys)
-    for i, line in enumerate(api_text.splitlines()):
-        if not is_comment(line):
-            words = WORD.findall(strip_comment(line, rust=False))
-            if i + 1 in defining:  # inclui o nome repetido num texto, como em invoke("x")
-                words = [w for w in words if w != defining[i + 1]]
-            used.update(words)
+    for i, line in enumerate(code_lines(api_text, rust=False)):
+        words = WORD.findall(line)
+        if i + 1 in defining:  # inclui o nome repetido num texto, como em invoke("x")
+            words = [w for w in words if w != defining[i + 1]]
+        used.update(words)
     return [(n, k) for n, k in keys if k not in used]
 
 
@@ -537,7 +568,7 @@ def dead_commands(lib_text: str, front: dict[str, str]) -> list[str]:
     """Os comandos registrados que o frontend nunca chama pelo nome, entre aspas."""
     called: set[str] = set()
     for text in front.values():
-        code = "\n".join(strip_comment(l, rust=False) for l in text.splitlines() if not is_comment(l))
+        code = "\n".join(code_lines(text, rust=False))
         called.update(re.findall(r"""["'`](\w+)["'`]""", code))
     return [c for c in tauri_commands(lib_text) if c not in called]
 
