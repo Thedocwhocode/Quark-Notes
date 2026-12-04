@@ -1,27 +1,15 @@
 //! "Pergunte às notas" through the window's commands, with a scripted
 //! model in place of llama-server and the hashing stand-in for meaning.
 
+mod common;
+
 use std::sync::{Arc, Mutex};
 
+use common::{PW, WAIT, backend, model};
 use qn_ask::ScriptedLlm;
-use qn_core::KdfParams;
-use qn_engine_client::EngineClient;
 use qn_semantic::HashEmbedder;
 use quark_notes_desktop::ask::AskEvent;
-use quark_notes_desktop::backend::{Backend, engine_path};
-
-const PW: &str = "pão de queijo às três da tarde";
-
-fn backend(dir: &std::path::Path) -> Arc<Backend> {
-    let b = Arc::new(Backend::new(
-        dir.join("vault"),
-        EngineClient::new(engine_path()),
-        KdfParams::insecure_fast(),
-    ));
-    b.set_models_dir(dir.join("modelos"));
-    b.create(PW).unwrap();
-    b
-}
+use quark_notes_desktop::backend::Backend;
 
 #[test]
 fn the_answer_streams_and_cites_the_note_it_came_from() {
@@ -95,42 +83,21 @@ fn trashed_notes_are_never_handed_to_the_model() {
     assert!(seen.lock().unwrap().is_none());
 }
 
-/// A model that writes one piece, then has the vault locked under it, then
-/// tries to write another.
-struct LockedMidway {
-    backend: Mutex<Option<Arc<Backend>>>,
-}
-
-impl qn_ask::Llm for LockedMidway {
-    fn complete(
-        &self,
-        _system: &str,
-        _user: &str,
-        sink: &mut dyn FnMut(&str) -> std::ops::ControlFlow<()>,
-        _keep_going: &dyn Fn() -> bool,
-    ) -> qn_ask::Result<()> {
+/// A model that writes one piece, then has the vault of `b` locked under
+/// it, then tries to write another.
+fn locked_midway(b: &Arc<Backend>) -> impl qn_ask::Llm + use<> {
+    let backend = Mutex::new(Some(Arc::clone(b)));
+    model(move |_, sink, _| {
         if sink("Antes do cofre trancar ").is_break() {
             return Err(qn_ask::AskError::Cancelled);
         }
-        let b = self.backend.lock().unwrap().take().unwrap();
+        let b = backend.lock().unwrap().take().unwrap();
         b.lock();
         if sink("e depois [1].").is_break() {
             return Err(qn_ask::AskError::Cancelled);
         }
         Ok(())
-    }
-
-    fn complete_long(
-        &self,
-        _max_tokens: u64,
-        system: &str,
-        user: &str,
-        sink: &mut dyn FnMut(&str) -> std::ops::ControlFlow<()>,
-        keep_going: &dyn Fn() -> bool,
-    ) -> qn_ask::Result<qn_ask::Ended> {
-        self.complete(system, user, sink, keep_going)?;
-        Ok(qn_ask::Ended::Whole)
-    }
+    })
 }
 
 #[test]
@@ -140,9 +107,7 @@ fn locking_cuts_off_an_answer_in_the_middle() {
     let n = b.create_note(None, "doc").unwrap();
     b.set_note_text(&n.id, "Consulta\nVoltar ao cardiologista em março")
         .unwrap();
-    let llm = Arc::new(LockedMidway {
-        backend: Mutex::new(Some(Arc::clone(&b))),
-    });
+    let llm = Arc::new(locked_midway(&b));
     b.use_llm(llm);
     let heard = Arc::new(Mutex::new(Vec::new()));
     let h = Arc::clone(&heard);
@@ -508,33 +473,13 @@ fn asking_to_remember_keeps_it_without_the_model_and_later_answers_read_it() {
 
 /// A model that "translates" by writing each message in capitals, so the
 /// marks it must keep (digits, brackets) come back as they went.
-struct Capitals;
-
-impl qn_ask::Llm for Capitals {
-    fn complete(
-        &self,
-        _system: &str,
-        user: &str,
-        sink: &mut dyn FnMut(&str) -> std::ops::ControlFlow<()>,
-        keep_going: &dyn Fn() -> bool,
-    ) -> qn_ask::Result<()> {
+fn capitals() -> impl qn_ask::Llm {
+    model(|user, sink, keep_going| {
         if !keep_going() || sink(&user.to_uppercase()).is_break() {
             return Err(qn_ask::AskError::Cancelled);
         }
         Ok(())
-    }
-
-    fn complete_long(
-        &self,
-        _max_tokens: u64,
-        system: &str,
-        user: &str,
-        sink: &mut dyn FnMut(&str) -> std::ops::ControlFlow<()>,
-        keep_going: &dyn Fn() -> bool,
-    ) -> qn_ask::Result<qn_ask::Ended> {
-        self.complete(system, user, sink, keep_going)?;
-        Ok(qn_ask::Ended::Whole)
-    }
+    })
 }
 
 #[test]
@@ -545,7 +490,7 @@ fn a_translated_note_is_a_new_note_beside_the_original_that_names_it() {
     let n = b.create_note(Some(&folder.id), "doc").unwrap();
     let original = "# Cardiologia\n\n- Rever $\\beta$-bloqueadores\n\n```\nbisoprolol 5 mg\n```";
     b.set_note_text(&n.id, original).unwrap();
-    b.use_llm(Arc::new(Capitals));
+    b.use_llm(Arc::new(capitals()));
     let heard = Arc::new(Mutex::new(Vec::new()));
     let h = Arc::clone(&heard);
     b.set_ask_notifier(move |e| h.lock().unwrap().push(e));
@@ -586,7 +531,7 @@ fn a_translated_note_is_a_new_note_beside_the_original_that_names_it() {
 fn a_translation_that_cannot_run_says_why_and_makes_no_note() {
     let tmp = tempfile::tempdir().unwrap();
     let b = backend(tmp.path());
-    b.use_llm(Arc::new(Capitals));
+    b.use_llm(Arc::new(capitals()));
     let canvas = b.create_note(None, "canvas").unwrap();
     let code = b.create_note(None, "doc").unwrap();
     b.set_note_text(&code.id, "```\nsó código\n```").unwrap();
@@ -623,23 +568,23 @@ fn a_translation_that_cannot_run_says_why_and_makes_no_note() {
     );
 }
 
-/// A model that holds its reply until told to go, to catch the moment a
-/// translation is running.
-struct Waits {
-    started: std::sync::mpsc::Sender<()>,
-    go: Mutex<std::sync::mpsc::Receiver<()>>,
+fn started(on_start: &std::sync::mpsc::Receiver<()>) {
+    on_start
+        .recv_timeout(WAIT)
+        .expect("the model was never asked: the job did not start");
 }
 
-impl qn_ask::Llm for Waits {
-    fn complete(
-        &self,
-        _system: &str,
-        user: &str,
-        sink: &mut dyn FnMut(&str) -> std::ops::ControlFlow<()>,
-        keep_going: &dyn Fn() -> bool,
-    ) -> qn_ask::Result<()> {
-        let _ = self.started.send(());
-        self.go
+/// Puts in place of the model one that holds its reply until told to go,
+/// to catch the moment a translation is running, then writes the message
+/// in capitals. Unlike [`common::waiting`], it fails the test when the
+/// test drops its end without saying go.
+fn waiting_model(b: &Backend) -> (std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>) {
+    let (started, on_start) = std::sync::mpsc::channel();
+    let (go, on_go) = std::sync::mpsc::channel::<()>();
+    let on_go = Mutex::new(on_go);
+    b.use_llm(Arc::new(model(move |user, sink, keep_going| {
+        let _ = started.send(());
+        on_go
             .lock()
             .unwrap()
             .recv_timeout(WAIT)
@@ -648,38 +593,7 @@ impl qn_ask::Llm for Waits {
             return Err(qn_ask::AskError::Cancelled);
         }
         Ok(())
-    }
-
-    fn complete_long(
-        &self,
-        _max_tokens: u64,
-        system: &str,
-        user: &str,
-        sink: &mut dyn FnMut(&str) -> std::ops::ControlFlow<()>,
-        keep_going: &dyn Fn() -> bool,
-    ) -> qn_ask::Result<qn_ask::Ended> {
-        self.complete(system, user, sink, keep_going)?;
-        Ok(qn_ask::Ended::Whole)
-    }
-}
-
-/// How long a step of a test waits for the other side before it fails
-/// and says which signal never came, rather than hanging the whole run.
-const WAIT: std::time::Duration = std::time::Duration::from_secs(30);
-
-fn started(on_start: &std::sync::mpsc::Receiver<()>) {
-    on_start
-        .recv_timeout(WAIT)
-        .expect("the model was never asked: the job did not start");
-}
-
-fn waiting_model(b: &Backend) -> (std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>) {
-    let (started, on_start) = std::sync::mpsc::channel();
-    let (go, on_go) = std::sync::mpsc::channel();
-    b.use_llm(Arc::new(Waits {
-        started,
-        go: Mutex::new(on_go),
-    }));
+    })));
     (on_start, go)
 }
 
@@ -789,7 +703,7 @@ fn a_note_with_nothing_to_translate_is_turned_down_before_a_model_is_needed() {
 fn a_code_block_left_open_is_closed_before_the_line_naming_the_original() {
     let tmp = tempfile::tempdir().unwrap();
     let b = backend(tmp.path());
-    b.use_llm(Arc::new(Capitals));
+    b.use_llm(Arc::new(capitals()));
     let n = b.create_note(None, "doc").unwrap();
     b.set_note_text(&n.id, "Exemplo\n````rust\nfn sem_fim() {}")
         .unwrap();
@@ -801,48 +715,25 @@ fn a_code_block_left_open_is_closed_before_the_line_naming_the_original() {
     );
 }
 
-/// Translates in capitals, and presses stop while writing its last
+/// Translates in capitals, and presses stop on `b` while writing its last
 /// reply: the reply arrives whole, the stop comes just before the save.
-struct StopsAtTheEnd {
-    b: std::sync::Weak<Backend>,
-}
-
-impl qn_ask::Llm for StopsAtTheEnd {
-    fn complete(
-        &self,
-        _system: &str,
-        user: &str,
-        sink: &mut dyn FnMut(&str) -> std::ops::ControlFlow<()>,
-        keep_going: &dyn Fn() -> bool,
-    ) -> qn_ask::Result<()> {
+fn stops_at_the_end(b: &Arc<Backend>) -> impl qn_ask::Llm + use<> {
+    let b = Arc::downgrade(b);
+    model(move |user, sink, keep_going| {
         if !keep_going() {
             return Err(qn_ask::AskError::Cancelled);
         }
         let _ = sink(&user.to_uppercase());
-        self.b.upgrade().unwrap().ask_cancel();
+        b.upgrade().unwrap().ask_cancel();
         Ok(())
-    }
-
-    fn complete_long(
-        &self,
-        _max_tokens: u64,
-        system: &str,
-        user: &str,
-        sink: &mut dyn FnMut(&str) -> std::ops::ControlFlow<()>,
-        keep_going: &dyn Fn() -> bool,
-    ) -> qn_ask::Result<qn_ask::Ended> {
-        self.complete(system, user, sink, keep_going)?;
-        Ok(qn_ask::Ended::Whole)
-    }
+    })
 }
 
 #[test]
 fn a_stop_that_comes_after_the_last_reply_but_before_the_save_makes_no_note() {
     let tmp = tempfile::tempdir().unwrap();
     let b = backend(tmp.path());
-    b.use_llm(Arc::new(StopsAtTheEnd {
-        b: Arc::downgrade(&b),
-    }));
+    b.use_llm(Arc::new(stops_at_the_end(&b)));
     let n = b.create_note(None, "doc").unwrap();
     b.set_note_text(&n.id, "Consulta em março").unwrap();
     let before = b.notes(None).unwrap().len();
@@ -852,7 +743,7 @@ fn a_stop_that_comes_after_the_last_reply_but_before_the_save_makes_no_note() {
     );
     assert_eq!(b.notes(None).unwrap().len(), before);
     // And the model is free again.
-    b.use_llm(Arc::new(Capitals));
+    b.use_llm(Arc::new(capitals()));
     assert!(b.note_translate(&n.id, "en").is_ok());
 }
 
@@ -860,7 +751,7 @@ fn a_stop_that_comes_after_the_last_reply_but_before_the_save_makes_no_note() {
 fn a_stop_pressed_before_the_translation_got_the_model_still_stops_it() {
     let tmp = tempfile::tempdir().unwrap();
     let b = backend(tmp.path());
-    b.use_llm(Arc::new(Capitals));
+    b.use_llm(Arc::new(capitals()));
     let n = b.create_note(None, "doc").unwrap();
     b.set_note_text(&n.id, "Consulta em março").unwrap();
     let before = b.notes(None).unwrap().len();

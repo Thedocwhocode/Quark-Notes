@@ -1684,17 +1684,7 @@ mod tests {
             Ok(())
         }
 
-        fn complete_long(
-            &self,
-            _max_tokens: u64,
-            system: &str,
-            user: &str,
-            sink: &mut dyn FnMut(&str) -> ControlFlow<()>,
-            keep_going: &dyn Fn() -> bool,
-        ) -> Result<crate::Ended> {
-            self.complete(system, user, sink, keep_going)?;
-            Ok(crate::Ended::Whole)
-        }
+        crate::long_reply_is_whole!();
     }
 
     /// "Translates" by putting each word in capitals, which leaves the
@@ -1732,17 +1722,7 @@ mod tests {
                 Ok(())
             }
 
-            fn complete_long(
-                &self,
-                _max_tokens: u64,
-                system: &str,
-                user: &str,
-                sink: &mut dyn FnMut(&str) -> ControlFlow<()>,
-                keep_going: &dyn Fn() -> bool,
-            ) -> Result<crate::Ended> {
-                self.complete(system, user, sink, keep_going)?;
-                Ok(crate::Ended::Whole)
-            }
+            crate::long_reply_is_whole!();
         }
         let llm = Systems(Mutex::new(Vec::new()));
         let out = translate(
@@ -2076,17 +2056,7 @@ mod tests {
                 Err(AskError::Llm("sem memória".into()))
             }
 
-            fn complete_long(
-                &self,
-                _max_tokens: u64,
-                system: &str,
-                user: &str,
-                sink: &mut dyn FnMut(&str) -> ControlFlow<()>,
-                keep_going: &dyn Fn() -> bool,
-            ) -> Result<crate::Ended> {
-                self.complete(system, user, sink, keep_going)?;
-                Ok(crate::Ended::Whole)
-            }
+            crate::long_reply_is_whole!();
         }
         let err = translate(&Broken, "olá", Target::En, &mut |_, _| {}, &|| true).unwrap_err();
         assert!(matches!(err, AskError::Llm(_)));
@@ -2168,17 +2138,7 @@ mod tests {
             Ok(())
         }
 
-        fn complete_long(
-            &self,
-            _max_tokens: u64,
-            system: &str,
-            user: &str,
-            sink: &mut dyn FnMut(&str) -> ControlFlow<()>,
-            keep_going: &dyn Fn() -> bool,
-        ) -> Result<crate::Ended> {
-            self.complete(system, user, sink, keep_going)?;
-            Ok(crate::Ended::Whole)
-        }
+        crate::long_reply_is_whole!();
     }
 
     #[test]

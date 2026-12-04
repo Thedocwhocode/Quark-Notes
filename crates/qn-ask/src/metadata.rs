@@ -25,8 +25,6 @@
 //! ever kept over what the record already has: that is the caller's rule
 //! (`qn_core::Workspace::fill_reference`).
 
-use std::ops::ControlFlow;
-
 use qn_cite::{Date, Name, Reference, find_dois, fold, normalize_doi};
 use serde_json::Value;
 
@@ -187,23 +185,8 @@ fn fence(text: &str) -> String {
 }
 
 fn ask(llm: &dyn Llm, user: &str, keep_going: &dyn Fn() -> bool) -> Result<String> {
-    let mut reply = String::new();
-    let mut full = false;
-    let outcome = llm.complete_long(
-        REPLY_TOKENS,
-        SYSTEM,
-        user,
-        &mut |piece| {
-            reply.push_str(piece);
-            if reply.len() > REPLY_BYTES {
-                full = true;
-                ControlFlow::Break(())
-            } else {
-                ControlFlow::Continue(())
-            }
-        },
-        keep_going,
-    );
+    let (outcome, reply, full) =
+        crate::llm::capped_reply(llm, REPLY_TOKENS, SYSTEM, user, REPLY_BYTES, keep_going);
     match outcome {
         // Too long to be a record: what came is checked, and turned down
         // when it is not a whole object.
@@ -446,7 +429,7 @@ mod tests {
             &self,
             _system: &str,
             user: &str,
-            sink: &mut dyn FnMut(&str) -> ControlFlow<()>,
+            sink: &mut dyn FnMut(&str) -> std::ops::ControlFlow<()>,
             _keep_going: &dyn Fn() -> bool,
         ) -> Result<()> {
             self.asked.lock().unwrap().push(user.to_owned());
@@ -460,17 +443,7 @@ mod tests {
             Ok(())
         }
 
-        fn complete_long(
-            &self,
-            _max_tokens: u64,
-            system: &str,
-            user: &str,
-            sink: &mut dyn FnMut(&str) -> ControlFlow<()>,
-            keep_going: &dyn Fn() -> bool,
-        ) -> Result<crate::Ended> {
-            self.complete(system, user, sink, keep_going)?;
-            Ok(crate::Ended::Whole)
-        }
+        crate::long_reply_is_whole!();
     }
 
     const PAGES_TEXT: &str = "Journal of Emergency Medicine 2021; 60(3): 1-9\n\

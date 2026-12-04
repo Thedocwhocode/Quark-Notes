@@ -34,6 +34,8 @@ pub mod model;
 pub mod prompt;
 pub mod sidecar;
 pub mod summary;
+#[cfg(test)]
+mod test_support;
 pub mod tools;
 pub mod translate;
 

@@ -5,22 +5,14 @@ use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use qn_core::KdfParams;
-use qn_engine_client::EngineClient;
+mod common;
+
+use common::new_backend as backend;
 use qn_voice::{CountingTranscriber, Transcriber};
-use quark_notes_desktop::backend::{Backend, engine_path};
 use quark_notes_desktop::msg::Msg;
 use quark_notes_desktop::voice::{Capture, Microphone, VoiceEvent};
 
 const RATE: u32 = 48_000;
-
-fn backend(dir: &std::path::Path) -> Arc<Backend> {
-    Arc::new(Backend::new(
-        dir,
-        EngineClient::new(engine_path()),
-        KdfParams::insecure_fast(),
-    ))
-}
 
 fn tone(seconds: f32, rate: u32) -> Vec<f32> {
     let n = (seconds * rate as f32) as usize;

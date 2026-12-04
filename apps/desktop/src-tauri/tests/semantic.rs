@@ -1,24 +1,25 @@
 //! Semantic search through the window's commands, with the hashing
 //! stand-in for the model.
 
+mod common;
+
 use std::sync::Arc;
 
-use qn_core::KdfParams;
-use qn_engine_client::EngineClient;
+use common::{PW, new_backend};
 use qn_semantic::HashEmbedder;
-use quark_notes_desktop::backend::{Backend, engine_path};
+use quark_notes_desktop::backend::Backend;
 
-const PW: &str = "pão de queijo às três da tarde";
+/// A backend with a vault made and open in `dir` itself.
+fn backend(dir: &std::path::Path) -> Arc<Backend> {
+    let b = new_backend(dir);
+    b.create(PW).unwrap();
+    b
+}
 
 #[test]
 fn indexing_runs_in_batches_and_the_search_bar_uses_meaning() {
     let tmp = tempfile::tempdir().unwrap();
-    let b = Arc::new(Backend::new(
-        tmp.path(),
-        EngineClient::new(engine_path()),
-        KdfParams::insecure_fast(),
-    ));
-    b.create(PW).unwrap();
+    let b = backend(tmp.path());
 
     let st = b.semantic_status().unwrap();
     assert!(!st.installed && !st.enabled && !st.ready);
@@ -54,16 +55,6 @@ fn indexing_runs_in_batches_and_the_search_bar_uses_meaning() {
     b.semantic_remove().unwrap();
     assert!(!b.semantic_status().unwrap().enabled);
     assert!(b.search("cardiologia").unwrap().is_empty());
-}
-
-fn backend(dir: &std::path::Path) -> Arc<Backend> {
-    let b = Arc::new(Backend::new(
-        dir,
-        EngineClient::new(engine_path()),
-        KdfParams::insecure_fast(),
-    ));
-    b.create(PW).unwrap();
-    b
 }
 
 #[test]

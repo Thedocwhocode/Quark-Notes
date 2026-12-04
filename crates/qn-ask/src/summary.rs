@@ -29,7 +29,6 @@
 
 use std::collections::HashSet;
 use std::fmt::Write as _;
-use std::ops::ControlFlow;
 
 use qn_cite::fold;
 use qn_core::{MAX_FIELD_TEXT, MAX_QUOTE, Outline, Summary, SummaryField};
@@ -290,23 +289,8 @@ fn ask(
     bytes: usize,
     keep_going: &dyn Fn() -> bool,
 ) -> Result<String> {
-    let mut reply = String::new();
-    let mut full = false;
-    let outcome = llm.complete_long(
-        tokens,
-        system,
-        user,
-        &mut |piece| {
-            reply.push_str(piece);
-            if reply.len() > bytes {
-                full = true;
-                ControlFlow::Break(())
-            } else {
-                ControlFlow::Continue(())
-            }
-        },
-        keep_going,
-    );
+    let (outcome, reply, full) =
+        crate::llm::capped_reply(llm, tokens, system, user, bytes, keep_going);
     match outcome {
         // Too long: what came is checked, and turned down when it is not
         // a whole object.

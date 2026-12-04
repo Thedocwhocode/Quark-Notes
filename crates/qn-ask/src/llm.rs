@@ -54,6 +54,62 @@ pub trait Llm: Send + Sync {
     ) -> Result<Ended>;
 }
 
+/// Writes the [`Llm::complete_long`] of a test model with no budget of its
+/// own: it answers as [`Llm::complete`] does and says the reply ended
+/// ([`Ended::Whole`]). Named in each `impl` that uses it, so every `Llm`
+/// still says what it does with the budget (see the trait), without the
+/// same seven-line forwarder copied into every test.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! long_reply_is_whole {
+    () => {
+        fn complete_long(
+            &self,
+            _max_tokens: u64,
+            system: &str,
+            user: &str,
+            sink: &mut dyn FnMut(&str) -> ::std::ops::ControlFlow<()>,
+            keep_going: &dyn Fn() -> bool,
+        ) -> $crate::Result<$crate::Ended> {
+            self.complete(system, user, sink, keep_going)?;
+            Ok($crate::Ended::Whole)
+        }
+    };
+}
+
+/// Asks for a long reply ([`Llm::complete_long`] with `max_tokens`) and
+/// gathers it, stopping the model as soon as the text passes `cap` bytes.
+/// Returns how the call ended, the text, and whether it was stopped for
+/// the cap (the call then ends in [`crate::AskError::Cancelled`]). Each
+/// caller decides what a reply stopped that way is still good for.
+pub(crate) fn capped_reply(
+    llm: &dyn Llm,
+    max_tokens: u64,
+    system: &str,
+    user: &str,
+    cap: usize,
+    keep_going: &dyn Fn() -> bool,
+) -> (Result<Ended>, String, bool) {
+    let mut reply = String::new();
+    let mut full = false;
+    let outcome = llm.complete_long(
+        max_tokens,
+        system,
+        user,
+        &mut |piece| {
+            reply.push_str(piece);
+            if reply.len() > cap {
+                full = true;
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            }
+        },
+        keep_going,
+    );
+    (outcome, reply, full)
+}
+
 /// A scripted model for tests: always answers `reply`, in small pieces.
 #[derive(Clone, Debug, Default)]
 pub struct ScriptedLlm {
@@ -176,17 +232,7 @@ impl Llm for ScriptedReplies {
         ScriptedLlm::new(&reply).complete(system, user, sink, keep_going)
     }
 
-    fn complete_long(
-        &self,
-        _max_tokens: u64,
-        system: &str,
-        user: &str,
-        sink: &mut dyn FnMut(&str) -> ControlFlow<()>,
-        keep_going: &dyn Fn() -> bool,
-    ) -> Result<Ended> {
-        self.complete(system, user, sink, keep_going)?;
-        Ok(Ended::Whole)
-    }
+    crate::long_reply_is_whole!();
 }
 
 #[cfg(feature = "llm")]

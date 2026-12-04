@@ -141,6 +141,17 @@ struct ClientHost {
     generation: u64,
 }
 
+/// What another device left on `server` for the recovery `phrase`: the
+/// sealed vault header a device needs to join that vault, whether it is
+/// new here ([`Backend::link_device`]) or follows a change of keys.
+pub(crate) async fn linked_header_blob(server: &str, phrase: &str) -> CmdResult<Vec<u8>> {
+    let lookup = Workspace::link_lookup(phrase).map_err(user_error)?;
+    fetch_header(server, lookup)
+        .await
+        .map_err(client_error)?
+        .ok_or_else(|| Msg::new("link_phrase_unknown"))
+}
+
 pub fn client_error(e: ClientError) -> Msg {
     match e {
         ClientError::Core(e) => user_error(e),
@@ -470,11 +481,7 @@ impl Backend {
             return Err(Msg::new("vault_exists_here"));
         }
         let server = check_server_url(server).map_err(user_error)?;
-        let lookup = Workspace::link_lookup(phrase).map_err(user_error)?;
-        let blob = fetch_header(&server, lookup)
-            .await
-            .map_err(client_error)?
-            .ok_or_else(|| Msg::new("link_phrase_unknown"))?;
+        let blob = linked_header_blob(&server, phrase).await?;
         let header = Workspace::open_linked_header(phrase, &blob).map_err(user_error)?;
         self.stop_client();
         let me = Arc::clone(self);

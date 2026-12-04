@@ -8,7 +8,7 @@ use qn_core::KdfParams;
 use qn_engine_client::EngineClient;
 use qn_sync_server::{MemRepo, app};
 use quark_notes_desktop::backend::{Backend, engine_path};
-use quark_notes_desktop::sync::UiEvent;
+use quark_notes_desktop::sync::{IncomingShareDto, UiEvent};
 
 const WAIT: Duration = Duration::from_secs(15);
 
@@ -63,6 +63,27 @@ impl Pc {
         })
     }
 
+    /// Whether note `id` reads here with `text` in it yet.
+    fn has(&self, id: &str, text: &str) -> bool {
+        self.b
+            .read_note(id)
+            .map(|c| c.body.contains(text))
+            .unwrap_or(false)
+    }
+
+    /// Waits for the one invite this computer should see, called `what`
+    /// in the timeout message, and hands it over.
+    async fn the_invite(&self, what: &str) -> IncomingShareDto {
+        until(what, || {
+            self.b
+                .incoming_shares()
+                .map(|s| s.len() == 1)
+                .unwrap_or(false)
+        })
+        .await;
+        self.b.incoming_shares().unwrap().remove(0)
+    }
+
     fn saw_status(&self, state: &str) -> bool {
         self.events
             .lock()
@@ -78,6 +99,27 @@ async fn until(what: &str, f: impl Fn() -> bool) {
         assert!(Instant::now() < deadline, "timed out waiting for {what}");
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
+}
+
+/// Ana's and Bia's computers, each with its own vault and both online on
+/// one fresh sync server.
+async fn ana_and_bia() -> (Pc, Pc) {
+    let url = serve().await;
+    let (ana, bia) = (pc(), pc());
+    ana.b.create("pão de queijo às três da tarde").unwrap();
+    bia.b.create("cavalo correto bateria grampo").unwrap();
+    ana.b.sync_enable(&url).unwrap();
+    bia.b.sync_enable(&url).unwrap();
+    both_online(&ana, &bia).await;
+    (ana, bia)
+}
+
+/// Waits until both computers are online.
+async fn both_online(a: &Pc, b: &Pc) {
+    until("both online", || {
+        a.state() == "online" && b.state() == "online"
+    })
+    .await;
 }
 
 /// Links `p` with `words`. The header for linking goes up once the other
@@ -139,22 +181,12 @@ async fn a_second_computer_links_and_follows_edits() {
     link_when_up(&b, &url, &words.join(" ")).await;
     assert_eq!(b.b.status(), "unlocked");
     until("B online", || b.state() == "online").await;
-    until("the note on B", || {
-        b.b.read_note(&n.id)
-            .map(|c| c.body.contains("escrito no A"))
-            .unwrap_or(false)
-    })
-    .await;
+    until("the note on B", || b.has(&n.id, "escrito no A")).await;
 
     // An edit on A shows up on B, and B's window is told which note.
     a.b.set_note_text(&n.id, "# Olá\n\nmudou no A").unwrap();
     until("B told about the edit", || b.saw_change_of(&n.id)).await;
-    until("the edit on B", || {
-        b.b.read_note(&n.id)
-            .map(|c| c.body.contains("mudou no A"))
-            .unwrap_or(false)
-    })
-    .await;
+    until("the edit on B", || b.has(&n.id, "mudou no A")).await;
 
     // And back: a folder made on B reaches A.
     let f = b.b.create_folder("Do B", None).unwrap();
@@ -178,16 +210,7 @@ async fn a_second_computer_links_and_follows_edits() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn sharing_a_note_between_two_people() {
-    let url = serve().await;
-    let (ana, bia) = (pc(), pc());
-    ana.b.create("pão de queijo às três da tarde").unwrap();
-    bia.b.create("cavalo correto bateria grampo").unwrap();
-    ana.b.sync_enable(&url).unwrap();
-    bia.b.sync_enable(&url).unwrap();
-    until("both online", || {
-        ana.state() == "online" && bia.state() == "online"
-    })
-    .await;
+    let (ana, bia) = ana_and_bia().await;
 
     let n = ana.b.create_note(None, "doc").unwrap();
     ana.b.set_note_text(&n.id, "# Pauta\n\nitem 1").unwrap();
@@ -196,14 +219,7 @@ async fn sharing_a_note_between_two_people() {
     assert_eq!(members.len(), 1);
     assert_eq!(members[0].code, code);
 
-    until("the invite", || {
-        bia.b
-            .incoming_shares()
-            .map(|s| s.len() == 1)
-            .unwrap_or(false)
-    })
-    .await;
-    let invite = bia.b.incoming_shares().unwrap().remove(0);
+    let invite = bia.the_invite("the invite").await;
     assert_eq!(invite.title, "Pauta");
     assert_eq!(
         invite.from_fingerprint,
@@ -213,24 +229,12 @@ async fn sharing_a_note_between_two_people() {
     assert_eq!(note, n.id);
     // Accepting asks the server for the note; its text arrives with the
     // next sync round.
-    until("the shared text at Bia", || {
-        bia.b
-            .read_note(&note)
-            .map(|c| c.body.contains("item 1"))
-            .unwrap_or(false)
-    })
-    .await;
+    until("the shared text at Bia", || bia.has(&note, "item 1")).await;
 
     bia.b
         .set_note_text(&note, "# Pauta\n\nitem 1\nitem 2 da Bia")
         .unwrap();
-    until("Bia's line at Ana", || {
-        ana.b
-            .read_note(&n.id)
-            .map(|c| c.body.contains("item 2 da Bia"))
-            .unwrap_or(false)
-    })
-    .await;
+    until("Bia's line at Ana", || ana.has(&n.id, "item 2 da Bia")).await;
 
     let left = ana.b.unshare_note(&n.id, &code).await.unwrap();
     assert!(left.is_empty());
@@ -249,38 +253,19 @@ async fn a_share_from_another_computer_after_a_removal_hands_over_the_new_key() 
     bia.b.sync_enable(&url).unwrap();
     let n = ana.b.create_note(None, "doc").unwrap();
     ana.b.set_note_text(&n.id, "# Pauta\n\nitem 1").unwrap();
-    until("both online", || {
-        ana.state() == "online" && bia.state() == "online"
-    })
-    .await;
+    both_online(&ana, &bia).await;
     let ana2 = pc();
     link_when_up(&ana2, &url, &words.join(" ")).await;
     until("the note on Ana's second computer", || {
-        ana2.b
-            .read_note(&n.id)
-            .map(|c| c.body.contains("item 1"))
-            .unwrap_or(false)
+        ana2.has(&n.id, "item 1")
     })
     .await;
 
     let code = bia.b.sync_info().unwrap().share_code;
     ana.b.share_note(&n.id, &code, "editor").await.unwrap();
-    until("the first invite", || {
-        bia.b
-            .incoming_shares()
-            .map(|s| s.len() == 1)
-            .unwrap_or(false)
-    })
-    .await;
-    let invite = bia.b.incoming_shares().unwrap().remove(0);
+    let invite = bia.the_invite("the first invite").await;
     let note = bia.b.accept_share(invite.id).unwrap();
-    until("the text at Bia", || {
-        bia.b
-            .read_note(&note)
-            .map(|c| c.body.contains("item 1"))
-            .unwrap_or(false)
-    })
-    .await;
+    until("the text at Bia", || bia.has(&note, "item 1")).await;
 
     // Ana's first computer takes Bia off and writes under the new key.
     ana.b.unshare_note(&n.id, &code).await.unwrap();
@@ -288,10 +273,7 @@ async fn a_share_from_another_computer_after_a_removal_hands_over_the_new_key() 
         .set_note_text(&n.id, "# Pauta\n\nitem 1\nitem 2 sem a Bia")
         .unwrap();
     until("the new text on Ana's second computer", || {
-        ana2.b
-            .read_note(&n.id)
-            .map(|c| c.body.contains("item 2 sem a Bia"))
-            .unwrap_or(false)
+        ana2.has(&n.id, "item 2 sem a Bia")
     })
     .await;
 
@@ -308,10 +290,7 @@ async fn a_share_from_another_computer_after_a_removal_hands_over_the_new_key() 
     let invite = bia.b.incoming_shares().unwrap().remove(0);
     let note = bia.b.accept_share(invite.id).unwrap();
     until("the text written after the removal, at Bia", || {
-        bia.b
-            .read_note(&note)
-            .map(|c| c.body.contains("item 2 sem a Bia"))
-            .unwrap_or(false)
+        bia.has(&note, "item 2 sem a Bia")
     })
     .await;
 }
@@ -382,9 +361,7 @@ async fn switching_servers_and_refusing_open_addresses() {
     let b = pc();
     link_when_up(&b, &two, &words).await;
     until("the note on the new device", || {
-        b.b.read_note(&n.id)
-            .map(|c| c.body.contains("Mudou de casa"))
-            .unwrap_or(false)
+        b.has(&n.id, "Mudou de casa")
     })
     .await;
     // And a computer that already has a vault cannot link over it.
@@ -397,16 +374,7 @@ async fn switching_servers_and_refusing_open_addresses() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_reader_sees_but_cannot_edit_and_contacts_can_be_verified() {
-    let url = serve().await;
-    let (ana, bia) = (pc(), pc());
-    ana.b.create("pão de queijo às três da tarde").unwrap();
-    bia.b.create("cavalo correto bateria grampo").unwrap();
-    ana.b.sync_enable(&url).unwrap();
-    bia.b.sync_enable(&url).unwrap();
-    until("both online", || {
-        ana.state() == "online" && bia.state() == "online"
-    })
-    .await;
+    let (ana, bia) = ana_and_bia().await;
 
     let n = ana.b.create_note(None, "doc").unwrap();
     ana.b.set_note_text(&n.id, "# Ata\n\nsó leitura").unwrap();
@@ -415,24 +383,11 @@ async fn a_reader_sees_but_cannot_edit_and_contacts_can_be_verified() {
     let members = ana.b.share_note(&n.id, &code, "reader").await.unwrap();
     assert_eq!(members[0].role, "reader");
 
-    until("the invite", || {
-        bia.b
-            .incoming_shares()
-            .map(|s| s.len() == 1)
-            .unwrap_or(false)
-    })
-    .await;
-    let invite = bia.b.incoming_shares().unwrap().remove(0);
+    let invite = bia.the_invite("the invite").await;
     assert_eq!(invite.role, "reader");
     assert!(!invite.known_sender && !invite.verified_sender);
     let note = bia.b.accept_share(invite.id).unwrap();
-    until("the text at Bia", || {
-        bia.b
-            .read_note(&note)
-            .map(|c| c.body.contains("só leitura"))
-            .unwrap_or(false)
-    })
-    .await;
+    until("the text at Bia", || bia.has(&note, "só leitura")).await;
     assert!(!bia.b.note_writable(&note).unwrap());
     let err = bia.b.set_note_text(&note, "mudei").unwrap_err();
     assert_eq!(err.code, "read_only", "{err}");
@@ -538,12 +493,7 @@ async fn a_change_of_keys_on_one_computer_and_the_other_joining() {
     }
     assert!(!b.b.sync_info().unwrap().account_closed);
     until("B online on the new account", || b.state() == "online").await;
-    until("B's edit on A", || {
-        a.b.read_note(&n.id)
-            .map(|c| c.body.contains("escrito em B"))
-            .unwrap_or(false)
-    })
-    .await;
+    until("B's edit on A", || a.has(&n.id, "escrito em B")).await;
     until("nothing left to bring", || {
         b.b.carry_left()
             .map(|c| c.notes == 0 && c.files == 0)

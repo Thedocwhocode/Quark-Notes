@@ -7,7 +7,6 @@
 use std::sync::Arc;
 
 use qn_core::{CarryLeft, Workspace};
-use qn_sync_client::fetch_header;
 use serde::Serialize;
 
 use crate::backend::{Backend, CmdResult, Words, user_error};
@@ -95,11 +94,7 @@ impl Backend {
         let server = self
             .with(|ws| Ok(ws.sync_config()?.map(|c| c.server)))?
             .ok_or_else(|| Msg::new("sync_off"))?;
-        let lookup = Workspace::link_lookup(phrase).map_err(user_error)?;
-        let blob = fetch_header(&server, lookup)
-            .await
-            .map_err(client_error)?
-            .ok_or_else(|| Msg::new("link_phrase_unknown"))?;
+        let blob = crate::sync::linked_header_blob(&server, phrase).await?;
         let header = Workspace::open_linked_header(phrase, &blob).map_err(user_error)?;
         self.stop_client();
         let me = Arc::clone(self);

@@ -54,17 +54,7 @@ impl Llm for Traced<'_> {
         out
     }
 
-    fn complete_long(
-        &self,
-        _max_tokens: u64,
-        system: &str,
-        user: &str,
-        sink: &mut dyn FnMut(&str) -> ControlFlow<()>,
-        keep_going: &dyn Fn() -> bool,
-    ) -> Result<qn_ask::Ended> {
-        self.complete(system, user, sink, keep_going)?;
-        Ok(qn_ask::Ended::Whole)
-    }
+    qn_ask::long_reply_is_whole!();
 }
 
 const NOTE: &str = "# Pressão arterial\n\

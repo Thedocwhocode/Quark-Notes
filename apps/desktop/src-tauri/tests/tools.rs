@@ -1,54 +1,12 @@
 //! "Assistente" (the text tools) through the window's commands, with a
 //! scripted model in place of llama-server.
 
-use std::sync::{Arc, Mutex};
+mod common;
 
+use std::sync::Arc;
+
+use common::{backend, replies};
 use qn_ask::ScriptedLlm;
-use qn_core::KdfParams;
-use qn_engine_client::EngineClient;
-use quark_notes_desktop::backend::{Backend, engine_path};
-
-const PW: &str = "pão de queijo às três da tarde";
-
-fn backend(dir: &std::path::Path) -> Arc<Backend> {
-    let b = Arc::new(Backend::new(
-        dir.join("vault"),
-        EngineClient::new(engine_path()),
-        KdfParams::insecure_fast(),
-    ));
-    b.set_models_dir(dir.join("modelos"));
-    b.create(PW).unwrap();
-    b
-}
-
-/// Answers each call with the next reply in the list.
-struct Replies(Mutex<Vec<&'static str>>);
-
-impl qn_ask::Llm for Replies {
-    fn complete(
-        &self,
-        _system: &str,
-        _user: &str,
-        sink: &mut dyn FnMut(&str) -> std::ops::ControlFlow<()>,
-        _keep_going: &dyn Fn() -> bool,
-    ) -> qn_ask::Result<()> {
-        let reply = self.0.lock().unwrap().remove(0);
-        let _ = sink(reply);
-        Ok(())
-    }
-
-    fn complete_long(
-        &self,
-        _max_tokens: u64,
-        system: &str,
-        user: &str,
-        sink: &mut dyn FnMut(&str) -> std::ops::ControlFlow<()>,
-        keep_going: &dyn Fn() -> bool,
-    ) -> qn_ask::Result<qn_ask::Ended> {
-        self.complete(system, user, sink, keep_going)?;
-        Ok(qn_ask::Ended::Whole)
-    }
-}
 
 #[test]
 fn a_draft_comes_back_and_nothing_is_written_until_it_is_kept() {
@@ -177,12 +135,12 @@ fn a_passage_carries_the_request_and_bad_drafts_are_reported() {
     let (_, user) = seen.lock().unwrap().clone().unwrap();
     assert!(user.ends_with("Request: explique as etapas"), "{user}");
 
-    b.use_llm(Arc::new(Replies(Mutex::new(vec!["NONE"]))));
+    b.use_llm(Arc::new(replies(vec!["NONE"])));
     assert_eq!(
         b.note_tool(&n.id, "tasks", None).unwrap_err().code,
         "tools_no_tasks"
     );
-    b.use_llm(Arc::new(Replies(Mutex::new(vec!["---", "***"]))));
+    b.use_llm(Arc::new(replies(vec!["---", "***"])));
     assert_eq!(
         b.note_tool(&n.id, "summary", None).unwrap_err().code,
         "tools_failed"

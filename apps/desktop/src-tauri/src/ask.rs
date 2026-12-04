@@ -513,11 +513,110 @@ fn remove_if_there(path: &std::path::Path) -> std::io::Result<()> {
     }
 }
 
+/// The reference record of note `id` and its first PDF, for a job whose
+/// model reads the PDF to fill the record or write beside it. Known before
+/// the model is asked for: a note in the trash, one shared to read only
+/// (the record cannot take what the model finds), one with no record and
+/// one with no PDF are turned down.
+fn record_and_pdf(
+    ws: &mut qn_core::Workspace,
+    id: &str,
+) -> CmdResult<(qn_cite::Reference, qn_core::AttachmentInfo)> {
+    let note = ws.read_note(id).map_err(user_error)?;
+    if note.note.trashed {
+        return Err(Msg::new("tools_in_trash"));
+    }
+    if !ws.is_writable(id).map_err(user_error)? {
+        return Err(Msg::new("read_only"));
+    }
+    Ok((reference_of(ws, id)?, first_pdf(ws, id)?))
+}
+
+/// The reference record of note `id`, or `reference_none`.
+fn reference_of(ws: &mut qn_core::Workspace, id: &str) -> CmdResult<qn_cite::Reference> {
+    ws.reference(id)
+        .map_err(user_error)?
+        .ok_or_else(|| Msg::new("reference_none"))
+}
+
+/// The first PDF attached to note `id`, or `reference_no_pdf`.
+fn first_pdf(ws: &qn_core::Workspace, id: &str) -> CmdResult<qn_core::AttachmentInfo> {
+    ws.attachments(id)
+        .map_err(user_error)?
+        .into_iter()
+        .next()
+        .ok_or_else(|| Msg::new("reference_no_pdf"))
+}
+
 impl Backend {
     fn ask_state(&self) -> std::sync::MutexGuard<'_, AskState> {
         self.ask
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Admits a model job that a window can stop by its `tag` (translate,
+    /// diagram, board, text tool, reference, summary). Admitted like a
+    /// question: under the vault's own lock, so it joins the session before
+    /// a lock or finds the vault closed, and only while no other job holds
+    /// the model. Returns the flag that stops it and the session it joined.
+    fn admit_job(&self, job: Job, tag: Option<u64>) -> CmdResult<(Arc<AtomicBool>, u64)> {
+        let guard = self.lock_ws();
+        if guard.is_none() {
+            return Err(crate::backend::locked());
+        }
+        let mut st = self.ask_state();
+        if st.stopped_before_start(tag) {
+            return Err(Msg::new("question_cancelled"));
+        }
+        if st.asking.is_some() {
+            return Err(st.work.busy(job));
+        }
+        let flag = Arc::new(AtomicBool::new(false));
+        st.asking = Some(Arc::clone(&flag));
+        st.work = job;
+        st.tag = tag;
+        Ok((flag, st.session))
+    }
+
+    /// Lets the model go after a job that [`Backend::admit_job`] let in,
+    /// and hands back the state still held, for a check that has to happen
+    /// in the same hold.
+    fn release_job(&self) -> std::sync::MutexGuard<'_, AskState> {
+        let mut st = self.ask_state();
+        st.asking = None;
+        st.work = Job::Answering;
+        st.tag = None;
+        st.last_used = Some(Instant::now());
+        st
+    }
+
+    /// Whether a job of `session` still counts once the model has replied:
+    /// not after a lock (`vault_was_locked`), nor after a stop pressed as
+    /// the reply came in (cancelled), so nothing it found is kept.
+    fn still_wanted(&self, cancelled: &AtomicBool, session: u64) -> CmdResult<()> {
+        if self.ask_state().session != session {
+            return Err(Msg::new("vault_was_locked"));
+        }
+        if cancelled.load(Ordering::Relaxed) {
+            return Err(ask_error(AskError::Cancelled));
+        }
+        Ok(())
+    }
+
+    /// Runs `read` on the vault for a job of `session`: turned down with
+    /// `vault_was_locked` once the vault was locked after the job began.
+    fn in_session<T>(
+        &self,
+        session: u64,
+        read: impl FnOnce(&mut qn_core::Workspace) -> qn_core::Result<T>,
+    ) -> CmdResult<T> {
+        let mut guard = self.lock_ws();
+        let ws = guard.as_mut().ok_or_else(crate::backend::locked)?;
+        if self.ask_state().session != session {
+            return Err(Msg::new("vault_was_locked"));
+        }
+        read(ws).map_err(user_error)
     }
 
     pub fn set_ask_notifier(&self, f: impl Fn(AskEvent) + Send + Sync + 'static) {
@@ -1417,32 +1516,9 @@ impl Backend {
     ) -> CmdResult<TranslateOutcome> {
         let target = Target::parse(target)
             .ok_or_else(|| Msg::new("invalid_input").with("detail", target))?;
-        let (cancelled, session) = {
-            // Admitted like a question: under the vault's own lock, so it
-            // joins the session before a lock or finds the vault closed.
-            let guard = self.lock_ws();
-            if guard.is_none() {
-                return Err(crate::backend::locked());
-            }
-            let mut st = self.ask_state();
-            if st.stopped_before_start(tag) {
-                return Err(Msg::new("question_cancelled"));
-            }
-            if st.asking.is_some() {
-                return Err(st.work.busy(Job::Translating));
-            }
-            let flag = Arc::new(AtomicBool::new(false));
-            st.asking = Some(Arc::clone(&flag));
-            st.work = Job::Translating;
-            st.tag = tag;
-            (flag, st.session)
-        };
+        let (cancelled, session) = self.admit_job(Job::Translating, tag)?;
         let result = self.translate_in(id, target, &cancelled, session);
-        let mut st = self.ask_state();
-        st.asking = None;
-        st.work = Job::Answering;
-        st.tag = None;
-        st.last_used = Some(Instant::now());
+        drop(self.release_job());
         result
     }
 
@@ -1455,14 +1531,7 @@ impl Backend {
     ) -> CmdResult<TranslateOutcome> {
         let keep_going = || !cancelled.load(Ordering::Relaxed);
         let ended = || Msg::new("vault_was_locked");
-        let note = {
-            let mut guard = self.lock_ws();
-            let ws = guard.as_mut().ok_or_else(crate::backend::locked)?;
-            if self.ask_state().session != session {
-                return Err(ended());
-            }
-            ws.read_note(id).map_err(user_error)?
-        };
+        let note = self.in_session(session, |ws| ws.read_note(id))?;
         if note.note.kind != NoteKind::Doc.as_str() {
             return Err(Msg::new("translate_only_text"));
         }
@@ -1577,30 +1646,9 @@ impl Backend {
         id: &str,
         tag: Option<u64>,
     ) -> CmdResult<DiagramOutcome> {
-        let (cancelled, session) = {
-            let guard = self.lock_ws();
-            if guard.is_none() {
-                return Err(crate::backend::locked());
-            }
-            let mut st = self.ask_state();
-            if st.stopped_before_start(tag) {
-                return Err(Msg::new("question_cancelled"));
-            }
-            if st.asking.is_some() {
-                return Err(st.work.busy(Job::Drawing));
-            }
-            let flag = Arc::new(AtomicBool::new(false));
-            st.asking = Some(Arc::clone(&flag));
-            st.work = Job::Drawing;
-            st.tag = tag;
-            (flag, st.session)
-        };
+        let (cancelled, session) = self.admit_job(Job::Drawing, tag)?;
         let result = self.diagram_in(id, &cancelled, session);
-        let mut st = self.ask_state();
-        st.asking = None;
-        st.work = Job::Answering;
-        st.tag = None;
-        st.last_used = Some(Instant::now());
+        drop(self.release_job());
         result
     }
 
@@ -1611,15 +1659,7 @@ impl Backend {
         session: u64,
     ) -> CmdResult<DiagramOutcome> {
         let keep_going = || !cancelled.load(Ordering::Relaxed);
-        let ended = || Msg::new("vault_was_locked");
-        let note = {
-            let mut guard = self.lock_ws();
-            let ws = guard.as_mut().ok_or_else(crate::backend::locked)?;
-            if self.ask_state().session != session {
-                return Err(ended());
-            }
-            ws.read_note(id).map_err(user_error)?
-        };
+        let note = self.in_session(session, |ws| ws.read_note(id))?;
         if note.note.kind != NoteKind::Doc.as_str() {
             return Err(Msg::new("diagram_only_text"));
         }
@@ -1635,14 +1675,9 @@ impl Backend {
         };
         // The title is the note's first line, already in the body.
         let drawing = qn_ask::diagram::draw(llm.as_ref(), "", &note.body, &check, &keep_going);
-        if self.ask_state().session != session {
-            return Err(ended());
-        }
         // A stop pressed as the reply came in still counts: nothing is
         // handed to the board.
-        if cancelled.load(Ordering::Relaxed) {
-            return Err(ask_error(AskError::Cancelled));
-        }
+        self.still_wanted(cancelled, session)?;
         match drawing.map_err(ask_error)? {
             qn_ask::diagram::Drawing::Done { mermaid, cut } => Ok(DiagramOutcome { mermaid, cut }),
             qn_ask::diagram::Drawing::Failed { .. } => Err(Msg::new("diagram_failed")),
@@ -1700,30 +1735,9 @@ impl Backend {
         if !qn_ask::board::askable(request) {
             return Err(Msg::new("board_nothing"));
         }
-        let (cancelled, session) = {
-            let guard = self.lock_ws();
-            if guard.is_none() {
-                return Err(crate::backend::locked());
-            }
-            let mut st = self.ask_state();
-            if st.stopped_before_start(tag) {
-                return Err(Msg::new("question_cancelled"));
-            }
-            if st.asking.is_some() {
-                return Err(st.work.busy(Job::Arranging));
-            }
-            let flag = Arc::new(AtomicBool::new(false));
-            st.asking = Some(Arc::clone(&flag));
-            st.work = Job::Arranging;
-            st.tag = tag;
-            (flag, st.session)
-        };
+        let (cancelled, session) = self.admit_job(Job::Arranging, tag)?;
         let result = self.arrange_in(shapes, request, &cancelled, session);
-        let mut st = self.ask_state();
-        st.asking = None;
-        st.work = Job::Answering;
-        st.tag = None;
-        st.last_used = Some(Instant::now());
+        let st = self.release_job();
         // Checked in the same hold that lets the model go: a lock or a stop
         // that came in up to this moment still keeps the actions off the
         // board, and none can slip in between the check and the release.
@@ -1921,30 +1935,9 @@ impl Backend {
         } else {
             None
         };
-        let (cancelled, session) = {
-            let guard = self.lock_ws();
-            if guard.is_none() {
-                return Err(crate::backend::locked());
-            }
-            let mut st = self.ask_state();
-            if st.stopped_before_start(tag) {
-                return Err(Msg::new("question_cancelled"));
-            }
-            if st.asking.is_some() {
-                return Err(st.work.busy(Job::Writing));
-            }
-            let flag = Arc::new(AtomicBool::new(false));
-            st.asking = Some(Arc::clone(&flag));
-            st.work = Job::Writing;
-            st.tag = tag;
-            (flag, st.session)
-        };
+        let (cancelled, session) = self.admit_job(Job::Writing, tag)?;
         let result = self.tool_in(id, tool, request.as_deref(), &cancelled, session);
-        let mut st = self.ask_state();
-        st.asking = None;
-        st.work = Job::Answering;
-        st.tag = None;
-        st.last_used = Some(Instant::now());
+        drop(self.release_job());
         result
     }
 
@@ -1957,15 +1950,7 @@ impl Backend {
         session: u64,
     ) -> CmdResult<ToolOutcome> {
         let keep_going = || !cancelled.load(Ordering::Relaxed);
-        let ended = || Msg::new("vault_was_locked");
-        let note = {
-            let mut guard = self.lock_ws();
-            let ws = guard.as_mut().ok_or_else(crate::backend::locked)?;
-            if self.ask_state().session != session {
-                return Err(ended());
-            }
-            ws.read_note(id).map_err(user_error)?
-        };
+        let note = self.in_session(session, |ws| ws.read_note(id))?;
         if note.note.kind != NoteKind::Doc.as_str() {
             return Err(Msg::new("tools_only_text"));
         }
@@ -1980,13 +1965,8 @@ impl Backend {
         // The title is the note's first line, already in the body.
         let writing =
             qn_ask::tools::write(llm.as_ref(), tool, "", &note.body, request, &keep_going);
-        if self.ask_state().session != session {
-            return Err(ended());
-        }
         // A stop pressed as the reply came in still counts: no draft.
-        if cancelled.load(Ordering::Relaxed) {
-            return Err(ask_error(AskError::Cancelled));
-        }
+        self.still_wanted(cancelled, session)?;
         match writing.map_err(ask_error)? {
             Writing::Done { text, cut } => Ok(ToolOutcome { text, cut }),
             Writing::Nothing => Err(Msg::new("tools_no_tasks")),
@@ -2118,10 +2098,7 @@ impl Backend {
             if !ws.is_writable(id).map_err(user_error)? {
                 return Err(Msg::new("read_only"));
             }
-            let record = ws
-                .reference(id)
-                .map_err(user_error)?
-                .ok_or_else(|| Msg::new("reference_none"))?;
+            let record = reference_of(ws, id)?;
             if qn_cite::normalize_doi(&record.doi).as_deref() != Some(shown.as_str()) {
                 return Err(Msg::new("reference_doi_changed"));
             }
@@ -2251,16 +2228,8 @@ impl Backend {
             {
                 return Err(Msg::new("grobid_server_changed"));
             }
-            let record = ws
-                .reference(id)
-                .map_err(user_error)?
-                .ok_or_else(|| Msg::new("reference_none"))?;
-            let pdf = ws
-                .attachments(id)
-                .map_err(user_error)?
-                .into_iter()
-                .next()
-                .ok_or_else(|| Msg::new("reference_no_pdf"))?;
+            let record = reference_of(ws, id)?;
+            let pdf = first_pdf(ws, id)?;
             let record = ReferenceView::of(&record);
             if record.has_header() {
                 return Ok(ReferenceFilled {
@@ -2319,25 +2288,7 @@ impl Backend {
         let (record, pdf) = {
             let mut guard = self.lock_ws();
             let ws = guard.as_mut().ok_or_else(crate::backend::locked)?;
-            let note = ws.read_note(id).map_err(user_error)?;
-            if note.note.trashed {
-                return Err(Msg::new("tools_in_trash"));
-            }
-            // A note shared to read only: the record cannot take what the
-            // model finds, so the model is not asked.
-            if !ws.is_writable(id).map_err(user_error)? {
-                return Err(Msg::new("read_only"));
-            }
-            let record = ws
-                .reference(id)
-                .map_err(user_error)?
-                .ok_or_else(|| Msg::new("reference_none"))?;
-            let pdf = ws
-                .attachments(id)
-                .map_err(user_error)?
-                .into_iter()
-                .next()
-                .ok_or_else(|| Msg::new("reference_no_pdf"))?;
+            let (record, pdf) = record_and_pdf(ws, id)?;
             (ReferenceView::of(&record), pdf)
         };
         if record.complete() {
@@ -2348,30 +2299,9 @@ impl Backend {
                 reference: record,
             });
         }
-        let (cancelled, session) = {
-            let guard = self.lock_ws();
-            if guard.is_none() {
-                return Err(crate::backend::locked());
-            }
-            let mut st = self.ask_state();
-            if st.stopped_before_start(tag) {
-                return Err(Msg::new("question_cancelled"));
-            }
-            if st.asking.is_some() {
-                return Err(st.work.busy(Job::Reading));
-            }
-            let flag = Arc::new(AtomicBool::new(false));
-            st.asking = Some(Arc::clone(&flag));
-            st.work = Job::Reading;
-            st.tag = tag;
-            (flag, st.session)
-        };
+        let (cancelled, session) = self.admit_job(Job::Reading, tag)?;
         let result = self.read_in(id, &pdf.id, &cancelled, session);
-        let mut st = self.ask_state();
-        st.asking = None;
-        st.work = Job::Answering;
-        st.tag = None;
-        st.last_used = Some(Instant::now());
+        drop(self.release_job());
         result
     }
 
@@ -2384,15 +2314,7 @@ impl Backend {
     ) -> CmdResult<ReferenceFilled> {
         use qn_ask::metadata::{self, Reading};
         let keep_going = || !cancelled.load(Ordering::Relaxed);
-        let ended = || Msg::new("vault_was_locked");
-        let bytes = {
-            let mut guard = self.lock_ws();
-            let ws = guard.as_mut().ok_or_else(crate::backend::locked)?;
-            if self.ask_state().session != session {
-                return Err(ended());
-            }
-            ws.attachment_file(pdf).map_err(user_error)?.1
-        };
+        let bytes = self.in_session(session, |ws| ws.attachment_file(pdf))?.1;
         let text = qn_cite::first_pages_text(&bytes, metadata::PAGES, metadata::TEXT_CHARS);
         drop(bytes);
         // A scan with no text layer: nothing for the model, which is not
@@ -2402,14 +2324,9 @@ impl Backend {
         }
         let llm = self.engine(&keep_going, session, false)?;
         let reading = metadata::read(llm.as_ref(), &text, &keep_going);
-        if self.ask_state().session != session {
-            return Err(ended());
-        }
         // A stop pressed as the reply came in still counts: nothing is
         // written.
-        if cancelled.load(Ordering::Relaxed) {
-            return Err(ask_error(AskError::Cancelled));
-        }
+        self.still_wanted(cancelled, session)?;
         match reading.map_err(ask_error)? {
             Reading::Done(found) => {
                 let found = *found;
@@ -2508,23 +2425,7 @@ impl Backend {
         let (study, pdf, had) = {
             let mut guard = self.lock_ws();
             let ws = guard.as_mut().ok_or_else(crate::backend::locked)?;
-            let note = ws.read_note(id).map_err(user_error)?;
-            if note.note.trashed {
-                return Err(Msg::new("tools_in_trash"));
-            }
-            if !ws.is_writable(id).map_err(user_error)? {
-                return Err(Msg::new("read_only"));
-            }
-            let record = ws
-                .reference(id)
-                .map_err(user_error)?
-                .ok_or_else(|| Msg::new("reference_none"))?;
-            let pdf = ws
-                .attachments(id)
-                .map_err(user_error)?
-                .into_iter()
-                .next()
-                .ok_or_else(|| Msg::new("reference_no_pdf"))?;
+            let (record, pdf) = record_and_pdf(ws, id)?;
             // With no outline asked for, a summary already there keeps its
             // own, so the person's corrections are never thrown away
             // without the window asking first (a window that has not read
@@ -2537,30 +2438,9 @@ impl Backend {
                 .as_deref()
                 .map(|s| qn_core::Outline::for_study(Some(s)))
         });
-        let (cancelled, session) = {
-            let guard = self.lock_ws();
-            if guard.is_none() {
-                return Err(crate::backend::locked());
-            }
-            let mut st = self.ask_state();
-            if st.stopped_before_start(tag) {
-                return Err(Msg::new("question_cancelled"));
-            }
-            if st.asking.is_some() {
-                return Err(st.work.busy(Job::Summarizing));
-            }
-            let flag = Arc::new(AtomicBool::new(false));
-            st.asking = Some(Arc::clone(&flag));
-            st.work = Job::Summarizing;
-            st.tag = tag;
-            (flag, st.session)
-        };
+        let (cancelled, session) = self.admit_job(Job::Summarizing, tag)?;
         let result = self.summarize_in(id, &pdf.id, outline, &cancelled, session);
-        let mut st = self.ask_state();
-        st.asking = None;
-        st.work = Job::Answering;
-        st.tag = None;
-        st.last_used = Some(Instant::now());
+        drop(self.release_job());
         result
     }
 
@@ -2574,15 +2454,7 @@ impl Backend {
     ) -> CmdResult<SummaryMade> {
         use qn_ask::summary::{self, Summarizing};
         let keep_going = || !cancelled.load(Ordering::Relaxed);
-        let ended = || Msg::new("vault_was_locked");
-        let bytes = {
-            let mut guard = self.lock_ws();
-            let ws = guard.as_mut().ok_or_else(crate::backend::locked)?;
-            if self.ask_state().session != session {
-                return Err(ended());
-            }
-            ws.attachment_file(pdf).map_err(user_error)?.1
-        };
+        let bytes = self.in_session(session, |ws| ws.attachment_file(pdf))?.1;
         let pages = qn_cite::first_pages_texts(&bytes, summary::PAGES, summary::TEXT_CHARS);
         drop(bytes);
         // A scan with no text layer: the model is not started for it.
@@ -2595,25 +2467,15 @@ impl Backend {
             Some(o) => o,
             None => {
                 let study = summary::classify(llm.as_ref(), &pages, &keep_going);
-                if self.ask_state().session != session {
-                    return Err(ended());
-                }
-                if cancelled.load(Ordering::Relaxed) {
-                    return Err(ask_error(AskError::Cancelled));
-                }
+                self.still_wanted(cancelled, session)?;
                 classified = study.map_err(ask_error)?;
                 qn_core::Outline::for_study(classified.map(qn_ask::metadata::Study::code))
             }
         };
         let reading = summary::read(llm.as_ref(), &pages, outline, &keep_going);
-        if self.ask_state().session != session {
-            return Err(ended());
-        }
         // A stop pressed as the reply came in still counts: nothing is
         // written.
-        if cancelled.load(Ordering::Relaxed) {
-            return Err(ask_error(AskError::Cancelled));
-        }
+        self.still_wanted(cancelled, session)?;
         let read = match reading.map_err(ask_error)? {
             Summarizing::Done(read) => *read,
             Summarizing::NoText => return Err(Msg::new("summary_no_text")),

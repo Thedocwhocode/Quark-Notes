@@ -3,27 +3,15 @@
 //! calls for, each field held to the page it came from, with a scripted
 //! model in place of llama-server.
 
-use std::sync::{Arc, Mutex};
+mod common;
 
+use std::sync::Arc;
+
+use common::{backend, held, never, reference_note};
 use lopdf::content::{Content, Operation};
 use lopdf::{Document, Object, Stream, dictionary};
 use qn_ask::{ScriptedLlm, ScriptedReplies};
-use qn_core::{KdfParams, PdfAdded};
-use qn_engine_client::EngineClient;
-use quark_notes_desktop::backend::{Backend, engine_path};
-
-const PW: &str = "pão de queijo às três da tarde";
-
-fn backend(dir: &std::path::Path) -> Arc<Backend> {
-    let b = Arc::new(Backend::new(
-        dir.join("vault"),
-        EngineClient::new(engine_path()),
-        KdfParams::insecure_fast(),
-    ));
-    b.set_models_dir(dir.join("modelos"));
-    b.create(PW).unwrap();
-    b
-}
+use quark_notes_desktop::backend::Backend;
 
 /// A PDF of several pages, each printing its own lines.
 fn pages_pdf(pages: &[&[&str]]) -> Vec<u8> {
@@ -66,76 +54,6 @@ fn pages_pdf(pages: &[&[&str]]) -> Vec<u8> {
     let mut out = Vec::new();
     doc.save_to(&mut out).unwrap();
     out
-}
-
-/// The note made for `bytes`, named after `name`.
-fn reference_note(b: &Backend, name: &str, bytes: &[u8]) -> String {
-    match b.add_pdf(None, name, bytes).unwrap() {
-        PdfAdded::Kept { note, .. } => note.id,
-        other => panic!("expected Kept, got {other:?}"),
-    }
-}
-
-/// A model that must not be asked: any call fails the test.
-struct Never;
-
-impl qn_ask::Llm for Never {
-    fn complete(
-        &self,
-        _system: &str,
-        _user: &str,
-        _sink: &mut dyn FnMut(&str) -> std::ops::ControlFlow<()>,
-        _keep_going: &dyn Fn() -> bool,
-    ) -> qn_ask::Result<()> {
-        panic!("the model was asked");
-    }
-
-    fn complete_long(
-        &self,
-        _max_tokens: u64,
-        _system: &str,
-        _user: &str,
-        _sink: &mut dyn FnMut(&str) -> std::ops::ControlFlow<()>,
-        _keep_going: &dyn Fn() -> bool,
-    ) -> qn_ask::Result<qn_ask::Ended> {
-        panic!("the model was asked");
-    }
-}
-
-/// A model that holds the job until told to go on, then answers `.2`.
-struct Held(
-    Mutex<Option<std::sync::mpsc::Receiver<()>>>,
-    std::sync::mpsc::Sender<()>,
-    &'static str,
-);
-
-impl qn_ask::Llm for Held {
-    fn complete(
-        &self,
-        _system: &str,
-        _user: &str,
-        sink: &mut dyn FnMut(&str) -> std::ops::ControlFlow<()>,
-        _keep_going: &dyn Fn() -> bool,
-    ) -> qn_ask::Result<()> {
-        let _ = self.1.send(());
-        if let Some(rx) = self.0.lock().unwrap().take() {
-            let _ = rx.recv();
-        }
-        let _ = sink(self.2);
-        Ok(())
-    }
-
-    fn complete_long(
-        &self,
-        _max_tokens: u64,
-        system: &str,
-        user: &str,
-        sink: &mut dyn FnMut(&str) -> std::ops::ControlFlow<()>,
-        keep_going: &dyn Fn() -> bool,
-    ) -> qn_ask::Result<qn_ask::Ended> {
-        self.complete(system, user, sink, keep_going)?;
-        Ok(qn_ask::Ended::Whole)
-    }
 }
 
 const PAGE_1: &[&str] = &[
@@ -300,7 +218,7 @@ fn a_kind_of_study_the_record_already_has_is_not_reported_as_new() {
 fn what_is_missing_is_said_before_the_model_is_asked() {
     let tmp = tempfile::tempdir().unwrap();
     let b = backend(tmp.path());
-    b.use_llm(Arc::new(Never));
+    b.use_llm(Arc::new(never()));
 
     let plain = b.create_note(None, "doc").unwrap();
     assert_eq!(
@@ -354,7 +272,7 @@ fn a_summary_waits_for_no_one_and_a_note_sent_to_the_trash_meanwhile_is_not_writ
     let id = article(&b);
     let (go, wait) = std::sync::mpsc::channel();
     let (started, asked) = std::sync::mpsc::channel();
-    b.use_llm(Arc::new(Held(Mutex::new(Some(wait)), started, PICOT)));
+    b.use_llm(Arc::new(held(wait, started, PICOT)));
     let reading = {
         let b = Arc::clone(&b);
         let id = id.clone();

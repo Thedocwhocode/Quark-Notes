@@ -2,68 +2,22 @@
 //! reads the first pages of the note's PDF and fills the record's empty
 //! fields, with a scripted model in place of llama-server.
 
+mod common;
+
 use std::sync::{Arc, Mutex};
 
+use common::{backend, held, never, reference_note};
 use lopdf::content::{Content, Operation};
 use lopdf::{Document, Object, Stream, dictionary};
 use qn_ask::ScriptedLlm;
 use qn_ask::doi_lookup::{LookupProblem, Service};
 use qn_ask::grobid::GrobidProblem;
-use qn_core::{KdfParams, PdfAdded};
-use qn_engine_client::EngineClient;
-use quark_notes_desktop::backend::{Backend, engine_path};
-
-const PW: &str = "pão de queijo às três da tarde";
-
-fn backend(dir: &std::path::Path) -> Arc<Backend> {
-    let b = Arc::new(Backend::new(
-        dir.join("vault"),
-        EngineClient::new(engine_path()),
-        KdfParams::insecure_fast(),
-    ));
-    b.set_models_dir(dir.join("modelos"));
-    b.create(PW).unwrap();
-    b
-}
+use quark_notes_desktop::backend::Backend;
 
 /// A one-page PDF with no metadata that prints each of `lines`; with no
 /// lines, a page with no text at all, as a scan without a text layer.
 fn pdf(lines: &[&str]) -> Vec<u8> {
-    let mut doc = Document::with_version("1.5");
-    let pages_id = doc.new_object_id();
-    let font_id = doc.add_object(dictionary! {
-        "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica",
-    });
-    let mut operations = vec![
-        Operation::new("BT", vec![]),
-        Operation::new("Tf", vec!["F1".into(), 12.into()]),
-        Operation::new("Td", vec![72.into(), 720.into()]),
-    ];
-    for line in lines {
-        operations.push(Operation::new("Tj", vec![Object::string_literal(*line)]));
-        operations.push(Operation::new("Td", vec![0.into(), (-16).into()]));
-    }
-    operations.push(Operation::new("ET", vec![]));
-    let content = Content { operations };
-    let content_id = doc.add_object(Stream::new(dictionary! {}, content.encode().unwrap()));
-    let page_id = doc.add_object(dictionary! {
-        "Type" => "Page",
-        "Parent" => pages_id,
-        "Contents" => content_id,
-        "MediaBox" => vec![0.into(), 0.into(), 595.into(), 842.into()],
-    });
-    doc.objects.insert(
-        pages_id,
-        Object::Dictionary(dictionary! {
-            "Type" => "Pages", "Kids" => vec![page_id.into()], "Count" => 1,
-            "Resources" => dictionary! { "Font" => dictionary! { "F1" => font_id } },
-        }),
-    );
-    let catalog_id = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
-    doc.trailer.set("Root", catalog_id);
-    let mut out = Vec::new();
-    doc.save_to(&mut out).unwrap();
-    out
+    pages_pdf(&[lines])
 }
 
 const PAGE: &[&str] = &[
@@ -72,76 +26,6 @@ const PAGE: &[&str] = &[
     "Journal of Vascular Tests 2021",
     "doi: 10.5555/statins.2021",
 ];
-
-/// The note made for `bytes`, named after `name`.
-fn reference_note(b: &Backend, name: &str, bytes: &[u8]) -> String {
-    match b.add_pdf(None, name, bytes).unwrap() {
-        PdfAdded::Kept { note, .. } => note.id,
-        other => panic!("expected Kept, got {other:?}"),
-    }
-}
-
-/// A model that must not be asked: any call fails the test.
-struct Never;
-
-impl qn_ask::Llm for Never {
-    fn complete(
-        &self,
-        _system: &str,
-        _user: &str,
-        _sink: &mut dyn FnMut(&str) -> std::ops::ControlFlow<()>,
-        _keep_going: &dyn Fn() -> bool,
-    ) -> qn_ask::Result<()> {
-        panic!("the model was asked");
-    }
-
-    fn complete_long(
-        &self,
-        _max_tokens: u64,
-        _system: &str,
-        _user: &str,
-        _sink: &mut dyn FnMut(&str) -> std::ops::ControlFlow<()>,
-        _keep_going: &dyn Fn() -> bool,
-    ) -> qn_ask::Result<qn_ask::Ended> {
-        panic!("the model was asked");
-    }
-}
-
-/// A model that holds the job until told to go on, then answers `.2`.
-struct Held(
-    Mutex<Option<std::sync::mpsc::Receiver<()>>>,
-    std::sync::mpsc::Sender<()>,
-    &'static str,
-);
-
-impl qn_ask::Llm for Held {
-    fn complete(
-        &self,
-        _system: &str,
-        _user: &str,
-        sink: &mut dyn FnMut(&str) -> std::ops::ControlFlow<()>,
-        _keep_going: &dyn Fn() -> bool,
-    ) -> qn_ask::Result<()> {
-        let _ = self.1.send(());
-        if let Some(rx) = self.0.lock().unwrap().take() {
-            let _ = rx.recv();
-        }
-        let _ = sink(self.2);
-        Ok(())
-    }
-
-    fn complete_long(
-        &self,
-        _max_tokens: u64,
-        system: &str,
-        user: &str,
-        sink: &mut dyn FnMut(&str) -> std::ops::ControlFlow<()>,
-        keep_going: &dyn Fn() -> bool,
-    ) -> qn_ask::Result<qn_ask::Ended> {
-        self.complete(system, user, sink, keep_going)?;
-        Ok(qn_ask::Ended::Whole)
-    }
-}
 
 #[test]
 fn the_model_fills_the_empty_fields_with_what_the_pages_print() {
@@ -198,7 +82,7 @@ fn the_model_fills_the_empty_fields_with_what_the_pages_print() {
     assert_eq!(r.doi, "10.5555/statins.2021");
 
     // Read again with the record whole: the model is not asked.
-    b.use_llm(Arc::new(Never));
+    b.use_llm(Arc::new(never()));
     let again = b.reference_read_as(&id, None).unwrap();
     assert!(again.set.is_empty() && again.dropped.is_empty());
     assert_eq!(again.doi_to_check, None);
@@ -242,7 +126,7 @@ fn a_reply_that_is_not_a_record_twice_is_a_failure_that_writes_nothing() {
 fn what_is_missing_is_said_before_the_model_is_asked() {
     let tmp = tempfile::tempdir().unwrap();
     let b = backend(tmp.path());
-    b.use_llm(Arc::new(Never));
+    b.use_llm(Arc::new(never()));
 
     // A note that is not a reference.
     let plain = b.create_note(None, "doc").unwrap();
@@ -322,11 +206,7 @@ fn a_reading_waits_for_no_one_and_says_who_holds_the_model() {
 
     let (go, wait) = std::sync::mpsc::channel();
     let (started, asked) = std::sync::mpsc::channel();
-    b.use_llm(Arc::new(Held(
-        Mutex::new(Some(wait)),
-        started,
-        "not a record",
-    )));
+    b.use_llm(Arc::new(held(wait, started, "not a record")));
 
     let reading = {
         let b = Arc::clone(&b);
@@ -356,8 +236,8 @@ fn a_note_sent_to_the_trash_while_the_model_reads_is_not_filled() {
     let before = b.reference_get(&id).unwrap();
     let (go, wait) = std::sync::mpsc::channel();
     let (started, asked) = std::sync::mpsc::channel();
-    b.use_llm(Arc::new(Held(
-        Mutex::new(Some(wait)),
+    b.use_llm(Arc::new(held(
+        wait,
         started,
         r#"{"title": "Statins after stroke: a randomised trial", "authors": null,
             "journal": null, "year": 2021, "doi": null, "study_type": null}"#,

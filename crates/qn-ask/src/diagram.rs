@@ -10,8 +10,6 @@
 //! What lands on the board is plain elements, added in one step, so one
 //! Ctrl+Z takes the whole diagram away.
 
-use std::ops::ControlFlow;
-
 use crate::{Llm, Result};
 
 /// The most characters of the note the model reads. A short context
@@ -162,23 +160,8 @@ pub fn draw(
 }
 
 fn ask(llm: &dyn Llm, user: &str, keep_going: &dyn Fn() -> bool) -> Result<String> {
-    let mut reply = String::new();
-    let mut full = false;
-    let outcome = llm.complete_long(
-        REPLY_TOKENS,
-        SYSTEM,
-        user,
-        &mut |piece| {
-            reply.push_str(piece);
-            if reply.len() > REPLY_BYTES {
-                full = true;
-                ControlFlow::Break(())
-            } else {
-                ControlFlow::Continue(())
-            }
-        },
-        keep_going,
-    );
+    let (outcome, reply, full) =
+        crate::llm::capped_reply(llm, REPLY_TOKENS, SYSTEM, user, REPLY_BYTES, keep_going);
     match outcome {
         // A reply cut for length is used as far as it goes: the check
         // decides whether that is enough.
@@ -191,62 +174,9 @@ fn ask(llm: &dyn Llm, user: &str, keep_going: &dyn Fn() -> bool) -> Result<Strin
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Mutex;
-
     use super::*;
+    use crate::test_support::Replies;
     use crate::{AskError, ScriptedLlm};
-
-    /// Answers each call with the next reply in the list.
-    struct Replies {
-        left: Mutex<Vec<String>>,
-        asked: Mutex<Vec<String>>,
-        budgets: Mutex<Vec<u64>>,
-    }
-
-    impl Replies {
-        fn new(replies: &[&str]) -> Self {
-            let mut left: Vec<String> = replies.iter().map(|r| (*r).to_owned()).collect();
-            left.reverse();
-            Self {
-                left: Mutex::new(left),
-                asked: Mutex::new(Vec::new()),
-                budgets: Mutex::new(Vec::new()),
-            }
-        }
-    }
-
-    impl Llm for Replies {
-        fn complete(
-            &self,
-            _system: &str,
-            user: &str,
-            sink: &mut dyn FnMut(&str) -> ControlFlow<()>,
-            keep_going: &dyn Fn() -> bool,
-        ) -> Result<()> {
-            self.asked.lock().unwrap().push(user.to_owned());
-            if !keep_going() {
-                return Err(AskError::Cancelled);
-            }
-            let reply = self.left.lock().unwrap().pop().expect("one reply per call");
-            if sink(&reply).is_break() {
-                return Err(AskError::Cancelled);
-            }
-            Ok(())
-        }
-
-        fn complete_long(
-            &self,
-            max_tokens: u64,
-            system: &str,
-            user: &str,
-            sink: &mut dyn FnMut(&str) -> ControlFlow<()>,
-            keep_going: &dyn Fn() -> bool,
-        ) -> Result<crate::Ended> {
-            self.budgets.lock().unwrap().push(max_tokens);
-            self.complete(system, user, sink, keep_going)?;
-            Ok(crate::Ended::Whole)
-        }
-    }
 
     fn only_flowcharts(src: &str) -> std::result::Result<(), String> {
         if src.starts_with("flowchart") && src.contains("-->") {
@@ -301,7 +231,7 @@ mod tests {
                 cut: false
             }
         );
-        let asked = llm.asked.lock().unwrap();
+        let asked = llm.users();
         assert_eq!(asked.len(), 1);
         assert!(asked[0].contains("# Título\n\nTexto da nota."));
     }
@@ -311,7 +241,7 @@ mod tests {
         let llm = Replies::new(&["sequenceDiagram\nA->>B: oi", GOOD]);
         let got = draw(&llm, "", "Texto.", &only_flowcharts, &|| true).unwrap();
         assert!(matches!(got, Drawing::Done { .. }));
-        let asked = llm.asked.lock().unwrap();
+        let asked = llm.users();
         assert_eq!(asked.len(), 2);
         // Both tries get the longer budget, not an answer's.
         assert_eq!(*llm.budgets.lock().unwrap(), [REPLY_TOKENS, REPLY_TOKENS]);

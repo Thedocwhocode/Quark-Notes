@@ -2,40 +2,15 @@
 //! choice the user makes, and every job following that choice. A
 //! stand-in plays Anthropic, so nothing leaves the machine.
 
+mod common;
+
 use std::sync::{Arc, Mutex};
 
+use common::{PW, backend, model, shapes};
 use qn_ask::{AskError, CloudProblem, ScriptedLlm};
-use qn_core::KdfParams;
-use qn_engine_client::EngineClient;
-use quark_notes_desktop::ask::BoardShape;
-use quark_notes_desktop::backend::{Backend, engine_path};
+use quark_notes_desktop::backend::Backend;
 
-const PW: &str = "pão de queijo às três da tarde";
 const KEY: &str = "sk-ant-api03-chave-de-teste-ABCDEFGHIJKLMNOPQRSTUVWXYZ";
-
-fn backend(dir: &std::path::Path) -> Arc<Backend> {
-    let b = Arc::new(Backend::new(
-        dir.join("vault"),
-        EngineClient::new(engine_path()),
-        KdfParams::insecure_fast(),
-    ));
-    b.set_models_dir(dir.join("modelos"));
-    b.create(PW).unwrap();
-    b
-}
-
-fn shapes() -> Vec<BoardShape> {
-    vec![
-        BoardShape {
-            kind: "box".into(),
-            label: "Coleta".into(),
-        },
-        BoardShape {
-            kind: "box".into(),
-            label: "Análise".into(),
-        },
-    ]
-}
 
 /// Plays Anthropic: answers with `reply` and keeps every key it was
 /// built with.
@@ -155,29 +130,8 @@ fn forgetting_the_key_brings_the_answers_home() {
 }
 
 /// Fails the way Anthropic can.
-struct Fails(CloudProblem);
-
-impl qn_ask::Llm for Fails {
-    fn complete(
-        &self,
-        _system: &str,
-        _user: &str,
-        _sink: &mut dyn FnMut(&str) -> std::ops::ControlFlow<()>,
-        _keep_going: &dyn Fn() -> bool,
-    ) -> qn_ask::Result<()> {
-        Err(AskError::Cloud(self.0))
-    }
-
-    fn complete_long(
-        &self,
-        _max_tokens: u64,
-        _system: &str,
-        _user: &str,
-        _sink: &mut dyn FnMut(&str) -> std::ops::ControlFlow<()>,
-        _keep_going: &dyn Fn() -> bool,
-    ) -> qn_ask::Result<qn_ask::Ended> {
-        Err(AskError::Cloud(self.0))
-    }
+fn fails(problem: CloudProblem) -> impl qn_ask::Llm {
+    model(move |_, _, _| Err(AskError::Cloud(problem)))
 }
 
 #[test]
@@ -198,7 +152,7 @@ fn what_went_wrong_in_the_cloud_reaches_the_window_as_advice() {
         (CloudProblem::Unreachable, "cloud_unreachable"),
         (CloudProblem::Unexpected, "cloud_failed"),
     ] {
-        b.use_cloud_maker(move |_| Arc::new(Fails(problem)));
+        b.use_cloud_maker(move |_| Arc::new(fails(problem)));
         assert_eq!(b.board_arrange(&shapes(), "ligue").unwrap_err().code, code);
         assert_eq!(b.ask_question("retorno").unwrap_err().code, code);
     }
