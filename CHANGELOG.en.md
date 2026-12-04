@@ -11,6 +11,12 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.9.26: second step toward changing the master key, the change on your own device
+
+- **Second step toward changing the master key: the change on your own device.** The app can now replace a vault's whole key tree: a new master key, a new identity, a new recovery phrase, and the database key and every note's and file's key locked again. Your password stays the same. The change happens in two steps, so the new phrase is written down before anything depends on it: first the app checks your password and shows the new phrase; nothing has changed yet. Then you type the phrase back, which proves you wrote it down, and only then does the vault move to the new keys. From then on the old phrase opens nothing in this vault.
+- **A power cut in the middle of the change does not break the vault.** The database is copied already under the new key, and the original stays untouched until the copy takes its place in a single step. If the device shuts down before that, the vault opens as it was and the change is dropped; if it shuts down right after, the next unlock finishes the change by itself, with your password, the new phrase or even the old one.
+- **No screen yet, and only for vaults that have never synced.** This part lives in the app's core; the button comes in part 3. A vault that has synced has an account on the server tied to the old identity, and moving it to the new account is the next part (2b); until then the app refuses the change for those vaults with a clear message. After that comes 2c, which lets your contacts know and gives shared notes back.
+
 ### v0.9.25: first step toward changing the account's master key
 
 - **First step toward changing your account's master key.** Today, if someone copies your master key, changing your password does not help: the password only locks the same key again. The chosen fix is a full change: a new master key, a new identity and a new recovery phrase, with your notes and shares moved to the new account. This version brings the first part, on the server: an old account can be closed for good, at a request signed by the account itself. The server disconnects all its devices, deletes what it held for the account (encrypted notes, headers, invitations waiting for it) and refuses it from then on. People who had a note shared by that account keep their copy, read-only, as after any removal, and what it had already sent to others stays with them. The change itself, in the app, comes in the next versions.

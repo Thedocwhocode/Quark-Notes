@@ -485,7 +485,7 @@ fn title_from_name(name: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::KdfParams;
     use lopdf::content::{Content, Operation};
@@ -501,7 +501,7 @@ mod tests {
 
     /// A one-page PDF. `xmp` is put in the catalog; `pad` makes two files
     /// with the same details differ.
-    fn pdf(title: &str, doi: Option<&str>, pad: &str) -> Vec<u8> {
+    pub(crate) fn pdf(title: &str, doi: Option<&str>, pad: &str) -> Vec<u8> {
         let mut doc = Document::with_version("1.5");
         let pages_id = doc.new_object_id();
         let content_id =

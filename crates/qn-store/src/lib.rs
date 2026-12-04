@@ -29,6 +29,8 @@ pub enum StoreError {
     /// store already opened).
     #[error("{0}")]
     Invalid(String),
+    #[error("file error: {0}")]
+    Io(#[from] std::io::Error),
 }
 
 pub type Result<T> = std::result::Result<T, StoreError>;
@@ -360,6 +362,13 @@ impl Store {
         Ok(Self { conn })
     }
 
+    /// The schema version this database is at (SQLite's `user_version`).
+    pub fn schema_version(&self) -> Result<i64> {
+        Ok(self
+            .conn
+            .pragma_query_value(None, "user_version", |r| r.get(0))?)
+    }
+
     /// The page cache size in kibibytes (SQLite keeps a negative number
     /// for a size in KiB, a positive one for a page count).
     pub fn cache_kib(&self) -> Result<i64> {
@@ -373,6 +382,53 @@ impl Store {
             .conn
             .query_row("PRAGMA cipher_memory_security", [], |r| r.get(0))?;
         Ok(v == "1")
+    }
+
+    /// Writes a copy of the whole database to `path`, encrypted under
+    /// `key` (the vault's Master Key changed, finding 8). The copy is a
+    /// new file; this database is left as it was, so a change of keys cut
+    /// short leaves the vault opening as before. Refuses a path that
+    /// already exists. SQLCipher's own export carries every table and
+    /// index; the schema version goes with it, and the copy is on disk
+    /// before this returns.
+    pub fn export_rekeyed(&self, path: &Path, key: &Key32) -> Result<()> {
+        if path.exists() {
+            return Err(StoreError::Invalid(format!(
+                "{} already exists",
+                path.display()
+            )));
+        }
+        let target = path
+            .to_str()
+            .ok_or_else(|| StoreError::Invalid("the path is not UTF-8".into()))?;
+        let pragma = pragma_key(key);
+        // "PRAGMA key = \"x'…'\";" becomes the ATTACH's KEY clause.
+        let hex = pragma
+            .strip_prefix("PRAGMA key = ")
+            .and_then(|k| k.strip_suffix(';'))
+            .ok_or_else(|| StoreError::Invalid("key pragma".into()))?;
+        let mut attach = zeroize::Zeroizing::new(String::with_capacity(hex.len() + 64));
+        attach.push_str("ATTACH DATABASE ?1 AS rekeyed KEY ");
+        attach.push_str(hex);
+        self.conn.execute(&attach, [target])?;
+        let copied = (|| -> Result<()> {
+            self.conn
+                .query_row("SELECT sqlcipher_export('rekeyed')", [], |_| Ok(()))?;
+            let version: i64 = self
+                .conn
+                .pragma_query_value(None, "user_version", |r| r.get(0))?;
+            self.conn
+                .execute_batch(&format!("PRAGMA rekeyed.user_version = {version};"))?;
+            Ok(())
+        })();
+        let detached = self.conn.execute_batch("DETACH DATABASE rekeyed");
+        let done = copied.and(detached.map_err(StoreError::from));
+        if let Err(e) = done {
+            let _ = std::fs::remove_file(path);
+            return Err(e);
+        }
+        std::fs::File::open(path)?.sync_all()?;
+        Ok(())
     }
 
     /// Runs `f` inside a transaction that commits only if `f` succeeds.
@@ -561,6 +617,15 @@ impl Store {
             params![note_id, version],
         )?;
         Ok(())
+    }
+
+    /// Every stored note key, as `(note, version, wrapped)`.
+    pub fn all_note_keys(&self) -> Result<Vec<(String, u32, Vec<u8>)>> {
+        let mut st = self
+            .conn
+            .prepare("SELECT note_id, version, wrapped FROM note_keys ORDER BY note_id, version")?;
+        let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
 
     pub fn note_keys(&self, note_id: &str) -> Result<Vec<(u32, Vec<u8>)>> {
@@ -1398,6 +1463,19 @@ impl Store {
             }
             Ok(())
         })
+    }
+
+    /// Replaces an attachment's wrapped key (the vault's Master Key changed,
+    /// finding 8).
+    pub fn set_attachment_key(&self, id: &str, key: &[u8]) -> Result<()> {
+        let n = self.conn.execute(
+            "UPDATE attachments SET key = ?2 WHERE id = ?1",
+            params![id, key],
+        )?;
+        if n != 1 {
+            return Err(StoreError::NotFound(format!("attachment {id}")));
+        }
+        Ok(())
     }
 
     /// Every attachment, oldest first.

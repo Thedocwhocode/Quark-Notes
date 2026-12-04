@@ -79,6 +79,58 @@ fn rotating_recovery_revokes_the_old_phrase() {
     assert!(Vault::recover(&next, &old, 0).is_err());
 }
 
+/// Finding 8: a new Master Key under the same password. Nothing of the
+/// old tree opens the new header, and the new one derives other keys.
+#[test]
+fn rotating_the_master_key_replaces_the_whole_tree() {
+    let (header, mk, old_phrase) = Vault::create("pw", FAST).unwrap();
+    let (next, new_mk, new_phrase) = Vault::rotate_master(&header, &mk, "pw").unwrap();
+    assert_ne!(new_mk, mk);
+    assert_eq!(next.vault_id, header.vault_id);
+    assert_eq!(next.generation, header.generation + 1);
+    assert_ne!(next.salt, header.salt);
+    // The password opens the new header to the new key, as does the new
+    // phrase; the old phrase opens nothing there.
+    assert_eq!(Vault::unlock(&next, "pw", next.generation).unwrap(), new_mk);
+    assert_eq!(Vault::recover(&next, &new_phrase, 0).unwrap(), new_mk);
+    assert!(Vault::recover(&next, &old_phrase, 0).is_err());
+    assert_ne!(new_phrase.expose(), old_phrase.expose());
+    // A device that saw the new header refuses the old one, which the old
+    // phrase still opens.
+    assert!(Vault::unlock(&header, "pw", next.generation).is_err());
+    // Everything below the Master Key changes with it.
+    assert_ne!(new_mk.database_key(), mk.database_key());
+    assert_ne!(
+        Identity::from_master(&new_mk).public(),
+        Identity::from_master(&mk).public()
+    );
+    assert_ne!(
+        Vault::link_secret(&next, &new_mk)
+            .unwrap()
+            .unwrap()
+            .lookup(),
+        Vault::link_secret(&header, &mk).unwrap().unwrap().lookup()
+    );
+    // The old key cannot pass the new header off as its own.
+    let mut forged = next.clone();
+    forged.mac = header.mac.clone();
+    assert!(Vault::unlock(&forged, "pw", 0).is_err());
+}
+
+#[test]
+fn rotating_the_master_key_refuses_a_wrong_password_or_key() {
+    let (header, mk, _) = Vault::create("pw", FAST).unwrap();
+    assert!(matches!(
+        Vault::rotate_master(&header, &mk, "outra"),
+        Err(CryptoError::Decrypt)
+    ));
+    let other = MasterKey::generate().unwrap();
+    assert!(matches!(
+        Vault::rotate_master(&header, &other, "pw"),
+        Err(CryptoError::Decrypt)
+    ));
+}
+
 #[test]
 fn weakening_kdf_params_in_the_header_breaks_unlock() {
     let (mut header, _, _) = Vault::create("pw", FAST).unwrap();
