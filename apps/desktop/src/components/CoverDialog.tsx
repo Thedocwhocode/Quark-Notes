@@ -175,18 +175,19 @@ export function CoverDialog({
     }
   };
 
-  const save = async () => {
-    if (!noteId || !draft || busy) return;
+  // A change to the gallery (a template kept or removed): once it goes
+  // through, and the window is still in the same opening, `after` runs
+  // and the gallery is read again.
+  const changeGallery = async (id: string, call: () => Promise<unknown>, after: () => void) => {
     const n = opening.current;
     setBusy(true);
     setError(null);
     try {
-      await api.coverSave(draft.id, draft.name, draft.kind, draft.source);
+      await call();
       if (n !== opening.current) return;
-      setDraft(null);
-      setDraftCover(null);
+      after();
       onChanged();
-      await loadGallery(noteId);
+      await loadGallery(id);
     } catch (e) {
       if (n === opening.current) setError(errorText(e));
     } finally {
@@ -194,22 +195,21 @@ export function CoverDialog({
     }
   };
 
+  const save = async () => {
+    if (!noteId || !draft || busy) return;
+    await changeGallery(
+      noteId,
+      () => api.coverSave(draft.id, draft.name, draft.kind, draft.source),
+      () => {
+        setDraft(null);
+        setDraftCover(null);
+      },
+    );
+  };
+
   const remove = async (tpl: CoverTemplate) => {
     if (!noteId || busy) return;
-    const n = opening.current;
-    setBusy(true);
-    setError(null);
-    try {
-      await api.coverDelete(tpl.id);
-      if (n !== opening.current) return;
-      setDeleting(null);
-      onChanged();
-      await loadGallery(noteId);
-    } catch (e) {
-      if (n === opening.current) setError(errorText(e));
-    } finally {
-      if (n === opening.current) setBusy(false);
-    }
+    await changeGallery(noteId, () => api.coverDelete(tpl.id), () => setDeleting(null));
   };
 
   /** A new template starts from the one in use (or the plain note's). */

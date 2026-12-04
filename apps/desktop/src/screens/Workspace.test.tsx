@@ -4,26 +4,10 @@ import { screen, within } from "shadow-dom-testing-library";
 import { App } from "../App";
 import { withSummary } from "./Workspace";
 import type { Api } from "../lib/api";
-import type { AskEvent, AskStatus, Folder, NoteSummary, SyncEvent, SyncInfo } from "../lib/types";
+import type { AskEvent, AskStatus, Folder, NoteSummary, SyncEvent } from "../lib/types";
 import { findDialog } from "../test/dialog";
-
-function fakeApi(overrides: Partial<Api>): Api {
-  const notImpl = () => Promise.reject(new Error("not used"));
-  return new Proxy(overrides as Api, {
-    get: (t, k: string) => (k in t ? (t as never)[k] : notImpl),
-  });
-}
-
-const off: SyncInfo = {
-  enabled: false,
-  server: null,
-  state: "off",
-  error: null,
-  retry_in_secs: null,
-  share_code: "qn1:abc",
-  fingerprint: "AB12 CD34",
-  account_closed: false,
-};
+import { fakeApi, off } from "../test/app";
+import { ready } from "../test/askStatus";
 
 const note: NoteSummary = {
   id: "n1",
@@ -39,22 +23,6 @@ const note: NoteSummary = {
 const made: NoteSummary = { ...note, id: "n2", title: "Agenda" };
 const folderB: Folder = { id: "fb", parent_id: null, name: "Pasta B", sort: 0, icon: null, color: null };
 const inB: NoteSummary = { ...note, id: "nb", title: "Nota da pasta B", folder_id: "fb" };
-
-const ready = {
-  models: [],
-  recommended: "qwen3-4b",
-  ram: 0,
-  cpus: 1,
-  chosen: "qwen3-4b",
-  server_found: true,
-  cpu_ok: true,
-  ready: true,
-  starting: false,
-  downloading: null,
-  asking: false,
-  error: null,
-  cloud: false,
-} as AskStatus;
 
 /**
  * An unlocked vault with one note, and a translation that makes "Agenda".

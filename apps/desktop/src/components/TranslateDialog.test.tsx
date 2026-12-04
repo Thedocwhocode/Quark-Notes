@@ -6,6 +6,7 @@ import type { Api } from "../lib/api";
 import type { AskEvent, AskStatus, NoteSummary, TranslateOutcome } from "../lib/types";
 import { t } from "../i18n";
 import { TranslateDialog, defaultTarget, doneNotice } from "./TranslateDialog";
+import { ready } from "../test/askStatus";
 
 const note: NoteSummary = {
   id: "n1",
@@ -18,22 +19,6 @@ const note: NoteSummary = {
   updated_at: 0,
   trashed: false,
 };
-
-const ready = {
-  models: [],
-  recommended: "qwen3-4b",
-  ram: 0,
-  cpus: 1,
-  chosen: "qwen3-4b",
-  server_found: true,
-  cpu_ok: true,
-  ready: true,
-  starting: false,
-  downloading: null,
-  asking: false,
-  error: null,
-  cloud: false,
-} as AskStatus;
 
 function show(status: AskStatus, noteTranslate: Api["noteTranslate"], extra: Partial<Api> = {}) {
   let emit: (e: AskEvent) => void = () => {};

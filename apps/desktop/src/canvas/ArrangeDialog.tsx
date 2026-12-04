@@ -5,14 +5,13 @@
 // each is and the words in it); the core checks every line against that
 // list, and the board carries the actions out as one step, so Ctrl+Z takes
 // them all back.
-import { useEffect, useRef, useState } from "react";
-import { Alert, Button, Dialog, Progress, TextField } from "../ui";
+import { useState } from "react";
+import { Alert, Button, Dialog, TextField } from "../ui";
 import { useApi } from "../lib/context";
-import { errorText } from "../lib/api";
-import { canAsk, nextJob } from "../lib/jobs";
+import { useModelDialog } from "../lib/modelJob";
+import { JobProgress } from "../components/JobProgress";
 import { vaultLocks } from "../lib/session";
-import { isAppMessage, useT, type I18n } from "../i18n";
-import type { AskStatus } from "../lib/types";
+import { useT, type I18n } from "../i18n";
 import type { InsertResult } from "./DiagramDialog";
 
 /** A shape on the board as the board lists it for the actions. */
@@ -77,72 +76,13 @@ export function ArrangeDialog({
   const { t } = useT();
   const [request, setRequest] = useState("");
   const [seen, setSeen] = useState<{ shapes: ListedShape[]; picked: boolean }>({ shapes: [], picked: false });
-  const [status, setStatus] = useState<AskStatus | null>(null);
-  const [running, setRunning] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   // A request belongs to the opening it started in; leaving the screen
   // while one runs stops it, since nobody could press "Parar" any more.
-  const opening = useRef(0);
-  const mounted = useRef(true);
-  const busy = useRef(false);
-  // The tag of the request running here: a stop reaches that one only.
-  const job = useRef(0);
-  // Set by "Parar": whatever comes back after that is dropped, even if it
-  // was already on its way, so nothing lands after a stop.
-  const stopped = useRef(false);
-  const stop = () => {
-    stopped.current = true;
-    void api.askCancel(job.current).catch(() => undefined);
-  };
-
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-      if (busy.current) void api.askCancel(job.current).catch(() => undefined);
-    };
-  }, [api]);
-
-  useEffect(() => {
-    if (!open) return;
-    opening.current += 1;
-    setError(null);
-    setLoading(false);
-    setSeen(list());
-    let alive = true;
-    api.askStatus().then(
-      (s) => alive && setStatus(s),
-      (e) => alive && setError(errorText(e)),
-    );
-    return () => {
-      alive = false;
-    };
-    // `list` is read once per opening: the picture of the board the
-    // person saw when they opened the window.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [api, open]);
-
-  useEffect(() => {
-    if (!open) return;
-    let off: (() => void) | undefined;
-    let alive = true;
-    void api
-      .onAsk((e) => {
-        if (e.tipo === "carregando") setLoading(true);
-        else if (e.tipo === "pronto") setLoading(false);
-      })
-      .then((f) => {
-        if (alive) off = f;
-        else f();
-      });
-    return () => {
-      alive = false;
-      off?.();
-    };
-  }, [api, open]);
-
-  const noModel = !!status && !canAsk(status);
+  // `list` is read once per opening: the picture of the board the person
+  // saw when they opened the window.
+  const { status, noModel, running, loading, error, setError, stop, run } = useModelDialog(api, open, {
+    opened: () => setSeen(list()),
+  });
   const tooMany = seen.shapes.length > MAX_SHAPES;
   const tooLong = [...request].length > MAX_REQUEST;
 
@@ -152,39 +92,25 @@ export function ArrangeDialog({
     const now = list();
     setSeen(now);
     if (now.shapes.length > MAX_SHAPES) return;
-    const mine = opening.current;
     const locks = vaultLocks.now();
-    // Asked to lock meanwhile: the answer is for a vault that is closing.
-    const current = () =>
-      mounted.current && mine === opening.current && locks === vaultLocks.now();
-    busy.current = true;
-    stopped.current = false;
-    job.current = nextJob();
-    setRunning(true);
-    setError(null);
-    try {
-      const out = await api.boardArrange(
-        now.shapes.map((s) => ({ kind: s.kind, label: s.label })),
-        request.trim(),
-        job.current,
-      );
-      if (!current() || stopped.current) return;
-      const r = onApply(
-        out.actions,
-        now.shapes.map((s) => ({ id: s.id, members: s.members })),
-      );
-      if (r.ok) onDone(r.count);
-      else setError(actionsProblemText(t, r.code, r.line));
-    } catch (e) {
-      const cancelled = isAppMessage(e) && e.code === "question_cancelled";
-      if (current() && !cancelled) setError(errorText(e));
-    } finally {
-      busy.current = false;
-      if (mounted.current) {
-        setRunning(false);
-        setLoading(false);
-      }
-    }
+    await run(
+      (tag) =>
+        api.boardArrange(
+          now.shapes.map((s) => ({ kind: s.kind, label: s.label })),
+          request.trim(),
+          tag,
+        ),
+      (out) => {
+        const r = onApply(
+          out.actions,
+          now.shapes.map((s) => ({ id: s.id, members: s.members })),
+        );
+        if (r.ok) onDone(r.count);
+        else setError(actionsProblemText(t, r.code, r.line));
+      },
+      // Asked to lock meanwhile: the answer is for a vault that is closing.
+      { still: () => locks === vaultLocks.now() },
+    );
   };
 
   const count = seen.shapes.length;
@@ -252,12 +178,7 @@ export function ArrangeDialog({
         </p>
       )}
       {running && (
-        <div style={{ marginTop: 16 }} role="status">
-          <Progress aria-label={t("arrange:progress_label")} />
-          <p className="qn-text qn-muted" style={{ fontSize: 13, marginTop: 8 }}>
-            {loading ? t("arrange:loading") : t("arrange:working")}
-          </p>
-        </div>
+        <JobProgress label={t("arrange:progress_label")} text={loading ? t("arrange:loading") : t("arrange:working")} />
       )}
       {error && (
         <Alert severity="error" style={{ marginTop: 16 }}>

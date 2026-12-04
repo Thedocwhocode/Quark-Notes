@@ -24,8 +24,9 @@ import { GrobidPanel } from "./GrobidPanel";
 import { SummaryPanel } from "./SummaryPanel";
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
-import { canAsk, nextJob } from "../lib/jobs";
-import { isAppMessage, useT, type Vars } from "../i18n";
+import { canAsk } from "../lib/jobs";
+import { isCancelled, useAskEvents, useModelJob } from "../lib/modelJob";
+import { useT, type Vars } from "../i18n";
 import type {
   AskStatus,
   GrobidView,
@@ -179,24 +180,12 @@ export function ReferencePanel({
   const [summarizing, setSummarizing] = useState(false);
   // Bumped when the summary's reading put the kind of study on the record.
   const [refreshed, setRefreshed] = useState(0);
-  const mounted = useRef(true);
-  const busy = useRef(false);
-  const job = useRef(0);
-  // Set by "Parar": what comes back after it is dropped.
-  const stopped = useRef(false);
+  // Nobody could press "Parar" once the note is closed: the reading
+  // stops, and nothing is written.
+  const { mounted, stopped, stop, begin, end } = useModelJob(api);
   // Each read, filling, DOI confirmation and lookup is numbered, so one that ends
   // late never replaces the record a newer one brought.
   const reads = useRef(0);
-
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-      // Nobody could press "Parar" once the note is closed: the reading
-      // stops, and nothing is written.
-      if (busy.current) void api.askCancel(job.current).catch(() => undefined);
-    };
-  }, [api]);
 
   useEffect(() => {
     const read = ++reads.current;
@@ -212,7 +201,7 @@ export function ReferencePanel({
         if (current()) setRecord(null);
       },
     );
-  }, [api, noteId, version, refreshed]);
+  }, [api, noteId, version, refreshed, mounted]);
 
   useEffect(() => {
     let alive = true;
@@ -241,24 +230,7 @@ export function ReferencePanel({
     };
   }, [api, needsModel, models]);
 
-  useEffect(() => {
-    if (!running) return;
-    let off: (() => void) | undefined;
-    let alive = true;
-    void api
-      .onAsk((e) => {
-        if (e.tipo === "carregando") setLoading(true);
-        else if (e.tipo === "pronto") setLoading(false);
-      })
-      .then((f) => {
-        if (alive) off = f;
-        else f();
-      });
-    return () => {
-      alive = false;
-      off?.();
-    };
-  }, [api, running]);
+  useAskEvents(api, running, setLoading);
 
   if (!record) return null;
 
@@ -270,16 +242,14 @@ export function ReferencePanel({
   const idle = !running && !looking && !grobidReading && !summarizing;
 
   const fill = async () => {
-    busy.current = true;
-    stopped.current = false;
-    job.current = nextJob();
+    const tag = begin();
     setRunning(true);
     setResult(null);
     setError(null);
     setToCheck(null);
     const read = ++reads.current;
     try {
-      const out = await api.referenceRead(noteId, job.current);
+      const out = await api.referenceRead(noteId, tag);
       // The record changed either way, even with the panel closed by now:
       // the list and the editor read it again.
       if (out.set.length > 0) onChanged(noteId);
@@ -289,11 +259,9 @@ export function ReferencePanel({
       setResult(filledText(out, t, locale));
       setToCheck(out.doi_to_check);
     } catch (e) {
-      const cancelled = isAppMessage(e) && e.code === "question_cancelled";
-      if (mounted.current && !cancelled && !stopped.current && read === reads.current) setError(errorText(e));
+      if (mounted.current && !isCancelled(e) && !stopped.current && read === reads.current) setError(errorText(e));
     } finally {
-      busy.current = false;
-      if (mounted.current) {
+      if (end()) {
         setRunning(false);
         setLoading(false);
       }
@@ -368,11 +336,6 @@ export function ReferencePanel({
     if (!grobid) return;
     if (grobid.local) void readGrobid(grobid);
     else setGrobidAsking(true);
-  };
-
-  const stop = () => {
-    stopped.current = true;
-    void api.askCancel(job.current).catch(() => undefined);
   };
 
   const value = (f: ReferenceField): string => {

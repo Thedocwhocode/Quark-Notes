@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Alert, Button, Switch, TextField } from "../ui";
 import { useApi } from "../lib/context";
+import { useAlive } from "../lib/alive";
 import { errorText } from "../lib/api";
 import { useT } from "../i18n";
 import type { CloudStatus } from "../lib/types";
@@ -22,13 +23,7 @@ export function CloudPanel({ onChanged, disabled }: { onChanged: () => void; dis
   // it is dropped.
   const reads = useRef(0);
   // Once the panel is closed, nothing that comes back is shown.
-  const alive = useRef(true);
-  useEffect(() => {
-    alive.current = true;
-    return () => {
-      alive.current = false;
-    };
-  }, []);
+  const alive = useAlive();
 
   const load = useCallback(() => {
     const read = ++reads.current;
@@ -40,7 +35,7 @@ export function CloudPanel({ onChanged, disabled }: { onChanged: () => void; dis
         if (alive.current && read === reads.current) setError(errorText(e));
       },
     );
-  }, [api]);
+  }, [api, alive]);
   useEffect(load, [load]);
 
   /** Runs one change; says whether it went through and the panel is still open. */

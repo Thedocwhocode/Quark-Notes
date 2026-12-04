@@ -8,22 +8,7 @@ import type { AskStatus, BoardOutcome } from "../lib/types";
 import { t } from "../i18n";
 import { ArrangeDialog, actionsProblemText, MAX_SHAPES, type ListedShape, type ListedUnit } from "./ArrangeDialog";
 import type { InsertResult } from "./DiagramDialog";
-
-const ready = {
-  models: [],
-  recommended: "qwen3-4b",
-  ram: 0,
-  cpus: 1,
-  chosen: "qwen3-4b",
-  server_found: true,
-  cpu_ok: true,
-  ready: true,
-  starting: false,
-  downloading: null,
-  asking: false,
-  error: null,
-  cloud: false,
-} as AskStatus;
+import { ready } from "../test/askStatus";
 
 const two: ListedShape[] = [
   { id: "a", kind: "box", label: "Coleta", members: ["a", "a-t"] },

@@ -13,8 +13,8 @@ import { useEffect, useRef, useState } from "react";
 import { Alert, Button, Icon, IconButton, Progress, Select, TextField, Tooltip } from "../ui";
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
-import { nextJob } from "../lib/jobs";
-import { isAppMessage, useT, type Vars } from "../i18n";
+import { isCancelled, useAskEvents, useModelJob } from "../lib/modelJob";
+import { useT, type Vars } from "../i18n";
 import type { Outline, SummaryMade, SummaryView } from "../lib/types";
 
 const OUTLINES: Outline[] = ["picot", "peco", "pird", "spider", "pcc", "omrc"];
@@ -85,10 +85,8 @@ export function SummaryPanel({
   const [saving, setSaving] = useState(false);
   const [result, setResult] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const mounted = useRef(true);
-  const busy = useRef(false);
-  const job = useRef(0);
-  const stopped = useRef(false);
+  // Nobody could press "Parar" once the note is closed.
+  const { mounted, stopped, stop, begin, end } = useModelJob(api);
   // Each read is numbered, so one that ends late never replaces the
   // summary a newer one, or a reading or a correction, brought.
   const reads = useRef(0);
@@ -100,15 +98,6 @@ export function SummaryPanel({
   report.current = onRunning;
   const studied = useRef(onStudy);
   studied.current = onStudy;
-
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-      // Nobody could press "Parar" once the note is closed.
-      if (busy.current) void api.askCancel(job.current).catch(() => undefined);
-    };
-  }, [api]);
 
   useEffect(() => {
     const read = ++reads.current;
@@ -123,26 +112,9 @@ export function SummaryPanel({
         if (mounted.current && read === reads.current) setSummary(null);
       },
     );
-  }, [api, noteId, version]);
+  }, [api, noteId, version, mounted]);
 
-  useEffect(() => {
-    if (!running) return;
-    let off: (() => void) | undefined;
-    let alive = true;
-    void api
-      .onAsk((e) => {
-        if (e.tipo === "carregando") setLoading(true);
-        else if (e.tipo === "pronto") setLoading(false);
-      })
-      .then((f) => {
-        if (alive) off = f;
-        else f();
-      });
-    return () => {
-      alive = false;
-      off?.();
-    };
-  }, [api, running]);
+  useAskEvents(api, running, setLoading);
 
   if (!summary && (!canRead || readOnly)) return null;
 
@@ -154,16 +126,14 @@ export function SummaryPanel({
 
   const make = async () => {
     setConfirming(false);
-    busy.current = true;
-    stopped.current = false;
-    job.current = nextJob();
+    const tag = begin();
     setRunning(true);
     report.current(true);
     setResult(null);
     setError(null);
     const of = noteId;
     try {
-      const out = await api.summaryMake(of, choice === "auto" ? null : choice, job.current);
+      const out = await api.summaryMake(of, choice === "auto" ? null : choice, tag);
       // The record changed either way, even with the panel closed by now.
       if (out.study) studied.current();
       if (!mounted.current || stopped.current || shown.current !== of) return;
@@ -174,12 +144,11 @@ export function SummaryPanel({
       setOpen(true);
       setResult(madeText(out, t, locale));
     } catch (e) {
-      const cancelled = isAppMessage(e) && e.code === "question_cancelled";
-      if (mounted.current && !cancelled && !stopped.current && shown.current === of) setError(errorText(e));
+      if (mounted.current && !isCancelled(e) && !stopped.current && shown.current === of) setError(errorText(e));
     } finally {
-      busy.current = false;
+      const onScreen = end();
       report.current(false);
-      if (mounted.current) {
+      if (onScreen) {
         setRunning(false);
         setLoading(false);
       }
@@ -189,11 +158,6 @@ export function SummaryPanel({
   const start = () => {
     if (discards) setConfirming(true);
     else void make();
-  };
-
-  const stop = () => {
-    stopped.current = true;
-    void api.askCancel(job.current).catch(() => undefined);
   };
 
   const edit = (key: string, text: string) => {

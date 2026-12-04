@@ -4,9 +4,10 @@
 // then you get the new key (the words) and try it in the lock (typing them
 // back) before the old one stops working. Until that last step nothing
 // changes, and cancelling leaves the old words as they were.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { Alert, Button, Checkbox, Dialog, TextField } from "../ui";
 import { useApi } from "../lib/context";
+import { useAlive } from "../lib/alive";
 import { useT } from "../i18n";
 import { errorText } from "../lib/api";
 import { PasswordField } from "./PasswordFields";
@@ -25,13 +26,7 @@ export function RotateKeysDialog({ open, onClose, onDone }: { open: boolean; onC
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // The window can close (the vault locked) while an answer is on its way.
-  const alive = useRef(true);
-  useEffect(() => {
-    alive.current = true;
-    return () => {
-      alive.current = false;
-    };
-  }, []);
+  const alive = useAlive();
 
   useEffect(() => {
     if (open) {

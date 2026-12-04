@@ -6,28 +6,13 @@ import type { Api } from "../lib/api";
 import type { AskStatus, DiagramOutcome, NoteKind, NoteSummary } from "../lib/types";
 import { t } from "../i18n";
 import { DiagramDialog, problemText, type InsertResult } from "./DiagramDialog";
+import { ready } from "../test/askStatus";
 
 function summary(id: string, kind: NoteKind, title: string): NoteSummary {
   return { id, folder_id: null, kind, title, excerpt: "", pinned: false, created_at: 0, updated_at: 0, trashed: false };
 }
 
 const notes = [summary("board", "canvas", "Quadro"), summary("q2", "canvas", "Outro quadro"), summary("n1", "doc", "Consulta")];
-
-const ready = {
-  models: [],
-  recommended: "qwen3-4b",
-  ram: 0,
-  cpus: 1,
-  chosen: "qwen3-4b",
-  server_found: true,
-  cpu_ok: true,
-  ready: true,
-  starting: false,
-  downloading: null,
-  asking: false,
-  error: null,
-  cloud: false,
-} as AskStatus;
 
 const FLOW = "flowchart TD\n  A[Consulta] --> B[Alta]";
 
