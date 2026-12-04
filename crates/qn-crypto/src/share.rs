@@ -28,6 +28,10 @@ pub struct ShareEnvelope {
 }
 
 impl ShareEnvelope {
+    /// The exact bytes the sender signs: every field but `signature`, with
+    /// `context` left out entirely when it is empty, so a protocol-1
+    /// envelope (no context) still verifies against the bytes it was
+    /// signed over.
     fn signed_bytes(&self) -> Vec<u8> {
         let version = self.version.to_be_bytes();
         let mut fields: Vec<&[u8]> = vec![
@@ -48,6 +52,7 @@ impl ShareEnvelope {
         aad("share/sig", &fields)
     }
 
+    /// Binds the sealed note key to its note and key version.
     fn key_aad(&self) -> Vec<u8> {
         aad(
             "share/key",
@@ -75,6 +80,10 @@ fn kdf(eph_dh: &[u8; 32], auth_dh: &[u8; 32], env: &ShareEnvelope) -> Key32 {
     Key32::from_bytes(*out)
 }
 
+/// Seals a note key for one recipient, from one sender, and signs it.
+/// `context` is metadata chosen by the sender and covered by the signature;
+/// [`open_share`] does not compare it with anything, so the caller reads and
+/// checks it after opening.
 pub fn seal_share(
     sender: &Identity,
     recipient: &PublicIdentity,

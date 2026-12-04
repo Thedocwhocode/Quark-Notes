@@ -43,6 +43,7 @@ pub struct KeyEpoch {
     pub passes: Vec<u8>,
 }
 
+/// Binds the sealed list of editor passes to its note and key version.
 fn passes_aad(note_id: &str, version: u32) -> Vec<u8> {
     aad(
         "note/editor-passes",
@@ -50,6 +51,8 @@ fn passes_aad(note_id: &str, version: u32) -> Vec<u8> {
     )
 }
 
+/// Binds the old key, sealed under the new one, to the note and to both
+/// versions, so a member who joins later can still read older history.
 fn prev_aad(note_id: &str, new_v: u32, old_v: u32) -> Vec<u8> {
     aad(
         "note/keychain",
@@ -92,6 +95,10 @@ impl KeyEpoch {
         Self::build(owner, note_id, old, new, recipients, Some(editors))
     }
 
+    /// Shared body of the two public constructors: checks the new version
+    /// comes right after the old one, seals the new key to every recipient,
+    /// keeps the old key under the new one, seals the editors' passes when
+    /// there are any and signs the whole epoch.
     fn build(
         owner: &Identity,
         note_id: &str,
@@ -140,6 +147,11 @@ impl KeyEpoch {
         Ok(epoch)
     }
 
+    /// The exact bytes the owner signs: note, owner, previous key, version,
+    /// each envelope's recipient and signature (not the whole envelope) and,
+    /// for signed-edit epochs, the passes. The rest of an envelope, its
+    /// sealed key included, is covered by the envelope's own signature,
+    /// which is checked when it is opened in [`KeyEpoch::key_for`].
     fn signed_bytes(&self) -> Vec<u8> {
         let mut fields: Vec<&[u8]> = vec![
             self.note_id.as_bytes(),
@@ -162,7 +174,10 @@ impl KeyEpoch {
         aad("key-epoch", &fields)
     }
 
-    /// Checks the epoch was signed by `owner` and every envelope in it too.
+    /// Checks the epoch was signed by `owner` and that every envelope in it
+    /// names this note, version, owner and the epoch context. Each
+    /// envelope's own signature is checked when it is opened, in
+    /// [`KeyEpoch::key_for`].
     pub fn verify(&self, owner: &PublicIdentity) -> Result<(), CryptoError> {
         if &self.owner != owner {
             return Err(CryptoError::Signature);

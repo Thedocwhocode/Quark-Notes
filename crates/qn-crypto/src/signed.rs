@@ -42,11 +42,14 @@ const SIG_LEN: usize = 64;
 pub const PASS_LEN: usize = IDENTITY_LEN + SIG_LEN;
 const EDIT_HEADER: usize = SIGNED_MAGIC.len() + 1 + IDENTITY_LEN + SIG_LEN + 1;
 
+/// Appends a public identity as its X25519 then Ed25519 bytes.
 fn push_identity(out: &mut Vec<u8>, p: &PublicIdentity) {
     out.extend_from_slice(&p.x25519);
     out.extend_from_slice(&p.ed25519);
 }
 
+/// Reads a public identity written by `push_identity`; the caller checks
+/// the slice holds at least 64 bytes.
 fn read_identity(b: &[u8]) -> PublicIdentity {
     PublicIdentity {
         x25519: b[..32].try_into().expect("32 bytes"),
@@ -63,6 +66,7 @@ pub struct EditorPass {
     signature: [u8; SIG_LEN],
 }
 
+/// What the owner signs to let one editor edit one note at one key version.
 fn pass_bytes(note_id: &str, version: u32, editor: &PublicIdentity) -> Vec<u8> {
     aad(
         "note/editor-pass",
@@ -96,6 +100,7 @@ impl EditorPass {
             .verify(&pass_bytes(note_id, version, editor), &self.signature)
     }
 
+    /// The pass as fixed-length bytes: owner identity then signature.
     pub fn to_bytes(&self) -> [u8; PASS_LEN] {
         let mut out = [0u8; PASS_LEN];
         out[..32].copy_from_slice(&self.owner.x25519);
@@ -104,6 +109,7 @@ impl EditorPass {
         out
     }
 
+    /// Reads a pass written by `to_bytes`, refusing any other length.
     pub fn from_bytes(b: &[u8]) -> Result<Self, CryptoError> {
         if b.len() != PASS_LEN {
             return Err(CryptoError::Format("an editor pass has the wrong length"));

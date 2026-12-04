@@ -11,6 +11,10 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.9.32: las funciones antiguas del cifrado y del disco cifrado ya tienen comentarios
+
+- **Las funciones antiguas del cifrado y del disco cifrado ya tienen comentarios.** Nada cambia en la app para quien la usa. Es la primera parte de la limpieza prometida en la v0.9.31: las 105 funciones sin explicación de las dos partes más sensibles del código (la que cifra notas, claves y la bóveda, y la que guarda copias temporales cifradas en el disco) ahora dicen, justo encima, qué hacen y por qué. Quien las cambie después, persona o agente, las entiende antes. Las funciones antiguas sin comentario bajaron de 1.040 a 935, y la línea de base fijó el nuevo número. Las otras 935 llegan en las próximas partes.
+
 ### v0.9.31: el código ahora se vigila contra repetición, desperdicio y falta de explicación
 
 - **El código ahora se vigila contra repetición, desperdicio y falta de explicación.** Nada cambia en la app para ti. En cada cambio, la revisión automática ahora también busca código repetido (el mismo fragmento en dos lugares), código redundante o ineficiente (copias innecesarias, rodeos que no hacen nada, partes que nadie usa) y funciones nuevas sin un comentario que diga qué hacen. Ese código funciona hoy, pero con el tiempo se vuelve un "monstruo" difícil de mantener; detectarlo pronto sale más barato.

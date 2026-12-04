@@ -11,6 +11,10 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.9.32: the old encryption and encrypted-disk functions now have comments
+
+- **The old encryption and encrypted-disk functions now have comments.** Nothing changes in the app for you. This is the first part of the clean-up promised in v0.9.31: the 105 functions without an explanation in the two most sensitive parts of the code (the one that encrypts notes, keys and the vault, and the one that keeps encrypted temporary copies on disk) now say, right above them, what they do and why. Whoever changes them later, person or agent, understands them first. Old functions without a comment went from 1,040 down to 935, and the baseline locked in the new number. The other 935 come in the next parts.
+
 ### v0.9.31: the code is now watched for repetition, waste and missing explanations
 
 - **The code is now watched for repetition, waste and missing explanations.** Nothing changes in the app for you. On every change, the automatic check now also looks for repeated code (the same piece in two places), redundant or wasteful code (needless copies, detours that do nothing, parts nobody uses) and new functions without a comment saying what they do. Code like that works today, but over time it becomes a "monster" that is hard to maintain; catching it early is cheaper.

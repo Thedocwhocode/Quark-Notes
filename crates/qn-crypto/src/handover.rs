@@ -24,6 +24,7 @@ pub struct IdentityHandover {
     pub new_sig: Vec<u8>,
 }
 
+/// What both identities sign: the old public keys followed by the new ones.
 fn message(old: &PublicIdentity, new: &PublicIdentity) -> Vec<u8> {
     aad(
         "identity-handover",

@@ -384,6 +384,8 @@ fn session_kind(name: &str) -> Option<char> {
     .then_some(kind)
 }
 
+/// Binds a sealed block to this disk's domain, its file id, its position
+/// and the file's block count, so blocks cannot be swapped or dropped.
 fn aad(id: &[u8; ID_LEN], index: u32, total: u32) -> Vec<u8> {
     let mut a = Vec::with_capacity(DOMAIN.len() + ID_LEN + 8);
     a.extend_from_slice(DOMAIN);
@@ -393,6 +395,8 @@ fn aad(id: &[u8; ID_LEN], index: u32, total: u32) -> Vec<u8> {
     a
 }
 
+/// Takes the next `n` bytes off the front of `rest`; too few bytes means
+/// the file was cut or changed.
 fn take<'a>(rest: &mut &'a [u8], n: usize) -> Result<&'a [u8]> {
     if rest.len() < n {
         return Err(DiscoError::Adulterado);
@@ -402,11 +406,13 @@ fn take<'a>(rest: &mut &'a [u8], n: usize) -> Result<&'a [u8]> {
     Ok(head)
 }
 
+/// Reads the next little-endian `u32` off the front of `rest`.
 fn u32_at(rest: &mut &[u8]) -> Result<u32> {
     let b = take(rest, 4)?;
     Ok(u32::from_le_bytes(b.try_into().expect("4 bytes")))
 }
 
+/// Lower-case hex of the bytes, used for this disk's file names.
 fn hex(bytes: &[u8]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut s = String::with_capacity(bytes.len() * 2);
@@ -435,6 +441,7 @@ fn limpar(sess: &at::Handle) -> io::Result<bool> {
     limpar_com(sess, triturar)
 }
 
+/// The body of [`limpar`], with the wipe passed in so tests can make it fail.
 fn limpar_com(
     sess: &at::Handle,
     triturar: impl Fn(&at::Handle, &str) -> io::Result<()>,
@@ -503,19 +510,23 @@ mod at {
         .union(OFlags::CLOEXEC)
         .union(OFlags::NONBLOCK);
 
+    /// Opens a folder by path, refusing a link at the last step.
     pub fn open_dir_path(path: &Path) -> io::Result<Handle> {
         Ok(rfs::open(path, DIR, Mode::empty())?)
     }
 
+    /// Opens a folder inside `dir`, refusing a link.
     pub fn open_dir(dir: &Handle, name: &str) -> io::Result<Handle> {
         Ok(rfs::openat(dir, name, DIR, Mode::empty())?)
     }
 
+    /// Whether `name` inside `dir` is a symbolic link (not followed).
     pub fn is_link(dir: &Handle, name: &str) -> bool {
         rfs::statat(dir, name, AtFlags::SYMLINK_NOFOLLOW)
             .is_ok_and(|st| FileType::from_raw_mode(st.st_mode) == FileType::Symlink)
     }
 
+    /// A new folder inside `dir` that only this user can open.
     pub fn mkdir(dir: &Handle, name: &str) -> io::Result<()> {
         Ok(rfs::mkdirat(dir, name, Mode::from_raw_mode(0o700))?)
     }
@@ -551,6 +562,7 @@ mod at {
         )?)
     }
 
+    /// Keeps the opened file only if it is a regular file.
     fn regular(fd: OwnedFd) -> io::Result<File> {
         let st = rfs::fstat(&fd)?;
         if FileType::from_raw_mode(st.st_mode) != FileType::RegularFile {
@@ -574,6 +586,7 @@ mod at {
         }
     }
 
+    /// Renames `from` to `to` inside the same folder.
     pub fn rename(dir: &Handle, from: &str, to: &str) -> io::Result<()> {
         Ok(rfs::renameat(dir, from, dir, to)?)
     }
@@ -585,10 +598,12 @@ mod at {
         Ok(sess)
     }
 
+    /// Removes a file's name from `dir`.
     pub fn unlink(dir: &Handle, name: &str) -> io::Result<()> {
         Ok(rfs::unlinkat(dir, name, AtFlags::empty())?)
     }
 
+    /// Removes an empty folder from `dir`.
     pub fn rmdir(dir: &Handle, name: &str) -> io::Result<()> {
         Ok(rfs::unlinkat(dir, name, AtFlags::REMOVEDIR)?)
     }
@@ -630,14 +645,17 @@ mod at {
 
     pub type Handle = PathBuf;
 
+    /// Checks the path is a folder and not a link, and keeps the path.
     pub fn open_dir_path(path: &Path) -> io::Result<Handle> {
         dir_at(path.to_owned())
     }
 
+    /// Checks `name` inside `dir` is a folder and not a link.
     pub fn open_dir(dir: &Handle, name: &str) -> io::Result<Handle> {
         dir_at(dir.join(name))
     }
 
+    /// Accepts the path only if it is a folder and not a link.
     fn dir_at(p: PathBuf) -> io::Result<Handle> {
         let m = fs::symlink_metadata(&p)?;
         if m.file_type().is_symlink() || !m.is_dir() {
@@ -646,14 +664,17 @@ mod at {
         Ok(p)
     }
 
+    /// Whether `name` inside `dir` is a symbolic link (not followed).
     pub fn is_link(dir: &Handle, name: &str) -> bool {
         fs::symlink_metadata(dir.join(name)).is_ok_and(|m| m.file_type().is_symlink())
     }
 
+    /// A new folder inside `dir`.
     pub fn mkdir(dir: &Handle, name: &str) -> io::Result<()> {
         fs::create_dir(dir.join(name))
     }
 
+    /// A new file; fails if the name is taken.
     pub fn create(dir: &Handle, name: &str) -> io::Result<File> {
         OpenOptions::new()
             .read(true)
@@ -662,16 +683,23 @@ mod at {
             .open(dir.join(name))
     }
 
+    /// Opens an existing regular file for reading. The name is checked
+    /// with `regular` first, so a link found then is refused, but the check
+    /// and the open are two steps: a name swapped for a link in between is
+    /// followed.
     pub fn open_read(dir: &Handle, name: &str) -> io::Result<File> {
         regular(dir.join(name))?;
         File::open(dir.join(name))
     }
 
+    /// Opens an existing regular file for writing. As in `open_read`, the
+    /// link check comes before the open and is not atomic.
     pub fn open_write(dir: &Handle, name: &str) -> io::Result<File> {
         regular(dir.join(name))?;
         OpenOptions::new().write(true).open(dir.join(name))
     }
 
+    /// Refuses anything at the path but a regular file (a link included).
     fn regular(p: PathBuf) -> io::Result<()> {
         if !fs::symlink_metadata(p)?.file_type().is_file() {
             return Err(io::Error::other("not a regular file"));
@@ -695,6 +723,7 @@ mod at {
         }
     }
 
+    /// Renames `from` to `to` inside the same folder.
     pub fn rename(dir: &Handle, from: &str, to: &str) -> io::Result<()> {
         fs::rename(dir.join(from), dir.join(to))
     }
@@ -706,14 +735,17 @@ mod at {
         Ok(dir.join(to))
     }
 
+    /// Removes a file from `dir`.
     pub fn unlink(dir: &Handle, name: &str) -> io::Result<()> {
         fs::remove_file(dir.join(name))
     }
 
+    /// Removes an empty folder from `dir`.
     pub fn rmdir(dir: &Handle, name: &str) -> io::Result<()> {
         fs::remove_dir(dir.join(name))
     }
 
+    /// The names in a folder; a name that is not UTF-8 is left out.
     pub fn list(dir: &Handle) -> io::Result<Vec<String>> {
         let mut out = Vec::new();
         for entry in fs::read_dir(dir)? {
@@ -724,6 +756,7 @@ mod at {
         Ok(out)
     }
 
+    /// Off Unix, folder permissions are left as the system sets them.
     pub fn make_private(_dir: &Handle) -> super::Result<()> {
         Ok(())
     }

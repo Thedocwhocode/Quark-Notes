@@ -9,6 +9,23 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.9.32] - 2026-12-04
+
+### Em linguagem simples
+
+#### Mudado
+
+- **As funções antigas da criptografia e do disco cifrado ganharam comentários.** Nada muda no app para quem usa. É a primeira parte da faxina prometida na v0.9.31: as 105 funções sem explicação das duas partes mais sensíveis do código (a que cifra notas, chaves e o cofre, e a que guarda cópias temporárias cifradas no disco) agora dizem, logo acima, o que fazem e por quê. Quem mexer nelas depois, pessoa ou agente, entende antes de mudar. As funções antigas sem comentário caíram de 1.040 para 935, e a linha de base travou o novo número.
+
+#### Limites conhecidos
+
+- Faltam 935 funções antigas, que entram nas próximas partes: o núcleo das notas, o editor de quadros, o app e o restante.
+
+### Mudado
+
+- Comentários de documentação (`///`) acima das 78 funções sem comentário de `crates/qn-crypto` (`asset.rs`, `b64.rs`, `epoch.rs`, `handover.rs`, `identity.rs`, `keys.rs`, `members.rs`, `note.rs`, `share.rs`, `signed.rs`, `sync.rs`, `vault.rs`) e das 27 de `crates/qn-disco/src/lib.rs` (as funções de AAD e leitura do formato, `limpar_com` e as duas versões do módulo `at`, Unix e as demais). Os comentários dizem o que cada AAD amarra e por quê, o que cada verificação recusa e o que cada auxiliar de arquivo segue ou não segue. Nenhuma linha de código mudou.
+- `scripts/qualidade-base.json`: `funcoes_sem_comentario` de 1.040 para 935.
+
 ## [v0.9.31] - 2026-12-04
 
 ### Em linguagem simples
