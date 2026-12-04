@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use qn_core::{
     AttachmentError, AttachmentInfo, CoreError, ImportError, ImportReport, KdfParams,
     MAX_ATTACHMENT_BYTES, MAX_IMPORT_BYTES, MAX_IMPORT_REFS, NoteContent, NoteKind, NoteSummary,
-    PdfAdded, TextEdit, WeakPassword, Workspace,
+    PdfAdded, Playground, TextEdit, WeakPassword, Workspace,
 };
 use qn_engine_client::{
     EngineClient, EngineError, FunctionInfo, RenderRequest, Rendered, byte_to_utf16,
@@ -404,6 +404,12 @@ impl Backend {
     /// A note's summary, text and the version the editor sends back with its edits.
     pub fn read_note(&self, id: &str) -> CmdResult<NoteContent> {
         self.with(|ws| ws.read_note(id))
+    }
+
+    /// Note `id` beside the blob the sync server would store for it, built
+    /// and checked by the real sealing path; nothing is sent.
+    pub fn playground(&self, id: &str) -> CmdResult<Playground> {
+        self.with(|ws| ws.playground(id))
     }
 
     /// Applies editor edits with no base version, for the tests; the window uses

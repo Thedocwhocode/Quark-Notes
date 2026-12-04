@@ -22,6 +22,7 @@ mod medida;
 mod memory;
 mod password;
 mod pdf_search;
+mod playground;
 mod rotation;
 mod semantic;
 mod summary;
@@ -50,6 +51,7 @@ pub use password::{
     MAX_PASSWORD_BYTES, MIN_PASSWORD_CHARS, MIN_SCORE, PasswordCheck, WeakPassword, check_password,
 };
 pub use pdf_search::{PDF_INDEX_CHARS, PDF_INDEX_PAGES, PdfHit, pdf_passages};
+pub use playground::{CIPHER_HEAD, Checks, Held, Playground, Sealed};
 pub use qn_crypto::{KdfParams, PublicIdentity, RecoveryPhrase};
 pub use qn_store::{Folder, NoteKind};
 pub use qn_sync_proto as proto;

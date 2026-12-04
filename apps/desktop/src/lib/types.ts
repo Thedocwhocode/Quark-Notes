@@ -83,6 +83,58 @@ export interface NoteContent {
   version: string;
 }
 
+/** Why the playground built no envelope: nothing of the note would go now. */
+type PlaygroundHeld = "read_only" | "awaiting_pass";
+
+/** The sealed blob the sync server would store, cut into the parts a reader can name. */
+export interface PlaygroundSealed {
+  /** The note key's version, sent in clear. */
+  key_version: number;
+  /** A random id for the piece (hex), sent in clear. */
+  update_id: string;
+  /** The random nonce (hex). */
+  nonce: string;
+  /** The first bytes of the ciphertext (hex). */
+  cipher_head: string;
+  /** The whole ciphertext's length in bytes, padding included. */
+  cipher_len: number;
+  /** The authentication tag (hex). */
+  tag: string;
+  /** The note's bytes before sealing. */
+  plain_len: number;
+  /** The same with the signature added: what is sealed. */
+  signed_len: number;
+  /** The whole blob the server stores. */
+  blob_len: number;
+  /** The whole message on the wire. */
+  frame_len: number;
+}
+
+/** The checks run on the real blob. */
+export interface PlaygroundChecks {
+  opens_with_key: boolean;
+  other_key_refused: boolean;
+  words_looked_for: number;
+  /** The note's words found in clear in the blob: expected none. */
+  words_found: string[];
+}
+
+/** A note beside what the sync server would receive for it. Nothing is sent. */
+export interface Playground {
+  note_id: string;
+  title: string;
+  body: string;
+  /** The server's name for the note's document (hex). */
+  doc: string;
+  /** The account it lives under (hex), a pseudonym. */
+  account: string;
+  held: PlaygroundHeld | null;
+  sealed: PlaygroundSealed | null;
+  checks: PlaygroundChecks | null;
+  sync_on: boolean;
+  cloud_on: boolean;
+}
+
 /** An edit's answer: the summary and the version of what the editor shows. */
 export interface Edited {
   note: NoteSummary;

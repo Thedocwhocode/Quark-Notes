@@ -18,7 +18,9 @@ use std::sync::Arc;
 use ask::AskStatus;
 use backend::{Backend, CanvasElement, CmdResult, FolderDto, Secret};
 use msg::Msg;
-use qn_core::{Contact, KdfParams, NoteContent, NoteSummary, PdfHit, SearchHit, TextEdit};
+use qn_core::{
+    Contact, KdfParams, NoteContent, NoteSummary, PdfHit, Playground, SearchHit, TextEdit,
+};
 use qn_engine_client::{EngineClient, FunctionInfo, Rendered};
 use semantic::SemanticStatus;
 use sync::{IncomingShareDto, MemberDto, SyncInfo};
@@ -169,6 +171,12 @@ async fn note_create(b: B<'_>, folder_id: Option<String>, kind: String) -> CmdRe
 #[tauri::command]
 async fn note_read(b: B<'_>, id: String) -> CmdResult<NoteContent> {
     blocking(&b, move |b| b.read_note(&id)).await
+}
+/// A note beside what the sync server would receive for it (the playground): the
+/// envelope is built and checked by the real sealing path, and nothing is sent.
+#[tauri::command]
+async fn note_playground(b: B<'_>, id: String) -> CmdResult<Playground> {
+    blocking(&b, move |b| b.playground(&id)).await
 }
 /// Applies the editor's edits, made on the text at version `base`, and returns the new
 /// summary with the version the editor now shows.
@@ -1000,6 +1008,7 @@ pub fn run() {
             notes_trashed,
             note_create,
             note_read,
+            note_playground,
             note_edit,
             references_import,
             references_export,

@@ -11,6 +11,12 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.9.43: a screen shows what the server receives for each note
+
+- **A screen shows what the server receives for each note.** In the editor, the eye button opens "What the server sees of this note": on the left, the note as you see it; on the right, what the Sync server would receive for it. It is like holding a sealed envelope next to the letter inside. The envelope is not a drawing: the app signs and encrypts a full copy of the note the same way every edit is, shows the bytes and throws them away; nothing is sent. You can see what goes in clear (the key version, a random number for the piece, the document's name on the server, which is a code, and the account, which is a pseudonym) and what goes sealed (the text and its signature). "Encrypt again" seals once more and every byte changes, at the same size.
+- **The screen checks the envelope itself.** Three checks run on the real bytes: the envelope opens again with the note's key, it does not open with another key, and no word of the note shows in clear in what would go to the server. If one fails, the screen shows the alarm.
+- **The screen warns you when the cloud AI is on.** Then AI tasks (ask, summarize, translate) send the text to Anthropic protected only by TLS, like any secure website, not by this envelope. The screen says so plainly and that you turn it off in Ask your notes. With Sync off, it tells you nothing leaves the device.
+
 ### v0.9.42: thousands of broken inputs against everything that comes from outside, and a check on the libraries
 
 - **Tests now try thousands of damaged inputs on everything that arrives from outside.** Before, the attack tests tried known tricks one by one. Now everything the app opens from the server, the disk or another person (edits, the list of notes, PDFs, invitations, key changes, the vault header and Sync messages) goes through thousands of altered versions: a flipped bit, a cut, extra bytes. None may open and none may crash the app, like testing a lock not only with a locksmith's five picks but with thousands of almost-right keys.

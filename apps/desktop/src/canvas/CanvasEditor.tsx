@@ -6,7 +6,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProp
 import { Alert, Button, Divider, Icon, IconButton, Progress, Snackbar, Tooltip, useDark } from "../ui";
 import { useApi } from "../lib/context";
 import { useT } from "../i18n";
-import { ShareButton } from "../components/ShareButton";
+import { PlaygroundButton, ShareButton } from "../components/ShareButton";
 import { errorText } from "../lib/api";
 import type { NoteSummary } from "../lib/types";
 import { Persister } from "./persist";
@@ -67,7 +67,7 @@ const REMOTE_RETRY = 400;
 /** The whiteboard of canvas note `noteId`: draws with the Rust canvas module, shows the
  * tools, style panel and dialogs, and stores what changed in the vault. Another device's
  * change comes in when `remoteVersion` goes up. */
-export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, onShare }: { noteId: string; onSummary: (n: NoteSummary) => void; remoteVersion?: number; onShare?: () => void }) {
+export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, onShare, onPlayground }: { noteId: string; onSummary: (n: NoteSummary) => void; remoteVersion?: number; onShare?: () => void; onPlayground?: () => void }) {
   const api = useApi();
   const { t, tr } = useT();
   const dark = useDark();
@@ -413,9 +413,10 @@ export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, onShare }: 
 
   return (
     <div style={{ position: "relative", flex: 1, minHeight: 0, overflow: "hidden", userSelect: "none", WebkitUserSelect: "none", background: dark ? "#121212" : "#fff" }}>
-      {onShare && (
-        <div className="qn-paper qn-outline" style={{ position: "absolute", top: 12, right: 12, zIndex: 3, borderRadius: 16 }}>
-          <ShareButton onClick={onShare} />
+      {(onShare || onPlayground) && (
+        <div className="qn-paper qn-outline" style={{ position: "absolute", top: 12, right: 12, zIndex: 3, borderRadius: 16, display: "flex" }}>
+          {onPlayground && <PlaygroundButton onClick={onPlayground} />}
+          {onShare && <ShareButton onClick={onShare} />}
         </div>
       )}
       <div style={{ position: "absolute", inset: 0, outline: "none", filter: dark ? DARK_FILTER : "none" }}

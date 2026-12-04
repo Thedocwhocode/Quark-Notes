@@ -1,6 +1,11 @@
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
+/// Any bytes as lower-case hex, two digits each.
+pub fn to_hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
 /// A fixed-length byte string, sent as a CBOR byte string (not an array of
 /// integers) and checked for length when decoded.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -14,7 +19,7 @@ impl<const N: usize> Fixed<N> {
 
     /// The bytes as lower-case hex.
     pub fn to_hex(&self) -> String {
-        self.0.iter().map(|b| format!("{b:02x}")).collect()
+        to_hex(&self.0)
     }
 
     /// The bytes from exactly `2 * N` hex digits; `None` for anything else.

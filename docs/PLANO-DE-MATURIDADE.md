@@ -631,8 +631,19 @@ dá desempenho e segurança de memória sem coletor de lixo.
    mesma base RustSec e o `cargo deny` confere também licenças e origens; as exceções
    ficam no arquivo com motivo e data. O fuzzing guiado por cobertura (`cargo-fuzz`)
    continua dependendo de aprovação, como na fase 14.
-6. **Playground no app:** uma tela que mostra, lado a lado, a nota como você a vê e o
-   que o servidor recebe, para qualquer pessoa conferir com os próprios olhos.
+6. **Playground no app** (feito na v0.9.43): uma tela que mostra, lado a lado, a nota
+   como você a vê e o que o servidor recebe, para qualquer pessoa conferir com os
+   próprios olhos. O botão de olho no editor (documento e quadro) abre "O que o servidor
+   vê desta nota". O lado direito não é um desenho: `Workspace::playground`
+   (`crates/qn-core/src/playground.rs`) assina e cifra uma cópia inteira da nota pelo
+   mesmo caminho de cada edição (`sign_outgoing` e `NoteKey::seal_update`), monta a
+   mensagem do Sync e mostra as partes do blob (versão da chave e id da peça, em claro;
+   nonce; o começo do texto cifrado; a etiqueta), o documento no servidor e a conta, os
+   tamanhos e três conferências feitas nos bytes de verdade: abre de volta com a chave
+   da nota, não abre com outra chave da mesma versão e nenhuma palavra da nota aparece
+   em claro. Nada é enviado. Uma nota compartilhada só para leitura, ou à espera do
+   passe do dono, mostra por que nada iria. Com a IA na nuvem ligada, a tela avisa que
+   as tarefas de IA mandam o texto à Anthropic protegido só pelo TLS (achado 9).
 7. **Apagar no servidor:** hoje uma nota apagada para sempre (ou uma lembrança
    esquecida, da fase 5) some dos aparelhos, mas as cópias cifradas continuam no
    servidor do Sync e o histórico do manifesto guarda a chave dela embrulhada. Entra
