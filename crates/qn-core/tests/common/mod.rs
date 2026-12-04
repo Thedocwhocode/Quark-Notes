@@ -1,0 +1,78 @@
+//! Helpers shared by the workspace tests: a fresh vault, a note with a
+//! text, and a PDF written with lopdf.
+//!
+//! Each test file is its own crate and takes only the part it needs, so
+//! the rest goes unused there.
+#![allow(dead_code, reason = "each test file uses a part of these helpers")]
+
+use lopdf::content::{Content, Operation};
+use lopdf::{Document, Object, Stream, dictionary};
+use qn_core::*;
+
+/// Fast key stretching, so a test makes vaults in milliseconds.
+pub const FAST: KdfParams = KdfParams::insecure_fast();
+/// The vault password of every test.
+pub const PW: &str = "pão de queijo às três da tarde";
+
+/// A new vault in a temporary folder, open. Keep the folder alive as long
+/// as the vault.
+pub fn fresh() -> (tempfile::TempDir, Workspace) {
+    let dir = tempfile::tempdir().unwrap();
+    let (ws, _) = Workspace::create(dir.path(), PW, FAST).unwrap();
+    (dir, ws)
+}
+
+/// A new document note at the top, typed in as `text` the way the editor
+/// sends it (one insertion); returns its id.
+pub fn note(ws: &mut Workspace, text: &str) -> String {
+    let n = ws.create_note(None, NoteKind::Doc).unwrap();
+    ws.edit_note(
+        &n.id,
+        &[TextEdit {
+            from: 0,
+            to: 0,
+            insert: text.into(),
+        }],
+    )
+    .unwrap();
+    n.id
+}
+
+/// A PDF whose page n prints `pages[n - 1]`, one line each.
+pub fn pdf(pages: &[&str]) -> Vec<u8> {
+    let mut doc = Document::with_version("1.5");
+    let pages_id = doc.new_object_id();
+    let helvetica =
+        dictionary! { "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica" };
+    let font_id = doc.add_object(helvetica);
+    let kids: Vec<Object> = pages
+        .iter()
+        .map(|text| {
+            let line = [
+                ("BT", vec![]),
+                ("Tf", vec!["F1".into(), 12.into()]),
+                ("Td", vec![72.into(), 720.into()]),
+                ("Tj", vec![Object::string_literal(*text)]),
+                ("ET", vec![]),
+            ];
+            let operations: Vec<Operation> = line.into_iter().map(|(op, args)| Operation::new(op, args)).collect();
+            let encoded = Content { operations }.encode().unwrap();
+            let contents = doc.add_object(Stream::new(dictionary! {}, encoded));
+            let media_box: Vec<Object> = vec![0.into(), 0.into(), 595.into(), 842.into()];
+            doc.add_object(dictionary! {
+                "Type" => "Page", "Parent" => pages_id, "Contents" => contents, "MediaBox" => media_box,
+            })
+            .into()
+        })
+        .collect();
+    let count = kids.len() as i64;
+    let fonts = dictionary! { "Font" => dictionary! { "F1" => font_id } };
+    let tree =
+        dictionary! { "Type" => "Pages", "Kids" => kids, "Count" => count, "Resources" => fonts };
+    doc.objects.insert(pages_id, Object::Dictionary(tree));
+    let root = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
+    doc.trailer.set("Root", root);
+    let mut bytes = Vec::new();
+    doc.save_to(&mut bytes).unwrap();
+    bytes
+}

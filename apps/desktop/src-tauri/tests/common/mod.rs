@@ -9,6 +9,8 @@ use std::ops::ControlFlow;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
 
+use lopdf::content::{Content, Operation};
+use lopdf::{Dictionary, Document, Object, Stream, dictionary};
 use qn_core::{KdfParams, PdfAdded};
 use qn_engine_client::EngineClient;
 use quark_notes_desktop::ask::BoardShape;
@@ -60,6 +62,77 @@ pub fn reference_note(b: &Backend, name: &str, bytes: &[u8]) -> String {
         PdfAdded::Kept { note, .. } => note.id,
         other => panic!("expected Kept, got {other:?}"),
     }
+}
+
+/// A PDF with one page for each entry of `pages`, in Helvetica 12 (`F1`),
+/// each page drawn by the operations that `draw` makes of its entry.
+pub fn pdf_of<T>(pages: &[T], draw: impl Fn(&T) -> Vec<Operation>) -> Vec<u8> {
+    let mut doc = Document::with_version("1.5");
+    let tree = doc.new_object_id();
+    let helvetica: Dictionary = [
+        ("Type", "Font"),
+        ("Subtype", "Type1"),
+        ("BaseFont", "Helvetica"),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k, Object::Name(v.into())))
+    .collect();
+    let font = doc.add_object(helvetica);
+    let a4: Vec<Object> = [0, 0, 595, 842].into_iter().map(Object::from).collect();
+    let kids: Vec<Object> = pages
+        .iter()
+        .map(|page| {
+            let bytes = Content {
+                operations: draw(page),
+            }
+            .encode()
+            .unwrap();
+            let contents = doc.add_object(Stream::new(Dictionary::new(), bytes));
+            let mut leaf = Dictionary::new();
+            leaf.set("Type", "Page");
+            leaf.set("Parent", tree);
+            leaf.set("Contents", contents);
+            leaf.set("MediaBox", a4.clone());
+            doc.add_object(leaf).into()
+        })
+        .collect();
+    let mut node = Dictionary::new();
+    node.set("Type", "Pages");
+    node.set("Kids", kids.clone());
+    node.set("Count", kids.len() as i64);
+    node.set(
+        "Resources",
+        dictionary! { "Font" => dictionary! { "F1" => font } },
+    );
+    doc.objects.insert(tree, node.into());
+    let root = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => tree });
+    doc.trailer.set("Root", root);
+    let mut out = Vec::new();
+    doc.save_to(&mut out).unwrap();
+    out
+}
+
+/// A PDF with one page for each entry of `pages`, each page printing its
+/// lines from the top left, one under the other.
+pub fn pages_pdf(pages: &[&[&str]]) -> Vec<u8> {
+    pdf_of(pages, |lines| {
+        let start = [
+            Operation::new("BT", vec![]),
+            Operation::new("Tf", vec!["F1".into(), 12.into()]),
+            Operation::new("Td", vec![72.into(), 720.into()]),
+        ];
+        let each = lines.iter().flat_map(|line| {
+            [
+                Operation::new("Tj", vec![Object::string_literal(*line)]),
+                Operation::new("Td", vec![0.into(), (-16).into()]),
+            ]
+        });
+        start
+            .into_iter()
+            .chain(each)
+            .chain([Operation::new("ET", vec![])])
+            .collect()
+    })
 }
 
 /// A test model made of one function, called with the message, the sink

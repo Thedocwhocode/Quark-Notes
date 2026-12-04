@@ -2088,6 +2088,52 @@ mod tests {
     use lopdf::content::{Content, Operation};
     use lopdf::{Stream, dictionary};
 
+    /// An ICC-based color space of `n` components whose profile stream
+    /// holds `body`.
+    fn icc(doc: &mut Document, n: i64, body: &str) -> Object {
+        let id = doc.add_object(Stream::new(
+            dictionary! { "N" => n },
+            body.as_bytes().to_vec(),
+        ));
+        vec!["ICCBased".into(), id.into()].into()
+    }
+
+    /// A form one unit square in size that runs `ops`, with no resources
+    /// of its own.
+    fn unit_form(doc: &mut Document, ops: &str) -> ObjectId {
+        doc.add_object(Stream::new(
+            dictionary! {
+                "Type" => "XObject", "Subtype" => "Form",
+                "BBox" => vec![0.into(), 0.into(), 1.into(), 1.into()],
+            },
+            ops.as_bytes().to_vec(),
+        ))
+    }
+
+    /// Adds a catalog over the page tree `pages_id` and saves the document.
+    fn saved_with_catalog(mut doc: Document, pages_id: ObjectId) -> Vec<u8> {
+        let catalog = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
+        doc.trailer.set("Root", catalog);
+        let mut out = Vec::new();
+        doc.save_to(&mut out).unwrap();
+        out
+    }
+
+    /// Saves the document with its objects packed in object streams and a
+    /// cross-reference stream.
+    fn saved_in_object_streams(doc: &mut Document) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        doc.save_with_options(
+            &mut bytes,
+            lopdf::SaveOptions::builder()
+                .use_object_streams(true)
+                .use_xref_streams(true)
+                .build(),
+        )
+        .unwrap();
+        bytes
+    }
+
     /// A one-page PDF with optional Info entries, XMP and page text.
     fn pdf(info: &[(&str, &str)], xmp: Option<&str>, page_text: &str) -> Vec<u8> {
         let mut doc = document(info, xmp, page_text);
@@ -2602,13 +2648,6 @@ mod tests {
     fn gray_pdf(first: &str) -> Vec<u8> {
         let mut doc = Document::with_version("1.5");
         let pages_id = doc.new_object_id();
-        let icc = |doc: &mut Document, n: i64, body: &str| -> Object {
-            let id = doc.add_object(Stream::new(
-                dictionary! { "N" => n },
-                body.as_bytes().to_vec(),
-            ));
-            vec!["ICCBased".into(), id.into()].into()
-        };
         let form_spaces = dictionary! {
             "DefaultRGB" => icc(&mut doc, 3, "formrgb"),
             "DefaultGray" => icc(&mut doc, 1, "formgray"),
@@ -2635,18 +2674,9 @@ mod tests {
             },
             vec![0],
         ));
-        let inline = |doc: &mut Document, ops: &str| {
-            doc.add_object(Stream::new(
-                dictionary! {
-                    "Type" => "XObject", "Subtype" => "Form",
-                    "BBox" => vec![0.into(), 0.into(), 1.into(), 1.into()],
-                },
-                ops.as_bytes().to_vec(),
-            ))
-        };
-        let fills = inline(&mut doc, "0 0 1 1 re f");
-        let strokes = inline(&mut doc, "0 0 1 1 re S");
-        let wraps = inline(&mut doc, "/Fi Do");
+        let fills = unit_form(&mut doc, "0 0 1 1 re f");
+        let strokes = unit_form(&mut doc, "0 0 1 1 re S");
+        let wraps = unit_form(&mut doc, "/Fi Do");
         let page_gray = icc(&mut doc, 1, "pagegray");
         let resources = dictionary! {
             "ColorSpace" => dictionary! { "DefaultGray" => page_gray },
@@ -2671,11 +2701,7 @@ mod tests {
                 "Type" => "Pages", "Kids" => kids, "Count" => 2, "Resources" => resources,
             }),
         );
-        let catalog = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
-        doc.trailer.set("Root", catalog);
-        let mut out = Vec::new();
-        doc.save_to(&mut out).unwrap();
-        out
+        saved_with_catalog(doc, pages_id)
     }
 
     #[test]
@@ -2738,22 +2764,9 @@ mod tests {
     fn type3_pdf_with(first: &str, differences: Vec<Object>) -> Vec<u8> {
         let mut doc = Document::with_version("1.5");
         let pages_id = doc.new_object_id();
-        let icc = |doc: &mut Document, n: i64, body: &str| -> Object {
-            let id = doc.add_object(Stream::new(
-                dictionary! { "N" => n },
-                body.as_bytes().to_vec(),
-            ));
-            vec!["ICCBased".into(), id.into()].into()
-        };
         let gray = icc(&mut doc, 1, "glyphgray");
         let rgb = icc(&mut doc, 3, "glyphrgb");
-        let secret = doc.add_object(Stream::new(
-            dictionary! {
-                "Type" => "XObject", "Subtype" => "Form",
-                "BBox" => vec![0.into(), 0.into(), 1.into(), 1.into()],
-            },
-            b"/glyphsecret BMC 0 0 1 1 re f EMC".to_vec(),
-        ));
+        let secret = unit_form(&mut doc, "/glyphsecret BMC 0 0 1 1 re f EMC");
         let glyph =
             |doc: &mut Document, ops: &str| doc.add_object(Stream::new(dictionary! {}, ops.into()));
         let a = glyph(&mut doc, "1 0 d0 1 0 0 rg 0 0 1 1 re f");
@@ -2795,11 +2808,7 @@ mod tests {
             pages_id,
             Object::Dictionary(dictionary! { "Type" => "Pages", "Kids" => kids, "Count" => 2 }),
         );
-        let catalog = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
-        doc.trailer.set("Root", catalog);
-        let mut out = Vec::new();
-        doc.save_to(&mut out).unwrap();
-        out
+        saved_with_catalog(doc, pages_id)
     }
 
     #[test]
@@ -3121,15 +3130,7 @@ mod tests {
         let mut doc = document(&[("Title", "A trial of statins")], None, "");
         doc.add_object(Object::Array((0..20_000).map(Object::Integer).collect()));
         doc.add_object(Stream::new(dictionary! {}, lengths_elsewhere(1000)));
-        let mut bytes = Vec::new();
-        doc.save_with_options(
-            &mut bytes,
-            lopdf::SaveOptions::builder()
-                .use_object_streams(true)
-                .use_xref_streams(true)
-                .build(),
-        )
-        .unwrap();
+        let bytes = saved_in_object_streams(&mut doc);
         assert_eq!(
             indirect_lengths(&mut Scan::new(&bytes), usize::MAX),
             Some(1000)
@@ -3257,15 +3258,7 @@ mod tests {
             None,
             "",
         );
-        let mut bytes = Vec::new();
-        doc.save_with_options(
-            &mut bytes,
-            lopdf::SaveOptions::builder()
-                .use_object_streams(true)
-                .use_xref_streams(true)
-                .build(),
-        )
-        .unwrap();
+        let bytes = saved_in_object_streams(&mut doc);
         assert_eq!(read_pdf(&bytes).reference.title, "A trial of statins");
         // With a budget smaller than the stream that holds them, the
         // details are not read, and nothing fails.

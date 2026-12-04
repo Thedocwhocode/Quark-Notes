@@ -1,10 +1,10 @@
 {
   "duplicacao": {
     "javascript": 0,
-    "rust": 2827,
+    "rust": 1671,
     "tsx": 297,
     "typescript": 0
   },
-  "funcoes_sem_comentario": 587,
+  "funcoes_sem_comentario": 584,
   "mortas_permitidas": {}
 }

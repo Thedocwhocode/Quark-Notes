@@ -923,36 +923,30 @@ mod tests {
         assert_eq!(arrow.end_arrowhead, Some(Arrowhead::Arrow));
     }
 
+    /// The points of the arrow that `connect 1 2` draws from a 40 by 40
+    /// box at the origin to one as big at `x` on the same row.
+    fn arrow_to_box_at(x: f64) -> Vec<Pt> {
+        let out = run(
+            "connect 1 2",
+            vec![
+                unit("a", 0.0, 0.0, 40.0, 40.0),
+                unit("b", x, 0.0, 40.0, 40.0),
+            ],
+        );
+        out.iter()
+            .find(|e| e.kind == Kind::Arrow)
+            .unwrap()
+            .world_points()
+    }
+
     #[test]
     fn shapes_close_together_get_an_arrow_that_still_points_the_right_way() {
         // Two units apart: six of air at each end would cross the ends.
-        let out = run(
-            "connect 1 2",
-            vec![
-                unit("a", 0.0, 0.0, 40.0, 40.0),
-                unit("b", 42.0, 0.0, 40.0, 40.0),
-            ],
-        );
-        let pts = out
-            .iter()
-            .find(|e| e.kind == Kind::Arrow)
-            .unwrap()
-            .world_points();
+        let pts = arrow_to_box_at(42.0);
         assert!(pts[0].x < pts[1].x, "{pts:?}");
         assert!(pts[0].x >= 40.0 && pts[1].x <= 42.0, "{pts:?}");
         // Overlapping shapes: middle to middle, still from the first.
-        let out = run(
-            "connect 1 2",
-            vec![
-                unit("a", 0.0, 0.0, 40.0, 40.0),
-                unit("b", 20.0, 0.0, 40.0, 40.0),
-            ],
-        );
-        let pts = out
-            .iter()
-            .find(|e| e.kind == Kind::Arrow)
-            .unwrap()
-            .world_points();
+        let pts = arrow_to_box_at(20.0);
         assert!(pts[0].x < pts[1].x, "{pts:?}");
     }
 

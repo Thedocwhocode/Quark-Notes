@@ -4498,9 +4498,16 @@ mod stale_tests {
         let mut w = workspace(&d);
         let other = tempfile::tempdir().unwrap();
         let code = share_code(&workspace(&other).identity.public());
-        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
-        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        let (s, note_id, doc) = one_edit_acked(&mut w);
         ((d, other), w, s, note_id, doc, code)
+    }
+
+    /// A note followed and caught up, whose one edit, sent under key 1,
+    /// the server has acknowledged.
+    fn one_edit_acked(w: &mut Workspace) -> (SyncSession, String, DocId) {
+        let (mut s, note_id, doc, first) = one_edit_on_its_way(w);
+        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        (s, note_id, doc)
     }
 
     /// A note followed and caught up, with one edit sent under key 1.
@@ -4769,8 +4776,7 @@ mod stale_tests {
     fn a_removal_on_a_parked_note_waits_for_its_epoch() {
         let d = tempfile::tempdir().unwrap();
         let mut w = workspace(&d);
-        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
-        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        let (mut s, note_id, doc) = one_edit_acked(&mut w);
         // An update under a key that an epoch announced but that is not
         // here yet parks the note.
         w.raise_epoch_seen(&note_id, 3).unwrap();
@@ -4835,6 +4841,19 @@ mod stale_tests {
             .0
     }
 
+    /// Leaves in `to`'s inbox the invite numbered `id` that `owner` sends
+    /// for the note `note_id` as `role`, under the note's newest key, as
+    /// the server hands it over.
+    fn invite(owner: &Workspace, note_id: &str, id: u64, to: &Workspace, role: Role) {
+        let key = owner.note_key(note_id).unwrap();
+        let payload = owner
+            .share_payload(note_id, &to.identity.public(), role, &key)
+            .unwrap();
+        to.store
+            .put_incoming_share(id, &owner.account().0, &payload, now_ms())
+            .unwrap();
+    }
+
     fn ack(doc: DocId, update: [u8; 16], seq: u64) -> ServerMsg {
         ServerMsg::Ack {
             doc,
@@ -4848,8 +4867,7 @@ mod stale_tests {
     fn a_new_key_is_used_only_once_the_server_stored_its_epoch() {
         let d = tempfile::tempdir().unwrap();
         let mut w = workspace(&d);
-        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
-        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        let (mut s, note_id, doc) = one_edit_acked(&mut w);
         w.remove_and_rotate(&note_id, &[9; 16]).unwrap();
         assert_eq!(w.newest_key_version(&note_id).unwrap(), 2);
 
@@ -4876,8 +4894,7 @@ mod stale_tests {
     fn a_key_known_from_the_manifest_waits_for_its_epoch_in_the_log() {
         let d = tempfile::tempdir().unwrap();
         let mut w = workspace(&d);
-        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
-        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        let (mut s, note_id, doc) = one_edit_acked(&mut w);
         // Another device of ours changed the key: it reached this device
         // through the manifest, its epoch not in the log yet (here: our
         // own epoch, taken out of the outbox as if it were another's).
@@ -4916,8 +4933,7 @@ mod stale_tests {
     fn an_update_under_a_key_never_announced_is_skipped_not_waited_for() {
         let d = tempfile::tempdir().unwrap();
         let mut w = workspace(&d);
-        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
-        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        let (mut s, note_id, doc) = one_edit_acked(&mut w);
         let invented = |v: u32| {
             let mut b = v.to_be_bytes().to_vec();
             b.extend_from_slice(&[7; 16]);
@@ -4964,8 +4980,7 @@ mod stale_tests {
         let other = tempfile::tempdir().unwrap();
         let bia = workspace(&other).identity.public();
         let code = share_code(&bia);
-        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
-        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        let (s, note_id, _) = one_edit_acked(&mut w);
         w.record_member_removed(&note_id, &account_of(&bia).0, 3)
             .unwrap();
         let refused = w
@@ -5046,6 +5061,18 @@ mod stale_tests {
         .unwrap()
     }
 
+    /// What `w` sends to share `note_id` with the owner of `person` as an
+    /// editor.
+    fn share_as_editor(
+        w: &mut Workspace,
+        s: &SyncSession,
+        note_id: &str,
+        person: &Workspace,
+    ) -> Vec<ClientMsg> {
+        let code = share_code(&person.identity.public());
+        w.share_note(s, note_id, &code, Role::Editor).unwrap()
+    }
+
     fn grant_nonce(out: &[ClientMsg]) -> u64 {
         out.iter()
             .find_map(|m| match m {
@@ -5118,8 +5145,7 @@ mod stale_tests {
         let other = tempfile::tempdir().unwrap();
         let bia_ws = workspace(&other);
         let bia_id = bia_ws.identity.public();
-        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
-        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        let (mut s, note_id, doc) = one_edit_acked(&mut w);
         share_delivered(&mut w, &mut s, &note_id, doc, &bia_id);
         let before = w.newest_key_version(&note_id).unwrap();
         let mut out = w
@@ -5157,8 +5183,7 @@ mod stale_tests {
         let mut w = workspace(&d);
         let other = tempfile::tempdir().unwrap();
         let bia_id = workspace(&other).identity.public();
-        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
-        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        let (mut s, note_id, doc) = one_edit_acked(&mut w);
         share_delivered(&mut w, &mut s, &note_id, doc, &bia_id);
         let old = w.note_key(&note_id).unwrap();
         let won = old.rotate().unwrap();
@@ -5215,8 +5240,7 @@ mod stale_tests {
         let mut w = workspace(&d);
         let other = tempfile::tempdir().unwrap();
         let bia_id = workspace(&other).identity.public();
-        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
-        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        let (mut s, note_id, doc) = one_edit_acked(&mut w);
         share_delivered(&mut w, &mut s, &note_id, doc, &bia_id);
         let owed = w.role_rekeys_owing(&note_id).unwrap();
         w.store.set_meta(ROLE_REKEYS, &owed).unwrap();
@@ -5244,8 +5268,7 @@ mod stale_tests {
         let mut w = workspace(&d);
         let other = tempfile::tempdir().unwrap();
         let bia_id = workspace(&other).identity.public();
-        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
-        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        let (mut s, note_id, doc) = one_edit_acked(&mut w);
         share_delivered(&mut w, &mut s, &note_id, doc, &bia_id);
         w.store
             .run_sql_for_tests(&format!(
@@ -5269,8 +5292,7 @@ mod stale_tests {
         let mut w = workspace(&d);
         let other = tempfile::tempdir().unwrap();
         let bia_id = workspace(&other).identity.public();
-        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
-        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        let (mut s, note_id, doc) = one_edit_acked(&mut w);
         share_delivered(&mut w, &mut s, &note_id, doc, &bia_id);
         w.store
             .run_sql_for_tests(&format!(
@@ -5455,8 +5477,7 @@ mod stale_tests {
         let other = tempfile::tempdir().unwrap();
         let bia_ws = workspace(&other);
         let code = share_code(&bia_ws.identity.public());
-        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
-        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        let (mut s, note_id, doc) = one_edit_acked(&mut w);
         let out = w.share_note(&s, &note_id, &code, Role::Editor).unwrap();
         let bia = grants(&out)[0].0;
         let out = w
@@ -5534,8 +5555,7 @@ mod stale_tests {
         let other = tempfile::tempdir().unwrap();
         let bia_id = workspace(&other).identity.public();
         let code = share_code(&bia_id);
-        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
-        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        let (mut s, note_id, doc) = one_edit_acked(&mut w);
         let bia = share_delivered(&mut w, &mut s, &note_id, doc, &bia_id);
         manifest_caught_up(&mut w, &mut s);
         let key = (note_id.clone(), bia.0);
@@ -5633,8 +5653,7 @@ mod stale_tests {
         let other = tempfile::tempdir().unwrap();
         let bia_id = workspace(&other).identity.public();
         let code = share_code(&bia_id);
-        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
-        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        let (mut s, note_id, doc) = one_edit_acked(&mut w);
         let out = w.share_note(&s, &note_id, &code, Role::Reader).unwrap();
         let bia = grants(&out)[0].0;
         let nonce = grant_nonce(&out);
@@ -5785,8 +5804,7 @@ mod stale_tests {
     fn an_epoch_whose_owner_lookup_fails_is_read_again() {
         let d = tempfile::tempdir().unwrap();
         let mut w = workspace(&d);
-        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
-        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        let (mut s, note_id, doc) = one_edit_acked(&mut w);
         let (epoch, key) = rival_epoch(&w, &note_id, &[w.identity.public()]);
         let before = w.store.cursor(&doc.0).unwrap();
         w.store
@@ -5861,8 +5879,7 @@ mod stale_tests {
             let bia_ws = workspace(&other);
             let bia_id = bia_ws.identity.public();
             let bia = account_of(&bia_id);
-            let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
-            w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+            let (mut s, note_id, doc) = one_edit_acked(&mut w);
             w.store
                 .add_member_with_role(&note_id, &bia.0, &share_code(&bia_id), "editor")
                 .unwrap();
@@ -5964,8 +5981,7 @@ mod stale_tests {
         let mut w = workspace(&d);
         let b = tempfile::tempdir().unwrap();
         let bia_id = workspace(&b).identity.public();
-        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
-        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        let (mut s, note_id, doc) = one_edit_acked(&mut w);
         share_delivered(&mut w, &mut s, &note_id, doc, &bia_id);
         // A new connection, before the manifest's catch-up.
         let (mut s, _) = reconnect(&mut w);
@@ -5996,8 +6012,7 @@ mod stale_tests {
         let (b, c) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let (bia_ws, carol_ws) = (workspace(&b), workspace(&c));
         let (bia_id, carol_id) = (bia_ws.identity.public(), carol_ws.identity.public());
-        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
-        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        let (mut s, note_id, doc) = one_edit_acked(&mut w);
         let bia = share_delivered(&mut w, &mut s, &note_id, doc, &bia_id);
         let carol = share_delivered(&mut w, &mut s, &note_id, doc, &carol_id);
         // The other device's epoch: Carol off, Bia kept.
@@ -6060,8 +6075,7 @@ mod stale_tests {
         let (b, c) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let (bia_ws, dan_ws) = (workspace(&b), workspace(&c));
         let (bia_id, dan_id) = (bia_ws.identity.public(), dan_ws.identity.public());
-        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
-        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        let (mut s, note_id, doc) = one_edit_acked(&mut w);
         share_delivered(&mut w, &mut s, &note_id, doc, &bia_id);
         let (winner, _) = rival_epoch(&w, &note_id, &[w.identity.public(), bia_id]);
         w.sync_handle(&mut s, epoch_item(doc, 2, &winner)).unwrap();
@@ -6102,8 +6116,7 @@ mod stale_tests {
             workspace(&b).identity.public(),
             workspace(&c).identity.public(),
         );
-        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
-        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        let (mut s, note_id, doc) = one_edit_acked(&mut w);
         let bia = share_delivered(&mut w, &mut s, &note_id, doc, &bia_id);
         // Carol was shared on a third device under key 1; not listed here.
         w.record_member_added(&note_id, &share_code(&carol_id), 1, Role::Editor)
@@ -6131,8 +6144,7 @@ mod stale_tests {
         let mut w = workspace(&d);
         let c = tempfile::tempdir().unwrap();
         let carol_id = workspace(&c).identity.public();
-        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
-        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        let (mut s, note_id, doc) = one_edit_acked(&mut w);
         let (winner, _) = rival_epoch(&w, &note_id, &[w.identity.public()]);
         w.sync_handle(&mut s, epoch_item(doc, 2, &winner)).unwrap();
         assert!(s.changes.errors.is_empty(), "{:?}", s.changes.errors);
@@ -6159,8 +6171,7 @@ mod stale_tests {
         let (b, c) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let (bia_id, dan_ws) = (workspace(&b).identity.public(), workspace(&c));
         let dan_id = dan_ws.identity.public();
-        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
-        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        let (mut s, note_id, doc) = one_edit_acked(&mut w);
         let bia = share_delivered(&mut w, &mut s, &note_id, doc, &bia_id);
         manifest_caught_up(&mut w, &mut s);
         w.unshare_note(&s, &note_id, &share_code(&bia_id)).unwrap();
@@ -6193,8 +6204,7 @@ mod stale_tests {
         let (b, c) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let (bia_id, dan_ws) = (workspace(&b).identity.public(), workspace(&c));
         let dan_id = dan_ws.identity.public();
-        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
-        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        let (mut s, note_id, doc) = one_edit_acked(&mut w);
         share_delivered(&mut w, &mut s, &note_id, doc, &bia_id);
         manifest_caught_up(&mut w, &mut s);
         w.unshare_note(&s, &note_id, &share_code(&bia_id)).unwrap();
@@ -6232,8 +6242,7 @@ mod stale_tests {
         let (b, c) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let (bia_id, dan_ws) = (workspace(&b).identity.public(), workspace(&c));
         let dan_id = dan_ws.identity.public();
-        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
-        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        let (mut s, note_id, doc) = one_edit_acked(&mut w);
         share_delivered(&mut w, &mut s, &note_id, doc, &bia_id);
         manifest_caught_up(&mut w, &mut s);
         w.unshare_note(&s, &note_id, &share_code(&bia_id)).unwrap();
@@ -6286,8 +6295,7 @@ mod stale_tests {
         let (b, c) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let (bia_id, dan_ws) = (workspace(&b).identity.public(), workspace(&c));
         let dan_id = dan_ws.identity.public();
-        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
-        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        let (mut s, note_id, doc) = one_edit_acked(&mut w);
         share_delivered(&mut w, &mut s, &note_id, doc, &bia_id);
         manifest_caught_up(&mut w, &mut s);
         w.unshare_note(&s, &note_id, &share_code(&bia_id)).unwrap();
@@ -6329,8 +6337,7 @@ mod stale_tests {
         let (bia_id, dan_ws) = (workspace(&b).identity.public(), workspace(&c));
         let dan_id = dan_ws.identity.public();
         let dan = account_of(&dan_id);
-        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
-        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        let (mut s, note_id, doc) = one_edit_acked(&mut w);
         share_delivered(&mut w, &mut s, &note_id, doc, &bia_id);
         manifest_caught_up(&mut w, &mut s);
         w.unshare_note(&s, &note_id, &share_code(&bia_id)).unwrap();
@@ -6365,8 +6372,7 @@ mod stale_tests {
         let b = tempfile::tempdir().unwrap();
         let bia_ws = workspace(&b);
         let bia_id = bia_ws.identity.public();
-        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
-        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        let (mut s, note_id, doc) = one_edit_acked(&mut w);
         share_delivered(&mut w, &mut s, &note_id, doc, &bia_id);
         let (winner, winner_key) = rival_epoch(&w, &note_id, &[w.identity.public(), bia_id]);
         manifest_caught_up(&mut w, &mut s);
@@ -6404,8 +6410,7 @@ mod stale_tests {
         let mut w = workspace(&d);
         let other = tempfile::tempdir().unwrap();
         let bia_ws = workspace(&other);
-        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
-        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        let (mut s, note_id, doc) = one_edit_acked(&mut w);
         w.remove_and_rotate(&note_id, &[9; 16]).unwrap();
         let (e, _) = pushed_epoch(&w.sync_poll(&mut s).unwrap()).unwrap();
         w.sync_handle(&mut s, ack(doc, e, 2)).unwrap();
@@ -6417,14 +6422,7 @@ mod stale_tests {
             },
         )
         .unwrap();
-        let out = w
-            .share_note(
-                &s,
-                &note_id,
-                &share_code(&bia_ws.identity.public()),
-                Role::Editor,
-            )
-            .unwrap();
+        let out = share_as_editor(&mut w, &s, &note_id, &bia_ws);
         let (bia, version) = grants(&out)[0];
         assert_eq!(version, Some(2));
         let nonce = grant_nonce(&out);
@@ -6460,8 +6458,7 @@ mod stale_tests {
     fn one_key_epoch_per_note_on_its_way() {
         let d = tempfile::tempdir().unwrap();
         let mut w = workspace(&d);
-        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
-        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        let (mut s, note_id, doc) = one_edit_acked(&mut w);
         w.remove_and_rotate(&note_id, &[8; 16]).unwrap();
         w.remove_and_rotate(&note_id, &[9; 16]).unwrap();
         let out = w.sync_poll(&mut s).unwrap();
@@ -6584,8 +6581,7 @@ mod stale_tests {
         let other = tempfile::tempdir().unwrap();
         let bia_ws = workspace(&other);
         let code = share_code(&bia_ws.identity.public());
-        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
-        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        let (mut s, note_id, doc) = one_edit_acked(&mut w);
         let out = w.share_note(&s, &note_id, &code, Role::Editor).unwrap();
         let bia = grants(&out)[0].0;
         let nonce = grant_nonce(&out);
@@ -6683,8 +6679,7 @@ mod stale_tests {
         let other = tempfile::tempdir().unwrap();
         let bia_ws = workspace(&other);
         let code = share_code(&bia_ws.identity.public());
-        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
-        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        let (mut s, note_id, doc) = one_edit_acked(&mut w);
         let out = w.share_note(&s, &note_id, &code, Role::Editor).unwrap();
         let bia = grants(&out)[0].0;
         let nonce = grant_nonce(&out);
@@ -6731,24 +6726,14 @@ mod stale_tests {
         let mut owner = workspace(&d);
         let other = tempfile::tempdir().unwrap();
         let mut bia = workspace(&other);
-        let bia_id = bia.identity.public();
         let note = owner.create_note(None, NoteKind::Doc).unwrap();
-        let invite = |owner: &Workspace, id: u64, bia: &Workspace| {
-            let key = owner.note_key(&note.id).unwrap();
-            let payload = owner
-                .share_payload(&note.id, &bia_id, Role::Editor, &key)
-                .unwrap();
-            bia.store
-                .put_incoming_share(id, &owner.account().0, &payload, now_ms())
-                .unwrap();
-        };
-        invite(&owner, 1, &bia);
+        invite(&owner, &note.id, 1, &bia, Role::Editor);
         bia.accept_share(1).unwrap();
         assert!(bia.is_writable(&note.id).unwrap());
         // The server made her a reader (`Access`).
         bia.store.set_shared_role(&note.id, "reader").unwrap();
         owner.remove_and_rotate(&note.id, &[9; 16]).unwrap();
-        invite(&owner, 2, &bia);
+        invite(&owner, &note.id, 2, &bia, Role::Editor);
         bia.accept_share(2).unwrap();
         assert_eq!(bia.newest_key_version(&note.id).unwrap(), 2);
         assert!(!bia.is_writable(&note.id).unwrap());
@@ -6756,7 +6741,7 @@ mod stale_tests {
         // server says.
         bia.store.set_shared_revoked(&note.id, true).unwrap();
         owner.remove_and_rotate(&note.id, &[8; 16]).unwrap();
-        invite(&owner, 3, &bia);
+        invite(&owner, &note.id, 3, &bia, Role::Editor);
         bia.accept_share(3).unwrap();
         assert!(bia.is_writable(&note.id).unwrap());
     }
@@ -6770,15 +6755,6 @@ mod stale_tests {
         let d = tempfile::tempdir().unwrap();
         let mut owner = workspace(&d);
         let note = owner.create_note(None, NoteKind::Doc).unwrap();
-        let invite = |owner: &Workspace, id: u64, to: &Workspace| {
-            let key = owner.note_key(&note.id).unwrap();
-            let payload = owner
-                .share_payload(&note.id, &to.identity.public(), Role::Editor, &key)
-                .unwrap();
-            to.store
-                .put_incoming_share(id, &owner.account().0, &payload, now_ms())
-                .unwrap();
-        };
         let versions = |w: &Workspace| -> Vec<u32> {
             w.store
                 .note_keys(&note.id)
@@ -6789,7 +6765,7 @@ mod stale_tests {
         };
         let other = tempfile::tempdir().unwrap();
         let mut bia = workspace(&other);
-        invite(&owner, 1, &bia);
+        invite(&owner, &note.id, 1, &bia, Role::Editor);
         bia.accept_share(1).unwrap();
         let first = owner.note_key_version(&note.id, 1).unwrap();
         let edit = first
@@ -6802,7 +6778,7 @@ mod stale_tests {
         // A newcomer, shared under key 3, reads what key 1 sealed.
         let third = tempfile::tempdir().unwrap();
         let mut carla = workspace(&third);
-        invite(&owner, 1, &carla);
+        invite(&owner, &note.id, 1, &carla, Role::Editor);
         carla.accept_share(1).unwrap();
         assert_eq!(versions(&carla), vec![1, 2, 3]);
         assert_eq!(carla.newest_key_version(&note.id).unwrap(), 3);
@@ -6821,7 +6797,7 @@ mod stale_tests {
         // Bia, invited again, keeps her key 1 and gets key 2, which she
         // never held.
         let bias_first = bia.store.note_keys(&note.id).unwrap()[0].1.clone();
-        invite(&owner, 2, &bia);
+        invite(&owner, &note.id, 2, &bia, Role::Editor);
         bia.accept_share(2).unwrap();
         assert_eq!(versions(&bia), vec![1, 2, 3]);
         assert_eq!(bia.store.note_keys(&note.id).unwrap()[0].1, bias_first);
@@ -7135,18 +7111,8 @@ mod stale_tests {
             let mut owner = workspace(&d);
             let other = tempfile::tempdir().unwrap();
             let mut bia = workspace(&other);
-            let bia_id = bia.identity.public();
             let note = owner.create_note(None, NoteKind::Doc).unwrap();
-            let invite = |owner: &Workspace, id: u64, bia: &Workspace| {
-                let key = owner.note_key(&note.id).unwrap();
-                let payload = owner
-                    .share_payload(&note.id, &bia_id, Role::Editor, &key)
-                    .unwrap();
-                bia.store
-                    .put_incoming_share(id, &owner.account().0, &payload, now_ms())
-                    .unwrap();
-            };
-            invite(&owner, 1, &bia);
+            invite(&owner, &note.id, 1, &bia, Role::Editor);
             bia.accept_share(1).unwrap();
             let (doc, _) = bia.note_doc(&note.id).unwrap();
             let subscribes = |out: &[ClientMsg]| {
@@ -7181,7 +7147,7 @@ mod stale_tests {
                 doc: Some(doc),
             };
             owner.remove_and_rotate(&note.id, &[9; 16]).unwrap();
-            invite(&owner, 2, &bia);
+            invite(&owner, &note.id, 2, &bia, Role::Editor);
             if refusal_after_invite {
                 bia.accept_share(2).unwrap();
                 bia.sync_poll(&mut s).unwrap();
@@ -7214,22 +7180,12 @@ mod stale_tests {
         let mut owner = workspace(&d);
         let other = tempfile::tempdir().unwrap();
         let mut bia = workspace(&other);
-        let bia_id = bia.identity.public();
         let note = owner.create_note(None, NoteKind::Doc).unwrap();
-        let invite = |owner: &Workspace, id: u64, bia: &Workspace| {
-            let key = owner.note_key(&note.id).unwrap();
-            let payload = owner
-                .share_payload(&note.id, &bia_id, Role::Editor, &key)
-                .unwrap();
-            bia.store
-                .put_incoming_share(id, &owner.account().0, &payload, now_ms())
-                .unwrap();
-        };
-        invite(&owner, 1, &bia);
+        invite(&owner, &note.id, 1, &bia, Role::Editor);
         bia.accept_share(1).unwrap();
         assert!(!bia.unpark_wanted);
         owner.remove_and_rotate(&note.id, &[9; 16]).unwrap();
-        invite(&owner, 2, &bia);
+        invite(&owner, &note.id, 2, &bia, Role::Editor);
 
         let (doc, _) = bia.note_doc(&note.id).unwrap();
         let mut s = SyncSession::ready_for_tests();
@@ -7269,16 +7225,8 @@ mod stale_tests {
             w.enable_sync("ws://127.0.0.1:1/v1/sync").unwrap();
             let other = tempfile::tempdir().unwrap();
             let bia_ws = workspace(&other);
-            let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
-            w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
-            let out = w
-                .share_note(
-                    &s,
-                    &note_id,
-                    &share_code(&bia_ws.identity.public()),
-                    Role::Editor,
-                )
-                .unwrap();
+            let (mut s, note_id, doc) = one_edit_acked(&mut w);
+            let out = share_as_editor(&mut w, &s, &note_id, &bia_ws);
             let bia = grants(&out)[0].0;
             let nonce = grant_nonce(&out);
             granted(&mut w, &mut s, doc, bia, Role::Editor, nonce);
@@ -7332,8 +7280,7 @@ mod stale_tests {
         let other = tempfile::tempdir().unwrap();
         let bia_ws = workspace(&other);
         let code = share_code(&bia_ws.identity.public());
-        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
-        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        let (mut s, note_id, doc) = one_edit_acked(&mut w);
         w.remove_and_rotate(&note_id, &[9; 16]).unwrap();
         let (e, _) = pushed_epoch(&w.sync_poll(&mut s).unwrap()).unwrap();
         w.sync_handle(&mut s, ack(doc, e, 2)).unwrap();
@@ -7399,8 +7346,7 @@ mod stale_tests {
     fn the_manifest_holds_only_keys_the_server_confirmed() {
         let d = tempfile::tempdir().unwrap();
         let mut w = workspace(&d);
-        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
-        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        let (mut s, note_id, doc) = one_edit_acked(&mut w);
         w.remove_and_rotate(&note_id, &[9; 16]).unwrap();
         w.remove_and_rotate(&note_id, &[8; 16]).unwrap();
         assert_eq!(w.newest_key_version(&note_id).unwrap(), 3);
@@ -7439,8 +7385,7 @@ mod stale_tests {
         let d = tempfile::tempdir().unwrap();
         let mut w = workspace(&d);
         w.enable_sync("ws://127.0.0.1:1/v1/sync").unwrap();
-        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
-        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        let (mut s, note_id, doc) = one_edit_acked(&mut w);
         w.remove_and_rotate(&note_id, &[9; 16]).unwrap();
         let (e, _) = pushed_epoch(&w.sync_poll(&mut s).unwrap()).unwrap();
         w.sync_handle(&mut s, ack(doc, e, 2)).unwrap();
@@ -7485,16 +7430,8 @@ mod stale_tests {
         let (b, c) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let (bia_ws, carol_ws) = (workspace(&b), workspace(&c));
         let carol = share_code(&carol_ws.identity.public());
-        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
-        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
-        let out = w
-            .share_note(
-                &s,
-                &note_id,
-                &share_code(&bia_ws.identity.public()),
-                Role::Editor,
-            )
-            .unwrap();
+        let (mut s, note_id, doc) = one_edit_acked(&mut w);
+        let out = share_as_editor(&mut w, &s, &note_id, &bia_ws);
         let bia = grants(&out)[0].0;
         let nonce = grant_nonce(&out);
         granted(&mut w, &mut s, doc, bia, Role::Editor, nonce);
@@ -7552,16 +7489,8 @@ mod stale_tests {
         w.enable_sync("ws://127.0.0.1:1/v1/sync").unwrap();
         let other = tempfile::tempdir().unwrap();
         let bia_ws = workspace(&other);
-        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
-        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
-        let out = w
-            .share_note(
-                &s,
-                &note_id,
-                &share_code(&bia_ws.identity.public()),
-                Role::Editor,
-            )
-            .unwrap();
+        let (mut s, note_id, doc) = one_edit_acked(&mut w);
+        let out = share_as_editor(&mut w, &s, &note_id, &bia_ws);
         let bia = grants(&out)[0].0;
         assert_eq!(grants(&out)[0].1, Some(1));
         // The key changes (someone else removed) before the grant's answer.
@@ -7598,16 +7527,8 @@ mod stale_tests {
             w.enable_sync("ws://127.0.0.1:1/v1/sync").unwrap();
             let other = tempfile::tempdir().unwrap();
             let bia_ws = workspace(&other);
-            let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
-            w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
-            let out = w
-                .share_note(
-                    &s,
-                    &note_id,
-                    &share_code(&bia_ws.identity.public()),
-                    Role::Editor,
-                )
-                .unwrap();
+            let (s, note_id, doc) = one_edit_acked(&mut w);
+            let out = share_as_editor(&mut w, &s, &note_id, &bia_ws);
             let bia = grants(&out)[0].0;
             let old_nonce = grant_nonce(&out);
             w.remove_and_rotate(&note_id, &[9; 16]).unwrap();
@@ -7652,8 +7573,7 @@ mod stale_tests {
             let other = tempfile::tempdir().unwrap();
             let bia_ws = workspace(&other);
             let bia_id = bia_ws.identity.public();
-            let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
-            w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+            let (s, note_id, doc) = one_edit_acked(&mut w);
             let out = w
                 .share_note(&s, &note_id, &share_code(&bia_id), Role::Editor)
                 .unwrap();
@@ -7712,8 +7632,7 @@ mod stale_tests {
         let bia_ws = workspace(&other);
         let bia_id = bia_ws.identity.public();
         let bia = account_of(&bia_id);
-        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
-        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        let (mut s, note_id, doc) = one_edit_acked(&mut w);
         w.store
             .add_member_with_role(&note_id, &bia.0, &share_code(&bia_id), "editor")
             .unwrap();
@@ -8062,8 +7981,7 @@ mod stale_tests {
         let (b, c) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let (bia_ws, carol_ws) = (workspace(&b), workspace(&c));
         let (bia_id, carol_id) = (bia_ws.identity.public(), carol_ws.identity.public());
-        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
-        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        let (s, note_id, _) = one_edit_acked(&mut w);
         let out = w
             .share_note(&s, &note_id, &share_code(&bia_id), Role::Editor)
             .unwrap();
@@ -8115,8 +8033,7 @@ mod stale_tests {
         w.enable_sync("ws://127.0.0.1:1/v1/sync").unwrap();
         let other = tempfile::tempdir().unwrap();
         let bia_id = workspace(&other).identity.public();
-        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
-        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        let (mut s, note_id, doc) = one_edit_acked(&mut w);
         let bia = share_delivered(&mut w, &mut s, &note_id, doc, &bia_id);
         w.remove_and_rotate(&note_id, &[9; 16]).unwrap();
         let (e, _) = pushed_epoch(&w.sync_poll(&mut s).unwrap()).unwrap();
@@ -8147,8 +8064,7 @@ mod stale_tests {
         let bia_ws = workspace(&other);
         let bia_id = bia_ws.identity.public();
         let bia = account_of(&bia_id);
-        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
-        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        let (mut s, note_id, doc) = one_edit_acked(&mut w);
         w.store
             .add_member_with_role(&note_id, &bia.0, &share_code(&bia_id), "editor")
             .unwrap();
@@ -8232,8 +8148,7 @@ mod stale_tests {
     fn a_note_made_now_takes_only_edits_its_owner_allowed() {
         let d = tempfile::tempdir().unwrap();
         let mut w = workspace(&d);
-        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
-        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        let (mut s, note_id, doc) = one_edit_acked(&mut w);
         assert_eq!(w.signed_from(&note_id).unwrap(), Some(1));
         let key = w.note_key_version(&note_id, 1).unwrap();
 
@@ -8305,8 +8220,7 @@ mod stale_tests {
     fn unsigned_updates_are_taken_only_under_keys_from_before_the_switch() {
         let d = tempfile::tempdir().unwrap();
         let mut w = workspace(&d);
-        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
-        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        let (mut s, note_id, doc) = one_edit_acked(&mut w);
         // As a note made by an older app.
         w.store
             .run_sql_for_tests(&format!(
@@ -8366,8 +8280,7 @@ mod stale_tests {
         let bia = workspace(&bd).identity.public();
         let cd = tempfile::tempdir().unwrap();
         let carla = workspace(&cd).identity.public();
-        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
-        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        let (mut s, note_id, doc) = one_edit_acked(&mut w);
         share_delivered(&mut w, &mut s, &note_id, doc, &bia);
         let out = w
             .share_note(&s, &note_id, &share_code(&carla), Role::Reader)
@@ -8427,18 +8340,9 @@ mod stale_tests {
         let d = tempfile::tempdir().unwrap();
         let mut owner = workspace(&d);
         let note = owner.create_note(None, NoteKind::Doc).unwrap();
-        let invite = |owner: &Workspace, id: u64, to: &Workspace, role: Role| {
-            let key = owner.note_key(&note.id).unwrap();
-            let payload = owner
-                .share_payload(&note.id, &to.identity.public(), role, &key)
-                .unwrap();
-            to.store
-                .put_incoming_share(id, &owner.account().0, &payload, now_ms())
-                .unwrap();
-        };
         let bd = tempfile::tempdir().unwrap();
         let mut bia = workspace(&bd);
-        invite(&owner, 1, &bia, Role::Editor);
+        invite(&owner, &note.id, 1, &bia, Role::Editor);
         bia.accept_share(1).unwrap();
         assert_eq!(bia.signed_from(&note.id).unwrap(), Some(1));
         assert_eq!(bia.editor_pass(&note.id).unwrap().map(|(v, _)| v), Some(1));
@@ -8488,7 +8392,7 @@ mod stale_tests {
         // A reader: no pass, nothing leaves.
         let cd = tempfile::tempdir().unwrap();
         let mut carla = workspace(&cd);
-        invite(&owner, 2, &carla, Role::Reader);
+        invite(&owner, &note.id, 2, &carla, Role::Reader);
         carla.accept_share(2).unwrap();
         assert!(carla.editor_pass(&note.id).unwrap().is_none());
         assert_eq!(

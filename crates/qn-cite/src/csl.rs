@@ -197,7 +197,7 @@ fn item_to_reference(item: &Map<String, Value>) -> Reference {
             // as written, and goes back out while the date is unchanged. One
             // that is no date at all ("in press") is kept too.
             if let Some(original) = item.get("issued")
-                && Some(original) != issued.map(issued_value).as_ref()
+                && Some(original) != issued.map(date_value).as_ref()
             {
                 extra.insert(ORIGINAL_ISSUED.into(), original.clone());
             }
@@ -210,7 +210,9 @@ fn item_to_reference(item: &Map<String, Value>) -> Reference {
 /// field: it is written back as "issued", never under this name.
 const ORIGINAL_ISSUED: &str = "issued";
 
-fn issued_value(d: Date) -> Value {
+/// A date as CSL-JSON writes it: `{"date-parts": [[year, month, day]]}`,
+/// with the month and the day only when they are valid.
+pub(crate) fn date_value(d: Date) -> Value {
     let mut parts = vec![json!(d.year)];
     if let Some(m) = d.valid_month() {
         parts.push(json!(m));
@@ -290,7 +292,7 @@ fn reference_to_item(r: &Reference) -> Value {
                 date(&one) == Some(d)
             })
             .cloned();
-        item.insert("issued".into(), original.unwrap_or_else(|| issued_value(d)));
+        item.insert("issued".into(), original.unwrap_or_else(|| date_value(d)));
     } else if let Some(original) = r.extra.get(ORIGINAL_ISSUED) {
         // No date was read from it, so it still says what it said; a date
         // the user removed is not brought back.

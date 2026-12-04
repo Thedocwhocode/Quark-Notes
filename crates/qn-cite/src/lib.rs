@@ -375,6 +375,16 @@ pub struct Reference {
 }
 
 impl Reference {
+    /// The issued date as the source wrote it ("in press"), kept in
+    /// `extra` when it is no date that can be read.
+    pub(crate) fn issued_literal(&self) -> Option<&str> {
+        self.extra
+            .get("issued")
+            .and_then(|v| v.get("literal").or_else(|| v.get("raw")))
+            .and_then(|v| v.as_str())
+            .filter(|s| Date::parse(s).is_none())
+    }
+
     /// The CSL "citation-key", when it has one BibTeX can read: the key
     /// existing `\cite{}` commands use, which CSL-JSON keeps apart from
     /// its "id" (often a Zotero address).

@@ -365,10 +365,19 @@ mod tests {
         assert_eq!(r.title, "Doses of <5 mg", "an unclosed sign keeps the rest");
     }
 
+    /// Each Crossref title on the left reads as the one on the right.
+    fn titles_read_as(cases: &[(&str, &str)]) {
+        let mut body = crossref();
+        for (raw, want) in cases {
+            body["message"]["title"] = json!([raw]);
+            let r = from_crossref(&body, "10.5555/statins.2021").unwrap();
+            assert_eq!(r.title, *want, "{raw}");
+        }
+    }
+
     #[test]
     fn a_comparison_that_starts_with_a_letter_is_kept() {
-        let mut body = crossref();
-        for (raw, want) in [
+        titles_read_as(&[
             ("Bounds with x<y and z>w", "Bounds with x<y and z>w"),
             ("When x<y>w holds", "When x<y>w holds"),
             // An unquoted attribute is no XML: that "tag" is text.
@@ -377,17 +386,12 @@ mod tests {
                 "<span class=\"t\" lang='en'>A</span> <i>B</i><br/> <mml:mi>x</mml:mi>",
                 "A B x",
             ),
-        ] {
-            body["message"]["title"] = json!([raw]);
-            let r = from_crossref(&body, "10.5555/statins.2021").unwrap();
-            assert_eq!(r.title, want, "{raw}");
-        }
+        ]);
     }
 
     #[test]
     fn character_references_are_read_once() {
-        let mut body = crossref();
-        for (raw, want) in [
+        titles_read_as(&[
             ("A &#x03B2;-blocker &#946; trial", "A β-blocker β trial"),
             (
                 "Tom &amp; Jerry &amp;lt;3 &amp;#39;",
@@ -401,11 +405,7 @@ mod tests {
                 "Kept: &foo; &#xZZ; &#0; &#x1; &#1114112; & alone",
                 "Kept: &foo; &#xZZ; &#0; &#x1; &#1114112; & alone",
             ),
-        ] {
-            body["message"]["title"] = json!([raw]);
-            let r = from_crossref(&body, "10.5555/statins.2021").unwrap();
-            assert_eq!(r.title, want, "{raw}");
-        }
+        ]);
     }
 
     #[test]

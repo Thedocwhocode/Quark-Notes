@@ -403,13 +403,7 @@ pub fn to_ris(refs: &[Reference]) -> String {
                 _ => String::new(),
             };
             line("DA", &da);
-        } else if let Some(literal) = r
-            .extra
-            .get("issued")
-            .and_then(|v| v.get("literal").or_else(|| v.get("raw")))
-            .and_then(|v| v.as_str())
-            .filter(|s| Date::parse(s).is_none())
-        {
+        } else if let Some(literal) = r.issued_literal() {
             // "in press": EndNote writes it in the year field too.
             line("PY", literal);
         }

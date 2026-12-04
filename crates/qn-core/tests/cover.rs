@@ -2,16 +2,10 @@
 //! note, and the note's data handed to the engine as files, never as text
 //! of the template.
 
+mod common;
+
+use common::{FAST, PW, fresh};
 use qn_core::*;
-
-const FAST: KdfParams = KdfParams::insecure_fast();
-const PW: &str = "pão de queijo às três da tarde";
-
-fn fresh() -> (tempfile::TempDir, Workspace) {
-    let dir = tempfile::tempdir().unwrap();
-    let (ws, _) = Workspace::create(dir.path(), PW, FAST).unwrap();
-    (dir, ws)
-}
 
 fn note(ws: &mut Workspace, folder: Option<&str>, text: &str) -> String {
     let n = ws.create_note(folder, NoteKind::Doc).unwrap();

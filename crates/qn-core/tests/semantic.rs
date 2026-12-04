@@ -1,32 +1,12 @@
 //! Semantic search through the workspace, with the hashing stand-in for
 //! the model (the real model is tested in qn-semantic's "modelo" job).
 
+mod common;
+
+use common::{FAST, PW, fresh, note};
 use qn_core::*;
 use qn_semantic::{Embedder, HashEmbedder};
 use std::time::{Duration, Instant};
-
-const FAST: KdfParams = KdfParams::insecure_fast();
-const PW: &str = "pão de queijo às três da tarde";
-
-fn fresh() -> (tempfile::TempDir, Workspace) {
-    let dir = tempfile::tempdir().unwrap();
-    let (ws, _) = Workspace::create(dir.path(), PW, FAST).unwrap();
-    (dir, ws)
-}
-
-fn write(ws: &mut Workspace, text: &str) -> String {
-    let n = ws.create_note(None, NoteKind::Doc).unwrap();
-    ws.edit_note(
-        &n.id,
-        &[TextEdit {
-            from: 0,
-            to: 0,
-            insert: text.into(),
-        }],
-    )
-    .unwrap();
-    n.id
-}
 
 /// What the desktop's background indexer does, without the thread. Returns
 /// the longest time the vault was held in one call.
@@ -62,9 +42,9 @@ fn search(ws: &mut Workspace, e: &dyn Embedder, q: &str) -> Vec<SearchHit> {
 fn meaning_finds_what_words_miss_and_both_rank_first() {
     let (_d, mut ws) = fresh();
     let e = HashEmbedder::default();
-    let cardio = write(&mut ws, "Consulta\nVoltar ao cardiologista em março");
-    let cake = write(&mut ws, "Bolo\nReceita de bolo de cenoura");
-    let both = write(&mut ws, "Cardiologia\nResumo do capítulo de cardiologia");
+    let cardio = note(&mut ws, "Consulta\nVoltar ao cardiologista em março");
+    let cake = note(&mut ws, "Bolo\nReceita de bolo de cenoura");
+    let both = note(&mut ws, "Cardiologia\nResumo do capítulo de cardiologia");
     assert_eq!(ws.semantic_progress(e.model_id()).unwrap(), (0, 3));
     index_all(&mut ws, &e);
     assert_eq!(ws.semantic_progress(e.model_id()).unwrap(), (3, 3));
@@ -98,8 +78,8 @@ fn meaning_finds_what_words_miss_and_both_rank_first() {
 fn edits_reindex_only_that_note_and_trash_is_hidden() {
     let (_d, mut ws) = fresh();
     let e = HashEmbedder::default();
-    let a = write(&mut ws, "Viagem\nPassagens para Lisboa");
-    let _b = write(&mut ws, "Mercado\nArroz e feijão");
+    let a = note(&mut ws, "Viagem\nPassagens para Lisboa");
+    let _b = note(&mut ws, "Mercado\nArroz e feijão");
     index_all(&mut ws, &e);
     assert!(ws.semantic_jobs(e.model_id(), 32).unwrap().is_empty());
 
@@ -141,7 +121,7 @@ fn reopening_an_old_vault_backfills_and_a_new_model_reindexes() {
     let e = HashEmbedder::default();
     {
         let (mut ws, _) = Workspace::create(dir.path(), PW, FAST).unwrap();
-        write(&mut ws, "Nota\nprimeira");
+        note(&mut ws, "Nota\nprimeira");
         index_all(&mut ws, &e);
     }
     let ws = Workspace::unlock(dir.path(), PW).unwrap();
@@ -156,7 +136,7 @@ fn ten_thousand_notes_index_without_holding_the_vault() {
     let e = HashEmbedder::default();
     let t = Instant::now();
     for i in 0..10_000 {
-        write(
+        note(
             &mut ws,
             &format!("Nota {i}\nAssunto {} com detalhes {}", i % 97, i * 7),
         );
@@ -195,9 +175,9 @@ fn long_trashed_notes_never_push_a_live_note_out_of_the_meaning_list() {
     // They are indexed first and trashed after, as happens in real use.
     let filler = "cardiologia ".repeat(27_000);
     let long: Vec<String> = (0..2)
-        .map(|_| write(&mut ws, &format!("Cardiologia\n{filler}")))
+        .map(|_| note(&mut ws, &format!("Cardiologia\n{filler}")))
         .collect();
-    let live = write(&mut ws, "Consulta\nVoltar ao cardiologista em março");
+    let live = note(&mut ws, "Consulta\nVoltar ao cardiologista em março");
     index_all(&mut ws, &e);
     for id in &long {
         ws.trash_note(id).unwrap();

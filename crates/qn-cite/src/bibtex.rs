@@ -486,14 +486,7 @@ fn extra_of(
     if let Some((_, v)) = fields.iter().find(|(k, _)| k == "urldate")
         && let Some(d) = Date::parse(&decode(v))
     {
-        let mut parts = vec![json!(d.year)];
-        if let Some(m) = d.valid_month() {
-            parts.push(json!(m));
-            if let Some(day) = d.valid_day() {
-                parts.push(json!(day));
-            }
-        }
-        extra.insert("accessed".into(), json!({ "date-parts": [parts] }));
+        extra.insert("accessed".into(), crate::csl::date_value(d));
     }
     let typ = fields
         .iter()
@@ -930,13 +923,7 @@ pub fn to_bibtex(refs: &[Reference]) -> String {
                 }
             }
             None => {
-                let literal = r
-                    .extra
-                    .get("issued")
-                    .and_then(|v| v.get("literal").or_else(|| v.get("raw")))
-                    .and_then(|v| v.as_str())
-                    .filter(|s| Date::parse(s).is_none())
-                    .unwrap_or("");
+                let literal = r.issued_literal().unwrap_or("");
                 field("year", encode(literal));
             }
         }

@@ -2,75 +2,11 @@
 //! their page, and found by its words and by its meaning, alone or with
 //! the notes' own text.
 
-use lopdf::content::{Content, Operation};
-use lopdf::{Document, Object, Stream, dictionary};
+mod common;
+
+use common::{fresh, note, pdf};
 use qn_core::*;
 use qn_semantic::{Embedder, HashEmbedder};
-
-const FAST: KdfParams = KdfParams::insecure_fast();
-const PW: &str = "pão de queijo às três da tarde";
-
-fn fresh() -> (tempfile::TempDir, Workspace) {
-    let dir = tempfile::tempdir().unwrap();
-    let (ws, _) = Workspace::create(dir.path(), PW, FAST).unwrap();
-    (dir, ws)
-}
-
-fn note(ws: &mut Workspace, text: &str) -> String {
-    let n = ws.create_note(None, NoteKind::Doc).unwrap();
-    ws.edit_note(
-        &n.id,
-        &[TextEdit {
-            from: 0,
-            to: 0,
-            insert: text.into(),
-        }],
-    )
-    .unwrap();
-    n.id
-}
-
-/// A PDF whose page n prints `pages[n - 1]`, one line each.
-fn pdf(pages: &[&str]) -> Vec<u8> {
-    let mut doc = Document::with_version("1.5");
-    let pages_id = doc.new_object_id();
-    let font_id = doc.add_object(dictionary! {
-        "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica",
-    });
-    let mut kids = Vec::new();
-    for text in pages {
-        let content = Content {
-            operations: vec![
-                Operation::new("BT", vec![]),
-                Operation::new("Tf", vec!["F1".into(), 12.into()]),
-                Operation::new("Td", vec![72.into(), 720.into()]),
-                Operation::new("Tj", vec![Object::string_literal(*text)]),
-                Operation::new("ET", vec![]),
-            ],
-        };
-        let content_id = doc.add_object(Stream::new(dictionary! {}, content.encode().unwrap()));
-        let page_id = doc.add_object(dictionary! {
-            "Type" => "Page",
-            "Parent" => pages_id,
-            "Contents" => content_id,
-            "MediaBox" => vec![0.into(), 0.into(), 595.into(), 842.into()],
-        });
-        kids.push(page_id.into());
-    }
-    let count = kids.len() as i64;
-    doc.objects.insert(
-        pages_id,
-        Object::Dictionary(dictionary! {
-            "Type" => "Pages", "Kids" => kids, "Count" => count,
-            "Resources" => dictionary! { "Font" => dictionary! { "F1" => font_id } },
-        }),
-    );
-    let catalog_id = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
-    doc.trailer.set("Root", catalog_id);
-    let mut out = Vec::new();
-    doc.save_to(&mut out).unwrap();
-    out
-}
 
 fn attach(ws: &mut Workspace, note_id: &str, bytes: &[u8]) -> String {
     match ws.attach_pdf(note_id, "artigo.pdf", bytes).unwrap() {

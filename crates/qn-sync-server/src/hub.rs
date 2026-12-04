@@ -41,6 +41,23 @@ pub(crate) struct DocHub {
     pub key_version: Mutex<Option<u32>>,
 }
 
+/// Runs `act` on the channel kept for `account` in `map` (made, with room
+/// for `capacity` messages, if there is none yet), with the map locked the
+/// whole time.
+fn on_channel<T: Clone, R>(
+    map: &Mutex<HashMap<AccountId, broadcast::Sender<T>>>,
+    account: AccountId,
+    capacity: usize,
+    act: impl FnOnce(&broadcast::Sender<T>) -> R,
+) -> R {
+    let mut map = map
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    act(map
+        .entry(account)
+        .or_insert_with(|| broadcast::channel(capacity).0))
+}
+
 #[derive(Default)]
 pub(crate) struct Hub {
     docs: Mutex<HashMap<DocId, Arc<DocHub>>>,
@@ -70,45 +87,31 @@ impl Hub {
     /// so [`Hub::sweep`] cannot drop the channel between lookup and
     /// subscription (which would leave the receiver on a dead channel).
     pub fn subscribe_inbox(&self, account: AccountId) -> broadcast::Receiver<StoredEnvelope> {
-        let mut map = self
-            .inboxes
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        map.entry(account)
-            .or_insert_with(|| broadcast::channel(INBOX_CHANNEL).0)
-            .subscribe()
+        on_channel(
+            &self.inboxes,
+            account,
+            INBOX_CHANNEL,
+            broadcast::Sender::subscribe,
+        )
     }
 
     /// A receiver for one account's device revocations; see
     /// [`Hub::subscribe_inbox`] for why it is taken under the lock.
     pub fn subscribe_account(&self, account: AccountId) -> broadcast::Receiver<DeviceId> {
-        let mut map = self
-            .accounts
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        map.entry(account)
-            .or_insert_with(|| broadcast::channel(16).0)
-            .subscribe()
+        on_channel(&self.accounts, account, 16, broadcast::Sender::subscribe)
     }
 
     pub fn inbox(&self, account: AccountId) -> broadcast::Sender<StoredEnvelope> {
-        let mut map = self
-            .inboxes
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        map.entry(account)
-            .or_insert_with(|| broadcast::channel(INBOX_CHANNEL).0)
-            .clone()
+        on_channel(
+            &self.inboxes,
+            account,
+            INBOX_CHANNEL,
+            broadcast::Sender::clone,
+        )
     }
 
     pub fn account(&self, account: AccountId) -> broadcast::Sender<DeviceId> {
-        let mut map = self
-            .accounts
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        map.entry(account)
-            .or_insert_with(|| broadcast::channel(16).0)
-            .clone()
+        on_channel(&self.accounts, account, 16, broadcast::Sender::clone)
     }
 
     /// Forgets channels nobody listens to, so memory follows live use.

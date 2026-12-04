@@ -1,14 +1,9 @@
+mod common;
+
+use common::{FAST, PW, fresh};
 use qn_core::*;
 
-const FAST: KdfParams = KdfParams::insecure_fast();
-const PW: &str = "pão de queijo às três da tarde";
 const PW2: &str = "cavalo correto bateria grampo";
-
-fn fresh() -> (tempfile::TempDir, Workspace) {
-    let dir = tempfile::tempdir().unwrap();
-    let (ws, _) = Workspace::create(dir.path(), PW, FAST).unwrap();
-    (dir, ws)
-}
 
 fn edit(from: usize, to: usize, insert: &str) -> TextEdit {
     TextEdit {
