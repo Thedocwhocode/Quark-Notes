@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc ad37400c6d196789356f33dd666cf3fd76bd7b0278c51969a8e2548a03ca2c81 # shrinks to change = Flip { at: 6906566569765626265, bit: 0 }

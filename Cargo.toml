@@ -18,7 +18,7 @@ hkdf = "0.13.0"
 hmac = "0.13.0"
 subtle = "2.6.1"
 unicode-normalization = "0.1.26"
-sha2 = "0.11.2"
+sha2 = "0.11.1"
 bip39 = { version = "3.0.0", features = ["zeroize"] }
 zeroize = { version = "1.9.2", features = ["derive"] }
 getrandom = "0.4.3"
@@ -33,6 +33,9 @@ tempfile = "3.27.0"
 # Reads the DOI and the details a PDF carries inside (phase 9). Without
 # its defaults: no clock, no threads, no image or font support.
 lopdf = { version = "0.47.0", default-features = false }
+# Testes de propriedade (fase 10, entrega 5): só em dev-dependencies, nunca
+# no app. Sem os padrões: nada de fork, timeout ou regex, só o gerador.
+proptest = { version = "1.12.0", default-features = false, features = ["std"] }
 qn-crypto = { path = "crates/qn-crypto" }
 qn-core = { path = "crates/qn-core" }
 

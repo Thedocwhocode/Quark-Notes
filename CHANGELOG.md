@@ -9,6 +9,34 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.9.42] - 2026-12-04
+
+### Em linguagem simples
+
+#### Mudado
+
+- **Os testes agora tentam milhares de entradas estragadas em tudo o que chega de fora.** Antes, os testes de ataque experimentavam golpes conhecidos, um por um. Agora, cada coisa que o app abre vinda do servidor, do disco ou de outra pessoa (edições, a lista de notas, PDFs, convites, trocas de chave, o cabeçalho do cofre e as mensagens do Sync) passa por milhares de versões alteradas: um bit trocado, um pedaço cortado, bytes a mais. A regra é simples: nenhuma abre e nenhuma derruba o app. É como testar uma fechadura não só com as cinco gazuas que o chaveiro conhece, mas com milhares de chaves quase certas. Quando uma passa, o teste guarda a menor versão dela para rodar sempre.
+- **Esses testes já acharam um ponto real, corrigido nesta versão.** Ao conferir uma troca de chave, o app olhava a assinatura do dono e a quem cada envelope pertencia, mas não o conteúdo de cada envelope. Um servidor desonesto podia alterar o envelope de uma pessoa e os outros membros davam a troca por boa; só a própria pessoa recusava, ao tentar abrir. Nenhuma chave falsa entrava, mas agora qualquer mudança é recusada por todos.
+- **A CI confere as bibliotecas que o app usa.** A cada mudança e toda segunda-feira, uma checagem nova procura falhas conhecidas nas bibliotecas, bibliotecas abandonadas ou retiradas do ar, licenças que não servem a um app fechado e bibliotecas vindas de fora do registro oficial. Na primeira rodada, a biblioteca de hash `sha2` estava numa versão retirada pelos autores e voltou para a anterior, que está madura. Os avisos que não afetam o app ficaram anotados um por um, com o motivo e quando saem.
+
+### Adicionado
+
+- `crates/qn-crypto/tests/propriedades.rs` (12 testes de propriedade com `proptest`): preenchimento (ida e volta, tamanhos crescentes, no máximo 12% acima de 4 KiB, `unpad` nunca entra em pânico), qualquer mudança num texto selado, em edições, manifesto, conteúdo e pedaços de anexo é pega, bytes arbitrários nunca abrem em nenhum leitor, envelope de compartilhamento, época e cabeçalho do cofre alterados no JSON só valem se voltarem a ser o original, edições assinadas e parâmetros de derivação acima do teto recusados em menos de 1 s. Substitui os três laços aleatórios de `tests/ataques.rs` (`Rng`), agora com redução ao menor caso e `propriedades.proptest-regressions`.
+- `crates/qn-sync-proto/tests/propriedades.rs` (9 testes): ida e volta de mensagens do cliente e do servidor com campos arbitrários; quadros alterados ou aleatórios nunca derrubam o decodificador e, se decodificam, voltam a si mesmos; comprimento enorme declarado em poucos bytes (byte string, texto, lista, mapa) recusado sem reservar memória; aninhamento de 100 mil níveis recusado sem estourar a pilha; quadro acima de `MAX_FRAME` recusado antes de ler; `sealed_key_version` e `key_epoch_version` nunca entram em pânico.
+- `deny.toml` e `scripts/seguranca/dependencias.sh`: `cargo deny check` (RustSec com `yanked = "deny"`, `unmaintained` e `unsound`; lista de licenças permitidas; só crates.io; curingas proibidos). Exceções com motivo: os nove avisos de `heapless` 0.7 (o Loro, via `postcard`, usa só `Vec` e `String`, que nenhum aviso cita), `atomic-polyfill`, `paste` e `chrono` sem manutenção e sem falha conhecida, e `pin-project-lite` 0.2.18, retirado em 2/12/2026, até a 0.2.19 completar duas semanas em 16/12/2026.
+- `.github/workflows/seguranca.yml`: jobs `dependências (cargo deny)` e `propriedades (16x mais casos)`, este com `PROPTEST_CASES=4096`.
+- `proptest` 1.12.0 (dev-dependency de `qn-crypto` e `qn-sync-proto`, sem os recursos padrão), para gerar e reduzir entradas; não vai no app.
+
+### Corrigido
+
+- `crates/qn-crypto/src/epoch.rs`: `KeyEpoch::verify` confere a assinatura de cada envelope (`ShareEnvelope::check_signature`, a mesma que `open_share` usa), não só os campos de destino. Teste novo em `a_forged_or_tampered_epoch_is_refused` (chave lacrada, chave efêmera e contexto alterados); com a conferência retirada, ele e `a_changed_key_epoch_is_refused` falham. Achado 16 em `docs/MODELO-DE-AMEACAS.md`.
+
+### Mudado
+
+- `Cargo.toml`: `sha2` de 0.11.2 (retirada pelos autores) para 0.11.1.
+- `crates/qn-crypto/tests/ataques.rs`: saem `Rng` e os laços `random_bytes_never_panic_any_parser_or_opener`, `random_bytes_never_open_as_an_older_key` e `signed_plaintexts_fail_closed_under_fuzz`, cobertos por `propriedades.rs`; a parte da marca rebaixada a edição antiga fica em `a_flip_in_the_signed_magic_demotes_the_edit_to_legacy`.
+- `docs/PLANO-DE-MATURIDADE.md`: entrega 5 da fase 10 feita, com o motivo de usar só o `cargo deny` (o `cargo audit` lê a mesma base RustSec); o `cargo-fuzz` segue dependendo de aprovação.
+
 ## [v0.9.41] - 2026-12-04
 
 ### Em linguagem simples

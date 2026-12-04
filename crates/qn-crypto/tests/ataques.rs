@@ -17,30 +17,6 @@ fn person() -> Identity {
     Identity::from_master(&MasterKey::generate().unwrap())
 }
 
-/// Small deterministic generator for the fuzz loops, so a failure can be
-/// replayed from its seed. Not for keys.
-struct Rng(u64);
-
-impl Rng {
-    fn new() -> Self {
-        let seed = u64::from_le_bytes(random_bytes().unwrap()) | 1;
-        eprintln!("fuzz seed: {seed:#x}");
-        Self(seed)
-    }
-
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        self.0
-    }
-
-    fn bytes(&mut self, max: usize) -> Vec<u8> {
-        let len = (self.next() as usize) % (max + 1);
-        (0..len).map(|_| self.next() as u8).collect()
-    }
-}
-
 // ------------------------------------------------------------------- AEAD
 
 #[test]
@@ -579,43 +555,7 @@ fn debug_output_never_prints_secret_material() {
 
 // ------------------------------------------------------------------ fuzz
 
-#[test]
-fn random_bytes_never_panic_any_parser_or_opener() {
-    let mut rng = Rng::new();
-    let key = Key32::random().unwrap();
-    let mk = MasterKey::generate().unwrap();
-    let note = NoteKey::generate().unwrap();
-    let me = person();
-    let owner = person();
-    let (_, _, phrase) = Vault::create("pw", FAST).unwrap();
-    let link = phrase.link_secret().unwrap();
-    for _ in 0..4_000 {
-        let junk = rng.bytes(300);
-        assert!(open(&key, b"", &junk).is_err());
-        let _ = split_update(&junk);
-        assert!(note.open_update("n", &junk).is_err());
-        assert!(mk.manifest_key().open(&junk).is_err());
-        assert!(link.open_header(&junk).is_err());
-        assert!(note.decrypt("n", ContentKind::Meta, &junk).is_err());
-        let wrapped = WrappedNoteKey {
-            note_id: "n".into(),
-            version: 1,
-            sealed: junk.clone(),
-        };
-        assert!(wrapped.unwrap(&mk).is_err());
-        let text = String::from_utf8_lossy(&junk);
-        let _ = RecoveryPhrase::parse(&text);
-        if let Ok(h) = serde_json::from_slice::<VaultHeader>(&junk) {
-            assert!(Vault::unlock(&h, "pw", 0).is_err());
-        }
-        if let Ok(e) = serde_json::from_slice::<ShareEnvelope>(&junk) {
-            assert!(open_share(&me, &e, &e.sender.clone()).is_err());
-        }
-        if let Ok(e) = serde_json::from_slice::<KeyEpoch>(&junk) {
-            assert!(e.verify(&owner.public()).is_err());
-        }
-    }
-}
+// Random bytes and random changes: see `propriedades.rs`.
 
 #[test]
 fn structured_but_hostile_json_never_panics() {
@@ -727,17 +667,6 @@ fn an_older_key_sealed_under_the_newest_opens_only_as_itself() {
     assert!(v3.open_older("nota-a", u32::MAX, &sealed).is_err());
 }
 
-#[test]
-fn random_bytes_never_open_as_an_older_key() {
-    let mut rng = Rng::new();
-    let v2 = NoteKey::generate().unwrap().rotate().unwrap();
-    for _ in 0..2000 {
-        let junk = rng.bytes(120);
-        let version = (rng.next() as u32) % 4;
-        assert!(v2.open_older("nota-a", version, &junk).is_err());
-    }
-}
-
 // ------------------------------------------------------------ signed edits
 
 #[test]
@@ -831,31 +760,14 @@ fn a_real_edit_cannot_be_replayed_under_another_id_note_or_key() {
     assert!(open_signed("n1", next.version, &id, &late).is_err());
 }
 
+/// A flip in the magic itself turns a signed edit into a legacy update, so
+/// the app must refuse legacy updates in a note that takes only signed
+/// edits. That rule lives in qn-core and is tested there; the random flips
+/// after the magic are covered by `propriedades.rs`.
 #[test]
-fn signed_plaintexts_fail_closed_under_fuzz() {
-    let mut rng = Rng::new();
-    let (owner, editor) = (person(), person());
+fn a_flip_in_the_signed_magic_demotes_the_edit_to_legacy() {
     let id = Fixed([3; 16]);
-    let pass = EditorPass::issue(&owner, "n1", 7, &editor.public());
-    let with_pass = sign_edit(&editor, "n1", 7, &id, Some(&pass), b"loro-update-bytes");
-    let without = sign_edit(&owner, "n1", 7, &id, None, b"loro-update-bytes");
-    for _ in 0..2000 {
-        // Random bytes behind the magic never panic and never open.
-        let mut junk = SIGNED_MAGIC.to_vec();
-        junk.extend(rng.bytes(400));
-        assert!(open_signed("n1", 7, &id, &junk).is_err());
-        // One flipped bit after the magic is always caught.
-        for good in [&with_pass, &without] {
-            let mut bad = good.clone();
-            let at = SIGNED_MAGIC.len() + (rng.next() as usize) % (bad.len() - SIGNED_MAGIC.len());
-            bad[at] ^= 1 << (rng.next() % 8);
-            assert!(open_signed("n1", 7, &id, &bad).is_err());
-        }
-    }
-    // A flip in the magic itself turns it into a legacy update, so the app
-    // must refuse legacy updates in a note that takes only signed edits.
-    // That rule lives in qn-core and is tested there.
-    let mut demoted = with_pass;
+    let mut demoted = sign_edit(&person(), "n1", 7, &id, None, b"loro-update-bytes");
     demoted[0] ^= 1;
     assert!(matches!(
         open_signed("n1", 7, &id, &demoted).unwrap(),

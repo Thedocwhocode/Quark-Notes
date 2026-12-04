@@ -618,9 +618,19 @@ dá desempenho e segurança de memória sem coletor de lixo.
    quantas notas existem, e decidir o que esconder com preenchimento ou lotes. Ficou o
    preenchimento de tudo o que é selado e ids sorteados; a hora das edições, a contagem
    e quem compartilha com quem ficam à vista, com o motivo escrito.
-5. **Fuzzing e testes de propriedade** nas funções que abrem dados vindos de fora
-   (envelopes de compartilhamento, mensagens do Sync, cabeçalho do cofre), mais
-   `cargo audit` e `cargo deny` na CI para dependências com falha conhecida.
+5. **Fuzzing e testes de propriedade** (feito na v0.9.42) nas funções que abrem dados
+   vindos de fora (envelopes de compartilhamento, mensagens do Sync, cabeçalho do
+   cofre), mais `cargo audit` e `cargo deny` na CI para dependências com falha
+   conhecida. Ficou o `proptest`, que roda no Rust estável e na CI de sempre:
+   `crates/qn-crypto/tests/propriedades.rs` e `crates/qn-sync-proto/tests/propriedades.rs`
+   mudam um bit, cortam ou aumentam cada blob, envelope, época, cabeçalho e quadro do
+   protocolo, e conferem que nada abre e nada derruba o app, com 256 casos por teste no
+   portão e 4.096 no workflow de segurança. Achou um ponto real, o achado 16 do modelo
+   de ameaças, fechado na mesma versão. Para as dependências entrou só o `cargo deny`
+   (`deny.toml`, job em `.github/workflows/seguranca.yml`), porque o `cargo audit` lê a
+   mesma base RustSec e o `cargo deny` confere também licenças e origens; as exceções
+   ficam no arquivo com motivo e data. O fuzzing guiado por cobertura (`cargo-fuzz`)
+   continua dependendo de aprovação, como na fase 14.
 6. **Playground no app:** uma tela que mostra, lado a lado, a nota como você a vê e o
    que o servidor recebe, para qualquer pessoa conferir com os próprios olhos.
 7. **Apagar no servidor:** hoje uma nota apagada para sempre (ou uma lembrança

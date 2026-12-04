@@ -11,6 +11,12 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.9.42: miles de entradas dañadas contra todo lo que llega de fuera, y control de las bibliotecas
+
+- **Las pruebas ahora intentan miles de entradas dañadas en todo lo que llega de fuera.** Antes, las pruebas de ataque probaban trucos conocidos uno a uno. Ahora todo lo que la app abre desde el servidor, el disco u otra persona (ediciones, la lista de notas, PDF, invitaciones, cambios de clave, la cabecera de la bóveda y los mensajes de Sync) pasa por miles de versiones alteradas: un bit cambiado, un corte, bytes de más. Ninguna puede abrirse ni tumbar la app, como probar una cerradura no solo con las cinco ganzúas del cerrajero sino con miles de llaves casi correctas.
+- **Estas pruebas ya encontraron un fallo real, corregido en esta versión.** Al comprobar un cambio de clave, la app miraba la firma del dueño y a quién iba cada sobre, pero no el contenido de cada sobre. Un servidor deshonesto podía alterar el sobre de una persona y los demás miembros daban el cambio por bueno; solo esa persona lo rechazaba al abrirlo. No entraba ninguna clave falsa, pero ahora cualquier cambio lo rechazan todos.
+- **La CI revisa las bibliotecas que usa la app**, en cada cambio y cada lunes: fallos conocidos, bibliotecas abandonadas o retiradas, licencias que no sirven a una app cerrada y bibliotecas de fuera del registro oficial. En la primera pasada, la biblioteca de hash `sha2` estaba en una versión retirada por sus autores y volvió a la anterior, ya madura.
+
 ### v0.9.41: el servidor de sincronización ya no sabe cuánto miden tus notas y archivos
 
 - **El servidor de Sync ya no sabe cuánto mide lo que escribes.** El cifrado ya ocultaba lo que dice cada nota, pero no su tamaño: un texto cifrado medía exactamente lo mismo que su contenido. Ahora, antes de cifrar, todo crece hasta uno de pocos tamaños, como sobres que se venden en pocos formatos: hasta 511 bytes todo pasa a 512 (el último byte guarda la marca del final), así que una edición de una letra y un párrafo corto se ven iguales; después, 1, 2 y 4 KiB; por encima, tamaños que crecen como mucho un 12% aproximadamente. Vale para las ediciones, los estados completos de las notas, la lista de notas y carpetas y los títulos que van en las invitaciones.

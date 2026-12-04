@@ -54,3 +54,35 @@ jobs:
           name: relatorios-seguranca
           path: relatorios/seguranca/
           if-no-files-found: ignore
+
+  # Fase 10, entrega 5. As regras e as exceções estão em deny.toml; a
+  # rodada de segunda pega falhas novas em dependências que não mudaram.
+  dependencias:
+    name: dependências (cargo deny)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Cache do cargo-deny
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/cargo-deny
+          key: cargo-deny-${{ hashFiles('scripts/seguranca/versoes.env') }}
+      - run: ./scripts/seguranca/dependencias.sh
+
+  # Os testes de propriedade rodam com 256 casos cada no portão da CI; aqui
+  # rodam com 16 vezes mais, para achar o caso raro que a rodada curta
+  # deixa passar. Um caso que quebra fica em *.proptest-regressions e passa
+  # a rodar sempre.
+  propriedades:
+    name: propriedades (16x mais casos)
+    runs-on: ubuntu-latest
+    env:
+      PROPTEST_CASES: "4096"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: propriedades
+      - run: cargo test --locked -p qn-crypto -p qn-sync-proto --test propriedades
