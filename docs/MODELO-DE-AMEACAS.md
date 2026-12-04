@@ -110,7 +110,7 @@ garantia depende de confiar no servidor ou onde um dado apagado ainda existe.
 | 5 | **Fila de envio sem vínculo com a nota:** uma troca de chave pendente sobrevive a uma nota apagada | Baixa | `crates/qn-store/src/schema.rs` (`outbox`) | 7. Apagar no servidor |
 | 6 | **Metadados que o servidor deduz:** tamanho exato de cada anexo (o último pedaço não é preenchido), tamanho e hora de cada edição, quantas notas cada conta tem e quem compartilha com quem. Os convites e as trocas de chave vão ao servidor com o id da nota e o papel em claro; como o id é um UUIDv7, ele revela também quando a nota foi criada | Baixa | `asset.rs`, `share.rs`, `crates/qn-core/src/sync.rs` (`ShareContext`), `crates/qn-core/src/lib.rs` (`new_id`) | 4. Vazamento de metadados |
 | 7 | **Envelopes guardados hoje poderão ser abertos por um computador quântico grande** ("guardar agora, decifrar depois"), porque usam só X25519 | Baixa hoje, cresce com o tempo | `share.rs`, `epoch.rs` | 8. Preparação pós-quântica (X25519 + ML-KEM-1024) |
-| 8 | **Não há rotação da chave mestra** depois de um comprometimento; trocar a senha só reembrulha a mesma chave | Baixa | Comentário no topo de `vault.rs` | 3. Revisão das primitivas |
+| 8 | **Não há rotação da chave mestra** depois de um comprometimento; trocar a senha só reembrulha a mesma chave | Baixa | Comentário no topo de `vault.rs` | Em andamento: troca completa (chave mestra, identidade e frase novas). Parte 1 na v0.9.25: o servidor encerra a conta antiga a pedido assinado pela identidade dela (`ClientMsg::CloseAccount`, protocolo 4), revoga todos os aparelhos, apaga o que guardava da conta e a recusa daí em diante (testes `account_closing` e `closing_twice_at_once`). Partes 2 e 3 (migração no app e tela) a seguir |
 | 9 | **Modo nuvem:** com a chave da Anthropic guardada e a nuvem ligada, todas as tarefas de IA passam a usá-la, sem perguntar a cada vez, e o conteúdo sai protegido só pelo TLS | Informativa (escolha sua) | `apps/desktop/src-tauri/src/ask.rs` (`cloud_llm`) | 6. Playground: mostrar com clareza o que sai e para onde |
 | 10 | **Cópias fora do cofre por pedido seu:** PDF salvo em Downloads, referências exportadas, seleção do quadro copiada para a área de transferência. Ficam em claro e não somem com "apagar para sempre" | Informativa | `apps/desktop/src-tauri/src/backend.rs` (`save_pdf`, `save_export_with`) | Desde a v0.9.21: salvar a cópia de um PDF pede confirmação e explica que ela sai sem cifra, a tela de exportar referências avisa o mesmo, e o arquivo salvo só pode ser lido pelo seu usuário (`0600`). A seleção copiada do quadro ainda não avisa |
 | 11 | **Processos auxiliares sem proteção de memória:** o modelo local e o motor do Quarkdown recebem texto em claro e podem ser inspecionados por outro programa do mesmo usuário; a troca de memória do sistema (swap) também não é bloqueada. O texto mostrado na janela continua na memória do JavaScript, que não dá para apagar, até o app fechar | Informativa (exige o aparelho aberto) | `sidecar.rs`, `crates/qn-engine-client` | Documentado; sem correção planejada |
@@ -141,7 +141,8 @@ fechados e o achado 14 aberto. O achado 14 foi fechado na v0.9.21, nas quatro fr
 (memória do SQLite, despejos de memória, janela sem perfil e cópia sem cifra só com
 aviso), com o disco cifrado `qn-disco`. O achado 1 foi fechado na v0.9.24, com
 edições assinadas pelo autor e a carteirinha do dono da nota para cada editor. A próxima parte
-fecha o achado 8.
+fecha o achado 8, com a troca completa da chave mestra; a primeira etapa, o servidor
+encerrar a conta antiga, chegou na v0.9.25.
 
 A revisão automática do PR da v0.9.20 achou dez pontos na troca de chave feita ao
 mesmo tempo em dois aparelhos do dono. Todos foram fechados antes de mesclar: o

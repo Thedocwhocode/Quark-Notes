@@ -15,8 +15,8 @@ mod msg;
 
 pub use bytes::Fixed;
 pub use ids::{
-    AccountId, DocId, MANIFEST_SALT, Salt, UpdateId, account_id, asset_salt, auth_transcript,
-    device_cert_bytes, device_revoke_bytes, doc_id, doc_salt,
+    AccountId, DocId, MANIFEST_SALT, Salt, UpdateId, account_close_bytes, account_id, asset_salt,
+    auth_transcript, device_cert_bytes, device_revoke_bytes, doc_id, doc_salt,
 };
 pub use msg::{
     Auth, ClientMsg, DeviceInfo, ErrorCode, Item, ItemKind, Role, ServerMsg, Sub,
@@ -28,7 +28,9 @@ pub use msg::{
 /// reader role, device list and revocation, server-side compaction.
 /// Version 3 (v0.9.20): the server refuses edits sealed under a key older
 /// than the note's newest epoch and says so (`ServerMsg::Stale`).
-pub const PROTOCOL_VERSION: u16 = 3;
+/// Version 4 (v0.9.25): an account can be closed for good after its keys
+/// were changed (`ClientMsg::CloseAccount`, `ErrorCode::AccountClosed`).
+pub const PROTOCOL_VERSION: u16 = 4;
 /// Largest frame either side accepts (a big note's first full state fits).
 pub const MAX_FRAME: usize = 16 * 1024 * 1024;
 /// Largest single update a client may push.

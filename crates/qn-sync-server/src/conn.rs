@@ -15,8 +15,8 @@ use ed25519_dalek::{Signature, VerifyingKey};
 use futures_util::{SinkExt, StreamExt};
 use qn_sync_proto::{
     AccountId, Auth, ClientMsg, DocId, ErrorCode, Fixed, Item, ItemKind, MAX_BASE, MAX_FRAME,
-    MAX_SMALL_BLOB, MAX_UPDATE, PROTOCOL_VERSION, Role, ServerMsg, Sub, account_id,
-    auth_transcript, decode, device_cert_bytes, device_revoke_bytes, doc_id, encode,
+    MAX_SMALL_BLOB, MAX_UPDATE, PROTOCOL_VERSION, Role, ServerMsg, Sub, account_close_bytes,
+    account_id, auth_transcript, decode, device_cert_bytes, device_revoke_bytes, doc_id, encode,
     key_epoch_version, sealed_key_version,
 };
 use serde_bytes::ByteBuf;
@@ -281,6 +281,11 @@ impl<R: Repo> Conn<R> {
                 self.error(ErrorCode::AuthFailed, why, None).await;
                 return Err(Fatal);
             }
+            Err(RepoError::Closed) => {
+                self.error(ErrorCode::AccountClosed, "this account was closed", None)
+                    .await;
+                return Err(Fatal);
+            }
             Err(e) => return Err(e.into()),
         };
         if !allowed {
@@ -306,6 +311,7 @@ impl<R: Repo> Conn<R> {
         }
         let tx = self.tx.clone();
         let me = a.device;
+        let shared = self.shared.clone();
         self.inbox = Some(tokio::spawn(async move {
             loop {
                 let got = tokio::select! {
@@ -318,10 +324,19 @@ impl<R: Repo> Conn<R> {
                             Err(_) => true,
                         };
                         if ours {
+                            // Closing the account revokes every device:
+                            // say which of the two happened.
+                            let closed =
+                                matches!(shared.repo.is_closed(account).await, Ok(true));
+                            let (code, message) = if closed {
+                                (ErrorCode::AccountClosed, "this account was closed")
+                            } else {
+                                (ErrorCode::AuthFailed, "this device was revoked")
+                            };
                             let _ = tx
                                 .send(Out::Msg(ServerMsg::Error {
-                                    code: ErrorCode::AuthFailed,
-                                    message: "this device was revoked".into(),
+                                    code,
+                                    message: message.into(),
                                     doc: None,
                                 }))
                                 .await;
@@ -624,7 +639,20 @@ impl<R: Repo> Conn<R> {
                                     })
                                     .await;
                             }
-                            self.shared.repo.set_member(doc, member, Some(role)).await?;
+                            match self.shared.repo.set_member(doc, member, Some(role)).await {
+                                Ok(()) => {}
+                                Err(RepoError::Closed) => {
+                                    drop(_turn);
+                                    self.error(
+                                        ErrorCode::AccountClosed,
+                                        "that account was closed",
+                                        Some(doc),
+                                    )
+                                    .await;
+                                    return Ok(());
+                                }
+                                Err(e) => return Err(e.into()),
+                            }
                         }
                         // A role change hands over no key: it changes an
                         // existing member's role and keeps the point their
@@ -748,11 +776,21 @@ impl<R: Repo> Conn<R> {
                             .await;
                     }
                 }
-                let id = self
+                let id = match self
                     .shared
                     .repo
                     .push_envelope(to, account, payload.clone())
-                    .await?;
+                    .await
+                {
+                    Ok(id) => id,
+                    Err(RepoError::Closed) => {
+                        drop(_turn);
+                        self.error(ErrorCode::AccountClosed, "that account was closed", None)
+                            .await;
+                        return Ok(());
+                    }
+                    Err(e) => return Err(e.into()),
+                };
                 drop(_turn);
                 let _ = self.shared.hub.inbox(to).send(crate::repo::StoredEnvelope {
                     id,
@@ -811,6 +849,69 @@ impl<R: Repo> Conn<R> {
                 }
                 let _ = self.shared.hub.account(account).send(target);
                 self.send(ServerMsg::DeviceRevoked { device: target }).await
+            }
+            ClientMsg::CloseAccount { signature } => {
+                let Some(identity) = self.shared.repo.identity(account).await? else {
+                    return Err(Fatal);
+                };
+                let mut ed = [0u8; 32];
+                ed.copy_from_slice(&identity[32..]);
+                let signed = VerifyingKey::from_bytes(&ed).ok().and_then(|k| {
+                    k.verify_strict(
+                        &account_close_bytes(&account),
+                        &Signature::from_bytes(&signature.0),
+                    )
+                    .ok()
+                });
+                if signed.is_none() {
+                    self.error(ErrorCode::AuthFailed, "closing not signed", None)
+                        .await;
+                    return Ok(());
+                }
+                // Each owned document's turn is held while it is deleted, so
+                // no append, grant or envelope of a member lands half way;
+                // taken in id order, like nobody else holds two at once.
+                let hubs: Vec<(DocId, Arc<DocHub>)> = self
+                    .shared
+                    .repo
+                    .owned_docs(account)
+                    .await?
+                    .into_iter()
+                    .map(|d| (d, self.shared.hub.doc(d)))
+                    .collect();
+                let mut turns = Vec::with_capacity(hubs.len());
+                for (_, h) in &hubs {
+                    turns.push(h.lock.lock().await);
+                }
+                let Some(closed) = self.shared.repo.close_account(account).await? else {
+                    drop(turns);
+                    self.error(ErrorCode::AccountClosed, "this account was closed", None)
+                        .await;
+                    return Err(Fatal);
+                };
+                // Members still following a deleted document keep their
+                // copy, read-only, as after any removal.
+                for (doc, members) in &closed.docs {
+                    let hub = match hubs.iter().find(|(d, _)| d == doc) {
+                        Some((_, h)) => h.clone(),
+                        None => self.shared.hub.doc(*doc),
+                    };
+                    *hub.key_version.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                    for m in members {
+                        let _ = hub.tx.send(Live::Revoked(*m));
+                    }
+                }
+                drop(turns);
+                tracing::info!("an account was closed");
+                self.send(ServerMsg::AccountClosed).await?;
+                // The other sessions of this account end; this one ends
+                // after the answer.
+                for d in &closed.devices {
+                    if *d != device {
+                        let _ = self.shared.hub.account(account).send(*d);
+                    }
+                }
+                Err(Fatal)
             }
             ClientMsg::Compact {
                 doc,
@@ -964,6 +1065,15 @@ impl<R: Repo> Conn<R> {
                 Err(RepoError::Conflict(why)) => {
                     self.error(ErrorCode::Forbidden, why, Some(doc)).await;
                     return Ok(());
+                }
+                Err(RepoError::Closed) => {
+                    self.error(
+                        ErrorCode::AccountClosed,
+                        "this account was closed",
+                        Some(doc),
+                    )
+                    .await;
+                    return Err(Fatal);
                 }
                 Err(e) => return Err(e.into()),
             }

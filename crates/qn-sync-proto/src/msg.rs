@@ -109,6 +109,16 @@ pub enum ClientMsg {
         device: Fixed<32>,
         signature: Fixed<64>,
     },
+    /// Closes this account for good, after its keys were changed for new
+    /// ones (finding 8). `signature` is the identity key's signature over
+    /// [`crate::account_close_bytes`], so neither the server nor someone
+    /// holding only a device can close it. The server then refuses logins
+    /// to it, drops its devices and deletes what it owned (documents,
+    /// memberships, inbox, vault headers); envelopes it already sent stay
+    /// with their recipients. Answered with [`ServerMsg::AccountClosed`].
+    CloseAccount {
+        signature: Fixed<64>,
+    },
     /// Owner only: replace everything up to `covers` with one base item
     /// (a sealed snapshot). Old edits are deleted on the server.
     Compact {
@@ -225,6 +235,9 @@ pub enum ErrorCode {
     TooLarge,
     Unsupported,
     Internal,
+    /// The account was closed (see [`ClientMsg::CloseAccount`]): it cannot
+    /// log in, and nothing can be shared with it.
+    AccountClosed,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -339,6 +352,8 @@ pub enum ServerMsg {
         doc: Option<DocId>,
     },
     Pong,
+    /// This account is closed: the session ends after this message.
+    AccountClosed,
     /// The edit or base `update` was sealed under a key older than the
     /// document's newest, `key_version`, and was not stored. The device
     /// waits for that key (its epoch is in the log) and seals it again.

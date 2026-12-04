@@ -256,8 +256,15 @@ em uso estão decifradas na memória.
   lista de membros assinada pelo dono. Assim um leitor, mesmo com a ajuda do servidor,
   não consegue publicar edições. A mesma lista resolve o limite do achado 12.
 - **Achado 8, rotação da chave mestra.** Hoje a identidade (X25519 e Ed25519) é derivada
-  da chave mestra; trocar a chave mestra trocaria a conta inteira, e quem compartilha
-  notas com você deixaria de reconhecê-la. O desenho começa separando as duas: a
-  identidade passa a ser uma chave própria, embrulhada sob a chave mestra, e só então a
-  chave mestra pode ser trocada, reembrulhando localmente as chaves das notas e
-  recifrando o manifesto.
+  da chave mestra. O primeiro desenho separava as duas para trocar só a chave mestra,
+  mas isso não protege depois de um comprometimento: quem copiou a chave mestra também
+  copiou a identidade, e com ela continua lendo os convites e assinando como você.
+  A escolha foi a troca completa: chave mestra, identidade e frase de recuperação novas,
+  as notas reenviadas sob chaves novas, os compartilhamentos refeitos com um aviso de
+  passagem assinado pelas duas identidades, e a conta antiga encerrada no servidor.
+  A parte 1, na v0.9.25, é o encerramento no servidor (protocolo 4,
+  `ClientMsg::CloseAccount`): só a identidade da conta assina o pedido, o servidor
+  revoga todos os aparelhos e apaga cabeçalhos, notas, participações e caixa de
+  entrada da conta, e recusa a conta daí em diante; o que ela já entregou a outros
+  fica com eles. As partes 2 (o app migra para a conta nova) e 3 (a tela da troca)
+  vêm a seguir.

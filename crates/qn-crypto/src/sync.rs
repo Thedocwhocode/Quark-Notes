@@ -10,7 +10,8 @@
 
 use ed25519_dalek::{Signer, SigningKey};
 use qn_sync_proto::{
-    AccountId, UpdateId, account_id, auth_transcript, device_cert_bytes, device_revoke_bytes,
+    AccountId, UpdateId, account_close_bytes, account_id, auth_transcript, device_cert_bytes,
+    device_revoke_bytes,
 };
 
 use crate::{CryptoError, Identity, Key32, MasterKey, NoteKey, PublicIdentity, aad, open, seal};
@@ -36,6 +37,12 @@ impl Identity {
     /// Signs the revocation of one of this account's devices.
     pub fn sign_device_revoke(&self, device: &[u8; 32]) -> [u8; 64] {
         self.sign(&device_revoke_bytes(&self.account_id(), device))
+    }
+
+    /// Signs the closing of this account, for good, once its keys were
+    /// changed: the old passport is handed in and cancelled.
+    pub fn sign_account_close(&self) -> [u8; 64] {
+        self.sign(&account_close_bytes(&self.account_id()))
     }
 }
 
