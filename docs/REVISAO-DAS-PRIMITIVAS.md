@@ -271,7 +271,15 @@ em uso estão decifradas na memória.
   guardado ao lado do cofre até a frase nova ser digitada de volta; o banco copiado
   sob a chave nova com `sqlcipher_export`, as chaves de notas e arquivos e o
   manifesto refeitos dentro da cópia, e a cópia posta no lugar num `rename`, com a
-  próxima abertura terminando ou descartando uma troca interrompida. Por enquanto só
-  vale para cofres que nunca sincronizaram. As partes 2b (a sincronização passa para
-  a conta nova e a antiga é encerrada), 2c (aviso de passagem assinado pelas duas
-  identidades e notas compartilhadas devolvidas) e 3 (a tela da troca) vêm a seguir.
+  próxima abertura terminando ou descartando uma troca interrompida. A parte 2b, na
+  v0.9.27, leva um cofre que sincroniza para a conta nova: antes da troca o app guarda
+  o que encerra a conta antiga (a chave de aparelho antiga, o certificado dela e a
+  assinatura de `account_close_bytes` pela identidade antiga, que não servem para
+  assinar mais nada); a chave mais nova de cada nota sobe uma versão, e a época que a
+  entrega vai só para a identidade nova e sela a chave anterior sob a nova, então quem
+  tem a chave mestra antiga não chega às chaves novas; a primeira conexão entra como a
+  conta antiga só para encerrá-la, e a seguinte enche a conta nova. As chaves dos
+  arquivos são só embrulhadas de novo: um arquivo não muda depois de adicionado, então
+  quem tinha a chave antiga já podia lê-lo. Cofres com compartilhamentos ainda são
+  recusados. As partes 2c (aviso de passagem assinado pelas duas identidades e notas
+  compartilhadas devolvidas) e 3 (a tela da troca) vêm a seguir.

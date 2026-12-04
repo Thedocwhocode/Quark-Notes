@@ -23,17 +23,27 @@
 //! [`settle`]). A vault found before the first rename opens as it was, and
 //! the change that was under way is dropped: its phrase opens nothing.
 //!
-//! A vault that has synced is refused for now: its account on the server
-//! is derived from the old identity, and moving it to a new account comes
-//! with the next part of this change.
+//! A vault that syncs moves to a new account on the same server, since its
+//! account is derived from the identity: the copy also gets a new device
+//! key, a new key for each of the person's own notes (the old one may be
+//! in the same hands as the old Master Key), and a record that lets the
+//! next session log in as the old account one last time and close it. The
+//! old account's sync state is then forgotten and everything is queued for
+//! the new one (`Workspace::finish_account_move`). A vault that shares
+//! notes, in either direction, is refused for now: handing those over to
+//! the new identity comes with the next part of this change.
 
+use std::collections::HashMap;
 use std::path::Path;
 
 use qn_crypto::{
-    CryptoError, Identity, MasterKey, RecoveryPhrase, Vault, VaultHeader, WrappedAssetKey,
-    WrappedNoteKey,
+    CryptoError, DeviceKey, Identity, MasterKey, NoteKey, RecoveryPhrase, Vault, VaultHeader,
+    WrappedAssetKey, WrappedNoteKey,
 };
 use qn_store::{Store, StoreError};
+use qn_sync_proto::ItemKind;
+
+use crate::sync::{ACCOUNT_CLOSE, ACCOUNT_MOVING};
 
 use crate::workspace::{DB_FILE, Written, read_header, stored_manifest, sync_folder, write_header};
 use crate::{CoreError, Result, Workspace};
@@ -61,7 +71,7 @@ impl Workspace {
     /// it (ASVS 2.1.6); wrong answers count toward the same wait as at the
     /// door.
     pub fn begin_master_rotation(&mut self, password: &str) -> Result<RecoveryPhrase> {
-        self.refuse_synced_vault()?;
+        self.refuse_for_now()?;
         let _turn = crate::guard::turn();
         crate::guard::check(&self.dir)?;
         let base = self.current_header()?;
@@ -105,7 +115,7 @@ impl Workspace {
     /// the original's place, the vault is as it was and the change can be
     /// confirmed again; after that point, the next unlock finishes it.
     pub fn confirm_master_rotation(&mut self, phrase: &str) -> Result<()> {
-        self.refuse_synced_vault()?;
+        self.refuse_for_now()?;
         let next_path = self.dir.join(HEADER_NEXT);
         if !next_path.is_file() {
             return Err(CoreError::Invalid(
@@ -142,12 +152,20 @@ impl Workspace {
         self.swap_in(next, new_mk)
     }
 
-    /// A vault that has ever synced keeps an account on the server derived
-    /// from the old identity; moving it comes with the next part.
-    fn refuse_synced_vault(&self) -> Result<()> {
-        if self.store.meta("device_key")?.is_some() {
+    /// What this version cannot change keys for yet: a vault that shares
+    /// notes (handing them over to the new identity comes next), and a
+    /// vault whose previous change has not closed its old account on the
+    /// server yet (a second change would lose that close).
+    fn refuse_for_now(&self) -> Result<()> {
+        if self.store.meta(ACCOUNT_CLOSE)?.is_some() {
             return Err(CoreError::Invalid(
-                "this vault has synced: changing its keys also moves it to a new account on the server, which this version cannot do yet"
+                "the previous change of keys has not reached the sync server yet; connect to it first"
+                    .into(),
+            ));
+        }
+        if self.shares_anything()? {
+            return Err(CoreError::Invalid(
+                "this vault shares notes: changing its keys also hands them over to the new identity, which this version cannot do yet"
                     .into(),
             ));
         }
@@ -161,12 +179,21 @@ impl Workspace {
     fn build_rekeyed_copy(&mut self, next: &VaultHeader, new_mk: &MasterKey) -> Result<()> {
         let copy_path = self.dir.join(DB_NEXT);
         remove_if_there(&copy_path)?;
+        // A vault that syncs moves to a new account: what closing the old
+        // one takes is made now, while the old identity is at hand.
+        let close = match self.store.meta("device_key")? {
+            Some(_) => Some(zeroize::Zeroizing::new(self.account_close_record()?)),
+            None => None,
+        };
         let built = (|| -> Result<()> {
             self.store
                 .export_rekeyed(&copy_path, &new_mk.database_key())?;
             let mut copy = Store::open(&copy_path, &new_mk.database_key())?;
             let old_mk = &self.mk;
             copy.transaction(|st| {
+                // The newest key of each of the person's own notes, for a
+                // vault moving to a new account.
+                let mut newest: HashMap<String, NoteKey> = HashMap::new();
                 for (note_id, version, raw) in st.all_note_keys()? {
                     let wrapped: WrappedNoteKey = serde_json::from_slice(&raw)
                         .map_err(|e| StoreError::Invalid(format!("note key: {e}")))?;
@@ -179,6 +206,30 @@ impl Workspace {
                     let bytes = serde_json::to_vec(&again)
                         .map_err(|e| StoreError::Invalid(format!("note key: {e}")))?;
                     st.put_note_key(&note_id, version, &bytes)?;
+                    if close.is_some()
+                        && st.note_owner(&note_id)?.is_none()
+                        && newest.get(&note_id).is_none_or(|k| k.version < version)
+                    {
+                        newest.insert(note_id, key);
+                    }
+                }
+                // Each of the person's own notes gets a key one version up,
+                // which nobody holding the old Master Key has: the new
+                // account's copy is sealed under it, and its epoch (made by
+                // `restart_on_new_server`) hands it to the new identity only.
+                for (note_id, key) in newest {
+                    let new = key
+                        .rotate()
+                        .map_err(|e| StoreError::Invalid(format!("note key: {e}")))?;
+                    let wrapped = new
+                        .wrap(new_mk, &note_id)
+                        .map_err(|e| StoreError::Invalid(format!("note key: {e}")))?;
+                    let bytes = serde_json::to_vec(&wrapped)
+                        .map_err(|e| StoreError::Invalid(format!("note key: {e}")))?;
+                    st.put_note_key(&note_id, wrapped.version, &bytes)?;
+                    let mut row = st.note(&note_id)?;
+                    row.key_version = wrapped.version;
+                    st.put_note(&row)?;
                 }
                 for row in st.all_attachments()? {
                     let wrapped: WrappedAssetKey = serde_json::from_slice(&row.key)
@@ -192,6 +243,21 @@ impl Workspace {
                     let bytes = serde_json::to_vec(&again)
                         .map_err(|e| StoreError::Invalid(format!("file key: {e}")))?;
                     st.set_attachment_key(&row.id, &bytes)?;
+                }
+                if let Some(close) = &close {
+                    // Key changes queued under the old identity's signature
+                    // never go out: the new account's epochs are made anew.
+                    for (id, note_id, kind, _) in st.outbox()? {
+                        if ItemKind::from_code(kind as i16) == ItemKind::KeyEpoch {
+                            st.drop_outbox(&id)?;
+                            st.delete_meta(&format!("epoch_reused:{note_id}"))?;
+                        }
+                    }
+                    let device = DeviceKey::generate()
+                        .map_err(|e| StoreError::Invalid(format!("device key: {e}")))?;
+                    st.set_meta("device_key", device.to_bytes().as_slice())?;
+                    st.set_meta(ACCOUNT_CLOSE, close)?;
+                    st.set_meta(ACCOUNT_MOVING, b"1")?;
                 }
                 st.set_meta("seen_generation", &next.generation.to_be_bytes())
             })?;
@@ -297,6 +363,13 @@ impl Workspace {
             }
         };
         self.remember_generation(written);
+        // A vault that syncs queues everything for the new account now; if
+        // that fails, the mark stays and the next connection does it.
+        if let Err(e) = self.finish_account_move() {
+            eprintln!(
+                "Quark Notes: the move to the new account is finished at the next connection ({e})"
+            );
+        }
         Ok(())
     }
 }
@@ -438,9 +511,11 @@ fn remove_if_there(path: &Path) -> Result<()> {
 mod tests {
     use super::{DB_NEXT, HEADER_NEXT};
     use crate::attachment::tests::pdf;
+    use crate::sync::{ACCOUNT_CLOSE, ACCOUNT_MOVING, SyncSession};
     use crate::{CoreError, NoteKind, PdfAdded, Workspace};
     use qn_crypto::{KdfParams, Vault, VaultHeader, WrappedNoteKey};
     use qn_store::{Store, StoreError};
+    use qn_sync_proto::{ClientMsg, Fixed, ItemKind, PROTOCOL_VERSION, ServerMsg};
 
     const PW: &str = "correct horse battery staple 42";
     const PW2: &str = "another long passphrase here 99";
@@ -730,17 +805,205 @@ mod tests {
         assert_eq!(ws.attachment_file(&m.file).unwrap().1, m.bytes);
     }
 
-    /// A vault that has synced keeps an account derived from the old
-    /// identity; this version refuses to change its keys.
+    /// A vault that syncs moves to a new account: what closes the old one
+    /// is kept, this device gets a new key, each of the person's notes a
+    /// key one version up (announced to the new account only), and the
+    /// sync state starts over on the same server.
     #[test]
-    fn a_vault_that_has_synced_is_refused_for_now() {
+    fn a_vault_that_syncs_moves_to_a_new_account() {
+        let d = tempfile::tempdir().unwrap();
+        let (mut ws, m) = vault(d.path());
+        ws.enable_sync("ws://127.0.0.1:1/v1/sync").unwrap();
+        ws.store.set_meta("sync_server_name", b"teste").unwrap();
+        let old_identity = ws.public_identity();
+        let old_device = ws.store.meta("device_key").unwrap().unwrap();
+        let mut notes = ws.store.all_note_ids().unwrap();
+        notes.sort();
+        assert_eq!(notes.len(), 2, "the note and the PDF's note");
+        let old_versions: Vec<u32> = notes
+            .iter()
+            .map(|n| ws.store.note(n).unwrap().key_version)
+            .collect();
+        let old_account = ws.account();
+        // A key change still queued under the old identity's signature.
+        let stale = [0xab; 16];
+        ws.store
+            .put_outbox(
+                &stale,
+                &m.note,
+                ItemKind::KeyEpoch.code() as i64,
+                b"velho",
+                0,
+            )
+            .unwrap();
+        ws.store
+            .set_meta(&format!("epoch_reused:{}", m.note), &stale)
+            .unwrap();
+
+        let phrase = ws.begin_master_rotation(PW).unwrap();
+        ws.confirm_master_rotation(phrase.expose()).unwrap();
+
+        assert_ne!(ws.account(), old_account);
+        assert!(
+            ws.store
+                .outbox()
+                .unwrap()
+                .iter()
+                .all(|(id, ..)| *id != stale),
+            "the old identity's key change never goes"
+        );
+        assert_ne!(
+            ws.store
+                .meta(&format!("epoch_reused:{}", m.note))
+                .unwrap()
+                .as_deref(),
+            Some(stale.as_slice())
+        );
+        assert!(ws.store.meta(ACCOUNT_MOVING).unwrap().is_none());
+        let close: serde_json::Value =
+            serde_json::from_slice(&ws.store.meta(ACCOUNT_CLOSE).unwrap().unwrap()).unwrap();
+        assert_eq!(
+            close["identity"],
+            serde_json::to_value(old_identity).unwrap()
+        );
+        let kept: Vec<u8> = serde_json::from_value(close["device"].clone()).unwrap();
+        assert_eq!(
+            kept, old_device,
+            "the close logs in with the old device key"
+        );
+        let new_device = ws.store.meta("device_key").unwrap().unwrap();
+        assert_ne!(new_device, old_device);
+        assert_eq!(
+            ws.store.meta("sync_server").unwrap().as_deref(),
+            Some(b"ws://127.0.0.1:1/v1/sync".as_slice())
+        );
+        assert_eq!(
+            ws.store.meta("sync_server_name").unwrap().as_deref(),
+            Some(b"teste".as_slice())
+        );
+        for (n, old) in notes.iter().zip(&old_versions) {
+            assert_eq!(ws.store.note(n).unwrap().key_version, old + 1);
+        }
+        let mut epochs: Vec<String> = ws
+            .store
+            .outbox()
+            .unwrap()
+            .into_iter()
+            .filter(|(_, _, kind, _)| ItemKind::from_code(*kind as i16) == ItemKind::KeyEpoch)
+            .map(|(_, note, _, _)| note)
+            .collect();
+        epochs.sort();
+        assert_eq!(epochs, notes, "each note's newest key is announced");
+        assert_reads(&mut ws, &m);
+
+        // The same after opening again.
+        drop(ws);
+        let mut ws = Workspace::unlock(d.path(), PW).unwrap();
+        assert_ne!(ws.public_identity(), old_identity);
+        assert!(ws.store.meta(ACCOUNT_CLOSE).unwrap().is_some());
+        assert_reads(&mut ws, &m);
+    }
+
+    /// A second change before the first one's close reached the server
+    /// would lose that close: refused until it has.
+    #[test]
+    fn a_second_change_waits_for_the_first_close_to_reach_the_server() {
         let d = tempfile::tempdir().unwrap();
         let (mut ws, _) = vault(d.path());
-        ws.store.set_meta("device_key", &[7u8; 32]).unwrap();
-        assert!(matches!(
-            ws.begin_master_rotation(PW),
-            Err(CoreError::Invalid(_))
-        ));
+        ws.enable_sync("ws://127.0.0.1:1/v1/sync").unwrap();
+        let phrase = ws.begin_master_rotation(PW).unwrap();
+        ws.confirm_master_rotation(phrase.expose()).unwrap();
+        let e = ws.begin_master_rotation(PW).unwrap_err();
+        assert!(e.to_string().contains("connect to it first"), "{e}");
         assert!(!ws.master_rotation_pending());
+        // Another server would get the close meant for this one.
+        let e = ws.enable_sync("ws://127.0.0.1:2/v1/sync").unwrap_err();
+        assert!(e.to_string().contains("connect to it once"), "{e}");
+        assert_eq!(
+            ws.store.meta("sync_server").unwrap().as_deref(),
+            Some(b"ws://127.0.0.1:1/v1/sync".as_slice())
+        );
+        ws.enable_sync("ws://127.0.0.1:1/v1/sync").unwrap();
+        // A change begun earlier is refused at confirmation too.
+        ws.store.delete_meta(ACCOUNT_CLOSE).unwrap();
+        let phrase = ws.begin_master_rotation(PW).unwrap();
+        ws.store.set_meta(ACCOUNT_CLOSE, b"{}").unwrap();
+        assert!(ws.confirm_master_rotation(phrase.expose()).is_err());
+    }
+
+    /// Handing shared notes over to the new identity comes in a later
+    /// version: a vault that shares anything is refused for now.
+    #[test]
+    fn a_vault_that_shares_notes_is_refused_for_now() {
+        let d = tempfile::tempdir().unwrap();
+        let (mut ws, m) = vault(d.path());
+        ws.enable_sync("ws://127.0.0.1:1/v1/sync").unwrap();
+        ws.store.add_member(&m.note, &[9u8; 16], "codigo").unwrap();
+        let e = ws.begin_master_rotation(PW).unwrap_err();
+        assert!(e.to_string().contains("shares notes"), "{e}");
+        assert!(!ws.master_rotation_pending());
+        let old = ws.public_identity();
+        ws.store
+            .run_sql_for_tests("DELETE FROM note_members")
+            .unwrap();
+        let phrase = ws.begin_master_rotation(PW).unwrap();
+        ws.store.add_member(&m.note, &[9u8; 16], "codigo").unwrap();
+        assert!(ws.confirm_master_rotation(phrase.expose()).is_err());
+        assert_eq!(ws.public_identity(), old);
+        ws.store
+            .run_sql_for_tests("DELETE FROM note_members")
+            .unwrap();
+        // An invite still unanswered is addressed to the old account.
+        ws.store
+            .put_incoming_share(1, &[9u8; 16], b"convite", 0)
+            .unwrap();
+        let e = ws.confirm_master_rotation(phrase.expose()).unwrap_err();
+        assert!(e.to_string().contains("shares notes"), "{e}");
+        ws.store.answer_incoming_share(1, "decline").unwrap();
+        ws.confirm_master_rotation(phrase.expose()).unwrap();
+        assert_ne!(ws.public_identity(), old);
+    }
+
+    /// A power cut after the database moved but before the sync state
+    /// started over: unlocking finishes the keys, and the first message
+    /// from the server finishes the move before anything is answered.
+    #[test]
+    fn a_move_cut_short_is_finished_before_the_server_hears_anything() {
+        let d = tempfile::tempdir().unwrap();
+        let (mut ws, _) = vault(d.path());
+        ws.enable_sync("ws://127.0.0.1:1/v1/sync").unwrap();
+        let old_identity = ws.public_identity();
+        let phrase = ws.begin_master_rotation(PW).unwrap();
+        let next: VaultHeader =
+            serde_json::from_slice(&std::fs::read(d.path().join(HEADER_NEXT)).unwrap()).unwrap();
+        let new_mk = Vault::recover(
+            &next,
+            &qn_crypto::RecoveryPhrase::parse(phrase.expose()).unwrap(),
+            0,
+        )
+        .unwrap();
+        ws.build_rekeyed_copy(&next, &new_mk).unwrap();
+        drop(ws);
+        std::fs::rename(d.path().join(DB_NEXT), d.path().join("notes.db")).unwrap();
+        let mut ws = Workspace::unlock(d.path(), PW).unwrap();
+        assert!(ws.store.meta(ACCOUNT_MOVING).unwrap().is_some());
+
+        let challenge = || ServerMsg::Challenge {
+            protocol: PROTOCOL_VERSION,
+            server_name: "teste".into(),
+            nonce: Fixed([7; 32]),
+        };
+        let e = ws
+            .sync_handle(&mut SyncSession::new(), challenge())
+            .unwrap_err();
+        assert!(e.to_string().contains("connecting again"), "{e}");
+        assert!(ws.store.meta(ACCOUNT_MOVING).unwrap().is_none());
+        let out = ws
+            .sync_handle(&mut SyncSession::new(), challenge())
+            .unwrap();
+        let [ClientMsg::Auth(auth)] = out.as_slice() else {
+            panic!("{out:?}")
+        };
+        assert_eq!(auth.identity_ed25519.0, old_identity.ed25519);
     }
 }
