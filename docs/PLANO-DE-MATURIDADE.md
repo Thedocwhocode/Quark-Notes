@@ -1512,8 +1512,13 @@ escolha sua. Daí saem três regras:
      trocar esse script para ler a chave e mandá-la de volta. A garantia completa só
      existe abrindo a página por um cliente que o serviço não controla: o próprio Quark
      Notes, que abre o link com o seu código já instalado. No navegador, o script é
-     fixo, com o resumo (hash) publicado no repositório e conferido por integridade de
-     subrecurso (SRI), o que torna uma troca detectável, mas não impossível;
+     fixo e o resumo (hash) dele fica publicado no repositório. A integridade de
+     subrecurso (SRI) protege só contra a CDN: o resumo conferido pelo navegador vem no
+     HTML, que o próprio serviço entrega, então um serviço comprometido troca os dois
+     juntos. Detectar a troca exige uma comparação independente: um monitor fora do
+     serviço baixa o script servido e confere com o resumo do repositório, e o app
+     mostra esse resumo para quem quiser conferir. Mesmo assim, é detectar depois, não
+     impedir;
    - **fora dos buscadores** por padrão (`noindex`), com opção de indexar;
    - **domínio próprio** numa etapa posterior, com certificado automático.
 3. **Site do cofre (depois).** Uma pasta inteira como site com menu e busca, como um
