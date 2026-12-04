@@ -31,8 +31,8 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use qn_crypto::{
-    CryptoError, Identity, KdfParams, MasterKey, RecoveryPhrase, Vault, VaultHeader,
-    WrappedAssetKey, file_fingerprint,
+    Identity, KdfParams, MasterKey, RecoveryPhrase, Vault, VaultHeader, WrappedAssetKey,
+    file_fingerprint,
 };
 use qn_store::{NoteKind, Store, StoreError};
 use serde::{Deserialize, Serialize};
@@ -44,7 +44,7 @@ use crate::manifest::Manifest;
 use crate::rotation::{
     DB_NEXT, HEADER_NEXT, finish, lock_and_open_again, remove_if_there, write_file,
 };
-use crate::workspace::{DB_FILE, SCRATCH_OWNER, sync_folder};
+use crate::workspace::SCRATCH_OWNER;
 use crate::{CoreError, Result, Workspace};
 
 /// Meta key: the notes in the carry ([`CarriedNote`]), as JSON.
@@ -206,25 +206,17 @@ impl Workspace {
         let new_mk = {
             let _turn = crate::guard::turn();
             crate::guard::check(&self.dir)?;
-            match Vault::unlock(&base, password, 0) {
-                Ok(_) => {}
-                Err(CryptoError::Decrypt) => {
-                    crate::guard::failed(&self.dir);
-                    return Err(CoreError::WrongPassword);
-                }
-                Err(other) => return Err(other.into()),
-            }
-            match Vault::recover(&header, &phrase, 0) {
-                Ok(mk) => {
-                    crate::guard::succeeded(&self.dir);
-                    mk
-                }
-                Err(CryptoError::Decrypt) => {
-                    crate::guard::failed(&self.dir);
-                    return Err(CoreError::WrongRecoveryPhrase);
-                }
-                Err(other) => return Err(other.into()),
-            }
+            // The count clears only once the phrase is right too.
+            crate::guard::counted(
+                &self.dir,
+                Vault::unlock(&base, password, 0),
+                CoreError::WrongPassword,
+            )?;
+            crate::guard::guess(
+                &self.dir,
+                Vault::recover(&header, &phrase, 0),
+                CoreError::WrongRecoveryPhrase,
+            )?
         };
         if Identity::from_master(&new_mk).public() == self.identity.public() {
             return Err(CoreError::Invalid(
@@ -250,32 +242,16 @@ impl Workspace {
             let _ = remove_if_there(&copy_path);
             return Err(e);
         }
-        let db_path = self.dir.join(DB_FILE);
-        let original = std::mem::replace(&mut self.store, Store::closed()?);
-        drop(original);
         // The moment of the move is the rename. Before it, the vault is as
         // it was; after it, the database opens only with the new key and the
         // next unlock finishes the header (`rotation::settle`, the same
-        // password opens the new header).
-        let moved = (|| -> Result<()> {
-            for side in ["-wal", "-shm"] {
-                remove_if_there(&self.dir.join(format!("{DB_FILE}{side}")))?;
-            }
-            std::fs::rename(&copy_path, &db_path)?;
-            Ok(())
-        })();
-        if let Err(e) = moved {
-            let _ = remove_if_there(&self.dir.join(HEADER_NEXT));
+        // password opens the new header). A failed rename takes the new
+        // header and the copy away before the original opens again.
+        let dir = self.dir.clone();
+        self.rename_copy_in(&copy_path, || {
+            let _ = remove_if_there(&dir.join(HEADER_NEXT));
             let _ = remove_if_there(&copy_path);
-            return match Store::open(&db_path, &self.mk.database_key()) {
-                Ok(store) => {
-                    self.store = store;
-                    Err(e)
-                }
-                Err(_) => Err(lock_and_open_again()),
-            };
-        }
-        let _ = sync_folder(&self.dir);
+        })?;
         if let Err(e) = finish(&self.dir, &device_header) {
             eprintln!(
                 "Quark Notes: this device joined the vault's new keys, but its new header could not be put in place yet ({e}); the next unlock does it"

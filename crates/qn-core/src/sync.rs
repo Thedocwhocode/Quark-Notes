@@ -1037,13 +1037,7 @@ impl Workspace {
     /// A note with an epoch of ours already queued is announced by that
     /// one. Shares on their way start over from the grant.
     fn restart_on_new_server(&mut self) -> Result<()> {
-        let queued: HashSet<String> = self
-            .store
-            .outbox()?
-            .into_iter()
-            .filter(|(_, _, kind, _)| ItemKind::from_code(*kind as i16) == ItemKind::KeyEpoch)
-            .map(|(_, n, _, _)| n)
-            .collect();
+        let queued: HashSet<String> = self.outbox_epochs()?.into_iter().map(|(_, n)| n).collect();
         for note_id in self.store.all_note_ids()? {
             if queued.contains(&note_id) || self.store.note_owner(&note_id)?.is_some() {
                 continue;
@@ -2126,22 +2120,15 @@ impl Workspace {
             if s.pieces.len() >= PIECES_IN_FLIGHT {
                 break;
             }
-            let (doc, _) = self.asset_doc(&file);
-            if !s.targets.contains_key(&doc) {
-                continue;
-            }
-            let id = index.piece_id(&file, seq);
-            if s.pieces.contains_key(&id) {
-                continue;
-            }
-            let sealed = self.store.attachment_piece(&file, seq)?;
-            s.pieces.insert(id, (file, seq));
-            out.push(ClientMsg::Push {
-                doc,
-                update: Fixed(id),
-                data: ByteBuf::from(piece_blob(seq, total, &sealed)),
-                kind: ItemKind::Data,
-            });
+            self.push_piece(
+                s,
+                out,
+                &index,
+                file,
+                seq,
+                total,
+                qn_store::Store::attachment_piece,
+            )?;
         }
         // Then the pieces of listed copies, the same way. A copy no longer
         // listed is dropped: its file was removed.
@@ -2153,23 +2140,52 @@ impl Workspace {
                 self.store.drop_copies(&file)?;
                 continue;
             }
-            let (doc, _) = self.asset_doc(&file);
-            if !s.targets.contains_key(&doc) {
-                continue;
-            }
-            let id = index.piece_id(&file, seq);
-            if s.pieces.contains_key(&id) {
-                continue;
-            }
-            let sealed = self.store.copy_piece(&file, seq)?;
-            s.pieces.insert(id, (file, seq));
-            out.push(ClientMsg::Push {
-                doc,
-                update: Fixed(id),
-                data: ByteBuf::from(piece_blob(seq, total, &sealed)),
-                kind: ItemKind::Data,
-            });
+            self.push_piece(
+                s,
+                out,
+                &index,
+                file,
+                seq,
+                total,
+                qn_store::Store::copy_piece,
+            )?;
         }
+        Ok(())
+    }
+
+    /// Sends piece `seq` of `total` of `file`, read with `read`, unless its
+    /// document is not followed yet or the piece is already on its way (the
+    /// piece is read only once it goes).
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "one piece's place and its reader"
+    )]
+    fn push_piece(
+        &self,
+        s: &mut SyncSession,
+        out: &mut Vec<ClientMsg>,
+        index: &qn_crypto::AssetIndex,
+        file: String,
+        seq: u32,
+        total: u32,
+        read: fn(&qn_store::Store, &str, u32) -> qn_store::Result<Vec<u8>>,
+    ) -> Result<()> {
+        let (doc, _) = self.asset_doc(&file);
+        if !s.targets.contains_key(&doc) {
+            return Ok(());
+        }
+        let id = index.piece_id(&file, seq);
+        if s.pieces.contains_key(&id) {
+            return Ok(());
+        }
+        let sealed = read(&self.store, &file, seq)?;
+        s.pieces.insert(id, (file, seq));
+        out.push(ClientMsg::Push {
+            doc,
+            update: Fixed(id),
+            data: ByteBuf::from(piece_blob(seq, total, &sealed)),
+            kind: ItemKind::Data,
+        });
         Ok(())
     }
 
@@ -2896,6 +2912,22 @@ impl Workspace {
         })
     }
 
+    /// Seals share `p` again for `recipient` under `key`, in the role it
+    /// may be sealed in now, and gives it `key`'s version and a fresh nonce
+    /// (a late reply to the old envelope then matches nothing).
+    fn seal_share_again(
+        &self,
+        p: &mut PendingShare,
+        recipient: &PublicIdentity,
+        key: &NoteKey,
+    ) -> Result<()> {
+        let role = self.sealing_role(p)?;
+        p.payload = self.share_payload(&p.note_id, recipient, role, key)?;
+        p.key_version = key.version;
+        p.nonce = share_nonce()?;
+        Ok(())
+    }
+
     /// The envelope that hands `key` to `recipient`, with the note's kind
     /// and title sealed under that same key.
     fn share_payload(
@@ -3048,6 +3080,18 @@ impl Workspace {
         Ok(out)
     }
 
+    /// Every key epoch waiting in the outbox, as its update id and note,
+    /// reused ones included (unlike [`Self::queued_key_changes`]).
+    fn outbox_epochs(&self) -> Result<Vec<([u8; 16], String)>> {
+        Ok(self
+            .store
+            .outbox()?
+            .into_iter()
+            .filter(|(_, _, kind, _)| ItemKind::from_code(*kind as i16) == ItemKind::KeyEpoch)
+            .map(|(id, n, _, _)| (id, n))
+            .collect())
+    }
+
     /// The notes with a key change of ours queued: an epoch that makes a
     /// new key, not the announcement, on a new server, of a key we already
     /// held (that one goes out before any grant on the same connection,
@@ -3103,10 +3147,7 @@ impl Workspace {
             role: p.role,
             key_version: p.key_version,
         });
-        let role = self.sealing_role(p)?;
-        p.payload = self.share_payload(&p.note_id, &recipient, role, &key)?;
-        p.key_version = key.version;
-        p.nonce = share_nonce()?;
+        self.seal_share_again(p, &recipient, &key)?;
         Ok(Some(true))
     }
 
@@ -3168,10 +3209,7 @@ impl Workspace {
                 dropped.push(i);
                 continue;
             };
-            let role = self.sealing_role(p)?;
-            p.payload = self.share_payload(&p.note_id, &recipient, role, &key)?;
-            p.key_version = key.version;
-            p.nonce = share_nonce()?;
+            self.seal_share_again(p, &recipient, &key)?;
             p.reseal_for = None;
             p.granted = true;
             changed = true;
@@ -3629,13 +3667,7 @@ impl Workspace {
         if waiting.is_empty() {
             return Ok(());
         }
-        let queued: HashSet<String> = self
-            .store
-            .outbox()?
-            .into_iter()
-            .filter(|(_, _, kind, _)| ItemKind::from_code(*kind as i16) == ItemKind::KeyEpoch)
-            .map(|(_, n, _, _)| n)
-            .collect();
+        let queued: HashSet<String> = self.outbox_epochs()?.into_iter().map(|(_, n)| n).collect();
         let mut done: HashSet<[u8; 16]> = HashSet::new();
         for (doc, wanted) in waiting {
             if done.contains(&doc) {
@@ -3717,13 +3749,7 @@ impl Workspace {
         if !s.caught_up.contains(&self.manifest_doc()) {
             return Ok(());
         }
-        let queued: HashSet<String> = self
-            .store
-            .outbox()?
-            .into_iter()
-            .filter(|(_, _, kind, _)| ItemKind::from_code(*kind as i16) == ItemKind::KeyEpoch)
-            .map(|(_, n, _, _)| n)
-            .collect();
+        let queued: HashSet<String> = self.outbox_epochs()?.into_iter().map(|(_, n)| n).collect();
         let revoking: HashSet<[u8; 16]> = self.pending_revokes()?.iter().map(|p| p.doc).collect();
         let notes: Vec<(DocId, String)> = s
             .targets
@@ -3787,13 +3813,7 @@ impl Workspace {
         if owed.is_empty() || !s.caught_up.contains(&self.manifest_doc()) {
             return Ok(());
         }
-        let epochs: Vec<([u8; 16], String)> = self
-            .store
-            .outbox()?
-            .into_iter()
-            .filter(|(_, _, kind, _)| ItemKind::from_code(*kind as i16) == ItemKind::KeyEpoch)
-            .map(|(id, n, _, _)| (id, n))
-            .collect();
+        let epochs = self.outbox_epochs()?;
         let mut gone = Vec::new();
         for r in owed {
             if r.epoch
@@ -4463,6 +4483,26 @@ mod stale_tests {
         assert!(!s.take_poll_wanted(), "not followed");
     }
 
+    /// A vault with one note whose first edit the server took, and someone
+    /// else's share code: the two folders, the vault, the session, the
+    /// note, its document and the code.
+    fn edit_acked_and_someone() -> (
+        (tempfile::TempDir, tempfile::TempDir),
+        Workspace,
+        SyncSession,
+        String,
+        DocId,
+        String,
+    ) {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = workspace(&d);
+        let other = tempfile::tempdir().unwrap();
+        let code = share_code(&workspace(&other).identity.public());
+        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
+        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        ((d, other), w, s, note_id, doc, code)
+    }
+
     /// A note followed and caught up, with one edit sent under key 1.
     fn one_edit_on_its_way(w: &mut Workspace) -> (SyncSession, String, DocId, [u8; 16]) {
         let note = w.create_note(None, NoteKind::Doc).unwrap();
@@ -4942,12 +4982,7 @@ mod stale_tests {
 
     #[test]
     fn sharing_waits_until_a_removal_is_confirmed() {
-        let d = tempfile::tempdir().unwrap();
-        let mut w = workspace(&d);
-        let other = tempfile::tempdir().unwrap();
-        let code = share_code(&workspace(&other).identity.public());
-        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
-        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        let (_dirs, mut w, mut s, note_id, doc, code) = edit_acked_and_someone();
         let bia = Fixed([9u8; 16]);
         w.remove_and_rotate(&note_id, &bia.0).unwrap();
 
@@ -4989,6 +5024,28 @@ mod stale_tests {
     }
 
     /// The nonce of the first grant in `out`.
+    /// The server's word that `member` now holds `role` on `doc`, for the
+    /// grant `nonce`, taken in; what this device sends back.
+    fn granted(
+        w: &mut Workspace,
+        s: &mut SyncSession,
+        doc: DocId,
+        member: AccountId,
+        role: Role,
+        nonce: u64,
+    ) -> Vec<ClientMsg> {
+        w.sync_handle(
+            s,
+            ServerMsg::Granted {
+                doc,
+                member,
+                role,
+                nonce,
+            },
+        )
+        .unwrap()
+    }
+
     fn grant_nonce(out: &[ClientMsg]) -> u64 {
         out.iter()
             .find_map(|m| match m {
@@ -5003,12 +5060,7 @@ mod stale_tests {
     /// change must not be sent after it and undo it.
     #[test]
     fn a_share_replaces_a_role_change_still_on_its_way() {
-        let d = tempfile::tempdir().unwrap();
-        let mut w = workspace(&d);
-        let other = tempfile::tempdir().unwrap();
-        let code = share_code(&workspace(&other).identity.public());
-        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
-        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        let (_dirs, mut w, mut s, note_id, _, code) = edit_acked_and_someone();
         w.share_note(&s, &note_id, &code, Role::Editor).unwrap();
         w.set_member_role(&mut s, &note_id, &code, Role::Reader)
             .unwrap();
@@ -5022,24 +5074,10 @@ mod stale_tests {
     /// nothing is queued for the server, and the key stays the same.
     #[test]
     fn a_role_change_whose_key_change_fails_is_undone() {
-        let d = tempfile::tempdir().unwrap();
-        let mut w = workspace(&d);
-        let other = tempfile::tempdir().unwrap();
-        let code = share_code(&workspace(&other).identity.public());
-        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
-        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        let (_dirs, mut w, mut s, note_id, doc, code) = edit_acked_and_someone();
         let out = w.share_note(&s, &note_id, &code, Role::Reader).unwrap();
         let bia = grants(&out)[0].0;
-        w.sync_handle(
-            &mut s,
-            ServerMsg::Granted {
-                doc,
-                member: bia,
-                role: Role::Reader,
-                nonce: grant_nonce(&out),
-            },
-        )
-        .unwrap();
+        granted(&mut w, &mut s, doc, bia, Role::Reader, grant_nonce(&out));
         let keys_before = w.store.note_keys(&note_id).unwrap().len();
         let queued_before = w.pending_roles().unwrap().len();
         w.store
@@ -5388,25 +5426,11 @@ mod stale_tests {
     /// (after that share), not dropped because a share is pending.
     #[test]
     fn a_role_change_after_a_granted_share_still_goes_on_reconnect() {
-        let d = tempfile::tempdir().unwrap();
-        let mut w = workspace(&d);
-        let other = tempfile::tempdir().unwrap();
-        let code = share_code(&workspace(&other).identity.public());
-        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
-        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        let (_dirs, mut w, mut s, note_id, doc, code) = edit_acked_and_someone();
         let out = w.share_note(&s, &note_id, &code, Role::Editor).unwrap();
         let bia = grants(&out)[0].0;
         let nonce = grant_nonce(&out);
-        w.sync_handle(
-            &mut s,
-            ServerMsg::Granted {
-                doc,
-                member: bia,
-                role: Role::Editor,
-                nonce,
-            },
-        )
-        .unwrap();
+        granted(&mut w, &mut s, doc, bia, Role::Editor, nonce);
         // The envelope has not gone through yet; a downgrade is queued.
         let out = w
             .set_member_role(&mut s, &note_id, &code, Role::Reader)
@@ -5478,17 +5502,7 @@ mod stale_tests {
         let out = w.sync_poll(&mut s).unwrap();
         assert!(!grants(&out).contains(&(bia, None)), "{out:?}");
         // The grant's answer: the envelope, then the change.
-        let out = w
-            .sync_handle(
-                &mut s,
-                ServerMsg::Granted {
-                    doc,
-                    member: bia,
-                    role: Role::Editor,
-                    nonce: grant_nonce(&sent),
-                },
-            )
-            .unwrap();
+        let out = granted(&mut w, &mut s, doc, bia, Role::Editor, grant_nonce(&sent));
         assert_eq!(envelopes(&out).len(), 1, "{out:?}");
         assert_eq!(grants(&out), vec![(bia, None)], "{out:?}");
         let envelope_at = out
@@ -5500,16 +5514,7 @@ mod stale_tests {
             .position(|m| matches!(m, ClientMsg::Grant { .. }))
             .unwrap();
         assert!(envelope_at < role_at);
-        w.sync_handle(
-            &mut s,
-            ServerMsg::Granted {
-                doc,
-                member: bia,
-                role: Role::Reader,
-                nonce: grant_nonce(&out),
-            },
-        )
-        .unwrap();
+        granted(&mut w, &mut s, doc, bia, Role::Reader, grant_nonce(&out));
         assert!(w.pending_roles().unwrap().is_empty());
         let key = (note_id.clone(), bia.0);
         assert_eq!(w.decided_members()[&key].role, Role::Reader);
@@ -5538,16 +5543,7 @@ mod stale_tests {
         let out = w
             .set_member_role(&mut s, &note_id, &code, Role::Reader)
             .unwrap();
-        w.sync_handle(
-            &mut s,
-            ServerMsg::Granted {
-                doc,
-                member: bia,
-                role: Role::Reader,
-                nonce: grant_nonce(&out),
-            },
-        )
-        .unwrap();
+        granted(&mut w, &mut s, doc, bia, Role::Reader, grant_nonce(&out));
         let out = w
             .set_member_role(&mut s, &note_id, &code, Role::Editor)
             .unwrap();
@@ -5556,16 +5552,7 @@ mod stale_tests {
         // Each role change gave the note a new key (an editor's pass is for
         // one key), and the removal another: 2, 3, then 4.
         assert_eq!(w.newest_key_version(&note_id).unwrap(), 4);
-        w.sync_handle(
-            &mut s,
-            ServerMsg::Granted {
-                doc,
-                member: bia,
-                role: Role::Editor,
-                nonce: editor_nonce,
-            },
-        )
-        .unwrap();
+        granted(&mut w, &mut s, doc, bia, Role::Editor, editor_nonce);
         let entry = w
             .manifest
             .members()
@@ -5599,38 +5586,15 @@ mod stale_tests {
     /// of its grant, is recorded too.
     #[test]
     fn an_envelope_under_a_newer_key_keeps_a_later_role_change() {
-        let d = tempfile::tempdir().unwrap();
-        let mut w = workspace(&d);
-        let other = tempfile::tempdir().unwrap();
-        let code = share_code(&workspace(&other).identity.public());
-        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
-        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        let (_dirs, mut w, mut s, note_id, doc, code) = edit_acked_and_someone();
         let out = w.share_note(&s, &note_id, &code, Role::Editor).unwrap();
         let bia = grants(&out)[0].0;
         let nonce = grant_nonce(&out);
-        w.sync_handle(
-            &mut s,
-            ServerMsg::Granted {
-                doc,
-                member: bia,
-                role: Role::Editor,
-                nonce,
-            },
-        )
-        .unwrap();
+        granted(&mut w, &mut s, doc, bia, Role::Editor, nonce);
         let out = w
             .set_member_role(&mut s, &note_id, &code, Role::Reader)
             .unwrap();
-        w.sync_handle(
-            &mut s,
-            ServerMsg::Granted {
-                doc,
-                member: bia,
-                role: Role::Reader,
-                nonce: grant_nonce(&out),
-            },
-        )
-        .unwrap();
+        granted(&mut w, &mut s, doc, bia, Role::Reader, grant_nonce(&out));
         let key = (note_id.clone(), bia.0);
         assert_eq!(w.decided_members()[&key].role, Role::Reader);
         // The envelope was sealed again under key 2 before it went.
@@ -5645,16 +5609,7 @@ mod stale_tests {
         // The same, from a share granted by an older version of the app.
         let out = w.share_note(&s, &note_id, &code, Role::Reader).unwrap();
         let nonce = grant_nonce(&out);
-        w.sync_handle(
-            &mut s,
-            ServerMsg::Granted {
-                doc,
-                member: bia,
-                role: Role::Reader,
-                nonce,
-            },
-        )
-        .unwrap();
+        granted(&mut w, &mut s, doc, bia, Role::Reader, nonce);
         let mut pending = w.pending_shares().unwrap();
         pending[0].key_version = 3;
         pending[0].recorded = None;
@@ -5683,16 +5638,7 @@ mod stale_tests {
         let out = w.share_note(&s, &note_id, &code, Role::Reader).unwrap();
         let bia = grants(&out)[0].0;
         let nonce = grant_nonce(&out);
-        w.sync_handle(
-            &mut s,
-            ServerMsg::Granted {
-                doc,
-                member: bia,
-                role: Role::Reader,
-                nonce,
-            },
-        )
-        .unwrap();
+        granted(&mut w, &mut s, doc, bia, Role::Reader, nonce);
         w.sync_handle(&mut s, ServerMsg::Sent { to: bia, nonce })
             .unwrap();
         // A new connection: the list is not read yet.
@@ -5718,27 +5664,13 @@ mod stale_tests {
         assert_eq!(w.decided_members()[&key].role, Role::Editor);
         let out = w.share_note(&s, &note_id, &code, Role::Reader).unwrap();
         let nonce = grant_nonce(&out);
-        w.sync_handle(
-            &mut s,
-            ServerMsg::Granted {
-                doc,
-                member: bia,
-                role: Role::Reader,
-                nonce,
-            },
-        )
-        .unwrap();
+        granted(&mut w, &mut s, doc, bia, Role::Reader, nonce);
         assert_eq!(w.decided_members()[&key].role, Role::Reader);
     }
 
     #[test]
     fn a_share_hands_over_its_key_only_after_the_server_grants_access() {
-        let d = tempfile::tempdir().unwrap();
-        let mut w = workspace(&d);
-        let other = tempfile::tempdir().unwrap();
-        let code = share_code(&workspace(&other).identity.public());
-        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
-        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        let (_dirs, mut w, s, note_id, doc, code) = edit_acked_and_someone();
 
         // First the grant, naming the key it will hand over; no key yet.
         let out = w.share_note(&s, &note_id, &code, Role::Editor).unwrap();
@@ -5754,32 +5686,12 @@ mod stale_tests {
         assert_eq!(grant_nonce(&out), nonce);
         assert!(envelopes(&out).is_empty());
         // A Granted with another nonce answers something else.
-        let out = w
-            .sync_handle(
-                &mut s,
-                ServerMsg::Granted {
-                    doc,
-                    member: bia,
-                    role: Role::Editor,
-                    nonce: nonce ^ 1,
-                },
-            )
-            .unwrap();
+        let out = granted(&mut w, &mut s, doc, bia, Role::Editor, nonce ^ 1);
         assert!(envelopes(&out).is_empty());
 
         // Granted: now the key goes, and again on a new connection until
         // the server stored it.
-        let out = w
-            .sync_handle(
-                &mut s,
-                ServerMsg::Granted {
-                    doc,
-                    member: bia,
-                    role: Role::Editor,
-                    nonce,
-                },
-            )
-            .unwrap();
+        let out = granted(&mut w, &mut s, doc, bia, Role::Editor, nonce);
         assert_eq!(envelopes(&out), vec![bia]);
         let (mut s, out) = reconnect(&mut w);
         assert_eq!(envelopes(&out), vec![bia]);
@@ -5800,12 +5712,7 @@ mod stale_tests {
 
     #[test]
     fn a_share_under_a_key_another_device_replaced_is_undone_not_delivered() {
-        let d = tempfile::tempdir().unwrap();
-        let mut w = workspace(&d);
-        let other = tempfile::tempdir().unwrap();
-        let code = share_code(&workspace(&other).identity.public());
-        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
-        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        let (_dirs, mut w, mut s, note_id, doc, code) = edit_acked_and_someone();
         let out = w.share_note(&s, &note_id, &code, Role::Editor).unwrap();
         let bia = grants(&out)[0].0;
         let nonce = grant_nonce(&out);
@@ -5840,43 +5747,18 @@ mod stale_tests {
                 .any(|e| e.contains("share it again"))
         );
         // A late Granted for it hands nothing over.
-        let out = w
-            .sync_handle(
-                &mut s,
-                ServerMsg::Granted {
-                    doc,
-                    member: bia,
-                    role: Role::Editor,
-                    nonce,
-                },
-            )
-            .unwrap();
+        let out = granted(&mut w, &mut s, doc, bia, Role::Editor, nonce);
         assert!(envelopes(&out).is_empty());
     }
 
     #[test]
     fn removing_someone_drops_a_share_to_them_still_on_its_way() {
-        let d = tempfile::tempdir().unwrap();
-        let mut w = workspace(&d);
-        let other = tempfile::tempdir().unwrap();
-        let code = share_code(&workspace(&other).identity.public());
-        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
-        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        let (_dirs, mut w, mut s, note_id, doc, code) = edit_acked_and_someone();
         let out = w.share_note(&s, &note_id, &code, Role::Editor).unwrap();
         let bia = grants(&out)[0].0;
         let nonce = grant_nonce(&out);
         w.remove_and_rotate(&note_id, &bia.0).unwrap();
-        let out = w
-            .sync_handle(
-                &mut s,
-                ServerMsg::Granted {
-                    doc,
-                    member: bia,
-                    role: Role::Editor,
-                    nonce,
-                },
-            )
-            .unwrap();
+        let out = granted(&mut w, &mut s, doc, bia, Role::Editor, nonce);
         assert!(
             envelopes(&out).is_empty(),
             "the old key must not reach them"
@@ -6375,16 +6257,7 @@ mod stale_tests {
         assert!(grants(&out).is_empty(), "the share waits: {out:?}");
         assert_eq!(w.reshares().unwrap().len(), 1);
         assert_eq!(w.pending_roles().unwrap().len(), 1, "the change stays");
-        w.sync_handle(
-            &mut s,
-            ServerMsg::Granted {
-                doc,
-                member: dan,
-                role: Role::Reader,
-                nonce: role_nonce,
-            },
-        )
-        .unwrap();
+        granted(&mut w, &mut s, doc, dan, Role::Reader, role_nonce);
         let out = w.sync_poll(&mut s).unwrap();
         let shared: Vec<_> = out
             .iter()
@@ -6638,25 +6511,11 @@ mod stale_tests {
     /// the role the server still enforces, not taken off.
     #[test]
     fn a_turned_back_share_to_a_member_keeps_their_role() {
-        let d = tempfile::tempdir().unwrap();
-        let mut w = workspace(&d);
-        let other = tempfile::tempdir().unwrap();
-        let code = share_code(&workspace(&other).identity.public());
-        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
-        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        let (_dirs, mut w, mut s, note_id, doc, code) = edit_acked_and_someone();
         let out = w.share_note(&s, &note_id, &code, Role::Reader).unwrap();
         let bia = grants(&out)[0].0;
         let nonce = grant_nonce(&out);
-        w.sync_handle(
-            &mut s,
-            ServerMsg::Granted {
-                doc,
-                member: bia,
-                role: Role::Reader,
-                nonce,
-            },
-        )
-        .unwrap();
+        granted(&mut w, &mut s, doc, bia, Role::Reader, nonce);
         w.sync_handle(&mut s, ServerMsg::Sent { to: bia, nonce })
             .unwrap();
         let out = w.share_note(&s, &note_id, &code, Role::Editor).unwrap();
@@ -6685,25 +6544,11 @@ mod stale_tests {
     /// the share was made.
     #[test]
     fn a_turned_back_share_to_someone_removed_meanwhile_takes_them_off() {
-        let d = tempfile::tempdir().unwrap();
-        let mut w = workspace(&d);
-        let other = tempfile::tempdir().unwrap();
-        let code = share_code(&workspace(&other).identity.public());
-        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
-        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        let (_dirs, mut w, mut s, note_id, doc, code) = edit_acked_and_someone();
         let out = w.share_note(&s, &note_id, &code, Role::Reader).unwrap();
         let bia = grants(&out)[0].0;
         let nonce = grant_nonce(&out);
-        w.sync_handle(
-            &mut s,
-            ServerMsg::Granted {
-                doc,
-                member: bia,
-                role: Role::Reader,
-                nonce,
-            },
-        )
-        .unwrap();
+        granted(&mut w, &mut s, doc, bia, Role::Reader, nonce);
         w.sync_handle(&mut s, ServerMsg::Sent { to: bia, nonce })
             .unwrap();
         let out = w.share_note(&s, &note_id, &code, Role::Editor).unwrap();
@@ -6744,17 +6589,7 @@ mod stale_tests {
         let out = w.share_note(&s, &note_id, &code, Role::Editor).unwrap();
         let bia = grants(&out)[0].0;
         let nonce = grant_nonce(&out);
-        let out = w
-            .sync_handle(
-                &mut s,
-                ServerMsg::Granted {
-                    doc,
-                    member: bia,
-                    role: Role::Editor,
-                    nonce,
-                },
-            )
-            .unwrap();
+        let out = granted(&mut w, &mut s, doc, bia, Role::Editor, nonce);
         assert_eq!(envelopes(&out), vec![bia]);
         let out = w
             .sync_handle(
@@ -6818,16 +6653,7 @@ mod stale_tests {
         // Removed on another device before the envelope landed.
         let out = w.share_note(&s, &note_id, &code, Role::Reader).unwrap();
         let nonce = grant_nonce(&out);
-        w.sync_handle(
-            &mut s,
-            ServerMsg::Granted {
-                doc,
-                member: bia,
-                role: Role::Reader,
-                nonce,
-            },
-        )
-        .unwrap();
+        granted(&mut w, &mut s, doc, bia, Role::Reader, nonce);
         w.sync_handle(
             &mut s,
             ServerMsg::EnvelopeStale {
@@ -6862,16 +6688,7 @@ mod stale_tests {
         let out = w.share_note(&s, &note_id, &code, Role::Editor).unwrap();
         let bia = grants(&out)[0].0;
         let nonce = grant_nonce(&out);
-        w.sync_handle(
-            &mut s,
-            ServerMsg::Granted {
-                doc,
-                member: bia,
-                role: Role::Editor,
-                nonce,
-            },
-        )
-        .unwrap();
+        granted(&mut w, &mut s, doc, bia, Role::Editor, nonce);
         w.sync_handle(
             &mut s,
             ServerMsg::EnvelopeStale {
@@ -7464,16 +7281,7 @@ mod stale_tests {
                 .unwrap();
             let bia = grants(&out)[0].0;
             let nonce = grant_nonce(&out);
-            w.sync_handle(
-                &mut s,
-                ServerMsg::Granted {
-                    doc,
-                    member: bia,
-                    role: Role::Editor,
-                    nonce,
-                },
-            )
-            .unwrap();
+            granted(&mut w, &mut s, doc, bia, Role::Editor, nonce);
 
             w.store.run_sql_for_tests(FAIL_SEED).unwrap();
             assert!(w.enable_sync("ws://127.0.0.1:2/v1/sync").is_err());
@@ -7540,16 +7348,7 @@ mod stale_tests {
         let out = w.share_note(&s, &note_id, &code, Role::Editor).unwrap();
         let bia = grants(&out)[0].0;
         let nonce = grant_nonce(&out);
-        w.sync_handle(
-            &mut s,
-            ServerMsg::Granted {
-                doc,
-                member: bia,
-                role: Role::Editor,
-                nonce,
-            },
-        )
-        .unwrap();
+        granted(&mut w, &mut s, doc, bia, Role::Editor, nonce);
 
         w.enable_sync("ws://127.0.0.1:2/v1/sync").unwrap();
         let pending = w.pending_shares().unwrap();
@@ -7698,16 +7497,7 @@ mod stale_tests {
             .unwrap();
         let bia = grants(&out)[0].0;
         let nonce = grant_nonce(&out);
-        w.sync_handle(
-            &mut s,
-            ServerMsg::Granted {
-                doc,
-                member: bia,
-                role: Role::Editor,
-                nonce,
-            },
-        )
-        .unwrap();
+        granted(&mut w, &mut s, doc, bia, Role::Editor, nonce);
         // The other device took Bia off with key 2 before her envelope got
         // there; its Revoke has not reached us, so she is still a member.
         let (winner, winner_key) = rival_epoch(&w, &note_id, &[w.identity.public()]);
@@ -7845,17 +7635,7 @@ mod stale_tests {
             // Once, not on every poll.
             assert!(grants(&w.sync_poll(&mut s).unwrap()).is_empty());
             let nonce = pending[0].nonce;
-            let out = w
-                .sync_handle(
-                    &mut s,
-                    ServerMsg::Granted {
-                        doc,
-                        member: bia,
-                        role: Role::Editor,
-                        nonce,
-                    },
-                )
-                .unwrap();
+            let out = granted(&mut w, &mut s, doc, bia, Role::Editor, nonce);
             assert_eq!(envelopes(&out), vec![bia], "{moved}");
         }
     }
@@ -7980,26 +7760,18 @@ mod stale_tests {
     /// they stay with the role the server granted, not off the list.
     #[test]
     fn a_granted_share_that_was_replaced_survives_the_replacement_refused() {
-        let d = tempfile::tempdir().unwrap();
-        let mut w = workspace(&d);
-        let other = tempfile::tempdir().unwrap();
-        let code = share_code(&workspace(&other).identity.public());
-        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
-        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        let (_dirs, mut w, mut s, note_id, doc, code) = edit_acked_and_someone();
         let first_out = w.share_note(&s, &note_id, &code, Role::Reader).unwrap();
         let second_out = w.share_note(&s, &note_id, &code, Role::Editor).unwrap();
         let bia = grants(&first_out)[0].0;
-        let out = w
-            .sync_handle(
-                &mut s,
-                ServerMsg::Granted {
-                    doc,
-                    member: bia,
-                    role: Role::Reader,
-                    nonce: grant_nonce(&first_out),
-                },
-            )
-            .unwrap();
+        let out = granted(
+            &mut w,
+            &mut s,
+            doc,
+            bia,
+            Role::Reader,
+            grant_nonce(&first_out),
+        );
         assert!(
             envelopes(&out).is_empty(),
             "the replacement hands the key over"
@@ -8027,12 +7799,7 @@ mod stale_tests {
     /// before the replacement, and both answers count.
     #[test]
     fn a_replaced_grant_unanswered_is_asked_again_on_a_new_connection() {
-        let d = tempfile::tempdir().unwrap();
-        let mut w = workspace(&d);
-        let other = tempfile::tempdir().unwrap();
-        let code = share_code(&workspace(&other).identity.public());
-        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
-        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        let (_dirs, mut w, s, note_id, doc, code) = edit_acked_and_someone();
         let first_out = w.share_note(&s, &note_id, &code, Role::Reader).unwrap();
         let second_out = w.share_note(&s, &note_id, &code, Role::Editor).unwrap();
         let bia = grants(&first_out)[0].0;
@@ -8048,27 +7815,8 @@ mod stale_tests {
             nonces,
             vec![grant_nonce(&first_out), grant_nonce(&second_out)]
         );
-        w.sync_handle(
-            &mut s,
-            ServerMsg::Granted {
-                doc,
-                member: bia,
-                role: Role::Reader,
-                nonce: nonces[0],
-            },
-        )
-        .unwrap();
-        let out = w
-            .sync_handle(
-                &mut s,
-                ServerMsg::Granted {
-                    doc,
-                    member: bia,
-                    role: Role::Editor,
-                    nonce: nonces[1],
-                },
-            )
-            .unwrap();
+        granted(&mut w, &mut s, doc, bia, Role::Reader, nonces[0]);
+        let out = granted(&mut w, &mut s, doc, bia, Role::Editor, nonces[1]);
         assert_eq!(envelopes(&out), vec![bia]);
         assert!(w.pending_shares().unwrap()[0].superseded.is_empty());
     }
@@ -8079,12 +7827,7 @@ mod stale_tests {
     /// server says they hold the first role. They stay on the list with it.
     #[test]
     fn a_granted_share_whose_reply_was_lost_survives_both_retries_refused() {
-        let d = tempfile::tempdir().unwrap();
-        let mut w = workspace(&d);
-        let other = tempfile::tempdir().unwrap();
-        let code = share_code(&workspace(&other).identity.public());
-        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
-        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        let (_dirs, mut w, s, note_id, doc, code) = edit_acked_and_someone();
         let first_out = w.share_note(&s, &note_id, &code, Role::Reader).unwrap();
         w.share_note(&s, &note_id, &code, Role::Editor).unwrap();
         let bia = grants(&first_out)[0].0;
@@ -8123,12 +7866,7 @@ mod stale_tests {
     /// leave our list.
     #[test]
     fn a_removal_between_two_refused_retries_takes_them_off() {
-        let d = tempfile::tempdir().unwrap();
-        let mut w = workspace(&d);
-        let other = tempfile::tempdir().unwrap();
-        let code = share_code(&workspace(&other).identity.public());
-        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
-        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        let (_dirs, mut w, s, note_id, doc, code) = edit_acked_and_someone();
         let first_out = w.share_note(&s, &note_id, &code, Role::Reader).unwrap();
         w.share_note(&s, &note_id, &code, Role::Editor).unwrap();
         let bia = grants(&first_out)[0].0;
@@ -8168,12 +7906,7 @@ mod stale_tests {
     /// says they hold no role: they are left off, as before.
     #[test]
     fn a_refused_share_the_server_says_left_no_role_leaves_them_off() {
-        let d = tempfile::tempdir().unwrap();
-        let mut w = workspace(&d);
-        let other = tempfile::tempdir().unwrap();
-        let code = share_code(&workspace(&other).identity.public());
-        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
-        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        let (_dirs, mut w, mut s, note_id, doc, code) = edit_acked_and_someone();
         let out = w.share_note(&s, &note_id, &code, Role::Editor).unwrap();
         let bia = grants(&out)[0].0;
         w.sync_handle(
@@ -8196,12 +7929,7 @@ mod stale_tests {
     /// first share wrote down before the server answered it.
     #[test]
     fn two_refused_shares_to_a_newcomer_leave_them_off() {
-        let d = tempfile::tempdir().unwrap();
-        let mut w = workspace(&d);
-        let other = tempfile::tempdir().unwrap();
-        let code = share_code(&workspace(&other).identity.public());
-        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
-        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        let (_dirs, mut w, mut s, note_id, doc, code) = edit_acked_and_someone();
         let first_out = w.share_note(&s, &note_id, &code, Role::Reader).unwrap();
         let second_out = w.share_note(&s, &note_id, &code, Role::Editor).unwrap();
         let bia = grants(&first_out)[0].0;
@@ -8646,16 +8374,7 @@ mod stale_tests {
             .unwrap();
         let carla_acc = grants(&out)[0].0;
         let nonce = grant_nonce(&out);
-        w.sync_handle(
-            &mut s,
-            ServerMsg::Granted {
-                doc,
-                member: carla_acc,
-                role: Role::Reader,
-                nonce,
-            },
-        )
-        .unwrap();
+        granted(&mut w, &mut s, doc, carla_acc, Role::Reader, nonce);
         w.sync_handle(
             &mut s,
             ServerMsg::Sent {

@@ -11,6 +11,10 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.9.36: the repeated code in the core of the notes is gone
+
+- **The repeated code in the core of the notes is gone.** Nothing changes in the app for you. Pieces that were copied in two or more places of the core (opening the vault with the password, changing the keys, attaching a PDF, sending file pieces to the server, sealing a share again) now live in one place, with a name and an explanation. When one of them needs to change, it changes once. Duplicated Rust code went from 4,741 down to 4,035 lines, and the baseline locked in the new number. One 7-line repetition stays on purpose: the two signatures of a note's members look alike but sign different records.
+
 ### v0.9.35: the code nobody used is gone
 
 - **The code nobody used is gone.** Nothing changes in the app for you. A clean-up removed 13 old functions that nothing called, 4 requests from the app to the core that the screen no longer made (move a folder, replace a note's whole text, and add or remove one board shape at a time; the screen now uses the paths that send changes together) and the 4 app shortcuts that led to them. That is 180 fewer lines to read and maintain. The automatic check also got a new rule: it fails when a public Rust function nobody calls, an unused app shortcut or a request to the core that the screen never makes shows up. Anything left unused on purpose (a feature on the way) goes on a list with the reason written down. The list starts empty.

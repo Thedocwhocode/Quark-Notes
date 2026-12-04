@@ -88,17 +88,11 @@ impl Workspace {
         let _turn = crate::guard::turn();
         crate::guard::check(&self.dir)?;
         let base = self.current_header()?;
-        let (next, _mk, phrase) = match Vault::rotate_master(&base, &self.mk, password) {
-            Ok(made) => {
-                crate::guard::succeeded(&self.dir);
-                made
-            }
-            Err(CryptoError::Decrypt) => {
-                crate::guard::failed(&self.dir);
-                return Err(CoreError::WrongPassword);
-            }
-            Err(other) => return Err(other.into()),
-        };
+        let (next, _mk, phrase) = crate::guard::guess(
+            &self.dir,
+            Vault::rotate_master(&base, &self.mk, password),
+            CoreError::WrongPassword,
+        )?;
         remove_if_there(&self.dir.join(DB_NEXT))?;
         if let Err(e) = write_file(&self.dir, HEADER_NEXT, &serde_json::to_vec_pretty(&next)?) {
             // A header that may not be on disk is not a change in waiting:
@@ -152,17 +146,11 @@ impl Workspace {
         let new_mk = {
             let _turn = crate::guard::turn();
             crate::guard::check(&self.dir)?;
-            match Vault::recover(&next, &phrase, 0) {
-                Ok(mk) => {
-                    crate::guard::succeeded(&self.dir);
-                    mk
-                }
-                Err(CryptoError::Decrypt) => {
-                    crate::guard::failed(&self.dir);
-                    return Err(CoreError::WrongRecoveryPhrase);
-                }
-                Err(other) => return Err(other.into()),
-            }
+            crate::guard::guess(
+                &self.dir,
+                Vault::recover(&next, &phrase, 0),
+                CoreError::WrongRecoveryPhrase,
+            )?
         };
         // The new header was built on the one in use when the change began.
         // If the password changed since, it carries the old one: start over.
@@ -457,29 +445,27 @@ impl Workspace {
         })
     }
 
-    /// The copy takes the original's place, then the new header the old
-    /// one's, and the handle carries on with the new keys.
-    fn swap_in(&mut self, next: VaultHeader, new_mk: MasterKey) -> Result<()> {
+    /// Closes the database and renames the copy at `copy_path` over it,
+    /// its journal files removed first. The original closes first: nothing
+    /// may write to it once the copy is made, and its journal must not
+    /// outlive it beside the copy. Until a real database is open again the
+    /// handle holds a stand-in that refuses every write, so nothing can be
+    /// written and lost. If the rename fails, `undo` runs, the original
+    /// opens again with the current key and the error comes back (the vault
+    /// locks if even that fails).
+    pub(crate) fn rename_copy_in(&mut self, copy_path: &Path, undo: impl FnOnce()) -> Result<()> {
         let db_path = self.dir.join(DB_FILE);
-        let copy_path = self.dir.join(DB_NEXT);
-        // The original closes first: nothing may write to it once the copy
-        // is made, and its journal must not outlive it beside the copy.
-        // Until a real database is open again the handle holds a stand-in
-        // that refuses every write, so nothing can be written and lost.
         let original = std::mem::replace(&mut self.store, Store::closed()?);
         drop(original);
-        // The moment of the change is the rename: from there on the
-        // database opens only with the new key, and the next unlock
-        // finishes what is left. Any failure before it leaves the vault as
-        // it was, and the handle goes back to the original.
         let moved = (|| -> Result<()> {
             for side in ["-wal", "-shm"] {
                 remove_if_there(&self.dir.join(format!("{DB_FILE}{side}")))?;
             }
-            std::fs::rename(&copy_path, &db_path)?;
+            std::fs::rename(copy_path, &db_path)?;
             Ok(())
         })();
         if let Err(e) = moved {
+            undo();
             return match Store::open(&db_path, &self.mk.database_key()) {
                 Ok(store) => {
                     self.store = store;
@@ -489,6 +475,18 @@ impl Workspace {
             };
         }
         let _ = sync_folder(&self.dir);
+        Ok(())
+    }
+
+    /// The copy takes the original's place, then the new header the old
+    /// one's, and the handle carries on with the new keys.
+    fn swap_in(&mut self, next: VaultHeader, new_mk: MasterKey) -> Result<()> {
+        let db_path = self.dir.join(DB_FILE);
+        // The moment of the change is the rename: from there on the
+        // database opens only with the new key, and the next unlock
+        // finishes what is left. Any failure before it leaves the vault as
+        // it was, and the handle goes back to the original.
+        self.rename_copy_in(&self.dir.join(DB_NEXT), || {})?;
         // The handle carries on with the new keys before the header moves:
         // the header in memory is the new one, so a password change made
         // before the header on disk caught up is refused (`current_header`

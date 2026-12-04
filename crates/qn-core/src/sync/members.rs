@@ -1150,6 +1150,22 @@ mod tests {
         (d, id)
     }
 
+    /// A vault with one document note and someone not on it yet: the
+    /// vault's folder, the vault, the note, and the person's folder,
+    /// identity, share code and account.
+    fn note_and_person() -> (tempfile::TempDir, Workspace, String, Person) {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = workspace(&d);
+        let note = w.create_note(None, NoteKind::Doc).unwrap().id;
+        let (b, bia) = person();
+        let code = super::super::share_code(&bia);
+        let account = account_of(&bia).0;
+        (d, w, note, (b, bia, code, account))
+    }
+
+    /// Someone to share with, as [`note_and_person`] gives them.
+    type Person = (tempfile::TempDir, PublicIdentity, String, [u8; 16]);
+
     fn listed(w: &Workspace, note: &str) -> Vec<([u8; 16], u32)> {
         w.store
             .members_since(note)
@@ -1172,12 +1188,7 @@ mod tests {
     /// list, counting from the key it handed over.
     #[test]
     fn a_share_decided_elsewhere_joins_the_list_here() {
-        let d = tempfile::tempdir().unwrap();
-        let mut w = workspace(&d);
-        let note = w.create_note(None, NoteKind::Doc).unwrap().id;
-        let (_b, bia) = person();
-        let code = super::super::share_code(&bia);
-        let account = account_of(&bia).0;
+        let (_d, mut w, note, (_b, _, code, account)) = note_and_person();
         w.record_member_added(&note, &code, 2, Role::Reader)
             .unwrap();
         assert!(w.project_members().unwrap());
@@ -1191,12 +1202,7 @@ mod tests {
     /// it, under a key at least as new, brings them back.
     #[test]
     fn a_removal_decided_elsewhere_takes_them_off_until_shared_again() {
-        let d = tempfile::tempdir().unwrap();
-        let mut w = workspace(&d);
-        let note = w.create_note(None, NoteKind::Doc).unwrap().id;
-        let (_b, bia) = person();
-        let code = super::super::share_code(&bia);
-        let account = account_of(&bia).0;
+        let (_d, mut w, note, (_b, _, code, account)) = note_and_person();
         w.store
             .add_member_since(&note, &account, &code, "editor", 1)
             .unwrap();
@@ -1223,12 +1229,7 @@ mod tests {
     /// over) still takes them off here.
     #[test]
     fn a_removal_with_no_recorded_share_still_takes_them_off() {
-        let d = tempfile::tempdir().unwrap();
-        let mut w = workspace(&d);
-        let note = w.create_note(None, NoteKind::Doc).unwrap().id;
-        let (_b, bia) = person();
-        let code = super::super::share_code(&bia);
-        let account = account_of(&bia).0;
+        let (_d, mut w, note, (_b, _, code, account)) = note_and_person();
         w.store
             .add_member_since(&note, &account, &code, "editor", 1)
             .unwrap();
@@ -1244,12 +1245,7 @@ mod tests {
     /// device under the new key) stays.
     #[test]
     fn a_removal_leaves_alone_someone_listed_from_a_newer_key() {
-        let d = tempfile::tempdir().unwrap();
-        let mut w = workspace(&d);
-        let note = w.create_note(None, NoteKind::Doc).unwrap().id;
-        let (_b, bia) = person();
-        let code = super::super::share_code(&bia);
-        let account = account_of(&bia).0;
+        let (_d, mut w, note, (_b, _, code, account)) = note_and_person();
         w.store
             .add_member_since(&note, &account, &code, "editor", 3)
             .unwrap();
@@ -1263,12 +1259,7 @@ mod tests {
     /// A role change decided elsewhere reaches this device.
     #[test]
     fn a_role_decided_elsewhere_reaches_the_list_here() {
-        let d = tempfile::tempdir().unwrap();
-        let mut w = workspace(&d);
-        let note = w.create_note(None, NoteKind::Doc).unwrap().id;
-        let (_b, bia) = person();
-        let code = super::super::share_code(&bia);
-        let account = account_of(&bia).0;
+        let (_d, mut w, note, (_b, _, code, account)) = note_and_person();
         w.store
             .add_member_since(&note, &account, &code, "editor", 1)
             .unwrap();
@@ -1362,12 +1353,7 @@ mod tests {
     /// back.
     #[test]
     fn a_removal_not_yet_in_the_manifest_is_written_before_it_is_applied() {
-        let d = tempfile::tempdir().unwrap();
-        let mut w = workspace(&d);
-        let note = w.create_note(None, NoteKind::Doc).unwrap().id;
-        let (_b, bia) = person();
-        let code = super::super::share_code(&bia);
-        let account = account_of(&bia).0;
+        let (_d, mut w, note, (_b, _, code, account)) = note_and_person();
         w.record_member_added(&note, &code, 1, Role::Editor)
             .unwrap();
         // The key change took her off here and listed the removal to record.
@@ -1427,12 +1413,7 @@ mod tests {
     /// manifest once.
     #[test]
     fn an_older_vault_puts_its_members_in_the_manifest_once() {
-        let d = tempfile::tempdir().unwrap();
-        let mut w = workspace(&d);
-        let note = w.create_note(None, NoteKind::Doc).unwrap().id;
-        let (_b, bia) = person();
-        let code = super::super::share_code(&bia);
-        let account = account_of(&bia).0;
+        let (_d, mut w, note, (_b, _, code, account)) = note_and_person();
         w.store
             .add_member_since(&note, &account, &code, "reader", 4)
             .unwrap();
@@ -1494,12 +1475,7 @@ mod tests {
     /// the server: what was decided before the removal ended with it.
     #[test]
     fn decisions_from_before_a_removal_do_not_outrank_a_later_share() {
-        let d = tempfile::tempdir().unwrap();
-        let mut w = workspace(&d);
-        let note = w.create_note(None, NoteKind::Doc).unwrap().id;
-        let (_b, bia) = person();
-        let code = super::super::share_code(&bia);
-        let account = account_of(&bia).0;
+        let (_d, mut w, note, (_b, _, code, account)) = note_and_person();
         w.record_member_added_seq(&note, &code, 1, Some(1), Role::Editor)
             .unwrap();
         // The desk's share again, under the key the laptop's removal made.
@@ -1537,12 +1513,7 @@ mod tests {
     /// change's.
     #[test]
     fn a_later_share_replaces_an_earlier_role_change() {
-        let d = tempfile::tempdir().unwrap();
-        let mut w = workspace(&d);
-        let note = w.create_note(None, NoteKind::Doc).unwrap().id;
-        let (_b, bia) = person();
-        let code = super::super::share_code(&bia);
-        let account = account_of(&bia).0;
+        let (_d, mut w, note, (_b, _, code, account)) = note_and_person();
         w.record_member_added(&note, &code, 1, Role::Reader)
             .unwrap();
         w.record_member_role(&note, &account, Role::Editor).unwrap();
@@ -1568,12 +1539,7 @@ mod tests {
     /// narrower one.
     #[test]
     fn decisions_made_at_once_are_all_kept() {
-        let d = tempfile::tempdir().unwrap();
-        let mut w = workspace(&d);
-        let note = w.create_note(None, NoteKind::Doc).unwrap().id;
-        let (_b, bia) = person();
-        let code = super::super::share_code(&bia);
-        let account = account_of(&bia).0;
+        let (_d, mut w, note, (_b, _, code, account)) = note_and_person();
         w.record_member_added(&note, &code, 1, Role::Editor)
             .unwrap();
         // Both devices read seq 1 and decide seq 2, one way each.
@@ -1627,12 +1593,7 @@ mod tests {
     /// keys does not take them off.
     #[test]
     fn a_newer_share_moves_the_listed_key_forward() {
-        let d = tempfile::tempdir().unwrap();
-        let mut w = workspace(&d);
-        let note = w.create_note(None, NoteKind::Doc).unwrap().id;
-        let (_b, bia) = person();
-        let code = super::super::share_code(&bia);
-        let account = account_of(&bia).0;
+        let (_d, mut w, note, (_b, _, code, account)) = note_and_person();
         w.store
             .add_member_since(&note, &account, &code, "editor", 1)
             .unwrap();
@@ -1647,12 +1608,7 @@ mod tests {
     /// other.
     #[test]
     fn a_role_change_shown_here_and_its_grant_are_saved_together() {
-        let d = tempfile::tempdir().unwrap();
-        let mut w = workspace(&d);
-        let note = w.create_note(None, NoteKind::Doc).unwrap().id;
-        let (_b, bia) = person();
-        let code = super::super::share_code(&bia);
-        let account = account_of(&bia).0;
+        let (_d, mut w, note, (_b, _, code, account)) = note_and_person();
         w.store
             .add_member_since(&note, &account, &code, "editor", 1)
             .unwrap();
@@ -1679,12 +1635,7 @@ mod tests {
     /// the role it asks for meanwhile.
     #[test]
     fn a_role_change_is_recorded_only_once_the_server_applies_it() {
-        let d = tempfile::tempdir().unwrap();
-        let mut w = workspace(&d);
-        let note = w.create_note(None, NoteKind::Doc).unwrap().id;
-        let (_b, bia) = person();
-        let code = super::super::share_code(&bia);
-        let account = account_of(&bia).0;
+        let (_d, mut w, note, (_b, _, code, account)) = note_and_person();
         w.store
             .add_member_since(&note, &account, &code, "editor", 1)
             .unwrap();
@@ -1732,12 +1683,7 @@ mod tests {
     /// the new Reader share did not give.
     #[test]
     fn a_role_change_from_before_a_removal_is_not_sent_after_it() {
-        let d = tempfile::tempdir().unwrap();
-        let mut w = workspace(&d);
-        let note = w.create_note(None, NoteKind::Doc).unwrap().id;
-        let (_b, bia) = person();
-        let code = super::super::share_code(&bia);
-        let account = account_of(&bia).0;
+        let (_d, mut w, note, (_b, _, code, account)) = note_and_person();
         w.store
             .add_member_since(&note, &account, &code, "reader", 1)
             .unwrap();
@@ -1773,12 +1719,7 @@ mod tests {
     /// decision, never a second one with a higher `seq`.
     #[test]
     fn a_role_confirmation_cut_short_records_one_decision() {
-        let d = tempfile::tempdir().unwrap();
-        let mut w = workspace(&d);
-        let note = w.create_note(None, NoteKind::Doc).unwrap().id;
-        let (_b, bia) = person();
-        let code = super::super::share_code(&bia);
-        let account = account_of(&bia).0;
+        let (_d, mut w, note, (_b, _, code, account)) = note_and_person();
         w.store
             .add_member_since(&note, &account, &code, "editor", 1)
             .unwrap();
@@ -1832,12 +1773,7 @@ mod tests {
     /// another role, and no two share a `seq`.
     #[test]
     fn a_newer_role_change_gets_its_own_entry_after_one_cut_short() {
-        let d = tempfile::tempdir().unwrap();
-        let mut w = workspace(&d);
-        let note = w.create_note(None, NoteKind::Doc).unwrap().id;
-        let (_b, bia) = person();
-        let code = super::super::share_code(&bia);
-        let account = account_of(&bia).0;
+        let (_d, mut w, note, (_b, _, code, account)) = note_and_person();
         w.store
             .add_member_since(&note, &account, &code, "editor", 1)
             .unwrap();
@@ -1883,12 +1819,7 @@ mod tests {
     /// after that entry, so the share's role holds once both are written.
     #[test]
     fn a_share_is_numbered_after_a_role_change_cut_short() {
-        let d = tempfile::tempdir().unwrap();
-        let mut w = workspace(&d);
-        let note = w.create_note(None, NoteKind::Doc).unwrap().id;
-        let (_b, bia) = person();
-        let code = super::super::share_code(&bia);
-        let account = account_of(&bia).0;
+        let (_d, mut w, note, (_b, _, code, account)) = note_and_person();
         w.store
             .add_member_since(&note, &account, &code, "editor", 1)
             .unwrap();
@@ -1920,12 +1851,7 @@ mod tests {
     /// that key or a newer one. The manifest itself records no removal.
     #[test]
     fn someone_left_out_of_an_epoch_stays_out_until_shared_again() {
-        let d = tempfile::tempdir().unwrap();
-        let mut w = workspace(&d);
-        let note = w.create_note(None, NoteKind::Doc).unwrap().id;
-        let (_b, bia) = person();
-        let code = super::super::share_code(&bia);
-        let account = account_of(&bia).0;
+        let (_d, mut w, note, (_b, _, code, account)) = note_and_person();
         w.record_member_added(&note, &code, 1, Role::Editor)
             .unwrap();
         let (k, v) = w.left_out_with(&note, &[(account, 2)]).unwrap();
@@ -1952,12 +1878,7 @@ mod tests {
     /// device's newest key: that epoch could not include them.
     #[test]
     fn a_share_our_own_epoch_missed_is_owed_the_newest_key() {
-        let d = tempfile::tempdir().unwrap();
-        let mut w = workspace(&d);
-        let note = w.create_note(None, NoteKind::Doc).unwrap().id;
-        let (_b, bia) = person();
-        let code = super::super::share_code(&bia);
-        let account = account_of(&bia).0;
+        let (_d, mut w, note, (_b, _, code, account)) = note_and_person();
         w.raise_epoch_made(&note, 3).unwrap();
         w.raise_epoch_made(&note, 3).unwrap();
         assert_eq!(w.epochs_made(&note).unwrap(), vec![3]);
@@ -1988,12 +1909,7 @@ mod tests {
     /// for.
     #[test]
     fn the_first_run_keeps_signed_decisions_and_skips_shares_on_their_way() {
-        let d = tempfile::tempdir().unwrap();
-        let mut w = workspace(&d);
-        let note = w.create_note(None, NoteKind::Doc).unwrap().id;
-        let (_b, bia) = person();
-        let code = super::super::share_code(&bia);
-        let account = account_of(&bia).0;
+        let (_d, mut w, note, (_b, _, code, account)) = note_and_person();
         w.store
             .add_member_since(&note, &account, &code, "editor", 1)
             .unwrap();
@@ -2064,12 +1980,7 @@ mod tests {
     /// the narrower of the two, whatever key each handed over.
     #[test]
     fn concurrent_shares_take_the_newest_key_and_the_narrower_role() {
-        let d = tempfile::tempdir().unwrap();
-        let mut w = workspace(&d);
-        let note = w.create_note(None, NoteKind::Doc).unwrap().id;
-        let (_b, bia) = person();
-        let code = super::super::share_code(&bia);
-        let account = account_of(&bia).0;
+        let (_d, mut w, note, (_b, _, code, account)) = note_and_person();
         w.record_member_added_seq(&note, &code, 1, Some(3), Role::Reader)
             .unwrap();
         w.record_member_added_seq(&note, &code, 2, Some(3), Role::Editor)

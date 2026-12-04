@@ -11,6 +11,10 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.9.36: salió el código repetido del núcleo de las notas
+
+- **Salió el código repetido del núcleo de las notas.** Nada cambia en la app para quien la usa. Partes que estaban copiadas en dos o más lugares del núcleo (abrir la bóveda con la contraseña, cambiar las claves, adjuntar un PDF, enviar los pedazos de los archivos al servidor, sellar de nuevo un compartido) ahora viven en un solo lugar, con un nombre y una explicación. Cuando una de ellas tenga que cambiar, cambia una vez. El código repetido en Rust bajó de 4.741 a 4.035 líneas, y la línea de base fijó el nuevo número. Una repetición de 7 líneas queda a propósito: las dos firmas de los miembros de una nota se parecen, pero firman registros distintos.
+
 ### v0.9.35: salió el código que nadie usaba
 
 - **Salió el código que nadie usaba.** Nada cambia en la app para quien la usa. Una limpieza quitó 13 funciones antiguas que nada llamaba, 4 pedidos de la app al núcleo que la pantalla ya no hacía (mover una carpeta, cambiar todo el texto de una nota y poner o quitar las formas de una pizarra de una en una; la pantalla usa hoy los caminos que envían los cambios juntos) y los 4 atajos de la app que llevaban a ellos. Son 180 líneas menos que leer y mantener. La revisión automática también ganó una regla nueva: falla cuando aparece una función pública de Rust que nadie llama, un atajo de la app sin uso o un pedido al núcleo que la pantalla nunca hace. Lo que queda sin uso a propósito (una función en camino) va a una lista con el motivo escrito. La lista empieza vacía.
