@@ -556,13 +556,15 @@ pub(crate) fn settle(
             // may not be on disk yet, since a header write can stay
             // unconfirmed and this unlock still read it. Until the folder
             // confirms it, the copy beside the vault is the one a power cut
-            // cannot take away, so it stays. A newer one is a change that
-            // never got past its first rename, and goes.
-            let applied = std::fs::read(&next_path)
+            // cannot take away, so it stays. One that cannot be read now is
+            // treated the same way: it may be that copy. Only one known to be
+            // newer (a change that never got past its first rename) goes
+            // without waiting for the folder.
+            let never_applied = std::fs::read(&next_path)
                 .ok()
                 .and_then(|raw| serde_json::from_slice::<VaultHeader>(&raw).ok())
-                .is_some_and(|next| next.generation <= header.generation);
-            if !applied || sync_folder(dir) == Written::Durable {
+                .is_some_and(|next| next.generation > header.generation);
+            if never_applied || sync_folder(dir) == Written::Durable {
                 remove_if_there(&next_path)?;
                 let _ = sync_folder(dir);
             }
@@ -802,6 +804,16 @@ mod tests {
         );
         assert!(!ws.master_rotation_pending());
         drop(ws);
+        // One that cannot be read is kept the same way: it may be that copy.
+        std::fs::write(d.path().join(HEADER_NEXT), b"{ cortado").unwrap();
+        crate::workspace::FAIL_FOLDER_SYNC.with(|f| f.set(true));
+        let unlocked = Workspace::unlock(d.path(), PW);
+        crate::workspace::FAIL_FOLDER_SYNC.with(|f| f.set(false));
+        drop(unlocked.unwrap());
+        assert!(
+            d.path().join(HEADER_NEXT).exists(),
+            "an unreadable copy is kept while the header may not be on disk"
+        );
         let mut ws = Workspace::unlock(d.path(), PW).unwrap();
         assert!(!d.path().join(HEADER_NEXT).exists(), "the unlock clears it");
         assert!(!ws.master_rotation_pending());
