@@ -11,6 +11,10 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.9.33: the core of the notes now has comments
+
+- **The core of the notes now has comments.** Nothing changes in the app for you. This is the second part of the clean-up: the 161 functions without an explanation in the core (what opens the vault, keeps and lists the notes, keeps the list that goes to your other devices, syncs, shares and builds the covers) now say, right above them, what they do. Old functions without a comment went from 935 down to 774, and the baseline locked in the new number.
+
 ### v0.9.32: the old encryption and encrypted-disk functions now have comments
 
 - **The old encryption and encrypted-disk functions now have comments.** Nothing changes in the app for you. This is the first part of the clean-up promised in v0.9.31: the 105 functions without an explanation in the two most sensitive parts of the code (the one that encrypts notes, keys and the vault, and the one that keeps encrypted temporary copies on disk) now say, right above them, what they do and why. Whoever changes them later, person or agent, understands them first. Old functions without a comment went from 1,040 down to 935, and the baseline locked in the new number. The other 935 come in the next parts.

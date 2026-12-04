@@ -56,6 +56,8 @@ fn overlap(passage: &str, terms: &[String]) -> usize {
     terms.iter().filter(|t| lower.contains(t.as_str())).count()
 }
 
+/// The map key of one passage: note id and passage number, joined by a
+/// unit separator that never appears in an id.
 fn key(note: &str, seq: u32) -> String {
     format!("{note}\u{1f}{seq}")
 }

@@ -400,6 +400,8 @@ impl Workspace {
         Ok(keys)
     }
 
+    /// A new note for one reference: its CSL record in the element map and
+    /// its text from [`reference_text`]; the note goes to the trash if filling fails.
     fn make_reference_note(
         &mut self,
         folder_id: Option<&str>,
@@ -581,6 +583,8 @@ fn escape_line(s: &str) -> String {
     escape_at(s, true)
 }
 
+/// The body of [`escape`] and [`escape_line`]; `starts_line` says whether
+/// the text opens a line of the note.
 fn escape_at(s: &str, starts_line: bool) -> String {
     let mut out = String::with_capacity(s.len());
     let mut prev: Option<char> = None;

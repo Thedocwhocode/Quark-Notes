@@ -18,6 +18,8 @@ pub const PALETTE: &[&str] = &[
 /// Longest icon id kept.
 const MAX_ICON: usize = 80;
 
+/// Whether `id` names an icon of a known set (`set:name`, lower-case
+/// words joined by hyphens), short enough to keep.
 pub fn valid_icon(id: &str) -> bool {
     let Some((set, name)) = id.split_once(':') else {
         return false;
@@ -33,6 +35,7 @@ pub fn valid_icon(id: &str) -> bool {
         })
 }
 
+/// Whether `color` is one of the palette's names or a `#rrggbb` color.
 pub fn valid_color(color: &str) -> bool {
     if PALETTE.contains(&color) {
         return true;

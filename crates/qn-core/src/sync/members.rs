@@ -94,6 +94,8 @@ impl Decided {
     }
 }
 
+/// Whether a member is in: added, and not removed by a later decision
+/// (an add and a removal at the same `seq` count as added).
 fn active(added: Option<u32>, removed: Option<u32>) -> bool {
     match (added, removed) {
         (Some(a), Some(r)) => a >= r,
@@ -108,6 +110,7 @@ fn role_rank(seq: u64, role: Role) -> (u64, u8) {
     (seq, u8::from(role == Role::Reader))
 }
 
+/// An account id as hex, the way the manifest names it.
 fn hex(account: &[u8; 16]) -> String {
     Fixed(*account).to_hex()
 }
@@ -290,6 +293,7 @@ impl Workspace {
         Ok(seq)
     }
 
+    /// The removals still to write into the manifest (see [`REMOVALS_TO_RECORD`]).
     pub(super) fn removals_to_record(&self) -> Result<Vec<(String, [u8; 16], u32)>> {
         match self.store.meta(REMOVALS_TO_RECORD)? {
             Some(bytes) => Ok(serde_json::from_slice(&bytes)?),
@@ -753,6 +757,7 @@ impl Workspace {
         Ok(())
     }
 
+    /// The re-shares still owed (see [`RESHARES_OWED`]).
     pub(super) fn reshares(&self) -> Result<Vec<Reshare>> {
         match self.store.meta(RESHARES_OWED)? {
             Some(bytes) => Ok(serde_json::from_slice(&bytes)?),
@@ -821,6 +826,7 @@ impl Workspace {
         Ok(out)
     }
 
+    /// The role changes the server has not confirmed yet (see [`PENDING_ROLES`]).
     pub(super) fn pending_roles(&self) -> Result<Vec<PendingRole>> {
         match self.store.meta(PENDING_ROLES)? {
             Some(bytes) => Ok(serde_json::from_slice(&bytes)?),
@@ -828,6 +834,7 @@ impl Workspace {
         }
     }
 
+    /// Saves the role changes still to confirm, removing the entry when none are left.
     fn put_pending_roles(&self, pending: &[PendingRole]) -> Result<()> {
         if pending.is_empty() {
             self.store.delete_meta(PENDING_ROLES)
@@ -1112,6 +1119,7 @@ impl Workspace {
     }
 }
 
+/// The message that asks the server to apply one pending role change.
 fn role_msg(p: &PendingRole) -> ClientMsg {
     ClientMsg::Grant {
         doc: Fixed(p.doc),

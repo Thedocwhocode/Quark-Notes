@@ -658,6 +658,9 @@ pub(crate) fn header_and_next(dir: &Path) -> Result<(VaultHeader, Option<VaultHe
     Ok((header, next))
 }
 
+/// Writes a file in place of any old one so a power cut leaves either
+/// the old or the new: a temporary file, synced, renamed, then the folder
+/// synced. Fails if the folder cannot be made durable.
 pub(crate) fn write_file(dir: &Path, name: &str, bytes: &[u8]) -> Result<()> {
     use std::io::Write;
     let tmp = dir.join(format!("{name}.tmp"));
@@ -676,6 +679,7 @@ pub(crate) fn write_file(dir: &Path, name: &str, bytes: &[u8]) -> Result<()> {
     }
 }
 
+/// Removes a file, counting one that is already gone as done.
 pub(crate) fn remove_if_there(path: &Path) -> Result<()> {
     match std::fs::remove_file(path) {
         Ok(()) => Ok(()),

@@ -68,6 +68,7 @@ pub enum CoverKind {
 }
 
 impl CoverKind {
+    /// The name stored and shown for this kind of cover.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Scientific => "scientific",
@@ -75,6 +76,7 @@ impl CoverKind {
         }
     }
 
+    /// The kind a stored name stands for, if it is one.
     pub fn parse(s: &str) -> Option<Self> {
         match s {
             "scientific" => Some(Self::Scientific),
@@ -167,11 +169,13 @@ struct StoredChoice {
     template: Option<String>,
 }
 
+/// Whether `c` is a `#rrggbb` color.
 fn is_hex_color(c: &str) -> bool {
     let b = c.as_bytes();
     b.len() == 7 && b[0] == b'#' && b[1..].iter().all(u8::is_ascii_hexdigit)
 }
 
+/// One color channel of `#rrggbb` at byte `at`, made linear (sRGB).
 fn channel(c: &str, at: usize) -> f64 {
     let v = u8::from_str_radix(&c[at..at + 2], 16).unwrap_or(0) as f64 / 255.0;
     if v <= 0.03928 {
@@ -181,6 +185,7 @@ fn channel(c: &str, at: usize) -> f64 {
     }
 }
 
+/// Relative luminance of a `#rrggbb` color (WCAG formula).
 fn luminance(c: &str) -> f64 {
     0.2126 * channel(c, 1) + 0.7152 * channel(c, 3) + 0.0722 * channel(c, 5)
 }
@@ -259,6 +264,7 @@ impl Workspace {
         Ok(out)
     }
 
+    /// The account's own templates, from the manifest, sorted by name.
     fn custom_covers(&mut self) -> Result<Vec<CoverTemplate>> {
         self.fresh_manifest()?;
         let mut mine: Vec<CoverTemplate> = self
@@ -276,6 +282,7 @@ impl Workspace {
         Ok(mine)
     }
 
+    /// The template with this id, the app's own or the account's.
     fn cover_template(&mut self, id: &str) -> Result<Option<CoverTemplate>> {
         Ok(self.cover_templates()?.into_iter().find(|t| t.id == id))
     }
@@ -369,6 +376,7 @@ impl Workspace {
         self.write_manifest(|_, m| m.remove_cover(id))
     }
 
+    /// Reloads the manifest first if another device changed it.
     fn fresh_manifest(&mut self) -> Result<()> {
         if self.manifest_stale {
             self.reload_manifest()?;
@@ -376,6 +384,7 @@ impl Workspace {
         Ok(())
     }
 
+    /// The note's row, refusing a note that is not a text note.
     fn require_doc(&mut self, id: &str) -> Result<qn_store::NoteRow> {
         let row = self.store.note(id)?;
         if row.kind != NoteKind::Doc {
@@ -384,6 +393,8 @@ impl Workspace {
         Ok(row)
     }
 
+    /// The cover choice saved in the note's element map; none saved, or one
+    /// that does not read, counts as the default.
     fn stored_choice(&mut self, id: &str) -> Result<CoverChoice> {
         let json = self.peek_doc(id, |d| {
             d.canvas_elements()
@@ -408,6 +419,8 @@ impl Workspace {
         Ok(NoteCover { choice, template })
     }
 
+    /// The template a choice comes to: the one chosen, or for the default the
+    /// scientific template when the note holds a reference, otherwise none.
     fn effective_cover(&mut self, id: &str, choice: &CoverChoice) -> Result<Option<CoverTemplate>> {
         let chosen = match choice {
             CoverChoice::None => return Ok(None),
@@ -492,6 +505,9 @@ impl Workspace {
         }))
     }
 
+    /// The values a template fills in for this note: title, date, folder,
+    /// the folder's color with ink that reads on it, and the reference's
+    /// fields when there is one.
     fn cover_fields(
         &mut self,
         row: &qn_store::NoteRow,

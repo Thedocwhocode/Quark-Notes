@@ -537,6 +537,7 @@ impl Workspace {
     }
 }
 
+/// Refuses a file over the size limit or one that is not a PDF.
 fn check_pdf(bytes: &[u8]) -> Result<()> {
     if bytes.len() > MAX_ATTACHMENT_BYTES {
         return Err(AttachmentError::TooLarge.into());
@@ -547,6 +548,7 @@ fn check_pdf(bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
+/// The name stored for where a DOI was found.
 fn doi_source_name(s: DoiSource) -> &'static str {
     match s {
         DoiSource::Metadata => "metadata",

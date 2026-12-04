@@ -22,6 +22,7 @@ pub struct NoteDoc {
     doc: LoroDoc,
 }
 
+/// Wraps a Loro error as [`CoreError::Crdt`].
 fn crdt(e: impl std::fmt::Display) -> CoreError {
     CoreError::Crdt(e.to_string())
 }
@@ -47,6 +48,7 @@ fn apply_to(text: &LoroText, edits: &[TextEdit]) -> Result<()> {
 }
 
 impl NoteDoc {
+    /// An empty note document whose edits carry this device's peer id.
     pub fn new(peer: u64) -> Result<Self> {
         let doc = LoroDoc::new();
         doc.set_peer_id(peer).map_err(crdt)?;
@@ -65,10 +67,12 @@ impl NoteDoc {
         Ok(me)
     }
 
+    /// The note's text as it stands.
     pub fn text(&self) -> String {
         self.doc.get_text("body").to_string()
     }
 
+    /// The document's version: what it has seen from each peer.
     pub fn version(&self) -> VersionVector {
         self.doc.oplog_vv()
     }
@@ -136,6 +140,8 @@ impl NoteDoc {
         self.finish(&before)
     }
 
+    /// Writes one element of the element map and returns the update it made
+    /// (or `None` if nothing changed).
     pub fn canvas_put(&self, id: &str, element_json: &str) -> Result<Option<Vec<u8>>> {
         let before = self.version();
         self.doc
@@ -167,6 +173,8 @@ impl NoteDoc {
         self.finish(&before)
     }
 
+    /// Removes one element of the element map and returns the update it made
+    /// (or `None` if nothing changed).
     pub fn canvas_remove(&self, id: &str) -> Result<Option<Vec<u8>>> {
         let before = self.version();
         self.doc.get_map("elements").delete(id).map_err(crdt)?;
@@ -216,6 +224,7 @@ impl NoteDoc {
         self.updates_since(&VersionVector::default())
     }
 
+    /// The whole document as one snapshot.
     pub fn snapshot(&self) -> Result<Vec<u8>> {
         self.doc.export(ExportMode::Snapshot).map_err(crdt)
     }
@@ -225,6 +234,8 @@ impl NoteDoc {
         self.doc.export(ExportMode::updates(vv)).map_err(crdt)
     }
 
+    /// Commits pending edits and returns what changed since `before`, or
+    /// `None` when nothing did.
     fn finish(&self, before: &VersionVector) -> Result<Option<Vec<u8>>> {
         self.doc.commit();
         if &self.version() == before {

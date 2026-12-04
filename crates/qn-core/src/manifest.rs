@@ -130,10 +130,12 @@ pub struct Manifest {
     doc: LoroDoc,
 }
 
+/// Wraps a Loro error as [`CoreError::Crdt`].
 fn crdt(e: impl std::fmt::Display) -> CoreError {
     CoreError::Crdt(e.to_string())
 }
 
+/// An optional string as a Loro value, `None` as null.
 fn opt_str(v: &Option<String>) -> LoroValue {
     match v {
         Some(s) => LoroValue::from(s.as_str()),
@@ -141,6 +143,7 @@ fn opt_str(v: &Option<String>) -> LoroValue {
     }
 }
 
+/// An optional number as a Loro value, `None` as null.
 fn opt_i64(v: Option<i64>) -> LoroValue {
     match v {
         Some(n) => LoroValue::from(n),
@@ -164,6 +167,7 @@ fn set(map: &LoroMap, key: &str, value: LoroValue) -> Result<()> {
 
 type Fields = std::collections::HashMap<String, LoroValue>;
 
+/// The string under `k`, if the entry has one.
 fn field_str(f: &Fields, k: &str) -> Option<String> {
     match f.get(k) {
         Some(LoroValue::String(s)) => Some(s.to_string()),
@@ -171,6 +175,7 @@ fn field_str(f: &Fields, k: &str) -> Option<String> {
     }
 }
 
+/// The number under `k`, if the entry has one (a float is truncated).
 fn field_i64(f: &Fields, k: &str) -> Option<i64> {
     match f.get(k) {
         Some(LoroValue::I64(n)) => Some(*n),
@@ -179,6 +184,7 @@ fn field_i64(f: &Fields, k: &str) -> Option<i64> {
     }
 }
 
+/// Whether `k` holds `true`; anything else, or nothing, is false.
 fn field_bool(f: &Fields, k: &str) -> bool {
     matches!(f.get(k), Some(LoroValue::Bool(true)))
 }
@@ -199,6 +205,8 @@ fn entries(root: LoroValue) -> Vec<(String, Fields)> {
 }
 
 impl Manifest {
+    /// Rebuilds the manifest from its snapshot (if any) and the updates after
+    /// it, with edits made here carrying this device's peer id.
     pub fn load(peer: u64, snapshot: Option<&[u8]>, updates: &[Vec<u8>]) -> Result<Self> {
         let doc = LoroDoc::new();
         doc.set_peer_id(peer).map_err(crdt)?;
@@ -225,6 +233,7 @@ impl Manifest {
         Self::load(peer, Some(&snapshot), &[])
     }
 
+    /// The manifest's version: what it has seen from each peer.
     fn version(&self) -> VersionVector {
         self.doc.oplog_vv()
     }
@@ -243,6 +252,7 @@ impl Manifest {
             .map_err(crdt)
     }
 
+    /// Writes a folder's entry, field by field, changing only what differs.
     pub fn put_folder(&self, f: &ManifestFolder) -> Result<()> {
         let m = self
             .doc
@@ -256,6 +266,7 @@ impl Manifest {
         set(&m, "color", opt_str(&f.color))
     }
 
+    /// Removes a folder's entry, if there is one.
     pub fn remove_folder(&self, id: &str) -> Result<()> {
         let folders = self.doc.get_map("folders");
         if folders.get(id).is_some() {
@@ -264,6 +275,7 @@ impl Manifest {
         Ok(())
     }
 
+    /// Writes a note's entry, field by field, changing only what differs.
     pub fn put_note(&self, n: &ManifestNote) -> Result<()> {
         let m = self
             .doc
@@ -291,6 +303,7 @@ impl Manifest {
         set(&m, "owner", opt_str(&n.owner))
     }
 
+    /// Removes a note's entry, if there is one.
     pub fn remove_note(&self, id: &str) -> Result<()> {
         let notes = self.doc.get_map("notes");
         if notes.get(id).is_some() {
@@ -299,10 +312,12 @@ impl Manifest {
         Ok(())
     }
 
+    /// Whether the manifest lists this note.
     pub fn has_note(&self, id: &str) -> bool {
         self.doc.get_map("notes").get(id).is_some()
     }
 
+    /// Writes an attached file's entry, field by field, changing only what differs.
     pub fn put_attachment(&self, a: &ManifestAttachment) -> Result<()> {
         let m = self
             .doc
@@ -320,6 +335,7 @@ impl Manifest {
         set(&m, "created", LoroValue::from(a.created))
     }
 
+    /// Removes an attached file's entry, if there is one.
     pub fn remove_attachment(&self, id: &str) -> Result<()> {
         let attachments = self.doc.get_map("attachments");
         if attachments.get(id).is_some() {
@@ -352,6 +368,7 @@ impl Manifest {
             .collect()
     }
 
+    /// Writes a cover template's entry, field by field, changing only what differs.
     pub fn put_cover(&self, c: &ManifestCover) -> Result<()> {
         let m = self
             .doc
@@ -364,6 +381,7 @@ impl Manifest {
         set(&m, "created", LoroValue::from(c.created))
     }
 
+    /// Removes a cover template's entry, if there is one.
     pub fn remove_cover(&self, id: &str) -> Result<()> {
         let covers = self.doc.get_map("covers");
         if covers.get(id).is_some() {
@@ -389,10 +407,12 @@ impl Manifest {
             .collect()
     }
 
+    /// The attached file with this id, if its entry is whole.
     pub fn attachment(&self, id: &str) -> Option<ManifestAttachment> {
         self.attachments().into_iter().find(|a| a.id == id)
     }
 
+    /// Folders with a name; an entry without one is skipped.
     pub fn folders(&self) -> Vec<ManifestFolder> {
         entries(self.doc.get_map("folders").get_deep_value())
             .into_iter()
@@ -434,6 +454,7 @@ impl Manifest {
             .collect()
     }
 
+    /// The map of decisions about one account on one note, made if missing.
     fn member_map(&self, note: &str, account: &str) -> Result<LoroMap> {
         self.doc
             .get_map("members")
@@ -514,6 +535,7 @@ impl Manifest {
             role: String,
             sig: String,
         }
+        /// Reads `version.seq.id` after the `a` of an add entry's key.
         fn version_seq(rest: &str) -> Option<(u32, u64)> {
             let mut parts = rest.splitn(3, '.');
             let version = parts.next()?.parse().ok()?;
@@ -633,11 +655,13 @@ impl Manifest {
         out
     }
 
+    /// Merges an update from another device or the server.
     pub fn import(&self, update: &[u8]) -> Result<()> {
         self.doc.import(update).map_err(crdt)?;
         Ok(())
     }
 
+    /// The whole manifest as one snapshot.
     pub fn snapshot(&self) -> Result<Vec<u8>> {
         self.doc.export(loro::ExportMode::Snapshot).map_err(crdt)
     }

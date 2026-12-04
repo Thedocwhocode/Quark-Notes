@@ -74,6 +74,7 @@ const WORDS: &[&str] = &[
 /// A small deterministic generator, so every run writes the same vault.
 struct Lcg(u64);
 impl Lcg {
+    /// The next pseudo-random number (64-bit LCG, high bits).
     fn next(&mut self) -> usize {
         self.0 = self
             .0
@@ -81,6 +82,7 @@ impl Lcg {
             .wrapping_add(1442695040888963407);
         (self.0 >> 33) as usize
     }
+    /// A note of `words` words: a title line, then paragraphs.
     fn text(&mut self, words: usize) -> String {
         let mut t = String::from("# ");
         for i in 0..words {
@@ -94,6 +96,7 @@ impl Lcg {
     }
 }
 
+/// The middle value of the timings.
 fn median(mut v: Vec<Duration>) -> Duration {
     v.sort();
     v[v.len() / 2]

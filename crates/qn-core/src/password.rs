@@ -139,6 +139,7 @@ pub(crate) fn require_strong(password: &str) -> Result<()> {
     }
 }
 
+/// The code the app translates for each of zxcvbn's warnings.
 fn hint_code(w: zxcvbn::feedback::Warning) -> &'static str {
     use zxcvbn::feedback::Warning as W;
     match w {

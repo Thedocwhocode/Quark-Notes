@@ -95,6 +95,7 @@ impl Workspace {
         Ok((h.new == self.identity.public()).then_some(h))
     }
 
+    /// The moves this vault has followed (see [`MOVES_TAKEN`]).
     fn moves_taken(&self) -> Result<HashMap<String, String>> {
         match self.store.meta(MOVES_TAKEN)? {
             Some(bytes) => Ok(serde_json::from_slice(&bytes)?),
@@ -219,6 +220,7 @@ impl Workspace {
 /// nothing written from then on) and shares it again with the new one,
 /// with the same role.
 impl Workspace {
+    /// The change-of-keys notices still owed (see [`NOTICES_OWED`]).
     fn notices_owed_list(&self) -> Result<Vec<NoticeOwed>> {
         match self.store.meta(NOTICES_OWED)? {
             Some(bytes) => Ok(serde_json::from_slice(&bytes)?),
@@ -226,6 +228,7 @@ impl Workspace {
         }
     }
 
+    /// Saves the notices still owed, removing the entry when none are left.
     fn put_notices_owed(&self, owed: &[NoticeOwed]) -> Result<()> {
         if owed.is_empty() {
             self.store.delete_meta(NOTICES_OWED)?;
@@ -483,6 +486,7 @@ impl Workspace {
         Ok(self.store.answer_incoming_share(id, "decline")?)
     }
 
+    /// The re-shares still owed to new identities (see [`HANDOVERS_OWED`]).
     fn handovers_owed_list(&self) -> Result<Vec<HandoverOwed>> {
         match self.store.meta(HANDOVERS_OWED)? {
             Some(bytes) => Ok(serde_json::from_slice(&bytes)?),
@@ -490,6 +494,7 @@ impl Workspace {
         }
     }
 
+    /// Saves the re-shares still owed, removing the entry when none are left.
     fn put_handovers_owed(&self, owed: &[HandoverOwed]) -> Result<()> {
         if owed.is_empty() {
             self.store.delete_meta(HANDOVERS_OWED)?;

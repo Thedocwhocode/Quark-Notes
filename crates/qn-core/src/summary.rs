@@ -88,6 +88,7 @@ impl Outline {
         }
     }
 
+    /// The outline a code names, ignoring case and spaces around it.
     pub fn parse(code: &str) -> Option<Self> {
         let code = code.trim().to_ascii_lowercase();
         Self::ALL.into_iter().find(|o| o.code() == code)
@@ -164,6 +165,7 @@ impl SummaryField {
         }
     }
 
+    /// Whether the field has any text.
     pub fn found(&self) -> bool {
         !self.text.trim().is_empty()
     }
@@ -227,6 +229,7 @@ impl Summary {
         Self { outline, fields }
     }
 
+    /// The field with this key, if the outline has it.
     pub fn field(&self, key: &str) -> Option<&SummaryField> {
         self.fields.iter().find(|f| f.key == key)
     }
