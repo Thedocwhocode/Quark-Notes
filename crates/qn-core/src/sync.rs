@@ -3283,7 +3283,11 @@ impl Workspace {
             {
                 continue;
             }
-            self.rotate(&r.note_id, None)?;
+            // One note's failure must not stop the poll for the others:
+            // the entry stays owed and the next poll tries again.
+            if let Err(e) = self.rotate(&r.note_id, None) {
+                eprintln!("could not change a note's key after a role change, will try again: {e}");
+            }
         }
         if !gone.is_empty() {
             let mut all = self.role_rekeys()?;
@@ -4519,6 +4523,34 @@ mod stale_tests {
         );
         w.sync_handle(&mut s, ack(doc, again_id, 3)).unwrap();
         assert!(w.role_rekeys().unwrap().is_empty());
+    }
+
+    /// Kody on PR 56: an owed key change that fails leaves the poll going
+    /// (the rest of the poll still runs) and stays owed until it works.
+    #[test]
+    fn an_owed_key_change_that_fails_does_not_stop_the_poll() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = workspace(&d);
+        let other = tempfile::tempdir().unwrap();
+        let bia_id = workspace(&other).identity.public();
+        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
+        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        share_delivered(&mut w, &mut s, &note_id, doc, &bia_id);
+        let owed = w.role_rekeys_owing(&note_id).unwrap();
+        w.store.set_meta(ROLE_REKEYS, &owed).unwrap();
+        w.store
+            .run_sql_for_tests(
+                "CREATE TEMP TRIGGER fail_keys BEFORE INSERT ON note_keys \
+                 BEGIN SELECT RAISE(ABORT, 'falha de teste'); END;",
+            )
+            .unwrap();
+        let out = w.sync_poll(&mut s).expect("the poll goes on");
+        assert!(pushed_epoch(&out).is_none());
+        assert_eq!(w.role_rekeys().unwrap()[0].epoch, None, "still owed");
+        w.store.run_sql_for_tests("DROP TRIGGER fail_keys").unwrap();
+        let out = w.sync_poll(&mut s).unwrap();
+        let (eid, _) = pushed_epoch(&out).expect("tried again");
+        assert_eq!(w.role_rekeys().unwrap()[0].epoch, Some(eid));
     }
 
     /// CodeRabbit on PR 56: a note shared before signed edits moves to a
