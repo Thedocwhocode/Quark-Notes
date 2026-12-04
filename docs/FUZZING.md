@@ -27,7 +27,7 @@ Todos em `fuzz/fuzz_targets/`, cada um num leitor que recebe bytes de quem não 
 |---|---|---|
 | `quadros_sync` | quadros do protocolo do Sync, nos dois sentidos (`ClientMsg` e `ServerMsg`) | o que decodifica, codificado de novo, decodifica igual; o leitor da versão da chave só responde com 4 bytes ou mais |
 | `blobs_selados` | blobs selados: atualizações, peças, manifesto, cabeçalho de peça, metadados, chaves antigas, chave de nota embrulhada | nenhum blob forjado abre com chave nenhuma; o corte do preenchimento devolve um prefixo da entrada |
-| `edicoes_assinadas` | edições assinadas e passes de editor | bytes crus nunca viram uma edição aceita (o fuzzer não forja Ed25519; a autorização de quem assina é conferida depois); um passe só existe com o tamanho exato |
+| `edicoes_assinadas` | edições assinadas e passes de editor | bytes crus nunca viram uma edição aceita (o fuzzer não forja Ed25519; a autorização de quem assina é conferida depois); um passe só existe com o tamanho exato e nenhum passe lido passa na assinatura do dono |
 | `json_de_fora` | JSON de convites, trocas de chave, cabeçalho do cofre e frase de recuperação | nenhum convite forjado abre; nenhuma troca de chave forjada passa na assinatura do dono |
 
 O alvo de JSON não chama `Vault::unlock`: o Argon2 é lento de propósito, e o libFuzzer

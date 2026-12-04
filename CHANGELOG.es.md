@@ -11,9 +11,9 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
-### v0.9.44: un fuzzer ahora revisa todo lo que llega de fuera
+### v0.9.44: un fuzzer ahora revisa los datos de otras personas y del servidor
 
-- **Un fuzzer ahora revisa todo lo que llega de fuera, aprendiendo de cada intento.** Las pruebas de la v0.9.42 ya probaban miles de entradas dañadas, pero a ciegas, como quien prueba mil llaves al azar. La prueba nueva es el cerrajero que acerca el oído a la cerradura: cuando una entrada hace que el código siga un camino nuevo, la guarda y varía a partir de ella, entrando cada vez más hondo. Corre sobre los mensajes del Sync, los datos cifrados, las ediciones firmadas, las invitaciones y los cambios de clave. Las primeras rondas probaron más de 15 millones de entradas, sin ningún fallo.
+- **Un fuzzer ahora revisa los datos de otras personas y del servidor, aprendiendo de cada intento.** Las pruebas de la v0.9.42 ya probaban miles de entradas dañadas, pero a ciegas, como quien prueba mil llaves al azar. La prueba nueva es el cerrajero que acerca el oído a la cerradura: cuando una entrada hace que el código siga un camino nuevo, la guarda y varía a partir de ella, entrando cada vez más hondo. Corre sobre los mensajes del Sync, los datos cifrados, las ediciones firmadas, las invitaciones y los cambios de clave; los PDF que llegan de fuera todavía no están incluidos. Las primeras rondas probaron más de 15 millones de entradas, sin ningún fallo.
 - **Corre solo en GitHub:** un minuto por lector en cada cambio y diez minutos cada lunes por la mañana. Es una herramienta de desarrollo: no va en la app ni cambia nada para quien la usa.
 
 ### v0.9.43: una pantalla muestra lo que el servidor recibe de cada nota

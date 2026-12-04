@@ -11,9 +11,9 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
-### v0.9.44: a fuzzer now combs through everything that arrives from outside
+### v0.9.44: a fuzzer now combs through data from other people and the server
 
-- **A fuzzer now combs through everything that arrives from outside, learning from each try.** The v0.9.42 tests already tried thousands of damaged inputs, but blindly, like someone testing a thousand random keys. The new test is the locksmith who puts an ear to the lock: when an input makes the code take a new path, it keeps that input and varies from it, going deeper each time. It runs on Sync messages, encrypted data, signed edits, invitations and key changes. The first runs tried more than 15 million inputs, with no failure.
+- **A fuzzer now combs through data from other people and the server, learning from each try.** The v0.9.42 tests already tried thousands of damaged inputs, but blindly, like someone testing a thousand random keys. The new test is the locksmith who puts an ear to the lock: when an input makes the code take a new path, it keeps that input and varies from it, going deeper each time. It runs on Sync messages, encrypted data, signed edits, invitations and key changes; PDFs from outside are not covered yet. The first runs tried more than 15 million inputs, with no failure.
 - **It runs by itself on GitHub:** one minute per reader on every change and ten minutes every Monday morning. It is a developer tool: it does not ship in the app and changes nothing for people who use it.
 
 ### v0.9.43: a screen shows what the server receives for each note

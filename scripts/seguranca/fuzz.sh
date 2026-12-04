@@ -27,7 +27,15 @@ cd "$ROOT/fuzz"
 titulo "Corpus inicial (exemplos válidos de cada formato)"
 cargo +stable run --locked -q -p qn-fuzz-semear
 
-for alvo in $(cargo fuzz list); do
+# Lista os alvos numa atribuição própria: dentro do `for`, uma falha do
+# `cargo fuzz list` (o nightly que não baixou, por exemplo) viraria uma lista
+# vazia e o script terminaria verde sem ter rodado nada.
+if ! alvos="$(cargo fuzz list)" || [ -z "$alvos" ]; then
+  echo "cargo fuzz list falhou ou não achou nenhum alvo em fuzz/" >&2
+  exit 1
+fi
+
+for alvo in $alvos; do
   titulo "Fuzz: $alvo ($SEGUNDOS s)"
   # Sem --release: o cargo-fuzz já otimiza e assim mantém as checagens de
   # estouro de inteiro e os debug_assert!, que viram falha quando disparam.
