@@ -64,6 +64,7 @@ pub use sync::{
 };
 pub use workspace::{NoteContent, NoteSummary, SearchHit, Workspace};
 
+/// Milliseconds since the Unix epoch, or 0 if the clock is before it.
 pub(crate) fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -71,6 +72,7 @@ pub(crate) fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
+/// A new id (UUID v7), so ids sort roughly by when they were made.
 pub(crate) fn new_id() -> String {
     uuid::Uuid::now_v7().to_string()
 }

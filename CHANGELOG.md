@@ -9,6 +9,23 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.9.33] - 2026-12-04
+
+### Em linguagem simples
+
+#### Mudado
+
+- **O núcleo das notas ganhou comentários.** Nada muda no app para quem usa. É a segunda parte da faxina: as 161 funções sem explicação do núcleo (o que abre o cofre, guarda e lista as notas, mantém a lista que vai para os outros aparelhos, sincroniza, compartilha e monta as capas) agora dizem, logo acima, o que fazem. As funções antigas sem comentário caíram de 935 para 774, e a linha de base travou o novo número.
+
+#### Limites conhecidos
+
+- Faltam 774 funções antigas: o editor de quadros, o app e o restante, nas próximas partes.
+
+### Mudado
+
+- Comentários de documentação (`///`) acima das 161 funções sem comentário de `crates/qn-core`: `workspace.rs` (37), `sync.rs` (39), `manifest.rs` (23), `cover.rs` (12), `doc.rs` (8), `sync/members.rs` (7), `sync/handover.rs` (5), `guard.rs` e `memory.rs` (4 cada), `medida.rs` e `summary.rs` (3 cada) e as demais. Nenhuma linha de código mudou.
+- `scripts/qualidade-base.json`: `funcoes_sem_comentario` de 935 para 774.
+
 ## [v0.9.32] - 2026-12-04
 
 ### Em linguagem simples

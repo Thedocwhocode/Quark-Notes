@@ -45,6 +45,7 @@ pub fn check_cloud_key(key: &str) -> bool {
 }
 
 impl Workspace {
+    /// Whether a cloud key is saved and whether the cloud is switched on.
     pub fn cloud_choice(&self) -> Result<CloudChoice> {
         let has_key = self.store.meta(KEY)?.is_some();
         Ok(CloudChoice {

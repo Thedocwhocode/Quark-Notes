@@ -52,6 +52,7 @@ pub(crate) fn turn() -> MutexGuard<'static, ()> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// Saves the count of wrong tries next to the vault.
 fn write(dir: &Path, s: &State) {
     if let Ok(bytes) = serde_json::to_vec(s) {
         // Best effort: failing to write the count must not hide the
@@ -60,6 +61,9 @@ fn write(dir: &Path, s: &State) {
     }
 }
 
+/// Reads the count of wrong tries. A file that cannot be read (none yet,
+/// or any other read error) counts as no wrong tries; a damaged one counts
+/// the free tries as spent.
 fn read(dir: &Path) -> State {
     match std::fs::read(dir.join(GUARD_FILE)) {
         Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or(State {
@@ -76,6 +80,7 @@ pub(crate) fn check(dir: &Path) -> Result<()> {
     check_at(dir, crate::now_ms())
 }
 
+/// [`check`] at a given time, so tests can move the clock.
 fn check_at(dir: &Path, now_ms: i64) -> Result<()> {
     let mut s = read(dir);
     let wait = wait_after(s.failures);
@@ -105,6 +110,7 @@ pub(crate) fn failed(dir: &Path) {
     failed_at(dir, crate::now_ms());
 }
 
+/// [`failed`] at a given time, so tests can move the clock.
 fn failed_at(dir: &Path, now_ms: i64) {
     let mut s = read(dir);
     s.failures = s.failures.saturating_add(1);

@@ -62,6 +62,8 @@ pub fn share_code(id: &PublicIdentity) -> String {
     format!("{SHARE_CODE_PREFIX}{}", URL_SAFE_NO_PAD.encode(raw))
 }
 
+/// Reads a share code back into the public identity it carries,
+/// refusing anything that is not one.
 pub fn parse_share_code(code: &str) -> Result<PublicIdentity> {
     let bad = || CoreError::Invalid("that is not a Quark Notes share code".into());
     let body = code
@@ -155,6 +157,7 @@ pub(crate) struct AccountClose {
 }
 
 impl AccountClose {
+    /// The stored device certificate, refusing a damaged record.
     fn cert(&self) -> Result<[u8; 64]> {
         self.cert
             .as_slice()
@@ -162,6 +165,7 @@ impl AccountClose {
             .map_err(|_| CoreError::Invalid("damaged account close record".into()))
     }
 
+    /// The stored signature on the close request, refusing a damaged record.
     fn signature(&self) -> Result<[u8; 64]> {
         self.signature
             .as_slice()
@@ -267,6 +271,7 @@ fn grants_of(p: &PendingShare) -> Vec<ClientMsg> {
         .collect()
 }
 
+/// The message that asks the server to give a member access to a note.
 fn grant_msg(p: &PendingShare) -> ClientMsg {
     ClientMsg::Grant {
         doc: Fixed(p.doc),
@@ -277,6 +282,7 @@ fn grant_msg(p: &PendingShare) -> ClientMsg {
     }
 }
 
+/// The message that sends a member the sealed key of a note.
 fn envelope_msg(p: &PendingShare) -> ClientMsg {
     ClientMsg::SendEnvelope {
         to: Fixed(p.member),
@@ -317,6 +323,7 @@ struct PendingRevoke {
     rotate_after: Option<u32>,
 }
 
+/// The server account id of a public identity.
 pub(crate) fn account_of(id: &PublicIdentity) -> AccountId {
     account_id(&id.x25519, &id.ed25519)
 }
@@ -433,6 +440,7 @@ struct ShareContext {
     handover: Option<IdentityHandover>,
 }
 
+/// The name a role is stored and sent under.
 fn role_name(role: Role) -> &'static str {
     match role {
         Role::Editor => "editor",
@@ -440,6 +448,7 @@ fn role_name(role: Role) -> &'static str {
     }
 }
 
+/// The role a stored name stands for; anything but "reader" is editor.
 fn role_of(name: &str) -> Role {
     if name == "reader" {
         Role::Reader
@@ -527,6 +536,7 @@ pub struct SyncChanges {
 }
 
 impl SyncChanges {
+    /// Whether this round of sync changed nothing the app needs to show.
     pub fn is_empty(&self) -> bool {
         self.notes.is_empty()
             && !self.tree
@@ -648,6 +658,7 @@ impl SyncSession {
         }
     }
 
+    /// A session waiting for the server's login challenge.
     pub fn new() -> Self {
         Self {
             phase: Phase::AwaitChallenge,
@@ -671,6 +682,7 @@ impl SyncSession {
         }
     }
 
+    /// Whether the session is past the login and can sync.
     pub fn is_ready(&self) -> bool {
         self.phase == Phase::Ready
     }
@@ -727,6 +739,7 @@ const HEADER_SUPERSEDED: &str = "header_superseded";
 /// it in the connection's status to offer joining the new account.
 pub const ACCOUNT_CLOSED_TEXT: &str = "this account was closed after its keys were changed";
 
+/// The words the app shows for an error code from the server.
 fn error_text(code: ErrorCode, message: &str) -> String {
     let what = match code {
         ErrorCode::AccountClosed if message != OWN_ACCOUNT_CLOSED => {
@@ -745,6 +758,7 @@ fn error_text(code: ErrorCode, message: &str) -> String {
 }
 
 impl Workspace {
+    /// This vault's account id on the server.
     pub fn account(&self) -> AccountId {
         self.identity.account_id()
     }
@@ -769,14 +783,17 @@ impl Workspace {
         }
     }
 
+    /// The share code others type to share a note with this vault.
     pub fn my_share_code(&self) -> String {
         share_code(&self.identity.public())
     }
 
+    /// This identity's fingerprint, for checking a contact face to face.
     pub fn my_fingerprint(&self) -> String {
         self.identity.public().fingerprint()
     }
 
+    /// Where this vault syncs, or `None` when sync is off.
     pub fn sync_config(&self) -> Result<Option<SyncConfig>> {
         if self.store.meta("sync_enabled")?.is_none() {
             return Ok(None);
@@ -992,6 +1009,8 @@ impl Workspace {
         Ok(out)
     }
 
+    /// The record that closes the old account after a change of keys, if
+    /// one is still waiting (see [`ACCOUNT_CLOSE`]).
     fn account_close(&self) -> Result<Option<AccountClose>> {
         let Some(raw) = self.store.meta(ACCOUNT_CLOSE)? else {
             return Ok(None);
@@ -1097,11 +1116,13 @@ impl Workspace {
         self.put_pending_shares(&pending)
     }
 
+    /// Switches sync off on this device; the setup stays for switching it on again.
     pub fn disable_sync(&mut self) -> Result<()> {
         self.store.delete_meta("sync_enabled")?;
         Ok(())
     }
 
+    /// This device's signing key, which sync needs to log in.
     fn device_key(&self) -> Result<DeviceKey> {
         let raw = zeroize::Zeroizing::new(
             self.store
@@ -1111,10 +1132,13 @@ impl Workspace {
         Ok(DeviceKey::from_bytes(&raw)?)
     }
 
+    /// The server document that holds this account's manifest.
     fn manifest_doc(&self) -> DocId {
         doc_id(&self.account(), &MANIFEST_SALT)
     }
 
+    /// The server document of a note, and whether the note is ours (a note
+    /// shared with us lives under its owner's account).
     fn note_doc(&self, note_id: &str) -> Result<(DocId, bool)> {
         let salt = doc_salt(note_id);
         Ok(match self.store.note_owner(note_id)? {
@@ -1123,6 +1147,7 @@ impl Workspace {
         })
     }
 
+    /// The server document of an attached file, and its salt.
     pub(crate) fn asset_doc(&self, attachment_id: &str) -> (DocId, qn_sync_proto::Salt) {
         let salt = asset_salt(attachment_id);
         (doc_id(&self.account(), &salt), salt)
@@ -2148,6 +2173,8 @@ impl Workspace {
         Ok(())
     }
 
+    /// Takes in what the server sent for one document after this device's
+    /// cursor: note updates, manifest changes, file pieces and key epochs.
     fn receive(
         &mut self,
         s: &mut SyncSession,
@@ -2363,6 +2390,7 @@ impl Workspace {
             .unwrap_or(0))
     }
 
+    /// Records the newest key epoch read for a note; never goes back.
     fn raise_epoch_read(&self, note_id: &str, version: u32) -> Result<()> {
         Ok(self
             .store
@@ -2543,6 +2571,7 @@ impl Workspace {
         Ok(key)
     }
 
+    /// The newest key version this vault holds for a note, or 0 for none.
     fn newest_key_version(&self, note_id: &str) -> Result<u32> {
         Ok(self
             .store
@@ -2653,6 +2682,7 @@ impl Workspace {
         Ok(())
     }
 
+    /// One version of a note's key, opened with the Master Key.
     fn note_key_version(&self, note_id: &str, version: u32) -> Result<NoteKey> {
         let raw = self
             .store
@@ -2964,6 +2994,7 @@ impl Workspace {
         Ok(out)
     }
 
+    /// The shares not yet delivered (see [`PENDING_SHARES`]).
     fn pending_shares(&self) -> Result<Vec<PendingShare>> {
         match self.store.meta(PENDING_SHARES)? {
             Some(bytes) => Ok(serde_json::from_slice(&bytes)?),
@@ -2971,6 +3002,7 @@ impl Workspace {
         }
     }
 
+    /// Saves the shares not yet delivered, removing the entry when none are left.
     fn put_pending_shares(&self, pending: &[PendingShare]) -> Result<()> {
         if pending.is_empty() {
             self.store.delete_meta(PENDING_SHARES)
@@ -3276,6 +3308,7 @@ impl Workspace {
         self.remove_and_rotate(note_id, &member.0)
     }
 
+    /// The removals still owed to the server (see [`PENDING_REVOKES`]).
     fn pending_revokes(&self) -> Result<Vec<PendingRevoke>> {
         match self.store.meta(PENDING_REVOKES)? {
             Some(bytes) => Ok(serde_json::from_slice(&bytes)?),
@@ -3283,6 +3316,7 @@ impl Workspace {
         }
     }
 
+    /// Saves the removals still owed, removing the entry when none are left.
     fn put_pending_revokes(&self, pending: &[PendingRevoke]) -> Result<()> {
         if pending.is_empty() {
             self.store.delete_meta(PENDING_REVOKES)
@@ -3722,6 +3756,7 @@ impl Workspace {
         Ok(())
     }
 
+    /// The key changes still owed after role changes (see [`ROLE_REKEYS`]).
     fn role_rekeys(&self) -> Result<Vec<RoleRekey>> {
         Ok(match self.store.meta(ROLE_REKEYS)? {
             Some(bytes) => serde_json::from_slice(&bytes)?,
@@ -3895,6 +3930,7 @@ impl Workspace {
 
     // ---------------------------------------------------------------- devices
 
+    /// Asks the server for this account's devices; needs a ready session.
     pub fn list_devices(&self, s: &SyncSession) -> Result<Vec<ClientMsg>> {
         if !s.is_ready() {
             return Err(CoreError::Invalid(
@@ -3930,6 +3966,7 @@ impl Workspace {
 
     // --------------------------------------------------------------- contacts
 
+    /// The saved contacts, each with the fingerprint of its share code.
     pub fn contacts(&self) -> Result<Vec<Contact>> {
         Ok(self
             .store
@@ -3964,6 +4001,7 @@ impl Workspace {
         Ok(self.store.set_contact_name(&account.0, &name)?)
     }
 
+    /// The name given to the contact behind a share code, or empty.
     fn contact_name(&self, code: &str) -> Result<String> {
         let Ok(p) = parse_share_code(code) else {
             return Ok(String::new());
@@ -3985,6 +4023,7 @@ impl Workspace {
         Ok(self.store.set_contact_verified(&account.0, verified)?)
     }
 
+    /// The people on a note, with their role, name and fingerprint.
     pub fn members(&self, note_id: &str) -> Result<Vec<Member>> {
         let mut out = Vec::new();
         for (_, code, role) in self.store.members_with_roles(note_id)? {
@@ -4001,6 +4040,9 @@ impl Workspace {
         Ok(out)
     }
 
+    /// Opens a share someone sent: checks the sender the server names is the
+    /// one who signed it, opens the key, its note's kind and title, and the
+    /// signed context (an older invite without one grants editing).
     fn open_payload(
         &self,
         sender: &[u8; 16],
@@ -4239,6 +4281,8 @@ impl Workspace {
         Ok(note_id)
     }
 
+    /// Turns a share down, and remembers its invite so the same one sent
+    /// again is declined too.
     pub fn decline_share(&mut self, id: u64) -> Result<()> {
         if let Some(row) = self
             .store
@@ -4273,6 +4317,7 @@ impl Workspace {
     }
 }
 
+/// What the app shows of one device, marking the one in use.
 fn device_view(d: &DeviceInfo, me: &[u8; 32]) -> DeviceView {
     DeviceView {
         id: d.device.to_hex(),
@@ -4320,6 +4365,9 @@ pub fn check_server_url(url: &str) -> Result<String> {
     Ok(url.to_owned())
 }
 
+/// Whether a host is on this machine or a private network (loopback,
+/// private or link-local addresses, `localhost`, `.local`), the only
+/// places a plain `ws://` server is allowed.
 fn is_private_host(host: &str) -> bool {
     let host = host.to_ascii_lowercase();
     if host == "localhost" || host.ends_with(".localhost") || host.ends_with(".local") {

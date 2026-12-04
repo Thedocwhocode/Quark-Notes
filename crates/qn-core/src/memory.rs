@@ -75,6 +75,7 @@ pub struct ChatMessage {
 }
 
 impl ChatMessage {
+    /// A message the person wrote, stamped with the time now.
     pub fn user(text: &str) -> Self {
         Self {
             id: String::new(),
@@ -88,6 +89,7 @@ impl ChatMessage {
         }
     }
 
+    /// A message the assistant wrote, stamped with the time now.
     pub fn assistant(text: &str) -> Self {
         Self {
             role: Role::Assistant,
@@ -131,6 +133,7 @@ pub(crate) fn message_keys(count: usize, n: usize) -> Vec<String> {
         .collect()
 }
 
+/// Trims a fact to remember, refusing it empty or over the length limit.
 fn clean_fact(text: &str) -> Result<String> {
     let text = text.trim();
     if text.is_empty() {
@@ -145,6 +148,7 @@ fn clean_fact(text: &str) -> Result<String> {
 }
 
 impl Workspace {
+    /// The note's row, but only when it is of the given kind.
     fn require_kind(&self, id: &str, kind: NoteKind) -> Result<qn_store::NoteRow> {
         let row = self.store.note(id)?;
         if row.kind != kind {

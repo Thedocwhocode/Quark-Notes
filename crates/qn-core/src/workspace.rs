@@ -144,6 +144,7 @@ impl Workspace {
             .map_err(|e| CoreError::ScratchUnavailable(e.clone()))
     }
 
+    /// Whether `dir` already holds a vault (its header file).
     pub fn exists(dir: &Path) -> bool {
         dir.join(HEADER_FILE).is_file()
     }
@@ -246,6 +247,10 @@ impl Workspace {
         Ok(ws)
     }
 
+    /// Opens the vault once its Master Key is known: the encrypted database,
+    /// the rollback check against the newest header generation seen here, this
+    /// device's peer id, the identity, the manifest and the scratch disk (which
+    /// may fail without locking the notes away).
     pub(crate) fn open(dir: &Path, header: VaultHeader, mk: MasterKey) -> Result<Self> {
         let store = Store::open(&dir.join(DB_FILE), &mk.database_key())?;
         // Rollback guard: the database (encrypted, local) remembers the
@@ -440,20 +445,24 @@ impl Workspace {
         }
     }
 
+    /// The public half of this vault's identity.
     pub fn public_identity(&self) -> PublicIdentity {
         self.identity.public()
     }
 
+    /// The vault header as it is on disk.
     pub fn header(&self) -> &VaultHeader {
         &self.header
     }
 
     // ---------------------------------------------------------------- folders
 
+    /// Every folder, in the order the store keeps them.
     pub fn folders(&self) -> Result<Vec<Folder>> {
         Ok(self.store.folders()?)
     }
 
+    /// A new folder, at the end of the list, inside `parent_id` when given.
     pub fn create_folder(&mut self, name: &str, parent_id: Option<&str>) -> Result<Folder> {
         let name = clean_name(name)?;
         if let Some(p) = parent_id {
@@ -472,6 +481,7 @@ impl Workspace {
         Ok(f)
     }
 
+    /// Renames a folder, after the same checks as a new name.
     pub fn rename_folder(&mut self, id: &str, name: &str) -> Result<Folder> {
         let before = self.require_folder(id)?;
         let mut f = before.clone();
@@ -611,6 +621,7 @@ impl Workspace {
         self.rascunho = Err("the vault is being opened again".into());
     }
 
+    /// The folder with this id, or [`CoreError::NotFound`].
     pub(crate) fn require_folder(&self, id: &str) -> Result<Folder> {
         self.store
             .folders()?
@@ -621,6 +632,8 @@ impl Workspace {
 
     // ------------------------------------------------------------------ notes
 
+    /// A new empty note of `kind`, listed in the manifest too; if the manifest
+    /// cannot take it, the note is taken out again.
     pub fn create_note(&mut self, folder_id: Option<&str>, kind: NoteKind) -> Result<NoteSummary> {
         let row = self.make_note(folder_id, kind)?;
         // A note the manifest never heard of would stay on this device
@@ -704,6 +717,8 @@ impl Workspace {
         let _ = self.store.purge_note(id);
     }
 
+    /// The notes outside the trash: all of them with `None`, the ones in no
+    /// folder with `Some("")`, otherwise the ones in that folder.
     pub fn notes(&self, folder: Option<&str>) -> Result<Vec<NoteSummary>> {
         Ok(self
             .store
@@ -713,10 +728,13 @@ impl Workspace {
             .collect())
     }
 
+    /// The notes in the trash.
     pub fn trashed(&self) -> Result<Vec<NoteSummary>> {
         Ok(self.store.trashed()?.into_iter().map(Into::into).collect())
     }
 
+    /// A note's summary, its text and the version the editor sends back with
+    /// its edits.
     pub fn read_note(&mut self, id: &str) -> Result<NoteContent> {
         let row = self.store.note(id)?;
         let doc = self.doc(id)?;
@@ -758,10 +776,12 @@ impl Workspace {
         self.after_change(id, update)
     }
 
+    /// Every element of a note's element map, as `(id, json)`.
     pub fn canvas_elements(&mut self, id: &str) -> Result<Vec<(String, String)>> {
         Ok(self.doc(id)?.canvas_elements())
     }
 
+    /// Writes one element (which must be valid JSON) to a note we may change.
     pub fn canvas_put(&mut self, id: &str, element_id: &str, json: &str) -> Result<NoteSummary> {
         self.ensure_writable(id)?;
         serde_json::from_str::<serde_json::Value>(json)?;
@@ -784,12 +804,15 @@ impl Workspace {
         self.after_change(id, update)
     }
 
+    /// Removes one element from a note we may change.
     pub fn canvas_remove(&mut self, id: &str, element_id: &str) -> Result<NoteSummary> {
         self.ensure_writable(id)?;
         let update = self.doc(id)?.canvas_remove(element_id)?;
         self.after_change(id, update)
     }
 
+    /// Several element writes and removals as one stored change, after
+    /// checking every element is valid JSON.
     pub fn canvas_apply(
         &mut self,
         id: &str,
@@ -835,6 +858,7 @@ impl Workspace {
         Ok(true)
     }
 
+    /// Moves a note to another folder, or out of any with `None`.
     pub fn rename_note_folder(&mut self, id: &str, folder_id: Option<&str>) -> Result<NoteSummary> {
         if let Some(f) = folder_id {
             self.require_folder(f)?;
@@ -847,6 +871,7 @@ impl Workspace {
         Ok(row.into())
     }
 
+    /// Pins a note to the top of its list, or unpins it.
     pub fn set_pinned(&mut self, id: &str, pinned: bool) -> Result<NoteSummary> {
         let mut row = self.store.note(id)?;
         row.pinned = pinned;
@@ -855,6 +880,7 @@ impl Workspace {
         Ok(row.into())
     }
 
+    /// Moves a note to the trash.
     pub fn trash_note(&mut self, id: &str) -> Result<NoteSummary> {
         let mut row = self.store.note(id)?;
         row.trashed_at = Some(now_ms());
@@ -863,6 +889,7 @@ impl Workspace {
         Ok(row.into())
     }
 
+    /// Takes a note back out of the trash.
     pub fn restore_note(&mut self, id: &str) -> Result<NoteSummary> {
         let mut row = self.store.note(id)?;
         row.trashed_at = None;
@@ -911,6 +938,7 @@ impl Workspace {
         Ok(())
     }
 
+    /// Full-text search over the notes: up to 50 hits, each with a snippet.
     pub fn search(&self, query: &str) -> Result<Vec<SearchHit>> {
         let mut out = Vec::new();
         for (id, snippet) in self.store.search(query, 50)? {
@@ -935,6 +963,8 @@ impl Workspace {
         })
     }
 
+    /// Refuses a change to a note shared with us as a reader, or one whose
+    /// owner stopped sharing it.
     pub(crate) fn ensure_writable(&self, id: &str) -> Result<()> {
         match self.store.shared_access(id)? {
             Some((_, true)) => Err(CoreError::ReadOnly(
@@ -977,12 +1007,15 @@ impl Workspace {
         self.doc(id)?.snapshot()
     }
 
+    /// The encrypted database, for code that reads it directly.
     pub fn store(&self) -> &Store {
         &self.store
     }
 
     // --------------------------------------------------------------- internal
 
+    /// A note's document, loaded from its snapshot and updates the first
+    /// time and kept in memory after.
     pub(crate) fn doc(&mut self, id: &str) -> Result<&NoteDoc> {
         if !self.docs.contains_key(id) {
             self.store.note(id)?;
@@ -1019,6 +1052,8 @@ impl Workspace {
         Ok(f(&doc))
     }
 
+    /// Stores a change to a note, refreshes its title and excerpt, and folds
+    /// old updates when there are many (a failed fold is tried again later).
     pub(crate) fn after_change(
         &mut self,
         id: &str,
@@ -1058,6 +1093,7 @@ impl Workspace {
         let _ = self.maybe_compact(id, seq);
     }
 
+    /// Makes the note's title, excerpt and search text again from its text.
     fn refresh_summary(&mut self, id: &str) -> Result<NoteSummary> {
         self.summarize(id, true)
     }
@@ -1151,6 +1187,8 @@ impl Workspace {
         Ok(row.into())
     }
 
+    /// Folds a note's stored updates into one snapshot once there are many;
+    /// with sync off they count as sent first, since they have nowhere to go.
     fn maybe_compact(&mut self, id: &str, last_seq: i64) -> Result<()> {
         let updates = self.store.updates(id)?;
         if updates.len() < COMPACT_AFTER {
@@ -1229,6 +1267,8 @@ impl Workspace {
         Ok(())
     }
 
+    /// Folds the manifest's stored updates into one snapshot once there are
+    /// many; with sync off they count as sent first.
     fn maybe_compact_manifest(&mut self) -> Result<()> {
         let updates = self.store.manifest_updates()?;
         if updates.len() < COMPACT_AFTER {
@@ -1243,6 +1283,8 @@ impl Workspace {
         Ok(())
     }
 
+    /// The manifest entry for a note, with its newest key the server has
+    /// confirmed.
     pub(crate) fn manifest_note(&self, id: &str) -> Result<ManifestNote> {
         let row = self.store.note(id)?;
         let mut keys = self.store.note_keys(id)?;
@@ -1277,6 +1319,7 @@ impl Workspace {
         })
     }
 
+    /// Writes a note's current entry into the manifest.
     pub(crate) fn mirror_note(&mut self, id: &str) -> Result<()> {
         let n = self.manifest_note(id)?;
         self.write_manifest(|_, m| m.put_note(&n))
@@ -1496,6 +1539,8 @@ impl Workspace {
         }
     }
 
+    /// Applies the chat and memory kinds the manifest gives to notes kept
+    /// here under another kind, then makes their titles and search text again.
     pub(crate) fn retype_from_manifest(&mut self) -> Result<()> {
         let mut retyped: Vec<String> = Vec::new();
         let notes = self.manifest.notes();
@@ -1587,6 +1632,7 @@ pub(crate) fn stored_manifest(store: &Store, peer: u64) -> Result<Manifest> {
     Manifest::load(peer, snapshot.as_deref(), &updates)
 }
 
+/// A folder as the manifest stores it.
 fn manifest_folder(f: &Folder) -> ManifestFolder {
     ManifestFolder {
         id: f.id.clone(),
@@ -1598,6 +1644,7 @@ fn manifest_folder(f: &Folder) -> ManifestFolder {
     }
 }
 
+/// Trims a folder name, refusing one that is empty or over 120 characters.
 fn clean_name(name: &str) -> Result<String> {
     let n = name.trim();
     if n.is_empty() || n.chars().count() > 120 {
@@ -1660,6 +1707,8 @@ fn board_texts(elements: &[(String, String)]) -> Vec<String> {
     found.into_iter().map(|(_, _, _, t)| t).collect()
 }
 
+/// The text on one line with single spaces, cut to `max` characters with
+/// an ellipsis when longer.
 pub(crate) fn one_line(s: &str, max: usize) -> String {
     let joined = s.split_whitespace().collect::<Vec<_>>().join(" ");
     if joined.chars().count() <= max {
@@ -1680,6 +1729,9 @@ pub(crate) fn full_title(body: &str) -> String {
         .unwrap_or_default()
 }
 
+/// A note's title (its first line, up to 120 characters) and an excerpt
+/// of the plain text after it, skipping code blocks, block calls and
+/// table rules.
 fn title_and_excerpt(body: &str) -> (String, String) {
     let mut lines = body.lines().map(str::trim).filter(|l| !l.is_empty());
     lines.next();
@@ -1727,6 +1779,7 @@ fn is_block_call(line: &str) -> bool {
     chars.next() == Some('.') && chars.next().is_some_and(char::is_alphabetic)
 }
 
+/// Whether a line is the `|---|---|` rule under a table's header.
 fn is_table_rule(line: &str) -> bool {
     line.starts_with('|') && line.chars().all(|c| "|-: ".contains(c))
 }
@@ -1773,6 +1826,7 @@ fn plain_line(line: &str) -> String {
         .join(" ")
 }
 
+/// Reads the vault header from `dir`, or [`CoreError::NoVault`] if there is none.
 pub(crate) fn read_header(dir: &Path) -> Result<VaultHeader> {
     let path = dir.join(HEADER_FILE);
     if !path.is_file() {

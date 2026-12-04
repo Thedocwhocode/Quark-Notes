@@ -121,6 +121,8 @@ impl Workspace {
         Ok(self.store.semantic_progress(model)?)
     }
 
+    /// Loads every stored vector of `model` (notes and PDFs) into memory,
+    /// unless they are already loaded for that model.
     pub(crate) fn load_vectors(&mut self, model: &str) -> Result<()> {
         if self.vectors.as_ref().is_some_and(|c| c.model == model) {
             return Ok(());

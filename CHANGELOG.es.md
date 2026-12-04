@@ -11,6 +11,10 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.9.33: el núcleo de las notas ya tiene comentarios
+
+- **El núcleo de las notas ya tiene comentarios.** Nada cambia en la app para quien la usa. Es la segunda parte de la limpieza: las 161 funciones sin explicación del núcleo (lo que abre la bóveda, guarda y lista las notas, mantiene la lista que va a tus otros dispositivos, sincroniza, comparte y arma las portadas) ahora dicen, justo encima, qué hacen. Las funciones antiguas sin comentario bajaron de 935 a 774, y la línea de base fijó el nuevo número.
+
 ### v0.9.32: las funciones antiguas del cifrado y del disco cifrado ya tienen comentarios
 
 - **Las funciones antiguas del cifrado y del disco cifrado ya tienen comentarios.** Nada cambia en la app para quien la usa. Es la primera parte de la limpieza prometida en la v0.9.31: las 105 funciones sin explicación de las dos partes más sensibles del código (la que cifra notas, claves y la bóveda, y la que guarda copias temporales cifradas en el disco) ahora dicen, justo encima, qué hacen y por qué. Quien las cambie después, persona o agente, las entiende antes. Las funciones antiguas sin comentario bajaron de 1.040 a 935, y la línea de base fijó el nuevo número. Las otras 935 llegan en las próximas partes.

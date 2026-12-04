@@ -455,6 +455,7 @@ impl Workspace {
         Ok(())
     }
 
+    /// The notes waiting in the carry, or none.
     fn carried_notes(&self) -> Result<Vec<CarriedNote>> {
         Ok(match self.store.meta(CARRY_NOTES)? {
             Some(raw) => serde_json::from_slice(&raw)?,
@@ -462,6 +463,7 @@ impl Workspace {
         })
     }
 
+    /// The files waiting in the carry, or none.
     fn carried_files(&self) -> Result<Vec<CarriedFile>> {
         Ok(match self.store.meta(CARRY_FILES)? {
             Some(raw) => serde_json::from_slice(&raw)?,
