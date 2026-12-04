@@ -58,6 +58,7 @@ import keyboardArrowDown from "@material-symbols/svg-400/outlined/keyboard_arrow
 import link from "@material-symbols/svg-400/outlined/link.svg?raw";
 import lock from "@material-symbols/svg-400/outlined/lock.svg?raw";
 import lockOpen from "@material-symbols/svg-400/outlined/lock_open.svg?raw";
+import lockReset from "@material-symbols/svg-400/outlined/lock_reset.svg?raw";
 import manageSearch from "@material-symbols/svg-400/outlined/manage_search.svg?raw";
 import mic from "@material-symbols/svg-400/outlined/mic.svg?raw";
 import moreHoriz from "@material-symbols/svg-400/outlined/more_horiz.svg?raw";
@@ -140,6 +141,7 @@ export const icons = {
   "link": link,
   "lock": lock,
   "lock_open": lockOpen,
+  "lock_reset": lockReset,
   "manage_search": manageSearch,
   "mic": mic,
   "more_horiz": moreHoriz,

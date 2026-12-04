@@ -17,6 +17,7 @@ import type {
   CoverRendered,
   DeviceView,
   Folder,
+  IncomingHandover,
   IncomingShare,
   NoteKind,
   NoteSummary,
@@ -39,6 +40,8 @@ import { ShareDialog } from "../components/ShareDialog";
 import { InboxDialog } from "../components/InboxDialog";
 import { TrustDialog } from "../components/TrustDialog";
 import { ChangePasswordDialog } from "../components/ChangePasswordDialog";
+import { RotateKeysDialog } from "../components/RotateKeysDialog";
+import { RelinkDialog, carryNotice } from "../components/RelinkDialog";
 import { SemanticDialog } from "../components/SemanticDialog";
 import { VoiceDialog } from "../components/VoiceDialog";
 import { AskDialog } from "../components/AskDialog";
@@ -110,10 +113,16 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
   const [sync, setSync] = useState<SyncInfo | null>(null);
   const [syncOpen, setSyncOpen] = useState(false);
   const [shares, setShares] = useState<IncomingShare[]>([]);
+  const [handovers, setHandovers] = useState<IncomingHandover[]>([]);
   const [inboxOpen, setInboxOpen] = useState(false);
   const [sharing, setSharing] = useState<NoteSummary | null>(null);
   const [trustOpen, setTrustOpen] = useState(false);
   const [passwordOpen, setPasswordOpen] = useState(false);
+  const [rotateOpen, setRotateOpen] = useState(false);
+  const [relinkOpen, setRelinkOpen] = useState(false);
+  // Opened by itself once, the first time the server says this device's
+  // account was closed; afterwards from the sync screen.
+  const relinkOffered = useRef(false);
   const [semanticOpen, setSemanticOpen] = useState(false);
   const [voiceOpen, setVoiceOpen] = useState(false);
   const [askOpen, setAskOpen] = useState(false);
@@ -130,6 +139,12 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
 
   const fail = useCallback((e: unknown) => setError(errorText(e)), []);
 
+  useEffect(() => {
+    if (sync?.account_closed && !relinkOffered.current) {
+      relinkOffered.current = true;
+      setRelinkOpen(true);
+    }
+  }, [sync?.account_closed]);
   useEffect(() => {
     api.functions().then((f) => setCatalog(buildCatalog(f)), fail);
     api.folders().then(setFolders, fail);
@@ -283,6 +298,10 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
       (s) => alive && setShares(s),
       () => undefined,
     );
+    api.handoversIncoming().then(
+      (h) => alive && setHandovers(h),
+      () => undefined,
+    );
     void api
       .onSync((e) => {
         if (e.kind === "status") {
@@ -296,7 +315,10 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
           setReadOnly({});
         }
         if (e.tree || e.notes.length > 0) void loadNotesRef.current();
-        if (e.shares) api.sharesIncoming().then(setShares, () => undefined);
+        if (e.shares) {
+          api.sharesIncoming().then(setShares, () => undefined);
+          api.handoversIncoming().then(setHandovers, () => undefined);
+        }
         if (e.notes.length > 0)
           setRemote((r) => {
             const n = { ...r };
@@ -507,11 +529,14 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         onAddPdf={setAddingPdf}
         onLock={lock}
         onChangePassword={() => setPasswordOpen(true)}
+        // Another device already changed the keys: this one joins them
+        // instead of making a third set (which would split the vault).
+        onRotateKeys={() => (sync?.account_closed ? setRelinkOpen(true) : setRotateOpen(true))}
         onSemantic={() => setSemanticOpen(true)}
         onAsk={() => setAskOpen(true)}
         onVoice={() => setVoiceOpen(true)}
         sync={sync}
-        inboxCount={shares.length}
+        inboxCount={shares.length + handovers.length}
         onSync={() => setSyncOpen(true)}
         onInbox={() => setInboxOpen(true)}
       />
@@ -713,6 +738,10 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
           setSyncOpen(false);
           setTrustOpen(true);
         }}
+        onRelink={() => {
+          setSyncOpen(false);
+          setRelinkOpen(true);
+        }}
       />
       <TrustDialog
         open={trustOpen}
@@ -728,12 +757,15 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
       <InboxDialog
         open={inboxOpen}
         shares={shares}
+        handovers={handovers}
+        online={sync?.state === "online"}
         onClose={() => setInboxOpen(false)}
         onAnswered={(accepted) => {
-          api.sharesIncoming().then((left) => {
+          Promise.all([api.sharesIncoming(), api.handoversIncoming()]).then(([left, moved]) => {
             setShares(left);
+            setHandovers(moved);
             // Nothing else waiting: back to the note just accepted.
-            if (left.length === 0) setInboxOpen(false);
+            if (left.length === 0 && moved.length === 0) setInboxOpen(false);
           }, fail);
           if (accepted) {
             go({ kind: "all" });
@@ -774,6 +806,25 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         onChanged={() => {
           setPasswordOpen(false);
           setNotice(t("workspace:password_changed"));
+        }}
+      />
+      <RotateKeysDialog
+        open={rotateOpen}
+        onClose={() => setRotateOpen(false)}
+        onDone={() => {
+          setRotateOpen(false);
+          setNotice(t("keys:changed"));
+          api.syncInfo().then(setSync, () => undefined);
+        }}
+      />
+      <RelinkDialog
+        open={relinkOpen}
+        onClose={() => setRelinkOpen(false)}
+        onDone={(left) => {
+          setRelinkOpen(false);
+          setNotice(carryNotice(left, t));
+          api.syncInfo().then(setSync, () => undefined);
+          void loadNotes();
         }}
       />
       <Snackbar

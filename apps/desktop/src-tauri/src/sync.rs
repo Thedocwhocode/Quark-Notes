@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use qn_core::proto::Role;
-use qn_core::{Contact, SyncChanges, Workspace, check_server_url};
+use qn_core::{ACCOUNT_CLOSED_TEXT, Contact, SyncChanges, Workspace, check_server_url};
 use qn_sync_client::{ClientError, Event, Host, Status, SyncClient, SyncHandle, fetch_header};
 use serde::Serialize;
 
@@ -24,6 +24,9 @@ pub struct SyncInfo {
     /// "qn1:…": what someone needs to share a note with this vault.
     pub share_code: String,
     pub fingerprint: String,
+    /// Another device changed the vault's keys and the server closed this
+    /// device's account: it joins the new one with the new phrase.
+    pub account_closed: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -76,6 +79,7 @@ struct BaseInfo {
     server: Option<String>,
     share_code: String,
     fingerprint: String,
+    account_closed: bool,
 }
 
 /// The client and the last status it reported.
@@ -103,6 +107,10 @@ impl Default for SyncState {
 
 fn build_info(base: &BaseInfo, status: &Status) -> SyncInfo {
     let enabled = base.server.is_some();
+    // The vault records the closed account once the server says so; the
+    // status says it first, before the window asks the vault again.
+    let account_closed = base.account_closed
+        || matches!(status, Status::Offline { error, .. } if error.contains(ACCOUNT_CLOSED_TEXT));
     let (state, error, retry) = match (status, enabled) {
         (_, false) => ("off", None, None),
         (Status::Connecting, _) => ("connecting", None, None),
@@ -123,6 +131,7 @@ fn build_info(base: &BaseInfo, status: &Status) -> SyncInfo {
         retry_in_secs: retry,
         share_code: base.share_code.clone(),
         fingerprint: base.fingerprint.clone(),
+        account_closed: enabled && account_closed,
     }
 }
 
@@ -212,6 +221,10 @@ impl Backend {
         self.sync_state().client.as_ref().map(SyncClient::handle)
     }
 
+    pub(crate) fn sync_handle(&self) -> Option<SyncHandle> {
+        self.handle()
+    }
+
     /// Tells the client something changed locally.
     pub(crate) fn poke(&self) {
         if let Some(h) = self.handle() {
@@ -225,6 +238,7 @@ impl Backend {
                 server: ws.sync_config()?.map(|c| c.server),
                 share_code: ws.my_share_code(),
                 fingerprint: ws.my_fingerprint(),
+                account_closed: ws.account_closed_here()?,
             })
         })?;
         let mut st = self.sync_state();

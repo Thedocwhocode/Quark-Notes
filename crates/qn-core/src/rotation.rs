@@ -172,6 +172,16 @@ impl Workspace {
     /// attached files still only on the server (closing the old account
     /// deletes them there, and the new account could not supply them).
     fn refuse_for_now(&self) -> Result<()> {
+        // Another device already changed the keys and closed this account:
+        // a change here would make a third identity and split the vault
+        // between two accounts. This device joins the new keys first
+        // (`Workspace::relink`).
+        if self.account_closed_here()? {
+            return Err(CoreError::Invalid(
+                "another device already changed the vault's keys: join them with the new 24 words first"
+                    .into(),
+            ));
+        }
         if self.store.meta(ACCOUNT_CLOSE)?.is_some() {
             return Err(CoreError::Invalid(
                 "the previous change of keys has not reached the sync server yet; connect to it first"
@@ -583,7 +593,7 @@ pub(crate) fn settle_from_next(
 /// What the handle says when it can no longer open its own database (a
 /// disk that failed half way through the change): it must not be used
 /// again. The vault itself opens at the next unlock.
-fn lock_and_open_again() -> CoreError {
+pub(crate) fn lock_and_open_again() -> CoreError {
     CoreError::Invalid(
         "the vault's database could not be opened again after its keys changed; lock the vault and open it again"
             .into(),
@@ -592,7 +602,7 @@ fn lock_and_open_again() -> CoreError {
 
 /// Puts the new header in place and removes what the change left beside
 /// the vault.
-fn finish(dir: &Path, next: &VaultHeader) -> Result<Written> {
+pub(crate) fn finish(dir: &Path, next: &VaultHeader) -> Result<Written> {
     let written = write_header(dir, next)?;
     remove_if_there(&dir.join(HEADER_NEXT))?;
     remove_if_there(&dir.join(DB_NEXT))?;
@@ -614,7 +624,7 @@ pub(crate) fn header_and_next(dir: &Path) -> Result<(VaultHeader, Option<VaultHe
     Ok((header, next))
 }
 
-fn write_file(dir: &Path, name: &str, bytes: &[u8]) -> Result<()> {
+pub(crate) fn write_file(dir: &Path, name: &str, bytes: &[u8]) -> Result<()> {
     use std::io::Write;
     let tmp = dir.join(format!("{name}.tmp"));
     let mut f = std::fs::File::create(&tmp)?;
@@ -626,7 +636,7 @@ fn write_file(dir: &Path, name: &str, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
-fn remove_if_there(path: &Path) -> Result<()> {
+pub(crate) fn remove_if_there(path: &Path) -> Result<()> {
     match std::fs::remove_file(path) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -1062,6 +1072,20 @@ mod tests {
         let phrase = ws.begin_master_rotation(PW).unwrap();
         ws.store.set_meta(ACCOUNT_CLOSE, b"{}").unwrap();
         assert!(ws.confirm_master_rotation(phrase.expose()).is_err());
+    }
+
+    /// A device whose account another device's change of keys closed
+    /// joins those keys; changing them again here would split the vault.
+    #[test]
+    fn a_device_whose_account_was_closed_does_not_change_the_keys_again() {
+        let d = tempfile::tempdir().unwrap();
+        let (mut ws, _) = vault(d.path());
+        let phrase = ws.begin_master_rotation(PW).unwrap();
+        ws.store.set_meta("account_closed_here", b"1").unwrap();
+        let e = ws.confirm_master_rotation(phrase.expose()).unwrap_err();
+        assert!(e.to_string().contains("join them"), "{e}");
+        let e = ws.begin_master_rotation(PW).unwrap_err();
+        assert!(e.to_string().contains("join them"), "{e}");
     }
 
     /// What the change of keys cannot carry over yet holds it, at both

@@ -4,6 +4,7 @@
 pub mod ask;
 pub mod backend;
 pub mod cover;
+pub mod keys;
 pub mod locale;
 #[cfg(feature = "microfone")]
 mod mic;
@@ -732,6 +733,45 @@ async fn share_decline(b: B<'_>, id: u64) -> CmdResult<()> {
     blocking(&b, move |b| b.decline_share(id)).await
 }
 #[tauri::command]
+async fn master_rotation_begin(b: B<'_>, password: Secret) -> CmdResult<Vec<String>> {
+    blocking(&b, move |b| b.begin_master_rotation(password.expose())).await
+}
+#[tauri::command]
+async fn master_rotation_pending(b: B<'_>) -> CmdResult<bool> {
+    blocking(&b, |b| b.master_rotation_pending()).await
+}
+#[tauri::command]
+async fn master_rotation_cancel(b: B<'_>) -> CmdResult<()> {
+    blocking(&b, |b| b.cancel_master_rotation()).await
+}
+#[tauri::command]
+async fn master_rotation_confirm(b: B<'_>, phrase: Secret) -> CmdResult<()> {
+    blocking(&b, move |b| b.confirm_master_rotation(phrase.expose())).await
+}
+#[tauri::command]
+async fn carry_left(b: B<'_>) -> CmdResult<keys::CarryDto> {
+    blocking(&b, |b| b.carry_left()).await
+}
+#[tauri::command]
+async fn vault_relink(b: B<'_>, phrase: Secret, password: Secret) -> CmdResult<()> {
+    let backend = Arc::clone(b.inner());
+    backend
+        .relink_device(phrase.expose(), password.expose())
+        .await
+}
+#[tauri::command]
+async fn handovers_incoming(b: B<'_>) -> CmdResult<Vec<keys::IncomingHandoverDto>> {
+    blocking(&b, |b| b.incoming_handovers()).await
+}
+#[tauri::command]
+async fn handover_accept(b: B<'_>, id: u64) -> CmdResult<()> {
+    b.accept_handover(id).await
+}
+#[tauri::command]
+async fn handover_decline(b: B<'_>, id: u64) -> CmdResult<()> {
+    blocking(&b, move |b| b.decline_handover(id)).await
+}
+#[tauri::command]
 async fn vault_link(b: B<'_>, server: String, phrase: Secret, password: Secret) -> CmdResult<()> {
     let backend = Arc::clone(b.inner());
     backend
@@ -812,6 +852,15 @@ pub fn run() {
             vault_recover,
             vault_lock,
             change_password,
+            master_rotation_begin,
+            master_rotation_pending,
+            master_rotation_cancel,
+            master_rotation_confirm,
+            carry_left,
+            vault_relink,
+            handovers_incoming,
+            handover_accept,
+            handover_decline,
             password_check,
             locale_get,
             locale_epoch,

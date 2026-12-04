@@ -168,10 +168,19 @@ impl Dev {
     /// A second device of an existing account, linked with the phrase.
     async fn link(addr: SocketAddr, phrase: &str) -> Self {
         let lookup = Workspace::link_lookup(phrase).unwrap();
-        let blob = fetch_header(&url(addr), lookup)
-            .await
-            .unwrap()
-            .expect("the first device uploads its header on login");
+        // The first device uploads its header once its manifest is all on
+        // the server, a moment after it logs in.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let blob = loop {
+            if let Some(blob) = fetch_header(&url(addr), lookup).await.unwrap() {
+                break blob;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the first device uploads its header"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        };
         let header = Workspace::open_linked_header(phrase, &blob).unwrap();
         let dir = tempfile::tempdir().unwrap();
         let ws = Workspace::link(
@@ -2419,4 +2428,213 @@ async fn a_member_who_changes_keys_is_shared_again_by_the_owner() {
 
 fn ana_code_of(d: &Dev) -> String {
     d.with(|w| w.my_share_code())
+}
+
+/// A device that was offline when another changed the vault's keys finds
+/// its account closed, joins the new account with the new phrase and
+/// brings what only it had: an edit, a note created there, a PDF attached
+/// there. A note the other device deleted after this one had seen it stays
+/// deleted.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_old_device_joins_the_new_keys_and_brings_what_only_it_had() {
+    let (addr, _repo) = serve_keeping().await;
+    let (mut a, old_phrase) = Dev::create();
+    let (kept, gone) = a.with(|w| {
+        let k = w.create_note(None, NoteKind::Doc).unwrap();
+        w.set_note_text(&k.id, "# Fica").unwrap();
+        let g = w.create_note(None, NoteKind::Doc).unwrap();
+        w.set_note_text(&g.id, "# Some").unwrap();
+        (k.id, g.id)
+    });
+    a.start(addr).await;
+    let mut b = Dev::link(addr, &old_phrase).await;
+    b.start(addr).await;
+    b.until("both notes on the other device", |d| {
+        d.body(&kept).as_deref() == Some("# Fica") && d.body(&gone).as_deref() == Some("# Some")
+    })
+    .await;
+    b.stop().await;
+    a.stop().await;
+
+    // Offline, B edits, creates and attaches; A deletes a note B had seen.
+    let pdf = hand_pdf(40);
+    let fresh = b.with(|w| {
+        w.set_note_text(&kept, "# Fica\nescrito em B").unwrap();
+        let n = w.create_note(None, NoteKind::Doc).unwrap();
+        w.set_note_text(&n.id, "# Nova em B").unwrap();
+        match w.attach_pdf(&kept, "de-b.pdf", &pdf).unwrap() {
+            qn_core::PdfAdded::Kept { .. } => {}
+            other => panic!("expected Kept, got {other:?}"),
+        }
+        n.id
+    });
+    let new_phrase = a.with(|w| {
+        w.trash_note(&gone).unwrap();
+        w.purge_note(&gone).unwrap();
+        let p = w.begin_master_rotation(PW).unwrap();
+        w.confirm_master_rotation(p.expose()).unwrap();
+        p.expose().to_owned()
+    });
+    a.start(addr).await;
+
+    // B comes back to a closed account and says so.
+    b.with(|w| w.enable_sync(&url(addr))).unwrap();
+    b.client = Some(SyncClient::start(b.host.clone(), url(addr)));
+    b.until("B learns its account was closed", |d| {
+        d.with(|w| w.account_closed_here().unwrap())
+    })
+    .await;
+    b.stop().await;
+
+    // The wrong phrase and a wrong password change nothing.
+    let lookup = Workspace::link_lookup(&new_phrase).unwrap();
+    let deadline = tokio::time::Instant::now() + WAIT;
+    let blob = loop {
+        if let Some(blob) = fetch_header(&url(addr), lookup).await.unwrap() {
+            break blob;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "no header for the new phrase"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    let header = Workspace::open_linked_header(&new_phrase, &blob).unwrap();
+    let old_account = b.with(|w| w.account());
+    assert!(
+        b.with(|w| w.relink(header.clone(), &new_phrase, "senha errada", FAST))
+            .is_err()
+    );
+    assert_eq!(b.with(|w| w.account()), old_account);
+    assert_eq!(b.body(&kept).as_deref(), Some("# Fica\nescrito em B"));
+
+    b.with(|w| w.relink(header, &new_phrase, "cavalo correto bateria grampo", FAST))
+        .unwrap();
+    assert_eq!(b.with(|w| w.account()), a.with(|w| w.account()));
+    assert!(!b.with(|w| w.account_closed_here().unwrap()));
+    // Until the new account's notes come in, what B had is still readable.
+    assert!(b.with(|w| w.carry_left().unwrap()).notes >= 2);
+    b.start(addr).await;
+
+    a.until("B's edit, note and PDF reach A", |d| {
+        d.body(&kept).as_deref() == Some("# Fica\nescrito em B")
+            && d.body(&fresh).as_deref() == Some("# Nova em B")
+            && d.with(|w| {
+                w.attachments(&kept).unwrap().iter().any(|f| {
+                    w.attachment_file(&f.id)
+                        .map(|(_, bytes)| bytes == pdf)
+                        .unwrap_or(false)
+                })
+            })
+    })
+    .await;
+    b.until("nothing left to bring", |d| {
+        let left = d.with(|w| w.carry_left().unwrap());
+        left.notes == 0 && left.files == 0
+    })
+    .await;
+    assert!(
+        a.body(&gone).is_none() && b.body(&gone).is_none(),
+        "the note deleted on purpose stays deleted"
+    );
+    assert_eq!(
+        b.with(|w| w.attachments(&kept).unwrap().len()),
+        1,
+        "the PDF is not doubled"
+    );
+
+    // Both keep in step on the new account.
+    a.with(|w| w.set_note_text(&fresh, "# Nova em B\ne lida em A").unwrap());
+    a.poke();
+    b.until("A's edit", |d| {
+        d.body(&fresh).as_deref() == Some("# Nova em B\ne lida em A")
+    })
+    .await;
+
+    a.stop().await;
+    b.stop().await;
+}
+
+/// The same PDF attached on both devices while apart is kept once after
+/// the old device joins the new keys; a note the other device moved to the
+/// trash keeps the old device's edit, and stays in the trash.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn joining_the_new_keys_does_not_double_a_pdf_kept_on_both_sides() {
+    let (addr, _repo) = serve_keeping().await;
+    let (mut a, old_phrase) = Dev::create();
+    let (paper, binned) = a.with(|w| {
+        let p = w.create_note(None, NoteKind::Doc).unwrap();
+        w.set_note_text(&p.id, "# Artigo").unwrap();
+        let t = w.create_note(None, NoteKind::Doc).unwrap();
+        w.set_note_text(&t.id, "# Lixeira").unwrap();
+        (p.id, t.id)
+    });
+    a.start(addr).await;
+    let mut b = Dev::link(addr, &old_phrase).await;
+    b.start(addr).await;
+    b.until("both notes on B", |d| {
+        d.body(&paper).is_some() && d.body(&binned).is_some()
+    })
+    .await;
+    b.stop().await;
+    a.stop().await;
+
+    let pdf = hand_pdf(77);
+    let attach = |w: &mut Workspace| match w.attach_pdf(&paper, "silva2021.pdf", &pdf).unwrap() {
+        qn_core::PdfAdded::Kept { .. } => {}
+        other => panic!("expected Kept, got {other:?}"),
+    };
+    b.with(|w| {
+        attach(w);
+        w.set_note_text(&binned, "# Lixeira\nmexida em B").unwrap();
+    });
+    let new_phrase = a.with(|w| {
+        attach(w);
+        w.trash_note(&binned).unwrap();
+        let p = w.begin_master_rotation(PW).unwrap();
+        w.confirm_master_rotation(p.expose()).unwrap();
+        p.expose().to_owned()
+    });
+    a.start(addr).await;
+
+    b.with(|w| w.enable_sync(&url(addr))).unwrap();
+    b.client = Some(SyncClient::start(b.host.clone(), url(addr)));
+    b.until("B learns its account was closed", |d| {
+        d.with(|w| w.account_closed_here().unwrap())
+    })
+    .await;
+    b.stop().await;
+    let lookup = Workspace::link_lookup(&new_phrase).unwrap();
+    let deadline = tokio::time::Instant::now() + WAIT;
+    let blob = loop {
+        if let Some(blob) = fetch_header(&url(addr), lookup).await.unwrap() {
+            break blob;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "no header");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    let header = Workspace::open_linked_header(&new_phrase, &blob).unwrap();
+    b.with(|w| w.relink(header, &new_phrase, "cavalo correto bateria grampo", FAST))
+        .unwrap();
+    b.start(addr).await;
+
+    a.until("B's edit in the trashed note", |d| {
+        d.body(&binned).as_deref() == Some("# Lixeira\nmexida em B")
+    })
+    .await;
+    b.until("nothing left to bring", |d| {
+        let left = d.with(|w| w.carry_left().unwrap());
+        left.notes == 0 && left.files == 0
+    })
+    .await;
+    let trashed = |d: &Dev| d.with(|w| w.notes(None).unwrap().iter().all(|n| n.id != binned));
+    assert!(trashed(&a) && trashed(&b), "the note stays in the trash");
+    for d in [&a, &b] {
+        let files = d.with(|w| w.attachments(&paper).unwrap());
+        assert_eq!(files.len(), 1, "the PDF is kept once: {files:?}");
+        assert!(d.with(|w| w.attachment_file(&files[0].id).unwrap().1 == pdf));
+    }
+
+    a.stop().await;
+    b.stop().await;
 }

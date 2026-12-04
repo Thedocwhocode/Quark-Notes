@@ -12,5 +12,12 @@
   "known": "Já conhecida",
   "new_person": "Pessoa nova: confira a impressão digital",
   "decline": "Recusar",
-  "accept": "Aceitar"
+  "accept": "Aceitar",
+  "moved_title": "Trocaram de chaves",
+  "moved": "{{name}} diz que trocou de chaves",
+  "moved_fingerprint": "Impressão digital nova: {{fingerprint}}. Confira com a pessoa antes de aceitar.",
+  "moved_notes_one": "Está em {{count}} nota sua: {{notes}}",
+  "moved_notes_other": "Está em {{count}} notas suas: {{notes}}",
+  "moved_disputed": "Outra mensagem diz que esta pessoa foi para outra identidade. Recuse a que não for dela antes de aceitar.",
+  "moved_offline": "Para aceitar, conecte-se ao servidor de sincronização."
 }

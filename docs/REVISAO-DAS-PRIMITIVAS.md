@@ -307,4 +307,11 @@ em uso estão decifradas na memória.
   duas assinaturas conferirem e se a identidade antiga estiver numa nota dele. Aceitar
   tira a identidade antiga com troca de chave, como qualquer remoção, antes de
   compartilhar de novo com a nova, então a chave antiga roubada não abre o que vier
-  depois. A parte 3 (a tela da troca) vem a seguir.
+  depois. A parte 3, na v0.9.30, dá tela à troca e ao aviso e traz de volta um aparelho
+  antigo cuja conta foi encerrada: ele abre o cabeçalho novo com a frase nova, confere
+  de novo a própria senha e sela outra vez com a chave mestra nova o que só ele tinha.
+  Uma nota que ele devolve e a conta nova nunca viu ganha a primeira chave derivada da
+  chave mestra nova e do id da nota (`MasterKey::carried_note_key`, com rótulo próprio),
+  igual em todo aparelho que a devolva, para que dois aparelhos fazendo isso ao mesmo
+  tempo não deem duas chaves à mesma nota. O manifesto antigo, que nomeia a identidade
+  e as chaves antigas, só é lido em memória e nunca gravado de novo.

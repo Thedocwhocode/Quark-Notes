@@ -12,5 +12,12 @@
   "known": "Ya conocida",
   "new_person": "Persona nueva: confirma la huella digital",
   "decline": "Rechazar",
-  "accept": "Aceptar"
+  "accept": "Aceptar",
+  "moved_title": "Cambiaron de claves",
+  "moved": "{{name}} dice que cambió de claves",
+  "moved_fingerprint": "Huella nueva: {{fingerprint}}. Compruébala con la persona antes de aceptar.",
+  "moved_notes_one": "Está en {{count}} nota tuya: {{notes}}",
+  "moved_notes_other": "Está en {{count}} notas tuyas: {{notes}}",
+  "moved_disputed": "Otro mensaje dice que esta persona pasó a otra identidad. Rechaza la que no sea suya antes de aceptar.",
+  "moved_offline": "Para aceptar, conéctate al servidor de sincronización."
 }

@@ -2021,7 +2021,7 @@ impl Store {
     pub fn clear_sync_state(&self) -> Result<()> {
         self.conn.execute_batch(
             "DELETE FROM sync_cursors;
-             DELETE FROM meta WHERE key IN ('sync_server_name', 'header_uploaded', 'pending_revokes');
+             DELETE FROM meta WHERE key IN ('sync_server_name', 'header_uploaded', 'header_superseded', 'pending_revokes');
              DELETE FROM meta WHERE key LIKE 'epoch\\_seen:%' ESCAPE '\\';
              DELETE FROM meta WHERE key LIKE 'epoch\\_read:%' ESCAPE '\\';
              DELETE FROM meta WHERE key LIKE 'epoch\\_reused:%' ESCAPE '\\'

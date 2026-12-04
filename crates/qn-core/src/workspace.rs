@@ -17,7 +17,7 @@ pub(crate) const DB_FILE: &str = "notes.db";
 /// The encrypted scratch disk's folder, inside the vault folder.
 const SCRATCH_DIR: &str = "rascunho";
 /// Meta key of the id that marks this vault's scratch sessions.
-const SCRATCH_OWNER: &str = "scratch_owner";
+pub(crate) const SCRATCH_OWNER: &str = "scratch_owner";
 
 /// The id that marks this vault's scratch leftovers, kept in the vault
 /// itself; made and saved the first time. An error says why the scratch
@@ -585,6 +585,32 @@ impl Workspace {
         Ok(())
     }
 
+    /// Puts back a folder another device of the account had, under its own
+    /// id (`sync/carry.rs`): two devices bringing it back write the same
+    /// folder. A name the manifest held that is no longer a fit name still
+    /// brings the folder back, under a plain one.
+    pub(crate) fn recreate_folder(
+        &mut self,
+        f: &ManifestFolder,
+        parent: Option<&str>,
+    ) -> Result<()> {
+        let folder = Folder {
+            id: f.id.clone(),
+            parent_id: parent.map(Into::into),
+            name: clean_name(&f.name).unwrap_or_else(|_| "…".into()),
+            sort: f.sort,
+            icon: f.icon.clone(),
+            color: f.color.clone(),
+        };
+        self.save_folder(&folder, None)
+    }
+
+    /// Lets the scratch disk go before the handle is opened again on
+    /// another database (`sync/carry.rs`), so the two never hold it at once.
+    pub(crate) fn close_scratch(&mut self) {
+        self.rascunho = Err("the vault is being opened again".into());
+    }
+
     pub(crate) fn require_folder(&self, id: &str) -> Result<Folder> {
         self.store
             .folders()?
@@ -610,10 +636,24 @@ impl Workspace {
     /// document. Until the manifest lists it, [`Self::drop_unlisted`]
     /// takes it out again without touching the manifest.
     pub(crate) fn make_note(&mut self, folder_id: Option<&str>, kind: NoteKind) -> Result<NoteRow> {
+        let key = NoteKey::generate()?;
+        self.make_note_as(new_id(), key, now_ms(), folder_id, kind)
+    }
+
+    /// [`Self::make_note`] with the id, first key and creation time given:
+    /// a note brought back after a change of keys keeps the id it had
+    /// (`sync/carry.rs`).
+    pub(crate) fn make_note_as(
+        &mut self,
+        id: String,
+        key: NoteKey,
+        created_at: i64,
+        folder_id: Option<&str>,
+        kind: NoteKind,
+    ) -> Result<NoteRow> {
         if let Some(f) = folder_id {
             self.require_folder(f)?;
         }
-        let id = new_id();
         let now = now_ms();
         let row = NoteRow {
             id: id.clone(),
@@ -622,12 +662,11 @@ impl Workspace {
             title: String::new(),
             excerpt: String::new(),
             pinned: false,
-            created_at: now,
+            created_at,
             updated_at: now,
             trashed_at: None,
-            key_version: 1,
+            key_version: key.version,
         };
-        let key = NoteKey::generate()?;
         let wrapped = key.wrap(&self.mk, &id)?;
         let wrapped = serde_json::to_vec(&wrapped).map(|w| (wrapped.version, w))?;
         // A note made by this version takes only signed edits from its

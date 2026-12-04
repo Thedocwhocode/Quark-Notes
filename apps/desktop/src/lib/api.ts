@@ -42,6 +42,8 @@ import type {
   ImportReport,
   PdfAdded,
   IncomingShare,
+  IncomingHandover,
+  CarryLeft,
   Member,
   NoteContent,
   NoteKind,
@@ -83,6 +85,19 @@ export const api = {
   },
   changePassword: (currentPassword: string, newPassword: string) =>
     invoke<void>("change_password", { currentPassword, newPassword }),
+  /** Starts a change of the master key; returns the new 24 words, which
+   * open nothing until typed back with `masterRotationConfirm`. */
+  masterRotationBegin: (password: string) =>
+    invoke<string[]>("master_rotation_begin", { password }),
+  masterRotationPending: () => invoke<boolean>("master_rotation_pending"),
+  masterRotationCancel: () => invoke<void>("master_rotation_cancel"),
+  masterRotationConfirm: (phrase: string) =>
+    invoke<void>("master_rotation_confirm", { phrase }),
+  /** Joins the account another device moved the vault to, with its new
+   * 24 words and this device's password. */
+  vaultRelink: (phrase: string, password: string) =>
+    invoke<void>("vault_relink", { phrase, password }),
+  carryLeft: () => invoke<CarryLeft>("carry_left"),
   /** Grades a candidate password with the same rule Rust applies on save. */
   passwordCheck: (password: string) =>
     invoke<PasswordCheck>("password_check", { password }),
@@ -320,6 +335,9 @@ export const api = {
   sharesIncoming: () => invoke<IncomingShare[]>("shares_incoming"),
   shareAccept: (id: number) => invoke<string>("share_accept", { id }),
   shareDecline: (id: number) => invoke<void>("share_decline", { id }),
+  handoversIncoming: () => invoke<IncomingHandover[]>("handovers_incoming"),
+  handoverAccept: (id: number) => invoke<void>("handover_accept", { id }),
+  handoverDecline: (id: number) => invoke<void>("handover_decline", { id }),
   /** Sync status and remote changes, pushed from Rust. Returns an unsubscribe function. */
   onSync: async (cb: (e: SyncEvent) => void): Promise<() => void> =>
     listen<SyncEvent>("sync", (e) => cb(e.payload)),

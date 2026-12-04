@@ -1,0 +1,616 @@
+//! Bringing an older device of the account along after another device
+//! changed the vault's keys (finding 8, part 3).
+//!
+//! Analogy: the household changed the locks of the house and gave up the
+//! old address. A cottage still keeps a spare of the old key, and things
+//! nobody at the house has seen: a letter written there, a page added to
+//! a notebook. Whoever goes to the cottage with the new key (the new
+//! recovery phrase) packs what is there into a box, moves in at the new
+//! address, and unpacks each thing once they see what the house already
+//! holds: a page the house lacks goes into its notebook, a notebook the
+//! house never had goes on its shelf, and a notebook the house threw out
+//! on purpose stays out.
+//!
+//! In the code, the box is the carry, kept in the new database:
+//! [`Workspace::relink`] puts in it each of the person's own notes (their
+//! whole history), the notes shared with them that hold edits not sent
+//! yet, the files attached to their own notes, and the list of notes and
+//! folders this device knew (its manifest). The sync server deletes what
+//! the old account held once the device that changed the keys closes it,
+//! so what only this device read would be lost otherwise.
+//!
+//! The box is unpacked as sync brings the new account's manifest and
+//! notes ([`Workspace::carry_owed`]). To tell a note the house threw out
+//! from one it never had, the two manifests are merged in memory only:
+//! a note removed by a device that had seen it stays removed, one no
+//! device of the new account ever saw comes back, under its own id and a
+//! first key every device bringing it back derives alike. Nothing of the
+//! old manifest itself is written: it names the old identity and keys.
+
+use std::collections::HashSet;
+use std::path::Path;
+
+use qn_crypto::{
+    CryptoError, Identity, KdfParams, MasterKey, RecoveryPhrase, Vault, VaultHeader,
+    WrappedAssetKey, file_fingerprint,
+};
+use qn_store::{NoteKind, Store};
+use serde::{Deserialize, Serialize};
+
+use super::{ACCOUNT_CLOSE, SyncSession, Target};
+use crate::attachment::{AttachmentError, piece_count};
+use crate::manifest::Manifest;
+use crate::rotation::{
+    DB_NEXT, HEADER_NEXT, finish, lock_and_open_again, remove_if_there, write_file,
+};
+use crate::workspace::{DB_FILE, SCRATCH_OWNER, sync_folder};
+use crate::{CoreError, Result, Workspace};
+
+/// Meta key: the notes in the carry ([`CarriedNote`]), as JSON.
+const CARRY_NOTES: &str = "carry_notes";
+/// Meta key prefix: a carried note's whole history (a Loro snapshot).
+const CARRY_NOTE: &str = "carry_note/";
+/// Meta key: the manifest this device had before, to merge in memory.
+const CARRY_MANIFEST: &str = "carry_manifest";
+/// Meta key: the files in the carry ([`CarriedFile`]), as JSON.
+const CARRY_FILES: &str = "carry_files";
+/// Meta key prefix: a carried file's sealed pieces, `id/index`.
+const CARRY_PIECE: &str = "carry_piece/";
+/// Meta key: the sync server said this vault's account is closed.
+pub(crate) const ACCOUNT_CLOSED_HERE: &str = "account_closed_here";
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct CarriedNote {
+    id: String,
+    kind: String,
+    /// Shared with us by someone else: it comes back only once they
+    /// share it again with the new identity.
+    received: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct CarriedFile {
+    id: String,
+    note: String,
+    name: String,
+    sha256: String,
+    /// The file's key, wrapped again under the new Master Key.
+    key: String,
+    pieces: u32,
+}
+
+/// What the carry still holds, for the screen.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct CarryLeft {
+    /// Notes not merged yet (their turn comes as sync brings them).
+    pub notes: usize,
+    /// Of those, notes shared with us that wait for their owner to share
+    /// them again with the new identity.
+    pub waiting_for_owners: usize,
+    /// Attached files not put back yet.
+    pub files: usize,
+}
+
+impl Workspace {
+    /// Whether the sync server said this vault's account is closed: another
+    /// device of it changed the vault's keys. [`Workspace::relink`] with the
+    /// new recovery phrase brings this device to the new account.
+    pub fn account_closed_here(&self) -> Result<bool> {
+        Ok(self.store.meta(ACCOUNT_CLOSED_HERE)?.is_some())
+    }
+
+    /// What is still to be brought over from before the vault's keys
+    /// changed (see [`Workspace::relink`]).
+    pub fn carry_left(&self) -> Result<CarryLeft> {
+        let notes = self.carried_notes()?;
+        Ok(CarryLeft {
+            notes: notes.len(),
+            waiting_for_owners: notes.iter().filter(|n| n.received).count(),
+            files: self.carried_files()?.len(),
+        })
+    }
+
+    /// Brings this device to the account the vault moved to when another
+    /// device changed its keys. `header` is the one that device left on
+    /// the sync server for linking (found with the new phrase, see
+    /// [`Workspace::link_lookup`]); `phrase` opens it, and `password` is
+    /// this device's own password, asked again like for a change of keys,
+    /// which stays this device's password.
+    ///
+    /// What this device holds that the new account may not have (see the
+    /// module notes) goes with it and is merged as sync brings the new
+    /// account here. Like the change of keys, it is made so a power cut at
+    /// any moment leaves a vault that opens: the new database is built
+    /// beside the old one and takes its place in one rename; until then
+    /// the vault is as it was, and after it the next unlock with the same
+    /// password finishes putting the new header in place.
+    pub fn relink(
+        &mut self,
+        header: VaultHeader,
+        phrase: &str,
+        password: &str,
+        kdf: KdfParams,
+    ) -> Result<()> {
+        if self.store.meta(ACCOUNT_CLOSE)?.is_some() {
+            return Err(CoreError::Invalid(
+                "this device changed the vault's keys itself and has not closed the old account yet: connect to the sync server first"
+                    .into(),
+            ));
+        }
+        let server = self
+            .sync_config()?
+            .map(|c| c.server)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| {
+                CoreError::Invalid(
+                    "sync is off on this device: turn it on with the server the other device uses"
+                        .into(),
+                )
+            })?;
+        let base = self.current_header()?;
+        if header.vault_id != base.vault_id {
+            return Err(CoreError::Invalid(
+                "that recovery phrase opens another vault".into(),
+            ));
+        }
+        // A phrase that does not parse tells nothing about the vault, so it
+        // does not count as a guess.
+        let phrase = RecoveryPhrase::parse(phrase).map_err(|_| CoreError::WrongRecoveryPhrase)?;
+        let new_mk = {
+            let _turn = crate::guard::turn();
+            crate::guard::check(&self.dir)?;
+            match Vault::unlock(&base, password, 0) {
+                Ok(_) => {}
+                Err(CryptoError::Decrypt) => {
+                    crate::guard::failed(&self.dir);
+                    return Err(CoreError::WrongPassword);
+                }
+                Err(other) => return Err(other.into()),
+            }
+            match Vault::recover(&header, &phrase, 0) {
+                Ok(mk) => {
+                    crate::guard::succeeded(&self.dir);
+                    mk
+                }
+                Err(CryptoError::Decrypt) => {
+                    crate::guard::failed(&self.dir);
+                    return Err(CoreError::WrongRecoveryPhrase);
+                }
+                Err(other) => return Err(other.into()),
+            }
+        };
+        if Identity::from_master(&new_mk).public() == self.identity.public() {
+            return Err(CoreError::Invalid(
+                "this device already has the vault's newest keys".into(),
+            ));
+        }
+        let device_header = Vault::change_password(&header, &new_mk, password, kdf)?;
+        // A change of keys started here and never confirmed would leave its
+        // header beside the vault, where the move below puts its own.
+        self.cancel_master_rotation()?;
+        let copy_path = self.dir.join(DB_NEXT);
+        remove_if_there(&copy_path)?;
+        if let Err(e) = self.build_carry(&copy_path, &new_mk) {
+            let _ = remove_if_there(&copy_path);
+            return Err(e);
+        }
+        if let Err(e) = write_file(
+            &self.dir,
+            HEADER_NEXT,
+            &serde_json::to_vec_pretty(&device_header)?,
+        ) {
+            let _ = remove_if_there(&copy_path);
+            return Err(e);
+        }
+        let db_path = self.dir.join(DB_FILE);
+        let original = std::mem::replace(&mut self.store, Store::closed()?);
+        drop(original);
+        // The moment of the move is the rename. Before it, the vault is as
+        // it was; after it, the database opens only with the new key and the
+        // next unlock finishes the header (`rotation::settle`, the same
+        // password opens the new header).
+        let moved = (|| -> Result<()> {
+            for side in ["-wal", "-shm"] {
+                remove_if_there(&self.dir.join(format!("{DB_FILE}{side}")))?;
+            }
+            std::fs::rename(&copy_path, &db_path)?;
+            Ok(())
+        })();
+        if let Err(e) = moved {
+            let _ = remove_if_there(&self.dir.join(HEADER_NEXT));
+            let _ = remove_if_there(&copy_path);
+            return match Store::open(&db_path, &self.mk.database_key()) {
+                Ok(store) => {
+                    self.store = store;
+                    Err(e)
+                }
+                Err(_) => Err(lock_and_open_again()),
+            };
+        }
+        let _ = sync_folder(&self.dir);
+        if let Err(e) = finish(&self.dir, &device_header) {
+            eprintln!(
+                "Quark Notes: this device joined the vault's new keys, but its new header could not be put in place yet ({e}); the next unlock does it"
+            );
+        }
+        self.close_scratch();
+        let dir = self.dir.clone();
+        *self = match Workspace::open(&dir, device_header, new_mk) {
+            Ok(ws) => ws,
+            Err(_) => return Err(lock_and_open_again()),
+        };
+        // The vault has moved already; sync left off is turned on again from
+        // the settings, and the carry waits for it.
+        if let Err(e) = self.enable_sync(&server) {
+            eprintln!(
+                "Quark Notes: sync could not be turned on again after joining the new keys ({e})"
+            );
+        }
+        Ok(())
+    }
+
+    /// Fills the new database at `path`, under the new Master Key, with the
+    /// carry and with what is this device's own (its contacts, its scratch
+    /// disk's owner).
+    fn build_carry(&mut self, path: &Path, new_mk: &MasterKey) -> Result<()> {
+        let mut copy = Store::open(path, &new_mk.database_key())?;
+        let mut notes = Vec::new();
+        for id in self.store.all_note_ids()? {
+            let row = self.store.note(&id)?;
+            let received = self.store.note_owner(&id)?.is_some();
+            if received {
+                // Edits sent already live on the owner's account, which
+                // stays: only edits still here need to travel.
+                let unsent = self.store.updates(&id)?.iter().any(|u| !u.synced);
+                if !unsent || self.ensure_writable(&id).is_err() {
+                    continue;
+                }
+            }
+            let snapshot = self.peek_doc(&id, |d| d.snapshot())??;
+            copy.set_meta(&format!("{CARRY_NOTE}{id}"), &snapshot)?;
+            notes.push(CarriedNote {
+                id,
+                kind: row.kind.as_str().into(),
+                received,
+            });
+        }
+        let mut files = Vec::new();
+        for row in self.store.all_attachments()? {
+            if self.store.note_owner(&row.note_id)?.is_some() {
+                continue;
+            }
+            // A file not all here yet is only on the server: nothing of it
+            // can travel from this device.
+            let Ok(pieces) = self.store.attachment_pieces(&row.id) else {
+                continue;
+            };
+            if pieces.len() != piece_count(row.size) as usize {
+                continue;
+            }
+            let key = serde_json::from_slice::<WrappedAssetKey>(&row.key)
+                .ok()
+                .filter(|w| w.asset_id == row.id)
+                .and_then(|w| w.unwrap(&self.mk).ok());
+            let Some(key) = key else { continue };
+            let again = serde_json::to_string(&key.wrap(new_mk, &row.id)?)?;
+            copy.transaction(|st| {
+                for (i, piece) in pieces.iter().enumerate() {
+                    st.set_meta(&format!("{CARRY_PIECE}{}/{i}", row.id), piece)?;
+                }
+                Ok(())
+            })?;
+            files.push(CarriedFile {
+                id: row.id.clone(),
+                note: row.note_id.clone(),
+                name: row.name.clone(),
+                sha256: row.sha256.clone(),
+                key: again,
+                pieces: pieces.len() as u32,
+            });
+        }
+        let manifest = self.manifest.snapshot()?;
+        let contacts = self.store.contacts()?;
+        let scratch = self.store.meta(SCRATCH_OWNER)?;
+        copy.transaction(|st| {
+            st.set_meta(CARRY_MANIFEST, &manifest)?;
+            st.set_meta(
+                CARRY_NOTES,
+                &serde_json::to_vec(&notes).expect("plain data serializes"),
+            )?;
+            st.set_meta(
+                CARRY_FILES,
+                &serde_json::to_vec(&files).expect("plain data serializes"),
+            )?;
+            // The people this device knows, with the names and checks
+            // given here; the new account knows nobody yet.
+            for c in &contacts {
+                st.remember_contact(&c.account, &c.code, c.first_seen)?;
+                if !c.name.is_empty() {
+                    st.set_contact_name(&c.account, &c.name)?;
+                }
+                if c.verified {
+                    st.set_contact_verified(&c.account, true)?;
+                }
+            }
+            // The scratch disk keeps sweeping what this vault left there.
+            if let Some(owner) = &scratch {
+                st.set_meta(SCRATCH_OWNER, owner)?;
+            }
+            Ok(())
+        })?;
+        drop(copy);
+        std::fs::File::open(path)?.sync_all()?;
+        Ok(())
+    }
+
+    fn carried_notes(&self) -> Result<Vec<CarriedNote>> {
+        Ok(match self.store.meta(CARRY_NOTES)? {
+            Some(raw) => serde_json::from_slice(&raw)?,
+            None => Vec::new(),
+        })
+    }
+
+    fn carried_files(&self) -> Result<Vec<CarriedFile>> {
+        Ok(match self.store.meta(CARRY_FILES)? {
+            Some(raw) => serde_json::from_slice(&raw)?,
+            None => Vec::new(),
+        })
+    }
+
+    /// Unpacks what is in the carry and can be decided now. Waits for the
+    /// new account's manifest to be read to its end: a note it does not
+    /// list yet may only not have been read. A carried note it lists waits
+    /// for its own log to be read, so only what the new account lacks is
+    /// sent. One item's failure leaves it for the next poll and never stops
+    /// the poll.
+    pub(crate) fn carry_owed(&mut self, s: &SyncSession) -> Result<()> {
+        let notes = self.carried_notes()?;
+        let files = self.carried_files()?;
+        if notes.is_empty() && files.is_empty() {
+            return Ok(());
+        }
+        if !s.caught_up.contains(&self.manifest_doc()) {
+            return Ok(());
+        }
+        let merged = self.merged_manifest()?;
+        let caught: HashSet<String> = s
+            .targets
+            .iter()
+            .filter_map(|(doc, t)| match t {
+                Target::Note(n) if s.caught_up.contains(doc) => Some(n.clone()),
+                _ => None,
+            })
+            .collect();
+        let mut notes_left = Vec::new();
+        for n in notes {
+            match self.carry_note(&n, &merged, &caught) {
+                Ok(true) => self.store.delete_meta(&format!("{CARRY_NOTE}{}", n.id))?,
+                Ok(false) => notes_left.push(n),
+                Err(e) => {
+                    eprintln!(
+                        "Quark Notes: a note kept from before the change of keys waits for the next try ({e})"
+                    );
+                    notes_left.push(n);
+                }
+            }
+        }
+        // A file goes back once its note's turn is over.
+        let waiting: HashSet<&str> = notes_left.iter().map(|n| n.id.as_str()).collect();
+        let mut files_left = Vec::new();
+        for f in files {
+            if waiting.contains(f.note.as_str()) {
+                files_left.push(f);
+                continue;
+            }
+            match self.carry_file(&f, &merged) {
+                Ok(true) => {
+                    for i in 0..f.pieces {
+                        self.store
+                            .delete_meta(&format!("{CARRY_PIECE}{}/{i}", f.id))?;
+                    }
+                }
+                Ok(false) => files_left.push(f),
+                Err(e) => {
+                    eprintln!(
+                        "Quark Notes: a file kept from before the change of keys waits for the next try ({e})"
+                    );
+                    files_left.push(f);
+                }
+            }
+        }
+        if notes_left.is_empty() && files_left.is_empty() {
+            self.store.transaction(|st| {
+                st.delete_meta(CARRY_NOTES)?;
+                st.delete_meta(CARRY_FILES)?;
+                st.delete_meta(CARRY_MANIFEST)
+            })?;
+        } else {
+            let notes = serde_json::to_vec(&notes_left)?;
+            let files = serde_json::to_vec(&files_left)?;
+            self.store.transaction(|st| {
+                st.set_meta(CARRY_NOTES, &notes)?;
+                st.set_meta(CARRY_FILES, &files)
+            })?;
+        }
+        Ok(())
+    }
+
+    /// The new account's manifest with the one this device had merged in,
+    /// in memory only: it tells what a device of the new account removed
+    /// after seeing it from what none of them ever saw.
+    fn merged_manifest(&self) -> Result<Manifest> {
+        let merged = Manifest::load(self.peer, Some(&self.manifest.snapshot()?), &[])?;
+        if let Some(old) = self.store.meta(CARRY_MANIFEST)? {
+            merged.import(&old)?;
+        }
+        Ok(merged)
+    }
+
+    /// One carried note: `true` once its turn is over (merged, brought
+    /// back, or let go because a device that had seen it removed it).
+    fn carry_note(
+        &mut self,
+        n: &CarriedNote,
+        merged: &Manifest,
+        caught: &HashSet<String>,
+    ) -> Result<bool> {
+        // Its history gone means an earlier poll finished it and stopped
+        // before the list was written again.
+        let Some(snapshot) = self.store.meta(&format!("{CARRY_NOTE}{}", n.id))? else {
+            return Ok(true);
+        };
+        if self.manifest.has_note(&n.id) {
+            if self.store.note(&n.id).is_err() || !caught.contains(&n.id) {
+                return Ok(false);
+            }
+            // Shared with us to read only now, or no longer: nothing of ours
+            // can go into it.
+            if self.ensure_writable(&n.id).is_err() {
+                return Ok(true);
+            }
+            self.merge_carried(&n.id, &snapshot)?;
+            return Ok(true);
+        }
+        if n.received {
+            return Ok(false);
+        }
+        let Some(entry) = merged.notes().into_iter().find(|e| e.id == n.id) else {
+            return Ok(true);
+        };
+        if entry.owner.is_some() {
+            return Ok(true);
+        }
+        let folder = self.carried_folder(entry.folder.as_deref(), merged)?;
+        let key = self.mk.carried_note_key(&n.id);
+        let row = self.make_note_as(
+            n.id.clone(),
+            key,
+            entry.created,
+            folder.as_deref(),
+            NoteKind::parse(&n.kind),
+        )?;
+        if let Err(e) = self.mirror_note(&row.id) {
+            self.drop_unlisted(&row.id);
+            return Err(e);
+        }
+        self.merge_carried(&n.id, &snapshot)?;
+        if entry.pinned {
+            self.set_pinned(&n.id, true)?;
+        }
+        if entry.trashed.is_some() {
+            self.trash_note(&n.id)?;
+        }
+        Ok(true)
+    }
+
+    /// Merges a carried history into a note, as an edit of this device:
+    /// only what the note lacks is stored and sent.
+    fn merge_carried(&mut self, id: &str, snapshot: &[u8]) -> Result<()> {
+        let update = (|| -> Result<Option<Vec<u8>>> {
+            let doc = self.doc(id)?;
+            let before = doc.version();
+            doc.import(snapshot)?;
+            Ok(if doc.version() == before {
+                None
+            } else {
+                Some(doc.updates_since(&before)?)
+            })
+        })();
+        let stored = update.and_then(|u| self.after_change(id, u).map(|_| ()));
+        if stored.is_err() {
+            // The document in memory may hold what was not stored: read it
+            // again from the store next time.
+            self.docs.remove(id);
+        }
+        stored
+    }
+
+    /// Where a brought-back note goes: its folder if the vault has it, or
+    /// brought back with the folders above it that no device removed
+    /// after seeing them; the top of the vault when its folder was removed.
+    fn carried_folder(
+        &mut self,
+        folder: Option<&str>,
+        merged: &Manifest,
+    ) -> Result<Option<String>> {
+        let Some(id) = folder else { return Ok(None) };
+        if self.require_folder(id).is_ok() {
+            return Ok(Some(id.into()));
+        }
+        let all = merged.folders();
+        let mut chain = Vec::new();
+        let mut seen = HashSet::new();
+        let mut at = Some(id.to_owned());
+        while let Some(cur) = at {
+            if self.require_folder(&cur).is_ok() || !seen.insert(cur.clone()) {
+                break;
+            }
+            let Some(f) = all.iter().find(|f| f.id == cur) else {
+                break;
+            };
+            chain.push(f.clone());
+            at = f.parent.clone();
+        }
+        if chain.first().is_none_or(|f| f.id != id) {
+            return Ok(None);
+        }
+        for f in chain.iter().rev() {
+            let parent = f
+                .parent
+                .as_deref()
+                .filter(|p| self.require_folder(p).is_ok())
+                .map(str::to_owned);
+            self.recreate_folder(f, parent.as_deref())?;
+        }
+        Ok(Some(id.into()))
+    }
+
+    /// One carried file: `true` once its turn is over (put back, already
+    /// here, or let go). Waits while its note is in the trash.
+    fn carry_file(&mut self, f: &CarriedFile, merged: &Manifest) -> Result<bool> {
+        // Removed by a device that had seen it, or listed already.
+        if merged.attachment(&f.id).is_none() || self.manifest.attachment(&f.id).is_some() {
+            return Ok(true);
+        }
+        let fingerprint = self.mk.asset_index().fingerprint(&f.sha256);
+        if self
+            .manifest
+            .attachments()
+            .iter()
+            .any(|a| a.fingerprint == fingerprint)
+        {
+            return Ok(true);
+        }
+        let Ok(note) = self.store.note(&f.note) else {
+            return Ok(true);
+        };
+        if note.trashed_at.is_some() {
+            return Ok(false);
+        }
+        let mut pieces = Vec::with_capacity(f.pieces as usize);
+        for i in 0..f.pieces {
+            match self.store.meta(&format!("{CARRY_PIECE}{}/{i}", f.id))? {
+                Some(p) => pieces.push(p),
+                None => return Ok(true),
+            }
+        }
+        let opened = serde_json::from_str::<WrappedAssetKey>(&f.key)
+            .ok()
+            .filter(|w| w.asset_id == f.id)
+            .and_then(|w| w.unwrap(&self.mk).ok())
+            .and_then(|key| key.open_file(&f.id, &pieces).ok())
+            .filter(|bytes| file_fingerprint(bytes) == f.sha256);
+        let Some(bytes) = opened else {
+            eprintln!(
+                "Quark Notes: a file kept from before the change of keys no longer opens; it is let go"
+            );
+            return Ok(true);
+        };
+        match self.attach_pdf(&f.note, &f.name, &bytes) {
+            Ok(_) => Ok(true),
+            Err(CoreError::Attachment(AttachmentError::InTrash)) => Ok(false),
+            Err(CoreError::Attachment(_) | CoreError::ReadOnly(_)) => Ok(true),
+            Err(e) => Err(e),
+        }
+    }
+}

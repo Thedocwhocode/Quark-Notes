@@ -4,6 +4,7 @@ import { screen, within } from "shadow-dom-testing-library";
 import { App } from "../App";
 import type { Api } from "../lib/api";
 import type {
+  IncomingHandover,
   IncomingShare,
   NoteSummary,
   SyncEvent,
@@ -26,6 +27,7 @@ const off: SyncInfo = {
   retry_in_secs: null,
   share_code: "qn1:abc",
   fingerprint: "AB12 CD34",
+  account_closed: false,
 };
 
 const note: NoteSummary = {
@@ -52,6 +54,7 @@ function unlocked(extra: Partial<Api> = {}) {
     notes,
     syncInfo: () => Promise.resolve(off),
     sharesIncoming: () => Promise.resolve([]),
+    handoversIncoming: () => Promise.resolve([]),
     onSync: (cb) => {
       push = cb;
       return Promise.resolve(() => undefined);
@@ -372,5 +375,201 @@ describe("sync in the window", () => {
     await waitFor(() =>
       expect(deviceRevoke).toHaveBeenCalledWith("bb".repeat(32)),
     );
+  });
+});
+
+const WORDS = Array.from({ length: 24 }, (_, i) => `palavra${i + 1}`);
+
+describe("changing the master key", () => {
+  async function openRotation(extra: Partial<Api>) {
+    const { api } = unlocked({ masterRotationPending: () => Promise.resolve(false), ...extra });
+    render(<App api={api} />);
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Trocar a chave mestra" }));
+    const dialog = await findDialog("Trocar a chave mestra");
+    fireEvent.input(await within(dialog).findByShadowLabelText("Senha atual", { selector: "input" }), {
+      target: { value: "a senha de sempre" },
+    });
+    fireEvent.click(await within(dialog).findByShadowRole("button", { name: "Gerar as palavras novas" }));
+    await within(dialog).findByShadowTestId("new-recovery-words");
+    return dialog;
+  }
+
+  it("asks the password, shows the new words and changes only once they are typed back", async () => {
+    const masterRotationBegin = vi.fn().mockResolvedValue(WORDS);
+    const masterRotationConfirm = vi.fn().mockResolvedValue(undefined);
+    const dialog = await openRotation({ masterRotationBegin, masterRotationConfirm });
+    expect(masterRotationBegin).toHaveBeenCalledWith("a senha de sempre");
+    expect(within(dialog).getByShadowText("palavra24")).toBeTruthy();
+    const next = (await within(dialog).findByShadowRole("button", { name: "Continuar" })) as HTMLButtonElement;
+    expect(next.disabled).toBe(true);
+    fireEvent.click(await within(dialog).findByShadowRole("checkbox", { name: "Anotei as 24 palavras novas" }));
+    await waitFor(() => expect(next.disabled).toBe(false));
+    fireEvent.click(next);
+    const change = (await within(dialog).findByShadowRole("button", { name: "Trocar a chave mestra" })) as HTMLButtonElement;
+    fireEvent.input(await within(dialog).findByShadowLabelText("As 24 palavras novas", { selector: "textarea" }), {
+      target: { value: WORDS.slice(0, 23).join(" ") },
+    });
+    await waitFor(() => expect(change.disabled).toBe(true));
+    fireEvent.input(await within(dialog).findByShadowLabelText("As 24 palavras novas", { selector: "textarea" }), {
+      target: { value: ` ${WORDS.join(" ").toUpperCase()} ` },
+    });
+    await waitFor(() => expect(change.disabled).toBe(false));
+    expect(masterRotationConfirm).not.toHaveBeenCalled();
+    fireEvent.click(change);
+    await waitFor(() => expect(masterRotationConfirm).toHaveBeenCalledWith(WORDS.join(" ")));
+    await screen.findByShadowText(/Chave mestra trocada/);
+  });
+
+  it("drops the change when cancelled after the words were shown", async () => {
+    const masterRotationCancel = vi.fn().mockResolvedValue(undefined);
+    const masterRotationConfirm = vi.fn();
+    const dialog = await openRotation({
+      masterRotationBegin: () => Promise.resolve(WORDS),
+      masterRotationCancel,
+      masterRotationConfirm,
+    });
+    fireEvent.click(await within(dialog).findByShadowRole("button", { name: "Cancelar" }));
+    await waitFor(() => expect(masterRotationCancel).toHaveBeenCalled());
+    expect(masterRotationConfirm).not.toHaveBeenCalled();
+  });
+
+  it("shows Rust's answer when the password is wrong, and stays on the first step", async () => {
+    const { api } = unlocked({
+      masterRotationPending: () => Promise.resolve(true),
+      masterRotationBegin: () => Promise.reject("Senha incorreta."),
+    });
+    render(<App api={api} />);
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Trocar a chave mestra" }));
+    const dialog = await findDialog("Trocar a chave mestra");
+    await within(dialog).findByShadowText(/Uma troca começada antes ainda espera/);
+    fireEvent.input(await within(dialog).findByShadowLabelText("Senha atual", { selector: "input" }), {
+      target: { value: "errada" },
+    });
+    fireEvent.click(await within(dialog).findByShadowRole("button", { name: "Gerar as palavras novas" }));
+    await within(dialog).findByShadowText("Senha incorreta.");
+    expect(within(dialog).queryByShadowTestId("new-recovery-words")).toBeNull();
+  });
+});
+
+describe("after another device changed the master key", () => {
+  const closed: SyncInfo = {
+    ...off,
+    enabled: true,
+    server: "wss://s/v1/sync",
+    state: "offline",
+    account_closed: true,
+  };
+
+  it("offers joining with the new words and tells what is still on its way", async () => {
+    const vaultRelink = vi.fn().mockResolvedValue(undefined);
+    let info = closed;
+    const { api } = unlocked({
+      syncInfo: () => Promise.resolve(info),
+      vaultRelink: (...args: Parameters<Api["vaultRelink"]>) => {
+        info = { ...closed, account_closed: false, state: "connecting" };
+        return vaultRelink(...args);
+      },
+      carryLeft: () => Promise.resolve({ notes: 2, waiting_for_owners: 0, files: 1 }),
+    });
+    render(<App api={api} />);
+    const dialog = await findDialog("Este aparelho precisa das palavras novas");
+    const join = (await within(dialog).findByShadowRole("button", { name: "Entrar com as palavras novas" })) as HTMLButtonElement;
+    fireEvent.input(await within(dialog).findByShadowLabelText("As 24 palavras novas", { selector: "textarea" }), {
+      target: { value: WORDS.join(" ") },
+    });
+    expect(join.disabled).toBe(true);
+    fireEvent.input(await within(dialog).findByShadowLabelText("A senha deste aparelho", { selector: "input" }), {
+      target: { value: "cavalo correto bateria grampo" },
+    });
+    await waitFor(() => expect(join.disabled).toBe(false));
+    fireEvent.click(join);
+    await waitFor(() =>
+      expect(vaultRelink).toHaveBeenCalledWith(WORDS.join(" "), "cavalo correto bateria grampo"),
+    );
+    await screen.findByShadowText(/Faltam trazer 3 itens/);
+    await screen.findByShadowText("Conectando…");
+  });
+
+  it("offers joining the new keys, not a third change, from the sidebar", async () => {
+    const masterRotationBegin = vi.fn();
+    const { api } = unlocked({ syncInfo: () => Promise.resolve(closed), masterRotationBegin });
+    render(<App api={api} />);
+    const first = await findDialog("Este aparelho precisa das palavras novas");
+    fireEvent.click(await within(first).findByShadowRole("button", { name: "Agora não" }));
+    await waitFor(() =>
+      expect(screen.queryByShadowRole("dialog", { name: "Este aparelho precisa das palavras novas" })).toBeNull(),
+    );
+    fireEvent.click(await screen.findByShadowRole("button", { name: "Trocar a chave mestra" }));
+    await findDialog("Este aparelho precisa das palavras novas");
+    expect(screen.queryByShadowRole("dialog", { name: "Trocar a chave mestra" })).toBeNull();
+    expect(masterRotationBegin).not.toHaveBeenCalled();
+  });
+
+  it("can be put off and found again on the sync screen", async () => {
+    const { api } = unlocked({ syncInfo: () => Promise.resolve(closed) });
+    render(<App api={api} />);
+    const first = await findDialog("Este aparelho precisa das palavras novas");
+    fireEvent.click(await within(first).findByShadowRole("button", { name: "Agora não" }));
+    await waitFor(() =>
+      expect(screen.queryByShadowRole("dialog", { name: "Este aparelho precisa das palavras novas" })).toBeNull(),
+    );
+    fireEvent.click(await screen.findByShadowText("Conta encerrada"));
+    const sync = await findDialog("Sincronização e compartilhamento");
+    fireEvent.click(await within(sync).findByShadowRole("button", { name: "Entrar com as palavras novas" }));
+    await findDialog("Este aparelho precisa das palavras novas");
+  });
+});
+
+describe("a member who changed keys", () => {
+  const moved: IncomingHandover = {
+    id: 5,
+    from_code: "qn1:bia2",
+    from_fingerprint: "9999 0000",
+    moved_from_code: "qn1:bia",
+    moved_from_name: "Bia",
+    notes: ["Pauta", ""],
+    disputed: false,
+  };
+  const online: SyncInfo = { ...off, enabled: true, server: "wss://s/v1/sync", state: "online" };
+
+  it("is answered in the inbox, with the new fingerprint and the notes it reaches", async () => {
+    let pending = [moved];
+    const handoverAccept = vi.fn().mockImplementation(() => {
+      pending = [];
+      return Promise.resolve();
+    });
+    const { api } = unlocked({
+      syncInfo: () => Promise.resolve(online),
+      handoversIncoming: () => Promise.resolve(pending),
+      handoverAccept,
+    });
+    render(<App api={api} />);
+    fireEvent.click(await screen.findByShadowText("Compartilhados comigo"));
+    const dialog = await findDialog();
+    await within(dialog).findByShadowText(/9999 0000/);
+    expect(within(dialog).getByShadowText(/Está em 2 notas suas: Pauta, Sem título/)).toBeTruthy();
+    fireEvent.click(await within(dialog).findByShadowRole("button", { name: "Aceitar" }));
+    await waitFor(() => expect(handoverAccept).toHaveBeenCalledWith(5));
+  });
+
+  it("cannot be accepted offline or while another message disputes it, only declined", async () => {
+    const handoverDecline = vi.fn().mockResolvedValue(undefined);
+    const handoverAccept = vi.fn();
+    const { api } = unlocked({
+      syncInfo: () => Promise.resolve({ ...online, state: "offline" }),
+      handoversIncoming: () => Promise.resolve([moved, { ...moved, id: 6, disputed: true }]),
+      handoverAccept,
+      handoverDecline,
+    });
+    render(<App api={api} />);
+    fireEvent.click(await screen.findByShadowText("Compartilhados comigo"));
+    const dialog = await findDialog();
+    await within(dialog).findByShadowText(/Para aceitar, conecte-se/);
+    await within(dialog).findByShadowText(/Outra mensagem diz/);
+    const accepts = (await within(dialog).findAllByShadowRole("button", { name: "Aceitar" })) as HTMLButtonElement[];
+    expect(accepts.every((b) => b.disabled)).toBe(true);
+    fireEvent.click((await within(dialog).findAllByShadowRole("button", { name: "Recusar" }))[1]);
+    await waitFor(() => expect(handoverDecline).toHaveBeenCalledWith(6));
+    expect(handoverAccept).not.toHaveBeenCalled();
   });
 });

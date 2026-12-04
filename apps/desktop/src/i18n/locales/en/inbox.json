@@ -12,5 +12,12 @@
   "known": "Already known",
   "new_person": "New person: check the fingerprint",
   "decline": "Decline",
-  "accept": "Accept"
+  "accept": "Accept",
+  "moved_title": "Changed keys",
+  "moved": "{{name}} says they changed keys",
+  "moved_fingerprint": "New fingerprint: {{fingerprint}}. Check it with the person before accepting.",
+  "moved_notes_one": "On {{count}} of your notes: {{notes}}",
+  "moved_notes_other": "On {{count}} of your notes: {{notes}}",
+  "moved_disputed": "Another message says this person moved to a different identity. Decline the one that isn't theirs before accepting.",
+  "moved_offline": "Connect to the sync server to accept."
 }

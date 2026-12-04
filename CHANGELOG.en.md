@@ -11,6 +11,13 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.9.30: you can now change the master key in the app, and your other devices come along
+
+- **You can now change the master key in the app.** A new button in the sidebar, "Change the master key", walks you through three steps: confirm your password, write down the 24 new words and type them back. Nothing changes until the last step; cancelling before that keeps the old words working. It is for when the old words may have leaked: after the change they open nothing, not even on the sync server.
+- **Your other devices come back with the new words, losing nothing.** A computer that was off during the change finds the old account closed. It shows "Account closed" and opens a window asking for the 24 new words and its own password. Once in, it brings what only it had: edits not sent yet, new notes and attached PDFs. A note another device deleted on purpose stays deleted, and a PDF both had is not doubled. Wrong words or a wrong password change nothing.
+- **The "a member changed keys" notice now has a screen.** When someone on one of your notes changes keys, the notice shows in "Shared with me", with their new safety number and the notes they are on. Accepting takes the old identity off those notes (with a new key) and shares them again with the new one; declining drops the notice. Accepting needs a connection, and a notice disputed by another can only be declined.
+- **Known limits.** Renames, folder moves and pins made only on the old device for notes that still exist are not brought over; their contents are. Note covers are not brought over either. Notes others shared with you wait for the owner to accept your notice and share them again. Both devices need v0.9.30 or newer. Linking a new device right after turning sync on can take a few seconds, since the words open the vault elsewhere only once the whole list of notes is on the server; if it says the server does not know the words, just try again.
+
 ### v0.9.29: fifth step toward changing the master key, notes others shared with you follow you too
 
 - **Fifth step toward changing the master key: notes other people shared with you follow you too.** A vault holding notes shared by others can now change its keys. After the change, the app sends each owner of those notes a notice signed by your old identity and your new one, the same "change-of-address card" as the previous version, now the other way round. You keep reading your copy meanwhile.

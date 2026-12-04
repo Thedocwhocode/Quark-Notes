@@ -233,7 +233,19 @@ impl Dev {
 
     async fn link(addr: SocketAddr, phrase: &str) -> Self {
         let lookup = Workspace::link_lookup(phrase).unwrap();
-        let blob = fetch_header(&url(addr), lookup).await.unwrap().unwrap();
+        // The first device uploads its header once its manifest is all on
+        // the server, a moment after it logs in.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let blob = loop {
+            if let Some(blob) = fetch_header(&url(addr), lookup).await.unwrap() {
+                break blob;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the first device uploads its header"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        };
         let header = Workspace::open_linked_header(phrase, &blob).unwrap();
         let dir = tempfile::tempdir().unwrap();
         let ws = Workspace::link(
