@@ -1812,8 +1812,12 @@ thread_local! {
 }
 
 /// Makes the rename itself durable. On Unix a folder is synced like a file,
-/// and any failure there leaves the write unconfirmed. Elsewhere a folder
-/// cannot be opened for that, and the system's own rename is all there is.
+/// and any failure there leaves the write unconfirmed. On Windows the
+/// folder is opened as a folder (`FILE_FLAG_BACKUP_SEMANTICS`) and flushed
+/// (`FlushFileBuffers`, through `sync_all`); if the system refuses, the
+/// write is unconfirmed too, and a change of keys stops before the
+/// database is replaced rather than count on the rename alone. On any
+/// other system nothing confirms it.
 pub(crate) fn sync_folder(dir: &Path) -> Written {
     #[cfg(test)]
     if FAIL_FOLDER_SYNC.with(std::cell::Cell::get) {
@@ -1826,10 +1830,24 @@ pub(crate) fn sync_folder(dir: &Path) -> Written {
             Err(_) => Written::Unconfirmed,
         }
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+            .open(dir)
+            .and_then(|d| d.sync_all())
+        {
+            Ok(()) => Written::Durable,
+            Err(_) => Written::Unconfirmed,
+        }
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         let _ = dir;
-        Written::Durable
+        Written::Unconfirmed
     }
 }
 

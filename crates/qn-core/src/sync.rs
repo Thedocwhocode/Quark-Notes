@@ -9,7 +9,7 @@
 //! share envelopes to the recipient's public key. The server only orders
 //! and relays.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -570,9 +570,13 @@ pub struct SyncSession {
     /// Notices of our change of keys sent in this session, by nonce: each
     /// goes once per session (see [`Workspace::notices_owed`]).
     notices_sent: HashSet<u64>,
-    /// The generation of the vault's header that went out on this
-    /// connection ([`Workspace::header_owed`]).
-    header_sent: Option<u64>,
+    /// The generations of the vault's header sent on this connection that
+    /// no answer has been matched to yet, oldest first
+    /// ([`Workspace::header_owed`]). The server answers only a refusal, and
+    /// answers on a connection come in the order sent, so the n-th refusal
+    /// is for the n-th of these or a later one: taking the oldest never
+    /// marks a generation newer than the one refused.
+    headers_unanswered: VecDeque<u64>,
     /// Whether the files whose pieces were all here when the session began
     /// have been looked at (a step that stopped before keeping them, or a
     /// note that came since).
@@ -608,13 +612,16 @@ impl SyncSession {
                         self.subscribing.remove(&sub.doc);
                     }
                 }
-                // Asked again on the next poll, not only on the next
-                // connection.
-                // Not sent after all: it goes on a later poll.
-                ClientMsg::PutHeader { generation, .. }
-                    if self.header_sent == Some(*generation) =>
-                {
-                    self.header_sent = None;
+                // Not sent after all, so no answer will come for it: it goes
+                // on a later poll, not only on the next connection.
+                ClientMsg::PutHeader { generation, .. } => {
+                    if let Some(i) = self
+                        .headers_unanswered
+                        .iter()
+                        .rposition(|g| g == generation)
+                    {
+                        self.headers_unanswered.remove(i);
+                    }
                 }
                 ClientMsg::Grant {
                     nonce, key_version, ..
@@ -645,7 +652,7 @@ impl SyncSession {
             grants_held: HashSet::new(),
             roles_held: HashSet::new(),
             notices_sent: HashSet::new(),
-            header_sent: None,
+            headers_unanswered: VecDeque::new(),
             inbox_checked: false,
             account: None,
             changes: SyncChanges::default(),
@@ -1455,10 +1462,16 @@ impl Workspace {
                 }
                 // Another device of the account put up a newer header: ours
                 // stops going up until its generation changes.
-                // The generation refused is the one sent, which a change of
-                // password since may have left behind.
+                // The refusal names no generation. Refusals come in the
+                // order the headers went, and the server says nothing when
+                // it stores one, so the oldest header still unanswered is
+                // marked: the one refused is that one or a later one, never
+                // an earlier. A change of password may have sent a newer
+                // generation before this answer came; that one is not
+                // marked by an answer meant for the older, and goes again
+                // on the next connection if it was lost.
                 if code == ErrorCode::Forbidden && doc.is_none() && message == HEADER_OLDER {
-                    if let Some(sent) = s.header_sent {
+                    if let Some(sent) = s.headers_unanswered.pop_front() {
                         self.store
                             .set_meta(HEADER_SUPERSEDED, &sent.to_be_bytes())?;
                     }
@@ -3591,7 +3604,7 @@ impl Workspace {
             return Ok(None);
         };
         let gen_bytes = self.header.generation.to_be_bytes();
-        if s.header_sent == Some(self.header.generation)
+        if s.headers_unanswered.contains(&self.header.generation)
             || self.store.meta(HEADER_SUPERSEDED)?.as_deref() == Some(&gen_bytes[..])
             || !s.caught_up.contains(&self.manifest_doc())
             || self.store.meta(ACCOUNT_MOVING)?.is_some()
@@ -3600,7 +3613,7 @@ impl Workspace {
         {
             return Ok(None);
         }
-        s.header_sent = Some(self.header.generation);
+        s.headers_unanswered.push_back(self.header.generation);
         Ok(Some(ClientMsg::PutHeader {
             lookup: Fixed(link.lookup()),
             blob: ByteBuf::from(link.seal_header(&self.header)?),
@@ -8718,6 +8731,23 @@ mod stale_tests {
         assert_eq!(bia.editor_pass(&note.id).unwrap().map(|(v, _)| v), Some(2));
     }
 
+    /// The server's refusal of a header older than the one it holds.
+    struct HeaderOlder;
+
+    impl HeaderOlder {
+        fn send(&self, w: &mut Workspace, s: &mut SyncSession) {
+            w.sync_handle(
+                s,
+                ServerMsg::Error {
+                    code: ErrorCode::Forbidden,
+                    message: HEADER_OLDER.into(),
+                    doc: None,
+                },
+            )
+            .unwrap();
+        }
+    }
+
     /// After the vault's keys changed, the next connection logs in as the
     /// old account with the kept record, closes it and nothing else; then
     /// the one after logs in as the new account and uploads its header.
@@ -8930,6 +8960,63 @@ mod stale_tests {
                 !header(&w.sync_poll(&mut s).unwrap()),
                 "not after a newer one"
             );
+            // The other order: a change of password sends the newer
+            // generation before the answer to the older one comes. That
+            // answer marks the older one only; the newer one, which may
+            // be lost with the connection, goes again on the next one.
+            let refused = HeaderOlder;
+            let second = "uma segunda senha nova para o teste";
+            let third = "uma terceira senha nova para o teste";
+            w.change_password(
+                "uma senha nova bem comprida para o teste",
+                second,
+                crate::KdfParams::insecure_fast(),
+            )
+            .unwrap();
+            let mut s = SyncSession::ready_for_tests();
+            w.sync_poll(&mut s).unwrap();
+            manifest_caught_up(&mut w, &mut s);
+            assert!(
+                header(&w.sync_poll(&mut s).unwrap()),
+                "a new generation goes"
+            );
+            let older = w.header.generation;
+            w.change_password(second, third, crate::KdfParams::insecure_fast())
+                .unwrap();
+            let newer = w.header.generation;
+            assert!(newer > older);
+            assert!(
+                header(&w.sync_poll(&mut s).unwrap()),
+                "the newer one goes before the answer to the older"
+            );
+            refused.send(&mut w, &mut s);
+            assert_eq!(
+                w.store.meta(HEADER_SUPERSEDED).unwrap().as_deref(),
+                Some(&older.to_be_bytes()[..]),
+                "the answer marks the older generation, not the newer"
+            );
+            assert!(
+                !header(&w.sync_poll(&mut s).unwrap()),
+                "the newer one is not sent twice on one connection"
+            );
+            let mut s = SyncSession::ready_for_tests();
+            w.sync_poll(&mut s).unwrap();
+            manifest_caught_up(&mut w, &mut s);
+            assert!(
+                header(&w.sync_poll(&mut s).unwrap()),
+                "the newer one goes again on the next connection"
+            );
+            // Refused in turn: now it stops.
+            refused.send(&mut w, &mut s);
+            assert_eq!(
+                w.store.meta(HEADER_SUPERSEDED).unwrap().as_deref(),
+                Some(&newer.to_be_bytes()[..])
+            );
+            let mut s = SyncSession::ready_for_tests();
+            w.sync_poll(&mut s).unwrap();
+            manifest_caught_up(&mut w, &mut s);
+            assert!(!header(&w.sync_poll(&mut s).unwrap()), "stops once refused");
+            assert!(s.changes.errors.is_empty(), "{:?}", s.changes.errors);
         }
     }
 }

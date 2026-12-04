@@ -632,6 +632,10 @@ impl Workspace {
         if made.trashed && self.store.note(id)?.trashed_at.is_none() {
             self.trash_note(id)?;
         }
+        // An earlier try may have changed the row and stopped before the
+        // manifest: the manifest is written from the row again, so the
+        // other devices see the note pinned or in the trash too.
+        self.mirror_note(id)?;
         self.store.delete_meta(&key)?;
         Ok(())
     }
@@ -745,5 +749,45 @@ impl Workspace {
             Err(CoreError::Attachment(_) | CoreError::ReadOnly(_)) => Ok(true),
             Err(e) => Err(e),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{KdfParams, NoteKind};
+
+    fn listed(w: &Workspace, id: &str) -> crate::manifest::ManifestNote {
+        w.manifest.notes().into_iter().find(|n| n.id == id).unwrap()
+    }
+
+    /// A note brought back in the trash: an earlier try put it in the
+    /// trash on this device and stopped before writing the manifest. The
+    /// retry writes the manifest too, so the other devices see it there.
+    #[test]
+    fn a_retry_puts_in_the_manifest_what_an_earlier_try_left_only_in_the_row() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = Workspace::create(d.path(), "senha-de-teste-longa", KdfParams::insecure_fast())
+            .unwrap()
+            .0;
+        let id = w.create_note(None, NoteKind::Doc).unwrap().id;
+        let mut row = w.store.note(&id).unwrap();
+        row.trashed_at = Some(1);
+        w.store.put_note(&row).unwrap();
+        assert!(listed(&w, &id).trashed.is_none());
+        let key = format!("{CARRY_MADE}{id}");
+        let made = MadeHere {
+            pinned: false,
+            trashed: true,
+        };
+        w.store
+            .set_meta(&key, &serde_json::to_vec(&made).unwrap())
+            .unwrap();
+        w.finish_made(&id).unwrap();
+        assert!(
+            listed(&w, &id).trashed.is_some(),
+            "in the trash for the others too"
+        );
+        assert!(w.store.meta(&key).unwrap().is_none());
     }
 }
