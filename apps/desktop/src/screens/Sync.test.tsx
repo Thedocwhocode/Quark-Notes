@@ -11,24 +11,18 @@ import type {
   SyncInfo,
 } from "../lib/types";
 import { findDialog } from "../test/dialog";
+import { fakeApi, off } from "../test/app";
 
-function fakeApi(overrides: Partial<Api>): Api {
-  const notImpl = () => Promise.reject(new Error("not used"));
-  return new Proxy(overrides as Api, {
-    get: (t, k: string) => (k in t ? (t as never)[k] : notImpl),
-  });
+/** The status event of sync coming online with the server "wss://s". */
+function onlineEvent(): SyncEvent {
+  return { kind: "status", ...off, enabled: true, server: "wss://s", state: "online" };
 }
 
-const off: SyncInfo = {
-  enabled: false,
-  server: null,
-  state: "off",
-  error: null,
-  retry_in_secs: null,
-  share_code: "qn1:abc",
-  fingerprint: "AB12 CD34",
-  account_closed: false,
-};
+/** Opens "Contatos e aparelhos" from the sync chip once it says "Sincronizado". */
+async function openContacts() {
+  fireEvent.click(await screen.findByShadowText("Sincronizado"));
+  fireEvent.click(await screen.findByShadowRole("button", { name: "Contatos e aparelhos" }));
+}
 
 const note: NoteSummary = {
   id: "n1",
@@ -187,13 +181,7 @@ describe("sync in the window", () => {
     });
     render(<App api={api} />);
     const item = await screen.findByShadowText("Pauta");
-    await push({
-      kind: "status",
-      ...off,
-      enabled: true,
-      server: "wss://s",
-      state: "online",
-    });
+    await push(onlineEvent());
     await screen.findByShadowText("Sincronizado");
     fireEvent.contextMenu(item);
     fireEvent.click(await screen.findByShadowText("Compartilhar…"));
@@ -230,13 +218,7 @@ describe("sync in the window", () => {
     });
     render(<App api={api} />);
     fireEvent.click(await screen.findByShadowText("Pauta"));
-    await push({
-      kind: "status",
-      ...off,
-      enabled: true,
-      server: "wss://s",
-      state: "online",
-    });
+    await push(onlineEvent());
     fireEvent.click(
       await screen.findByShadowRole("button", { name: "Compartilhar esta nota" }),
     );
@@ -271,17 +253,8 @@ describe("sync in the window", () => {
     });
     render(<App api={api} />);
     await screen.findByShadowText("Pauta");
-    await push({
-      kind: "status",
-      ...off,
-      enabled: true,
-      server: "wss://s",
-      state: "online",
-    });
-    fireEvent.click(await screen.findByShadowText("Sincronizado"));
-    fireEvent.click(
-      await screen.findByShadowRole("button", { name: "Contatos e aparelhos" }),
-    );
+    await push(onlineEvent());
+    await openContacts();
     const field = await screen.findByShadowLabelText("Nome de EF56 7890");
     fireEvent.input(field, { target: { value: "Ana" } });
     fireEvent.blur(field);
@@ -298,13 +271,7 @@ describe("sync in the window", () => {
     });
     render(<App api={api} />);
     fireEvent.click(await screen.findByShadowText("Pauta"));
-    await push({
-      kind: "status",
-      ...off,
-      enabled: true,
-      server: "wss://s",
-      state: "online",
-    });
+    await push(onlineEvent());
     expect(await screen.findByShadowText(/Somente leitura/)).toBeTruthy();
     // A note you may only read is not yours to share or format.
     expect(screen.queryByShadowRole("button", { name: "Compartilhar esta nota" })).toBeNull();
@@ -332,17 +299,8 @@ describe("sync in the window", () => {
     });
     render(<App api={api} />);
     await screen.findByShadowText("Pauta");
-    await push({
-      kind: "status",
-      ...off,
-      enabled: true,
-      server: "wss://s",
-      state: "online",
-    });
-    fireEvent.click(await screen.findByShadowText("Sincronizado"));
-    fireEvent.click(
-      await screen.findByShadowRole("button", { name: "Contatos e aparelhos" }),
-    );
+    await push(onlineEvent());
+    await openContacts();
     await screen.findByShadowText(/EF56 7890/);
     fireEvent.click(screen.getByShadowRole("tab", { name: "Aparelhos" }));
     await waitFor(() => expect(devicesList).toHaveBeenCalled());

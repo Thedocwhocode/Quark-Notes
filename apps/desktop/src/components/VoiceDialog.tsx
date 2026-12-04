@@ -1,13 +1,13 @@
 // "Voz": where the Whisper model is chosen, downloaded and removed, and the
 // spoken language set. The model runs on this computer; each file is checked
 // against a pinned checksum before use, and no sound ever leaves the machine.
-import { useCallback, useEffect, useRef, useState } from "react";
-import { Alert, Button, Dialog, Icon, Progress, Select } from "../ui";
+import { Alert, Button, Dialog, Icon, Select } from "../ui";
 import { useApi } from "../lib/context";
-import { errorText } from "../lib/api";
+import { usePolledStatus } from "../lib/polledStatus";
 import { hasKey, modelSlug, showMessage, useT } from "../i18n";
 import type { VoiceLanguage, VoiceModel, VoiceStatus } from "../lib/types";
 import { megabytes } from "./SemanticDialog";
+import { DownloadProgress, ModelFrame } from "./modelRows";
 
 /** The spoken languages, in the order the picker shows them. */
 const LANGUAGES: VoiceLanguage[] = ["pt", "en", "es", "zh", "auto"];
@@ -31,9 +31,7 @@ function ModelRow({
   const downloading = status.downloading?.[0] === model.id ? status.downloading : null;
   const busy = !!status.downloading || status.recording;
   return (
-    <div style={{ border: `1px solid ${inUse ? "var(--md-sys-color-primary)" : "var(--md-sys-color-outline-variant)"}`, borderRadius: 24, paddingLeft: 16, paddingRight: 16, paddingTop: 12, paddingBottom: 12, background: inUse ? "color-mix(in srgb, var(--md-sys-color-on-surface) 8%, transparent)" : "transparent" }}
-      role="group"
-      aria-label={label}>
+    <ModelFrame label={label} inUse={inUse}>
       <div style={{ display: "flex", flexDirection: "row", gap: 8, alignItems: "center" }}>
         <div style={{ flex: 1, minWidth: 0 }}>
           <p className="qn-text" style={{ fontWeight: 650 }}>
@@ -65,56 +63,21 @@ function ModelRow({
         )}
       </div>
       {downloading && (
-        <div style={{ display: "flex", flexDirection: "column", gap: 4, marginTop: 8 }}>
-          <p className="qn-text" style={{ fontSize: 13 }}>
-            {t("voice:downloading", { done: megabytes(downloading[1], locale), total: megabytes(downloading[2], locale) })}
-          </p>
-          <Progress value={downloading[2] ? downloading[1] / downloading[2] : 0} aria-label={t("voice:download_label", { model: label })} />
-        </div>
+        <DownloadProgress
+          done={downloading[1]}
+          total={downloading[2]}
+          text={t("voice:downloading", { done: megabytes(downloading[1], locale), total: megabytes(downloading[2], locale) })}
+          label={t("voice:download_label", { model: label })}
+        />
       )}
-    </div>
+    </ModelFrame>
   );
 }
 
 export function VoiceDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const api = useApi();
   const { t, locale } = useT();
-  const [status, setStatus] = useState<VoiceStatus | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
-  const [statusError, setStatusError] = useState<string | null>(null);
-
-  // Only the newest request may update the dialog; an older one that
-  // answers late would show a state that has already passed.
-  const latest = useRef(0);
-  const refresh = useCallback(() => {
-    const request = ++latest.current;
-    api.voiceStatus().then(
-      (st) => {
-        if (request !== latest.current) return;
-        setStatus(st);
-        setStatusError(null);
-      },
-      (e) => {
-        if (request === latest.current) setStatusError(errorText(e));
-      },
-    );
-  }, [api]);
-
-  useEffect(() => {
-    if (!open) return;
-    refresh();
-    const timer = setInterval(refresh, 1000);
-    return () => clearInterval(timer);
-  }, [open, refresh]);
-
-  const act = (p: Promise<void>) =>
-    p.then(
-      () => {
-        setActionError(null);
-        refresh();
-      },
-      (e) => setActionError(errorText(e)),
-    );
+  const { status, statusError, actionError, act } = usePolledStatus<VoiceStatus>(open, () => api.voiceStatus());
 
   const s = status;
   const error = actionError ?? statusError ?? s?.error;

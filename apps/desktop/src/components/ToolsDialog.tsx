@@ -4,13 +4,14 @@
 // nothing until the person picks where it goes: into the note, as one
 // edit of the editor's own that Ctrl+Z takes back, or into a new note
 // beside this one, which names it on its last line.
-import { useEffect, useRef, useState } from "react";
-import { Alert, Button, Dialog, Progress, Segmented, TextField } from "../ui";
+import { useState } from "react";
+import { Alert, Button, Dialog, Segmented, TextField } from "../ui";
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
-import { canAsk, nextJob } from "../lib/jobs";
-import { isAppMessage, useT } from "../i18n";
-import type { AskStatus, NoteSummary, TextTool } from "../lib/types";
+import { useModelDialog } from "../lib/modelJob";
+import { JobProgress } from "./JobProgress";
+import { useT } from "../i18n";
+import type { NoteSummary, TextTool } from "../lib/types";
 
 /** The longest request for a passage, as the core counts it (characters). */
 export const REQUEST_CHARS = 400;
@@ -37,69 +38,15 @@ export function ToolsDialog({
   const open = !!noteId;
   const [tool, setTool] = useState<TextTool>("summary");
   const [request, setRequest] = useState("");
-  const [status, setStatus] = useState<AskStatus | null>(null);
-  const [running, setRunning] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [loading, setLoading] = useState(false);
   const [draft, setDraft] = useState<{ text: string; cut: boolean; tool: TextTool } | null>(null);
-  const [error, setError] = useState<string | null>(null);
   // A draft belongs to the opening it started in; leaving the screen while
   // one is written stops it, since nobody could press "Parar" any more.
-  const opening = useRef(0);
-  const mounted = useRef(true);
-  const busy = useRef(false);
-  const job = useRef(0);
-  // Set by "Parar": what comes back after it is dropped.
-  const stopped = useRef(false);
-  const stop = () => {
-    stopped.current = true;
-    void api.askCancel(job.current).catch(() => undefined);
-  };
-
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-      if (busy.current) void api.askCancel(job.current).catch(() => undefined);
-    };
-  }, [api]);
-
-  useEffect(() => {
-    if (!open) return;
-    opening.current += 1;
-    setError(null);
-    setDraft(null);
-    setLoading(false);
-    let alive = true;
-    api.askStatus().then(
-      (s) => alive && setStatus(s),
-      (e) => alive && setError(errorText(e)),
-    );
-    return () => {
-      alive = false;
-    };
-  }, [api, open]);
-
-  useEffect(() => {
-    if (!open) return;
-    let off: (() => void) | undefined;
-    let alive = true;
-    void api
-      .onAsk((e) => {
-        if (e.tipo === "carregando") setLoading(true);
-        else if (e.tipo === "pronto") setLoading(false);
-      })
-      .then((f) => {
-        if (alive) off = f;
-        else f();
-      });
-    return () => {
-      alive = false;
-      off?.();
-    };
-  }, [api, open]);
-
-  const noModel = !!status && !canAsk(status);
+  const { status, noModel, running, loading, error, setError, opening, mounted, stop, run } = useModelDialog(
+    api,
+    open,
+    { opened: () => setDraft(null) },
+  );
   const requestText = request.trim();
   const requestTooLong = [...requestText].length > REQUEST_CHARS;
   const needsRequest = tool === "passage";
@@ -107,27 +54,11 @@ export function ToolsDialog({
 
   const write = async () => {
     if (!noteId) return;
-    const mine = opening.current;
-    const current = () => mounted.current && mine === opening.current;
-    busy.current = true;
-    stopped.current = false;
-    job.current = nextJob();
-    setRunning(true);
-    setError(null);
     setDraft(null);
-    try {
-      const out = await api.noteTool(noteId, tool, needsRequest ? requestText : null, job.current);
-      if (current() && !stopped.current) setDraft({ text: out.text, cut: out.cut, tool });
-    } catch (e) {
-      const cancelled = isAppMessage(e) && e.code === "question_cancelled";
-      if (current() && !cancelled) setError(errorText(e));
-    } finally {
-      busy.current = false;
-      if (mounted.current) {
-        setRunning(false);
-        setLoading(false);
-      }
-    }
+    await run(
+      (tag) => api.noteTool(noteId, tool, needsRequest ? requestText : null, tag),
+      (out) => setDraft({ text: out.text, cut: out.cut, tool }),
+    );
   };
 
   const save = async () => {
@@ -242,12 +173,7 @@ export function ToolsDialog({
             />
           )}
           {running && (
-            <div style={{ marginTop: 16 }} role="status">
-              <Progress aria-label={t("tools:progress_label")} />
-              <p className="qn-text qn-muted" style={{ fontSize: 13, marginTop: 8 }}>
-                {loading ? t("tools:loading") : t("tools:writing")}
-              </p>
-            </div>
+            <JobProgress label={t("tools:progress_label")} text={loading ? t("tools:loading") : t("tools:writing")} />
           )}
         </>
       )}

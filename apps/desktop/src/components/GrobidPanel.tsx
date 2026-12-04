@@ -2,9 +2,10 @@
 // address is checked in Rust (plain http only for this computer; nothing
 // rides along in it) and kept in the vault on this device alone, never
 // synced. Nothing is sent from here: the record panel's button does that.
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { Alert, Button, TextField } from "../ui";
 import { useApi } from "../lib/context";
+import { useAlive } from "../lib/alive";
 import { errorText } from "../lib/api";
 import { useT } from "../i18n";
 import type { GrobidView } from "../lib/types";
@@ -27,13 +28,7 @@ export function GrobidPanel({
   const [error, setError] = useState<string | null>(null);
   // These settings close with the record panel, which can happen while the
   // vault is still keeping the address.
-  const alive = useRef(true);
-  useEffect(() => {
-    alive.current = true;
-    return () => {
-      alive.current = false;
-    };
-  }, []);
+  const alive = useAlive();
 
   const act = async (value: string | null) => {
     setBusy(true);

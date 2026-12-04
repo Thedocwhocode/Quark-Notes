@@ -2,9 +2,9 @@
   "duplicacao": {
     "javascript": 0,
     "rust": 2827,
-    "tsx": 938,
-    "typescript": 11
+    "tsx": 297,
+    "typescript": 0
   },
-  "funcoes_sem_comentario": 588,
+  "funcoes_sem_comentario": 587,
   "mortas_permitidas": {}
 }

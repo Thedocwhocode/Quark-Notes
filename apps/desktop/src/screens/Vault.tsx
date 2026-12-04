@@ -161,9 +161,12 @@ export function Unlock({ onDone, onRecover }: { onDone: () => void; onRecover: (
   );
 }
 
-export function Recover({ onDone, onCancel }: { onDone: () => void; onCancel: () => void }) {
-  const api = useApi();
-  const { t } = useT();
+/**
+ * The 24 words and the new password that "Recuperar" and "Vincular" both
+ * ask for, and the submit that hands them to `send` (the words trimmed and
+ * in lower case). Both fields are emptied once it goes through.
+ */
+function usePhraseForm(send: (phrase: string, pw: string) => Promise<void>, onDone: () => void) {
   const [phrase, setPhrase] = useState("");
   const [pw, setPw] = useState("");
   const [busy, setBusy] = useState(false);
@@ -178,7 +181,7 @@ export function Recover({ onDone, onCancel }: { onDone: () => void; onCancel: ()
     setBusy(true);
     setError(null);
     try {
-      await api.vaultRecover(phrase.trim().toLowerCase(), pw);
+      await send(phrase.trim().toLowerCase(), pw);
       setPhrase("");
       setPw("");
       onDone();
@@ -188,6 +191,18 @@ export function Recover({ onDone, onCancel }: { onDone: () => void; onCancel: ()
       setBusy(false);
     }
   }
+
+  return { phrase, setPhrase, pw, setPw, busy, error, count, check, submit };
+}
+
+/** "Recuperar o cofre", reached from "Esqueci a senha": the 24 recovery words open the vault with a new password. */
+export function Recover({ onDone, onCancel }: { onDone: () => void; onCancel: () => void }) {
+  const api = useApi();
+  const { t } = useT();
+  const { phrase, setPhrase, pw, setPw, busy, error, count, check, submit } = usePhraseForm(
+    (words, password) => api.vaultRecover(words, password),
+    onDone,
+  );
 
   return (
     <Shell title={t("vault:recover_title")} subtitle={t("vault:recover_subtitle")}>
@@ -210,31 +225,11 @@ export function LinkDevice({ onDone, onCancel }: { onDone: () => void; onCancel:
   const api = useApi();
   const { t } = useT();
   const [server, setServer] = useState("");
-  const [phrase, setPhrase] = useState("");
-  const [pw, setPw] = useState("");
-  const [busy, setBusy] = useState(false);
-  // The error itself, put into words at render, so it follows a change of
-  // language made with the picker on this same screen.
-  const [error, setError] = useState<unknown>(null);
-  const count = phrase.trim().split(/\s+/).filter(Boolean).length;
+  const { phrase, setPhrase, pw, setPw, busy, error, count, check, submit } = usePhraseForm(
+    (words, password) => api.vaultLink(server.trim(), words, password),
+    onDone,
+  );
   const serverOk = /^wss?:\/\/\S+$/.test(server.trim());
-  const check = usePasswordCheck(pw);
-
-  async function submit(e: FormEvent) {
-    e.preventDefault();
-    setBusy(true);
-    setError(null);
-    try {
-      await api.vaultLink(server.trim(), phrase.trim().toLowerCase(), pw);
-      setPhrase("");
-      setPw("");
-      onDone();
-    } catch (err) {
-      setError(err);
-    } finally {
-      setBusy(false);
-    }
-  }
 
   return (
     <Shell

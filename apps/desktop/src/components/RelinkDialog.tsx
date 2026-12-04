@@ -3,9 +3,10 @@
 // changed: your things are still inside, and with the new key (the new 24
 // words, from whoever changed them) you get back in and carry along what
 // you wrote here while away.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { Alert, Button, Dialog, TextField } from "../ui";
 import { useApi } from "../lib/context";
+import { useAlive } from "../lib/alive";
 import { useT } from "../i18n";
 import { errorText } from "../lib/api";
 import type { CarryLeft } from "../lib/types";
@@ -19,13 +20,7 @@ export function RelinkDialog({ open, onClose, onDone }: { open: boolean; onClose
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // The window can close (the vault locked) while the server answers.
-  const alive = useRef(true);
-  useEffect(() => {
-    alive.current = true;
-    return () => {
-      alive.current = false;
-    };
-  }, []);
+  const alive = useAlive();
 
   useEffect(() => {
     if (!open) {

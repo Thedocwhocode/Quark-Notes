@@ -5,24 +5,12 @@
 import { useEffect, useRef, useState } from "react";
 import { IconButton, Icon, Tooltip } from "../ui";
 import { useApi } from "../lib/context";
+import { useAlive } from "../lib/alive";
 import { errorText } from "../lib/api";
 import { useT } from "../i18n";
 import type { AttachmentInfo, PdfAdded } from "../lib/types";
 import { ConfirmDialog } from "./NameDialog";
 import { MAX_PDF_BYTES, PDF_ACCEPT, pdfOutcome } from "./PdfDialog";
-
-/** False once the component is gone, so a reply that comes after it was
- * closed changes nothing and reports nothing. */
-function useAlive() {
-  const alive = useRef(true);
-  useEffect(() => {
-    alive.current = true;
-    return () => {
-      alive.current = false;
-    };
-  }, []);
-  return alive;
-}
 
 /** A size in the units people read: KB under a megabyte, MB above. */
 export function sizeText(bytes: number, locale: string): string {

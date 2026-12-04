@@ -3,13 +3,8 @@ import { act, fireEvent, render, waitFor } from "@testing-library/react";
 import { screen } from "shadow-dom-testing-library";
 import { App } from "../App";
 import { setLocale } from "../i18n";
-import type { Api } from "../lib/api";
 import type { PasswordCheck } from "../lib/types";
-
-function fakeApi(overrides: Partial<Api>): Api {
-  const notImpl = () => Promise.reject(new Error("not used"));
-  return new Proxy(overrides as Api, { get: (t, k: string) => (k in t ? (t as never)[k] : notImpl) });
-}
+import { fakeApi } from "../test/app";
 
 const words = Array.from({ length: 24 }, (_, i) => `palavra${i + 1}`);
 const STRONG = "pão de queijo às três da tarde";

@@ -46,6 +46,21 @@ function inEditable(t: EventTarget | null) {
   return t instanceof HTMLElement && (t.isContentEditable || t.tagName === "INPUT" || t.tagName === "TEXTAREA");
 }
 
+/** Runs one change the canvas's reader checks first: how many things it put
+ * on the board, or the reader's complaint, which comes back as JSON. */
+function readerOutcome(change: () => number): InsertResult {
+  try {
+    return { ok: true, count: change() };
+  } catch (e) {
+    try {
+      const p = JSON.parse(String(e)) as { code?: string; line?: number | null };
+      return { ok: false, code: p.code ?? "", line: p.line ?? null };
+    } catch {
+      return { ok: false, code: "", line: null };
+    }
+  }
+}
+
 const REMOTE_RETRY = 400;
 
 export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, onShare }: { noteId: string; onSummary: (n: NoteSummary) => void; remoteVersion?: number; onShare?: () => void }) {
@@ -99,18 +114,11 @@ export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, onShare }: 
     (src: string): InsertResult => {
       const app = appRef.current;
       if (!app) return { ok: false, code: "", line: null };
-      try {
+      return readerOutcome(() => {
         const count = app.insert_mermaid(src);
         sync();
-        return { ok: true, count };
-      } catch (e) {
-        try {
-          const p = JSON.parse(String(e)) as { code?: string; line?: number | null };
-          return { ok: false, code: p.code ?? "", line: p.line ?? null };
-        } catch {
-          return { ok: false, code: "", line: null };
-        }
-      }
+        return count;
+      });
     },
     [sync],
   );
@@ -134,18 +142,11 @@ export function CanvasEditor({ noteId, onSummary, remoteVersion = 0, onShare }: 
     (actions: string, shapes: ListedUnit[]): InsertResult => {
       const app = appRef.current;
       if (!app) return { ok: false, code: "", line: null };
-      try {
+      return readerOutcome(() => {
         const count = app.apply_actions(actions, JSON.stringify(shapes));
         sync();
-        return { ok: true, count };
-      } catch (e) {
-        try {
-          const p = JSON.parse(String(e)) as { code?: string; line?: number | null };
-          return { ok: false, code: p.code ?? "", line: p.line ?? null };
-        } catch {
-          return { ok: false, code: "", line: null };
-        }
-      }
+        return count;
+      });
     },
     [sync],
   );

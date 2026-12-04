@@ -5,22 +5,7 @@ import { ApiContext } from "../lib/context";
 import type { Api } from "../lib/api";
 import type { AskEvent, AskStatus, NoteSummary, ToolOutcome } from "../lib/types";
 import { ToolsDialog, REQUEST_CHARS } from "./ToolsDialog";
-
-const ready = {
-  models: [],
-  recommended: "qwen3-4b",
-  ram: 0,
-  cpus: 1,
-  chosen: "qwen3-4b",
-  server_found: true,
-  cpu_ok: true,
-  ready: true,
-  starting: false,
-  downloading: null,
-  asking: false,
-  error: null,
-  cloud: false,
-} as AskStatus;
+import { ready } from "../test/askStatus";
 
 const made: NoteSummary = {
   id: "n2",

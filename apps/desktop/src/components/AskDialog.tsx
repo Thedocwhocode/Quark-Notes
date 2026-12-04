@@ -11,12 +11,15 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import { Alert, Button, Chip, Dialog, Icon, IconButton, List, ListItem, Progress, TextField } from "../ui";
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
-import { getLocale, hasKey, isAppMessage, modelSlug, showMessage, useT } from "../i18n";
+import { getLocale, hasKey, modelSlug, showMessage, useT } from "../i18n";
+import { isCancelled, useAskEvents } from "../lib/modelJob";
 import type { AskModel, AskSource, AskStatus, ChatMessage, ChatSummary } from "../lib/types";
 import { megabytes } from "./SemanticDialog";
 import { splitCitations } from "./askCitations";
 import { MemoryPanel } from "./MemoryPanel";
 import { CloudPanel } from "./CloudPanel";
+import { DownloadProgress, ModelFrame } from "./modelRows";
+import { usePolledStatus } from "../lib/polledStatus";
 
 /** What a citation needs to show and open its note. */
 type Cited = Pick<AskSource, "n" | "note_id" | "title">;
@@ -51,9 +54,6 @@ export function turnsOf(messages: ChatMessage[]): Turn[] {
   return out;
 }
 
-// The code Rust sends when a question is stopped: nothing to show.
-const CANCELLED = "question_cancelled";
-
 /** A model size in whole gigabytes, written the way the app's language writes numbers. */
 function gigabytes(bytes: number, locale: string = getLocale()): string {
   return `${Math.round(bytes / 1024 ** 3).toLocaleString(locale)} GB`;
@@ -80,9 +80,7 @@ function ModelRow({
   const recommended = status.recommended === model.id;
   const tight = status.ram > 0 && status.ram < model.min_ram;
   return (
-    <div style={{ border: `1px solid ${inUse ? "var(--md-sys-color-primary)" : "var(--md-sys-color-outline-variant)"}`, borderRadius: 24, paddingLeft: 16, paddingRight: 16, paddingTop: 12, paddingBottom: 12, background: inUse ? "color-mix(in srgb, var(--md-sys-color-on-surface) 8%, transparent)" : "transparent" }}
-      role="group"
-      aria-label={label}>
+    <ModelFrame label={label} inUse={inUse}>
       <div style={{ display: "flex", flexDirection: "row", gap: 8, alignItems: "center" }}>
         <div style={{ flex: 1, minWidth: 0 }}>
           <p className="qn-text" style={{ fontWeight: 650 }}>
@@ -129,17 +127,14 @@ function ModelRow({
         )}
       </div>
       {downloading && (
-        <div style={{ display: "flex", flexDirection: "column", gap: 4, marginTop: 8 }}>
-          <p className="qn-text" style={{ fontSize: 13 }}>
-            {t("ask:downloading", { done: megabytes(downloading[1], locale), total: megabytes(downloading[2], locale) })}
-          </p>
-          <Progress
-            value={downloading[2] ? downloading[1] / downloading[2] : 0}
-            aria-label={t("ask:download_label", { model: label })}
-          />
-        </div>
+        <DownloadProgress
+          done={downloading[1]}
+          total={downloading[2]}
+          text={t("ask:downloading", { done: megabytes(downloading[1], locale), total: megabytes(downloading[2], locale) })}
+          label={t("ask:download_label", { model: label })}
+        />
       )}
-    </div>
+    </ModelFrame>
   );
 }
 
@@ -190,9 +185,9 @@ export function AskDialog({
 }) {
   const api = useApi();
   const { t, locale } = useT();
-  const [status, setStatus] = useState<AskStatus | null>(null);
-  const [statusError, setStatusError] = useState<string | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
+  const { status, statusError, actionError, setActionError, refresh, act } = usePolledStatus<AskStatus>(open, () =>
+    api.askStatus(),
+  );
   const [managing, setManaging] = useState(false);
   const [view, setView] = useState<"ask" | "conversations" | "memory">("ask");
   const [conversation, setConversation] = useState<string | null>(null);
@@ -211,59 +206,22 @@ export function AskDialog({
   const [asking, setAsking] = useState(false);
   const [loadingModel, setLoadingModel] = useState(false);
 
-  // Only the newest status request may update the dialog.
-  const latest = useRef(0);
-  const refresh = useCallback(() => {
-    const request = ++latest.current;
-    api.askStatus().then(
-      (st) => {
-        if (request !== latest.current) return;
-        setStatus(st);
-        setStatusError(null);
-      },
-      (e) => {
-        if (request === latest.current) setStatusError(errorText(e));
-      },
-    );
-  }, [api]);
-
-  useEffect(() => {
-    if (!open) return;
-    refresh();
-    const timer = setInterval(refresh, 1000);
-    return () => clearInterval(timer);
-  }, [open, refresh]);
-
   // The answer arrives in pieces while askQuestion is still running.
-  useEffect(() => {
-    if (!open) return;
-    let off: (() => void) | undefined;
-    let alive = true;
-    void api.onAsk((e) => {
-      if (e.tipo === "carregando") setLoadingModel(true);
-      else if (e.tipo === "pronto") setLoadingModel(false);
-      // The pieces of a question asked under an older number (the dialog
-      // moved to another conversation, or closed and opened again) belong
-      // to that one: they must not write over what is shown now.
-      else if (streaming.current !== loads.current) {
-        /* an older question's piece: dropped */
-      } else if (e.tipo === "fontes") {
-        setLoadingModel(false);
-        setSources(e.fontes);
-      } else if (e.tipo === "texto") setText((prev) => prev + e.texto);
-      else if (e.tipo === "lembrado") {
-        setText(e.fato);
-        setLiveRemembered(true);
-      }
-    }).then((f) => {
-      if (alive) off = f;
-      else f();
-    });
-    return () => {
-      alive = false;
-      off?.();
-    };
-  }, [api, open]);
+  useAskEvents(api, open, setLoadingModel, (e) => {
+    // The pieces of a question asked under an older number (the dialog
+    // moved to another conversation, or closed and opened again) belong
+    // to that one: they must not write over what is shown now.
+    if (streaming.current !== loads.current) {
+      /* an older question's piece: dropped */
+    } else if (e.tipo === "fontes") {
+      setLoadingModel(false);
+      setSources(e.fontes);
+    } else if (e.tipo === "texto") setText((prev) => prev + e.texto);
+    else if (e.tipo === "lembrado") {
+      setText(e.fato);
+      setLiveRemembered(true);
+    }
+  });
 
   // A question running when the dialog closes is stopped: the answer
   // arrives in pieces that only the open dialog listens to.
@@ -362,7 +320,7 @@ export function AskDialog({
         setCited(null);
       })
       .catch((e) => setActionError(errorText(e)));
-  }, [open, loadConversations, openConversation]);
+  }, [open, loadConversations, openConversation, setActionError]);
 
   const newConversation = () => {
     nextLoad();
@@ -403,15 +361,6 @@ export function AskDialog({
     }
     if (!open) prepared.current = false;
   }, [api, open, usable, status?.cloud, status?.server_found, status?.cpu_ok]);
-
-  const act = (p: Promise<void>) =>
-    p.then(
-      () => {
-        setActionError(null);
-        refresh();
-      },
-      (e) => setActionError(errorText(e)),
-    );
 
   const ask = async (e?: FormEvent) => {
     e?.preventDefault();
@@ -462,8 +411,8 @@ export function AskDialog({
         setActionError(t("ask:not_kept"));
       }
     } catch (err) {
-      const cancelled = isAppMessage(err) && err.code === CANCELLED;
-      if (!cancelled && load === loads.current) setActionError(errorText(err));
+      // A question stopped on purpose: nothing to show.
+      if (!isCancelled(err) && load === loads.current) setActionError(errorText(err));
     } finally {
       setAsking(false);
       setLoadingModel(false);

@@ -4,13 +4,13 @@
 // original is never touched. Formulas, code, function calls and link
 // addresses are kept out of the model's reach, so they come back as they
 // were.
-import { useEffect, useRef, useState } from "react";
-import { Alert, Button, Dialog, Progress, Select } from "../ui";
+import { useState } from "react";
+import { Alert, Button, Dialog, Select } from "../ui";
 import { useApi } from "../lib/context";
-import { errorText } from "../lib/api";
-import { canAsk, nextJob } from "../lib/jobs";
-import { LOCALES, LOCALE_NAMES, isAppMessage, useT, type I18n, type Locale } from "../i18n";
-import type { AskStatus, NoteSummary } from "../lib/types";
+import { useModelDialog } from "../lib/modelJob";
+import { JobProgress } from "./JobProgress";
+import { LOCALES, LOCALE_NAMES, useT, type I18n, type Locale } from "../i18n";
+import type { NoteSummary } from "../lib/types";
 
 /** The language a note is most likely wanted in: not the one the app is in. */
 export function defaultTarget(locale: Locale): Locale {
@@ -44,97 +44,34 @@ export function TranslateDialog({
   const { t, locale } = useT();
   const open = !!note;
   const [target, setTarget] = useState<Locale>(() => defaultTarget(locale));
-  const [status, setStatus] = useState<AskStatus | null>(null);
-  const [running, setRunning] = useState(false);
-  const [loading, setLoading] = useState(false);
   const [progress, setProgress] = useState<[number, number] | null>(null);
-  const [error, setError] = useState<string | null>(null);
   // A translation belongs to the opening it started in: what an older one
-  // reports after the dialog closed and opened again is not shown.
-  const opening = useRef(0);
-  // Whether the dialog is still on screen, and whether a translation it
-  // started is still running. Leaving the screen stops the translation:
-  // nobody could see it or press "Parar" any more.
-  const mounted = useRef(true);
-  const busy = useRef(false);
-  // The tag of the translation this dialog has running.
-  const job = useRef(0);
-  const stop = () => void api.askCancel(job.current).catch(() => undefined);
-
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-      if (busy.current) void api.askCancel(job.current).catch(() => undefined);
-    };
-  }, [api]);
-
-  useEffect(() => {
-    if (!open) return;
-    opening.current += 1;
-    setError(null);
-    setProgress(null);
-    setLoading(false);
-    setTarget(defaultTarget(locale));
-    let alive = true;
-    api.askStatus().then(
-      (s) => alive && setStatus(s),
-      (e) => alive && setError(errorText(e)),
-    );
-    return () => {
-      alive = false;
-    };
-    // oxlint-disable-next-line react-hooks/exhaustive-deps -- the language is reset when the dialog opens, not when the app's language changes
-  }, [api, open]);
-
-  useEffect(() => {
-    if (!open) return;
-    let off: (() => void) | undefined;
-    let alive = true;
-    void api
-      .onAsk((e) => {
-        if (e.tipo === "carregando") setLoading(true);
-        else if (e.tipo === "pronto") setLoading(false);
-        else if (e.tipo === "traduzindo") {
-          setLoading(false);
-          setProgress([e.feito, e.total]);
-        }
-      })
-      .then((f) => {
-        if (alive) off = f;
-        else f();
-      });
-    return () => {
-      alive = false;
-      off?.();
-    };
-  }, [api, open]);
-
-  const noModel = !!status && !canAsk(status);
+  // reports after the dialog closed and opened again is not shown. Leaving
+  // the screen stops it: nobody could see it or press "Parar" any more.
+  // The language is reset when the dialog opens, not when the app's
+  // language changes.
+  const { status, noModel, running, loading, setLoading, error, stop, run } = useModelDialog(api, open, {
+    opened: () => {
+      setProgress(null);
+      setTarget(defaultTarget(locale));
+    },
+    other: (e) => {
+      if (e.tipo === "traduzindo") {
+        setLoading(false);
+        setProgress([e.feito, e.total]);
+      }
+    },
+  });
 
   const start = async () => {
     if (!note) return;
-    const mine = opening.current;
-    const current = () => mounted.current && mine === opening.current;
-    busy.current = true;
-    job.current = nextJob();
-    setRunning(true);
-    setError(null);
     setProgress(null);
-    try {
-      const out = await api.noteTranslate(note.id, target, job.current);
-      if (current()) onDone(out.note_id, out.kept);
-    } catch (e) {
-      // Stopped on purpose: nothing to report.
-      const stopped = isAppMessage(e) && e.code === "question_cancelled";
-      if (current() && !stopped) setError(errorText(e));
-    } finally {
-      busy.current = false;
-      if (mounted.current) {
-        setRunning(false);
-        setLoading(false);
-      }
-    }
+    // Whatever comes back for this opening is shown, even after "Parar".
+    await run(
+      (tag) => api.noteTranslate(note.id, target, tag),
+      (out) => onDone(out.note_id, out.kept),
+      { keepAfterStop: true },
+    );
   };
 
   const share = progress && progress[1] > 0 ? progress[0] / progress[1] : undefined;
@@ -177,17 +114,18 @@ export function TranslateDialog({
         style={{ width: "100%" }}
       />
       {running && (
-        <div style={{ marginTop: 16 }} role="status">
-          <Progress value={loading ? undefined : share} aria-label={t("translate:progress_label")} />
-          <p className="qn-text qn-muted" style={{ fontSize: 13, marginTop: 8 }}>
-            {loading || !progress
+        <JobProgress
+          label={t("translate:progress_label")}
+          value={loading ? undefined : share}
+          text={
+            loading || !progress
               ? t("translate:loading")
               : t("translate:progress", {
                   done: Math.min(progress[0] + 1, progress[1]),
                   total: progress[1],
-                })}
-          </p>
-        </div>
+                })
+          }
+        />
       )}
       {error && (
         <Alert severity="error" style={{ marginTop: 16 }}>

@@ -3,25 +3,10 @@ import { act, fireEvent, render, waitFor } from "@testing-library/react";
 import { screen } from "shadow-dom-testing-library";
 import { ApiContext } from "../lib/context";
 import type { Api } from "../lib/api";
-import type { AskStatus, AttachmentInfo, GrobidView, ReferenceFilled, ReferenceView, SummaryMade } from "../lib/types";
+import type { AttachmentInfo, GrobidView, ReferenceFilled, ReferenceView, SummaryMade } from "../lib/types";
 import { t } from "../i18n";
 import { ReferencePanel, filledText, grobidText, lookedUpText } from "./ReferencePanel";
-
-const ready = {
-  models: [],
-  recommended: "qwen3-4b",
-  ram: 0,
-  cpus: 1,
-  chosen: "qwen3-4b",
-  server_found: true,
-  cpu_ok: true,
-  ready: true,
-  starting: false,
-  downloading: null,
-  asking: false,
-  error: null,
-  cloud: false,
-} as AskStatus;
+import { ready } from "../test/askStatus";
 
 const fromFile: ReferenceView = {
   title: "statins_trial",

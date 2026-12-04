@@ -9,6 +9,28 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.9.38] - 2026-12-04
+
+### Em linguagem simples
+
+#### Mudado
+
+- **As janelas do app perderam o código repetido.** Nada muda no app para quem usa: as telas, os textos e os botões são os mesmos. Trechos copiados entre as janelas que entregam um trabalho ao modelo (traduzir, desenhar um diagrama, arrumar um quadro, as ferramentas de texto, preencher a ficha e resumir um estudo) agora vivem num lugar só: o número do trabalho em andamento, o "Parar" que alcança só esse trabalho, o aviso de que o modelo está carregando e a barra de progresso. O mesmo vale para a leitura do estado dos modelos que se atualiza a cada segundo (em "Pergunte às notas" e em "Voz"), para a moldura e a barra de download de cada modelo, para as telas de recuperar o cofre e de ligar outro computador e para as preparações repetidas dos testes. Quando um desses trechos precisar mudar, muda uma vez. A duplicação contada no app caiu de 938 para 297 linhas em TSX e de 11 para 0 em TypeScript, e a linha de base travou os novos números.
+
+#### Limites conhecidos
+
+- Algumas repetições ficam de propósito: passos curtos repetidos dentro de um mesmo arquivo de teste (cada teste fica mais claro lido inteiro), a leitura do estado da busca por sentido (ela não descarta uma resposta atrasada como as outras, e juntá-las mudaria o que aparece), as listas de estados de janelas parecidas e o topo das linhas de modelo de "Pergunte às notas" e de "Voz", que mostram campos diferentes.
+
+### Mudado
+
+- `apps/desktop/src/lib/modelJob.ts`: `useModelJob` guarda o número do trabalho do modelo em andamento, o "Parar" (`stop`) que alcança só ele e a parada do trabalho que ainda roda quando a janela sai da tela; `isCancelled` reconhece o `question_cancelled`; `useAskEvents` ouve os eventos "carregando" e "pronto" e passa os outros adiante; `useModelDialog` junta o estado de uma janela de um trabalho por vez (estado do modelo lido a cada abertura, `running`, `loading`, `error`, número da abertura) e `run`, que só mostra o que volta se a janela ainda está na mesma abertura, não foi parada (salvo `keepAfterStop`, usado na tradução, que nunca leu a marca de parada) e `still` vale (o trancamento do cofre em "Organizar"). Substituem os blocos copiados de `ArrangeDialog`, `DiagramDialog`, `ToolsDialog` e `TranslateDialog`; `ReferencePanel`, `SummaryPanel` e `AskDialog` usam as partes menores.
+- `apps/desktop/src/lib/polledStatus.ts`: `usePolledStatus` lê um estado a cada segundo com a janela aberta, guarda só a leitura mais nova e roda os botões (`act`); usado por `AskDialog` e `VoiceDialog`.
+- `apps/desktop/src/lib/alive.ts`: `useAlive` (antes local em `Attachments.tsx`) diz se o componente ainda está na tela; usado também por `CloudPanel`, `GrobidPanel`, `MemoryPanel`, `RelinkDialog` e `RotateKeysDialog`.
+- `apps/desktop/src/components/JobProgress.tsx` (a barra e a linha de um trabalho do modelo) e `components/modelRows.tsx` (`ModelFrame` e `DownloadProgress` das linhas de modelo).
+- `screens/Vault.tsx`: `usePhraseForm` junta as palavras, a senha nova e o envio de `Recover` e `LinkDevice`. `canvas/CanvasEditor.tsx`: `readerOutcome` lê a contagem ou a queixa do leitor do quadro em `insertMermaid` e `applyActions`. `components/CoverDialog.tsx`: `changeGallery` serve a `save` e `remove`.
+- Testes: `src/test/askStatus.ts` (estado pronto do modelo), `src/test/app.ts` (`fakeApi` e `off`), `onlineEvent` e `openContacts` em `Sync.test.tsx`, e `ui/tokens.test.ts` passa a usar o `contrast` de `lib/folderStyle.ts`.
+- `scripts/qualidade-base.json`: duplicação em TSX de 938 para 297 linhas e em TypeScript de 11 para 0; funções sem comentário de 588 para 587.
+
 ## [v0.9.37] - 2026-12-04
 
 ### Em linguagem simples

@@ -3,13 +3,13 @@
 // It comes either from a note, sketched by the model on this computer, or
 // from Mermaid text pasted in. Either way the canvas's own reader checks
 // it first, and the whole diagram lands as one step: Ctrl+Z takes it away.
-import { useEffect, useRef, useState } from "react";
-import { Alert, Button, Dialog, Progress, Segmented, Select, TextField } from "../ui";
+import { useRef, useState } from "react";
+import { Alert, Button, Dialog, Segmented, Select, TextField } from "../ui";
 import { useApi } from "../lib/context";
-import { errorText } from "../lib/api";
-import { canAsk, nextJob } from "../lib/jobs";
-import { isAppMessage, useT, type I18n } from "../i18n";
-import type { AskStatus, NoteSummary } from "../lib/types";
+import { useModelDialog } from "../lib/modelJob";
+import { JobProgress } from "../components/JobProgress";
+import { useT, type I18n } from "../i18n";
+import type { NoteSummary } from "../lib/types";
 
 /** What the board made of the diagram. */
 export type InsertResult = { ok: true; count: number } | { ok: false; code: string; line: number | null };
@@ -55,79 +55,27 @@ export function DiagramDialog({
   const [notes, setNotes] = useState<NoteSummary[] | null>(null);
   const [picked, setPicked] = useState("");
   const [source, setSource] = useState("");
-  const [status, setStatus] = useState<AskStatus | null>(null);
-  const [running, setRunning] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   // A sketch belongs to the opening it started in; leaving the screen
   // while one runs stops it, since nobody could press "Parar" any more.
-  const opening = useRef(0);
-  const mounted = useRef(true);
-  const busy = useRef(false);
-  // The tag of the sketch running here: a stop reaches that one only.
-  const job = useRef(0);
-  // Set by "Parar": whatever the sketch brings back after that is dropped,
-  // even if it was already on its way, so nothing lands after a stop.
-  const stopped = useRef(false);
+  // The notes to pick from are read with the model's state on each
+  // opening, and again when the drawing changes.
+  const { status, noModel, running, loading, error, setError, stop, run } = useModelDialog(api, open, {
+    read: async (alive) => {
+      const [list, s] = await Promise.all([api.notes(null), api.askStatus()]);
+      if (alive()) {
+        const docs = list.filter((n) => n.kind === "doc" && n.id !== boardId);
+        setNotes(docs);
+        setPicked((p) => (docs.some((n) => n.id === p) ? p : (docs[0]?.id ?? "")));
+      }
+      return s;
+    },
+    again: boardId,
+  });
   // The model's text, handed to the paste field when the board could not
   // take it, came from a note it read only the start of: the notice goes
   // with it while the field holds that text or a fix of it, and is dropped
   // once the field is emptied for something else.
   const cut = useRef(false);
-  const stop = () => {
-    stopped.current = true;
-    void api.askCancel(job.current).catch(() => undefined);
-  };
-
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-      if (busy.current) void api.askCancel(job.current).catch(() => undefined);
-    };
-  }, [api]);
-
-  useEffect(() => {
-    if (!open) return;
-    opening.current += 1;
-    setError(null);
-    setLoading(false);
-    let alive = true;
-    Promise.all([api.notes(null), api.askStatus()]).then(
-      ([list, s]) => {
-        if (!alive) return;
-        const docs = list.filter((n) => n.kind === "doc" && n.id !== boardId);
-        setNotes(docs);
-        setPicked((p) => (docs.some((n) => n.id === p) ? p : (docs[0]?.id ?? "")));
-        setStatus(s);
-      },
-      (e) => alive && setError(errorText(e)),
-    );
-    return () => {
-      alive = false;
-    };
-  }, [api, open, boardId]);
-
-  useEffect(() => {
-    if (!open) return;
-    let off: (() => void) | undefined;
-    let alive = true;
-    void api
-      .onAsk((e) => {
-        if (e.tipo === "carregando") setLoading(true);
-        else if (e.tipo === "pronto") setLoading(false);
-      })
-      .then((f) => {
-        if (alive) off = f;
-        else f();
-      });
-    return () => {
-      alive = false;
-      off?.();
-    };
-  }, [api, open]);
-
-  const noModel = !!status && !canAsk(status);
 
   const place = (mermaid: string, cut: boolean): boolean => {
     const r = onInsert(mermaid);
@@ -141,32 +89,17 @@ export function DiagramDialog({
 
   const sketch = async () => {
     if (!picked) return;
-    const mine = opening.current;
-    const current = () => mounted.current && mine === opening.current;
-    busy.current = true;
-    stopped.current = false;
-    job.current = nextJob();
-    setRunning(true);
-    setError(null);
-    try {
-      const out = await api.noteDiagram(picked, job.current);
-      if (!current() || stopped.current) return;
-      if (!place(out.mermaid, out.cut)) {
-        // Shown as text, so it can be fixed by hand and tried again.
-        cut.current = out.cut;
-        setSource(out.mermaid);
-        setMode("paste");
-      }
-    } catch (e) {
-      const stopped = isAppMessage(e) && e.code === "question_cancelled";
-      if (current() && !stopped) setError(errorText(e));
-    } finally {
-      busy.current = false;
-      if (mounted.current) {
-        setRunning(false);
-        setLoading(false);
-      }
-    }
+    await run(
+      (tag) => api.noteDiagram(picked, tag),
+      (out) => {
+        if (!place(out.mermaid, out.cut)) {
+          // Shown as text, so it can be fixed by hand and tried again.
+          cut.current = out.cut;
+          setSource(out.mermaid);
+          setMode("paste");
+        }
+      },
+    );
   };
 
   const insert = () => {
@@ -237,12 +170,7 @@ export function DiagramDialog({
             />
           )}
           {running && (
-            <div style={{ marginTop: 16 }} role="status">
-              <Progress aria-label={t("diagram:progress_label")} />
-              <p className="qn-text qn-muted" style={{ fontSize: 13, marginTop: 8 }}>
-                {loading ? t("diagram:loading") : t("diagram:working")}
-              </p>
-            </div>
+            <JobProgress label={t("diagram:progress_label")} text={loading ? t("diagram:loading") : t("diagram:working")} />
           )}
         </>
       ) : (

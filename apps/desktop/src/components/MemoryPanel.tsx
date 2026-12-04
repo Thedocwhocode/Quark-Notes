@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Alert, Button, IconButton, List, ListItem, TextField } from "../ui";
 import { useApi } from "../lib/context";
+import { useAlive } from "../lib/alive";
 import { errorText } from "../lib/api";
 import { useT } from "../i18n";
 import type { Fact } from "../lib/types";
@@ -27,13 +28,7 @@ export function MemoryPanel({ onBack }: { onBack: () => void }) {
   // before the change, so it is dropped.
   const reads = useRef(0);
   // Once the panel is closed, nothing that comes back is shown or read again.
-  const alive = useRef(true);
-  useEffect(() => {
-    alive.current = true;
-    return () => {
-      alive.current = false;
-    };
-  }, []);
+  const alive = useAlive();
   const load = useCallback(async (keepError = false) => {
     const read = ++reads.current;
     try {
@@ -44,7 +39,7 @@ export function MemoryPanel({ onBack }: { onBack: () => void }) {
     } catch (e) {
       if (alive.current && read === reads.current) setError(errorText(e));
     }
-  }, [api]);
+  }, [api, alive]);
 
   useEffect(() => {
     void load();
