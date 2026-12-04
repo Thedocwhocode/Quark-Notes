@@ -6,15 +6,33 @@
 //! piece's place and how many pieces there are, so a piece cannot be moved
 //! to another file or place, and a file cannot be cut short or padded
 //! with pieces from another copy without the open failing.
+//!
+//! The last piece is padded (phase 10, deliverable 4), so the server learns
+//! only roughly how big a file is: a file of one piece is padded like any
+//! sealed content (see `pad.rs`), and in a file of several pieces the last
+//! one is padded to a full piece. The piece count, about one per megabyte,
+//! still shows.
 
 use hmac::{Hmac, KeyInit, Mac};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use zeroize::Zeroizing;
+
+use crate::pad::{pad_to, padded_len, unpad};
 use crate::{CryptoError, Key32, MasterKey, aad, open, seal};
 
 /// How much of a file one sealed piece holds.
 pub const ASSET_CHUNK: usize = 1024 * 1024;
+
+/// The longest a piece's plaintext gets: a full piece and the padding
+/// marker, in the last piece of a file sealed with padding.
+pub const ASSET_PIECE_MAX: usize = ASSET_CHUNK + 1;
+
+/// The associated data's domain for pieces sealed with padding (the last
+/// one padded), and for pieces sealed by apps from before it.
+const PADDED: &str = "asset/piece/padded";
+const LEGACY: &str = "asset/piece";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AssetKey {
@@ -41,10 +59,24 @@ impl AssetKey {
         };
         let total =
             u32::try_from(pieces.len()).map_err(|_| CryptoError::Format("asset too large"))?;
+        let last = pieces.len() - 1;
         pieces
             .iter()
             .enumerate()
-            .map(|(i, p)| seal(&self.key, &self.piece_aad(asset_id, i as u32, total), p))
+            .map(|(i, p)| {
+                let aad = self.piece_aad(PADDED, asset_id, i as u32, total);
+                if i < last {
+                    return seal(&self.key, &aad, p);
+                }
+                // Alone, the piece pads like any content; after others, to
+                // a full piece, so only the piece count tells the size.
+                let target = if total == 1 {
+                    padded_len(p.len() + 1).min(ASSET_PIECE_MAX)
+                } else {
+                    ASSET_PIECE_MAX
+                };
+                seal(&self.key, &aad, &Zeroizing::new(pad_to(p, target)))
+            })
             .collect()
     }
 
@@ -55,22 +87,38 @@ impl AssetKey {
         if total == 0 {
             return Err(CryptoError::Format("asset has no pieces"));
         }
+        // The first piece says how the file was sealed: with padding (now)
+        // or without it (apps up to v0.9.40). Every piece must agree.
+        let padded = open(
+            &self.key,
+            &self.piece_aad(PADDED, asset_id, 0, total),
+            &pieces[0],
+        )
+        .is_ok();
+        let domain = if padded { PADDED } else { LEGACY };
         let mut out = Vec::with_capacity(pieces.len() * ASSET_CHUNK);
+        let last = pieces.len() - 1;
         for (i, p) in pieces.iter().enumerate() {
-            out.extend(open(
+            let plain = open(
                 &self.key,
-                &self.piece_aad(asset_id, i as u32, total),
+                &self.piece_aad(domain, asset_id, i as u32, total),
                 p,
-            )?);
+            )?;
+            if padded && i == last {
+                out.extend(unpad(plain)?);
+            } else {
+                out.extend(plain);
+            }
         }
         Ok(out)
     }
 
     /// Binds one sealed piece to its file, key version, position and the
-    /// file's piece count, so pieces cannot be swapped, dropped or reordered.
-    fn piece_aad(&self, asset_id: &str, index: u32, total: u32) -> Vec<u8> {
+    /// file's piece count, so pieces cannot be swapped, dropped or reordered,
+    /// under `domain` ([`PADDED`] or [`LEGACY`]).
+    fn piece_aad(&self, domain: &str, asset_id: &str, index: u32, total: u32) -> Vec<u8> {
         aad(
-            "asset/piece",
+            domain,
             &[
                 asset_id.as_bytes(),
                 &self.version.to_be_bytes(),
@@ -239,6 +287,100 @@ mod tests {
         assert_eq!(pieces.len(), 1);
         assert_eq!(k.open_file("a1", &pieces).unwrap(), b"");
         assert!(k.open_file("a1", &[]).is_err());
+    }
+
+    /// Seals `data` the way apps up to v0.9.40 did: no padding, under the
+    /// old associated data.
+    fn seal_legacy(k: &AssetKey, asset_id: &str, data: &[u8]) -> Vec<Vec<u8>> {
+        let pieces: Vec<&[u8]> = if data.is_empty() {
+            vec![&[][..]]
+        } else {
+            data.chunks(ASSET_CHUNK).collect()
+        };
+        let total = pieces.len() as u32;
+        pieces
+            .iter()
+            .enumerate()
+            .map(|(i, p)| seal(&k.key, &k.piece_aad(LEGACY, asset_id, i as u32, total), p).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn only_a_bucket_of_the_size_shows_in_the_sealed_pieces() {
+        let k = AssetKey::generate().unwrap();
+        let overhead = crate::NONCE_LEN + crate::TAG_LEN;
+        // One piece: padded like any content, so nearby sizes look the same.
+        let a = k.seal_file("a1", &vec![1u8; 300_000]).unwrap();
+        let b = k.seal_file("a1", &vec![1u8; 302_500]).unwrap();
+        assert_eq!(a[0].len(), b[0].len());
+        assert_eq!(a[0].len() - overhead, padded_len(300_001));
+        // A few bytes and an empty file look the same too.
+        let tiny = k.seal_file("a1", b"%PDF").unwrap();
+        assert_eq!(tiny[0].len(), k.seal_file("a1", b"").unwrap()[0].len());
+        // Several pieces: the last one is always a full piece, so a file of
+        // three pieces tells only that it is between two and three megabytes.
+        for len in [
+            ASSET_CHUNK * 2 + 1,
+            ASSET_CHUNK * 2 + 700_000,
+            ASSET_CHUNK * 3,
+        ] {
+            let pieces = k.seal_file("a1", &vec![9u8; len]).unwrap();
+            assert_eq!(pieces.len(), 3);
+            assert!(pieces.iter().all(|p| p.len() <= ASSET_PIECE_MAX + overhead));
+            assert_eq!(pieces[2].len(), ASSET_PIECE_MAX + overhead, "{len}");
+            assert_eq!(k.open_file("a1", &pieces).unwrap(), vec![9u8; len]);
+        }
+        // A file of exactly one full piece still opens as itself.
+        let full = vec![5u8; ASSET_CHUNK];
+        assert_eq!(
+            k.open_file("a1", &k.seal_file("a1", &full).unwrap())
+                .unwrap(),
+            full
+        );
+    }
+
+    /// Files sealed by v0.9.40 (merge base 88020e2, before padding) with
+    /// `AssetKey { key: [9; 32], version: 2 }` as asset "a1", recorded once
+    /// so the reference does not go through the helpers this change edits.
+    const SMALL_BEFORE_PADDING: &str =
+        "FkGlop8GD+X7+J1itkiosrdb61bmY0V1wDcQmtZaNz6gH+m8Dj6cWlrJtEfIZCkzAqi70Whh";
+    const EMPTY_BEFORE_PADDING: &str = "5/1A13UJjOhX2wrTWF0nhIGVxTLbyhqWw/xsFeYkK1REZCj1la+n2g==";
+
+    #[test]
+    fn a_file_sealed_before_padding_still_opens() {
+        use base64::Engine;
+        let k = AssetKey {
+            key: Key32::from_bytes([9; 32]),
+            version: 2,
+        };
+        let piece = |s: &str| base64::engine::general_purpose::STANDARD.decode(s).unwrap();
+        let small = vec![piece(SMALL_BEFORE_PADDING)];
+        assert_eq!(k.open_file("a1", &small).unwrap(), b"%PDF-1.4 velho");
+        assert!(k.open_file("a2", &small).is_err());
+        let empty = vec![piece(EMPTY_BEFORE_PADDING)];
+        assert_eq!(k.open_file("a1", &empty).unwrap(), b"");
+    }
+
+    #[test]
+    fn files_of_several_pieces_open_in_either_form_and_the_forms_never_mix() {
+        let k = AssetKey::generate().unwrap();
+        // Several pieces in the old form (too big to record as a fixture;
+        // the fixed small files above pin the old associated data).
+        let data: Vec<u8> = (0..ASSET_CHUNK * 2 + 17).map(|i| (i % 253) as u8).collect();
+        let old = seal_legacy(&k, "a1", &data);
+        assert_eq!(k.open_file("a1", &old).unwrap(), data);
+        // A legacy piece in a padded file, or the reverse, does not open.
+        let data = vec![4u8; ASSET_CHUNK + 9];
+        let new = k.seal_file("a1", &data).unwrap();
+        let old = seal_legacy(&k, "a1", &data);
+        assert!(
+            k.open_file("a1", &[new[0].clone(), old[1].clone()])
+                .is_err()
+        );
+        assert!(
+            k.open_file("a1", &[old[0].clone(), new[1].clone()])
+                .is_err()
+        );
     }
 
     #[test]

@@ -4,6 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::pad::{open_padded, seal_padded};
 use crate::{CryptoError, Key32, MasterKey, aad, open, seal};
 
 /// What a ciphertext holds. Bound into the AAD so a snapshot can never be
@@ -73,30 +74,45 @@ impl NoteKey {
         })
     }
 
-    /// Seals one piece of this note's content of the given kind.
+    /// Seals one piece of this note's content of the given kind, padded
+    /// (see `pad.rs`) so its length says little about the content.
     pub fn encrypt(
         &self,
         note_id: &str,
         kind: ContentKind,
         plaintext: &[u8],
     ) -> Result<Vec<u8>, CryptoError> {
-        seal(&self.key, &self.content_aad(note_id, kind), plaintext)
+        seal_padded(
+            &self.key,
+            &self.content_aad("note/content/padded", note_id, kind),
+            &self.content_aad("note/content", note_id, kind),
+            plaintext,
+            usize::MAX,
+        )
     }
 
-    /// Opens content sealed by [`NoteKey::encrypt`] for the same note and kind.
+    /// Opens content sealed by [`NoteKey::encrypt`] for the same note and
+    /// kind, also when an app from before padding sealed it.
     pub fn decrypt(
         &self,
         note_id: &str,
         kind: ContentKind,
         sealed: &[u8],
     ) -> Result<Vec<u8>, CryptoError> {
-        open(&self.key, &self.content_aad(note_id, kind), sealed)
+        open_padded(
+            &self.key,
+            &self.content_aad("note/content/padded", note_id, kind),
+            &self.content_aad("note/content", note_id, kind),
+            sealed,
+        )
     }
 
-    /// Binds sealed content to the note, the key version and the content kind.
-    fn content_aad(&self, note_id: &str, kind: ContentKind) -> Vec<u8> {
+    /// Binds sealed content to the note, the key version and the content
+    /// kind, under `domain` (`note/content/padded` now, `note/content`
+    /// before padding).
+    fn content_aad(&self, domain: &str, note_id: &str, kind: ContentKind) -> Vec<u8> {
         aad(
-            "note/content",
+            domain,
             &[note_id.as_bytes(), &self.version.to_be_bytes(), kind.tag()],
         )
     }
@@ -203,6 +219,39 @@ impl WrappedNoteKey {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `NoteKey { key: [7; 32], version: 3 }.encrypt("n1", Meta, "titulo
+    /// antigo")`, sealed by v0.9.40 (merge base 88020e2, before padding)
+    /// and recorded once, so the reference does not go through the helpers
+    /// this change edits.
+    const META_BEFORE_PADDING: &str =
+        "iAFn8Yde7F3FSYBeTsEYdBUWVglL8S3e5/iMAQD9dnyFY3NuW9wpMQVpPHi4KQTMcALm54o=";
+
+    #[test]
+    fn content_sealed_before_padding_still_opens_and_new_content_is_padded() {
+        use base64::Engine;
+        let key = NoteKey {
+            key: Key32::from_bytes([7; 32]),
+            version: 3,
+        };
+        let old = base64::engine::general_purpose::STANDARD
+            .decode(META_BEFORE_PADDING)
+            .unwrap();
+        assert_eq!(
+            key.decrypt("n1", ContentKind::Meta, &old).unwrap(),
+            b"titulo antigo"
+        );
+        assert!(key.decrypt("n1", ContentKind::Update, &old).is_err());
+        let new = key.encrypt("n1", ContentKind::Meta, b"titulo").unwrap();
+        assert_eq!(
+            new.len(),
+            crate::NONCE_LEN + crate::PAD_FLOOR + crate::TAG_LEN
+        );
+        assert_eq!(
+            key.decrypt("n1", ContentKind::Meta, &new).unwrap(),
+            b"titulo"
+        );
+    }
 
     #[test]
     fn a_carried_note_gets_the_same_key_on_every_device_and_no_other() {

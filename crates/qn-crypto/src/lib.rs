@@ -24,6 +24,7 @@ mod identity;
 mod keys;
 mod members;
 mod note;
+mod pad;
 mod share;
 mod signed;
 mod sync;
@@ -31,7 +32,8 @@ mod vault;
 
 pub use aead::{NONCE_LEN, TAG_LEN, open, seal};
 pub use asset::{
-    ASSET_CHUNK, AssetIndex, AssetKey, WrappedAssetKey, file_fingerprint, piece_blob, split_piece,
+    ASSET_CHUNK, ASSET_PIECE_MAX, AssetIndex, AssetKey, WrappedAssetKey, file_fingerprint,
+    piece_blob, split_piece,
 };
 pub use epoch::KeyEpoch;
 pub use error::CryptoError;
@@ -40,6 +42,7 @@ pub use identity::{Identity, PublicIdentity};
 pub use keys::{Key32, MasterKey, random_bytes};
 pub use members::MemberEvent;
 pub use note::{ContentKind, NoteKey, WrappedNoteKey};
+pub use pad::{FLOOR as PAD_FLOOR, pad, padded_len, unpad};
 pub use share::{ShareEnvelope, open_share, seal_share};
 pub use signed::{EditorPass, PASS_LEN, SIGNED_MAGIC, Signed, open_signed, sign_edit};
 pub use sync::{DeviceKey, ManifestKey, split_update};

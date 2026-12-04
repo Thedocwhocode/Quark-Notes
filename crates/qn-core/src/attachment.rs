@@ -15,7 +15,9 @@
 //! details.
 
 use qn_cite::{DoiSource, normalize_doi};
-use qn_crypto::{ASSET_CHUNK, AssetKey, NONCE_LEN, TAG_LEN, WrappedAssetKey, file_fingerprint};
+use qn_crypto::{
+    ASSET_CHUNK, ASSET_PIECE_MAX, AssetKey, NONCE_LEN, TAG_LEN, WrappedAssetKey, file_fingerprint,
+};
 use qn_store::{AttachmentRow, NoteKind};
 use serde::Serialize;
 
@@ -42,8 +44,10 @@ const MAX_NAME: usize = 200;
 /// The most pieces a file the vault takes is sealed in.
 pub(crate) const MAX_PIECES: u32 = (MAX_ATTACHMENT_BYTES / ASSET_CHUNK) as u32 + 1;
 
-/// The largest sealed piece: a full piece of the file, its nonce and tag.
-pub(crate) const MAX_SEALED_PIECE: usize = ASSET_CHUNK + NONCE_LEN + TAG_LEN;
+/// The largest sealed piece: a full piece of the file and, in the last
+/// piece, the padding marker (see `qn_crypto::ASSET_PIECE_MAX`), with its
+/// nonce and tag.
+pub(crate) const MAX_SEALED_PIECE: usize = ASSET_PIECE_MAX + NONCE_LEN + TAG_LEN;
 
 /// How many pieces a file of `size` bytes is sealed in (an empty file is
 /// one empty piece).

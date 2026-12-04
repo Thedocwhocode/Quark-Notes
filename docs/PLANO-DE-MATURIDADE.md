@@ -611,9 +611,13 @@ dá desempenho e segurança de memória sem coletor de lixo.
    texto cifrado ao seu dono e à sua versão, parâmetros do Argon2id conferidos com a
    recomendação atual da OWASP, troca de chaves por época, chaves apagadas da memória
    (`zeroize`) ao trancar o cofre.
-4. **Vazamento de metadados:** medir o que o servidor ainda deduz sem ler nada, como o
-   tamanho das notas, a hora das edições e quantas notas existem, e decidir o que
-   esconder com preenchimento ou lotes.
+4. **Vazamento de metadados** (feito na v0.9.41, em [METADADOS.md](METADADOS.md), com o
+   achado 6 do modelo de ameaças tratado; o teste
+   `crates/qn-sync-client/tests/metadados.rs` mede o que o servidor guarda): medir o que
+   o servidor ainda deduz sem ler nada, como o tamanho das notas, a hora das edições e
+   quantas notas existem, e decidir o que esconder com preenchimento ou lotes. Ficou o
+   preenchimento de tudo o que é selado e ids sorteados; a hora das edições, a contagem
+   e quem compartilha com quem ficam à vista, com o motivo escrito.
 5. **Fuzzing e testes de propriedade** nas funções que abrem dados vindos de fora
    (envelopes de compartilhamento, mensagens do Sync, cabeçalho do cofre), mais
    `cargo audit` e `cargo deny` na CI para dependências com falha conhecida.

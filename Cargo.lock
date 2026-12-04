@@ -4954,6 +4954,7 @@ dependencies = [
  "qn-core",
  "qn-crypto",
  "qn-sync-client",
+ "qn-sync-proto",
  "qn-sync-server",
  "rustls",
  "tempfile",

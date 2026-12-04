@@ -72,7 +72,10 @@ pub(crate) fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
-/// A new id (UUID v7), so ids sort roughly by when they were made.
+/// A new random id (UUID v4). Until v0.9.40 ids were UUID v7, which carry
+/// the time they were made; a note's id reaches the server in a share
+/// envelope, so a random one no longer tells it when the note was created
+/// (phase 10, deliverable 4). Lists never ordered by id alone.
 pub(crate) fn new_id() -> String {
-    uuid::Uuid::now_v7().to_string()
+    uuid::Uuid::new_v4().to_string()
 }

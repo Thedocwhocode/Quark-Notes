@@ -24,9 +24,9 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use common::{Dev, pdf_with_content};
+use common::{Dev, pdf_with_content, serve};
 use qn_core::{ChatMessage, CoverKind, NoteKind};
-use qn_sync_server::{MemRepo, PgRepo, app};
+use qn_sync_server::{MemRepo, PgRepo};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 /// How long a device waits for something before the test fails.
@@ -458,17 +458,7 @@ fn assert_nothing_in_clear(loot: &Loot, server: &[Vec<u8>]) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn nothing_the_user_writes_leaves_in_clear() {
     let repo = MemRepo::new();
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let server = listener.local_addr().unwrap();
-    let served = repo.clone();
-    tokio::spawn(async move {
-        axum::serve(
-            listener,
-            app(served, SERVER_NAME).into_make_service_with_connect_info::<SocketAddr>(),
-        )
-        .await
-        .unwrap();
-    });
+    let server = serve(repo.clone(), SERVER_NAME).await;
     let loot = write_everything_and_sync(server).await;
     assert_nothing_in_clear(&loot, &repo.stored_bytes());
 }
@@ -490,16 +480,7 @@ async fn nothing_reaches_the_database_in_clear() {
         .expect("connect to the database")
         .writing_without_claim_for_tests();
     repo.reset_for_tests().await.expect("reset the database");
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let server = listener.local_addr().unwrap();
-    tokio::spawn(async move {
-        axum::serve(
-            listener,
-            app(repo, SERVER_NAME).into_make_service_with_connect_info::<SocketAddr>(),
-        )
-        .await
-        .unwrap();
-    });
+    let server = serve(repo, SERVER_NAME).await;
     let loot = write_everything_and_sync(server).await;
     let reader = PgRepo::connect(&db).await.expect("connect again to read");
     let stored = reader.stored_bytes().await.expect("read every table");
