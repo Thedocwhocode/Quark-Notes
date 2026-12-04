@@ -320,6 +320,16 @@ class MortasLista(unittest.TestCase):
             "comando:d já tem uso: tire da lista mortas_permitidas",
         ])
 
+    def test_a_reason_must_be_written_text(self):
+        # `null`, números e listas no JSON não são motivo escrito.
+        found = [("rust:a", "x.rs:1"), ("rust:b", "x.rs:2"), ("rust:c", "x.rs:3")]
+        allowed = {"rust:a": None, "rust:b": 0, "rust:c": ["motivo"]}
+        self.assertEqual(Q.judge_dead(found, allowed), [
+            "rust:a está na lista sem motivo",
+            "rust:b está na lista sem motivo",
+            "rust:c está na lista sem motivo",
+        ])
+
 
 if __name__ == "__main__":
     unittest.main()

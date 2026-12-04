@@ -574,7 +574,7 @@ def judge_dead(found: list[tuple[str, str]], allowed: dict[str, str]) -> list[st
     problems = [f"{where} {key}" for key, where in found if key not in allowed]
     dead_keys = {key for key, _ in found}
     for key, reason in sorted(allowed.items()):
-        if not str(reason).strip():
+        if not isinstance(reason, str) or not reason.strip():
             problems.append(f"{key} está na lista sem motivo")
         elif key not in dead_keys:
             problems.append(f"{key} já tem uso: tire da lista mortas_permitidas")

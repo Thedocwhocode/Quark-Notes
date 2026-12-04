@@ -16,7 +16,7 @@ com os nomes dos arquivos e das funções. Cada correção tem um teste que falh
 #### Mudado
 
 - **Saiu o código que ninguém usava.** Nada muda no app para quem usa. Uma faxina tirou 13 funções antigas que nada chamava, 4 pedidos do app ao núcleo que a tela já não fazia (mover pasta, trocar o texto inteiro de uma nota e pôr ou tirar uma forma do quadro uma por uma; a tela usa hoje os caminhos que mandam as mudanças juntas) e os 4 atalhos do app que levavam a eles. São 180 linhas a menos para ler e manter.
-- **E agora isso é vigiado.** A checagem automática ganhou uma regra nova: reprova quando aparece uma função que ninguém chama, um atalho do app sem uso ou um pedido ao núcleo que a tela nunca faz. Quando algo fica parado de propósito (um recurso a caminho), entra numa lista com o motivo escrito. A lista começa vazia.
+- **E agora isso é vigiado.** A checagem automática ganhou uma regra nova: reprova quando aparece uma função pública do Rust que ninguém chama, um atalho do app sem uso ou um pedido ao núcleo que a tela nunca faz. Quando algo fica parado de propósito (um recurso a caminho), entra numa lista com o motivo escrito. A lista começa vazia.
 
 #### Limites conhecidos
 
@@ -31,7 +31,7 @@ com os nomes dos arquivos e das funções. Cada correção tem um teste que falh
 
 ### Adicionado
 
-- `scripts/qualidade.py mortas`, com 13 testes novos em `scripts/qualidade_test.py`. Reprova (1) uma função `pub` do Rust em `crates/` ou `apps/desktop/src-tauri` cujo nome não aparece em nenhum outro lugar fora da definição e de comentários (linhas inteiras, fim de linha depois de `//` e trechos `/* */`; `//` dentro de aspas é texto) (o frontend conta, porque chama pelo nome o que o `#[wasm_bindgen]` exporta; testes contam); (2) uma chave do objeto `api` de `apps/desktop/src/lib/api.ts` sem uso nos arquivos do app fora os testes; (3) um comando do `generate_handler!` que nenhum arquivo de `apps/desktop/src` chama pelo nome entre aspas. Exceções vão em `mortas_permitidas` de `scripts/qualidade-base.json`, cada uma com o motivo; item sem motivo ou que voltou a ter uso também reprova. Roda na etapa "Qualidade" do `scripts/check.sh`.
+- `scripts/qualidade.py mortas`, com 14 testes novos em `scripts/qualidade_test.py`. Reprova (1) uma função `pub` do Rust em `crates/` ou `apps/desktop/src-tauri` cujo nome não aparece em nenhum outro lugar fora da definição e de comentários (linhas inteiras, fim de linha depois de `//` e trechos `/* */`; `//` dentro de aspas é texto) (o frontend conta, porque chama pelo nome o que o `#[wasm_bindgen]` exporta; testes contam); (2) uma chave do objeto `api` de `apps/desktop/src/lib/api.ts` sem uso nos arquivos do app fora os testes; (3) um comando do `generate_handler!` que nenhum arquivo de `apps/desktop/src` chama pelo nome entre aspas. Exceções vão em `mortas_permitidas` de `scripts/qualidade-base.json`, cada uma com o motivo; item sem motivo ou que voltou a ter uso também reprova. Roda na etapa "Qualidade" do `scripts/check.sh`.
 - `scripts/qualidade-base.json`: `funcoes_sem_comentario` de 597 para 588 e duplicação em Rust de 4.747 para 4.741 linhas.
 
 ## [v0.9.34] - 2026-12-04
