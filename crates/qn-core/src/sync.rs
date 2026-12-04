@@ -3215,7 +3215,11 @@ impl Workspace {
             if newest >= 2 && self.epoch_read(&note_id)? < newest {
                 continue;
             }
-            self.rotate(&note_id, None)?;
+            // One note's failure must not stop the poll: the note stays
+            // unsigned and the next poll tries again.
+            if let Err(e) = self.rotate(&note_id, None) {
+                eprintln!("could not move a shared note to a signed key, will try again: {e}");
+            }
         }
         Ok(())
     }
@@ -4575,6 +4579,36 @@ mod stale_tests {
         w.sync_poll(&mut s).unwrap();
         assert!(!w.queued_key_changes().unwrap().contains(&note_id));
         manifest_caught_up(&mut w, &mut s);
+        w.sync_poll(&mut s).unwrap();
+        assert!(w.queued_key_changes().unwrap().contains(&note_id));
+    }
+
+    /// Kody on PR 56: moving an old shared note to a signed key that fails
+    /// leaves the poll going, and the next poll tries again.
+    #[test]
+    fn moving_a_note_to_a_signed_key_that_fails_does_not_stop_the_poll() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = workspace(&d);
+        let other = tempfile::tempdir().unwrap();
+        let bia_id = workspace(&other).identity.public();
+        let (mut s, note_id, doc, first) = one_edit_on_its_way(&mut w);
+        w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
+        share_delivered(&mut w, &mut s, &note_id, doc, &bia_id);
+        w.store
+            .run_sql_for_tests(&format!(
+                "DELETE FROM meta WHERE key = '{}{note_id}';",
+                crate::edits::SIGNED_FROM
+            ))
+            .unwrap();
+        w.store
+            .run_sql_for_tests(
+                "CREATE TEMP TRIGGER fail_keys BEFORE INSERT ON note_keys \
+                 BEGIN SELECT RAISE(ABORT, 'falha de teste'); END;",
+            )
+            .unwrap();
+        w.sync_poll(&mut s).expect("the poll goes on");
+        assert!(!w.queued_key_changes().unwrap().contains(&note_id));
+        w.store.run_sql_for_tests("DROP TRIGGER fail_keys").unwrap();
         w.sync_poll(&mut s).unwrap();
         assert!(w.queued_key_changes().unwrap().contains(&note_id));
     }
