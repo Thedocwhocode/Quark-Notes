@@ -168,6 +168,23 @@ impl Client {
         self.try_recv(Duration::from_secs(5)).await.is_none()
     }
 
+    /// Like [`Client::closed`], but first skips more "account closed"
+    /// errors: a session whose account another session closes can be told
+    /// twice, once by its own request and once when the server ends the
+    /// account's other sessions, and both may land before the close.
+    async fn closed_after_account_closed(&mut self) -> bool {
+        loop {
+            match self.try_recv(Duration::from_secs(5)).await {
+                None => return true,
+                Some(ServerMsg::Error {
+                    code: ErrorCode::AccountClosed,
+                    ..
+                }) => {}
+                Some(_) => return false,
+            }
+        }
+    }
+
     async fn push(&mut self, doc: DocId, n: u8, data: &[u8]) -> ServerMsg {
         self.send(ClientMsg::Push {
             doc,
@@ -2053,7 +2070,7 @@ async fn closing_twice_at_once(addr: SocketAddr) {
             } => {}
             other => panic!("expected the account closed, got {other:?}"),
         }
-        assert!(c.closed().await);
+        assert!(c.closed_after_account_closed().await);
     }
     assert_eq!(closed, 1);
 }

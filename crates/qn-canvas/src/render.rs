@@ -59,6 +59,8 @@ pub struct Renderer {
 }
 
 impl Renderer {
+    /// The drawing commands of an element, made again only when its version
+    /// changed since the last call.
     pub fn element(&mut self, e: &Element) -> &[Cmd] {
         let key = (e.version, e.version_nonce);
         let fresh = self
@@ -78,6 +80,7 @@ impl Renderer {
     }
 }
 
+/// Reads `#rgb`, `#rrggbb` or `#rrggbbaa`; empty or `transparent` gives `None`.
 pub fn parse_color(s: &str) -> Option<Srgba> {
     let s = s.trim();
     if s.is_empty() || s.eq_ignore_ascii_case("transparent") {
@@ -111,6 +114,7 @@ pub fn parse_color(s: &str) -> Option<Srgba> {
     ))
 }
 
+/// The dash pattern of the element's stroke style, widening with the stroke.
 fn dash_for(e: &Element) -> Vec<f64> {
     match e.stroke_style {
         StrokeStyle::Solid => vec![],
@@ -119,6 +123,8 @@ fn dash_for(e: &Element) -> Vec<f64> {
     }
 }
 
+/// The rough.js options for an element: its seed (plus `seed_offset`),
+/// roughness (calmer for small shapes), stroke, fill and fill style.
 fn options(e: &Element, seed_offset: u64) -> Options {
     let sw = e.stroke_width.max(0.5) as f32;
     let solid = e.stroke_style == StrokeStyle::Solid;
@@ -156,6 +162,7 @@ fn options(e: &Element, seed_offset: u64) -> Options {
     }
 }
 
+/// Turns roughr's drawing operations into this crate's path steps.
 fn ops_to_path(ops: &[roughr::core::Op<f64>]) -> Vec<PathOp> {
     ops.iter()
         .filter_map(|op| match (&op.op, op.data.as_slice()) {
@@ -169,6 +176,8 @@ fn ops_to_path(ops: &[roughr::core::Op<f64>]) -> Vec<PathOp> {
         .collect()
 }
 
+/// Appends the commands of one roughr drawable: strokes for outlines,
+/// fills, and the fill's sketch lines.
 fn drawable_cmds(d: &Drawable<f64>, e: &Element, out: &mut Vec<Cmd>) {
     let dash = dash_for(e);
     let sw = d.options.stroke_width.unwrap_or(1.0) as f64;
@@ -201,6 +210,8 @@ fn drawable_cmds(d: &Drawable<f64>, e: &Element, out: &mut Vec<Cmd>) {
     }
 }
 
+/// The strokes of an arrowhead at `tip`, pointing away from `from`, sized
+/// to the segment and stroke width (a dot is drawn elsewhere).
 fn arrowhead_lines(tip: Pt, from: Pt, kind: Arrowhead, sw: f64) -> Vec<(Pt, Pt)> {
     let dir = tip - from;
     let len = dir.len();
@@ -221,6 +232,7 @@ fn arrowhead_lines(tip: Pt, from: Pt, kind: Arrowhead, sw: f64) -> Vec<(Pt, Pt)>
     }
 }
 
+/// Every drawing command of one element, in its own rotated frame.
 pub fn draw_element(e: &Element) -> Vec<Cmd> {
     let g = Generator::default();
     let mut out = vec![Cmd::Begin {

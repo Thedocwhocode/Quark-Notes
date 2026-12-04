@@ -27,6 +27,7 @@ pub enum Tool {
 }
 
 impl Tool {
+    /// The tool for its name as the toolbar sends it (`"select"`, `"arrow"`...).
     pub fn parse(s: &str) -> Option<Tool> {
         Some(match s {
             "select" => Tool::Select,
@@ -43,6 +44,8 @@ impl Tool {
         })
     }
 
+    /// The element kind a drag-to-draw tool creates; `None` for tools that
+    /// don't draw by dragging (select, hand, free hand, text, eraser).
     fn shape(self) -> Option<Kind> {
         Some(match self {
             Tool::Rectangle => Kind::Rectangle,
@@ -92,14 +95,17 @@ pub struct Viewport {
 }
 
 impl Viewport {
+    /// A screen point in world coordinates.
     pub fn to_world(&self, s: Pt) -> Pt {
         s * (1.0 / self.zoom) + self.scroll
     }
 
+    /// A world point in screen coordinates; the inverse of [`Viewport::to_world`].
     pub fn to_screen(&self, w: Pt) -> Pt {
         (w - self.scroll) * self.zoom
     }
 
+    /// The part of the world the screen shows.
     pub fn world_rect(&self) -> Rect {
         Rect::from_points(self.scroll, self.to_world(self.size))
     }
@@ -243,6 +249,8 @@ pub struct Editor {
     pub dirty: bool,
 }
 
+/// A rough text width (0.55 of the font size per character), used until
+/// the host gives a real measure with [`Editor::set_measure`].
 fn approx_measure(font: &str, line: &str) -> f64 {
     let size: f64 = font
         .split("px")
@@ -253,6 +261,8 @@ fn approx_measure(font: &str, line: &str) -> f64 {
 }
 
 impl Editor {
+    /// An empty editor at 100% zoom with the select tool; `seed` starts the
+    /// random ids and stroke seeds.
     pub fn new(seed: u64) -> Editor {
         Editor {
             els: Vec::new(),
@@ -283,12 +293,14 @@ impl Editor {
         }
     }
 
+    /// Sets how text is measured: `m(font, line)` gives the line's width.
     pub fn set_measure(&mut self, m: impl Fn(&str, &str) -> f64 + 'static) {
         self.measure = Box::new(m);
     }
 
     // ---- randomness and ids ----
 
+    /// The next pseudo-random number (xorshift64*).
     fn next(&mut self) -> u64 {
         // xorshift64*
         let mut x = self.rng;
@@ -299,6 +311,7 @@ impl Editor {
         x.wrapping_mul(0x2545_F491_4F6C_DD1D)
     }
 
+    /// A new 20-character element id from the random stream.
     fn new_id(&mut self) -> String {
         const A: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
         let mut s = String::with_capacity(20);
@@ -313,18 +326,22 @@ impl Editor {
 
     // ---- scene access ----
 
+    /// The elements in drawing order.
     pub fn elements(&self) -> &[Element] {
         &self.els
     }
 
+    /// The element with this id.
     pub fn get(&self, id: &str) -> Option<&Element> {
         self.els.iter().find(|e| e.id == id)
     }
 
+    /// The position of the element with this id.
     fn index_of(&self, id: &str) -> Option<usize> {
         self.els.iter().position(|e| e.id == id)
     }
 
+    /// Puts the elements back in drawing order (z key, then id).
     fn sort(&mut self) {
         self.els
             .sort_by(|a, b| a.z.cmp(&b.z).then_with(|| a.id.cmp(&b.id)));
@@ -425,6 +442,7 @@ impl Editor {
         self.dirty = true;
     }
 
+    /// Removes an element another device deleted, without recording it for undo.
     pub fn apply_remote_remove(&mut self, id: &str) {
         self.els.retain(|e| e.id != id);
         self.selection.retain(|s| s != id);
@@ -433,6 +451,8 @@ impl Editor {
 
     // ---- change tracking ----
 
+    /// Remembers an element's state (and the selection) before the first
+    /// change in the current step, so the step can be undone.
     fn touch(&mut self, id: &str) {
         if !self.pending.contains_key(id) {
             let before = self.get(id).cloned();
@@ -444,6 +464,7 @@ impl Editor {
         }
     }
 
+    /// Marks an element as changed: a new version and a new version nonce.
     fn bump(&mut self, e: &mut Element) {
         e.version += 1;
         e.version_nonce = self.next() >> 11;
@@ -472,6 +493,7 @@ impl Editor {
         self.dirty = true;
     }
 
+    /// Deletes an element, recording it for undo.
     fn remove(&mut self, id: &str) {
         if self.get(id).is_none() {
             return;
@@ -513,6 +535,8 @@ impl Editor {
         }
     }
 
+    /// The elements changed since the last call, for saving and syncing,
+    /// with repeated changes to the same element kept once (the last).
     pub fn take_changes(&mut self) -> Vec<Change> {
         // Collapse repeated writes to the same id, keeping the last.
         let mut seen = HashSet::new();
@@ -527,6 +551,9 @@ impl Editor {
         out
     }
 
+    /// Puts back saved element states (undo or redo): each one replaces the
+    /// current element, with a version above the current one so it wins on
+    /// other devices, or deletes it when the saved state is `None`.
     fn restore(&mut self, items: Vec<(String, Option<Element>)>, selection: Vec<String>) {
         for (id, state) in items {
             match state {
@@ -556,14 +583,17 @@ impl Editor {
         self.dirty = true;
     }
 
+    /// Whether there is a step to undo.
     pub fn can_undo(&self) -> bool {
         !self.undo.is_empty()
     }
 
+    /// Whether there is a step to redo.
     pub fn can_redo(&self) -> bool {
         !self.redo.is_empty()
     }
 
+    /// Undoes the last step; does nothing during a gesture or text edit.
     pub fn undo(&mut self) {
         if !matches!(self.gesture, Gesture::None) || self.editing.is_some() {
             return;
@@ -580,6 +610,7 @@ impl Editor {
         }
     }
 
+    /// Redoes the last undone step; does nothing during a gesture or text edit.
     pub fn redo(&mut self) {
         if !matches!(self.gesture, Gesture::None) || self.editing.is_some() {
             return;
@@ -597,10 +628,13 @@ impl Editor {
 
     // ---- hit testing ----
 
+    /// How near the pointer must be to hit a stroke: 8 screen pixels in world units.
     fn tolerance(&self) -> f64 {
         8.0 / self.view.zoom
     }
 
+    /// Whether world point `p` touches the element: its outline within `tol`
+    /// (plus half the stroke), or anywhere inside a filled shape.
     pub fn hit(e: &Element, p: Pt, tol: f64) -> bool {
         if e.is_deleted {
             return false;
@@ -645,6 +679,7 @@ impl Editor {
             .map(|e| e.id.clone())
     }
 
+    /// Copies of the selected elements, in drawing order.
     fn selected(&self) -> Vec<Element> {
         self.els
             .iter()
@@ -653,6 +688,7 @@ impl Editor {
             .collect()
     }
 
+    /// The world box around the whole selection.
     fn selection_bounds(&self) -> Option<Rect> {
         self.selected()
             .iter()
@@ -660,11 +696,15 @@ impl Editor {
             .reduce(Rect::union)
     }
 
+    /// Whether the element is edited by its points (lines, arrows) rather than a box.
     fn uses_point_handles(e: &Element) -> bool {
         matches!(e.kind, Kind::Line | Kind::Arrow)
     }
 
     /// Handles of the current selection in screen space.
+    /// Handles of the current selection in screen space: one per point for a
+    /// line or arrow; corners, side handles (when big enough, not for text)
+    /// and rotation for one shape; corners and rotation for several.
     fn handles(&self) -> Vec<(Handle, Pt)> {
         let sel = self.selected();
         let z = self.view.zoom;
@@ -722,6 +762,8 @@ impl Editor {
         }
     }
 
+    /// The handle under screen point `s`, when the select tool is on and
+    /// nothing selected is locked.
     fn handle_at(&self, s: Pt) -> Option<Handle> {
         if self.tool != Tool::Select || self.selected().iter().any(|e| e.locked) {
             return None;
@@ -734,10 +776,13 @@ impl Editor {
 
     // ---- pointer input ----
 
+    /// Holding space turns any drag into panning.
     pub fn set_space(&mut self, down: bool) {
         self.space = down;
     }
 
+    /// Starts a gesture at screen point `s`: pan (middle or right button,
+    /// space, hand tool), select, erase, text, free hand or drawing a shape.
     pub fn pointer_down(&mut self, s: Pt, button: i16, m: Mods) {
         self.last_pointer = s;
         if self.editing.is_some() {
@@ -787,6 +832,9 @@ impl Editor {
         }
     }
 
+    /// Pointer down with the select tool: grab a handle (rotate, move a point,
+    /// resize), toggle with shift, start a marquee on empty space, or start
+    /// moving the selection (alt moves a copy).
     fn select_down(&mut self, s: Pt, p: Pt, m: Mods) {
         if let Some(h) = self.handle_at(s) {
             let originals = self.selected();
@@ -887,12 +935,15 @@ impl Editor {
         self.dirty = true;
     }
 
+    /// Records each element's state before a change, for undo.
     fn touch_all(&mut self, els: &[Element]) {
         for e in els {
             self.touch(&e.id);
         }
     }
 
+    /// The ids plus every element that shares their innermost group, so
+    /// clicking one member selects the whole group.
     fn expand_groups(&self, ids: Vec<String>) -> Vec<String> {
         let groups: HashSet<&String> = ids
             .iter()
@@ -911,6 +962,7 @@ impl Editor {
         out
     }
 
+    /// Moves the current gesture along to screen point `s`.
     pub fn pointer_move(&mut self, s: Pt, m: Mods) {
         let prev = self.last_pointer;
         self.last_pointer = s;
@@ -1065,11 +1117,16 @@ impl Editor {
         self.gesture = gesture;
     }
 
+    /// Puts an element back with the current version of the one in the scene,
+    /// so a copy taken at the start of a gesture doesn't go backwards.
     fn put_versioned(&mut self, mut e: Element) {
         e.version = self.get(&e.id).map(|c| c.version).unwrap_or(e.version);
         self.put(e);
     }
 
+    /// Resizes the element being drawn to the drag from `start` to `p`: a
+    /// line's end point (shift snaps the angle), or a box (shift makes it
+    /// square, alt grows it from the center).
     fn drag_create(&mut self, id: &str, start: Pt, p: Pt, m: Mods) {
         let Some(mut e) = self.get(id).cloned() else {
             return;
@@ -1102,6 +1159,8 @@ impl Editor {
         self.put(e);
     }
 
+    /// Ends the gesture: drops a shape too small to see, removes what the
+    /// eraser touched, and records the step for undo.
     pub fn pointer_up(&mut self, s: Pt, m: Mods) {
         self.pointer_move(s, m);
         let gesture = std::mem::replace(&mut self.gesture, Gesture::None);
@@ -1136,6 +1195,8 @@ impl Editor {
         self.dirty = true;
     }
 
+    /// Double click: edits a text, types a label on a shape, or starts a new
+    /// text where there is nothing.
     pub fn double_click(&mut self, s: Pt) {
         if self.editing.is_some() || self.tool != Tool::Select {
             return;
@@ -1151,6 +1212,8 @@ impl Editor {
         }
     }
 
+    /// Wheel: scrolls the view (shift scrolls sideways), or zooms at the
+    /// pointer with ctrl.
     pub fn wheel(&mut self, s: Pt, dx: f64, dy: f64, m: Mods) {
         if m.ctrl {
             let factor = (-dy * 0.01).clamp(-0.5, 0.5).exp();
@@ -1166,6 +1229,7 @@ impl Editor {
         self.dirty = true;
     }
 
+    /// Zooms to `zoom` (clamped) keeping the world point under screen point `s` in place.
     pub fn zoom_at(&mut self, s: Pt, zoom: f64) {
         let before = self.view.to_world(s);
         self.view.zoom = zoom.clamp(MIN_ZOOM, MAX_ZOOM);
@@ -1173,6 +1237,7 @@ impl Editor {
         self.dirty = true;
     }
 
+    /// Zooms to the next preset step up or down, around the screen center.
     pub fn zoom_step(&mut self, up: bool) {
         let center = self.view.size * 0.5;
         let z = self.view.zoom;
@@ -1196,6 +1261,7 @@ impl Editor {
         self.zoom_at(center, next);
     }
 
+    /// Back to 100%, around the screen center.
     pub fn reset_zoom(&mut self) {
         self.zoom_at(self.view.size * 0.5, 1.0);
     }
@@ -1224,6 +1290,7 @@ impl Editor {
         self.dirty = true;
     }
 
+    /// The screen size changed.
     pub fn resize_view(&mut self, w: f64, h: f64) {
         self.view.size = pt(w, h);
         self.dirty = true;
@@ -1231,6 +1298,7 @@ impl Editor {
 
     // ---- text ----
 
+    /// Creates an empty text element at `p` and starts editing it.
     fn start_text_at(&mut self, p: Pt, align: Option<TextAlign>) {
         let id = self.new_id();
         let seed = self.next() >> 33;
@@ -1254,6 +1322,7 @@ impl Editor {
         self.begin_text_edit(&id);
     }
 
+    /// Starts editing a text element: selects it and asks the host for the text box.
     pub fn begin_text_edit(&mut self, id: &str) {
         self.editing = Some(id.to_owned());
         self.touch(id);
@@ -1262,6 +1331,7 @@ impl Editor {
         self.dirty = true;
     }
 
+    /// The id of the text being edited.
     pub fn editing(&self) -> Option<&str> {
         self.editing.as_deref()
     }
@@ -1271,6 +1341,7 @@ impl Editor {
         self.text_request.take()
     }
 
+    /// Where and how the host should show the text box for an element, in screen units.
     pub fn text_edit_info(&self, id: &str) -> Option<TextEdit> {
         let e = self.get(id)?;
         let z = self.view.zoom;
@@ -1299,6 +1370,8 @@ impl Editor {
         }
     }
 
+    /// Sets the element's text and resizes it to fit, keeping the side its
+    /// alignment anchors (left edge, center or right edge) in place.
     fn fit_text(&self, e: &mut Element, text: &str) {
         let font = e.font();
         let (w, h) = text_size(text, e.font_size(), &|l| (self.measure)(&font, l));
@@ -1315,6 +1388,8 @@ impl Editor {
         }
     }
 
+    /// Ends a text edit: an empty text is removed; a label typed on a shape
+    /// joins the shape's group (or a new group with it).
     pub fn commit_text(&mut self, id: &str, text: &str) {
         if self.editing.as_deref() != Some(id) {
             return;
@@ -1350,6 +1425,7 @@ impl Editor {
 
     // ---- commands ----
 
+    /// Switches tools, ending any gesture; other tools clear the selection.
     pub fn set_tool(&mut self, t: Tool) {
         self.abandon_gesture();
         self.tool = t;
@@ -1393,6 +1469,7 @@ impl Editor {
         self.dirty = true;
     }
 
+    /// Selects every unlocked element.
     pub fn select_all(&mut self) {
         self.selection = self
             .els
@@ -1404,11 +1481,13 @@ impl Editor {
         self.dirty = true;
     }
 
+    /// Selects nothing.
     pub fn clear_selection(&mut self) {
         self.selection.clear();
         self.dirty = true;
     }
 
+    /// Deletes the selected elements as one undo step.
     pub fn delete_selection(&mut self) {
         for id in self.selection.clone() {
             self.remove(&id);
@@ -1416,6 +1495,7 @@ impl Editor {
         self.commit();
     }
 
+    /// Moves the selection by `(dx, dy)` as one undo step.
     pub fn nudge(&mut self, dx: f64, dy: f64) {
         for mut e in self.selected() {
             e.x += dx;
@@ -1425,6 +1505,8 @@ impl Editor {
         self.commit();
     }
 
+    /// Copies the selection `offset` away with new ids and new groups (copies
+    /// stay grouped like the originals) and selects the copies.
     fn duplicate_selection(&mut self, offset: f64) {
         let mut new_sel = Vec::new();
         let mut group_map: HashMap<String, String> = HashMap::new();
@@ -1453,6 +1535,7 @@ impl Editor {
         self.selection = new_sel;
     }
 
+    /// Duplicates the selection a little to the side, as one undo step.
     pub fn duplicate(&mut self) {
         self.duplicate_selection(10.0);
         self.commit();
@@ -1470,6 +1553,7 @@ impl Editor {
         .ok()
     }
 
+    /// Copies the selection (see [`Editor::copy`]) and deletes it.
     pub fn cut(&mut self) -> Option<String> {
         let out = self.copy();
         self.delete_selection();
@@ -1840,6 +1924,7 @@ impl Editor {
             .unwrap_or_else(|| self.style.clone())
     }
 
+    /// The different kinds in the selection, for showing the right style controls.
     pub fn selected_kinds(&self) -> Vec<Kind> {
         let mut out: Vec<Kind> = Vec::new();
         for e in self.selected() {
@@ -1921,6 +2006,7 @@ impl Editor {
         self.commit();
     }
 
+    /// Groups the selection (two or more) under a new group.
     pub fn group(&mut self) {
         if self.selection.len() < 2 {
             return;
@@ -1933,6 +2019,7 @@ impl Editor {
         self.commit();
     }
 
+    /// Takes the selection out of its innermost group.
     pub fn ungroup(&mut self) {
         for mut e in self.selected() {
             if e.group_ids.pop().is_some() {
@@ -1942,6 +2029,8 @@ impl Editor {
         self.commit();
     }
 
+    /// Locks the selection, or unlocks it when all of it is locked; locking
+    /// clears the selection.
     pub fn toggle_lock(&mut self) {
         let lock = !self.selected().iter().all(|e| e.locked);
         for mut e in self.selected() {
@@ -2027,6 +2116,7 @@ impl Editor {
 
     // ---- view state for drawing ----
 
+    /// The elements the eraser has touched in the current drag, to draw them faded.
     pub fn erasing(&self) -> HashSet<String> {
         match &self.gesture {
             Gesture::Erase { hits } => hits.clone(),
@@ -2034,6 +2124,8 @@ impl Editor {
         }
     }
 
+    /// What to draw over the scene: the marquee and the selection boxes with
+    /// their handles (none while drawing or with another tool).
     pub fn overlay(&self) -> Overlay {
         let mut o = Overlay::default();
         if let Gesture::Marquee { start, current, .. } = &self.gesture {
@@ -2086,6 +2178,8 @@ impl Editor {
         o
     }
 
+    /// The CSS cursor for screen point `s`: grab while panning, a resize arrow
+    /// turned with the shape over a handle, move over an element.
     pub fn cursor(&self, s: Pt) -> &'static str {
         if matches!(self.gesture, Gesture::Pan { .. }) {
             return "grabbing";
@@ -2133,6 +2227,8 @@ fn handle_anchor(b: Rect, h: Handle) -> Pt {
     }
 }
 
+/// The resize cursor for a handle on a shape rotated by `angle`, rounded
+/// to the nearest of the four CSS resize directions.
 fn handle_cursor(h: Handle, angle: f64) -> &'static str {
     let base = match h {
         Handle::Rotate => return "grab",
@@ -2151,6 +2247,7 @@ fn handle_cursor(h: Handle, angle: f64) -> &'static str {
     }
 }
 
+/// Moves `p` onto the nearest snap angle from `anchor`, keeping its distance.
 fn snap_to_angle(anchor: Pt, p: Pt) -> Pt {
     let d = p - anchor;
     let a = snap_angle(d.y.atan2(d.x), true);

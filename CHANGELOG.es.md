@@ -11,6 +11,10 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.9.34: el editor de pizarras ya tiene comentarios
+
+- **El editor de pizarras ya tiene comentarios.** Nada cambia en la app para quien la usa. Es la tercera parte de la limpieza: las 177 funciones sin explicación del editor de pizarras (lo que guarda las formas, las dibuja, responde al ratón y al teclado, deshace y rehace, convierte diagramas Mermaid en formas y habla con la página) ahora dicen, justo encima, qué hacen. Las funciones antiguas sin comentario bajaron de 774 a 597, y la línea de base fijó el nuevo número. Las otras 597 llegan en las próximas partes.
+
 ### v0.9.33: el núcleo de las notas ya tiene comentarios
 
 - **El núcleo de las notas ya tiene comentarios.** Nada cambia en la app para quien la usa. Es la segunda parte de la limpieza: las 161 funciones sin explicación del núcleo (lo que abre la bóveda, guarda y lista las notas, mantiene la lista que va a tus otros dispositivos, sincroniza, comparte y arma las portadas) ahora dicen, justo encima, qué hacen. Las funciones antiguas sin comentario bajaron de 935 a 774, y la línea de base fijó el nuevo número.
