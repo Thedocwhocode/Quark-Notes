@@ -781,11 +781,20 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         online={sync?.state === "online"}
         onClose={() => setInboxOpen(false)}
         onAnswered={(accepted) => {
-          Promise.all([readShares(), readHandovers()]).then(([left, moved]) => {
+          // Each list shows as soon as its own read ends: one that fails
+          // does not hold back the other.
+          void Promise.allSettled([readShares(), readHandovers()]).then(([left, moved]) => {
+            for (const r of [left, moved]) if (r.status === "rejected") fail(r.reason);
             // Nothing else waiting: back to the note just accepted. A read
-            // overtaken by a newer one decides nothing.
-            if (left && moved && left.length === 0 && moved.length === 0) setInboxOpen(false);
-          }, fail);
+            // that failed, or was overtaken by a newer one, decides nothing.
+            if (
+              left.status === "fulfilled" &&
+              moved.status === "fulfilled" &&
+              left.value?.length === 0 &&
+              moved.value?.length === 0
+            )
+              setInboxOpen(false);
+          });
           if (accepted) {
             go({ kind: "all" });
             setSelected(accepted);

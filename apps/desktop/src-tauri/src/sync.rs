@@ -190,7 +190,26 @@ impl Host for ClientHost {
                 }
             }
             Event::Changes(c) => {
+                // The vault just recorded that this account was closed: the
+                // cached screen info says so from now on, since the status
+                // that follows only says the connection dropped.
+                let info = if c.account_closed {
+                    let mut st = b.sync_state();
+                    if st.generation != self.generation {
+                        return;
+                    }
+                    let status = st.status.clone();
+                    st.base.as_mut().map(|base| {
+                        base.account_closed = true;
+                        build_info(base, &status)
+                    })
+                } else {
+                    None
+                };
                 if self.current() {
+                    if let Some(info) = info {
+                        b.notify(UiEvent::Status(info));
+                    }
                     b.notify(UiEvent::Changes(c));
                 }
             }

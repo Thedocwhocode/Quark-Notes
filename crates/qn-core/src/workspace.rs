@@ -1808,7 +1808,7 @@ pub(crate) fn write_header(dir: &Path, header: &VaultHeader) -> Result<Written> 
 
 #[cfg(test)]
 thread_local! {
-    static FAIL_FOLDER_SYNC: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub(crate) static FAIL_FOLDER_SYNC: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Makes the rename itself durable. On Unix a folder is synced like a file,

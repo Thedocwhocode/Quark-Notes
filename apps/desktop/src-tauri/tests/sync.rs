@@ -505,8 +505,14 @@ async fn a_change_of_keys_on_one_computer_and_the_other_joining() {
     until("A online on the new account", || a.state() == "online").await;
 
     b.b.sync_enable(&url).unwrap();
+    // The window hears it from the status the backend sends, without
+    // asking the vault again (the connection itself only says it dropped).
     until("B told its account is closed", || {
-        b.b.sync_info().map(|i| i.account_closed).unwrap_or(false)
+        b.events
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|e| matches!(e, UiEvent::Status(i) if i.account_closed))
     })
     .await;
     assert!(b.b.account_closed().unwrap());

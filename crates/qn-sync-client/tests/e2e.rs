@@ -2555,6 +2555,114 @@ async fn an_old_device_joins_the_new_keys_and_brings_what_only_it_had() {
     b.stop().await;
 }
 
+/// The header another device left for linking with `phrase`, once it is up.
+async fn header_for(addr: SocketAddr, phrase: &str) -> qn_crypto::VaultHeader {
+    let lookup = Workspace::link_lookup(phrase).unwrap();
+    let deadline = tokio::time::Instant::now() + WAIT;
+    let blob = loop {
+        if let Some(blob) = fetch_header(&url(addr), lookup).await.unwrap() {
+            break blob;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "no header");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    Workspace::open_linked_header(phrase, &blob).unwrap()
+}
+
+/// Changes the vault's keys on `d` and returns the new phrase.
+fn change_keys(d: &mut Dev) -> String {
+    d.with(|w| {
+        let p = w.begin_master_rotation(PW).unwrap();
+        w.confirm_master_rotation(p.expose()).unwrap();
+        p.expose().to_owned()
+    })
+}
+
+/// A device that joined the new keys but had not unpacked what it brought
+/// yet when the keys changed a second time takes all of it to the newest
+/// keys: an edit, a note only it had, one in its trash and a PDF.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_was_not_unpacked_yet_survives_a_second_change_of_keys() {
+    let (addr, _repo) = serve_keeping().await;
+    let (mut a, old_phrase) = Dev::create();
+    let kept = a.with(|w| {
+        let k = w.create_note(None, NoteKind::Doc).unwrap();
+        w.set_note_text(&k.id, "# Fica").unwrap();
+        k.id
+    });
+    a.start(addr).await;
+    let mut b = Dev::link(addr, &old_phrase).await;
+    b.start(addr).await;
+    b.until("the note on B", |d| {
+        d.body(&kept).as_deref() == Some("# Fica")
+    })
+    .await;
+    b.stop().await;
+    a.stop().await;
+
+    let pdf = hand_pdf(91);
+    let (fresh, binned) = b.with(|w| {
+        w.set_note_text(&kept, "# Fica\nescrito em B").unwrap();
+        let n = w.create_note(None, NoteKind::Doc).unwrap();
+        w.set_note_text(&n.id, "# Só em B").unwrap();
+        let t = w.create_note(None, NoteKind::Doc).unwrap();
+        w.set_note_text(&t.id, "# Lixo de B").unwrap();
+        w.trash_note(&t.id).unwrap();
+        match w.attach_pdf(&kept, "de-b.pdf", &pdf).unwrap() {
+            qn_core::PdfAdded::Kept { .. } => {}
+            other => panic!("expected Kept, got {other:?}"),
+        }
+        (n.id, t.id)
+    });
+
+    // B joins the first new keys, but never connects to unpack.
+    let first = change_keys(&mut a);
+    a.start(addr).await;
+    let header = header_for(addr, &first).await;
+    b.with(|w| w.relink(header, &first, "cavalo correto bateria grampo", FAST))
+        .unwrap();
+    let left = b.with(|w| w.carry_left().unwrap());
+    assert!(left.notes >= 3 && left.files == 1, "{left:?}");
+    a.stop().await;
+
+    // The keys change again before B ever reaches the server.
+    let second = change_keys(&mut a);
+    a.start(addr).await;
+    let header = header_for(addr, &second).await;
+    b.with(|w| w.relink(header, &second, "cavalo correto bateria grampo", FAST))
+        .unwrap();
+    assert_eq!(b.with(|w| w.account()), a.with(|w| w.account()));
+    let again = b.with(|w| w.carry_left().unwrap());
+    assert_eq!(again, left, "the box goes along whole");
+    b.start(addr).await;
+
+    a.until("all of B's reach the newest keys", |d| {
+        d.body(&kept).as_deref() == Some("# Fica\nescrito em B")
+            && d.body(&fresh).as_deref() == Some("# Só em B")
+            && d.with(|w| w.trashed().unwrap().iter().any(|n| n.id == binned))
+            && d.with(|w| {
+                w.attachments(&kept).unwrap().iter().any(|f| {
+                    w.attachment_file(&f.id)
+                        .map(|(_, bytes)| bytes == pdf)
+                        .unwrap_or(false)
+                })
+            })
+    })
+    .await;
+    b.until("nothing left to bring", |d| {
+        let left = d.with(|w| w.carry_left().unwrap());
+        left.notes == 0 && left.files == 0
+    })
+    .await;
+    assert!(
+        b.with(|w| w.trashed().unwrap().iter().any(|n| n.id == binned)),
+        "still in B's trash"
+    );
+
+    a.stop().await;
+    b.stop().await;
+}
+
 /// The same PDF attached on both devices while apart is kept once after
 /// the old device joins the new keys; a note the other device moved to the
 /// trash keeps the old device's edit, and stays in the trash.
@@ -2627,7 +2735,8 @@ async fn joining_the_new_keys_does_not_double_a_pdf_kept_on_both_sides() {
         left.notes == 0 && left.files == 0
     })
     .await;
-    let trashed = |d: &Dev| d.with(|w| w.notes(None).unwrap().iter().all(|n| n.id != binned));
+    // In the trash on both: not active, and not gone either.
+    let trashed = |d: &Dev| d.with(|w| w.trashed().unwrap().iter().any(|n| n.id == binned));
     assert!(trashed(&a) && trashed(&b), "the note stays in the trash");
     for d in [&a, &b] {
         let files = d.with(|w| w.attachments(&paper).unwrap());

@@ -100,7 +100,12 @@ impl Workspace {
             Err(other) => return Err(other.into()),
         };
         remove_if_there(&self.dir.join(DB_NEXT))?;
-        write_file(&self.dir, HEADER_NEXT, &serde_json::to_vec_pretty(&next)?)?;
+        if let Err(e) = write_file(&self.dir, HEADER_NEXT, &serde_json::to_vec_pretty(&next)?) {
+            // A header that may not be on disk is not a change in waiting:
+            // its phrase was never shown, so nothing should offer to finish it.
+            let _ = remove_if_there(&self.dir.join(HEADER_NEXT));
+            return Err(e);
+        }
         Ok(phrase)
     }
 
@@ -632,8 +637,14 @@ pub(crate) fn write_file(dir: &Path, name: &str, bytes: &[u8]) -> Result<()> {
     f.sync_all()?;
     drop(f);
     std::fs::rename(tmp, dir.join(name))?;
-    let _ = sync_folder(dir);
-    Ok(())
+    // The rename itself on disk too: what comes next (the new database
+    // taking the old one's place) must never land without this file.
+    match sync_folder(dir) {
+        Written::Durable => Ok(()),
+        Written::Unconfirmed => {
+            Err(std::io::Error::other(format!("{name} could not be made durable on disk")).into())
+        }
+    }
 }
 
 pub(crate) fn remove_if_there(path: &Path) -> Result<()> {
@@ -690,6 +701,24 @@ mod tests {
     fn assert_reads(ws: &mut Workspace, m: &Made) {
         assert!(ws.read_note(&m.note).unwrap().body.contains("sobreviver"));
         assert_eq!(ws.attachment_file(&m.file).unwrap().1, m.bytes);
+    }
+
+    #[test]
+    fn a_new_header_not_made_durable_starts_no_change() {
+        let d = tempfile::tempdir().unwrap();
+        let (mut ws, m) = vault(d.path());
+        let old_header = header(d.path());
+        crate::workspace::FAIL_FOLDER_SYNC.with(|f| f.set(true));
+        let r = ws.begin_master_rotation(PW);
+        crate::workspace::FAIL_FOLDER_SYNC.with(|f| f.set(false));
+        assert!(r.is_err(), "a header that may not be on disk is refused");
+        assert!(!ws.master_rotation_pending());
+        assert_eq!(header(d.path()), old_header);
+        assert!(ws.read_note(&m.note).unwrap().body.contains("sobreviver"));
+        // And the next try, with the disk answering, works as usual.
+        let phrase = ws.begin_master_rotation(PW).unwrap();
+        ws.confirm_master_rotation(phrase.expose()).unwrap();
+        assert_ne!(header(d.path()), old_header);
     }
 
     #[test]

@@ -219,6 +219,30 @@ impl Workspace {
         })
     }
 
+    /// Puts back a PDF brought from before a change of keys. Unlike
+    /// [`Workspace::attach_pdf`], only these very bytes count as kept: two
+    /// different files of the same article were both kept by the person
+    /// (one on each device), and a match by DOI would throw out the only
+    /// copy of one of them.
+    pub(crate) fn attach_carried(&mut self, note_id: &str, name: &str, bytes: &[u8]) -> Result<()> {
+        check_pdf(bytes)?;
+        let row = self.store.note(note_id)?;
+        if row.kind != NoteKind::Doc {
+            return Err(AttachmentError::WrongNote.into());
+        }
+        if row.trashed_at.is_some() {
+            return Err(AttachmentError::InTrash.into());
+        }
+        self.ensure_writable(note_id)?;
+        let sha = file_fingerprint(bytes);
+        if self.store.attachment_by_sha256(&sha)?.is_some() {
+            return Ok(());
+        }
+        let doi = normalize_doi(&qn_cite::read_pdf(bytes).reference.doi);
+        self.keep(note_id, name, bytes, sha, doi)?;
+        Ok(())
+    }
+
     /// A note's attachments, oldest first.
     pub fn attachments(&self, note_id: &str) -> Result<Vec<AttachmentInfo>> {
         self.store.note(note_id)?;
@@ -666,6 +690,36 @@ pub(crate) mod tests {
 
     fn count(w: &Workspace, note: &str) -> usize {
         w.attachments(note).unwrap().len()
+    }
+
+    #[test]
+    fn a_carried_pdf_is_kept_beside_another_file_of_the_same_article() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = ws(d.path());
+        let note = w.create_note(None, NoteKind::Doc).unwrap().id;
+        let here = pdf(
+            "Insulin in type 2 diabetes",
+            Some("10.1000/CARRY.1"),
+            "aqui",
+        );
+        kept(w.attach_pdf(&note, "aqui.pdf", &here).unwrap());
+        assert_eq!(count(&w, &note), 1);
+        // The other device had another file of the same article: it comes
+        // along as its own file, not swapped for the one already here.
+        let there = pdf("Insulin in type 2 diabetes", Some("10.1000/CARRY.1"), "la");
+        w.attach_carried(&note, "la.pdf", &there).unwrap();
+        assert_eq!(count(&w, &note), 2);
+        let files: Vec<Vec<u8>> = w
+            .attachments(&note)
+            .unwrap()
+            .iter()
+            .map(|f| w.attachment_file(&f.id).unwrap().1)
+            .collect();
+        assert!(files.contains(&here) && files.contains(&there));
+        // The very same bytes again (an interrupted carry run twice) add
+        // nothing.
+        w.attach_carried(&note, "la.pdf", &there).unwrap();
+        assert_eq!(count(&w, &note), 2);
     }
 
     #[test]

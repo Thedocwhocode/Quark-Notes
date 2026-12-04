@@ -514,6 +514,10 @@ pub struct SyncChanges {
     pub devices: Option<Vec<DeviceView>>,
     /// Notes whose attached files changed (one came, or was removed).
     pub attachments: BTreeSet<String>,
+    /// The server just said this device's own account is closed (another
+    /// device changed the vault's keys): the screen offers joining the new
+    /// keys at once, though the connection only says it dropped.
+    pub account_closed: bool,
 }
 
 impl SyncChanges {
@@ -524,6 +528,7 @@ impl SyncChanges {
             && self.errors.is_empty()
             && self.devices.is_none()
             && self.attachments.is_empty()
+            && !self.account_closed
     }
 }
 
@@ -565,9 +570,9 @@ pub struct SyncSession {
     /// Notices of our change of keys sent in this session, by nonce: each
     /// goes once per session (see [`Workspace::notices_owed`]).
     notices_sent: HashSet<u64>,
-    /// The vault's header went out on this connection
-    /// ([`Workspace::header_owed`]).
-    header_sent: bool,
+    /// The generation of the vault's header that went out on this
+    /// connection ([`Workspace::header_owed`]).
+    header_sent: Option<u64>,
     /// Whether the files whose pieces were all here when the session began
     /// have been looked at (a step that stopped before keeping them, or a
     /// note that came since).
@@ -605,6 +610,12 @@ impl SyncSession {
                 }
                 // Asked again on the next poll, not only on the next
                 // connection.
+                // Not sent after all: it goes on a later poll.
+                ClientMsg::PutHeader { generation, .. }
+                    if self.header_sent == Some(*generation) =>
+                {
+                    self.header_sent = None;
+                }
                 ClientMsg::Grant {
                     nonce, key_version, ..
                 } if *nonce != 0 => {
@@ -634,7 +645,7 @@ impl SyncSession {
             grants_held: HashSet::new(),
             roles_held: HashSet::new(),
             notices_sent: HashSet::new(),
-            header_sent: false,
+            header_sent: None,
             inbox_checked: false,
             account: None,
             changes: SyncChanges::default(),
@@ -1440,12 +1451,17 @@ impl Workspace {
                 // contact who changed keys) says nothing about ours.
                 if code == ErrorCode::AccountClosed && message == OWN_ACCOUNT_CLOSED {
                     self.store.set_meta(ACCOUNT_CLOSED_HERE, b"1")?;
+                    s.changes.account_closed = true;
                 }
                 // Another device of the account put up a newer header: ours
                 // stops going up until its generation changes.
+                // The generation refused is the one sent, which a change of
+                // password since may have left behind.
                 if code == ErrorCode::Forbidden && doc.is_none() && message == HEADER_OLDER {
-                    let gen_bytes = self.header.generation.to_be_bytes();
-                    self.store.set_meta(HEADER_SUPERSEDED, &gen_bytes)?;
+                    if let Some(sent) = s.header_sent {
+                        self.store
+                            .set_meta(HEADER_SUPERSEDED, &sent.to_be_bytes())?;
+                    }
                     return Ok(vec![]);
                 }
                 // A subscription the server turned down (we were taken off
@@ -3558,7 +3574,7 @@ impl Workspace {
     }
 
     /// The vault's header, sealed for linking another device with the
-    /// recovery phrase, once per session. The server says nothing back when
+    /// recovery phrase, once per session for each generation. The server says nothing back when
     /// it stores it, so a header lost with a dropped connection goes again
     /// on the next one: after a change of keys, the other devices can join
     /// only by finding it. It stops for this generation once the server
@@ -3575,7 +3591,7 @@ impl Workspace {
             return Ok(None);
         };
         let gen_bytes = self.header.generation.to_be_bytes();
-        if s.header_sent
+        if s.header_sent == Some(self.header.generation)
             || self.store.meta(HEADER_SUPERSEDED)?.as_deref() == Some(&gen_bytes[..])
             || !s.caught_up.contains(&self.manifest_doc())
             || self.store.meta(ACCOUNT_MOVING)?.is_some()
@@ -3584,7 +3600,7 @@ impl Workspace {
         {
             return Ok(None);
         }
-        s.header_sent = true;
+        s.header_sent = Some(self.header.generation);
         Ok(Some(ClientMsg::PutHeader {
             lookup: Fixed(link.lookup()),
             blob: ByteBuf::from(link.seal_header(&self.header)?),
@@ -8847,6 +8863,11 @@ mod stale_tests {
             all_sent(&mut w);
             let out = w.sync_poll(&mut s).unwrap();
             assert!(header(&out), "the new phrase can link devices: {out:?}");
+            // Given back unsent (the call after the poll failed): it goes
+            // on the next poll, not only on the next connection.
+            s.release(&out);
+            let out = w.sync_poll(&mut s).unwrap();
+            assert!(header(&out), "given back, it goes again: {out:?}");
             assert!(
                 !w.sync_poll(&mut s)
                     .unwrap()
@@ -8864,7 +8885,34 @@ mod stale_tests {
                 "again on the next connection"
             );
             // Another device of the account put up a newer one: ours stops,
-            // and that is not an error to show.
+            // and that is not an error to show. The refusal names the
+            // generation sent, not one a change of password made since: the
+            // newer one still goes, and in this very session.
+            let sent = w.header.generation;
+            w.change_password(
+                PASSWORD,
+                "uma senha nova bem comprida para o teste",
+                crate::KdfParams::insecure_fast(),
+            )
+            .unwrap();
+            assert_ne!(w.header.generation, sent);
+            w.sync_handle(
+                &mut s,
+                ServerMsg::Error {
+                    code: ErrorCode::Forbidden,
+                    message: HEADER_OLDER.into(),
+                    doc: None,
+                },
+            )
+            .unwrap();
+            assert_eq!(
+                w.store.meta(HEADER_SUPERSEDED).unwrap().as_deref(),
+                Some(&sent.to_be_bytes()[..])
+            );
+            assert!(
+                header(&w.sync_poll(&mut s).unwrap()),
+                "the newer generation goes"
+            );
             w.sync_handle(
                 &mut s,
                 ServerMsg::Error {

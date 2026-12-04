@@ -43,7 +43,7 @@ async fn vault_status(b: B<'_>) -> CmdResult<&'static str> {
     blocking(&b, |b| Ok(b.status())).await
 }
 #[tauri::command]
-async fn vault_create(b: B<'_>, password: Secret) -> CmdResult<Vec<String>> {
+async fn vault_create(b: B<'_>, password: Secret) -> CmdResult<backend::Words> {
     blocking(&b, move |b| b.create(password.expose())).await
 }
 #[tauri::command]
@@ -733,7 +733,7 @@ async fn share_decline(b: B<'_>, id: u64) -> CmdResult<()> {
     blocking(&b, move |b| b.decline_share(id)).await
 }
 #[tauri::command]
-async fn master_rotation_begin(b: B<'_>, password: Secret) -> CmdResult<Vec<String>> {
+async fn master_rotation_begin(b: B<'_>, password: Secret) -> CmdResult<backend::Words> {
     blocking(&b, move |b| b.begin_master_rotation(password.expose())).await
 }
 #[tauri::command]

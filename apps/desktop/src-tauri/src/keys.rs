@@ -10,7 +10,7 @@ use qn_core::{CarryLeft, Workspace};
 use qn_sync_client::fetch_header;
 use serde::Serialize;
 
-use crate::backend::{Backend, CmdResult, user_error};
+use crate::backend::{Backend, CmdResult, Words, user_error};
 use crate::msg::Msg;
 use crate::sync::client_error;
 
@@ -53,11 +53,8 @@ impl Backend {
     /// Starts a change of the master key: checks the password and returns
     /// the new recovery phrase, which opens nothing until it is typed back
     /// ([`Backend::confirm_master_rotation`]).
-    pub fn begin_master_rotation(&self, password: &str) -> CmdResult<Vec<String>> {
-        self.with(|ws| {
-            let phrase = ws.begin_master_rotation(password)?;
-            Ok(phrase.words().iter().map(|w| w.to_string()).collect())
-        })
+    pub fn begin_master_rotation(&self, password: &str) -> CmdResult<Words> {
+        self.with(|ws| Ok(Words::of(ws.begin_master_rotation(password)?.words())))
     }
 
     pub fn master_rotation_pending(&self) -> CmdResult<bool> {

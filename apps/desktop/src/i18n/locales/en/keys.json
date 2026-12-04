@@ -1,7 +1,7 @@
 {
   "title": "Change the master key",
   "intro": "Makes a new master key, a new identity and 24 new words. Use it if you think someone may have seen your current words.",
-  "effect_words": "Your current 24 words will no longer open the vault.",
+  "effect_words": "Your current 24 words will no longer open the vault on devices that join the new keys. Copies of the vault made before the change still open with them.",
   "effect_devices": "Your other devices will ask for the new words to keep syncing, and bring along what only they had.",
   "effect_people": "People who share notes with you get a notice to accept your new identity.",
   "pending": "A change started earlier is still waiting. Making new words drops it, and its words open nothing.",
@@ -20,7 +20,7 @@
   "changed": "Master key changed. Use the new words on your other devices.",
   "relink_title": "This device needs the new words",
   "relink_intro": "The vault's master key was changed on another device, and the old account was closed on the server. Type the 24 new words so this device syncs again.",
-  "relink_kept": "Nothing is lost: what you wrote here meanwhile comes along to the new account.",
+  "relink_kept": "What you wrote here meanwhile comes along to the new account. On a note someone else shared with you, your edits come along if they share it with you again as an editor.",
   "relink_words": "The 24 new words",
   "relink_password": "This device's password",
   "relink": "Join with the new words",

@@ -60,6 +60,25 @@ impl Secret {
     }
 }
 
+/// A recovery phrase on its way to the window, word by word. Wiped from
+/// memory when dropped, like [`Secret`] on the way in.
+#[derive(Debug, PartialEq, Eq, Serialize, zeroize::Zeroize, zeroize::ZeroizeOnDrop)]
+#[serde(transparent)]
+pub struct Words(Vec<String>);
+
+impl Words {
+    pub(crate) fn of(words: Vec<&str>) -> Self {
+        Self(words.into_iter().map(str::to_owned).collect())
+    }
+}
+
+impl std::ops::Deref for Words {
+    type Target = [String];
+    fn deref(&self) -> &[String] {
+        &self.0
+    }
+}
+
 /// Turns core errors into codes the window puts into words.
 pub fn user_error(e: CoreError) -> Msg {
     match e {
@@ -259,10 +278,10 @@ impl Backend {
         }
     }
 
-    pub fn create(&self, password: &str) -> CmdResult<Vec<String>> {
+    pub fn create(&self, password: &str) -> CmdResult<Words> {
         std::fs::create_dir_all(&self.dir).map_err(|e| user_error(e.into()))?;
         let (ws, phrase) = Workspace::create(&self.dir, password, self.kdf).map_err(user_error)?;
-        let words = phrase.words().iter().map(|w| w.to_string()).collect();
+        let words = Words::of(phrase.words());
         *self.lock_ws() = Some(ws);
         Ok(words)
     }

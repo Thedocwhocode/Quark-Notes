@@ -1,7 +1,7 @@
 {
   "title": "Trocar a chave mestra",
   "intro": "Gera uma chave mestra nova, uma identidade nova e 24 palavras novas. Use se você acha que as palavras de agora podem ter sido vistas por alguém.",
-  "effect_words": "As 24 palavras de agora deixam de abrir o cofre.",
+  "effect_words": "As 24 palavras de agora deixam de abrir o cofre nos aparelhos que entrarem nas chaves novas. Cópias do cofre feitas antes da troca continuam abrindo com elas.",
   "effect_devices": "Seus outros aparelhos vão pedir as palavras novas para continuar sincronizando, e trazem o que só eles tinham.",
   "effect_people": "Quem divide notas com você recebe um aviso para aceitar a sua identidade nova.",
   "pending": "Uma troca começada antes ainda espera. Gerar de novo descarta aquela, e as palavras dela não abrem nada.",
@@ -20,7 +20,7 @@
   "changed": "Chave mestra trocada. Use as palavras novas nos seus outros aparelhos.",
   "relink_title": "Este aparelho precisa das palavras novas",
   "relink_intro": "A chave mestra do cofre foi trocada em outro aparelho, e a conta antiga foi encerrada no servidor. Digite as 24 palavras novas para este aparelho voltar a sincronizar.",
-  "relink_kept": "Nada se perde: o que você escreveu aqui enquanto isso vem junto para a conta nova.",
+  "relink_kept": "O que você escreveu aqui enquanto isso vem junto para a conta nova. Numa nota que outra pessoa compartilhou com você, suas edições vêm se ela compartilhar de novo com você como editor.",
   "relink_words": "As 24 palavras novas",
   "relink_password": "A senha deste aparelho",
   "relink": "Entrar com as palavras novas",

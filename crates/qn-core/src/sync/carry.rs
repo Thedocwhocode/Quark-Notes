@@ -27,7 +27,7 @@
 //! first key every device bringing it back derives alike. Nothing of the
 //! old manifest itself is written: it names the old identity and keys.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use qn_crypto::{
@@ -39,6 +39,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{ACCOUNT_CLOSE, SyncSession, Target};
 use crate::attachment::{AttachmentError, piece_count};
+use crate::doc::NoteDoc;
 use crate::manifest::Manifest;
 use crate::rotation::{
     DB_NEXT, HEADER_NEXT, finish, lock_and_open_again, remove_if_there, write_file,
@@ -56,6 +57,10 @@ const CARRY_MANIFEST: &str = "carry_manifest";
 const CARRY_FILES: &str = "carry_files";
 /// Meta key prefix: a carried file's sealed pieces, `id/index`.
 const CARRY_PIECE: &str = "carry_piece/";
+/// Meta key prefix: a carried note this device put back on the new
+/// account, with the pin and trash it had here ([`MadeHere`]), until its
+/// history and those marks are all in place.
+const CARRY_MADE: &str = "carry_made/";
 /// Meta key: the sync server said this vault's account is closed.
 pub(crate) const ACCOUNT_CLOSED_HERE: &str = "account_closed_here";
 
@@ -77,6 +82,15 @@ struct CarriedFile {
     /// The file's key, wrapped again under the new Master Key.
     key: String,
     pieces: u32,
+}
+
+/// A carried note's place in this device's list, kept while it is being
+/// put back: a retry after its history failed to merge must still put it
+/// in the trash or pin it.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+struct MadeHere {
+    pinned: bool,
+    trashed: bool,
 }
 
 /// What the carry still holds, for the screen.
@@ -199,6 +213,7 @@ impl Workspace {
             HEADER_NEXT,
             &serde_json::to_vec_pretty(&device_header)?,
         ) {
+            let _ = remove_if_there(&self.dir.join(HEADER_NEXT));
             let _ = remove_if_there(&copy_path);
             return Err(e);
         }
@@ -254,36 +269,69 @@ impl Workspace {
     /// disk's owner).
     fn build_carry(&mut self, path: &Path, new_mk: &MasterKey) -> Result<()> {
         let mut copy = Store::open(path, &new_mk.database_key())?;
+        // A box still not unpacked from an earlier change of keys goes into
+        // the new one: its notes and files may be the only copy there is.
+        let mut earlier: HashMap<String, (CarriedNote, Vec<u8>)> = HashMap::new();
+        for n in self.carried_notes()? {
+            if let Some(snapshot) = self.store.meta(&format!("{CARRY_NOTE}{}", n.id))? {
+                earlier.insert(n.id.clone(), (n, snapshot));
+            }
+        }
         let mut notes = Vec::new();
         for id in self.store.all_note_ids()? {
             let row = self.store.note(&id)?;
             let received = self.store.note_owner(&id)?.is_some();
+            let before = earlier.remove(&id);
+            let mut live = true;
             if received {
                 // Edits sent already live on the owner's account, which
-                // stays: only edits still here need to travel.
+                // stays: only edits still here need to travel. A note shared
+                // to read only, or no longer, can take none of ours.
                 let unsent = self.store.updates(&id)?.iter().any(|u| !u.synced);
-                if !unsent || self.ensure_writable(&id).is_err() {
-                    continue;
-                }
+                live = unsent
+                    && match self.ensure_writable(&id) {
+                        Ok(()) => true,
+                        Err(CoreError::ReadOnly(_)) => false,
+                        Err(e) => return Err(e),
+                    };
             }
-            let snapshot = self.peek_doc(&id, |d| d.snapshot())??;
+            let snapshot = match (live, &before) {
+                (true, None) => self.peek_doc(&id, |d| d.snapshot())??,
+                (true, Some((_, older))) => {
+                    let mine = self.peek_doc(&id, |d| d.snapshot())??;
+                    NoteDoc::load(self.peer, Some(&mine), std::slice::from_ref(older))?
+                        .snapshot()?
+                }
+                (false, Some((_, older))) => older.clone(),
+                (false, None) => continue,
+            };
             copy.set_meta(&format!("{CARRY_NOTE}{id}"), &snapshot)?;
             notes.push(CarriedNote {
                 id,
                 kind: row.kind.as_str().into(),
-                received,
+                received: received || before.is_some_and(|(n, _)| n.received),
             });
         }
+        for (id, (n, snapshot)) in earlier {
+            copy.set_meta(&format!("{CARRY_NOTE}{id}"), &snapshot)?;
+            notes.push(n);
+        }
+        for n in &notes {
+            if let Some(made) = self.store.meta(&format!("{CARRY_MADE}{}", n.id))? {
+                copy.set_meta(&format!("{CARRY_MADE}{}", n.id), &made)?;
+            }
+        }
         let mut files = Vec::new();
+        let mut listed = HashSet::new();
         for row in self.store.all_attachments()? {
             if self.store.note_owner(&row.note_id)?.is_some() {
                 continue;
             }
+            // A failed read stops the move: the old database stays, with
+            // what may be the only copy of this file.
+            let pieces = self.store.attachment_pieces(&row.id)?;
             // A file not all here yet is only on the server: nothing of it
             // can travel from this device.
-            let Ok(pieces) = self.store.attachment_pieces(&row.id) else {
-                continue;
-            };
             if pieces.len() != piece_count(row.size) as usize {
                 continue;
             }
@@ -299,6 +347,7 @@ impl Workspace {
                 }
                 Ok(())
             })?;
+            listed.insert(row.id.clone());
             files.push(CarriedFile {
                 id: row.id.clone(),
                 note: row.note_id.clone(),
@@ -308,7 +357,36 @@ impl Workspace {
                 pieces: pieces.len() as u32,
             });
         }
-        let manifest = self.manifest.snapshot()?;
+        for f in self.carried_files()? {
+            if listed.contains(&f.id) {
+                continue;
+            }
+            let mut pieces = Vec::with_capacity(f.pieces as usize);
+            for i in 0..f.pieces {
+                if let Some(p) = self.store.meta(&format!("{CARRY_PIECE}{}/{i}", f.id))? {
+                    pieces.push(p);
+                }
+            }
+            if pieces.len() != f.pieces as usize {
+                continue;
+            }
+            let key = serde_json::from_str::<WrappedAssetKey>(&f.key)
+                .ok()
+                .filter(|w| w.asset_id == f.id)
+                .and_then(|w| w.unwrap(&self.mk).ok());
+            let Some(key) = key else { continue };
+            let again = serde_json::to_string(&key.wrap(new_mk, &f.id)?)?;
+            copy.transaction(|st| {
+                for (i, piece) in pieces.iter().enumerate() {
+                    st.set_meta(&format!("{CARRY_PIECE}{}/{i}", f.id), piece)?;
+                }
+                Ok(())
+            })?;
+            files.push(CarriedFile { key: again, ..f });
+        }
+        // What this device knew, with what it had not unpacked yet from an
+        // earlier box: both tell what a device removed after seeing it.
+        let manifest = self.merged_manifest()?.snapshot()?;
         let contacts = self.store.contacts()?;
         let scratch = self.store.meta(SCRATCH_OWNER)?;
         copy.transaction(|st| {
@@ -485,11 +563,16 @@ impl Workspace {
                 return Ok(false);
             }
             // Shared with us to read only now, or no longer: nothing of ours
-            // can go into it.
-            if self.ensure_writable(&n.id).is_err() {
-                return Ok(true);
+            // can go into it. A failed look leaves it for the next try.
+            match self.ensure_writable(&n.id) {
+                Ok(()) => {}
+                Err(CoreError::ReadOnly(_)) => return Ok(true),
+                Err(e) => return Err(e),
             }
             self.merge_carried(&n.id, &snapshot)?;
+            // Put back here by an earlier try whose merge failed: its pin and
+            // trash still come.
+            self.finish_made(&n.id)?;
             return Ok(true);
         }
         if n.received {
@@ -503,6 +586,16 @@ impl Workspace {
         }
         let folder = self.carried_folder(entry.folder.as_deref(), merged)?;
         let key = self.mk.carried_note_key(&n.id);
+        let made_key = format!("{CARRY_MADE}{}", n.id);
+        // Marks kept from an earlier change of keys win over the list's,
+        // which may have been written before they were set.
+        let made = match self.store.meta(&made_key)? {
+            Some(raw) => serde_json::from_slice(&raw)?,
+            None => MadeHere {
+                pinned: entry.pinned,
+                trashed: entry.trashed.is_some(),
+            },
+        };
         let row = self.make_note_as(
             n.id.clone(),
             key,
@@ -510,18 +603,37 @@ impl Workspace {
             folder.as_deref(),
             NoteKind::parse(&n.kind),
         )?;
+        if let Err(e) = self.store.set_meta(&made_key, &serde_json::to_vec(&made)?) {
+            self.drop_unlisted(&row.id);
+            return Err(e.into());
+        }
         if let Err(e) = self.mirror_note(&row.id) {
             self.drop_unlisted(&row.id);
+            let _ = self.store.delete_meta(&made_key);
             return Err(e);
         }
         self.merge_carried(&n.id, &snapshot)?;
-        if entry.pinned {
-            self.set_pinned(&n.id, true)?;
-        }
-        if entry.trashed.is_some() {
-            self.trash_note(&n.id)?;
-        }
+        self.finish_made(&n.id)?;
         Ok(true)
+    }
+
+    /// The pin and trash of a note the carry put back, once its history is
+    /// in: they go last, so a note in this device's trash never shows up
+    /// empty in the trash elsewhere first.
+    fn finish_made(&mut self, id: &str) -> Result<()> {
+        let key = format!("{CARRY_MADE}{id}");
+        let Some(raw) = self.store.meta(&key)? else {
+            return Ok(());
+        };
+        let made: MadeHere = serde_json::from_slice(&raw)?;
+        if made.pinned {
+            self.set_pinned(id, true)?;
+        }
+        if made.trashed && self.store.note(id)?.trashed_at.is_none() {
+            self.trash_note(id)?;
+        }
+        self.store.delete_meta(&key)?;
+        Ok(())
     }
 
     /// Merges a carried history into a note, as an edit of this device:
@@ -627,8 +739,8 @@ impl Workspace {
             );
             return Ok(true);
         };
-        match self.attach_pdf(&f.note, &f.name, &bytes) {
-            Ok(_) => Ok(true),
+        match self.attach_carried(&f.note, &f.name, &bytes) {
+            Ok(()) => Ok(true),
             Err(CoreError::Attachment(AttachmentError::InTrash)) => Ok(false),
             Err(CoreError::Attachment(_) | CoreError::ReadOnly(_)) => Ok(true),
             Err(e) => Err(e),
