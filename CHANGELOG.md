@@ -9,6 +9,29 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.9.36] - 2026-12-04
+
+### Em linguagem simples
+
+#### Mudado
+
+- **O núcleo das notas perdeu o código repetido.** Nada muda no app para quem usa. Trechos que apareciam copiados em dois ou mais lugares do núcleo (abrir o cofre com a senha, trocar as chaves, anexar um PDF, mandar os pedaços dos arquivos para o servidor, selar de novo um compartilhamento) agora vivem num lugar só, com um nome e uma explicação. Quando um deles precisar mudar, muda uma vez. A duplicação contada em Rust caiu de 4.741 para 4.035 linhas, e a linha de base travou o novo número.
+
+#### Limites conhecidos
+
+- No código do app em si sobrou uma repetição de 7 linhas, de propósito: as duas assinaturas de membros de uma nota parecem iguais, mas assinam registros diferentes, e juntá-las misturaria o que cada uma garante.
+- Nos testes, só as preparações mais repetidas viraram ajudantes. O resto da repetição dos testes fica para depois, porque cada teste lido sozinho, do começo ao fim, também vale.
+
+### Mudado
+
+- `crates/qn-core/src/guard.rs`: `guard::counted` e `guard::guess` contam uma tentativa errada de senha ou frase (só `CryptoError::Decrypt` conta e vira o erro pedido; outro erro passa sem contar) e `guess` limpa a contagem num acerto. Substituem os `match` copiados em `Workspace::unlock`, `change_password`, `rotate_recovery` (`workspace.rs`), `begin_master_rotation`, `confirm_master_rotation` (`rotation.rs`) e na entrada de outro dispositivo nas chaves novas (`sync/carry.rs`), que usa `counted` para a senha e `guess` para a frase, para a contagem só limpar com as duas certas, como antes. `Workspace::recover` ficou como estava (a frase pode abrir o cabeçalho novo de uma troca pela metade).
+- `crates/qn-core/src/rotation.rs`: `Workspace::rename_copy_in` fecha o banco, troca a cópia pelo original e, se a troca falhar, roda o desfazer recebido e reabre o original (ou tranca o cofre). Usada por `swap_in` e por `sync/carry.rs`, que passa como desfazer apagar o cabeçalho novo e a cópia, na mesma ordem de antes.
+- `crates/qn-core/src/attachment.rs`: `require_attachable` (nota de documento, fora da lixeira, que o cofre pode mudar, nessa ordem) em `attach_pdf` e `attach_carried`; `read_unless_kept` (o mesmo arquivo já guardado, depois os dados do PDF e o mesmo artigo pelo DOI) em `add_pdf` e `attach_pdf`.
+- `crates/qn-core/src/sync.rs`: `push_piece` manda um pedaço de arquivo, para os anexos e para as cópias listadas (o leitor do pedaço entra como parâmetro); `seal_share_again` sela de novo um compartilhamento com papel, versão da chave e nonce novos, em `grant_ready` e `reseal_envelopes`; `outbox_epochs` lista as épocas de chave na fila, em `restart_on_new_server`, `rotations_owed`, `signing_owed` e `role_rekeys_owed`. `queued_key_changes` continua à parte, porque deixa de fora as épocas reaproveitadas.
+- `crates/qn-core/src/workspace.rs`: `load_doc` (usado por `doc` e `peek_doc`) e `folder_row` (as duas passadas de pastas de `project_manifest`).
+- Testes: `note_and_person` em `sync/members.rs` (21 testes) e `edit_acked_and_someone` e `granted` em `sync.rs` (16 e 29 usos).
+- `scripts/qualidade-base.json`: duplicação em Rust de 4.741 para 4.035 linhas.
+
 ## [v0.9.35] - 2026-12-04
 
 ### Em linguagem simples

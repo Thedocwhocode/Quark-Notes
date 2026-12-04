@@ -22,6 +22,17 @@ use serde::Serialize;
 use crate::manifest::ManifestAttachment;
 use crate::{CoreError, LeftNote, NoteSummary, Result, Workspace, new_id, now_ms};
 
+/// What [`Workspace::read_unless_kept`] found: a PDF the vault keeps
+/// already, or the fingerprint, details and DOI of a new one.
+#[allow(
+    clippy::large_enum_variant,
+    reason = "lives only for one match at the call site, never stored"
+)]
+enum Unkept {
+    Kept(PdfAdded),
+    New(String, qn_cite::PdfDetails, Option<String>),
+}
+
 /// The largest file kept as an attachment.
 pub const MAX_ATTACHMENT_BYTES: usize = 100 * 1024 * 1024;
 
@@ -128,15 +139,10 @@ impl Workspace {
         if let Some(f) = folder_id {
             self.require_folder(f)?;
         }
-        let sha = file_fingerprint(bytes);
-        if let Some(found) = self.already_kept(&sha, None)? {
-            return Ok(found);
-        }
-        let details = qn_cite::read_pdf(bytes);
-        let doi = normalize_doi(&details.reference.doi);
-        if let Some(found) = self.already_kept(&sha, doi.as_deref())? {
-            return Ok(found);
-        }
+        let (sha, details, doi) = match self.read_unless_kept(bytes)? {
+            Unkept::New(sha, details, doi) => (sha, details, doi),
+            Unkept::Kept(found) => return Ok(found),
+        };
         let doi_from = details.doi_source.map(doi_source_name);
         let printed_doi = details.printed_doi;
 
@@ -192,23 +198,11 @@ impl Workspace {
     /// this file or a PDF of the same article.
     pub fn attach_pdf(&mut self, note_id: &str, name: &str, bytes: &[u8]) -> Result<PdfAdded> {
         check_pdf(bytes)?;
-        let row = self.store.note(note_id)?;
-        if row.kind != NoteKind::Doc {
-            return Err(AttachmentError::WrongNote.into());
-        }
-        if row.trashed_at.is_some() {
-            return Err(AttachmentError::InTrash.into());
-        }
-        self.ensure_writable(note_id)?;
-        let sha = file_fingerprint(bytes);
-        if let Some(found) = self.already_kept(&sha, None)? {
-            return Ok(found);
-        }
-        let details = qn_cite::read_pdf(bytes);
-        let doi = normalize_doi(&details.reference.doi);
-        if let Some(found) = self.already_kept(&sha, doi.as_deref())? {
-            return Ok(found);
-        }
+        self.require_attachable(note_id)?;
+        let (sha, details, doi) = match self.read_unless_kept(bytes)? {
+            Unkept::New(sha, details, doi) => (sha, details, doi),
+            Unkept::Kept(found) => return Ok(found),
+        };
         let attachment = self.keep(note_id, name, bytes, sha, doi)?;
         Ok(PdfAdded::Kept {
             note: self.store.note(note_id)?.into(),
@@ -226,14 +220,7 @@ impl Workspace {
     /// copy of one of them.
     pub(crate) fn attach_carried(&mut self, note_id: &str, name: &str, bytes: &[u8]) -> Result<()> {
         check_pdf(bytes)?;
-        let row = self.store.note(note_id)?;
-        if row.kind != NoteKind::Doc {
-            return Err(AttachmentError::WrongNote.into());
-        }
-        if row.trashed_at.is_some() {
-            return Err(AttachmentError::InTrash.into());
-        }
-        self.ensure_writable(note_id)?;
+        self.require_attachable(note_id)?;
         let sha = file_fingerprint(bytes);
         if let Some(found) = self.store.attachment_by_sha256(&sha)? {
             // The same bytes are here already. A row of ours that the
@@ -465,6 +452,35 @@ impl Workspace {
         };
         self.store.put_received_attachment(&row, &sealed)?;
         Ok(Some(entry.note.clone()))
+    }
+
+    /// Refuses to attach a file to `note_id` unless it is a document note,
+    /// out of the trash, that this vault may change (checked in that order).
+    fn require_attachable(&self, note_id: &str) -> Result<()> {
+        let row = self.store.note(note_id)?;
+        if row.kind != NoteKind::Doc {
+            return Err(AttachmentError::WrongNote.into());
+        }
+        if row.trashed_at.is_some() {
+            return Err(AttachmentError::InTrash.into());
+        }
+        self.ensure_writable(note_id)
+    }
+
+    /// Reads a PDF's details unless the vault already keeps these very
+    /// bytes (checked first, before reading the file) or, by its DOI, a PDF
+    /// of the same article.
+    fn read_unless_kept(&mut self, bytes: &[u8]) -> Result<Unkept> {
+        let sha = file_fingerprint(bytes);
+        if let Some(found) = self.already_kept(&sha, None)? {
+            return Ok(Unkept::Kept(found));
+        }
+        let details = qn_cite::read_pdf(bytes);
+        let doi = normalize_doi(&details.reference.doi);
+        if let Some(found) = self.already_kept(&sha, doi.as_deref())? {
+            return Ok(Unkept::Kept(found));
+        }
+        Ok(Unkept::New(sha, details, doi))
     }
 
     /// What the vault already keeps for this file (`doi` = `None`) or for

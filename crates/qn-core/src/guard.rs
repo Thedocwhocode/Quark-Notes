@@ -16,6 +16,8 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+use qn_crypto::CryptoError;
+
 use crate::{CoreError, Result};
 
 const GUARD_FILE: &str = "unlock-guard.json";
@@ -121,6 +123,37 @@ fn failed_at(dir: &Path, now_ms: i64) {
 /// Clears the count after a right answer.
 pub(crate) fn succeeded(dir: &Path) {
     let _ = std::fs::remove_file(dir.join(GUARD_FILE));
+}
+
+/// Counts one guess at the door that may be wrong: a key that does not
+/// open ([`CryptoError::Decrypt`]) counts toward the wait and becomes
+/// `wrong`; any other error passes through without counting. A right guess
+/// does not clear the count, for callers that need a second guess right
+/// before it does (see [`guess`] for the usual case).
+pub(crate) fn counted<T>(
+    dir: &Path,
+    made: std::result::Result<T, CryptoError>,
+    wrong: CoreError,
+) -> Result<T> {
+    match made {
+        Ok(v) => Ok(v),
+        Err(CryptoError::Decrypt) => {
+            failed(dir);
+            Err(wrong)
+        }
+        Err(other) => Err(other.into()),
+    }
+}
+
+/// [`counted`], and a right guess clears the count.
+pub(crate) fn guess<T>(
+    dir: &Path,
+    made: std::result::Result<T, CryptoError>,
+    wrong: CoreError,
+) -> Result<T> {
+    let v = counted(dir, made, wrong)?;
+    succeeded(dir);
+    Ok(v)
 }
 
 #[cfg(test)]

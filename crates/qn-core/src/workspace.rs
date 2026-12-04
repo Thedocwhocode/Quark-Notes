@@ -197,15 +197,11 @@ impl Workspace {
         let header = read_header(dir)?;
         let _turn = crate::guard::turn();
         crate::guard::check(dir)?;
-        let mk = match Vault::unlock(&header, password, 0) {
-            Ok(mk) => mk,
-            Err(CryptoError::Decrypt) => {
-                crate::guard::failed(dir);
-                return Err(CoreError::WrongPassword);
-            }
-            Err(other) => return Err(other.into()),
-        };
-        crate::guard::succeeded(dir);
+        let mk = crate::guard::guess(
+            dir,
+            Vault::unlock(&header, password, 0),
+            CoreError::WrongPassword,
+        )?;
         // A change of keys may have stopped half way (finding 8): the same
         // password opens its new header too.
         let s = crate::rotation::settle(dir, header, mk, |next| Vault::unlock(next, password, 0))?;
@@ -354,14 +350,11 @@ impl Workspace {
         // Ask the header on disk, not the copy this handle loaded: another
         // handle on the same folder may have changed the password since.
         let header = self.current_header()?;
-        match Vault::unlock(&header, current_password, 0) {
-            Ok(_) => crate::guard::succeeded(&self.dir),
-            Err(CryptoError::Decrypt) => {
-                crate::guard::failed(&self.dir);
-                return Err(CoreError::WrongPassword);
-            }
-            Err(other) => return Err(other.into()),
-        }
+        crate::guard::guess(
+            &self.dir,
+            Vault::unlock(&header, current_password, 0),
+            CoreError::WrongPassword,
+        )?;
         self.header = header;
         self.set_password(new_password, kdf)
     }
@@ -398,17 +391,11 @@ impl Workspace {
         let _turn = crate::guard::turn();
         crate::guard::check(&self.dir)?;
         let base = self.current_header()?;
-        let (next, phrase) = match Vault::rotate_recovery(&base, &self.mk, current_password) {
-            Ok(rotated) => {
-                crate::guard::succeeded(&self.dir);
-                rotated
-            }
-            Err(CryptoError::Decrypt) => {
-                crate::guard::failed(&self.dir);
-                return Err(CoreError::WrongPassword);
-            }
-            Err(other) => return Err(other.into()),
-        };
+        let (next, phrase) = crate::guard::guess(
+            &self.dir,
+            Vault::rotate_recovery(&base, &self.mk, current_password),
+            CoreError::WrongPassword,
+        )?;
         let written = write_header(&self.dir, &next)?;
         self.header = next;
         self.remember_generation(written);
@@ -1018,19 +1005,25 @@ impl Workspace {
 
     // --------------------------------------------------------------- internal
 
+    /// Loads a note's document from the store (its snapshot, then its
+    /// updates), failing first if the note is not there. Keeps nothing.
+    fn load_doc(&self, id: &str) -> Result<NoteDoc> {
+        self.store.note(id)?;
+        let snapshot = self.store.snapshot(id)?;
+        let updates: Vec<Vec<u8>> = self
+            .store
+            .updates(id)?
+            .into_iter()
+            .map(|u| u.data)
+            .collect();
+        NoteDoc::load(self.peer, snapshot.as_deref(), &updates)
+    }
+
     /// A note's document, loaded from its snapshot and updates the first
     /// time and kept in memory after.
     pub(crate) fn doc(&mut self, id: &str) -> Result<&NoteDoc> {
         if !self.docs.contains_key(id) {
-            self.store.note(id)?;
-            let snapshot = self.store.snapshot(id)?;
-            let updates: Vec<Vec<u8>> = self
-                .store
-                .updates(id)?
-                .into_iter()
-                .map(|u| u.data)
-                .collect();
-            let doc = NoteDoc::load(self.peer, snapshot.as_deref(), &updates)?;
+            let doc = self.load_doc(id)?;
             self.docs.insert(id.to_owned(), doc);
         }
         Ok(self.docs.get(id).expect("inserted above"))
@@ -1044,15 +1037,7 @@ impl Workspace {
         if let Some(doc) = self.docs.get(id) {
             return Ok(f(doc));
         }
-        self.store.note(id)?;
-        let snapshot = self.store.snapshot(id)?;
-        let updates: Vec<Vec<u8>> = self
-            .store
-            .updates(id)?
-            .into_iter()
-            .map(|u| u.data)
-            .collect();
-        let doc = NoteDoc::load(self.peer, snapshot.as_deref(), &updates)?;
+        let doc = self.load_doc(id)?;
         Ok(f(&doc))
     }
 
@@ -1350,24 +1335,10 @@ impl Workspace {
                     .find(|l| l.id == f.id)
                     .and_then(|l| l.parent_id.clone())
                     .filter(|p| known_folders.contains(p));
-                st.put_folder(&Folder {
-                    id: f.id.clone(),
-                    parent_id: parent,
-                    name: f.name.clone(),
-                    sort: f.sort,
-                    icon: f.icon.clone().filter(|i| folder_style::valid_icon(i)),
-                    color: f.color.clone().filter(|c| folder_style::valid_color(c)),
-                })?;
+                st.put_folder(&folder_row(f, parent))?;
             }
             for f in &folders {
-                st.put_folder(&Folder {
-                    id: f.id.clone(),
-                    parent_id: parents.get(&f.id).cloned().flatten(),
-                    name: f.name.clone(),
-                    sort: f.sort,
-                    icon: f.icon.clone().filter(|i| folder_style::valid_icon(i)),
-                    color: f.color.clone().filter(|c| folder_style::valid_color(c)),
-                })?;
+                st.put_folder(&folder_row(f, parents.get(&f.id).cloned().flatten()))?;
             }
             for l in &local_folders {
                 if !known_folders.contains(&l.id) {
@@ -1645,6 +1616,19 @@ fn manifest_folder(f: &Folder) -> ManifestFolder {
         sort: f.sort,
         icon: f.icon.clone(),
         color: f.color.clone(),
+    }
+}
+
+/// The folder row for a manifest folder taken in as it is, under
+/// `parent_id`: an icon or color this version does not know is dropped.
+fn folder_row(f: &ManifestFolder, parent_id: Option<String>) -> Folder {
+    Folder {
+        id: f.id.clone(),
+        parent_id,
+        name: f.name.clone(),
+        sort: f.sort,
+        icon: f.icon.clone().filter(|i| folder_style::valid_icon(i)),
+        color: f.color.clone().filter(|c| folder_style::valid_color(c)),
     }
 }
 
