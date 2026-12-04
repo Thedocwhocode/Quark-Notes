@@ -302,7 +302,10 @@ fn deep_nesting_is_refused_without_overflowing_the_stack() {
         let server_ok = decode::<ServerMsg>(&with_unknown_field(&server, &shallow));
         assert_eq!(server_ok.unwrap(), envelope);
 
-        let deep = level.repeat(100_000);
+        // Closed too, so a well-formed message is refused for its depth
+        // alone and not because the rest of the frame was swallowed.
+        let mut deep = level.repeat(100_000);
+        deep.push(0);
         assert!(decode::<ClientMsg>(&with_unknown_field(&client, &deep)).is_err());
         assert!(decode::<ServerMsg>(&with_unknown_field(&server, &deep)).is_err());
     }
