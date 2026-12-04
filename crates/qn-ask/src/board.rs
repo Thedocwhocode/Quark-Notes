@@ -10,7 +10,6 @@
 //! at. Whatever lands, lands in one step, so one Ctrl+Z takes it away.
 
 use std::fmt::Write as _;
-use std::ops::ControlFlow;
 
 use crate::{Llm, Result};
 
@@ -262,23 +261,8 @@ pub fn arrange(
 /// The reply, and whether it stopped before the model ended it (out of
 /// tokens, or past [`REPLY_BYTES`]).
 fn ask(llm: &dyn Llm, user: &str, keep_going: &dyn Fn() -> bool) -> Result<(String, bool)> {
-    let mut reply = String::new();
-    let mut full = false;
-    let outcome = llm.complete_long(
-        REPLY_TOKENS,
-        SYSTEM,
-        user,
-        &mut |piece| {
-            reply.push_str(piece);
-            if reply.len() > REPLY_BYTES {
-                full = true;
-                ControlFlow::Break(())
-            } else {
-                ControlFlow::Continue(())
-            }
-        },
-        keep_going,
-    );
+    let (outcome, reply, full) =
+        crate::llm::capped_reply(llm, REPLY_TOKENS, SYSTEM, user, REPLY_BYTES, keep_going);
     match outcome {
         Err(crate::AskError::Cancelled) if full && keep_going() => Ok((reply, true)),
         Err(e) => Err(e),
@@ -289,71 +273,9 @@ fn ask(llm: &dyn Llm, user: &str, keep_going: &dyn Fn() -> bool) -> Result<(Stri
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Mutex;
-
     use super::*;
     use crate::AskError;
-
-    /// Answers each call with the next reply in the list.
-    struct Replies {
-        left: Mutex<Vec<String>>,
-        asked: Mutex<Vec<String>>,
-        /// Which replies, by place, end as cut off for length.
-        cut: Vec<bool>,
-    }
-
-    impl Replies {
-        fn new(replies: &[&str]) -> Self {
-            Self::cut_at(replies, &[])
-        }
-
-        fn cut_at(replies: &[&str], cut: &[bool]) -> Self {
-            let mut left: Vec<String> = replies.iter().map(|r| (*r).to_owned()).collect();
-            left.reverse();
-            Self {
-                left: Mutex::new(left),
-                asked: Mutex::new(Vec::new()),
-                cut: cut.to_vec(),
-            }
-        }
-    }
-
-    impl Llm for Replies {
-        fn complete(
-            &self,
-            _system: &str,
-            user: &str,
-            sink: &mut dyn FnMut(&str) -> ControlFlow<()>,
-            keep_going: &dyn Fn() -> bool,
-        ) -> Result<()> {
-            self.asked.lock().unwrap().push(user.to_owned());
-            if !keep_going() {
-                return Err(AskError::Cancelled);
-            }
-            let reply = self.left.lock().unwrap().pop().expect("one reply per call");
-            if sink(&reply).is_break() {
-                return Err(AskError::Cancelled);
-            }
-            Ok(())
-        }
-
-        fn complete_long(
-            &self,
-            _max_tokens: u64,
-            system: &str,
-            user: &str,
-            sink: &mut dyn FnMut(&str) -> ControlFlow<()>,
-            keep_going: &dyn Fn() -> bool,
-        ) -> Result<crate::Ended> {
-            self.complete(system, user, sink, keep_going)?;
-            let n = self.asked.lock().unwrap().len() - 1;
-            Ok(if self.cut.get(n).copied().unwrap_or(false) {
-                crate::Ended::Cut
-            } else {
-                crate::Ended::Whole
-            })
-        }
-    }
+    use crate::test_support::Replies;
 
     fn shapes() -> Vec<Listed> {
         vec![
@@ -501,7 +423,7 @@ mod tests {
                 actions: "connect 1 2\nalign top 1 2".into()
             }
         );
-        assert!(llm.asked.lock().unwrap()[1].contains("stopped before it ended"));
+        assert!(llm.users()[1].contains("stopped before it ended"));
         // Cut twice: reported, not used.
         let llm = Replies::cut_at(&["connect 1 2", "connect 1 2"], &[true, true]);
         let got = arrange(&llm, &shapes(), "ligue", &only_known, &|| true).unwrap();
@@ -542,7 +464,7 @@ mod tests {
                 actions: "align top 1 2".into()
             }
         );
-        let asked = llm.asked.lock().unwrap();
+        let asked = llm.users();
         assert!(asked[1].contains("refused: line 1 is not one of the actions"));
         assert!(asked[1].contains("Previous answer:\ngroup 1 2"));
     }

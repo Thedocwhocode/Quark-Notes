@@ -16,7 +16,6 @@
 //! - A reply that runs past [`REPLY_BYTES`] is cut at a line end.
 
 use std::fmt::Write as _;
-use std::ops::ControlFlow;
 
 use crate::diagram::note_text;
 use crate::translate::{Target, closing_line, escape_inline};
@@ -373,21 +372,12 @@ fn ask(
     user: &str,
     keep_going: &dyn Fn() -> bool,
 ) -> Result<(String, bool)> {
-    let mut reply = String::new();
-    let mut full = false;
-    let outcome = llm.complete_long(
+    let (outcome, mut reply, full) = crate::llm::capped_reply(
+        llm,
         REPLY_TOKENS,
         tool.system(),
         user,
-        &mut |piece| {
-            reply.push_str(piece);
-            if reply.len() > REPLY_BYTES {
-                full = true;
-                ControlFlow::Break(())
-            } else {
-                ControlFlow::Continue(())
-            }
-        },
+        REPLY_BYTES,
         keep_going,
     );
     if full {
@@ -410,65 +400,9 @@ fn ask(
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Mutex;
-
     use super::*;
     use crate::ScriptedLlm;
-
-    /// Answers each call with the next reply in the list.
-    struct Replies {
-        left: Mutex<Vec<String>>,
-        asked: Mutex<Vec<(String, String)>>,
-        budgets: Mutex<Vec<u64>>,
-    }
-
-    impl Replies {
-        fn new(replies: &[&str]) -> Self {
-            let mut left: Vec<String> = replies.iter().map(|r| (*r).to_owned()).collect();
-            left.reverse();
-            Self {
-                left: Mutex::new(left),
-                asked: Mutex::new(Vec::new()),
-                budgets: Mutex::new(Vec::new()),
-            }
-        }
-    }
-
-    impl Llm for Replies {
-        fn complete(
-            &self,
-            system: &str,
-            user: &str,
-            sink: &mut dyn FnMut(&str) -> ControlFlow<()>,
-            keep_going: &dyn Fn() -> bool,
-        ) -> Result<()> {
-            self.asked
-                .lock()
-                .unwrap()
-                .push((system.to_owned(), user.to_owned()));
-            if !keep_going() {
-                return Err(AskError::Cancelled);
-            }
-            let reply = self.left.lock().unwrap().pop().expect("one reply per call");
-            if sink(&reply).is_break() {
-                return Err(AskError::Cancelled);
-            }
-            Ok(())
-        }
-
-        fn complete_long(
-            &self,
-            max_tokens: u64,
-            system: &str,
-            user: &str,
-            sink: &mut dyn FnMut(&str) -> ControlFlow<()>,
-            keep_going: &dyn Fn() -> bool,
-        ) -> Result<crate::Ended> {
-            self.budgets.lock().unwrap().push(max_tokens);
-            self.complete(system, user, sink, keep_going)?;
-            Ok(crate::Ended::Whole)
-        }
-    }
+    use crate::test_support::Replies;
 
     fn run(tool: Tool, replies: &[&str], request: Option<&str>) -> (Writing, Replies) {
         let llm = Replies::new(replies);

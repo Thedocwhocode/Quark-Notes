@@ -11,6 +11,10 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.9.37: the repeated code in the app and in the model tasks is gone
+
+- **The repeated code in the app and in the model tasks is gone.** Nothing changes in the app for you. Pieces that were copied across the model's tasks (translating, drawing a diagram, arranging a board, the text tools, reading a PDF's reference and summarizing a study) now live in one place: the queue that lets one task at a time use the model, the check that the vault was not locked midway, and reading the reply with a size limit. The same goes for fetching the vault header when linking another computer, and for the repeated test setups. When one of them needs to change, it changes once. Duplicated Rust code went from 4,035 down to 2,827 lines, and the baseline locked in the new number. A few repetitions stay on purpose: test models and test PDF builders copied between different packages, and the ranking of the best search results in the core, where each one breaks ties its own way.
+
 ### v0.9.36: the repeated code in the core of the notes is gone
 
 - **The repeated code in the core of the notes is gone.** Nothing changes in the app for you. Pieces that were copied in two or more places of the core (opening the vault with the password, changing the keys, attaching a PDF, sending file pieces to the server, sealing a share again) now live in one place, with a name and an explanation. When one of them needs to change, it changes once. Duplicated Rust code went from 4,741 down to 4,035 lines, and the baseline locked in the new number. One 7-line repetition stays on purpose: the two signatures of a note's members look alike but sign different records.

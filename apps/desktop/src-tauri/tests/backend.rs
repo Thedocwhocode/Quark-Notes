@@ -1,17 +1,10 @@
 //! The commands the window calls, end to end against a real vault on disk
 //! and the real engine sidecar.
 
-use qn_core::{KdfParams, TextEdit};
-use qn_engine_client::EngineClient;
-use quark_notes_desktop::backend::{Backend, engine_path};
+mod common;
 
-fn backend(dir: &std::path::Path) -> std::sync::Arc<Backend> {
-    std::sync::Arc::new(Backend::new(
-        dir,
-        EngineClient::new(engine_path()),
-        KdfParams::insecure_fast(),
-    ))
-}
+use common::new_backend as backend;
+use qn_core::TextEdit;
 
 #[test]
 fn vault_lifecycle_and_user_facing_errors() {

@@ -9,6 +9,26 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.9.37] - 2026-12-04
+
+### Em linguagem simples
+
+#### Mudado
+
+- **O app e a parte que conversa com o modelo perderam o código repetido.** Nada muda no app para quem usa. Trechos copiados em várias tarefas do modelo (traduzir, desenhar um diagrama, arrumar um quadro, as ferramentas de texto, ler a referência de um PDF e resumir um estudo) agora vivem num lugar só: a fila que deixa uma tarefa por vez usar o modelo, a checagem de que o cofre não foi trancado no meio e a leitura da resposta com limite de tamanho. O mesmo vale para a busca do cabeçalho do cofre ao ligar outro computador e para as preparações repetidas dos testes. Quando um desses trechos precisar mudar, muda uma vez. A duplicação contada em Rust caiu de 4.035 para 2.827 linhas, e a linha de base travou o novo número.
+
+#### Limites conhecidos
+
+- Algumas repetições ficam de propósito: os modelos de teste e os construtores de PDF de teste copiados entre pacotes diferentes (juntar pediria um pacote novo só para testes), a ordenação dos melhores resultados de busca no núcleo (cada uma desempata de um jeito, e juntá-las mudaria a ordem do que aparece) e um modelo de teste que responde e falha de forma diferente dos outros.
+
+### Mudado
+
+- `apps/desktop/src-tauri/src/ask.rs`: `Backend::admit_job` admite uma tarefa do modelo que a janela pode parar (sob o lock do cofre, recusando com `question_cancelled` um pedido já parado e com `busy` se outra tarefa usa o modelo) e `Backend::release_job` solta o modelo e devolve o estado ainda preso, para o quadro checar trancamento e parada na mesma trava, como antes. Substituem os blocos copiados de `note_translate_as`, `note_diagram_as`, `board_arrange_as`, `note_tool_as`, `reference_read_as` e `summary_make_as`. A pergunta (`ask_in`) continua à parte, porque não tem parada antes de começar nem volta o trabalho a `Answering`. `Backend::in_session` lê o cofre só se a sessão da tarefa ainda vale (`vault_was_locked`), e `Backend::still_wanted` recusa a resposta depois de um trancamento ou de uma parada, na mesma ordem de antes. `record_and_pdf`, `reference_of` e `first_pdf` juntam as checagens de nota na lixeira, nota só de leitura, nota sem ficha e nota sem PDF.
+- `apps/desktop/src-tauri/src/sync.rs`: `linked_header_blob` busca no servidor o cabeçalho deixado para a frase de recuperação, usado por `link_device` e por `relink_device` (`keys.rs`).
+- `crates/qn-ask/src/llm.rs`: `capped_reply` pede a resposta longa e para o modelo assim que o texto passa do limite, em `diagram`, `board`, `tools`, `metadata` e `summary`; cada um continua decidindo o que fazer com uma resposta cortada. A macro `long_reply_is_whole!` escreve o `complete_long` dos modelos de teste que não usam orçamento próprio.
+- Testes: `crates/qn-ask/src/test_support.rs` (modelo `Replies` de `board`, `diagram` e `tools`), `apps/desktop/src-tauri/tests/common/mod.rs` (cofre de teste e modelos feitos de uma função: `never`, `held`, `replies`, `waiting`) e ajudantes em `tests/sync.rs` (`Pc::has`, `Pc::the_invite`, `ana_and_bia`, `both_online`).
+- `scripts/qualidade-base.json`: duplicação em Rust de 4.035 para 2.827 linhas.
+
 ## [v0.9.36] - 2026-12-04
 
 ### Em linguagem simples

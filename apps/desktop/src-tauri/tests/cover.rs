@@ -3,21 +3,18 @@
 //! plain text however it looks, and a template being written reports its
 //! mistakes where the editor counts them.
 
+mod common;
+
 use std::sync::Arc;
 
-use qn_core::{CoverChoice, CoverContext, CoverKind, KdfParams};
-use qn_engine_client::EngineClient;
-use quark_notes_desktop::backend::{Backend, engine_path};
+use common::{PW, new_backend};
+use qn_core::{CoverChoice, CoverContext, CoverKind};
+use quark_notes_desktop::backend::Backend;
 use quark_notes_desktop::cover::MAX_COVERS_PER_CALL;
 
-const PW: &str = "pão de queijo às três da tarde";
-
+/// A backend with a vault made and open in `dir/vault`.
 fn backend(dir: &std::path::Path) -> Arc<Backend> {
-    let b = Arc::new(Backend::new(
-        dir.join("vault"),
-        EngineClient::new(engine_path()),
-        KdfParams::insecure_fast(),
-    ));
+    let b = new_backend(&dir.join("vault"));
     b.create(PW).unwrap();
     b
 }

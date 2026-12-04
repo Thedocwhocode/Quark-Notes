@@ -1,25 +1,12 @@
 //! "Diagrama a partir da nota" through the window's commands, with a
 //! scripted model in place of llama-server.
 
-use std::sync::{Arc, Mutex};
+mod common;
 
+use std::sync::Arc;
+
+use common::{WAIT, backend, replies, waiting};
 use qn_ask::ScriptedLlm;
-use qn_core::KdfParams;
-use qn_engine_client::EngineClient;
-use quark_notes_desktop::backend::{Backend, engine_path};
-
-const PW: &str = "pão de queijo às três da tarde";
-
-fn backend(dir: &std::path::Path) -> Arc<Backend> {
-    let b = Arc::new(Backend::new(
-        dir.join("vault"),
-        EngineClient::new(engine_path()),
-        KdfParams::insecure_fast(),
-    ));
-    b.set_models_dir(dir.join("modelos"));
-    b.create(PW).unwrap();
-    b
-}
 
 const FLOW: &str = "flowchart TD\n  A[Consulta] --> B{Exame normal?}\n  B -->|sim| C[Alta]\n  B -->|não| D[Retorno]";
 
@@ -49,49 +36,20 @@ fn a_note_comes_back_as_a_flowchart_the_canvas_reads_and_nothing_is_written() {
     assert_eq!(b.notes(None).unwrap(), before);
 }
 
-/// Answers each call with the next reply in the list.
-struct Replies(Mutex<Vec<&'static str>>);
-
-impl qn_ask::Llm for Replies {
-    fn complete(
-        &self,
-        _system: &str,
-        _user: &str,
-        sink: &mut dyn FnMut(&str) -> std::ops::ControlFlow<()>,
-        _keep_going: &dyn Fn() -> bool,
-    ) -> qn_ask::Result<()> {
-        let reply = self.0.lock().unwrap().remove(0);
-        let _ = sink(reply);
-        Ok(())
-    }
-
-    fn complete_long(
-        &self,
-        _max_tokens: u64,
-        system: &str,
-        user: &str,
-        sink: &mut dyn FnMut(&str) -> std::ops::ControlFlow<()>,
-        keep_going: &dyn Fn() -> bool,
-    ) -> qn_ask::Result<qn_ask::Ended> {
-        self.complete(system, user, sink, keep_going)?;
-        Ok(qn_ask::Ended::Whole)
-    }
-}
-
 #[test]
 fn a_sketch_the_canvas_turns_down_twice_is_reported_not_guessed_at() {
     let tmp = tempfile::tempdir().unwrap();
     let b = backend(tmp.path());
     let n = b.create_note(None, "doc").unwrap();
     b.set_note_text(&n.id, "Etapas do projeto").unwrap();
-    b.use_llm(Arc::new(Replies(Mutex::new(vec![
+    b.use_llm(Arc::new(replies(vec![
         "sequenceDiagram\nA->>B: oi",
         "pie title Etapas",
-    ]))));
+    ])));
     assert_eq!(b.note_diagram(&n.id).unwrap_err().code, "diagram_failed");
 
     // A first reply turned down and a second one that reads is used.
-    b.use_llm(Arc::new(Replies(Mutex::new(vec!["nada aqui", FLOW]))));
+    b.use_llm(Arc::new(replies(vec!["nada aqui", FLOW])));
     assert_eq!(b.note_diagram(&n.id).unwrap().mermaid, FLOW);
 }
 
@@ -115,47 +73,6 @@ fn what_cannot_be_drawn_is_turned_down_before_a_model_is_needed() {
     assert_eq!(b.note_diagram(&empty.id).unwrap_err().code, "vault_locked");
 }
 
-struct Waits {
-    started: std::sync::mpsc::Sender<()>,
-    go: Mutex<std::sync::mpsc::Receiver<()>>,
-}
-
-impl qn_ask::Llm for Waits {
-    fn complete(
-        &self,
-        _system: &str,
-        _user: &str,
-        sink: &mut dyn FnMut(&str) -> std::ops::ControlFlow<()>,
-        keep_going: &dyn Fn() -> bool,
-    ) -> qn_ask::Result<()> {
-        let _ = self.started.send(());
-        // Waits for "go"; once the test drops its end, it waits no more.
-        if let Err(std::sync::mpsc::RecvTimeoutError::Timeout) =
-            self.go.lock().unwrap().recv_timeout(WAIT)
-        {
-            panic!("the test never said go to the model");
-        }
-        if !keep_going() || sink(FLOW).is_break() {
-            return Err(qn_ask::AskError::Cancelled);
-        }
-        Ok(())
-    }
-
-    fn complete_long(
-        &self,
-        _max_tokens: u64,
-        system: &str,
-        user: &str,
-        sink: &mut dyn FnMut(&str) -> std::ops::ControlFlow<()>,
-        keep_going: &dyn Fn() -> bool,
-    ) -> qn_ask::Result<qn_ask::Ended> {
-        self.complete(system, user, sink, keep_going)?;
-        Ok(qn_ask::Ended::Whole)
-    }
-}
-
-const WAIT: std::time::Duration = std::time::Duration::from_secs(30);
-
 #[test]
 fn a_diagram_holds_the_model_alone_and_a_stop_hands_nothing_to_the_board() {
     let tmp = tempfile::tempdir().unwrap();
@@ -163,12 +80,7 @@ fn a_diagram_holds_the_model_alone_and_a_stop_hands_nothing_to_the_board() {
     let n = b.create_note(None, "doc").unwrap();
     b.set_note_text(&n.id, "Consulta\nVoltar ao cardiologista em março")
         .unwrap();
-    let (started, on_start) = std::sync::mpsc::channel();
-    let (go, on_go) = std::sync::mpsc::channel();
-    b.use_llm(Arc::new(Waits {
-        started,
-        go: Mutex::new(on_go),
-    }));
+    let (on_start, go) = waiting(&b, FLOW);
 
     let b2 = Arc::clone(&b);
     let id = n.id.clone();
@@ -215,12 +127,7 @@ fn a_stop_tagged_for_another_job_leaves_the_diagram_running() {
     let b = backend(tmp.path());
     let n = b.create_note(None, "doc").unwrap();
     b.set_note_text(&n.id, "Consulta\nVoltar em março").unwrap();
-    let (started, on_start) = std::sync::mpsc::channel();
-    let (go, on_go) = std::sync::mpsc::channel();
-    b.use_llm(Arc::new(Waits {
-        started,
-        go: Mutex::new(on_go),
-    }));
+    let (on_start, go) = waiting(&b, FLOW);
 
     // A late stop from translation 7 must not end diagram 8.
     let b2 = Arc::clone(&b);

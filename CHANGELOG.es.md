@@ -11,6 +11,10 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.9.37: salió el código repetido de la app y de las tareas del modelo
+
+- **Salió el código repetido de la app y de las tareas del modelo.** Nada cambia en la app para quien la usa. Partes que estaban copiadas en las tareas del modelo (traducir, dibujar un diagrama, ordenar una pizarra, las herramientas de texto, leer la referencia de un PDF y resumir un estudio) ahora viven en un solo lugar: la fila que deja una tarea a la vez usar el modelo, la revisión de que la bóveda no se cerró a mitad de camino y la lectura de la respuesta con límite de tamaño. Lo mismo vale para buscar la cabecera de la bóveda al enlazar otra computadora y para las preparaciones repetidas de las pruebas. Cuando una de ellas tenga que cambiar, cambia una vez. El código repetido en Rust bajó de 4.035 a 2.827 líneas, y la línea de base fijó el nuevo número. Algunas repeticiones quedan a propósito: modelos y constructores de PDF de prueba copiados entre paquetes distintos, y el orden de los mejores resultados de búsqueda en el núcleo, donde cada uno desempata a su manera.
+
 ### v0.9.36: salió el código repetido del núcleo de las notas
 
 - **Salió el código repetido del núcleo de las notas.** Nada cambia en la app para quien la usa. Partes que estaban copiadas en dos o más lugares del núcleo (abrir la bóveda con la contraseña, cambiar las claves, adjuntar un PDF, enviar los pedazos de los archivos al servidor, sellar de nuevo un compartido) ahora viven en un solo lugar, con un nombre y una explicación. Cuando una de ellas tenga que cambiar, cambia una vez. El código repetido en Rust bajó de 4.741 a 4.035 líneas, y la línea de base fijó el nuevo número. Una repetición de 7 líneas queda a propósito: las dos firmas de los miembros de una nota se parecen, pero firman registros distintos.

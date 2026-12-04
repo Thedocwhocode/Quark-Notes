@@ -1,0 +1,158 @@
+//! Helpers shared by the window-command tests: a vault to work in and
+//! scripted models in place of llama-server.
+//!
+//! Each test file is its own crate and takes only the part it needs, so
+//! the rest goes unused there.
+#![allow(dead_code, reason = "each test file uses a part of these helpers")]
+
+use std::ops::ControlFlow;
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::sync::{Arc, Mutex};
+
+use qn_core::{KdfParams, PdfAdded};
+use qn_engine_client::EngineClient;
+use quark_notes_desktop::ask::BoardShape;
+use quark_notes_desktop::backend::{Backend, engine_path};
+
+/// The vault password of every test.
+pub const PW: &str = "pão de queijo às três da tarde";
+
+/// How long a step of a test waits for the other side before it fails
+/// and says which signal never came, rather than hanging the whole run.
+pub const WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// A backend on `vault`, with the real engine and fast key stretching; no
+/// vault is made yet.
+pub fn new_backend(vault: &std::path::Path) -> Arc<Backend> {
+    Arc::new(Backend::new(
+        vault,
+        EngineClient::new(engine_path()),
+        KdfParams::insecure_fast(),
+    ))
+}
+
+/// A backend with a vault made and open in `dir/vault`, its models looked
+/// for in `dir/modelos`.
+pub fn backend(dir: &std::path::Path) -> Arc<Backend> {
+    let b = new_backend(&dir.join("vault"));
+    b.set_models_dir(dir.join("modelos"));
+    b.create(PW).unwrap();
+    b
+}
+
+/// The two boxes the board tests hand the model.
+pub fn shapes() -> Vec<BoardShape> {
+    vec![
+        BoardShape {
+            kind: "box".into(),
+            label: "Coleta".into(),
+        },
+        BoardShape {
+            kind: "box".into(),
+            label: "Análise".into(),
+        },
+    ]
+}
+
+/// The note made for `bytes`, named after `name`.
+pub fn reference_note(b: &Backend, name: &str, bytes: &[u8]) -> String {
+    match b.add_pdf(None, name, bytes).unwrap() {
+        PdfAdded::Kept { note, .. } => note.id,
+        other => panic!("expected Kept, got {other:?}"),
+    }
+}
+
+/// A test model made of one function, called with the message, the sink
+/// and `keep_going` as [`qn_ask::Llm::complete`] is. A long reply is
+/// answered the same way and ends whole ([`qn_ask::long_reply_is_whole`]),
+/// so each test model is only what it does, not the trait's signatures
+/// written out once more.
+pub struct Model<F>(F);
+
+/// Where a reply's text goes, as [`qn_ask::Llm::complete`] takes it.
+pub type Sink<'a> = &'a mut dyn FnMut(&str) -> ControlFlow<()>;
+
+/// What a [`Model`] is made of: a function of the message, the sink and
+/// `keep_going`, safe to share between threads.
+pub trait Answer:
+    Fn(&str, &mut dyn FnMut(&str) -> ControlFlow<()>, &dyn Fn() -> bool) -> qn_ask::Result<()>
+    + Send
+    + Sync
+{
+}
+
+impl<F> Answer for F where
+    F: Fn(&str, &mut dyn FnMut(&str) -> ControlFlow<()>, &dyn Fn() -> bool) -> qn_ask::Result<()>
+        + Send
+        + Sync
+{
+}
+
+/// Wraps `answer` as a [`Model`]; the bound gives the closure its types.
+pub fn model<F: Answer>(answer: F) -> Model<F> {
+    Model(answer)
+}
+
+impl<F: Answer> qn_ask::Llm for Model<F> {
+    fn complete(
+        &self,
+        _system: &str,
+        user: &str,
+        sink: Sink<'_>,
+        keep_going: &dyn Fn() -> bool,
+    ) -> qn_ask::Result<()> {
+        (self.0)(user, sink, keep_going)
+    }
+
+    qn_ask::long_reply_is_whole!();
+}
+
+/// A model that must not be asked: any call fails the test.
+pub fn never() -> impl qn_ask::Llm {
+    model(|_, _, _| panic!("the model was asked"))
+}
+
+/// A model that says it started on `started`, holds the job until `go`
+/// hears from the test (or the test drops its end), then answers `reply`.
+pub fn held(go: Receiver<()>, started: Sender<()>, reply: &'static str) -> impl qn_ask::Llm {
+    let go = Mutex::new(Some(go));
+    model(move |_, sink, _| {
+        let _ = started.send(());
+        if let Some(rx) = go.lock().unwrap().take() {
+            let _ = rx.recv();
+        }
+        let _ = sink(reply);
+        Ok(())
+    })
+}
+
+/// Answers each call with the next reply in `list`.
+pub fn replies(list: Vec<&'static str>) -> impl qn_ask::Llm {
+    let left = Mutex::new(list);
+    model(move |_, sink, _| {
+        let reply = left.lock().unwrap().remove(0);
+        let _ = sink(reply);
+        Ok(())
+    })
+}
+
+/// Puts in place of the model one that says it started, waits for "go"
+/// (once the test drops its end, it waits no more), then answers `reply`
+/// unless told to stop. The first end hears when a job reaches it, the
+/// second says "go".
+pub fn waiting(b: &Backend, reply: &'static str) -> (Receiver<()>, Sender<()>) {
+    let (started, on_start) = channel();
+    let (go, on_go) = channel();
+    let on_go = Mutex::new(on_go);
+    b.use_llm(Arc::new(model(move |_, sink, keep_going| {
+        let _ = started.send(());
+        if let Err(RecvTimeoutError::Timeout) = on_go.lock().unwrap().recv_timeout(WAIT) {
+            panic!("the test never said go to the model");
+        }
+        if !keep_going() || sink(reply).is_break() {
+            return Err(qn_ask::AskError::Cancelled);
+        }
+        Ok(())
+    })));
+    (on_start, go)
+}
