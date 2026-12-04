@@ -290,6 +290,72 @@ impl Workspace {
         })
     }
 
+    /// Files the manifest lists that this device keeps under another id:
+    /// the same file added on two devices at once is listed twice and kept
+    /// here once (see [`Workspace::finish_attachment`]). Each comes with
+    /// the row it is kept as.
+    pub(crate) fn listed_copies(&self) -> Result<Vec<(ManifestAttachment, AttachmentRow)>> {
+        let listed = self.manifest.attachments();
+        if listed.is_empty() {
+            return Ok(Vec::new());
+        }
+        let index = self.mk.asset_index();
+        let kept: std::collections::HashMap<String, AttachmentRow> = self
+            .store
+            .all_attachments()?
+            .into_iter()
+            .map(|row| (index.fingerprint(&row.sha256), row))
+            .collect();
+        Ok(listed
+            .into_iter()
+            .filter(|entry| self.store.attachment(&entry.id).is_err())
+            .filter_map(|entry| {
+                let row = kept.get(&entry.fingerprint)?.clone();
+                Some((entry, row))
+            })
+            .collect())
+    }
+
+    /// For a server or account that never had them, queues the pieces of
+    /// each listed copy: the file kept here, sealed again under the copy's
+    /// own key and id, so another device that keeps only that id can open
+    /// it, also once the id kept here is gone. A copy that does not open
+    /// with this vault's keys, or whose file does not match what it lists,
+    /// is left out: no device of the account could open it either.
+    pub(crate) fn queue_listed_copies(&mut self) -> Result<()> {
+        let mut sealed: Vec<(String, Vec<Vec<u8>>)> = Vec::new();
+        for (entry, kept) in self.listed_copies()? {
+            let Ok(wrapped) = serde_json::from_str::<WrappedAssetKey>(&entry.key) else {
+                continue;
+            };
+            if wrapped.asset_id != entry.id {
+                continue;
+            }
+            let Ok(key) = wrapped.unwrap(&self.mk) else {
+                continue;
+            };
+            let bytes = zeroize::Zeroizing::new(self.attachment_file(&kept.id)?.1);
+            if bytes.len() as u64 != entry.size {
+                continue;
+            }
+            let pieces = key.seal_file(&entry.id, &bytes)?;
+            if pieces.len() as u32 != entry.pieces {
+                continue;
+            }
+            sealed.push((entry.id, pieces));
+        }
+        if sealed.is_empty() {
+            return Ok(());
+        }
+        self.store.transaction(|st| {
+            for (id, pieces) in &sealed {
+                st.put_copy_pieces(id, pieces)?;
+            }
+            Ok(())
+        })?;
+        Ok(())
+    }
+
     /// Keeps a file whose sealed pieces came from another device, once all
     /// of them are here and its note is. Returns the note when the file
     /// was kept.
@@ -1121,6 +1187,114 @@ pub(crate) mod tests {
             s
         };
         assert!(!s.followed_for_tests().contains(&doc));
+    }
+
+    /// As if another device had added the same file at the same moment:
+    /// listed again under an id and key of its own, kept here once. Returns
+    /// the twin's id and key.
+    fn list_twin(w: &mut Workspace, of: &str) -> (String, AssetKey) {
+        let key = AssetKey::generate().unwrap();
+        let id = new_id();
+        let mut entry = w.manifest.attachment(of).unwrap();
+        entry.id = id.clone();
+        entry.key = serde_json::to_string(&key.wrap(&w.mk, &id).unwrap()).unwrap();
+        w.write_manifest(|_, m| m.put_attachment(&entry)).unwrap();
+        (id, key)
+    }
+
+    #[test]
+    fn a_file_listed_twice_reaches_a_new_server_under_both_ids() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = ws(d.path());
+        let bytes = big_pdf("Twice", 3);
+        let (_, att, _) = kept(w.add_pdf(None, "a.pdf", &bytes).unwrap());
+        w.enable_sync("ws://127.0.0.1:1/v1/sync").unwrap();
+        let (twin, key) = list_twin(&mut w, &att.id);
+        // Only one copy is kept, so nothing of the twin's waits to be sent.
+        assert!(w.store.copies_to_push().unwrap().is_empty());
+        assert!(w.store.attachment(&twin).is_err());
+
+        // A new server has neither file: the twin's pieces are sealed again
+        // from the copy kept here, under its own key and id.
+        w.enable_sync("ws://127.0.0.1:2/v1/sync").unwrap();
+        assert_eq!(w.store.copies_to_push().unwrap(), vec![twin.clone()]);
+        let doc = doc_id(&w.account(), &asset_salt(&twin));
+        let mut s = SyncSession::ready_for_tests();
+        let out = w.sync_poll(&mut s).unwrap();
+        assert!(s.followed_for_tests().contains(&doc));
+        let mut sent = pushes(&out, doc);
+        let index = w.mk.asset_index();
+        let mut seq = 0;
+        let mut queue: Vec<[u8; 16]> = sent.iter().map(|(id, _)| *id).collect();
+        while let Some(id) = queue.pop() {
+            seq += 1;
+            assert!(seq <= 3, "a piece the server has is not sent again");
+            let out = w
+                .sync_handle(
+                    &mut s,
+                    ServerMsg::Ack {
+                        doc,
+                        update: Fixed(id),
+                        seq,
+                        duplicate: false,
+                    },
+                )
+                .unwrap();
+            let more = pushes(&out, doc);
+            queue.extend(more.iter().map(|(id, _)| *id));
+            sent.extend(more);
+        }
+        assert_eq!(sent.len(), 3);
+        let mut pieces = vec![Vec::new(); 3];
+        for (id, blob) in &sent {
+            let (place, total, sealed) = qn_crypto::split_piece(blob).unwrap();
+            assert_eq!(total, 3);
+            assert_eq!(*id, index.piece_id(&twin, place));
+            pieces[place as usize] = sealed.to_vec();
+        }
+        // A device that keeps only the twin opens it as the file.
+        assert_eq!(key.open_file(&twin, &pieces).unwrap(), bytes);
+        // Once the server has them they go, and nothing follows the twin.
+        assert!(w.store.copies_to_push().unwrap().is_empty());
+        let mut s = SyncSession::ready_for_tests();
+        w.sync_poll(&mut s).unwrap();
+        assert!(!s.followed_for_tests().contains(&doc));
+
+        // A twin taken off the list meanwhile is not sent.
+        w.enable_sync("ws://127.0.0.1:3/v1/sync").unwrap();
+        assert_eq!(w.store.copies_to_push().unwrap(), vec![twin.clone()]);
+        w.write_manifest(|_, m| m.remove_attachment(&twin)).unwrap();
+        let mut s = SyncSession::ready_for_tests();
+        let out = w.sync_poll(&mut s).unwrap();
+        assert!(pushes(&out, doc).is_empty());
+        assert!(w.store.copies_to_push().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_copy_queued_halfway_keeps_what_was_queued_before() {
+        let d = tempfile::tempdir().unwrap();
+        let w = ws(d.path());
+        w.store.put_copy_pieces("b", &[b"r0".to_vec()]).unwrap();
+        w.store
+            .run_sql_for_tests(
+                "CREATE TRIGGER no_second_piece BEFORE INSERT ON attachment_copies
+                 WHEN new.seq = 1 BEGIN SELECT RAISE(ABORT, 'full disk'); END;",
+            )
+            .unwrap();
+        // Alone and inside a transaction, a failed put undoes its delete.
+        assert!(
+            w.store
+                .put_copy_pieces("b", &[b"s0".to_vec(), b"s1".to_vec()])
+                .is_err()
+        );
+        let mut w = w;
+        assert!(
+            w.store
+                .transaction(|st| st.put_copy_pieces("b", &[b"t0".to_vec(), b"t1".to_vec()]))
+                .is_err()
+        );
+        assert_eq!(w.store.copy_pieces(10).unwrap(), vec![("b".into(), 0, 1)]);
+        assert_eq!(w.store.copy_piece("b", 0).unwrap(), b"r0");
     }
 
     /// Takes the file off this device as if it had never come, keeping it

@@ -1665,6 +1665,107 @@ impl Store {
         Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
 
+    // ------------------------------------------------- copies of listed files
+
+    /// Queues the pieces of a listed file kept here under another id,
+    /// sealed again under its own key, in place of any queued before. All
+    /// or nothing: a savepoint (which also nests inside a transaction)
+    /// puts the old pieces back if a write fails halfway.
+    pub fn put_copy_pieces(&self, id: &str, pieces: &[Vec<u8>]) -> Result<()> {
+        self.conn.execute_batch("SAVEPOINT put_copy_pieces")?;
+        let written = (|| -> Result<()> {
+            self.conn.execute(
+                "DELETE FROM attachment_copies WHERE attachment_id = ?1",
+                [id],
+            )?;
+            let total = pieces.len() as i64;
+            let mut st = self.conn.prepare(
+                "INSERT INTO attachment_copies (attachment_id, seq, total, data) VALUES (?1, ?2, ?3, ?4)",
+            )?;
+            for (i, p) in pieces.iter().enumerate() {
+                st.execute(params![id, i as i64, total, p])?;
+            }
+            Ok(())
+        })();
+        match written {
+            Ok(()) => {
+                self.conn.execute_batch("RELEASE put_copy_pieces")?;
+                Ok(())
+            }
+            Err(e) => {
+                let _ = self
+                    .conn
+                    .execute_batch("ROLLBACK TO put_copy_pieces; RELEASE put_copy_pieces");
+                Err(e)
+            }
+        }
+    }
+
+    /// Queued pieces of listed copies, as `(file, place, how many pieces the
+    /// file has)`, files in id order and each file's pieces in order.
+    pub fn copy_pieces(&self, limit: u32) -> Result<Vec<(String, u32, u32)>> {
+        let mut st = self.conn.prepare(
+            "SELECT attachment_id, seq, total FROM attachment_copies
+             ORDER BY attachment_id, seq LIMIT ?1",
+        )?;
+        let rows = st.query_map([limit as i64], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, i64>(1)? as u32,
+                r.get::<_, i64>(2)? as u32,
+            ))
+        })?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    /// One queued piece of a listed copy.
+    pub fn copy_piece(&self, id: &str, seq: u32) -> Result<Vec<u8>> {
+        self.conn
+            .query_row(
+                "SELECT data FROM attachment_copies WHERE attachment_id = ?1 AND seq = ?2",
+                params![id, seq as i64],
+                |r| r.get(0),
+            )
+            .optional()?
+            .ok_or_else(|| StoreError::NotFound(format!("piece {seq} of copy {id}")))
+    }
+
+    /// The server has this piece of a listed copy: it goes.
+    pub fn drop_copy_piece(&self, id: &str, seq: u32) -> Result<()> {
+        self.conn.execute(
+            "DELETE FROM attachment_copies WHERE attachment_id = ?1 AND seq = ?2",
+            params![id, seq as i64],
+        )?;
+        Ok(())
+    }
+
+    /// Every queued piece of a listed copy goes (it is no longer listed).
+    pub fn drop_copies(&self, id: &str) -> Result<()> {
+        self.conn.execute(
+            "DELETE FROM attachment_copies WHERE attachment_id = ?1",
+            [id],
+        )?;
+        Ok(())
+    }
+
+    /// Whether pieces of this listed copy are still queued.
+    pub fn has_copies(&self, id: &str) -> Result<bool> {
+        Ok(self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM attachment_copies WHERE attachment_id = ?1)",
+            [id],
+            |r| r.get(0),
+        )?)
+    }
+
+    /// Listed copies with pieces still queued.
+    pub fn copies_to_push(&self) -> Result<Vec<String>> {
+        let mut st = self.conn.prepare(
+            "SELECT DISTINCT attachment_id FROM attachment_copies ORDER BY attachment_id",
+        )?;
+        let rows = st.query_map([], |r| r.get(0))?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
     /// Erases an attachment and its pieces for good.
     pub fn delete_attachment(&self, id: &str) -> Result<()> {
         self.conn
@@ -1915,7 +2016,8 @@ impl Store {
     /// mark's value being the epoch's outbox id exactly as `outbox.id`
     /// stores it; the Ack and a refusal delete the mark on the normal path,
     /// and a mark left behind is removed here once its id has left the
-    /// outbox.
+    /// outbox. Copies of listed files queued for the old server go too: the
+    /// move seals them again for the new one.
     pub fn clear_sync_state(&self) -> Result<()> {
         self.conn.execute_batch(
             "DELETE FROM sync_cursors;
@@ -1925,6 +2027,7 @@ impl Store {
              DELETE FROM meta WHERE key LIKE 'epoch\\_reused:%' ESCAPE '\\'
                  AND value NOT IN (SELECT id FROM outbox);
              UPDATE attachment_pieces SET pushed = 0;
+             DELETE FROM attachment_copies;
              DELETE FROM attachment_inbox;",
         )?;
         Ok(())

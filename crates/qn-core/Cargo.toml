@@ -30,6 +30,7 @@ qn-semantic = { path = "../qn-semantic" }
 qn-crypto = { workspace = true, features = ["insecure-test-params"] }
 tempfile.workspace = true
 lopdf.workspace = true
+ed25519-dalek.workspace = true
 
 [lints]
 workspace = true

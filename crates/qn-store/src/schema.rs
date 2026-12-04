@@ -190,6 +190,18 @@ const MIGRATIONS: &[&str] = &[
     INSERT OR IGNORE INTO meta (key, value)
         SELECT 'epoch_read:' || substr(key, 12), value FROM meta
         WHERE key LIKE 'epoch\\_seen:%' ESCAPE '\\';",
+    // 11: the same file added on two devices at once is listed twice but
+    // kept here once, under one of its ids. A server or account that never
+    // had the other id's pieces gets them from here: they are sealed again
+    // under that id's own key and wait in `attachment_copies` until the
+    // server has each one, then go (they are never read here).
+    "CREATE TABLE attachment_copies (
+        attachment_id TEXT NOT NULL,
+        seq INTEGER NOT NULL,
+        total INTEGER NOT NULL,
+        data BLOB NOT NULL,
+        PRIMARY KEY (attachment_id, seq)
+    );",
 ];
 
 pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
