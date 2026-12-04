@@ -216,15 +216,6 @@ fn blackman(u: f64) -> f64 {
     0.42 - 0.5 * a.cos() + 0.08 * (2.0 * a).cos()
 }
 
-/// Everything a capture or a file gives, in one call: interleaved samples
-/// at any rate become 16 kHz mono.
-pub fn to_pcm(interleaved: &[f32], channels: u16, rate: u32) -> Pcm {
-    let mut mono = downmix(interleaved, channels);
-    let out = resample(&mono, rate);
-    mono.zeroize();
-    Pcm::new(out)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -302,7 +293,7 @@ mod tests {
 
     #[test]
     fn a_buffer_never_prints_its_samples() {
-        let p = to_pcm(&[0.1; 96_000], 2, 48_000);
+        let p = Pcm::new(resample(&downmix(&[0.1; 96_000], 2), 48_000));
         assert_eq!(format!("{p:?}"), "Pcm(1000 ms)");
         assert_eq!(p.len(), 16_000);
     }

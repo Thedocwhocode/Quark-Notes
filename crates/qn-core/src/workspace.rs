@@ -518,6 +518,8 @@ impl Workspace {
     }
 
     /// Moves a folder under another (or to the root). Refuses cycles.
+    /// The app has no way to move a folder yet; this stays, tested, for when
+    /// the sidebar lets folders be dragged.
     pub fn move_folder(&mut self, id: &str, parent_id: Option<&str>) -> Result<Folder> {
         let before = self.require_folder(id)?;
         let mut f = before.clone();
@@ -827,7 +829,9 @@ impl Workspace {
         self.after_change(id, update)
     }
 
-    /// Merges an update that arrived outside sync (an import).
+    /// Merges an update that arrived outside sync, refusing it on a
+    /// read-only note. The app has no import of raw updates yet: the tests
+    /// use it to bring in an edit made on another device without a server.
     pub fn import_update(&mut self, id: &str, update: &[u8]) -> Result<NoteSummary> {
         self.ensure_writable(id)?;
         self.doc(id)?.import(update)?;

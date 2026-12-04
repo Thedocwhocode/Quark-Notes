@@ -108,8 +108,6 @@ export const api = {
     invoke<Folder>("folder_create", { name, parentId }),
   renameFolder: (id: string, name: string) =>
     invoke<Folder>("folder_rename", { id, name }),
-  moveFolder: (id: string, parentId: string | null) =>
-    invoke<Folder>("folder_move", { id, parentId }),
   /** Sets a folder's icon (`set:name`) and color (palette name or #rrggbb); null takes either off. */
   setFolderStyle: (id: string, icon: string | null, color: string | null) =>
     invoke<Folder>("folder_set_style", { id, icon, color }),
@@ -124,8 +122,6 @@ export const api = {
   /** `base` is the version of the text the edits were made on. */
   editNote: (id: string, base: string, edits: TextEdit[]) =>
     invoke<Edited>("note_edit", { id, base, edits }),
-  setNoteText: (id: string, text: string) =>
-    invoke<NoteSummary>("note_set_text", { id, text }),
   /** Reads a BibTeX, RIS or CSL-JSON file into one note per reference. */
   importReferences: (folderId: string | null, text: string) =>
     invoke<ImportReport>("references_import", { folderId, text }),
@@ -297,10 +293,6 @@ export const api = {
 
   canvasElements: (id: string) =>
     invoke<CanvasElement[]>("canvas_elements", { id }),
-  canvasPut: (id: string, elementId: string, json: string) =>
-    invoke<NoteSummary>("canvas_put", { id, elementId, json }),
-  canvasRemove: (id: string, elementId: string) =>
-    invoke<NoteSummary>("canvas_remove", { id, elementId }),
   canvasApply: (id: string, puts: CanvasElement[], removes: string[]) =>
     invoke<NoteSummary>("canvas_apply", { id, puts, removes }),
 

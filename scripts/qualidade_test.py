@@ -190,5 +190,113 @@ class ComentariosTs(unittest.TestCase):
         self.assertEqual(Q.missing_comments("apps/desktop/src/test/setup.ts", "export function a() {}\n", {1}), [])
 
 
+RUST_A = """\
+/// Ninguém chama.
+pub fn sozinha() {}
+
+pub(crate) async fn usada() {}
+
+// sozinha() aqui é só comentário
+pub fn exportada() {}
+
+fn privada() {}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn teste() {
+        super::usada();
+    }
+}
+"""
+
+FRONT = """\
+// app.exportada() num comentário não conta
+canvas.exportada();
+"""
+
+
+class MortasRust(unittest.TestCase):
+    def test_pub_fn_cited_nowhere_is_dead(self):
+        dead = Q.dead_rust({"crates/x/src/a.rs": RUST_A, "apps/desktop/src/c.ts": FRONT})
+        self.assertEqual(dead, [("crates/x/src/a.rs", 2, "sozinha")])
+
+    def test_wasm_export_called_only_from_the_front_counts_as_used(self):
+        dead = [n for _, _, n in Q.dead_rust({"crates/x/src/a.rs": RUST_A})]
+        self.assertEqual(dead, ["sozinha", "exportada"])
+
+    def test_a_call_in_another_file_counts(self):
+        other = "fn main() { x::sozinha(); }\n"
+        dead = Q.dead_rust({"crates/x/src/a.rs": RUST_A, "crates/y/src/b.rs": other, "apps/desktop/src/c.ts": FRONT})
+        self.assertEqual(dead, [])
+
+    def test_the_definition_line_is_not_a_use(self):
+        self.assertEqual(Q.code_words("pub fn sozinha(a: Tipo) {}"), ["pub", "fn", "a", "Tipo"])
+
+    def test_a_deref_at_line_start_is_code(self):
+        # `*k = ajuda()` usa `ajuda`; o miolo de um bloco `/* */` não usa nada.
+        self.assertIn("ajuda", Q.code_words("        *k = ajuda();"))
+        self.assertEqual(Q.code_words("     * ajuda citada num bloco"), [])
+        self.assertEqual(Q.code_words("     */"), [])
+
+
+API = """\
+const helper = 1;
+export const api = {
+  usada: () => invoke("usada"),
+  /** Comentário que cita `morta` não conta. */
+  morta: () => invoke("morta"),
+  porDentro: () => api.usada(),
+  interna: () => 1,
+};
+export const outra = {
+  fora: 1,
+};
+"""
+
+
+class MortasApi(unittest.TestCase):
+    def test_keys_are_read_only_inside_the_api_object(self):
+        self.assertEqual([k for _, k in Q.api_keys(API)], ["usada", "morta", "porDentro", "interna"])
+
+    def test_key_used_nowhere_is_dead(self):
+        app = {"apps/desktop/src/A.tsx": "api.porDentro();\n// api.interna() é só comentário\n"}
+        self.assertEqual(Q.dead_api_keys(API, app), [(5, "morta"), (7, "interna")])
+
+
+LIB = """\
+fn run() {
+    tauri::Builder::default()
+        .invoke_handler(tauri::generate_handler![
+            usada,
+            // comentada,
+            modulo::outra,
+            esquecida,
+        ])
+        .run();
+}
+"""
+
+
+class MortasComandos(unittest.TestCase):
+    def test_registered_commands_are_read(self):
+        self.assertEqual(Q.tauri_commands(LIB), ["usada", "outra", "esquecida"])
+
+    def test_command_never_invoked_by_name_is_dead(self):
+        front = {"apps/desktop/src/lib/api.ts": 'invoke("usada");\ninvoke(`outra`);\nconst esquecida = 1;\n'}
+        self.assertEqual(Q.dead_commands(LIB, front), ["esquecida"])
+
+
+class MortasLista(unittest.TestCase):
+    def test_allowed_entries_need_a_reason_and_must_still_be_dead(self):
+        found = [("rust:a", "x.rs:1"), ("rust:b", "x.rs:2"), ("api:c", "api.ts:3")]
+        allowed = {"rust:a": "recurso a caminho", "api:c": " ", "comando:d": "sumiu"}
+        self.assertEqual(Q.judge_dead(found, allowed), [
+            "x.rs:2 rust:b",
+            "api:c está na lista sem motivo",
+            "comando:d já tem uso: tire da lista mortas_permitidas",
+        ])
+
+
 if __name__ == "__main__":
     unittest.main()

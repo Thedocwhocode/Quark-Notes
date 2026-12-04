@@ -298,8 +298,10 @@ impl Workspace {
         Ok(chat_messages_of(self.doc(id)?))
     }
 
-    /// A new, empty conversation.
-    pub fn start_chat(&mut self) -> Result<ChatSummary> {
+    /// A new, empty conversation. Tests only: the app starts a conversation
+    /// with its first messages, through [`Workspace::start_chat_with`].
+    #[cfg(test)]
+    pub(crate) fn start_chat(&mut self) -> Result<ChatSummary> {
         let note = self.create_note(None, NoteKind::Chat)?;
         Ok(ChatSummary {
             id: note.id,
@@ -346,16 +348,6 @@ impl Workspace {
                 Err(e)
             }
         }
-    }
-
-    /// Adds a message at the end of a conversation; returns it with its id.
-    pub fn add_chat_message(
-        &mut self,
-        chat_id: &str,
-        message: &ChatMessage,
-    ) -> Result<ChatMessage> {
-        let mut added = self.add_chat_messages(chat_id, std::slice::from_ref(message))?;
-        Ok(added.remove(0))
     }
 
     /// Adds several messages in order, all or none: every one is checked
@@ -832,7 +824,7 @@ mod tests {
         ws.store()
             .run_sql_for_tests("DROP TRIGGER fail_note_updates")
             .unwrap();
-        ws.add_chat_message(&chat.id, &ChatMessage::user("Outra pergunta"))
+        ws.add_chat_messages(&chat.id, &[ChatMessage::user("Outra pergunta")])
             .unwrap();
         let texts = |ws: &mut Workspace| -> Vec<String> {
             ws.chat(&chat.id)
@@ -944,7 +936,7 @@ mod tests {
             answer.clone(),
             ChatMessage::user("E o exame?"),
         ] {
-            ws.add_chat_message(&chat.id, &m).unwrap();
+            ws.add_chat_messages(&chat.id, &[m]).unwrap();
         }
         let msgs = ws.chat(&chat.id).unwrap();
         let texts: Vec<_> = msgs.iter().map(|m| m.text.as_str()).collect();
@@ -978,7 +970,7 @@ mod tests {
             .unwrap();
             ws.remember("Responda em português").unwrap();
             chat_id = ws.start_chat().unwrap().id;
-            ws.add_chat_message(&chat_id, &ChatMessage::user("Oi?"))
+            ws.add_chat_messages(&chat_id, &[ChatMessage::user("Oi?")])
                 .unwrap();
         }
         let mut ws = Workspace::unlock(dir.path(), "senha-de-teste-longa").unwrap();
@@ -990,7 +982,7 @@ mod tests {
     fn deleting_a_conversation_erases_it() {
         let (_d, mut ws) = ws();
         let chat = ws.start_chat().unwrap();
-        ws.add_chat_message(&chat.id, &ChatMessage::user("segredo"))
+        ws.add_chat_messages(&chat.id, &[ChatMessage::user("segredo")])
             .unwrap();
         ws.delete_chat(&chat.id).unwrap();
         assert!(ws.chats().unwrap().is_empty());
@@ -1002,6 +994,6 @@ mod tests {
         let (_d, mut ws) = ws();
         let chat = ws.start_chat().unwrap();
         let long = ChatMessage::user(&"x".repeat(MAX_MESSAGE_CHARS + 1));
-        assert!(ws.add_chat_message(&chat.id, &long).is_err());
+        assert!(ws.add_chat_messages(&chat.id, &[long]).is_err());
     }
 }

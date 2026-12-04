@@ -404,22 +404,6 @@ impl PgRepo {
         Ok(out)
     }
 
-    /// Marks a device as revoked without a signature (operators); its next
-    /// login is refused.
-    pub async fn force_revoke(&self, device: DeviceId) -> RepoResult<()> {
-        let mut c = self.pool.get().await.map_err(db)?;
-        let t = c.transaction().await.map_err(db)?;
-        self.fence(&t).await?;
-        t.execute(
-            "UPDATE qn_devices SET revoked = TRUE WHERE id = $1",
-            &[&device.0.as_slice()],
-        )
-        .await
-        .map_err(db)?;
-        t.commit().await.map_err(db)?;
-        Ok(())
-    }
-
     async fn next_counter(&self, name: &str) -> RepoResult<i64> {
         let _g = self.counters.lock().await;
         let mut c = self.pool.get().await.map_err(db)?;

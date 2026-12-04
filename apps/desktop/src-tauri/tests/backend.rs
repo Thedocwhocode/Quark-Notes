@@ -108,7 +108,7 @@ fn canvas_elements_round_trip() {
     let els = b.canvas_elements(&n.id).unwrap();
     assert_eq!(els.len(), 1);
     assert_eq!(els[0].id, "e1");
-    b.canvas_remove(&n.id, "e1").unwrap();
+    b.canvas_apply(&n.id, vec![], vec!["e1".into()]).unwrap();
     assert!(b.canvas_elements(&n.id).unwrap().is_empty());
 }
 

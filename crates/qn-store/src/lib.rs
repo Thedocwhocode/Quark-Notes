@@ -919,10 +919,6 @@ impl Store {
         Ok(())
     }
 
-    pub fn add_member(&self, note_id: &str, account: &[u8; 16], code: &str) -> Result<()> {
-        self.add_member_with_role(note_id, account, code, "editor")
-    }
-
     /// Adds a member, or changes the code and role of one already here
     /// (who keeps the key version they got first, see
     /// [`Store::add_member_since`]). A new member counts from version 0.
@@ -1388,15 +1384,6 @@ impl Store {
             .conn
             .prepare("SELECT note_id, seq, vec FROM note_chunks WHERE model = ?1")?;
         let rows = st.query_map([model], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
-    }
-
-    /// The vectors of one note, for refreshing an in-memory copy.
-    pub fn note_chunk_vectors(&self, note_id: &str, model: &str) -> Result<Vec<(u32, Vec<u8>)>> {
-        let mut st = self.conn.prepare(
-            "SELECT seq, vec FROM note_chunks WHERE note_id = ?1 AND model = ?2 ORDER BY seq",
-        )?;
-        let rows = st.query_map([note_id, model], |r| Ok((r.get(0)?, r.get(1)?)))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 

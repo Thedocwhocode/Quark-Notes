@@ -1322,7 +1322,9 @@ mod tests {
         // before its epoch was read here: the epoch may have left out
         // someone still listed, who must not get the new key.
         let shared = ws.create_note(None, crate::NoteKind::Doc).unwrap().id;
-        ws.store.add_member(&shared, &[7u8; 16], "codigo").unwrap();
+        ws.store
+            .add_member_with_role(&shared, &[7u8; 16], "codigo", "editor")
+            .unwrap();
         let newer = ws.note_key(&shared).unwrap().rotate().unwrap();
         ws.store_note_key(&shared, &newer).unwrap();
         refused(&mut ws, "still being settled");
@@ -1345,7 +1347,7 @@ mod tests {
         let bia_code = crate::sync::share_code(&bia.public());
         let bia_account = crate::sync::account_of(&bia.public()).0;
         ws.store
-            .add_member(&m.note, &bia_account, &bia_code)
+            .add_member_with_role(&m.note, &bia_account, &bia_code, "editor")
             .unwrap();
         ws.confirm_master_rotation(phrase.expose()).unwrap();
         assert_ne!(ws.public_identity(), old);
@@ -1434,7 +1436,6 @@ mod tests {
         let e = ws.sync_handle(&mut s, ServerMsg::Pong).unwrap_err();
         assert!(e.to_string().contains("keys changed"), "{e}");
         assert!(ws.list_devices(&s).is_err());
-        assert!(ws.compact_manifest_remote(&s).is_err());
         // Nothing was claimed for that connection: the edit and the new
         // keys still wait in the outbox for the new account.
         assert!(!ws.store.outbox().unwrap().is_empty());

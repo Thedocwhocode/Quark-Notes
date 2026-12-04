@@ -370,15 +370,6 @@ impl MemRepo {
             .map_err(|_| RepoError::Db("poisoned".into()))?;
         f(&mut g)
     }
-
-    /// Revokes a device without a signature (tests and admins).
-    pub fn force_revoke(&self, device: DeviceId) {
-        if let Ok(mut g) = self.0.lock()
-            && let Some(d) = g.devices.get_mut(&device)
-        {
-            d.revoked = true;
-        }
-    }
 }
 
 impl Repo for MemRepo {
