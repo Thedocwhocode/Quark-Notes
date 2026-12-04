@@ -199,11 +199,13 @@ fuentes y dónde los otros van por delante: **[comparación completa](docs/COMPA
 
 ![Fases del plan de madurez](docs/diagrams/plano-maturidade.png)
 
-El [plan de madurez](docs/PLANO-DE-MATURIDADE.md) (en portugués) tiene dieciocho
+El [plan de madurez](docs/PLANO-DE-MATURIDADE.md) (en portugués) tiene veinte
 fases, cada una entregando algo que funciona por sí solo. Las próximas traen la
-auditoría de la criptografía, modelos y agentes de IA, un planificador del día y,
-por último, herramientas para maestría, doctorado y artículos: referencias en
-ABNT, revisión de literatura y armado de tesis. Lo que cambia en cada versión está
+auditoría de la criptografía, modelos y agentes de IA (con un panel para activar
+el acceso de agentes externos por MCP y por la CLI), un planificador del día,
+herramientas para maestría, doctorado y artículos (referencias en ABNT, revisión
+de literatura y armado de tesis) y, por último, backlinks con un grafo de notas y
+la publicación de notas en la web. Lo que cambia en cada versión está
 en el **[CHANGELOG](CHANGELOG.es.md)**.
 
 ## Empieza con cuatro comandos

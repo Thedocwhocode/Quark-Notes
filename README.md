@@ -197,11 +197,12 @@ fontes e onde os outros estão na frente: **[comparação completa](docs/COMPARA
 
 ![Fases do plano de maturidade](docs/diagrams/plano-maturidade.png)
 
-O [plano de maturidade](docs/PLANO-DE-MATURIDADE.md) tem dezoito fases, cada uma
+O [plano de maturidade](docs/PLANO-DE-MATURIDADE.md) tem vinte fases, cada uma
 entregando algo que funciona sozinho. As próximas trazem a auditoria da
-criptografia, modelos e agentes de IA, um planejador do dia e, por fim,
-ferramentas para mestrado, doutorado e artigos: referências na ABNT, revisão de
-literatura e montagem de tese. O que muda a cada versão fica no
+criptografia, modelos e agentes de IA (com um painel para ligar o acesso de agentes
+externos por MCP e pela CLI), um planejador do dia, ferramentas para mestrado,
+doutorado e artigos (referências na ABNT, revisão de literatura e montagem de tese)
+e, por fim, backlinks com grafo de notas e a publicação de notas na web. O que muda a cada versão fica no
 **[CHANGELOG](CHANGELOG.md)**.
 
 ## Comece em quatro comandos
