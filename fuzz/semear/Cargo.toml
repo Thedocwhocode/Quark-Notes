@@ -1,0 +1,15 @@
+# Escreve o corpus inicial do fuzzing: exemplos válidos de cada formato,
+# feitos com chaves descartáveis, para o libFuzzer partir de entradas que já
+# passam do primeiro byte. Roda no Rust estável; ver docs/FUZZING.md.
+[package]
+name = "qn-fuzz-semear"
+version = "0.0.0"
+edition = "2024"
+license = "LicenseRef-Proprietary"
+publish = false
+
+[dependencies]
+qn-crypto = { path = "../../crates/qn-crypto", features = ["insecure-test-params"] }
+qn-sync-proto = { path = "../../crates/qn-sync-proto" }
+serde_bytes = "0.11.19"
+serde_json = "1.0.154"

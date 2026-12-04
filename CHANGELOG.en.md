@@ -11,6 +11,11 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.9.44: a fuzzer now combs through data from other people and the server
+
+- **A fuzzer now combs through data from other people and the server, learning from each try.** The v0.9.42 tests already tried thousands of damaged inputs, but blindly, like someone testing a thousand random keys. The new test is the locksmith who puts an ear to the lock: when an input makes the code take a new path, it keeps that input and varies from it, going deeper each time. It runs on Sync messages, encrypted data, signed edits, invitations and key changes; PDFs from outside are not covered yet. The first runs tried more than 15 million inputs, with no failure.
+- **It runs by itself on GitHub:** one minute per reader on every change and ten minutes every Monday morning. It is a developer tool: it does not ship in the app and changes nothing for people who use it.
+
 ### v0.9.43: a screen shows what the server receives for each note
 
 - **A screen shows what the server receives for each note.** In the editor, the eye button opens "What the server sees of this note": on the left, the note as you see it; on the right, what the Sync server would receive for it. It is like holding a sealed envelope next to the letter inside. The envelope is not a drawing: the app signs and encrypts a full copy of the note the same way every edit is, shows the bytes and throws them away; nothing is sent. You can see what goes in clear (the key version, a random number for the piece, the document's name on the server, which is a code, and the account, which is a pseudonym) and what goes sealed (the text and its signature). "Encrypt again" seals once more and every byte changes, at the same size.

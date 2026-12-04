@@ -1,0 +1,53 @@
+# Fuzzing guiado por cobertura (cargo-fuzz, libFuzzer) nos leitores de
+# dados que chegam de fora do aparelho. Ferramenta de desenvolvimento: fica
+# fora do workspace e não entra no app. Precisa do Rust nightly fixado em
+# rust-toolchain.toml. Como rodar: docs/FUZZING.md.
+[package]
+name = "qn-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "LicenseRef-Proprietary"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4.13"
+# Argon2 no mínimo só para montar a chave de teste uma vez; nunca no app.
+qn-crypto = { path = "../crates/qn-crypto", features = ["insecure-test-params"] }
+qn-sync-proto = { path = "../crates/qn-sync-proto" }
+serde = "1"
+serde_json = "1.0.154"
+
+# Workspace próprio: o da raiz não inclui esta pasta.
+[workspace]
+members = [".", "semear"]
+
+[[bin]]
+name = "quadros_sync"
+path = "fuzz_targets/quadros_sync.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "blobs_selados"
+path = "fuzz_targets/blobs_selados.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "edicoes_assinadas"
+path = "fuzz_targets/edicoes_assinadas.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "json_de_fora"
+path = "fuzz_targets/json_de_fora.rs"
+test = false
+doc = false
+bench = false

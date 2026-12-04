@@ -86,3 +86,45 @@ jobs:
         with:
           key: propriedades
       - run: cargo test --locked -p qn-crypto -p qn-sync-proto --test propriedades
+
+  # Fuzzing guiado por cobertura (fuzz/, docs/FUZZING.md): um minuto por
+  # alvo em cada PR e dez na rodada de segunda. O nightly fica fixado em
+  # fuzz/rust-toolchain.toml; nada disto entra no app.
+  fuzz:
+    name: fuzz (cargo-fuzz, guiado por cobertura)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - name: Nightly fixado
+        run: rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' fuzz/rust-toolchain.toml)" --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: fuzz
+          key: fuzz
+      - name: Cache do cargo-fuzz
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/cargo-fuzz
+          key: cargo-fuzz-${{ hashFiles('scripts/seguranca/versoes.env') }}
+      - name: Formato e clippy dos alvos
+        working-directory: fuzz
+        run: |
+          cargo +stable fmt --check
+          cargo +stable clippy --workspace --all-targets --locked -- -D warnings
+      - name: Fuzz
+        run: |
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            ./scripts/seguranca/fuzz.sh 600
+          else
+            ./scripts/seguranca/fuzz.sh 60
+          fi
+      - name: Entradas que derrubaram um alvo
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-artifacts
+          path: fuzz/artifacts/
+          if-no-files-found: ignore

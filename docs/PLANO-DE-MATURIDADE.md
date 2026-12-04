@@ -630,7 +630,8 @@ dá desempenho e segurança de memória sem coletor de lixo.
    (`deny.toml`, job em `.github/workflows/seguranca.yml`), porque o `cargo audit` lê a
    mesma base RustSec e o `cargo deny` confere também licenças e origens; as exceções
    ficam no arquivo com motivo e data. O fuzzing guiado por cobertura (`cargo-fuzz`)
-   continua dependendo de aprovação, como na fase 14.
+   entrou na v0.9.44, aprovado, como ferramenta de desenvolvimento fora do app: quatro
+   alvos nos leitores de dados de fora, rodando na CI ([FUZZING.md](FUZZING.md)).
 6. **Playground no app** (feito na v0.9.43): uma tela que mostra, lado a lado, a nota
    como você a vê e o que o servidor recebe, para qualquer pessoa conferir com os
    próprios olhos. O botão de olho no editor (documento e quadro) abre "O que o servidor
@@ -1099,7 +1100,9 @@ malware, então, acontece onde o arquivo é decifrado: no aparelho de quem o rec
    quadros e de cada mensagem, com o tamanho declarado conferido antes de qualquer
    reserva de memória, tempo máximo por mensagem e o número de pedaços de um anexo
    conferido contra o teto de 100 MB. A ferramenta (`cargo-fuzz`) é de
-   desenvolvimento, não vai no app, e entra só com aprovação.
+   desenvolvimento, não vai no app, e entrou na v0.9.44 com o alvo `quadros_sync`
+   ([FUZZING.md](FUZZING.md)), que exercita o mesmo `decode` que o servidor usa;
+   faltam o tempo máximo por mensagem e o teto de pedaços dos anexos.
 4. **Isolamento do processo no deploy**, junto com o Dokploy (fase 0):
    - contêiner com usuário sem privilégio, sistema de arquivos só de leitura, imagem
      sem shell, todas as *capabilities* retiradas, `no-new-privileges`, perfil
@@ -1192,7 +1195,8 @@ malware, então, acontece onde o arquivo é decifrado: no aparelho de quem o rec
 1. Cotas por conta e limpeza de pedaços órfãos, com testes.
 2. Testes de autorização com identificadores forjados e a trava no CI contra leitores
    de formato no servidor.
-3. Fuzzing do leitor do protocolo (depois da aprovação do `cargo-fuzz`).
+3. Fuzzing do leitor do protocolo (o `cargo-fuzz` e o alvo `quadros_sync` entraram na
+   v0.9.44; faltam o tempo máximo por mensagem e o teto de pedaços dos anexos).
 4. Endurecimento do deploy (imagem, contêiner, rede e papel do Postgres), junto com o
    Dokploy.
 5. A sala de inspeção no aparelho: leitura em processo separado e isolado, cópia limpa, nome
@@ -1225,8 +1229,8 @@ leitura do PDF em processo separado, nos três sistemas operacionais.
   macOS e no Windows, e limites de tempo e memória não impedem um leitor tomado de agir
   com as permissões da pessoa. Por isso o isolamento entra sistema por sistema, e até
   ele chegar a um sistema, ali o app não lê PDFs que vieram de outras pessoas.
-- **Dependências novas:** `cargo-fuzz` e qualquer biblioteca de isolamento entram só
-  com aprovação e licença conferida.
+- **Dependências novas:** qualquer biblioteca de isolamento entra só com aprovação e
+  licença conferida (o `cargo-fuzz` já foi aprovado e entrou na v0.9.44).
 
 ## Fase 15 · Referências e ABNT
 
