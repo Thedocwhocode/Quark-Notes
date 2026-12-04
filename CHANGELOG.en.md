@@ -11,6 +11,13 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.9.41: the sync server no longer learns how long your notes and files are
+
+- **The Sync server no longer knows how long what you write is.** Encryption already hid what each note says, but not its length: a sealed blob was exactly as long as its content. Now everything grows to one of a few sizes before it is sealed, like envelopes sold in only a few formats: up to 512 bytes everything becomes 512, so a one-letter edit and a short paragraph look the same; then 1, 2 and 4 KiB; above that, sizes that grow at most about 12%. This covers edits, whole note states, the list of notes and folders, and the titles inside invitations.
+- **The exact size of PDFs is gone too.** A small PDF falls into a size band, and a PDF of several megabytes shows only how many pieces it has. Before, the size to the byte was enough to recognise a known public paper.
+- **New notes, folders and files get random ids.** The old id carried the time the note was made, and it shows in an invitation. Existing notes keep their ids.
+- **All your devices, and the people you share with, need to update together.** What v0.9.41 seals does not open in v0.9.40 or older. Still visible on purpose: when each edit happens, how many notes and files there are, who shares with whom and how many pieces a file has. Padding costs some space: up to 512 bytes per small edit, at most about 12% on big notes, and up to 1 MiB more per PDF of several pieces. [docs/METADADOS.md](docs/METADADOS.md) has the details (in Portuguese).
+
 ### v0.9.40: every old function now says what it does
 
 - **Every old function now has a comment that says what it does.** Nothing changes in the app for you: the screens, sync, the files written and what goes over the network are the same, because only comments went in. 584 old functions had no explanation, spread across the app (the commands the windows call, sync, keys, voice, search by meaning, "Ask your notes"), the windows, the local database, the bibliographic references and the sync server. Each one got one to three lines in plain words: what it gives back, when it fails and the reason for what is not obvious, written after reading the function. Six comments that had drifted away from the function or type they explain went back to the right place. Whoever works on the code finds the explanation right above each function, and the baseline went from 584 down to 0: from now on no function goes without a comment.

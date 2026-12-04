@@ -9,6 +9,38 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.9.41] - 2026-12-04
+
+### Em linguagem simples
+
+#### Mudado
+
+- **O servidor do Sync deixou de saber o tamanho do que você escreve.** A criptografia já escondia o que cada nota diz, mas não o tamanho: um texto cifrado tinha exatamente o comprimento do conteúdo, e o servidor sabia quanto cada nota e cada edição tinham, ao byte. Agora, antes de cifrar, tudo cresce até um de poucos tamanhos, como envelopes vendidos só em poucos formatos: até 512 bytes, tudo vira 512, então uma edição de uma letra e um parágrafo curto são iguais por fora; depois, 1, 2 e 4 KiB; acima disso, faixas que crescem no máximo cerca de 12%. Vale para as edições, os estados inteiros das notas, a lista de notas e pastas e os títulos que vão nos convites.
+- **O tamanho exato dos PDFs também sumiu.** O último pedaço de cada arquivo passa a ser preenchido: um PDF pequeno vai para uma faixa, e um de vários megabytes mostra só quantos pedaços tem. Antes, o tamanho ao byte bastava para reconhecer um artigo público conhecido.
+- **Notas, pastas e anexos novos ganham ids sorteados.** O id antigo levava a hora em que a nota foi criada, e ele vai visível num convite; agora não diz nada. As notas que já existem mantêm o id que têm.
+- O documento [docs/METADADOS.md](docs/METADADOS.md) mostra o que o servidor via antes, o que mudou, o que fica à vista e por quê, e quanto isso custa. Um teste novo mede o que o servidor guarda e reprova a CI se algum tamanho escapar do preenchimento.
+
+#### Limites conhecidos
+
+- **Todos os aparelhos e as pessoas com quem você compartilha precisam atualizar juntos.** O que a v0.9.41 sela não abre na v0.9.40 nem antes. O que já está no servidor continua abrindo na versão nova.
+- Ficam à vista, de propósito: a hora de cada edição (mandar em lotes atrasaria a edição a dois em tempo real), quantas notas e quantos anexos a conta tem, quem compartilha com quem, o número de pedaços de um anexo e os campos que o convite ainda leva em claro, que passam para dentro da parte cifrada na entrega 8.
+- O preenchimento gasta espaço: até 512 bytes por edição pequena, no máximo cerca de 12% nas notas grandes, e até 1 MiB a mais por PDF de vários pedaços, no servidor e no aparelho.
+
+### Adicionado
+
+- `crates/qn-crypto/src/pad.rs`: `padded_len` (piso de 512 bytes, potência de dois até 4 KiB, Padmé acima), `pad`, `pad_to`, `unpad` (formato ISO/IEC 7816-4, `0x80` e zeros), `seal_padded` e `open_padded`, que tenta os dados associados novos e cai nos antigos.
+- `crates/qn-crypto/src/asset.rs`: `ASSET_PIECE_MAX` (um pedaço inteiro mais o marcador); o último pedaço é preenchido com `pad_to`, e `open_file` decide pela forma do pedaço 0 se o arquivo é preenchido.
+- `crates/qn-sync-client/tests/metadados.rs`: oito notas de 0 a 20 mil caracteres e três PDFs sincronizados num servidor de verdade; confere que todo texto guardado tem tamanho de faixa, que as quatro notas curtas e os dois PDFs vizinhos são iguais por fora, que o PDF grande termina num pedaço inteiro, que os ids são UUIDv4 e a contagem de documentos.
+- `docs/METADADOS.md`: medição, decisões, o que fica à vista e o custo.
+
+### Mudado
+
+- `crates/qn-crypto/src/sync.rs`: `NoteKey::seal_update`/`open_update` e `ManifestKey::seal`/`open` com preenchimento sob `sync/update/padded` e `sync/manifest/padded`, abrindo também os antigos (`sync/update`, `sync/manifest`); `sync_ceiling` impede que o preenchimento passe um texto do limite de 8 MiB (edição) ou 16 MiB (estado inteiro) que ele respeitava.
+- `crates/qn-crypto/src/note.rs`: `NoteKey::encrypt`/`decrypt` sob `note/content/padded`, com `note/content` na leitura.
+- `crates/qn-core/src/lib.rs`: `new_id` gera UUIDv4; `Cargo.toml` troca a feature `v7` do `uuid` por `v4`.
+- `crates/qn-core/src/attachment.rs`: `MAX_SEALED_PIECE` acompanha `ASSET_PIECE_MAX`.
+- `docs/MODELO-DE-AMEACAS.md`: achado 6 tratado; `docs/PLANO-DE-MATURIDADE.md`: entrega 4 da fase 10 feita.
+
 ## [v0.9.40] - 2026-12-04
 
 ### Em linguagem simples

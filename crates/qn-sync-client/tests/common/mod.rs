@@ -13,6 +13,7 @@ use std::time::Duration;
 
 use qn_core::{KdfParams, Workspace};
 use qn_sync_client::{Event, Host, Status, SyncClient, fetch_header};
+use qn_sync_server::{Repo, app};
 
 use super::WAIT;
 
@@ -20,6 +21,16 @@ use super::WAIT;
 pub const FAST: KdfParams = KdfParams::insecure_fast();
 /// The vault password of every test.
 pub const PW: &str = "pão de queijo às três da tarde";
+
+/// Starts a real sync server named `name` on a free local port, with
+/// `repo` behind it, and gives back its address.
+pub async fn serve<R: Repo>(repo: R, name: &str) -> SocketAddr {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let router = app(repo, name).into_make_service_with_connect_info::<SocketAddr>();
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    addr
+}
 
 /// The sync address of a server listening on `addr`.
 pub fn url(addr: SocketAddr) -> String {

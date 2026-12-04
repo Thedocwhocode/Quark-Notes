@@ -6,11 +6,11 @@ mod common;
 use std::net::SocketAddr;
 use std::time::Duration;
 
-use common::{Dev, FAST, PW, header_blob, pdf_with_content, url};
+use common::{Dev, FAST, PW, header_blob, pdf_with_content, serve as serve_repo, url};
 use qn_core::proto::Role;
 use qn_core::{ChatMessage, NoteKind, Workspace};
 use qn_sync_client::{ClientError, Event, Status, SyncClient, fetch_header};
-use qn_sync_server::{MemRepo, Repo, app};
+use qn_sync_server::{MemRepo, Repo};
 
 /// How long a device waits for something before the test fails.
 const WAIT: Duration = Duration::from_secs(15);
@@ -22,18 +22,7 @@ async fn serve() -> SocketAddr {
 /// A server whose repository the test can look into afterwards.
 async fn serve_keeping() -> (SocketAddr, MemRepo) {
     let repo = MemRepo::default();
-    let served = repo.clone();
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    tokio::spawn(async move {
-        axum::serve(
-            listener,
-            app(served, "e2e").into_make_service_with_connect_info::<std::net::SocketAddr>(),
-        )
-        .await
-        .unwrap();
-    });
-    (addr, repo)
+    (serve_repo(repo.clone(), "e2e").await, repo)
 }
 
 /// A relay in front of the server that the test can hold shut: while shut,

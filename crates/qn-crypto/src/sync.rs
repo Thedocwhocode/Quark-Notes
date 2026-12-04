@@ -10,13 +10,32 @@
 
 use ed25519_dalek::{Signer, SigningKey};
 use qn_sync_proto::{
-    AccountId, UpdateId, account_close_bytes, account_id, auth_transcript, device_cert_bytes,
-    device_revoke_bytes,
+    AccountId, MAX_BASE, MAX_UPDATE, UpdateId, account_close_bytes, account_id, auth_transcript,
+    device_cert_bytes, device_revoke_bytes,
 };
 
-use crate::{CryptoError, Identity, Key32, MasterKey, NoteKey, PublicIdentity, aad, open, seal};
+use crate::pad::{open_padded, seal_padded};
+use crate::{
+    CryptoError, Identity, Key32, MasterKey, NONCE_LEN, NoteKey, PublicIdentity, TAG_LEN, aad,
+};
 
 const HEADER_LEN: usize = 4 + 16;
+
+/// What a synced blob adds around its plaintext: the clear header, the
+/// nonce and the tag.
+const BLOB_OVERHEAD: usize = HEADER_LEN + NONCE_LEN + TAG_LEN;
+
+/// How far padding may grow a synced plaintext of `len` bytes: up to the
+/// server's limit for an update when it fits one, otherwise up to the
+/// limit for a base (a fold of a long history). Padding never pushes a
+/// blob the server would have taken over the limit it fell under.
+fn sync_ceiling(len: usize) -> usize {
+    if len + 1 + BLOB_OVERHEAD <= MAX_UPDATE {
+        MAX_UPDATE - BLOB_OVERHEAD
+    } else {
+        MAX_BASE - BLOB_OVERHEAD
+    }
+}
 
 impl PublicIdentity {
     /// The account id the sync server knows this identity by.
@@ -125,12 +144,11 @@ fn join(version: u32, id: &UpdateId, sealed: Vec<u8>) -> Vec<u8> {
 }
 
 impl NoteKey {
-    /// Binds a sealed update to its note, key version and update id.
-    fn sync_aad(note_id: &str, version: u32, id: &UpdateId) -> Vec<u8> {
-        aad(
-            "sync/update",
-            &[note_id.as_bytes(), &version.to_be_bytes(), &id.0],
-        )
+    /// Binds a sealed update to its note, key version and update id, under
+    /// `domain`: `sync/update/padded` for what is sealed now, `sync/update`
+    /// for what apps before padding sealed.
+    fn sync_aad(domain: &str, note_id: &str, version: u32, id: &UpdateId) -> Vec<u8> {
+        aad(domain, &[note_id.as_bytes(), &version.to_be_bytes(), &id.0])
     }
 
     /// Seals a CRDT update for the server.
@@ -140,7 +158,8 @@ impl NoteKey {
         id: &UpdateId,
         data: &[u8],
     ) -> Result<Vec<u8>, CryptoError> {
-        let sealed = seal(&self.key, &Self::sync_aad(note_id, self.version, id), data)?;
+        let aad = Self::sync_aad("sync/update/padded", note_id, self.version, id);
+        let sealed = seal_padded(&self.key, &aad, data, sync_ceiling(data.len()))?;
         Ok(join(self.version, id, sealed))
     }
 
@@ -151,7 +170,12 @@ impl NoteKey {
         if version != self.version {
             return Err(CryptoError::Decrypt);
         }
-        open(&self.key, &Self::sync_aad(note_id, version, &id), sealed)
+        open_padded(
+            &self.key,
+            &Self::sync_aad("sync/update/padded", note_id, version, &id),
+            &Self::sync_aad("sync/update", note_id, version, &id),
+            sealed,
+        )
     }
 }
 
@@ -167,14 +191,18 @@ impl MasterKey {
 }
 
 impl ManifestKey {
-    /// Binds a sealed manifest entry to its update id.
-    fn aad(id: &UpdateId) -> Vec<u8> {
-        aad("sync/manifest", &[&id.0])
+    /// Binds a sealed manifest entry to its update id, under `domain`
+    /// (`sync/manifest/padded` now, `sync/manifest` before padding).
+    fn aad(domain: &str, id: &UpdateId) -> Vec<u8> {
+        aad(domain, &[&id.0])
     }
 
-    /// Seals one manifest entry under its update id (key version 0).
+    /// Seals one manifest entry under its update id (key version 0),
+    /// padded so its size says less about what changed.
     pub fn seal(&self, id: &UpdateId, data: &[u8]) -> Result<Vec<u8>, CryptoError> {
-        Ok(join(0, id, seal(&self.0, &Self::aad(id), data)?))
+        let aad = Self::aad("sync/manifest/padded", id);
+        let sealed = seal_padded(&self.0, &aad, data, sync_ceiling(data.len()))?;
+        Ok(join(0, id, sealed))
     }
 
     /// Opens a manifest entry, refusing anything not sealed as one.
@@ -183,7 +211,12 @@ impl ManifestKey {
         if version != 0 {
             return Err(CryptoError::Decrypt);
         }
-        open(&self.0, &Self::aad(&id), sealed)
+        open_padded(
+            &self.0,
+            &Self::aad("sync/manifest/padded", &id),
+            &Self::aad("sync/manifest", &id),
+            sealed,
+        )
     }
 }
 
@@ -244,6 +277,57 @@ mod tests {
         let rotated = key.rotate().unwrap();
         assert!(rotated.open_update("n1", &blob).is_err());
         assert!(split_update(&blob[..10]).is_err());
+    }
+
+    #[test]
+    fn synced_blobs_are_padded_and_older_unpadded_ones_still_open() {
+        let key = NoteKey::generate().unwrap();
+        let id = Fixed([7; 16]);
+        // A one-letter edit and a paragraph seal to the same size.
+        let short = key.seal_update("n1", &id, b"a").unwrap();
+        let long = key.seal_update("n1", &id, &[b'x'; 400]).unwrap();
+        assert_eq!(short.len(), long.len());
+        assert_eq!(short.len(), BLOB_OVERHEAD + crate::PAD_FLOOR);
+        assert_eq!(key.open_update("n1", &long).unwrap(), vec![b'x'; 400]);
+        // What an app before padding sealed opens all the same.
+        let legacy = join(
+            key.version,
+            &id,
+            crate::seal(
+                &key.key,
+                &NoteKey::sync_aad("sync/update", "n1", key.version, &id),
+                b"antes",
+            )
+            .unwrap(),
+        );
+        assert_eq!(key.open_update("n1", &legacy).unwrap(), b"antes");
+        // The manifest too.
+        let mk = MasterKey::generate().unwrap();
+        let m = mk.manifest_key();
+        assert_eq!(
+            m.seal(&id, b"m").unwrap().len(),
+            BLOB_OVERHEAD + crate::PAD_FLOOR
+        );
+        let old = join(
+            0,
+            &id,
+            crate::seal(&m.0, &ManifestKey::aad("sync/manifest", &id), b"m").unwrap(),
+        );
+        assert_eq!(m.open(&old).unwrap(), b"m");
+    }
+
+    #[test]
+    fn padding_never_pushes_a_blob_over_the_limit_it_fell_under() {
+        // Just under the update limit: padding stops at the limit.
+        let len = MAX_UPDATE - BLOB_OVERHEAD - 10;
+        assert_eq!(sync_ceiling(len), MAX_UPDATE - BLOB_OVERHEAD);
+        let key = NoteKey::generate().unwrap();
+        let blob = key
+            .seal_update("n1", &Fixed([1; 16]), &vec![0u8; len])
+            .unwrap();
+        assert_eq!(blob.len(), MAX_UPDATE);
+        // A base bigger than an update pads up to the base limit at most.
+        assert_eq!(sync_ceiling(MAX_UPDATE), MAX_BASE - BLOB_OVERHEAD);
     }
 
     #[test]

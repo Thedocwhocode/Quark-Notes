@@ -4,6 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::pad::{open_padded, seal_padded};
 use crate::{CryptoError, Key32, MasterKey, aad, open, seal};
 
 /// What a ciphertext holds. Bound into the AAD so a snapshot can never be
@@ -73,30 +74,40 @@ impl NoteKey {
         })
     }
 
-    /// Seals one piece of this note's content of the given kind.
+    /// Seals one piece of this note's content of the given kind, padded
+    /// (see `pad.rs`) so its length says little about the content.
     pub fn encrypt(
         &self,
         note_id: &str,
         kind: ContentKind,
         plaintext: &[u8],
     ) -> Result<Vec<u8>, CryptoError> {
-        seal(&self.key, &self.content_aad(note_id, kind), plaintext)
+        let aad = self.content_aad("note/content/padded", note_id, kind);
+        seal_padded(&self.key, &aad, plaintext, usize::MAX)
     }
 
-    /// Opens content sealed by [`NoteKey::encrypt`] for the same note and kind.
+    /// Opens content sealed by [`NoteKey::encrypt`] for the same note and
+    /// kind, also when an app from before padding sealed it.
     pub fn decrypt(
         &self,
         note_id: &str,
         kind: ContentKind,
         sealed: &[u8],
     ) -> Result<Vec<u8>, CryptoError> {
-        open(&self.key, &self.content_aad(note_id, kind), sealed)
+        open_padded(
+            &self.key,
+            &self.content_aad("note/content/padded", note_id, kind),
+            &self.content_aad("note/content", note_id, kind),
+            sealed,
+        )
     }
 
-    /// Binds sealed content to the note, the key version and the content kind.
-    fn content_aad(&self, note_id: &str, kind: ContentKind) -> Vec<u8> {
+    /// Binds sealed content to the note, the key version and the content
+    /// kind, under `domain` (`note/content/padded` now, `note/content`
+    /// before padding).
+    fn content_aad(&self, domain: &str, note_id: &str, kind: ContentKind) -> Vec<u8> {
         aad(
-            "note/content",
+            domain,
             &[note_id.as_bytes(), &self.version.to_be_bytes(), kind.tag()],
         )
     }
