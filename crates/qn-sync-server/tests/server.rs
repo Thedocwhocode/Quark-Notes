@@ -11,8 +11,8 @@ use std::time::Duration;
 use futures_util::{SinkExt, StreamExt};
 use qn_crypto::{DeviceKey, Identity, MasterKey};
 use qn_sync_proto::{
-    AccountId, Auth, ClientMsg, DocId, ErrorCode, Fixed, ItemKind, MANIFEST_SALT, Role, ServerMsg,
-    Sub, UpdateId, decode, doc_id, doc_salt, encode,
+    AccountId, Auth, ClientMsg, DocId, ErrorCode, Fixed, Item, ItemKind, MANIFEST_SALT, Role,
+    ServerMsg, Sub, UpdateId, decode, doc_id, doc_salt, encode,
 };
 use qn_sync_server::{MemRepo, PgRepo, Repo, app};
 use serde_bytes::ByteBuf;
@@ -196,29 +196,58 @@ impl Client {
         self.recv().await
     }
 
+    /// Shares `doc` with `member` as `role`, handing over key `key_version`
+    /// and tagging the request with `nonce`. The answer is left to read.
+    async fn grant(
+        &mut self,
+        doc: DocId,
+        member: AccountId,
+        role: Role,
+        key_version: Option<u32>,
+        nonce: u64,
+    ) {
+        self.send(ClientMsg::Grant {
+            doc,
+            member,
+            role,
+            key_version,
+            nonce,
+        })
+        .await;
+    }
+
+    /// Takes `member` off `doc`, as of the key epoch stored at `before`
+    /// when there is one. The answer is left to read.
+    async fn revoke(&mut self, doc: DocId, member: AccountId, before: Option<u64>) {
+        self.send(ClientMsg::Revoke {
+            doc,
+            member,
+            before,
+        })
+        .await;
+    }
+
     /// Subscribes and returns the catch-up items and the head.
     async fn subscribe(&mut self, sub: Sub) -> (Vec<(u64, Vec<u8>)>, u64) {
-        let doc = sub.doc;
-        self.send(ClientMsg::Subscribe { docs: vec![sub] }).await;
-        let mut items = Vec::new();
-        loop {
-            match self.recv().await {
-                ServerMsg::Updates {
-                    doc: d,
-                    items: page,
-                    live: false,
-                } if d == doc => {
-                    items.extend(page.into_iter().map(|i| (i.seq, i.data.into_vec())));
-                }
-                ServerMsg::Subscribed { doc: d, head, .. } if d == doc => return (items, head),
-                other => panic!("unexpected during subscribe: {other:?}"),
-            }
-        }
+        let (items, head, _) = self
+            .subscribe_with(sub, |i| (i.seq, i.data.into_vec()))
+            .await;
+        (items, head)
     }
 
     /// Subscribes and returns the catch-up items with their kinds, the head
     /// and whether the document is writable.
     async fn subscribe_full(&mut self, sub: Sub) -> (Vec<(u64, ItemKind)>, u64, bool) {
+        self.subscribe_with(sub, |i| (i.seq, i.kind)).await
+    }
+
+    /// Subscribes and returns the catch-up items, each as `each` reads it,
+    /// the head and whether the document is writable.
+    async fn subscribe_with<T>(
+        &mut self,
+        sub: Sub,
+        each: impl Fn(Item) -> T,
+    ) -> (Vec<T>, u64, bool) {
         let doc = sub.doc;
         self.send(ClientMsg::Subscribe { docs: vec![sub] }).await;
         let mut items = Vec::new();
@@ -228,7 +257,7 @@ impl Client {
                     doc: d,
                     items: page,
                     live: false,
-                } if d == doc => items.extend(page.into_iter().map(|i| (i.seq, i.kind))),
+                } if d == doc => items.extend(page.into_iter().map(&each)),
                 ServerMsg::Subscribed {
                     doc: d,
                     head,
@@ -395,14 +424,8 @@ async fn squatting_and_access(addr: SocketAddr) {
 
     // Unknown documents are not found, and only owners grant.
     let ghost = Fixed([5; 16]);
-    m.send(ClientMsg::Grant {
-        doc: ghost,
-        member: alice.account(),
-        role: Role::Editor,
-        key_version: Some(1),
-        nonce: 0,
-    })
-    .await;
+    m.grant(ghost, alice.account(), Role::Editor, Some(1), 0)
+        .await;
     m.expect_error(ErrorCode::NotFound).await;
 
     // The manifest is per account: same salt, different ids, no clash.
@@ -429,14 +452,7 @@ async fn sharing_grant_and_revoke(addr: SocketAddr) {
     a.subscribe(sub.clone()).await;
     a.push(doc, 1, b"hello").await;
 
-    a.send(ClientMsg::Grant {
-        doc,
-        member: bob.account(),
-        role: Role::Editor,
-        key_version: Some(1),
-        nonce: 0,
-    })
-    .await;
+    a.grant(doc, bob.account(), Role::Editor, Some(1), 0).await;
     assert_eq!(
         a.recv().await,
         ServerMsg::Granted {
@@ -463,22 +479,11 @@ async fn sharing_grant_and_revoke(addr: SocketAddr) {
         other => panic!("expected a live update, got {other:?}"),
     }
     // A member cannot grant others.
-    b.send(ClientMsg::Grant {
-        doc,
-        member: alice.account(),
-        role: Role::Editor,
-        key_version: Some(1),
-        nonce: 0,
-    })
-    .await;
+    b.grant(doc, alice.account(), Role::Editor, Some(1), 0)
+        .await;
     b.expect_error(ErrorCode::Forbidden).await;
 
-    a.send(ClientMsg::Revoke {
-        doc,
-        member: bob.account(),
-        before: None,
-    })
-    .await;
+    a.revoke(doc, bob.account(), None).await;
     assert!(matches!(a.recv().await, ServerMsg::Revoked { .. }));
     assert!(matches!(b.recv().await, ServerMsg::Revoked { .. }));
     // Revoked: no more live updates, no more writes.
@@ -723,14 +728,7 @@ async fn reader_role(addr: SocketAddr) {
     let mut b = Client::login(addr, &bob, &bob.device()).await;
     a.subscribe(sub).await;
     a.push(doc, 1, b"hello").await;
-    a.send(ClientMsg::Grant {
-        doc,
-        member: bob.account(),
-        role: Role::Reader,
-        key_version: Some(1),
-        nonce: 0,
-    })
-    .await;
+    a.grant(doc, bob.account(), Role::Reader, Some(1), 0).await;
     assert!(matches!(
         a.recv().await,
         ServerMsg::Granted {
@@ -758,14 +756,7 @@ async fn reader_role(addr: SocketAddr) {
     }
 
     // Promoted to editor: told at once, and the next push lands.
-    a.send(ClientMsg::Grant {
-        doc,
-        member: bob.account(),
-        role: Role::Editor,
-        key_version: None,
-        nonce: 0,
-    })
-    .await;
+    a.grant(doc, bob.account(), Role::Editor, None, 0).await;
     a.recv().await;
     assert_eq!(
         b.recv().await,
@@ -784,14 +775,7 @@ async fn reader_push_is_refused(addr: SocketAddr) {
     let mut a = Client::login(addr, &alice, &alice.device()).await;
     let mut b = Client::login(addr, &bob, &bob.device()).await;
     a.subscribe(sub).await;
-    a.send(ClientMsg::Grant {
-        doc,
-        member: bob.account(),
-        role: Role::Reader,
-        key_version: Some(1),
-        nonce: 0,
-    })
-    .await;
+    a.grant(doc, bob.account(), Role::Reader, Some(1), 0).await;
     a.recv().await;
     match b.push(doc, 1, b"x").await {
         ServerMsg::Error { code, .. } => assert_eq!(code, ErrorCode::Forbidden),
@@ -809,14 +793,7 @@ async fn key_epochs_and_compaction(addr: SocketAddr) {
     for n in 1..=3 {
         a.push(doc, n, b"edit").await;
     }
-    a.send(ClientMsg::Grant {
-        doc,
-        member: bob.account(),
-        role: Role::Editor,
-        key_version: Some(1),
-        nonce: 0,
-    })
-    .await;
+    a.grant(doc, bob.account(), Role::Editor, Some(1), 0).await;
     a.recv().await;
 
     // Only the owner publishes key epochs or bases.
@@ -891,14 +868,7 @@ async fn stale_edits_are_turned_back(addr: SocketAddr) {
     let mut a = Client::login(addr, &alice, &alice.device()).await;
     let mut b = Client::login(addr, &bob, &bob.device()).await;
     a.subscribe(sub.clone()).await;
-    a.send(ClientMsg::Grant {
-        doc,
-        member: bob.account(),
-        role: Role::Editor,
-        key_version: Some(1),
-        nonce: 0,
-    })
-    .await;
+    a.grant(doc, bob.account(), Role::Editor, Some(1), 0).await;
     a.recv().await;
     // The owner's other device, which follows nothing, so no live updates
     // come between its requests and their answers.
@@ -1069,14 +1039,7 @@ async fn key_changes_under_load_never_let_an_old_key_in(addr: SocketAddr) {
     let mut sessions = Vec::new();
     for e in &editors {
         sessions.push(Client::login(addr, e, &e.device()).await);
-        a.send(ClientMsg::Grant {
-            doc,
-            member: e.account(),
-            role: Role::Editor,
-            key_version: Some(1),
-            nonce: 0,
-        })
-        .await;
+        a.grant(doc, e.account(), Role::Editor, Some(1), 0).await;
         // The owner's own device follows the note, so live edits may come
         // before the answer; skip to it.
         loop {
@@ -1190,14 +1153,7 @@ async fn hostile_key_epochs_and_edits_are_refused(addr: SocketAddr) {
     let mut a = Client::login(addr, &alice, &alice.device()).await;
     a.subscribe(sub).await;
     for member in [bob.account(), eve.account()] {
-        a.send(ClientMsg::Grant {
-            doc,
-            member,
-            role: Role::Editor,
-            key_version: Some(1),
-            nonce: 0,
-        })
-        .await;
+        a.grant(doc, member, Role::Editor, Some(1), 0).await;
         a.recv().await;
     }
     let mut o = Client::login(addr, &alice, &alice.device()).await;
@@ -1241,12 +1197,7 @@ async fn hostile_key_epochs_and_edits_are_refused(addr: SocketAddr) {
     // Bob is removed. His old-key edits are refused for being removed; Eve,
     // still an editor, cannot slip one in under the old key either, in any
     // shape: short, empty, or with the version spelled one below.
-    a.send(ClientMsg::Revoke {
-        doc,
-        member: bob.account(),
-        before: None,
-    })
-    .await;
+    a.revoke(doc, bob.account(), None).await;
     loop {
         if let ServerMsg::Revoked { .. } = a.recv().await {
             break;
@@ -1318,37 +1269,18 @@ async fn a_late_revoke_keeps_a_later_share(addr: SocketAddr) {
     a1.subscribe(sub).await;
     assert_eq!(ack_seq(a1.push(doc, 1, b"hello").await), (1, false));
     for who in [bob.account(), carol.account()] {
-        a1.send(ClientMsg::Grant {
-            doc,
-            member: who,
-            role: Role::Editor,
-            key_version: Some(1),
-            nonce: 0,
-        })
-        .await;
+        a1.grant(doc, who, Role::Editor, Some(1), 0).await;
         assert!(matches!(a1.recv().await, ServerMsg::Granted { .. }));
     }
     // Device 1 removes Bob and Carol: its epoch is stored at seq 2.
     let (epoch_seq, _) = ack_seq(a1.push_epoch(doc, 2, 2).await);
     assert_eq!(epoch_seq, 2);
     // Device 2, which has not heard of the removal, shares with Bob again.
-    a2.send(ClientMsg::Grant {
-        doc,
-        member: bob.account(),
-        role: Role::Editor,
-        key_version: Some(2),
-        nonce: 0,
-    })
-    .await;
+    a2.grant(doc, bob.account(), Role::Editor, Some(2), 0).await;
     assert!(matches!(a2.recv().await, ServerMsg::Granted { .. }));
     // Device 1's removals arrive late, each marked with its epoch.
     for who in [bob.account(), carol.account()] {
-        a1.send(ClientMsg::Revoke {
-            doc,
-            member: who,
-            before: Some(epoch_seq),
-        })
-        .await;
+        a1.revoke(doc, who, Some(epoch_seq)).await;
         loop {
             if let ServerMsg::Revoked { member, .. } = a1.recv().await
                 && member == who
@@ -1372,12 +1304,7 @@ async fn a_late_revoke_keeps_a_later_share(addr: SocketAddr) {
     .await;
     c.expect_error(ErrorCode::Forbidden).await;
     // A removal with no mark takes Bob off whatever the order.
-    a1.send(ClientMsg::Revoke {
-        doc,
-        member: bob.account(),
-        before: None,
-    })
-    .await;
+    a1.revoke(doc, bob.account(), None).await;
     loop {
         if let ServerMsg::Revoked { member, .. } = a1.recv().await
             && member == bob.account()
@@ -1407,32 +1334,13 @@ async fn a_share_under_an_old_key_is_turned_back(addr: SocketAddr) {
     a.subscribe(sub).await;
     assert_eq!(ack_seq(a.push(doc, 1, b"hello").await), (1, false));
     // Before any epoch, the key is version 1.
-    a.send(ClientMsg::Grant {
-        doc,
-        member: bob.account(),
-        role: Role::Editor,
-        key_version: Some(1),
-        nonce: 0,
-    })
-    .await;
+    a.grant(doc, bob.account(), Role::Editor, Some(1), 0).await;
     assert!(matches!(a.recv().await, ServerMsg::Granted { .. }));
-    a.send(ClientMsg::Revoke {
-        doc,
-        member: bob.account(),
-        before: None,
-    })
-    .await;
+    a.revoke(doc, bob.account(), None).await;
     assert!(matches!(a.recv().await, ServerMsg::Revoked { .. }));
     assert_eq!(ack_seq(a.push_epoch(doc, 2, 2).await), (2, false));
     // Key 1 after epoch 2: refused, and Bob is still out.
-    a.send(ClientMsg::Grant {
-        doc,
-        member: bob.account(),
-        role: Role::Editor,
-        key_version: Some(1),
-        nonce: 0,
-    })
-    .await;
+    a.grant(doc, bob.account(), Role::Editor, Some(1), 0).await;
     assert_eq!(
         a.recv().await,
         ServerMsg::GrantStale {
@@ -1453,14 +1361,7 @@ async fn a_share_under_an_old_key_is_turned_back(addr: SocketAddr) {
     b.expect_error(ErrorCode::Forbidden).await;
     // Under key 2 it goes, and so does a role change, which names no key.
     for v in [Some(2), None] {
-        a.send(ClientMsg::Grant {
-            doc,
-            member: bob.account(),
-            role: Role::Editor,
-            key_version: v,
-            nonce: 0,
-        })
-        .await;
+        a.grant(doc, bob.account(), Role::Editor, v, 0).await;
         assert!(matches!(a.recv().await, ServerMsg::Granted { .. }));
     }
     assert_eq!(ack_seq(b.push(doc, 4, &sealed(2, b"in")).await), (3, false));
@@ -1624,38 +1525,19 @@ async fn a_role_change_neither_adds_nor_outlives_a_removal(addr: SocketAddr) {
     let mut c = Client::login(addr, &carol, &carol.device()).await;
     a1.subscribe(sub.clone()).await;
     assert_eq!(ack_seq(a1.push(doc, 1, b"hello").await), (1, false));
-    a1.send(ClientMsg::Grant {
-        doc,
-        member: bob.account(),
-        role: Role::Editor,
-        key_version: Some(1),
-        nonce: 1,
-    })
-    .await;
+    a1.grant(doc, bob.account(), Role::Editor, Some(1), 1).await;
     assert!(matches!(a1.recv().await, ServerMsg::Granted { .. }));
     // Device 1 removes Bob: its epoch is stored at seq 2.
     let (epoch_seq, _) = ack_seq(a1.push_epoch(doc, 2, 2).await);
     // Device 2, which has not heard, changes Bob's role, then tries to add
     // Carol with a role change alone.
     for who in [bob.account(), carol.account()] {
-        a2.send(ClientMsg::Grant {
-            doc,
-            member: who,
-            role: Role::Reader,
-            key_version: None,
-            nonce: 0,
-        })
-        .await;
+        a2.grant(doc, who, Role::Reader, None, 0).await;
     }
     assert!(matches!(a2.recv().await, ServerMsg::Granted { .. }));
     a2.expect_error(ErrorCode::NotFound).await;
     // Device 1's removal arrives: Bob goes all the same.
-    a1.send(ClientMsg::Revoke {
-        doc,
-        member: bob.account(),
-        before: Some(epoch_seq),
-    })
-    .await;
+    a1.revoke(doc, bob.account(), Some(epoch_seq)).await;
     loop {
         match a1.recv().await {
             ServerMsg::Revoked { member, .. } => {
@@ -1733,14 +1615,7 @@ async fn envelopes_hand_over_the_newest_key_to_members_only(addr: SocketAddr) {
         key_version: v,
     };
     // The grant lands under key 1 ...
-    a1.send(ClientMsg::Grant {
-        doc,
-        member: bob.account(),
-        role: Role::Editor,
-        key_version: Some(1),
-        nonce: 1,
-    })
-    .await;
+    a1.grant(doc, bob.account(), Role::Editor, Some(1), 1).await;
     assert!(matches!(a1.recv().await, ServerMsg::Granted { .. }));
     // ... then another device stores epoch 2 before the envelope goes.
     assert_eq!(ack_seq(a2.push_epoch(doc, 2, 2).await), (2, false));
@@ -1787,12 +1662,7 @@ async fn envelopes_hand_over_the_newest_key_to_members_only(addr: SocketAddr) {
     .await;
     a1.expect_error(ErrorCode::BadRequest).await;
     // Once Bob is removed, no key reaches him, not even the newest.
-    a1.send(ClientMsg::Revoke {
-        doc,
-        member: bob.account(),
-        before: None,
-    })
-    .await;
+    a1.revoke(doc, bob.account(), None).await;
     assert!(matches!(a1.recv().await, ServerMsg::Revoked { .. }));
     a1.send(envelope(Some(2), 23)).await;
     assert_eq!(
@@ -1933,14 +1803,7 @@ async fn account_closing(addr: SocketAddr) {
     let (doc, sub) = alice.doc("shared");
     l.subscribe(sub).await;
     l.push(doc, 1, b"hello").await;
-    l.send(ClientMsg::Grant {
-        doc,
-        member: bob.account(),
-        role: Role::Editor,
-        key_version: Some(1),
-        nonce: 0,
-    })
-    .await;
+    l.grant(doc, bob.account(), Role::Editor, Some(1), 0).await;
     assert!(matches!(l.recv().await, ServerMsg::Granted { .. }));
     let member_sub = Sub {
         doc,
@@ -1950,14 +1813,8 @@ async fn account_closing(addr: SocketAddr) {
     b.subscribe(member_sub.clone()).await;
     let (bobs, bobs_sub) = bob.doc("bobs");
     b.subscribe(bobs_sub).await;
-    b.send(ClientMsg::Grant {
-        doc: bobs,
-        member: alice.account(),
-        role: Role::Editor,
-        key_version: Some(1),
-        nonce: 0,
-    })
-    .await;
+    b.grant(bobs, alice.account(), Role::Editor, Some(1), 0)
+        .await;
     assert!(matches!(b.recv().await, ServerMsg::Granted { .. }));
     // A key handed to Carol before the change, still waiting for her.
     l.send(ClientMsg::SendEnvelope {
@@ -2006,14 +1863,8 @@ async fn account_closing(addr: SocketAddr) {
         assert!(c.closed().await);
     }
     // Nothing can be shared or sent to the closed account.
-    b.send(ClientMsg::Grant {
-        doc: bobs,
-        member: alice.account(),
-        role: Role::Reader,
-        key_version: Some(1),
-        nonce: 1,
-    })
-    .await;
+    b.grant(bobs, alice.account(), Role::Reader, Some(1), 1)
+        .await;
     b.expect_error(ErrorCode::AccountClosed).await;
     b.send(ClientMsg::SendEnvelope {
         to: alice.account(),
@@ -2134,14 +1985,7 @@ async fn a_restarted_server_reads_the_newest_key_from_the_log() {
         // Bob's account exists once he has logged in.
         Client::login(addr, &bob, &bob.device()).await;
         a.subscribe(sub).await;
-        a.send(ClientMsg::Grant {
-            doc,
-            member: bob.account(),
-            role: Role::Editor,
-            key_version: Some(1),
-            nonce: 0,
-        })
-        .await;
+        a.grant(doc, bob.account(), Role::Editor, Some(1), 0).await;
         a.recv().await;
         assert_eq!(ack_seq(a.push_epoch(doc, 1, 2).await), (1, false));
     }

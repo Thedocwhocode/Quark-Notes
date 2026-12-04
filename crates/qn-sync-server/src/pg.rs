@@ -14,7 +14,7 @@ use tokio_postgres::NoTls;
 
 use crate::repo::{
     Access, Appended, ClosedAccount, DeviceId, Repo, RepoError, RepoResult, StoredEnvelope,
-    StoredItem,
+    StoredItem, now,
 };
 
 /// Ordered migrations. Never edit one that shipped; append a new one.
@@ -112,11 +112,14 @@ fn db(e: impl std::fmt::Display) -> RepoError {
     RepoError::Db(e.to_string())
 }
 
-fn now() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
+/// Whether the account `id` is known and closed, read inside `t`.
+async fn account_closed(t: &deadpool_postgres::Transaction<'_>, id: &[u8]) -> RepoResult<bool> {
+    Ok(
+        t.query_opt("SELECT closed_at FROM qn_accounts WHERE id = $1", &[&id])
+            .await
+            .map_err(db)?
+            .is_some_and(|r| r.get::<_, i64>(0) != 0),
+    )
 }
 
 fn fixed<const N: usize>(v: Vec<u8>) -> RepoResult<Fixed<N>> {
@@ -754,14 +757,7 @@ impl Repo for PgRepo {
         let mut c = self.pool.get().await.map_err(db)?;
         let t = c.transaction().await.map_err(db)?;
         self.fence(&t).await?;
-        if t.query_opt(
-            "SELECT closed_at FROM qn_accounts WHERE id = $1",
-            &[&owner.0.as_slice()],
-        )
-        .await
-        .map_err(db)?
-        .is_some_and(|r| r.get::<_, i64>(0) != 0)
-        {
+        if account_closed(&t, owner.0.as_slice()).await? {
             return Err(RepoError::Closed);
         }
         match t
@@ -1007,12 +1003,7 @@ impl Repo for PgRepo {
         self.fence(&t).await?;
         let d = doc.0.as_slice();
         let m = member.0.as_slice();
-        if role.is_some()
-            && t.query_opt("SELECT closed_at FROM qn_accounts WHERE id = $1", &[&m])
-                .await
-                .map_err(db)?
-                .is_some_and(|r| r.get::<_, i64>(0) != 0)
-        {
+        if role.is_some() && account_closed(&t, m).await? {
             return Err(RepoError::Closed);
         }
         let exists = t
@@ -1072,14 +1063,7 @@ impl Repo for PgRepo {
         let mut c = self.pool.get().await.map_err(db)?;
         let t = c.transaction().await.map_err(db)?;
         self.fence(&t).await?;
-        if t.query_opt(
-            "SELECT closed_at FROM qn_accounts WHERE id = $1",
-            &[&to.0.as_slice()],
-        )
-        .await
-        .map_err(db)?
-        .is_some_and(|r| r.get::<_, i64>(0) != 0)
-        {
+        if account_closed(&t, to.0.as_slice()).await? {
             return Err(RepoError::Closed);
         }
         t.execute(

@@ -16,8 +16,8 @@ use futures_util::{SinkExt, StreamExt};
 use qn_sync_proto::{
     AccountId, Auth, ClientMsg, DocId, ErrorCode, Fixed, Item, ItemKind, MAX_BASE, MAX_FRAME,
     MAX_SMALL_BLOB, MAX_UPDATE, OTHER_ACCOUNT_CLOSED, OWN_ACCOUNT_CLOSED, PROTOCOL_VERSION, Role,
-    ServerMsg, Sub, account_close_bytes, account_id, auth_transcript, decode, device_cert_bytes,
-    device_revoke_bytes, doc_id, encode, key_epoch_version, sealed_key_version,
+    ServerMsg, Sub, UpdateId, account_close_bytes, account_id, auth_transcript, decode,
+    device_cert_bytes, device_revoke_bytes, doc_id, encode, key_epoch_version, sealed_key_version,
 };
 use serde_bytes::ByteBuf;
 use tokio::sync::{broadcast, mpsc};
@@ -532,20 +532,10 @@ impl<R: Repo> Conn<R> {
                                         })
                                         .await;
                                 }
-                                drop(_turn);
-                                return self
-                                    .send(ServerMsg::Stale {
-                                        doc,
-                                        update,
-                                        key_version: newest,
-                                    })
-                                    .await;
+                                return self.send_stale(_turn, doc, update, newest).await;
                             }
                             SealCheck::Unannounced => {
-                                drop(_turn);
-                                self.error(ErrorCode::BadRequest, UNANNOUNCED, Some(doc))
-                                    .await;
-                                return Ok(());
+                                return self.refuse_unannounced(_turn, doc).await;
                             }
                         },
                     };
@@ -822,19 +812,8 @@ impl<R: Repo> Conn<R> {
                     .await;
                     return Ok(());
                 }
-                let Some(identity) = self.shared.repo.identity(account).await? else {
-                    return Err(Fatal);
-                };
-                let mut ed = [0u8; 32];
-                ed.copy_from_slice(&identity[32..]);
-                let signed = VerifyingKey::from_bytes(&ed).ok().and_then(|k| {
-                    k.verify_strict(
-                        &device_revoke_bytes(&account, &target.0),
-                        &Signature::from_bytes(&signature.0),
-                    )
-                    .ok()
-                });
-                if signed.is_none() {
+                let revoke = device_revoke_bytes(&account, &target.0);
+                if !self.account_signed(account, &revoke, &signature.0).await? {
                     self.error(ErrorCode::AuthFailed, "revocation not signed", None)
                         .await;
                     return Ok(());
@@ -853,19 +832,8 @@ impl<R: Repo> Conn<R> {
                 self.send(ServerMsg::DeviceRevoked { device: target }).await
             }
             ClientMsg::CloseAccount { signature } => {
-                let Some(identity) = self.shared.repo.identity(account).await? else {
-                    return Err(Fatal);
-                };
-                let mut ed = [0u8; 32];
-                ed.copy_from_slice(&identity[32..]);
-                let signed = VerifyingKey::from_bytes(&ed).ok().and_then(|k| {
-                    k.verify_strict(
-                        &account_close_bytes(&account),
-                        &Signature::from_bytes(&signature.0),
-                    )
-                    .ok()
-                });
-                if signed.is_none() {
+                let close = account_close_bytes(&account);
+                if !self.account_signed(account, &close, &signature.0).await? {
                     self.error(ErrorCode::AuthFailed, "closing not signed", None)
                         .await;
                     return Ok(());
@@ -939,20 +907,10 @@ impl<R: Repo> Conn<R> {
                     match seal_check(&data, newest) {
                         SealCheck::Current => {}
                         SealCheck::Stale => {
-                            drop(_turn);
-                            return self
-                                .send(ServerMsg::Stale {
-                                    doc,
-                                    update,
-                                    key_version: newest,
-                                })
-                                .await;
+                            return self.send_stale(_turn, doc, update, newest).await;
                         }
                         SealCheck::Unannounced => {
-                            drop(_turn);
-                            self.error(ErrorCode::BadRequest, UNANNOUNCED, Some(doc))
-                                .await;
-                            return Ok(());
+                            return self.refuse_unannounced(_turn, doc).await;
                         }
                     }
                     let seq = match self
@@ -983,6 +941,59 @@ impl<R: Repo> Conn<R> {
                 unreachable!("handled before login check")
             }
         }
+    }
+
+    /// Whether `signature` over `bytes` checks against the account's own
+    /// signing key, the second half of its stored identity. An account with
+    /// no identity stored ends the connection.
+    async fn account_signed(
+        &self,
+        account: AccountId,
+        bytes: &[u8],
+        signature: &[u8; 64],
+    ) -> Result<bool, Fatal> {
+        let Some(identity) = self.shared.repo.identity(account).await? else {
+            return Err(Fatal);
+        };
+        let mut ed = [0u8; 32];
+        ed.copy_from_slice(&identity[32..]);
+        let signed = VerifyingKey::from_bytes(&ed).ok().and_then(|k| {
+            k.verify_strict(bytes, &Signature::from_bytes(signature))
+                .ok()
+        });
+        Ok(signed.is_some())
+    }
+
+    /// Turns down an edit sealed under an older key than the note's newest:
+    /// lets go of the note's turn, then tells the device which key version
+    /// to seal it under again.
+    async fn send_stale(
+        &self,
+        turn: tokio::sync::MutexGuard<'_, ()>,
+        doc: DocId,
+        update: UpdateId,
+        newest: u32,
+    ) -> Result<(), Fatal> {
+        drop(turn);
+        self.send(ServerMsg::Stale {
+            doc,
+            update,
+            key_version: newest,
+        })
+        .await
+    }
+
+    /// Turns down an edit sealed under a key no key epoch of the note
+    /// announced, after letting go of the note's turn.
+    async fn refuse_unannounced(
+        &mut self,
+        turn: tokio::sync::MutexGuard<'_, ()>,
+        doc: DocId,
+    ) -> Result<(), Fatal> {
+        drop(turn);
+        self.error(ErrorCode::BadRequest, UNANNOUNCED, Some(doc))
+            .await;
+        Ok(())
     }
 
     /// The newest key version of `doc`, read from the log the first time and

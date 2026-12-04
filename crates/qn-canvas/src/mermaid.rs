@@ -1870,29 +1870,7 @@ mod tests {
 
     /// Whether the segment `p`–`q` passes through the inside of `r`.
     fn crosses(p: Pt, q: Pt, r: Rect) -> bool {
-        let r = r.inflate(-2.0);
-        let (mut t0, mut t1) = (0.0f64, 1.0f64);
-        let d = q - p;
-        for (den, num) in [
-            (-d.x, p.x - r.min.x),
-            (d.x, r.max.x - p.x),
-            (-d.y, p.y - r.min.y),
-            (d.y, r.max.y - p.y),
-        ] {
-            if den.abs() < 1e-12 {
-                if num < 0.0 {
-                    return false;
-                }
-            } else {
-                let t = num / den;
-                if den < 0.0 {
-                    t0 = t0.max(t);
-                } else {
-                    t1 = t1.min(t);
-                }
-            }
-        }
-        t0 < t1
+        segment_hits(p, q, r.inflate(-2.0))
     }
 
     /// Every arrow keeps out of every box but its own two ends, no two

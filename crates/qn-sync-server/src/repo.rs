@@ -267,7 +267,8 @@ struct Device {
     last_seen: i64,
 }
 
-fn now() -> i64 {
+/// The time now, in milliseconds since 1970 (0 if the clock is set before).
+pub(crate) fn now() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)

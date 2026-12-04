@@ -17,18 +17,19 @@
 //! the server's name, which the protocol sends in clear, must be found, and
 //! every log entry the server stored must turn up in the unmasked traffic.
 
+mod common;
+
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use qn_core::{ChatMessage, CoverKind, KdfParams, NoteKind, Workspace};
-use qn_sync_client::{Event, Host, Status, SyncClient, fetch_header};
+use common::{Dev, pdf_with_content};
+use qn_core::{ChatMessage, CoverKind, NoteKind};
 use qn_sync_server::{MemRepo, PgRepo, app};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-const FAST: KdfParams = KdfParams::insecure_fast();
-const PW: &str = "pão de queijo às três da tarde";
+/// How long a device waits for something before the test fails.
 const WAIT: Duration = Duration::from_secs(20);
 /// Sent by the server in clear in its welcome: the positive control.
 const SERVER_NAME: &str = "servidor-controle-positivo-4417";
@@ -189,126 +190,8 @@ fn the_frame_reader_unmasks_what_a_client_sends() {
 
 // ---------------------------------------------------------------- devices
 
-struct TestHost {
-    ws: Mutex<Option<Workspace>>,
-    events: Mutex<Vec<Event>>,
-}
-
-impl Host for TestHost {
-    fn with_workspace<R>(&self, f: impl FnOnce(&mut Workspace) -> R) -> Option<R> {
-        self.ws.lock().unwrap().as_mut().map(f)
-    }
-    fn on_event(&self, event: Event) {
-        self.events.lock().unwrap().push(event);
-    }
-}
-
-struct Dev {
-    dir: tempfile::TempDir,
-    host: Arc<TestHost>,
-    client: Option<SyncClient>,
-}
-
-fn url(addr: SocketAddr) -> String {
-    format!("ws://{addr}/v1/sync")
-}
-
+/// What only this test asks of a device.
 impl Dev {
-    fn new(ws: Workspace, dir: tempfile::TempDir) -> Self {
-        Self {
-            dir,
-            host: Arc::new(TestHost {
-                ws: Mutex::new(Some(ws)),
-                events: Mutex::new(Vec::new()),
-            }),
-            client: None,
-        }
-    }
-
-    fn create() -> (Self, String) {
-        let dir = tempfile::tempdir().unwrap();
-        let (ws, phrase) = Workspace::create(dir.path(), PW, FAST).unwrap();
-        (Self::new(ws, dir), phrase.expose().to_owned())
-    }
-
-    async fn link(addr: SocketAddr, phrase: &str) -> Self {
-        let lookup = Workspace::link_lookup(phrase).unwrap();
-        // The first device uploads its header once its manifest is all on
-        // the server, a moment after it logs in.
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
-        let blob = loop {
-            if let Some(blob) = fetch_header(&url(addr), lookup).await.unwrap() {
-                break blob;
-            }
-            assert!(
-                std::time::Instant::now() < deadline,
-                "the first device uploads its header"
-            );
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        };
-        let header = Workspace::open_linked_header(phrase, &blob).unwrap();
-        let dir = tempfile::tempdir().unwrap();
-        let ws = Workspace::link(
-            dir.path(),
-            header,
-            phrase,
-            "cavalo correto bateria grampo",
-            FAST,
-        )
-        .unwrap();
-        Self::new(ws, dir)
-    }
-
-    fn with<R>(&self, f: impl FnOnce(&mut Workspace) -> R) -> R {
-        self.host.with_workspace(f).unwrap()
-    }
-
-    async fn start(&mut self, addr: SocketAddr) {
-        self.with(|w| w.enable_sync(&url(addr))).unwrap();
-        self.client = Some(SyncClient::start(self.host.clone(), url(addr)));
-        self.until("online", |d| {
-            d.host
-                .events
-                .lock()
-                .unwrap()
-                .iter()
-                .any(|e| matches!(e, Event::Status(Status::Online)))
-        })
-        .await;
-    }
-
-    async fn stop(&mut self) {
-        if let Some(c) = self.client.take() {
-            c.stop().await;
-        }
-    }
-
-    fn poke(&self) {
-        self.client.as_ref().unwrap().poke();
-    }
-
-    async fn until(&self, what: &str, cond: impl Fn(&Self) -> bool) {
-        let deadline = tokio::time::Instant::now() + WAIT;
-        while !cond(self) {
-            assert!(
-                tokio::time::Instant::now() < deadline,
-                "timed out waiting for {what}"
-            );
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-    }
-
-    fn body(&self, note: &str) -> Option<String> {
-        self.with(|w| w.read_note(note).ok().map(|c| c.body))
-    }
-
-    async fn settled(&self) {
-        self.until("everything sent", |d| {
-            d.with(|w| w.store().unsynced(10).unwrap().is_empty())
-        })
-        .await;
-    }
-
     /// Closes the vault so its files are what a thief would copy.
     fn close(&self) {
         self.host.ws.lock().unwrap().take();
@@ -317,35 +200,7 @@ impl Dev {
 
 /// A PDF whose content stream carries `text`.
 fn pdf_with(text: &str) -> Vec<u8> {
-    let content = format!("BT /F1 12 Tf 72 720 Td ({text}) Tj ET");
-    let objects = [
-        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
-        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
-        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R >>".to_string(),
-        format!(
-            "<< /Length {} >>\nstream\n{content}\nendstream",
-            content.len()
-        ),
-    ];
-    let mut out = b"%PDF-1.5\n".to_vec();
-    let mut offsets = Vec::new();
-    for (i, o) in objects.iter().enumerate() {
-        offsets.push(out.len());
-        out.extend(format!("{} 0 obj\n{o}\nendobj\n", i + 1).as_bytes());
-    }
-    let xref = out.len();
-    out.extend(format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).as_bytes());
-    for o in offsets {
-        out.extend(format!("{o:010} 00000 n \n").as_bytes());
-    }
-    out.extend(
-        format!(
-            "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n",
-            objects.len() + 1
-        )
-        .as_bytes(),
-    );
-    out
+    pdf_with_content(&format!("BT /F1 12 Tf 72 720 Td ({text}) Tj ET"))
 }
 
 /// Every file under `dir`. A file or folder that cannot be read fails the
@@ -434,7 +289,7 @@ async fn write_everything_and_sync(server: SocketAddr) -> Loot {
         (n.id, c.id, att)
     });
     a1.start(addr).await;
-    a1.settled().await;
+    a1.sent("everything sent").await;
 
     // Her second device links with the phrase and gets everything.
     let mut a2 = Dev::link(addr, &phrase).await;
@@ -476,17 +331,9 @@ async fn write_everything_and_sync(server: SocketAddr) -> Loot {
         n.id
     });
     a1.poke();
-    a1.settled().await;
-    a1.client
-        .as_ref()
-        .unwrap()
-        .share(&shared, &bia_code)
-        .await
-        .unwrap();
-    bia.until("the invitation", |d| {
-        d.with(|w| w.incoming_shares().unwrap().len()) == 1
-    })
-    .await;
+    a1.sent("everything sent").await;
+    a1.client().share(&shared, &bia_code).await.unwrap();
+    bia.invited("the invitation").await;
     let invite = bia.with(|w| w.incoming_shares().unwrap())[0].id;
     bia.with(|w| w.accept_share(invite).unwrap());
     bia.poke();
@@ -515,7 +362,7 @@ async fn write_everything_and_sync(server: SocketAddr) -> Loot {
     .await;
 
     for d in [&a1, &a2, &bia] {
-        d.settled().await;
+        d.sent("everything sent").await;
     }
     tokio::time::sleep(Duration::from_millis(300)).await;
     for d in [&mut a1, &mut a2, &mut bia] {

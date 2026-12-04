@@ -2,30 +2,10 @@
 //! same outline leaves the person's corrections, another outline replaces
 //! it whole.
 
+mod common;
+
+use common::{fresh, note};
 use qn_core::*;
-
-const FAST: KdfParams = KdfParams::insecure_fast();
-const PW: &str = "pão de queijo às três da tarde";
-
-fn fresh() -> (tempfile::TempDir, Workspace) {
-    let dir = tempfile::tempdir().unwrap();
-    let (ws, _) = Workspace::create(dir.path(), PW, FAST).unwrap();
-    (dir, ws)
-}
-
-fn note(ws: &mut Workspace, text: &str) -> String {
-    let n = ws.create_note(None, NoteKind::Doc).unwrap();
-    ws.edit_note(
-        &n.id,
-        &[TextEdit {
-            from: 0,
-            to: 0,
-            insert: text.into(),
-        }],
-    )
-    .unwrap();
-    n.id
-}
 
 fn field(key: &str, text: &str, page: u32, quote: &str) -> SummaryField {
     SummaryField {

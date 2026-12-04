@@ -456,6 +456,26 @@ fn emit_changes<H: Host>(host: &H, s: &mut SyncSession) {
     }
 }
 
+/// One poll of the vault and the send of what it asks for. `Some` ends the
+/// session with that result (the vault was locked, the poll failed or the
+/// send did); `None` keeps it going.
+async fn poll_and_send<H: Host>(
+    host: &H,
+    ws: &mut Socket,
+    s: &mut SyncSession,
+) -> Option<Result<Exit, ClientError>> {
+    let out = match host.with_workspace(|w| w.sync_poll(s)) {
+        None => return Some(Ok(Exit::Locked)),
+        Some(Err(e)) => return Some(Err(e.into())),
+        Some(Ok(out)) => out,
+    };
+    // What the poll changed here (notes put back from before a change of
+    // keys) reaches the screen now, even if the send below fails.
+    let notes_changed = s.notes_changed();
+    emit_changes(host, s);
+    send_step(host, ws, out, notes_changed).await.err().map(Err)
+}
+
 async fn session<H: Host>(
     host: &H,
     url: &str,
@@ -548,18 +568,8 @@ async fn session<H: Host>(
             }
             _ = tokio::time::sleep_until(soon.unwrap_or_else(Instant::now)), if soon.is_some() => {
                 soon = None;
-                let out = match host.with_workspace(|w| w.sync_poll(&mut s)) {
-                    None => break Ok(Exit::Locked),
-                    Some(Err(e)) => break Err(e.into()),
-                    Some(Ok(out)) => out,
-                };
-                // What the poll changed here (notes put back from before a
-                // change of keys) reaches the screen now, even if the send
-                // below fails.
-                let notes_changed = s.notes_changed();
-                emit_changes(host, &mut s);
-                if let Err(e) = send_step(host, &mut ws, out, notes_changed).await {
-                    break Err(e);
+                if let Some(end) = poll_and_send(host, &mut ws, &mut s).await {
+                    break end;
                 }
             }
             _ = ping.tick() => {
@@ -572,18 +582,8 @@ async fn session<H: Host>(
             }
             _ = poll.tick() => {
                 soon = None;
-                let out = match host.with_workspace(|w| w.sync_poll(&mut s)) {
-                    None => break Ok(Exit::Locked),
-                    Some(Err(e)) => break Err(e.into()),
-                    Some(Ok(out)) => out,
-                };
-                // What the poll changed here (notes put back from before a
-                // change of keys) reaches the screen now, even if the send
-                // below fails.
-                let notes_changed = s.notes_changed();
-                emit_changes(host, &mut s);
-                if let Err(e) = send_step(host, &mut ws, out, notes_changed).await {
-                    break Err(e);
+                if let Some(end) = poll_and_send(host, &mut ws, &mut s).await {
+                    break end;
                 }
             }
         }

@@ -154,6 +154,27 @@ fn id16(v: Option<Vec<u8>>) -> Option<[u8; 16]> {
     v.and_then(|v| v.try_into().ok())
 }
 
+/// One row of `note_updates` or `manifest_updates`, read as
+/// `seq, data, synced, update_id`.
+fn update_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<UpdateRow> {
+    Ok(UpdateRow {
+        seq: r.get(0)?,
+        data: r.get(1)?,
+        synced: r.get(2)?,
+        update_id: id16(r.get(3)?),
+    })
+}
+
+/// One queued piece of a file, read as `(file, place, how many pieces the
+/// file has)`.
+fn piece_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<(String, u32, u32)> {
+    Ok((
+        r.get::<_, String>(0)?,
+        r.get::<_, i64>(1)? as u32,
+        r.get::<_, i64>(2)? as u32,
+    ))
+}
+
 const ATTACHMENT_SELECT: &str =
     "SELECT id, note_id, name, mime, size, sha256, doi, key, created_at FROM attachments";
 
@@ -334,6 +355,14 @@ impl Store {
         )?;
         store.conn.execute_batch("PRAGMA query_only = ON;")?;
         Ok(store)
+    }
+
+    /// The first column of every row `sql` selects, which takes no
+    /// parameters, in the order it gives.
+    fn ids(&self, sql: &str) -> Result<Vec<String>> {
+        let mut st = self.conn.prepare(sql)?;
+        let rows = st.query_map([], |r| r.get(0))?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
 
     fn init(conn: Connection, key: &Key32) -> Result<Self> {
@@ -679,14 +708,7 @@ impl Store {
         let mut st = self.conn.prepare(
             "SELECT seq, data, synced, update_id FROM note_updates WHERE note_id = ?1 ORDER BY seq",
         )?;
-        let rows = st.query_map([note_id], |r| {
-            Ok(UpdateRow {
-                seq: r.get(0)?,
-                data: r.get(1)?,
-                synced: r.get(2)?,
-                update_id: id16(r.get(3)?),
-            })
-        })?;
+        let rows = st.query_map([note_id], update_row)?;
         Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
 
@@ -786,14 +808,7 @@ impl Store {
         let mut st = self
             .conn
             .prepare("SELECT seq, data, synced, update_id FROM manifest_updates ORDER BY seq")?;
-        let rows = st.query_map([], |r| {
-            Ok(UpdateRow {
-                seq: r.get(0)?,
-                data: r.get(1)?,
-                synced: r.get(2)?,
-                update_id: id16(r.get(3)?),
-            })
-        })?;
+        let rows = st.query_map([], update_row)?;
         Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
 
@@ -1500,13 +1515,7 @@ impl Store {
              ORDER BY a.created_at, a.id, p.seq
              LIMIT ?1",
         )?;
-        let rows = st.query_map([limit as i64], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, i64>(1)? as u32,
-                r.get::<_, i64>(2)? as u32,
-            ))
-        })?;
+        let rows = st.query_map([limit as i64], piece_row)?;
         Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
 
@@ -1526,11 +1535,7 @@ impl Store {
 
     /// Attachments with pieces the sync server does not have yet.
     pub fn attachments_to_push(&self) -> Result<Vec<String>> {
-        let mut st = self.conn.prepare(
-            "SELECT DISTINCT attachment_id FROM attachment_pieces WHERE pushed = 0 ORDER BY attachment_id",
-        )?;
-        let rows = st.query_map([], |r| r.get(0))?;
-        Ok(rows.collect::<std::result::Result<_, _>>()?)
+        self.ids("SELECT DISTINCT attachment_id FROM attachment_pieces WHERE pushed = 0 ORDER BY attachment_id")
     }
 
     /// The server has this piece now.
@@ -1585,11 +1590,7 @@ impl Store {
 
     /// Files with pieces waiting in the inbox.
     pub fn inbox_attachments(&self) -> Result<Vec<String>> {
-        let mut st = self.conn.prepare(
-            "SELECT DISTINCT attachment_id FROM attachment_inbox ORDER BY attachment_id",
-        )?;
-        let rows = st.query_map([], |r| r.get(0))?;
-        Ok(rows.collect::<std::result::Result<_, _>>()?)
+        self.ids("SELECT DISTINCT attachment_id FROM attachment_inbox ORDER BY attachment_id")
     }
 
     /// Forgets what came of a file that will not be kept.
@@ -1697,13 +1698,7 @@ impl Store {
             "SELECT attachment_id, seq, total FROM attachment_copies
              ORDER BY attachment_id, seq LIMIT ?1",
         )?;
-        let rows = st.query_map([limit as i64], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, i64>(1)? as u32,
-                r.get::<_, i64>(2)? as u32,
-            ))
-        })?;
+        let rows = st.query_map([limit as i64], piece_row)?;
         Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
 
@@ -1748,11 +1743,7 @@ impl Store {
 
     /// Listed copies with pieces still queued.
     pub fn copies_to_push(&self) -> Result<Vec<String>> {
-        let mut st = self.conn.prepare(
-            "SELECT DISTINCT attachment_id FROM attachment_copies ORDER BY attachment_id",
-        )?;
-        let rows = st.query_map([], |r| r.get(0))?;
-        Ok(rows.collect::<std::result::Result<_, _>>()?)
+        self.ids("SELECT DISTINCT attachment_id FROM attachment_copies ORDER BY attachment_id")
     }
 
     /// Erases an attachment and its pieces for good.
@@ -2024,9 +2015,7 @@ impl Store {
 
     /// Every note id, trashed ones included.
     pub fn all_note_ids(&self) -> Result<Vec<String>> {
-        let mut st = self.conn.prepare("SELECT id FROM notes ORDER BY id")?;
-        let rows = st.query_map([], |r| r.get(0))?;
-        Ok(rows.collect::<std::result::Result<_, _>>()?)
+        self.ids("SELECT id FROM notes ORDER BY id")
     }
 
     pub fn meta(&self, key: &str) -> Result<Option<Vec<u8>>> {

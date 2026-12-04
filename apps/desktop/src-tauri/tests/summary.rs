@@ -7,54 +7,9 @@ mod common;
 
 use std::sync::Arc;
 
-use common::{backend, held, never, reference_note};
-use lopdf::content::{Content, Operation};
-use lopdf::{Document, Object, Stream, dictionary};
+use common::{backend, held, never, pages_pdf, reference_note};
 use qn_ask::{ScriptedLlm, ScriptedReplies};
 use quark_notes_desktop::backend::Backend;
-
-/// A PDF of several pages, each printing its own lines.
-fn pages_pdf(pages: &[&[&str]]) -> Vec<u8> {
-    let mut doc = Document::with_version("1.5");
-    let pages_id = doc.new_object_id();
-    let font_id = doc.add_object(dictionary! {
-        "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica",
-    });
-    let mut kids = Vec::new();
-    for lines in pages {
-        let mut operations = vec![
-            Operation::new("BT", vec![]),
-            Operation::new("Tf", vec!["F1".into(), 12.into()]),
-            Operation::new("Td", vec![72.into(), 720.into()]),
-        ];
-        for line in *lines {
-            operations.push(Operation::new("Tj", vec![Object::string_literal(*line)]));
-            operations.push(Operation::new("Td", vec![0.into(), (-16).into()]));
-        }
-        operations.push(Operation::new("ET", vec![]));
-        let content = Content { operations };
-        let content_id = doc.add_object(Stream::new(dictionary! {}, content.encode().unwrap()));
-        kids.push(Object::from(doc.add_object(dictionary! {
-            "Type" => "Page",
-            "Parent" => pages_id,
-            "Contents" => content_id,
-            "MediaBox" => vec![0.into(), 0.into(), 595.into(), 842.into()],
-        })));
-    }
-    let count = kids.len() as i64;
-    doc.objects.insert(
-        pages_id,
-        Object::Dictionary(dictionary! {
-            "Type" => "Pages", "Kids" => kids, "Count" => count,
-            "Resources" => dictionary! { "Font" => dictionary! { "F1" => font_id } },
-        }),
-    );
-    let catalog_id = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
-    doc.trailer.set("Root", catalog_id);
-    let mut out = Vec::new();
-    doc.save_to(&mut out).unwrap();
-    out
-}
 
 const PAGE_1: &[&str] = &[
     "Statins after stroke: a randomised trial",

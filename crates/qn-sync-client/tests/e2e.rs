@@ -1,17 +1,18 @@
 //! Whole-system sync tests: real vaults, the real client, a real server
 //! (in-memory repository) on a local port.
 
+mod common;
+
 use std::net::SocketAddr;
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use common::{Dev, FAST, PW, header_blob, pdf_with_content, url};
 use qn_core::proto::Role;
-use qn_core::{ChatMessage, KdfParams, NoteKind, Workspace};
-use qn_sync_client::{Event, Host, Status, SyncClient, fetch_header};
+use qn_core::{ChatMessage, NoteKind, Workspace};
+use qn_sync_client::{ClientError, Event, Status, SyncClient, fetch_header};
 use qn_sync_server::{MemRepo, Repo, app};
 
-const FAST: KdfParams = KdfParams::insecure_fast();
-const PW: &str = "pão de queijo às três da tarde";
+/// How long a device waits for something before the test fails.
 const WAIT: Duration = Duration::from_secs(15);
 
 async fn serve() -> SocketAddr {
@@ -33,10 +34,6 @@ async fn serve_keeping() -> (SocketAddr, MemRepo) {
         .unwrap();
     });
     (addr, repo)
-}
-
-fn url(addr: SocketAddr) -> String {
-    format!("ws://{addr}/v1/sync")
 }
 
 /// A relay in front of the server that the test can hold shut: while shut,
@@ -125,129 +122,107 @@ async fn relay_with(
     addr
 }
 
-struct TestHost {
-    ws: Mutex<Option<Workspace>>,
-    events: Mutex<Vec<Event>>,
-    /// While set, a send that follows a step which changed notes here fails
-    /// as a dropped connection does.
-    fail_after_changes: std::sync::atomic::AtomicBool,
+/// `N` new accounts, all made first and then each started in turn, with
+/// sync on and the client online at `addr`.
+async fn online<const N: usize>(addr: SocketAddr) -> [Dev; N] {
+    let mut devs: [Dev; N] = std::array::from_fn(|_| Dev::create().0);
+    for d in &mut devs {
+        d.start(addr).await;
+    }
+    devs
 }
 
-impl Host for TestHost {
-    fn with_workspace<R>(&self, f: impl FnOnce(&mut Workspace) -> R) -> Option<R> {
-        self.ws.lock().unwrap().as_mut().map(f)
-    }
-    fn on_event(&self, event: Event) {
-        self.events.lock().unwrap().push(event);
-    }
-    fn fail_sends_after_note_changes(&self) -> bool {
-        self.fail_after_changes
-            .load(std::sync::atomic::Ordering::SeqCst)
-    }
+/// An account on two devices that both read one note ("# Antes\nda
+/// troca"), with the first one stopped again. Returns the first device
+/// (stopped), the second (online), the phrase and the note.
+async fn two_devices_then_one_offline(addr: SocketAddr) -> (Dev, Dev, String, String) {
+    let (mut a, old_phrase) = Dev::create();
+    let note = a.new_note("# Antes\nda troca");
+    a.start(addr).await;
+    let mut b = Dev::link(addr, &old_phrase).await;
+    b.start(addr).await;
+    b.reads("the note on the other device", &note, "# Antes\nda troca")
+        .await;
+    a.stop().await;
+    (a, b, old_phrase, note)
 }
 
-/// One device: its vault directory, the vault, and (once started) its client.
-struct Dev {
-    _dir: tempfile::TempDir,
-    host: Arc<TestHost>,
-    client: Option<SyncClient>,
-}
-
-impl Dev {
-    fn new(ws: Workspace, dir: tempfile::TempDir) -> Self {
-        Self {
-            _dir: dir,
-            host: Arc::new(TestHost {
-                ws: Mutex::new(Some(ws)),
-                events: Mutex::new(Vec::new()),
-                fail_after_changes: std::sync::atomic::AtomicBool::new(false),
-            }),
-            client: None,
-        }
-    }
-
-    /// A brand-new account. Returns the device and its recovery phrase.
-    fn create() -> (Self, String) {
-        let dir = tempfile::tempdir().unwrap();
-        let (ws, phrase) = Workspace::create(dir.path(), PW, FAST).unwrap();
-        (Self::new(ws, dir), phrase.expose().to_owned())
-    }
-
-    /// A second device of an existing account, linked with the phrase.
-    async fn link(addr: SocketAddr, phrase: &str) -> Self {
-        let lookup = Workspace::link_lookup(phrase).unwrap();
-        // The first device uploads its header once its manifest is all on
-        // the server, a moment after it logs in.
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
-        let blob = loop {
-            if let Some(blob) = fetch_header(&url(addr), lookup).await.unwrap() {
-                break blob;
-            }
-            assert!(
-                std::time::Instant::now() < deadline,
-                "the first device uploads its header"
-            );
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        };
-        let header = Workspace::open_linked_header(phrase, &blob).unwrap();
-        let dir = tempfile::tempdir().unwrap();
-        let ws = Workspace::link(
-            dir.path(),
-            header,
-            phrase,
-            "cavalo correto bateria grampo",
-            FAST,
-        )
+/// The owner shares `note` with `editor` as an editor, then with `reader`
+/// as a reader.
+async fn share_editor_and_reader(owner: &Dev, note: &str, editor: &str, reader: &str) {
+    owner.client().share(note, editor).await.unwrap();
+    owner
+        .client()
+        .share_as(note, reader, Role::Reader)
+        .await
         .unwrap();
-        Self::new(ws, dir)
+}
+
+/// What only these tests ask of a device.
+impl Dev {
+    /// Waits until no share this device made is still waiting to go out.
+    async fn delivered(&self, what: &str) {
+        self.until(what, |d| {
+            d.with(|w| w.store().meta("pending_shares").unwrap().is_none())
+        })
+        .await;
     }
 
-    fn with<R>(&self, f: impl FnOnce(&mut Workspace) -> R) -> R {
-        self.host.with_workspace(f).unwrap()
-    }
-
-    async fn start(&mut self, addr: SocketAddr) {
-        self.with(|w| w.enable_sync(&url(addr))).unwrap();
-        self.client = Some(SyncClient::start(self.host.clone(), url(addr)));
-        self.until("online", |d| d.saw(&Status::Online)).await;
-    }
-
-    async fn stop(&mut self) {
-        if let Some(c) = self.client.take() {
-            c.stop().await;
-        }
-        self.host.events.lock().unwrap().clear();
-    }
-
-    fn poke(&self) {
-        self.client.as_ref().unwrap().poke();
-    }
-
-    fn saw(&self, status: &Status) -> bool {
+    /// The device list the client reported last, if it reported one.
+    fn devices(&self) -> Option<Vec<qn_core::DeviceView>> {
         self.host
             .events
             .lock()
             .unwrap()
             .iter()
-            .any(|e| matches!(e, Event::Status(s) if s == status))
+            .rev()
+            .find_map(|e| match e {
+                Event::Changes(c) => c.devices.clone(),
+                _ => None,
+            })
     }
 
-    async fn until(&self, what: &str, cond: impl Fn(&Self) -> bool) {
-        let deadline = tokio::time::Instant::now() + WAIT;
-        while !cond(self) {
-            assert!(
-                tokio::time::Instant::now() < deadline,
-                "timed out waiting for {what}; events: {:?}",
-                self.host.events.lock().unwrap()
-            );
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
+    /// Turns sync back on for a device whose account was closed while it
+    /// was away, waits until it says so, and stops its client again.
+    async fn learns_account_closed(&mut self, addr: SocketAddr) {
+        self.with(|w| w.enable_sync(&url(addr))).unwrap();
+        self.client = Some(SyncClient::start(self.host.clone(), url(addr)));
+        self.until("B learns its account was closed", |d| {
+            d.with(|w| w.account_closed_here().unwrap())
+        })
+        .await;
+        self.stop().await;
     }
 
-    fn body(&self, note: &str) -> Option<String> {
-        self.with(|w| w.read_note(note).ok().map(|c| c.body))
+    /// Waits until this device brought everything it carried from its old
+    /// account.
+    async fn nothing_left_to_bring(&self) {
+        self.until("nothing left to bring", |d| {
+            let left = d.with(|w| w.carry_left().unwrap());
+            left.notes == 0 && left.files == 0
+        })
+        .await;
     }
 
+    /// A new note here that reads `text`; returns its id.
+    fn new_note(&self, text: &str) -> String {
+        self.with(|w| {
+            let n = w.create_note(None, NoteKind::Doc).unwrap();
+            w.set_note_text(&n.id, text).unwrap();
+            n.id
+        })
+    }
+
+    /// A new note that reads `text`, sent to the server before this
+    /// returns (waiting names `what`); returns its id.
+    async fn posted_note(&self, what: &str, text: &str) -> String {
+        let note = self.new_note(text);
+        self.poke();
+        self.sent(what).await;
+        note
+    }
+
+    /// The names of this device's folders, sorted.
     fn folder_names(&self) -> Vec<String> {
         let mut v: Vec<String> =
             self.with(|w| w.folders().unwrap().into_iter().map(|f| f.name).collect());
@@ -271,10 +246,8 @@ async fn a_linked_device_gets_everything_and_both_keep_in_step() {
 
     let mut b = Dev::link(addr, &phrase).await;
     b.start(addr).await;
-    b.until("the note to arrive", |d| {
-        d.body(&note).as_deref() == Some("# Plano\nprimeira linha")
-    })
-    .await;
+    b.reads("the note to arrive", &note, "# Plano\nprimeira linha")
+        .await;
     assert_eq!(b.folder_names(), vec!["Projetos".to_string()]);
     let on_b = b.with(|w| w.read_note(&note).unwrap().note);
     assert_eq!(on_b.folder_id.as_deref(), Some(folder.as_str()));
@@ -301,16 +274,9 @@ async fn a_linked_device_gets_everything_and_both_keep_in_step() {
     }
 
     // A note made on B shows up on A, and trashing it travels too.
-    let fresh = b.with(|w| {
-        let n = w.create_note(None, NoteKind::Doc).unwrap();
-        w.set_note_text(&n.id, "feito no B").unwrap();
-        n.id
-    });
+    let fresh = b.new_note("feito no B");
     b.poke();
-    a.until("B's note", |d| {
-        d.body(&fresh).as_deref() == Some("feito no B")
-    })
-    .await;
+    a.reads("B's note", &fresh, "feito no B").await;
     b.with(|w| w.trash_note(&fresh).unwrap());
     b.poke();
     a.until("the trash", |d| {
@@ -383,14 +349,10 @@ async fn edits_made_offline_go_out_once_on_reconnect() {
 
     // B goes offline, both edit, B comes back.
     b.stop().await;
-    a.with(|w| w.set_note_text(&note, "linha de A").unwrap());
-    a.poke();
+    a.write(&note, "linha de A");
     b.with(|w| w.set_note_text(&note, "linha de B").unwrap());
     // Wait for A's push to land before B returns.
-    a.until("A's push acked", |d| {
-        d.with(|w| w.store().unsynced(10).unwrap().is_empty())
-    })
-    .await;
+    a.sent("A's push acked").await;
     b.start(addr).await;
     let expected = |d: &Dev| {
         let body = d.body(&note).unwrap_or_default();
@@ -416,10 +378,7 @@ async fn edits_made_offline_go_out_once_on_reconnect() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn sharing_a_note_with_someone_else() {
     let addr = serve().await;
-    let (mut ana, _) = Dev::create();
-    let (mut bia, _) = Dev::create();
-    ana.start(addr).await;
-    bia.start(addr).await;
+    let [mut ana, mut bia] = online(addr).await;
 
     let (shared, other) = ana.with(|w| {
         let n = w.create_note(None, NoteKind::Doc).unwrap();
@@ -429,13 +388,10 @@ async fn sharing_a_note_with_someone_else() {
         (n.id, o.id)
     });
     ana.poke();
-    let bia_code = bia.with(|w| w.my_share_code());
-    let ana_client = ana.client.as_ref().unwrap();
+    let bia_code = bia.code();
+    let ana_client = ana.client();
     // The push must reach the server before the grant names the document.
-    ana.until("ana's notes on the server", |d| {
-        d.with(|w| w.store().unsynced(10).unwrap().is_empty())
-    })
-    .await;
+    ana.sent("ana's notes on the server").await;
     ana_client.share(&shared, &bia_code).await.unwrap();
     ana_client.share(&other, &bia_code).await.unwrap();
     assert_eq!(ana.with(|w| w.members(&shared).unwrap()).len(), 1);
@@ -456,22 +412,14 @@ async fn sharing_a_note_with_someone_else() {
     assert_eq!(bia.with(|w| w.accept_share(compras).unwrap()), shared);
     bia.with(|w| w.decline_share(diario).unwrap());
     bia.poke();
-    bia.until("the shared note's text", |d| {
-        d.body(&shared).as_deref() == Some("Lista de compras\nleite")
-    })
-    .await;
+    bia.reads("the shared note's text", &shared, "Lista de compras\nleite")
+        .await;
     assert!(bia.body(&other).is_none());
 
     // Bia edits; Ana sees it.
-    bia.with(|w| {
-        w.set_note_text(&shared, "Lista de compras\nleite\npão")
-            .unwrap()
-    });
-    bia.poke();
-    ana.until("bia's edit", |d| {
-        d.body(&shared).as_deref() == Some("Lista de compras\nleite\npão")
-    })
-    .await;
+    bia.write(&shared, "Lista de compras\nleite\npão");
+    ana.reads("bia's edit", &shared, "Lista de compras\nleite\npão")
+        .await;
 
     // Answered shares were acknowledged: a reconnect brings none back.
     bia.stop().await;
@@ -480,15 +428,9 @@ async fn sharing_a_note_with_someone_else() {
     assert!(bia.with(|w| w.incoming_shares().unwrap()).is_empty());
 
     // Ana stops sharing: Bia keeps her copy but gets no more edits.
-    ana.client
-        .as_ref()
-        .unwrap()
-        .unshare(&shared, &bia_code)
-        .await
-        .unwrap();
+    ana.client().unshare(&shared, &bia_code).await.unwrap();
     tokio::time::sleep(Duration::from_millis(300)).await;
-    ana.with(|w| w.set_note_text(&shared, "segredo novo").unwrap());
-    ana.poke();
+    ana.write(&shared, "segredo novo");
     tokio::time::sleep(Duration::from_millis(800)).await;
     assert_eq!(
         bia.body(&shared).as_deref(),
@@ -511,16 +453,11 @@ async fn an_unreachable_server_reports_offline_and_sharing_needs_a_line() {
     a.with(|w| w.enable_sync(&url(addr))).unwrap();
     a.client = Some(SyncClient::start(a.host.clone(), url(addr)));
     a.until("offline", |d| {
-        d.host
-            .events
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|e| matches!(e, Event::Status(Status::Offline { .. })))
+        d.saw_event(|e| matches!(e, Event::Status(Status::Offline { .. })))
     })
     .await;
-    let code = Dev::create().0.with(|w| w.my_share_code());
-    let err = a.client.as_ref().unwrap().share(&note, &code).await;
+    let code = Dev::create().0.code();
+    let err = a.client().share(&note, &code).await;
     assert!(err.is_err());
     // Locking the vault stops the client.
     *a.host.ws.lock().unwrap() = None;
@@ -539,31 +476,12 @@ async fn linking_with_an_unknown_phrase_finds_nothing() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn readers_cannot_write_and_a_removed_member_loses_new_edits() {
     let addr = serve().await;
-    let (mut ana, _) = Dev::create();
-    let (mut bia, _) = Dev::create();
-    let (mut caio, _) = Dev::create();
-    ana.start(addr).await;
-    bia.start(addr).await;
-    caio.start(addr).await;
+    let [mut ana, mut bia, mut caio] = online(addr).await;
 
-    let note = ana.with(|w| {
-        let n = w.create_note(None, NoteKind::Doc).unwrap();
-        w.set_note_text(&n.id, "Plano\nv1").unwrap();
-        n.id
-    });
-    ana.poke();
-    ana.until("the note on the server", |d| {
-        d.with(|w| w.store().unsynced(10).unwrap().is_empty())
-    })
-    .await;
-    let bia_code = bia.with(|w| w.my_share_code());
-    let caio_code = caio.with(|w| w.my_share_code());
-    let ana_client = ana.client.as_ref().unwrap();
-    ana_client.share(&note, &bia_code).await.unwrap();
-    ana_client
-        .share_as(&note, &caio_code, Role::Reader)
-        .await
-        .unwrap();
+    let note = ana.posted_note("the note on the server", "Plano\nv1").await;
+    let bia_code = bia.code();
+    let caio_code = caio.code();
+    share_editor_and_reader(&ana, &note, &bia_code, &caio_code).await;
     let roles: Vec<String> = ana.with(|w| {
         let mut m: Vec<_> = w.members(&note).unwrap();
         m.sort_by(|a, b| a.code.cmp(&b.code));
@@ -572,10 +490,7 @@ async fn readers_cannot_write_and_a_removed_member_loses_new_edits() {
     assert!(roles.contains(&"reader".to_string()) && roles.contains(&"editor".to_string()));
 
     for d in [&bia, &caio] {
-        d.until("the invite", |d| {
-            d.with(|w| w.incoming_shares().unwrap().len()) == 1
-        })
-        .await;
+        d.invited("the invite").await;
     }
     let invite = caio.with(|w| w.incoming_shares().unwrap().remove(0));
     assert_eq!(invite.role, "reader");
@@ -589,10 +504,7 @@ async fn readers_cannot_write_and_a_removed_member_loses_new_edits() {
     bia.poke();
     caio.poke();
     for d in [&bia, &caio] {
-        d.until("the note", |d| {
-            d.body(&note).as_deref() == Some("Plano\nv1")
-        })
-        .await;
+        d.reads("the note", &note, "Plano\nv1").await;
     }
 
     // The reader's vault refuses edits before anything reaches the server.
@@ -605,12 +517,7 @@ async fn readers_cannot_write_and_a_removed_member_loses_new_edits() {
     assert!(bia.with(|w| w.is_writable(&note).unwrap()));
 
     // Ana removes Bia: the note gets a new key that only Caio receives.
-    ana.client
-        .as_ref()
-        .unwrap()
-        .unshare(&note, &bia_code)
-        .await
-        .unwrap();
+    ana.client().unshare(&note, &bia_code).await.unwrap();
     bia.until("bia sees the removal", |d| {
         !d.with(|w| w.is_writable(&note).unwrap())
     })
@@ -619,19 +526,18 @@ async fn readers_cannot_write_and_a_removed_member_loses_new_edits() {
         d.with(|w| w.store().outbox().unwrap().is_empty())
     })
     .await;
-    ana.with(|w| w.set_note_text(&note, "Plano\nv2 secreto").unwrap());
-    ana.poke();
-    caio.until("caio reads the edit under the new key", |d| {
-        d.body(&note).as_deref() == Some("Plano\nv2 secreto")
-    })
+    ana.write(&note, "Plano\nv2 secreto");
+    caio.reads(
+        "caio reads the edit under the new key",
+        &note,
+        "Plano\nv2 secreto",
+    )
     .await;
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert_eq!(bia.body(&note).as_deref(), Some("Plano\nv1"));
 
     // Ana makes Caio an editor; Caio's vault follows the server.
-    ana.client
-        .as_ref()
-        .unwrap()
+    ana.client()
         .set_role(&note, &caio_code, Role::Editor)
         .await
         .unwrap();
@@ -639,21 +545,14 @@ async fn readers_cannot_write_and_a_removed_member_loses_new_edits() {
         d.with(|w| w.is_writable(&note).unwrap())
     })
     .await;
-    caio.with(|w| w.set_note_text(&note, "Plano\nv3 do caio").unwrap());
-    caio.poke();
-    ana.until("caio's edit", |d| {
-        d.body(&note).as_deref() == Some("Plano\nv3 do caio")
-    })
-    .await;
+    caio.write(&note, "Plano\nv3 do caio");
+    ana.reads("caio's edit", &note, "Plano\nv3 do caio").await;
 
     // Folding the history keeps everyone in step.
-    ana.client.as_ref().unwrap().compact(&note).await.unwrap();
-    ana.with(|w| w.set_note_text(&note, "Plano\nv4").unwrap());
-    ana.poke();
-    caio.until("an edit after the fold", |d| {
-        d.body(&note).as_deref() == Some("Plano\nv4")
-    })
-    .await;
+    ana.client().compact(&note).await.unwrap();
+    ana.write(&note, "Plano\nv4");
+    caio.reads("an edit after the fold", &note, "Plano\nv4")
+        .await;
 
     ana.stop().await;
     bia.stop().await;
@@ -672,40 +571,17 @@ async fn a_reader_and_a_dishonest_server_cannot_slip_an_edit_into_a_note() {
     use qn_sync_server::Repo;
 
     let (addr, repo) = serve_keeping().await;
-    let (mut ana, _) = Dev::create();
-    let (mut bia, _) = Dev::create();
-    let (mut caio, _) = Dev::create();
-    ana.start(addr).await;
-    bia.start(addr).await;
-    caio.start(addr).await;
-    let note = ana.with(|w| {
-        let n = w.create_note(None, NoteKind::Doc).unwrap();
-        w.set_note_text(&n.id, "Ata\nv1").unwrap();
-        n.id
-    });
-    ana.poke();
-    ana.until("the note on the server", |d| {
-        d.with(|w| w.store().unsynced(10).unwrap().is_empty())
-    })
-    .await;
-    let bia_code = bia.with(|w| w.my_share_code());
-    let caio_code = caio.with(|w| w.my_share_code());
-    let ana_client = ana.client.as_ref().unwrap();
-    ana_client.share(&note, &bia_code).await.unwrap();
-    ana_client
-        .share_as(&note, &caio_code, Role::Reader)
-        .await
-        .unwrap();
+    let [mut ana, mut bia, mut caio] = online(addr).await;
+    let note = ana.posted_note("the note on the server", "Ata\nv1").await;
+    let bia_code = bia.code();
+    let caio_code = caio.code();
+    share_editor_and_reader(&ana, &note, &bia_code, &caio_code).await;
     for d in [&bia, &caio] {
-        d.until("the invite", |d| {
-            d.with(|w| w.incoming_shares().unwrap().len()) == 1
-        })
-        .await;
+        d.invited("the invite").await;
         let id = d.with(|w| w.incoming_shares().unwrap().remove(0).id);
         d.with(|w| w.accept_share(id).unwrap());
         d.poke();
-        d.until("the note", |d| d.body(&note).as_deref() == Some("Ata\nv1"))
-            .await;
+        d.reads("the note", &note, "Ata\nv1").await;
     }
 
     // Caio's attack material: a real CRDT edit from a scratch note of his
@@ -754,12 +630,8 @@ async fn a_reader_and_a_dishonest_server_cannot_slip_an_edit_into_a_note() {
 
     // Bia writes after them; once her edit reaches Ana, both have read
     // past the forged items.
-    bia.with(|w| w.set_note_text(&note, "Ata\nv2 da Bia").unwrap());
-    bia.poke();
-    ana.until("bia's edit", |d| {
-        d.body(&note).as_deref() == Some("Ata\nv2 da Bia")
-    })
-    .await;
+    bia.write(&note, "Ata\nv2 da Bia");
+    ana.reads("bia's edit", &note, "Ata\nv2 da Bia").await;
     for d in [&ana, &bia] {
         let body = d.body(&note).unwrap();
         assert!(!body.contains("invasão"), "{body}");
@@ -809,49 +681,19 @@ async fn an_editor_back_online_seals_offline_edits_with_the_key_after_a_removal(
     // removed someone must not send its pending edits under the old key,
     // which the removed member still holds.
     let (addr, repo) = serve_keeping().await;
-    let (mut ana, _) = Dev::create();
-    let (mut bia, _) = Dev::create();
-    let (mut caio, _) = Dev::create();
-    ana.start(addr).await;
-    bia.start(addr).await;
-    caio.start(addr).await;
+    let [mut ana, mut bia, mut caio] = online(addr).await;
 
-    let note = ana.with(|w| {
-        let n = w.create_note(None, NoteKind::Doc).unwrap();
-        w.set_note_text(&n.id, "Plano\nv1").unwrap();
-        n.id
-    });
-    ana.poke();
-    ana.until("the note on the server", |d| {
-        d.with(|w| w.store().unsynced(10).unwrap().is_empty())
-    })
-    .await;
-    let bia_code = bia.with(|w| w.my_share_code());
-    let caio_code = caio.with(|w| w.my_share_code());
-    ana.client
-        .as_ref()
-        .unwrap()
-        .share(&note, &bia_code)
-        .await
-        .unwrap();
-    ana.client
-        .as_ref()
-        .unwrap()
-        .share(&note, &caio_code)
-        .await
-        .unwrap();
+    let note = ana.posted_note("the note on the server", "Plano\nv1").await;
+    let bia_code = bia.code();
+    let caio_code = caio.code();
+    ana.client().share(&note, &bia_code).await.unwrap();
+    ana.client().share(&note, &caio_code).await.unwrap();
     for d in [&bia, &caio] {
-        d.until("the invite", |d| {
-            d.with(|w| w.incoming_shares().unwrap().len()) == 1
-        })
-        .await;
+        d.invited("the invite").await;
         let invite = d.with(|w| w.incoming_shares().unwrap().remove(0));
         d.with(|w| w.accept_share(invite.id).unwrap());
         d.poke();
-        d.until("the note", |d| {
-            d.body(&note).as_deref() == Some("Plano\nv1")
-        })
-        .await;
+        d.reads("the note", &note, "Plano\nv1").await;
     }
 
     // Caio goes offline and keeps writing.
@@ -859,12 +701,7 @@ async fn an_editor_back_online_seals_offline_edits_with_the_key_after_a_removal(
     caio.with(|w| w.set_note_text(&note, "Plano\nsegredo-da-janela").unwrap());
 
     // Meanwhile Ana removes Bia: version 2 of the key, for Ana and Caio.
-    ana.client
-        .as_ref()
-        .unwrap()
-        .unshare(&note, &bia_code)
-        .await
-        .unwrap();
+    ana.client().unshare(&note, &bia_code).await.unwrap();
     ana.until("the key change reached the server", |d| {
         d.with(|w| w.store().outbox().unwrap().is_empty())
     })
@@ -872,10 +709,8 @@ async fn an_editor_back_online_seals_offline_edits_with_the_key_after_a_removal(
     let before: Vec<(_, Vec<u8>)> = repo.logged_updates();
 
     caio.start(addr).await;
-    ana.until("caio's offline edit", |d| {
-        d.body(&note).as_deref() == Some("Plano\nsegredo-da-janela")
-    })
-    .await;
+    ana.reads("caio's offline edit", &note, "Plano\nsegredo-da-janela")
+        .await;
     let new: Vec<u32> = repo
         .logged_updates()
         .into_iter()
@@ -902,55 +737,27 @@ async fn a_lost_device_can_be_revoked_from_another() {
     let mut laptop = Dev::link(addr, &phrase).await;
     laptop.start(addr).await;
 
-    let devices = |d: &Dev| {
-        d.host
-            .events
-            .lock()
-            .unwrap()
-            .iter()
-            .rev()
-            .find_map(|e| match e {
-                Event::Changes(c) => c.devices.clone(),
-                _ => None,
-            })
-    };
-    desk.client.as_ref().unwrap().list_devices().await.unwrap();
+    desk.client().list_devices().await.unwrap();
     desk.until("the device list", |d| {
-        devices(d).is_some_and(|v| v.len() == 2)
+        d.devices().is_some_and(|v| v.len() == 2)
     })
     .await;
-    let list = devices(&desk).unwrap();
+    let list = desk.devices().unwrap();
     assert_eq!(list.iter().filter(|d| d.this_device).count(), 1);
     let lost = list.iter().find(|d| !d.this_device).unwrap().id.clone();
 
     // Revoking this device itself is refused; the other one goes.
     let me = list.iter().find(|d| d.this_device).unwrap().id.clone();
-    assert!(
-        desk.client
-            .as_ref()
-            .unwrap()
-            .revoke_device(&me)
-            .await
-            .is_err()
-    );
-    desk.client
-        .as_ref()
-        .unwrap()
-        .revoke_device(&lost)
-        .await
-        .unwrap();
+    assert!(desk.client().revoke_device(&me).await.is_err());
+    desk.client().revoke_device(&lost).await.unwrap();
     laptop
         .until("the laptop is cut off", |d| {
-            d.host
-                .events
-                .lock()
-                .unwrap()
-                .iter()
-                .any(|e| matches!(e, Event::Status(Status::Offline { .. })))
+            d.saw_event(|e| matches!(e, Event::Status(Status::Offline { .. })))
         })
         .await;
     desk.until("the list shows it revoked", |d| {
-        devices(d).is_some_and(|v| v.iter().any(|x| x.id == lost && x.revoked))
+        d.devices()
+            .is_some_and(|v| v.iter().any(|x| x.id == lost && x.revoked))
     })
     .await;
 
@@ -965,11 +772,8 @@ async fn a_failed_share_or_fold_does_not_hold_back_edits() {
     ana.start(addr).await;
     let note = ana.with(|w| w.create_note(None, NoteKind::Doc).unwrap().id);
     ana.poke();
-    ana.until("the note on the server", |d| {
-        d.with(|w| w.store().unsynced(10).unwrap().is_empty())
-    })
-    .await;
-    let client = ana.client.as_ref().unwrap();
+    ana.sent("the note on the server").await;
+    let client = ana.client();
 
     // An edit waits; a share with a mistyped code fails on the same line.
     ana.with(|w| w.set_note_text(&note, "um").unwrap());
@@ -980,54 +784,20 @@ async fn a_failed_share_or_fold_does_not_hold_back_edits() {
             .is_err()
     );
     ana.poke();
-    ana.until("the edit goes out after the failed share", |d| {
-        d.with(|w| w.store().unsynced(10).unwrap().is_empty())
-    })
-    .await;
+    ana.sent("the edit goes out after the failed share").await;
 
     // Same for a fold of a note that does not exist.
     ana.with(|w| w.set_note_text(&note, "dois").unwrap());
     assert!(client.compact("no-such-note").await.is_err());
     ana.poke();
-    ana.until("the edit goes out after the failed fold", |d| {
-        d.with(|w| w.store().unsynced(10).unwrap().is_empty())
-    })
-    .await;
+    ana.sent("the edit goes out after the failed fold").await;
     ana.stop().await;
 }
 
 /// A one-page PDF written by hand, `pad` bytes of comment making it as
 /// large as a test needs.
 fn hand_pdf(pad: usize) -> Vec<u8> {
-    let content = format!("% {}", "x".repeat(pad));
-    let objects = [
-        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
-        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
-        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R >>".to_string(),
-        format!(
-            "<< /Length {} >>\nstream\n{content}\nendstream",
-            content.len()
-        ),
-    ];
-    let mut out = b"%PDF-1.5\n".to_vec();
-    let mut offsets = Vec::new();
-    for (i, o) in objects.iter().enumerate() {
-        offsets.push(out.len());
-        out.extend(format!("{} 0 obj\n{o}\nendobj\n", i + 1).as_bytes());
-    }
-    let xref = out.len();
-    out.extend(format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).as_bytes());
-    for o in offsets {
-        out.extend(format!("{o:010} 00000 n \n").as_bytes());
-    }
-    out.extend(
-        format!(
-            "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n",
-            objects.len() + 1
-        )
-        .as_bytes(),
-    );
-    out
+    pdf_with_content(&format!("% {}", "x".repeat(pad)))
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1056,12 +826,7 @@ async fn an_attached_pdf_reaches_the_other_device_whole_and_its_removal_too() {
     })
     .await;
     assert!(
-        b.host
-            .events
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|e| matches!(e, Event::Changes(c) if c.attachments.contains(&note))),
+        b.saw_event(|e| matches!(e, Event::Changes(c) if c.attachments.contains(&note))),
         "the window hears which note's files changed"
     );
 
@@ -1127,34 +892,18 @@ async fn two_devices_of_the_owner_removing_at_once_end_on_one_key_without_the_pe
     let (mut bia, _) = Dev::create();
     desk.start(addr).await;
     bia.start(addr).await;
-    let note = desk.with(|w| {
-        let n = w.create_note(None, NoteKind::Doc).unwrap();
-        w.set_note_text(&n.id, "Ata\nv0").unwrap();
-        n.id
-    });
-    desk.poke();
-    desk.until("the note on the server", |d| {
-        d.with(|w| w.store().unsynced(10).unwrap().is_empty())
-    })
-    .await;
+    let note = desk.posted_note("the note on the server", "Ata\nv0").await;
     let (via, gate) = relay(addr).await;
     let mut laptop = Dev::link(addr, &phrase).await;
     laptop.start(via).await;
     laptop
-        .until("the note on the laptop", |d| {
-            d.body(&note).as_deref() == Some("Ata\nv0")
-        })
+        .reads("the note on the laptop", &note, "Ata\nv0")
         .await;
-    let bia_code = bia.with(|w| w.my_share_code());
+    let bia_code = bia.code();
     let mut current = "Ata\nv0".to_string();
 
     for round in 1..=3u32 {
-        desk.client
-            .as_ref()
-            .unwrap()
-            .share(&note, &bia_code)
-            .await
-            .unwrap();
+        desk.client().share(&note, &bia_code).await.unwrap();
         bia.until("the invite", |d| {
             !d.with(|w| w.incoming_shares().unwrap()).is_empty()
         })
@@ -1162,10 +911,7 @@ async fn two_devices_of_the_owner_removing_at_once_end_on_one_key_without_the_pe
         let invite = bia.with(|w| w.incoming_shares().unwrap().remove(0));
         bia.with(|w| w.accept_share(invite.id).unwrap());
         bia.poke();
-        bia.until("bia reads the note", |d| {
-            d.body(&note).as_deref() == Some(current.as_str())
-        })
-        .await;
+        bia.reads("bia reads the note", &note, &current).await;
 
         // Both of the owner's devices remove her before either hears of the
         // other's removal: the laptop's goes out first but waits in the
@@ -1178,19 +924,8 @@ async fn two_devices_of_the_owner_removing_at_once_end_on_one_key_without_the_pe
             })
             .await;
         gate.send_replace(false);
-        laptop
-            .client
-            .as_ref()
-            .unwrap()
-            .unshare(&note, &bia_code)
-            .await
-            .unwrap();
-        desk.client
-            .as_ref()
-            .unwrap()
-            .unshare(&note, &bia_code)
-            .await
-            .unwrap();
+        laptop.client().unshare(&note, &bia_code).await.unwrap();
+        desk.client().unshare(&note, &bia_code).await.unwrap();
         desk.poke();
         desk.until("the desk settles", settled).await;
         assert_eq!(newest_key(&desk, &note), start + 1);
@@ -1209,22 +944,16 @@ async fn two_devices_of_the_owner_removing_at_once_end_on_one_key_without_the_pe
 
         // What the owner writes now reaches the other device and not her.
         let text = format!("Ata\nrodada {round} secreta");
-        desk.with(|w| w.set_note_text(&note, &text).unwrap());
-        desk.poke();
+        desk.write(&note, &text);
         laptop
-            .until("the laptop reads the edit", |d| {
-                d.body(&note).as_deref() == Some(text.as_str())
-            })
+            .reads("the laptop reads the edit", &note, &text)
             .await;
         // And back: each opens what the other seals, so both hold the same
         // key for the newest version, not two.
         let back = format!("{text}\ndo notebook");
-        laptop.with(|w| w.set_note_text(&note, &back).unwrap());
-        laptop.poke();
-        desk.until("the desk reads the laptop's edit", |d| {
-            d.body(&note).as_deref() == Some(back.as_str())
-        })
-        .await;
+        laptop.write(&note, &back);
+        desk.reads("the desk reads the laptop's edit", &note, &back)
+            .await;
         bia.until("bia sees the removal", |d| {
             !d.with(|w| w.is_writable(&note).unwrap_or(false))
         })
@@ -1281,25 +1010,14 @@ async fn two_devices_of_the_owner_removing_two_people_at_once_leave_both_out() {
     desk.start(desk_via).await;
     bia.start(addr).await;
     carol.start(addr).await;
-    let note = desk.with(|w| {
-        let n = w.create_note(None, NoteKind::Doc).unwrap();
-        w.set_note_text(&n.id, "Ata\nv0").unwrap();
-        n.id
-    });
-    desk.poke();
-    desk.until("the note on the server", |d| {
-        d.with(|w| w.store().unsynced(10).unwrap().is_empty())
-    })
-    .await;
+    let note = desk.posted_note("the note on the server", "Ata\nv0").await;
     let mut laptop = Dev::link(addr, &phrase).await;
     laptop.start(laptop_via).await;
     laptop
-        .until("the note on the laptop", |d| {
-            d.body(&note).as_deref() == Some("Ata\nv0")
-        })
+        .reads("the note on the laptop", &note, "Ata\nv0")
         .await;
-    let bia_code = bia.with(|w| w.my_share_code());
-    let carol_code = carol.with(|w| w.my_share_code());
+    let bia_code = bia.code();
+    let carol_code = carol.code();
     let mut current = "Ata\nv0".to_string();
 
     for round in 1..=2u32 {
@@ -1307,29 +1025,16 @@ async fn two_devices_of_the_owner_removing_two_people_at_once_leave_both_out() {
         // own list), and both read the note.
         for owner in [&desk, &laptop] {
             for code in [&bia_code, &carol_code] {
-                owner
-                    .client
-                    .as_ref()
-                    .unwrap()
-                    .share(&note, code)
-                    .await
-                    .unwrap();
+                owner.client().share(&note, code).await.unwrap();
             }
         }
         for (who, name) in [(&bia, "bia"), (&carol, "carol")] {
             // One invite from each of the owner's devices.
             accept_invites(who, name, 2).await;
-            who.until("reads the note", |d| {
-                d.body(&note).as_deref() == Some(current.as_str())
-            })
-            .await;
+            who.reads("reads the note", &note, &current).await;
         }
         for owner in [&desk, &laptop] {
-            owner
-                .until("the shares delivered", |d| {
-                    d.with(|w| w.store().meta("pending_shares").unwrap().is_none())
-                })
-                .await;
+            owner.delivered("the shares delivered").await;
         }
 
         // The desk takes Carol off while the laptop takes Bia off. Round 1
@@ -1358,22 +1063,12 @@ async fn two_devices_of_the_owner_removing_two_people_at_once_leave_both_out() {
         } else {
             &bia_code
         };
-        held.client
-            .as_ref()
-            .unwrap()
-            .unshare(&note, held_code)
-            .await
-            .unwrap();
+        held.client().unshare(&note, held_code).await.unwrap();
         // The key the held device made for the next version, before it
         // hears of the other's.
         let own = held.with(|w| w.store().note_keys(&note).unwrap().last().unwrap().clone());
         assert_eq!(own.0, start + 1);
-        free.client
-            .as_ref()
-            .unwrap()
-            .unshare(&note, free_code)
-            .await
-            .unwrap();
+        free.client().unshare(&note, free_code).await.unwrap();
         free.poke();
         free.until("the free device settles", settled).await;
         assert_eq!(newest_key(free, &note), start + 1, "round {round}");
@@ -1404,12 +1099,9 @@ async fn two_devices_of_the_owner_removing_two_people_at_once_leave_both_out() {
         }
 
         let text = format!("Ata\nrodada {round} secreta");
-        desk.with(|w| w.set_note_text(&note, &text).unwrap());
-        desk.poke();
+        desk.write(&note, &text);
         laptop
-            .until("the laptop reads the edit", |d| {
-                d.body(&note).as_deref() == Some(text.as_str())
-            })
+            .reads("the laptop reads the edit", &note, &text)
             .await;
         for (who, name) in [(&bia, "bia"), (&carol, "carol")] {
             who.until(name, |d| !d.with(|w| w.is_writable(&note).unwrap_or(false)))
@@ -1461,42 +1153,24 @@ async fn a_share_made_on_one_device_survives_a_key_change_on_another() {
     desk.start(addr).await;
     bia.start(addr).await;
     carol.start(addr).await;
-    let note = desk.with(|w| {
-        let n = w.create_note(None, NoteKind::Doc).unwrap();
-        w.set_note_text(&n.id, "Ata\nv0").unwrap();
-        n.id
-    });
-    desk.poke();
-    desk.until("the note on the server", |d| {
-        d.with(|w| w.store().unsynced(10).unwrap().is_empty())
-    })
-    .await;
+    let note = desk.posted_note("the note on the server", "Ata\nv0").await;
     let mut laptop = Dev::link(addr, &phrase).await;
     laptop.start(addr).await;
     laptop
-        .until("the note on the laptop", |d| {
-            d.body(&note).as_deref() == Some("Ata\nv0")
-        })
+        .reads("the note on the laptop", &note, "Ata\nv0")
         .await;
 
     // Both shared on the desk, after the laptop was linked.
-    let bia_code = bia.with(|w| w.my_share_code());
-    let carol_code = carol.with(|w| w.my_share_code());
+    let bia_code = bia.code();
+    let carol_code = carol.code();
     for code in [&bia_code, &carol_code] {
-        desk.client
-            .as_ref()
-            .unwrap()
-            .share(&note, code)
-            .await
-            .unwrap();
+        desk.client().share(&note, code).await.unwrap();
     }
     accept_invites(&bia, "bia's invite", 1).await;
     accept_invites(&carol, "carol's invite", 1).await;
     for (d, who) in [(&bia, "bia"), (&carol, "carol")] {
-        d.until(&format!("{who} reads the note"), |d| {
-            d.body(&note).as_deref() == Some("Ata\nv0")
-        })
-        .await;
+        d.reads(&format!("{who} reads the note"), &note, "Ata\nv0")
+            .await;
     }
     desk.until("the desk settles", settled).await;
     laptop
@@ -1506,13 +1180,7 @@ async fn a_share_made_on_one_device_survives_a_key_change_on_another() {
     // The laptop takes Carol off: the new key still reaches Bia.
     laptop.until("the laptop settles", settled).await;
     let start = newest_key(&laptop, &note);
-    laptop
-        .client
-        .as_ref()
-        .unwrap()
-        .unshare(&note, &carol_code)
-        .await
-        .unwrap();
+    laptop.client().unshare(&note, &carol_code).await.unwrap();
     laptop.poke();
     laptop
         .until("the laptop's new key", |d| {
@@ -1523,12 +1191,9 @@ async fn a_share_made_on_one_device_survives_a_key_change_on_another() {
     desk.until("the desk's list drops carol", |d| listed(d, &note) == 1)
         .await;
     let text = "Ata\ndepois da troca de chave".to_string();
-    laptop.with(|w| w.set_note_text(&note, &text).unwrap());
-    laptop.poke();
-    bia.until("bia reads the edit under the new key", |d| {
-        d.body(&note).as_deref() == Some(text.as_str())
-    })
-    .await;
+    laptop.write(&note, &text);
+    bia.reads("bia reads the edit under the new key", &note, &text)
+        .await;
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert!(
         !carol.body(&note).unwrap_or_default().contains("depois"),
@@ -1545,25 +1210,10 @@ async fn a_share_made_on_one_device_survives_a_key_change_on_another() {
     // The laptop's key can reach the desk through the manifest before its
     // epoch does; until the desk reads that epoch it refuses to change the
     // key, so it asks again while the epoch is on its way.
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
-    loop {
-        match desk
-            .client
-            .as_ref()
-            .unwrap()
-            .unshare(&note, &bia_code)
-            .await
-        {
-            Ok(()) => break,
-            Err(e)
-                if e.to_string().contains("still on its way")
-                    && tokio::time::Instant::now() < deadline =>
-            {
-                tokio::time::sleep(Duration::from_millis(100)).await;
-            }
-            Err(e) => panic!("the desk could not take bia off: {e}"),
-        }
-    }
+    when_ready("the desk could not take bia off", || {
+        desk.client().unshare(&note, &bia_code)
+    })
+    .await;
     desk.poke();
     desk.until("the desk settles", settled).await;
     laptop
@@ -1575,12 +1225,9 @@ async fn a_share_made_on_one_device_survives_a_key_change_on_another() {
         })
         .await;
     let secret = format!("{text}\nsó para o dono");
-    laptop.with(|w| w.set_note_text(&note, &secret).unwrap());
-    laptop.poke();
-    desk.until("the desk reads the laptop's edit", |d| {
-        d.body(&note).as_deref() == Some(secret.as_str())
-    })
-    .await;
+    laptop.write(&note, &secret);
+    desk.reads("the desk reads the laptop's edit", &note, &secret)
+        .await;
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert!(
         !bia.body(&note)
@@ -1606,9 +1253,22 @@ fn roles_listed(d: &Dev, note: &str) -> Vec<String> {
 /// Asks the owner's device to share again until it may: it refuses while a
 /// key it read through the manifest has not yet arrived as an epoch.
 async fn share_when_ready(d: &Dev, note: &str, code: &str, role: Role) {
+    when_ready("could not share again", || {
+        d.client().share_as(note, code, role)
+    })
+    .await;
+}
+
+/// Runs `step` until it goes through, again every 100 ms while it answers
+/// that a key is still on its way, for up to 20 s; any other error, or that
+/// one after the 20 s, fails the test as `what`.
+async fn when_ready<F>(what: &str, mut step: impl FnMut() -> F)
+where
+    F: std::future::Future<Output = Result<(), ClientError>>,
+{
     let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
     loop {
-        match d.client.as_ref().unwrap().share_as(note, code, role).await {
+        match step().await {
             Ok(()) => return,
             Err(e)
                 if e.to_string().contains("still on its way")
@@ -1616,7 +1276,7 @@ async fn share_when_ready(d: &Dev, note: &str, code: &str, role: Role) {
             {
                 tokio::time::sleep(Duration::from_millis(100)).await;
             }
-            Err(e) => panic!("could not share again: {e}"),
+            Err(e) => panic!("{what}: {e}"),
         }
     }
 }
@@ -1647,24 +1307,13 @@ async fn a_role_confirmed_after_a_removal_does_not_outrank_another_devices_new_s
     let (mut bia, _) = Dev::create();
     desk.start(via).await;
     bia.start(addr).await;
-    let note = desk.with(|w| {
-        let n = w.create_note(None, NoteKind::Doc).unwrap();
-        w.set_note_text(&n.id, "Ata\nv0").unwrap();
-        n.id
-    });
-    desk.poke();
-    desk.until("the note on the server", |d| {
-        d.with(|w| w.store().unsynced(10).unwrap().is_empty())
-    })
-    .await;
+    let note = desk.posted_note("the note on the server", "Ata\nv0").await;
     let mut laptop = Dev::link(addr, &phrase).await;
     laptop.start(addr).await;
     laptop
-        .until("the note on the laptop", |d| {
-            d.body(&note).as_deref() == Some("Ata\nv0")
-        })
+        .reads("the note on the laptop", &note, "Ata\nv0")
         .await;
-    let bia_code = bia.with(|w| w.my_share_code());
+    let bia_code = bia.code();
     let bia_account = bia.with(|w| w.account());
     let on_server = || -> Vec<Role> {
         repo.roles_of(bia_account)
@@ -1672,18 +1321,13 @@ async fn a_role_confirmed_after_a_removal_does_not_outrank_another_devices_new_s
             .map(|(_, r)| r)
             .collect()
     };
-    desk.client
-        .as_ref()
-        .unwrap()
+    desk.client()
         .share_as(&note, &bia_code, Role::Reader)
         .await
         .unwrap();
     accept_invites(&bia, "bia's invite", 1).await;
     bia.poke();
-    bia.until("bia reads the note", |d| {
-        d.body(&note).as_deref() == Some("Ata\nv0")
-    })
-    .await;
+    bia.reads("bia reads the note", &note, "Ata\nv0").await;
     desk.until("the desk settles", settled).await;
     laptop
         .until("bia on the laptop's list", |d| listed(d, &note) == 1)
@@ -1700,9 +1344,7 @@ async fn a_role_confirmed_after_a_removal_does_not_outrank_another_devices_new_s
         // Round 2 starts from an editor, so the change made before the
         // removal narrows her role.
         if before == Role::Reader {
-            desk.client
-                .as_ref()
-                .unwrap()
+            desk.client()
                 .set_role(&note, &bia_code, Role::Editor)
                 .await
                 .unwrap();
@@ -1725,7 +1367,7 @@ async fn a_role_confirmed_after_a_removal_does_not_outrank_another_devices_new_s
         // The desk changes her role; the server applies it and stores the
         // new key, and the desk hears of neither.
         down.send_replace(false);
-        let desk_client = desk.client.as_ref().unwrap();
+        let desk_client = desk.client();
         desk_client
             .set_role(&note, &bia_code, before)
             .await
@@ -1749,13 +1391,7 @@ async fn a_role_confirmed_after_a_removal_does_not_outrank_another_devices_new_s
         // The laptop removes her (a key change of its own) and shares her
         // again under that key, without having read the desk's role change
         // (only confirmed later).
-        laptop
-            .client
-            .as_ref()
-            .unwrap()
-            .unshare(&note, &bia_code)
-            .await
-            .unwrap();
+        laptop.client().unshare(&note, &bia_code).await.unwrap();
         laptop.until("the laptop settles", settled).await;
         laptop
             .until("the laptop on the removal's key", |d| {
@@ -1794,12 +1430,9 @@ async fn a_role_confirmed_after_a_removal_does_not_outrank_another_devices_new_s
         .await;
         // She is back under the new key: what the laptop writes reaches her.
         let text = format!("Ata\nrodada {round}");
-        laptop.with(|w| w.set_note_text(&note, &text).unwrap());
-        laptop.poke();
-        bia.until("bia reads the edit under the new key", |d| {
-            d.body(&note).as_deref() == Some(text.as_str())
-        })
-        .await;
+        laptop.write(&note, &text);
+        bia.reads("bia reads the edit under the new key", &note, &text)
+            .await;
         // And it holds: a while later, still the new share's role.
         tokio::time::sleep(Duration::from_millis(500)).await;
         assert_eq!(on_server(), [again], "round {round}");
@@ -1848,48 +1481,24 @@ async fn downgrade_after_a_held_share(bia_was_editor: bool) {
     ana.start(via).await;
     bia.start(addr).await;
     carol.start(addr).await;
-    let note = ana.with(|w| {
-        let n = w.create_note(None, NoteKind::Doc).unwrap();
-        w.set_note_text(&n.id, "Plano\nv1").unwrap();
-        n.id
-    });
-    ana.poke();
-    ana.until("the note on the server", |d| {
-        d.with(|w| w.store().unsynced(10).unwrap().is_empty())
-    })
-    .await;
-    let bia_code = bia.with(|w| w.my_share_code());
-    let carol_code = carol.with(|w| w.my_share_code());
+    let note = ana.posted_note("the note on the server", "Plano\nv1").await;
+    let bia_code = bia.code();
+    let carol_code = carol.code();
     let bia_account = bia.with(|w| w.account());
     let carol_account = carol.with(|w| w.account());
     let on_server = |who| -> Vec<Role> { repo.roles_of(who).into_iter().map(|(_, r)| r).collect() };
-    ana.client
-        .as_ref()
-        .unwrap()
-        .share(&note, &carol_code)
-        .await
-        .unwrap();
+    ana.client().share(&note, &carol_code).await.unwrap();
     accept_invites(&carol, "carol's invite", 1).await;
     carol.poke();
     carol
-        .until("carol reads the note", |d| {
-            d.body(&note).as_deref() == Some("Plano\nv1")
-        })
+        .reads("carol reads the note", &note, "Plano\nv1")
         .await;
     ana.until("ana settles", settled).await;
     assert_eq!(on_server(carol_account), [Role::Editor]);
     let bia_before: Vec<Role> = if bia_was_editor {
-        ana.client
-            .as_ref()
-            .unwrap()
-            .share(&note, &bia_code)
-            .await
-            .unwrap();
+        ana.client().share(&note, &bia_code).await.unwrap();
         accept_invites(&bia, "bia's first invite", 1).await;
-        bia.until("bia reads the note", |d| {
-            d.body(&note).as_deref() == Some("Plano\nv1")
-        })
-        .await;
+        bia.reads("bia reads the note", &note, "Plano\nv1").await;
         ana.until("ana settles", settled).await;
         assert!(bia.with(|w| w.is_writable(&note).unwrap()));
         vec![Role::Editor]
@@ -1899,7 +1508,7 @@ async fn downgrade_after_a_held_share(bia_was_editor: bool) {
     assert_eq!(on_server(bia_account), bia_before);
 
     gate.send_replace(false);
-    let client = ana.client.as_ref().unwrap();
+    let client = ana.client();
     client.share(&note, &bia_code).await.unwrap();
     client.unshare(&note, &carol_code).await.unwrap();
     client
@@ -1985,81 +1594,44 @@ async fn downgrade_after_a_held_share(bia_was_editor: bool) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn someone_shared_after_a_key_change_reads_the_whole_note() {
     let addr = serve().await;
-    let (mut ana, _) = Dev::create();
-    let (mut bia, _) = Dev::create();
-    let (mut dani, _) = Dev::create();
-    ana.start(addr).await;
-    bia.start(addr).await;
-    dani.start(addr).await;
+    let [mut ana, mut bia, mut dani] = online(addr).await;
 
-    let note = ana.with(|w| {
-        let n = w.create_note(None, NoteKind::Doc).unwrap();
-        w.set_note_text(&n.id, "Plano\nv1").unwrap();
-        n.id
-    });
-    ana.poke();
-    ana.until("the note on the server", |d| {
-        d.with(|w| w.store().unsynced(10).unwrap().is_empty())
-    })
-    .await;
-    let bia_code = bia.with(|w| w.my_share_code());
-    let dani_code = dani.with(|w| w.my_share_code());
+    let note = ana.posted_note("the note on the server", "Plano\nv1").await;
+    let bia_code = bia.code();
+    let dani_code = dani.code();
     share_when_ready(&ana, &note, &bia_code, Role::Editor).await;
     accept_invites(&bia, "bia's invite", 1).await;
-    bia.until("bia reads the note", |d| {
-        d.body(&note).as_deref() == Some("Plano\nv1")
-    })
-    .await;
+    bia.reads("bia reads the note", &note, "Plano\nv1").await;
 
     // Bia leaves: the note changes key, and the next edit is sealed under it.
-    ana.client
-        .as_ref()
-        .unwrap()
-        .unshare(&note, &bia_code)
-        .await
-        .unwrap();
+    ana.client().unshare(&note, &bia_code).await.unwrap();
     ana.until("the key change reached the server", |d| {
         d.with(|w| w.store().outbox().unwrap().is_empty()) && newest_key(d, &note) == 2
     })
     .await;
-    ana.with(|w| w.set_note_text(&note, "Plano\nv2 sem a bia").unwrap());
-    ana.poke();
-    ana.until("the edit under key 2 on the server", |d| {
-        d.with(|w| w.store().unsynced(10).unwrap().is_empty())
-    })
-    .await;
+    ana.write(&note, "Plano\nv2 sem a bia");
+    ana.sent("the edit under key 2 on the server").await;
 
     // Dani comes in under key 2 and reads everything, key 1 included.
     share_when_ready(&ana, &note, &dani_code, Role::Editor).await;
     accept_invites(&dani, "dani's invite", 1).await;
     dani.poke();
-    dani.until("dani reads the whole note", |d| {
-        d.body(&note).as_deref() == Some("Plano\nv2 sem a bia")
-    })
-    .await;
+    dani.reads("dani reads the whole note", &note, "Plano\nv2 sem a bia")
+        .await;
     assert_eq!(newest_key(&dani, &note), 2);
     // And keeps up, and can write.
-    ana.with(|w| w.set_note_text(&note, "Plano\nv3").unwrap());
-    ana.poke();
-    dani.until("dani reads the next edit", |d| {
-        d.body(&note).as_deref() == Some("Plano\nv3")
-    })
-    .await;
-    dani.with(|w| w.set_note_text(&note, "Plano\nv4 da dani").unwrap());
-    dani.poke();
-    ana.until("dani's edit", |d| {
-        d.body(&note).as_deref() == Some("Plano\nv4 da dani")
-    })
-    .await;
+    ana.write(&note, "Plano\nv3");
+    dani.reads("dani reads the next edit", &note, "Plano\nv3")
+        .await;
+    dani.write(&note, "Plano\nv4 da dani");
+    ana.reads("dani's edit", &note, "Plano\nv4 da dani").await;
 
     // Bia, invited again, reads what was written while she was off it.
     share_when_ready(&ana, &note, &bia_code, Role::Editor).await;
     accept_invites(&bia, "bia's second invite", 1).await;
     bia.poke();
-    bia.until("bia reads the edits she missed", |d| {
-        d.body(&note).as_deref() == Some("Plano\nv4 da dani")
-    })
-    .await;
+    bia.reads("bia reads the edits she missed", &note, "Plano\nv4 da dani")
+        .await;
 
     ana.stop().await;
     bia.stop().await;
@@ -2073,34 +1645,17 @@ async fn someone_shared_after_a_key_change_reads_the_whole_note() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn changing_the_keys_moves_the_vault_to_a_new_account_and_closes_the_old_one() {
     let (addr, repo) = serve_keeping().await;
-    let (mut a, old_phrase) = Dev::create();
-    let note = a.with(|w| {
-        let n = w.create_note(None, NoteKind::Doc).unwrap();
-        w.set_note_text(&n.id, "# Antes\nda troca").unwrap();
-        n.id
-    });
-    a.start(addr).await;
-    let mut b = Dev::link(addr, &old_phrase).await;
-    b.start(addr).await;
-    b.until("the note on the other device", |d| {
-        d.body(&note).as_deref() == Some("# Antes\nda troca")
-    })
-    .await;
-    a.stop().await;
+    let (mut a, mut b, old_phrase, note) = two_devices_then_one_offline(addr).await;
 
     let old_account = a.with(|w| w.account());
-    let new_phrase = a.with(|w| {
-        let p = w.begin_master_rotation(PW).unwrap();
-        w.confirm_master_rotation(p.expose()).unwrap();
-        w.set_note_text(&note, "# Depois\nda troca").unwrap();
-        p.expose().to_owned()
-    });
+    let new_phrase = change_keys(&mut a);
+    a.with(|w| w.set_note_text(&note, "# Depois\nda troca").unwrap());
     assert_ne!(a.with(|w| w.account()), old_account);
     a.start(addr).await;
 
     assert!(repo.is_closed(old_account).await.unwrap());
     let said_closed = |d: &Dev| {
-        d.host.events.lock().unwrap().iter().any(|e| match e {
+        d.saw_event(|e| match e {
             Event::Status(Status::Offline { error, .. }) => error.contains("account was closed"),
             Event::Changes(c) => c.errors.iter().any(|m| m.contains("account was closed")),
             _ => false,
@@ -2119,32 +1674,18 @@ async fn changing_the_keys_moves_the_vault_to_a_new_account_and_closes_the_old_o
             .unwrap()
             .is_none()
     );
-    let new_lookup = Workspace::link_lookup(&new_phrase).unwrap();
-    let deadline = tokio::time::Instant::now() + WAIT;
-    while fetch_header(&url(addr), new_lookup)
-        .await
-        .unwrap()
-        .is_none()
-    {
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "no header for the new phrase"
-        );
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
+    header_blob(addr, &new_phrase, WAIT, "no header for the new phrase").await;
     let mut c = Dev::link(addr, &new_phrase).await;
     c.start(addr).await;
-    c.until("the note under the new account", |d| {
-        d.body(&note).as_deref() == Some("# Depois\nda troca")
-    })
+    c.reads(
+        "the note under the new account",
+        &note,
+        "# Depois\nda troca",
+    )
     .await;
     // Both keep in step on the new account.
-    c.with(|w| w.set_note_text(&note, "# Depois\nda troca\nde C").unwrap());
-    c.poke();
-    a.until("C's edit", |d| {
-        d.body(&note).as_deref() == Some("# Depois\nda troca\nde C")
-    })
-    .await;
+    c.write(&note, "# Depois\nda troca\nde C");
+    a.reads("C's edit", &note, "# Depois\nda troca\nde C").await;
 
     a.stop().await;
     b.stop().await;
@@ -2157,62 +1698,30 @@ async fn changing_the_keys_moves_the_vault_to_a_new_account_and_closes_the_old_o
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_device_revoked_while_offline_still_closes_the_old_account() {
     let (addr, repo) = serve_keeping().await;
-    let (mut a, old_phrase) = Dev::create();
-    let note = a.with(|w| {
-        let n = w.create_note(None, NoteKind::Doc).unwrap();
-        w.set_note_text(&n.id, "# Antes\nda troca").unwrap();
-        n.id
-    });
-    a.start(addr).await;
-    let mut b = Dev::link(addr, &old_phrase).await;
-    b.start(addr).await;
-    b.until("the note on the other device", |d| {
-        d.body(&note).as_deref() == Some("# Antes\nda troca")
-    })
-    .await;
-    a.stop().await;
+    let (mut a, mut b, _, note) = two_devices_then_one_offline(addr).await;
 
-    let devices = |d: &Dev| {
-        d.host
-            .events
-            .lock()
-            .unwrap()
-            .iter()
-            .rev()
-            .find_map(|e| match e {
-                Event::Changes(c) => c.devices.clone(),
-                _ => None,
-            })
-    };
-    b.client.as_ref().unwrap().list_devices().await.unwrap();
+    b.client().list_devices().await.unwrap();
     b.until("the device list", |d| {
-        devices(d).is_some_and(|v| v.len() == 2)
+        d.devices().is_some_and(|v| v.len() == 2)
     })
     .await;
-    let a_device = devices(&b)
+    let a_device = b
+        .devices()
         .unwrap()
         .into_iter()
         .find(|d| !d.this_device)
         .unwrap()
         .id;
-    b.client
-        .as_ref()
-        .unwrap()
-        .revoke_device(&a_device)
-        .await
-        .unwrap();
-    b.client.as_ref().unwrap().list_devices().await.unwrap();
+    b.client().revoke_device(&a_device).await.unwrap();
+    b.client().list_devices().await.unwrap();
     b.until("A's device revoked", |d| {
-        devices(d).is_some_and(|v| v.iter().any(|x| x.id == a_device && x.revoked))
+        d.devices()
+            .is_some_and(|v| v.iter().any(|x| x.id == a_device && x.revoked))
     })
     .await;
 
     let old_account = a.with(|w| w.account());
-    let new_phrase = a.with(|w| {
-        let p = w.begin_master_rotation(PW).unwrap();
-        w.confirm_master_rotation(p.expose()).unwrap();
-        p.expose().to_owned()
-    });
+    let new_phrase = change_keys(&mut a);
     a.start(addr).await;
     let deadline = tokio::time::Instant::now() + WAIT;
     while !repo.is_closed(old_account).await.unwrap() {
@@ -2236,10 +1745,8 @@ async fn a_device_revoked_while_offline_still_closes_the_old_account() {
     }
     let mut c = Dev::link(addr, &new_phrase).await;
     c.start(addr).await;
-    c.until("the note under the new account", |d| {
-        d.body(&note).as_deref() == Some("# Antes\nda troca")
-    })
-    .await;
+    c.reads("the note under the new account", &note, "# Antes\nda troca")
+        .await;
 
     a.stop().await;
     b.stop().await;
@@ -2253,50 +1760,29 @@ async fn a_device_revoked_while_offline_still_closes_the_old_account() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_shared_note_follows_its_owner_to_new_keys() {
     let (addr, repo) = serve_keeping().await;
-    let (mut ana, _) = Dev::create();
-    let (mut bia, _) = Dev::create();
-    ana.start(addr).await;
-    bia.start(addr).await;
-    let note = ana.with(|w| {
-        let n = w.create_note(None, NoteKind::Doc).unwrap();
-        w.set_note_text(&n.id, "# Plano\nantes da troca").unwrap();
-        n.id
-    });
-    ana.poke();
-    ana.until("ana's note on the server", |d| {
-        d.with(|w| w.store().unsynced(10).unwrap().is_empty())
-    })
-    .await;
-    let bia_code = bia.with(|w| w.my_share_code());
+    let [mut ana, mut bia] = online(addr).await;
+    let note = ana
+        .posted_note("ana's note on the server", "# Plano\nantes da troca")
+        .await;
+    let bia_code = bia.code();
     share_when_ready(&ana, &note, &bia_code, Role::Editor).await;
     accept_invites(&bia, "ana's invite", 1).await;
-    bia.until("the shared note's text", |d| {
-        d.body(&note).as_deref() == Some("# Plano\nantes da troca")
-    })
-    .await;
-    bia.with(|w| w.name_contact(&ana_code_of(&ana), "Ana").unwrap());
-    ana.until("the share delivered", |d| {
-        d.with(|w| w.store().meta("pending_shares").unwrap().is_none())
-    })
-    .await;
+    bia.reads("the shared note's text", &note, "# Plano\nantes da troca")
+        .await;
+    bia.with(|w| w.name_contact(&ana.code(), "Ana").unwrap());
+    ana.delivered("the share delivered").await;
     ana.stop().await;
 
-    let old_code = ana_code_of(&ana);
+    let old_code = ana.code();
     let old_account = ana.with(|w| w.account());
-    ana.with(|w| {
-        let p = w.begin_master_rotation(PW).unwrap();
-        w.confirm_master_rotation(p.expose()).unwrap();
-        w.set_note_text(&note, "# Plano\ndepois da troca").unwrap();
-    });
-    let new_code = ana_code_of(&ana);
+    change_keys(&mut ana);
+    ana.with(|w| w.set_note_text(&note, "# Plano\ndepois da troca").unwrap());
+    let new_code = ana.code();
     assert_ne!(new_code, old_code);
     ana.start(addr).await;
     assert!(repo.is_closed(old_account).await.unwrap());
 
-    bia.until("ana's invite from her new keys", |d| {
-        d.with(|w| w.incoming_shares().unwrap().len()) == 1
-    })
-    .await;
+    bia.invited("ana's invite from her new keys").await;
     let invite = bia.with(|w| w.incoming_shares().unwrap()).remove(0);
     assert_eq!(invite.moved_from_code.as_deref(), Some(old_code.as_str()));
     assert_eq!(invite.moved_from_name, "Ana");
@@ -2304,28 +1790,26 @@ async fn a_shared_note_follows_its_owner_to_new_keys() {
     assert_eq!(invite.from_fingerprint, ana.with(|w| w.my_fingerprint()));
     assert_eq!(bia.with(|w| w.accept_share(invite.id).unwrap()), note);
     bia.poke();
-    bia.until("what ana wrote after the change", |d| {
-        d.body(&note).as_deref() == Some("# Plano\ndepois da troca")
-    })
+    bia.reads(
+        "what ana wrote after the change",
+        &note,
+        "# Plano\ndepois da troca",
+    )
     .await;
 
-    bia.with(|w| {
-        w.set_note_text(&note, "# Plano\ndepois da troca\ne da Bia")
-            .unwrap()
-    });
-    bia.poke();
-    ana.until("bia's edit on the new account", |d| {
-        d.body(&note).as_deref() == Some("# Plano\ndepois da troca\ne da Bia")
-    })
+    bia.write(&note, "# Plano\ndepois da troca\ne da Bia");
+    ana.reads(
+        "bia's edit on the new account",
+        &note,
+        "# Plano\ndepois da troca\ne da Bia",
+    )
     .await;
-    ana.with(|w| {
-        w.set_note_text(&note, "# Plano\ndepois da troca\ne da Bia\ne da Ana")
-            .unwrap()
-    });
-    ana.poke();
-    bia.until("ana's next edit", |d| {
-        d.body(&note).as_deref() == Some("# Plano\ndepois da troca\ne da Bia\ne da Ana")
-    })
+    ana.write(&note, "# Plano\ndepois da troca\ne da Bia\ne da Ana");
+    bia.reads(
+        "ana's next edit",
+        &note,
+        "# Plano\ndepois da troca\ne da Bia\ne da Ana",
+    )
     .await;
 
     ana.stop().await;
@@ -2339,41 +1823,23 @@ async fn a_shared_note_follows_its_owner_to_new_keys() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_member_who_changes_keys_is_shared_again_by_the_owner() {
     let (addr, repo) = serve_keeping().await;
-    let (mut ana, _) = Dev::create();
-    let (mut bia, _) = Dev::create();
-    ana.start(addr).await;
-    bia.start(addr).await;
-    let note = ana.with(|w| {
-        let n = w.create_note(None, NoteKind::Doc).unwrap();
-        w.set_note_text(&n.id, "# Plano\nantes da troca").unwrap();
-        n.id
-    });
-    ana.poke();
-    ana.until("ana's note on the server", |d| {
-        d.with(|w| w.store().unsynced(10).unwrap().is_empty())
-    })
-    .await;
-    let old_bia = bia.with(|w| w.my_share_code());
+    let [mut ana, mut bia] = online(addr).await;
+    let note = ana
+        .posted_note("ana's note on the server", "# Plano\nantes da troca")
+        .await;
+    let old_bia = bia.code();
     share_when_ready(&ana, &note, &old_bia, Role::Editor).await;
     accept_invites(&bia, "ana's invite", 1).await;
-    bia.until("the shared note's text", |d| {
-        d.body(&note).as_deref() == Some("# Plano\nantes da troca")
-    })
-    .await;
+    bia.reads("the shared note's text", &note, "# Plano\nantes da troca")
+        .await;
     ana.with(|w| w.name_contact(&old_bia, "Bia").unwrap());
-    bia.with(|w| w.name_contact(&ana_code_of(&ana), "Ana").unwrap());
-    ana.until("the share delivered", |d| {
-        d.with(|w| w.store().meta("pending_shares").unwrap().is_none())
-    })
-    .await;
+    bia.with(|w| w.name_contact(&ana.code(), "Ana").unwrap());
+    ana.delivered("the share delivered").await;
     bia.stop().await;
 
     let old_account = bia.with(|w| w.account());
-    bia.with(|w| {
-        let p = w.begin_master_rotation(PW).unwrap();
-        w.confirm_master_rotation(p.expose()).unwrap();
-    });
-    let new_bia = bia.with(|w| w.my_share_code());
+    change_keys(&mut bia);
+    let new_bia = bia.code();
     assert_ne!(new_bia, old_bia);
     bia.start(addr).await;
     assert!(repo.is_closed(old_account).await.unwrap());
@@ -2392,12 +1858,7 @@ async fn a_member_who_changes_keys_is_shared_again_by_the_owner() {
     assert_eq!(notice.moved_from_name, "Bia");
     assert_eq!(notice.from_code, new_bia);
     assert!(!notice.disputed);
-    ana.client
-        .as_ref()
-        .unwrap()
-        .accept_handover(notice.id)
-        .await
-        .unwrap();
+    ana.client().accept_handover(notice.id).await.unwrap();
     ana.poke();
     ana.until("bia shared again on her new keys", |d| {
         d.with(|w| {
@@ -2414,28 +1875,23 @@ async fn a_member_who_changes_keys_is_shared_again_by_the_owner() {
     assert_eq!(members[0].name, "Bia");
 
     accept_invites(&bia, "ana's invite to the new keys", 1).await;
-    ana.with(|w| w.set_note_text(&note, "# Plano\ndepois da troca").unwrap());
-    ana.poke();
-    bia.until("what ana wrote after the change", |d| {
-        d.body(&note).as_deref() == Some("# Plano\ndepois da troca")
-    })
+    ana.write(&note, "# Plano\ndepois da troca");
+    bia.reads(
+        "what ana wrote after the change",
+        &note,
+        "# Plano\ndepois da troca",
+    )
     .await;
-    bia.with(|w| {
-        w.set_note_text(&note, "# Plano\ndepois da troca\ne da Bia")
-            .unwrap()
-    });
-    bia.poke();
-    ana.until("bia's edit from her new keys", |d| {
-        d.body(&note).as_deref() == Some("# Plano\ndepois da troca\ne da Bia")
-    })
+    bia.write(&note, "# Plano\ndepois da troca\ne da Bia");
+    ana.reads(
+        "bia's edit from her new keys",
+        &note,
+        "# Plano\ndepois da troca\ne da Bia",
+    )
     .await;
 
     ana.stop().await;
     bia.stop().await;
-}
-
-fn ana_code_of(d: &Dev) -> String {
-    d.with(|w| w.my_share_code())
 }
 
 /// A device that was offline when another changed the vault's keys finds
@@ -2476,38 +1932,18 @@ async fn an_old_device_joins_the_new_keys_and_brings_what_only_it_had() {
         }
         n.id
     });
-    let new_phrase = a.with(|w| {
+    a.with(|w| {
         w.trash_note(&gone).unwrap();
         w.purge_note(&gone).unwrap();
-        let p = w.begin_master_rotation(PW).unwrap();
-        w.confirm_master_rotation(p.expose()).unwrap();
-        p.expose().to_owned()
     });
+    let new_phrase = change_keys(&mut a);
     a.start(addr).await;
 
     // B comes back to a closed account and says so.
-    b.with(|w| w.enable_sync(&url(addr))).unwrap();
-    b.client = Some(SyncClient::start(b.host.clone(), url(addr)));
-    b.until("B learns its account was closed", |d| {
-        d.with(|w| w.account_closed_here().unwrap())
-    })
-    .await;
-    b.stop().await;
+    b.learns_account_closed(addr).await;
 
     // The wrong phrase and a wrong password change nothing.
-    let lookup = Workspace::link_lookup(&new_phrase).unwrap();
-    let deadline = tokio::time::Instant::now() + WAIT;
-    let blob = loop {
-        if let Some(blob) = fetch_header(&url(addr), lookup).await.unwrap() {
-            break blob;
-        }
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "no header for the new phrase"
-        );
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    };
-    let header = Workspace::open_linked_header(&new_phrase, &blob).unwrap();
+    let header = header_for(addr, &new_phrase).await;
     let old_account = b.with(|w| w.account());
     assert!(
         b.with(|w| w.relink(header.clone(), &new_phrase, "senha errada", FAST))
@@ -2527,35 +1963,15 @@ async fn an_old_device_joins_the_new_keys_and_brings_what_only_it_had() {
     a.until("B's edit, note and PDF reach A", |d| {
         d.body(&kept).as_deref() == Some("# Fica\nescrito em B")
             && d.body(&fresh).as_deref() == Some("# Nova em B")
-            && d.with(|w| {
-                w.attachments(&kept).unwrap().iter().any(|f| {
-                    w.attachment_file(&f.id)
-                        .map(|(_, bytes)| bytes == pdf)
-                        .unwrap_or(false)
-                })
-            })
+            && d.with(|w| holds_pdf(w, &kept, &pdf))
     })
     .await;
-    b.until("nothing left to bring", |d| {
-        let left = d.with(|w| w.carry_left().unwrap());
-        left.notes == 0 && left.files == 0
-    })
-    .await;
+    b.nothing_left_to_bring().await;
     // The open screen hears of what was put back: the new note and the
     // note whose file came back are reported as changed on B itself.
     b.until("B's screen told of what came back", |d| {
-        d.host
-            .events
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|e| matches!(e, Event::Changes(c) if c.notes.contains(&fresh)))
-            && d.host
-                .events
-                .lock()
-                .unwrap()
-                .iter()
-                .any(|e| matches!(e, Event::Changes(c) if c.attachments.contains(&kept)))
+        d.saw_event(|e| matches!(e, Event::Changes(c) if c.notes.contains(&fresh)))
+            && d.saw_event(|e| matches!(e, Event::Changes(c) if c.attachments.contains(&kept)))
     })
     .await;
     assert!(
@@ -2569,12 +1985,9 @@ async fn an_old_device_joins_the_new_keys_and_brings_what_only_it_had() {
     );
 
     // Both keep in step on the new account.
-    a.with(|w| w.set_note_text(&fresh, "# Nova em B\ne lida em A").unwrap());
-    a.poke();
-    b.until("A's edit", |d| {
-        d.body(&fresh).as_deref() == Some("# Nova em B\ne lida em A")
-    })
-    .await;
+    a.write(&fresh, "# Nova em B\ne lida em A");
+    b.reads("A's edit", &fresh, "# Nova em B\ne lida em A")
+        .await;
 
     a.stop().await;
     b.stop().await;
@@ -2595,16 +2008,8 @@ async fn what_comes_back_reaches_the_screen_when_the_send_fails() {
     a.stop().await;
 
     // Offline, B writes a note A never saw; A changes its keys.
-    let fresh = b.with(|w| {
-        let n = w.create_note(None, NoteKind::Doc).unwrap();
-        w.set_note_text(&n.id, "# Só em B").unwrap();
-        n.id
-    });
-    let new_phrase = a.with(|w| {
-        let p = w.begin_master_rotation(PW).unwrap();
-        w.confirm_master_rotation(p.expose()).unwrap();
-        p.expose().to_owned()
-    });
+    let fresh = b.new_note("# Só em B");
+    let new_phrase = change_keys(&mut a);
     a.start(addr).await;
 
     let header = header_for(addr, &new_phrase).await;
@@ -2618,12 +2023,7 @@ async fn what_comes_back_reaches_the_screen_when_the_send_fails() {
     b.start(addr).await;
     b.until("the note put back and the screen told", |d| {
         d.with(|w| w.carry_left().unwrap()).notes == 0
-            && d.host
-                .events
-                .lock()
-                .unwrap()
-                .iter()
-                .any(|e| matches!(e, Event::Changes(c) if c.notes.contains(&fresh)))
+            && d.saw_event(|e| matches!(e, Event::Changes(c) if c.notes.contains(&fresh)))
     })
     .await;
 
@@ -2631,26 +2031,24 @@ async fn what_comes_back_reaches_the_screen_when_the_send_fails() {
     b.host
         .fail_after_changes
         .store(false, std::sync::atomic::Ordering::SeqCst);
-    a.until("B's note reaches A", |d| {
-        d.body(&fresh).as_deref() == Some("# Só em B")
-    })
-    .await;
+    a.reads("B's note reaches A", &fresh, "# Só em B").await;
     a.stop().await;
     b.stop().await;
 }
 
 /// The header another device left for linking with `phrase`, once it is up.
 async fn header_for(addr: SocketAddr, phrase: &str) -> qn_crypto::VaultHeader {
-    let lookup = Workspace::link_lookup(phrase).unwrap();
-    let deadline = tokio::time::Instant::now() + WAIT;
-    let blob = loop {
-        if let Some(blob) = fetch_header(&url(addr), lookup).await.unwrap() {
-            break blob;
-        }
-        assert!(tokio::time::Instant::now() < deadline, "no header");
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    };
+    let blob = header_blob(addr, phrase, WAIT, "no header").await;
     Workspace::open_linked_header(phrase, &blob).unwrap()
+}
+
+/// Whether the note `note` has a PDF attached whose bytes are `pdf`.
+fn holds_pdf(w: &mut Workspace, note: &str, pdf: &[u8]) -> bool {
+    w.attachments(note).unwrap().iter().any(|f| {
+        w.attachment_file(&f.id)
+            .map(|(_, bytes)| bytes == pdf)
+            .unwrap_or(false)
+    })
 }
 
 /// Changes the vault's keys on `d` and returns the new phrase.
@@ -2677,10 +2075,7 @@ async fn what_was_not_unpacked_yet_survives_a_second_change_of_keys() {
     a.start(addr).await;
     let mut b = Dev::link(addr, &old_phrase).await;
     b.start(addr).await;
-    b.until("the note on B", |d| {
-        d.body(&kept).as_deref() == Some("# Fica")
-    })
-    .await;
+    b.reads("the note on B", &kept, "# Fica").await;
     b.stop().await;
     a.stop().await;
 
@@ -2724,20 +2119,10 @@ async fn what_was_not_unpacked_yet_survives_a_second_change_of_keys() {
         d.body(&kept).as_deref() == Some("# Fica\nescrito em B")
             && d.body(&fresh).as_deref() == Some("# Só em B")
             && d.with(|w| w.trashed().unwrap().iter().any(|n| n.id == binned))
-            && d.with(|w| {
-                w.attachments(&kept).unwrap().iter().any(|f| {
-                    w.attachment_file(&f.id)
-                        .map(|(_, bytes)| bytes == pdf)
-                        .unwrap_or(false)
-                })
-            })
+            && d.with(|w| holds_pdf(w, &kept, &pdf))
     })
     .await;
-    b.until("nothing left to bring", |d| {
-        let left = d.with(|w| w.carry_left().unwrap());
-        left.notes == 0 && left.files == 0
-    })
-    .await;
+    b.nothing_left_to_bring().await;
     assert!(
         b.with(|w| w.trashed().unwrap().iter().any(|n| n.id == binned)),
         "still in B's trash"
@@ -2784,41 +2169,26 @@ async fn joining_the_new_keys_does_not_double_a_pdf_kept_on_both_sides() {
         attach(w);
         w.set_note_text(&binned, "# Lixeira\nmexida em B").unwrap();
     });
-    let new_phrase = a.with(|w| {
+    a.with(|w| {
         attach(w);
         w.trash_note(&binned).unwrap();
-        let p = w.begin_master_rotation(PW).unwrap();
-        w.confirm_master_rotation(p.expose()).unwrap();
-        p.expose().to_owned()
     });
+    let new_phrase = change_keys(&mut a);
     a.start(addr).await;
 
-    b.with(|w| w.enable_sync(&url(addr))).unwrap();
-    b.client = Some(SyncClient::start(b.host.clone(), url(addr)));
-    b.until("B learns its account was closed", |d| {
-        d.with(|w| w.account_closed_here().unwrap())
-    })
-    .await;
-    b.stop().await;
-    let lookup = Workspace::link_lookup(&new_phrase).unwrap();
-    let deadline = tokio::time::Instant::now() + WAIT;
-    let blob = loop {
-        if let Some(blob) = fetch_header(&url(addr), lookup).await.unwrap() {
-            break blob;
-        }
-        assert!(tokio::time::Instant::now() < deadline, "no header");
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    };
-    let header = Workspace::open_linked_header(&new_phrase, &blob).unwrap();
+    b.learns_account_closed(addr).await;
+    let header = header_for(addr, &new_phrase).await;
     b.with(|w| w.relink(header, &new_phrase, "cavalo correto bateria grampo", FAST))
         .unwrap();
     // Measured from before the connection opens: the first tick of the
     // 5 s timer then falls past the bound, so only the prompt poll passes.
     let started = std::time::Instant::now();
     b.start(addr).await;
-    a.until("B's edit in the trashed note", |d| {
-        d.body(&binned).as_deref() == Some("# Lixeira\nmexida em B")
-    })
+    a.reads(
+        "B's edit in the trashed note",
+        &binned,
+        "# Lixeira\nmexida em B",
+    )
     .await;
     // Each document B reads to its end lets the next step go at once (the
     // notes it lists, then the carried note), instead of one step per
@@ -2829,11 +2199,7 @@ async fn joining_the_new_keys_does_not_double_a_pdf_kept_on_both_sides() {
         "the carried edit waited for the timer: {:?}",
         started.elapsed()
     );
-    b.until("nothing left to bring", |d| {
-        let left = d.with(|w| w.carry_left().unwrap());
-        left.notes == 0 && left.files == 0
-    })
-    .await;
+    b.nothing_left_to_bring().await;
     // In the trash on both: not active, and not gone either.
     let trashed = |d: &Dev| d.with(|w| w.trashed().unwrap().iter().any(|n| n.id == binned));
     assert!(trashed(&a) && trashed(&b), "the note stays in the trash");

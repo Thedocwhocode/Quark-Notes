@@ -9,6 +9,32 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.9.39] - 2026-12-04
+
+### Em linguagem simples
+
+#### Mudado
+
+- **O resto do código repetido em Rust saiu.** Nada muda no app para quem usa: as telas, a sincronização, os arquivos gravados e o que vai pela rede são os mesmos. Trechos copiados no servidor de sincronização (a checagem de conta encerrada, a conferência das assinaturas de remover um aparelho e de encerrar a conta, as recusas de uma edição selada com a chave errada, a lista de quem ouve cada conta), no cliente de sincronização, nas referências bibliográficas (a data e as partes de teste dos PDFs), no banco local, nos quadros e nas preparações repetidas dos testes agora vivem num lugar só, com nome e explicação. Os testes de sincronização e do núcleo ganharam um módulo comum com o aparelho de teste, o cofre de teste e o PDF de teste. Quando um desses trechos precisar mudar, muda uma vez. A duplicação contada em Rust caiu de 2.827 para 1.671 linhas, e a linha de base travou o novo número.
+
+#### Limites conhecidos
+
+- Algumas repetições ficam de propósito: os modelos locais de "Pergunte às notas", da busca por sentido e da voz (estão em pacotes diferentes, e juntá-los pediria um pacote novo), os construtores de PDF de teste copiados entre pacotes, o começo das escritas no Postgres (trava os contadores, abre a transação e confere a vez; juntar pediria passar a transação por fechamentos), o laço que repassa o tráfego nos testes de sincronização (um segura o tráfego, o outro grava), as mensagens de erro das janelas de quadro e de Mermaid (parecem iguais, mas são listas diferentes) e passos curtos repetidos dentro de um mesmo teste, que fica mais claro lido inteiro.
+
+### Mudado
+
+- `crates/qn-sync-server/src`: `hub.rs` ganha `on_channel`, que acha ou cria o canal de uma conta e age nele (`subscribe_inbox`, `subscribe_account`, `inbox`, `account`); `repo.rs` passa a ter o único `now()`, que `pg.rs` importa; `pg.rs` ganha `account_closed`, a checagem de conta encerrada dentro da transação, em `create_doc`, `push_envelope` e na concessão de acesso, na mesma ordem; `conn.rs` ganha `account_signed` (assinatura conferida com a chave da identidade guardada, em `RevokeDevice` e `CloseAccount`, com os mesmos erros e o mesmo `Fatal` sem identidade), `send_stale` e `refuse_unannounced` (soltam a vez da nota e respondem, nos dois caminhos de envio de edição).
+- `crates/qn-sync-client/src/lib.rs`: `poll_and_send` junta os dois ramos do laço (o "logo" e o relógio de varredura) que liam o cofre e mandavam o que havia.
+- `crates/qn-sync-client/tests/common/mod.rs` (novo): `TestHost`, `Dev` (criar, ligar com a frase, ligar e parar o cliente, esperar com `until`, `write`, `reads`, `sent`, `invited`, `code`), `header_blob` e `pdf_with_content`, usados por `e2e.rs` e `nada_em_claro.rs`. Em `e2e.rs`: `online`, `two_devices_then_one_offline`, `share_editor_and_reader`, `when_ready`, `holds_pdf` e métodos de `Dev` (`delivered`, `devices`, `learns_account_closed`, `nothing_left_to_bring`, `new_note`, `posted_note`, `folder_names`); `change_keys` passa a servir a todas as trocas de chave.
+- `crates/qn-core/tests/common/mod.rs` (novo): `FAST`, `PW`, `fresh`, `note` e `pdf`, usados por `ask.rs`, `cover.rs`, `disco_cofre.rs`, `pdf_search.rs`, `semantic.rs`, `summary.rs` e `workspace.rs`. O `pdf` foi reescrito e conferido byte a byte com o antigo.
+- `crates/qn-core/src/sync.rs` (testes): `invite`, `one_edit_acked` (46 usos) e `share_as_editor`.
+- `crates/qn-cite`: `Reference::issued_literal` (em `bibtex.rs` e `ris.rs`); `csl::date_value` (antes `issued_value`) também escreve o `accessed` do BibTeX; nos testes de `pdf.rs`, `icc`, `unit_form`, `saved_with_catalog` e `saved_in_object_streams`; em `registry.rs`, `titles_read_as`.
+- `crates/qn-sync-server/tests/server.rs`: `Client::grant` (22 usos), `Client::revoke` (7) e `Client::subscribe_with`, que serve a `subscribe` e `subscribe_full`.
+- `crates/qn-store/src/lib.rs`: `update_row`, `piece_row` e `Store::ids`.
+- `crates/qn-canvas`: nos testes, `crosses` (`mermaid.rs`) usa `segment_hits` e `arrow_to_box_at` (`actions.rs`) desenha a seta de teste.
+- `apps/desktop/src-tauri/tests/common/mod.rs`: `pdf_of` e `pages_pdf`, conferidos byte a byte com os antigos, usados por `reference.rs`, `summary.rs` e `semantic.rs`.
+- `scripts/qualidade-base.json`: duplicação em Rust de 2.827 para 1.671 linhas; funções sem comentário de 587 para 584.
+
 ## [v0.9.38] - 2026-12-04
 
 ### Em linguagem simples

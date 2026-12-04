@@ -1,31 +1,11 @@
 //! The passages "Pergunte às notas" answers from, with the hashing
 //! stand-in for the embedding model.
 
+mod common;
+
+use common::{fresh, note};
 use qn_core::*;
 use qn_semantic::{Embedder, HashEmbedder};
-
-const FAST: KdfParams = KdfParams::insecure_fast();
-const PW: &str = "pão de queijo às três da tarde";
-
-fn fresh() -> (tempfile::TempDir, Workspace) {
-    let dir = tempfile::tempdir().unwrap();
-    let (ws, _) = Workspace::create(dir.path(), PW, FAST).unwrap();
-    (dir, ws)
-}
-
-fn write(ws: &mut Workspace, text: &str) -> String {
-    let n = ws.create_note(None, NoteKind::Doc).unwrap();
-    ws.edit_note(
-        &n.id,
-        &[TextEdit {
-            from: 0,
-            to: 0,
-            insert: text.into(),
-        }],
-    )
-    .unwrap();
-    n.id
-}
 
 fn index_all(ws: &mut Workspace, e: &dyn Embedder) {
     loop {
@@ -54,8 +34,8 @@ fn ask(ws: &mut Workspace, e: &dyn Embedder, q: &str) -> Vec<Passage> {
 fn words_and_meaning_both_bring_passages_without_the_title_line() {
     let (_d, mut ws) = fresh();
     let e = HashEmbedder::default();
-    let cardio = write(&mut ws, "Consulta\nVoltar ao cardiologista em março");
-    let cake = write(&mut ws, "Bolo\nReceita de bolo de cenoura com cobertura");
+    let cardio = note(&mut ws, "Consulta\nVoltar ao cardiologista em março");
+    let cake = note(&mut ws, "Bolo\nReceita de bolo de cenoura com cobertura");
     index_all(&mut ws, &e);
 
     let p = ask(&mut ws, &e, "quando volto ao cardiologista?");
@@ -82,7 +62,7 @@ fn the_passage_with_the_question_words_is_the_one_taken_from_a_long_note() {
         filler[..150].join(" "),
         filler[150..].join(" ")
     );
-    let id = write(&mut ws, &text);
+    let id = note(&mut ws, &text);
     let p = ws.ask_passages("senha do wifi da praia", None).unwrap();
     assert_eq!(p.len(), 1);
     assert_eq!(p[0].note_id, id);
@@ -95,9 +75,9 @@ fn trash_is_never_read_and_one_note_cannot_fill_every_slot() {
     let (_d, mut ws) = fresh();
     let e = HashEmbedder::default();
     let long: Vec<String> = (0..1000).map(|i| format!("cardiologia{}", i % 7)).collect();
-    let big = write(&mut ws, &format!("Cardiologia\n{}", long.join(" ")));
-    let small = write(&mut ws, "Plantão\nCardiologia de plantão na sexta");
-    let gone = write(&mut ws, "Lixo\nCardiologia apagada");
+    let big = note(&mut ws, &format!("Cardiologia\n{}", long.join(" ")));
+    let small = note(&mut ws, "Plantão\nCardiologia de plantão na sexta");
+    let gone = note(&mut ws, "Lixo\nCardiologia apagada");
     ws.trash_note(&gone).unwrap();
     index_all(&mut ws, &e);
 
@@ -113,7 +93,7 @@ fn trash_is_never_read_and_one_note_cannot_fill_every_slot() {
 #[test]
 fn nothing_relevant_gives_no_passages() {
     let (_d, mut ws) = fresh();
-    write(&mut ws, "Bolo\nReceita de bolo");
+    note(&mut ws, "Bolo\nReceita de bolo");
     assert!(
         ws.ask_passages("embarque aeroporto", None)
             .unwrap()
@@ -125,7 +105,7 @@ fn nothing_relevant_gives_no_passages() {
 fn an_edited_note_is_not_quoted_from_its_old_passages() {
     let (_d, mut ws) = fresh();
     let e = HashEmbedder::default();
-    let id = write(&mut ws, "Senha\nA senha do cofre antigo é girassol");
+    let id = note(&mut ws, "Senha\nA senha do cofre antigo é girassol");
     index_all(&mut ws, &e);
     let n = ws.read_note(&id).unwrap().body.chars().count();
     ws.edit_note(
