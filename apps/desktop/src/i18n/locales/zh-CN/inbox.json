@@ -12,5 +12,11 @@
   "known": "已知联系人",
   "new_person": "新联系人：请核对指纹",
   "decline": "拒绝",
-  "accept": "接受"
+  "accept": "接受",
+  "moved_title": "更换了密钥",
+  "moved": "{{name}} 说自己更换了密钥",
+  "moved_fingerprint": "新指纹：{{fingerprint}}。接受前请与对方核对。",
+  "moved_notes_other": "在你的 {{count}} 篇笔记中：{{notes}}",
+  "moved_disputed": "另一条消息说此人换到了另一个身份。接受前请先拒绝不属于对方的那一条。",
+  "moved_offline": "连接到同步服务器后才能接受。"
 }

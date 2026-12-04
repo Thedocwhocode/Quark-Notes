@@ -15,9 +15,9 @@ use ed25519_dalek::{Signature, VerifyingKey};
 use futures_util::{SinkExt, StreamExt};
 use qn_sync_proto::{
     AccountId, Auth, ClientMsg, DocId, ErrorCode, Fixed, Item, ItemKind, MAX_BASE, MAX_FRAME,
-    MAX_SMALL_BLOB, MAX_UPDATE, PROTOCOL_VERSION, Role, ServerMsg, Sub, account_close_bytes,
-    account_id, auth_transcript, decode, device_cert_bytes, device_revoke_bytes, doc_id, encode,
-    key_epoch_version, sealed_key_version,
+    MAX_SMALL_BLOB, MAX_UPDATE, OTHER_ACCOUNT_CLOSED, OWN_ACCOUNT_CLOSED, PROTOCOL_VERSION, Role,
+    ServerMsg, Sub, account_close_bytes, account_id, auth_transcript, decode, device_cert_bytes,
+    device_revoke_bytes, doc_id, encode, key_epoch_version, sealed_key_version,
 };
 use serde_bytes::ByteBuf;
 use tokio::sync::{broadcast, mpsc};
@@ -282,7 +282,7 @@ impl<R: Repo> Conn<R> {
                 return Err(Fatal);
             }
             Err(RepoError::Closed) => {
-                self.error(ErrorCode::AccountClosed, "this account was closed", None)
+                self.error(ErrorCode::AccountClosed, OWN_ACCOUNT_CLOSED, None)
                     .await;
                 return Err(Fatal);
             }
@@ -329,7 +329,7 @@ impl<R: Repo> Conn<R> {
                             let closed =
                                 matches!(shared.repo.is_closed(account).await, Ok(true));
                             let (code, message) = if closed {
-                                (ErrorCode::AccountClosed, "this account was closed")
+                                (ErrorCode::AccountClosed, OWN_ACCOUNT_CLOSED)
                             } else {
                                 (ErrorCode::AuthFailed, "this device was revoked")
                             };
@@ -645,7 +645,7 @@ impl<R: Repo> Conn<R> {
                                     drop(_turn);
                                     self.error(
                                         ErrorCode::AccountClosed,
-                                        "that account was closed",
+                                        OTHER_ACCOUNT_CLOSED,
                                         Some(doc),
                                     )
                                     .await;
@@ -785,7 +785,7 @@ impl<R: Repo> Conn<R> {
                     Ok(id) => id,
                     Err(RepoError::Closed) => {
                         drop(_turn);
-                        self.error(ErrorCode::AccountClosed, "that account was closed", None)
+                        self.error(ErrorCode::AccountClosed, OTHER_ACCOUNT_CLOSED, None)
                             .await;
                         return Ok(());
                     }
@@ -885,7 +885,7 @@ impl<R: Repo> Conn<R> {
                 }
                 let Some(closed) = self.shared.repo.close_account(account).await? else {
                     drop(turns);
-                    self.error(ErrorCode::AccountClosed, "this account was closed", None)
+                    self.error(ErrorCode::AccountClosed, OWN_ACCOUNT_CLOSED, None)
                         .await;
                     return Err(Fatal);
                 };
@@ -1067,12 +1067,8 @@ impl<R: Repo> Conn<R> {
                     return Ok(());
                 }
                 Err(RepoError::Closed) => {
-                    self.error(
-                        ErrorCode::AccountClosed,
-                        "this account was closed",
-                        Some(doc),
-                    )
-                    .await;
+                    self.error(ErrorCode::AccountClosed, OWN_ACCOUNT_CLOSED, Some(doc))
+                        .await;
                     return Err(Fatal);
                 }
                 Err(e) => return Err(e.into()),

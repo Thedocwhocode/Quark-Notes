@@ -19,5 +19,8 @@
   "copied": "Copiado",
   "copy": "Copiar",
   "copy_code": "Copiar código",
-  "fingerprint": "Huella digital: {{fingerprint}}"
+  "fingerprint": "Huella digital: {{fingerprint}}",
+  "account_closed": "Cuenta cerrada",
+  "account_closed_detail": "La clave maestra se cambió en otro dispositivo y esta cuenta se cerró. Entra con las 24 palabras nuevas para seguir sincronizando.",
+  "relink": "Entrar con las palabras nuevas"
 }

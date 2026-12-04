@@ -9,7 +9,7 @@
 //! share envelopes to the recipient's public key. The server only orders
 //! and relays.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -19,18 +19,27 @@ use qn_crypto::{
     seal_share, split_piece, split_update,
 };
 use qn_sync_proto::{
-    AccountId, Auth, ClientMsg, DeviceInfo, DocId, ErrorCode, Fixed, Item, ItemKind, MANIFEST_SALT,
-    MAX_SMALL_BLOB, PROTOCOL_VERSION, Role, ServerMsg, Sub, account_id, asset_salt, doc_id,
-    doc_salt,
+    AccountId, Auth, ClientMsg, DeviceInfo, DocId, ErrorCode, Fixed, HEADER_OLDER, Item, ItemKind,
+    MANIFEST_SALT, MAX_SMALL_BLOB, OWN_ACCOUNT_CLOSED, PROTOCOL_VERSION, Role, ServerMsg, Sub,
+    account_id, asset_salt, doc_id, doc_salt,
 };
 use serde::{Deserialize, Serialize};
 use serde_bytes::ByteBuf;
 
 use crate::{CoreError, Result, Workspace, now_ms};
 
+pub(crate) mod carry;
+use carry::ACCOUNT_CLOSED_HERE;
+pub use carry::CarryLeft;
 mod handover;
 use handover::is_notice;
 mod members;
+
+#[cfg(test)]
+thread_local! {
+    /// Tests only: makes sealing the header for linking devices fail.
+    static FAIL_HEADER_SEAL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
 
 /// How many updates one poll pushes at most; the rest go on the next poll.
 const PUSH_BATCH: u32 = 256;
@@ -511,6 +520,10 @@ pub struct SyncChanges {
     pub devices: Option<Vec<DeviceView>>,
     /// Notes whose attached files changed (one came, or was removed).
     pub attachments: BTreeSet<String>,
+    /// The server just said this device's own account is closed (another
+    /// device changed the vault's keys): the screen offers joining the new
+    /// keys at once, though the connection only says it dropped.
+    pub account_closed: bool,
 }
 
 impl SyncChanges {
@@ -521,6 +534,7 @@ impl SyncChanges {
             && self.errors.is_empty()
             && self.devices.is_none()
             && self.attachments.is_empty()
+            && !self.account_closed
     }
 }
 
@@ -562,10 +576,22 @@ pub struct SyncSession {
     /// Notices of our change of keys sent in this session, by nonce: each
     /// goes once per session (see [`Workspace::notices_owed`]).
     notices_sent: HashSet<u64>,
+    /// The generations of the vault's header sent on this connection that
+    /// no answer has been matched to yet, oldest first
+    /// ([`Workspace::header_owed`]). The server answers only a refusal, and
+    /// answers on a connection come in the order sent, so the n-th refusal
+    /// is for the n-th of these or a later one: taking the oldest never
+    /// marks a generation newer than the one refused.
+    headers_unanswered: VecDeque<u64>,
     /// Whether the files whose pieces were all here when the session began
     /// have been looked at (a step that stopped before keeping them, or a
     /// note that came since).
     inbox_checked: bool,
+    /// A document was just read to its end, so work that waited for it
+    /// (an edit, a carried note, the subscriptions it lists) can go now:
+    /// the client polls soon instead of on its next tick
+    /// ([`SyncSession::take_poll_wanted`]).
+    poll_wanted: bool,
     /// The account the server welcomed this session as. The vault's keys
     /// can change while the session is open (finding 8): from then on the
     /// connection belongs to an account the vault no longer is, and the
@@ -597,8 +623,17 @@ impl SyncSession {
                         self.subscribing.remove(&sub.doc);
                     }
                 }
-                // Asked again on the next poll, not only on the next
-                // connection.
+                // Not sent after all, so no answer will come for it: it goes
+                // on a later poll, not only on the next connection.
+                ClientMsg::PutHeader { generation, .. } => {
+                    if let Some(i) = self
+                        .headers_unanswered
+                        .iter()
+                        .rposition(|g| g == generation)
+                    {
+                        self.headers_unanswered.remove(i);
+                    }
+                }
                 ClientMsg::Grant {
                     nonce, key_version, ..
                 } if *nonce != 0 => {
@@ -628,7 +663,9 @@ impl SyncSession {
             grants_held: HashSet::new(),
             roles_held: HashSet::new(),
             notices_sent: HashSet::new(),
+            headers_unanswered: VecDeque::new(),
             inbox_checked: false,
+            poll_wanted: false,
             account: None,
             changes: SyncChanges::default(),
         }
@@ -654,6 +691,19 @@ impl SyncSession {
         self.targets.keys().copied().collect()
     }
 
+    /// Whether a document was read to its end since the last call: what
+    /// waited for it is sent by the next [`Workspace::sync_poll`], which
+    /// the client then runs soon rather than on its timer.
+    pub fn take_poll_wanted(&mut self) -> bool {
+        std::mem::take(&mut self.poll_wanted)
+    }
+
+    /// Whether notes changed on this device since the changes were last
+    /// taken (the client's tests use it to fail the send that follows).
+    pub fn notes_changed(&self) -> bool {
+        !self.changes.notes.is_empty()
+    }
+
     /// Takes the changes collected so far.
     pub fn take_changes(&mut self) -> SyncChanges {
         std::mem::take(&mut self.changes)
@@ -668,8 +718,20 @@ impl SyncSession {
     }
 }
 
+/// Meta key: the generation of this vault's header that the server turned
+/// down for holding a newer one (see [`Workspace::header_owed`]).
+const HEADER_SUPERSEDED: &str = "header_superseded";
+
+/// How the client words the server's answer that this device's account was
+/// closed by a change of keys made on another device: the window looks for
+/// it in the connection's status to offer joining the new account.
+pub const ACCOUNT_CLOSED_TEXT: &str = "this account was closed after its keys were changed";
+
 fn error_text(code: ErrorCode, message: &str) -> String {
     let what = match code {
+        ErrorCode::AccountClosed if message != OWN_ACCOUNT_CLOSED => {
+            "that person changed their keys and their old account was closed"
+        }
         ErrorCode::BadRequest => "the server did not understand a request",
         ErrorCode::Unauthenticated | ErrorCode::AuthFailed => "the server refused this device",
         ErrorCode::Forbidden => "not allowed",
@@ -677,7 +739,7 @@ fn error_text(code: ErrorCode, message: &str) -> String {
         ErrorCode::TooLarge => "too large",
         ErrorCode::Unsupported => "this server version is not supported",
         ErrorCode::Internal => "the server had a problem",
-        ErrorCode::AccountClosed => "this account was closed after its keys were changed",
+        ErrorCode::AccountClosed => ACCOUNT_CLOSED_TEXT,
     };
     format!("{what} ({message})")
 }
@@ -1225,17 +1287,6 @@ impl Workspace {
                     s.changes.tree = true;
                 }
                 let mut out = Vec::new();
-                if let Some(link) = Vault::link_secret(&self.header, &self.mk)? {
-                    let gen_bytes = self.header.generation.to_be_bytes();
-                    if self.store.meta("header_uploaded")?.as_deref() != Some(&gen_bytes[..]) {
-                        out.push(ClientMsg::PutHeader {
-                            lookup: Fixed(link.lookup()),
-                            blob: ByteBuf::from(link.seal_header(&self.header)?),
-                            generation: self.header.generation,
-                        });
-                        self.store.set_meta("header_uploaded", &gen_bytes)?;
-                    }
-                }
                 // Shares not delivered yet, before the poll: a poll may seal
                 // a turned-back envelope again, and that one must not also
                 // go out here in its old form.
@@ -1408,8 +1459,8 @@ impl Workspace {
                 // who was already online. A catch-up that stopped at an
                 // update under a key not here yet (parked, no longer a
                 // target) is not caught up.
-                if s.targets.contains_key(&doc) {
-                    s.caught_up.insert(doc);
+                if s.targets.contains_key(&doc) && s.caught_up.insert(doc) {
+                    s.poll_wanted = true;
                 }
                 self.mirror_role(s, doc, writable)?;
                 Ok(vec![])
@@ -1425,6 +1476,32 @@ impl Workspace {
             }
             ServerMsg::DeviceRevoked { .. } => Ok(vec![ClientMsg::ListDevices]),
             ServerMsg::Error { code, message, doc } => {
+                // Another device of the account changed the vault's keys and
+                // closed this account: this device joins the new one with the
+                // new recovery phrase (`Workspace::relink`). The same code
+                // about someone else's account (an envelope or a share for a
+                // contact who changed keys) says nothing about ours.
+                if code == ErrorCode::AccountClosed && message == OWN_ACCOUNT_CLOSED {
+                    self.store.set_meta(ACCOUNT_CLOSED_HERE, b"1")?;
+                    s.changes.account_closed = true;
+                }
+                // Another device of the account put up a newer header: ours
+                // stops going up until its generation changes.
+                // The refusal names no generation. Refusals come in the
+                // order the headers went, and the server says nothing when
+                // it stores one, so the oldest header still unanswered is
+                // marked: the one refused is that one or a later one, never
+                // an earlier. A change of password may have sent a newer
+                // generation before this answer came; that one is not
+                // marked by an answer meant for the older, and goes again
+                // on the next connection if it was lost.
+                if code == ErrorCode::Forbidden && doc.is_none() && message == HEADER_OLDER {
+                    if let Some(sent) = s.headers_unanswered.pop_front() {
+                        self.store
+                            .set_meta(HEADER_SUPERSEDED, &sent.to_be_bytes())?;
+                    }
+                    return Ok(vec![]);
+                }
                 // A subscription the server turned down (we were taken off
                 // the note, or it is not ours to follow) is not followed in
                 // this session. Kept as followed, an invite that let us back
@@ -1777,8 +1854,25 @@ impl Workspace {
     /// New subscriptions, pending answers to shares and local changes not
     /// yet on the server. Call after local edits and on a timer.
     pub fn sync_poll(&mut self, s: &mut SyncSession) -> Result<Vec<ClientMsg>> {
+        let mut out = Vec::new();
+        match self.poll_into(s, &mut out) {
+            Ok(()) => Ok(out),
+            Err(e) => {
+                // Nothing built here is sent. What it claimed (a header's
+                // generation, pushes on their way, documents followed) is
+                // given back, so a later poll of this same connection sends
+                // it: the command paths keep the connection after an error.
+                s.release(&out);
+                Err(e)
+            }
+        }
+    }
+
+    /// The work of [`Workspace::sync_poll`], adding to `out` as it goes so
+    /// that a failure half way can give back what was claimed.
+    fn poll_into(&mut self, s: &mut SyncSession, out: &mut Vec<ClientMsg>) -> Result<()> {
         if !s.is_ready() {
-            return Ok(vec![]);
+            return Ok(());
         }
         self.no_move_halfway()?;
         self.same_account(s)?;
@@ -1816,7 +1910,7 @@ impl Workspace {
         self.role_rekeys_owed(s)?;
         // Our notes shared before signed edits move to a signed key.
         self.signing_owed(s)?;
-        let mut out = self.reseal_envelopes()?;
+        out.extend(self.reseal_envelopes()?);
         // People one of our key changes left out without our deciding it.
         if removals_recorded {
             out.extend(self.reshares_owed(s)?);
@@ -1832,6 +1926,16 @@ impl Workspace {
         out.extend(self.handovers_owed(s)?);
         // The owners of notes shared with us, told of our change of keys.
         out.extend(self.notices_owed(s)?);
+        // What this device brought from before another device changed the
+        // vault's keys, merged as the new account's notes come in.
+        if let Err(e) = self.carry_owed(s) {
+            eprintln!(
+                "Quark Notes: what this device kept from before the change of keys waits ({e})"
+            );
+        }
+        // The header for linking devices, once the manifest is all on the
+        // server.
+        out.extend(self.header_owed(s)?);
         let mut subs = Vec::new();
         for (doc, target, salt) in self.all_targets()? {
             if s.targets.contains_key(&doc) || s.parked.contains(&doc) {
@@ -1980,8 +2084,8 @@ impl Workspace {
                 break;
             }
         }
-        self.push_pieces(s, &mut out)?;
-        Ok(out)
+        self.push_pieces(s, out)?;
+        Ok(())
     }
 
     /// Sends the next pieces of attached files, oldest file first, keeping
@@ -3524,6 +3628,48 @@ impl Workspace {
         Ok(())
     }
 
+    /// The vault's header, sealed for linking another device with the
+    /// recovery phrase, once per session for each generation. The server says nothing back when
+    /// it stores it, so a header lost with a dropped connection goes again
+    /// on the next one: after a change of keys, the other devices can join
+    /// only by finding it. It stops for this generation once the server
+    /// says it holds a newer one, from another device of the account
+    /// (`HEADER_SUPERSEDED`). It waits until the
+    /// manifest is read to its end and all of this device's manifest
+    /// changes are on the server, and no move is under way: a device that
+    /// links, or an older device joining after a change of keys
+    /// (`Workspace::relink`), takes what the manifest lists as all the
+    /// account has, and would bring back as missing a note only not sent
+    /// yet.
+    fn header_owed(&mut self, s: &mut SyncSession) -> Result<Option<ClientMsg>> {
+        let Some(link) = Vault::link_secret(&self.header, &self.mk)? else {
+            return Ok(None);
+        };
+        let gen_bytes = self.header.generation.to_be_bytes();
+        if s.headers_unanswered.contains(&self.header.generation)
+            || self.store.meta(HEADER_SUPERSEDED)?.as_deref() == Some(&gen_bytes[..])
+            || !s.caught_up.contains(&self.manifest_doc())
+            || self.store.meta(ACCOUNT_MOVING)?.is_some()
+            || self.store.meta(SYNC_MOVING)?.is_some()
+            || !self.store.unsynced_manifest(1)?.is_empty()
+        {
+            return Ok(None);
+        }
+        // Sealed before the generation is claimed: a seal that fails leaves
+        // nothing claimed, and the next poll tries again.
+        #[cfg(test)]
+        if FAIL_HEADER_SEAL.with(std::cell::Cell::get) {
+            return Err(qn_crypto::CryptoError::Format("header seal (test)").into());
+        }
+        let blob = ByteBuf::from(link.seal_header(&self.header)?);
+        s.headers_unanswered.push_back(self.header.generation);
+        Ok(Some(ClientMsg::PutHeader {
+            lookup: Fixed(link.lookup()),
+            blob,
+            generation: self.header.generation,
+        }))
+    }
+
     /// Moves each of our notes that is shared and does not yet take only
     /// signed edits (made by an older version of the app) to a new key whose
     /// epoch is marked signed, with a pass for each editor. Once that epoch
@@ -4229,6 +4375,7 @@ mod stale_tests {
     use crate::edits::{BAD_SIGNATURE, NOT_AN_EDITOR, UNSIGNED_REFUSED};
     use crate::{KdfParams, NoteKind};
     use qn_crypto::{Signed, open_signed, sign_edit};
+    use qn_sync_proto::OTHER_ACCOUNT_CLOSED;
 
     const PASSWORD: &str = "senha-de-teste-longa";
 
@@ -4263,6 +4410,34 @@ mod stale_tests {
             .collect()
     }
 
+    /// A document read to its end asks for a poll soon, once: what waited
+    /// for it then goes out without waiting for the client's timer. A
+    /// second answer for the same document, or one for a document not
+    /// followed, asks for nothing.
+    #[test]
+    fn a_document_read_to_its_end_asks_for_a_poll_once() {
+        let d = tempfile::tempdir().unwrap();
+        let (mut w, _) = Workspace::create(d.path(), PASSWORD, KdfParams::insecure_fast()).unwrap();
+        let mut s = SyncSession::ready_for_tests();
+        w.sync_poll(&mut s).unwrap();
+        assert!(!s.take_poll_wanted(), "nothing read yet");
+        manifest_caught_up(&mut w, &mut s);
+        assert!(s.take_poll_wanted());
+        assert!(!s.take_poll_wanted(), "taken once");
+        manifest_caught_up(&mut w, &mut s);
+        assert!(!s.take_poll_wanted(), "already read to its end");
+        w.sync_handle(
+            &mut s,
+            ServerMsg::Subscribed {
+                doc: Fixed([7; 16]),
+                head: 0,
+                writable: true,
+            },
+        )
+        .unwrap();
+        assert!(!s.take_poll_wanted(), "not followed");
+    }
+
     /// A note followed and caught up, with one edit sent under key 1.
     fn one_edit_on_its_way(w: &mut Workspace) -> (SyncSession, String, DocId, [u8; 16]) {
         let note = w.create_note(None, NoteKind::Doc).unwrap();
@@ -4288,6 +4463,45 @@ mod stale_tests {
 
     /// A removal that cannot be written into the manifest does not stop
     /// the poll: edits still go out, and the next poll writes it.
+    #[test]
+    fn only_our_own_closed_account_marks_this_device_closed() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = Workspace::create(d.path(), PASSWORD, KdfParams::insecure_fast())
+            .unwrap()
+            .0;
+        let mut s = SyncSession::ready_for_tests();
+        // An envelope for a contact who changed keys: their account, not ours.
+        w.sync_handle(
+            &mut s,
+            ServerMsg::Error {
+                code: ErrorCode::AccountClosed,
+                message: OTHER_ACCOUNT_CLOSED.into(),
+                doc: None,
+            },
+        )
+        .unwrap();
+        assert!(!w.account_closed_here().unwrap());
+        let said = s.changes.errors.last().unwrap();
+        assert!(!said.contains(ACCOUNT_CLOSED_TEXT), "{said}");
+        w.sync_handle(
+            &mut s,
+            ServerMsg::Error {
+                code: ErrorCode::AccountClosed,
+                message: OWN_ACCOUNT_CLOSED.into(),
+                doc: None,
+            },
+        )
+        .unwrap();
+        assert!(w.account_closed_here().unwrap());
+        assert!(
+            s.changes
+                .errors
+                .last()
+                .unwrap()
+                .contains(ACCOUNT_CLOSED_TEXT)
+        );
+    }
+
     #[test]
     fn a_removal_that_cannot_be_recorded_does_not_hold_up_the_poll() {
         let d = tempfile::tempdir().unwrap();
@@ -8594,6 +8808,23 @@ mod stale_tests {
         assert_eq!(bia.editor_pass(&note.id).unwrap().map(|(v, _)| v), Some(2));
     }
 
+    /// The server's refusal of a header older than the one it holds.
+    struct HeaderOlder;
+
+    impl HeaderOlder {
+        fn send(&self, w: &mut Workspace, s: &mut SyncSession) {
+            w.sync_handle(
+                s,
+                ServerMsg::Error {
+                    code: ErrorCode::Forbidden,
+                    message: HEADER_OLDER.into(),
+                    doc: None,
+                },
+            )
+            .unwrap();
+        }
+    }
+
     /// After the vault's keys changed, the next connection logs in as the
     /// old account with the kept record, closes it and nothing else; then
     /// the one after logs in as the new account and uploads its header.
@@ -8711,10 +8942,188 @@ mod stale_tests {
                 )
                 .unwrap();
             assert!(s.is_ready());
+            // The header for linking with the new phrase waits until the
+            // manifest is read to its end and nothing of it is left to
+            // send: an older device joining with it takes the manifest as
+            // all the account has (`Workspace::relink`).
+            let header =
+                |out: &[ClientMsg]| out.iter().any(|m| matches!(m, ClientMsg::PutHeader { .. }));
+            assert!(!header(&out), "not on the welcome: {out:?}");
+            let all_sent = |w: &mut Workspace| {
+                for u in w.store.unsynced_manifest(u32::MAX).unwrap() {
+                    w.store.mark_pushed(&u.update_id.unwrap()).unwrap();
+                }
+            };
+            // Everything sent, but the manifest not read to its end.
+            all_sent(&mut w);
+            let out = w.sync_poll(&mut s).unwrap();
             assert!(
-                out.iter().any(|m| matches!(m, ClientMsg::PutHeader { .. })),
-                "the new phrase can link devices: {out:?}"
+                !header(&out),
+                "not before the manifest is caught up: {out:?}"
             );
+            // Read to its end, but a change of it not on the server yet.
+            w.create_folder("Depois da troca", None).unwrap();
+            assert!(!w.store.unsynced_manifest(1).unwrap().is_empty());
+            manifest_caught_up(&mut w, &mut s);
+            let out = w.sync_poll(&mut s).unwrap();
+            assert!(!header(&out), "not before the manifest is sent: {out:?}");
+            all_sent(&mut w);
+            let out = w.sync_poll(&mut s).unwrap();
+            assert!(header(&out), "the new phrase can link devices: {out:?}");
+            // Given back unsent (the call after the poll failed): it goes
+            // on the next poll, not only on the next connection.
+            s.release(&out);
+            let out = w.sync_poll(&mut s).unwrap();
+            assert!(header(&out), "given back, it goes again: {out:?}");
+            assert!(
+                !w.sync_poll(&mut s)
+                    .unwrap()
+                    .iter()
+                    .any(|m| matches!(m, ClientMsg::PutHeader { .. })),
+                "once per connection"
+            );
+            // A poll that fails after building the header (here, reading
+            // the answered shares fails) gives its claim back: the next
+            // poll of this same connection sends it.
+            let mut s = SyncSession::ready_for_tests();
+            w.sync_poll(&mut s).unwrap();
+            manifest_caught_up(&mut w, &mut s);
+            w.store
+                .run_sql_for_tests("ALTER TABLE incoming_shares RENAME TO incoming_shares_fora")
+                .unwrap();
+            assert!(w.sync_poll(&mut s).is_err());
+            w.store
+                .run_sql_for_tests("ALTER TABLE incoming_shares_fora RENAME TO incoming_shares")
+                .unwrap();
+            assert!(
+                header(&w.sync_poll(&mut s).unwrap()),
+                "after a failed poll, the next one sends it"
+            );
+            // A seal that fails claims nothing: the next poll of the same
+            // connection seals it and sends it.
+            let mut s = SyncSession::ready_for_tests();
+            w.sync_poll(&mut s).unwrap();
+            manifest_caught_up(&mut w, &mut s);
+            super::FAIL_HEADER_SEAL.with(|f| f.set(true));
+            let sealed = w.sync_poll(&mut s);
+            super::FAIL_HEADER_SEAL.with(|f| f.set(false));
+            assert!(sealed.is_err());
+            assert!(
+                header(&w.sync_poll(&mut s).unwrap()),
+                "after a failed seal, the next poll sends it"
+            );
+            // The server answers nothing when it stores it: a connection
+            // that dropped may have lost it, so the next one sends it again.
+            let mut s = SyncSession::ready_for_tests();
+            w.sync_poll(&mut s).unwrap();
+            manifest_caught_up(&mut w, &mut s);
+            assert!(
+                header(&w.sync_poll(&mut s).unwrap()),
+                "again on the next connection"
+            );
+            // Another device of the account put up a newer one: ours stops,
+            // and that is not an error to show. The refusal names the
+            // generation sent, not one a change of password made since: the
+            // newer one still goes, and in this very session.
+            let sent = w.header.generation;
+            w.change_password(
+                PASSWORD,
+                "uma senha nova bem comprida para o teste",
+                crate::KdfParams::insecure_fast(),
+            )
+            .unwrap();
+            assert_ne!(w.header.generation, sent);
+            w.sync_handle(
+                &mut s,
+                ServerMsg::Error {
+                    code: ErrorCode::Forbidden,
+                    message: HEADER_OLDER.into(),
+                    doc: None,
+                },
+            )
+            .unwrap();
+            assert_eq!(
+                w.store.meta(HEADER_SUPERSEDED).unwrap().as_deref(),
+                Some(&sent.to_be_bytes()[..])
+            );
+            assert!(
+                header(&w.sync_poll(&mut s).unwrap()),
+                "the newer generation goes"
+            );
+            w.sync_handle(
+                &mut s,
+                ServerMsg::Error {
+                    code: ErrorCode::Forbidden,
+                    message: HEADER_OLDER.into(),
+                    doc: None,
+                },
+            )
+            .unwrap();
+            assert!(s.changes.errors.is_empty(), "{:?}", s.changes.errors);
+            let mut s = SyncSession::ready_for_tests();
+            w.sync_poll(&mut s).unwrap();
+            manifest_caught_up(&mut w, &mut s);
+            assert!(
+                !header(&w.sync_poll(&mut s).unwrap()),
+                "not after a newer one"
+            );
+            // The other order: a change of password sends the newer
+            // generation before the answer to the older one comes. That
+            // answer marks the older one only; the newer one, which may
+            // be lost with the connection, goes again on the next one.
+            let refused = HeaderOlder;
+            let second = "uma segunda senha nova para o teste";
+            let third = "uma terceira senha nova para o teste";
+            w.change_password(
+                "uma senha nova bem comprida para o teste",
+                second,
+                crate::KdfParams::insecure_fast(),
+            )
+            .unwrap();
+            let mut s = SyncSession::ready_for_tests();
+            w.sync_poll(&mut s).unwrap();
+            manifest_caught_up(&mut w, &mut s);
+            assert!(
+                header(&w.sync_poll(&mut s).unwrap()),
+                "a new generation goes"
+            );
+            let older = w.header.generation;
+            w.change_password(second, third, crate::KdfParams::insecure_fast())
+                .unwrap();
+            let newer = w.header.generation;
+            assert!(newer > older);
+            assert!(
+                header(&w.sync_poll(&mut s).unwrap()),
+                "the newer one goes before the answer to the older"
+            );
+            refused.send(&mut w, &mut s);
+            assert_eq!(
+                w.store.meta(HEADER_SUPERSEDED).unwrap().as_deref(),
+                Some(&older.to_be_bytes()[..]),
+                "the answer marks the older generation, not the newer"
+            );
+            assert!(
+                !header(&w.sync_poll(&mut s).unwrap()),
+                "the newer one is not sent twice on one connection"
+            );
+            let mut s = SyncSession::ready_for_tests();
+            w.sync_poll(&mut s).unwrap();
+            manifest_caught_up(&mut w, &mut s);
+            assert!(
+                header(&w.sync_poll(&mut s).unwrap()),
+                "the newer one goes again on the next connection"
+            );
+            // Refused in turn: now it stops.
+            refused.send(&mut w, &mut s);
+            assert_eq!(
+                w.store.meta(HEADER_SUPERSEDED).unwrap().as_deref(),
+                Some(&newer.to_be_bytes()[..])
+            );
+            let mut s = SyncSession::ready_for_tests();
+            w.sync_poll(&mut s).unwrap();
+            manifest_caught_up(&mut w, &mut s);
+            assert!(!header(&w.sync_poll(&mut s).unwrap()), "stops once refused");
+            assert!(s.changes.errors.is_empty(), "{:?}", s.changes.errors);
         }
     }
 }

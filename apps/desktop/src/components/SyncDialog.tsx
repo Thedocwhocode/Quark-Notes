@@ -16,6 +16,7 @@ export function syncLabel(info: SyncInfo | null, t: I18n["t"] = translate): {
   color: "default" | "success" | "warning" | "info";
 } {
   if (!info || !info.enabled) return { text: t("sync:off"), color: "default" };
+  if (info.account_closed) return { text: t("sync:account_closed"), color: "warning" };
   switch (info.state) {
     case "online":
       return { text: t("sync:online"), color: "success" };
@@ -39,6 +40,8 @@ export interface SyncDialogProps {
   onChange?: (info: SyncInfo) => void;
   /** Opens contacts and devices. */
   onTrust?: () => void;
+  /** Opens joining the new account after another device changed the keys. */
+  onRelink?: () => void;
 }
 
 export function SyncDialog({
@@ -47,6 +50,7 @@ export function SyncDialog({
   onClose,
   onChange,
   onTrust,
+  onRelink,
 }: SyncDialogProps) {
   const api = useApi();
   const { t, tr, locale } = useT();
@@ -118,7 +122,19 @@ export function SyncDialog({
           <p className="qn-text" style={{ fontSize: 14 }}>{t("sync:state")}</p>
           <Chip tone={SYNC_TONE[label.color]} label={label.text} />
         </div>
-        {info?.state === "offline" && info.error && (
+        {info?.account_closed && (
+          <Alert severity="warning">
+            <span style={{ display: "flex", flexDirection: "column", gap: 8, alignItems: "flex-start" }}>
+              {t("sync:account_closed_detail")}
+              {onRelink && (
+                <Button variant="filled" onClick={onRelink}>
+                  {t("sync:relink")}
+                </Button>
+              )}
+            </span>
+          </Alert>
+        )}
+        {info?.state === "offline" && info.error && !info.account_closed && (
           <Alert severity="warning">{messageText(info.error, locale)}</Alert>
         )}
         <p className="qn-text" style={{ fontSize: 14, color: "var(--md-sys-color-on-surface-variant)" }}>

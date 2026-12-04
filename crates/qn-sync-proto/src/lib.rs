@@ -31,6 +31,19 @@ pub use msg::{
 /// Version 4 (v0.9.25): an account can be closed for good after its keys
 /// were changed (`ClientMsg::CloseAccount`, `ErrorCode::AccountClosed`).
 pub const PROTOCOL_VERSION: u16 = 4;
+/// The message of an [`ErrorCode::AccountClosed`] about the account this
+/// connection logged in as: another device changed the vault's keys and
+/// closed it. The same code with [`OTHER_ACCOUNT_CLOSED`] is about someone
+/// else's account (an envelope or a share for an account that changed its
+/// keys), and says nothing about ours. Servers since v0.9.25 send these
+/// exact words.
+pub const OWN_ACCOUNT_CLOSED: &str = "this account was closed";
+/// The message of an [`ErrorCode::AccountClosed`] about another account.
+pub const OTHER_ACCOUNT_CLOSED: &str = "that account was closed";
+/// The message of an [`ErrorCode::Forbidden`] refusing a
+/// [`ClientMsg::PutHeader`](crate::ClientMsg::PutHeader) because the server
+/// holds a newer header for the account (from another of its devices).
+pub const HEADER_OLDER: &str = "older than the stored header";
 /// Largest frame either side accepts (a big note's first full state fits).
 pub const MAX_FRAME: usize = 16 * 1024 * 1024;
 /// Largest single update a client may push.

@@ -19,5 +19,8 @@
   "copied": "已复制",
   "copy": "复制",
   "copy_code": "复制共享码",
-  "fingerprint": "指纹：{{fingerprint}}"
+  "fingerprint": "指纹：{{fingerprint}}",
+  "account_closed": "账户已关闭",
+  "account_closed_detail": "主密钥已在另一台设备上更换，此账户已关闭。用 24 个新助记词加入，才能继续同步。",
+  "relink": "用新助记词加入"
 }

@@ -19,5 +19,8 @@
   "copied": "Copied",
   "copy": "Copy",
   "copy_code": "Copy code",
-  "fingerprint": "Fingerprint: {{fingerprint}}"
+  "fingerprint": "Fingerprint: {{fingerprint}}",
+  "account_closed": "Account closed",
+  "account_closed_detail": "The master key was changed on another device and this account was closed. Join with the 24 new words to keep syncing.",
+  "relink": "Join with the new words"
 }

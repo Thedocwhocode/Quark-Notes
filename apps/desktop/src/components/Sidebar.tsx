@@ -45,6 +45,8 @@ export interface SidebarProps {
   onExportReferences?: (f: Folder) => void;
   onLock: () => void;
   onChangePassword?: () => void;
+  /** Changes the master key, the identity and the 24 words. */
+  onRotateKeys?: () => void;
   onSemantic?: () => void;
   onAsk?: () => void;
   /** Opens the "Voz" dialog (Whisper model and language). */
@@ -62,7 +64,7 @@ function SyncIcon({ info }: { info: SyncInfo | null | undefined }) {
   return <Icon name="cloud_off" style={{ color: "var(--qn-warning, #a86a00)" }} />;
 }
 
-export function Sidebar({ folders, place, onPlace, onNewFolder, onRenameFolder, onDeleteFolder, onFolderStyle, onImportReferences, onExportReferences, onAddPdf, onLock, onChangePassword, onSemantic, onAsk, onVoice, sync, inboxCount = 0, onSync, onInbox }: SidebarProps) {
+export function Sidebar({ folders, place, onPlace, onNewFolder, onRenameFolder, onDeleteFolder, onFolderStyle, onImportReferences, onExportReferences, onAddPdf, onLock, onChangePassword, onRotateKeys, onSemantic, onAsk, onVoice, sync, inboxCount = 0, onSync, onInbox }: SidebarProps) {
   const { t, locale } = useT();
   const tree = useMemo(() => buildTree(folders, locale), [folders, locale]);
   const [open, setOpen] = useState<Set<string>>(new Set());
@@ -125,7 +127,7 @@ export function Sidebar({ folders, place, onPlace, onNewFolder, onRenameFolder, 
     );
   };
 
-  const hasTools = Boolean(onSemantic || onAsk || onVoice || onChangePassword);
+  const hasTools = Boolean(onSemantic || onAsk || onVoice || onChangePassword || onRotateKeys);
 
   return (
     <div style={{ height: "100%", display: "flex", flexDirection: "column", background: "var(--qn-sidebar)", borderRight: "1px solid var(--md-sys-color-outline-variant)" }}>
@@ -159,6 +161,11 @@ export function Sidebar({ folders, place, onPlace, onNewFolder, onRenameFolder, 
           {onChangePassword && (
             <Tooltip title={t("sidebar:change_password")}>
               <IconButton size="small" onClick={onChangePassword} label={t("sidebar:change_password")} icon="key" />
+            </Tooltip>
+          )}
+          {onRotateKeys && (
+            <Tooltip title={t("sidebar:rotate_keys")}>
+              <IconButton size="small" onClick={onRotateKeys} label={t("sidebar:rotate_keys")} icon="lock_reset" />
             </Tooltip>
           )}
         </div>

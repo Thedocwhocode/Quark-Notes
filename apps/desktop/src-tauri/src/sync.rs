@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use qn_core::proto::Role;
-use qn_core::{Contact, SyncChanges, Workspace, check_server_url};
+use qn_core::{ACCOUNT_CLOSED_TEXT, Contact, SyncChanges, Workspace, check_server_url};
 use qn_sync_client::{ClientError, Event, Host, Status, SyncClient, SyncHandle, fetch_header};
 use serde::Serialize;
 
@@ -24,6 +24,9 @@ pub struct SyncInfo {
     /// "qn1:…": what someone needs to share a note with this vault.
     pub share_code: String,
     pub fingerprint: String,
+    /// Another device changed the vault's keys and the server closed this
+    /// device's account: it joins the new one with the new phrase.
+    pub account_closed: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -76,6 +79,7 @@ struct BaseInfo {
     server: Option<String>,
     share_code: String,
     fingerprint: String,
+    account_closed: bool,
 }
 
 /// The client and the last status it reported.
@@ -103,6 +107,10 @@ impl Default for SyncState {
 
 fn build_info(base: &BaseInfo, status: &Status) -> SyncInfo {
     let enabled = base.server.is_some();
+    // The vault records the closed account once the server says so; the
+    // status says it first, before the window asks the vault again.
+    let account_closed = base.account_closed
+        || matches!(status, Status::Offline { error, .. } if error.contains(ACCOUNT_CLOSED_TEXT));
     let (state, error, retry) = match (status, enabled) {
         (_, false) => ("off", None, None),
         (Status::Connecting, _) => ("connecting", None, None),
@@ -123,6 +131,7 @@ fn build_info(base: &BaseInfo, status: &Status) -> SyncInfo {
         retry_in_secs: retry,
         share_code: base.share_code.clone(),
         fingerprint: base.fingerprint.clone(),
+        account_closed: enabled && account_closed,
     }
 }
 
@@ -181,7 +190,26 @@ impl Host for ClientHost {
                 }
             }
             Event::Changes(c) => {
+                // The vault just recorded that this account was closed: the
+                // cached screen info says so from now on, since the status
+                // that follows only says the connection dropped.
+                let info = if c.account_closed {
+                    let mut st = b.sync_state();
+                    if st.generation != self.generation {
+                        return;
+                    }
+                    let status = st.status.clone();
+                    st.base.as_mut().map(|base| {
+                        base.account_closed = true;
+                        build_info(base, &status)
+                    })
+                } else {
+                    None
+                };
                 if self.current() {
+                    if let Some(info) = info {
+                        b.notify(UiEvent::Status(info));
+                    }
                     b.notify(UiEvent::Changes(c));
                 }
             }
@@ -212,6 +240,10 @@ impl Backend {
         self.sync_state().client.as_ref().map(SyncClient::handle)
     }
 
+    pub(crate) fn sync_handle(&self) -> Option<SyncHandle> {
+        self.handle()
+    }
+
     /// Tells the client something changed locally.
     pub(crate) fn poke(&self) {
         if let Some(h) = self.handle() {
@@ -220,14 +252,27 @@ impl Backend {
     }
 
     pub fn sync_info(&self) -> CmdResult<SyncInfo> {
-        let base = self.with(|ws| {
+        let mut base = self.with(|ws| {
             Ok(BaseInfo {
                 server: ws.sync_config()?.map(|c| c.server),
                 share_code: ws.my_share_code(),
                 fingerprint: ws.my_fingerprint(),
+                account_closed: ws.account_closed_here()?,
             })
         })?;
         let mut st = self.sync_state();
+        // The vault was read before this lock was taken: a closure the
+        // client recorded in between (`Event::Changes`) is newer than that
+        // read, and a closed account never opens again. The flag stays for
+        // the same identity; joining the new keys makes a new identity
+        // (another fingerprint), which starts from the vault's own answer.
+        if st
+            .base
+            .as_ref()
+            .is_some_and(|old| old.account_closed && old.fingerprint == base.fingerprint)
+        {
+            base.account_closed = true;
+        }
         let info = build_info(&base, &st.status);
         st.base = Some(base);
         Ok(info)
@@ -450,5 +495,41 @@ impl Backend {
         .map_err(Msg::internal)??;
         self.start_sync_if_enabled();
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use qn_core::KdfParams;
+    use qn_engine_client::EngineClient;
+
+    /// The client can record the closed account (`Event::Changes`) after
+    /// `sync_info` read the vault and before it took the sync lock. The
+    /// cached screen info must not lose that closure to the older read; a
+    /// new identity (joining the new keys) starts from the vault's answer.
+    #[test]
+    fn a_closure_seen_while_the_vault_was_read_stays_for_the_same_identity() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = Backend::new(
+            dir.path().join("vault"),
+            EngineClient::new(dir.path().join("sem-motor")),
+            KdfParams::insecure_fast(),
+        );
+        b.create("pão de queijo às três da tarde").unwrap();
+        b.with(|ws| ws.enable_sync("ws://127.0.0.1:9")).unwrap();
+        assert!(!b.sync_info().unwrap().account_closed);
+        // The closure reaches the cache; the vault read already done says
+        // nothing of it yet.
+        b.sync_state().base.as_mut().unwrap().account_closed = true;
+        assert!(
+            b.sync_info().unwrap().account_closed,
+            "a closed account never opens again"
+        );
+        b.sync_state().base.as_mut().unwrap().fingerprint = "outra identidade".into();
+        assert!(
+            !b.sync_info().unwrap().account_closed,
+            "a new identity starts from the vault's answer"
+        );
     }
 }

@@ -35,6 +35,21 @@ pub struct NoteKey {
     pub version: u32,
 }
 
+impl MasterKey {
+    /// The first key of a note that a device of the account brings back
+    /// after the account's keys changed (it had the note, the device that
+    /// changed the keys never read it). Every device that brings the same
+    /// note back gets the same key, so two of them doing it at once never
+    /// give one note two keys. Only the Master Key gives it, like any key
+    /// it wraps.
+    pub fn carried_note_key(&self, note_id: &str) -> NoteKey {
+        NoteKey {
+            key: self.derive(&format!("carry/note/{note_id}")),
+            version: 1,
+        }
+    }
+}
+
 impl NoteKey {
     pub fn generate() -> Result<Self, CryptoError> {
         Ok(Self {
@@ -172,5 +187,26 @@ impl WrappedNoteKey {
             &self.sealed,
         )?);
         NoteKey::from_raw(&raw, self.version)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_carried_note_gets_the_same_key_on_every_device_and_no_other() {
+        let mk = MasterKey::generate().unwrap();
+        let a = mk.carried_note_key("n1");
+        assert_eq!(a, mk.clone().carried_note_key("n1"));
+        assert_eq!(a.version, 1);
+        assert_ne!(a, mk.carried_note_key("n2"));
+        assert_ne!(a, MasterKey::generate().unwrap().carried_note_key("n1"));
+        // It opens what it seals, like any note key.
+        let blob = a.encrypt("n1", ContentKind::Snapshot, b"texto").unwrap();
+        assert_eq!(
+            a.decrypt("n1", ContentKind::Snapshot, &blob).unwrap(),
+            b"texto"
+        );
     }
 }

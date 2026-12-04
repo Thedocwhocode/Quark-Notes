@@ -1,15 +1,20 @@
-// Notes other people offered to share. Nothing enters the vault until it
-// is accepted here.
+// Notes other people offered to share, and people on your shared notes
+// who say they changed keys. Nothing enters the vault, and nobody new
+// reaches your notes, until it is accepted here.
 import { useState } from "react";
 import { Alert, Button, Chip, Dialog } from "../ui";
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
-import type { IncomingShare } from "../lib/types";
+import type { IncomingHandover, IncomingShare } from "../lib/types";
 import { useT } from "../i18n";
 
 export interface InboxDialogProps {
   open: boolean;
   shares: IncomingShare[];
+  /** Members of your shared notes who changed keys. */
+  handovers?: IncomingHandover[];
+  /** Accepting a change of keys needs the sync server. */
+  online?: boolean;
   onClose: () => void;
   /** Called after an answer, with the accepted note's id (if accepted). */
   onAnswered: (acceptedNote: string | null) => void;
@@ -18,6 +23,8 @@ export interface InboxDialogProps {
 export function InboxDialog({
   open,
   shares,
+  handovers = [],
+  online = false,
   onClose,
   onAnswered,
 }: InboxDialogProps) {
@@ -42,12 +49,51 @@ export function InboxDialog({
     }
   };
 
+  const answerHandover = async (h: IncomingHandover, accept: boolean) => {
+    setBusy(true);
+    setError(null);
+    try {
+      if (accept) await api.handoverAccept(h.id);
+      else await api.handoverDecline(h.id);
+      onAnswered(null);
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <Dialog open={open} onClose={onClose} size="sm" title={t("inbox:title")} actions={<Button onClick={onClose}>{t("ui:close")}</Button>}>
       <p className="qn-text" style={{ fontSize: 14, color: "var(--md-sys-color-on-surface-variant)" }}>
         {t("inbox:check_fingerprint")}
       </p>
-      {shares.length === 0 ? (
+      {handovers.length > 0 && (
+        <div role="list" aria-label={t("inbox:moved_title")} className="qn-rows">
+          {handovers.map((h) => (
+            <div role="listitem" className="qn-row" key={`h${h.id}`} style={{ alignItems: "flex-start" }}>
+              <div className="qn-row-main">
+                <span>{tr("inbox:moved", { name: h.moved_from_name ? <b>{h.moved_from_name}</b> : t("inbox:unnamed") })}</span>
+                <div className="qn-row-meta" style={{ flexDirection: "column", alignItems: "flex-start", gap: 4 }}>
+                  <span>{t("inbox:moved_fingerprint", { fingerprint: h.from_fingerprint })}</span>
+                  <span>{t("inbox:moved_notes", { count: h.notes.length, notes: h.notes.map((n) => n || t("inbox:untitled")).join(", ") })}</span>
+                  {h.disputed && <Alert severity="warning">{t("inbox:moved_disputed")}</Alert>}
+                  {!online && !h.disputed && <span>{t("inbox:moved_offline")}</span>}
+                </div>
+              </div>
+              <div style={{ display: "flex", gap: 8, flexShrink: 0 }}>
+                <Button disabled={busy} onClick={() => answerHandover(h, false)}>
+                  {t("inbox:decline")}
+                </Button>
+                <Button variant="filled" disabled={busy || !online || h.disputed} onClick={() => answerHandover(h, true)}>
+                  {t("inbox:accept")}
+                </Button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+      {shares.length === 0 && handovers.length === 0 ? (
         <p className="qn-text" style={{ fontSize: 14, paddingTop: 16, paddingBottom: 16 }}>{t("inbox:none")}</p>
       ) : (
         <div role="list" className="qn-rows">

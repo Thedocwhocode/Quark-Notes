@@ -100,13 +100,25 @@ impl Workspace {
             Err(other) => return Err(other.into()),
         };
         remove_if_there(&self.dir.join(DB_NEXT))?;
-        write_file(&self.dir, HEADER_NEXT, &serde_json::to_vec_pretty(&next)?)?;
+        if let Err(e) = write_file(&self.dir, HEADER_NEXT, &serde_json::to_vec_pretty(&next)?) {
+            // A header that may not be on disk is not a change in waiting:
+            // its phrase was never shown, so nothing should offer to finish it.
+            let _ = remove_if_there(&self.dir.join(HEADER_NEXT));
+            return Err(e);
+        }
         Ok(phrase)
     }
 
-    /// Whether a change of keys waits for its phrase.
+    /// Whether a change of keys waits for its phrase. A new header beside
+    /// the vault that is no newer than the one in use is not one: it is the
+    /// copy a finished change keeps until its header is known to be on disk
+    /// (see `finish`).
     pub fn master_rotation_pending(&self) -> bool {
-        self.dir.join(HEADER_NEXT).is_file()
+        let Ok(raw) = std::fs::read(self.dir.join(HEADER_NEXT)) else {
+            return false;
+        };
+        serde_json::from_slice::<VaultHeader>(&raw)
+            .map_or(true, |next| next.generation > self.header.generation)
     }
 
     /// Drops a change of keys not yet confirmed: its phrase opens nothing.
@@ -172,6 +184,16 @@ impl Workspace {
     /// attached files still only on the server (closing the old account
     /// deletes them there, and the new account could not supply them).
     fn refuse_for_now(&self) -> Result<()> {
+        // Another device already changed the keys and closed this account:
+        // a change here would make a third identity and split the vault
+        // between two accounts. This device joins the new keys first
+        // (`Workspace::relink`).
+        if self.account_closed_here()? {
+            return Err(CoreError::Invalid(
+                "another device already changed the vault's keys: join them with the new 24 words first"
+                    .into(),
+            ));
+        }
         if self.store.meta(ACCOUNT_CLOSE)?.is_some() {
             return Err(CoreError::Invalid(
                 "the previous change of keys has not reached the sync server yet; connect to it first"
@@ -319,6 +341,9 @@ impl Workspace {
                         .map_err(|e| StoreError::Invalid(format!("file key: {e}")))?;
                     st.set_attachment_key(&row.id, &bytes)?;
                 }
+                // Files still waiting to be put back by an earlier joining
+                // of new keys keep opening under the new Master Key.
+                crate::sync::carry::rewrap_carried_files(st, old_mk, new_mk)?;
                 // An owner's pass to edit a note shared with us names the
                 // old identity: an edit signed by the new one with it would
                 // be turned away by everyone, and it would keep out the
@@ -526,8 +551,23 @@ pub(crate) fn settle(
         Ok(store) => {
             drop(store);
             remove_if_there(&dir.join(DB_NEXT))?;
-            remove_if_there(&next_path)?;
-            let _ = sync_folder(dir);
+            // A new header no newer than the one in place is a change that
+            // was made: the header in place is that one (or a later one) and
+            // may not be on disk yet, since a header write can stay
+            // unconfirmed and this unlock still read it. Until the folder
+            // confirms it, the copy beside the vault is the one a power cut
+            // cannot take away, so it stays. One that cannot be read now is
+            // treated the same way: it may be that copy. Only one known to be
+            // newer (a change that never got past its first rename) goes
+            // without waiting for the folder.
+            let never_applied = std::fs::read(&next_path)
+                .ok()
+                .and_then(|raw| serde_json::from_slice::<VaultHeader>(&raw).ok())
+                .is_some_and(|next| next.generation > header.generation);
+            if never_applied || sync_folder(dir) == Written::Durable {
+                remove_if_there(&next_path)?;
+                let _ = sync_folder(dir);
+            }
             Ok(Settled { header, mk })
         }
         Err(StoreError::WrongKey) => {
@@ -583,7 +623,7 @@ pub(crate) fn settle_from_next(
 /// What the handle says when it can no longer open its own database (a
 /// disk that failed half way through the change): it must not be used
 /// again. The vault itself opens at the next unlock.
-fn lock_and_open_again() -> CoreError {
+pub(crate) fn lock_and_open_again() -> CoreError {
     CoreError::Invalid(
         "the vault's database could not be opened again after its keys changed; lock the vault and open it again"
             .into(),
@@ -591,11 +631,15 @@ fn lock_and_open_again() -> CoreError {
 }
 
 /// Puts the new header in place and removes what the change left beside
-/// the vault.
-fn finish(dir: &Path, next: &VaultHeader) -> Result<Written> {
+/// the vault. The new header beside it goes only once the header in place
+/// is known to be on disk: until then it is the only copy the next unlock
+/// can be sure to find, and that unlock finishes again (`settle`).
+pub(crate) fn finish(dir: &Path, next: &VaultHeader) -> Result<Written> {
     let written = write_header(dir, next)?;
-    remove_if_there(&dir.join(HEADER_NEXT))?;
     remove_if_there(&dir.join(DB_NEXT))?;
+    if written == Written::Durable {
+        remove_if_there(&dir.join(HEADER_NEXT))?;
+    }
     let _ = sync_folder(dir);
     Ok(written)
 }
@@ -614,7 +658,7 @@ pub(crate) fn header_and_next(dir: &Path) -> Result<(VaultHeader, Option<VaultHe
     Ok((header, next))
 }
 
-fn write_file(dir: &Path, name: &str, bytes: &[u8]) -> Result<()> {
+pub(crate) fn write_file(dir: &Path, name: &str, bytes: &[u8]) -> Result<()> {
     use std::io::Write;
     let tmp = dir.join(format!("{name}.tmp"));
     let mut f = std::fs::File::create(&tmp)?;
@@ -622,11 +666,17 @@ fn write_file(dir: &Path, name: &str, bytes: &[u8]) -> Result<()> {
     f.sync_all()?;
     drop(f);
     std::fs::rename(tmp, dir.join(name))?;
-    let _ = sync_folder(dir);
-    Ok(())
+    // The rename itself on disk too: what comes next (the new database
+    // taking the old one's place) must never land without this file.
+    match sync_folder(dir) {
+        Written::Durable => Ok(()),
+        Written::Unconfirmed => {
+            Err(std::io::Error::other(format!("{name} could not be made durable on disk")).into())
+        }
+    }
 }
 
-fn remove_if_there(path: &Path) -> Result<()> {
+pub(crate) fn remove_if_there(path: &Path) -> Result<()> {
     match std::fs::remove_file(path) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -680,6 +730,144 @@ mod tests {
     fn assert_reads(ws: &mut Workspace, m: &Made) {
         assert!(ws.read_note(&m.note).unwrap().body.contains("sobreviver"));
         assert_eq!(ws.attachment_file(&m.file).unwrap().1, m.bytes);
+    }
+
+    #[test]
+    fn a_new_header_not_made_durable_starts_no_change() {
+        let d = tempfile::tempdir().unwrap();
+        let (mut ws, m) = vault(d.path());
+        let old_header = header(d.path());
+        crate::workspace::FAIL_FOLDER_SYNC.with(|f| f.set(true));
+        let r = ws.begin_master_rotation(PW);
+        crate::workspace::FAIL_FOLDER_SYNC.with(|f| f.set(false));
+        assert!(r.is_err(), "a header that may not be on disk is refused");
+        assert!(!ws.master_rotation_pending());
+        assert_eq!(header(d.path()), old_header);
+        assert!(ws.read_note(&m.note).unwrap().body.contains("sobreviver"));
+        // And the next try, with the disk answering, works as usual.
+        let phrase = ws.begin_master_rotation(PW).unwrap();
+        ws.confirm_master_rotation(phrase.expose()).unwrap();
+        assert_ne!(header(d.path()), old_header);
+    }
+
+    /// The new header beside the vault stays until the header in place is
+    /// known to be on disk: a power cut could otherwise lose both. Once it
+    /// is no newer than the header in use, it is not a change waiting for
+    /// its phrase, and the next unlock clears it.
+    #[test]
+    fn the_new_header_stays_beside_the_vault_until_it_is_on_disk() {
+        let d = tempfile::tempdir().unwrap();
+        let (mut ws, m) = vault(d.path());
+        let phrase = ws.begin_master_rotation(PW).unwrap();
+        ws.confirm_master_rotation(phrase.expose()).unwrap();
+        let current = header(d.path());
+        let leave_beside = || {
+            super::write_file(
+                d.path(),
+                HEADER_NEXT,
+                &serde_json::to_vec_pretty(&current).unwrap(),
+            )
+            .unwrap()
+        };
+
+        leave_beside();
+        crate::workspace::FAIL_FOLDER_SYNC.with(|f| f.set(true));
+        let written = super::finish(d.path(), &current);
+        crate::workspace::FAIL_FOLDER_SYNC.with(|f| f.set(false));
+        assert_eq!(written.unwrap(), crate::workspace::Written::Unconfirmed);
+        assert!(
+            d.path().join(HEADER_NEXT).exists(),
+            "kept while the header may not be on disk"
+        );
+        assert!(
+            !ws.master_rotation_pending(),
+            "no newer than the header in use: nothing waits for a phrase"
+        );
+        assert_eq!(
+            super::finish(d.path(), &current).unwrap(),
+            crate::workspace::Written::Durable
+        );
+        assert!(!d.path().join(HEADER_NEXT).exists());
+
+        // An unlock that reads the header in place while the folder still
+        // cannot confirm it keeps the copy beside it: a power cut could yet
+        // bring back the header from before the change.
+        leave_beside();
+        drop(ws);
+        crate::workspace::FAIL_FOLDER_SYNC.with(|f| f.set(true));
+        let unlocked = Workspace::unlock(d.path(), PW);
+        crate::workspace::FAIL_FOLDER_SYNC.with(|f| f.set(false));
+        let ws = unlocked.unwrap();
+        assert!(
+            d.path().join(HEADER_NEXT).exists(),
+            "kept by an unlock while the header may not be on disk"
+        );
+        assert!(!ws.master_rotation_pending());
+        drop(ws);
+        // One that cannot be read is kept the same way: it may be that copy.
+        std::fs::write(d.path().join(HEADER_NEXT), b"{ cortado").unwrap();
+        crate::workspace::FAIL_FOLDER_SYNC.with(|f| f.set(true));
+        let unlocked = Workspace::unlock(d.path(), PW);
+        crate::workspace::FAIL_FOLDER_SYNC.with(|f| f.set(false));
+        drop(unlocked.unwrap());
+        assert!(
+            d.path().join(HEADER_NEXT).exists(),
+            "an unreadable copy is kept while the header may not be on disk"
+        );
+        let mut ws = Workspace::unlock(d.path(), PW).unwrap();
+        assert!(!d.path().join(HEADER_NEXT).exists(), "the unlock clears it");
+        assert!(!ws.master_rotation_pending());
+        assert_reads(&mut ws, &m);
+    }
+
+    fn copy_tree(from: &std::path::Path, to: &std::path::Path) {
+        std::fs::create_dir_all(to).unwrap();
+        for entry in std::fs::read_dir(from).unwrap() {
+            let entry = entry.unwrap();
+            let target = to.join(entry.file_name());
+            if entry.file_type().unwrap().is_dir() {
+                copy_tree(&entry.path(), &target);
+            } else {
+                std::fs::copy(entry.path(), target).unwrap();
+            }
+        }
+    }
+
+    /// Joining the new keys writes the device's new header beside the
+    /// vault before the database moves. Where the folder cannot confirm
+    /// that header reached the disk (any system but Unix, for now), the
+    /// relink stops there: the database is not replaced, so a power cut
+    /// cannot leave a database that only a lost header opens.
+    #[test]
+    fn a_relink_whose_header_may_not_be_on_disk_changes_nothing() {
+        let a_dir = tempfile::tempdir().unwrap();
+        let b_dir = tempfile::tempdir().unwrap();
+        let (ws, m) = vault(a_dir.path());
+        drop(ws);
+        copy_tree(a_dir.path(), b_dir.path());
+        let mut a = Workspace::unlock(a_dir.path(), PW).unwrap();
+        let mut b = Workspace::unlock(b_dir.path(), PW).unwrap();
+        b.enable_sync("ws://127.0.0.1:9").unwrap();
+        let phrase = a.begin_master_rotation(PW).unwrap();
+        a.confirm_master_rotation(phrase.expose()).unwrap();
+        let new_header = header(a_dir.path());
+        let before = header(b_dir.path());
+        let account = b.account();
+
+        crate::workspace::FAIL_FOLDER_SYNC.with(|f| f.set(true));
+        let r = b.relink(new_header.clone(), phrase.expose(), PW, FAST);
+        crate::workspace::FAIL_FOLDER_SYNC.with(|f| f.set(false));
+        assert!(r.is_err(), "a header that may not be on disk is refused");
+        assert_eq!(header(b_dir.path()), before);
+        assert_eq!(b.account(), account);
+        assert!(!b_dir.path().join(HEADER_NEXT).exists());
+        assert!(!b_dir.path().join(DB_NEXT).exists());
+        assert_reads(&mut b, &m);
+
+        // With the disk answering, the same relink goes through.
+        b.relink(new_header, phrase.expose(), PW, FAST).unwrap();
+        assert_eq!(b.account(), a.account());
+        assert_ne!(header(b_dir.path()), before);
     }
 
     #[test]
@@ -1062,6 +1250,20 @@ mod tests {
         let phrase = ws.begin_master_rotation(PW).unwrap();
         ws.store.set_meta(ACCOUNT_CLOSE, b"{}").unwrap();
         assert!(ws.confirm_master_rotation(phrase.expose()).is_err());
+    }
+
+    /// A device whose account another device's change of keys closed
+    /// joins those keys; changing them again here would split the vault.
+    #[test]
+    fn a_device_whose_account_was_closed_does_not_change_the_keys_again() {
+        let d = tempfile::tempdir().unwrap();
+        let (mut ws, _) = vault(d.path());
+        let phrase = ws.begin_master_rotation(PW).unwrap();
+        ws.store.set_meta("account_closed_here", b"1").unwrap();
+        let e = ws.confirm_master_rotation(phrase.expose()).unwrap_err();
+        assert!(e.to_string().contains("join them"), "{e}");
+        let e = ws.begin_master_rotation(PW).unwrap_err();
+        assert!(e.to_string().contains("join them"), "{e}");
     }
 
     /// What the change of keys cannot carry over yet holds it, at both

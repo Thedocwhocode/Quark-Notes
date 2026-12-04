@@ -80,6 +80,26 @@ async fn until(what: &str, f: impl Fn() -> bool) {
     }
 }
 
+/// Links `p` with `words`. The header for linking goes up once the other
+/// computer's manifest is all on the server, a moment after a note made
+/// just before; the error asks to try again, as a person would.
+async fn link_when_up(p: &Pc, url: &str, words: &str) {
+    let deadline = Instant::now() + WAIT;
+    loop {
+        match p
+            .b
+            .link_device(url, words, "cavalo correto bateria grampo")
+            .await
+        {
+            Ok(()) => return,
+            Err(e) if e.code == "link_phrase_unknown" && Instant::now() < deadline => {
+                tokio::time::sleep(Duration::from_millis(100)).await
+            }
+            Err(e) => panic!("linking: {e:?}"),
+        }
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn sync_starts_off_and_sharing_needs_it() {
     let a = pc();
@@ -116,9 +136,7 @@ async fn a_second_computer_links_and_follows_edits() {
 
     // The second computer brings the vault in with the 24 words.
     let b = pc();
-    b.b.link_device(&url, &words.join(" "), "cavalo correto bateria grampo")
-        .await
-        .unwrap();
+    link_when_up(&b, &url, &words.join(" ")).await;
     assert_eq!(b.b.status(), "unlocked");
     until("B online", || b.state() == "online").await;
     until("the note on B", || {
@@ -236,10 +254,7 @@ async fn a_share_from_another_computer_after_a_removal_hands_over_the_new_key() 
     })
     .await;
     let ana2 = pc();
-    ana2.b
-        .link_device(&url, &words.join(" "), "cavalo correto bateria grampo")
-        .await
-        .unwrap();
+    link_when_up(&ana2, &url, &words.join(" ")).await;
     until("the note on Ana's second computer", || {
         ana2.b
             .read_note(&n.id)
@@ -365,9 +380,7 @@ async fn switching_servers_and_refusing_open_addresses() {
 
     // The second server now has the whole vault: a new device links there.
     let b = pc();
-    b.b.link_device(&two, &words, "cavalo correto bateria grampo")
-        .await
-        .unwrap();
+    link_when_up(&b, &two, &words).await;
     until("the note on the new device", || {
         b.b.read_note(&n.id)
             .map(|c| c.body.contains("Mudou de casa"))
@@ -451,4 +464,91 @@ async fn a_reader_sees_but_cannot_edit_and_contacts_can_be_verified() {
     })
     .await;
     bia.b.set_note_text(&note, "# Ata\n\nagora edito").unwrap();
+}
+
+/// The master key changed on one computer: the other is told its account
+/// was closed, joins the new one with the new phrase and keeps what only it
+/// had written meanwhile.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_change_of_keys_on_one_computer_and_the_other_joining() {
+    let url = serve().await;
+    let a = pc();
+    let words = a.b.create("pão de queijo às três da tarde").unwrap();
+    let n = a.b.create_note(None, "doc").unwrap();
+    a.b.set_note_text(&n.id, "# Antes").unwrap();
+    a.b.sync_enable(&url).unwrap();
+    until("A online", || a.state() == "online").await;
+    let b = pc();
+    link_when_up(&b, &url, &words.join(" ")).await;
+    until("the note on B", || b.b.read_note(&n.id).is_ok()).await;
+    // B stops hearing the server while A changes the keys.
+    b.b.sync_disable().unwrap();
+    b.b.set_note_text(&n.id, "# Antes\nescrito em B").unwrap();
+
+    assert!(!a.b.master_rotation_pending().unwrap());
+    let err = a.b.begin_master_rotation("senha errada").unwrap_err();
+    assert_eq!(err.code, "wrong_password", "{err}");
+    let new_words =
+        a.b.begin_master_rotation("pão de queijo às três da tarde")
+            .unwrap();
+    assert_eq!(new_words.len(), 24);
+    assert!(a.b.master_rotation_pending().unwrap());
+    a.b.cancel_master_rotation().unwrap();
+    assert!(!a.b.master_rotation_pending().unwrap());
+    let new_words =
+        a.b.begin_master_rotation("pão de queijo às três da tarde")
+            .unwrap();
+    assert_ne!(new_words, words);
+    let err = a.b.confirm_master_rotation(&words.join(" ")).unwrap_err();
+    assert_eq!(err.code, "wrong_recovery_phrase", "{err}");
+    a.b.confirm_master_rotation(&new_words.join(" ")).unwrap();
+    until("A online on the new account", || a.state() == "online").await;
+
+    b.b.sync_enable(&url).unwrap();
+    // The window hears it from the status the backend sends, without
+    // asking the vault again (the connection itself only says it dropped).
+    until("B told its account is closed", || {
+        b.events
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|e| matches!(e, UiEvent::Status(i) if i.account_closed))
+    })
+    .await;
+    assert!(b.b.account_closed().unwrap());
+    let err =
+        b.b.relink_device(&words.join(" "), "cavalo correto bateria grampo")
+            .await
+            .unwrap_err();
+    assert_eq!(err.code, "link_phrase_unknown", "{err}");
+    // The new header goes up once the new account's manifest is all there.
+    let deadline = Instant::now() + WAIT;
+    loop {
+        match b
+            .b
+            .relink_device(&new_words.join(" "), "cavalo correto bateria grampo")
+            .await
+        {
+            Ok(()) => break,
+            Err(e) if e.code == "link_phrase_unknown" && Instant::now() < deadline => {
+                tokio::time::sleep(Duration::from_millis(100)).await
+            }
+            Err(e) => panic!("joining the new keys: {e:?}"),
+        }
+    }
+    assert!(!b.b.sync_info().unwrap().account_closed);
+    until("B online on the new account", || b.state() == "online").await;
+    until("B's edit on A", || {
+        a.b.read_note(&n.id)
+            .map(|c| c.body.contains("escrito em B"))
+            .unwrap_or(false)
+    })
+    .await;
+    until("nothing left to bring", || {
+        b.b.carry_left()
+            .map(|c| c.notes == 0 && c.files == 0)
+            .unwrap_or(false)
+    })
+    .await;
+    assert!(a.b.incoming_handovers().unwrap().is_empty());
 }

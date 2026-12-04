@@ -22,5 +22,6 @@
   "import_references": "Import references…",
   "export_references": "Export references…",
   "folder_style": "Icon and color…",
-  "add_pdf": "Add PDF…"
+  "add_pdf": "Add PDF…",
+  "rotate_keys": "Change the master key"
 }

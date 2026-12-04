@@ -739,7 +739,7 @@ impl Repo for PgRepo {
         .map_err(db)?
         .is_some()
         {
-            return Err(RepoError::Conflict("older than the stored header"));
+            return Err(RepoError::Conflict(qn_sync_proto::HEADER_OLDER));
         }
         t.execute("DELETE FROM qn_headers WHERE account = $1", &[&acc])
             .await

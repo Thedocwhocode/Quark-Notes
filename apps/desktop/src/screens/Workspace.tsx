@@ -17,6 +17,7 @@ import type {
   CoverRendered,
   DeviceView,
   Folder,
+  IncomingHandover,
   IncomingShare,
   NoteKind,
   NoteSummary,
@@ -39,6 +40,8 @@ import { ShareDialog } from "../components/ShareDialog";
 import { InboxDialog } from "../components/InboxDialog";
 import { TrustDialog } from "../components/TrustDialog";
 import { ChangePasswordDialog } from "../components/ChangePasswordDialog";
+import { RotateKeysDialog } from "../components/RotateKeysDialog";
+import { RelinkDialog, carryNotice } from "../components/RelinkDialog";
 import { SemanticDialog } from "../components/SemanticDialog";
 import { VoiceDialog } from "../components/VoiceDialog";
 import { AskDialog } from "../components/AskDialog";
@@ -110,10 +113,16 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
   const [sync, setSync] = useState<SyncInfo | null>(null);
   const [syncOpen, setSyncOpen] = useState(false);
   const [shares, setShares] = useState<IncomingShare[]>([]);
+  const [handovers, setHandovers] = useState<IncomingHandover[]>([]);
   const [inboxOpen, setInboxOpen] = useState(false);
   const [sharing, setSharing] = useState<NoteSummary | null>(null);
   const [trustOpen, setTrustOpen] = useState(false);
   const [passwordOpen, setPasswordOpen] = useState(false);
+  const [rotateOpen, setRotateOpen] = useState(false);
+  const [relinkOpen, setRelinkOpen] = useState(false);
+  // Opened by itself once, the first time the server says this device's
+  // account was closed; afterwards from the sync screen.
+  const relinkOffered = useRef(false);
   const [semanticOpen, setSemanticOpen] = useState(false);
   const [voiceOpen, setVoiceOpen] = useState(false);
   const [askOpen, setAskOpen] = useState(false);
@@ -130,6 +139,12 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
 
   const fail = useCallback((e: unknown) => setError(errorText(e)), []);
 
+  useEffect(() => {
+    if (sync?.account_closed && !relinkOffered.current) {
+      relinkOffered.current = true;
+      setRelinkOpen(true);
+    }
+  }, [sync?.account_closed]);
   useEffect(() => {
     api.functions().then((f) => setCatalog(buildCatalog(f)), fail);
     api.folders().then(setFolders, fail);
@@ -272,6 +287,28 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
     setRemote((r) => ({ ...r, [id]: (r[id] ?? 0) + 1 }));
     void loadNotesRef.current();
   }, []);
+  // The inbox is read on opening, when the server says it changed and after
+  // each answer, and those reads can end in any order. Each list's reads
+  // are numbered and only the newest one is shown, like a queue ticket:
+  // an answer to an older ticket is thrown away. Says null when overtaken.
+  const inboxReads = useRef({ shares: 0, handovers: 0 });
+  const readShares = useCallback(() => {
+    const n = ++inboxReads.current.shares;
+    return api.sharesIncoming().then((s) => {
+      if (n !== inboxReads.current.shares) return null;
+      setShares(s);
+      return s;
+    });
+  }, [api]);
+  const readHandovers = useCallback(() => {
+    const n = ++inboxReads.current.handovers;
+    return api.handoversIncoming().then((h) => {
+      if (n !== inboxReads.current.handovers) return null;
+      setHandovers(h);
+      return h;
+    });
+  }, [api]);
+
   useEffect(() => {
     let off: (() => void) | null = null;
     let alive = true;
@@ -279,10 +316,8 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
       (i) => alive && setSync(i),
       () => undefined,
     );
-    api.sharesIncoming().then(
-      (s) => alive && setShares(s),
-      () => undefined,
-    );
+    readShares().catch(() => undefined);
+    readHandovers().catch(() => undefined);
     void api
       .onSync((e) => {
         if (e.kind === "status") {
@@ -296,7 +331,10 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
           setReadOnly({});
         }
         if (e.tree || e.notes.length > 0) void loadNotesRef.current();
-        if (e.shares) api.sharesIncoming().then(setShares, () => undefined);
+        if (e.shares) {
+          readShares().catch(() => undefined);
+          readHandovers().catch(() => undefined);
+        }
         if (e.notes.length > 0)
           setRemote((r) => {
             const n = { ...r };
@@ -323,11 +361,15 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         },
         () => undefined,
       );
+    const reads = inboxReads.current;
     return () => {
       alive = false;
       off?.();
+      // Reads still on their way when the window goes show nothing.
+      reads.shares++;
+      reads.handovers++;
     };
-  }, [api]);
+  }, [api, readShares, readHandovers]);
 
   const selectedNote = useMemo(
     () => notes.find((n) => n.id === selected) ?? null,
@@ -507,11 +549,14 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         onAddPdf={setAddingPdf}
         onLock={lock}
         onChangePassword={() => setPasswordOpen(true)}
+        // Another device already changed the keys: this one joins them
+        // instead of making a third set (which would split the vault).
+        onRotateKeys={() => (sync?.account_closed ? setRelinkOpen(true) : setRotateOpen(true))}
         onSemantic={() => setSemanticOpen(true)}
         onAsk={() => setAskOpen(true)}
         onVoice={() => setVoiceOpen(true)}
         sync={sync}
-        inboxCount={shares.length}
+        inboxCount={shares.length + handovers.length}
         onSync={() => setSyncOpen(true)}
         onInbox={() => setInboxOpen(true)}
       />
@@ -713,6 +758,10 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
           setSyncOpen(false);
           setTrustOpen(true);
         }}
+        onRelink={() => {
+          setSyncOpen(false);
+          setRelinkOpen(true);
+        }}
       />
       <TrustDialog
         open={trustOpen}
@@ -728,13 +777,24 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
       <InboxDialog
         open={inboxOpen}
         shares={shares}
+        handovers={handovers}
+        online={sync?.state === "online"}
         onClose={() => setInboxOpen(false)}
         onAnswered={(accepted) => {
-          api.sharesIncoming().then((left) => {
-            setShares(left);
-            // Nothing else waiting: back to the note just accepted.
-            if (left.length === 0) setInboxOpen(false);
-          }, fail);
+          // Each list shows as soon as its own read ends: one that fails
+          // does not hold back the other.
+          void Promise.allSettled([readShares(), readHandovers()]).then(([left, moved]) => {
+            for (const r of [left, moved]) if (r.status === "rejected") fail(r.reason);
+            // Nothing else waiting: back to the note just accepted. A read
+            // that failed, or was overtaken by a newer one, decides nothing.
+            if (
+              left.status === "fulfilled" &&
+              moved.status === "fulfilled" &&
+              left.value?.length === 0 &&
+              moved.value?.length === 0
+            )
+              setInboxOpen(false);
+          });
           if (accepted) {
             go({ kind: "all" });
             setSelected(accepted);
@@ -774,6 +834,25 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         onChanged={() => {
           setPasswordOpen(false);
           setNotice(t("workspace:password_changed"));
+        }}
+      />
+      <RotateKeysDialog
+        open={rotateOpen}
+        onClose={() => setRotateOpen(false)}
+        onDone={() => {
+          setRotateOpen(false);
+          setNotice(t("keys:changed"));
+          api.syncInfo().then(setSync, () => undefined);
+        }}
+      />
+      <RelinkDialog
+        open={relinkOpen}
+        onClose={() => setRelinkOpen(false)}
+        onDone={(left) => {
+          setRelinkOpen(false);
+          setNotice(carryNotice(left, t));
+          api.syncInfo().then(setSync, () => undefined);
+          void loadNotes();
         }}
       />
       <Snackbar

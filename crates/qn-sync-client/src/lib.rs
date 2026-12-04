@@ -47,6 +47,14 @@ pub trait Host: Send + Sync + 'static {
 
     /// Called from the client's task; keep it quick (send it on to the UI).
     fn on_event(&self, event: Event);
+
+    /// Tests only: `true` makes a send fail, as a lost connection does,
+    /// whenever the step before it changed notes on this device, so a test
+    /// can check that those changes still reach the screen.
+    #[cfg(feature = "test-faults")]
+    fn fail_sends_after_note_changes(&self) -> bool {
+        false
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -414,6 +422,29 @@ async fn run<H: Host>(host: Arc<H>, url: String, mut rx: mpsc::UnboundedReceiver
     host.on_event(Event::Status(Status::Stopped));
 }
 
+/// Sends what a step of the session (a server message handled, a poll)
+/// produced. `notes_changed` is whether that step changed notes here; under
+/// the `test-faults` feature the host can make such a send fail as a
+/// dropped connection would.
+async fn send_step<H: Host>(
+    host: &H,
+    ws: &mut Socket,
+    msgs: Vec<ClientMsg>,
+    notes_changed: bool,
+) -> Result<(), ClientError> {
+    #[cfg(feature = "test-faults")]
+    if notes_changed && host.fail_sends_after_note_changes() {
+        return Err(ClientError::Closed);
+    }
+    #[cfg(not(feature = "test-faults"))]
+    let _ = (host, notes_changed);
+    send(ws, msgs).await
+}
+
+/// Tells the screen what changed on this device (notes put back from
+/// before a change of keys, files that came back). Called before anything
+/// is sent, since a send that fails ends the session and its record of
+/// changes with it, and once more when the session ends for any reason.
 fn emit_changes<H: Host>(host: &H, s: &mut SyncSession) {
     let changes = s.take_changes();
     if !changes.is_empty() {
@@ -458,13 +489,23 @@ async fn session<H: Host>(
                     Some(Err(e)) => break Err(e.into()),
                     Some(Ok(out)) => out,
                 };
-                if let Err(e) = send(&mut ws, out).await {
+                // A message from the server can run a poll (notes put back
+                // from before a change of keys): the screen hears of it
+                // before the send, which may fail.
+                let notes_changed = s.notes_changed();
+                emit_changes(host, &mut s);
+                if let Err(e) = send_step(host, &mut ws, out, notes_changed).await {
                     break Err(e);
                 }
                 if !was_ready && s.is_ready() {
                     host.on_event(Event::Status(Status::Online));
                 }
-                emit_changes(host, &mut s);
+                // Work that waited for a document to be read (an edit, a
+                // note carried from before a change of keys) goes out now,
+                // not on the next tick of the timer.
+                if s.take_poll_wanted() {
+                    soon.get_or_insert_with(|| Instant::now() + PUSH_DELAY);
+                }
             }
             cmd = rx.recv() => {
                 let (out, reply) = match cmd {
@@ -508,7 +549,12 @@ async fn session<H: Host>(
                     Some(Err(e)) => break Err(e.into()),
                     Some(Ok(out)) => out,
                 };
-                if let Err(e) = send(&mut ws, out).await {
+                // What the poll changed here (notes put back from before a
+                // change of keys) reaches the screen now, even if the send
+                // below fails.
+                let notes_changed = s.notes_changed();
+                emit_changes(host, &mut s);
+                if let Err(e) = send_step(host, &mut ws, out, notes_changed).await {
                     break Err(e);
                 }
             }
@@ -527,12 +573,19 @@ async fn session<H: Host>(
                     Some(Err(e)) => break Err(e.into()),
                     Some(Ok(out)) => out,
                 };
-                if let Err(e) = send(&mut ws, out).await {
+                // What the poll changed here (notes put back from before a
+                // change of keys) reaches the screen now, even if the send
+                // below fails.
+                let notes_changed = s.notes_changed();
+                emit_changes(host, &mut s);
+                if let Err(e) = send_step(host, &mut ws, out, notes_changed).await {
                     break Err(e);
                 }
             }
         }
     };
+    // Whatever ended the session, what it changed here is not lost with it.
+    emit_changes(host, &mut s);
     if result.is_ok() {
         let _ = ws.close(None).await;
     }

@@ -22,6 +22,7 @@ const off: SyncInfo = {
   retry_in_secs: null,
   share_code: "qn1:abc",
   fingerprint: "AB12 CD34",
+  account_closed: false,
 };
 
 const note: NoteSummary = {
@@ -75,6 +76,7 @@ function vault(listed: (folder: string | null) => Promise<NoteSummary[]>) {
     search: () => Promise.resolve([{ note, snippet: "", meaning: false }]),
     syncInfo: () => Promise.resolve(off),
     sharesIncoming: () => Promise.resolve([]),
+    handoversIncoming: () => Promise.resolve([]),
     onSync: () => Promise.resolve(() => undefined),
     readNote,
     render: () => Promise.resolve({ html: "", css: "", diagnostics: [] } as never),

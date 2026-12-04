@@ -481,6 +481,31 @@ export interface SyncInfo {
   retry_in_secs: number | null;
   share_code: string;
   fingerprint: string;
+  /** Another device changed the vault's keys and closed this device's
+   * account: it joins the new one with the new 24 words. */
+  account_closed: boolean;
+}
+
+/** What a device that joined the new keys still has to bring over. */
+export interface CarryLeft {
+  notes: number;
+  /** Notes shared with you: they wait for their owner to share them again. */
+  waiting_for_owners: number;
+  files: number;
+}
+
+/** A person on your shared notes who says they changed keys. */
+export interface IncomingHandover {
+  id: number;
+  from_code: string;
+  from_fingerprint: string;
+  moved_from_code: string;
+  /** The name you gave the old identity; empty if none. */
+  moved_from_name: string;
+  /** Titles of your notes the old identity is on. */
+  notes: string[];
+  /** Another message says the same person moved elsewhere. */
+  disputed: boolean;
 }
 
 /** What a sync round changed, so the window refreshes only that. */

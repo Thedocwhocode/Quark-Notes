@@ -530,7 +530,7 @@ impl Repo for MemRepo {
                 .values()
                 .any(|(owner, _, g)| owner == &account && *g > generation)
             {
-                return Err(RepoError::Conflict("older than the stored header"));
+                return Err(RepoError::Conflict(qn_sync_proto::HEADER_OLDER));
             }
             // One header per account: drop the old location on rotation.
             m.headers.retain(|_, (owner, _, _)| owner != &account);

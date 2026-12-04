@@ -36,7 +36,7 @@ fn vault_lifecycle_and_user_facing_errors() {
     b.lock();
     // Swap the first word with a different one (a phrase can repeat a
     // word, and swapping equal words would give the right phrase back).
-    let mut wrong = words.clone();
+    let mut wrong = words.to_vec();
     let other = (1..wrong.len()).find(|&i| wrong[i] != wrong[0]).unwrap();
     wrong.swap(0, other);
     assert_eq!(
