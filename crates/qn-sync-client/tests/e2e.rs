@@ -128,6 +128,9 @@ async fn relay_with(
 struct TestHost {
     ws: Mutex<Option<Workspace>>,
     events: Mutex<Vec<Event>>,
+    /// While set, a send that follows a step which changed notes here fails
+    /// as a dropped connection does.
+    fail_after_changes: std::sync::atomic::AtomicBool,
 }
 
 impl Host for TestHost {
@@ -136,6 +139,10 @@ impl Host for TestHost {
     }
     fn on_event(&self, event: Event) {
         self.events.lock().unwrap().push(event);
+    }
+    fn fail_sends_after_note_changes(&self) -> bool {
+        self.fail_after_changes
+            .load(std::sync::atomic::Ordering::SeqCst)
     }
 }
 
@@ -153,6 +160,7 @@ impl Dev {
             host: Arc::new(TestHost {
                 ws: Mutex::new(Some(ws)),
                 events: Mutex::new(Vec::new()),
+                fail_after_changes: std::sync::atomic::AtomicBool::new(false),
             }),
             client: None,
         }
@@ -2568,6 +2576,65 @@ async fn an_old_device_joins_the_new_keys_and_brings_what_only_it_had() {
     })
     .await;
 
+    a.stop().await;
+    b.stop().await;
+}
+
+/// A note put back after joining the new keys reaches the open screen even
+/// when what the step that put it back would send never leaves the device:
+/// the session that fails takes its record of changes with it, so the
+/// client tells the screen before it sends.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_comes_back_reaches_the_screen_when_the_send_fails() {
+    let (addr, _repo) = serve_keeping().await;
+    let (mut a, old_phrase) = Dev::create();
+    a.start(addr).await;
+    let mut b = Dev::link(addr, &old_phrase).await;
+    b.start(addr).await;
+    b.stop().await;
+    a.stop().await;
+
+    // Offline, B writes a note A never saw; A changes its keys.
+    let fresh = b.with(|w| {
+        let n = w.create_note(None, NoteKind::Doc).unwrap();
+        w.set_note_text(&n.id, "# Só em B").unwrap();
+        n.id
+    });
+    let new_phrase = a.with(|w| {
+        let p = w.begin_master_rotation(PW).unwrap();
+        w.confirm_master_rotation(p.expose()).unwrap();
+        p.expose().to_owned()
+    });
+    a.start(addr).await;
+
+    let header = header_for(addr, &new_phrase).await;
+    b.with(|w| w.relink(header, &new_phrase, "cavalo correto bateria grampo", FAST))
+        .unwrap();
+
+    // The send after the step that puts the note back fails.
+    b.host
+        .fail_after_changes
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    b.start(addr).await;
+    b.until("the note put back and the screen told", |d| {
+        d.with(|w| w.carry_left().unwrap()).notes == 0
+            && d.host
+                .events
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|e| matches!(e, Event::Changes(c) if c.notes.contains(&fresh)))
+    })
+    .await;
+
+    // Once sends go through again, the note reaches A.
+    b.host
+        .fail_after_changes
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+    a.until("B's note reaches A", |d| {
+        d.body(&fresh).as_deref() == Some("# Só em B")
+    })
+    .await;
     a.stop().await;
     b.stop().await;
 }

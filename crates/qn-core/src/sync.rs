@@ -35,6 +35,12 @@ mod handover;
 use handover::is_notice;
 mod members;
 
+#[cfg(test)]
+thread_local! {
+    /// Tests only: makes sealing the header for linking devices fail.
+    static FAIL_HEADER_SEAL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// How many updates one poll pushes at most; the rest go on the next poll.
 const PUSH_BATCH: u32 = 256;
 /// How many pages of edits one poll looks through at most.
@@ -690,6 +696,12 @@ impl SyncSession {
     /// the client then runs soon rather than on its timer.
     pub fn take_poll_wanted(&mut self) -> bool {
         std::mem::take(&mut self.poll_wanted)
+    }
+
+    /// Whether notes changed on this device since the changes were last
+    /// taken (the client's tests use it to fail the send that follows).
+    pub fn notes_changed(&self) -> bool {
+        !self.changes.notes.is_empty()
     }
 
     /// Takes the changes collected so far.
@@ -3643,10 +3655,17 @@ impl Workspace {
         {
             return Ok(None);
         }
+        // Sealed before the generation is claimed: a seal that fails leaves
+        // nothing claimed, and the next poll tries again.
+        #[cfg(test)]
+        if FAIL_HEADER_SEAL.with(std::cell::Cell::get) {
+            return Err(qn_crypto::CryptoError::Format("header seal (test)").into());
+        }
+        let blob = ByteBuf::from(link.seal_header(&self.header)?);
         s.headers_unanswered.push_back(self.header.generation);
         Ok(Some(ClientMsg::PutHeader {
             lookup: Fixed(link.lookup()),
-            blob: ByteBuf::from(link.seal_header(&self.header)?),
+            blob,
             generation: self.header.generation,
         }))
     }
@@ -8979,6 +8998,19 @@ mod stale_tests {
             assert!(
                 header(&w.sync_poll(&mut s).unwrap()),
                 "after a failed poll, the next one sends it"
+            );
+            // A seal that fails claims nothing: the next poll of the same
+            // connection seals it and sends it.
+            let mut s = SyncSession::ready_for_tests();
+            w.sync_poll(&mut s).unwrap();
+            manifest_caught_up(&mut w, &mut s);
+            super::FAIL_HEADER_SEAL.with(|f| f.set(true));
+            let sealed = w.sync_poll(&mut s);
+            super::FAIL_HEADER_SEAL.with(|f| f.set(false));
+            assert!(sealed.is_err());
+            assert!(
+                header(&w.sync_poll(&mut s).unwrap()),
+                "after a failed seal, the next poll sends it"
             );
             // The server answers nothing when it stores it: a connection
             // that dropped may have lost it, so the next one sends it again.

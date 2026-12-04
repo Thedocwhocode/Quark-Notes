@@ -4954,6 +4954,7 @@ dependencies = [
  "getrandom 0.4.3",
  "qn-core",
  "qn-crypto",
+ "qn-sync-client",
  "qn-sync-server",
  "rustls",
  "tempfile",

@@ -551,8 +551,21 @@ pub(crate) fn settle(
         Ok(store) => {
             drop(store);
             remove_if_there(&dir.join(DB_NEXT))?;
-            remove_if_there(&next_path)?;
-            let _ = sync_folder(dir);
+            // A new header no newer than the one in place is a change that
+            // was made: the header in place is that one (or a later one) and
+            // may not be on disk yet, since a header write can stay
+            // unconfirmed and this unlock still read it. Until the folder
+            // confirms it, the copy beside the vault is the one a power cut
+            // cannot take away, so it stays. A newer one is a change that
+            // never got past its first rename, and goes.
+            let applied = std::fs::read(&next_path)
+                .ok()
+                .and_then(|raw| serde_json::from_slice::<VaultHeader>(&raw).ok())
+                .is_some_and(|next| next.generation <= header.generation);
+            if !applied || sync_folder(dir) == Written::Durable {
+                remove_if_there(&next_path)?;
+                let _ = sync_folder(dir);
+            }
             Ok(Settled { header, mk })
         }
         Err(StoreError::WrongKey) => {
@@ -774,7 +787,20 @@ mod tests {
         );
         assert!(!d.path().join(HEADER_NEXT).exists());
 
+        // An unlock that reads the header in place while the folder still
+        // cannot confirm it keeps the copy beside it: a power cut could yet
+        // bring back the header from before the change.
         leave_beside();
+        drop(ws);
+        crate::workspace::FAIL_FOLDER_SYNC.with(|f| f.set(true));
+        let unlocked = Workspace::unlock(d.path(), PW);
+        crate::workspace::FAIL_FOLDER_SYNC.with(|f| f.set(false));
+        let ws = unlocked.unwrap();
+        assert!(
+            d.path().join(HEADER_NEXT).exists(),
+            "kept by an unlock while the header may not be on disk"
+        );
+        assert!(!ws.master_rotation_pending());
         drop(ws);
         let mut ws = Workspace::unlock(d.path(), PW).unwrap();
         assert!(!d.path().join(HEADER_NEXT).exists(), "the unlock clears it");
