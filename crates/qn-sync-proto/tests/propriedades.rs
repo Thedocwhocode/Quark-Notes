@@ -256,14 +256,55 @@ proptest! {
     }
 }
 
-/// A frame that nests lists or maps thousands deep is refused by the
-/// decoder's depth limit instead of overflowing the stack.
+/// Adds an unknown field `zz` holding `value` to an encoded struct variant
+/// (`{"Variant": {fields}}`). Serde skips unknown fields by reading them in
+/// full, so the decoder walks `value` before it can accept the message.
+fn with_unknown_field(frame: &[u8], value: &[u8]) -> Vec<u8> {
+    assert_eq!(frame[0], 0xa1, "a one-entry map: the variant");
+    let name_len = usize::from(frame[1] & 0x1f);
+    let fields_at = 2 + name_len;
+    let fields = frame[fields_at];
+    assert_eq!(fields & 0xe0, 0xa0, "the variant's fields are a small map");
+    let mut out = frame[..fields_at].to_vec();
+    out.push(fields + 1);
+    out.extend_from_slice(&[0x62, b'z', b'z']);
+    out.extend_from_slice(value);
+    out.extend_from_slice(&frame[fields_at + 1..]);
+    out
+}
+
+/// A field that nests lists or maps thousands deep, inside a message the
+/// decoder otherwise accepts, is refused by the decoder's depth limit
+/// instead of overflowing the stack. The shallow control shows the field
+/// really is read and skipped, so the refusal comes from depth alone.
 #[test]
 fn deep_nesting_is_refused_without_overflowing_the_stack() {
-    for open in [0x81u8, 0xa1] {
-        let frame = vec![open; 100_000];
-        assert!(decode::<ClientMsg>(&frame).is_err());
-        assert!(decode::<ServerMsg>(&frame).is_err());
+    let push = ClientMsg::Push {
+        doc: Fixed([1; 16]),
+        update: Fixed([2; 16]),
+        data: ByteBuf::from(vec![7; 8]),
+        kind: ItemKind::Data,
+    };
+    let envelope = ServerMsg::Envelope {
+        id: 9,
+        from: Fixed([3; 16]),
+        payload: ByteBuf::from(vec![7; 8]),
+    };
+    let (client, server) = (encode(&push).unwrap(), encode(&envelope).unwrap());
+    // One level of nesting: a one-item list, or a one-entry map whose key
+    // is 0 and whose value is the next level.
+    for level in [&[0x81u8][..], &[0xa1, 0x00]] {
+        // Ten levels, closed by a plain 0.
+        let mut shallow = level.repeat(10);
+        shallow.push(0);
+        let client_ok = decode::<ClientMsg>(&with_unknown_field(&client, &shallow));
+        assert_eq!(client_ok.unwrap(), push);
+        let server_ok = decode::<ServerMsg>(&with_unknown_field(&server, &shallow));
+        assert_eq!(server_ok.unwrap(), envelope);
+
+        let deep = level.repeat(100_000);
+        assert!(decode::<ClientMsg>(&with_unknown_field(&client, &deep)).is_err());
+        assert!(decode::<ServerMsg>(&with_unknown_field(&server, &deep)).is_err());
     }
 }
 

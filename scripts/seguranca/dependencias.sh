@@ -21,4 +21,7 @@ fi
 
 titulo "cargo deny check (falhas conhecidas, licenças, origens, banidos)"
 cd "$ROOT"
-cargo deny --log-level error check
+# --deny index-failure: se o índice do crates.io não puder ser lido, o
+# cargo deny só avisaria e a checagem de versões retiradas passaria pela
+# metade. Aqui isso vira erro: checagem incompleta não conta como limpa.
+cargo deny --log-level error check --deny index-failure
