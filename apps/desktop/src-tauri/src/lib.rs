@@ -113,10 +113,6 @@ async fn folder_rename(b: B<'_>, id: String, name: String) -> CmdResult<FolderDt
     blocking(&b, move |b| b.rename_folder(&id, &name)).await
 }
 #[tauri::command]
-async fn folder_move(b: B<'_>, id: String, parent_id: Option<String>) -> CmdResult<FolderDto> {
-    blocking(&b, move |b| b.move_folder(&id, parent_id.as_deref())).await
-}
-#[tauri::command]
 async fn folder_set_style(
     b: B<'_>,
     id: String,
@@ -156,10 +152,6 @@ async fn note_edit(
     edits: Vec<TextEdit>,
 ) -> CmdResult<backend::Edited> {
     blocking(&b, move |b| b.edit_note_at(&id, &base, &edits)).await
-}
-#[tauri::command]
-async fn note_set_text(b: B<'_>, id: String, text: String) -> CmdResult<NoteSummary> {
-    blocking(&b, move |b| b.set_note_text(&id, &text)).await
 }
 #[tauri::command]
 async fn references_import(
@@ -639,19 +631,6 @@ async fn canvas_elements(b: B<'_>, id: String) -> CmdResult<Vec<CanvasElement>> 
     blocking(&b, move |b| b.canvas_elements(&id)).await
 }
 #[tauri::command]
-async fn canvas_put(
-    b: B<'_>,
-    id: String,
-    element_id: String,
-    json: String,
-) -> CmdResult<NoteSummary> {
-    blocking(&b, move |b| b.canvas_put(&id, &element_id, &json)).await
-}
-#[tauri::command]
-async fn canvas_remove(b: B<'_>, id: String, element_id: String) -> CmdResult<NoteSummary> {
-    blocking(&b, move |b| b.canvas_remove(&id, &element_id)).await
-}
-#[tauri::command]
 async fn canvas_apply(
     b: B<'_>,
     id: String,
@@ -876,7 +855,6 @@ pub fn run() {
             folders_list,
             folder_create,
             folder_rename,
-            folder_move,
             folder_set_style,
             folder_delete,
             notes_list,
@@ -884,7 +862,6 @@ pub fn run() {
             note_create,
             note_read,
             note_edit,
-            note_set_text,
             references_import,
             references_export,
             references_save,
@@ -954,8 +931,6 @@ pub fn run() {
             dictation_start,
             dictation_stop,
             canvas_elements,
-            canvas_put,
-            canvas_remove,
             canvas_apply,
             engine_functions,
             engine_render,

@@ -336,10 +336,6 @@ impl Backend {
         self.change(|ws| ws.rename_folder(id, name).map(Into::into))
     }
 
-    pub fn move_folder(&self, id: &str, parent_id: Option<&str>) -> CmdResult<FolderDto> {
-        self.change(|ws| ws.move_folder(id, parent_id).map(Into::into))
-    }
-
     pub fn set_folder_style(
         &self,
         id: &str,
@@ -384,6 +380,8 @@ impl Backend {
             .map(|(note, version)| Edited { note, version })
     }
 
+    /// Replaces a note's whole text. The editor sends edits through
+    /// [`Backend::edit_note_at`]; the tests use this to give a note its text.
     pub fn set_note_text(&self, id: &str, text: &str) -> CmdResult<NoteSummary> {
         self.change(|ws| ws.set_note_text(id, text))
     }
@@ -455,12 +453,10 @@ impl Backend {
         })
     }
 
+    /// Writes one canvas element. The app sends its changes in batches through
+    /// [`Backend::canvas_apply`]; the tests use this to set up one element.
     pub fn canvas_put(&self, id: &str, element_id: &str, json: &str) -> CmdResult<NoteSummary> {
         self.change(|ws| ws.canvas_put(id, element_id, json))
-    }
-
-    pub fn canvas_remove(&self, id: &str, element_id: &str) -> CmdResult<NoteSummary> {
-        self.change(|ws| ws.canvas_remove(id, element_id))
     }
 
     pub fn canvas_apply(

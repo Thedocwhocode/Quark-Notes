@@ -29,9 +29,6 @@ pub struct Call {
 }
 
 impl Call {
-    pub fn positional(&self) -> impl Iterator<Item = &Arg> {
-        self.args.iter().filter(|a| a.name.is_none())
-    }
     pub fn named(&self, name: &str) -> Option<&str> {
         self.args
             .iter()

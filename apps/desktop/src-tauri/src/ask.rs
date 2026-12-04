@@ -883,15 +883,6 @@ impl Backend {
         })
     }
 
-    /// Stops the server and the answer being written.
-    pub fn ask_stop(&self) {
-        let mut st = self.ask_state();
-        st.retire_engine();
-        if let Some(flag) = &st.asking {
-            flag.store(true, Ordering::Relaxed);
-        }
-    }
-
     /// Ends the vault session for "Pergunte às notas": the server leaves,
     /// the answer stops, and nothing begun in this session may show the
     /// window anything or start a server again. [`Backend::lock`] calls it

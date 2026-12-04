@@ -190,5 +190,184 @@ class ComentariosTs(unittest.TestCase):
         self.assertEqual(Q.missing_comments("apps/desktop/src/test/setup.ts", "export function a() {}\n", {1}), [])
 
 
+RUST_A = """\
+/// Ninguém chama.
+pub fn sozinha() {}
+
+pub(crate) async fn usada() {}
+
+// sozinha() aqui é só comentário
+pub fn exportada() {}
+
+fn privada() {}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn teste() {
+        super::usada();
+    }
+}
+"""
+
+FRONT = """\
+// app.exportada() num comentário não conta
+canvas.exportada();
+"""
+
+
+class MortasRust(unittest.TestCase):
+    def test_pub_fn_cited_nowhere_is_dead(self):
+        dead = Q.dead_rust({"crates/x/src/a.rs": RUST_A, "apps/desktop/src/c.ts": FRONT})
+        self.assertEqual(dead, [("crates/x/src/a.rs", 2, "sozinha")])
+
+    def test_wasm_export_called_only_from_the_front_counts_as_used(self):
+        dead = [n for _, _, n in Q.dead_rust({"crates/x/src/a.rs": RUST_A})]
+        self.assertEqual(dead, ["sozinha", "exportada"])
+
+    def test_a_call_in_another_file_counts(self):
+        other = "fn main() { x::sozinha(); }\n"
+        dead = Q.dead_rust({"crates/x/src/a.rs": RUST_A, "crates/y/src/b.rs": other, "apps/desktop/src/c.ts": FRONT})
+        self.assertEqual(dead, [])
+
+    def test_the_definition_line_is_not_a_use(self):
+        self.assertEqual(Q.code_words("pub fn sozinha(a: Tipo) {}"), ["pub", "fn", "a", "Tipo"])
+
+    def test_a_deref_at_line_start_is_code(self):
+        # `*k = ajuda()` usa `ajuda`; o miolo de um bloco `/* */` não usa nada.
+        self.assertIn("ajuda", Q.code_words("        *k = ajuda();"))
+        self.assertEqual(Q.code_words("     * ajuda citada num bloco"), [])
+        self.assertEqual(Q.code_words("     */"), [])
+
+    def test_a_comment_at_the_end_of_a_code_line_is_not_a_use(self):
+        # `sozinha` só num comentário de fim de linha continua morta.
+        other = "fn main() { let n = 0; // sozinha()\n    let m = 1; /* sozinha() */ }\n"
+        dead = Q.dead_rust({"crates/x/src/a.rs": RUST_A, "crates/y/src/b.rs": other, "apps/desktop/src/c.ts": FRONT})
+        self.assertEqual(dead, [("crates/x/src/a.rs", 2, "sozinha")])
+
+    def test_a_block_comment_across_lines_is_not_a_use(self):
+        # Um `/*` que só fecha linhas abaixo esconde o que está no meio, e o
+        # código depois do `*/` volta a contar.
+        other = "fn main() { let n = 0; /*\nsozinha()\n*/ outra(); }\n"
+        dead = Q.dead_rust({"crates/x/src/a.rs": RUST_A, "crates/y/src/b.rs": other, "apps/desktop/src/c.ts": FRONT})
+        self.assertEqual(dead, [("crates/x/src/a.rs", 2, "sozinha")])
+        self.assertIn("outra", Q.code_words(other))
+
+    def test_comment_marks_in_a_text_of_several_lines_are_text(self):
+        # Um `/*` dentro de um texto que atravessa linhas não abre comentário.
+        ts = "const m = `\n/* dentro do texto\n`;\napi.usada();\n"
+        self.assertIn("usada", Q.code_words(ts, rust=False))
+        rs = 'let m = "\n/* dentro do texto\n";\ndepois();\n'
+        self.assertIn("depois", Q.code_words(rs))
+        raw = 'let m = r#"\n/* "cru" \\\n"#;\ndepois();\n'
+        self.assertIn("depois", Q.code_words(raw))
+        # No TypeScript aspas simples e duplas acabam na linha.
+        self.assertIn("depois", Q.code_words("const a = 'aberta\ndepois();\n", rust=False))
+        # Uma palavra terminada em r antes de aspas não é texto cru.
+        self.assertIn("depois", Q.code_words('let s = for"x"; depois();'))
+
+    def test_rust_block_comments_nest(self):
+        # No Rust `/* /* */ */` é um bloco só; no TypeScript o primeiro `*/` fecha.
+        self.assertEqual(Q.code_words("/* a /* b */ sozinha() */ depois();"), ["depois"])
+        self.assertIn("sozinha", Q.code_words("/* a /* b */ sozinha(); depois();", rust=False))
+
+    def test_comment_marks_inside_text_are_code(self):
+        # `//` e `/*` dentro de aspas não abrem comentário.
+        self.assertIn("depois", Q.code_words('let u = "http://x"; depois();'))
+        self.assertIn("depois", Q.code_words("let a = '\"'; depois(); // fim"))
+        self.assertNotIn("fim", Q.code_words("let a = '\"'; depois(); // fim"))
+        self.assertIn("depois", Q.code_words("fn f<'a>(x: &'a str) { depois() } // fim"))
+        self.assertIn("depois", Q.code_words("const u = 'http://x'; depois();", rust=False))
+        self.assertIn("depois", Q.code_words("const u = `a/*b`; depois();", rust=False))
+
+
+API = """\
+const helper = 1;
+export const api = {
+  usada: () => invoke("usada"),
+  /** Comentário que cita `morta` não conta. */
+  morta: () => invoke("morta"),
+  porDentro: () => api.usada(),
+  interna: () => 1,
+};
+export const outra = {
+  fora: 1,
+};
+"""
+
+
+class MortasApi(unittest.TestCase):
+    def test_keys_are_read_only_inside_the_api_object(self):
+        self.assertEqual([k for _, k in Q.api_keys(API)], ["usada", "morta", "porDentro", "interna"])
+
+    def test_key_used_nowhere_is_dead(self):
+        app = {"apps/desktop/src/A.tsx": "api.porDentro();\n// api.interna() é só comentário\n"}
+        self.assertEqual(Q.dead_api_keys(API, app), [(5, "morta"), (7, "interna")])
+
+    def test_a_key_cited_only_in_an_end_of_line_comment_is_dead(self):
+        app = {"apps/desktop/src/A.tsx": "api.porDentro(); // api.interna()\nconst x = 1; /* api.interna() */\n"}
+        self.assertEqual(Q.dead_api_keys(API, app), [(5, "morta"), (7, "interna")])
+
+
+    def test_a_key_cited_only_in_a_block_of_lines_is_dead(self):
+        app = {"apps/desktop/src/A.tsx": "api.porDentro(); /*\napi.interna()\n*/\n"}
+        self.assertEqual(Q.dead_api_keys(API, app), [(5, "morta"), (7, "interna")])
+
+    def test_a_key_used_after_a_text_of_several_lines_is_alive(self):
+        app = {"apps/desktop/src/A.tsx": "api.porDentro(); api.interna();\nconst m = `\n/* texto\n`;\napi.morta();\n"}
+        self.assertEqual(Q.dead_api_keys(API, app), [])
+
+LIB = """\
+fn run() {
+    tauri::Builder::default()
+        .invoke_handler(tauri::generate_handler![
+            usada,
+            // comentada,
+            modulo::outra,
+            esquecida,
+        ])
+        .run();
+}
+"""
+
+
+class MortasComandos(unittest.TestCase):
+    def test_registered_commands_are_read(self):
+        self.assertEqual(Q.tauri_commands(LIB), ["usada", "outra", "esquecida"])
+
+    def test_command_never_invoked_by_name_is_dead(self):
+        front = {"apps/desktop/src/lib/api.ts": 'invoke("usada");\ninvoke(`outra`);\nconst esquecida = 1;\n'}
+        self.assertEqual(Q.dead_commands(LIB, front), ["esquecida"])
+
+    def test_a_command_named_only_in_a_block_of_lines_is_dead(self):
+        front = {"apps/desktop/src/lib/api.ts": 'invoke("usada"); /*\ninvoke("esquecida")\n*/ invoke(`outra`);\n'}
+        self.assertEqual(Q.dead_commands(LIB, front), ["esquecida"])
+
+    def test_a_command_named_only_in_a_comment_is_dead(self):
+        front = {"apps/desktop/src/lib/api.ts": 'invoke("usada"); // invoke("esquecida")\ninvoke(`outra`);\n'}
+        self.assertEqual(Q.dead_commands(LIB, front), ["esquecida"])
+
+
+class MortasLista(unittest.TestCase):
+    def test_allowed_entries_need_a_reason_and_must_still_be_dead(self):
+        found = [("rust:a", "x.rs:1"), ("rust:b", "x.rs:2"), ("api:c", "api.ts:3")]
+        allowed = {"rust:a": "recurso a caminho", "api:c": " ", "comando:d": "sumiu"}
+        self.assertEqual(Q.judge_dead(found, allowed), [
+            "x.rs:2 rust:b",
+            "api:c está na lista sem motivo",
+            "comando:d já tem uso: tire da lista mortas_permitidas",
+        ])
+
+    def test_a_reason_must_be_written_text(self):
+        # `null`, números e listas no JSON não são motivo escrito.
+        found = [("rust:a", "x.rs:1"), ("rust:b", "x.rs:2"), ("rust:c", "x.rs:3")]
+        allowed = {"rust:a": None, "rust:b": 0, "rust:c": ["motivo"]}
+        self.assertEqual(Q.judge_dead(found, allowed), [
+            "rust:a está na lista sem motivo",
+            "rust:b está na lista sem motivo",
+            "rust:c está na lista sem motivo",
+        ])
+
+
 if __name__ == "__main__":
     unittest.main()

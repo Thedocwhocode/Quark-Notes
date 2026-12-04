@@ -328,8 +328,8 @@ async fn the_assistant_s_memory_travels_and_forgetting_it_reaches_every_device()
     let (mut a, phrase) = Dev::create();
     let (fact, chat) = a.with(|w| {
         let f = w.remember("Me chame de Luiz").unwrap();
-        let c = w.start_chat().unwrap();
-        w.add_chat_message(&c.id, &ChatMessage::user("quando volto?"))
+        let (c, _) = w
+            .start_chat_with(&[ChatMessage::user("quando volto?")])
             .unwrap();
         (f.id, c.id)
     });
@@ -351,7 +351,7 @@ async fn the_assistant_s_memory_travels_and_forgetting_it_reaches_every_device()
 
     // B answers in the conversation and forgets the memory; A follows.
     b.with(|w| {
-        w.add_chat_message(&chat, &ChatMessage::assistant("Em março."))
+        w.add_chat_messages(&chat, &[ChatMessage::assistant("Em março.")])
             .unwrap();
         w.forget_fact(&fact).unwrap();
     });

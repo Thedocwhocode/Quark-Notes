@@ -11,6 +11,10 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.9.35: salió el código que nadie usaba
+
+- **Salió el código que nadie usaba.** Nada cambia en la app para quien la usa. Una limpieza quitó 13 funciones antiguas que nada llamaba, 4 pedidos de la app al núcleo que la pantalla ya no hacía (mover una carpeta, cambiar todo el texto de una nota y poner o quitar las formas de una pizarra de una en una; la pantalla usa hoy los caminos que envían los cambios juntos) y los 4 atajos de la app que llevaban a ellos. Son 180 líneas menos que leer y mantener. La revisión automática también ganó una regla nueva: falla cuando aparece una función pública de Rust que nadie llama, un atajo de la app sin uso o un pedido al núcleo que la pantalla nunca hace. Lo que queda sin uso a propósito (una función en camino) va a una lista con el motivo escrito. La lista empieza vacía.
+
 ### v0.9.34: el editor de pizarras ya tiene comentarios
 
 - **El editor de pizarras ya tiene comentarios.** Nada cambia en la app para quien la usa. Es la tercera parte de la limpieza: las 177 funciones sin explicación del editor de pizarras (lo que guarda las formas, las dibuja, responde al ratón y al teclado, deshace y rehace, convierte diagramas Mermaid en formas y habla con la página) ahora dicen, justo encima, qué hacen. Las funciones antiguas sin comentario bajaron de 774 a 597, y la línea de base fijó el nuevo número. Las otras 597 llegan en las próximas partes.

@@ -91,6 +91,7 @@ cargo machete                           # dependências Rust sem uso
 python3 -m unittest -q scripts/qualidade_test.py
 python3 scripts/qualidade.py duplicacao  # catraca do jscpd e cópia em código novo
 python3 scripts/qualidade.py comentarios # toda função nova com comentário acima
+python3 scripts/qualidade.py mortas      # função, chave do api.ts ou comando Tauri que ninguém chama
 
 # 8. Licenças: política, modelos revisados e docs/LICENCAS.md em dia.
 #    Depois do frontend, porque lê as dependências que o pnpm instalou.

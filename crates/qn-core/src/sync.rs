@@ -3905,29 +3905,6 @@ impl Workspace {
         }])
     }
 
-    /// The same for the manifest (the folder and note list).
-    pub fn compact_manifest_remote(&mut self, s: &SyncSession) -> Result<Vec<ClientMsg>> {
-        if !s.is_ready() {
-            return Err(CoreError::Invalid(
-                "connect to the sync server to fold the history".into(),
-            ));
-        }
-        self.same_account(s)?;
-        let doc = self.manifest_doc();
-        let covers = self.store.cursor(&doc.0)?;
-        if covers == 0 {
-            return Ok(vec![]);
-        }
-        let all = self.manifest.export_all()?;
-        let id: [u8; 16] = qn_crypto::random_bytes()?;
-        Ok(vec![ClientMsg::Compact {
-            doc,
-            covers,
-            update: Fixed(id),
-            data: ByteBuf::from(self.mk.manifest_key().seal(&Fixed(id), &all)?),
-        }])
-    }
-
     // ---------------------------------------------------------------- devices
 
     /// Asks the server for this account's devices; needs a ready session.

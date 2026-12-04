@@ -11,6 +11,10 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.9.35: the code nobody used is gone
+
+- **The code nobody used is gone.** Nothing changes in the app for you. A clean-up removed 13 old functions that nothing called, 4 requests from the app to the core that the screen no longer made (move a folder, replace a note's whole text, and add or remove one board shape at a time; the screen now uses the paths that send changes together) and the 4 app shortcuts that led to them. That is 180 fewer lines to read and maintain. The automatic check also got a new rule: it fails when a public Rust function nobody calls, an unused app shortcut or a request to the core that the screen never makes shows up. Anything left unused on purpose (a feature on the way) goes on a list with the reason written down. The list starts empty.
+
 ### v0.9.34: the board editor now has comments
 
 - **The board editor now has comments.** Nothing changes in the app for you. This is the third part of the clean-up: the 177 functions without an explanation in the board editor (what keeps the shapes, draws them, answers the mouse and keyboard, undoes and redoes, turns Mermaid diagrams into shapes and talks to the page) now say, right above them, what they do. Old functions without a comment went from 774 down to 597, and the baseline locked in the new number. The other 597 come in the next parts.

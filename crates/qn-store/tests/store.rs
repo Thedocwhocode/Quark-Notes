@@ -239,7 +239,8 @@ fn shares_members_and_inbox() {
         s.shared_notes().unwrap(),
         vec![("n".to_string(), [4u8; 16])]
     );
-    s.add_member("n", &[5; 16], "qn1:abc").unwrap();
+    s.add_member_with_role("n", &[5; 16], "qn1:abc", "editor")
+        .unwrap();
     assert_eq!(
         s.members("n").unwrap(),
         vec![([5u8; 16], "qn1:abc".to_string())]
@@ -925,7 +926,8 @@ fn members_from_before_count_from_zero_and_read_epochs_carry_over() {
         let mut n = note("n", None, 1);
         n.key_version = 4;
         s.put_note(&n).unwrap();
-        s.add_member("n", &[5; 16], "qn1:a").unwrap();
+        s.add_member_with_role("n", &[5; 16], "qn1:a", "editor")
+            .unwrap();
         s.raise_meta_u32("epoch_seen:n", 4).unwrap();
     }
     {

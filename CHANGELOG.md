@@ -9,6 +9,31 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.9.35] - 2026-12-04
+
+### Em linguagem simples
+
+#### Mudado
+
+- **Saiu o código que ninguém usava.** Nada muda no app para quem usa. Uma faxina tirou 13 funções antigas que nada chamava, 4 pedidos do app ao núcleo que a tela já não fazia (mover pasta, trocar o texto inteiro de uma nota e pôr ou tirar uma forma do quadro uma por uma; a tela usa hoje os caminhos que mandam as mudanças juntas) e os 4 atalhos do app que levavam a eles. São 180 linhas a menos para ler e manter.
+- **E agora isso é vigiado.** A checagem automática ganhou uma regra nova: reprova quando aparece uma função pública do Rust que ninguém chama, um atalho do app sem uso ou um pedido ao núcleo que a tela nunca faz. Quando algo fica parado de propósito (um recurso a caminho), entra numa lista com o motivo escrito. A lista começa vazia.
+
+#### Limites conhecidos
+
+- A regra procura o nome da função no resto do código. Uma função que só os testes usam conta como usada, porque muitas delas são ganchos que os testes precisam (para trocar o modelo de IA por um falso, por exemplo).
+- Os mesmos princípios vão ser aplicados aos outros repositórios, um de cada vez.
+
+### Removido
+
+- Funções sem chamada: `Ask::ask_stop` (`src-tauri/src/ask.rs`), `Store::note_chunk_vectors` e `Store::add_member` (`qn-store`; os testes usam `add_member_with_role(.., "editor")`, o caminho do app), `force_revoke` de `PgRepo` e de `MemRepo` (`qn-sync-server`), `Workspace::add_chat_message` (os testes usam `add_chat_messages`, como o app; `start_chat` virou só de teste), `Workspace::compact_manifest_remote` (o app usa `compact_note`), `Editor::clear_selection` (`qn-canvas`; os testes chamam `selection.clear()`), `audio::to_pcm` (`qn-voice`; o `decode.rs` já faz a mistura e a reamostragem), `prompt::user_message` (`qn-ask`; os testes usam `user_message_with` sem contexto) e `Call::positional` no motor (`engine/qd-engine/src/ast.rs`).
+- Comandos Tauri que o frontend não chamava, do `generate_handler!` e da função: `folder_move`, `note_set_text`, `canvas_put` e `canvas_remove`, com os métodos `Backend::move_folder` e `Backend::canvas_remove` (o teste usa `canvas_apply`). Do `api.ts`, as chaves `moveFolder`, `setNoteText`, `canvasPut` e `canvasRemove`.
+- Ficaram de propósito: `Backend::set_note_text` e `Backend::canvas_put` (dão o texto ou a forma inicial nos testes do app), `Workspace::move_folder` (a regra contra ciclos, testada, para quando a barra lateral arrastar pastas), `Workspace::import_update` e a API `gravar`/`ler`/`apagar`/`quantos` do `qn-disco` (a fase 11 vai usá-la). Ficaram também os ganchos de teste já explicados no código (`use_llm`, `use_embedder`, `use_transcriber` e os outros `use_*`, `load_generation`, `voice_generation`, os `*_for_tests` do Postgres e as sondas do `Store`).
+
+### Adicionado
+
+- `scripts/qualidade.py mortas`, com 21 testes novos em `scripts/qualidade_test.py`. Reprova (1) uma função `pub` do Rust em `crates/` ou `apps/desktop/src-tauri` cujo nome não aparece em nenhum outro lugar fora da definição e de comentários (linhas inteiras, fim de linha depois de `//` e blocos `/* */`, mesmo os que atravessam linhas e, no Rust, os aninhados; `//` e `/*` dentro de aspas, mesmo num texto que atravessa linhas, são texto) (o frontend conta, porque chama pelo nome o que o `#[wasm_bindgen]` exporta; testes contam); (2) uma chave do objeto `api` de `apps/desktop/src/lib/api.ts` sem uso nos arquivos do app fora os testes; (3) um comando do `generate_handler!` que nenhum arquivo de `apps/desktop/src` chama pelo nome entre aspas. Exceções vão em `mortas_permitidas` de `scripts/qualidade-base.json`, cada uma com o motivo; item sem motivo ou que voltou a ter uso também reprova. Roda na etapa "Qualidade" do `scripts/check.sh`.
+- `scripts/qualidade-base.json`: `funcoes_sem_comentario` de 597 para 588 e duplicação em Rust de 4.747 para 4.741 linhas.
+
 ## [v0.9.34] - 2026-12-04
 
 ### Em linguagem simples

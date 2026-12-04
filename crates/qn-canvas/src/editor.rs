@@ -1481,12 +1481,6 @@ impl Editor {
         self.dirty = true;
     }
 
-    /// Selects nothing.
-    pub fn clear_selection(&mut self) {
-        self.selection.clear();
-        self.dirty = true;
-    }
-
     /// Deletes the selected elements as one undo step.
     pub fn delete_selection(&mut self) {
         for id in self.selection.clone() {
@@ -2568,7 +2562,7 @@ mod tests {
         drag(&mut ed, (-10.0, -10.0), (200.0, 80.0), NO);
         assert_eq!(ed.selection, vec![a, b.clone()]);
         ed.group();
-        ed.clear_selection();
+        ed.selection.clear();
         drag(&mut ed, (0.0, 25.0), (0.0, 125.0), NO);
         assert_eq!(ed.get(&b).unwrap().y, 100.0, "grouped element moved too");
         assert_eq!(ed.get(&c).unwrap().y, 0.0);
@@ -3023,12 +3017,12 @@ mod tests {
         let mut ed = Editor::new(21);
         ed.insert_mermaid("flowchart TD\nA[Um] --> B{Dois?}")
             .unwrap();
-        ed.clear_selection();
+        ed.selection.clear();
         let loose = rect(&mut ed, (900.0, 900.0), (950.0, 950.0));
         let locked = rect(&mut ed, (1000.0, 900.0), (1050.0, 950.0));
         ed.selection = vec![locked];
         ed.toggle_lock();
-        ed.clear_selection();
+        ed.selection.clear();
         let list = ed.shapes();
         // Two boxes with their labels and the loose box; the arrow and
         // the locked box are not on the list.
@@ -3045,7 +3039,7 @@ mod tests {
 
     /// The list as the window hands it back: every shape on the board.
     fn listed(ed: &mut Editor) -> Vec<ListedShape> {
-        ed.clear_selection();
+        ed.selection.clear();
         ed.shapes()
             .into_iter()
             .map(|s| ListedShape {
@@ -3121,7 +3115,7 @@ mod tests {
         // numbers no longer point where they did.
         ed.selection = vec![b.clone()];
         ed.toggle_lock();
-        ed.clear_selection();
+        ed.selection.clear();
         ed.take_changes();
         assert_eq!(
             ed.apply_actions("align top 1 2", &list),
@@ -3143,7 +3137,7 @@ mod tests {
         ed.commit_text(&t, "nota");
         ed.selection = vec![b.clone(), t.clone()];
         ed.group();
-        ed.clear_selection();
+        ed.selection.clear();
         ed.take_changes();
         let before = ed.get(&t).unwrap().clone();
         assert_eq!(
@@ -3175,7 +3169,7 @@ mod tests {
         ed.double_click(pt(600.0, 600.0));
         let loose = ed.take_text_request().unwrap().id;
         ed.commit_text(&loose, "solto");
-        ed.clear_selection();
+        ed.selection.clear();
         let list = ed.shapes();
         assert_eq!(list.len(), 2, "{list:?}");
         assert_eq!(list[0].id, a);

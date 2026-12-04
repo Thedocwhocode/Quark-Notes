@@ -412,10 +412,10 @@ async fn write_everything_and_sync(server: SocketAddr) -> Loot {
             qn_core::PdfAdded::Kept { attachment, .. } => attachment.id,
             other => panic!("expected Kept, got {other:?}"),
         };
-        let c = w.start_chat().unwrap();
-        w.add_chat_message(&c.id, &ChatMessage::user("pergunta-quati-3307"))
+        let (c, _) = w
+            .start_chat_with(&[ChatMessage::user("pergunta-quati-3307")])
             .unwrap();
-        w.add_chat_message(&c.id, &ChatMessage::assistant("resposta-jabuti-9913"))
+        w.add_chat_messages(&c.id, &[ChatMessage::assistant("resposta-jabuti-9913")])
             .unwrap();
         w.remember("lembranca-lontra-4471").unwrap();
         w.import_references(

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Portão de qualidade do código: duplicação e comentários.
+"""Portão de qualidade do código: duplicação, comentários e código morto.
 
 Código repetido e funções sem explicação não quebram nada hoje, mas
 com o tempo fazem um código difícil de manter. Este script vigia as
@@ -9,6 +9,7 @@ duas coisas na CI (pelo scripts/check.sh):
     python3 scripts/qualidade.py duplicacao --atualizar  # regrava a linha de base
     python3 scripts/qualidade.py comentarios             # confere
     python3 scripts/qualidade.py comentarios --atualizar # regrava a linha de base
+    python3 scripts/qualidade.py mortas                  # confere
 
 Duplicação, duas regras:
   1. Catraca: as linhas duplicadas de cada linguagem (medidas pelo jscpd)
@@ -26,6 +27,17 @@ Comentários, também duas regras:
      um comentário logo acima, dizendo o que ela faz. Ficam de fora os testes
 (o nome do teste já diz o que ele prova) e os métodos de `impl Trait for
 Tipo` em Rust (o trait já documenta o método).
+
+Código morto, uma regra com três casos (`mortas`):
+  1. Uma função `pub` do Rust que ninguém cita fora da própria definição
+     e de comentários (testes contam: um gancho de teste é uso).
+  2. Uma chave do objeto `api` de apps/desktop/src/lib/api.ts que nenhum
+     arquivo do app (fora os testes) usa.
+  3. Um comando registrado no `generate_handler!` do Tauri que nenhum
+     arquivo de apps/desktop/src chama pelo nome.
+  O que fica morto de propósito vai em "mortas_permitidas" na linha de
+  base, cada item com o motivo. Item da lista que voltou a ter uso também
+  reprova, para a lista não envelhecer.
 
 "Mudança" é a diferença para a base: QN_BASE (a CI passa o commit base
 do PR) ou, sem ela, o ponto em que o ramo saiu de origin/main. Sem base
@@ -370,6 +382,283 @@ def comentarios(update: bool) -> int:
     return 0
 
 
+# --- Código morto ------------------------------------------------------------
+
+# Uma função `pub` (ou `pub(crate)`, `pub(super)`...) do Rust, com o nome no grupo 1.
+RUST_PUB_FN = re.compile(r'^\s*pub(?:\([^)]*\))?\s+(?:(?:const|async|unsafe|extern\s+"[^"]*")\s+)*fn\s+(\w+)')
+# O nome logo depois de `fn`, para não contar a definição como uso.
+FN_NAME = re.compile(r"\bfn\s+(\w+)")
+WORD = re.compile(r"\b\w+\b")
+# Uma chave do objeto `api`: dois espaços, o nome e dois-pontos.
+API_KEY = re.compile(r"^  (\w+)\s*:")
+API_FILE = "apps/desktop/src/lib/api.ts"
+TAURI_LIB = "apps/desktop/src-tauri/src/lib.rs"
+# Onde o Rust do app vive (o motor, em engine/, tem portão próprio).
+RUST_DIRS = ["crates", "apps/desktop/src-tauri"]
+FRONT_DIR = "apps/desktop/src"
+FRONT_SUFFIXES = (".ts", ".tsx", ".mjs")
+
+
+def is_comment(line: str) -> bool:
+    """Se a linha é só comentário (`//`, `///`, `//!` ou o miolo de um `/* */`).
+
+    O miolo de um bloco começa com `*` seguido de espaço, ou é só `*` ou `*/`;
+    `*x = f()` (desreferência no começo da linha) é código e conta."""
+    s = line.strip()
+    return s.startswith(("//", "/*", "*/", "* ")) or s == "*"
+
+
+# Onde uma linha parou: quantos `/* */` seguem abertos, e o que fecha o
+# texto entre aspas que segue aberto (None se nenhum) e se esse texto é cru
+# (o `r"..."` / `r#"..."#` do Rust, em que `\` não escapa nada).
+Scan = tuple[int, str | None, bool]
+START: Scan = (0, None, False)
+# O começo de um texto cru do Rust: `r"`, `r#"`, `br##"`...
+RUST_RAW = re.compile(r'b?r(#*)"')
+
+
+def _strip_line(line: str, rust: bool, scan: Scan) -> tuple[str, Scan]:
+    """O código de uma linha, sem os comentários, e onde ela parou.
+
+    `scan` diz onde a linha de cima parou: dentro de quantos blocos
+    `/* */` e dentro de que texto. Texto conta como código (as palavras
+    dele ficam) e `//` ou `/*` dentro dele não abrem comentário. No
+    TypeScript `'...'` e `"..."` acabam na linha e `` `...` `` pode seguir
+    nas de baixo; no Rust `"..."` e o texto cru seguem até fechar, o
+    apóstrofo abre um caractere (`'"'`, `'\\n'`) ou é um tempo de vida
+    (`'a`), e um `/*` dentro de outro bloco aninha, como o compilador faz."""
+    depth, close, raw = scan
+    out: list[str] = []
+    i, n = 0, len(line)
+    while i < n:
+        if close is not None:
+            if not raw and line[i] == "\\":
+                out.append(line[i : i + 2])
+                i += 2
+            elif line.startswith(close, i):
+                out.append(close)
+                i += len(close)
+                close, raw = None, False
+            else:
+                out.append(line[i])
+                i += 1
+            continue
+        if depth:
+            if line.startswith("*/", i):
+                depth -= 1
+                i += 2
+                if not depth:
+                    out.append(" ")
+            elif rust and line.startswith("/*", i):
+                depth += 1
+                i += 2
+            else:
+                i += 1
+            continue
+        c = line[i]
+        if c == "/" and line.startswith("//", i):
+            break
+        if c == "/" and line.startswith("/*", i):
+            depth = 1
+            i += 2
+            continue
+        if rust and c in "br" and not (i and (line[i - 1].isalnum() or line[i - 1] == "_")):
+            m = RUST_RAW.match(line, i)
+            if m:
+                out.append(m.group())
+                i = m.end()
+                close, raw = '"' + m.group(1), True
+                continue
+        if c == "'" and rust:
+            # Um caractere: 'x' ou com escape; senão é um tempo de vida.
+            if line.startswith("\\", i + 1):
+                end = line.find("'", i + 3)
+            elif i + 2 < n and line[i + 2] == "'":
+                end = i + 2
+            else:
+                end = -1
+            if end >= 0:
+                out.append(line[i : end + 1])
+                i = end + 1
+                continue
+            out.append(c)
+            i += 1
+            continue
+        if c == '"' or (not rust and c in "'`"):
+            out.append(c)
+            i += 1
+            close = c
+            continue
+        out.append(c)
+        i += 1
+    if close is not None and not rust and close != "`":
+        close = None  # no TypeScript só o `` ` `` passa da linha
+    return "".join(out), (depth, close, raw)
+
+
+def strip_comment(line: str, rust: bool = True) -> str:
+    """A linha sem o comentário que ela traz: o resto depois de `//` e cada
+    trecho `/* ... */` (um `/*` que não fecha na linha corta o resto)."""
+    return _strip_line(line, rust, START)[0]
+
+
+def code_lines(text: str, rust: bool = True) -> list[str]:
+    """Cada linha do arquivo só com o código, na mesma ordem e quantidade.
+
+    Tira `//`, `/* */` e o bloco que atravessa linhas: o que fica entre um
+    `/*` e o `*/` de linhas abaixo some, e o código depois do `*/` volta a
+    contar. Um texto entre aspas que atravessa linhas também é seguido, para
+    um `/*` dentro dele não esconder o código de baixo. Uma linha solta que
+    é o miolo de um bloco (`* texto`, `*/`) também sai, para trechos
+    recortados de um arquivo."""
+    out: list[str] = []
+    scan = START
+    for line in text.splitlines():
+        s = line.strip()
+        if scan == START and (s.startswith(("* ", "*/")) or s == "*"):
+            out.append("")
+            continue
+        code, scan = _strip_line(line, rust, scan)
+        out.append(code)
+    return out
+
+
+def code_words(text: str, rust: bool = True) -> list[str]:
+    """As palavras do código de um arquivo, sem os comentários (linhas
+    inteiras, o fim de uma linha de código ou blocos de várias linhas) e sem
+    o nome de cada função na linha em que ela é definida."""
+    words: list[str] = []
+    for line in code_lines(text, rust):
+        defined = {m.group(1) for m in FN_NAME.finditer(line)}
+        words += [w for w in WORD.findall(line) if w not in defined]
+    return words
+
+
+def dead_rust(files: dict[str, str]) -> list[tuple[str, int, str]]:
+    """As funções `pub` (arquivo, linha, nome) que nenhum arquivo cita.
+
+    `files` leva caminho -> texto e deve trazer o Rust e o frontend juntos:
+    o frontend chama pelo nome as funções que o `#[wasm_bindgen]` exporta.
+    """
+    used: set[str] = set()
+    for path, text in files.items():
+        used.update(code_words(text, rust=path.endswith(".rs")))
+    dead = []
+    for path, text in sorted(files.items()):
+        if not path.endswith(".rs"):
+            continue
+        for i, line in enumerate(text.splitlines()):
+            m = RUST_PUB_FN.match(line)
+            if m and m.group(1) not in used:
+                dead.append((path, i + 1, m.group(1)))
+    return dead
+
+
+def api_keys(text: str) -> list[tuple[int, str]]:
+    """As chaves (linha, nome) do objeto `export const api = { ... }`."""
+    keys = []
+    inside = False
+    for i, line in enumerate(text.splitlines()):
+        if line.startswith("export const api = {"):
+            inside = True
+        elif inside and line.startswith("}"):
+            break
+        elif inside:
+            m = API_KEY.match(line)
+            if m:
+                keys.append((i + 1, m.group(1)))
+    return keys
+
+
+def dead_api_keys(api_text: str, others: dict[str, str]) -> list[tuple[int, str]]:
+    """As chaves do `api` que nenhum outro arquivo do app usa.
+
+    Dentro de api.ts também conta, menos o nome da chave na linha que a
+    define (uma chave pode chamar outra)."""
+    used: set[str] = set()
+    for text in others.values():
+        used.update(code_words(text, rust=False))
+    keys = api_keys(api_text)
+    defining = dict(keys)
+    for i, line in enumerate(code_lines(api_text, rust=False)):
+        words = WORD.findall(line)
+        if i + 1 in defining:  # inclui o nome repetido num texto, como em invoke("x")
+            words = [w for w in words if w != defining[i + 1]]
+        used.update(words)
+    return [(n, k) for n, k in keys if k not in used]
+
+
+def tauri_commands(lib_text: str) -> list[str]:
+    """Os comandos registrados no `tauri::generate_handler![...]`."""
+    m = re.search(r"generate_handler!\[(.*?)\]", lib_text, re.S)
+    if not m:
+        return []
+    body = "\n".join(l for l in m.group(1).splitlines() if not is_comment(l))
+    return [c.split("::")[-1] for c in re.findall(r"[\w:]+", body)]
+
+
+def dead_commands(lib_text: str, front: dict[str, str]) -> list[str]:
+    """Os comandos registrados que o frontend nunca chama pelo nome, entre aspas."""
+    called: set[str] = set()
+    for text in front.values():
+        code = "\n".join(code_lines(text, rust=False))
+        called.update(re.findall(r"""["'`](\w+)["'`]""", code))
+    return [c for c in tauri_commands(lib_text) if c not in called]
+
+
+def tracked(dirs: list[str], suffixes: tuple[str, ...]) -> dict[str, str]:
+    """Os arquivos do git (e os novos ainda fora dele) nas pastas, com o texto."""
+    out = {}
+    for path in git("ls-files", "--cached", "--others", "--exclude-standard", "--", *dirs).splitlines():
+        if path.endswith(suffixes) and "/pkg/" not in path and (ROOT / path).is_file():
+            out[path] = (ROOT / path).read_text(encoding="utf-8", errors="replace")
+    return out
+
+
+def find_dead() -> list[tuple[str, str]]:
+    """Todo o código morto do repositório, como (chave da lista, onde está).
+
+    A chave é o que vai em "mortas_permitidas": `rust:nome`, `api:chave`
+    ou `comando:nome`."""
+    rust = tracked(RUST_DIRS, (".rs",))
+    front = tracked([FRONT_DIR], FRONT_SUFFIXES)
+    found = [(f"rust:{name}", f"{path}:{n}") for path, n, name in dead_rust({**rust, **front})]
+    if API_FILE in front:
+        app = {p: t for p, t in front.items() if p != API_FILE and not is_test_file(p)}
+        found += [(f"api:{k}", f"{API_FILE}:{n}") for n, k in dead_api_keys(front[API_FILE], app)]
+    if TAURI_LIB in rust:
+        app = {p: t for p, t in front.items() if not is_test_file(p)}
+        found += [(f"comando:{c}", TAURI_LIB) for c in dead_commands(rust[TAURI_LIB], app)]
+    return found
+
+
+def judge_dead(found: list[tuple[str, str]], allowed: dict[str, str]) -> list[str]:
+    """Os problemas: código morto fora da lista, e itens da lista sem motivo
+    ou que já não estão mortos."""
+    problems = [f"{where} {key}" for key, where in found if key not in allowed]
+    dead_keys = {key for key, _ in found}
+    for key, reason in sorted(allowed.items()):
+        if not isinstance(reason, str) or not reason.strip():
+            problems.append(f"{key} está na lista sem motivo")
+        elif key not in dead_keys:
+            problems.append(f"{key} já tem uso: tire da lista mortas_permitidas")
+    return problems
+
+
+def mortas() -> int:
+    """Confere o código morto; devolve o código de saída."""
+    allowed = load_baseline().get("mortas_permitidas", {})
+    found = find_dead()
+    problems = judge_dead(found, allowed)
+    if problems:
+        print("Código morto (ninguém chama):", *problems, sep="\n  ")
+        print("Apague o que não tem uso. Se for de propósito (um recurso a caminho), "
+              "ponha em mortas_permitidas, em scripts/qualidade-base.json, com o motivo.")
+        return 1
+    print(f"Código morto em ordem: nada sem uso fora da lista ({len(allowed)} itens permitidos, cada um com motivo).")
+    return 0
+
+
 def main() -> int:
     """Lê o subcomando e roda o portão pedido."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -378,9 +667,12 @@ def main() -> int:
     dup.add_argument("--atualizar", action="store_true", help="regrava a linha de base")
     com = sub.add_parser("comentarios", help="confere os comentários das funções")
     com.add_argument("--atualizar", action="store_true", help="regrava a linha de base")
+    sub.add_parser("mortas", help="confere o código que ninguém chama")
     args = parser.parse_args()
     if args.cmd == "duplicacao":
         return duplicacao(args.atualizar)
+    if args.cmd == "mortas":
+        return mortas()
     return comentarios(args.atualizar)
 
 
