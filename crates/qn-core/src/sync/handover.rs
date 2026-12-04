@@ -505,8 +505,8 @@ impl Workspace {
     /// would be refused (`share_note`), and its key would be the one the
     /// old identity still holds. One whose old identity is still listed
     /// (a removal that failed halfway; answering the notice again makes
-    /// it) waits too. A note deleted meanwhile is dropped; one that cannot
-    /// be shared yet waits for the next poll.
+    /// it) waits too. A note deleted meanwhile, or no longer ours, is dropped;
+    /// one that cannot be read or shared yet waits for the next poll.
     pub(super) fn handovers_owed(&mut self, s: &SyncSession) -> Result<Vec<ClientMsg>> {
         let owed = self.handovers_owed_list()?;
         if owed.is_empty() || self.members_read(s).is_err() {
@@ -517,8 +517,28 @@ impl Workspace {
         let mut out = Vec::new();
         let mut left = Vec::new();
         for item in owed {
-            let Ok((doc, ours)) = self.note_doc(&item.note_id) else {
-                continue;
+            // Only a note that is gone, or no longer ours, drops the share:
+            // any other failure to read it keeps it for the next poll.
+            match self.store.note(&item.note_id) {
+                Ok(_) => {}
+                Err(qn_store::StoreError::NotFound(_)) => continue,
+                Err(e) => {
+                    eprintln!(
+                        "could not read a note to share it again after a change of keys, will try again: {e}"
+                    );
+                    left.push(item);
+                    continue;
+                }
+            }
+            let (doc, ours) = match self.note_doc(&item.note_id) {
+                Ok(found) => found,
+                Err(e) => {
+                    eprintln!(
+                        "could not read a note to share it again after a change of keys, will try again: {e}"
+                    );
+                    left.push(item);
+                    continue;
+                }
             };
             if !ours {
                 continue;
@@ -1299,5 +1319,28 @@ mod tests {
         assert_eq!(shown.len(), 1);
         assert!(shown[0].disputed);
         assert!(ana.accept_handover(&sa, 4).is_err());
+    }
+
+    /// A share owed for a note deleted meanwhile is dropped, not kept for
+    /// ever (it would hold every later change of keys).
+    #[test]
+    fn a_share_owed_for_a_deleted_note_is_dropped() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ana = workspace(&dir);
+        let note = ana.create_note(None, NoteKind::Doc).unwrap().id;
+        let item = |id: &str| HandoverOwed {
+            note_id: id.to_owned(),
+            code: "c".into(),
+            role: "editor".into(),
+            old: "00".into(),
+        };
+        ana.put_handovers_owed(&[item("gone"), item(&note)])
+            .unwrap();
+        ana.trash_note(&note).unwrap();
+        ana.purge_note(&note).unwrap();
+        let sa = session_with_list_read(&ana);
+        assert!(ana.handovers_owed(&sa).unwrap().is_empty());
+        assert!(ana.handovers_owed_list().unwrap().is_empty());
+        assert!(!ana.identity_changes_owed().unwrap());
     }
 }

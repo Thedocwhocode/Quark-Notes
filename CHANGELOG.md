@@ -29,6 +29,7 @@ com os nomes dos arquivos e das funções. Cada correção tem um teste que falh
 ### Mudado
 
 - `sharing_holds_rotation`: notas recebidas de outros não seguram mais a troca; seguram avisos ainda a mandar e recompartilhamentos ainda devidos. Na troca, `build_rekeyed_copy` apaga as carteirinhas de editor das notas recebidas (`editor-pass/{nota}`): elas nomeiam a identidade antiga, e a nova recebe a sua com o convite novo do dono. `incoming_shares` não lista os avisos como convites.
+- `handovers_owed` só larga um recompartilhamento devido quando a nota sumiu ou deixou de ser nossa; uma falha ao ler a nota o mantém para a próxima conexão. Antes, uma nota apagada ficava devida para sempre (e segurava toda troca de chaves seguinte) e uma falha de leitura apagava o devido sem aviso (achado do Kody no PR #62, teste `a_share_owed_for_a_deleted_note_is_dropped`, sabotagem pega).
 - Limite conhecido: quem troca de chaves duas vezes antes de o dono responder ao primeiro aviso deixa um aviso que não vale mais (a identidade nova do primeiro já não é a usada) e precisa ser compartilhado de novo à mão. Um convite para uma conta já encerrada continua sendo tentado a cada conexão (limitação anterior a esta versão).
 
 ## [v0.9.28] - 2026-12-04
