@@ -1422,9 +1422,12 @@ sirva também para organizar conhecimento, como o Logseq e o Heptabase, sem que 
 2. **Referências de volta (backlinks).** No pé de cada nota, a lista de quem aponta
    para ela, com o parágrafo em volta de cada link, e a lista de **menções sem link**
    (notas que citam o título sem `[[ ]]`), com um botão para virar link.
-3. **Índice local e cifrado.** As ligações são lidas do texto de cada nota (o CRDT do
-   Loro), gravadas numa tabela dentro do mesmo SQLCipher e refeitas a cada edição, só
-   no aparelho. O servidor de sincronização continua vendo só blocos cifrados: ele não
+3. **Índice local e cifrado.** As ligações vêm de duas fontes: o texto de cada nota
+   (o CRDT do Loro) e as setas entre cartões de nota nos quadros (o documento de cada
+   quadro, item 5). As duas são gravadas na mesma tabela dentro do SQLCipher, com a
+   origem de cada ligação (texto ou quadro), e refeitas só no aparelho: a ligação de
+   uma nota quando a nota muda, a de um quadro quando o quadro muda, e tudo de novo
+   quando o índice é reconstruído. O servidor de sincronização continua vendo só blocos cifrados: ele não
    sabe quem aponta para quem. Numa nota compartilhada, o link para uma nota que a
    outra pessoa não tem aparece como "nota que você não tem", sem título.
 4. **Grafo da nota e grafo geral.** O da nota mostra os vizinhos até dois passos; o
@@ -1502,8 +1505,15 @@ escolha sua. Daí saem três regras:
    - **despublicar** e **validade** (o link morre numa data);
    - **página com senha cifrada no próprio navegador:** a página vai cifrada e a chave
      viaja depois do `#` do endereço, parte que o navegador nunca envia ao servidor
-     (é o que o Notesnook faz nas suas páginas publicadas com senha). Assim nem o
-     serviço de publicação lê uma página protegida;
+     (é o que o Notesnook faz nas suas páginas publicadas com senha). Isso protege
+     contra vazamento ou cópia do que o serviço guarda, mas tem um limite honesto: no
+     navegador, quem abre a página roda o script de abrir que o próprio serviço
+     entrega, e um serviço alterado (por um invasor ou por ordem de terceiros) poderia
+     trocar esse script para ler a chave e mandá-la de volta. A garantia completa só
+     existe abrindo a página por um cliente que o serviço não controla: o próprio Quark
+     Notes, que abre o link com o seu código já instalado. No navegador, o script é
+     fixo, com o resumo (hash) publicado no repositório e conferido por integridade de
+     subrecurso (SRI), o que torna uma troca detectável, mas não impossível;
    - **fora dos buscadores** por padrão (`noindex`), com opção de indexar;
    - **domínio próprio** numa etapa posterior, com certificado automático.
 3. **Site do cofre (depois).** Uma pasta inteira como site com menu e busca, como um
@@ -1540,7 +1550,9 @@ escolha sua. Daí saem três regras:
 custo medido, e as linhas novas do modelo de ameaças (vitrine, página com senha,
 abuso) estão escritas. **Pronto quando (construção):** um site exportado abre sem
 internet com os links entre notas funcionando; uma página publicada com senha não pode
-ser lida a partir do que o servidor guarda (teste igual ao da fase 10); despublicar
+ser lida a partir do que o servidor guarda (teste igual ao da fase 10), abre no Quark
+Notes sem usar código vindo do serviço, e o aviso diz que no navegador ela depende de o
+serviço entregar o script certo; despublicar
 apaga a página do armazenamento e da CDN; e o teste que procura texto em claro no
 Sync continua sem achar nada de uma nota publicada.
 
@@ -1552,6 +1564,10 @@ médio, e a parte de abuso e cobrança é a mais demorada.
 - **Promessa de privacidade:** a frase "o servidor não lê suas notas" continua
   verdadeira para o Sync, mas precisa de uma exceção clara para o que você publica.
   O aviso na primeira publicação e a página de segurança dizem isso com todas as letras.
+- **Página com senha no navegador:** o serviço entrega o script que abre a página, então
+  um serviço comprometido pode ler a chave de quem a abre no navegador. O documento de
+  avaliação trata disso como limite declarado, e não como garantia; quem precisa da
+  garantia completa abre pelo app.
 - **Responsabilidade pelo conteúdo:** hospedar páginas públicas traz obrigações que um
   cofre cifrado não tem. Por isso a avaliação vem antes do código.
 
