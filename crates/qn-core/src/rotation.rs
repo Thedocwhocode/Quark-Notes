@@ -721,6 +721,56 @@ mod tests {
         assert_ne!(header(d.path()), old_header);
     }
 
+    fn copy_tree(from: &std::path::Path, to: &std::path::Path) {
+        std::fs::create_dir_all(to).unwrap();
+        for entry in std::fs::read_dir(from).unwrap() {
+            let entry = entry.unwrap();
+            let target = to.join(entry.file_name());
+            if entry.file_type().unwrap().is_dir() {
+                copy_tree(&entry.path(), &target);
+            } else {
+                std::fs::copy(entry.path(), target).unwrap();
+            }
+        }
+    }
+
+    /// Joining the new keys writes the device's new header beside the
+    /// vault before the database moves. Where the folder cannot confirm
+    /// that header reached the disk (any system but Unix, for now), the
+    /// relink stops there: the database is not replaced, so a power cut
+    /// cannot leave a database that only a lost header opens.
+    #[test]
+    fn a_relink_whose_header_may_not_be_on_disk_changes_nothing() {
+        let a_dir = tempfile::tempdir().unwrap();
+        let b_dir = tempfile::tempdir().unwrap();
+        let (ws, m) = vault(a_dir.path());
+        drop(ws);
+        copy_tree(a_dir.path(), b_dir.path());
+        let mut a = Workspace::unlock(a_dir.path(), PW).unwrap();
+        let mut b = Workspace::unlock(b_dir.path(), PW).unwrap();
+        b.enable_sync("ws://127.0.0.1:9").unwrap();
+        let phrase = a.begin_master_rotation(PW).unwrap();
+        a.confirm_master_rotation(phrase.expose()).unwrap();
+        let new_header = header(a_dir.path());
+        let before = header(b_dir.path());
+        let account = b.account();
+
+        crate::workspace::FAIL_FOLDER_SYNC.with(|f| f.set(true));
+        let r = b.relink(new_header.clone(), phrase.expose(), PW, FAST);
+        crate::workspace::FAIL_FOLDER_SYNC.with(|f| f.set(false));
+        assert!(r.is_err(), "a header that may not be on disk is refused");
+        assert_eq!(header(b_dir.path()), before);
+        assert_eq!(b.account(), account);
+        assert!(!b_dir.path().join(HEADER_NEXT).exists());
+        assert!(!b_dir.path().join(DB_NEXT).exists());
+        assert_reads(&mut b, &m);
+
+        // With the disk answering, the same relink goes through.
+        b.relink(new_header, phrase.expose(), PW, FAST).unwrap();
+        assert_eq!(b.account(), a.account());
+        assert_ne!(header(b_dir.path()), before);
+    }
+
     #[test]
     fn the_whole_key_tree_changes_and_everything_still_opens() {
         let d = tempfile::tempdir().unwrap();

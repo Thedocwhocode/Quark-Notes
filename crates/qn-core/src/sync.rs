@@ -581,6 +581,11 @@ pub struct SyncSession {
     /// have been looked at (a step that stopped before keeping them, or a
     /// note that came since).
     inbox_checked: bool,
+    /// A document was just read to its end, so work that waited for it
+    /// (an edit, a carried note, the subscriptions it lists) can go now:
+    /// the client polls soon instead of on its next tick
+    /// ([`SyncSession::take_poll_wanted`]).
+    poll_wanted: bool,
     /// The account the server welcomed this session as. The vault's keys
     /// can change while the session is open (finding 8): from then on the
     /// connection belongs to an account the vault no longer is, and the
@@ -654,6 +659,7 @@ impl SyncSession {
             notices_sent: HashSet::new(),
             headers_unanswered: VecDeque::new(),
             inbox_checked: false,
+            poll_wanted: false,
             account: None,
             changes: SyncChanges::default(),
         }
@@ -677,6 +683,13 @@ impl SyncSession {
     #[cfg(test)]
     pub(crate) fn followed_for_tests(&self) -> Vec<DocId> {
         self.targets.keys().copied().collect()
+    }
+
+    /// Whether a document was read to its end since the last call: what
+    /// waited for it is sent by the next [`Workspace::sync_poll`], which
+    /// the client then runs soon rather than on its timer.
+    pub fn take_poll_wanted(&mut self) -> bool {
+        std::mem::take(&mut self.poll_wanted)
     }
 
     /// Takes the changes collected so far.
@@ -1434,8 +1447,8 @@ impl Workspace {
                 // who was already online. A catch-up that stopped at an
                 // update under a key not here yet (parked, no longer a
                 // target) is not caught up.
-                if s.targets.contains_key(&doc) {
-                    s.caught_up.insert(doc);
+                if s.targets.contains_key(&doc) && s.caught_up.insert(doc) {
+                    s.poll_wanted = true;
                 }
                 self.mirror_role(s, doc, writable)?;
                 Ok(vec![])
@@ -4359,6 +4372,34 @@ mod stale_tests {
                 _ => None,
             })
             .collect()
+    }
+
+    /// A document read to its end asks for a poll soon, once: what waited
+    /// for it then goes out without waiting for the client's timer. A
+    /// second answer for the same document, or one for a document not
+    /// followed, asks for nothing.
+    #[test]
+    fn a_document_read_to_its_end_asks_for_a_poll_once() {
+        let d = tempfile::tempdir().unwrap();
+        let (mut w, _) = Workspace::create(d.path(), PASSWORD, KdfParams::insecure_fast()).unwrap();
+        let mut s = SyncSession::ready_for_tests();
+        w.sync_poll(&mut s).unwrap();
+        assert!(!s.take_poll_wanted(), "nothing read yet");
+        manifest_caught_up(&mut w, &mut s);
+        assert!(s.take_poll_wanted());
+        assert!(!s.take_poll_wanted(), "taken once");
+        manifest_caught_up(&mut w, &mut s);
+        assert!(!s.take_poll_wanted(), "already read to its end");
+        w.sync_handle(
+            &mut s,
+            ServerMsg::Subscribed {
+                doc: Fixed([7; 16]),
+                head: 0,
+                writable: true,
+            },
+        )
+        .unwrap();
+        assert!(!s.take_poll_wanted(), "not followed");
     }
 
     /// A note followed and caught up, with one edit sent under key 1.

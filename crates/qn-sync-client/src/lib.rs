@@ -464,6 +464,12 @@ async fn session<H: Host>(
                 if !was_ready && s.is_ready() {
                     host.on_event(Event::Status(Status::Online));
                 }
+                // Work that waited for a document to be read (an edit, a
+                // note carried from before a change of keys) goes out now,
+                // not on the next tick of the timer.
+                if s.take_poll_wanted() {
+                    soon.get_or_insert_with(|| Instant::now() + PUSH_DELAY);
+                }
                 emit_changes(host, &mut s);
             }
             cmd = rx.recv() => {

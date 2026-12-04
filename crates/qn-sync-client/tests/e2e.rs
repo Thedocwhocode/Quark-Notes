@@ -2680,8 +2680,12 @@ async fn joining_the_new_keys_does_not_double_a_pdf_kept_on_both_sides() {
     a.start(addr).await;
     let mut b = Dev::link(addr, &old_phrase).await;
     b.start(addr).await;
-    b.until("both notes on B", |d| {
-        d.body(&paper).is_some() && d.body(&binned).is_some()
+    // Their text, not only their rows: B writing into a note whose text has
+    // not arrived yet makes a second, unrelated "# Lixeira" that the merge
+    // rightly keeps, and the test would read that as a doubled note.
+    b.until("both notes' text on B", |d| {
+        d.body(&paper).as_deref() == Some("# Artigo")
+            && d.body(&binned).as_deref() == Some("# Lixeira")
     })
     .await;
     b.stop().await;
@@ -2725,11 +2729,20 @@ async fn joining_the_new_keys_does_not_double_a_pdf_kept_on_both_sides() {
     b.with(|w| w.relink(header, &new_phrase, "cavalo correto bateria grampo", FAST))
         .unwrap();
     b.start(addr).await;
-
+    let started = std::time::Instant::now();
     a.until("B's edit in the trashed note", |d| {
         d.body(&binned).as_deref() == Some("# Lixeira\nmexida em B")
     })
     .await;
+    // Each document B reads to its end lets the next step go at once (the
+    // notes it lists, then the carried note), instead of one step per
+    // tick of the client's 5 s timer; here that is about a quarter of a
+    // second.
+    assert!(
+        started.elapsed() < Duration::from_secs(4),
+        "the carried edit waited for the timer: {:?}",
+        started.elapsed()
+    );
     b.until("nothing left to bring", |d| {
         let left = d.with(|w| w.carry_left().unwrap());
         left.notes == 0 && left.files == 0
