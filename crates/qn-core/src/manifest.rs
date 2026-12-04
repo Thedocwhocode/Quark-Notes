@@ -106,6 +106,26 @@ pub struct ManifestMember {
     pub roles: Vec<(u32, u64, String, String)>,
 }
 
+/// One signed decision about a person on one of our notes, as
+/// [`Manifest::resign_members`] hands it over (see [`ManifestMember`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MemberRecord<'a> {
+    Added {
+        version: u32,
+        seq: u64,
+        role: &'a str,
+        code: &'a str,
+    },
+    Removed {
+        version: u32,
+    },
+    Role {
+        version: u32,
+        seq: u64,
+        role: &'a str,
+    },
+}
+
 pub struct Manifest {
     doc: LoroDoc,
 }
@@ -481,6 +501,81 @@ impl Manifest {
             &format!("o{version}.{seq}.{id}"),
             LoroValue::from(entry.as_str()),
         )
+    }
+
+    /// Signs every recorded decision about the people on our notes again:
+    /// `sign` gets the note, the account (hex), the decision and its
+    /// signature, and returns the new signature, or `None` to leave the
+    /// entry as it is. Each entry keeps its key, so a device that wrote the
+    /// same decision meanwhile ends with one entry, not two.
+    pub fn resign_members(
+        &self,
+        sign: impl Fn(&str, &str, &MemberRecord<'_>, &str) -> Option<String>,
+    ) -> Result<()> {
+        #[derive(serde::Deserialize)]
+        struct Entry {
+            role: String,
+            sig: String,
+        }
+        fn version_seq(rest: &str) -> Option<(u32, u64)> {
+            let mut parts = rest.splitn(3, '.');
+            let version = parts.next()?.parse().ok()?;
+            let seq = parts.next()?.parse().ok()?;
+            parts.next()?;
+            Some((version, seq))
+        }
+        for (key, f) in entries(self.doc.get_map("members").get_deep_value()) {
+            let Some((note, account)) = key.split_once('/') else {
+                continue;
+            };
+            let code = field_str(&f, "code");
+            let m = self.member_map(note, account)?;
+            for (k, v) in &f {
+                let LoroValue::String(text) = v else { continue };
+                if let Some(rest) = k.strip_prefix('a') {
+                    let (Some((version, seq)), Some(code), Ok(e)) = (
+                        version_seq(rest),
+                        code.as_deref(),
+                        serde_json::from_str::<Entry>(text),
+                    ) else {
+                        continue;
+                    };
+                    let record = MemberRecord::Added {
+                        version,
+                        seq,
+                        role: &e.role,
+                        code,
+                    };
+                    if let Some(sig) = sign(note, account, &record, &e.sig) {
+                        let entry = serde_json::json!({ "role": e.role, "sig": sig }).to_string();
+                        set(&m, k, LoroValue::from(entry.as_str()))?;
+                    }
+                } else if let Some(version) =
+                    k.strip_prefix('r').and_then(|n| n.parse::<u32>().ok())
+                {
+                    let record = MemberRecord::Removed { version };
+                    if let Some(sig) = sign(note, account, &record, text) {
+                        set(&m, k, LoroValue::from(sig.as_str()))?;
+                    }
+                } else if let Some(rest) = k.strip_prefix('o') {
+                    let (Some((version, seq)), Ok(e)) =
+                        (version_seq(rest), serde_json::from_str::<Entry>(text))
+                    else {
+                        continue;
+                    };
+                    let record = MemberRecord::Role {
+                        version,
+                        seq,
+                        role: &e.role,
+                    };
+                    if let Some(sig) = sign(note, account, &record, &e.sig) {
+                        let entry = serde_json::json!({ "role": e.role, "sig": sig }).to_string();
+                        set(&m, k, LoroValue::from(entry.as_str()))?;
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Every person recorded on our notes, unchecked: the signatures are

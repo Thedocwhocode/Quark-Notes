@@ -19,6 +19,7 @@ mod asset;
 mod b64;
 mod epoch;
 mod error;
+mod handover;
 mod identity;
 mod keys;
 mod members;
@@ -34,6 +35,7 @@ pub use asset::{
 };
 pub use epoch::KeyEpoch;
 pub use error::CryptoError;
+pub use handover::IdentityHandover;
 pub use identity::{Identity, PublicIdentity};
 pub use keys::{Key32, MasterKey, random_bytes};
 pub use members::MemberEvent;
