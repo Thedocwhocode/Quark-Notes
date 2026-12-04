@@ -246,19 +246,26 @@ impl Workspace {
         let copy_path = self.dir.join(DB_NEXT);
         // The original closes first: nothing may write to it once the copy
         // is made, and its journal must not outlive it beside the copy.
-        let placeholder = Store::open_in_memory(&qn_crypto::Key32::random()?)?;
-        let original = std::mem::replace(&mut self.store, placeholder);
+        // Until a real database is open again the handle holds a stand-in
+        // that refuses every write, so nothing can be written and lost.
+        let original = std::mem::replace(&mut self.store, Store::closed()?);
         drop(original);
-        for side in ["-wal", "-shm"] {
-            remove_if_there(&self.dir.join(format!("{DB_FILE}{side}")))?;
-        }
-        // The moment of the change: from here on the database opens only
-        // with the new key, and the next unlock finishes what is left.
-        if let Err(e) = std::fs::rename(&copy_path, &db_path) {
+        // The moment of the change is the rename: from there on the
+        // database opens only with the new key, and the next unlock
+        // finishes what is left. Any failure before it leaves the vault as
+        // it was, and the handle goes back to the original.
+        let moved = (|| -> Result<()> {
+            for side in ["-wal", "-shm"] {
+                remove_if_there(&self.dir.join(format!("{DB_FILE}{side}")))?;
+            }
+            std::fs::rename(&copy_path, &db_path)?;
+            Ok(())
+        })();
+        if let Err(e) = moved {
             return match Store::open(&db_path, &self.mk.database_key()) {
                 Ok(store) => {
                     self.store = store;
-                    Err(e.into())
+                    Err(e)
                 }
                 Err(_) => Err(lock_and_open_again()),
             };
@@ -684,6 +691,43 @@ mod tests {
         drop(ws);
         let mut ws = Workspace::unlock(d.path(), PW2).unwrap();
         assert_reads(&mut ws, &m);
+    }
+
+    /// A failure before the copy takes the original's place (here, the
+    /// copy is gone) leaves the handle on the original database, which
+    /// still takes writes, and the vault as it was.
+    #[test]
+    fn a_failure_before_the_database_moves_keeps_the_original_in_use() {
+        let d = tempfile::tempdir().unwrap();
+        let (mut ws, m) = vault(d.path());
+        let old_identity = ws.public_identity();
+        let phrase = ws.begin_master_rotation(PW).unwrap();
+        let next: VaultHeader =
+            serde_json::from_slice(&std::fs::read(d.path().join(HEADER_NEXT)).unwrap()).unwrap();
+        let new_mk = Vault::recover(
+            &next,
+            &qn_crypto::RecoveryPhrase::parse(phrase.expose()).unwrap(),
+            0,
+        )
+        .unwrap();
+        ws.build_rekeyed_copy(&next, &new_mk).unwrap();
+        std::fs::remove_file(d.path().join(DB_NEXT)).unwrap();
+        assert!(ws.swap_in(next, new_mk).is_err());
+        // Still the original, and still writable: nothing goes to a stand-in.
+        assert_eq!(ws.public_identity(), old_identity);
+        assert_reads(&mut ws, &m);
+        ws.set_note_text(&m.note, "# Segredo\nescrito depois da falha")
+            .unwrap();
+        drop(ws);
+        let mut ws = Workspace::unlock(d.path(), PW).unwrap();
+        assert_eq!(ws.public_identity(), old_identity);
+        assert!(
+            ws.read_note(&m.note)
+                .unwrap()
+                .body
+                .contains("escrito depois da falha")
+        );
+        assert_eq!(ws.attachment_file(&m.file).unwrap().1, m.bytes);
     }
 
     /// A vault that has synced keeps an account derived from the old

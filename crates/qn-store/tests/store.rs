@@ -75,6 +75,16 @@ fn export_rekeyed_copies_everything_under_the_new_key_only() {
     assert_eq!(ver(&copy, &new), ver(&path, &old));
 }
 
+/// The stand-in a vault's handle holds while its database file is swapped
+/// refuses every write, so nothing written to it is lost in silence.
+#[test]
+fn a_closed_store_refuses_every_write() {
+    let s = Store::closed().unwrap();
+    assert!(s.put_note(&note("n1", None, 1)).is_err());
+    assert!(s.set_meta("k", b"v").is_err());
+    assert!(s.note("n1").is_err());
+}
+
 #[test]
 fn file_on_disk_is_encrypted_and_needs_the_key() {
     let dir = tempfile::tempdir().unwrap();

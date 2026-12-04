@@ -323,6 +323,17 @@ impl Store {
         Self::init(Connection::open_in_memory()?, key)
     }
 
+    /// A stand-in for a handle whose database had to be closed: empty, in
+    /// memory, and refusing every write, so nothing written to it can be
+    /// lost in silence. Used while a vault's database file is swapped.
+    pub fn closed() -> Result<Self> {
+        let store = Self::open_in_memory(
+            &Key32::random().map_err(|e| StoreError::Invalid(format!("random key: {e}")))?,
+        )?;
+        store.conn.execute_batch("PRAGMA query_only = ON;")?;
+        Ok(store)
+    }
+
     fn init(conn: Connection, key: &Key32) -> Result<Self> {
         // SQLite's parser makes short-lived copies of each statement and
         // frees them, and so does the page cache with decrypted pages.
