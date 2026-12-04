@@ -1,0 +1,107 @@
+# Checagem das dependências Rust (fase 10, entrega 5), rodada na CI pelo
+# job "dependências (cargo deny)" em .github/workflows/seguranca.yml e em
+# casa com `cargo deny check`.
+#
+# Analogia: a portaria do prédio confere cada fornecedor que entra. Se o
+# nome está numa lista de golpes conhecidos (advisories), se o contrato
+# dele não serve para um app fechado (licenses), se veio de um endereço
+# desconhecido (sources) ou se é uma marca que decidimos barrar (bans), a
+# entrada é recusada e a CI fica vermelha.
+#
+# Por que só o cargo deny, sem o cargo audit: os dois leem a mesma base de
+# falhas conhecidas (RustSec), e o cargo deny ainda confere licenças e de
+# onde cada pacote vem. Rodar os dois seria checar a mesma lista duas vezes.
+
+[graph]
+# Sem `targets`, o cargo deny olha as dependências de todas as plataformas:
+# o app sai para Linux, macOS e Windows, então uma falha numa dependência
+# só do Windows também conta.
+
+[advisories]
+# Falhas conhecidas, pacotes sem manutenção, inseguros ("unsound") ou
+# retirados do registro ("yanked") barram a mudança. Uma exceção entra
+# aqui em `ignore`, com o motivo e a data, e nunca sem um plano para sair.
+version = 2
+yanked = "deny"
+unmaintained = "all"
+unsound = "all"
+ignore = [
+    # heapless 0.7 (via postcard, que o Loro usa) tem 9 avisos de "unsound"
+    # de 18/11/2026, cada um preso a uma função: Deque, IndexMap, filas
+    # spsc, pool, SortedLinkedList. O postcard e o Loro só usam
+    # heapless::Vec e heapless::String, que nenhum aviso cita. Sai quando o
+    # Loro trocar o postcard para heapless 0.9.4 ou mais novo.
+    { id = "RUSTSEC-2026-0574", reason = "heapless 0.7: só Vec/String em uso (Loro via postcard)" },
+    { id = "RUSTSEC-2026-0575", reason = "heapless 0.7: só Vec/String em uso (Loro via postcard)" },
+    { id = "RUSTSEC-2026-0576", reason = "heapless 0.7: só Vec/String em uso (Loro via postcard)" },
+    { id = "RUSTSEC-2026-0577", reason = "heapless 0.7: só Vec/String em uso (Loro via postcard)" },
+    { id = "RUSTSEC-2026-0578", reason = "heapless 0.7: só Vec/String em uso (Loro via postcard)" },
+    { id = "RUSTSEC-2026-0579", reason = "heapless 0.7: só Vec/String em uso (Loro via postcard)" },
+    { id = "RUSTSEC-2026-0580", reason = "heapless 0.7: só Vec/String em uso (Loro via postcard)" },
+    { id = "RUSTSEC-2026-0581", reason = "heapless 0.7: só Vec/String em uso (Loro via postcard)" },
+    { id = "RUSTSEC-2026-0582", reason = "heapless 0.7: só Vec/String em uso (Loro via postcard)" },
+    # Sem manutenção, mas sem falha conhecida. atomic-polyfill vem do
+    # mesmo heapless 0.7 e só entra em chips sem operações atômicas (não é o
+    # caso de nenhuma plataforma do app). paste é macro de compilação do
+    # candle (busca semântica). chrono vem do zxcvbn (força da senha).
+    # Revisar quando houver versão madura das dependências sem eles.
+    { id = "RUSTSEC-2023-0089", reason = "atomic-polyfill: só em alvos sem atômicos, não usados" },
+    { id = "RUSTSEC-2024-0436", reason = "paste: macro de compilação do candle, sem falha conhecida" },
+    { id = "RUSTSEC-2026-0543", reason = "chrono: via zxcvbn, sem falha conhecida" },
+    # pin-project-lite: todas as versões 0.2.7 a 0.2.18 foram retiradas em
+    # 2/12/2026 por um erro da macro que aceitava sintaxe que deveria
+    # recusar (o código das nossas dependências não usa essa sintaxe). A
+    # única versão nova, 0.2.19, saiu em 2/12; pela regra de esperar duas
+    # semanas antes de adotar uma versão, sobe a partir de 16/12/2026, e
+    # esta linha sai junto.
+    { crate = "pin-project-lite@0.2.18", reason = "retirado em 2/12/2026; 0.2.19 entra em 16/12/2026" },
+]
+
+[licenses]
+version = 2
+# Licenças que servem para um app fechado (LicenseRef-Proprietary). As de
+# cópia fraca por arquivo (MPL-2.0) entram porque não usamos versão
+# modificada desses arquivos. GPL e AGPL ficam de fora de propósito.
+allow = [
+    "0BSD",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-1-Clause",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CC0-1.0",
+    "CDLA-Permissive-2.0",
+    "ISC",
+    "MIT",
+    "MIT-0",
+    "MPL-2.0",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+    # O SQLCipher embutido (sqlcipher-src) declara as licenças do SQLite
+    # ("blessing", domínio público) e do libtomcrypt (WTFPL).
+    "blessing",
+    "WTFPL",
+]
+confidence-threshold = 0.9
+
+[licenses.private]
+# Os crates do próprio projeto (publish = false) não precisam de licença
+# da lista: são nossos.
+ignore = true
+
+[bans]
+# Duas versões do mesmo pacote só avisam: muitas vêm de dependências de
+# terceiros (Tauri, GTK) e não temos como unificar.
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+# Só o registro oficial (crates.io). Um pacote vindo de um repositório git
+# ou de outro registro barra a mudança até alguém revisar.
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

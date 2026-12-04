@@ -175,9 +175,11 @@ impl KeyEpoch {
     }
 
     /// Checks the epoch was signed by `owner` and that every envelope in it
-    /// names this note, version, owner and the epoch context. Each
-    /// envelope's own signature is checked when it is opened, in
-    /// [`KeyEpoch::key_for`].
+    /// names this note, version, owner and the epoch context and carries a
+    /// valid signature of its own. The epoch's signature covers each
+    /// envelope's signature, and each envelope's signature covers the rest
+    /// of that envelope, so any change anywhere is refused here, not only
+    /// by the one member the changed envelope was meant for.
     pub fn verify(&self, owner: &PublicIdentity) -> Result<(), CryptoError> {
         if &self.owner != owner {
             return Err(CryptoError::Signature);
@@ -191,6 +193,7 @@ impl KeyEpoch {
             {
                 return Err(CryptoError::Signature);
             }
+            e.check_signature()?;
         }
         Ok(())
     }
@@ -353,6 +356,28 @@ mod tests {
         .unwrap();
         cut.envelopes.pop();
         assert!(cut.verify(&owner.public()).is_err());
+        // A change inside one envelope (its sealed key, its ephemeral key or
+        // its context) is refused by verify, for every reader, and not only
+        // when its own recipient tries to open it. Found by the property
+        // tests: the epoch signs each envelope's signature, not its bytes.
+        let good = KeyEpoch::create(
+            &owner,
+            "n1",
+            &old,
+            &new,
+            &[owner.public(), mallory.public()],
+        )
+        .unwrap();
+        let mut sealed = good.clone();
+        sealed.envelopes[1].sealed[0] ^= 1;
+        let mut ephemeral = good.clone();
+        ephemeral.envelopes[1].ephemeral[0] ^= 1;
+        let mut context = good.clone();
+        context.envelopes[1].context.push(0);
+        for bad in [sealed, ephemeral, context] {
+            assert_eq!(bad.verify(&owner.public()), Err(CryptoError::Signature));
+        }
+        good.verify(&owner.public()).unwrap();
         // Skipping a version is refused at creation.
         let far = new.rotate().unwrap();
         assert!(KeyEpoch::create(&owner, "n1", &old, &far, &[]).is_err());

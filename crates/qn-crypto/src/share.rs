@@ -52,6 +52,14 @@ impl ShareEnvelope {
         aad("share/sig", &fields)
     }
 
+    /// Checks the sender's signature over every field of the envelope,
+    /// without opening it. [`open_share`] runs it first; a key epoch runs
+    /// it for every envelope it carries, so a changed envelope addressed
+    /// to someone else is caught by everyone, not only by its recipient.
+    pub(crate) fn check_signature(&self) -> Result<(), CryptoError> {
+        self.sender.verify(&self.signed_bytes(), &self.signature)
+    }
+
     /// Binds the sealed note key to its note and key version.
     fn key_aad(&self) -> Vec<u8> {
         aad(
@@ -126,7 +134,7 @@ pub fn open_share(
     if expected_sender != &env.sender {
         return Err(CryptoError::Signature);
     }
-    env.sender.verify(&env.signed_bytes(), &env.signature)?;
+    env.check_signature()?;
     if env.recipient_x25519 != me.public().x25519 {
         return Err(CryptoError::Decrypt);
     }

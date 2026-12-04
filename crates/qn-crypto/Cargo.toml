@@ -31,6 +31,7 @@ insecure-test-params = []
 
 [dev-dependencies]
 qn-crypto = { path = ".", features = ["insecure-test-params"] }
+proptest.workspace = true
 
 [lints]
 workspace = true

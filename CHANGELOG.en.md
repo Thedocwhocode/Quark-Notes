@@ -11,6 +11,12 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.9.42: thousands of broken inputs against everything that comes from outside, and a check on the libraries
+
+- **Tests now try thousands of damaged inputs on everything that arrives from outside.** Before, the attack tests tried known tricks one by one. Now everything the app opens from the server, the disk or another person (edits, the list of notes, PDFs, invitations, key changes, the vault header and Sync messages) goes through thousands of altered versions: a flipped bit, a cut, extra bytes. None may open and none may crash the app, like testing a lock not only with a locksmith's five picks but with thousands of almost-right keys.
+- **These tests already found a real gap, fixed in this version.** When checking a key change, the app checked the owner's signature and who each envelope was for, but not the contents of each envelope. A dishonest server could alter one person's envelope and the other members accepted the key change; only that person refused it when opening. No fake key got in, but now any change is refused by everyone.
+- **CI checks the libraries the app uses**, on every change and every Monday: known flaws, abandoned or withdrawn libraries, licences that do not suit a closed app, and libraries from outside the official registry. On the first run, the `sha2` hashing library was on a version its authors withdrew and went back to the previous, mature one.
+
 ### v0.9.41: the sync server no longer learns how long your notes and files are
 
 - **The Sync server no longer knows how long what you write is.** Encryption already hid what each note says, but not its length: a sealed blob was exactly as long as its content. Now everything grows to one of a few sizes before it is sealed, like envelopes sold in only a few formats: up to 511 bytes everything becomes 512 (the last byte holds the end marker), so a one-letter edit and a short paragraph look the same; then 1, 2 and 4 KiB; above that, sizes that grow at most about 12%. This covers edits, whole note states, the list of notes and folders, and the titles inside invitations.
