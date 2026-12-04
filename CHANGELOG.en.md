@@ -11,6 +11,10 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.9.34: the board editor now has comments
+
+- **The board editor now has comments.** Nothing changes in the app for you. This is the third part of the clean-up: the 177 functions without an explanation in the board editor (what keeps the shapes, draws them, answers the mouse and keyboard, undoes and redoes, turns Mermaid diagrams into shapes and talks to the page) now say, right above them, what they do. Old functions without a comment went from 774 down to 597, and the baseline locked in the new number. The other 597 come in the next parts.
+
 ### v0.9.33: the core of the notes now has comments
 
 - **The core of the notes now has comments.** Nothing changes in the app for you. This is the second part of the clean-up: the 161 functions without an explanation in the core (what opens the vault, keeps and lists the notes, keeps the list that goes to your other devices, syncs, shares and builds the covers) now say, right above them, what they do. Old functions without a comment went from 935 down to 774, and the baseline locked in the new number.

@@ -15,10 +15,12 @@ use crate::render::{Cmd, PathOp, Renderer};
 const ACCENT: &str = "#c8462b";
 const ACCENT_FILL: &str = "rgba(200, 70, 43, 0.08)";
 
+/// The modifier keys of a browser event.
 fn mods(shift: bool, alt: bool, ctrl: bool) -> Mods {
     Mods { shift, alt, ctrl }
 }
 
+/// An error as a JavaScript string, for throwing to the page.
 fn js_err(e: impl std::fmt::Display) -> JsValue {
     JsValue::from_str(&e.to_string())
 }
@@ -66,6 +68,8 @@ impl CanvasApp {
         Ok(())
     }
 
+    /// The canvas changed size: sizes its backing store for the screen's pixel
+    /// ratio and tells the editor the new view size (in CSS pixels).
     pub fn resize(&mut self, width: f64, height: f64, dpr: f64) {
         self.dpr = dpr.max(1.0);
         self.canvas.set_width((width * self.dpr).round() as u32);
@@ -73,6 +77,7 @@ impl CanvasApp {
         self.ed.resize_view(width, height);
     }
 
+    /// Pointer pressed at `(x, y)` in CSS pixels; see `Editor::pointer_down`.
     pub fn pointer_down(
         &mut self,
         x: f64,
@@ -86,34 +91,42 @@ impl CanvasApp {
             .pointer_down(pt(x, y), button, mods(shift, alt, ctrl));
     }
 
+    /// Pointer moved; see `Editor::pointer_move`.
     pub fn pointer_move(&mut self, x: f64, y: f64, shift: bool, alt: bool, ctrl: bool) {
         self.ed.pointer_move(pt(x, y), mods(shift, alt, ctrl));
     }
 
+    /// Pointer released; see `Editor::pointer_up`.
     pub fn pointer_up(&mut self, x: f64, y: f64, shift: bool, alt: bool, ctrl: bool) {
         self.ed.pointer_up(pt(x, y), mods(shift, alt, ctrl));
     }
 
+    /// Double click; see `Editor::double_click`.
     pub fn double_click(&mut self, x: f64, y: f64) {
         self.ed.double_click(pt(x, y));
     }
 
+    /// Wheel or trackpad scroll; see `Editor::wheel`.
     pub fn wheel(&mut self, x: f64, y: f64, dx: f64, dy: f64, shift: bool, ctrl: bool) {
         self.ed.wheel(pt(x, y), dx, dy, mods(shift, false, ctrl));
     }
 
+    /// A key press; returns whether the editor used it (the page then stops it).
     pub fn key_down(&mut self, key: &str, shift: bool, alt: bool, ctrl: bool) -> bool {
         self.ed.key_down(key, mods(shift, alt, ctrl))
     }
 
+    /// The space bar went down or up (space-drag pans).
     pub fn set_space(&mut self, down: bool) {
         self.ed.set_space(down);
     }
 
+    /// The CSS cursor to show at `(x, y)`.
     pub fn cursor(&self, x: f64, y: f64) -> String {
         self.ed.cursor(pt(x, y)).to_owned()
     }
 
+    /// Picks a tool by name; false for an unknown name.
     pub fn set_tool(&mut self, name: &str) -> bool {
         match Tool::parse(name) {
             Some(t) => {
@@ -124,10 +137,12 @@ impl CanvasApp {
         }
     }
 
+    /// Whether a drawing tool stays on after drawing one shape.
     pub fn set_tool_locked(&mut self, locked: bool) {
         self.ed.tool_locked = locked;
     }
 
+    /// Shows or hides the dot grid.
     pub fn set_grid(&mut self, on: bool) {
         self.grid = on;
         self.ed.dirty = true;
@@ -150,6 +165,7 @@ impl CanvasApp {
         .to_string()
     }
 
+    /// Sets the style (JSON) for new shapes and the selection.
     pub fn set_style(&mut self, json: &str) -> Result<(), JsValue> {
         let s: Style = serde_json::from_str(json).map_err(js_err)?;
         self.ed.set_style(s);
@@ -173,32 +189,38 @@ impl CanvasApp {
         serde_json::Value::Array(out).to_string()
     }
 
+    /// When the editor wants a text box shown, its position and look as JSON.
     pub fn take_text_request(&mut self) -> Option<String> {
         self.ed
             .take_text_request()
             .and_then(|t| serde_json::to_string(&t).ok())
     }
 
+    /// The position and look of the text box for a text element, as JSON.
     pub fn text_edit_info(&self, id: &str) -> Option<String> {
         self.ed
             .text_edit_info(id)
             .and_then(|t| serde_json::to_string(&t).ok())
     }
 
+    /// The text box changed while typing.
     pub fn update_text(&mut self, id: &str, text: &str) {
         self.ed.update_text(id, text);
     }
 
+    /// The text box closed with this text.
     pub fn commit_text(&mut self, id: &str, text: &str) {
         self.ed.commit_text(id, text);
     }
 
+    /// Applies an element (JSON) changed on another device.
     pub fn apply_remote(&mut self, json: &str) -> Result<(), JsValue> {
         let e: Element = serde_json::from_str(json).map_err(js_err)?;
         self.ed.apply_remote_put(e);
         Ok(())
     }
 
+    /// Removes an element deleted on another device.
     pub fn remove_remote(&mut self, id: &str) {
         self.ed.apply_remote_remove(id);
     }
@@ -210,66 +232,82 @@ impl CanvasApp {
         Ok(self.ed.reload_stored(els))
     }
 
+    /// Whether the user is in the middle of a gesture or a text edit.
     pub fn busy(&self) -> bool {
         self.ed.busy()
     }
 
+    /// Undoes the last step.
     pub fn undo(&mut self) {
         self.ed.undo();
     }
 
+    /// Redoes the last undone step.
     pub fn redo(&mut self) {
         self.ed.redo();
     }
 
+    /// Zooms one preset step in or out.
     pub fn zoom_step(&mut self, up: bool) {
         self.ed.zoom_step(up);
     }
 
+    /// Back to 100%.
     pub fn reset_zoom(&mut self) {
         self.ed.reset_zoom();
     }
 
+    /// Fits the whole drawing on screen.
     pub fn zoom_to_fit(&mut self) {
         self.ed.zoom_to_fit(false);
     }
 
+    /// Deletes the selection.
     pub fn delete_selection(&mut self) {
         self.ed.delete_selection();
     }
 
+    /// Duplicates the selection.
     pub fn duplicate(&mut self) {
         self.ed.duplicate();
     }
 
+    /// Moves the selection one step (or all the way) forward or back.
     pub fn reorder(&mut self, forward: bool, to_end: bool) {
         self.ed.reorder(forward, to_end);
     }
 
+    /// Groups the selection.
     pub fn group(&mut self) {
         self.ed.group();
     }
 
+    /// Ungroups the selection.
     pub fn ungroup(&mut self) {
         self.ed.ungroup();
     }
 
+    /// Locks or unlocks the selection.
     pub fn toggle_lock(&mut self) {
         self.ed.toggle_lock();
     }
 
+    /// Selects every unlocked element.
     pub fn select_all(&mut self) {
         self.ed.select_all();
     }
 
+    /// The selection as clipboard JSON.
     pub fn copy(&self) -> Option<String> {
         self.ed.copy()
     }
 
+    /// The selection as clipboard JSON, then deletes it.
     pub fn cut(&mut self) -> Option<String> {
         self.ed.cut()
     }
 
+    /// Pastes clipboard data; returns whether anything came in.
     pub fn paste(&mut self, data: &str) -> bool {
         self.ed.paste(data)
     }
@@ -361,6 +399,7 @@ impl CanvasApp {
     }
 }
 
+/// Traces a path on the canvas (without stroking or filling it).
 fn path(ctx: &CanvasRenderingContext2d, ops: &[PathOp]) {
     ctx.begin_path();
     for op in ops {
@@ -373,6 +412,7 @@ fn path(ctx: &CanvasRenderingContext2d, ops: &[PathOp]) {
     }
 }
 
+/// Sets the line dash pattern (empty for solid).
 fn set_dash(ctx: &CanvasRenderingContext2d, dash: &[f64]) {
     let arr = js_sys::Array::new();
     for d in dash {
@@ -381,6 +421,8 @@ fn set_dash(ctx: &CanvasRenderingContext2d, dash: &[f64]) {
     let _ = ctx.set_line_dash(&arr);
 }
 
+/// Draws the renderer's commands for one element, with its opacity
+/// scaled by `fade` (faded while the eraser is over it).
 fn replay(ctx: &CanvasRenderingContext2d, cmds: &[Cmd], fade: f64) {
     for c in cmds {
         match c {
@@ -442,6 +484,8 @@ fn replay(ctx: &CanvasRenderingContext2d, cmds: &[Cmd], fade: f64) {
     }
 }
 
+/// Draws the dot grid, doubling the spacing until dots are at least 14
+/// screen pixels apart.
 fn draw_grid(ctx: &CanvasRenderingContext2d, scroll: Pt, zoom: f64, size: Pt) {
     let mut step = 20.0;
     while step * zoom < 14.0 {
@@ -463,6 +507,7 @@ fn draw_grid(ctx: &CanvasRenderingContext2d, scroll: Pt, zoom: f64, size: Pt) {
     }
 }
 
+/// Draws the selection boxes, their handles and the marquee in screen space.
 fn draw_overlay(ctx: &CanvasRenderingContext2d, ed: &Editor) {
     let o = ed.overlay();
     ctx.set_line_width(1.0);

@@ -5,6 +5,7 @@
 const DIGITS: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 const BASE: usize = 62;
 
+/// The value of one base-62 digit, or `None` if it is not one.
 fn val(c: u8) -> Option<usize> {
     DIGITS.iter().position(|&d| d == c)
 }
@@ -31,6 +32,9 @@ pub fn key_between(a: Option<&str>, b: Option<&str>) -> Option<String> {
     ok.then_some(s)
 }
 
+/// The digits of a fraction strictly between `a` and `b` (open when
+/// `None`): keeps their shared prefix, then picks the middle digit, or
+/// recurses one digit deeper when the two are adjacent.
 fn midpoint(a: &[u8], b: Option<&[u8]>) -> Option<Vec<u8>> {
     if let Some(b) = b {
         let mut n = 0;

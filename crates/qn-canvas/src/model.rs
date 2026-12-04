@@ -19,10 +19,12 @@ pub enum Kind {
 }
 
 impl Kind {
+    /// Whether the element is drawn from its points (line, arrow, free hand).
     pub fn is_linear(self) -> bool {
         matches!(self, Kind::Line | Kind::Arrow | Kind::Freedraw)
     }
 
+    /// Whether the element can take a fill (box, ellipse, diamond).
     pub fn has_fill(self) -> bool {
         matches!(self, Kind::Rectangle | Kind::Ellipse | Kind::Diamond)
     }
@@ -141,18 +143,23 @@ pub struct Element {
     pub extra: Map<String, Value>,
 }
 
+/// Stroke color of an element saved without one.
 fn default_stroke() -> String {
     "#1e1e1e".into()
 }
+/// Fill of an element saved without one: none.
 fn default_bg() -> String {
     "transparent".into()
 }
+/// Stroke width of an element saved without one.
 fn default_stroke_width() -> f64 {
     2.0
 }
+/// Roughness of an element saved without one.
 fn default_roughness() -> f64 {
     1.0
 }
+/// Opacity (percent) of an element saved without one.
 fn default_opacity() -> f64 {
     100.0
 }
@@ -195,6 +202,9 @@ impl Default for Style {
 }
 
 impl Element {
+    /// A new element of `kind` at `at`, with the current style (a fill only
+    /// where the kind takes one), one point for lines and arrows, and the
+    /// font settings for text.
     pub fn new(id: String, kind: Kind, at: Pt, style: &Style, seed: u64) -> Element {
         let mut e = Element {
             id,
@@ -249,10 +259,12 @@ impl Element {
         e
     }
 
+    /// The element's `(x, y)` in world coordinates.
     pub fn origin(&self) -> Pt {
         pt(self.x, self.y)
     }
 
+    /// The element's points, relative to its origin.
     pub fn local_points(&self) -> Vec<Pt> {
         self.points.iter().map(|p| pt(p[0], p[1])).collect()
     }
@@ -275,15 +287,20 @@ impl Element {
         self.local_bounds().center()
     }
 
+    /// The middle of the element in world coordinates.
     pub fn center(&self) -> Pt {
         self.origin() + self.local_center()
     }
 
+    /// A point of the element's own frame in world coordinates, rotated
+    /// around the element's center.
     pub fn to_world(&self, local: Pt) -> Pt {
         let c = self.local_center();
         (local - c).rotate(self.angle) + c + self.origin()
     }
 
+    /// A world point in the element's own (unrotated) frame; the inverse of
+    /// [`Element::to_world`].
     pub fn to_local(&self, world: Pt) -> Pt {
         let c = self.local_center();
         (world - self.origin() - c).rotate(-self.angle) + c
@@ -296,6 +313,7 @@ impl Element {
         r.inflate(self.stroke_width / 2.0)
     }
 
+    /// The element's points in world coordinates.
     pub fn world_points(&self) -> Vec<Pt> {
         self.local_points()
             .into_iter()
@@ -326,14 +344,17 @@ impl Element {
         self.height = lb.height();
     }
 
+    /// The text split into lines (one empty line for no text).
     pub fn text_lines(&self) -> Vec<&str> {
         self.text.as_deref().unwrap_or("").split('\n').collect()
     }
 
+    /// The font size, 20 when the element has none.
     pub fn font_size(&self) -> f64 {
         self.font_size.unwrap_or(20.0)
     }
 
+    /// The CSS font for measuring and drawing the text.
     pub fn font(&self) -> String {
         format!(
             "{}px {}",
@@ -342,6 +363,8 @@ impl Element {
         )
     }
 
+    /// Applies a style, each part only where the kind uses it (fill on
+    /// shapes, font on text, arrowheads on arrows).
     pub fn apply_style(&mut self, s: &Style) {
         self.stroke_color.clone_from(&s.stroke_color);
         if self.kind.has_fill() {
@@ -363,6 +386,7 @@ impl Element {
         }
     }
 
+    /// The element's own style, with the defaults for what its kind lacks.
     pub fn style(&self) -> Style {
         let d = Style::default();
         Style {

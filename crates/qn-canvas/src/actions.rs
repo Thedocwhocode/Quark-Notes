@@ -378,6 +378,7 @@ pub(crate) struct Unit {
 }
 
 impl Unit {
+    /// The box around every element of the unit, in world coordinates.
     fn bounds(&self) -> Rect {
         self.els
             .iter()

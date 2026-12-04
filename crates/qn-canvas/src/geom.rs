@@ -8,6 +8,7 @@ pub struct Pt {
     pub y: f64,
 }
 
+/// A point at `(x, y)`.
 pub const fn pt(x: f64, y: f64) -> Pt {
     Pt { x, y }
 }
@@ -34,10 +35,12 @@ impl Mul<f64> for Pt {
 }
 
 impl Pt {
+    /// Length of the point seen as a vector from the origin.
     pub fn len(self) -> f64 {
         self.x.hypot(self.y)
     }
 
+    /// Distance to another point.
     pub fn dist(self, o: Pt) -> f64 {
         (self - o).len()
     }
@@ -52,6 +55,7 @@ impl Pt {
         pt(self.x * c - self.y * s, self.x * s + self.y * c)
     }
 
+    /// Rotates around `center` by `angle` radians (clockwise on screen).
     pub fn rotate_around(self, center: Pt, angle: f64) -> Pt {
         (self - center).rotate(angle) + center
     }
@@ -65,6 +69,7 @@ pub struct Rect {
 }
 
 impl Rect {
+    /// The box with two opposite corners at `a` and `b`, in any order.
     pub fn from_points(a: Pt, b: Pt) -> Rect {
         Rect {
             min: pt(a.x.min(b.x), a.y.min(b.y)),
@@ -72,6 +77,7 @@ impl Rect {
         }
     }
 
+    /// The smallest box holding every point, or `None` for no points.
     pub fn bounding(points: impl IntoIterator<Item = Pt>) -> Option<Rect> {
         let mut it = points.into_iter();
         let first = it.next()?;
@@ -88,6 +94,7 @@ impl Rect {
         Some(r)
     }
 
+    /// The smallest box holding both boxes.
     pub fn union(self, o: Rect) -> Rect {
         Rect {
             min: pt(self.min.x.min(o.min.x), self.min.y.min(o.min.y)),
@@ -95,14 +102,17 @@ impl Rect {
         }
     }
 
+    /// Width of the box.
     pub fn width(self) -> f64 {
         self.max.x - self.min.x
     }
 
+    /// Height of the box.
     pub fn height(self) -> f64 {
         self.max.y - self.min.y
     }
 
+    /// The middle of the box.
     pub fn center(self) -> Pt {
         pt(
             (self.min.x + self.max.x) / 2.0,
@@ -110,14 +120,17 @@ impl Rect {
         )
     }
 
+    /// Whether the point is inside the box or on its edge.
     pub fn contains(self, p: Pt) -> bool {
         p.x >= self.min.x && p.x <= self.max.x && p.y >= self.min.y && p.y <= self.max.y
     }
 
+    /// Whether the other box lies wholly inside this one.
     pub fn contains_rect(self, o: Rect) -> bool {
         self.contains(o.min) && self.contains(o.max)
     }
 
+    /// Whether the two boxes overlap or touch.
     pub fn intersects(self, o: Rect) -> bool {
         self.min.x <= o.max.x
             && self.max.x >= o.min.x
@@ -125,6 +138,7 @@ impl Rect {
             && self.max.y >= o.min.y
     }
 
+    /// The box grown by `by` on every side (shrunk when negative).
     pub fn inflate(self, by: f64) -> Rect {
         Rect {
             min: pt(self.min.x - by, self.min.y - by),
@@ -132,6 +146,7 @@ impl Rect {
         }
     }
 
+    /// The four corners, clockwise from the top left.
     pub fn corners(self) -> [Pt; 4] {
         [
             self.min,
@@ -153,6 +168,8 @@ pub fn dist_to_segment(p: Pt, a: Pt, b: Pt) -> f64 {
     p.dist(a + ab * t)
 }
 
+/// Distance from `p` to the nearest segment of the line through `pts`;
+/// `closed` also counts the segment from the last point back to the first.
 pub fn dist_to_polyline(p: Pt, pts: &[Pt], closed: bool) -> f64 {
     match pts.len() {
         0 => f64::INFINITY,

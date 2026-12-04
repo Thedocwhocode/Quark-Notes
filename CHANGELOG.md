@@ -9,6 +9,23 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.9.34] - 2026-12-04
+
+### Em linguagem simples
+
+#### Mudado
+
+- **O editor de quadros ganhou comentários.** Nada muda no app para quem usa. É a terceira parte da faxina: as 177 funções sem explicação do editor de quadros (o que guarda as formas, desenha, responde ao mouse e ao teclado, desfaz e refaz, transforma diagramas Mermaid em formas e conversa com a página) agora dizem, logo acima, o que fazem. As funções antigas sem comentário caíram de 774 para 597, e a linha de base travou o novo número.
+
+#### Limites conhecidos
+
+- Faltam 597 funções antigas: o app e o restante, nas próximas partes.
+
+### Mudado
+
+- Comentários de documentação (`///`) acima das 177 funções sem comentário de `crates/qn-canvas`: `editor.rs` (69), `web.rs` (42), `mermaid.rs` (21), `model.rs` (19) e `actions.rs`, `geom.rs`, `zindex.rs` e `render.rs` (27 juntos). Nenhuma linha de código mudou.
+- `scripts/qualidade-base.json`: `funcoes_sem_comentario` de 774 para 597.
+
 ## [v0.9.33] - 2026-12-04
 
 ### Em linguagem simples

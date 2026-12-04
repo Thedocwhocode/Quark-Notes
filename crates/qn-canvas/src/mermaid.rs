@@ -344,6 +344,7 @@ fn header(stmt: &str, line: usize) -> Result<Option<Direction>, Problem> {
     Ok(Some(dir))
 }
 
+/// A syntax problem at `line`, quoting up to 60 characters of the statement.
 fn syntax(line: usize, stmt: &str) -> Problem {
     let text: String = stmt.chars().take(60).collect();
     Problem::Syntax { line, text }
@@ -436,32 +437,39 @@ struct Scan<'a> {
 }
 
 impl Scan<'_> {
+    /// The character under the cursor.
     fn peek(&self) -> Option<char> {
         self.c.get(self.i).copied()
     }
 
+    /// The character `k` places after the cursor.
     fn at(&self, k: usize) -> Option<char> {
         self.c.get(self.i + k).copied()
     }
 
+    /// Whether the text at the cursor starts with `s`.
     fn starts(&self, s: &str) -> bool {
         s.chars().enumerate().all(|(k, ch)| self.at(k) == Some(ch))
     }
 
+    /// Moves the cursor past spaces.
     fn ws(&mut self) {
         while self.peek().is_some_and(char::is_whitespace) {
             self.i += 1;
         }
     }
 
+    /// Whether the cursor is at the end of the statement.
     fn done(&self) -> bool {
         self.i >= self.c.len()
     }
 
+    /// A syntax problem about this statement.
     fn fail(&self) -> Problem {
         syntax(self.line, self.stmt)
     }
 
+    /// Moves past a run of `ch` and says how many there were.
     fn count(&mut self, ch: char) -> usize {
         let from = self.i;
         while self.peek() == Some(ch) {
@@ -486,11 +494,15 @@ impl Scan<'_> {
     }
 }
 
+/// Whether `c` can be part of a node id (letters, digits, `_`).
 fn is_id_char(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
 
 impl Parser {
+    /// Reads one statement: a group of nodes, then any number of links each
+    /// followed by another group, adding an edge from every node on the left
+    /// to every node on the right.
     fn statement(&mut self, stmt: &str, line: usize) -> Result<(), Problem> {
         let mut s = Scan {
             c: stmt.chars().collect(),
@@ -544,6 +556,8 @@ impl Parser {
         }
     }
 
+    /// Reads one node id with its optional shape and text (and skips a
+    /// `:::class`), adding the node the first time it appears; returns its index.
     fn node(&mut self, s: &mut Scan<'_>) -> Result<usize, Problem> {
         let from = s.i;
         while s.peek().is_some_and(is_id_char) {
@@ -741,6 +755,7 @@ impl Parser {
 }
 
 impl Scan<'_> {
+    /// Whether the text `k` places after the cursor starts with `pat`.
     fn starts_at(&self, k: usize, pat: &str) -> bool {
         pat.chars()
             .enumerate()
@@ -760,6 +775,7 @@ fn label_run(s: &mut Scan<'_>, close: &str) -> Option<String> {
     s.until(close)
 }
 
+/// The arrowhead an end mark stands for: `x` a bar, `o` a dot.
 fn head_of(c: char) -> Arrowhead {
     if c == 'x' {
         Arrowhead::Bar
@@ -957,6 +973,7 @@ pub fn layout(
     out
 }
 
+/// A centered text element of `size`, measured to fit its text.
 pub(crate) fn text_element(
     text: &str,
     style: &Style,
@@ -1128,19 +1145,23 @@ struct Frame {
 }
 
 impl Frame {
+    /// Whether the diagram flows sideways (left to right or right to left).
     fn across(&self) -> bool {
         matches!(self.dir, Direction::Right | Direction::Left)
     }
 
+    /// Whether the diagram flows against the page (upwards or leftwards).
     fn flipped(&self) -> bool {
         matches!(self.dir, Direction::Up | Direction::Left)
     }
 
+    /// The page point at `a` along the flow and `b` across it.
     fn page_at(&self, a: f64, b: f64) -> Pt {
         let a = if self.flipped() { -a } else { a };
         if self.across() { pt(a, b) } else { pt(b, a) }
     }
 
+    /// A page point as `(along the flow, across it)`; the inverse of `page_at`.
     fn flow_of(&self, p: Pt) -> (f64, f64) {
         let (a, b) = if self.across() {
             (p.x, p.y)
@@ -1150,10 +1171,12 @@ impl Frame {
         (if self.flipped() { -a } else { a }, b)
     }
 
+    /// The part of a size that runs along the flow.
     fn along(&self, s: Pt) -> f64 {
         if self.across() { s.x } else { s.y }
     }
 
+    /// The part of a size that runs across the flow.
     fn cross(&self, s: Pt) -> f64 {
         if self.across() { s.y } else { s.x }
     }
@@ -1424,6 +1447,8 @@ impl Router<'_> {
     }
 }
 
+/// An arrow through `points`, with the edge's arrowheads and line style
+/// (dotted, or twice as thick).
 pub(crate) fn arrow_element(points: &[Pt], e: &Edge, style: &Style, ids: &mut Ids<'_>) -> Element {
     let (id, seed) = ids();
     let origin = points[0];
