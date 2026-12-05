@@ -15,8 +15,8 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use qn_crypto::{
     ContentKind, DeviceKey, EditorPass, IdentityHandover, KeyEpoch, NoteKey, PublicIdentity,
-    Recipient, RecoveryPhrase, ShareEnvelope, Vault, VaultHeader, WrappedNoteKey, open_share,
-    piece_blob, seal_share, split_piece, split_update,
+    RecoveryPhrase, ShareEnvelope, Vault, VaultHeader, WrappedNoteKey, open_share, piece_blob,
+    seal_share, split_piece, split_update,
 };
 use qn_sync_proto::{
     AccountId, Auth, ClientMsg, DOC_DELETED, DeviceInfo, DocId, ErrorCode, Fixed, HEADER_OLDER,
@@ -32,6 +32,7 @@ use crate::{CoreError, Result, Workspace, now_ms};
 pub(crate) mod carry;
 use carry::ACCOUNT_CLOSED_HERE;
 pub use carry::CarryLeft;
+mod cards;
 mod handover;
 use handover::is_notice;
 mod members;
@@ -431,6 +432,9 @@ pub struct Member {
     pub role: String,
     /// The name the user gave this person, or empty.
     pub name: String,
+    /// The invite is waiting for this person's ML-KEM card: they have not
+    /// opened the updated app since sync protocol 7 (entrega 8b).
+    pub waiting: bool,
 }
 
 /// Someone we shared with or got a share from.
@@ -651,6 +655,10 @@ pub struct SyncSession {
     /// until the server answers it: a refusal leaves it here, so the fold
     /// is not sent again and again (see `Workspace::manifest_fold_owed`).
     manifest_fold: Option<([u8; 16], Vec<u8>)>,
+    /// When this connection last asked the server for each person's
+    /// ML-KEM card (ms), so an invite waiting for one asks again now and
+    /// then, not on every poll (see `Workspace::awaiting_owed`).
+    cards_asked: HashMap<[u8; 16], i64>,
     changes: SyncChanges,
 }
 
@@ -735,6 +743,7 @@ impl SyncSession {
             poll_wanted: false,
             account: None,
             manifest_fold: None,
+            cards_asked: HashMap::new(),
             changes: SyncChanges::default(),
         }
     }
@@ -1109,10 +1118,10 @@ impl Workspace {
             ) else {
                 continue;
             };
-            let mut recipients = vec![Recipient::classic(self.identity.public())];
+            let mut recipients = vec![self.own_recipient()?];
             for (_, code) in self.store.members(&note_id)? {
                 if let Ok(p) = parse_share_code(&code) {
-                    recipients.push(Recipient::classic(p));
+                    recipients.push(self.recipient_for(&p)?);
                 }
             }
             let editors = self.note_editors(&note_id)?;
@@ -1374,6 +1383,8 @@ impl Workspace {
                 // Role changes the server has not confirmed (see
                 // `set_member_role`).
                 out.extend(self.roles_owed(s)?);
+                // Our ML-KEM card, and the cards still missing (entrega 8b).
+                out.extend(self.cards_owed(s)?);
                 Ok(out)
             }
             ServerMsg::Ack {
@@ -1959,7 +1970,11 @@ impl Workspace {
                 }
                 Ok(vec![])
             }
-            ServerMsg::Header { .. } | ServerMsg::Pong | ServerMsg::AccountClosed => Ok(vec![]),
+            ServerMsg::KemCard { account, card } => self.card_received(s, account, card),
+            ServerMsg::Header { .. }
+            | ServerMsg::Pong
+            | ServerMsg::AccountClosed
+            | ServerMsg::KemCardStored => Ok(vec![]),
         }
     }
 
@@ -2066,6 +2081,8 @@ impl Workspace {
         // Our notes shared again with someone who changed their keys, once
         // their old identity's removal is through.
         out.extend(self.handovers_owed(s)?);
+        // Invites that waited for their person's ML-KEM card, now pinned.
+        out.extend(self.awaiting_owed(s)?);
         // The owners of notes shared with us, told of our change of keys.
         out.extend(self.notices_owed(s)?);
         // What this device brought from before another device changed the
@@ -2942,6 +2959,11 @@ impl Workspace {
                 "conversations and memories are not shared".into(),
             ));
         }
+        // An invite is sealed only in the hybrid suite (entrega 8b): one to
+        // someone whose card is not pinned yet waits for it.
+        if !self.has_card(&recipient)? {
+            return self.await_card(note_id, &recipient, role);
+        }
         // The newest key the server stored, whose epoch was read here: a
         // newer one that only reached us through the manifest would be
         // turned back, or could hand the key to someone that epoch left out.
@@ -3125,11 +3147,12 @@ impl Workspace {
             pass,
             handover: self.own_handover()?,
         })?;
-        // Classic (X25519) until the server carries ML-KEM cards (entrega
-        // 8b); the envelope format already takes the hybrid suite.
+        // Hybrid with the person's pinned card. A share sealed before
+        // entrega 8b and sealed again now, for someone with no card yet,
+        // stays classic as it was.
         let envelope = seal_share(
             &self.identity,
-            &Recipient::classic(*recipient),
+            &self.recipient_for(recipient)?,
             note_id,
             key,
             &context,
@@ -3436,6 +3459,10 @@ impl Workspace {
             .find(|(a, _, _)| *a == member.0)
             .map(|(_, c, r)| (c, r))
         else {
+            // An invite waiting for their card goes out with the new role.
+            if self.set_awaiting_role(note_id, code, role)? {
+                return Ok(vec![]);
+            }
             return Err(CoreError::NotFound("that person is not a member".into()));
         };
         let before = role_of(&role_before);
@@ -3518,6 +3545,18 @@ impl Workspace {
             return Err(CoreError::Invalid(
                 "only the owner can change who has this note".into(),
             ));
+        }
+        // An invite still waiting for their card never reached the server:
+        // dropping it is all there is to do, unless they are also on the
+        // note already (a new role for a member, waiting).
+        if self.cancel_awaiting(note_id, code)?
+            && !self
+                .store
+                .members(note_id)?
+                .iter()
+                .any(|(a, _)| *a == member.0)
+        {
+            return Ok(());
         }
         // The new key goes to everyone on the list, so the list must hold
         // what the account's other devices decided: someone shared there
@@ -3672,7 +3711,10 @@ impl Workspace {
         }
         let old = self.note_key(note_id)?;
         let new = old.rotate()?;
-        let mut recipients = vec![Recipient::classic(self.identity.public())];
+        // Each member with their pinned card; one with none yet (they have
+        // not opened the updated app) gets this key in the classic suite,
+        // so a removal changes the key at once (entrega 8b).
+        let mut recipients = vec![self.own_recipient()?];
         let mut listed = HashSet::new();
         for (account, code) in self.store.members(note_id)? {
             if Some(&account) == removed {
@@ -3680,7 +3722,7 @@ impl Workspace {
             }
             listed.insert(account);
             if let Ok(p) = parse_share_code(&code) {
-                recipients.push(Recipient::classic(p));
+                recipients.push(self.recipient_for(&p)?);
             }
         }
         // Removals whose earlier epoch lost wait on this one. Someone
@@ -4455,8 +4497,10 @@ impl Workspace {
                 code,
                 fingerprint,
                 role,
+                waiting: false,
             });
         }
+        out.extend(self.awaiting_members(note_id)?);
         Ok(out)
     }
 
@@ -4937,7 +4981,7 @@ mod stale_tests {
 
     /// A note followed and caught up, whose one edit, sent under key 1,
     /// the server has acknowledged.
-    fn one_edit_acked(w: &mut Workspace) -> (SyncSession, String, DocId) {
+    pub(in crate::sync) fn one_edit_acked(w: &mut Workspace) -> (SyncSession, String, DocId) {
         let (mut s, note_id, doc, first) = one_edit_on_its_way(w);
         w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
         (s, note_id, doc)
@@ -5268,7 +5312,7 @@ mod stale_tests {
         assert!(errors[0].contains("fold it again"), "{errors:?}");
     }
 
-    fn workspace(d: &tempfile::TempDir) -> Workspace {
+    pub(in crate::sync) fn workspace(d: &tempfile::TempDir) -> Workspace {
         Workspace::create(d.path(), PASSWORD, KdfParams::insecure_fast())
             .unwrap()
             .0
@@ -5305,7 +5349,7 @@ mod stale_tests {
             .unwrap();
     }
 
-    fn ack(doc: DocId, update: [u8; 16], seq: u64) -> ServerMsg {
+    pub(in crate::sync) fn ack(doc: DocId, update: [u8; 16], seq: u64) -> ServerMsg {
         ServerMsg::Ack {
             doc,
             update: Fixed(update),
@@ -5476,7 +5520,7 @@ mod stale_tests {
             .collect()
     }
 
-    fn grants(out: &[ClientMsg]) -> Vec<(AccountId, Option<u32>)> {
+    pub(in crate::sync) fn grants(out: &[ClientMsg]) -> Vec<(AccountId, Option<u32>)> {
         out.iter()
             .filter_map(|m| match m {
                 ClientMsg::Grant {
@@ -5492,7 +5536,7 @@ mod stale_tests {
     /// The nonce of the first grant in `out`.
     /// The server's word that `member` now holds `role` on `doc`, for the
     /// grant `nonce`, taken in; what this device sends back.
-    fn granted(
+    pub(in crate::sync) fn granted(
         w: &mut Workspace,
         s: &mut SyncSession,
         doc: DocId,
@@ -5524,7 +5568,7 @@ mod stale_tests {
         w.share_note(s, note_id, &code, Role::Editor).unwrap()
     }
 
-    fn grant_nonce(out: &[ClientMsg]) -> u64 {
+    pub(in crate::sync) fn grant_nonce(out: &[ClientMsg]) -> u64 {
         out.iter()
             .find_map(|m| match m {
                 ClientMsg::Grant { nonce, .. } => Some(*nonce),
@@ -6308,7 +6352,7 @@ mod stale_tests {
     }
 
     /// The epoch pushed in `out`, read back.
-    fn pushed_epoch(out: &[ClientMsg]) -> Option<([u8; 16], KeyEpoch)> {
+    pub(in crate::sync) fn pushed_epoch(out: &[ClientMsg]) -> Option<([u8; 16], KeyEpoch)> {
         out.iter().find_map(|m| match m {
             ClientMsg::Push {
                 update,

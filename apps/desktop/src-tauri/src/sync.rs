@@ -60,6 +60,9 @@ pub struct MemberDto {
     pub role: String,
     /// The name the user gave this person, or empty.
     pub name: String,
+    /// The invite waits for this person to open the updated app once (their
+    /// ML-KEM card, entrega 8b).
+    pub waiting: bool,
 }
 
 /// The role the window names, "editor" or "reader"; anything else is refused.
@@ -461,6 +464,7 @@ impl Backend {
                     fingerprint: m.fingerprint,
                     role: m.role,
                     name: m.name,
+                    waiting: m.waiting,
                 })
                 .collect())
         })

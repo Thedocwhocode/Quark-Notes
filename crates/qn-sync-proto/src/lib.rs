@@ -38,7 +38,13 @@ pub use msg::{
 /// v0.9.45 app stores a received base before importing it and would fail to
 /// open the vault on the next start; the version keeps it off a server that
 /// may hold such a base.
-pub const PROTOCOL_VERSION: u16 = 6;
+///
+/// Protocol 7 (v0.9.49) adds the ML-KEM cards ([`ClientMsg::PutKemCard`],
+/// [`ClientMsg::FetchKemCard`]): from it on, shares and key epochs are
+/// sealed in the hybrid mode (X25519 + ML-KEM-1024), so every app that
+/// shares has to publish its card, and a server that cannot keep one is
+/// turned away.
+pub const PROTOCOL_VERSION: u16 = 7;
 /// The message of an [`ErrorCode::AccountClosed`] about the account this
 /// connection logged in as: another device changed the vault's keys and
 /// closed it. The same code with [`OTHER_ACCOUNT_CLOSED`] is about someone
@@ -66,6 +72,10 @@ pub const MAX_UPDATE: usize = 8 * 1024 * 1024;
 pub const MAX_BASE: usize = MAX_FRAME - 64 * 1024;
 /// Largest share envelope or vault header.
 pub const MAX_SMALL_BLOB: usize = 64 * 1024;
+/// Largest ML-KEM card a server keeps. A card is about 2.3 KiB of JSON
+/// (the 1568-byte key and a signature, in base64); the room left is for a
+/// later signature scheme with bigger signatures (ML-DSA-87: 4627 bytes).
+pub const MAX_KEM_CARD: usize = 12 * 1024;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ProtoError {

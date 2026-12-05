@@ -137,6 +137,19 @@ pub enum ClientMsg {
     DeleteDoc {
         doc: DocId,
     },
+    /// Stores this account's ML-KEM card (protocol 7), replacing the one
+    /// stored: the identity's signed post-quantum key, which others fetch
+    /// to seal shares in the hybrid mode. The server keeps the bytes as
+    /// they come (at most [`crate::MAX_KEM_CARD`]); each app checks the
+    /// signature against the identity it already pinned, so a card the
+    /// server swaps opens nothing. Answered with [`ServerMsg::KemCardStored`].
+    PutKemCard {
+        card: ByteBuf,
+    },
+    /// Another account's ML-KEM card. Answered with [`ServerMsg::KemCard`].
+    FetchKemCard {
+        account: AccountId,
+    },
     Ping,
 }
 
@@ -383,6 +396,15 @@ pub enum ServerMsg {
     Deleted {
         doc: DocId,
     },
+    /// The card of [`ClientMsg::PutKemCard`] is stored.
+    KemCardStored,
+    /// The answer to [`ClientMsg::FetchKemCard`]: `card` is `None` when the
+    /// account published none yet (its app is older than protocol 7, or has
+    /// not connected since) or is closed.
+    KemCard {
+        account: AccountId,
+        card: Option<ByteBuf>,
+    },
 }
 
 /// `true`, the default for a `writable` that an older server leaves out.
@@ -421,6 +443,12 @@ mod tests {
             },
             ClientMsg::DeleteDoc {
                 doc: Fixed([4; 16]),
+            },
+            ClientMsg::PutKemCard {
+                card: ByteBuf::from(vec![5; 40]),
+            },
+            ClientMsg::FetchKemCard {
+                account: Fixed([6; 16]),
             },
             ClientMsg::RevokeDevice {
                 device: Fixed([7; 32]),
@@ -485,6 +513,15 @@ mod tests {
             },
             ServerMsg::Deleted {
                 doc: Fixed([1; 16]),
+            },
+            ServerMsg::KemCardStored,
+            ServerMsg::KemCard {
+                account: Fixed([6; 16]),
+                card: Some(ByteBuf::from(vec![5; 40])),
+            },
+            ServerMsg::KemCard {
+                account: Fixed([6; 16]),
+                card: None,
             },
         ] {
             assert_eq!(decode::<ServerMsg>(&encode(&m).unwrap()).unwrap(), m);

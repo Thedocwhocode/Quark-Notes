@@ -1160,6 +1160,30 @@ impl Store {
         Ok(())
     }
 
+    /// Pins a contact's ML-KEM card: kept only if none is pinned yet, so the
+    /// first card that checked against their identity stays. False when one
+    /// was pinned before (or the contact is unknown).
+    pub fn pin_contact_card(&self, account: &[u8; 16], card: &[u8]) -> Result<bool> {
+        let n = self.conn.execute(
+            "UPDATE contacts SET kem_card = ?2 WHERE account = ?1 AND kem_card IS NULL",
+            params![account.as_slice(), card],
+        )?;
+        Ok(n == 1)
+    }
+
+    /// The ML-KEM card pinned for a contact, if any.
+    pub fn contact_card(&self, account: &[u8; 16]) -> Result<Option<Vec<u8>>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT kem_card FROM contacts WHERE account = ?1",
+                [account.as_slice()],
+                |r| r.get::<_, Option<Vec<u8>>>(0),
+            )
+            .optional()?
+            .flatten())
+    }
+
     /// Marks a contact as verified or not; `NotFound` when the contact is unknown.
     pub fn set_contact_verified(&self, account: &[u8; 16], verified: bool) -> Result<()> {
         let n = self.conn.execute(

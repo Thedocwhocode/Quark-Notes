@@ -619,6 +619,8 @@ export interface Member {
   role: Role;
   /** The name the user gave this person; empty if none. */
   name: string;
+  /** The invite waits for this person to open the updated app once (their key card). */
+  waiting: boolean;
 }
 
 /** How a candidate vault password fares against the rule Rust enforces. */

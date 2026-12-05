@@ -427,6 +427,49 @@ async fn sharing_a_note_with_someone_else() {
     bia.stop().await;
 }
 
+/// An invite to someone who has not opened the updated app waits on the
+/// owner's device, sends the server nothing but a request for their key
+/// card, and goes out once the card is there, sealed with the hybrid
+/// envelope (the server holds an ML-KEM ciphertext for it, nothing older).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_invite_waits_for_the_person_s_key_card_and_goes_out_hybrid() {
+    let (addr, repo) = serve_keeping().await;
+    let [mut ana] = online(addr).await;
+    let (mut bia, _) = Dev::create();
+    let note = ana
+        .posted_note("ana's note on the server", "Plano da tese")
+        .await;
+    ana.client().share(&note, &bia.code()).await.unwrap();
+    let waiting = |d: &Dev| d.with(|w| w.members(&note).unwrap()[0].waiting);
+    assert!(waiting(&ana));
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(waiting(&ana), "no card on the server yet");
+    let sealed_for_kem = |repo: &MemRepo| {
+        repo.stored_bytes()
+            .iter()
+            .any(|b| b.windows(8).any(|w| w == b"\"kem_ct\""))
+    };
+    assert!(!sealed_for_kem(&repo));
+
+    // Bia opens the app (it publishes her card); Ana's next connection
+    // fetches and pins it, and the invite goes out.
+    bia.start(addr).await;
+    ana.stop().await;
+    ana.start(addr).await;
+    ana.until("the invite goes out", |d| !waiting(d)).await;
+    bia.until("the invite in bia's inbox", |d| {
+        d.with(|w| w.incoming_shares().unwrap().len()) == 1
+    })
+    .await;
+    assert!(sealed_for_kem(&repo), "the envelope is hybrid");
+    let id = bia.with(|w| w.incoming_shares().unwrap())[0].id;
+    assert_eq!(bia.with(|w| w.accept_share(id).unwrap()), note);
+    bia.poke();
+    bia.reads("the shared note", &note, "Plano da tese").await;
+    ana.stop().await;
+    bia.stop().await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_unreachable_server_reports_offline_and_sharing_needs_a_line() {
     // Bind and drop a port so nothing listens there.

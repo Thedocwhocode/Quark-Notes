@@ -938,6 +938,7 @@ fn members_from_before_count_from_zero_and_read_epochs_carry_over() {
         conn.execute_batch(
             "DROP TABLE attachment_copies;
              ALTER TABLE note_members DROP COLUMN since;
+             ALTER TABLE contacts DROP COLUMN kem_card;
              DELETE FROM meta WHERE key LIKE 'epoch\\_read:%' ESCAPE '\\';
              PRAGMA user_version = 9;",
         )
@@ -1074,4 +1075,22 @@ fn a_purge_that_fails_half_way_keeps_everything() {
     assert_eq!(s.outbox().unwrap().len(), 1, "its queue went");
     assert!(s.meta("pass:n1").unwrap().is_some());
     assert!(s.meta("other").unwrap().is_some());
+}
+
+/// A contact's key card is pinned the first time and never replaced, so a
+/// server that later hands a different card cannot swap it.
+#[test]
+fn a_contacts_key_card_is_pinned_once() {
+    let s = mem();
+    let bia = [7u8; 16];
+    assert!(
+        !s.pin_contact_card(&bia, b"card").unwrap(),
+        "no contact yet"
+    );
+    s.remember_contact(&bia, "code", 1).unwrap();
+    assert_eq!(s.contact_card(&bia).unwrap(), None);
+    assert!(s.pin_contact_card(&bia, b"card").unwrap());
+    assert!(!s.pin_contact_card(&bia, b"other").unwrap());
+    assert_eq!(s.contact_card(&bia).unwrap(), Some(b"card".to_vec()));
+    assert_eq!(s.contact_card(&[8; 16]).unwrap(), None);
 }

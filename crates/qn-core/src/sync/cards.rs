@@ -1,0 +1,638 @@
+//! ML-KEM cards (entrega 8b, sync protocol 7): sealing invites and key
+//! epochs with the hybrid suite (X25519 + ML-KEM-1024).
+//!
+//! Analogy: each person hangs a second padlock next to their door, a
+//! model no future lock-picking machine opens, with a tag they signed
+//! saying it is theirs. Before handing someone a key, the app takes their
+//! padlock from the noticeboard (the sync server), checks the tag against
+//! the signature it already knows from them (their share code) and, the
+//! first time it checks, keeps that padlock (it pins it). From then on a
+//! key goes to them inside both padlocks, the old one and the new; a
+//! noticeboard that later swaps the padlock is never believed.
+//!
+//! In the code:
+//! - each connection publishes this account's own card
+//!   ([`ClientMsg::PutKemCard`]) and asks for the card of every known
+//!   person that has none pinned yet ([`ClientMsg::FetchKemCard`]);
+//! - a card that comes back is checked against the identity of their share
+//!   code ([`KemCard::verify`]) and pinned in the contact's row;
+//! - a new invite to someone without a pinned card waits for it (they
+//!   publish it the first time they open the updated app), listed with the
+//!   note's people as waiting, and goes out when the card comes;
+//! - key epochs seal to each member with their pinned card, and in the
+//!   classic suite for a member with none yet: a removal changes the key
+//!   at once rather than waiting for everyone to update.
+
+use qn_crypto::{KemCard, PublicIdentity, Recipient};
+use qn_sync_proto::{AccountId, ClientMsg, MAX_KEM_CARD, Role};
+use serde::{Deserialize, Serialize};
+use serde_bytes::ByteBuf;
+
+use super::{Member, SyncSession, account_of, parse_share_code, role_name, role_of, share_code};
+use crate::{Result, Workspace, now_ms};
+
+/// The invites waiting for their person's ML-KEM card, as JSON
+/// (`Vec<AwaitingShare>`). Kept in the encrypted vault until the card
+/// comes, the person is taken off the note or the note is no longer ours.
+pub(super) const SHARES_AWAITING_CARD: &str = "shares_awaiting_card";
+
+/// How many cards one connection asks for at most, so a vault with a long
+/// list of people who never updated does not flood the server each time.
+const MAX_CARD_FETCHES: usize = 64;
+
+/// How long an invite waiting for a card waits before its connection asks
+/// for the card again (ms): the person may open the updated app at any
+/// time, and the invite should not wait for the next login.
+const CARD_ASK_AGAIN_MS: i64 = 60_000;
+
+#[cfg(test)]
+thread_local! {
+    /// Whether invites wait for a pinned card in this test thread. The sharing
+    /// tests written before entrega 8b exercise the share machinery itself, in
+    /// the classic suite, with people whose private keys they do not keep (so
+    /// no card can be signed for them); only the card tests turn the wait on.
+    pub(crate) static CARD_GATE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// An invite asked for while its person had no pinned card.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct AwaitingShare {
+    note_id: String,
+    /// The person's share code, as [`share_code`] writes it.
+    code: String,
+    /// `"editor"` or `"reader"`.
+    role: String,
+}
+
+impl Workspace {
+    /// Who to seal a key to for `identity`: with their pinned ML-KEM card
+    /// (hybrid) when there is one, in the classic suite otherwise. Our own
+    /// identity always has its card.
+    pub(super) fn recipient_for(&self, identity: &PublicIdentity) -> Result<Recipient> {
+        if *identity == self.identity.public() {
+            return self.own_recipient();
+        }
+        let account = account_of(identity);
+        let Some(bytes) = self.store.contact_card(&account.0)? else {
+            return Ok(Recipient::classic(*identity));
+        };
+        // Pinned only after it checked, inside the encrypted vault: a card
+        // that no longer reads is a damaged vault, and the classic suite
+        // still keeps the key from the server.
+        match serde_json::from_slice::<KemCard>(&bytes)
+            .ok()
+            .and_then(|c| c.verify(identity).ok())
+        {
+            Some(r) => Ok(r),
+            None => {
+                eprintln!("a pinned key card no longer checks; sealing in the classic suite");
+                Ok(Recipient::classic(*identity))
+            }
+        }
+    }
+
+    /// This account itself as a recipient: always hybrid.
+    pub(super) fn own_recipient(&self) -> Result<Recipient> {
+        Ok(self.identity.kem_card().verify(&self.identity.public())?)
+    }
+
+    /// Whether `identity` has a card pinned here (or is our own).
+    pub(super) fn has_card(&self, identity: &PublicIdentity) -> Result<bool> {
+        #[cfg(test)]
+        if !CARD_GATE.get() {
+            return Ok(true);
+        }
+        Ok(*identity == self.identity.public()
+            || self.store.contact_card(&account_of(identity).0)?.is_some())
+    }
+
+    /// What each connection sends once logged in: this account's own card,
+    /// then a request for the card of each person on our notes, among the
+    /// contacts or waiting for an invite, that has none pinned yet.
+    pub(super) fn cards_owed(&self, s: &mut SyncSession) -> Result<Vec<ClientMsg>> {
+        let own = serde_json::to_vec(&self.identity.kem_card())?;
+        let mut out = vec![ClientMsg::PutKemCard {
+            card: ByteBuf::from(own),
+        }];
+        let mut asked = std::collections::HashSet::new();
+        // The invites waiting first: they are what the user is waiting on.
+        let waiting = self.awaiting_shares()?.into_iter().map(|a| a.code);
+        let contacts = self.store.contacts()?.into_iter().map(|c| c.code);
+        let mut members = Vec::new();
+        for note_id in self.store.all_note_ids()? {
+            if self.store.note_owner(&note_id)?.is_none() {
+                members.extend(self.store.members(&note_id)?.into_iter().map(|(_, c)| c));
+            }
+        }
+        for code in waiting.chain(contacts).chain(members) {
+            if out.len() > MAX_CARD_FETCHES {
+                break;
+            }
+            let Ok(p) = parse_share_code(&code) else {
+                continue;
+            };
+            let account = account_of(&p);
+            if self.has_card(&p)? || !asked.insert(account.0) {
+                continue;
+            }
+            s.cards_asked.insert(account.0, now_ms());
+            out.push(ClientMsg::FetchKemCard { account });
+        }
+        Ok(out)
+    }
+
+    /// The server's answer to [`ClientMsg::FetchKemCard`]. A card that
+    /// checks against the identity we know for that account is pinned, and
+    /// the invites waiting for it go out now. No card (they have not
+    /// opened the updated app yet) leaves the invites waiting.
+    pub(super) fn card_received(
+        &mut self,
+        s: &mut SyncSession,
+        account: AccountId,
+        card: Option<ByteBuf>,
+    ) -> Result<Vec<ClientMsg>> {
+        let Some(card) = card else {
+            return Ok(vec![]);
+        };
+        // Whose card this is comes from what we know, never from the card:
+        // a share code we saved, or one an invite waits on.
+        let Some(identity) = self.known_identity(&account)? else {
+            return Ok(vec![]);
+        };
+        let checked = (card.len() <= MAX_KEM_CARD)
+            .then(|| serde_json::from_slice::<KemCard>(&card).ok())
+            .flatten()
+            .filter(|c| c.verify(&identity).is_ok());
+        let Some(checked) = checked else {
+            if self
+                .awaiting_shares()?
+                .iter()
+                .any(|a| a.code == share_code(&identity))
+            {
+                s.changes.errors.push(
+                    "the sync server gave a key card that does not belong to a person you are sharing with; the invite waits"
+                        .into(),
+                );
+            }
+            return Ok(vec![]);
+        };
+        let code = share_code(&identity);
+        let bytes = serde_json::to_vec(&checked)?;
+        self.store.transaction(|st| {
+            st.remember_contact(&account.0, &code, now_ms())?;
+            // A card already pinned stays: one signed by the same identity
+            // but different (none is made that way) is not taken.
+            st.pin_contact_card(&account.0, &bytes)?;
+            Ok(())
+        })?;
+        // The note's people list changes once a waiting invite goes out.
+        if self.awaiting_shares()?.iter().any(|a| a.code == code) {
+            s.changes.tree = true;
+        }
+        self.awaiting_owed(s)
+    }
+
+    /// The invites whose person's card is pinned now, sent as shares. One
+    /// that cannot go yet (a removal or key change of the note still on
+    /// its way, the list of people not read yet) waits for a later poll;
+    /// one whose note is gone is dropped. The same rule as for the shares
+    /// a key change of ours owes (`reshares_owed`).
+    pub(super) fn awaiting_owed(&mut self, s: &mut SyncSession) -> Result<Vec<ClientMsg>> {
+        let waiting = self.awaiting_shares()?;
+        if waiting.is_empty() {
+            return Ok(vec![]);
+        }
+        let mut left = Vec::new();
+        let mut out = Vec::new();
+        let mut changed = false;
+        for a in waiting {
+            let Ok(p) = parse_share_code(&a.code) else {
+                left.push(a);
+                continue;
+            };
+            if !self.has_card(&p)? {
+                // Asked again now and then, once per person.
+                let account = account_of(&p);
+                let now = now_ms();
+                let due = s
+                    .cards_asked
+                    .get(&account.0)
+                    .is_none_or(|t| now - t >= CARD_ASK_AGAIN_MS);
+                if due {
+                    s.cards_asked.insert(account.0, now);
+                    out.push(ClientMsg::FetchKemCard { account });
+                }
+                left.push(a);
+                continue;
+            }
+            changed = true;
+            match self.share_note(&*s, &a.note_id, &a.code, role_of(&a.role)) {
+                Ok(msgs) => out.extend(msgs),
+                // Not yet: a removal or key change of the note on its way.
+                Err(crate::CoreError::Invalid(_)) => left.push(a),
+                // The note is gone.
+                Err(crate::CoreError::NotFound(_)) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        if changed {
+            self.put_awaiting_shares(&left)?;
+        }
+        Ok(out)
+    }
+
+    /// The identity behind an account we know: a saved contact, a member
+    /// of one of our notes, or someone an invite waits on.
+    fn known_identity(&self, account: &AccountId) -> Result<Option<PublicIdentity>> {
+        let from_code = |code: &str| {
+            parse_share_code(code)
+                .ok()
+                .filter(|p| account_of(p) == *account)
+        };
+        if let Some(c) = self.store.contact(&account.0)? {
+            return Ok(from_code(&c.code));
+        }
+        for a in self.awaiting_shares()? {
+            if let Some(p) = from_code(&a.code) {
+                return Ok(Some(p));
+            }
+        }
+        for note_id in self.store.all_note_ids()? {
+            for (member, code) in self.store.members(&note_id)? {
+                if member == account.0 {
+                    return Ok(from_code(&code));
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    /// Holds an invite until `recipient` has a pinned card, replacing one
+    /// already waiting for the same person on the same note, and asks the
+    /// server for the card.
+    pub(super) fn await_card(
+        &mut self,
+        note_id: &str,
+        recipient: &PublicIdentity,
+        role: Role,
+    ) -> Result<Vec<ClientMsg>> {
+        let code = share_code(recipient);
+        let mut waiting = self.awaiting_shares()?;
+        waiting.retain(|a| !(a.note_id == note_id && a.code == code));
+        waiting.push(AwaitingShare {
+            note_id: note_id.to_owned(),
+            code: code.clone(),
+            role: role_name(role).into(),
+        });
+        let account = account_of(recipient);
+        let bytes = serde_json::to_vec(&waiting)?;
+        self.store.transaction(|st| {
+            st.remember_contact(&account.0, &code, now_ms())?;
+            st.set_meta(SHARES_AWAITING_CARD, &bytes)
+        })?;
+        Ok(vec![ClientMsg::FetchKemCard { account }])
+    }
+
+    /// Drops the invite waiting for `code` on `note_id`. True if there was one.
+    pub(super) fn cancel_awaiting(&mut self, note_id: &str, code: &str) -> Result<bool> {
+        let code = share_code(&parse_share_code(code)?);
+        let mut waiting = self.awaiting_shares()?;
+        let before = waiting.len();
+        waiting.retain(|a| !(a.note_id == note_id && a.code == code));
+        if waiting.len() == before {
+            return Ok(false);
+        }
+        self.put_awaiting_shares(&waiting)?;
+        Ok(true)
+    }
+
+    /// Changes the role an invite waiting for `code` on `note_id` will go
+    /// out with. True if there was one.
+    pub(super) fn set_awaiting_role(
+        &mut self,
+        note_id: &str,
+        code: &str,
+        role: Role,
+    ) -> Result<bool> {
+        let code = share_code(&parse_share_code(code)?);
+        let mut waiting = self.awaiting_shares()?;
+        let Some(a) = waiting
+            .iter_mut()
+            .find(|a| a.note_id == note_id && a.code == code)
+        else {
+            return Ok(false);
+        };
+        a.role = role_name(role).into();
+        self.put_awaiting_shares(&waiting)?;
+        Ok(true)
+    }
+
+    /// The invites waiting for a card on `note_id`, as the note's people
+    /// list shows them (marked `waiting`).
+    pub(super) fn awaiting_members(&self, note_id: &str) -> Result<Vec<Member>> {
+        let mut out = Vec::new();
+        for a in self.awaiting_shares()? {
+            if a.note_id != note_id {
+                continue;
+            }
+            let fingerprint = parse_share_code(&a.code)
+                .map(|p| p.fingerprint())
+                .unwrap_or_default();
+            out.push(Member {
+                name: self.contact_name(&a.code)?,
+                code: a.code,
+                fingerprint,
+                role: a.role,
+                waiting: true,
+            });
+        }
+        Ok(out)
+    }
+
+    /// The invites waiting for a card (see [`SHARES_AWAITING_CARD`]).
+    fn awaiting_shares(&self) -> Result<Vec<AwaitingShare>> {
+        match self.store.meta(SHARES_AWAITING_CARD)? {
+            Some(bytes) => Ok(serde_json::from_slice(&bytes)?),
+            None => Ok(Vec::new()),
+        }
+    }
+
+    /// Saves the invites waiting for a card, removing the entry when none are left.
+    fn put_awaiting_shares(&self, waiting: &[AwaitingShare]) -> Result<()> {
+        if waiting.is_empty() {
+            self.store.delete_meta(SHARES_AWAITING_CARD)
+        } else {
+            self.store
+                .set_meta(SHARES_AWAITING_CARD, &serde_json::to_vec(waiting)?)
+        }
+        .map_err(Into::into)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use qn_crypto::{SUITE_CLASSIC, SUITE_HYBRID};
+    use qn_sync_proto::{DocId, ServerMsg};
+
+    use super::super::stale_tests::{
+        grant_nonce, granted, grants, one_edit_acked, pushed_epoch, workspace,
+    };
+    use super::*;
+
+    /// Our workspace with one note on the server, and Bia's, each in a
+    /// folder of its own kept for the test, with the wait for a pinned
+    /// card turned on for this test thread.
+    struct Scene {
+        w: Workspace,
+        bia: Workspace,
+        s: SyncSession,
+        note_id: String,
+        doc: DocId,
+        _dirs: [tempfile::TempDir; 2],
+    }
+
+    /// A new [`Scene`].
+    fn scene() -> Scene {
+        CARD_GATE.set(true);
+        let dirs = [tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
+        let mut w = workspace(&dirs[0]);
+        let bia = workspace(&dirs[1]);
+        let (s, note_id, doc) = one_edit_acked(&mut w);
+        Scene {
+            w,
+            bia,
+            s,
+            note_id,
+            doc,
+            _dirs: dirs,
+        }
+    }
+
+    /// The server's answer carrying `who`'s own card for `who`'s account.
+    fn card_of(who: &Workspace) -> ServerMsg {
+        ServerMsg::KemCard {
+            account: who.account(),
+            card: Some(ByteBuf::from(
+                serde_json::to_vec(&who.identity.kem_card()).unwrap(),
+            )),
+        }
+    }
+
+    /// The payload of the first envelope in `out`.
+    fn first_envelope(out: &[ClientMsg]) -> Vec<u8> {
+        out.iter()
+            .find_map(|m| match m {
+                ClientMsg::SendEnvelope { payload, .. } => Some(payload.to_vec()),
+                _ => None,
+            })
+            .expect("an envelope")
+    }
+
+    /// An invite to someone with no card pinned sends nothing to the
+    /// server but a request for the card, and shows them as waiting. Once
+    /// their card comes and checks, the invite goes out and its envelope is
+    /// hybrid, and they open it.
+    #[test]
+    fn an_invite_waits_for_the_card_and_then_goes_hybrid() {
+        let Scene {
+            mut w,
+            bia,
+            mut s,
+            note_id,
+            doc,
+            ..
+        } = scene();
+        let code = share_code(&bia.identity.public());
+
+        let out = w.share_note(&s, &note_id, &code, Role::Editor).unwrap();
+        assert_eq!(
+            out,
+            vec![ClientMsg::FetchKemCard {
+                account: bia.account()
+            }]
+        );
+        assert!(w.pending_shares().unwrap().is_empty(), "no grant yet");
+        let listed = w.members(&note_id).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert!(listed[0].waiting);
+        assert_eq!(listed[0].role, "editor");
+
+        // No card yet (they have not opened the updated app): still waiting.
+        let none = ServerMsg::KemCard {
+            account: bia.account(),
+            card: None,
+        };
+        assert!(w.sync_handle(&mut s, none).unwrap().is_empty());
+        assert!(w.members(&note_id).unwrap()[0].waiting);
+
+        let out = w.sync_handle(&mut s, card_of(&bia)).unwrap();
+        assert_eq!(grants(&out).len(), 1, "the invite goes out");
+        let listed = w.members(&note_id).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert!(!listed[0].waiting);
+        let out = granted(
+            &mut w,
+            &mut s,
+            doc,
+            bia.account(),
+            Role::Editor,
+            grant_nonce(&out),
+        );
+        let payload = first_envelope(&out);
+        let (p, key, _, _) = bia.open_payload(&w.account().0, &payload).unwrap();
+        assert_eq!(p.envelope.suite, SUITE_HYBRID);
+        assert_eq!(key.version, w.note_key(&note_id).unwrap().version);
+    }
+
+    /// A card the server hands for an account that does not check against
+    /// that person's identity (here, someone else's card) is not pinned,
+    /// the invite keeps waiting and the user is told.
+    #[test]
+    fn a_card_that_does_not_check_is_refused() {
+        let Scene {
+            mut w,
+            bia,
+            mut s,
+            note_id,
+            ..
+        } = scene();
+        let c = tempfile::tempdir().unwrap();
+        let carol = workspace(&c);
+        w.share_note(
+            &s,
+            &note_id,
+            &share_code(&bia.identity.public()),
+            Role::Reader,
+        )
+        .unwrap();
+        let swapped = ServerMsg::KemCard {
+            account: bia.account(),
+            card: Some(ByteBuf::from(
+                serde_json::to_vec(&carol.identity.kem_card()).unwrap(),
+            )),
+        };
+        assert!(w.sync_handle(&mut s, swapped).unwrap().is_empty());
+        assert!(w.store.contact_card(&bia.account().0).unwrap().is_none());
+        assert!(w.members(&note_id).unwrap()[0].waiting);
+        assert_eq!(s.changes.errors.len(), 1);
+        // Garbage and an oversized card are refused the same way.
+        for bytes in [b"not a card".to_vec(), vec![b' '; MAX_KEM_CARD + 1]] {
+            let bad = ServerMsg::KemCard {
+                account: bia.account(),
+                card: Some(ByteBuf::from(bytes)),
+            };
+            assert!(w.sync_handle(&mut s, bad).unwrap().is_empty());
+        }
+        assert!(w.store.contact_card(&bia.account().0).unwrap().is_none());
+    }
+
+    /// Taking a waiting person off the note only drops the invite: it never
+    /// reached the server, so the key does not change. A new role for them
+    /// changes the role the invite will go out with.
+    #[test]
+    fn a_waiting_invite_is_changed_or_dropped_here_only() {
+        let Scene {
+            mut w,
+            bia,
+            mut s,
+            note_id,
+            ..
+        } = scene();
+        let code = share_code(&bia.identity.public());
+        w.share_note(&s, &note_id, &code, Role::Editor).unwrap();
+
+        assert!(
+            w.set_member_role(&mut s, &note_id, &code, Role::Reader)
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(w.members(&note_id).unwrap()[0].role, "reader");
+
+        let version = w.newest_key_version(&note_id).unwrap();
+        w.unshare_note(&s, &note_id, &code).unwrap();
+        assert!(w.members(&note_id).unwrap().is_empty());
+        assert_eq!(w.newest_key_version(&note_id).unwrap(), version);
+        assert!(pushed_epoch(&w.sync_poll(&mut s).unwrap()).is_none());
+    }
+
+    /// Each connection publishes our card and asks for the missing ones
+    /// once; an invite still waiting asks again only after a while.
+    #[test]
+    fn cards_are_published_and_asked_for_sparingly() {
+        let Scene {
+            mut w,
+            bia,
+            mut s,
+            note_id,
+            ..
+        } = scene();
+        w.share_note(
+            &s,
+            &note_id,
+            &share_code(&bia.identity.public()),
+            Role::Editor,
+        )
+        .unwrap();
+
+        let out = w.cards_owed(&mut s).unwrap();
+        let ClientMsg::PutKemCard { card } = &out[0] else {
+            panic!("our card goes first: {out:?}");
+        };
+        let ours: KemCard = serde_json::from_slice(card).unwrap();
+        assert!(ours.verify(&w.identity.public()).is_ok());
+        assert_eq!(
+            out[1..],
+            [ClientMsg::FetchKemCard {
+                account: bia.account()
+            }]
+        );
+        let asks = |out: &[ClientMsg]| {
+            out.iter()
+                .filter(|m| matches!(m, ClientMsg::FetchKemCard { .. }))
+                .count()
+        };
+        assert_eq!(asks(&w.sync_poll(&mut s).unwrap()), 0, "just asked");
+        s.cards_asked
+            .insert(bia.account().0, now_ms() - CARD_ASK_AGAIN_MS);
+        assert_eq!(asks(&w.sync_poll(&mut s).unwrap()), 1, "asked again");
+        assert_eq!(asks(&w.sync_poll(&mut s).unwrap()), 0);
+    }
+
+    /// A key change seals to each member with their pinned card, and in
+    /// the classic suite to one with none yet; our own envelope is always
+    /// hybrid.
+    #[test]
+    fn a_key_change_is_hybrid_for_whoever_has_a_card() {
+        let Scene {
+            mut w,
+            bia,
+            mut s,
+            note_id,
+            ..
+        } = scene();
+        let c = tempfile::tempdir().unwrap();
+        let carol = workspace(&c);
+        for who in [&bia, &carol] {
+            let code = share_code(&who.identity.public());
+            w.store
+                .add_member_since(&note_id, &who.account().0, &code, "reader", 1)
+                .unwrap();
+        }
+        w.sync_handle(&mut s, card_of(&bia)).unwrap();
+        w.remove_and_rotate(&note_id, &[9; 16]).unwrap();
+        let (_, epoch) = pushed_epoch(&w.sync_poll(&mut s).unwrap()).expect("an epoch");
+        let suite_for = |who: &Workspace| {
+            epoch
+                .envelopes
+                .iter()
+                .find(|e| e.recipient_x25519 == who.identity.public().x25519)
+                .map(|e| e.suite)
+        };
+        assert_eq!(suite_for(&w), Some(SUITE_HYBRID));
+        assert_eq!(suite_for(&bia), Some(SUITE_HYBRID));
+        assert_eq!(suite_for(&carol), Some(SUITE_CLASSIC));
+        for who in [&w, &bia, &carol] {
+            assert!(epoch.key_for(&who.identity).unwrap().is_some());
+        }
+    }
+}

@@ -11,6 +11,15 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.9.49: las invitaciones nuevas salen con las dos cerraduras
+
+- **Las invitaciones nuevas salen con las dos cerraduras.** En la v0.9.48 cada identidad recibió una clave poscuántica (ML-KEM-1024) en una tarjeta firmada. Ahora el servidor de Sync guarda esa tarjeta: tu app publica la tuya y busca la de quien invitas. Una tarjeta solo vale si su firma coincide con el código para compartir que ya tienes de esa persona, como recibir por correo la llave de un candado nuevo, comprobada con el sello que ya conoces. A partir de ahí, cada invitación nueva va cerrada con las dos cerraduras (X25519 y ML-KEM-1024), y quien copie el servidor hoy no podrá abrirla ni con un computador cuántico en el futuro.
+- **La tarjeta de cada persona queda fijada en tu bóveda.** La primera tarjeta que coincide se guarda, cifrada, junto al contacto, y nunca se cambia después. Un servidor deshonesto que más tarde envíe otra tarjeta es ignorado.
+- **Invitación en espera.** Si la persona aún no abrió el Quark Notes actualizado, todavía no tiene tarjeta en el servidor. En vez de enviar la invitación con una sola cerradura, la app la guarda y la muestra en la lista de quién tiene acceso: "Invitación en espera: la persona necesita abrir el Quark Notes actualizado una vez". En cuanto aparece su tarjeta (la app vuelve a mirar cada minuto mientras está conectada, y en cada nueva conexión), la invitación sale sola. Quitar a la persona o cambiar su papel mientras espera solo cambia la invitación guardada, sin cambiar la clave de la nota.
+- **Actualiza juntos el servidor de Sync y todos los dispositivos.** El protocolo de Sync pasa a ser el 7. Una app antigua no se conecta a un servidor nuevo (ni al revés), así que quien se quede en la versión anterior deja de sincronizar hasta actualizar.
+- **En los cambios de clave, quien ya tiene tarjeta recibe las dos cerraduras.** Cuando quitas a alguien de una nota, la clave nueva va a cada persona que se queda: con las dos cerraduras si su tarjeta está fijada, y con la cerradura clásica, como antes, si aún no abrió la app actualizada. Tu propia copia siempre va con las dos.
+- **Lo que falta:** el id de la nota, el papel y la hora de la invitación siguen visibles para el servidor junto al sobre; pasan a la parte cifrada en el próximo paso (8b2).
+
 ### v0.9.48: una segunda cerradura para las invitaciones, pensada para el futuro
 
 - **Tu bóveda ganó una segunda cerradura para las invitaciones, pensada para el futuro.** Cuando compartes una nota, su clave viaja en un sobre cerrado con tu identidad (X25519). Quien copie esos sobres del servidor hoy podría intentar abrirlos dentro de muchos años con un ordenador cuántico grande. Ahora cada identidad tiene también una clave ML-KEM-1024, el estándar poscuántico del NIST, sacada de la misma clave maestra (así que tu frase de recuperación sigue bastando). El sobre nuevo se cierra con las dos cerraduras a la vez: para abrirlo hay que romper las dos, que usan matemáticas distintas. Si una falla algún día, la otra sigue resistiendo.

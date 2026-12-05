@@ -9,6 +9,37 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.9.49] - 2026-12-05
+
+### Em linguagem simples
+
+#### Adicionado
+
+- **Os convites novos saem com as duas fechaduras.** Na v0.9.48 cada identidade ganhou uma chave pós-quântica (ML-KEM-1024), guardada num cartão assinado. Agora o servidor do Sync guarda esse cartão, o seu app publica o seu e busca o de quem você convida. O cartão só vale se a assinatura conferir com o código de compartilhamento que você já tem da pessoa: é como receber pelo correio a chave de um cadeado novo, conferida pelo selo que você já conhece. A partir daí, cada convite novo vai num envelope fechado pelas duas fechaduras (X25519 e ML-KEM-1024), e quem copiar o servidor hoje não consegue abri-lo nem com um computador quântico no futuro.
+- **O cartão de cada pessoa fica fixado no seu cofre.** O primeiro cartão que confere é guardado, cifrado, junto com o contato, e nunca é trocado depois. Um servidor desonesto que mais tarde mande outro cartão é ignorado.
+- **Convite à espera.** Se a pessoa ainda não abriu o Quark Notes atualizado, ela ainda não tem cartão no servidor. Em vez de mandar o convite com uma fechadura só, o app guarda o convite e mostra na lista de quem tem acesso: "Convite à espera: a pessoa precisa abrir o Quark Notes atualizado uma vez". Assim que o cartão dela aparece (o app olha de novo a cada minuto enquanto está conectado, e a cada nova conexão), o convite sai sozinho. Tirar a pessoa ou mudar o papel dela enquanto o convite espera só muda o convite guardado, sem trocar a chave da nota.
+
+#### Mudado
+
+- **Atualize o servidor do Sync e todos os aparelhos juntos.** O protocolo do Sync passa a ser o 7. Um app antigo não conecta num servidor novo (e o contrário também), então quem ficar na versão anterior para de sincronizar até atualizar.
+- **Nas trocas de chave, quem já tem cartão recebe as duas fechaduras.** Quando você tira alguém de uma nota, a chave nova vai para cada pessoa que ficou: com as duas fechaduras para quem já tem cartão fixado, e com a fechadura clássica, como antes, para quem ainda não abriu o app atualizado. A sua própria cópia sempre vai com as duas.
+- **O que ainda falta:** o id da nota, o papel e a hora do convite continuam visíveis ao servidor ao lado do envelope; passam para dentro da parte cifrada na próxima parte (8b2).
+
+### Adicionado
+
+- Protocolo 7 (`crates/qn-sync-proto/src/msg.rs`, `PROTOCOL_VERSION = 7`): `ClientMsg::PutKemCard { card }` e `ClientMsg::FetchKemCard { account }`, com as respostas `ServerMsg::KemCardStored` e `ServerMsg::KemCard { account, card }`, e o limite `MAX_KEM_CARD` (12 KiB; um cartão tem cerca de 2,3 KB).
+- Servidor (`crates/qn-sync-server`): `Repo::put_kem_card` e `Repo::kem_card`. O servidor guarda o cartão como bytes opacos, sem conferir (quem confere é cada app, contra a identidade fixada), limita o tamanho (`ErrorCode::TooLarge`), guarda o mais novo e o apaga ao fechar a conta; uma conta fechada não guarda cartão (`RepoError::Closed`, `ErrorCode::AccountClosed`). Postgres: migração 7, coluna `qn_accounts.kem_card`, gravada sob o mesmo mutex e a mesma cerca de escrita que o fechamento da conta.
+- Armazenamento local (`crates/qn-store`): migração 12, coluna `contacts.kem_card`, com `pin_contact_card` (grava só onde ainda não há cartão: `kem_card IS NULL`) e `contact_card`.
+- `crates/qn-core/src/sync/cards.rs`: `recipient_for` (cartão fixado e conferido dá destinatário híbrido; sem cartão, clássico), `own_recipient` (a própria conta, sempre híbrida), `cards_owed` (a cada conexão, publica o próprio cartão e pede os que faltam de convites à espera, contatos e membros das notas que são suas, até `MAX_CARD_FETCHES` = 64 por conexão), `card_received` (a identidade vem do que já conhecemos, nunca do cartão; tamanho, leitura e assinatura conferidos antes de fixar, numa transação com o contato), e a fila `shares_awaiting_card` (`await_card`, `awaiting_owed`, `cancel_awaiting`, `set_awaiting_role`, `awaiting_members`). Um convite à espera pede o cartão de novo a cada `CARD_ASK_AGAIN_MS` (60 s) enquanto conectado; ao sair da fila, uma recusa passageira (`CoreError::Invalid`) o mantém e uma nota que sumiu (`NotFound`) o descarta, como em `reshares_owed`.
+- `Member::waiting` (`qn-core`, `MemberDto` no app, `Member` em `types.ts`) e a frase `share:waiting` nos quatro idiomas, mostrada na janela de compartilhar.
+- Testes: `an_invite_waits_for_the_card_and_then_goes_hybrid`, `a_card_that_does_not_check_is_refused` (cartão de outra pessoa, lixo e cartão grande demais), `a_waiting_invite_is_changed_or_dropped_here_only`, `cards_are_published_and_asked_for_sparingly`, `a_key_change_is_hybrid_for_whoever_has_a_card`, `a_contacts_key_card_is_pinned_once`, `kem_cards` (servidor, em memória e no Postgres), os casos de cartão em `closing_is_refused_the_second_time_on`, o ponta a ponta `an_invite_waits_for_the_person_s_key_card_and_goes_out_hybrid` (o servidor guarda um texto cifrado ML-KEM para o convite) e o teste da tela `shows an invite waiting for the person's key card`. Cada teste novo foi conferido com uma mutação que ele pega (cartão substituível, assinatura não conferida, destinatário sempre clássico, pedido a cada rodada).
+
+### Mudado
+
+- `share_payload`, `rotate` e `restart_on_new_server` selam com `recipient_for` e `own_recipient`. `share_note` põe o convite na fila quando a pessoa ainda não tem cartão fixado; `unshare_note` e `set_member_role` mudam primeiro a fila.
+- `crates/qn-sync-server/src/pg.rs`: as 14 escritas que abriam a transação com cerca repetindo as mesmas três linhas passam a usar a macro `fenced_tx!`, e `set_role` e `put_kem_card` usam `write_locked`. A linha de base da duplicação caiu.
+- `docs/PLANO-DE-MATURIDADE.md` e `docs/MODELO-DE-AMEACAS.md`: entrega 8b feita; o achado 6 (id da nota, papel e hora dentro da parte cifrada) vira a 8b2.
+
 ## [v0.9.48] - 2026-12-05
 
 ### Em linguagem simples

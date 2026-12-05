@@ -17,6 +17,7 @@
   "only_you": "Solo tú.",
   "no_name": "Sin nombre",
   "fingerprint": "Huella digital {{fingerprint}}",
+  "waiting": "Invitación en espera: la persona tiene que abrir Quark Notes actualizado una vez",
   "member_role_aria": "Rol de {{name}}",
   "remove_hint": "Quitar y cambiar la clave de la nota",
   "unshare": "Dejar de compartir",

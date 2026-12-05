@@ -165,6 +165,7 @@ export function ShareDialog({
                   <div className="qn-row-main">
                     <span>{m.name || t("share:no_name")}</span>
                     <span className="qn-row-meta">{t("share:fingerprint", { fingerprint: m.fingerprint })}</span>
+                    {m.waiting && <span className="qn-row-meta">{t("share:waiting")}</span>}
                   </div>
                   <Select<Role>
                     dense

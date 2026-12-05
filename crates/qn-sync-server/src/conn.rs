@@ -15,9 +15,10 @@ use ed25519_dalek::{Signature, VerifyingKey};
 use futures_util::{SinkExt, StreamExt};
 use qn_sync_proto::{
     AccountId, Auth, ClientMsg, DocId, ErrorCode, Fixed, Item, ItemKind, MAX_BASE, MAX_FRAME,
-    MAX_SMALL_BLOB, MAX_UPDATE, OTHER_ACCOUNT_CLOSED, OWN_ACCOUNT_CLOSED, PROTOCOL_VERSION, Role,
-    ServerMsg, Sub, UpdateId, account_close_bytes, account_id, auth_transcript, decode,
-    device_cert_bytes, device_revoke_bytes, doc_id, encode, key_epoch_version, sealed_key_version,
+    MAX_KEM_CARD, MAX_SMALL_BLOB, MAX_UPDATE, OTHER_ACCOUNT_CLOSED, OWN_ACCOUNT_CLOSED,
+    PROTOCOL_VERSION, Role, ServerMsg, Sub, UpdateId, account_close_bytes, account_id,
+    auth_transcript, decode, device_cert_bytes, device_revoke_bytes, doc_id, encode,
+    key_epoch_version, sealed_key_version,
 };
 use serde_bytes::ByteBuf;
 use tokio::sync::{broadcast, mpsc};
@@ -1000,6 +1001,41 @@ impl<R: Repo> Conn<R> {
                 // goes now unless a connection still listens to it.
                 self.shared.hub.forget_if_idle(doc);
                 self.send(ServerMsg::Deleted { doc }).await
+            }
+            ClientMsg::PutKemCard { card } => {
+                // The card stays opaque: each app checks it against the
+                // identity it pinned before sealing anything with it, so the
+                // server only bounds its size.
+                if card.len() > MAX_KEM_CARD {
+                    self.error(ErrorCode::TooLarge, "card too large", None)
+                        .await;
+                    return Ok(());
+                }
+                match self
+                    .shared
+                    .repo
+                    .put_kem_card(account, card.into_vec())
+                    .await
+                {
+                    Ok(()) => self.send(ServerMsg::KemCardStored).await,
+                    Err(RepoError::Closed) => {
+                        self.error(ErrorCode::AccountClosed, OWN_ACCOUNT_CLOSED, None)
+                            .await;
+                        Ok(())
+                    }
+                    Err(e) => Err(e.into()),
+                }
+            }
+            ClientMsg::FetchKemCard { account: of } => {
+                // Anyone logged in may read a card, like an identity: it
+                // holds only public keys. Unknown and closed accounts both
+                // answer `None`.
+                let card = self.shared.repo.kem_card(of).await?;
+                self.send(ServerMsg::KemCard {
+                    account: of,
+                    card: card.map(ByteBuf::from),
+                })
+                .await
             }
             ClientMsg::Ping | ClientMsg::FetchHeader { .. } | ClientMsg::Auth(_) => {
                 unreachable!("handled before login check")

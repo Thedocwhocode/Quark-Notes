@@ -202,6 +202,10 @@ const MIGRATIONS: &[&str] = &[
         data BLOB NOT NULL,
         PRIMARY KEY (attachment_id, seq)
     );",
+    // 12: each contact's ML-KEM card (sync protocol 7), pinned the first
+    // time one checks against their identity, so a different card offered
+    // later (by a server that swapped it) is never used.
+    "ALTER TABLE contacts ADD COLUMN kem_card BLOB",
 ];
 
 /// Runs the migrations this database has not had yet, each with its version bump in one
