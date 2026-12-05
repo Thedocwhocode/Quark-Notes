@@ -9,6 +9,27 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.9.53] - 2026-12-05
+
+### Em linguagem simples
+
+#### Mudado
+
+- **O cartão de mudança de endereço também ganhou a segunda assinatura.** Quando alguém troca as chaves do cofre, o app manda aos contatos um "cartão de mudança": a identidade antiga assina "minha nova identidade é esta" e a nova assina a mesma frase. Até aqui, só com a assinatura clássica (Ed25519). Agora cada uma das duas assina também com a pós-quântica (ML-DSA-87). Quem já tem o cartão novo da pessoa (com a chave ML-DSA) passa a exigir essa segunda assinatura: um cartão de mudança sem ela não move nota nenhuma. É o mesmo cuidado que a v0.9.52 trouxe para convites e trocas de chave, agora no documento que mais vale falsificar, porque é ele que diz "siga esta pessoa para outro lugar".
+- **A lista de quem participa das suas notas fica com uma assinatura só, de propósito.** Essa lista viaja trancada num cofre que só os seus aparelhos abrem, com uma chave simétrica, do tipo que computadores quânticos não ameaçam. Uma segunda assinatura ali dentro só aumentaria o tamanho, sem proteger de ninguém.
+- **Um cuidado para quem trocou as chaves do cofre na v0.9.51 ou na v0.9.52.** O cartão de mudança feito nessas duas versões não tem a assinatura nova, e a identidade antiga não existe mais para assinar de novo. Quem já tinha o seu cartão novo vai recusar essa mudança, e a nota fica na conta antiga para essas pessoas: peça que apaguem a cópia antiga de vez (também da lixeira) e compartilhe a nota de novo a partir da identidade nova, que então entra como nota nova. Quem trocou antes da v0.9.51 não é afetado (o cartão dessa pessoa nunca teve a chave ML-DSA).
+- **Todo convite ficou maior, do mesmo tamanho.** Com as assinaturas novas, o cartão de mudança passou de 1 KB para cerca de 13 KB. Para o servidor não descobrir pelo tamanho qual convite traz uma mudança (ou que papel ele dá), a parte escondida de todo convite agora tem 16 KB, e não mais 1 KB. O efeito colateral aparece só em notas cuja chave foi trocada mais de uma centena de vezes: o convite leva menos chaves antigas (num teste com 600 trocas, 122 em vez de 195), e quem entra lê um pouco menos do histórico mais antigo.
+- **Nada muda na sua tela, e não precisa atualizar tudo junto.** O protocolo do Sync continua o 8; um app de antes ignora as assinaturas novas e confere as antigas, como sempre.
+
+### Mudado
+
+- `crates/qn-crypto/src/handover.rs`: `IdentityHandover` ganhou `old_pq_sig` e `new_pq_sig`, as assinaturas ML-DSA-87 das duas identidades sobre os mesmos bytes que as Ed25519 cobrem (ausentes nos cartões de antes, e fora do JSON quando vazias). `create` assina com as quatro chaves. `verify(old_dsa, new_dsa)` confere as duas identidades com `Signatory`: a assinatura ML-DSA de cada uma passa a ser obrigatória quando quem lê conhece a chave ML-DSA dela.
+- `crates/qn-core/src/sync/handover.rs`: `handover_holds` lê a chave ML-DSA de cada identidade pelo cartão fixado (`signer_dsa`) e confere o cartão de mudança com elas; `move_in_invite` (o dono que mudou, num convite) e `notice_in_row` (o membro que mudou, num aviso) passam por ela. Uma falha ao ler o cofre é erro, nunca um cartão que não confere.
+- `crates/qn-crypto/src/share.rs`: `HIDDEN_FLOOR` passa de 1 KiB para 16 KiB, para o maior contexto de convite (passe de editor e cartão de mudança com as duas assinaturas ML-DSA, 13 267 bytes com o id da nota) continuar cabendo e todo convite manter o mesmo tamanho (achado 6); `the_largest_invite_context_fits_under_the_hidden_floor` pegou o estouro. É só preenchimento: um app de antes abre a parte maior como abria a menor. Sobra menos espaço sob `MAX_SMALL_BLOB` para as chaves antigas (`an_invite_with_a_long_key_history_fits_the_envelope_limit`: 122 de 600, antes 195).
+- Testes: `a_known_ml_dsa_key_makes_its_signature_required` e `a_card_from_before_ml_dsa_still_reads` (`qn-crypto`), e `a_handover_without_the_known_ml_dsa_signature_moves_nothing` (`qn-core`, convite e aviso, e a saída para um cartão recusado: apagar a cópia de vez e receber a nota de novo; sabotagem pega). `pin_card_of` virou ajudante compartilhado dos testes do Sync.
+- `docs/PLANO-DE-MATURIDADE.md` e `docs/MODELO-DE-AMEACAS.md` (achado 7): a parte c foi dividida em c1 (este cartão), c2 (certificados de aparelho, revogação e fechamento de conta, que o servidor confere) e c3 (edições e passes de editor). As decisões sobre membros ficam só com a Ed25519, com o motivo registrado. `docs/METADADOS.md` registra o novo tamanho da parte escondida.
+- Revisão local antes de abrir o PR: o teste do tamanho da parte escondida pegou o cartão de mudança maior antes de qualquer convite sair com tamanho diferente.
+
 ## [v0.9.52] - 2026-12-05
 
 ### Em linguagem simples

@@ -95,6 +95,17 @@ impl Workspace {
         Ok((h.new == self.identity.public()).then_some(h))
     }
 
+    /// Whether a handover's signatures hold for this vault: the Ed25519
+    /// pair always, and each identity's ML-DSA signature as well once its
+    /// card is pinned here (ML-DSA part c), so a card with the second
+    /// signature torn off moves nothing. A failed read of the vault is an
+    /// error, never taken for a card that does not hold.
+    fn handover_holds(&self, h: &IdentityHandover) -> Result<bool> {
+        let old = self.signer_dsa(&h.old)?;
+        let new = self.signer_dsa(&h.new)?;
+        Ok(h.verify(old.as_ref(), new.as_ref()).is_ok())
+    }
+
     /// The moves this vault has followed (see [`MOVES_TAKEN`]).
     fn moves_taken(&self) -> Result<HashMap<String, String>> {
         match self.store.meta(MOVES_TAKEN)? {
@@ -127,7 +138,7 @@ impl Workspace {
         if owner == account_of(sender).0
             || h.new != *sender
             || account_of(&h.old).0 != owner
-            || h.verify().is_err()
+            || !self.handover_holds(h)?
         {
             return Ok(None);
         }
@@ -368,7 +379,7 @@ impl Workspace {
         if account_of(&h.new).0 != row.sender
             || h.new == me
             || h.old == me
-            || h.verify().is_err()
+            || !self.handover_holds(&h)?
             || self.notes_with_member(&account_of(&h.old).0)?.is_empty()
         {
             return Ok(None);
@@ -688,6 +699,7 @@ impl Workspace {
 
 #[cfg(test)]
 mod tests {
+    use super::super::stale_tests::pin_card_of;
     use super::super::{ShareMeta, SharePayload};
     use super::*;
     use crate::NoteKind;
@@ -833,7 +845,7 @@ mod tests {
         // and still not Dan.
         assert_eq!(decided(&ana), vec![carla_account]);
         let h = ana.own_handover().unwrap().expect("a handover is kept");
-        h.verify().unwrap();
+        h.verify(None, None).unwrap();
         assert_eq!((h.old, h.new), (old_ana, new_ana));
 
         // The new account invites Carla again, at the note's new place,
@@ -1042,6 +1054,76 @@ mod tests {
             carla.store.note_owner(&note).unwrap(),
             Some(ana.account().0)
         );
+    }
+
+    /// ML-DSA part c: once the old identity's card is pinned here, a
+    /// handover with that identity's ML-DSA signature torn off moves
+    /// nothing, whether it comes in an invite (to a member) or in a notice
+    /// (to an owner); the whole handover still does.
+    #[test]
+    fn a_handover_without_the_known_ml_dsa_signature_moves_nothing() {
+        let dirs: Vec<_> = (0..4).map(|_| tempfile::tempdir().unwrap()).collect();
+        let mut ana = workspace(&dirs[0]);
+        let mut carla = workspace(&dirs[1]);
+        let (ana2, carla2) = (workspace(&dirs[2]), workspace(&dirs[3]));
+        let note = anas_note_with_carla(&mut ana, &mut carla, 1);
+        pin_card_of(&carla, &ana);
+        pin_card_of(&ana, &carla);
+        let torn = |old: &Workspace, new: &Workspace| {
+            let whole = IdentityHandover::create(&old.identity, &new.identity).unwrap();
+            let mut torn = whole.clone();
+            torn.old_pq_sig.clear();
+            (whole, torn)
+        };
+
+        // To Carla, a member: the owner's move in an invite.
+        let (whole, stripped) = torn(&ana, &ana2);
+        let to = carla.identity.public();
+        let key = ana.note_key(&note).unwrap().rotate().unwrap();
+        for (id, h) in [(2, stripped), (3, whole)] {
+            let bytes = invite(&ana2, &to, &note, &key, Some(h));
+            carla
+                .store
+                .put_incoming_share(id, &ana2.account().0, &bytes, now_ms())
+                .unwrap();
+        }
+        let moved = |id| {
+            carla
+                .incoming_shares()
+                .unwrap()
+                .into_iter()
+                .find(|s| s.id == id)
+                .and_then(|s| s.moved_from_code)
+        };
+        assert_eq!(moved(2), None, "torn: an invite to a note here");
+        assert_eq!(moved(3), Some(share_code(&ana.identity.public())));
+        // A torn move turned down (a card made on v0.9.51 or v0.9.52 has
+        // no second signature at all): once Carla deletes her copy for
+        // good, Ana's new identity shares the note again as a new one.
+        assert!(carla.accept_share(2).is_err());
+        carla.trash_note(&note).unwrap();
+        carla.purge_note(&note).unwrap();
+        let again = invite(&ana2, &to, &note, &key, None);
+        carla
+            .store
+            .put_incoming_share(6, &ana2.account().0, &again, now_ms())
+            .unwrap();
+        assert_eq!(carla.accept_share(6).unwrap(), note);
+        assert_eq!(
+            carla.store.note_owner(&note).unwrap(),
+            Some(ana2.account().0)
+        );
+
+        // To Ana, the owner: a member's move in a notice.
+        let (whole, stripped) = torn(&carla, &carla2);
+        let from = carla2.account().0;
+        put_notice(&mut ana, 4, &from, &stripped);
+        assert!(ana.incoming_handovers().unwrap().is_empty());
+        assert_eq!(answer(&ana, 4).as_deref(), Some("decline"));
+        put_notice(&mut ana, 5, &from, &whole);
+        let shown = ana.incoming_handovers().unwrap();
+        assert_eq!(shown.len(), 1);
+        assert_eq!(shown[0].id, 5);
     }
 
     /// Ana's note shared with Carla as an editor, on both sides: Carla

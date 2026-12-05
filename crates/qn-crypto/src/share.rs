@@ -29,11 +29,14 @@ use crate::{
 
 /// The hidden part of an invite is padded to at least this many bytes: it
 /// fits the largest context the app writes (an editor's pass and an
-/// identity handover together, about 890 bytes with the note id), so a
+/// identity handover together, with the handover's two ML-DSA-87
+/// signatures since v0.9.53: about 13.3 KiB with the note id), so a
 /// reader's invite and an editor's, with or without a handover, have the
-/// same size. A test in `qn-core` fails if the context outgrows it, as the
-/// bigger ML-DSA signatures will.
-pub const HIDDEN_FLOOR: usize = 1024;
+/// same size. A test in `qn-core` fails if the context outgrows it. It was
+/// 1 KiB before the handover carried ML-DSA signatures; the size is only
+/// padding, so an app from before opens the bigger part as it opens the
+/// smaller one.
+pub const HIDDEN_FLOOR: usize = 16 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ShareEnvelope {

@@ -9107,7 +9107,7 @@ mod stale_tests {
 
     /// Pins `who`'s card in `w`'s vault, as a checked card from the server
     /// would be (ML-DSA part b tests).
-    fn pin_card_of(w: &Workspace, who: &Workspace) {
+    pub(in crate::sync) fn pin_card_of(w: &Workspace, who: &Workspace) {
         let account = who.account().0;
         let card = serde_json::to_vec(&who.identity.kem_card().unwrap()).unwrap();
         w.store

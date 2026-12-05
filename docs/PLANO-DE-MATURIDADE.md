@@ -732,7 +732,7 @@ dá desempenho e segurança de memória sem coletor de lixo.
      não esperar e esperar todos os cartões).
    - **8b2, feita na v0.9.50 (protocolo 8):** o id da nota, o papel, a hora, o passe de
      editor e a ponte da troca de identidade vão numa parte cifrada do convite
-     (`seal_invite`/`open_invite`), preenchida a um tamanho único (`HIDDEN_FLOOR`, 1 KiB),
+     (`seal_invite`/`open_invite`), preenchida a um tamanho único (`HIDDEN_FLOOR`, 1 KiB; 16 KiB desde a v0.9.53, quando o cartão de mudança ganhou as assinaturas ML-DSA),
      então um convite de leitor e um de editor têm o mesmo tamanho. A assinatura cobre
      essa parte, e a chave da nota fica amarrada ao id escondido. As épocas de chave vão
      ao servidor sem o id da nota (`KeyEpoch::to_wire`/`from_wire`): quem lê sabe de que
@@ -772,9 +772,31 @@ dá desempenho e segurança de memória sem coletor de lixo.
        nova: quem manda atualiza esse aparelho antes. Uma falha ao ler o cofre deixa o
        convite sem resposta (nunca recusado por isso), e os pedidos de cartão giram entre
        logins para nenhum começo fixo da lista segurar a cota de 64.
-     - **c, a fazer:** a segunda assinatura nas edições, nos passes de editor, nas
-       decisões de membros, na ponte de troca de identidade e nos certificados de
-       aparelho. As edições ficam por último pelo tamanho (4627 bytes por assinatura).
+     - **c, em três passos.** Antes de levar a segunda assinatura a cada lugar, a
+       pergunta foi: quem, além dos aparelhos do próprio dono, consegue escrever ali?
+       Só onde alguém de fora escreve a assinatura protege alguma coisa.
+       - **c1, feita na v0.9.53:** o cartão de mudança de identidade
+         (`IdentityHandover`) leva a assinatura ML-DSA da identidade antiga e a da
+         nova, sobre os mesmos bytes das Ed25519. Quem tem o cartão fixado de uma
+         delas exige a assinatura ML-DSA dela; sem o cartão, confere as Ed25519, como
+         antes. Vale para o convite do dono que mudou e para o aviso do membro que
+         mudou. Limite: um cartão de mudança feito na v0.9.51 ou na v0.9.52 não tem a
+         assinatura nova e não pode ganhá-la (a identidade antiga já foi apagada);
+         quem já tinha o cartão novo dessa pessoa recusa a mudança, e a saída é apagar
+         a cópia antiga de vez e receber a nota de novo da identidade nova.
+       - **Decisões sobre membros ficam só com a Ed25519.** Elas viajam no manifesto,
+         selado com uma chave simétrica que só os aparelhos do dono têm, e só esses
+         aparelhos as leem. Quem consegue escrever uma decisão ali já tem a chave do
+         manifesto, e portanto a mesma chave mestra que assina; uma segunda assinatura
+         custaria 4627 bytes por decisão sem barrar ninguém.
+       - **c2, a fazer:** certificados de aparelho, revogação de aparelho e fechamento
+         de conta, que o servidor confere. Hoje o servidor guarda o cartão como bytes
+         opacos; para exigir a assinatura ML-DSA, ele passa a conferir o cartão da
+         própria conta, fixa a chave ML-DSA dela (nunca troca nem rebaixa) e exige as
+         duas assinaturas dali em diante. Troca o protocolo (9).
+       - **c3, a fazer:** edições e passes de editor. As edições ficam por último pelo
+         tamanho (4627 bytes por assinatura, em cada edição), e o passe vai junto,
+         porque só tem sentido dentro da edição que ele autoriza.
 9. **Limpar o histórico de edições**, pedida em 05/12/2026 depois da entrega 7c. Cada
    nota e cada conversa guardam, cifrado, o histórico de todas as edições (é ele que
    deixa mesclar o que dois aparelhos escreveram ao mesmo tempo). Então uma frase
