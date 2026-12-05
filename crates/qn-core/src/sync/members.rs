@@ -1938,6 +1938,7 @@ mod tests {
             superseded: vec![],
             recorded: None,
             recorded_seq: None,
+            fold: false,
         };
         w.put_pending_shares(&[share]).unwrap();
         // Dan: a member whose only manifest entry holds no signature that

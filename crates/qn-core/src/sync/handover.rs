@@ -734,6 +734,7 @@ impl Workspace {
                     superseded: Vec::new(),
                     recorded: None,
                     recorded_seq: None,
+                    fold: false,
                 });
             }
         }
