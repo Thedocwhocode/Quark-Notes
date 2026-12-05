@@ -730,8 +730,16 @@ dá desempenho e segurança de memória sem coletor de lixo.
      chega. As épocas selam híbrido para quem tem cartão e clássico para quem ainda não
      abriu o app atualizado (opção 1, provisória, à espera da escolha da pessoa entre
      não esperar e esperar todos os cartões).
-   - **8b2, a fazer:** o id da nota, o papel e a hora vão para dentro da parte cifrada
-     (achado 6). Depois, ML-DSA-87 nas assinaturas.
+   - **8b2, feita na v0.9.50 (protocolo 8):** o id da nota, o papel, a hora, o passe de
+     editor e a ponte da troca de identidade vão numa parte cifrada do convite
+     (`seal_invite`/`open_invite`), preenchida a um tamanho único (`HIDDEN_FLOOR`, 1 KiB),
+     então um convite de leitor e um de editor têm o mesmo tamanho. A assinatura cobre
+     essa parte, e a chave da nota fica amarrada ao id escondido. As épocas de chave vão
+     ao servidor sem o id da nota (`KeyEpoch::to_wire`/`from_wire`): quem lê sabe de que
+     nota é o log e devolve o id antes de conferir as assinaturas, que ainda o cobrem, então
+     uma época movida para outra nota é recusada. Convites e épocas antigos continuam
+     abrindo (achado 6 fechado).
+   - **ML-DSA-87, a fazer:** assinaturas híbridas Ed25519 + ML-DSA-87.
 9. **Limpar o histórico de edições**, pedida em 05/12/2026 depois da entrega 7c. Cada
    nota e cada conversa guardam, cifrado, o histórico de todas as edições (é ele que
    deixa mesclar o que dois aparelhos escreveram ao mesmo tempo). Então uma frase

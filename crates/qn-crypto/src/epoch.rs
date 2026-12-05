@@ -10,6 +10,12 @@
 //! before the first edit sealed with the new key. It also carries the old
 //! key sealed under the new one, so a device that only knows the newest
 //! key can still walk back and read older history.
+//!
+//! On the wire ([`KeyEpoch::to_wire`], entrega 8b2) the epoch leaves out
+//! its note id, in itself and in every envelope: whoever reads it already
+//! knows which note's log it came from and puts the id back
+//! ([`KeyEpoch::from_wire`]) before checking the signatures, which still
+//! cover it. The server keeps the epoch without learning the note's id.
 
 use serde::{Deserialize, Serialize};
 
@@ -23,6 +29,9 @@ const EPOCH_CONTEXT: &[u8] = b"key-epoch";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KeyEpoch {
+    /// Empty on the wire (see [`KeyEpoch::to_wire`]); epochs from before
+    /// entrega 8b2 still carry it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub note_id: String,
     pub version: u32,
     pub owner: PublicIdentity,
@@ -65,6 +74,39 @@ fn prev_aad(note_id: &str, new_v: u32, old_v: u32) -> Vec<u8> {
 }
 
 impl KeyEpoch {
+    /// The bytes that go to the server: the epoch without its note id, in
+    /// itself and in each envelope. Nothing else changes, and every
+    /// signature still covers the id, which the reader puts back.
+    pub fn to_wire(&self) -> Result<Vec<u8>, CryptoError> {
+        let mut bare = self.clone();
+        bare.note_id.clear();
+        for e in &mut bare.envelopes {
+            e.note_id.clear();
+        }
+        serde_json::to_vec(&bare).map_err(|_| CryptoError::Format("key epoch does not serialize"))
+    }
+
+    /// Reads an epoch of `note_id` as [`KeyEpoch::to_wire`] wrote it, or as
+    /// an app before entrega 8b2 did, with the id in clear. The id comes
+    /// from the log the epoch was read from; an epoch or envelope that
+    /// names another note is refused. An epoch moved to another note's log
+    /// gets that note's id here and fails its signatures in
+    /// [`KeyEpoch::verify`].
+    pub fn from_wire(data: &[u8], note_id: &str) -> Result<Self, CryptoError> {
+        let mut epoch: Self =
+            serde_json::from_slice(data).map_err(|_| CryptoError::Format("not a key epoch"))?;
+        let ids = std::iter::once(&mut epoch.note_id)
+            .chain(epoch.envelopes.iter_mut().map(|e| &mut e.note_id));
+        for id in ids {
+            if id.is_empty() {
+                note_id.clone_into(id);
+            } else if id != note_id {
+                return Err(CryptoError::Format("the key epoch names another note"));
+            }
+        }
+        Ok(epoch)
+    }
+
     /// Builds the epoch for `new` (the version after `old`), with one
     /// envelope per recipient. Include the owner among the recipients so the
     /// owner's other devices learn the key from the log too.
@@ -420,5 +462,53 @@ mod tests {
         let mut changed = epoch;
         changed.envelopes[1].kem_ct[0] ^= 1;
         assert!(changed.verify(&owner.public()).is_err());
+    }
+
+    /// Entrega 8b2: the wire form names no note, a member who knows the
+    /// log reads it whole, and the same bytes read as another note's fail
+    /// their signatures (the server cannot move an epoch between notes).
+    #[test]
+    fn the_wire_form_leaves_the_note_id_out() {
+        let (owner, member) = (person(), person());
+        let old = NoteKey::generate().unwrap();
+        let new = old.rotate().unwrap();
+        let id = "0193b2c4-7d5e-7a10-8f00-aaaaaaaaaaaa";
+        let to = [owner.public(), member.public()].map(Recipient::from);
+        let epoch =
+            KeyEpoch::create_signed(&owner, id, &old, &new, &to, &[member.public()]).unwrap();
+        let wire = epoch.to_wire().unwrap();
+        assert!(!wire.windows(id.len()).any(|w| w == id.as_bytes()));
+        assert!(!wire.windows(9).any(|w| w == b"\"note_id\""));
+        let back = KeyEpoch::from_wire(&wire, id).unwrap();
+        assert_eq!(back, epoch);
+        back.verify(&owner.public()).unwrap();
+        assert_eq!(back.key_for(&member).unwrap(), Some(new.clone()));
+        assert_eq!(back.previous(&new).unwrap(), old);
+        let moved = KeyEpoch::from_wire(&wire, "another-note").unwrap();
+        assert!(moved.verify(&owner.public()).is_err());
+        assert!(moved.key_for(&member).is_err());
+    }
+
+    /// A signed epoch of note "n1" written by v0.9.49 (commit c121e7f),
+    /// before entrega 8b2, with its note id in clear: recorded then and
+    /// kept as it was, so a change to the format here cannot move it.
+    const V0_9_49_EPOCH: &str = r#"{"note_id":"n1","version":2,"owner":{"x25519":"SsU5eOFGkkvsSvkUebAglCDnri+/s41RMOkGWFDFog0=","ed25519":"EQghHMBOQ0eDqSyiBGUmqpguO7v7Dwh0B0VLCAXJpU4="},"envelopes":[{"note_id":"n1","version":2,"sender":{"x25519":"SsU5eOFGkkvsSvkUebAglCDnri+/s41RMOkGWFDFog0=","ed25519":"EQghHMBOQ0eDqSyiBGUmqpguO7v7Dwh0B0VLCAXJpU4="},"recipient_x25519":"SsU5eOFGkkvsSvkUebAglCDnri+/s41RMOkGWFDFog0=","ephemeral":"xwgj6nwZ0QbGRetApB1v8Xls3/7MY6djoOF2J8t5PiQ=","sealed":"3UzcClM6pSxAcAYu1QPiaK5kLvbko4Hoz+ucah3v0NXrQqtVX3V4ndY8d1DQLGwDro1C3Fv6fz2KXtVN1i9xPiDSEQtpKvCX","context":"a2V5LWVwb2No","signature":"IQhV4BBF5wTXy48Wk0s2xkzzQ3KEPY64AfsipDgn8ZgKklFWCq1mkERP/NNZb0dScVbDgomOo3CpF6w682WrCQ=="}],"prev":"CrhzgcIdmEoBQi0fB1pmo1aVSXlhnSDBUcztIGrCG8RO25dvBC3h6e1D6/7+3BtIHFWjAnQJ98EClzaAQ6ZrWOMcn53Tz2JY","signature":"hljCFjqtpNmHShq2wGomj/41dlLIRbaWGtRufMTiE4m7q5crwOSNaETaZ7dubFkNERdMMPO60H5tZ5SgzSQVDA==","signed":true}"#;
+
+    /// An epoch written before entrega 8b2 still reads and verifies; read as
+    /// another note's it is refused outright; and it leaves in the new wire
+    /// form unchanged but for the id.
+    #[test]
+    fn an_older_epoch_with_its_note_id_still_reads() {
+        let epoch = KeyEpoch::from_wire(V0_9_49_EPOCH.as_bytes(), "n1").unwrap();
+        epoch.verify(&epoch.owner).unwrap();
+        assert!(KeyEpoch::from_wire(V0_9_49_EPOCH.as_bytes(), "n2").is_err());
+        let wire = epoch.to_wire().unwrap();
+        assert!(!wire.windows(9).any(|w| w == b"\"note_id\""));
+        assert_eq!(KeyEpoch::from_wire(&wire, "n1").unwrap(), epoch);
+        let mut mixed = epoch;
+        mixed.note_id.clear();
+        mixed.envelopes[0].note_id = "n2".into();
+        let mixed = serde_json::to_vec(&mixed).unwrap();
+        assert!(KeyEpoch::from_wire(&mixed, "n1").is_err());
     }
 }

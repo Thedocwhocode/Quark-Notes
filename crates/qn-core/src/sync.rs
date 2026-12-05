@@ -14,9 +14,9 @@ use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use qn_crypto::{
-    ContentKind, DeviceKey, EditorPass, IdentityHandover, KeyEpoch, NoteKey, PublicIdentity,
-    RecoveryPhrase, ShareEnvelope, Vault, VaultHeader, WrappedNoteKey, open_share, piece_blob,
-    seal_share, split_piece, split_update,
+    ContentKind, DeviceKey, EditorPass, IdentityHandover, InviteInside, KeyEpoch, NoteKey,
+    PublicIdentity, RecoveryPhrase, ShareEnvelope, Vault, VaultHeader, WrappedNoteKey, open_invite,
+    piece_blob, seal_invite, split_piece, split_update,
 };
 use qn_sync_proto::{
     AccountId, Auth, ClientMsg, DOC_DELETED, DeviceInfo, DocId, ErrorCode, Fixed, HEADER_OLDER,
@@ -1125,14 +1125,16 @@ impl Workspace {
                 }
             }
             let editors = self.note_editors(&note_id)?;
-            let epoch = serde_json::to_vec(&KeyEpoch::create_signed(
+            // The wire form leaves the note's id out (entrega 8b2).
+            let epoch = KeyEpoch::create_signed(
                 &self.identity,
                 &note_id,
                 &prev,
                 &key,
                 &recipients,
                 &editors,
-            )?)?;
+            )?
+            .to_wire()?;
             let id: [u8; 16] = qn_crypto::random_bytes()?;
             self.store.transaction(|st| {
                 st.put_outbox(
@@ -1427,7 +1429,7 @@ impl Workspace {
                         .outbox()?
                         .into_iter()
                         .find(|(id, ..)| *id == update.0)
-                        .and_then(|(_, _, _, data)| serde_json::from_slice::<KeyEpoch>(&data).ok());
+                        .and_then(|(_, _, _, data)| KeyEpoch::from_wire(&data, &note_id).ok());
                     if let Some(epoch) = sent {
                         self.owe_missed_by_epoch(&note_id, &epoch)?;
                         // Ours and stored: from this key on, the note takes
@@ -2160,6 +2162,15 @@ impl Workspace {
             }
             s.in_flight.insert(id);
             let kind = ItemKind::from_code(kind as i16);
+            // An epoch queued by an app from before entrega 8b2 still names
+            // its note: it leaves in the wire form, without the id. The same
+            // epoch, so its version and signatures do not change.
+            let data = match kind {
+                ItemKind::KeyEpoch => KeyEpoch::from_wire(&data, &note_id)
+                    .and_then(|e| e.to_wire())
+                    .unwrap_or(data),
+                _ => data,
+            };
             if kind == ItemKind::KeyEpoch
                 && let Some(v) = qn_sync_proto::key_epoch_version(&data)
             {
@@ -2737,7 +2748,7 @@ impl Workspace {
         Ok(self.store.outbox()?.into_iter().any(|(_, n, kind, data)| {
             n == note_id
                 && ItemKind::from_code(kind as i16) == ItemKind::KeyEpoch
-                && serde_json::from_slice::<KeyEpoch>(&data)
+                && KeyEpoch::from_wire(&data, note_id)
                     .is_ok_and(|q| q.version == epoch.version && q.signature == epoch.signature)
         }))
     }
@@ -2800,12 +2811,11 @@ impl Workspace {
     /// A key epoch of `note_id` that its owner signed (`owner`: the note's
     /// owner as the vault has it, `None` for one of ours). An error here
     /// means the epoch itself is not one to take; it reads nothing from the
-    /// vault, so a failed read is never taken for a bad epoch.
+    /// vault, so a failed read is never taken for a bad epoch. The note's id
+    /// comes from the log the epoch was read from: one that names another
+    /// note, or was moved here from another note's log, is refused.
     fn check_epoch(&self, note_id: &str, owner: Option<[u8; 16]>, data: &[u8]) -> Result<KeyEpoch> {
-        let epoch: KeyEpoch = serde_json::from_slice(data)?;
-        if epoch.note_id != note_id {
-            return Err(CoreError::Invalid("it names another note".into()));
-        }
+        let epoch = KeyEpoch::from_wire(data, note_id)?;
         let owner = owner.unwrap_or_else(|| self.account().0);
         if account_of(&epoch.owner).0 != owner {
             return Err(CoreError::Invalid("it is not from the note's owner".into()));
@@ -3136,7 +3146,9 @@ impl Workspace {
     }
 
     /// The envelope that hands `key` to `recipient`, with the note's kind
-    /// and title sealed under that same key.
+    /// and title sealed under that same key. The note id and the context
+    /// (role, time, editor pass, handover) go in the envelope's hidden part
+    /// (entrega 8b2): the stored invite shows none of them.
     fn share_payload(
         &self,
         note_id: &str,
@@ -3161,13 +3173,11 @@ impl Workspace {
         // Hybrid with the person's pinned card. A share sealed before
         // entrega 8b and sealed again now, for someone with no card yet,
         // stays classic as it was.
-        let envelope = seal_share(
-            &self.identity,
-            &self.recipient_for(recipient)?,
+        let inside = InviteInside {
             note_id,
-            key,
-            &context,
-        )?;
+            context: &context,
+        };
+        let envelope = seal_invite(&self.identity, &self.recipient_for(recipient)?, key, inside)?;
         let meta = serde_json::to_vec(&ShareMeta {
             kind: row.kind.as_str().into(),
             title: row.title,
@@ -3768,14 +3778,9 @@ impl Workspace {
             .into_iter()
             .filter(|e| Some(&account_of(e).0) != removed)
             .collect();
-        let epoch = serde_json::to_vec(&KeyEpoch::create_signed(
-            &self.identity,
-            note_id,
-            &old,
-            &new,
-            &recipients,
-            &editors,
-        )?)?;
+        let epoch =
+            KeyEpoch::create_signed(&self.identity, note_id, &old, &new, &recipients, &editors)?
+                .to_wire()?;
         let wrapped = new.wrap(&self.mk, note_id)?;
         let wrapped_bytes = serde_json::to_vec(&wrapped)?;
         let mut row = self.store.note(note_id)?;
@@ -3886,7 +3891,7 @@ impl Workspace {
             if Some(*id) == reused {
                 continue;
             }
-            let Ok(epoch) = serde_json::from_slice::<KeyEpoch>(data) else {
+            let Ok(epoch) = KeyEpoch::from_wire(data, note_id) else {
                 continue;
             };
             if let Ok(Some(key)) = epoch.key_for(&self.identity)
@@ -4519,13 +4524,16 @@ impl Workspace {
 
     /// Opens a share someone sent: checks the sender the server names is the
     /// one who signed it, opens the key, its note's kind and title, and the
-    /// signed context (an older invite without one grants editing).
+    /// signed context (an older invite without one grants editing). The
+    /// returned envelope's `note_id` holds the note id the invite
+    /// authenticated, hidden or (in an invite from before entrega 8b2) in
+    /// clear, so every caller reads it from one place.
     fn open_payload(
         &self,
         sender: &[u8; 16],
         payload: &[u8],
     ) -> Result<(SharePayload, NoteKey, ShareMeta, ShareContext)> {
-        let p: SharePayload = serde_json::from_slice(payload)?;
+        let mut p: SharePayload = serde_json::from_slice(payload)?;
         // The server says who sent it; the envelope must agree, and its
         // signature proves the sender holds that identity.
         if account_of(&p.envelope.sender).0 != *sender {
@@ -4533,7 +4541,9 @@ impl Workspace {
                 "the share's sender does not match".into(),
             ));
         }
-        let key = open_share(&self.identity, &p.envelope, &p.envelope.sender)?;
+        let opened = open_invite(&self.identity, &p.envelope, &p.envelope.sender)?;
+        let key = opened.key;
+        p.envelope.note_id = opened.note_id;
         let meta: ShareMeta = serde_json::from_slice(&key.decrypt(
             &p.envelope.note_id,
             ContentKind::Meta,
@@ -4541,7 +4551,7 @@ impl Workspace {
         )?)?;
         // Signed with the envelope. An invite without one (an older app)
         // grants editing, as before.
-        let context = if p.envelope.context.is_empty() {
+        let context = if opened.context.is_empty() {
             ShareContext {
                 role: "editor".into(),
                 envelope_id: String::new(),
@@ -4551,7 +4561,7 @@ impl Workspace {
                 handover: None,
             }
         } else {
-            serde_json::from_slice(&p.envelope.context)?
+            serde_json::from_slice(&opened.context)?
         };
         Ok((p, key, meta, context))
     }
@@ -4899,7 +4909,7 @@ mod stale_tests {
     use super::*;
     use crate::edits::{BAD_SIGNATURE, NOT_AN_EDITOR, UNSIGNED_REFUSED};
     use crate::{KdfParams, NoteKind};
-    use qn_crypto::{Signed, open_signed, sign_edit};
+    use qn_crypto::{Signed, open_signed, seal_share, sign_edit};
     use qn_sync_proto::OTHER_ACCOUNT_CLOSED;
 
     const PASSWORD: &str = "senha-de-teste-longa";
@@ -4933,6 +4943,35 @@ mod stale_tests {
                 _ => None,
             })
             .collect()
+    }
+
+    /// The largest context an invite carries (an editor's pass and an
+    /// identity handover, with an old UUIDv7 note id) fits under the hidden
+    /// part's floor, so every invite the app writes has the same size and
+    /// its length never tells the role or a move (entrega 8b2).
+    #[test]
+    fn the_largest_invite_context_fits_under_the_hidden_floor() {
+        let id = || qn_crypto::Identity::from_master(&qn_crypto::MasterKey::generate().unwrap());
+        let (owner, old, editor) = (id(), id(), id());
+        let note_id = "0190f3c2-7d1e-7a00-8000-123456789abc";
+        let pass = EditorPass::issue(&owner, note_id, u32::MAX, &editor.public());
+        let context = serde_json::to_vec(&ShareContext {
+            role: role_name(Role::Editor).into(),
+            envelope_id: Fixed([0xff; 16]).to_hex(),
+            issued_at: i64::MAX,
+            signed_from: Some(u32::MAX),
+            pass: Some(Fixed(pass.to_bytes()).to_hex()),
+            handover: Some(IdentityHandover::create(&old, &owner).unwrap()),
+        })
+        .unwrap();
+        // Two length prefixes of 4 bytes, the note id, the context and the
+        // padding's marker byte.
+        let framed = 4 + note_id.len() + 4 + context.len() + 1;
+        assert!(
+            framed <= qn_crypto::HIDDEN_FLOOR,
+            "{framed} bytes do not fit under {}",
+            qn_crypto::HIDDEN_FLOOR
+        );
     }
 
     /// A document read to its end asks for a poll soon, once: what waited
@@ -5660,7 +5699,7 @@ mod stale_tests {
             .share_note(&s, &note_id, &share_code(&bia_id), Role::Reader)
             .unwrap();
         out.extend(w.sync_poll(&mut s).unwrap());
-        let (eid, epoch) = pushed_epoch(&out).expect("the key changes");
+        let (eid, epoch) = pushed_epoch_of(&out, &note_id).expect("the key changes");
         assert_eq!(epoch.version, before + 1);
         let key = w.note_key_version(&note_id, epoch.version).unwrap();
         assert!(
@@ -6357,24 +6396,46 @@ mod stale_tests {
             doc,
             items: vec![Item {
                 seq,
-                data: ByteBuf::from(serde_json::to_vec(epoch).unwrap()),
+                data: ByteBuf::from(epoch.to_wire().unwrap()),
                 kind: ItemKind::KeyEpoch,
             }],
             live: true,
         }
     }
 
-    /// The epoch pushed in `out`, read back.
-    pub(in crate::sync) fn pushed_epoch(out: &[ClientMsg]) -> Option<([u8; 16], KeyEpoch)> {
+    /// The id and bytes of the epoch pushed in `out`.
+    fn pushed_epoch_bytes(out: &[ClientMsg]) -> Option<([u8; 16], &[u8])> {
         out.iter().find_map(|m| match m {
             ClientMsg::Push {
                 update,
                 data,
                 kind: ItemKind::KeyEpoch,
                 ..
-            } => Some((update.0, serde_json::from_slice(data).unwrap())),
+            } => Some((update.0, data.as_slice())),
             _ => None,
         })
+    }
+
+    /// The epoch pushed in `out`, as the server reads it. Every pushed
+    /// epoch goes through here, so each test also checks that the note's
+    /// id stays off the wire (entrega 8b2), in the epoch and its envelopes.
+    pub(in crate::sync) fn pushed_epoch(out: &[ClientMsg]) -> Option<([u8; 16], KeyEpoch)> {
+        pushed_epoch_bytes(out).map(|(id, data)| {
+            let epoch: KeyEpoch = serde_json::from_slice(data).unwrap();
+            assert!(epoch.note_id.is_empty(), "the note id went in clear");
+            assert!(epoch.envelopes.iter().all(|e| e.note_id.is_empty()));
+            (id, epoch)
+        })
+    }
+
+    /// The epoch pushed in `out`, read back as a member of `note_id` does,
+    /// with the id filled in so its keys open.
+    pub(in crate::sync) fn pushed_epoch_of(
+        out: &[ClientMsg],
+        note_id: &str,
+    ) -> Option<([u8; 16], KeyEpoch)> {
+        pushed_epoch(out)?;
+        pushed_epoch_bytes(out).map(|(id, data)| (id, KeyEpoch::from_wire(data, note_id).unwrap()))
     }
 
     fn manifest_key_version(w: &Workspace, note_id: &str) -> u32 {
@@ -6443,7 +6504,7 @@ mod stale_tests {
                 winner_key,
                 "{stale_first}"
             );
-            let (again_id, again) = pushed_epoch(&out).expect("the key changes again");
+            let (again_id, again) = pushed_epoch_of(&out, &note_id).expect("the key changes again");
             assert_eq!(again.version, 3);
             assert!(
                 again.key_for(&bia_ws.identity).unwrap().is_none(),
@@ -6577,7 +6638,7 @@ mod stale_tests {
                 .iter()
                 .any(|e| e.contains("left people out"))
         );
-        let (again_id, again) = pushed_epoch(&out).expect("the key changes again");
+        let (again_id, again) = pushed_epoch_of(&out, &note_id).expect("the key changes again");
         assert_eq!(again.version, 3);
         assert!(again.key_for(&bia_ws.identity).unwrap().is_none(), "Bia");
         assert!(
@@ -6623,7 +6684,7 @@ mod stale_tests {
         // Our own key change keeps both.
         manifest_caught_up(&mut w, &mut s);
         w.unshare_note(&s, &note_id, &share_code(&bia_id)).unwrap();
-        let (_, ours) = pushed_epoch(&w.sync_poll(&mut s).unwrap()).unwrap();
+        let (_, ours) = pushed_epoch_of(&w.sync_poll(&mut s).unwrap(), &note_id).unwrap();
         assert!(ours.key_for(&dan_ws.identity).unwrap().is_some());
     }
 
@@ -6918,7 +6979,7 @@ mod stale_tests {
             .unwrap();
         assert!(w.project_members().unwrap());
         let out = w.sync_handle(&mut s, epoch_item(doc, 2, &winner)).unwrap();
-        let (again_id, again) = pushed_epoch(&out).expect("the key changes again");
+        let (again_id, again) = pushed_epoch_of(&out, &note_id).expect("the key changes again");
         assert!(again.key_for(&bia_ws.identity).unwrap().is_some(), "Bia");
         let out = w.sync_handle(&mut s, ack(doc, again_id, 3)).unwrap();
         assert!(revokes(&out).is_empty());
@@ -7816,6 +7877,25 @@ mod stale_tests {
     /// the key we hold before any edit goes, so nothing is sealed under the
     /// first key, which a person removed earlier still holds. A share on
     /// its way starts over from the grant.
+    /// An epoch an app from before entrega 8b2 left in the outbox, with its
+    /// note id in clear, goes out without it (`pushed_epoch` checks).
+    #[test]
+    fn an_epoch_queued_before_the_update_leaves_without_its_note_id() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = workspace(&d);
+        let (mut s, note_id, _doc) = one_edit_acked(&mut w);
+        w.remove_and_rotate(&note_id, &[9; 16]).unwrap();
+        let (id, _, kind, data) = w.store.outbox().unwrap().remove(0);
+        let old = serde_json::to_vec(&KeyEpoch::from_wire(&data, &note_id).unwrap()).unwrap();
+        assert!(old.windows(note_id.len()).any(|b| b == note_id.as_bytes()));
+        w.store.drop_outbox(&id).unwrap();
+        w.store.put_outbox(&id, &note_id, kind, &old, 0).unwrap();
+        let out = w.sync_poll(&mut s).unwrap();
+        let (sent, epoch) = pushed_epoch_of(&out, &note_id).expect("the epoch goes");
+        assert_eq!(sent, id);
+        assert_eq!(epoch, KeyEpoch::from_wire(&old, &note_id).unwrap());
+    }
+
     #[test]
     fn a_new_server_hears_the_newest_key_before_any_edit() {
         let d = tempfile::tempdir().unwrap();
@@ -7849,7 +7929,7 @@ mod stale_tests {
 
         let (mut s, out) = reconnect(&mut w);
         assert_eq!(grants(&out), vec![(bia, Some(2))]);
-        let (e, epoch) = pushed_epoch(&out).expect("the key we hold is announced");
+        let (e, epoch) = pushed_epoch_of(&out, &note_id).expect("the key we hold is announced");
         assert_eq!(epoch.version, 2);
         assert!(epoch.key_for(&bia_ws.identity).unwrap().is_some());
         // The epoch goes before the grant that names its key.
@@ -8081,7 +8161,7 @@ mod stale_tests {
             }
 
             let (mut s, out) = reconnect(&mut w);
-            let (e, epoch) = pushed_epoch(&out).expect("the key change goes");
+            let (e, epoch) = pushed_epoch_of(&out, &note_id).expect("the key change goes");
             assert_eq!(epoch.version, 2);
             assert!(epoch.key_for(&bia_ws.identity).unwrap().is_some());
             assert!(grants(&out).is_empty(), "{moved}: the grant waits");
@@ -8156,7 +8236,7 @@ mod stale_tests {
             }
             // The removal changes the key again, to 3; the grant waits
             // for it and then goes under it.
-            let (again, epoch) = pushed_epoch(&out).expect("the key changes again");
+            let (again, epoch) = pushed_epoch_of(&out, &note_id).expect("the key changes again");
             assert_eq!(epoch.version, 3);
             assert!(epoch.key_for(&bia_ws.identity).unwrap().is_some());
             let out = w.sync_handle(&mut s, ack(doc, again, 3)).unwrap();
@@ -8553,7 +8633,7 @@ mod stale_tests {
         assert!(members.contains(&carol.0), "{members:?}");
         assert!(w.pending_shares().unwrap().is_empty());
         let (s, out) = reconnect(&mut w);
-        let (_, epoch) = pushed_epoch(&out).expect("key 2 is announced");
+        let (_, epoch) = pushed_epoch_of(&out, &note_id).expect("key 2 is announced");
         assert_eq!(epoch.version, 2);
         assert!(
             epoch.key_for(&bia_ws.identity).unwrap().is_none(),
@@ -8848,7 +8928,8 @@ mod stale_tests {
             ))
             .unwrap();
 
-        let (eid, epoch) = pushed_epoch(&w.sync_poll(&mut s).unwrap()).expect("moved to a new key");
+        let (eid, epoch) =
+            pushed_epoch_of(&w.sync_poll(&mut s).unwrap(), &note_id).expect("moved to a new key");
         assert!(epoch.signed);
         assert_eq!(epoch.version, 2);
         let k2 = w.note_key_version(&note_id, 2).unwrap();

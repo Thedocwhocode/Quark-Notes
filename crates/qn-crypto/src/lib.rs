@@ -45,7 +45,10 @@ pub use keys::{Key32, MasterKey, random_bytes};
 pub use members::MemberEvent;
 pub use note::{ContentKind, NoteKey, WrappedNoteKey};
 pub use pad::{FLOOR as PAD_FLOOR, pad, padded_len, unpad};
-pub use share::{ShareEnvelope, open_share, seal_share};
+pub use share::{
+    HIDDEN_FLOOR, InviteInside, OpenedInvite, ShareEnvelope, open_invite, open_share, seal_invite,
+    seal_share,
+};
 pub use signed::{EditorPass, PASS_LEN, SIGNED_MAGIC, Signed, open_signed, sign_edit};
 pub use sync::{DeviceKey, ManifestKey, split_update};
 pub use vault::{KdfParams, LinkSecret, RecoveryPhrase, Vault, VaultHeader};

@@ -44,7 +44,14 @@ pub use msg::{
 /// sealed in the hybrid mode (X25519 + ML-KEM-1024), so every app that
 /// shares has to publish its card, and a server that cannot keep one is
 /// turned away.
-pub const PROTOCOL_VERSION: u16 = 7;
+///
+/// Protocol 8 (v0.9.50): an invite's envelope carries its note id and
+/// context (role, time, editor pass, identity handover) in a sealed hidden
+/// part (`qn_crypto::seal_invite`), and a key epoch goes without its note id
+/// (`KeyEpoch::to_wire`). The messages are the same, but a v0.9.49 app
+/// cannot open such an invite or epoch and would turn it down without a
+/// word; the version keeps it off the server until it is updated.
+pub const PROTOCOL_VERSION: u16 = 8;
 /// The message of an [`ErrorCode::AccountClosed`] about the account this
 /// connection logged in as: another device changed the vault's keys and
 /// closed it. The same code with [`OTHER_ACCOUNT_CLOSED`] is about someone

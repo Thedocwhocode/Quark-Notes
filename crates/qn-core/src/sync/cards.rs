@@ -451,7 +451,7 @@ mod tests {
     use qn_sync_proto::{DocId, ServerMsg};
 
     use super::super::stale_tests::{
-        grant_nonce, granted, grants, one_edit_acked, pushed_epoch, workspace,
+        grant_nonce, granted, grants, one_edit_acked, pushed_epoch, pushed_epoch_of, workspace,
     };
     use super::*;
 
@@ -720,7 +720,8 @@ mod tests {
         }
         w.sync_handle(&mut s, card_of(&bia)).unwrap();
         w.remove_and_rotate(&note_id, &[9; 16]).unwrap();
-        let (_, epoch) = pushed_epoch(&w.sync_poll(&mut s).unwrap()).expect("an epoch");
+        let (_, epoch) =
+            pushed_epoch_of(&w.sync_poll(&mut s).unwrap(), &note_id).expect("an epoch");
         let suite_for = |who: &Workspace| {
             epoch
                 .envelopes
