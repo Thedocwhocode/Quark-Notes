@@ -742,8 +742,9 @@ dá desempenho e segurança de memória sem coletor de lixo.
    - **ML-DSA-87:** assinaturas híbridas Ed25519 + ML-DSA-87 (FIPS 204), em três partes.
      A assinatura Ed25519 fica exatamente como era e a ML-DSA vai num campo à parte sobre
      os mesmos bytes, então um app de antes ainda confere tudo e não há troca de
-     protocolo. Quem já conhece a chave ML-DSA de alguém exige as duas assinaturas dele;
-     quem não conhece confere a Ed25519, como antes.
+     protocolo. Quem já conhece a chave ML-DSA de alguém passa a exigir as duas
+     assinaturas dessa pessoa (nos convites, de imediato; nas épocas, a partir da marca
+     descrita na parte b); quem não conhece confere a Ed25519, como antes.
      - **a, feita na v0.9.51:** `ml-dsa` 0.1.2 da RustCrypto (Rust puro, sem `unsafe`,
        testado contra o ACVP do NIST, sem auditoria independente: o híbrido cobre esse
        risco). A identidade deriva a chave ML-DSA-87 da chave mestra (`DsaKey`, travada
@@ -751,15 +752,26 @@ dá desempenho e segurança de memória sem coletor de lixo.
        identidade pela Ed25519 e provada por uma assinatura da própria chave. Épocas e
        convites levam `pq_signature`; os envelopes de uma época ficam cobertos pela
        assinatura da época. `Signatory` diz quem assinou e, se a chave ML-DSA dele é
-       conhecida, torna a segunda assinatura obrigatória. O `qn-core` ainda confere só a
-       Ed25519.
-     - **b, a fazer:** o `qn-core` fixa a chave ML-DSA do cartão (troca o cartão fixado
-       sem ela pelo novo quando a chave ML-KEM é a mesma, e nunca o contrário: um servidor
-       pode servir o cartão sem a parte ML-DSA, que a assinatura antiga não cobre) e passa
-       a exigir as duas assinaturas em épocas e convites de quem tem a chave fixada. O que
-       essa pessoa assinou antes de atualizar (épocas antigas, convites ainda na caixa) não
-       tem a segunda assinatura: a regra para aceitá-los sem abrir brecha de rebaixamento
-       (por exemplo, pela versão da chave da nota) é decidida nessa parte.
+       conhecida, torna a segunda assinatura obrigatória.
+     - **b, feita na v0.9.52:** o `qn-core` fixa a chave ML-DSA do cartão. Um cartão
+       fixado sem ela dá lugar ao mesmo cartão (mesma identidade, mesma chave ML-KEM) com
+       ela, numa troca condicional no cofre (`upgrade_contact_card`), e nunca o contrário:
+       um servidor que volte a servir o cartão sem a parte ML-DSA não é ouvido. O app pede
+       de novo o cartão de quem só tem o antigo fixado. Convites de quem tem a chave fixada
+       precisam das duas assinaturas; um convite selado antes de essa pessoa atualizar é
+       recusado como qualquer convite que não confere, e ela o manda de novo. Nas épocas,
+       a regra é pela versão da chave da nota: a partir da primeira época tomada com a
+       assinatura ML-DSA do dono conferida, ou feita no próprio aparelho do dono e guardada
+       pelo servidor (marca `epoch_pq` por nota, que guarda a versão mais antiga e só
+       desce), toda época dessa versão em diante precisa dela; as anteriores, de antes de o
+       dono atualizar, continuam valendo só com a Ed25519. Limite: em cada aparelho, a
+       proteção de uma nota começa na primeira época que ele confere com a assinatura
+       ML-DSA; uma primeira troca depois da atualização com a assinatura nova arrancada
+       antes disso é indistinguível de uma de antes, e passa só com a Ed25519. Um convite
+       reenviado de um aparelho ainda na v0.9.50 ou anterior continua sem a assinatura
+       nova: quem manda atualiza esse aparelho antes. Uma falha ao ler o cofre deixa o
+       convite sem resposta (nunca recusado por isso), e os pedidos de cartão giram entre
+       logins para nenhum começo fixo da lista segurar a cota de 64.
      - **c, a fazer:** a segunda assinatura nas edições, nos passes de editor, nas
        decisões de membros, na ponte de troca de identidade e nos certificados de
        aparelho. As edições ficam por último pelo tamanho (4627 bytes por assinatura).

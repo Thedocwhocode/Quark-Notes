@@ -1171,6 +1171,21 @@ impl Store {
         Ok(n == 1)
     }
 
+    /// Replaces a contact's pinned card with `new`, only while the pinned
+    /// one is still exactly `old` (a compare-and-swap, so two connections
+    /// upgrading at once cannot step over each other). The caller decides
+    /// whether `new` may take the old one's place: since ML-DSA part b, a
+    /// card from before ML-DSA gives way to the same card with the
+    /// identity's ML-DSA key, never the other way. False when the pinned
+    /// card was no longer `old`.
+    pub fn upgrade_contact_card(&self, account: &[u8; 16], old: &[u8], new: &[u8]) -> Result<bool> {
+        let n = self.conn.execute(
+            "UPDATE contacts SET kem_card = ?3 WHERE account = ?1 AND kem_card = ?2",
+            params![account.as_slice(), old, new],
+        )?;
+        Ok(n == 1)
+    }
+
     /// The ML-KEM card pinned for a contact, if any.
     pub fn contact_card(&self, account: &[u8; 16]) -> Result<Option<Vec<u8>>> {
         Ok(self
@@ -2076,6 +2091,16 @@ impl Store {
         Ok(())
     }
 
+    /// A setting written by [`Store::raise_meta_u32`] or
+    /// [`Store::lower_meta_u32`], as a number (`None` when unset or not four
+    /// bytes long, which both overwrite).
+    pub fn meta_u32(&self, key: &str) -> Result<Option<u32>> {
+        Ok(self
+            .meta(key)?
+            .and_then(|b| <[u8; 4]>::try_from(b.as_slice()).ok())
+            .map(u32::from_be_bytes))
+    }
+
     /// Raises a counter kept as four big-endian bytes, never lowering it,
     /// in one statement: the read, the comparison and the write cannot be
     /// split by another writer. Blobs of the same length compare byte by
@@ -2086,6 +2111,25 @@ impl Store {
             "INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE \
              SET value = excluded.value \
              WHERE length(meta.value) <> 4 OR meta.value < excluded.value",
+            params![key, value.to_be_bytes().as_slice()],
+        )?;
+        Ok(())
+    }
+
+    /// Lowers a mark kept as four big-endian bytes, never raising it: the
+    /// opposite of [`Store::raise_meta_u32`], for a boundary that must keep
+    /// the earliest version it was set to. Zero means unset and is never
+    /// written (a no-op); an unset mark, a zero one or a value of another
+    /// length takes `value`. One statement, like `raise_meta_u32`.
+    pub fn lower_meta_u32(&self, key: &str, value: u32) -> Result<()> {
+        if value == 0 {
+            return Ok(());
+        }
+        self.conn.execute(
+            "INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE \
+             SET value = excluded.value \
+             WHERE length(meta.value) <> 4 OR meta.value = x'00000000' \
+             OR meta.value > excluded.value",
             params![key, value.to_be_bytes().as_slice()],
         )?;
         Ok(())

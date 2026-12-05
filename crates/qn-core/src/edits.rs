@@ -52,11 +52,7 @@ impl Workspace {
     /// The first key version from which the note takes only signed edits,
     /// if known.
     pub(crate) fn signed_from(&self, note_id: &str) -> Result<Option<u32>> {
-        Ok(self
-            .store
-            .meta(&format!("{SIGNED_FROM}{note_id}"))?
-            .and_then(|b| <[u8; 4]>::try_from(b.as_slice()).ok())
-            .map(u32::from_be_bytes))
+        Ok(self.store.meta_u32(&format!("{SIGNED_FROM}{note_id}"))?)
     }
 
     /// Learns that the note takes only signed edits from `version` on.
