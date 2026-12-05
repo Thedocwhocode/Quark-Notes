@@ -9,6 +9,35 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.9.47] - 2026-12-05
+
+### Em linguagem simples
+
+#### Adicionado
+
+- **As conversas com as suas notas esquecem o que você apagou.** Quando você pergunta às notas, a conversa guarda cada resposta junto com o título das notas de onde ela veio. Antes, apagar uma nota para sempre deixava esse título e essa resposta nas conversas, como o índice remissivo de um livro que continua citando um capítulo já arrancado. Agora, cada resposta tirada daquela nota perde o texto e o título dela, e no lugar aparece um aviso de que ela citava uma nota apagada. Suas perguntas ficam como você escreveu, e as outras notas que a resposta usou continuam lá para abrir. Vale também para uma nota apagada em outro aparelho seu, e o modelo deixa de ver essas respostas quando você continua a conversa.
+- **Uma lembrança esquecida sai também da conversa onde você a pediu.** Quando você diz "lembre que…", o assistente guarda a lembrança e a conversa guarda o pedido e a confirmação. Antes, esquecer ou editar a lembrança deixava as palavras antigas nesse par de mensagens. Agora o par sai da conversa, aqui e nos seus outros aparelhos, e o resto da conversa fica como estava. A conversa aberta na janela também se atualiza quando você volta da tela de lembranças.
+
+#### Mudado
+
+- **Use a v0.9.47 em todos os aparelhos.** Cada aparelho limpa as próprias conversas e manda a versão limpa aos outros. Um aparelho com a versão anterior recebe essas conversas já limpas, mas não limpa sozinho uma resposta que ele mesmo tenha dado com a nota antes de saber que ela foi apagada.
+- **O que fica:** como acontece com qualquer nota, o histórico de edições da conversa, cifrado no aparelho e no servidor, ainda guarda o texto antigo. Limpar o histórico das notas é um passo à parte.
+
+### Adicionado
+
+- `ChatMessage::forgotten` (`crates/qn-core/src/memory.rs`): uma resposta tirada de uma nota apagada para sempre perde o texto, as citações e a fonte daquela nota; as outras fontes ficam. Versões anteriores leem o campo como resposta vazia.
+- `ChatMessage::fact`: a resposta que guardou uma lembrança passa a levar o id dela (`keep_exchange`, no app). Quando a lembrança é esquecida ou editada, o par pergunta e confirmação sai da conversa; um par gravado antes da v0.9.47, sem o id, é achado pelo texto da lembrança no aparelho que a esqueceu, e a limpeza chega aos outros pelo Sync.
+- Dívida `chat_forgets` (`CHAT_FORGETS`, um mapa JSON do id ao texto da lembrança, quando conhecido): `erase_note` (para uma nota, `NoteKind::is_note`, ou uma lembrança), `write_fact` ao editar uma lembrança e `project_manifest` gravam o id na mesma transação que tira a nota da lista, e `settle_chat_forgets` paga a dívida reescrevendo cada conversa no lugar, mensagem por mensagem sob as mesmas chaves (`forget_change`), num só update. A reescrita mescla com mensagens que outro aparelho escreveu ao mesmo tempo e chega aos outros aparelhos pelo Sync como qualquer edição. A dívida só sai quando todas as conversas foram reescritas; uma falha a mantém, e a próxima exclusão, sincronização ou abertura do cofre tenta de novo (reescrever de novo não muda nada). O título e o trecho são refeitos sem mudar o lugar da conversa na lista (`after_quiet_change`), e o trecho pula uma resposta esquecida.
+- Mensagens novas cujas fontes já foram apagadas (uma resposta que terminou depois da exclusão) são gravadas já esquecidas (`forget_gone_sources`, em `add_chat_messages`). As chaves novas partem da maior chave da conversa mais um (`next_position`), e não do número de mensagens, para que uma troca nova fique depois das antigas mesmo quando um par de lembrança saiu.
+- `settle_chat_forgets` refaz o título e o trecho sempre que eles mudariam (`summarize` agora devolve o erro), e só então solta a dívida; uma falha avisa no log (`settle_chat_forgets_or_say`) e fica para a próxima vez. Cada rodada do Sync (`sync_poll`, depois de edições locais e no timer) tenta pagar a dívida, mesmo sem mudança nova no manifesto, e uma lembrança apagada em outro aparelho leva o texto dela para a dívida (`fact_texts`), achando também os pares gravados antes da v0.9.47; se a lembrança não puder ser lida, a projeção para e só a apaga numa próxima vez, quando o texto vier junto. Essa próxima vez não depende de outra mudança no manifesto: a mudança recebida grava a dívida `manifest_project` antes de ser guardada, e cada `sync_poll` refaz a projeção inteira (notas, membros e arquivos, `project_manifest_change`) até ela dar certo, sem segurar o resto do Sync. Se o cofre fechar antes, `drop_unlisted_memories` guarda o texto da lembrança na dívida das conversas na mesma transação que a apaga, e mantém a que não puder ser lida.
+- A janela de perguntas lê a conversa de novo ao voltar das lembranças (`backFromMemory`): a resposta ao vivo que mostrava uma lembrança sai, e uma resposta que a conversa não conseguiu guardar continua à vista.
+- O histórico mandado ao modelo (`turns_of`, no app) deixa de fora as respostas esquecidas, como já deixava as lembranças. A janela mostra `ask:forgotten` no lugar delas (`answerShown`), nos quatro idiomas.
+- Testes: `a_note_deleted_for_good_leaves_the_conversations` (só a nota apagada sai, o lugar na lista fica, uma nota que a conversa nunca citou não muda nada), `a_note_deleted_on_another_device_leaves_the_conversations_here`, `a_rewrite_that_fails_stays_owed_until_the_vault_opens_again`, `a_conversation_forgets_without_losing_what_another_device_added`, `forgetting_a_memory_takes_its_exchange_out_of_the_conversations`, `editing_a_memory_takes_the_old_wording_out_of_the_conversations`, `a_memory_forgotten_on_another_device_takes_its_exchange_out_here`, `a_memory_forgotten_leaves_the_conversation_that_saved_it` (no app), `remember_and_forgotten_turns_are_left_out_of_the_history`, `a_rewrite_that_fails_during_a_sync_is_tried_again_by_the_next_one`, `a_rewrite_that_fails_is_tried_again_by_a_poll_without_a_new_manifest`, `a_memory_that_could_not_be_read_is_not_erased_until_it_is`, `a_projection_that_failed_is_tried_again_by_the_next_poll`, `a_memory_not_projected_before_the_vault_closed_goes_when_it_opens`, `a_title_that_could_not_be_remade_keeps_the_debt_until_it_is`, `an_answer_kept_after_its_note_was_deleted_is_kept_forgotten`, `a_new_exchange_sorts_after_the_older_ones_once_some_were_forgotten`, o teste de `turnsOf`/`answerShown` e os dois testes da janela ao voltar das lembranças. Cada parte da correção foi conferida por mutação: tirá-la derruba um desses testes.
+
+### Mudado
+
+- `docs/MODELO-DE-AMEACAS.md`: achado 3 fechado. `docs/PLANO-DE-MATURIDADE.md`: entrega 7c feita, e com ela a entrega 7.
+
 ## [v0.9.46] - 2026-12-05
 
 ### Em linguagem simples

@@ -40,6 +40,7 @@
   "passages": "已读片段",
   "disclaimer": "回答仅来自你的笔记，但模型可能出错：请核对来源。",
   "remembered": "我会记住：{{fact}}",
+  "forgotten": "这条回答引用了你已删除的笔记，已随之一起被遗忘。",
   "model_qwen3_1_7b_q8_0_label": "最小",
   "model_qwen3_1_7b_q8_0_note": "适合内存较小的电脑。能很好地回答直接的问题。",
   "model_qwen3_4b_q4_k_m_label": "轻量",

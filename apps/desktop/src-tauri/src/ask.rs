@@ -261,8 +261,12 @@ fn turns_of(messages: &[ChatMessage]) -> Vec<Turn> {
         match m.role {
             Role::User => pending = Some(&m.text),
             Role::Assistant => {
+                // A remembered fact is no answer, and a forgotten one
+                // (drawn from a note deleted since) has nothing left to
+                // give the model.
                 if let Some(q) = pending.take()
                     && m.remembered.is_none()
+                    && !m.forgotten
                 {
                     out.push(Turn {
                         question: q.to_owned(),
@@ -1354,6 +1358,8 @@ fn keep_exchange(
     reply.cited.clone_from(&answer.cited);
     reply.not_found = answer.not_found;
     reply.remembered = remembered.map(|f| f.text.clone());
+    // Names the memory, so the exchange goes when it is forgotten.
+    reply.fact = remembered.map(|f| f.id.clone());
     // Both or neither: a question is never kept without its answer. A new
     // conversation is only listed once both are kept, so a failure never
     // leaves an empty one behind, here or on other devices.
@@ -2607,14 +2613,20 @@ mod tests {
 
     use super::*;
 
-    #[test]
-    fn a_start_cut_off_by_a_lock_shows_nothing_and_goes_no_further() {
-        let tmp = tempfile::tempdir().unwrap();
-        let b = Arc::new(Backend::new(
+    /// A backend whose vault lives in `tmp`, with the fast key derivation
+    /// of the tests.
+    fn backend_at(tmp: &tempfile::TempDir) -> Arc<Backend> {
+        Arc::new(Backend::new(
             tmp.path().join("vault"),
             qn_engine_client::EngineClient::new(crate::backend::engine_path()),
             qn_core::KdfParams::insecure_fast(),
-        ));
+        ))
+    }
+
+    #[test]
+    fn a_start_cut_off_by_a_lock_shows_nothing_and_goes_no_further() {
+        let tmp = tempfile::tempdir().unwrap();
+        let b = backend_at(&tmp);
         b.set_models_dir(tmp.path().join("modelos"));
         b.create("pão de queijo às três da tarde").unwrap();
         let dir = tmp.path().join("modelos/llm");
@@ -2643,11 +2655,7 @@ mod tests {
     #[test]
     fn a_memory_saved_is_reported_even_when_the_conversation_cannot_be_written() {
         let tmp = tempfile::tempdir().unwrap();
-        let b = Arc::new(Backend::new(
-            tmp.path().join("vault"),
-            qn_engine_client::EngineClient::new(crate::backend::engine_path()),
-            qn_core::KdfParams::insecure_fast(),
-        ));
+        let b = backend_at(&tmp);
         b.create("pão de queijo às três da tarde").unwrap();
         b.lock_ws()
             .as_ref()
@@ -2668,13 +2676,23 @@ mod tests {
     }
 
     #[test]
+    fn a_memory_forgotten_leaves_the_conversation_that_saved_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let b = backend_at(&tmp);
+        b.create("pão de queijo às três da tarde").unwrap();
+        let r = b.ask_in("Lembre que moro em Campinas.", None).unwrap();
+        let fact = r.remembered.unwrap();
+        // The saving answer names its memory, so the exchange can go.
+        let kept = b.ask_conversation(&r.conversation).unwrap();
+        assert_eq!(kept[1].fact.as_deref(), Some(fact.id.as_str()));
+        b.memory_delete(&fact.id).unwrap();
+        assert!(b.ask_conversation(&r.conversation).unwrap().is_empty());
+    }
+
+    #[test]
     fn a_conversation_that_cannot_be_kept_never_reaches_the_list() {
         let tmp = tempfile::tempdir().unwrap();
-        let b = Arc::new(Backend::new(
-            tmp.path().join("vault"),
-            qn_engine_client::EngineClient::new(crate::backend::engine_path()),
-            qn_core::KdfParams::insecure_fast(),
-        ));
+        let b = backend_at(&tmp);
         b.create("pão de queijo às três da tarde").unwrap();
         // The messages cannot be kept, and the manifest takes only two more
         // changes: one for the memory, one that a new conversation would
@@ -2731,12 +2749,16 @@ mod tests {
     }
 
     #[test]
-    fn a_remember_turn_is_left_out_of_the_history() {
+    fn remember_and_forgotten_turns_are_left_out_of_the_history() {
         let mut saved = ChatMessage::assistant("x");
         saved.remembered = Some("x".into());
+        let mut forgotten = ChatMessage::assistant("");
+        forgotten.forgotten = true;
         let turns = turns_of(&[
             ChatMessage::user("lembre que x"),
             saved,
+            ChatMessage::user("e a nota apagada?"),
+            forgotten,
             ChatMessage::user("q"),
             ChatMessage::assistant("a"),
             ChatMessage::user("sem resposta"),

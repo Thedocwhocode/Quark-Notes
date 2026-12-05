@@ -645,9 +645,9 @@ dá desempenho e segurança de memória sem coletor de lixo.
    em claro. Nada é enviado. Uma nota compartilhada só para leitura, ou à espera do
    passe do dono, mostra por que nada iria. Com a IA na nuvem ligada, a tela avisa que
    as tarefas de IA mandam o texto à Anthropic protegido só pelo TLS (achado 9).
-7. **Apagar no servidor:** hoje uma nota apagada para sempre (ou uma lembrança
-   esquecida, da fase 5) some dos aparelhos, mas as cópias cifradas continuam no
-   servidor do Sync e o histórico do manifesto guarda a chave dela embrulhada. Entra
+7. **Apagar no servidor** (feito na v0.9.47, em três partes): antes uma nota apagada para sempre (ou uma lembrança
+   esquecida, da fase 5) sumia dos aparelhos, mas as cópias cifradas continuavam no
+   servidor do Sync e o histórico do manifesto guardava a chave dela embrulhada. Entra
    uma mensagem de apagar no protocolo, a compactação do manifesto descarta as chaves
    de notas apagadas, e um teste próprio de apagamento confere que o servidor não tem
    mais nenhuma cópia da nota e que o histórico do manifesto não guarda mais chave
@@ -672,8 +672,14 @@ dá desempenho e segurança de memória sem coletor de lixo.
      `crates/qn-sync-client/tests/compactar_manifesto.rs` confere servidor, outro
      aparelho e aparelho novo (achado 4 fechado). De quebra, mudanças feitas com o Sync
      pausado deixaram de se perder numa compactação.
-   - **7c:** as conversas guardadas esquecem o título das notas apagadas e as respostas
-     que as citaram (achado 3).
+   - **7c, feita na v0.9.47:** apagar uma nota para sempre, aqui ou em outro aparelho,
+     deixa devida (`chat_forgets`, na mesma transação) a reescrita das conversas: cada
+     resposta tirada da nota perde o texto, as citações e a fonte, no lugar e sob as
+     mesmas chaves, para mesclar com o que outro aparelho escreveu; a janela avisa que a
+     resposta citava uma nota apagada e o modelo deixa de vê-la (achado 3 fechado). Uma
+     lembrança esquecida ou editada (fase 5) leva junto o par "lembre que…" e a
+     confirmação da conversa onde foi pedida. Fica o histórico de edições da conversa,
+     cifrado, como o de qualquer nota.
 8. **Preparação pós-quântica**, pelos princípios da [declaração 1 do CIRG](https://cirg.org/statements/1/)
    (Cryptography Incident Review Group, 30/11/2026). A declaração avalia um ataque
    quântico novo contra reticulados estruturados, conclui que ele fica muito longe de

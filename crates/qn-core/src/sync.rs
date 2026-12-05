@@ -26,7 +26,7 @@ use qn_sync_proto::{
 use serde::{Deserialize, Serialize};
 use serde_bytes::ByteBuf;
 
-use crate::workspace::{MANIFEST_FOLD, MANIFEST_SCRUB};
+use crate::workspace::{MANIFEST_FOLD, MANIFEST_PROJECT, MANIFEST_SCRUB};
 use crate::{CoreError, Result, Workspace, now_ms};
 
 pub(crate) mod carry;
@@ -2011,6 +2011,21 @@ impl Workspace {
         if std::mem::take(&mut self.unpark_wanted) {
             s.unpark();
         }
+        // A projection of the manifest that failed earlier (a memory that
+        // could not be read, a write that failed) is tried again on every
+        // poll: the change is stored and the cursor past it, so it never
+        // comes again. A failure waits for the next poll rather than
+        // keeping the rest of the sync back.
+        if matches!(self.store.meta(MANIFEST_PROJECT), Ok(Some(_)))
+            && let Err(e) = self.project_manifest_change(s)
+        {
+            eprintln!("quark-notes: matching the folder list failed, tried again later: {e}");
+        }
+        // Conversations still owed a forgetting (a rewrite that failed
+        // earlier) are tried again on every poll, before the local edits
+        // go out: a sync that brings no change of the manifest would never
+        // try them otherwise. With nothing owed this is one read.
+        self.settle_chat_forgets_or_say();
         // Notes whose older keys just came in: followed again from the
         // start of their log (the cursor is already back in the vault).
         for doc in std::mem::take(&mut self.reread_wanted) {
@@ -2351,6 +2366,9 @@ impl Workspace {
                         if self.manifest.removal_pending() {
                             self.store.set_meta(MANIFEST_SCRUB, b"1")?;
                         }
+                        // Likewise the projection: owed before the change
+                        // is stored, paid once this device matches it.
+                        self.store.set_meta(MANIFEST_PROJECT, b"1")?;
                         #[cfg(test)]
                         if std::mem::take(&mut self.fail_manifest_store) {
                             let _ = self.reload_manifest();
@@ -2483,18 +2501,28 @@ impl Workspace {
             if self.manifest.take_removed() {
                 let _ = self.maybe_compact_manifest(true);
             }
-            // A note erased here takes its files with it, so the window
-            // reads its list of files again too.
-            let erased = self.project_manifest()?;
-            s.changes.attachments.extend(erased);
-            // Who has our notes, as the account's other devices decided.
-            self.project_members()?;
-            let files = self.project_attachments(&mut s.changes.errors)?;
-            s.changes.attachments.extend(files);
-            s.changes.tree = true;
-            // New keys may have come with it.
-            s.unpark();
+            self.project_manifest_change(s)?;
         }
+        Ok(())
+    }
+
+    /// Makes this device match the manifest stored from another device:
+    /// the notes it erased, who has our notes, the files. Pays the debt in
+    /// [`MANIFEST_PROJECT`] only once all of it is done, so a step that
+    /// fails is tried again whole by the next poll.
+    fn project_manifest_change(&mut self, s: &mut SyncSession) -> Result<()> {
+        // A note erased here takes its files with it, so the window
+        // reads its list of files again too.
+        let erased = self.project_manifest()?;
+        s.changes.attachments.extend(erased);
+        // Who has our notes, as the account's other devices decided.
+        self.project_members()?;
+        let files = self.project_attachments(&mut s.changes.errors)?;
+        s.changes.attachments.extend(files);
+        s.changes.tree = true;
+        // New keys may have come with it.
+        s.unpark();
+        self.store.delete_meta(MANIFEST_PROJECT)?;
         Ok(())
     }
 
@@ -9659,6 +9687,49 @@ mod stale_tests {
         assert!(w.manifest.folders().iter().all(|f| f.id != folder));
         assert!(w.store.meta(MANIFEST_SCRUB).unwrap().is_none());
         assert!(!snapshot_holds(&w, "pasta-do-outro"));
+    }
+
+    /// Deliverable 7c: a memory forgotten on another device and a
+    /// "remember" exchange saved here before exchanges named their memory,
+    /// with the change that forgets it stored here (the cursor past it) but
+    /// not projected, since the memory could not be read. Gives the vault's
+    /// folder, the vault, its session and the conversation.
+    fn memory_forgotten_but_not_projected() -> (tempfile::TempDir, Workspace, SyncSession, String) {
+        let (d, mut w, mut s, _, doc) = vault_all_sent();
+        let fact = w.remember("Tomo losartana às 8h").unwrap();
+        let older = crate::memory::tests::chat_saving(&mut w, &fact, false);
+        w.sync_poll(&mut s).unwrap();
+        let from = manifest_next(&w);
+        let (head, _) = manifest_acked_from(&mut w, &mut s, from);
+        let gone = foreign(&w, |m| m.remove_note(&fact.id));
+        w.fail_fact_read = true;
+        let failed = w.sync_handle(&mut s, one_update(doc, head + 1, gone));
+        assert!(failed.is_err());
+        assert_eq!(w.store.cursor(&doc.0).unwrap(), head + 1);
+        assert!(w.store.note(&fact.id).is_ok());
+        assert!(w.store.meta(MANIFEST_PROJECT).unwrap().is_some());
+        (d, w, s, older)
+    }
+
+    /// Deliverable 7c: the change will not come again, so the next poll
+    /// makes this device match it, and the old exchange goes.
+    #[test]
+    fn a_projection_that_failed_is_tried_again_by_the_next_poll() {
+        let (_d, mut w, mut s, older) = memory_forgotten_but_not_projected();
+        w.sync_poll(&mut s).unwrap();
+        assert!(w.store.meta(MANIFEST_PROJECT).unwrap().is_none());
+        crate::memory::tests::lost_the_exchange(&mut w, &older);
+    }
+
+    /// Deliverable 7c: closed before the next poll, the vault erases the
+    /// unlisted memory when it opens, and keeps its text for the
+    /// conversations first.
+    #[test]
+    fn a_memory_not_projected_before_the_vault_closed_goes_when_it_opens() {
+        let (d, w, _, older) = memory_forgotten_but_not_projected();
+        drop(w);
+        let mut w = Workspace::unlock(d.path(), PASSWORD).unwrap();
+        crate::memory::tests::lost_the_exchange(&mut w, &older);
     }
 
     /// Deliverable 7b: the places of our own changes past the cursor are

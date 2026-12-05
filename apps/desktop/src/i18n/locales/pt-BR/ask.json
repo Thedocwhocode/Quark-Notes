@@ -41,6 +41,7 @@
   "passages": "Trechos lidos",
   "disclaimer": "As respostas vêm só das suas notas, mas um modelo pode errar: confira nas fontes.",
   "remembered": "Vou lembrar disso: {{fact}}",
+  "forgotten": "Esta resposta citava uma nota que você apagou, e foi esquecida com ela.",
   "model_qwen3_1_7b_q8_0_label": "Mínimo",
   "model_qwen3_1_7b_q8_0_note": "Para computadores com pouca memória. Responde bem a perguntas diretas.",
   "model_qwen3_4b_q4_k_m_label": "Leve",

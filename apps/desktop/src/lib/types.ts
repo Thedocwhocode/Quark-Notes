@@ -301,6 +301,8 @@ export interface ChatMessage {
   not_found?: boolean;
   /** This answer kept a memory (its text). */
   remembered?: string;
+  /** An answer drawn from a note deleted for good since: its text and that note's title are gone. */
+  forgotten?: boolean;
   at: number;
 }
 
