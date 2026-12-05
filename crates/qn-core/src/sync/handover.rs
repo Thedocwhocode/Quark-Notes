@@ -748,6 +748,7 @@ impl Workspace {
                     recorded: None,
                     recorded_seq: None,
                     fold: false,
+                    keys_held: Some(true),
                 });
             }
         }

@@ -1939,6 +1939,7 @@ mod tests {
             recorded: None,
             recorded_seq: None,
             fold: false,
+            keys_held: None,
         };
         w.put_pending_shares(&[share]).unwrap();
         // Dan: a member whose only manifest entry holds no signature that

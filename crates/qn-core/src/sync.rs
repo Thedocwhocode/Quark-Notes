@@ -326,6 +326,21 @@ struct PendingShare {
     /// connection.
     #[serde(default)]
     fold: bool,
+    /// Did the person hold the note's keys before this share? Not the same
+    /// as `was_member`: the server may list them (a grant went through)
+    /// while no envelope reached them yet, and then an invite that leaves
+    /// older keys out still folds the history first. `None` on a share
+    /// written before v0.9.53, where `was_member` stands in.
+    #[serde(default)]
+    keys_held: Option<bool>,
+}
+
+impl PendingShare {
+    /// Whether the person already holds the note's keys, so an invite
+    /// that leaves older ones out needs no fold (see `keys_held`).
+    fn holds_keys(&self) -> bool {
+        self.keys_held.unwrap_or(self.was_member)
+    }
 }
 
 /// A grant a share replaced before the server answered it.
@@ -1912,6 +1927,9 @@ impl Workspace {
                     // A grant this share replaced was refused: nothing
                     // changed on the server by it, nor here.
                     p.superseded.retain(|e| e.nonce != nonce);
+                    // Off the server's list, they get the keys only from an
+                    // invite; on it, what this share knew still stands.
+                    p.keys_held = Some(p.holds_keys() && member_role.is_some());
                     p.prev_role = member_role;
                     p.was_member = member_role.is_some();
                     self.put_pending_shares(&pending)?;
@@ -3174,10 +3192,10 @@ impl Workspace {
         // What the server last confirmed for them: a share to them still
         // waiting for its grant already changed the local row, so its own
         // record of their role before it is the one to restore on refusal.
-        let (prev_role, was_member) = match pending
+        let earlier = pending
             .iter()
-            .find(|p| p.doc == doc.0 && p.member == member.0 && !p.granted)
-        {
+            .find(|p| p.doc == doc.0 && p.member == member.0);
+        let (prev_role, was_member) = match earlier.filter(|p| !p.granted) {
             Some(earlier) => (earlier.prev_role, earlier.was_member),
             None => {
                 let prev_role = self
@@ -3189,6 +3207,11 @@ impl Workspace {
                 (prev_role, prev_role.is_some())
             }
         };
+        // Whether they hold the note's keys already. A share to them still
+        // on the list, granted or not, has not handed its envelope over
+        // (a share leaves the list on `Sent`), so its own answer carries
+        // over: the server listing them does not mean they hold the keys.
+        let keys_held = earlier.map_or(was_member, PendingShare::holds_keys);
         // A share to the same person still on its way is replaced. Its
         // grant, if not answered yet, is kept on the new share: the server
         // may yet grant it, and then holds them with that role.
@@ -3222,6 +3245,7 @@ impl Workspace {
             recorded: None,
             recorded_seq: None,
             fold: false,
+            keys_held: Some(keys_held),
         };
         // An invite that could not carry every older key (a note whose key
         // changed a hundred times or more) would leave the person unable to
@@ -3229,13 +3253,13 @@ impl Workspace {
         // text. The note's history on the server is folded first into one
         // snapshot under the key this invite hands over, so they read the
         // note as it is now, with all its history inside the snapshot.
-        // Someone already on the note holds those keys. A fold that cannot
+        // Someone who already holds the note's keys needs none of it. A fold that cannot
         // be made yet (the note still syncing) stops the share, before
         // anything is written: sharing again in a moment works. The grant
         // waits for the server's `Compacted` (`folded_shares_released`);
         // the share remembers the fold on disk, so a refusal or a lost
         // answer folds again on the next connection before any grant.
-        let fold = if left_out && !was_member {
+        let fold = if left_out && !keys_held {
             self.compact_note(s, note_id)?
         } else {
             Vec::new()
@@ -3319,7 +3343,7 @@ impl Workspace {
         p.payload = payload;
         // Sealed under a newer key, the invite may now leave older keys
         // out too: a grant still to go folds the history first.
-        p.fold |= left_out && !p.was_member;
+        p.fold |= left_out && !p.holds_keys();
         p.key_version = key.version;
         p.nonce = share_nonce()?;
         Ok(())
@@ -8144,6 +8168,32 @@ mod stale_tests {
         assert_eq!(envelopes(&delivered), 1, "{delivered:?}");
         assert_eq!(grants(&delivered), 0, "{delivered:?}");
         assert!(!w.pending_shares().unwrap()[0].fold);
+
+        // Shared again before the server confirmed that envelope (`Sent`):
+        // the grant let her in, but the keys may not have reached her yet,
+        // so the new invite, which leaves older keys out, folds again.
+        let early = w.share_note(&s, &note_id, &code, Role::Editor).unwrap();
+        assert_eq!(folds(&early), 1, "{early:?}");
+        assert_eq!(grants(&early), 0, "{early:?}");
+        let first = w.pending_shares().unwrap();
+        assert!(first[0].fold && !first[0].holds_keys());
+        // Replaced in turn while its grant is on its way, and that grant
+        // goes through: the server lists her, but no envelope reached her,
+        // so the share still knows she lacks the keys.
+        let replaced = w.share_note(&s, &note_id, &code, Role::Editor).unwrap();
+        assert_eq!(folds(&replaced), 1, "{replaced:?}");
+        w.sync_handle(
+            &mut s2,
+            ServerMsg::Granted {
+                doc,
+                member: Fixed(bia.account().0),
+                role: Role::Editor,
+                nonce: first[0].nonce,
+            },
+        )
+        .unwrap();
+        let after_grant = w.pending_shares().unwrap();
+        assert!(after_grant[0].was_member && !after_grant[0].holds_keys());
 
         // Shared again with Bia once the server let her in (her share is
         // through): she holds the older keys now, no second fold.
