@@ -1,6 +1,6 @@
 // Shares one note with other people by their share codes, lists who already
 // has it and what each may do, and folds the server's copy of its history.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Alert, Button, Dialog, IconButton, Segmented, Select, TextField, Tooltip } from "../ui";
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
@@ -8,14 +8,17 @@ import type { Member, NoteSummary, Role } from "../lib/types";
 import { useT } from "../i18n";
 
 /** Shares `note` with people by share code, lists who has it and their role, and folds
- * the server's history of it. Changing anything needs sync online. */
+ * the server's history of it. Changing anything needs sync online. A new `version`
+ * (bumped when a sync may have changed who has it) reads the list again. */
 export function ShareDialog({
   note,
   online,
+  version,
   onClose,
 }: {
   note: NoteSummary | null;
   online: boolean;
+  version: number;
   onClose: () => void;
 }) {
   const api = useApi();
@@ -41,6 +44,25 @@ export function ShareDialog({
     setNotice(null);
     api.noteMembers(note.id).then(setMembers, (e) => setError(errorText(e)));
   }, [api, note]);
+
+  // Something synced that may change who has the note (an invite that waited
+  // for a key card went out, a person added on another device): the list is
+  // read again, keeping what is being typed. The note comes from a ref so that
+  // opening another note reads it once, above.
+  const noteRef = useRef(note);
+  noteRef.current = note;
+  useEffect(() => {
+    const id = noteRef.current?.id;
+    if (!id || version === 0) return;
+    let alive = true;
+    api.noteMembers(id).then(
+      (m) => alive && noteRef.current?.id === id && setMembers(m),
+      () => undefined,
+    );
+    return () => {
+      alive = false;
+    };
+  }, [api, version]);
 
   const run = async (f: () => Promise<Member[]>, after?: string) => {
     setBusy(true);

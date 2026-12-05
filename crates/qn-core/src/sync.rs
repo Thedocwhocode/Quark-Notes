@@ -3063,6 +3063,10 @@ impl Workspace {
         let grant = grant_msg(&share);
         pending.push(share);
         let pending = serde_json::to_vec(&pending)?;
+        // An invite that waited here for this person's card is replaced by
+        // this share, in the same write: its older role never goes out
+        // after it.
+        let awaiting = self.awaiting_without(note_id, &code)?;
         let roles = match self.roles_after_share(doc.0, member.0)? {
             Some(r) if r.is_empty() => Some(None),
             Some(r) => Some(Some(serde_json::to_vec(&r)?)),
@@ -3072,6 +3076,9 @@ impl Workspace {
             st.add_member_since(note_id, &member.0, &code, role_name(role), key.version)?;
             st.remember_contact(&member.0, &code, now_ms())?;
             st.set_meta(PENDING_SHARES, &pending)?;
+            if let Some(left) = &awaiting {
+                left.save(st)?;
+            }
             if let Some(bytes) = &rekeys {
                 st.set_meta(ROLE_REKEYS, bytes)?;
             }

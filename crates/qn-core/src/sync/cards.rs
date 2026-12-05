@@ -185,10 +185,6 @@ impl Workspace {
             st.pin_contact_card(&account.0, &bytes)?;
             Ok(())
         })?;
-        // The note's people list changes once a waiting invite goes out.
-        if self.awaiting_shares()?.iter().any(|a| a.code == code) {
-            s.changes.tree = true;
-        }
         self.awaiting_owed(s)
     }
 
@@ -238,7 +234,12 @@ impl Workspace {
             }
             changed = true;
             match self.share_note(&*s, &a.note_id, &a.code, role_of(&a.role)) {
-                Ok(msgs) => out.extend(msgs),
+                Ok(msgs) => {
+                    // The note's people list changed (no longer waiting):
+                    // an open share window reads it again.
+                    s.changes.tree = true;
+                    out.extend(msgs);
+                }
                 // Not yet: a removal or key change of the note on its way
                 // (what can never go out was dropped above).
                 Err(crate::CoreError::Invalid(_)) => left.push(a),
@@ -340,14 +341,28 @@ impl Workspace {
     /// Drops the invite waiting for `code` on `note_id`. True if there was one.
     pub(super) fn cancel_awaiting(&mut self, note_id: &str, code: &str) -> Result<bool> {
         let code = share_code(&parse_share_code(code)?);
+        let Some(left) = self.awaiting_without(note_id, &code)? else {
+            return Ok(false);
+        };
+        left.save(&self.store)?;
+        Ok(true)
+    }
+
+    /// The invites left waiting once the one for `code` (in its canonical
+    /// form) on `note_id` is taken out, or none if there was no such
+    /// invite. Saved apart or inside the transaction that replaces it.
+    pub(super) fn awaiting_without(
+        &self,
+        note_id: &str,
+        code: &str,
+    ) -> Result<Option<AwaitingLeft>> {
         let mut waiting = self.awaiting_shares()?;
         let before = waiting.len();
         waiting.retain(|a| !(a.note_id == note_id && a.code == code));
         if waiting.len() == before {
-            return Ok(false);
+            return Ok(None);
         }
-        self.put_awaiting_shares(&waiting)?;
-        Ok(true)
+        AwaitingLeft::of(&waiting).map(Some)
     }
 
     /// Changes the role an invite waiting for `code` on `note_id` will go
@@ -403,13 +418,30 @@ impl Workspace {
 
     /// Saves the invites waiting for a card, removing the entry when none are left.
     fn put_awaiting_shares(&self, waiting: &[AwaitingShare]) -> Result<()> {
-        if waiting.is_empty() {
-            self.store.delete_meta(SHARES_AWAITING_CARD)
-        } else {
-            self.store
-                .set_meta(SHARES_AWAITING_CARD, &serde_json::to_vec(waiting)?)
+        AwaitingLeft::of(waiting)?.save(&self.store)?;
+        Ok(())
+    }
+}
+
+/// The invites waiting for a card, ready to be written (inside a store
+/// transaction or not); none left removes the entry.
+pub(super) struct AwaitingLeft(Option<Vec<u8>>);
+
+impl AwaitingLeft {
+    /// `waiting`, encoded for [`AwaitingLeft::save`].
+    fn of(waiting: &[AwaitingShare]) -> Result<Self> {
+        let bytes = (!waiting.is_empty())
+            .then(|| serde_json::to_vec(waiting))
+            .transpose()?;
+        Ok(Self(bytes))
+    }
+
+    /// Writes the list through `st`.
+    pub(super) fn save(&self, st: &qn_store::Store) -> qn_store::Result<()> {
+        match &self.0 {
+            Some(bytes) => st.set_meta(SHARES_AWAITING_CARD, bytes),
+            None => st.delete_meta(SHARES_AWAITING_CARD),
         }
-        .map_err(Into::into)
     }
 }
 
@@ -472,6 +504,15 @@ mod tests {
         }
     }
 
+    /// Bia's card pinned here with no request open (another device's
+    /// answer, or one that came late), so only a poll sends the invite.
+    fn pin(w: &Workspace, bia: &Workspace, code: &str) {
+        let account = bia.account().0;
+        let card = serde_json::to_vec(&bia.identity.kem_card()).unwrap();
+        w.store.remember_contact(&account, code, 1).unwrap();
+        w.store.pin_contact_card(&account, &card).unwrap();
+    }
+
     /// The payload of the first envelope in `out`.
     fn first_envelope(out: &[ClientMsg]) -> Vec<u8> {
         out.iter()
@@ -494,6 +535,7 @@ mod tests {
             mut s,
             note_id,
             doc,
+            _dirs,
             ..
         } = scene();
         let code = share_code(&bia.identity.public());
@@ -548,6 +590,7 @@ mod tests {
             bia,
             mut s,
             note_id,
+            _dirs,
             ..
         } = scene();
         let c = tempfile::tempdir().unwrap();
@@ -590,6 +633,7 @@ mod tests {
                 mut w,
                 mut s,
                 note_id,
+                _dirs,
                 ..
             },
             code,
@@ -618,6 +662,7 @@ mod tests {
             bia,
             mut s,
             note_id,
+            _dirs,
             ..
         } = scene();
         w.share_note(
@@ -662,6 +707,7 @@ mod tests {
             bia,
             mut s,
             note_id,
+            _dirs,
             ..
         } = scene();
         let c = tempfile::tempdir().unwrap();
@@ -699,6 +745,7 @@ mod tests {
             bia,
             s,
             note_id,
+            _dirs,
             ..
         } = scene();
         let code = share_code(&bia.identity.public());
@@ -724,6 +771,7 @@ mod tests {
                 bia,
                 mut s,
                 note_id,
+                _dirs,
                 ..
             },
             code,
@@ -754,6 +802,7 @@ mod tests {
             bia,
             mut s,
             note_id,
+            _dirs,
             ..
         } = scene();
         let code = share_code(&bia.identity.public());
@@ -763,5 +812,53 @@ mod tests {
         w.share_note(&s, &note_id, &code, Role::Reader).unwrap();
         let out = w.sync_handle(&mut s, card_of(&bia)).unwrap();
         assert_eq!(grants(&out).len(), 1);
+    }
+
+    /// A card pinned with no request open sends the waiting invite on the
+    /// next poll, and says the people list changed so an open share window
+    /// reads it again.
+    #[test]
+    fn a_card_pinned_later_sends_the_invite_and_says_so() {
+        let (
+            Scene {
+                mut w,
+                bia,
+                mut s,
+                _dirs,
+                ..
+            },
+            code,
+        ) = invited();
+        pin(&w, &bia, &code);
+        s.take_changes();
+        let out = w.sync_poll(&mut s).unwrap();
+        assert_eq!(grants(&out).len(), 1);
+        assert!(s.take_changes().tree);
+    }
+
+    /// A direct share made once the card is pinned replaces the invite
+    /// that was waiting: the older role is never sent after it.
+    #[test]
+    fn a_direct_share_replaces_a_waiting_invite() {
+        let (
+            Scene {
+                mut w,
+                bia,
+                mut s,
+                note_id,
+                _dirs,
+                ..
+            },
+            code,
+        ) = invited();
+        pin(&w, &bia, &code);
+        let out = w.share_note(&s, &note_id, &code, Role::Reader).unwrap();
+        assert_eq!(grants(&out).len(), 1);
+        assert!(w.awaiting_shares().unwrap().is_empty());
+        let out = w.sync_poll(&mut s).unwrap();
+        assert!(grants(&out).is_empty(), "the editor invite is not sent");
+        let listed = w.members(&note_id).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].role, "reader");
     }
 }

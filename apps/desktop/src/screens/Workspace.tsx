@@ -97,6 +97,9 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
   const showLibrary = library && libraryFolder !== undefined;
   // Bumped whenever the list of notes changes, so the table is read again.
   const [notesVersion, setNotesVersion] = useState(0);
+  // Bumped whenever a sync may have changed who has a note, so an open share
+  // window reads its list of people again.
+  const [membersVersion, setMembersVersion] = useState(0);
   const selectedRef = useRef(selected);
   selectedRef.current = selected;
   // Whether the person picked another note or place since work began.
@@ -332,6 +335,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         if (e.tree) {
           api.folders().then(setFolders, () => undefined);
           setReadOnly({});
+          setMembersVersion((v) => v + 1);
         }
         if (e.tree || e.notes.length > 0) void loadNotesRef.current();
         if (e.shares) {
@@ -779,6 +783,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
       <ShareDialog
         note={sharing}
         online={sync?.state === "online"}
+        version={membersVersion}
         onClose={() => setSharing(null)}
       />
       <InboxDialog
