@@ -517,64 +517,43 @@ mod tests {
 
     /// Protocol 9 added the ML-DSA-87 signatures beside fields that were
     /// already there: a login, revocation or close written without them
-    /// (by the shapes of protocol 8, kept here) still reads, with the new
-    /// fields empty, so the server can tell "not sent" from "wrong".
+    /// still reads, with the new fields empty, so the server can tell "not
+    /// sent" from "wrong". The three messages were recorded from v0.9.53's
+    /// own `encode` (the fixture file), not made by today's writer, so a
+    /// writer and reader changed together cannot hide a break.
     #[test]
     fn messages_without_the_ml_dsa_signatures_still_read() {
-        #[derive(Serialize)]
-        struct OldAuth {
-            identity_x25519: Fixed<32>,
-            identity_ed25519: Fixed<32>,
-            device: Fixed<32>,
-            cert: Fixed<64>,
-            client_nonce: Fixed<32>,
-            signature: Fixed<64>,
-        }
-        #[derive(Serialize)]
-        enum Old {
-            Auth(OldAuth),
-            RevokeDevice {
-                device: Fixed<32>,
-                signature: Fixed<64>,
-            },
-            CloseAccount {
-                signature: Fixed<64>,
-            },
-        }
-        let new = sample_auth();
-        let auth = encode(&Old::Auth(OldAuth {
-            identity_x25519: new.identity_x25519,
-            identity_ed25519: new.identity_ed25519,
-            device: new.device,
-            cert: new.cert,
-            client_nonce: new.client_nonce,
-            signature: new.signature,
-        }))
-        .unwrap();
-        let ClientMsg::Auth(a) = decode::<ClientMsg>(&auth).unwrap() else {
+        let recorded: Vec<Vec<u8>> = include_str!("fixtures/protocol-8.hex")
+            .lines()
+            .filter(|l| !l.starts_with('#') && !l.is_empty())
+            .map(|l| {
+                (0..l.len())
+                    .step_by(2)
+                    .map(|i| u8::from_str_radix(&l[i..i + 2], 16).unwrap())
+                    .collect()
+            })
+            .collect();
+        let [auth, revoke, close] = recorded.as_slice() else {
+            panic!("the fixture holds three messages");
+        };
+        let ClientMsg::Auth(a) = decode::<ClientMsg>(auth).unwrap() else {
             panic!("not a login");
         };
-        assert!(a.cert_pq.is_empty());
-        assert_eq!(a.cert, Fixed([4; 64]));
-        let revoke = encode(&Old::RevokeDevice {
-            device: Fixed([7; 32]),
-            signature: Fixed([8; 64]),
-        })
-        .unwrap();
+        let old = Auth {
+            cert_pq: ByteBuf::new(),
+            ..sample_auth()
+        };
+        assert_eq!(a, old);
         assert_eq!(
-            decode::<ClientMsg>(&revoke).unwrap(),
+            decode::<ClientMsg>(revoke).unwrap(),
             ClientMsg::RevokeDevice {
                 device: Fixed([7; 32]),
                 signature: Fixed([8; 64]),
                 pq_signature: ByteBuf::new(),
             }
         );
-        let close = encode(&Old::CloseAccount {
-            signature: Fixed([8; 64]),
-        })
-        .unwrap();
         assert_eq!(
-            decode::<ClientMsg>(&close).unwrap(),
+            decode::<ClientMsg>(close).unwrap(),
             ClientMsg::CloseAccount {
                 signature: Fixed([8; 64]),
                 pq_signature: ByteBuf::new(),

@@ -32,8 +32,6 @@ tempfile.workspace = true
 serde_json.workspace = true
 # Reads a device's manifest history in the test of its scrubbing.
 loro.workspace = true
-# Spells a stored ML-DSA-87 key as it travels inside the JSON key card.
-base64.workspace = true
 
 [lints]
 workspace = true

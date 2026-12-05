@@ -434,6 +434,38 @@ describe("changing the master key", () => {
   });
 });
 
+describe("when the old account stayed open (v0.9.54)", () => {
+  const online: SyncInfo = { ...off, enabled: true, server: "wss://s/v1/sync", state: "online" };
+
+  it("keeps the notice after reconnecting, until dismissed", async () => {
+    let info: SyncInfo = { ...online, old_account_notice: "left_open" };
+    const syncDismissOldAccountNotice = vi.fn(() => {
+      info = { ...info, old_account_notice: null };
+      return Promise.resolve(info);
+    });
+    const { api } = unlocked({ syncInfo: () => Promise.resolve(info), syncDismissOldAccountNotice });
+    render(<App api={api} />);
+    fireEvent.click(await screen.findByShadowText("Sincronizado"));
+    const dialog = await findDialog();
+    await within(dialog).findByShadowText(/A conta antiga ficou aberta no servidor/);
+    fireEvent.click(await within(dialog).findByShadowRole("button", { name: "Entendi" }));
+    await waitFor(() => expect(syncDismissOldAccountNotice).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(within(dialog).queryByShadowText(/A conta antiga ficou aberta no servidor/)).toBeNull(),
+    );
+  });
+
+  it("offers joining the new keys though the account is not closed", async () => {
+    const { api } = unlocked({ syncInfo: () => Promise.resolve(online) });
+    render(<App api={api} />);
+    fireEvent.click(await screen.findByShadowText("Sincronizado"));
+    const dialog = await findDialog();
+    await within(dialog).findByShadowText(/continua na conta antiga/);
+    fireEvent.click(await within(dialog).findByShadowRole("button", { name: "Entrar com as palavras novas" }));
+    await findDialog("Este aparelho precisa das palavras novas");
+  });
+});
+
 describe("after another device changed the master key", () => {
   const closed: SyncInfo = {
     ...off,

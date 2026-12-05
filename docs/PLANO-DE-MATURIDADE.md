@@ -789,19 +789,29 @@ dá desempenho e segurança de memória sem coletor de lixo.
          aparelhos as leem. Quem consegue escrever uma decisão ali já tem a chave do
          manifesto, e portanto a mesma chave mestra que assina; uma segunda assinatura
          custaria 4627 bytes por decisão sem barrar ninguém.
-       - **c2, feita na v0.9.54 (protocolo 9):** certificados de aparelho, revogação
-         de aparelho e fechamento de conta, que o servidor confere. O servidor passou
-         a conferir o cartão da própria conta (com o mesmo código do app, `qn-crypto`),
-         fixa a chave ML-DSA do primeiro cartão que a traz (nunca troca nem rebaixa:
-         um cartão sem ela ou com outra é recusado) e, dali em diante, exige a
-         assinatura ML-DSA no certificado de cada login, em cada revogação e no
-         fechamento da conta. Um cartão guardado antes do protocolo 9 tem a chave
-         fixada no próximo login da conta. Limites: a chave é fixada na primeira
-         vez que aparece (quem forjasse a Ed25519 antes disso fixaria a sua); e um
-         registro de fechamento feito antes da v0.9.54 não tem a assinatura nova e
-         não pode ganhá-la, então a conta antiga fica aberta no servidor com o que
-         foi selado antes, e o app passa para a conta nova em vez de tentar para
-         sempre.
+       - **c2, feita na v0.9.54 (protocolo 9):** certificados de aparelho, revogação de
+         aparelho e fechamento de conta, que o servidor confere. O servidor passou a
+         conferir o cartão da própria conta (com o mesmo código do app, `qn-crypto`),
+         fixa a chave ML-DSA do primeiro cartão que a traz (nunca troca nem rebaixa: um
+         cartão sem ela ou com outra é recusado) e, dali em diante, exige a assinatura
+         ML-DSA no certificado de cada login, em cada revogação e no fechamento da
+         conta. Um cartão guardado antes do protocolo 9 tem a chave fixada no primeiro
+         login que traz o certificado ML-DSA (o de um app atualizado), se esse cartão já
+         contiver a chave; um cartão da v0.9.50 não contém, e a chave só é fixada quando
+         o app atualizado manda o cartão novo (até lá, aquele login confere só a
+         Ed25519). Fechar a conta apaga a chave fixada. Um login sem o certificado não
+         fixa nada, para que o pedido de fechamento guardado por um app de antes (que
+         nunca pode assinar com ML-DSA) ainda feche a conta antiga: enquanto não houver
+         chave fixada (mesmo que o cartão guardado traga uma), o pedido é aceito e a
+         conta fecha. Limites: a chave é fixada na primeira vez que aparece com prova
+         (quem forjasse a Ed25519 antes disso fixaria a sua); e, se a conta antiga já
+         tiver a chave fixada, um registro de fechamento da v0.9.53 é recusado, a conta
+         antiga fica aberta no servidor com o que foi selado antes, e o app passa para a
+         conta nova em vez de tentar para sempre (o mesmo quando o servidor recusa a
+         assinatura da própria identidade antiga, sinal de uma chave alheia fixada ali).
+         Nesse caso o app mostra um aviso fixo até a pessoa dispensá-lo, e a tela do
+         Sync sempre oferece "Entrar com as palavras novas" a um aparelho que ficou na
+         conta antiga.
        - **c3, a fazer:** edições e passes de editor. As edições ficam por último pelo
          tamanho (4627 bytes por assinatura, em cada edição), e o passe vai junto,
          porque só tem sentido dentro da edição que ele autoriza.

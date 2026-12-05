@@ -22,5 +22,9 @@
   "fingerprint": "Impressão digital: {{fingerprint}}",
   "account_closed": "Conta encerrada",
   "account_closed_detail": "A chave mestra foi trocada em outro aparelho e esta conta foi encerrada. Entre com as 24 palavras novas para continuar sincronizando.",
-  "relink": "Entrar com as palavras novas"
+  "relink": "Entrar com as palavras novas",
+  "old_account_left_open": "A conta antiga ficou aberta no servidor: a troca da chave mestra foi feita antes da v0.9.54 e o servidor agora pede uma assinatura que só as chaves antigas fariam. Ela guarda, sempre cifrado, o que havia antes da troca. Nos outros aparelhos que ainda estão nela, use \"Entrar com as palavras novas\" nesta tela.",
+  "old_account_key_foreign": "A conta antiga ficou aberta no servidor: ele recusou a assinatura pós-quântica das chaves antigas, então a chave que guarda para essa conta não é a sua. Ela guarda, sempre cifrado, o que havia antes da troca. Nos outros aparelhos que ainda estão nela, use \"Entrar com as palavras novas\" nesta tela.",
+  "old_account_dismiss": "Entendi",
+  "relink_elsewhere": "Trocou a chave mestra em outro aparelho e este continua na conta antiga?"
 }

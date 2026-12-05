@@ -266,11 +266,17 @@ impl<R: Repo> Conn<R> {
         // Ed25519 key alone no longer logs in. Checked only after the
         // Ed25519 certificate held, so a stranger cannot make the server
         // spend an ML-DSA check (or a pin) on someone else's account.
+        // A card stored before protocol 9 is pinned by the first login
+        // that brings an ML-DSA certificate (an app of today), not by one
+        // without: that one may be an app's close record from before
+        // v0.9.54, which could never sign, and pinning under it would
+        // leave that old account open for good.
         let public = PublicIdentity {
             x25519: a.identity_x25519.0,
             ed25519: a.identity_ed25519.0,
         };
-        let dsa = self.pinned_dsa(account, Some(&public)).await?;
+        let pin_from = (!a.cert_pq.is_empty()).then_some(&public);
+        let dsa = self.pinned_dsa(account, pin_from).await?;
         let cert = device_cert_bytes(&account, &a.device.0);
         if !pq_signed(dsa.as_ref(), &cert, &a.cert_pq) {
             self.shared.limiter.hit(Scope::FailedLogin, self.ip);
@@ -1121,11 +1127,11 @@ impl<R: Repo> Conn<R> {
         })
     }
 
-    /// The account's pinned ML-DSA-87 key (protocol 9). At login
-    /// (`identity` given), an account that has none pinned yet but holds a
-    /// card from before protocol 9 that carries one gets it pinned now,
-    /// after the card is checked against `identity`: the key is fixed at
-    /// the first chance, not left for whoever publishes a card next. A
+    /// The account's pinned ML-DSA-87 key (protocol 9). At a login that
+    /// brings an ML-DSA certificate (`identity` given), an account that has
+    /// none pinned yet but holds a card from before protocol 9 that carries
+    /// one gets it pinned now, after the card is checked against
+    /// `identity`, so that certificate is checked against it at once. A
     /// stored key that no longer reads ends the connection.
     async fn pinned_dsa(
         &self,

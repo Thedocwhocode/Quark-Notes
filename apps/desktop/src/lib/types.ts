@@ -538,6 +538,10 @@ export interface SyncInfo {
   /** Another device changed the vault's keys and closed this device's
    * account: it joins the new one with the new 24 words. */
   account_closed: boolean;
+  /** This device moved to new keys but the old account stayed open on the
+   * server: "left_open" (keys changed before v0.9.54) or "key_foreign" (the
+   * server holds another ML-DSA key for it). Shown until dismissed. */
+  old_account_notice: "left_open" | "key_foreign" | null;
 }
 
 /** What a device that joined the new keys still has to bring over. */

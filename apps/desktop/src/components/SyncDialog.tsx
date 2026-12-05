@@ -138,6 +138,18 @@ export function SyncDialog({
         {info?.state === "offline" && info.error && !info.account_closed && (
           <Alert severity="warning">{messageText(info.error, locale)}</Alert>
         )}
+        {info?.old_account_notice && (
+          // Stays after the connection comes back, until dismissed: the other
+          // devices still on the old account need the new 24 words.
+          <Alert severity="warning">
+            <span style={{ display: "flex", flexDirection: "column", gap: 8, alignItems: "flex-start" }}>
+              {t(`sync:old_account_${info.old_account_notice}`)}
+              <Button disabled={busy} onClick={() => run(() => api.syncDismissOldAccountNotice())}>
+                {t("sync:old_account_dismiss")}
+              </Button>
+            </span>
+          </Alert>
+        )}
         <p className="qn-text" style={{ fontSize: 14, color: "var(--md-sys-color-on-surface-variant)" }}>
           {t("sync:intro")}
         </p>
@@ -169,6 +181,16 @@ export function SyncDialog({
             {tr("sync:fingerprint", { fingerprint: <b>{info?.fingerprint ?? "…"}</b> })}
           </p>
         </div>
+        {info?.enabled && !info.account_closed && onRelink && (
+          // A device whose account was left open never hears "account
+          // closed": joining the new keys stays one click away here.
+          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+            <p className="qn-text" style={{ fontSize: 13, flex: 1, color: "var(--md-sys-color-on-surface-variant)" }}>
+              {t("sync:relink_elsewhere")}
+            </p>
+            <Button onClick={onRelink}>{t("sync:relink")}</Button>
+          </div>
+        )}
         {error && <Alert severity="error">{error}</Alert>}
     </Dialog>
   );

@@ -9,7 +9,7 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
-use qn_crypto::{DeviceKey, Identity, MasterKey};
+use qn_crypto::{DeviceKey, Identity, MasterKey, Vault, VaultHeader};
 use qn_sync_proto::{
     AccountId, Auth, ClientMsg, DSA_KEY_PINNED, DocId, ErrorCode, Fixed, Item, ItemKind,
     MANIFEST_SALT, PQ_SIGNATURE_REQUIRED, Role, ServerMsg, Sub, UpdateId, decode, doc_id, doc_salt,
@@ -62,6 +62,25 @@ impl User {
     }
 
     /// This account's key card, as the app publishes it (JSON).
+    /// The person of the card recorded from v0.9.50 (before ML-DSA), and
+    /// that card's bytes as that version wrote them. The vault header and
+    /// password in the fixture give back the same identity today, so this
+    /// person logs in like any other; the card was not made by today's
+    /// writer, so a writer and reader changed together cannot hide a break.
+    fn with_card_from_v0_9_50() -> (Self, Vec<u8>) {
+        let fixture: serde_json::Value =
+            serde_json::from_str(include_str!("fixtures/kem-card-v0.9.50.json")).unwrap();
+        let header: VaultHeader = serde_json::from_value(fixture["header"].clone()).unwrap();
+        let mk = Vault::unlock(&header, fixture["password"].as_str().unwrap(), 0).unwrap();
+        let card = fixture["card"].as_str().unwrap().as_bytes().to_vec();
+        (
+            Self {
+                id: Identity::from_master(&mk),
+            },
+            card,
+        )
+    }
+
     fn card(&self) -> Vec<u8> {
         serde_json::to_vec(&self.id.kem_card().unwrap()).unwrap()
     }
@@ -103,6 +122,13 @@ struct Device {
     /// The ML-DSA-87 certificate; empty for a device of an app before
     /// protocol 9.
     cert_pq: Vec<u8>,
+}
+
+/// What [`Client::next_or_end`] saw first.
+enum Next {
+    Msg(ServerMsg),
+    Ended,
+    Silent,
 }
 
 struct Client {
@@ -194,8 +220,26 @@ impl Client {
         }
     }
 
+    /// Whether the server ended the connection within five seconds: a
+    /// close frame, or the stream ending. A connection left open and idle
+    /// for that long is not closed, so a refusal the server forgot to
+    /// follow with the end of the session fails here.
     async fn closed(&mut self) -> bool {
-        self.try_recv(Duration::from_secs(5)).await.is_none()
+        matches!(self.next_or_end().await, Next::Ended)
+    }
+
+    /// The next message, the end of the connection, or five seconds of
+    /// silence, told apart (unlike [`Client::try_recv`]).
+    async fn next_or_end(&mut self) -> Next {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            match tokio::time::timeout_at(deadline, self.ws.next()).await {
+                Err(_) => return Next::Silent,
+                Ok(None | Some(Err(_) | Ok(Message::Close(_)))) => return Next::Ended,
+                Ok(Some(Ok(Message::Binary(b)))) => return Next::Msg(decode(&b).unwrap()),
+                Ok(Some(Ok(_))) => {} // Not it yet: wait for the next one.
+            }
+        }
     }
 
     /// Like [`Client::closed`], but first skips more "account closed"
@@ -204,13 +248,13 @@ impl Client {
     /// account's other sessions, and both may land before the close.
     async fn closed_after_account_closed(&mut self) -> bool {
         loop {
-            match self.try_recv(Duration::from_secs(5)).await {
-                None => return true,
-                Some(ServerMsg::Error {
+            match self.next_or_end().await {
+                Next::Ended => return true,
+                Next::Msg(ServerMsg::Error {
                     code: ErrorCode::AccountClosed,
                     ..
                 }) => {}
-                Some(_) => return false,
+                Next::Msg(_) | Next::Silent => return false,
             }
         }
     }
@@ -744,7 +788,7 @@ async fn too_large(addr: SocketAddr) {
 /// key existed is kept until one with the key comes, and none after it
 /// may drop it.
 async fn kem_cards(addr: SocketAddr) {
-    let alice = User::new();
+    let (alice, classic) = User::with_card_from_v0_9_50();
     let bob = User::new();
     let mut a = Client::login(addr, &alice, &alice.device()).await;
     let mut b = Client::login(addr, &bob, &bob.device()).await;
@@ -763,11 +807,11 @@ async fn kem_cards(addr: SocketAddr) {
         }
     );
     // A card from before ML-DSA (v0.9.49 and v0.9.50) is taken.
-    let mut classic = alice.id.kem_card().unwrap();
-    classic.dsa = None;
-    classic.dsa_signature.clear();
-    classic.dsa_proof.clear();
-    let classic = serde_json::to_vec(&classic).unwrap();
+    let parsed: serde_json::Value = serde_json::from_slice(&classic).unwrap();
+    assert!(
+        parsed.get("dsa").is_none(),
+        "the recorded card has no ML-DSA key"
+    );
     a.send(put(classic.clone())).await;
     assert_eq!(a.recv().await, ServerMsg::KemCardStored);
     // Neither bytes that are no card, nor Bob's card, nor Alice's card
@@ -886,6 +930,15 @@ async fn a_pinned_ml_dsa_key_is_required(addr: SocketAddr) {
         .await;
         l.expect_refusal(ErrorCode::AuthFailed, PQ_SIGNATURE_REQUIRED)
             .await;
+        // The phone is still there: the refusal came before any change.
+        l.send(ClientMsg::ListDevices).await;
+        match l.recv().await {
+            ServerMsg::Devices { items } => {
+                let p = items.iter().find(|d| d.device == device).unwrap();
+                assert!(!p.revoked, "a refused revocation revoked the phone");
+            }
+            other => panic!("expected the device list, got {other:?}"),
+        }
     }
     l.send(alice.revoke(target)).await;
     assert_eq!(l.recv().await, ServerMsg::DeviceRevoked { device });
@@ -911,31 +964,61 @@ async fn a_pinned_ml_dsa_key_is_required(addr: SocketAddr) {
 }
 
 /// A card stored before protocol 9 (by a server that kept it as bytes)
-/// that carries an ML-DSA-87 key gets that key pinned at the account's
-/// next login, before the login is checked, so the key is fixed at the
-/// first chance rather than left for whoever publishes a card next.
-/// `handle` reaches the same storage as the server's repository.
+/// that carries an ML-DSA-87 key gets that key pinned by the account's
+/// first login that brings an ML-DSA certificate, which is then checked
+/// against it. A login without one pins nothing, so a close record from
+/// before v0.9.54 (which can never sign with ML-DSA) still closes such an
+/// account. `handle` reaches the same storage as the server's repository.
 async fn a_card_from_before_is_pinned_at_login<R: Repo, H: Repo>(repo: R, handle: H) {
     let addr = serve(repo).await;
-    let alice = User::new();
+    let (alice, bob) = (User::new(), User::new());
     let laptop = alice.device();
-    Client::login(addr, &alice, &laptop).await;
-    handle
-        .put_kem_card(alice.account(), alice.card(), None)
-        .await
-        .unwrap();
-    assert_eq!(handle.dsa_key(alice.account()).await.unwrap(), None);
+    for user in [&alice, &bob] {
+        Client::login(addr, user, &user.device()).await;
+        handle
+            .put_kem_card(user.account(), user.card(), None)
+            .await
+            .unwrap();
+    }
+
+    // A login without the ML-DSA certificate: in, nothing pinned.
     let mut old = alice.device();
     old.cert_pq.clear();
+    Client::login(addr, &alice, &old).await;
+    assert_eq!(handle.dsa_key(alice.account()).await.unwrap(), None);
+    // One with a wrong certificate pins the card's key and is refused.
+    let mut wrong = alice.device();
+    wrong.cert_pq = bob.id.certify_device_pq(&wrong.key.public()).unwrap();
     let (mut c, nonce) = Client::connect(addr).await;
-    c.send_auth(&alice, &old, &nonce, None).await;
+    c.send_auth(&alice, &wrong, &nonce, None).await;
     c.expect_refusal(ErrorCode::AuthFailed, PQ_SIGNATURE_REQUIRED)
         .await;
     assert_eq!(
         handle.dsa_key(alice.account()).await.unwrap(),
         Some(alice.id.dsa_key().to_bytes())
     );
+    // From then on, both certificates are needed.
     Client::login(addr, &alice, &laptop).await;
+    let (mut c, nonce) = Client::connect(addr).await;
+    c.send_auth(&alice, &old, &nonce, None).await;
+    c.expect_refusal(ErrorCode::AuthFailed, PQ_SIGNATURE_REQUIRED)
+        .await;
+
+    // An old app's close of an account not yet pinned: no ML-DSA
+    // certificate and no ML-DSA signature, and the account closes.
+    let mut closing = bob.device();
+    closing.cert_pq.clear();
+    let mut c = Client::login(addr, &bob, &closing).await;
+    let ClientMsg::CloseAccount { signature, .. } = bob.close() else {
+        unreachable!()
+    };
+    c.send(ClientMsg::CloseAccount {
+        signature,
+        pq_signature: ByteBuf::new(),
+    })
+    .await;
+    assert_eq!(c.recv().await, ServerMsg::AccountClosed);
+    assert_eq!(handle.dsa_key(bob.account()).await.unwrap(), None);
 }
 
 /// A document of megabyte items (an attachment's pieces) catches up whole:
