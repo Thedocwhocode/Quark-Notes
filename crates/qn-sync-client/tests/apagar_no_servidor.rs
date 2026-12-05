@@ -19,8 +19,8 @@
 //!   back: the server refuses to make the document again, and the note goes
 //!   from the laptop when the manifest says so.
 //!
-//! What this test does not cover (deliverable 7b): the manifest's own
-//! history still holds the note's wrapped key and name.
+//! The manifest's own history, which held the note's wrapped key, is
+//! scrubbed since deliverable 7b; `compactar_manifesto.rs` tests that.
 
 mod common;
 

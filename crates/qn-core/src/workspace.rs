@@ -38,6 +38,20 @@ fn scratch_owner(store: &Store) -> std::result::Result<[u8; 16], String> {
 const COMPACT_AFTER: usize = 200;
 #[cfg(test)]
 pub(crate) const COMPACT_AFTER_FOR_TESTS: usize = COMPACT_AFTER;
+/// Meta key: an entry left the manifest, and the values it held are still
+/// in the history kept here, until a scrub forgets them (see
+/// [`Workspace::maybe_compact_manifest`]). Written with the change, so a
+/// crash before the scrub does not lose the debt.
+pub(crate) const MANIFEST_SCRUB: &str = "manifest_scrub";
+/// Meta key: the manifest's history was scrubbed here, and the server's
+/// copy is owed the same (see `Workspace::manifest_fold_owed`). Its value
+/// is a random token, so the answer to one fold does not clear a newer one.
+pub(crate) const MANIFEST_FOLD: &str = "manifest_fold";
+/// Meta key: this vault's manifest history was owed its first scrub. A
+/// vault kept by a version before the scrub holds in its history every
+/// value its entries were ever removed with; without this it would keep
+/// them until the next removal. Set with the debt, on the first opening.
+pub(crate) const MANIFEST_SCRUBBED: &str = "manifest_scrubbed";
 const EXCERPT_CHARS: usize = 160;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -106,6 +120,9 @@ pub struct Workspace {
     /// Makes the next reading of the manifest from the store fail.
     #[cfg(test)]
     pub(crate) fail_manifest_reload: bool,
+    /// Makes storing the next manifest change from elsewhere fail.
+    #[cfg(test)]
+    pub(crate) fail_manifest_store: bool,
     /// Makes listing the conversations fail.
     #[cfg(test)]
     pub(crate) fail_chat_list: bool,
@@ -293,6 +310,8 @@ impl Workspace {
             #[cfg(test)]
             fail_manifest_reload: false,
             #[cfg(test)]
+            fail_manifest_store: false,
+            #[cfg(test)]
             fail_chat_list: false,
             vectors: None,
             unpark_wanted: false,
@@ -331,6 +350,20 @@ impl Workspace {
         // not only when the manifest next changes.
         ws.retype_from_manifest()?;
         ws.drop_unlisted_memories();
+        // A scrub owed from last time (one that failed or was cut short),
+        // one the stored history needs (it held a scrubbed and a whole copy
+        // of the same changes), or the first one a vault from an older
+        // version is owed, is done now rather than at the next change. A
+        // failure stays owed and never keeps the vault shut.
+        let first = matches!(ws.store.meta(MANIFEST_SCRUBBED), Ok(None));
+        let removed = ws.manifest.take_removed() || first;
+        if removed {
+            let _ = ws.store.transaction(|st| {
+                st.set_meta(MANIFEST_SCRUB, b"1")?;
+                st.set_meta(MANIFEST_SCRUBBED, b"1")
+            });
+        }
+        let _ = ws.maybe_compact_manifest(removed);
         Ok(ws)
     }
 
@@ -937,6 +970,8 @@ impl Workspace {
         self.write_manifest_with(
             |_, m| {
                 m.remove_note(id)?;
+                // Who had it no longer matters anywhere.
+                m.remove_members(id)?;
                 for f in &files {
                     m.remove_attachment(f)?;
                 }
@@ -1211,16 +1246,27 @@ impl Workspace {
         Ok(row.into())
     }
 
+    /// Whether this vault ever synced to a server. Paused sync counts: its
+    /// changes not sent yet are still owed to that server once sync is back
+    /// on, which uploads nothing else (only a first server, or a new one,
+    /// gets the whole vault, see [`Workspace::seed_sync`]).
+    fn sync_set_up(&self) -> Result<bool> {
+        Ok(self.store.meta("sync_server")?.is_some())
+    }
+
     /// Folds a note's stored updates into one snapshot once there are many;
-    /// with sync off they count as sent first, since they have nowhere to go.
+    /// with sync never set up they count as sent first, since they have
+    /// nowhere to go.
     fn maybe_compact(&mut self, id: &str, last_seq: i64) -> Result<()> {
         let updates = self.store.updates(id)?;
-        if updates.len() < COMPACT_AFTER {
+        let set_up = self.sync_set_up()?;
+        if foldable(&updates, set_up) < COMPACT_AFTER {
             return Ok(());
         }
-        // With sync off, local updates have nowhere to go: fold them all.
-        // (Turning sync on later uploads the whole note in one update.)
-        if self.store.meta("sync_enabled")?.is_none() {
+        // With sync never set up, local updates have nowhere to go: fold
+        // them all. (Turning sync on later uploads the whole note in one
+        // update.) Paused, they still go to the server once it is back on.
+        if !set_up {
             let seqs: Vec<i64> = updates.iter().map(|u| u.seq).collect();
             self.store.mark_synced(&seqs)?;
         }
@@ -1258,24 +1304,30 @@ impl Workspace {
         let before = self.manifest.frontiers();
         let stored = self.manifest.change(|m| f(self, m)).and_then(|update| {
             let Some(update) = update else {
-                return Ok(false);
+                return Ok(None);
             };
             let id: [u8; 16] = qn_crypto::random_bytes()?;
+            // An entry gone: the scrub that forgets its values is owed, in
+            // the same transaction, so a crash cannot lose the debt.
+            let removed = self.manifest.take_removed();
             self.store.transaction(|st| {
                 st.append_manifest_update(&update, false, &id)?;
+                if removed {
+                    st.set_meta(MANIFEST_SCRUB, b"1")?;
+                }
                 with(st)
             })?;
-            Ok(true)
+            Ok(Some(removed))
         });
         match stored {
             // Once stored, the change is made. Folding old updates is only
-            // tidying: if it fails, the next change tries again, and the
-            // caller is not told the change failed.
-            Ok(true) => {
-                let _ = self.maybe_compact_manifest();
+            // tidying: if it fails, a later change tries again (the debt is
+            // stored), and the caller is not told the change failed.
+            Ok(Some(removed)) => {
+                let _ = self.maybe_compact_manifest(removed);
                 Ok(())
             }
-            Ok(false) => Ok(()),
+            Ok(None) => Ok(()),
             Err(e) => {
                 // If reading it again fails too, the next change reads it
                 // first; the first error is the one that matters here.
@@ -1305,20 +1357,47 @@ impl Workspace {
         Ok(())
     }
 
-    /// Folds the manifest's stored updates into one snapshot once there are
-    /// many; with sync off they count as sent first.
-    fn maybe_compact_manifest(&mut self) -> Result<()> {
+    /// Folds the manifest's stored updates into one scrubbed snapshot (see
+    /// [`Manifest::scrubbed_snapshot`]) once there are many, when an entry
+    /// just left the manifest (`removed`), or when a scrub is owed (one that
+    /// failed, or was cut short by a crash); with sync never set up they
+    /// count as sent first. The copy in memory is read again from it, so the history
+    /// forgotten on disk is forgotten there too. With sync on, the server's
+    /// copy is owed the same fold.
+    pub(crate) fn maybe_compact_manifest(&mut self, removed: bool) -> Result<()> {
+        let owed = self.store.meta(MANIFEST_SCRUB)?.is_some();
         let updates = self.store.manifest_updates()?;
-        if updates.len() < COMPACT_AFTER {
+        let sync = self.sync_set_up()?;
+        if !removed && !owed && foldable(&updates, sync) < COMPACT_AFTER {
             return Ok(());
         }
-        if self.store.meta("sync_enabled")?.is_none() {
+        if !sync {
             self.store.mark_all_synced()?;
         }
         let last = updates.last().map(|u| u.seq).unwrap_or(0);
-        self.store
-            .compact_manifest(&self.manifest.snapshot()?, last)?;
-        Ok(())
+        // Our changes not sent yet stay apart until the server has them,
+        // scrubbed too (else they would hold what the snapshot forgot).
+        // With sync never set up, all of them were just marked as sent.
+        let unsent: Vec<_> = if sync {
+            updates.into_iter().filter(|u| !u.synced).collect()
+        } else {
+            Vec::new()
+        };
+        let data: Vec<Vec<u8>> = unsent.iter().map(|u| u.data.clone()).collect();
+        let (snapshot, again) = self.manifest.scrubbed(&data)?;
+        let token: [u8; 16] = qn_crypto::random_bytes()?;
+        self.store.transaction(|st| {
+            st.compact_manifest(&snapshot, last)?;
+            for (u, data) in unsent.iter().zip(&again) {
+                st.replace_manifest_update(u.seq, data)?;
+            }
+            st.delete_meta(MANIFEST_SCRUB)?;
+            if sync {
+                st.set_meta(MANIFEST_FOLD, &token)?;
+            }
+            Ok(())
+        })?;
+        self.reload_manifest()
     }
 
     /// The manifest entry for a note, with its newest key the server has
@@ -1633,6 +1712,9 @@ impl Workspace {
     /// vault holds goes up as one update per note plus the whole manifest.
     pub(crate) fn seed_sync(&mut self) -> Result<()> {
         self.store.mark_all_synced()?;
+        // Where the old server put our changes means nothing on the new one.
+        self.store.delete_meta(crate::sync::MANIFEST_PUSHED)?;
+        self.store.delete_meta(crate::sync::MANIFEST_OWN)?;
         let all = self.manifest.export_all()?;
         let id: [u8; 16] = qn_crypto::random_bytes()?;
         self.store.append_manifest_update(&all, false, &id)?;
@@ -1641,6 +1723,18 @@ impl Workspace {
             self.store.append_update(&note, &update, false, None)?;
         }
         Ok(())
+    }
+}
+
+/// How many of `updates` a fold would take in: all of them with sync never
+/// set up (`set_up` false), else only those the server has. Those not sent
+/// yet stay apart, so counting them would fold again on every write while
+/// sync is paused, and never bring the count down.
+fn foldable(updates: &[qn_store::UpdateRow], set_up: bool) -> usize {
+    if set_up {
+        updates.iter().filter(|u| u.synced).count()
+    } else {
+        updates.len()
     }
 }
 

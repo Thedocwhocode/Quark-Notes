@@ -32,7 +32,13 @@ pub use msg::{
 /// were changed (`ClientMsg::CloseAccount`, `ErrorCode::AccountClosed`).
 /// Version 5 (v0.9.45): the owner deletes a document for good on the
 /// server (`ClientMsg::DeleteDoc`, `ServerMsg::Deleted`).
-pub const PROTOCOL_VERSION: u16 = 5;
+/// Version 6 (v0.9.46): the account manifest a device folds on the server
+/// can be scrubbed (`Manifest::scrub`), so its changes reuse ids that an
+/// older history used for other content. The messages are the same, but a
+/// v0.9.45 app stores a received base before importing it and would fail to
+/// open the vault on the next start; the version keeps it off a server that
+/// may hold such a base.
+pub const PROTOCOL_VERSION: u16 = 6;
 /// The message of an [`ErrorCode::AccountClosed`] about the account this
 /// connection logged in as: another device changed the vault's keys and
 /// closed it. The same code with [`OTHER_ACCOUNT_CLOSED`] is about someone

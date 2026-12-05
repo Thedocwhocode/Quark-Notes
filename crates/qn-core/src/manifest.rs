@@ -8,7 +8,14 @@
 //! time (one pins it, the other moves it) both keep their change. Only
 //! edits to the same property resolve by last writer.
 
-use loro::{Frontiers, LoroDoc, LoroMap, LoroValue, ValueOrContainer, VersionVector};
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use loro::{
+    ContainerID, ContainerTrait, Frontiers, LoroDoc, LoroMap, LoroValue, ValueOrContainer,
+    VersionVector,
+};
 
 use crate::{CoreError, Result};
 
@@ -126,8 +133,17 @@ pub enum MemberRecord<'a> {
     },
 }
 
+/// The manifest's root maps: one entry per folder, note, attached file,
+/// cover template and person on one of our notes.
+const ROOTS: [&str; 5] = ["folders", "notes", "attachments", "covers", "members"];
+
 pub struct Manifest {
     doc: LoroDoc,
+    /// Set when an entry leaves one of the [`ROOTS`], by a change made here
+    /// or one imported, until [`Manifest::take_removed`] reads it: the
+    /// values that entry held stay in the history until it is scrubbed
+    /// (see [`Manifest::scrubbed_snapshot`]).
+    removed: Arc<AtomicBool>,
 }
 
 /// Wraps a Loro error as [`CoreError::Crdt`].
@@ -165,7 +181,123 @@ fn set(map: &LoroMap, key: &str, value: LoroValue) -> Result<()> {
     Ok(())
 }
 
-type Fields = std::collections::HashMap<String, LoroValue>;
+/// How two changes under the same id compare (see [`compare`]).
+#[derive(PartialEq)]
+enum Scrubbed {
+    /// The same change.
+    Same,
+    /// The same change, but this side holds null where the other kept a
+    /// value: perhaps this side scrubbed it.
+    Here,
+    /// The same change, but the other side holds null where this side kept
+    /// a value: perhaps the other side scrubbed it.
+    There,
+}
+
+/// Whether two changes under the same id (`mine`, `theirs`) are the same
+/// change, but perhaps for a value one side scrubbed (null) and the other
+/// kept; `None` when they differ in anything else.
+fn compare(mine: &loro::json::JsonOp, theirs: &loro::json::JsonOp) -> Option<Scrubbed> {
+    use loro::json::{JsonOpContent, MapOp};
+    if mine.container != theirs.container {
+        return None;
+    }
+    if let (
+        JsonOpContent::Map(MapOp::Insert { key: ka, value: va }),
+        JsonOpContent::Map(MapOp::Insert { key: kb, value: vb }),
+    ) = (&mine.content, &theirs.content)
+    {
+        return match (ka == kb, va, vb) {
+            (false, ..) => None,
+            _ if va == vb => Some(Scrubbed::Same),
+            (true, LoroValue::Null, _) => Some(Scrubbed::Here),
+            (true, _, LoroValue::Null) => Some(Scrubbed::There),
+            _ => None,
+        };
+    }
+    match (
+        serde_json::to_value(&mine.content),
+        serde_json::to_value(&theirs.content),
+    ) {
+        (Ok(x), Ok(y)) if x == y => Some(Scrubbed::Same),
+        _ => None,
+    }
+}
+
+/// A change's id, as `(peer, counter)`.
+type OpId = (u64, i32);
+
+/// For each field of each root map in `doc`'s history up to `vv`, the
+/// change that wins it (the one Loro shows: the highest Lamport time, then
+/// the highest peer), a removal included.
+fn winners(doc: &LoroDoc, vv: &VersionVector) -> Result<HashMap<(ContainerID, String), OpId>> {
+    use loro::json::{JsonOpContent, MapOp};
+    let json = doc
+        .export_json_updates_without_peer_compression(&VersionVector::default(), vv)
+        .map_err(crdt)?;
+    let mut best: HashMap<(ContainerID, String), ((u32, u64), OpId)> = HashMap::new();
+    for c in &json.changes {
+        for op in &c.ops {
+            let (JsonOpContent::Map(MapOp::Insert { key, .. })
+            | JsonOpContent::Map(MapOp::Delete { key })) = &op.content
+            else {
+                continue;
+            };
+            if !op.container.is_root() {
+                continue;
+            }
+            // An op's Lamport time counts on from its change's.
+            let lamport = c.lamport + (op.counter - c.id.counter) as u32;
+            let rank = (lamport, c.id.peer);
+            let slot = best
+                .entry((op.container.clone(), key.clone()))
+                .or_insert((rank, (c.id.peer, op.counter)));
+            if rank > slot.0 {
+                *slot = (rank, (c.id.peer, op.counter));
+            }
+        }
+    }
+    Ok(best.into_iter().map(|(k, (_, id))| (k, id)).collect())
+}
+
+/// Whether the null `op` (id `id`) in `doc` may be a scrubbed value: the
+/// scrub forgets only what is no longer shown (an entry since removed, or a
+/// field since written again), never the value that wins a field. A null
+/// that wins its field was written as null, so the other side's value
+/// under the same id is another change: two devices under one peer id.
+fn may_be_scrubbed(
+    doc: &LoroDoc,
+    winners: &HashMap<(ContainerID, String), OpId>,
+    id: OpId,
+    op: &loro::json::JsonOp,
+) -> bool {
+    use loro::json::{JsonOpContent, MapOp};
+    let JsonOpContent::Map(MapOp::Insert { key, .. }) = &op.content else {
+        return false;
+    };
+    if !op.container.is_root() {
+        return false;
+    }
+    doc.get_map(op.container.clone()).is_deleted()
+        || winners.get(&(op.container.clone(), key.clone())) != Some(&id)
+}
+
+/// Whether a change takes an entry out of one of the [`ROOTS`] (an entry's
+/// own map is a root container too, under another name, and does not count).
+fn removes_an_entry(d: &loro::event::ContainerDiff<'_>) -> bool {
+    let ContainerID::Root { name, .. } = d.target else {
+        return false;
+    };
+    if !ROOTS.contains(&name.as_str()) {
+        return false;
+    }
+    match &d.diff {
+        loro::event::Diff::Map(m) => m.updated.values().any(Option::is_none),
+        _ => false,
+    }
+}
+
+type Fields = HashMap<String, LoroValue>;
 
 /// The string under `k`, if the entry has one.
 fn field_str(f: &Fields, k: &str) -> Option<String> {
@@ -208,15 +340,77 @@ impl Manifest {
     /// Rebuilds the manifest from its snapshot (if any) and the updates after
     /// it, with edits made here carrying this device's peer id.
     pub fn load(peer: u64, snapshot: Option<&[u8]>, updates: &[Vec<u8>]) -> Result<Self> {
-        let doc = LoroDoc::new();
-        doc.set_peer_id(peer).map_err(crdt)?;
-        if let Some(s) = snapshot {
-            doc.import(s).map_err(crdt)?;
-        }
+        let fresh = || -> Result<Self> {
+            let doc = LoroDoc::new();
+            doc.set_peer_id(peer).map_err(crdt)?;
+            if let Some(s) = snapshot {
+                doc.import(s).map_err(crdt)?;
+            }
+            Ok(Self {
+                doc,
+                removed: Arc::new(AtomicBool::new(false)),
+            })
+        };
+        let mut m = fresh()?;
         if !updates.is_empty() {
-            doc.import_batch(updates).map_err(crdt)?;
+            match m.doc.import_batch(updates) {
+                Ok(_) => {}
+                // A scrubbed copy and a whole one of the same changes were
+                // both stored (a base that came while a scrub was owed):
+                // merged one by one, each as an update from elsewhere is,
+                // into a manifest the batch did not touch. The flag set
+                // below makes the next write scrub what was stored.
+                Err(loro::LoroError::UsedOpID { .. }) => {
+                    m = fresh()?;
+                    for u in updates {
+                        m.import(u)?;
+                    }
+                    // The store holds the same changes twice, and one copy
+                    // keeps what the other forgot: scrubbed, it holds one.
+                    m.removed.store(true, Ordering::Relaxed);
+                }
+                Err(e) => return Err(crdt(e)),
+            }
         }
-        Ok(Self { doc })
+        // Watched only from here on: what loading brought back was already
+        // there, and already counted when it first came.
+        let flag = m.removed.clone();
+        m.doc
+            .subscribe_root(Arc::new(move |e| {
+                if e.events.iter().any(removes_an_entry) {
+                    flag.store(true, Ordering::Relaxed);
+                }
+            }))
+            // The watch lives as long as the document; nothing ends it sooner.
+            .detach();
+        Ok(m)
+    }
+
+    /// Whether an entry left the manifest since the last time this was
+    /// asked, here or in an update from elsewhere.
+    pub fn take_removed(&self) -> bool {
+        self.removed.swap(false, Ordering::Relaxed)
+    }
+
+    /// The entry `id` of the root map `root`, made if missing. An entry
+    /// that comes back after a removal finds the fields it had then (or,
+    /// where the history was scrubbed, the same fields emptied), so it
+    /// starts over: every old field goes, and every new one is written.
+    /// Writing only what differs would leave a field out wherever the old
+    /// value equals the new one, and a device that scrubbed it would read
+    /// that field as missing. With the old fields gone, [`set`] writes
+    /// every new one.
+    fn entry(&self, root: &str, id: &str) -> Result<LoroMap> {
+        let parent = self.doc.get_map(root);
+        let fresh = parent.get(id).is_none();
+        let m = parent.ensure_mergeable_map(id).map_err(crdt)?;
+        if fresh {
+            // `keys` hands back a copy of the keys, so deleting is safe.
+            for k in m.keys() {
+                m.delete(&k).map_err(crdt)?;
+            }
+        }
+        Ok(m)
     }
 
     /// Where the history stands now, to come back to with [`Manifest::at`].
@@ -254,11 +448,7 @@ impl Manifest {
 
     /// Writes a folder's entry, field by field, changing only what differs.
     pub fn put_folder(&self, f: &ManifestFolder) -> Result<()> {
-        let m = self
-            .doc
-            .get_map("folders")
-            .ensure_mergeable_map(&f.id)
-            .map_err(crdt)?;
+        let m = self.entry("folders", &f.id)?;
         set(&m, "name", LoroValue::from(f.name.as_str()))?;
         set(&m, "parent", opt_str(&f.parent))?;
         set(&m, "sort", LoroValue::from(f.sort))?;
@@ -277,11 +467,7 @@ impl Manifest {
 
     /// Writes a note's entry, field by field, changing only what differs.
     pub fn put_note(&self, n: &ManifestNote) -> Result<()> {
-        let m = self
-            .doc
-            .get_map("notes")
-            .ensure_mergeable_map(&n.id)
-            .map_err(crdt)?;
+        let m = self.entry("notes", &n.id)?;
         set(&m, "kind", LoroValue::from(n.kind.as_str()))?;
         set(&m, "folder", opt_str(&n.folder))?;
         set(&m, "pinned", LoroValue::from(n.pinned))?;
@@ -319,11 +505,7 @@ impl Manifest {
 
     /// Writes an attached file's entry, field by field, changing only what differs.
     pub fn put_attachment(&self, a: &ManifestAttachment) -> Result<()> {
-        let m = self
-            .doc
-            .get_map("attachments")
-            .ensure_mergeable_map(&a.id)
-            .map_err(crdt)?;
+        let m = self.entry("attachments", &a.id)?;
         set(&m, "note", LoroValue::from(a.note.as_str()))?;
         set(&m, "name", LoroValue::from(a.name.as_str()))?;
         set(&m, "mime", LoroValue::from(a.mime.as_str()))?;
@@ -370,11 +552,7 @@ impl Manifest {
 
     /// Writes a cover template's entry, field by field, changing only what differs.
     pub fn put_cover(&self, c: &ManifestCover) -> Result<()> {
-        let m = self
-            .doc
-            .get_map("covers")
-            .ensure_mergeable_map(&c.id)
-            .map_err(crdt)?;
+        let m = self.entry("covers", &c.id)?;
         set(&m, "name", LoroValue::from(c.name.as_str()))?;
         set(&m, "kind", LoroValue::from(c.kind.as_str()))?;
         set(&m, "source", LoroValue::from(c.source.as_str()))?;
@@ -454,12 +632,22 @@ impl Manifest {
             .collect()
     }
 
-    /// The map of decisions about one account on one note, made if missing.
+    /// The map of decisions about one account on one note, made if
+    /// missing (started over if it was removed, see [`Manifest::entry`]).
     fn member_map(&self, note: &str, account: &str) -> Result<LoroMap> {
-        self.doc
-            .get_map("members")
-            .ensure_mergeable_map(&format!("{note}/{account}"))
-            .map_err(crdt)
+        self.entry("members", &format!("{note}/{account}"))
+    }
+
+    /// Removes every decision about the people on `note` (the note itself
+    /// is gone for good, so who had it no longer matters anywhere).
+    pub fn remove_members(&self, note: &str) -> Result<()> {
+        let members = self.doc.get_map("members");
+        let prefix = format!("{note}/");
+        // `keys` hands back a copy of the keys, so deleting is safe.
+        for k in members.keys().filter(|k| k.starts_with(&prefix)) {
+            members.delete(&k).map_err(crdt)?;
+        }
+        Ok(())
     }
 
     /// Records that `account` was given the key of `version` on `note`.
@@ -655,15 +843,204 @@ impl Manifest {
         out
     }
 
-    /// Merges an update from another device or the server.
-    pub fn import(&self, update: &[u8]) -> Result<()> {
-        self.doc.import(update).map_err(crdt)?;
+    /// Merges an update from another device or the server, and says
+    /// whether it brought any change this manifest lacked (one delivered
+    /// again, or a base folded from changes all here, brings none).
+    pub fn import(&self, update: &[u8]) -> Result<bool> {
+        let before = self.version();
+        match self.doc.import(update) {
+            Ok(_) => {}
+            // Changes this manifest holds already, with other contents:
+            // perhaps one side scrubbed them and the other did not.
+            Err(loro::LoroError::UsedOpID { .. }) => self.import_scrubbed(update)?,
+            Err(e) => return Err(crdt(e)),
+        }
+        Ok(self.version() != before)
+    }
+
+    /// Whether the removal debt is set, without clearing it (see
+    /// [`Manifest::take_removed`]), so it can be stored before the change
+    /// that set it.
+    pub fn removal_pending(&self) -> bool {
+        self.removed.load(Ordering::Relaxed)
+    }
+
+    /// Merges a whole history (a base another device folded, or everything
+    /// a device sent up to a new server), or a change delivered again, that
+    /// holds changes this manifest holds too, scrubbed on one side and not on the other (see
+    /// [`Manifest::scrubbed_snapshot`]). Loro turns such an import back, as
+    /// it would two devices that wrote under the same peer id, so here the
+    /// changes held on both sides are compared first: they may differ only
+    /// by values one side could have forgotten (never the value that wins
+    /// its field, see [`may_be_scrubbed`]), else the import is turned back
+    /// as Loro turned it. Then only the changes this manifest lacks are
+    /// merged, and the scrub is owed only if the other side forgot a value
+    /// this side still holds.
+    fn import_scrubbed(&self, update: &[u8]) -> Result<()> {
+        let refused = || CoreError::Crdt("an update reuses changes this manifest holds".into());
+        let mut other = LoroDoc::new();
+        if other.import(update).map_err(crdt)?.pending.is_some() {
+            // An update that builds on changes it does not carry (one
+            // delivered again after a scrub here): compared on top of the
+            // history it builds on, as held here.
+            let meta = LoroDoc::decode_import_blob_meta(update, false).map_err(crdt)?;
+            other = self
+                .doc
+                .fork_at(&meta.start_frontiers)
+                .map_err(|_| refused())?;
+            if other
+                .import(update)
+                .map_err(|_| refused())?
+                .pending
+                .is_some()
+            {
+                return Err(refused());
+            }
+        }
+        let mine = self.version();
+        let theirs = other.oplog_vv();
+        let mut common = VersionVector::default();
+        for (peer, counter) in mine.iter() {
+            if let Some(t) = theirs.get(peer) {
+                common.insert(*peer, (*counter).min(*t));
+            }
+        }
+        let ops = |d: &LoroDoc| -> Result<std::collections::BTreeMap<OpId, loro::json::JsonOp>> {
+            let json = d
+                .export_json_updates_without_peer_compression(&VersionVector::default(), &common)
+                .map_err(crdt)?;
+            Ok(json
+                .changes
+                .into_iter()
+                .flat_map(|c| {
+                    let peer = c.id.peer;
+                    c.ops.into_iter().map(move |op| ((peer, op.counter), op))
+                })
+                .collect())
+        };
+        let (a, b) = (ops(&self.doc)?, ops(&other)?);
+        if a.len() != b.len() || !a.keys().eq(b.keys()) {
+            return Err(refused());
+        }
+        let (won_here, won_there) = (winners(&self.doc, &mine)?, winners(&other, &theirs)?);
+        let mut we_hold_more = false;
+        for ((id, oa), ob) in a.iter().zip(b.values()) {
+            let fits = match compare(oa, ob) {
+                Some(Scrubbed::Same) => true,
+                Some(Scrubbed::Here) => may_be_scrubbed(&self.doc, &won_here, *id, oa),
+                Some(Scrubbed::There) => {
+                    we_hold_more = true;
+                    may_be_scrubbed(&other, &won_there, *id, ob)
+                }
+                None => false,
+            };
+            if !fits {
+                return Err(refused());
+            }
+        }
+        let missing = other
+            .export(loro::ExportMode::updates(&mine))
+            .map_err(crdt)?;
+        self.doc.import(&missing).map_err(crdt)?;
+        // What this device holds needs the scrub the other had.
+        if we_hold_more {
+            self.removed.store(true, Ordering::Relaxed);
+        }
         Ok(())
     }
 
     /// The whole manifest as one snapshot.
     pub fn snapshot(&self) -> Result<Vec<u8>> {
         self.doc.export(loro::ExportMode::Snapshot).map_err(crdt)
+    }
+
+    /// The whole manifest as one snapshot that keeps every change of its
+    /// history but forgets what the entries no longer show (finding 4):
+    /// each value written into an entry that was later removed, or under a
+    /// field a later write replaced, reads as null. What the manifest shows
+    /// stays the same, and so does every change's id, so a device that
+    /// kept the whole history and one that holds this merge as before, and
+    /// an edit made offline meanwhile still lands. What stays: the entries'
+    /// ids (random: note, folder and file ids, and the account ids of the
+    /// people on our notes) and the names of their fields.
+    ///
+    /// Done the way `loro::json::redact` does it (values to null, ids and
+    /// the order of changes kept), choosing value by value instead of by a
+    /// range of versions. Only values in root containers are looked at: the
+    /// manifest keeps nothing else (an entry's own map is one, by name).
+    pub fn scrubbed_snapshot(&self) -> Result<Vec<u8>> {
+        Ok(self.scrubbed(&[])?.0)
+    }
+
+    /// [`Manifest::scrubbed_snapshot`], with each of `updates` (changes
+    /// this manifest holds, kept apart because they are not sent yet) made
+    /// again from the scrubbed history: the same changes, scrubbed the same
+    /// way. Kept as written, such an update would hold under the same ids
+    /// what the snapshot forgot, and the two would not load together.
+    pub fn scrubbed(&self, updates: &[Vec<u8>]) -> Result<(Vec<u8>, Vec<Vec<u8>>)> {
+        let clean = self.scrubbed_doc()?;
+        let snapshot = clean.export(loro::ExportMode::Snapshot).map_err(crdt)?;
+        let again = updates
+            .iter()
+            .map(|u| {
+                let meta = LoroDoc::decode_import_blob_meta(u, false).map_err(crdt)?;
+                let spans: Vec<loro::IdSpan> = meta
+                    .partial_end_vv
+                    .iter()
+                    .filter_map(|(peer, end)| {
+                        let start = meta.partial_start_vv.get(peer).copied().unwrap_or(0);
+                        (start < *end).then(|| loro::IdSpan::new(*peer, start, *end))
+                    })
+                    .collect();
+                clean
+                    .export(loro::ExportMode::updates_in_range(spans))
+                    .map_err(crdt)
+            })
+            .collect::<Result<Vec<_>>>()?;
+        Ok((snapshot, again))
+    }
+
+    /// The history with what the entries no longer show forgotten (see
+    /// [`Manifest::scrubbed_snapshot`]), as a document of its own.
+    fn scrubbed_doc(&self) -> Result<LoroDoc> {
+        use loro::json::{JsonOpContent, MapOp};
+        let mut json = self
+            .doc
+            .export_json_updates(&VersionVector::default(), &self.version())
+            .map_err(crdt)?;
+        for op in json.changes.iter_mut().flat_map(|c| c.ops.iter_mut()) {
+            let JsonOpContent::Map(MapOp::Insert { key, value }) = &mut op.content else {
+                continue;
+            };
+            // Containers, and the marks that tie an entry's map to its key,
+            // carry nothing of the entry; a null has nothing to forget.
+            if matches!(
+                value,
+                LoroValue::Null | LoroValue::Binary(_) | LoroValue::Container(_)
+            ) || !op.container.is_root()
+            {
+                continue;
+            }
+            let map = self.doc.get_map(op.container.clone());
+            let shown = !map.is_deleted()
+                && matches!(map.get(key), Some(ValueOrContainer::Value(v)) if v == *value);
+            if !shown {
+                *value = LoroValue::Null;
+            }
+        }
+        let clean = LoroDoc::new();
+        clean.import_json_updates(json).map_err(crdt)?;
+        // Never hand on a manifest that shows anything else, or lacks a change.
+        let same = clean.oplog_vv() == self.version()
+            && ROOTS.iter().all(|r| {
+                clean.get_map(*r).get_deep_value() == self.doc.get_map(*r).get_deep_value()
+            });
+        if !same {
+            return Err(CoreError::Crdt(
+                "the scrubbed manifest does not match the manifest".into(),
+            ));
+        }
+        Ok(clean)
     }
 
     /// The whole history as one update (what a fresh server needs).
@@ -970,5 +1347,366 @@ mod tests {
         let gone = c.change(|m| m.remove_cover("u-1")).unwrap().unwrap();
         a.import(&gone).unwrap();
         assert!(a.covers().is_empty());
+    }
+
+    /// Every string value the manifest's history holds, as JSON.
+    fn history(m: &Manifest) -> String {
+        let json = m
+            .doc
+            .export_json_updates(&VersionVector::default(), &m.version())
+            .unwrap();
+        serde_json::to_string(&json).unwrap()
+    }
+
+    fn secret_note(id: &str, key: &str) -> ManifestNote {
+        ManifestNote {
+            key: key.into(),
+            pass: Some(format!("pass-{key}")),
+            signed_from: Some(2),
+            ..note(id)
+        }
+    }
+
+    #[test]
+    fn a_scrubbed_manifest_forgets_removed_and_replaced_values_only() {
+        let a = Manifest::load(1, None, &[]).unwrap();
+        a.change(|m| {
+            m.put_note(&secret_note("x", "CHAVE-APAGADA"))?;
+            m.put_note(&secret_note("y", "CHAVE-VIVA"))?;
+            m.put_folder(&ManifestFolder {
+                name: "Nome antigo".into(),
+                ..folder("f", None)
+            })?;
+            m.put_member_added("x", "conta", "codigo", 1, 1, "i", "editor", "ASSINATURA")?;
+            m.put_member_added(
+                "y",
+                "conta",
+                "codigo",
+                1,
+                1,
+                "i",
+                "editor",
+                "ASSINATURA-VIVA",
+            )
+        })
+        .unwrap();
+        a.change(|m| {
+            m.put_folder(&ManifestFolder {
+                name: "Nome novo".into(),
+                ..folder("f", None)
+            })?;
+            m.remove_note("x")?;
+            m.remove_members("x")
+        })
+        .unwrap();
+        let before = history(&a);
+        assert!(before.contains("CHAVE-APAGADA") && before.contains("Nome antigo"));
+
+        let scrubbed = Manifest::load(1, Some(&a.scrubbed_snapshot().unwrap()), &[]).unwrap();
+        let after = history(&scrubbed);
+        for gone in [
+            "CHAVE-APAGADA",
+            "pass-CHAVE-APAGADA",
+            "Nome antigo",
+            "\"ASSINATURA\"",
+        ] {
+            assert!(!after.contains(gone), "{gone} is still in the history");
+        }
+        for kept in [
+            "CHAVE-VIVA",
+            "pass-CHAVE-VIVA",
+            "Nome novo",
+            "ASSINATURA-VIVA",
+        ] {
+            assert!(after.contains(kept), "{kept} went missing");
+        }
+        // It shows the same, with the same changes.
+        assert_eq!(scrubbed.notes(), a.notes());
+        assert_eq!(scrubbed.folders(), a.folders());
+        assert_eq!(scrubbed.members(), a.members());
+        assert_eq!(scrubbed.version(), a.version());
+    }
+
+    #[test]
+    fn a_scrubbed_device_and_one_with_the_whole_history_still_merge() {
+        let a = Manifest::load(1, None, &[]).unwrap();
+        let base = a
+            .change(|m| {
+                m.put_note(&secret_note("x", "CHAVE-APAGADA"))?;
+                m.put_note(&note("y"))
+            })
+            .unwrap()
+            .unwrap();
+        let b = Manifest::load(2, None, &[base]).unwrap();
+        // Offline on B: a pin.
+        let pin = b
+            .change(|m| {
+                m.put_note(&ManifestNote {
+                    pinned: true,
+                    ..note("y")
+                })
+            })
+            .unwrap()
+            .unwrap();
+        // On A, at the same time: the removal, then the scrub.
+        let removal = a.change(|m| m.remove_note("x")).unwrap().unwrap();
+        let a = Manifest::load(1, Some(&a.scrubbed_snapshot().unwrap()), &[]).unwrap();
+        a.import(&pin).unwrap();
+        b.import(&removal).unwrap();
+        assert_eq!(a.notes(), b.notes());
+        assert!(a.notes()[0].pinned);
+        // B's whole history, the old values with it, changes nothing on A.
+        a.import(&b.export_all().unwrap()).unwrap();
+        assert!(!history(&a).contains("CHAVE-APAGADA"));
+        assert_eq!(a.notes(), b.notes());
+        // And A's scrubbed history changes nothing on B.
+        b.import(&a.export_all().unwrap()).unwrap();
+        assert_eq!(a.notes(), b.notes());
+    }
+
+    #[test]
+    fn an_entry_that_comes_back_is_whole_on_every_device() {
+        let a = Manifest::load(1, None, &[]).unwrap();
+        let made = a
+            .change(|m| m.put_note(&secret_note("x", "K")))
+            .unwrap()
+            .unwrap();
+        let removal = a.change(|m| m.remove_note("x")).unwrap().unwrap();
+        // B kept the whole history; A scrubbed its own.
+        let b = Manifest::load(2, None, &[made, removal]).unwrap();
+        let a = Manifest::load(1, Some(&a.scrubbed_snapshot().unwrap()), &[]).unwrap();
+        // B brings the note back with the same key and no pass: the key is
+        // written though it equals the old one, and the old pass goes.
+        let back = ManifestNote {
+            pass: None,
+            signed_from: None,
+            ..secret_note("x", "K")
+        };
+        let up = b.change(|m| m.put_note(&back)).unwrap().unwrap();
+        a.import(&up).unwrap();
+        assert_eq!(b.notes(), vec![back.clone()]);
+        assert_eq!(a.notes(), vec![back]);
+    }
+
+    #[test]
+    fn removing_an_entry_is_noticed_here_and_from_elsewhere() {
+        let a = Manifest::load(1, None, &[]).unwrap();
+        let made = a.change(|m| m.put_note(&note("x"))).unwrap().unwrap();
+        assert!(!a.take_removed());
+        let renamed = a
+            .change(|m| {
+                m.put_note(&ManifestNote {
+                    pinned: true,
+                    ..note("x")
+                })
+            })
+            .unwrap()
+            .unwrap();
+        assert!(!a.take_removed(), "a change of field is not a removal");
+        let removal = a.change(|m| m.remove_note("x")).unwrap().unwrap();
+        assert!(a.take_removed());
+        assert!(!a.take_removed(), "asked once, it is cleared");
+        let b = Manifest::load(2, None, &[made]).unwrap();
+        b.import(&renamed).unwrap();
+        assert!(!b.take_removed());
+        b.import(&removal).unwrap();
+        assert!(b.take_removed());
+        // Loading a history with removals in it is not news.
+        let c = Manifest::load(3, Some(&b.snapshot().unwrap()), &[]).unwrap();
+        assert!(!c.take_removed());
+    }
+
+    #[test]
+    fn removing_a_notes_people_leaves_the_other_notes_people() {
+        let a = Manifest::load(1, None, &[]).unwrap();
+        a.change(|m| {
+            m.put_member_added("x", "ana", "c", 1, 1, "i", "editor", "s")?;
+            m.put_member_added("x", "bia", "c", 1, 1, "i", "editor", "s")?;
+            m.put_member_added("xy", "ana", "c", 1, 1, "i", "editor", "s")
+        })
+        .unwrap();
+        a.change(|m| m.remove_members("x")).unwrap();
+        let left: Vec<_> = a.members().into_iter().map(|m| m.note).collect();
+        assert_eq!(left, vec!["xy".to_string()]);
+    }
+
+    #[test]
+    fn a_history_that_differs_by_more_than_a_scrub_is_turned_back() {
+        // Two devices that wrote under the same peer id: the same change id,
+        // another field. That is not a scrub, and stays refused.
+        let a = Manifest::load(7, None, &[]).unwrap();
+        a.change(|m| m.put_note(&note("x"))).unwrap();
+        let b = Manifest::load(7, None, &[]).unwrap();
+        b.change(|m| m.put_folder(&folder("x", None))).unwrap();
+        assert!(a.import(&b.export_all().unwrap()).is_err());
+        assert_eq!(a.notes(), vec![note("x")]);
+        assert!(a.folders().is_empty());
+        // The same change with another value, neither one null, too.
+        let c = Manifest::load(7, None, &[]).unwrap();
+        c.change(|m| {
+            m.put_note(&ManifestNote {
+                kind: "canvas".into(),
+                ..note("x")
+            })
+        })
+        .unwrap();
+        assert!(a.import(&c.export_all().unwrap()).is_err());
+        assert_eq!(a.notes(), vec![note("x")]);
+    }
+
+    #[test]
+    fn a_folded_base_reaches_a_device_that_kept_part_of_the_history() {
+        let a = Manifest::load(1, None, &[]).unwrap();
+        let first = a
+            .change(|m| m.put_note(&secret_note("x", "CHAVE-VELHA")))
+            .unwrap()
+            .unwrap();
+        // B read only the first change before A went on.
+        let b = Manifest::load(2, None, &[first]).unwrap();
+        a.change(|m| {
+            m.put_note(&secret_note("x", "CHAVE-NOVA"))?;
+            m.put_note(&secret_note("z", "CHAVE-SUMIDA"))
+        })
+        .unwrap();
+        a.change(|m| m.remove_note("z")).unwrap();
+        a.take_removed();
+        // The base A folds: B holds the first change unscrubbed.
+        let base = a.scrubbed_snapshot().unwrap();
+        b.import(&base).unwrap();
+        assert_eq!(b.notes(), a.notes());
+        assert_eq!(b.version(), a.version());
+        // What B lacked came scrubbed; what B held stays until B scrubs it.
+        let held = history(&b);
+        assert!(!held.contains("CHAVE-SUMIDA"));
+        assert!(held.contains("CHAVE-VELHA"));
+        assert!(b.take_removed(), "B is told to scrub what it holds");
+        let b = Manifest::load(2, Some(&b.scrubbed_snapshot().unwrap()), &[]).unwrap();
+        assert!(!history(&b).contains("CHAVE-VELHA"));
+        assert_eq!(b.notes(), a.notes());
+    }
+
+    #[test]
+    fn a_stored_history_with_a_scrubbed_and_a_whole_copy_still_opens() {
+        let a = Manifest::load(1, None, &[]).unwrap();
+        let whole = a
+            .change(|m| {
+                m.put_note(&secret_note("x", "CHAVE-VIVA"))?;
+                m.put_note(&secret_note("z", "CHAVE-SUMIDA"))
+            })
+            .unwrap()
+            .unwrap();
+        let gone = a.change(|m| m.remove_note("z")).unwrap().unwrap();
+        // The snapshot was scrubbed; a base folded elsewhere, from before
+        // the scrub, was stored after it.
+        let clean = a.scrubbed_snapshot().unwrap();
+        let m = Manifest::load(2, Some(&clean), &[whole, gone]).unwrap();
+        assert_eq!(m.notes(), a.notes());
+        assert_eq!(m.version(), a.version());
+        assert!(m.take_removed(), "what was stored is owed a scrub");
+        // The loaded copy is not watched twice: a later removal still counts.
+        m.change(|m| m.remove_note("x")).unwrap();
+        assert!(m.take_removed());
+    }
+
+    /// A change delivered again after this device scrubbed what it held
+    /// (its stored copy was folded away meanwhile) is held already: it
+    /// brings nothing, is not turned back, and leaves nothing to scrub.
+    #[test]
+    fn a_change_delivered_again_after_a_scrub_is_held_already() {
+        let a = Manifest::load(1, None, &[]).unwrap();
+        let made = a
+            .change(|m| m.put_folder(&folder("f", None)))
+            .unwrap()
+            .unwrap();
+        // Builds on `made`, which it does not carry, and names the secret.
+        let renamed = a
+            .change(|m| {
+                m.put_folder(&ManifestFolder {
+                    name: "pasta-segredo".into(),
+                    ..folder("f", None)
+                })
+            })
+            .unwrap()
+            .unwrap();
+        let gone = a.change(|m| m.remove_folder("f")).unwrap().unwrap();
+        let clean = Manifest::load(2, Some(&a.scrubbed_snapshot().unwrap()), &[]).unwrap();
+        for u in [&made, &renamed, &gone] {
+            assert!(!clean.import(u).unwrap(), "nothing new");
+        }
+        assert!(!clean.take_removed());
+        assert!(!history(&clean).contains("pasta-segredo"));
+    }
+
+    /// A null that wins its field was written as null, never scrubbed: the
+    /// same change id holding a value elsewhere is two devices under one
+    /// peer id, and is turned back.
+    #[test]
+    fn a_null_written_under_a_reused_change_id_is_turned_back() {
+        let a = Manifest::load(7, None, &[]).unwrap();
+        let first = a
+            .change(|m| {
+                m.put_note(&ManifestNote {
+                    trashed: Some(1),
+                    ..note("x")
+                })
+            })
+            .unwrap()
+            .unwrap();
+        let b = Manifest::load(7, None, &[first]).unwrap();
+        // The same next change id: A empties the field, B writes another
+        // value in it.
+        a.change(|m| m.put_note(&note("x"))).unwrap();
+        b.change(|m| {
+            m.put_note(&ManifestNote {
+                trashed: Some(2),
+                ..note("x")
+            })
+        })
+        .unwrap();
+        assert!(a.import(&b.export_all().unwrap()).is_err());
+        assert_eq!(a.notes(), vec![note("x")]);
+    }
+
+    /// A device that scrubbed already owes no scrub for a whole history
+    /// of the same changes (it holds nothing that history forgot), and a
+    /// device holding no more than a scrubbed base owes none either.
+    #[test]
+    fn a_whole_history_reaching_a_scrubbed_device_owes_no_scrub() {
+        let a = Manifest::load(1, None, &[]).unwrap();
+        a.change(|m| m.put_note(&secret_note("z", "CHAVE-SUMIDA")))
+            .unwrap();
+        a.change(|m| m.remove_note("z")).unwrap();
+        a.take_removed();
+        let clean = Manifest::load(2, Some(&a.scrubbed_snapshot().unwrap()), &[]).unwrap();
+        assert!(!clean.import(&a.export_all().unwrap()).unwrap());
+        assert!(
+            !clean.take_removed(),
+            "nothing held here was forgotten there"
+        );
+        let again = Manifest::load(3, Some(&a.scrubbed_snapshot().unwrap()), &[]).unwrap();
+        assert!(!again.import(&clean.scrubbed_snapshot().unwrap()).unwrap());
+        assert!(!again.take_removed());
+    }
+
+    /// An entry made and removed within one update never shows, yet its
+    /// values are in the history all the same: the watch still counts the
+    /// removal (Loro reports the field it touched), so the scrub is owed.
+    #[test]
+    fn an_entry_made_and_removed_in_one_update_owes_the_scrub() {
+        let a = Manifest::load(1, None, &[]).unwrap();
+        let both = a
+            .change(|m| {
+                m.put_folder(&ManifestFolder {
+                    name: "pasta-relampago".into(),
+                    ..folder("f", None)
+                })?;
+                m.remove_folder("f")
+            })
+            .unwrap()
+            .unwrap();
+        let b = Manifest::load(2, None, &[]).unwrap();
+        assert!(b.import(&both).unwrap());
+        assert!(b.folders().is_empty());
+        assert!(b.take_removed());
     }
 }

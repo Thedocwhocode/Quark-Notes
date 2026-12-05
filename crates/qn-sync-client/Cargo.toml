@@ -28,6 +28,8 @@ qn-crypto = { workspace = true, features = ["insecure-test-params"] }
 axum = "0.8.9"
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "sync", "time", "io-util"] }
 tempfile.workspace = true
+# Reads a device's manifest history in the test of its scrubbing.
+loro.workspace = true
 
 [lints]
 workspace = true

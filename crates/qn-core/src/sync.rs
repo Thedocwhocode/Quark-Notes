@@ -20,12 +20,13 @@ use qn_crypto::{
 };
 use qn_sync_proto::{
     AccountId, Auth, ClientMsg, DOC_DELETED, DeviceInfo, DocId, ErrorCode, Fixed, HEADER_OLDER,
-    Item, ItemKind, MANIFEST_SALT, MAX_SMALL_BLOB, OWN_ACCOUNT_CLOSED, PROTOCOL_VERSION, Role,
-    ServerMsg, Sub, account_id, asset_salt, doc_id, doc_salt,
+    Item, ItemKind, MANIFEST_SALT, MAX_BASE, MAX_SMALL_BLOB, OWN_ACCOUNT_CLOSED, PROTOCOL_VERSION,
+    Role, ServerMsg, Sub, account_id, asset_salt, doc_id, doc_salt,
 };
 use serde::{Deserialize, Serialize};
 use serde_bytes::ByteBuf;
 
+use crate::workspace::{MANIFEST_FOLD, MANIFEST_SCRUB};
 use crate::{CoreError, Result, Workspace, now_ms};
 
 pub(crate) mod carry;
@@ -136,6 +137,22 @@ const SYNC_MOVING: &str = "sync_moving";
 /// Turning that epoch back must not forget the key: it is not a candidate
 /// made for a key change, it is the key the note already uses.
 const EPOCH_REUSED: &str = "epoch_reused:";
+/// Meta key: the manifest's document (16 bytes) and the newest place in its
+/// log the server gave a change of ours (8 bytes, big-endian). A fold of
+/// the server's copy waits until this device has read that far, so the
+/// base takes our own changes in too (see `Workspace::manifest_fold_owed`).
+pub(crate) const MANIFEST_PUSHED: &str = "manifest_pushed";
+/// Meta key: the manifest's document (16 bytes) and the places in its log,
+/// past this device's cursor, that the server gave changes of ours (8 bytes
+/// each, big-endian, in order). The server never sends a device its own
+/// changes, so when another device's change lands before one of ours and
+/// reaches us after our answer, the cursor steps over ours from this list
+/// once it reaches them (see `Workspace::manifest_skip_own`).
+pub(crate) const MANIFEST_OWN: &str = "manifest_own";
+/// The most places [`MANIFEST_OWN`] keeps. Each leaves it once the cursor
+/// passes it, so it stays short; past this many the oldest goes, and the
+/// cursor waits at it until the next fold's answer moves it on.
+const MANIFEST_OWN_MAX: usize = 4096;
 /// Set (in `meta`) after the vault's keys changed, until the old account's
 /// sync state is forgotten and everything the vault holds is queued for
 /// the new account (see `Workspace::finish_account_move`).
@@ -629,6 +646,11 @@ pub struct SyncSession {
     /// connection belongs to an account the vault no longer is, and the
     /// session refuses to go on (see [`Workspace::same_account`]).
     account: Option<AccountId>,
+    /// The fold of the manifest sent on this connection, as its update id
+    /// and the token of [`MANIFEST_FOLD`] it answers. One per connection
+    /// until the server answers it: a refusal leaves it here, so the fold
+    /// is not sent again and again (see `Workspace::manifest_fold_owed`).
+    manifest_fold: Option<([u8; 16], Vec<u8>)>,
     changes: SyncChanges,
 }
 
@@ -657,6 +679,14 @@ impl SyncSession {
                 }
                 ClientMsg::DeleteDoc { doc } => {
                     self.deleting.remove(doc);
+                }
+                ClientMsg::Compact { update, .. }
+                    if self
+                        .manifest_fold
+                        .as_ref()
+                        .is_some_and(|(id, _)| id == &update.0) =>
+                {
+                    self.manifest_fold = None;
                 }
                 // Not sent after all, so no answer will come for it: it goes
                 // on a later poll, not only on the next connection.
@@ -704,6 +734,7 @@ impl SyncSession {
             inbox_checked: false,
             poll_wanted: false,
             account: None,
+            manifest_fold: None,
             changes: SyncChanges::default(),
         }
     }
@@ -1345,7 +1376,9 @@ impl Workspace {
                 out.extend(self.roles_owed(s)?);
                 Ok(out)
             }
-            ServerMsg::Ack { update, seq, .. } => {
+            ServerMsg::Ack {
+                doc, update, seq, ..
+            } => {
                 if let Some((file, place)) = s.pieces.remove(&update.0) {
                     self.store.mark_piece_pushed(&file, place)?;
                     // A piece of a listed copy is not kept here: it goes
@@ -1437,6 +1470,9 @@ impl Workspace {
                     }
                     Ok(())
                 })?;
+                if doc == self.manifest_doc() {
+                    self.manifest_acked(seq)?;
+                }
                 if s.in_flight.remove(&update.0) {
                     // A key epoch going through frees the note's held edits.
                     out.extend(self.sync_poll(s)?);
@@ -1917,10 +1953,13 @@ impl Workspace {
                 self.store.reset_cursor(&doc.0)?;
                 Ok(vec![])
             }
-            ServerMsg::Compacted { .. }
-            | ServerMsg::Header { .. }
-            | ServerMsg::Pong
-            | ServerMsg::AccountClosed => Ok(vec![]),
+            ServerMsg::Compacted { doc, seq } => {
+                if doc == self.manifest_doc() {
+                    self.manifest_folded(s, seq)?;
+                }
+                Ok(vec![])
+            }
+            ServerMsg::Header { .. } | ServerMsg::Pong | ServerMsg::AccountClosed => Ok(vec![]),
         }
     }
 
@@ -2062,6 +2101,8 @@ impl Workspace {
                 kind: ItemKind::Data,
             });
         }
+        // The server's copy of the manifest folded, once scrubbed here.
+        self.manifest_fold_owed(s, out)?;
         // Notes and files erased here, deleted on the server once the
         // manifest that drops them is all there.
         out.extend(self.deletes_owed(s)?);
@@ -2297,9 +2338,31 @@ impl Workspace {
                         continue;
                     };
                     let (_, id, _) = split_update(&item.data)?;
-                    if self.store.append_manifest_update(&plain, true, &id.0)? {
-                        self.manifest.import(&plain)?;
+                    // A change held already (delivered again after its
+                    // stored copy was folded away, or a base folded from
+                    // changes all here) brings nothing and is not stored
+                    // again: kept whole, it would hold what a scrub here
+                    // forgot.
+                    if self.manifest.import(&plain)? {
                         manifest_changed = true;
+                        // Owed before the change is stored, so a crash
+                        // between the two cannot leave it stored without
+                        // the debt (loading does not look for removals).
+                        if self.manifest.removal_pending() {
+                            self.store.set_meta(MANIFEST_SCRUB, b"1")?;
+                        }
+                        #[cfg(test)]
+                        if std::mem::take(&mut self.fail_manifest_store) {
+                            let _ = self.reload_manifest();
+                            return Err(CoreError::Invalid("test: manifest store".into()));
+                        }
+                        if let Err(e) = self.store.append_manifest_update(&plain, true, &id.0) {
+                            // Not stored: the copy in memory goes back to
+                            // what the store holds, so the change is taken
+                            // in again when it comes again.
+                            let _ = self.reload_manifest();
+                            return Err(e.into());
+                        }
                     }
                 }
                 (Target::Note(note_id), ItemKind::KeyEpoch) => {
@@ -2403,12 +2466,23 @@ impl Workspace {
             cursor = item.seq;
         }
         self.store.advance_cursor(&doc.0, cursor)?;
+        if *target == Target::Manifest {
+            // Changes of ours may lie right after what was just read.
+            self.manifest_skip_own()?;
+        }
         if let Some((Some(entry), false)) = &file
             && let Some(note) = self.finish_received(entry, &mut s.changes.errors)?
         {
             s.changes.attachments.insert(note);
         }
         if manifest_changed {
+            // An entry gone here through another device: the values it held
+            // are in what was just stored, until the scrub forgets them (the
+            // debt was stored with the change). A failed scrub stays owed
+            // and is tried again later.
+            if self.manifest.take_removed() {
+                let _ = self.maybe_compact_manifest(true);
+            }
             // A note erased here takes its files with it, so the window
             // reads its list of files again too.
             let erased = self.project_manifest()?;
@@ -4026,6 +4100,162 @@ impl Workspace {
     }
 
     // ---------------------------------------------------------------- history
+
+    /// Where in the manifest's log the server put our newest change, as
+    /// [`MANIFEST_PUSHED`] holds it; 0 when it holds none for this document.
+    fn manifest_pushed_seq(&self, doc: &DocId) -> Result<u64> {
+        Ok(match self.store.meta(MANIFEST_PUSHED)? {
+            Some(v) if v.len() == 24 && v[..16] == doc.0 => {
+                v[16..].try_into().map(u64::from_be_bytes).unwrap_or(0)
+            }
+            _ => 0,
+        })
+    }
+
+    /// The server stored a manifest change of ours as `seq`. When nothing
+    /// unread lies before it in the log, the cursor moves past it (the
+    /// server does not send a device its own changes back while it is
+    /// connected), which lets a fold take them in (see
+    /// `Workspace::manifest_fold_owed`).
+    fn manifest_acked(&mut self, seq: u64) -> Result<()> {
+        let doc = self.manifest_doc();
+        if seq > self.manifest_pushed_seq(&doc)? {
+            let mut v = doc.0.to_vec();
+            v.extend_from_slice(&seq.to_be_bytes());
+            self.store.set_meta(MANIFEST_PUSHED, &v)?;
+        }
+        let mut own = self.manifest_own(&doc)?;
+        if seq > self.store.cursor(&doc.0)? && !own.contains(&seq) {
+            own.push(seq);
+            own.sort_unstable();
+            if own.len() > MANIFEST_OWN_MAX {
+                own.remove(0);
+            }
+            self.set_manifest_own(&doc, &own)?;
+        }
+        self.manifest_skip_own()
+    }
+
+    /// The places of our own manifest changes past the cursor, as
+    /// [`MANIFEST_OWN`] holds them for `doc`; none for another document.
+    fn manifest_own(&self, doc: &DocId) -> Result<Vec<u64>> {
+        Ok(match self.store.meta(MANIFEST_OWN)? {
+            Some(v) if v.len() >= 16 && v[..16] == doc.0 => v[16..]
+                .as_chunks::<8>()
+                .0
+                .iter()
+                .map(|c| u64::from_be_bytes(*c))
+                .collect(),
+            _ => Vec::new(),
+        })
+    }
+
+    /// Stores `own` as [`MANIFEST_OWN`] for `doc` (nothing left: none).
+    fn set_manifest_own(&mut self, doc: &DocId, own: &[u64]) -> Result<()> {
+        if own.is_empty() {
+            self.store.delete_meta(MANIFEST_OWN)?;
+            return Ok(());
+        }
+        let mut v = doc.0.to_vec();
+        for seq in own {
+            v.extend_from_slice(&seq.to_be_bytes());
+        }
+        self.store.set_meta(MANIFEST_OWN, &v)?;
+        Ok(())
+    }
+
+    /// Moves the manifest's cursor over our own changes right after it.
+    /// Places in a log are never given twice, so one of ours right after
+    /// the cursor means nothing else is unread before it; the server never
+    /// sends it back, so nothing else would move the cursor past it.
+    fn manifest_skip_own(&mut self) -> Result<()> {
+        let doc = self.manifest_doc();
+        let own = self.manifest_own(&doc)?;
+        if own.is_empty() {
+            return Ok(());
+        }
+        let cursor = self.store.cursor(&doc.0)?;
+        let mut to = cursor;
+        for &seq in &own {
+            if seq == to + 1 {
+                to = seq;
+            } else if seq > to {
+                break;
+            }
+        }
+        if to > cursor {
+            self.store.advance_cursor(&doc.0, to)?;
+        }
+        let left: Vec<u64> = own.into_iter().filter(|&seq| seq > to).collect();
+        self.set_manifest_own(&doc, &left)
+    }
+
+    /// The fold of the server's copy of the manifest, owed since its
+    /// history was scrubbed here ([`MANIFEST_FOLD`]): one base, sealed like
+    /// any manifest change, in place of all of the log this device has read
+    /// (finding 4: the server then keeps no copy of what the entries no
+    /// longer show either). It waits until the log is read to its end and
+    /// every change of ours is on the server and read past, so the base
+    /// takes them in too and nothing another device sent is lost: what lies
+    /// after the cursor stays in the log. One per connection until answered.
+    fn manifest_fold_owed(&mut self, s: &mut SyncSession, out: &mut Vec<ClientMsg>) -> Result<()> {
+        let Some(token) = self.store.meta(MANIFEST_FOLD)? else {
+            return Ok(());
+        };
+        let doc = self.manifest_doc();
+        if s.manifest_fold.is_some()
+            || !s.caught_up.contains(&doc)
+            || !self.store.unsynced_manifest(1)?.is_empty()
+        {
+            return Ok(());
+        }
+        let covers = self.store.cursor(&doc.0)?;
+        if covers < self.manifest_pushed_seq(&doc)? {
+            return Ok(());
+        }
+        if covers == 0 {
+            // Read to its end and empty: nothing on the server to fold.
+            self.store.delete_meta(MANIFEST_FOLD)?;
+            return Ok(());
+        }
+        let id: [u8; 16] = qn_crypto::random_bytes()?;
+        let data = self
+            .mk
+            .manifest_key()
+            .seal(&Fixed(id), &self.manifest.scrubbed_snapshot()?)?;
+        s.manifest_fold = Some((id, token));
+        if data.len() > MAX_BASE {
+            // Held for this connection; the history stays as it is there.
+            eprintln!("Quark Notes: the note index is too large to fold on the server");
+            return Ok(());
+        }
+        out.push(ClientMsg::Compact {
+            doc,
+            covers,
+            update: Fixed(id),
+            data: ByteBuf::from(data),
+        });
+        Ok(())
+    }
+
+    /// The server folded the manifest's log into our base as `seq`. The
+    /// fold owed is paid unless a newer one became owed meanwhile, and the
+    /// cursor moves past the base when nothing unread lies before it (it
+    /// holds nothing this device lacks).
+    fn manifest_folded(&mut self, s: &mut SyncSession, seq: u64) -> Result<()> {
+        let Some((_, token)) = s.manifest_fold.take() else {
+            return Ok(());
+        };
+        let doc = self.manifest_doc();
+        if self.store.cursor(&doc.0)? + 1 == seq {
+            self.store.advance_cursor(&doc.0, seq)?;
+            self.manifest_skip_own()?;
+        }
+        if self.store.meta(MANIFEST_FOLD)?.as_deref() == Some(token.as_slice()) {
+            self.store.delete_meta(MANIFEST_FOLD)?;
+        }
+        Ok(())
+    }
 
     /// Replaces the server's copy of one of our notes' history with a single
     /// sealed snapshot (the base). Edits after our cursor stay. Returns the
@@ -9012,19 +9242,7 @@ mod stale_tests {
     /// Acknowledges every manifest update not yet on the server (all sent
     /// by earlier polls), returning what the answers sent.
     fn manifest_acked(w: &mut Workspace, s: &mut SyncSession) -> Vec<ClientMsg> {
-        let manifest = w.manifest_doc();
-        let pushes: Vec<[u8; 16]> = w
-            .store
-            .unsynced_manifest(u32::MAX)
-            .unwrap()
-            .into_iter()
-            .filter_map(|u| u.update_id)
-            .collect();
-        let mut out = Vec::new();
-        for (seq, update) in (1..).zip(pushes) {
-            out.extend(w.sync_handle(s, ack(manifest, update, seq)).unwrap());
-        }
-        out
+        manifest_acked_from(w, s, 1).1
     }
 
     /// The documents whose deletion is owed, on any server.
@@ -9222,5 +9440,410 @@ mod stale_tests {
         w.purge_note(&note_id).unwrap();
         assert!(!w.manifest.has_note(&note_id));
         assert_eq!(owed(&w), vec![doc.0]);
+    }
+
+    /// Deliverable 7b: the manifest folds sent by `out`, as (covers, id).
+    fn folds(manifest: DocId, out: &[ClientMsg]) -> Vec<(u64, [u8; 16])> {
+        out.iter()
+            .filter_map(|m| match m {
+                ClientMsg::Compact {
+                    doc,
+                    covers,
+                    update,
+                    ..
+                } if *doc == manifest => Some((*covers, update.0)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// A manifest change another device of the account made with `f` on
+    /// top of what this one holds, sealed as the server keeps it.
+    fn foreign(w: &Workspace, f: impl FnOnce(&crate::manifest::Manifest) -> Result<()>) -> Vec<u8> {
+        let snapshot = w.manifest.snapshot().unwrap();
+        let other = crate::manifest::Manifest::load(0xB0B, Some(&snapshot), &[]).unwrap();
+        let update = other.change(f).unwrap().unwrap();
+        let id: [u8; 16] = qn_crypto::random_bytes().unwrap();
+        w.mk.manifest_key().seal(&Fixed(id), &update).unwrap()
+    }
+
+    /// Another device's new folder named `name` (see [`foreign`]).
+    fn foreign_change(w: &Workspace, name: &str) -> Vec<u8> {
+        foreign(w, |m| {
+            m.put_folder(&crate::manifest::ManifestFolder {
+                id: format!("f-{name}"),
+                name: name.into(),
+                parent: None,
+                sort: 0,
+                icon: None,
+                color: None,
+            })
+        })
+    }
+
+    /// Acknowledges every manifest update not yet on the server, numbering
+    /// them from `next` on as the server would; returns the last number and
+    /// what the answers sent.
+    fn manifest_acked_from(
+        w: &mut Workspace,
+        s: &mut SyncSession,
+        next: u64,
+    ) -> (u64, Vec<ClientMsg>) {
+        let manifest = w.manifest_doc();
+        let pushes: Vec<[u8; 16]> = w
+            .store
+            .unsynced_manifest(u32::MAX)
+            .unwrap()
+            .into_iter()
+            .filter_map(|u| u.update_id)
+            .collect();
+        let mut seq = next - 1;
+        let mut out = Vec::new();
+        for update in pushes {
+            seq += 1;
+            out.extend(w.sync_handle(s, ack(manifest, update, seq)).unwrap());
+        }
+        (seq, out)
+    }
+
+    /// A vault online and caught up, its manifest all on the server and
+    /// read to its end; returns the session and the manifest's last seq.
+    fn manifest_all_sent(w: &mut Workspace) -> (SyncSession, u64) {
+        w.enable_sync("ws://127.0.0.1:1/v1/sync").unwrap();
+        let mut s = SyncSession::ready_for_tests();
+        w.sync_poll(&mut s).unwrap();
+        manifest_caught_up(w, &mut s);
+        let (head, _) = manifest_acked_from(w, &mut s, 1);
+        let doc = w.manifest_doc();
+        assert_eq!(
+            w.store.cursor(&doc.0).unwrap(),
+            head,
+            "acks in a row move the cursor"
+        );
+        (s, head)
+    }
+
+    /// A new vault with its manifest all on the server (see
+    /// [`manifest_all_sent`]), with its folder, session, the manifest's last
+    /// seq and its document.
+    fn vault_all_sent() -> (tempfile::TempDir, Workspace, SyncSession, u64, DocId) {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = workspace(&d);
+        let (s, head) = manifest_all_sent(&mut w);
+        let doc = w.manifest_doc();
+        (d, w, s, head, doc)
+    }
+
+    /// Makes a folder named `name` and deletes it: a removal.
+    fn folder_removed(w: &mut Workspace, name: &str) {
+        let folder = w.create_folder(name, None).unwrap().id;
+        w.delete_folder(&folder).unwrap();
+    }
+
+    /// Whether the manifest snapshot this vault stores holds `text`
+    /// anywhere in its history.
+    fn snapshot_holds(w: &Workspace, text: &str) -> bool {
+        let snapshot = w.store.meta("manifest_snapshot").unwrap().unwrap();
+        let doc = loro::LoroDoc::new();
+        doc.import(&snapshot).unwrap();
+        let history = doc
+            .export_json_updates(&loro::VersionVector::default(), &doc.oplog_vv())
+            .unwrap();
+        format!("{history:?}").contains(text)
+    }
+
+    /// The seq the server gives the next manifest change this vault sends,
+    /// when no other device wrote meanwhile.
+    fn manifest_next(w: &Workspace) -> u64 {
+        w.store.cursor(&w.manifest_doc().0).unwrap() + 1
+    }
+
+    /// Deliverable 7b: a removal owes the server a fold of the manifest's
+    /// log, sent once the server holds every change this device sent and
+    /// nothing is left to send; the server's answer pays it.
+    #[test]
+    fn a_removal_folds_the_manifest_once_the_server_holds_it_all() {
+        let (_d, mut w, mut s, _, doc) = vault_all_sent();
+        folder_removed(&mut w, "pasta secreta");
+        assert!(w.store.meta(MANIFEST_FOLD).unwrap().is_some());
+
+        // The removal is still on its way: no fold yet.
+        let out = w.sync_poll(&mut s).unwrap();
+        assert!(
+            folds(doc, &out).is_empty(),
+            "folded before the removal was stored"
+        );
+        let from = manifest_next(&w);
+        let (head, out) = manifest_acked_from(&mut w, &mut s, from);
+
+        // The answer to the last change sends it, covering everything.
+        assert_eq!(
+            folds(doc, &out).iter().map(|f| f.0).collect::<Vec<_>>(),
+            vec![head]
+        );
+        assert!(
+            folds(doc, &w.sync_poll(&mut s).unwrap()).is_empty(),
+            "sent again while the first is unanswered"
+        );
+
+        w.sync_handle(&mut s, ServerMsg::Compacted { doc, seq: head + 1 })
+            .unwrap();
+        assert!(w.store.meta(MANIFEST_FOLD).unwrap().is_none());
+        assert_eq!(
+            w.store.cursor(&doc.0).unwrap(),
+            head + 1,
+            "the base holds nothing new"
+        );
+        assert!(folds(doc, &w.sync_poll(&mut s).unwrap()).is_empty());
+    }
+
+    /// Deliverable 7b: while the server holds changes this device has not
+    /// read (another device wrote), the fold waits: it would drop them.
+    #[test]
+    fn the_manifest_fold_waits_for_what_another_device_wrote() {
+        let (_d, mut w, mut s, head, doc) = vault_all_sent();
+        folder_removed(&mut w, "pasta secreta");
+        w.sync_poll(&mut s).unwrap();
+        // Another device's change took head + 1; ours come after it.
+        let (last, out) = manifest_acked_from(&mut w, &mut s, head + 2);
+        assert_eq!(
+            w.store.cursor(&doc.0).unwrap(),
+            head,
+            "a gap stops the cursor"
+        );
+        assert!(folds(doc, &out).is_empty());
+        assert!(folds(doc, &w.sync_poll(&mut s).unwrap()).is_empty());
+
+        // The other device's change comes after our answers, and nothing
+        // else follows it (the server never sends us our own): the cursor
+        // steps over ours by itself, and the fold takes all of it in.
+        let theirs = foreign_change(&w, "pasta do notebook");
+        let out = w
+            .sync_handle(&mut s, one_update(doc, head + 1, theirs))
+            .unwrap();
+        assert_eq!(w.store.cursor(&doc.0).unwrap(), last);
+        assert!(w.store.meta(MANIFEST_OWN).unwrap().is_none());
+        assert!(
+            w.manifest
+                .folders()
+                .iter()
+                .any(|f| f.name == "pasta do notebook")
+        );
+        let mut sent = folds(doc, &out);
+        sent.extend(folds(doc, &w.sync_poll(&mut s).unwrap()));
+        assert_eq!(sent.iter().map(|f| f.0).collect::<Vec<_>>(), vec![last]);
+    }
+
+    /// Deliverable 7b: a removal from another device that cannot be stored
+    /// leaves the scrub owed all the same (written before the change), the
+    /// copy in memory as the store holds it, and the cursor before it; it
+    /// is taken in when it comes again, and the scrub is done.
+    #[test]
+    fn a_removal_from_elsewhere_that_fails_to_store_stays_owed() {
+        let (_d, mut w, mut s, _, doc) = vault_all_sent();
+        let folder = w.create_folder("pasta-do-outro", None).unwrap().id;
+        w.sync_poll(&mut s).unwrap();
+        let from = manifest_next(&w);
+        let (head, _) = manifest_acked_from(&mut w, &mut s, from);
+        let gone = foreign(&w, |m| m.remove_folder(&folder));
+
+        w.fail_manifest_store = true;
+        let failed = w.sync_handle(&mut s, one_update(doc, head + 1, gone.clone()));
+        assert!(failed.is_err());
+        assert!(w.store.meta(MANIFEST_SCRUB).unwrap().is_some());
+        assert_eq!(w.store.cursor(&doc.0).unwrap(), head);
+        assert!(w.manifest.folders().iter().any(|f| f.id == folder));
+
+        w.sync_handle(&mut s, one_update(doc, head + 1, gone))
+            .unwrap();
+        assert!(w.manifest.folders().iter().all(|f| f.id != folder));
+        assert!(w.store.meta(MANIFEST_SCRUB).unwrap().is_none());
+        assert!(!snapshot_holds(&w, "pasta-do-outro"));
+    }
+
+    /// Deliverable 7b: the places of our own changes past the cursor are
+    /// kept across connections, so a change of another device read on a
+    /// later one still lets the cursor step over ours.
+    #[test]
+    fn the_cursor_steps_over_our_changes_on_a_later_connection() {
+        let (_d, mut w, mut s, head, doc) = vault_all_sent();
+        folder_removed(&mut w, "pasta secreta");
+        w.sync_poll(&mut s).unwrap();
+        let (last, _) = manifest_acked_from(&mut w, &mut s, head + 2);
+        assert_eq!(w.store.cursor(&doc.0).unwrap(), head);
+
+        // A new connection, caught up to where the server's log ends.
+        let mut s = SyncSession::ready_for_tests();
+        w.sync_poll(&mut s).unwrap();
+        manifest_caught_up(&mut w, &mut s);
+        let theirs = foreign_change(&w, "pasta do notebook");
+        w.sync_handle(&mut s, one_update(doc, head + 1, theirs))
+            .unwrap();
+        assert_eq!(w.store.cursor(&doc.0).unwrap(), last);
+    }
+
+    /// Deliverable 7b: an answer to an older fold never pays a newer one
+    /// (a removal made while it was on its way), and a fold that was not
+    /// sent after all goes on the next poll.
+    #[test]
+    fn a_newer_manifest_fold_outlives_the_answer_to_an_older_one() {
+        let (_d, mut w, mut s, _, doc) = vault_all_sent();
+
+        folder_removed(&mut w, "primeira");
+        w.sync_poll(&mut s).unwrap();
+        let from = manifest_next(&w);
+        let (head, out) = manifest_acked_from(&mut w, &mut s, from);
+        assert_eq!(folds(doc, &out).len(), 1);
+        s.release(&out);
+        let out = w.sync_poll(&mut s).unwrap();
+        assert_eq!(folds(doc, &out).len(), 1, "a released fold goes again");
+
+        folder_removed(&mut w, "segunda");
+        w.sync_handle(&mut s, ServerMsg::Compacted { doc, seq: head + 1 })
+            .unwrap();
+        assert!(
+            w.store.meta(MANIFEST_FOLD).unwrap().is_some(),
+            "the newer removal's fold was paid by the older answer"
+        );
+        w.sync_poll(&mut s).unwrap();
+        let from = manifest_next(&w);
+        let (_, out) = manifest_acked_from(&mut w, &mut s, from);
+        assert_eq!(folds(doc, &out).len(), 1, "the newer fold goes too");
+    }
+
+    /// Deliverable 7b: with sync never set up, a removal leaves nothing to
+    /// fold and nothing owed, and the stored history forgets the name.
+    #[test]
+    fn a_removal_without_sync_scrubs_the_vault_and_owes_nothing() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = workspace(&d);
+        folder_removed(&mut w, "pasta-que-deve-sumir");
+        assert!(w.store.meta(MANIFEST_FOLD).unwrap().is_none());
+        assert!(w.store.meta(MANIFEST_SCRUB).unwrap().is_none());
+        assert!(w.store.manifest_updates().unwrap().is_empty());
+        assert!(!snapshot_holds(&w, "pasta-que-deve-sumir"));
+    }
+
+    /// A new vault with its manifest all on the server, then sync paused.
+    fn vault_paused() -> (tempfile::TempDir, Workspace) {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = workspace(&d);
+        let (_s, _) = manifest_all_sent(&mut w);
+        w.disable_sync().unwrap();
+        (d, w)
+    }
+
+    /// Deliverable 7b: changes made with sync paused stay owed to the
+    /// server through the folds a removal starts (they used to count as
+    /// sent, and were lost).
+    #[test]
+    fn a_removal_with_sync_paused_keeps_what_is_owed() {
+        let (_d, mut w) = vault_paused();
+        w.create_folder("feita com o sync pausado", None).unwrap();
+        let gone = w.create_folder("apagada", None).unwrap().id;
+        w.delete_folder(&gone).unwrap();
+        assert!(!w.store.unsynced_manifest(1).unwrap().is_empty(), "lost");
+        w.enable_sync("ws://127.0.0.1:1/v1/sync").unwrap();
+        let mut s = SyncSession::ready_for_tests();
+        let out = w.sync_poll(&mut s).unwrap();
+        let doc = w.manifest_doc();
+        assert!(
+            out.iter()
+                .any(|m| matches!(m, ClientMsg::Push { doc: d, .. } if *d == doc)),
+            "what was written while paused is sent"
+        );
+    }
+
+    /// Deliverable 7b: a stored history that holds a whole copy beside the
+    /// scrubbed one (a base stored while the scrub was still owed) opens,
+    /// and the scrub is done there and then, not at the next change.
+    #[test]
+    fn opening_a_vault_does_the_scrub_it_owes() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = workspace(&d);
+        w.create_folder("pasta-que-deve-sumir", None).unwrap();
+        let whole: Vec<(Vec<u8>, [u8; 16])> = w
+            .store
+            .manifest_updates()
+            .unwrap()
+            .into_iter()
+            .map(|u| (u.data, u.update_id.unwrap()))
+            .collect();
+        let folder = w.folders().unwrap().remove(0).id;
+        w.delete_folder(&folder).unwrap();
+        for (data, _) in &whole {
+            // Kept under new ids: the history's own changes, unscrubbed.
+            let id: [u8; 16] = qn_crypto::random_bytes().unwrap();
+            w.store.append_manifest_update(data, true, &id).unwrap();
+        }
+        drop(w);
+
+        let w = Workspace::unlock(d.path(), PASSWORD).unwrap();
+        assert!(w.folders().unwrap().is_empty());
+        assert!(
+            w.store.manifest_updates().unwrap().is_empty(),
+            "scrubbed on open"
+        );
+        assert!(!snapshot_holds(&w, "pasta-que-deve-sumir"));
+    }
+
+    /// Deliverable 7b: with sync paused, changes not sent yet pile up and
+    /// a fold cannot take them in, so they do not count toward one: a long
+    /// pause never folds the manifest, or a note, on every change.
+    #[test]
+    fn a_long_paused_sync_does_not_fold_on_every_change() {
+        let (_d, mut w) = vault_paused();
+        let note = w.create_note(None, NoteKind::Doc).unwrap().id;
+        for i in 0..=crate::workspace::COMPACT_AFTER_FOR_TESTS {
+            w.create_folder(&format!("pasta {i}"), None).unwrap();
+            w.set_note_text(&note, &format!("versão {i}")).unwrap();
+        }
+        assert!(
+            w.store.meta(MANIFEST_FOLD).unwrap().is_none(),
+            "the manifest was folded while nothing could be"
+        );
+        assert!(
+            w.store.snapshot(&note).unwrap().is_none(),
+            "the note was folded while nothing could be"
+        );
+    }
+
+    /// Deliverable 7b: a vault kept by a version before the scrub holds
+    /// the values of every entry it ever removed; its first opening here
+    /// scrubs them, without waiting for the next removal.
+    #[test]
+    fn a_vault_from_before_the_scrub_is_scrubbed_on_its_first_opening() {
+        let d = tempfile::tempdir().unwrap();
+        let w = workspace(&d);
+        let old = crate::manifest::Manifest::load(0xB0B, None, &[]).unwrap();
+        old.change(|m| {
+            m.put_folder(&crate::manifest::ManifestFolder {
+                id: "f".into(),
+                name: "pasta-de-antes".into(),
+                parent: None,
+                sort: 0,
+                icon: None,
+                color: None,
+            })
+        })
+        .unwrap();
+        old.change(|m| m.remove_folder("f")).unwrap();
+        w.store
+            .set_meta("manifest_snapshot", &old.snapshot().unwrap())
+            .unwrap();
+        w.store
+            .delete_meta(crate::workspace::MANIFEST_SCRUBBED)
+            .unwrap();
+        assert!(snapshot_holds(&w, "pasta-de-antes"));
+        drop(w);
+
+        let w = Workspace::unlock(d.path(), PASSWORD).unwrap();
+        assert!(!snapshot_holds(&w, "pasta-de-antes"));
+        assert!(
+            w.store
+                .meta(crate::workspace::MANIFEST_SCRUBBED)
+                .unwrap()
+                .is_some()
+        );
     }
 }
