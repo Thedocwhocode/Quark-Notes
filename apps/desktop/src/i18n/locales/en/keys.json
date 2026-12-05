@@ -19,7 +19,7 @@
   "changing": "Changing…",
   "changed": "Master key changed. Use the new words on your other devices.",
   "relink_title": "This device needs the new words",
-  "relink_intro": "The vault's master key was changed on another device, and the old account was closed on the server. Type the 24 new words so this device syncs again.",
+  "relink_intro": "The vault's master key was changed on another device. Type the 24 new words so this device moves to the new account and syncs again.",
   "relink_kept": "What you wrote here meanwhile comes along to the new account. On a note someone else shared with you, your edits come along if they share it with you again as an editor.",
   "relink_words": "The 24 new words",
   "relink_password": "This device's password",

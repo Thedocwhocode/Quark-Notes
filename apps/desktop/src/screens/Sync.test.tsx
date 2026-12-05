@@ -462,7 +462,10 @@ describe("when the old account stayed open (v0.9.54)", () => {
     const dialog = await findDialog();
     await within(dialog).findByShadowText(/continua na conta antiga/);
     fireEvent.click(await within(dialog).findByShadowRole("button", { name: "Entrar com as palavras novas" }));
-    await findDialog("Este aparelho precisa das palavras novas");
+    const relink = await findDialog("Este aparelho precisa das palavras novas");
+    // The old account may still be open, so the dialog never says it closed.
+    await within(relink).findByShadowText(/passar para a conta nova/);
+    expect(within(relink).queryByShadowText(/encerrada/)).toBeNull();
   });
 });
 
