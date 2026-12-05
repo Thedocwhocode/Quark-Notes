@@ -790,6 +790,7 @@ mod tests {
             envelope_id: Fixed(qn_crypto::random_bytes::<16>().unwrap()).to_hex(),
             issued_at: now_ms(),
             signed_from: None,
+            edits_pq_from: None,
             pass: None,
             handover,
         })

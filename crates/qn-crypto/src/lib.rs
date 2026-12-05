@@ -38,7 +38,7 @@ pub use asset::{
     piece_blob, split_piece,
 };
 pub use dsa::{DSA_KEY_LEN, DSA_SIG_LEN, DsaKey, Signatory};
-pub use epoch::KeyEpoch;
+pub use epoch::{KeyEpoch, PassFor};
 pub use error::CryptoError;
 pub use handover::IdentityHandover;
 pub use identity::{Identity, PublicIdentity};
@@ -46,12 +46,15 @@ pub use kem::{KEM_CT_LEN, KEM_KEY_LEN, KemCard, KemKey, Recipient, SUITE_CLASSIC
 pub use keys::{Key32, MasterKey, random_bytes};
 pub use members::MemberEvent;
 pub use note::{ContentKind, NoteKey, WrappedNoteKey};
-pub use pad::{FLOOR as PAD_FLOOR, pad, padded_len, unpad};
+pub use pad::{FLOOR as PAD_FLOOR, pad, pad_after, padded_len, unpad};
 pub use share::{
     HIDDEN_FLOOR, InviteInside, OpenedInvite, ShareEnvelope, open_invite, open_share, seal_invite,
     seal_share,
 };
-pub use signed::{EditorPass, PASS_LEN, SIGNED_MAGIC, Signed, open_signed, sign_edit};
+pub use signed::{
+    EditorPass, MAX_PASS_LEN, PASS_LEN, PqProof, SIGNED_MAGIC, Signed, hybrid_edit_overhead,
+    open_signed, sign_edit, sign_edit_hybrid,
+};
 pub use sync::{DeviceKey, ManifestKey, split_update};
 pub use vault::{KdfParams, LinkSecret, RecoveryPhrase, Vault, VaultHeader};
 

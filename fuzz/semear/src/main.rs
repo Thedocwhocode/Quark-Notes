@@ -10,7 +10,7 @@ use std::path::Path;
 
 use qn_crypto::{
     ContentKind, EditorPass, Identity, KdfParams, KeyEpoch, MasterKey, NoteKey, Vault, piece_blob,
-    seal_share, sign_edit,
+    seal_share, sign_edit, sign_edit_hybrid,
 };
 use qn_sync_proto::{ClientMsg, Fixed, Item, ItemKind, ServerMsg, encode};
 use serde_bytes::ByteBuf;
@@ -103,12 +103,31 @@ fn main() {
 
     let (owner, editor, member) = (person(), person(), person());
     let pass = EditorPass::issue(&owner, "n1", 7, &editor.public());
+    // ML-DSA part c3: hybrid passes (with and without the editor's ML-DSA
+    // key) and edits signed with both keys.
+    let hybrid_pass =
+        EditorPass::issue_hybrid(&owner, "n1", 7, &editor.public(), Some(&editor.dsa_key()))
+            .expect("pass");
+    let bare_pass =
+        EditorPass::issue_hybrid(&owner, "n1", 7, &editor.public(), None).expect("pass");
     write(
         "edicoes_assinadas",
         &[
             sign_edit(&editor, "n1", 7, &id, Some(&pass), b"loro-update-bytes"),
             sign_edit(&owner, "n1", 7, &id, None, b"loro-update-bytes"),
-            pass.to_bytes().to_vec(),
+            sign_edit_hybrid(
+                &editor,
+                "n1",
+                7,
+                &id,
+                Some(&hybrid_pass),
+                b"loro-update-bytes",
+            )
+            .expect("edit"),
+            sign_edit_hybrid(&owner, "n1", 7, &id, None, b"loro-update-bytes").expect("edit"),
+            pass.to_bytes(),
+            hybrid_pass.to_bytes(),
+            bare_pass.to_bytes(),
             b"legacy-loro-bytes".to_vec(),
         ],
     );

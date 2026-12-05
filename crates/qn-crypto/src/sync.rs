@@ -14,7 +14,7 @@ use qn_sync_proto::{
     device_cert_bytes, device_revoke_bytes,
 };
 
-use crate::pad::{open_padded, seal_padded};
+use crate::pad::{open_padded, seal_padded, seal_padded_after};
 use crate::{
     CryptoError, Identity, Key32, MasterKey, NONCE_LEN, NoteKey, PublicIdentity, TAG_LEN, aad,
 };
@@ -176,11 +176,26 @@ impl NoteKey {
         id: &UpdateId,
         data: &[u8],
     ) -> Result<Vec<u8>, CryptoError> {
-        let sealed = seal_padded(
+        self.seal_update_after(note_id, id, data, 0)
+    }
+
+    /// Seals a signed edit for the server, its first `fixed` bytes (the
+    /// signatures and pass, the same size whatever the edit says) left out
+    /// of the padding's rounding, so short edits still share one size (see
+    /// [`crate::pad_after`]). Opens with [`NoteKey::open_update`] as any.
+    pub fn seal_update_after(
+        &self,
+        note_id: &str,
+        id: &UpdateId,
+        data: &[u8],
+        fixed: usize,
+    ) -> Result<Vec<u8>, CryptoError> {
+        let sealed = seal_padded_after(
             &self.key,
             &Self::sync_aad("sync/update/padded", note_id, self.version, id),
             &Self::sync_aad("sync/update", note_id, self.version, id),
             data,
+            fixed,
             sync_ceiling(data.len()),
         )?;
         Ok(join(self.version, id, sealed))

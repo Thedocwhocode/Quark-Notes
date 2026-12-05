@@ -13,7 +13,7 @@ mod bytes;
 mod ids;
 mod msg;
 
-pub use bytes::{Fixed, to_hex};
+pub use bytes::{Fixed, from_hex, to_hex};
 pub use ids::{
     AccountId, DocId, MANIFEST_SALT, Salt, UpdateId, account_close_bytes, account_id, asset_salt,
     auth_transcript, device_cert_bytes, device_revoke_bytes, doc_id, doc_salt,
@@ -61,7 +61,13 @@ pub use msg::{
 /// logs in, revokes or closes. The new fields default to empty, but an app
 /// before protocol 9 would be turned away at login once the key is pinned;
 /// the version tells it to update first.
-pub const PROTOCOL_VERSION: u16 = 9;
+///
+/// Protocol 10 (v0.9.55): every edit is now signed with ML-DSA-87 too, in
+/// a new format (ML-DSA part c3) that an app before it reads as a bad
+/// signature and would silently skip, losing other people's edits; and the
+/// server takes share envelopes up to the larger [`MAX_SMALL_BLOB`]. The
+/// version makes the server and every device update together.
+pub const PROTOCOL_VERSION: u16 = 10;
 /// The message of an [`ErrorCode::AccountClosed`] about the account this
 /// connection logged in as: another device changed the vault's keys and
 /// closed it. The same code with [`OTHER_ACCOUNT_CLOSED`] is about someone
@@ -98,8 +104,11 @@ pub const MAX_UPDATE: usize = 8 * 1024 * 1024;
 /// leaves room in a frame for the message around it, so a base the server
 /// takes is one it can also hand out.
 pub const MAX_BASE: usize = MAX_FRAME - 64 * 1024;
-/// Largest share envelope or vault header.
-pub const MAX_SMALL_BLOB: usize = 64 * 1024;
+/// Largest share envelope or vault header. 128 KiB since protocol 10
+/// (v0.9.55): an invite's hidden part grew to 32 KiB with the hybrid pass,
+/// and at 64 KiB a note's invite carried only its 45 newest older keys;
+/// with this room it carries several hundred again.
+pub const MAX_SMALL_BLOB: usize = 128 * 1024;
 /// Largest key card a server keeps. Since v0.9.51 a card is about
 /// 11.8 KiB of JSON: the 1568-byte ML-KEM key, the 2592-byte ML-DSA-87 key,
 /// two Ed25519 signatures and a 4627-byte ML-DSA signature, in base64. The

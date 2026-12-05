@@ -36,6 +36,9 @@ const WAIT: Duration = Duration::from_secs(30);
 /// What a synced blob adds around its padded plaintext: key version and
 /// update id in clear, nonce and tag.
 const SYNC_OVERHEAD: usize = 4 + 16 + NONCE_LEN + TAG_LEN;
+/// What the owner's signatures add before an edit's data (ML-DSA part c3:
+/// Ed25519 and ML-DSA-87, no pass), the same for every edit.
+const EDIT_HEAD: usize = qn_crypto::hybrid_edit_overhead(0);
 /// What a file's piece adds around its plaintext: place and piece count in
 /// clear, nonce and tag.
 const PIECE_OVERHEAD: usize = 8 + NONCE_LEN + TAG_LEN;
@@ -136,6 +139,7 @@ async fn the_server_sees_only_padded_sizes_and_random_note_ids() {
         .iter()
         .map(|id| doc_id(&account, &asset_salt(id)))
         .collect();
+    let manifest = doc_id(&account, &MANIFEST_SALT);
     let mut sizes: BTreeMap<usize, usize> = BTreeMap::new();
     let mut odd = Vec::new();
     for (doc, blob) in &logged {
@@ -144,8 +148,14 @@ async fn the_server_sees_only_padded_sizes_and_random_note_ids() {
             blob.len()
                 .checked_sub(PIECE_OVERHEAD)
                 .is_some_and(|n| is_bucket(n) || n == ASSET_CHUNK || n == ASSET_PIECE_MAX)
-        } else {
+        } else if *doc == manifest {
             blob.len().checked_sub(SYNC_OVERHEAD).is_some_and(is_bucket)
+        } else {
+            // A note's edit: the signatures before its data are the same
+            // size every time and left out of the rounding (`pad_after`).
+            blob.len()
+                .checked_sub(SYNC_OVERHEAD + EDIT_HEAD)
+                .is_some_and(is_bucket)
         };
         if !padded {
             odd.push(blob.len());
@@ -182,8 +192,8 @@ async fn the_server_sees_only_padded_sizes_and_random_note_ids() {
         sizes_of(doc_id(&account, &MANIFEST_SALT))
     );
     // The four shortest notes, empty to 150 characters, look the same:
-    // each is blobs of the smallest padded size.
-    let floor = SYNC_OVERHEAD + 512;
+    // each is blobs of the smallest padded size past the signatures.
+    let floor = SYNC_OVERHEAD + EDIT_HEAD + 512;
     for (got, len) in by_note.iter().zip(BODY_LENGTHS).take(4) {
         assert!(
             !got.is_empty() && got.iter().all(|&n| n == floor),

@@ -664,8 +664,9 @@ impl Store {
         // What waits to go to the server for it has no foreign key to the
         // note (finding 5): its queued key changes, and the notes kept about
         // it in `meta`: under `<what>:<note id>` (epochs seen and made), and
-        // where its signed edits start and the owner's pass to edit it
-        // (qn-core's `SIGNED_FROM` and `EDITOR_PASS`). A change of keys
+        // where its signed edits start, where its edits signed with both
+        // keys start and the owner's pass to edit it (qn-core's
+        // `SIGNED_FROM`, `EDITS_PQ_FROM` and `EDITOR_PASS`). A change of keys
         // under way keeps its own `carry_…/<note id>` entries: it clears
         // them itself, and a half-made note it purges must not lose them.
         self.conn
@@ -673,7 +674,8 @@ impl Store {
         self.conn.execute(
             "DELETE FROM meta WHERE (length(key) > length(?1) + 1
                  AND substr(key, length(key) - length(?1)) = ':' || ?1)
-               OR key IN ('signed-from/' || ?1, 'editor-pass/' || ?1)",
+               OR key IN ('signed-from/' || ?1, 'edits-pq-from/' || ?1,
+                          'editor-pass/' || ?1)",
             [id],
         )?;
         Ok(())

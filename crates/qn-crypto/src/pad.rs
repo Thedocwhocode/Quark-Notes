@@ -67,9 +67,22 @@ fn padme(n: usize) -> usize {
 /// a blob the server took before padding must still fit its limit after.
 /// Content already over `ceiling` gets only the marker.
 pub fn pad(plain: &[u8], ceiling: usize) -> Vec<u8> {
+    pad_after(plain, 0, ceiling)
+}
+
+/// Like [`pad`], but the first `fixed` bytes are left out of the rounding:
+/// only what follows them falls into the size classes, and `fixed` is
+/// added back as it is. For content that opens with a part of the same
+/// size every time, whatever it carries (a signed edit's signatures and
+/// pass, about 5 to 12 KiB since ML-DSA part c3): rounding the whole
+/// would land a short edit where Padmé's classes are fine-grained, and
+/// the server could tell a 5-character edit from a 150-character one.
+/// Reading is the same as for [`pad`]: [`unpad`] looks only for the marker.
+pub fn pad_after(plain: &[u8], fixed: usize, ceiling: usize) -> Vec<u8> {
     let n = plain.len() + 1;
+    let fixed = fixed.min(plain.len());
     let target = if n <= ceiling {
-        padded_len(n).min(ceiling)
+        (fixed + padded_len(n - fixed)).min(ceiling)
     } else {
         n
     };
@@ -118,10 +131,27 @@ pub(crate) fn seal_padded(
     plain: &[u8],
     ceiling: usize,
 ) -> Result<Vec<u8>, CryptoError> {
+    seal_padded_after(key, padded_aad, legacy_aad, plain, 0, ceiling)
+}
+
+/// [`seal_padded`] with the first `fixed` bytes left out of the rounding
+/// (see [`pad_after`]).
+pub(crate) fn seal_padded_after(
+    key: &Key32,
+    padded_aad: &[u8],
+    legacy_aad: &[u8],
+    plain: &[u8],
+    fixed: usize,
+    ceiling: usize,
+) -> Result<Vec<u8>, CryptoError> {
     if plain.len() >= ceiling {
         return seal(key, legacy_aad, plain);
     }
-    seal(key, padded_aad, &Zeroizing::new(pad(plain, ceiling)))
+    seal(
+        key,
+        padded_aad,
+        &Zeroizing::new(pad_after(plain, fixed, ceiling)),
+    )
 }
 
 /// Opens what [`seal_padded`] sealed under `padded_aad`, or, failing that,
@@ -228,5 +258,33 @@ mod tests {
         assert!(unpad(vec![0; 10]).is_err());
         assert!(unpad(vec![1, 2, 3]).is_err());
         assert_eq!(unpad(vec![7, MARK]).unwrap(), vec![7]);
+    }
+
+    /// Past a fixed part, short contents of different lengths still share
+    /// one size, the fixed part plus the floor, where rounding the whole
+    /// would tell them apart; and it reads back the same way.
+    #[test]
+    fn a_fixed_head_is_left_out_of_the_rounding() {
+        let head = vec![9u8; 4900];
+        let sizes: Vec<usize> = [0usize, 5, 40, 150, 400]
+            .iter()
+            .map(|&n| {
+                let mut plain = head.clone();
+                plain.extend(vec![1u8; n]);
+                let padded = pad_after(&plain, head.len(), usize::MAX);
+                assert_eq!(unpad(padded.clone()).unwrap(), plain);
+                padded.len()
+            })
+            .collect();
+        assert!(sizes.iter().all(|&s| s == head.len() + FLOOR), "{sizes:?}");
+        let whole: Vec<usize> = [0usize, 400]
+            .iter()
+            .map(|&n| pad(&vec![1u8; head.len() + n], usize::MAX).len())
+            .collect();
+        assert_ne!(whole[0], whole[1], "rounding the whole tells them apart");
+        // A fixed part longer than the content is taken as all of it, and
+        // a ceiling still holds.
+        assert_eq!(pad_after(b"abc", 99, usize::MAX).len(), 3 + FLOOR);
+        assert_eq!(pad_after(&head, 4000, 4950).len(), 4950);
     }
 }

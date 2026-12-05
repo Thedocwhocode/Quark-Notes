@@ -812,9 +812,30 @@ dá desempenho e segurança de memória sem coletor de lixo.
          Nesse caso o app mostra um aviso fixo até a pessoa dispensá-lo, e a tela do
          Sync sempre oferece "Entrar com as palavras novas" a um aparelho que ficou na
          conta antiga.
-       - **c3, a fazer:** edições e passes de editor. As edições ficam por último pelo
-         tamanho (4627 bytes por assinatura, em cada edição), e o passe vai junto,
-         porque só tem sentido dentro da edição que ele autoriza.
+       - **c3, feita na v0.9.55 (protocolo 10):** edições e passes de editor. Cada
+         edição sai assinada com as duas chaves do autor, Ed25519 e ML-DSA-87, sobre os
+         mesmos bytes (formato novo, tipo 2; custa 4627 bytes por edição). O passe do
+         editor passou a ser híbrido: o dono o assina com as duas chaves e, quando
+         conhece a chave ML-DSA do editor (pelo cartão fixado), o passe a carrega e
+         responde por ela, para quem não tem esse cartão conferir as edições do editor
+         mesmo assim. Uma nota só exige as duas assinaturas a partir de uma versão de
+         chave marcada pelo dono (`edits_pq_from`, aprendida dos mesmos lugares que só
+         o dono escreve: a troca de chave marcada `edits_pq`, o convite, o manifesto e
+         as notas criadas agora) e só onde a chave ML-DSA do dono já é conhecida; o
+         histórico de antes continua valendo com a Ed25519. Uma nota compartilhada antes
+         passa a uma chave nova assim na primeira sincronização do dono. Uma assinatura
+         ML-DSA que dá para conferir precisa valer mesmo onde ainda não é exigida. Como
+         um app de antes leria a edição nova como assinatura ruim e a pularia, o
+         protocolo subiu para 10: servidor e aparelhos atualizam juntos. O convite
+         cresceu (a parte escondida foi a 32 KiB, para leitor e editor continuarem com o
+         mesmo tamanho), e o limite de um envelope no servidor foi a 128 KiB, para um
+         convite seguir levando centenas de chaves antigas. Limite, o mesmo critério das
+         trocas de chave para quem ainda não tem o cartão novo: um editor cuja chave
+         ML-DSA nem o passe nem um cartão trazem tem as edições conferidas só com a
+         Ed25519 (o passe continua valendo sob a chave ML-DSA do dono). Custo: com a
+         assinatura e, numa edição de editor, o passe híbrido (até 7348 bytes), cada
+         atualização do CRDT leva cerca de 12 KiB a mais; a entrega 9 junta o histórico
+         num retrato e devolve a maior parte.
 9. **Limpar o histórico de edições**, pedida em 05/12/2026 depois da entrega 7c. Cada
    nota e cada conversa guardam, cifrado, o histórico de todas as edições (é ele que
    deixa mesclar o que dois aparelhos escreveram ao mesmo tempo). Então uma frase

@@ -696,12 +696,12 @@ fn a_reader_holding_the_note_key_cannot_write_as_an_editor() {
             editor.public().into(),
             reader.public().into(),
         ],
-        &[editor.public()],
+        &[(editor.public(), Some(editor.dsa_key()))],
     )
     .unwrap();
     // The reader opens the epoch like everyone else and sees the editor's
     // pass: a pass is only good on the editor's own edits.
-    let editor_pass = epoch.editor_passes(&key).unwrap()[0].1;
+    let editor_pass = epoch.editor_passes(&key).unwrap().remove(0).1;
     let id = Fixed([5; 16]);
 
     // Signed with their own identity and no pass: it opens, under the
@@ -715,10 +715,12 @@ fn a_reader_holding_the_note_key_cannot_write_as_an_editor() {
             author: reader.public(),
             pass: None,
             data: b"loro-forged",
+            pq: None,
         }
     );
-    // With the editor's pass copied in: the pass names the editor.
-    let copied = sign_edit(&reader, "n1", v, &id, Some(&editor_pass), b"loro-forged");
+    // With the editor's (hybrid) pass copied in: the pass names the editor.
+    let copied =
+        sign_edit_hybrid(&reader, "n1", v, &id, Some(&editor_pass), b"loro-forged").unwrap();
     assert!(open_signed("n1", v, &id, &copied).is_err());
     // The editor's name over the reader's signature does not open.
     let mut borrowed = own;
@@ -741,7 +743,7 @@ fn a_reader_holding_the_note_key_cannot_write_as_an_editor() {
         &old,
         &key,
         &[owner.public().into(), reader.public().into()],
-        &[reader.public()],
+        &[(reader.public(), Some(reader.dsa_key()))],
     )
     .unwrap();
     let mut patched = epoch;

@@ -52,8 +52,12 @@ pub struct ManifestNote {
     /// The first key version from which the note takes only signed edits,
     /// once a device of the account learned it (see `edits.rs`).
     pub signed_from: Option<u32>,
+    /// The first key version from which the note takes only edits signed
+    /// with both keys (ML-DSA part c3), once a device learned it.
+    pub edits_pq_from: Option<u32>,
     /// The owner's newest pass letting this account edit a note shared with
-    /// it: `"<version>:<hex>"`.
+    /// it: `"<version>:<hex>"`, the hex as long as the pass (classic or
+    /// hybrid).
     pub pass: Option<String>,
 }
 
@@ -483,6 +487,9 @@ impl Manifest {
         if let Some(v) = n.signed_from {
             set(&m, "signed_from", LoroValue::from(i64::from(v)))?;
         }
+        if let Some(v) = n.edits_pq_from {
+            set(&m, "edits_pq_from", LoroValue::from(i64::from(v)))?;
+        }
         if let Some(p) = &n.pass {
             set(&m, "pass", LoroValue::from(p.as_str()))?;
         }
@@ -625,6 +632,8 @@ impl Manifest {
                         .and_then(|j| serde_json::from_str(&j).ok())
                         .unwrap_or_default(),
                     signed_from: field_i64(&f, "signed_from").and_then(|v| u32::try_from(v).ok()),
+                    edits_pq_from: field_i64(&f, "edits_pq_from")
+                        .and_then(|v| u32::try_from(v).ok()),
                     pass: field_str(&f, "pass"),
                     id,
                 })
@@ -1156,6 +1165,7 @@ mod tests {
             owner: None,
             old_keys: vec![],
             signed_from: None,
+            edits_pq_from: None,
             pass: None,
         }
     }
@@ -1363,6 +1373,7 @@ mod tests {
             key: key.into(),
             pass: Some(format!("pass-{key}")),
             signed_from: Some(2),
+            edits_pq_from: None,
             ..note(id)
         }
     }
@@ -1480,6 +1491,7 @@ mod tests {
         let back = ManifestNote {
             pass: None,
             signed_from: None,
+            edits_pq_from: None,
             ..secret_note("x", "K")
         };
         let up = b.change(|m| m.put_note(&back)).unwrap().unwrap();
