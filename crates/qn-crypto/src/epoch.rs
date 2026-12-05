@@ -489,18 +489,22 @@ mod tests {
         assert!(moved.key_for(&member).is_err());
     }
 
-    /// An epoch written before entrega 8b2, with its note id in clear,
-    /// still reads; one that names another note is refused outright.
+    /// A signed epoch of note "n1" written by v0.9.49 (commit c121e7f),
+    /// before entrega 8b2, with its note id in clear: recorded then and
+    /// kept as it was, so a change to the format here cannot move it.
+    const V0_9_49_EPOCH: &str = r#"{"note_id":"n1","version":2,"owner":{"x25519":"SsU5eOFGkkvsSvkUebAglCDnri+/s41RMOkGWFDFog0=","ed25519":"EQghHMBOQ0eDqSyiBGUmqpguO7v7Dwh0B0VLCAXJpU4="},"envelopes":[{"note_id":"n1","version":2,"sender":{"x25519":"SsU5eOFGkkvsSvkUebAglCDnri+/s41RMOkGWFDFog0=","ed25519":"EQghHMBOQ0eDqSyiBGUmqpguO7v7Dwh0B0VLCAXJpU4="},"recipient_x25519":"SsU5eOFGkkvsSvkUebAglCDnri+/s41RMOkGWFDFog0=","ephemeral":"xwgj6nwZ0QbGRetApB1v8Xls3/7MY6djoOF2J8t5PiQ=","sealed":"3UzcClM6pSxAcAYu1QPiaK5kLvbko4Hoz+ucah3v0NXrQqtVX3V4ndY8d1DQLGwDro1C3Fv6fz2KXtVN1i9xPiDSEQtpKvCX","context":"a2V5LWVwb2No","signature":"IQhV4BBF5wTXy48Wk0s2xkzzQ3KEPY64AfsipDgn8ZgKklFWCq1mkERP/NNZb0dScVbDgomOo3CpF6w682WrCQ=="}],"prev":"CrhzgcIdmEoBQi0fB1pmo1aVSXlhnSDBUcztIGrCG8RO25dvBC3h6e1D6/7+3BtIHFWjAnQJ98EClzaAQ6ZrWOMcn53Tz2JY","signature":"hljCFjqtpNmHShq2wGomj/41dlLIRbaWGtRufMTiE4m7q5crwOSNaETaZ7dubFkNERdMMPO60H5tZ5SgzSQVDA==","signed":true}"#;
+
+    /// An epoch written before entrega 8b2 still reads and verifies; read as
+    /// another note's it is refused outright; and it leaves in the new wire
+    /// form unchanged but for the id.
     #[test]
     fn an_older_epoch_with_its_note_id_still_reads() {
-        let owner = person();
-        let old = NoteKey::generate().unwrap();
-        let new = old.rotate().unwrap();
-        let to = [Recipient::from(owner.public())];
-        let epoch = KeyEpoch::create(&owner, "n1", &old, &new, &to).unwrap();
-        let plain = serde_json::to_vec(&epoch).unwrap();
-        assert_eq!(KeyEpoch::from_wire(&plain, "n1").unwrap(), epoch);
-        assert!(KeyEpoch::from_wire(&plain, "n2").is_err());
+        let epoch = KeyEpoch::from_wire(V0_9_49_EPOCH.as_bytes(), "n1").unwrap();
+        epoch.verify(&epoch.owner).unwrap();
+        assert!(KeyEpoch::from_wire(V0_9_49_EPOCH.as_bytes(), "n2").is_err());
+        let wire = epoch.to_wire().unwrap();
+        assert!(!wire.windows(9).any(|w| w == b"\"note_id\""));
+        assert_eq!(KeyEpoch::from_wire(&wire, "n1").unwrap(), epoch);
         let mut mixed = epoch;
         mixed.note_id.clear();
         mixed.envelopes[0].note_id = "n2".into();
