@@ -747,6 +747,13 @@ impl SyncSession {
                 {
                     self.manifest_fold = None;
                 }
+                // A note's fold for a share (`Workspace::fold_ready`) not
+                // sent after all: no answer will come for it, so a later
+                // poll of this connection sends it. One the server turned
+                // down was sent, and stays marked.
+                ClientMsg::Compact { doc, .. } => {
+                    self.folds_sent.remove(doc);
+                }
                 // Not sent after all, so no answer will come for it: it goes
                 // on a later poll, not only on the next connection.
                 ClientMsg::PutHeader { generation, .. } => {
@@ -2145,7 +2152,7 @@ impl Workspace {
         self.role_rekeys_owed(s)?;
         // Our notes shared before signed edits move to a signed key.
         self.signing_owed(s)?;
-        out.extend(self.reseal_envelopes()?);
+        out.extend(self.reseal_envelopes(s)?);
         // People one of our key changes left out without our deciding it.
         if removals_recorded {
             out.extend(self.reshares_owed(s)?);
@@ -3475,13 +3482,7 @@ impl Workspace {
         let queued = self.queued_key_changes()?;
         let mut out = Vec::new();
         for p in pending.iter_mut().filter(|p| p.reseal_for.is_none()) {
-            if p.granted {
-                out.push(envelope_msg(p));
-                continue;
-            }
-            if !self.grant_or_fold(s, p, &queued, &mut out, &mut changed)? {
-                s.grants_held.insert(p.nonce);
-            }
+            self.share_step(s, p, &queued, &mut out, &mut changed)?;
         }
         if changed {
             self.put_pending_shares(&pending)?;
@@ -3489,12 +3490,40 @@ impl Workspace {
         Ok(out)
     }
 
-    /// The next step of a share whose grant has not gone: `true` when its
-    /// grants were pushed to `out`. It waits (`false`) while
-    /// [`Self::grant_ready`] holds it, and while the note's history is
-    /// still to be folded for it ([`Self::fold_ready`]), whose fold may be
-    /// pushed meanwhile. `changed` is set when the share changed and must
-    /// be saved.
+    /// [`Self::grant_or_fold`] for a share outside
+    /// [`Self::grants_released`]: one that waits is held for it, and a
+    /// failure gives back what was built in `out` before returning, so
+    /// nothing of it goes: its grants are held for a later poll and its
+    /// folds may go again (`SyncSession::release`).
+    fn share_step(
+        &mut self,
+        s: &mut SyncSession,
+        p: &mut PendingShare,
+        queued: &HashSet<String>,
+        out: &mut Vec<ClientMsg>,
+        changed: &mut bool,
+    ) -> Result<()> {
+        match self.grant_or_fold(s, p, queued, out, changed) {
+            Ok(true) => Ok(()),
+            Ok(false) => {
+                s.grants_held.insert(p.nonce);
+                Ok(())
+            }
+            Err(e) => {
+                s.release(out);
+                Err(e)
+            }
+        }
+    }
+
+    /// The next step of a share not delivered yet: `true` when its grants
+    /// (or, once granted, its envelope) were pushed to `out`. It waits
+    /// (`false`) while [`Self::grant_ready`] holds a grant, and while the
+    /// note's history is still to be folded for it ([`Self::fold_ready`]),
+    /// whose fold may be pushed meanwhile: also after the grant, when an
+    /// envelope turned back was sealed again and leaves older keys out
+    /// ([`Self::reseal_envelopes`]). `changed` is set when the share
+    /// changed and must be saved.
     fn grant_or_fold(
         &mut self,
         s: &mut SyncSession,
@@ -3503,6 +3532,13 @@ impl Workspace {
         out: &mut Vec<ClientMsg>,
         changed: &mut bool,
     ) -> Result<bool> {
+        if p.granted {
+            if !self.fold_ready(s, p, out, changed)? {
+                return Ok(false);
+            }
+            out.push(envelope_msg(p));
+            return Ok(true);
+        }
         let Some(sealed_again) = self.grant_ready(p, queued)? else {
             return Ok(false);
         };
@@ -3534,6 +3570,18 @@ impl Workspace {
         if s.folds_sent.contains(&doc) {
             return Ok(false);
         }
+        if matches!(
+            self.store.note(&p.note_id),
+            Err(qn_store::StoreError::NotFound(_))
+        ) {
+            // The note is gone here (erased, its document owed a deletion):
+            // there is no history of ours to fold. The grant goes as it is
+            // and the server answers it, as `grant_ready` lets a grant for
+            // a note without a key go; waiting would fail every poll.
+            p.fold = false;
+            *changed = true;
+            return Ok(true);
+        }
         match self.compact_note(s, &p.note_id) {
             Ok(fold) if fold.is_empty() => {
                 p.fold = false;
@@ -3554,7 +3602,8 @@ impl Workspace {
 
     /// The server folded note `doc`'s history (`Compacted`): the shares
     /// that waited for a fold of it no longer need one, and their grants
-    /// go now (or wait on [`Self::grant_ready`] as any other). The server
+    /// (or envelopes, once granted) go now (or wait on
+    /// [`Self::grant_ready`] as any other). The server
     /// takes a fold only under the note's newest key, so the base is
     /// readable with the key each grant hands over, or the grant is
     /// turned back and sealed again.
@@ -3568,7 +3617,7 @@ impl Workspace {
         let mut released = false;
         for p in pending
             .iter_mut()
-            .filter(|p| Fixed(p.doc) == doc && p.fold && !p.granted && p.reseal_for.is_none())
+            .filter(|p| Fixed(p.doc) == doc && p.fold && p.reseal_for.is_none())
         {
             p.fold = false;
             // Handed to `grants_released`, which sends it or holds it.
@@ -3665,12 +3714,24 @@ impl Workspace {
         let mut held = HashSet::new();
         let mut changed = false;
         let waiting = std::mem::take(&mut s.grants_held);
-        for p in pending
-            .iter_mut()
-            .filter(|p| !p.granted && p.reseal_for.is_none() && waiting.contains(&p.nonce))
-        {
-            if !self.grant_or_fold(s, p, &queued, &mut out, &mut changed)? {
-                held.insert(p.nonce);
+        for p in pending.iter_mut() {
+            if p.reseal_for.is_some() || !waiting.contains(&p.nonce) {
+                continue;
+            }
+            match self.grant_or_fold(s, p, &queued, &mut out, &mut changed) {
+                Ok(true) => {}
+                Ok(false) => {
+                    held.insert(p.nonce);
+                }
+                Err(e) => {
+                    // Every share that waited still waits, those not
+                    // reached yet included, and what was built here is
+                    // given back (`release`), so a later poll of this
+                    // connection tries them all again.
+                    s.grants_held = waiting;
+                    s.release(&out);
+                    return Err(e);
+                }
             }
         }
         s.grants_held = held;
@@ -3683,8 +3744,10 @@ impl Workspace {
     /// Seals again, under the newer key, the envelopes the server turned
     /// back because another device of ours changed the note's key after the
     /// grant, once that key is here and its epoch stored. Each goes with a
-    /// new nonce: a late reply to the old envelope matches nothing.
-    fn reseal_envelopes(&mut self) -> Result<Vec<ClientMsg>> {
+    /// new nonce: a late reply to the old envelope matches nothing. One
+    /// sealed again with older keys left out waits for the note's fold, as
+    /// a grant does ([`Self::grant_or_fold`]).
+    fn reseal_envelopes(&mut self, s: &mut SyncSession) -> Result<Vec<ClientMsg>> {
         let mut pending = self.pending_shares()?;
         let mut out = Vec::new();
         let mut changed = false;
@@ -3710,7 +3773,8 @@ impl Workspace {
             p.reseal_for = None;
             p.granted = true;
             changed = true;
-            out.push(envelope_msg(p));
+            // On a failure the envelope is sealed again on the next poll.
+            self.share_step(s, p, &HashSet::new(), &mut out, &mut changed)?;
         }
         for i in dropped.into_iter().rev() {
             pending.remove(i);
@@ -8014,6 +8078,25 @@ mod stale_tests {
         let more = w.sync_poll(&mut s2).unwrap();
         assert_eq!(folds(&more) + grants(&more), 0, "{more:?}");
 
+        // A fold built and then not sent (the connection closed first) is
+        // given back, and a later poll of the same connection sends it.
+        s2.release(&again);
+        let resent = w.sync_poll(&mut s2).unwrap();
+        assert_eq!(folds(&resent), 1, "{resent:?}");
+        assert_eq!(grants(&resent), 0, "{resent:?}");
+        // A failure half way through the held grants keeps the share held
+        // and gives back what was built: once it passes, the fold goes.
+        s2.release(&resent);
+        let nonce = w.pending_shares().unwrap()[0].nonce;
+        w.store.set_meta(PENDING_REVOKES, b"not json").unwrap();
+        assert!(w.grants_released(&mut s2).is_err());
+        assert!(s2.grants_held.contains(&nonce), "the share was let go");
+        assert!(!s2.folds_sent.contains(&doc));
+        w.store.delete_meta(PENDING_REVOKES).unwrap();
+        let retried = w.sync_poll(&mut s2).unwrap();
+        assert_eq!(folds(&retried), 1, "{retried:?}");
+        assert_eq!(grants(&retried), 0, "{retried:?}");
+
         // The server folds it: now the grant goes, and no fold is owed.
         let released = w
             .sync_handle(&mut s2, ServerMsg::Compacted { doc, seq: 2 })
@@ -8023,11 +8106,63 @@ mod stale_tests {
         let after = w.sync_poll(&mut s2).unwrap();
         assert_eq!(folds(&after) + grants(&after), 0, "{after:?}");
 
+        // The grant went through, but another device of ours changed the
+        // key before the envelope: the server turns it back. Sealed again
+        // under the newer key, it still leaves older keys out, so the
+        // envelope waits for a new fold, and goes once the server confirms.
+        let envelopes = |out: &[ClientMsg]| {
+            out.iter()
+                .filter(|m| matches!(m, ClientMsg::SendEnvelope { .. }))
+                .count()
+        };
+        let mut pending = w.pending_shares().unwrap();
+        pending[0].granted = true;
+        w.put_pending_shares(&pending).unwrap();
+        let stale_nonce = pending[0].nonce;
+        let newer = rotate(&mut w, 1);
+        let turned = w
+            .sync_handle(
+                &mut s2,
+                ServerMsg::EnvelopeStale {
+                    to: Fixed(bia.account().0),
+                    nonce: stale_nonce,
+                    key_version: newer,
+                    member: true,
+                },
+            )
+            .unwrap();
+        assert_eq!(folds(&turned), 1, "{turned:?}");
+        assert_eq!(envelopes(&turned), 0, "the envelope went before the fold");
+        let resealed = w.pending_shares().unwrap();
+        assert_eq!(resealed[0].key_version, newer);
+        assert!(resealed[0].fold && resealed[0].granted);
+        let waiting = w.sync_poll(&mut s2).unwrap();
+        assert_eq!(folds(&waiting) + envelopes(&waiting), 0, "{waiting:?}");
+        let delivered = w
+            .sync_handle(&mut s2, ServerMsg::Compacted { doc, seq: 3 })
+            .unwrap();
+        assert_eq!(envelopes(&delivered), 1, "{delivered:?}");
+        assert_eq!(grants(&delivered), 0, "{delivered:?}");
+        assert!(!w.pending_shares().unwrap()[0].fold);
+
         // Shared again with Bia once the server let her in (her share is
         // through): she holds the older keys now, no second fold.
         w.put_pending_shares(&[]).unwrap();
         let again = w.share_note(&s, &note_id, &code, Role::Editor).unwrap();
         assert_eq!(folds(&again), 0, "{again:?}");
+
+        // The note erased while a fold is still owed: nothing is left to
+        // fold, so the grant goes as it is (the server answers it) rather
+        // than every poll failing on the missing note.
+        let mut pending = w.pending_shares().unwrap();
+        pending[0].fold = true;
+        w.put_pending_shares(&pending).unwrap();
+        w.trash_note(&note_id).unwrap();
+        w.purge_note(&note_id).unwrap();
+        let gone = w.shares_owed(&mut s2).unwrap();
+        assert_eq!(folds(&gone), 0, "{gone:?}");
+        assert_eq!(grants(&gone), 1, "{gone:?}");
+        assert!(!w.pending_shares().unwrap()[0].fold);
     }
 
     /// Someone who took an invite from an older app (only the newest key)

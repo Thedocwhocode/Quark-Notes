@@ -526,11 +526,15 @@ impl Workspace {
         let old = Fixed(account_of(&h.old).0).to_hex();
         let code = share_code(&h.new);
         let owed = self.handovers_owed_list()?;
-        let left: Vec<HandoverOwed> = owed
-            .iter()
-            .filter(|item| !(item.old == old && item.code == code && self.old_still_listed(item)))
-            .cloned()
-            .collect();
+        let mut left = Vec::with_capacity(owed.len());
+        for item in &owed {
+            // A failed read stops here, before the notice is answered: it
+            // stays open and the clean-up runs again on the next answer.
+            if item.old == old && item.code == code && self.old_still_listed(item)? {
+                continue;
+            }
+            left.push(item.clone());
+        }
         if left.len() != owed.len() {
             self.put_handovers_owed(&left)?;
         }
@@ -538,15 +542,18 @@ impl Workspace {
     }
 
     /// Whether the old identity of a share owed is still on its note (its
-    /// removal not made, or not through yet). A note that cannot be read
-    /// counts as not listed, as before: `handovers_owed` then tries the
-    /// share, which says why it cannot go.
-    fn old_still_listed(&self, item: &HandoverOwed) -> bool {
-        Fixed::<16>::from_hex(&item.old).is_some_and(|old| {
-            self.store
-                .members(&item.note_id)
-                .is_ok_and(|m| m.iter().any(|(a, _)| *a == old.0))
-        })
+    /// removal not made, or not through yet). A note no longer here lists
+    /// no one. A failed read is an error, not a "no": the callers keep the
+    /// share owed, or the notice open, and try again.
+    fn old_still_listed(&self, item: &HandoverOwed) -> Result<bool> {
+        let Some(old) = Fixed::<16>::from_hex(&item.old) else {
+            return Ok(false);
+        };
+        Ok(self
+            .store
+            .members(&item.note_id)?
+            .iter()
+            .any(|(a, _)| *a == old.0))
     }
 
     /// The re-shares still owed to new identities (see [`HANDOVERS_OWED`]).
@@ -611,7 +618,13 @@ impl Workspace {
             if !ours {
                 continue;
             }
-            if revoking.contains(&doc.0) || self.old_still_listed(&item) {
+            // A failed read of who is on the note keeps the share owed for
+            // the next poll, as a removal still under way does.
+            let listed = self.old_still_listed(&item).unwrap_or_else(|e| {
+                eprintln!("could not read who is on a note to share it again, will try again: {e}");
+                true
+            });
+            if revoking.contains(&doc.0) || listed {
                 left.push(item);
                 continue;
             }
