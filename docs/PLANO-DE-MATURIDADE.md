@@ -742,8 +742,9 @@ dá desempenho e segurança de memória sem coletor de lixo.
    - **ML-DSA-87:** assinaturas híbridas Ed25519 + ML-DSA-87 (FIPS 204), em três partes.
      A assinatura Ed25519 fica exatamente como era e a ML-DSA vai num campo à parte sobre
      os mesmos bytes, então um app de antes ainda confere tudo e não há troca de
-     protocolo. Quem já conhece a chave ML-DSA de alguém exige as duas assinaturas dele;
-     quem não conhece confere a Ed25519, como antes.
+     protocolo. Quem já conhece a chave ML-DSA de alguém passa a exigir as duas
+     assinaturas dessa pessoa (nos convites, de imediato; nas épocas, a partir da marca
+     descrita na parte b); quem não conhece confere a Ed25519, como antes.
      - **a, feita na v0.9.51:** `ml-dsa` 0.1.2 da RustCrypto (Rust puro, sem `unsafe`,
        testado contra o ACVP do NIST, sem auditoria independente: o híbrido cobre esse
        risco). A identidade deriva a chave ML-DSA-87 da chave mestra (`DsaKey`, travada
