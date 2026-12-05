@@ -11,6 +11,12 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.9.51: a second, future-proof signature
+
+- **A second, future-proof signature on invitations and key changes.** Every invitation and every key change of a shared note was already signed by you (Ed25519), and that signature is what stops the server from forging an invitation in your name. A large quantum computer could one day imitate it. They now also carry a second signature, ML-DSA-87, from a family of mathematics that such a computer does not break. It is like signing the same page twice, in two different hands: a forger has to imitate both. If the first ever falls, the second gives the forgery away; if the new one has a flaw nobody knows yet, the old one still stands.
+- **Your key card carries the new signing key.** The ML-DSA key is 2592 bytes, too long for the share code, so it goes on the same card as the post-quantum encryption key (v0.9.48), signed by your identity. Your share code and safety number do not change.
+- **Nothing changes on your screen, and you do not need to update everything together.** The Sync protocol stays at 8: the old signature is exactly as it was and the new one goes in a separate field, which a v0.9.50 app simply ignores. For now the app only writes the second signature; the next step makes it require it from anyone who already has the new card, so stripping the new signature from an invitation stops being of any use.
+
 ### v0.9.50: the stored invitation no longer shows which note or role
 
 - **The invitation stored on the server no longer says which note it is for or with what role.** Up to v0.9.49 an invitation's envelope carried on the outside the note id, the role (reader or editor), the time of the invitation, the editor's pass and, after an account key change, the notice linking your old identity to the new one. All of that now goes inside the encrypted part, which only the invited person opens. Think of a letter whose subject line moved from the outside of the envelope to the first line inside. A reader's envelope and an editor's also have the same size, so not even the size gives the role away.

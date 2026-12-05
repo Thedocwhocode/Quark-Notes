@@ -9,6 +9,34 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.9.51] - 2026-12-05
+
+### Em linguagem simples
+
+#### Adicionado
+
+- **Uma segunda assinatura, pensada para o futuro, nos convites e nas trocas de chave.** Cada convite e cada troca de chave de uma nota compartilhada já vinham assinados por você (Ed25519), e é essa assinatura que impede o servidor de forjar um convite em seu nome. Um computador quântico grande, um dia, poderia imitá-la. Agora eles levam também uma segunda assinatura, ML-DSA-87, de uma família de matemática que esse computador não quebra. É como assinar a mesma página duas vezes, com duas letras diferentes: quem forjar precisa imitar as duas. Se um dia a primeira cair, a segunda denuncia a falsificação; se a nova tiver um defeito ainda desconhecido, a antiga continua de pé.
+- **O seu cartão de chaves leva a nova chave de assinatura.** A chave ML-DSA tem 2592 bytes, longa demais para o código de compartilhamento, então vai no mesmo cartão da chave pós-quântica de cifrar (v0.9.48), assinado pela sua identidade. O código de compartilhamento e o número de segurança não mudam.
+
+#### Mudado
+
+- **Nada muda na sua tela, e não precisa atualizar tudo junto.** O protocolo do Sync continua o 8: a assinatura antiga fica exatamente como era e a nova vai num campo à parte, que um app da v0.9.50 simplesmente ignora. Por enquanto o app só escreve a segunda assinatura; a próxima parte o faz exigi-la de quem já tem o cartão novo, e assim tirar a assinatura nova de um convite deixa de servir para alguma coisa.
+
+### Adicionado
+
+- `crates/qn-crypto/src/dsa.rs`: `DsaKey` (a chave pública ML-DSA-87, 2592 bytes, recusada em qualquer outro tamanho), `DsaSecret` (derivada da chave mestra por `identity/ml-dsa-87`, apagada da memória ao sair) e `Signatory`, que diz quem deve ter assinado: só a identidade (`From<&PublicIdentity>`, confere só a Ed25519, como antes) ou a identidade com a chave ML-DSA (`Signatory::hybrid`, que exige a assinatura ML-DSA; sem ela, recusa). Assinatura determinística, com contexto vazio, porque cada mensagem já começa com a própria etiqueta de domínio. Biblioteca `ml-dsa` 0.1.2 (RustCrypto; Apache-2.0 ou MIT; sem `unsafe`). Teste de vetor conhecido com a semente do rascunho da IETF (`the_ietf_example_seed_gives_the_published_public_key`).
+- `KemCard`: campos `dsa`, `dsa_signature` (Ed25519 sobre suíte, identidade, chave ML-KEM e chave ML-DSA) e `dsa_proof` (ML-DSA sobre os mesmos bytes). Um cartão com só parte disso é recusado; `KemCard::signatory` dá o `Signatory` de um cartão conferido. Um cartão gravado pela v0.9.50 continua conferindo (`a_card_from_before_ml_dsa_still_checks`), e um cartão novo, sem os campos novos, é o cartão antigo byte a byte.
+- `KeyEpoch.pq_signature` e `ShareEnvelope.pq_signature` (só nos convites): a ML-DSA sobre os mesmos bytes da Ed25519. Os envelopes de uma época não levam a sua, porque a assinatura da época já cobre cada um. `KeyEpoch::verify`, `open_invite` e `envelope_kek` recebem um `Signatory`.
+- `Identity::recipient`: a própria identidade como destinatária híbrida, sem montar e conferir um cartão (três assinaturas) a cada troca de chave.
+- Testes: `a_card_carries_a_checked_ml_dsa_key`, `an_epoch_carries_a_required_ml_dsa_signature`, `an_invite_carries_a_required_ml_dsa_signature`, `a_known_key_makes_the_ml_dsa_signature_required` e os de tamanho e adulteração de chave e assinatura; os testes de propriedade de convites e épocas conferem com o `Signatory` híbrido; `qn-core` confere que o cartão novo cabe no limite do servidor. Fora do repositório, um app da v0.9.50 leu e conferiu um cartão, um convite e uma época escritos por esta versão.
+
+### Mudado
+
+- `Identity::kem_card` e `KemCard::issue` devolvem `Result` (a assinatura ML-DSA pode falhar, com chance desprezível). `open_share` recebe só a identidade do remetente: os envelopes que ele abre não levam assinatura ML-DSA própria.
+- O cartão passa a ter cerca de 11,8 KiB de JSON, abaixo do `MAX_KEM_CARD` (12 KiB), que não mudou, então um servidor da v0.9.50 guarda o cartão novo. Um convite cresce cerca de 6 KiB e leva um pouco menos de chaves antigas sob o mesmo limite do envelope.
+- `KemKey` e `DsaKey` compartilham `Debug` e serde pela macro `public_key_traits` (`crates/qn-crypto/src/b64.rs`).
+- `docs/PLANO-DE-MATURIDADE.md` e `docs/MODELO-DE-AMEACAS.md` (achado 7): ML-DSA parte a feita; partes b e c descritas.
+
 ## [v0.9.50] - 2026-12-05
 
 ### Em linguagem simples

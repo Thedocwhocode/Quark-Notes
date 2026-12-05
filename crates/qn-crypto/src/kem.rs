@@ -20,10 +20,10 @@
 //! still leaves X25519 in the way.
 
 use ml_kem::{Decapsulate, Encapsulate, KeyExport, ml_kem_1024};
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::{CryptoError, Identity, PublicIdentity, aad};
+use crate::{CryptoError, DsaKey, Identity, PublicIdentity, Signatory, aad};
 
 /// Algorithm id of the classic envelope: X25519 alone.
 pub const SUITE_CLASSIC: u16 = 0;
@@ -76,28 +76,7 @@ impl KemKey {
     }
 }
 
-impl std::fmt::Debug for KemKey {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let d = self.digest();
-        let hex: String = d[..8].iter().map(|b| format!("{b:02x}")).collect();
-        write!(f, "KemKey({hex}…)")
-    }
-}
-
-impl Serialize for KemKey {
-    /// Written as base64 of the 1568 encoded bytes.
-    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        crate::b64::serialize(&self.to_bytes(), s)
-    }
-}
-
-impl<'de> Deserialize<'de> for KemKey {
-    /// Read back with the same checks as [`KemKey::from_bytes`].
-    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        let raw = crate::b64::deserialize(d)?;
-        Self::from_bytes(&raw).map_err(serde::de::Error::custom)
-    }
-}
+crate::b64::public_key_traits!(KemKey);
 
 /// The identity's secret ML-KEM-1024 key, rebuilt from a 64-byte seed that
 /// itself comes from the Master Key. Wiped from memory when dropped.
@@ -135,7 +114,13 @@ impl KemSecret {
 
 /// What a user publishes next to their identity so others can seal keys to
 /// them with ML-KEM too: the public key, the identity it belongs to and that
-/// identity's Ed25519 signature over both.
+/// identity's Ed25519 signature over both. From the ML-DSA delivery on, the
+/// card also carries the identity's ML-DSA-87 key, so others can check its
+/// second signature (see [`crate::dsa`]).
+///
+/// The ML-DSA part is added beside the old fields, under signatures of its
+/// own, so `signature` covers exactly the bytes it always did: an app from
+/// before ML-DSA ignores the new fields and still accepts the card.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KemCard {
     pub suite: u16,
@@ -143,6 +128,16 @@ pub struct KemCard {
     pub key: KemKey,
     #[serde(with = "crate::b64")]
     pub signature: Vec<u8>,
+    /// The identity's ML-DSA-87 key. Absent on a card from before ML-DSA.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dsa: Option<DsaKey>,
+    /// The Ed25519 signature that ties `dsa` to the identity and to `key`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty", with = "crate::b64")]
+    pub dsa_signature: Vec<u8>,
+    /// The same bytes signed with the ML-DSA key itself: proof that the
+    /// owner holds it, so nobody can put someone else's key on their card.
+    #[serde(default, skip_serializing_if = "Vec::is_empty", with = "crate::b64")]
+    pub dsa_proof: Vec<u8>,
 }
 
 impl KemCard {
@@ -159,24 +154,49 @@ impl KemCard {
         )
     }
 
-    /// The card of `identity`, signed by it.
-    pub(crate) fn issue(identity: &Identity, key: KemKey) -> Self {
+    /// The exact bytes that tie the ML-DSA key to the card: the owner, the
+    /// ML-KEM key and the ML-DSA key, under a tag of their own, so they can
+    /// never be mistaken for the bytes of [`KemCard::signed_bytes`].
+    fn dsa_bytes(suite: u16, owner: &PublicIdentity, key: &KemKey, dsa: &DsaKey) -> Vec<u8> {
+        aad(
+            "kem-card/ml-dsa-87",
+            &[
+                &suite.to_be_bytes(),
+                &owner.x25519,
+                &owner.ed25519,
+                &key.to_bytes(),
+                &dsa.to_bytes(),
+            ],
+        )
+    }
+
+    /// The card of `identity`, signed by it, with its ML-DSA key. Fails only
+    /// if ML-DSA signing gives up (see [`crate::dsa`]).
+    pub(crate) fn issue(identity: &Identity, key: KemKey) -> Result<Self, CryptoError> {
         let owner = identity.public();
         let signature = identity
             .sign(&Self::signed_bytes(SUITE_HYBRID, &owner, &key))
             .to_vec();
-        Self {
+        let dsa = identity.dsa_key();
+        let tie = Self::dsa_bytes(SUITE_HYBRID, &owner, &key, &dsa);
+        Ok(Self {
             suite: SUITE_HYBRID,
             owner,
+            dsa_signature: identity.sign(&tie).to_vec(),
+            dsa_proof: identity.sign_pq(&tie)?,
             key,
             signature,
-        }
+            dsa: Some(dsa),
+        })
     }
 
     /// Checks the card belongs to `owner` (a pinned contact, or someone
     /// whose share code was compared by fingerprint) and was signed by
     /// them, and returns who to seal to. A card for another identity, an
-    /// unknown suite or a bad signature is refused.
+    /// unknown suite or a bad signature is refused. When the card carries
+    /// an ML-DSA key, both of that key's signatures must hold too, or the
+    /// whole card is refused: half an ML-DSA part (the key without its
+    /// signatures, or signatures without the key) is never accepted.
     pub fn verify(&self, owner: &PublicIdentity) -> Result<Recipient, CryptoError> {
         if &self.owner != owner || self.suite != SUITE_HYBRID {
             return Err(CryptoError::Signature);
@@ -185,10 +205,31 @@ impl KemCard {
             &Self::signed_bytes(self.suite, &self.owner, &self.key),
             &self.signature,
         )?;
+        match &self.dsa {
+            Some(dsa) => {
+                let tie = Self::dsa_bytes(self.suite, &self.owner, &self.key, dsa);
+                owner.verify(&tie, &self.dsa_signature)?;
+                dsa.verify(&tie, &self.dsa_proof)?;
+            }
+            None if !(self.dsa_signature.is_empty() && self.dsa_proof.is_empty()) => {
+                return Err(CryptoError::Signature);
+            }
+            None => {}
+        }
         Ok(Recipient {
             identity: *owner,
             kem: Some(self.key.clone()),
         })
+    }
+
+    /// Who signed with this card's keys: the owner and, on a card from the
+    /// ML-DSA delivery on, their ML-DSA key. Call [`KemCard::verify`] first;
+    /// a card that did not pass it vouches for nothing.
+    pub fn signatory(&self) -> Signatory<'_> {
+        Signatory {
+            identity: &self.owner,
+            dsa: self.dsa.as_ref(),
+        }
     }
 }
 
@@ -208,6 +249,15 @@ impl Recipient {
         Self {
             identity,
             kem: None,
+        }
+    }
+
+    /// An identity sealing to itself: its own ML-KEM key needs no card to
+    /// be trusted, so no card (and none of its three signatures) is made.
+    pub(crate) fn own(me: &Identity) -> Self {
+        Self {
+            identity: me.public(),
+            kem: Some(me.kem_key()),
         }
     }
 
@@ -293,12 +343,12 @@ mod tests {
     fn a_card_opens_only_for_its_owner_with_its_signature() {
         let alice = Identity::from_master(&MasterKey::generate().unwrap());
         let mallory = Identity::from_master(&MasterKey::generate().unwrap());
-        let card = alice.kem_card();
+        let card = alice.kem_card().unwrap();
         let r = card.verify(&alice.public()).unwrap();
         assert_eq!(r.kem(), Some(&alice.kem_key()));
         assert_eq!(r.identity(), &alice.public());
         // Someone else's card does not pass for Alice's.
-        assert!(mallory.kem_card().verify(&alice.public()).is_err());
+        assert!(mallory.kem_card().unwrap().verify(&alice.public()).is_err());
         // Nor does Alice's card with the server's key swapped in.
         let mut swapped = card.clone();
         swapped.key = mallory.kem_key();
@@ -311,4 +361,67 @@ mod tests {
         let json = serde_json::to_string(&card).unwrap();
         assert_eq!(serde_json::from_str::<KemCard>(&json).unwrap(), card);
     }
+
+    /// The card's ML-DSA part: the key is Alice's, tied to her identity and
+    /// ML-KEM key by her Ed25519 signature and proven by the key's own
+    /// signature. Swapping the key, or keeping half of the part, is
+    /// refused; the checked card names her ML-DSA key as her signatory.
+    #[test]
+    fn a_card_carries_a_checked_ml_dsa_key() {
+        let alice = Identity::from_master(&MasterKey::generate().unwrap());
+        let mallory = Identity::from_master(&MasterKey::generate().unwrap());
+        let card = alice.kem_card().unwrap();
+        card.verify(&alice.public()).unwrap();
+        let who = card.signatory();
+        assert_eq!(who.identity, &alice.public());
+        assert_eq!(who.dsa, Some(&alice.dsa_key()));
+        // Mallory's ML-DSA key on Alice's card: neither signature holds.
+        let mut swapped = card.clone();
+        swapped.dsa = Some(mallory.dsa_key());
+        assert!(swapped.verify(&alice.public()).is_err());
+        // Mallory's key with her own proof, still under Alice's tie: the
+        // Ed25519 signature over the tie covers the key, so it fails.
+        let tie = KemCard::dsa_bytes(SUITE_HYBRID, &alice.public(), &card.key, &mallory.dsa_key());
+        swapped.dsa_proof = mallory.sign_pq(&tie).unwrap();
+        assert!(swapped.verify(&alice.public()).is_err());
+        // The key without its signatures, or signatures without the key.
+        let mut bare = card.clone();
+        bare.dsa_signature.clear();
+        assert!(bare.verify(&alice.public()).is_err());
+        let mut unproven = card.clone();
+        unproven.dsa_proof.clear();
+        assert!(unproven.verify(&alice.public()).is_err());
+        let mut keyless = card.clone();
+        keyless.dsa = None;
+        assert!(keyless.verify(&alice.public()).is_err());
+    }
+
+    /// A card the app published before ML-DSA (v0.9.50), frozen as text:
+    /// Alice is `MasterKey([1; 32])`. It still checks, names no ML-DSA key,
+    /// and the card the app writes now keeps its first four fields
+    /// byte for byte, so an app from before ML-DSA still accepts it.
+    #[test]
+    fn a_card_from_before_ml_dsa_still_checks() {
+        let alice = Identity::from_master(&crate::keys::MasterKey(crate::keys::Key32::from_bytes(
+            [1; 32],
+        )));
+        let old: KemCard = serde_json::from_str(V0_9_50_CARD).unwrap();
+        old.verify(&alice.public()).unwrap();
+        assert_eq!(old.signatory().dsa, None);
+        let new = alice.kem_card().unwrap();
+        assert_eq!(
+            (new.suite, new.owner, &new.key, &new.signature),
+            (old.suite, old.owner, &old.key, &old.signature)
+        );
+        // Read the way an app before ML-DSA reads it: the new fields are
+        // ignored and the rest is the old card.
+        let mut json: serde_json::Value = serde_json::to_value(&new).unwrap();
+        for field in ["dsa", "dsa_signature", "dsa_proof"] {
+            assert!(json.as_object_mut().unwrap().remove(field).is_some());
+        }
+        assert_eq!(serde_json::from_value::<KemCard>(json).unwrap(), old);
+    }
+
+    /// The card above, as v0.9.50 published it for `MasterKey([1; 32])`.
+    const V0_9_50_CARD: &str = r#"{"suite":1,"owner":{"x25519":"uCmcqshESbIqlZUdblTDawCtGKAzDCCqkALyp6epVzI=","ed25519":"birmM2/6cQ2YWT7v+ivW0SeBVjAvOszsbfx4SecmL+0="},"key":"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","signature":"UZSDVkorLYbElB2ZCvjWp/XHAEFw6skude8Jc7jr/Rwk5h5FLfQ3YxNiSuz4SVLZ2A0WvWom26hDGy0s2HnoCg=="}"#;
 }

@@ -11,6 +11,12 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.9.51: una segunda firma, pensada para el futuro
+
+- **Una segunda firma, pensada para el futuro, en las invitaciones y los cambios de clave.** Cada invitación y cada cambio de clave de una nota compartida ya iban firmados por ti (Ed25519), y esa firma es la que impide que el servidor falsifique una invitación en tu nombre. Un ordenador cuántico grande podría, algún día, imitarla. Ahora llevan también una segunda firma, ML-DSA-87, de una familia matemática que ese ordenador no rompe. Es como firmar la misma página dos veces, con dos letras distintas: quien falsifique tiene que imitar las dos. Si algún día cae la primera, la segunda delata la falsificación; si la nueva tiene un defecto aún desconocido, la antigua sigue en pie.
+- **Tu tarjeta de claves lleva la nueva clave de firma.** La clave ML-DSA tiene 2592 bytes, demasiado larga para el código de compartir, así que va en la misma tarjeta que la clave poscuántica de cifrado (v0.9.48), firmada por tu identidad. Tu código de compartir y tu número de seguridad no cambian.
+- **Nada cambia en tu pantalla y no hace falta actualizar todo a la vez.** El protocolo de Sync sigue siendo el 8: la firma antigua queda exactamente como era y la nueva va en un campo aparte, que una app de la v0.9.50 simplemente ignora. Por ahora la app solo escribe la segunda firma; el próximo paso hace que la exija a quien ya tiene la tarjeta nueva, y así quitar la firma nueva de una invitación deja de servir para algo.
+
 ### v0.9.50: la invitación guardada ya no muestra la nota ni el papel
 
 - **La invitación guardada en el servidor ya no dice de qué nota es ni con qué papel.** Hasta la v0.9.49, el sobre de una invitación llevaba por fuera el id de la nota, el papel (lector o editor), la hora de la invitación, el pase de editor y, tras un cambio de claves de la cuenta, el aviso que une tu identidad antigua con la nueva. Ahora todo eso va dentro de la parte cifrada, que solo abre la persona invitada. Es como una carta cuyo asunto pasó de fuera del sobre a la primera línea, dentro. El sobre de un lector y el de un editor también tienen el mismo tamaño, así que ni el tamaño delata el papel.

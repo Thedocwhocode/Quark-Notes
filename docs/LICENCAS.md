@@ -43,12 +43,12 @@ commit fixado, e conferido pelo SHA-256 antes de ser usado.
 
 ### App em Rust (workspace da raiz)
 
-781 pacotes.
+785 pacotes.
 
 | Licença usada | Pacotes |
 |---|---:|
 | MIT | 569 |
-| Apache-2.0 | 84 |
+| Apache-2.0 | 88 |
 | Zlib | 28 |
 | Unicode-3.0 | 18 |
 | Unlicense | 18 |
@@ -75,7 +75,7 @@ Copyleft fraco (MPL-2.0), por arquivo: `cssparser` 0.38.0, `cssparser-macros` 0.
 <details><summary>Lista completa</summary>
 
 - **0BSD:** adler2 2.0.1
-- **Apache-2.0:** alsa 0.11.0, approx 0.5.1, async-channel 2.5.0, atomic-waker 1.1.2, autocfg 1.5.1, base64ct 1.8.3, bit-set 0.11.1, bit-set 0.8.0, bit-vec 0.10.2, bit-vec 0.8.0, cargo_toml 1.0.1, cesu8 1.1.0, cexpr 0.6.0, chacha20poly1305 0.11.0, ciborium 0.2.2, ciborium-io 0.2.2, ciborium-ll 0.2.2, clang-sys 1.9.1, cmov 0.5.4, concurrent-queue 2.5.0, const-oid 0.10.3, cpal 0.18.2, ctor 1.0.14, ctutils 0.4.8, dbus 0.9.12, ed25519 3.0.0, equivalent 1.0.3, esaxx-rs 0.1.10, event-listener 5.4.2, event-listener-strategy 0.5.4, fastrand 2.5.0, fnv 1.0.7, idna_adapter 1.2.2, indexmap 1.9.3, indexmap 2.14.2, keccak 0.2.2, kem 0.3.0, kurbo 0.13.1, libappindicator 0.10.0, libappindicator-sys 0.10.0, libdbus-sys 0.2.7, link-section 0.19.4, macro_rules_attribute 0.2.3, macro_rules_attribute-proc_macro 0.2.3, md5 0.7.0, ml-kem 0.3.4, module-lattice 0.2.4, muda 0.22.0, multiversion_no_op 1.0.0, ntapi 0.4.3, parking 2.2.1, phc 0.6.1, pin-project-lite 0.2.18, poly1305 0.9.1, portable-atomic 1.15.0, portable-atomic-util 0.2.8, rayon-cond 0.4.0, rustc-hash 2.1.3, rustls 0.23.46, ryu 1.0.23, safetensors 0.8.0, signature 3.0.0, simd_cesu8 1.2.0, spm_precompiled 0.1.4, svgtypes 0.16.2, sync_wrapper 1.0.2, tao 0.38.0, tauri 2.13.0, tauri-build 2.8.0, tauri-codegen 2.8.0, tauri-macros 2.8.0, tauri-runtime 2.13.0, tauri-runtime-wry 2.13.0, tauri-utils 2.11.0, tokenizers 0.23.2, utf8_iter 1.1.0, utf_types 1.0.0, uuid 1.29.3, wasite 1.0.2, whoami 2.1.3, window-vibrancy 0.8.1, wry 0.58.2, zeroize 1.9.2, zeroize_derive 1.5.0
+- **Apache-2.0:** alsa 0.11.0, approx 0.5.1, async-channel 2.5.0, atomic-waker 1.1.2, autocfg 1.5.1, base64ct 1.8.3, bit-set 0.11.1, bit-set 0.8.0, bit-vec 0.10.2, bit-vec 0.8.0, cargo_toml 1.0.1, cesu8 1.1.0, cexpr 0.6.0, chacha20poly1305 0.11.0, ciborium 0.2.2, ciborium-io 0.2.2, ciborium-ll 0.2.2, clang-sys 1.9.1, cmov 0.5.4, concurrent-queue 2.5.0, const-oid 0.10.3, cpal 0.18.2, ctor 1.0.14, ctutils 0.4.8, dbus 0.9.12, der 0.8.3, ed25519 3.0.0, equivalent 1.0.3, esaxx-rs 0.1.10, event-listener 5.4.2, event-listener-strategy 0.5.4, fastrand 2.5.0, fnv 1.0.7, idna_adapter 1.2.2, indexmap 1.9.3, indexmap 2.14.2, keccak 0.2.2, kem 0.3.0, kurbo 0.13.1, libappindicator 0.10.0, libappindicator-sys 0.10.0, libdbus-sys 0.2.7, link-section 0.19.4, macro_rules_attribute 0.2.3, macro_rules_attribute-proc_macro 0.2.3, md5 0.7.0, ml-dsa 0.1.2, ml-kem 0.3.4, module-lattice 0.2.4, muda 0.22.0, multiversion_no_op 1.0.0, ntapi 0.4.3, parking 2.2.1, phc 0.6.1, pin-project-lite 0.2.18, pkcs8 0.11.0, poly1305 0.9.1, portable-atomic 1.15.0, portable-atomic-util 0.2.8, rayon-cond 0.4.0, rustc-hash 2.1.3, rustls 0.23.46, ryu 1.0.23, safetensors 0.8.0, signature 3.0.0, simd_cesu8 1.2.0, spki 0.8.1, spm_precompiled 0.1.4, svgtypes 0.16.2, sync_wrapper 1.0.2, tao 0.38.0, tauri 2.13.0, tauri-build 2.8.0, tauri-codegen 2.8.0, tauri-macros 2.8.0, tauri-runtime 2.13.0, tauri-runtime-wry 2.13.0, tauri-utils 2.11.0, tokenizers 0.23.2, utf8_iter 1.1.0, utf_types 1.0.0, uuid 1.29.3, wasite 1.0.2, whoami 2.1.3, window-vibrancy 0.8.1, wry 0.58.2, zeroize 1.9.2, zeroize_derive 1.5.0
 - **Apache-2.0 AND BSD-3-Clause:** encoding_rs 0.8.44
 - **Apache-2.0 AND ISC:** ring 0.17.14
 - **Apache-2.0 AND MIT:** dpi 0.1.2

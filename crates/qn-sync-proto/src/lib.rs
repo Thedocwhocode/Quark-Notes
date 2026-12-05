@@ -79,9 +79,11 @@ pub const MAX_UPDATE: usize = 8 * 1024 * 1024;
 pub const MAX_BASE: usize = MAX_FRAME - 64 * 1024;
 /// Largest share envelope or vault header.
 pub const MAX_SMALL_BLOB: usize = 64 * 1024;
-/// Largest ML-KEM card a server keeps. A card is about 2.3 KiB of JSON
-/// (the 1568-byte key and a signature, in base64); the room left is for a
-/// later signature scheme with bigger signatures (ML-DSA-87: 4627 bytes).
+/// Largest key card a server keeps. Since v0.9.51 a card is about
+/// 11.8 KiB of JSON: the 1568-byte ML-KEM key, the 2592-byte ML-DSA-87 key,
+/// two Ed25519 signatures and a 4627-byte ML-DSA signature, in base64. The
+/// limit is unchanged since v0.9.49, so a server of that version still keeps
+/// the new cards; a test in the app checks a card still fits.
 pub const MAX_KEM_CARD: usize = 12 * 1024;
 
 #[derive(Debug, thiserror::Error)]

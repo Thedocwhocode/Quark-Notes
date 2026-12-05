@@ -225,7 +225,7 @@ proptest! {
         let (sender, me) = (person(), person());
         let key = NoteKey::generate().unwrap();
         let to = if hybrid {
-            me.kem_card().verify(&me.public()).unwrap()
+            me.kem_card().unwrap().verify(&me.public()).unwrap()
         } else {
             me.public().into()
         };
@@ -242,9 +242,14 @@ proptest! {
         let bad = apply(&json, &change);
         if let Ok(parsed) = serde_json::from_slice::<ShareEnvelope>(&bad) {
             // An invite opens only through open_invite, which also gives
-            // back the note and the context it hid.
+            // back the note and the context it hid. It is checked as a
+            // reader who knows the sender's ML-DSA key from their card does,
+            // so its ML-DSA signature counts too. An envelope sealed for an
+            // epoch carries no ML-DSA signature of its own (the epoch's
+            // covers it), so it is checked with the identity alone.
+            let (id, dsa) = (sender.public(), sender.dsa_key());
             let opened = if invite {
-                open_invite(&me, &parsed, &sender.public()).map(|o| {
+                open_invite(&me, &parsed, Signatory::hybrid(&id, &dsa)).map(|o| {
                     assert_eq!((o.note_id.as_str(), o.context.as_slice()), ("nota", context.as_slice()));
                     o.key
                 })
@@ -271,7 +276,10 @@ proptest! {
         let json = serde_json::to_vec(&epoch).unwrap();
         let bad = apply(&json, &change);
         if let Ok(parsed) = serde_json::from_slice::<KeyEpoch>(&bad) {
-            let verified = parsed.verify(&owner.public());
+            // Checked as a member who knows the owner's ML-DSA key from
+            // their card, so both signatures count.
+            let (id, dsa) = (owner.public(), owner.dsa_key());
+            let verified = parsed.verify(Signatory::hybrid(&id, &dsa));
             if serde_json::to_vec(&parsed).unwrap() == json {
                 prop_assert!(verified.is_ok());
             } else {
