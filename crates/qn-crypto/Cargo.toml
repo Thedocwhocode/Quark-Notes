@@ -11,6 +11,7 @@ argon2.workspace = true
 chacha20poly1305.workspace = true
 x25519-dalek.workspace = true
 ed25519-dalek.workspace = true
+ml-kem.workspace = true
 hkdf.workspace = true
 hmac.workspace = true
 subtle.workspace = true

@@ -14,6 +14,11 @@ argon2 = { version = "0.6.0", default-features = false, features = ["alloc", "ze
 chacha20poly1305 = "0.11.0"
 x25519-dalek = { version = "3.0.0", features = ["static_secrets"] }
 ed25519-dalek = "3.0.0"
+# ML-KEM-1024 (FIPS 203) da RustCrypto, Rust puro, para o envelope híbrido
+# da fase 10, entrega 8. Sem os padrões (alloc só onde for preciso);
+# getrandom para encapsular com o sorteio do sistema e zeroize para a chave
+# secreta se apagar da memória ao sair de uso.
+ml-kem = { version = "0.3.4", default-features = false, features = ["getrandom", "zeroize"] }
 hkdf = "0.13.0"
 hmac = "0.13.0"
 subtle = "2.6.1"

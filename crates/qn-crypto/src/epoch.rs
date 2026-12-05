@@ -14,8 +14,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    CryptoError, EditorPass, Identity, NoteKey, PASS_LEN, PublicIdentity, ShareEnvelope, aad, open,
-    open_share, seal, seal_share,
+    CryptoError, EditorPass, Identity, NoteKey, PASS_LEN, PublicIdentity, Recipient, ShareEnvelope,
+    aad, open, open_share, seal, seal_share,
 };
 
 /// Context bytes signed inside the envelopes of an epoch.
@@ -77,7 +77,7 @@ impl KeyEpoch {
         note_id: &str,
         old: &NoteKey,
         new: &NoteKey,
-        recipients: &[PublicIdentity],
+        recipients: &[Recipient],
     ) -> Result<Self, CryptoError> {
         Self::build(owner, note_id, old, new, recipients, None)
     }
@@ -89,7 +89,7 @@ impl KeyEpoch {
         note_id: &str,
         old: &NoteKey,
         new: &NoteKey,
-        recipients: &[PublicIdentity],
+        recipients: &[Recipient],
         editors: &[PublicIdentity],
     ) -> Result<Self, CryptoError> {
         Self::build(owner, note_id, old, new, recipients, Some(editors))
@@ -104,7 +104,7 @@ impl KeyEpoch {
         note_id: &str,
         old: &NoteKey,
         new: &NoteKey,
-        recipients: &[PublicIdentity],
+        recipients: &[Recipient],
         editors: Option<&[PublicIdentity]>,
     ) -> Result<Self, CryptoError> {
         if old.version.checked_add(1) != Some(new.version) {
@@ -280,8 +280,8 @@ mod tests {
         let leaves = person();
         let old = NoteKey::generate().unwrap();
         let new = old.rotate().unwrap();
-        let epoch =
-            KeyEpoch::create(&owner, "n1", &old, &new, &[owner.public(), stays.public()]).unwrap();
+        let to = [owner.public(), stays.public()].map(Recipient::from);
+        let epoch = KeyEpoch::create(&owner, "n1", &old, &new, &to).unwrap();
         epoch.verify(&owner.public()).unwrap();
         assert_eq!(epoch.key_for(&stays).unwrap(), Some(new.clone()));
         assert_eq!(epoch.key_for(&owner).unwrap(), Some(new.clone()));
@@ -294,7 +294,7 @@ mod tests {
         let (owner, bia, dan) = (person(), person(), person());
         let old = NoteKey::generate().unwrap();
         let new = old.rotate().unwrap();
-        let to = [owner.public(), bia.public(), dan.public()];
+        let to = [owner.public(), bia.public(), dan.public()].map(Recipient::from);
         let epoch =
             KeyEpoch::create_signed(&owner, "n1", &old, &new, &to, &[bia.public()]).unwrap();
         epoch.verify(&owner.public()).unwrap();
@@ -343,7 +343,8 @@ mod tests {
         let old = NoteKey::generate().unwrap();
         let new = old.rotate().unwrap();
         // Signed by someone else than the owner.
-        let forged = KeyEpoch::create(&mallory, "n1", &old, &new, &[owner.public()]).unwrap();
+        let forged =
+            KeyEpoch::create(&mallory, "n1", &old, &new, &[owner.public().into()]).unwrap();
         assert!(forged.verify(&owner.public()).is_err());
         // An envelope dropped after signing.
         let mut cut = KeyEpoch::create(
@@ -351,7 +352,7 @@ mod tests {
             "n1",
             &old,
             &new,
-            &[owner.public(), mallory.public()],
+            &[owner.public().into(), mallory.public().into()],
         )
         .unwrap();
         cut.envelopes.pop();
@@ -365,7 +366,7 @@ mod tests {
             "n1",
             &old,
             &new,
-            &[owner.public(), mallory.public()],
+            &[owner.public().into(), mallory.public().into()],
         )
         .unwrap();
         let mut sealed = good.clone();
@@ -391,5 +392,33 @@ mod tests {
             version: 0,
         };
         assert!(KeyEpoch::create(&owner, "n1", &last, &zero, &[]).is_err());
+    }
+
+    /// An epoch can mix classic and hybrid envelopes: a member whose card is
+    /// known gets the hybrid one, and changing its ML-KEM ciphertext breaks
+    /// the epoch for everyone, not only for that member.
+    #[test]
+    fn an_epoch_carries_hybrid_envelopes() {
+        let (owner, member) = (person(), person());
+        let old = NoteKey::generate().unwrap();
+        let new = old.rotate().unwrap();
+        let card = member.kem_card().verify(&member.public()).unwrap();
+        let epoch = KeyEpoch::create_signed(
+            &owner,
+            "n1",
+            &old,
+            &new,
+            &[owner.public().into(), card],
+            &[],
+        )
+        .unwrap();
+        epoch.verify(&owner.public()).unwrap();
+        assert_eq!(epoch.envelopes[0].suite, crate::SUITE_CLASSIC);
+        assert_eq!(epoch.envelopes[1].suite, crate::SUITE_HYBRID);
+        assert_eq!(epoch.key_for(&member).unwrap(), Some(new.clone()));
+        assert_eq!(epoch.key_for(&owner).unwrap(), Some(new));
+        let mut changed = epoch;
+        changed.envelopes[1].kem_ct[0] ^= 1;
+        assert!(changed.verify(&owner.public()).is_err());
     }
 }

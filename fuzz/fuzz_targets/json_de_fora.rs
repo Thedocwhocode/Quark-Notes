@@ -1,10 +1,12 @@
 //! Fuzz target: JSON that comes from someone else, read the way the app
 //! reads it: a vault header (from the disk or the server), a share
-//! envelope (an invitation), a key epoch (a key change in a shared note)
-//! and a recovery phrase typed or pasted in.
+//! envelope (an invitation, classic or hybrid), a key epoch (a key change in
+//! a shared note), an ML-KEM card (someone's post-quantum key) and a
+//! recovery phrase typed or pasted in.
 //!
-//! Rules: nothing panics; a parsed envelope never opens and a parsed epoch
-//! never verifies, since the input cannot carry the right signatures.
+//! Rules: nothing panics; a parsed envelope never opens, a parsed epoch
+//! never verifies and a parsed card never passes for the owner's, since the
+//! input cannot carry the right signatures.
 //! Unlocking a parsed header is left to the property tests: a header under
 //! the derivation ceiling can still make one unlock take seconds by design,
 //! which libFuzzer would report as a timeout, not a fault.
@@ -14,7 +16,7 @@ use std::sync::OnceLock;
 
 use libfuzzer_sys::fuzz_target;
 use qn_crypto::{
-    Identity, KeyEpoch, MasterKey, RecoveryPhrase, ShareEnvelope, VaultHeader, open_share,
+    Identity, KemCard, KeyEpoch, MasterKey, RecoveryPhrase, ShareEnvelope, VaultHeader, open_share,
 };
 
 /// The receiver and the note's owner, made once for every run.
@@ -35,6 +37,10 @@ fuzz_target!(|data: &[u8]| {
     }
     if let Ok(e) = serde_json::from_slice::<KeyEpoch>(data) {
         assert!(e.verify(&owner.public()).is_err());
+    }
+    if let Ok(c) = serde_json::from_slice::<KemCard>(data) {
+        assert!(c.verify(&owner.public()).is_err());
+        assert!(c.verify(&me.public()).is_err());
     }
     if let Ok(text) = std::str::from_utf8(data) {
         let _ = RecoveryPhrase::parse(text);

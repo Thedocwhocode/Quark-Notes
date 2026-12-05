@@ -5,7 +5,7 @@
 //!                             ├─wraps─► Master Key (random, 32 B)
 //! recovery phrase ─HKDF──► RK ┘             │
 //!                                           ├─HKDF─► SQLCipher key
-//!                                           ├─HKDF─► identity (X25519 + Ed25519)
+//!                                           ├─HKDF─► identity (X25519 + Ed25519 + ML-KEM-1024)
 //!                                           ├─wraps─► note keys (random, per note)
 //!                                           └─wraps─► attachment keys (random, per file)
 //! ```
@@ -21,6 +21,7 @@ mod epoch;
 mod error;
 mod handover;
 mod identity;
+mod kem;
 mod keys;
 mod members;
 mod note;
@@ -39,6 +40,7 @@ pub use epoch::KeyEpoch;
 pub use error::CryptoError;
 pub use handover::IdentityHandover;
 pub use identity::{Identity, PublicIdentity};
+pub use kem::{KEM_CT_LEN, KEM_KEY_LEN, KemCard, KemKey, Recipient, SUITE_CLASSIC, SUITE_HYBRID};
 pub use keys::{Key32, MasterKey, random_bytes};
 pub use members::MemberEvent;
 pub use note::{ContentKind, NoteKey, WrappedNoteKey};
@@ -84,6 +86,9 @@ mod tests {
         wipes_on_drop::<x25519_dalek::StaticSecret>();
         wipes_on_drop::<x25519_dalek::SharedSecret>();
         wipes_on_drop::<ed25519_dalek::SigningKey>();
+        // The post-quantum half of the identity (the `zeroize` feature of
+        // `ml-kem`).
+        wipes_on_drop::<ml_kem::ml_kem_1024::DecapsulationKey>();
     }
 
     #[test]

@@ -410,13 +410,20 @@ fn share_envelopes_resist_forgery_redirection_and_relabelling() {
     let carol = person();
     let mallory = person();
     let key = NoteKey::generate().unwrap();
-    let env = seal_share(&alice, &bob.public(), "nota-a", &key, b"role=reader").unwrap();
+    let env = seal_share(&alice, &bob.public().into(), "nota-a", &key, b"role=reader").unwrap();
     assert_eq!(open_share(&bob, &env, &alice.public()).unwrap(), key);
 
     // The server forwards Bob's envelope to Carol.
     assert!(open_share(&carol, &env, &alice.public()).is_err());
     // Mallory sends her own envelope claiming to be Alice.
-    let forged = seal_share(&mallory, &bob.public(), "nota-a", &key, b"role=reader").unwrap();
+    let forged = seal_share(
+        &mallory,
+        &bob.public().into(),
+        "nota-a",
+        &key,
+        b"role=reader",
+    )
+    .unwrap();
     assert_eq!(
         open_share(&bob, &forged, &alice.public()),
         Err(CryptoError::Signature)
@@ -460,14 +467,14 @@ fn a_low_order_key_cannot_force_a_known_shared_secret() {
         x25519: [0; 32],
         ed25519: person().public().ed25519,
     };
-    assert!(seal_share(&alice, &evil, "nota-a", &key, b"").is_err());
+    assert!(seal_share(&alice, &evil.into(), "nota-a", &key, b"").is_err());
     let mut one = [0u8; 32];
     one[0] = 1;
     let evil = PublicIdentity {
         x25519: one,
         ..evil
     };
-    assert!(seal_share(&alice, &evil, "nota-a", &key, b"").is_err());
+    assert!(seal_share(&alice, &evil.into(), "nota-a", &key, b"").is_err());
 }
 
 // ---------------------------------------------------------------- epochs
@@ -479,7 +486,7 @@ fn key_epochs_resist_forgery_splicing_and_relabelling() {
     let mallory = person();
     let v1 = NoteKey::generate().unwrap();
     let v2 = v1.rotate().unwrap();
-    let epoch = KeyEpoch::create(&owner, "nota-a", &v1, &v2, &[bob.public()]).unwrap();
+    let epoch = KeyEpoch::create(&owner, "nota-a", &v1, &v2, &[bob.public().into()]).unwrap();
     epoch.verify(&owner.public()).unwrap();
 
     let mut relabelled = epoch.clone();
@@ -495,13 +502,13 @@ fn key_epochs_resist_forgery_splicing_and_relabelling() {
     assert!(prev.verify(&owner.public()).is_err());
 
     // Mallory adds herself with an envelope taken from another epoch.
-    let other = KeyEpoch::create(&owner, "nota-a", &v1, &v2, &[mallory.public()]).unwrap();
+    let other = KeyEpoch::create(&owner, "nota-a", &v1, &v2, &[mallory.public().into()]).unwrap();
     let mut spliced = epoch.clone();
     spliced.envelopes.push(other.envelopes[0].clone());
     assert!(spliced.verify(&owner.public()).is_err());
 
     // A plain share envelope (no epoch context) cannot pose as an epoch one.
-    let plain = seal_share(&owner, &mallory.public(), "nota-a", &v2, b"").unwrap();
+    let plain = seal_share(&owner, &mallory.public().into(), "nota-a", &v2, b"").unwrap();
     let mut posing = epoch.clone();
     posing.envelopes = vec![plain];
     assert!(posing.verify(&owner.public()).is_err());
@@ -522,8 +529,8 @@ fn a_replayed_old_epoch_is_authentic_but_carries_its_old_version() {
     let v1 = NoteKey::generate().unwrap();
     let v2 = v1.rotate().unwrap();
     let v3 = v2.rotate().unwrap();
-    let e2 = KeyEpoch::create(&owner, "nota-a", &v1, &v2, &[bob.public()]).unwrap();
-    let e3 = KeyEpoch::create(&owner, "nota-a", &v2, &v3, &[bob.public()]).unwrap();
+    let e2 = KeyEpoch::create(&owner, "nota-a", &v1, &v2, &[bob.public().into()]).unwrap();
+    let e3 = KeyEpoch::create(&owner, "nota-a", &v2, &v3, &[bob.public().into()]).unwrap();
     assert!(e2.verify(&owner.public()).is_ok());
     assert!(e2.version < e3.version);
     assert_eq!(e2.key_for(&bob).unwrap().unwrap().version, 2);
@@ -684,7 +691,11 @@ fn a_reader_holding_the_note_key_cannot_write_as_an_editor() {
         "n1",
         &old,
         &key,
-        &[owner.public(), editor.public(), reader.public()],
+        &[
+            owner.public().into(),
+            editor.public().into(),
+            reader.public().into(),
+        ],
         &[editor.public()],
     )
     .unwrap();
@@ -729,7 +740,7 @@ fn a_reader_holding_the_note_key_cannot_write_as_an_editor() {
         "n1",
         &old,
         &key,
-        &[owner.public(), reader.public()],
+        &[owner.public().into(), reader.public().into()],
         &[reader.public()],
     )
     .unwrap();

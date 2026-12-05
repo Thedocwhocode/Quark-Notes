@@ -15,8 +15,8 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use qn_crypto::{
     ContentKind, DeviceKey, EditorPass, IdentityHandover, KeyEpoch, NoteKey, PublicIdentity,
-    RecoveryPhrase, ShareEnvelope, Vault, VaultHeader, WrappedNoteKey, open_share, piece_blob,
-    seal_share, split_piece, split_update,
+    Recipient, RecoveryPhrase, ShareEnvelope, Vault, VaultHeader, WrappedNoteKey, open_share,
+    piece_blob, seal_share, split_piece, split_update,
 };
 use qn_sync_proto::{
     AccountId, Auth, ClientMsg, DOC_DELETED, DeviceInfo, DocId, ErrorCode, Fixed, HEADER_OLDER,
@@ -1109,10 +1109,10 @@ impl Workspace {
             ) else {
                 continue;
             };
-            let mut recipients = vec![self.identity.public()];
+            let mut recipients = vec![Recipient::classic(self.identity.public())];
             for (_, code) in self.store.members(&note_id)? {
                 if let Ok(p) = parse_share_code(&code) {
-                    recipients.push(p);
+                    recipients.push(Recipient::classic(p));
                 }
             }
             let editors = self.note_editors(&note_id)?;
@@ -3125,7 +3125,15 @@ impl Workspace {
             pass,
             handover: self.own_handover()?,
         })?;
-        let envelope = seal_share(&self.identity, recipient, note_id, key, &context)?;
+        // Classic (X25519) until the server carries ML-KEM cards (entrega
+        // 8b); the envelope format already takes the hybrid suite.
+        let envelope = seal_share(
+            &self.identity,
+            &Recipient::classic(*recipient),
+            note_id,
+            key,
+            &context,
+        )?;
         let meta = serde_json::to_vec(&ShareMeta {
             kind: row.kind.as_str().into(),
             title: row.title,
@@ -3664,7 +3672,7 @@ impl Workspace {
         }
         let old = self.note_key(note_id)?;
         let new = old.rotate()?;
-        let mut recipients = vec![self.identity.public()];
+        let mut recipients = vec![Recipient::classic(self.identity.public())];
         let mut listed = HashSet::new();
         for (account, code) in self.store.members(note_id)? {
             if Some(&account) == removed {
@@ -3672,7 +3680,7 @@ impl Workspace {
             }
             listed.insert(account);
             if let Ok(p) = parse_share_code(&code) {
-                recipients.push(p);
+                recipients.push(Recipient::classic(p));
             }
         }
         // Removals whose earlier epoch lost wait on this one. Someone
@@ -5635,7 +5643,7 @@ mod stale_tests {
             &note_id,
             &old,
             &won,
-            &[w.identity.public(), bia_id],
+            &[w.identity.public().into(), bia_id.into()],
             &[bia_id],
         )
         .unwrap();
@@ -5795,7 +5803,14 @@ mod stale_tests {
             })
             .unwrap();
             serde_json::to_vec(&SharePayload {
-                envelope: seal_share(&mallory.identity, to, &note.id, &forged, &ctx).unwrap(),
+                envelope: seal_share(
+                    &mallory.identity,
+                    &qn_crypto::Recipient::classic(*to),
+                    &note.id,
+                    &forged,
+                    &ctx,
+                )
+                .unwrap(),
                 meta: forged.encrypt(&note.id, ContentKind::Meta, &meta).unwrap(),
                 older: Vec::new(),
             })
@@ -5872,7 +5887,7 @@ mod stale_tests {
             &note.id,
             &old,
             &new,
-            &[ana.identity.public(), carla.identity.public()],
+            &[ana.identity.public().into(), carla.identity.public().into()],
             &[],
         )
         .unwrap();
@@ -6236,7 +6251,17 @@ mod stale_tests {
     fn rival_epoch(w: &Workspace, note_id: &str, to: &[PublicIdentity]) -> (KeyEpoch, NoteKey) {
         let old = w.note_key(note_id).unwrap();
         let new = old.rotate().unwrap();
-        let epoch = KeyEpoch::create(&w.identity, note_id, &old, &new, to).unwrap();
+        let epoch = KeyEpoch::create(
+            &w.identity,
+            note_id,
+            &old,
+            &new,
+            &to.iter()
+                .copied()
+                .map(qn_crypto::Recipient::from)
+                .collect::<Vec<_>>(),
+        )
+        .unwrap();
         (epoch, new)
     }
 
@@ -8127,7 +8152,7 @@ mod stale_tests {
             &note_id,
             &winner_key,
             &third,
-            &[w.identity.public(), bia_id],
+            &[w.identity.public().into(), bia_id.into()],
         )
         .unwrap();
         let out = w.sync_handle(&mut s, epoch_item(doc, 3, &next)).unwrap();
@@ -8828,7 +8853,7 @@ mod stale_tests {
             &note.id,
             &old,
             &new,
-            &[owner.identity.public(), bia.identity.public()],
+            &[owner.identity.public().into(), bia.identity.public().into()],
             &[bia.identity.public()],
         )
         .unwrap();

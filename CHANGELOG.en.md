@@ -11,6 +11,13 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.9.48: a second, future-proof lock for invitations
+
+- **Your vault gained a second lock for invitations, built for the future.** When you share a note, its key travels in an envelope closed with your identity (X25519). Someone who copies those envelopes from the server today could try to open them many years from now with a large quantum computer. Each identity now also has an ML-KEM-1024 key, NIST's post-quantum standard, taken from the same master key (so your recovery phrase is still all you need). The new envelope is closed by both locks at once: opening it means breaking both, and they rest on different kinds of math. If one ever fails, the other still holds.
+- **Your share code and safety number stay the same.** The new key is 1568 bytes, too long to paste in a message, so it travels on a card signed with your identity. The server only carries the card and cannot swap in one of its own without the signature failing.
+- **For now, invitations still use a single lock.** This version prepares the identity and the envelope format. Invitations switch to both locks once the Sync server keeps the cards (the next part, which needs the server and every device updated together). Nothing changes in how you use the app, and the invitations you already have keep opening.
+- **The plan gained deliverable 9 of phase 10:** also cleaning the edit history of notes and conversations, so deleted text does not linger even in old versions.
+
 ### v0.9.47: conversations with your notes forget what you deleted
 
 - **Conversations with your notes forget what you deleted.** When you ask your notes, the conversation keeps each answer along with the titles of the notes it came from. Before, deleting a note for good left that title and that answer in the conversations, like a book's index that keeps citing a chapter already torn out. Now every answer drawn from that note loses its text and the note's title, and a notice says it cited a deleted note. Your questions stay as you wrote them, and the other notes the answer used are still there to open. This also holds for a note deleted on another of your devices, and the model no longer sees those answers when you carry on the conversation.

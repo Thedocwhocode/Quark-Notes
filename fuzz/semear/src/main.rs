@@ -113,14 +113,20 @@ fn main() {
         ],
     );
 
-    let envelope = seal_share(&owner, &member.public(), "nota", &note, b"ctx").expect("share");
+    let envelope =
+        seal_share(&owner, &member.public().into(), "nota", &note, b"ctx").expect("share");
+    // The hybrid envelope (X25519 + ML-KEM-1024) and the signed card it is
+    // sealed from.
+    let card = member.kem_card();
+    let to = card.verify(&member.public()).expect("card");
+    let hybrid = seal_share(&owner, &to, "nota", &note, b"ctx").expect("share");
     let newer = note.rotate().expect("rotate");
     let epoch = KeyEpoch::create(
         &owner,
         "n1",
         &note,
         &newer,
-        &[owner.public(), member.public()],
+        &[owner.public().into(), to.clone()],
     )
     .expect("epoch");
     write(
@@ -128,6 +134,8 @@ fn main() {
         &[
             serde_json::to_vec(&header).expect("json"),
             serde_json::to_vec(&envelope).expect("json"),
+            serde_json::to_vec(&hybrid).expect("json"),
+            serde_json::to_vec(&card).expect("json"),
             serde_json::to_vec(&epoch).expect("json"),
             phrase.words().join(" ").into_bytes(),
         ],
