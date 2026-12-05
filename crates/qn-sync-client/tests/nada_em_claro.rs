@@ -424,10 +424,21 @@ fn assert_nothing_in_clear(loot: &Loot, server: &[Vec<u8>]) {
     let seen =
         |b: &[u8]| contains(&loot.sent, b).is_some() || contains(&loot.received, b).is_some();
     // An account's identity is stored as its two public keys joined; they
-    // travel as two separate 32-byte fields.
+    // travel as two separate 32-byte fields. An account's pinned ML-DSA-87
+    // public key (protocol 9) is read out of its key card, which travels as
+    // JSON with the key in base64.
+    let in_base64 = |b: &[u8]| {
+        use base64::Engine as _;
+        seen(
+            base64::engine::general_purpose::STANDARD
+                .encode(b)
+                .as_bytes(),
+        )
+    };
     let missing: Vec<String> = logs
         .iter()
         .filter(|b| !seen(b) && !(b.len() == 64 && seen(&b[..32]) && seen(&b[32..])))
+        .filter(|b| !(b.len() == qn_crypto::DSA_KEY_LEN && in_base64(b)))
         .map(|b| format!("{} bytes, starts {:02x?}", b.len(), &b[..16]))
         .collect();
     assert!(

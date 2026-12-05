@@ -66,6 +66,23 @@ impl Identity {
     pub fn sign_account_close(&self) -> [u8; 64] {
         self.sign(&account_close_bytes(&self.account_id()))
     }
+
+    /// The ML-DSA-87 twin of [`Identity::certify_device`], over the same
+    /// bytes: the second stamp on the visa, which the sync server requires
+    /// once it pinned this account's ML-DSA key (protocol 9).
+    pub fn certify_device_pq(&self, device: &[u8; 32]) -> Result<Vec<u8>, CryptoError> {
+        self.sign_pq(&device_cert_bytes(&self.account_id(), device))
+    }
+
+    /// The ML-DSA-87 twin of [`Identity::sign_device_revoke`].
+    pub fn sign_device_revoke_pq(&self, device: &[u8; 32]) -> Result<Vec<u8>, CryptoError> {
+        self.sign_pq(&device_revoke_bytes(&self.account_id(), device))
+    }
+
+    /// The ML-DSA-87 twin of [`Identity::sign_account_close`].
+    pub fn sign_account_close_pq(&self) -> Result<Vec<u8>, CryptoError> {
+        self.sign_pq(&account_close_bytes(&self.account_id()))
+    }
 }
 
 /// One device's login key. Random, kept inside the encrypted database.
@@ -242,6 +259,35 @@ mod tests {
     use super::*;
     use ed25519_dalek::{Signature, VerifyingKey};
     use qn_sync_proto::Fixed;
+
+    /// The ML-DSA-87 twins sign the very bytes their Ed25519 originals
+    /// sign, each under its own tag, so one never passes for another, and
+    /// only this identity's ML-DSA key checks them.
+    #[test]
+    fn the_ml_dsa_twins_sign_the_same_bytes() {
+        let id = Identity::from_master(&MasterKey::generate().unwrap());
+        let other = Identity::from_master(&MasterKey::generate().unwrap());
+        let (dsa, account, dev) = (id.dsa_key(), id.account_id(), [7u8; 32]);
+        let cert = id.certify_device_pq(&dev).unwrap();
+        let revoke = id.sign_device_revoke_pq(&dev).unwrap();
+        let close = id.sign_account_close_pq().unwrap();
+        let cert_bytes = device_cert_bytes(&account, &dev);
+        let revoke_bytes = device_revoke_bytes(&account, &dev);
+        let close_bytes = account_close_bytes(&account);
+        dsa.verify(&cert_bytes, &cert).unwrap();
+        dsa.verify(&revoke_bytes, &revoke).unwrap();
+        dsa.verify(&close_bytes, &close).unwrap();
+        // A certificate does not pass for a revocation, nor the other way.
+        assert!(dsa.verify(&revoke_bytes, &cert).is_err());
+        assert!(dsa.verify(&cert_bytes, &revoke).is_err());
+        assert!(dsa.verify(&close_bytes, &cert).is_err());
+        // Another device, or another identity's key, does not check.
+        assert!(
+            dsa.verify(&device_cert_bytes(&account, &[8; 32]), &cert)
+                .is_err()
+        );
+        assert!(other.dsa_key().verify(&cert_bytes, &cert).is_err());
+    }
 
     #[test]
     fn device_cert_and_auth_verify_with_public_keys_only() {

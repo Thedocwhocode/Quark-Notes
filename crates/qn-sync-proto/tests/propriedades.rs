@@ -97,8 +97,9 @@ fn client_msg() -> impl Strategy<Value = ClientMsg> {
                     nonce,
                 }
             ),
-        any::<[u8; 64]>().prop_map(|s| ClientMsg::CloseAccount {
-            signature: Fixed(s)
+        (any::<[u8; 64]>(), bytes(300)).prop_map(|(s, pq)| ClientMsg::CloseAccount {
+            signature: Fixed(s),
+            pq_signature: ByteBuf::from(pq),
         }),
         id16().prop_map(|doc| ClientMsg::DeleteDoc { doc }),
         Just(ClientMsg::Ping),

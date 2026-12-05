@@ -9,6 +9,27 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.9.54] - 2026-12-05
+
+### Em linguagem simples
+
+#### Mudado
+
+- **O servidor passou a exigir a segunda assinatura para entrar na conta, tirar um aparelho e fechar a conta.** Até aqui, a assinatura pós-quântica (ML-DSA-87) era conferida pelos apps, entre as pessoas. O servidor só olhava a clássica (Ed25519). Agora, assim que o servidor recebe o cartão da sua conta com a chave ML-DSA, ele guarda essa chave para sempre e passa a pedir as duas assinaturas em três momentos: no certificado de cada aparelho que entra, ao tirar um aparelho da conta e ao fechar a conta antiga depois de uma troca de chaves. Pense no porteiro de um prédio que, depois de cadastrar o seu segundo documento, não deixa mais entrar quem mostra só o primeiro, mesmo que seja uma cópia perfeita.
+- **A chave guardada não troca nem some.** Um cartão que chega depois sem a chave ML-DSA, ou com outra, é recusado. Assim, ninguém consegue "rebaixar" a sua conta para a assinatura antiga. Se a sua conta já tinha mandado o cartão antes desta versão, o servidor guarda a chave no próximo login.
+- **Servidor e apps precisam ser atualizados juntos.** O protocolo do Sync passa a ser o 9. Um app da v0.9.53 ou anterior não conecta num servidor da v0.9.54, e o contrário também não.
+- **Um cuidado para quem trocou as chaves do cofre na v0.9.53 ou antes e ainda não sincronizou depois disso.** O pedido de fechamento da conta antiga, guardado no aparelho, foi feito sem a assinatura nova, e a identidade antiga não existe mais para assiná-lo. Se o servidor já guarda a chave ML-DSA dessa conta antiga, ele recusa esse pedido. Para não ficar travado, o app desiste de fechar a conta antiga e passa a sincronizar pela nova. A conta antiga fica aberta no servidor com o que foi guardado nela antes da troca, sempre cifrado.
+- **Um limite que continua.** O servidor guarda a chave ML-DSA da primeira vez que a vê. Quem tivesse forjado a assinatura clássica antes disso poderia fazer o servidor guardar a chave dele. É a mesma confiança no primeiro uso que os apps já têm com o cartão de cada pessoa.
+
+### Mudado
+
+- `crates/qn-sync-proto`: `PROTOCOL_VERSION` passa a 9. `Auth` ganhou `cert_pq` (o certificado ML-DSA-87 do aparelho), e `RevokeDevice` e `CloseAccount` ganharam `pq_signature`, todos com `#[serde(default)]`, para uma mensagem sem eles ser lida com o campo vazio (e o servidor distinguir "não mandou" de "errado"). Novas mensagens de erro: `PQ_SIGNATURE_REQUIRED` e `DSA_KEY_PINNED`.
+- `crates/qn-crypto/src/sync.rs`: `certify_device_pq`, `sign_device_revoke_pq` e `sign_account_close_pq`, as gêmeas ML-DSA das assinaturas de aparelho, revogação e fechamento, sobre os mesmos bytes. `DsaKey::verify` passou a ser pública, para o servidor conferir.
+- `crates/qn-sync-server`: `PutKemCard` confere o cartão da própria conta (`checked_card`, com `qn-crypto`) e recusa um cartão de outra identidade, ilegível ou com meia chave ML-DSA. A primeira chave ML-DSA que chega fica fixada (`dsa_key`, `pin_dsa_key`, coluna `dsa_key` em `qn_accounts`); um cartão sem ela ou com outra recebe `Forbidden` `DSA_KEY_PINNED`. No Postgres, a troca do cartão e a fixação são um `UPDATE` só, com a condição no `WHERE`. Fechar a conta apaga a chave fixada junto com o cartão (uma conta fechada nunca mais entra, e um registro de fechamento antigo então ouve "conta fechada" em vez de uma recusa). No login, um cartão guardado antes do protocolo 9 tem a chave fixada (`pinned_dsa`). Com a chave fixada, `auth`, `RevokeDevice` e `CloseAccount` exigem a assinatura ML-DSA (`pq_signed`); sem ela ou errada, `AuthFailed` `PQ_SIGNATURE_REQUIRED`.
+- `crates/qn-core/src/sync.rs`: o login manda `cert_pq`, a revogação manda `pq_signature`, e o registro de fechamento (`AccountClose`) guarda as assinaturas ML-DSA da conta antiga. Um registro da v0.9.53, sem elas, recusado com `PQ_SIGNATURE_REQUIRED`, é apagado (`OLD_ACCOUNT_LEFT_OPEN`) e a próxima sessão entra pela conta nova; um registro com elas e recusado fica para a próxima tentativa.
+- Testes: `messages_without_the_ml_dsa_signatures_still_read`, `the_ml_dsa_twins_sign_the_same_bytes`, `a_close_record_from_before_ml_dsa_gives_way`, e no servidor `kem_cards` (refeito), `a_pinned_ml_dsa_key_is_required`, `a_card_from_before_is_pinned_at_login` e `the_ml_dsa_key_is_pinned_once`, em memória e no Postgres. Seis sabotagens (assinatura nunca exigida, assinatura vazia aceita, sem fixação no login, repositório em memória ignorando a fixação, cartão não conferido, condição do `UPDATE` removida) foram pegas pelos testes.
+- `docs/PLANO-DE-MATURIDADE.md` e `docs/MODELO-DE-AMEACAS.md` (achado 7): parte c2 feita, com os limites; falta a c3 (edições e passes de editor).
+
 ## [v0.9.53] - 2026-12-05
 
 ### Em linguagem simples

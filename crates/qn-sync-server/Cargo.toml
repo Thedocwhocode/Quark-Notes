@@ -8,6 +8,10 @@ publish.workspace = true
 
 [dependencies]
 qn-sync-proto = { path = "../qn-sync-proto" }
+# Checks the account's own key card and its ML-DSA-87 signatures (protocol 9),
+# with the same code the apps use, so the two never disagree.
+qn-crypto.workspace = true
+serde_json.workspace = true
 axum = { version = "0.8.9", features = ["ws"] }
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "sync", "time", "signal"] }
 futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }

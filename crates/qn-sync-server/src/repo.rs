@@ -10,7 +10,8 @@ use std::future::Future;
 use std::sync::{Arc, Mutex};
 
 use qn_sync_proto::{
-    AccountId, DeviceInfo, DocId, Fixed, ItemKind, Role, UpdateId, key_epoch_version,
+    AccountId, DSA_KEY_PINNED, DeviceInfo, DocId, Fixed, ItemKind, Role, UpdateId,
+    key_epoch_version,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -163,13 +164,33 @@ pub trait Repo: Send + Sync + 'static {
     ) -> impl Future<Output = RepoResult<bool>> + Send;
 
     /// Stores the account's ML-KEM card (protocol 7), replacing the one
-    /// stored before. The bytes stay opaque here: each app checks a card
-    /// against the identity it pinned, so a swapped card is refused there.
+    /// stored before. The connection checked the card against the
+    /// account's identity first (protocol 9) and passes its ML-DSA-87 key,
+    /// if it has one, as `dsa`: the first such key is pinned for good, and
+    /// a card that would drop or swap the pinned key is refused with
+    /// `Conflict(DSA_KEY_PINNED)`, the card stored before left in place.
     /// `Err(Closed)` once the account was closed.
     fn put_kem_card(
         &self,
         account: AccountId,
         card: Vec<u8>,
+        dsa: Option<Vec<u8>>,
+    ) -> impl Future<Output = RepoResult<()>> + Send;
+
+    /// The account's pinned ML-DSA-87 key (protocol 9), as its encoded
+    /// bytes; `None` until a card with one was stored.
+    fn dsa_key(
+        &self,
+        account: AccountId,
+    ) -> impl Future<Output = RepoResult<Option<Vec<u8>>>> + Send;
+
+    /// Pins `dsa` as the account's ML-DSA-87 key if none is pinned yet and
+    /// the account is open; otherwise changes nothing. For a card stored
+    /// before protocol 9, whose key the connection checked at login.
+    fn pin_dsa_key(
+        &self,
+        account: AccountId,
+        dsa: Vec<u8>,
     ) -> impl Future<Output = RepoResult<()>> + Send;
 
     /// The account's ML-KEM card; `None` when it published none or was closed.
@@ -341,6 +362,8 @@ struct Mem {
     accounts: HashMap<AccountId, [u8; 64]>,
     /// Each account's ML-KEM card (protocol 7).
     kem_cards: HashMap<AccountId, Vec<u8>>,
+    /// Each account's pinned ML-DSA-87 key (protocol 9).
+    dsa_keys: HashMap<AccountId, Vec<u8>>,
     closed: HashSet<AccountId>,
     devices: HashMap<DeviceId, Device>,
     headers: HashMap<Fixed<32>, (AccountId, Vec<u8>, u64)>,
@@ -378,7 +401,7 @@ impl MemRepo {
             out.push(id.0.to_vec());
             out.push(key.to_vec());
         }
-        for (id, card) in &m.kem_cards {
+        for (id, card) in m.kem_cards.iter().chain(&m.dsa_keys) {
             out.push(id.0.to_vec());
             out.push(card.clone());
         }
@@ -556,6 +579,7 @@ impl Repo for MemRepo {
             out.devices.sort_by_key(|d| d.0);
             m.headers.retain(|_, (owner, _, _)| owner != &account);
             m.kem_cards.remove(&account);
+            m.dsa_keys.remove(&account);
             let owned: Vec<DocId> = m
                 .docs
                 .iter()
@@ -630,12 +654,38 @@ impl Repo for MemRepo {
         })
     }
 
-    async fn put_kem_card(&self, account: AccountId, card: Vec<u8>) -> RepoResult<()> {
+    async fn put_kem_card(
+        &self,
+        account: AccountId,
+        card: Vec<u8>,
+        dsa: Option<Vec<u8>>,
+    ) -> RepoResult<()> {
         self.with(|m| {
             if m.closed.contains(&account) {
                 return Err(RepoError::Closed);
             }
+            if let Some(pinned) = m.dsa_keys.get(&account)
+                && dsa.as_ref() != Some(pinned)
+            {
+                return Err(RepoError::Conflict(DSA_KEY_PINNED));
+            }
+            if let Some(dsa) = dsa {
+                m.dsa_keys.entry(account).or_insert(dsa);
+            }
             m.kem_cards.insert(account, card);
+            Ok(())
+        })
+    }
+
+    async fn dsa_key(&self, account: AccountId) -> RepoResult<Option<Vec<u8>>> {
+        self.with(|m| Ok(m.dsa_keys.get(&account).cloned()))
+    }
+
+    async fn pin_dsa_key(&self, account: AccountId, dsa: Vec<u8>) -> RepoResult<()> {
+        self.with(|m| {
+            if !m.closed.contains(&account) {
+                m.dsa_keys.entry(account).or_insert(dsa);
+            }
             Ok(())
         })
     }
