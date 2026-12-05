@@ -47,6 +47,11 @@ pub(crate) const MANIFEST_SCRUB: &str = "manifest_scrub";
 /// copy is owed the same (see `Workspace::manifest_fold_owed`). Its value
 /// is a random token, so the answer to one fold does not clear a newer one.
 pub(crate) const MANIFEST_FOLD: &str = "manifest_fold";
+/// Meta key: a change of the manifest from another device was stored, and
+/// making this device match it (the notes it erased, who has our notes,
+/// the files) is still owed. Written with the change, so a projection that
+/// fails is tried again by the next poll, not only by the next change.
+pub(crate) const MANIFEST_PROJECT: &str = "manifest_project";
 /// Meta key: this vault's manifest history was owed its first scrub. A
 /// vault kept by a version before the scrub holds in its history every
 /// value its entries were ever removed with; without this it would keep
@@ -1516,11 +1521,7 @@ impl Workspace {
             if self.store.note(id)?.kind != NoteKind::Memory {
                 continue;
             }
-            #[cfg(test)]
-            if std::mem::take(&mut self.fail_fact_read) {
-                return Err(CoreError::Invalid("test: fact read".into()));
-            }
-            let text = self.doc(id)?.text();
+            let text = self.memory_text(id)?;
             fact_texts.insert(id.clone(), text);
         }
         self.store.transaction(|st| {
@@ -1711,17 +1712,46 @@ impl Workspace {
     /// reaches it only once its first messages are kept), so a row of
     /// theirs it does not list was left by a wipe that failed, kept on this
     /// device only. It is wiped here, best effort.
+    /// A memory it does not list may also be one forgotten on another
+    /// device whose projection failed before the vault was closed: its text
+    /// goes to the conversations' debt in the transaction that erases it
+    /// (it finds the "remember" exchanges saved before they named their
+    /// memory), and one that cannot be read is kept until it can.
     pub(crate) fn drop_unlisted_memories(&mut self) {
         for kind in [NoteKind::Memory, NoteKind::Chat] {
-            let Ok(rows) = self.store.notes_of_kind(kind) else {
+            let Ok(mut rows) = self.store.notes_of_kind(kind) else {
                 continue;
             };
+            rows.retain(|r| !self.manifest.has_note(&r.id));
             for row in rows {
-                if !self.manifest.has_note(&row.id) {
+                if kind == NoteKind::Chat {
                     self.drop_unlisted(&row.id);
+                    continue;
+                }
+                let Ok(text) = self.memory_text(&row.id) else {
+                    continue;
+                };
+                let owed = self.store.transaction(|st| {
+                    crate::memory::owe_chat_forgets(st, [(row.id.as_str(), Some(text))])?;
+                    st.purge_note(&row.id)
+                });
+                if owed.is_ok() {
+                    self.docs.remove(&row.id);
+                    self.forget_vectors(&row.id);
                 }
             }
         }
+    }
+
+    /// The text of a memory, read before it is erased (see
+    /// [`Workspace::project_manifest`] and
+    /// [`Workspace::drop_unlisted_memories`]).
+    fn memory_text(&mut self, id: &str) -> Result<String> {
+        #[cfg(test)]
+        if std::mem::take(&mut self.fail_fact_read) {
+            return Err(CoreError::Invalid("test: fact read".into()));
+        }
+        Ok(self.doc(id)?.text())
     }
 
     /// Applies the chat and memory kinds the manifest gives to notes kept

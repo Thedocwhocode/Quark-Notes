@@ -696,7 +696,7 @@ impl Workspace {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::{KdfParams, NoteKind as Kind};
 
@@ -1388,7 +1388,7 @@ mod tests {
     /// A conversation where `fact` was saved, between two other exchanges.
     /// `named` says whether the saving answer names its memory (exchanges
     /// saved before v0.9.47 do not).
-    fn chat_saving(ws: &mut Workspace, fact: &Fact, named: bool) -> String {
+    pub(crate) fn chat_saving(ws: &mut Workspace, fact: &Fact, named: bool) -> String {
         let mut saved = ChatMessage::assistant(&fact.text);
         saved.remembered = Some(fact.text.clone());
         saved.fact = named.then(|| fact.id.clone());
@@ -1412,7 +1412,7 @@ mod tests {
 
     /// Checks that the conversation lost the exchange that saved a memory,
     /// and only it.
-    fn lost_the_exchange(ws: &mut Workspace, chat: &str) {
+    pub(crate) fn lost_the_exchange(ws: &mut Workspace, chat: &str) {
         let msgs = ws.chat(chat).unwrap();
         let texts: Vec<_> = msgs.iter().map(|m| m.text.as_str()).collect();
         assert_eq!(texts, ["Oi", "Olá", "E agora?", "Pronto"]);
