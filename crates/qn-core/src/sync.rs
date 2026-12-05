@@ -230,9 +230,13 @@ const CLOSE_RECORD_ROOM: usize = 4096;
 /// In the code: an epoch at version `pq_seen` or above must carry the
 /// owner's ML-DSA signature, once one was taken (`pq_seen > 0`); an older
 /// one is checked with Ed25519 alone unless it carries an ML-DSA signature,
-/// which must then hold. Protection starts with the owner's first key
-/// change after they update: until then, no epoch of the note has ever
-/// carried the second seal, so none can be told apart by it.
+/// which must then hold. `pq_seen` is the earliest version this device has
+/// seen double-sealed: the first epoch it checked with the owner's ML-DSA
+/// signature, or, on the owner's own devices, the first key change they
+/// made after updating, once the server stored it. A first post-update key
+/// change whose second seal was torn off before this device read it looks
+/// exactly like one from before the update, so it passes on Ed25519 alone;
+/// from the first double-sealed epoch this device sees, the rule holds.
 struct EpochRule {
     /// The note's owner, as the vault has it (we, for our own notes).
     owner: AccountId,
@@ -243,12 +247,16 @@ struct EpochRule {
 }
 
 /// A key epoch that passed [`Workspace::check_epoch`], and whether its
-/// ML-DSA signature was checked with it (it then raises the note's
-/// `epoch_pq` mark).
+/// ML-DSA signature was checked with it (it may then lower the note's
+/// `epoch_pq` mark to its version).
 struct CheckedEpoch {
     epoch: KeyEpoch,
     pq_checked: bool,
 }
+
+/// An opened share: the envelope (its `note_id` filled in from the sealed
+/// part), the note's key, its kind and title, and the signed context.
+type OpenedShare = (SharePayload, NoteKey, ShareMeta, ShareContext);
 
 /// People taken off our notes before a move, and the shares still on their
 /// way that are left (`None`: none).
@@ -1448,6 +1456,10 @@ impl Workspace {
                     // Stored: from now on we may seal under this key.
                     self.raise_epoch_seen(&note_id, v)?;
                     self.raise_epoch_read(&note_id, v)?;
+                    // Made here, so signed with our ML-DSA key too: from this
+                    // version on, an epoch of this note without it is refused
+                    // here at once, not only once the log is read back.
+                    self.lower_epoch_pq(&note_id, v)?;
                     // Someone this epoch left out without our deciding it
                     // (shared on another device, not read here yet) is owed
                     // this key once the share reaches us (finding 15).
@@ -2879,14 +2891,23 @@ impl Workspace {
         })
     }
 
-    /// The newest version of this note's key epochs taken with the owner's
-    /// ML-DSA signature checked (0 if none): from it on, every epoch must
-    /// carry one (see [`EpochRule`]).
+    /// The earliest version of this note's key epochs this device took
+    /// with the owner's ML-DSA signature checked, or made itself (0 if
+    /// none): from it on, every epoch must carry one (see [`EpochRule`]).
     fn epoch_pq_seen(&self, note_id: &str) -> Result<u32> {
         Ok(self
             .store
             .meta_u32(&format!("epoch_pq:{note_id}"))?
             .unwrap_or(0))
+    }
+
+    /// Marks `version` as double-sealed for this note: the boundary only
+    /// ever moves down, so an epoch once required to carry the ML-DSA
+    /// signature stays required (a later, newer one never frees it).
+    fn lower_epoch_pq(&self, note_id: &str, version: u32) -> Result<()> {
+        Ok(self
+            .store
+            .lower_meta_u32(&format!("epoch_pq:{note_id}"), version)?)
     }
 
     /// Takes in a checked key epoch. An error here is this device failing
@@ -2901,9 +2922,7 @@ impl Workspace {
         // Announced in the note's log, whether or not the key is for us.
         self.raise_epoch_seen(note_id, epoch.version)?;
         if checked.pq_checked {
-            // Only ever moves up, like `epoch_seen`.
-            self.store
-                .raise_meta_u32(&format!("epoch_pq:{note_id}"), epoch.version)?;
+            self.lower_epoch_pq(note_id, epoch.version)?;
         }
         if self.store.note_owner(note_id)?.is_none() {
             self.drop_members_left_out(s, note_id, epoch)?;
@@ -4604,12 +4623,38 @@ impl Workspace {
     /// returned envelope's `note_id` holds the note id the invite
     /// authenticated, hidden or (in an invite from before entrega 8b2) in
     /// clear, so every caller reads it from one place.
-    fn open_payload(
+    fn open_payload(&self, sender: &[u8; 16], payload: &[u8]) -> Result<OpenedShare> {
+        self.try_open_payload(sender, payload)?
+    }
+
+    /// [`Workspace::open_payload`] with its two kinds of failure kept apart:
+    /// the outer error is this device failing to read its own vault (the
+    /// sender's pinned card), which says nothing about the invite; the inner
+    /// one is the invite's own fault (malformed, or a signature that does
+    /// not check).
+    fn try_open_payload(&self, sender: &[u8; 16], payload: &[u8]) -> Result<Result<OpenedShare>> {
+        let p: SharePayload = match serde_json::from_slice(payload) {
+            Ok(p) => p,
+            Err(e) => return Ok(Err(e.into())),
+        };
+        // Once the sender's ML-DSA key is known (their card carries it), the
+        // invite must carry their ML-DSA signature too. One sealed before
+        // they updated is then refused like any invite that does not check:
+        // they send it again, from an updated device (see the threat model,
+        // finding 7).
+        let dsa = self.signer_dsa(&p.envelope.sender)?;
+        Ok(self.open_parsed(sender, p, dsa.as_ref()))
+    }
+
+    /// The checks of [`Workspace::open_payload`] once the sender's ML-DSA
+    /// key was looked up. It reads nothing from the vault, so an error here
+    /// is always the invite's own.
+    fn open_parsed(
         &self,
         sender: &[u8; 16],
-        payload: &[u8],
-    ) -> Result<(SharePayload, NoteKey, ShareMeta, ShareContext)> {
-        let mut p: SharePayload = serde_json::from_slice(payload)?;
+        mut p: SharePayload,
+        dsa: Option<&qn_crypto::DsaKey>,
+    ) -> Result<OpenedShare> {
         // The server says who sent it; the envelope must agree, and its
         // signature proves the sender holds that identity.
         if account_of(&p.envelope.sender).0 != *sender {
@@ -4617,14 +4662,9 @@ impl Workspace {
                 "the share's sender does not match".into(),
             ));
         }
-        // Once the sender's ML-DSA key is known (their card carries it), the
-        // invite must carry their ML-DSA signature too. One sealed before
-        // they updated is then refused like any invite that does not check:
-        // they send it again (see the threat model, finding 7).
-        let dsa = self.signer_dsa(&p.envelope.sender)?;
         let sender = Signatory {
             identity: &p.envelope.sender,
-            dsa: dsa.as_ref(),
+            dsa,
         };
         let opened = open_invite(&self.identity, &p.envelope, sender)?;
         let key = opened.key;
@@ -4658,7 +4698,10 @@ impl Workspace {
             if row.answer.is_some() || is_notice(&row.payload) {
                 continue;
             }
-            match self.open_payload(&row.sender, &row.payload) {
+            // A failed read of this vault stops the listing with an error
+            // and answers nothing: the invite waits for the next look. Only
+            // the invite's own fault (inner error) declines it.
+            match self.try_open_payload(&row.sender, &row.payload)? {
                 Ok((_, _, _, ctx))
                     if !ctx.envelope_id.is_empty()
                         && self.store.share_seen(ctx.envelope_id.as_bytes())? =>
@@ -9114,11 +9157,56 @@ mod stale_tests {
         assert!(take(&mut bia, &mut s, &serde_json::to_vec(&swapped).unwrap()).is_err());
         assert_eq!(bia.newest_key_version(&note.id).unwrap(), 4);
         take(&mut bia, &mut s, &chain[3].0).unwrap();
-        assert_eq!(bia.epoch_pq_seen(&note.id).unwrap(), 5);
+        // The mark keeps the earliest double-sealed version: a newer one
+        // taken later does not free version 4 from the rule.
+        assert_eq!(bia.epoch_pq_seen(&note.id).unwrap(), 4);
+        let refused = take(&mut bia, &mut s, &chain[2].1).unwrap_err().to_string();
+        assert!(refused.contains("signature"), "{refused}");
 
         // An older version without it is stale and still passes.
         take(&mut bia, &mut s, &chain[1].1).unwrap();
         assert_eq!(bia.newest_key_version(&note.id).unwrap(), 5);
+    }
+
+    /// A failed read of the vault while an invite is judged (here, the
+    /// sender's pinned card) is this device's failure: the listing fails and
+    /// the invite is left unanswered, to show again on the next look, never
+    /// declined as if it were forged.
+    #[test]
+    fn a_failed_read_of_the_vault_leaves_an_invite_unanswered() {
+        let (_d, owner, _other, bia, note) = owner_bia_and_note();
+        pin_card_of(&bia, &owner);
+        invite(&owner, &note.id, 1, &bia, Role::Editor);
+        bia.store
+            .run_sql_for_tests("ALTER TABLE contacts RENAME TO contacts_away;")
+            .unwrap();
+        assert!(bia.incoming_shares().is_err());
+        bia.store
+            .run_sql_for_tests("ALTER TABLE contacts_away RENAME TO contacts;")
+            .unwrap();
+        assert_eq!(bia.incoming_shares().unwrap().len(), 1, "still waiting");
+    }
+
+    /// ML-DSA part b, the owner's own device: the first key change it makes
+    /// sets the note's ML-DSA boundary as soon as the server stores it, so
+    /// the same epoch with its second seal torn off is refused here before
+    /// the log is ever read back.
+    #[test]
+    fn our_own_key_change_sets_the_ml_dsa_boundary_once_the_server_stores_it() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = workspace(&d);
+        let (mut s, note_id, doc) = one_edit_acked(&mut w);
+        w.remove_and_rotate(&note_id, &[9; 16]).unwrap();
+        let (ours_id, ours) = pushed_epoch(&w.sync_poll(&mut s).unwrap()).unwrap();
+        assert_eq!(w.epoch_pq_seen(&note_id).unwrap(), 0, "not stored yet");
+        w.sync_handle(&mut s, ack(doc, ours_id, 2)).unwrap();
+        assert_eq!(w.epoch_pq_seen(&note_id).unwrap(), 2);
+        let mut stripped = ours.clone();
+        stripped.pq_signature.clear();
+        let stripped = serde_json::to_vec(&stripped).unwrap();
+        assert!(w.accept_epoch(&mut s, &note_id, &stripped).is_err());
+        w.accept_epoch(&mut s, &note_id, &serde_json::to_vec(&ours).unwrap())
+            .unwrap();
     }
 
     /// ML-DSA part b, invites: once the sender's card carries their ML-DSA

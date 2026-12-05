@@ -2091,8 +2091,9 @@ impl Store {
         Ok(())
     }
 
-    /// A setting written by [`Store::raise_meta_u32`], as a number (`None`
-    /// when unset or not four bytes long, which `raise_meta_u32` overwrites).
+    /// A setting written by [`Store::raise_meta_u32`] or
+    /// [`Store::lower_meta_u32`], as a number (`None` when unset or not four
+    /// bytes long, which both overwrite).
     pub fn meta_u32(&self, key: &str) -> Result<Option<u32>> {
         Ok(self
             .meta(key)?
@@ -2110,6 +2111,25 @@ impl Store {
             "INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE \
              SET value = excluded.value \
              WHERE length(meta.value) <> 4 OR meta.value < excluded.value",
+            params![key, value.to_be_bytes().as_slice()],
+        )?;
+        Ok(())
+    }
+
+    /// Lowers a mark kept as four big-endian bytes, never raising it: the
+    /// opposite of [`Store::raise_meta_u32`], for a boundary that must keep
+    /// the earliest version it was set to. Zero means unset and is never
+    /// written (a no-op); an unset mark, a zero one or a value of another
+    /// length takes `value`. One statement, like `raise_meta_u32`.
+    pub fn lower_meta_u32(&self, key: &str, value: u32) -> Result<()> {
+        if value == 0 {
+            return Ok(());
+        }
+        self.conn.execute(
+            "INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE \
+             SET value = excluded.value \
+             WHERE length(meta.value) <> 4 OR meta.value = x'00000000' \
+             OR meta.value > excluded.value",
             params![key, value.to_be_bytes().as_slice()],
         )?;
         Ok(())

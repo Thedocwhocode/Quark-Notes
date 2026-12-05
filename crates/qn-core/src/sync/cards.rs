@@ -54,6 +54,59 @@ thread_local! {
     pub(crate) static CARD_GATE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+/// Where [`Workspace::cards_owed`] keeps how many logins have asked for
+/// cards, to rotate through a list longer than [`MAX_CARD_FETCHES`].
+const CARD_FETCH_TURN: &str = "card_fetch_turn";
+
+/// Why a person's card is asked for (see [`Workspace::card_need`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CardNeed {
+    /// No card pinned: invites to them wait, and keys go to them in the
+    /// classic suite.
+    Missing,
+    /// A card from before ML-DSA: keys already go to them hybrid; only the
+    /// check of their second signature waits for the upgrade.
+    Legacy,
+}
+
+/// Which cards one login asks for, at most `budget`. Analogy: a clerk with
+/// a fixed number of calls a day rings first the people a letter is waiting
+/// on, then those with no number on file, and keeps a few calls for those
+/// whose number is merely old; each day starts where the last one stopped,
+/// so nobody at the bottom of a long list is never rung.
+///
+/// In the code: `waiting` (people an invite waits on) go first, in order
+/// (they are also asked again on a timer); then `missing` (no card) and
+/// `legacy` (a card without ML-DSA) share what is left, with about a
+/// quarter kept for `legacy` while there are any, and either tier taking
+/// what the other leaves unused. Each tier is read as a ring, starting
+/// `turn` windows further on each login.
+fn pick_card_fetches<T: Copy>(
+    waiting: &[T],
+    missing: &[T],
+    legacy: &[T],
+    turn: usize,
+    budget: usize,
+) -> Vec<T> {
+    // The window of `n` items of a ring, `turn` windows on.
+    fn window<T: Copy>(ring: &[T], turn: usize, n: usize) -> impl Iterator<Item = T> + '_ {
+        let start = if ring.is_empty() {
+            0
+        } else {
+            turn.wrapping_mul(n) % ring.len()
+        };
+        ring.iter().copied().cycle().skip(start).take(n)
+    }
+    let mut out: Vec<T> = waiting.iter().copied().take(budget).collect();
+    let left = budget - out.len();
+    let kept = legacy.len().min(left.div_ceil(4));
+    let n_missing = missing.len().min(left - kept);
+    let n_legacy = legacy.len().min(left - n_missing);
+    out.extend(window(missing, turn, n_missing));
+    out.extend(window(legacy, turn, n_legacy));
+    out
+}
+
 /// An invite asked for while its person had no pinned card.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct AwaitingShare {
@@ -130,35 +183,41 @@ impl Workspace {
             || self.store.contact_card(&account_of(identity).0)?.is_some())
     }
 
-    /// Whether to ask the server for the card of `identity`: none pinned
-    /// yet, or one from before ML-DSA, which the same card with their
+    /// Why to ask the server for the card of `identity`, if at all: none
+    /// pinned yet, or one from before ML-DSA, which the same card with their
     /// ML-DSA key may now replace (see [`Workspace::card_received`]).
-    fn card_wanted(&self, identity: &PublicIdentity) -> Result<bool> {
+    fn card_need(&self, identity: &PublicIdentity) -> Result<Option<CardNeed>> {
         if !self.has_card(identity)? {
-            return Ok(true);
+            return Ok(Some(CardNeed::Missing));
         }
         #[cfg(test)]
         if !CARD_GATE.get() {
-            return Ok(false);
+            return Ok(None);
         }
-        Ok(*identity != self.identity.public()
+        let legacy = *identity != self.identity.public()
             && self
                 .pinned_card(identity)?
-                .is_none_or(|(c, _)| c.dsa.is_none()))
+                .is_none_or(|(c, _)| c.dsa.is_none());
+        Ok(legacy.then_some(CardNeed::Legacy))
     }
 
     /// What each connection sends once logged in: this account's own card,
     /// then a request for the card of each person on our notes, among the
     /// contacts or waiting for an invite, that has none pinned yet or one
-    /// from before ML-DSA.
+    /// from before ML-DSA, at most [`MAX_CARD_FETCHES`] of them (see
+    /// [`pick_card_fetches`] for which).
     pub(super) fn cards_owed(&self, s: &mut SyncSession) -> Result<Vec<ClientMsg>> {
         let own = serde_json::to_vec(&self.identity.kem_card()?)?;
         let mut out = vec![ClientMsg::PutKemCard {
             card: ByteBuf::from(own),
         }];
         let mut asked = std::collections::HashSet::new();
-        // The invites waiting first: they are what the user is waiting on.
-        let waiting = self.awaiting_shares()?.into_iter().map(|a| a.code);
+        let (mut waiting, mut missing, mut legacy) = (Vec::new(), Vec::new(), Vec::new());
+        let awaited: Vec<String> = self
+            .awaiting_shares()?
+            .into_iter()
+            .map(|a| a.code)
+            .collect();
         let contacts = self.store.contacts()?.into_iter().map(|c| c.code);
         let mut members = Vec::new();
         for note_id in self.store.all_note_ids()? {
@@ -166,17 +225,39 @@ impl Workspace {
                 members.extend(self.store.members(&note_id)?.into_iter().map(|(_, c)| c));
             }
         }
-        for code in waiting.chain(contacts).chain(members) {
-            if out.len() > MAX_CARD_FETCHES {
-                break;
-            }
+        let n_awaited = awaited.len();
+        for (i, code) in awaited
+            .into_iter()
+            .chain(contacts)
+            .chain(members)
+            .enumerate()
+        {
             let Ok(p) = parse_share_code(&code) else {
                 continue;
             };
             let account = account_of(&p);
-            if !self.card_wanted(&p)? || !asked.insert(account.0) {
+            if asked.contains(&account.0) {
                 continue;
             }
+            let Some(need) = self.card_need(&p)? else {
+                continue;
+            };
+            asked.insert(account.0);
+            match need {
+                CardNeed::Missing if i < n_awaited => waiting.push(account),
+                CardNeed::Missing => missing.push(account),
+                CardNeed::Legacy => legacy.push(account),
+            }
+        }
+        // Each login takes the next window of a long list, so no fixed
+        // prefix of it keeps the budget (the turn is only a rotation, kept
+        // as a plain counter).
+        let turn = self.store.meta_u32(CARD_FETCH_TURN)?.unwrap_or(0);
+        self.store
+            .set_meta(CARD_FETCH_TURN, &turn.wrapping_add(1).to_be_bytes())?;
+        let picked =
+            pick_card_fetches(&waiting, &missing, &legacy, turn as usize, MAX_CARD_FETCHES);
+        for account in picked {
             s.cards_asked.insert(account.0, now_ms());
             out.push(ClientMsg::FetchKemCard { account });
         }
@@ -716,6 +797,38 @@ mod tests {
         assert!(w.members(&note_id).unwrap().is_empty());
         assert_eq!(w.newest_key_version(&note_id).unwrap(), version);
         assert!(pushed_epoch(&w.sync_poll(&mut s).unwrap()).is_none());
+    }
+
+    /// A long list of people whose card is merely old never keeps someone
+    /// with no card at all from being asked, and over a few logins every
+    /// one of them is asked: no fixed prefix holds the budget.
+    #[test]
+    fn card_requests_never_leave_anyone_out_for_good() {
+        let legacy: Vec<u32> = (0..70).collect();
+        let missing: Vec<u32> = (100..103).collect();
+        let waiting = [200u32];
+        let first = pick_card_fetches(&waiting, &missing, &legacy, 0, 64);
+        assert_eq!(first.len(), 64);
+        assert_eq!(first[0], 200, "the waiting invite first");
+        assert!(missing.iter().all(|m| first.contains(m)), "{first:?}");
+        let mut asked = std::collections::HashSet::new();
+        for turn in 0..10 {
+            let picked = pick_card_fetches(&waiting, &missing, &legacy, turn, 64);
+            let unique: std::collections::HashSet<_> = picked.iter().collect();
+            assert_eq!(unique.len(), picked.len(), "no one twice in a login");
+            asked.extend(picked);
+        }
+        assert!(
+            legacy.iter().all(|l| asked.contains(l)),
+            "every old card asked"
+        );
+        // A long list with no card at all still leaves room for old cards,
+        // and old cards take the room no-card people leave unused.
+        let crowd: Vec<u32> = (1000..1100).collect();
+        let picked = pick_card_fetches(&[], &crowd, &legacy, 0, 64);
+        assert_eq!(picked.iter().filter(|x| **x < 100).count(), 16);
+        assert_eq!(pick_card_fetches(&[], &[], &legacy, 0, 64).len(), 64);
+        assert!(pick_card_fetches::<u32>(&[], &[], &[], 3, 64).is_empty());
     }
 
     /// Each connection publishes our card and asks for the missing ones

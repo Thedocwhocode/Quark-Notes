@@ -760,10 +760,17 @@ dá desempenho e segurança de memória sem coletor de lixo.
        precisam das duas assinaturas; um convite selado antes de essa pessoa atualizar é
        recusado como qualquer convite que não confere, e ela o manda de novo. Nas épocas,
        a regra é pela versão da chave da nota: a partir da primeira época tomada com a
-       assinatura ML-DSA do dono conferida (marca `epoch_pq` por nota, que só sobe), toda
-       época dessa versão em diante precisa dela; as anteriores, de antes de o dono
-       atualizar, continuam valendo só com a Ed25519. Limite: a proteção de uma nota começa
-       na primeira troca de chave que o dono faz depois de atualizar.
+       assinatura ML-DSA do dono conferida, ou feita no próprio aparelho do dono e guardada
+       pelo servidor (marca `epoch_pq` por nota, que guarda a versão mais antiga e só
+       desce), toda época dessa versão em diante precisa dela; as anteriores, de antes de o
+       dono atualizar, continuam valendo só com a Ed25519. Limite: em cada aparelho, a
+       proteção de uma nota começa na primeira época que ele confere com a assinatura
+       ML-DSA; uma primeira troca depois da atualização com a assinatura nova arrancada
+       antes disso é indistinguível de uma de antes, e passa só com a Ed25519. Um convite
+       reenviado de um aparelho ainda na v0.9.50 ou anterior continua sem a assinatura
+       nova: quem manda atualiza esse aparelho antes. Uma falha ao ler o cofre deixa o
+       convite sem resposta (nunca recusado por isso), e os pedidos de cartão giram entre
+       logins para nenhum começo fixo da lista segurar a cota de 64.
      - **c, a fazer:** a segunda assinatura nas edições, nos passes de editor, nas
        decisões de membros, na ponte de troca de identidade e nos certificados de
        aparelho. As edições ficam por último pelo tamanho (4627 bytes por assinatura).

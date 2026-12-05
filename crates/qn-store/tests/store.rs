@@ -887,6 +887,34 @@ fn a_raised_counter_never_goes_back() {
 }
 
 #[test]
+fn a_lowered_boundary_keeps_the_earliest_version() {
+    let s = mem();
+    let read = |s: &Store| s.meta_u32("b").unwrap();
+    // Zero means unset: never written.
+    s.lower_meta_u32("b", 0).unwrap();
+    assert_eq!(read(&s), None);
+    s.lower_meta_u32("b", 5).unwrap();
+    assert_eq!(read(&s), Some(5));
+    s.lower_meta_u32("b", 9).unwrap();
+    assert_eq!(read(&s), Some(5), "never raised");
+    s.lower_meta_u32("b", 4).unwrap();
+    assert_eq!(read(&s), Some(4));
+    s.lower_meta_u32("b", 0).unwrap();
+    assert_eq!(read(&s), Some(4), "zero is not a version");
+    // Byte order, not text order: 255 is below 256.
+    s.lower_meta_u32("c", 256).unwrap();
+    s.lower_meta_u32("c", 255).unwrap();
+    assert_eq!(s.meta_u32("c").unwrap(), Some(255));
+    // A stored zero, or something that is not four bytes, is replaced.
+    s.set_meta("b", &0u32.to_be_bytes()).unwrap();
+    s.lower_meta_u32("b", 7).unwrap();
+    assert_eq!(read(&s), Some(7));
+    s.set_meta("b", b"junk!").unwrap();
+    s.lower_meta_u32("b", 8).unwrap();
+    assert_eq!(read(&s), Some(8));
+}
+
+#[test]
 fn a_member_keeps_the_key_version_they_got_first() {
     let s = mem();
     s.put_note(&note("n", None, 1)).unwrap();
