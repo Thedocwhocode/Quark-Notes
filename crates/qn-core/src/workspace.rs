@@ -47,6 +47,11 @@ pub(crate) const MANIFEST_SCRUB: &str = "manifest_scrub";
 /// copy is owed the same (see `Workspace::manifest_fold_owed`). Its value
 /// is a random token, so the answer to one fold does not clear a newer one.
 pub(crate) const MANIFEST_FOLD: &str = "manifest_fold";
+/// Meta key: this vault's manifest history was owed its first scrub. A
+/// vault kept by a version before the scrub holds in its history every
+/// value its entries were ever removed with; without this it would keep
+/// them until the next removal. Set with the debt, on the first opening.
+pub(crate) const MANIFEST_SCRUBBED: &str = "manifest_scrubbed";
 const EXCERPT_CHARS: usize = 160;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -115,6 +120,9 @@ pub struct Workspace {
     /// Makes the next reading of the manifest from the store fail.
     #[cfg(test)]
     pub(crate) fail_manifest_reload: bool,
+    /// Makes storing the next manifest change from elsewhere fail.
+    #[cfg(test)]
+    pub(crate) fail_manifest_store: bool,
     /// Makes listing the conversations fail.
     #[cfg(test)]
     pub(crate) fail_chat_list: bool,
@@ -302,6 +310,8 @@ impl Workspace {
             #[cfg(test)]
             fail_manifest_reload: false,
             #[cfg(test)]
+            fail_manifest_store: false,
+            #[cfg(test)]
             fail_chat_list: false,
             vectors: None,
             unpark_wanted: false,
@@ -341,12 +351,17 @@ impl Workspace {
         ws.retype_from_manifest()?;
         ws.drop_unlisted_memories();
         // A scrub owed from last time (one that failed or was cut short),
-        // or one the stored history needs (it held a scrubbed and a whole
-        // copy of the same changes), is done now rather than at the next
-        // change. A failure stays owed and never keeps the vault shut.
-        let removed = ws.manifest.take_removed();
+        // one the stored history needs (it held a scrubbed and a whole copy
+        // of the same changes), or the first one a vault from an older
+        // version is owed, is done now rather than at the next change. A
+        // failure stays owed and never keeps the vault shut.
+        let first = matches!(ws.store.meta(MANIFEST_SCRUBBED), Ok(None));
+        let removed = ws.manifest.take_removed() || first;
         if removed {
-            let _ = ws.store.set_meta(MANIFEST_SCRUB, b"1");
+            let _ = ws.store.transaction(|st| {
+                st.set_meta(MANIFEST_SCRUB, b"1")?;
+                st.set_meta(MANIFEST_SCRUBBED, b"1")
+            });
         }
         let _ = ws.maybe_compact_manifest(removed);
         Ok(ws)
@@ -1244,13 +1259,14 @@ impl Workspace {
     /// nowhere to go.
     fn maybe_compact(&mut self, id: &str, last_seq: i64) -> Result<()> {
         let updates = self.store.updates(id)?;
-        if updates.len() < COMPACT_AFTER {
+        let set_up = self.sync_set_up()?;
+        if foldable(&updates, set_up) < COMPACT_AFTER {
             return Ok(());
         }
         // With sync never set up, local updates have nowhere to go: fold
         // them all. (Turning sync on later uploads the whole note in one
         // update.) Paused, they still go to the server once it is back on.
-        if !self.sync_set_up()? {
+        if !set_up {
             let seqs: Vec<i64> = updates.iter().map(|u| u.seq).collect();
             self.store.mark_synced(&seqs)?;
         }
@@ -1352,7 +1368,7 @@ impl Workspace {
         let owed = self.store.meta(MANIFEST_SCRUB)?.is_some();
         let updates = self.store.manifest_updates()?;
         let sync = self.sync_set_up()?;
-        if !removed && !owed && updates.len() < COMPACT_AFTER {
+        if !removed && !owed && foldable(&updates, sync) < COMPACT_AFTER {
             return Ok(());
         }
         if !sync {
@@ -1698,6 +1714,7 @@ impl Workspace {
         self.store.mark_all_synced()?;
         // Where the old server put our changes means nothing on the new one.
         self.store.delete_meta(crate::sync::MANIFEST_PUSHED)?;
+        self.store.delete_meta(crate::sync::MANIFEST_OWN)?;
         let all = self.manifest.export_all()?;
         let id: [u8; 16] = qn_crypto::random_bytes()?;
         self.store.append_manifest_update(&all, false, &id)?;
@@ -1706,6 +1723,18 @@ impl Workspace {
             self.store.append_update(&note, &update, false, None)?;
         }
         Ok(())
+    }
+}
+
+/// How many of `updates` a fold would take in: all of them with sync never
+/// set up (`set_up` false), else only those the server has. Those not sent
+/// yet stay apart, so counting them would fold again on every write while
+/// sync is paused, and never bring the count down.
+fn foldable(updates: &[qn_store::UpdateRow], set_up: bool) -> usize {
+    if set_up {
+        updates.iter().filter(|u| u.synced).count()
+    } else {
+        updates.len()
     }
 }
 
