@@ -269,15 +269,23 @@ fn forget_change(doc: &NoteDoc, gone: &Gone) -> Result<ChatChange> {
     Ok((puts, removes))
 }
 
-/// Keys for messages added together to a conversation. They sort by how
-/// many messages came before, then by the batch, then by place in the
-/// batch. Two devices that add an exchange at the same point before they
-/// sync both keep theirs, and each question stays next to its answer.
-pub(crate) fn message_keys(count: usize, n: usize) -> Vec<String> {
+/// Keys for messages added together to a conversation. They sort by
+/// position (see [`next_position`]), then by the batch, then by place in
+/// the batch. Two devices that add an exchange at the same point before
+/// they sync both keep theirs, and each question stays next to its answer.
+pub(crate) fn message_keys(at: usize, n: usize) -> Vec<String> {
     let batch = new_id();
-    (0..n)
-        .map(|i| format!("{count:06}-{batch}-{i:04}"))
-        .collect()
+    (0..n).map(|i| format!("{at:06}-{batch}-{i:04}")).collect()
+}
+
+/// The position for messages added after `msgs`: past the highest one
+/// there, so a new exchange sorts after every older one even when
+/// forgetting took messages out (counting them would reuse a position).
+pub(crate) fn next_position(msgs: &[ChatMessage]) -> usize {
+    msgs.iter()
+        .filter_map(|m| m.id.split('-').next()?.parse::<usize>().ok())
+        .max()
+        .map_or(0, |p| p + 1)
 }
 
 /// Trims a fact to remember, refusing it empty or over the length limit.
@@ -529,11 +537,12 @@ impl Workspace {
             )));
         }
         self.ensure_writable(chat_id)?;
-        let count = chat_messages_of(self.doc(chat_id)?).len();
-        let keys = message_keys(count, messages.len());
+        let mut messages = messages.to_vec();
+        self.forget_gone_sources(&mut messages);
+        let at = next_position(&chat_messages_of(self.doc(chat_id)?));
+        let keys = message_keys(at, messages.len());
         let mut staged = Vec::with_capacity(messages.len());
-        for (key, message) in keys.into_iter().zip(messages) {
-            let mut stored = message.clone();
+        for (key, mut stored) in keys.into_iter().zip(messages) {
             stored.id = String::new();
             staged.push((key, serde_json::to_string(&stored)?, stored));
         }
@@ -621,26 +630,67 @@ impl Workspace {
         // Every conversation is read; the ones not open stay out of memory.
         let cached = self.docs.contains_key(id);
         let (puts, removes) = forget_change(self.doc(id)?, gone)?;
-        if puts.is_empty() && removes.is_empty() {
-            if !cached {
-                self.docs.remove(id);
+        let changed = !puts.is_empty() || !removes.is_empty();
+        if changed {
+            let stored = self
+                .doc(id)
+                .and_then(|d| d.canvas_apply(&puts, &removes))
+                .and_then(|update| self.store_change(id, update));
+            match stored {
+                Err(e) => {
+                    self.docs.remove(id);
+                    return Err(e);
+                }
+                Ok(Some(seq)) => self.after_quiet_change(id, seq),
+                Ok(None) => {}
             }
-            return Ok(());
         }
-        let stored = self
-            .doc(id)
-            .and_then(|d| d.canvas_apply(&puts, &removes))
-            .and_then(|update| self.store_change(id, update));
-        match stored {
-            Err(e) => {
-                self.docs.remove(id);
-                Err(e)
-            }
-            Ok(Some(seq)) => {
-                self.after_quiet_change(id, seq);
-                Ok(())
-            }
-            Ok(None) => Ok(()),
+        // The list's title and excerpt, made again while they differ from
+        // the messages: also after an earlier rewrite that was kept but
+        // whose title could not be made, so the debt stays until it is.
+        let (title, excerpt) =
+            crate::workspace::chat_title_and_excerpt(&chat_messages_of(self.doc(id)?));
+        let row = self.store.note(id)?;
+        if row.title != title || row.excerpt != excerpt {
+            self.summarize(id, false)?;
+        }
+        if !cached && !changed {
+            self.docs.remove(id);
+        }
+        Ok(())
+    }
+
+    /// [`Workspace::settle_chat_forgets`] where a failure only waits for the
+    /// next try (the debt is kept): the deletion it follows is already
+    /// made, so the failure is said, not returned.
+    pub(crate) fn settle_chat_forgets_or_say(&mut self) {
+        if let Err(e) = self.settle_chat_forgets() {
+            eprintln!(
+                "could not have the conversations forget what was deleted, will try again: {e}"
+            );
+        }
+    }
+
+    /// Takes out of messages about to be kept the notes they drew on that
+    /// were deleted for good meanwhile (an answer is written without the
+    /// vault held, so a note can go before its answer is kept, after the
+    /// conversations were rewritten): the answer is kept already forgotten.
+    fn forget_gone_sources(&self, messages: &mut [ChatMessage]) {
+        let ids: BTreeSet<String> = messages
+            .iter()
+            .flat_map(|m| &m.sources)
+            .filter(|s| !self.manifest.has_note(&s.note_id))
+            .map(|s| s.note_id.clone())
+            .collect();
+        if ids.is_empty() {
+            return;
+        }
+        let gone = Gone {
+            ids,
+            facts: BTreeSet::new(),
+        };
+        for m in messages {
+            forget_in_message(m, &gone);
         }
     }
 }
@@ -728,7 +778,7 @@ mod tests {
         let other = NoteDoc::new(2).unwrap();
         other.import(&base.export_all().unwrap()).unwrap();
         let add = |doc: &NoteDoc, q: &str, a: &str| {
-            let puts: Vec<_> = message_keys(chat_messages_of(doc).len(), 2)
+            let puts: Vec<_> = message_keys(next_position(&chat_messages_of(doc)), 2)
                 .into_iter()
                 .zip([said(Role::User, q), said(Role::Assistant, a)])
                 .map(|(k, m)| (k, serde_json::to_string(&m).unwrap()))
@@ -997,13 +1047,7 @@ mod tests {
             .unwrap();
         drop(ws);
         let mut ws = Workspace::unlock(d.path(), "senha-de-teste-longa").unwrap();
-        let texts: Vec<_> = ws
-            .chat(&chat.id)
-            .unwrap()
-            .into_iter()
-            .map(|m| m.text)
-            .collect();
-        assert_eq!(texts, ["Pergunta", "Resposta"]);
+        assert_eq!(texts_in(&mut ws, &chat.id), ["Pergunta", "Resposta"]);
     }
 
     #[test]
@@ -1049,17 +1093,10 @@ mod tests {
             .unwrap();
         ws.add_chat_messages(&chat.id, &[ChatMessage::user("Outra pergunta")])
             .unwrap();
-        let texts = |ws: &mut Workspace| -> Vec<String> {
-            ws.chat(&chat.id)
-                .unwrap()
-                .into_iter()
-                .map(|m| m.text)
-                .collect()
-        };
-        assert_eq!(texts(&mut ws), ["Outra pergunta"]);
+        assert_eq!(texts_in(&mut ws, &chat.id), ["Outra pergunta"]);
         drop(ws);
         let mut ws = Workspace::unlock(d.path(), "senha-de-teste-longa").unwrap();
-        assert_eq!(texts(&mut ws), ["Outra pergunta"]);
+        assert_eq!(texts_in(&mut ws, &chat.id), ["Outra pergunta"]);
     }
 
     #[test]
@@ -1107,13 +1144,7 @@ mod tests {
             )
             .unwrap();
         assert_eq!(both.len(), 2);
-        let texts: Vec<_> = ws
-            .chat(&chat.id)
-            .unwrap()
-            .into_iter()
-            .map(|m| m.text)
-            .collect();
-        assert_eq!(texts, ["Pergunta", "Resposta"]);
+        assert_eq!(texts_in(&mut ws, &chat.id), ["Pergunta", "Resposta"]);
     }
 
     #[test]
@@ -1146,10 +1177,11 @@ mod tests {
     fn a_conversation_keeps_its_messages_in_order_and_names_itself() {
         let (_d, mut ws) = ws();
         let chat = ws.start_chat().unwrap();
+        let note = ws.create_note(None, Kind::Doc).unwrap().id;
         let mut answer = ChatMessage::assistant("Em março [1].");
         answer.sources = vec![ChatSource {
             n: 1,
-            note_id: "nota".into(),
+            note_id: note,
             title: "Consulta".into(),
             seq: 0,
         }];
@@ -1177,7 +1209,9 @@ mod tests {
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].title, "Quando volto ao cardiologista?");
         assert_eq!(list[0].excerpt, "E o exame?");
-        assert!(ws.notes(None).unwrap().is_empty());
+        // The notes list shows only the note it drew on, not the conversation.
+        let notes: Vec<_> = ws.notes(None).unwrap().into_iter().map(|n| n.id).collect();
+        assert_eq!(notes, [msgs[1].sources[0].note_id.clone()]);
     }
 
     #[test]
@@ -1371,6 +1405,11 @@ mod tests {
         chat.id
     }
 
+    /// The texts of a conversation's messages, in order.
+    fn texts_in(ws: &mut Workspace, chat: &str) -> Vec<String> {
+        ws.chat(chat).unwrap().into_iter().map(|m| m.text).collect()
+    }
+
     /// Checks that the conversation lost the exchange that saved a memory,
     /// and only it.
     fn lost_the_exchange(ws: &mut Workspace, chat: &str) {
@@ -1411,9 +1450,124 @@ mod tests {
         let (_d, mut ws) = ws();
         let fact = ws.remember("Tomo losartana às 8h").unwrap();
         let chat = chat_saving(&mut ws, &fact, true);
+        // Saved before exchanges named their memory: found by its text,
+        // read here before the memory is erased.
+        let older = chat_saving(&mut ws, &fact, false);
         ws.write_manifest(|_, m| m.remove_note(&fact.id)).unwrap();
         ws.project_manifest().unwrap();
         lost_the_exchange(&mut ws, &chat);
+        lost_the_exchange(&mut ws, &older);
+    }
+
+    #[test]
+    fn a_rewrite_that_fails_during_a_sync_is_tried_again_by_the_next_one() {
+        let (_d, mut ws) = ws();
+        let (a, b, chat) = chat_citing(&mut ws);
+        ws.write_manifest(|_, m| m.remove_note(&a)).unwrap();
+        ws.fail_chat_forget = true;
+        ws.project_manifest().unwrap();
+        assert!(ws.store().meta(CHAT_FORGETS).unwrap().is_some());
+        // The next sync erases nothing new and still pays the debt.
+        assert!(ws.project_manifest().unwrap().is_empty());
+        forgot(&mut ws, &chat, &b);
+    }
+
+    #[test]
+    fn a_title_that_could_not_be_remade_keeps_the_debt_until_it_is() {
+        let (_d, mut ws) = ws();
+        let fact = ws.remember("Tomo losartana às 8h").unwrap();
+        let mut saved = ChatMessage::assistant(&fact.text);
+        saved.remembered = Some(fact.text.clone());
+        saved.fact = Some(fact.id.clone());
+        let (chat, _) = ws
+            .start_chat_with(&[ChatMessage::user("lembre que Tomo losartana às 8h"), saved])
+            .unwrap();
+        ws.add_chat_messages(
+            &chat.id,
+            &[ChatMessage::user("Oi"), ChatMessage::assistant("Olá")],
+        )
+        .unwrap();
+        ws.fail_summarize = true;
+        ws.forget_fact(&fact.id).unwrap();
+        // The exchange is out, but the list still shows it: still owed.
+        assert_eq!(ws.chat(&chat.id).unwrap().len(), 2);
+        assert!(ws.chats().unwrap()[0].title.contains("losartana"));
+        assert!(ws.store().meta(CHAT_FORGETS).unwrap().is_some());
+        // The next try has nothing to rewrite and still remakes the title.
+        ws.settle_chat_forgets().unwrap();
+        assert_eq!(ws.chats().unwrap()[0].title, "Oi");
+        assert!(ws.store().meta(CHAT_FORGETS).unwrap().is_none());
+    }
+
+    #[test]
+    fn an_answer_kept_after_its_note_was_deleted_is_kept_forgotten() {
+        let (_d, mut ws) = ws();
+        let a = ws.create_note(None, Kind::Doc).unwrap().id;
+        let b = ws.create_note(None, Kind::Doc).unwrap().id;
+        // The answer was written while `a` was being deleted.
+        ws.trash_note(&a).unwrap();
+        ws.purge_note(&a).unwrap();
+        let source = |n, note_id: &str| ChatSource {
+            n,
+            note_id: note_id.into(),
+            title: "Título".into(),
+            seq: 0,
+        };
+        let mut answer = ChatMessage::assistant("Segundo a nota [1] e [2].");
+        answer.sources = vec![source(1, &a), source(2, &b)];
+        answer.cited = vec![1, 2];
+        let mut fine = ChatMessage::assistant("Só a outra [1].");
+        fine.sources = vec![source(1, &b)];
+        let (chat, _) = ws
+            .start_chat_with(&[
+                ChatMessage::user("Pergunta"),
+                answer,
+                ChatMessage::user("Outra"),
+                fine.clone(),
+            ])
+            .unwrap();
+        let msgs = ws.chat(&chat.id).unwrap();
+        assert!(msgs[1].forgotten && msgs[1].text.is_empty() && msgs[1].cited.is_empty());
+        assert_eq!(msgs[1].sources, vec![source(2, &b)]);
+        assert_eq!(msgs[3].text, fine.text);
+        assert!(!msgs[3].forgotten);
+    }
+
+    #[test]
+    fn a_new_exchange_sorts_after_the_older_ones_once_some_were_forgotten() {
+        let (_d, mut ws) = ws();
+        let x = ws.remember("Tomo losartana às 8h").unwrap();
+        let y = ws.remember("Moro em Campinas").unwrap();
+        let pair = |fact: &Fact| {
+            let mut saved = ChatMessage::assistant(&fact.text);
+            saved.remembered = Some(fact.text.clone());
+            saved.fact = Some(fact.id.clone());
+            [
+                ChatMessage::user(&format!("lembre que {}", fact.text)),
+                saved,
+            ]
+        };
+        let (chat, _) = ws.start_chat_with(&pair(&x)).unwrap();
+        ws.add_chat_messages(&chat.id, &pair(&y)).unwrap();
+        ws.add_chat_messages(
+            &chat.id,
+            &[ChatMessage::user("Oi"), ChatMessage::assistant("Olá")],
+        )
+        .unwrap();
+        ws.forget_fact(&x.id).unwrap();
+        ws.forget_fact(&y.id).unwrap();
+        ws.add_chat_messages(
+            &chat.id,
+            &[
+                ChatMessage::user("Nova"),
+                ChatMessage::assistant("Resposta"),
+            ],
+        )
+        .unwrap();
+        assert_eq!(
+            texts_in(&mut ws, &chat.id),
+            ["Oi", "Olá", "Nova", "Resposta"]
+        );
     }
 
     #[test]

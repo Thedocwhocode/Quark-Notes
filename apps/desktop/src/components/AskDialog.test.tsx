@@ -64,6 +64,36 @@ function show(status: AskStatus, extra: Partial<Api> = {}, onOpenNote = vi.fn())
   };
 }
 
+/** Asks when the follow-up is and waits for an answer the conversation
+ * could not keep. */
+async function askNotKept(emit: (e: AskEvent) => unknown) {
+  fireEvent.input(await screen.findByShadowLabelText("Sua pergunta"), { target: { value: "Quando é o retorno?" } });
+  fireEvent.click(screen.getByShadowRole("button", { name: "Perguntar" }));
+  emit({ tipo: "texto", texto: "Em março." });
+  expect(await screen.findByShadowText(t("ask:not_kept"))).toBeTruthy();
+}
+
+/** Shows the dialog on a kept conversation "c1", whose questions get `answer`. */
+function showOnConversation(answer: AskAnswer) {
+  const askConversation = vi.fn().mockResolvedValue([]);
+  const shown = show(ready, {
+    askConversations: vi.fn().mockResolvedValue([{ id: "c1", title: "", excerpt: "", created_at: 1, updated_at: 1 }]),
+    askConversation,
+    askQuestion: vi.fn().mockResolvedValue(answer),
+    memoryList: vi.fn().mockResolvedValue([]),
+  });
+  return { ...shown, askConversation };
+}
+
+/** Goes to the memories and back, and waits for the conversation to be read
+ * again. */
+async function throughTheMemories(askConversation: ReturnType<typeof vi.fn>) {
+  fireEvent.click(screen.getByShadowRole("button", { name: "Lembranças" }));
+  fireEvent.click(await screen.findByShadowRole("button", { name: "Voltar às perguntas" }));
+  await waitFor(() => expect(askConversation).toHaveBeenCalledTimes(2));
+  expect(askConversation).toHaveBeenLastCalledWith("c1");
+}
+
 describe("ask dialog", () => {
   it("first offers the models, marking the one this computer suits", async () => {
     const askDownload = vi.fn().mockResolvedValue(undefined);
@@ -518,10 +548,7 @@ describe("ask dialog", () => {
       .mockResolvedValueOnce({ cited: [], not_found: false, conversation: "", remembered: false })
       .mockResolvedValueOnce({ cited: [], not_found: false, conversation: "c1", remembered: false });
     const { emit } = show(ready, { askQuestion });
-    fireEvent.input(await screen.findByShadowLabelText("Sua pergunta"), { target: { value: "Quando é o retorno?" } });
-    fireEvent.click(screen.getByShadowRole("button", { name: "Perguntar" }));
-    emit({ tipo: "texto", texto: "Em março." });
-    expect(await screen.findByShadowText(t("ask:not_kept"))).toBeTruthy();
+    await askNotKept(emit);
     fireEvent.input(screen.getByShadowLabelText("Sua pergunta"), { target: { value: "E o exame?" } });
     fireEvent.click(screen.getByShadowRole("button", { name: "Perguntar" }));
     await waitFor(() => expect(askQuestion).toHaveBeenCalledTimes(2));
@@ -538,6 +565,31 @@ describe("ask dialog", () => {
     expect(within(list).getByShadowText("Me chame de Luiz")).toBeTruthy();
     fireEvent.click(screen.getByShadowRole("button", { name: "Voltar às perguntas" }));
     await screen.findByShadowLabelText("Sua pergunta");
+  });
+
+  // Back from the memories, a memory forgotten there must leave the
+  // conversation too: the thread is read again, and the live answer that
+  // showed the memory goes.
+  it("reads the conversation again on the way back from the memories", async () => {
+    const answer = { cited: [], not_found: false, conversation: "c1", remembered: true };
+    const { emit, askConversation } = showOnConversation(answer);
+    fireEvent.input(await screen.findByShadowLabelText("Sua pergunta"), {
+      target: { value: "Lembre que moro em Campinas" },
+    });
+    fireEvent.click(screen.getByShadowRole("button", { name: "Perguntar" }));
+    emit({ tipo: "lembrado", fato: "Moro em Campinas" });
+    const said = t("ask:remembered", { fact: "Moro em Campinas" });
+    expect(await screen.findByShadowText(said)).toBeTruthy();
+    await throughTheMemories(askConversation);
+    await waitFor(() => expect(screen.queryByShadowText(said)).toBeNull());
+  });
+
+  it("keeps an answer the conversation could not keep on the way back from the memories", async () => {
+    const answer = { cited: [], not_found: false, conversation: "", remembered: false };
+    const { emit, askConversation } = showOnConversation(answer);
+    await askNotKept(emit);
+    await throughTheMemories(askConversation);
+    expect(await screen.findByShadowText("Em março.")).toBeTruthy();
   });
 });
 

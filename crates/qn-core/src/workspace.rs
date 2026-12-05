@@ -130,6 +130,9 @@ pub struct Workspace {
     /// note fail.
     #[cfg(test)]
     pub(crate) fail_chat_forget: bool,
+    /// Makes the next remaking of a note's title and excerpt fail.
+    #[cfg(test)]
+    pub(crate) fail_summarize: bool,
     /// Passage vectors kept in memory after the first semantic search.
     pub(crate) vectors: Option<crate::semantic::VectorCache>,
     /// A key arrived outside the sync session (an accepted invite): the
@@ -319,6 +322,8 @@ impl Workspace {
             fail_chat_list: false,
             #[cfg(test)]
             fail_chat_forget: false,
+            #[cfg(test)]
+            fail_summarize: false,
             vectors: None,
             unpark_wanted: false,
             reread_wanted: Default::default(),
@@ -372,7 +377,7 @@ impl Workspace {
         let _ = ws.maybe_compact_manifest(removed);
         // Conversations that still owe forgetting a deleted note (a crash
         // or a failed write the last time): the debt is kept until paid.
-        let _ = ws.settle_chat_forgets();
+        ws.settle_chat_forgets_or_say();
         Ok(ws)
     }
 
@@ -1022,7 +1027,7 @@ impl Workspace {
         }
         // The note is gone either way; a conversation that cannot be
         // rewritten now keeps the debt for the next try.
-        let _ = self.settle_chat_forgets();
+        self.settle_chat_forgets_or_say();
         Ok(())
     }
 
@@ -1179,11 +1184,11 @@ impl Workspace {
         let _ = self.maybe_compact(id, seq);
     }
 
-    /// [`Workspace::after_stored_change`] for a change nobody typed (a
-    /// conversation forgetting a deleted note): the note keeps its place
-    /// in the list.
+    /// After a change nobody typed (a conversation forgetting a deleted
+    /// note): folds old updates, which is only tidying. The title and
+    /// excerpt are the caller's to make again, without moving the note in
+    /// the list.
     pub(crate) fn after_quiet_change(&mut self, id: &str, seq: i64) {
-        let _ = self.summarize(id, false);
         let _ = self.maybe_compact(id, seq);
     }
 
@@ -1234,7 +1239,11 @@ impl Workspace {
 
     /// Recomputes a note's title, excerpt and search text. `touch` marks it
     /// as changed now; without it, it keeps its place in the list.
-    fn summarize(&mut self, id: &str, touch: bool) -> Result<NoteSummary> {
+    pub(crate) fn summarize(&mut self, id: &str, touch: bool) -> Result<NoteSummary> {
+        #[cfg(test)]
+        if std::mem::take(&mut self.fail_summarize) {
+            return Err(CoreError::Invalid("test: summarize".into()));
+        }
         let mut row = self.store.note(id)?;
         let (title, excerpt, index_body) = match row.kind {
             NoteKind::Doc => {
@@ -1489,6 +1498,23 @@ impl Workspace {
         let local_notes = self.store.all_note_ids()?;
         let manifest_notes: std::collections::HashSet<&str> =
             notes.iter().map(|n| n.id.as_str()).collect();
+        // The text of each memory forgotten on another device, read before
+        // it is erased here: it finds the "remember" exchanges saved here
+        // before they named their memory.
+        let mut fact_texts: HashMap<String, String> = HashMap::new();
+        for id in local_notes
+            .iter()
+            .filter(|id| !manifest_notes.contains(id.as_str()))
+        {
+            if self
+                .store
+                .note(id)
+                .is_ok_and(|r| r.kind == NoteKind::Memory)
+                && let Ok(doc) = self.doc(id)
+            {
+                fact_texts.insert(id.clone(), doc.text());
+            }
+        }
         self.store.transaction(|st| {
             // Folders in two passes so a child never points at a parent
             // that is not there yet.
@@ -1562,7 +1588,10 @@ impl Workspace {
             // Deleted on another device: the conversations here owe
             // forgetting it, from the transaction that erases it here (that
             // device rewrote its own conversations too).
-            crate::memory::owe_chat_forgets(st, gone.iter().map(|id| (*id, None)))?;
+            crate::memory::owe_chat_forgets(
+                st,
+                gone.iter().map(|id| (*id, fact_texts.get(*id).cloned())),
+            )?;
             for id in gone {
                 st.purge_note(id)?;
             }
@@ -1591,9 +1620,9 @@ impl Workspace {
             }
         }
         self.retype_from_manifest()?;
-        if !erased.is_empty() {
-            let _ = self.settle_chat_forgets();
-        }
+        // Also what an earlier rewrite left owed, not only what this
+        // projection erased: with nothing owed it is one read.
+        self.settle_chat_forgets_or_say();
         Ok(erased)
     }
 

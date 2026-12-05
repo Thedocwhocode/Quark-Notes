@@ -281,8 +281,12 @@ export function AskDialog({
   const shown = useRef<string | null>(null);
   shown.current = conversation;
 
+  // Loads a kept conversation into the thread. With keepLive, an answer
+  // shown below that the conversation does not hold (it could not be
+  // written) stays where it is; any other live answer is already among the
+  // stored messages and would show twice.
   const openConversation = useCallback(
-    async (id: string) => {
+    async (id: string, keepLive = false) => {
       const load = nextLoad();
       loading.current = id;
       const messages = await api.askConversation(id);
@@ -290,11 +294,14 @@ export function AskDialog({
       loading.current = null;
       setConversation(id);
       setHistory(turnsOf(messages));
-      setLiveRemembered(false);
-      setAsked(null);
-      setText("");
-      setSources([]);
-      setCited(null);
+      if (!keepLive) {
+        setLiveUnsaved(false);
+        setLiveRemembered(false);
+        setAsked(null);
+        setText("");
+        setSources([]);
+        setCited(null);
+      }
       return true;
     },
     [api],
@@ -378,6 +385,17 @@ export function AskDialog({
     }
     if (!open) prepared.current = false;
   }, [api, open, usable, status?.cloud, status?.server_found, status?.cpu_ok]);
+
+  // Back from the memories: one forgotten there took out the exchange that
+  // saved it, so the thread is read again from the vault. A live answer the
+  // conversation could not keep stays shown; a remembered one does not,
+  // since the memory it showed may be gone.
+  const backFromMemory = () => {
+    setView("ask");
+    // Without a conversation nothing was kept, so nothing can have changed.
+    if (!conversation) return;
+    void openConversation(conversation, liveUnsaved).catch((e) => setActionError(errorText(e)));
+  };
 
   const ask = async (e?: FormEvent) => {
     e?.preventDefault();
@@ -514,7 +532,7 @@ export function AskDialog({
               )}
             </>
           )}
-          {s && view === "memory" && <MemoryPanel onBack={() => setView("ask")} />}
+          {s && view === "memory" && <MemoryPanel onBack={backFromMemory} />}
           {s && view === "conversations" && (
             <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
               {conversations && conversations.length === 0 && (
