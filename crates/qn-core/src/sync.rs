@@ -1456,10 +1456,6 @@ impl Workspace {
                     // Stored: from now on we may seal under this key.
                     self.raise_epoch_seen(&note_id, v)?;
                     self.raise_epoch_read(&note_id, v)?;
-                    // Made here, so signed with our ML-DSA key too: from this
-                    // version on, an epoch of this note without it is refused
-                    // here at once, not only once the log is read back.
-                    self.lower_epoch_pq(&note_id, v)?;
                     // Someone this epoch left out without our deciding it
                     // (shared on another device, not read here yet) is owed
                     // this key once the share reaches us (finding 15).
@@ -1474,6 +1470,14 @@ impl Workspace {
                         .and_then(|(_, _, _, data)| KeyEpoch::from_wire(&data, &note_id).ok());
                     if let Some(epoch) = sent {
                         self.owe_missed_by_epoch(&note_id, &epoch)?;
+                        // Double-signed with our ML-DSA key and stored: from
+                        // this version on, an epoch of this note without that
+                        // signature is refused here at once, not only once
+                        // the log is read back. An epoch queued by an app from
+                        // before v0.9.51 carries none and moves nothing.
+                        if self.signed_with_our_dsa(&epoch) {
+                            self.lower_epoch_pq(&note_id, v)?;
+                        }
                         // Ours and stored: from this key on, the note takes
                         // only signed edits here too, without waiting for
                         // the epoch to come back from the log.
@@ -2908,6 +2912,22 @@ impl Workspace {
         Ok(self
             .store
             .lower_meta_u32(&format!("epoch_pq:{note_id}"), version)?)
+    }
+
+    /// Whether a key epoch this device sent carries an ML-DSA signature that
+    /// holds under our own key: one queued before the update to v0.9.51 has
+    /// none, and an epoch sealed for another account is not ours to vouch for.
+    fn signed_with_our_dsa(&self, epoch: &KeyEpoch) -> bool {
+        let me = self.identity.public();
+        let dsa = self.identity.dsa_key();
+        !epoch.pq_signature.is_empty()
+            && epoch.owner == me
+            && epoch
+                .verify(Signatory {
+                    identity: &me,
+                    dsa: Some(&dsa),
+                })
+                .is_ok()
     }
 
     /// Takes in a checked key epoch. An error here is this device failing
@@ -9207,6 +9227,33 @@ mod stale_tests {
         assert!(w.accept_epoch(&mut s, &note_id, &stripped).is_err());
         w.accept_epoch(&mut s, &note_id, &serde_json::to_vec(&ours).unwrap())
             .unwrap();
+    }
+
+    /// ML-DSA part b, an epoch queued before the update: one this device
+    /// put in its outbox under v0.9.50 or earlier carries no ML-DSA
+    /// signature, and the server storing it must not set the note's boundary
+    /// (it would refuse that very epoch, and its stripped copies, once the
+    /// log is read back).
+    #[test]
+    fn an_old_queued_key_change_leaves_the_ml_dsa_boundary_alone() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = workspace(&d);
+        let (mut s, note_id, doc) = one_edit_acked(&mut w);
+        w.remove_and_rotate(&note_id, &[9; 16]).unwrap();
+        let (ours_id, mut old) = pushed_epoch(&w.sync_poll(&mut s).unwrap()).unwrap();
+        old.pq_signature.clear();
+        let old = serde_json::to_vec(&old).unwrap();
+        let hex = |b: &[u8]| b.iter().map(|x| format!("{x:02x}")).collect::<String>();
+        w.store()
+            .run_sql_for_tests(&format!(
+                "UPDATE outbox SET data = x'{}' WHERE id = x'{}'",
+                hex(&old),
+                hex(&ours_id)
+            ))
+            .unwrap();
+        w.sync_handle(&mut s, ack(doc, ours_id, 2)).unwrap();
+        assert_eq!(w.epoch_pq_seen(&note_id).unwrap(), 0, "no second seal");
+        w.accept_epoch(&mut s, &note_id, &old).unwrap();
     }
 
     /// ML-DSA part b, invites: once the sender's card carries their ML-DSA
