@@ -13,11 +13,12 @@ use std::time::Duration;
 use axum::extract::ws::{Message, WebSocket};
 use ed25519_dalek::{Signature, VerifyingKey};
 use futures_util::{SinkExt, StreamExt};
+use qn_crypto::{DsaKey, KemCard, PublicIdentity};
 use qn_sync_proto::{
     AccountId, Auth, ClientMsg, DocId, ErrorCode, Fixed, Item, ItemKind, MAX_BASE, MAX_FRAME,
     MAX_KEM_CARD, MAX_SMALL_BLOB, MAX_UPDATE, OTHER_ACCOUNT_CLOSED, OWN_ACCOUNT_CLOSED,
-    PROTOCOL_VERSION, Role, ServerMsg, Sub, UpdateId, account_close_bytes, account_id,
-    auth_transcript, decode, device_cert_bytes, device_revoke_bytes, doc_id, encode,
+    PQ_SIGNATURE_REQUIRED, PROTOCOL_VERSION, Role, ServerMsg, Sub, UpdateId, account_close_bytes,
+    account_id, auth_transcript, decode, device_cert_bytes, device_revoke_bytes, doc_id, encode,
     key_epoch_version, sealed_key_version,
 };
 use serde_bytes::ByteBuf;
@@ -257,6 +258,30 @@ impl<R: Repo> Conn<R> {
             self.shared.limiter.hit(Scope::FailedLogin, self.ip);
             tracing::warn!(ip = %self.ip, "login failed the signature check");
             self.error(ErrorCode::AuthFailed, "signature check failed", None)
+                .await;
+            return Err(Fatal);
+        }
+        // Protocol 9: once the account's ML-DSA-87 key is pinned, the
+        // device certificate needs its ML-DSA signature too, so a forged
+        // Ed25519 key alone no longer logs in. Checked only after the
+        // Ed25519 certificate held, so a stranger cannot make the server
+        // spend an ML-DSA check (or a pin) on someone else's account.
+        // A card stored before protocol 9 is pinned by the first login
+        // that brings an ML-DSA certificate (an app of today), not by one
+        // without: that one may be an app's close record from before
+        // v0.9.54, which could never sign, and pinning under it would
+        // leave that old account open for good.
+        let public = PublicIdentity {
+            x25519: a.identity_x25519.0,
+            ed25519: a.identity_ed25519.0,
+        };
+        let pin_from = (!a.cert_pq.is_empty()).then_some(&public);
+        let dsa = self.pinned_dsa(account, pin_from).await?;
+        let cert = device_cert_bytes(&account, &a.device.0);
+        if !pq_signed(dsa.as_ref(), &cert, &a.cert_pq) {
+            self.shared.limiter.hit(Scope::FailedLogin, self.ip);
+            tracing::warn!(ip = %self.ip, "login lacked the ML-DSA-87 certificate");
+            self.error(ErrorCode::AuthFailed, PQ_SIGNATURE_REQUIRED, None)
                 .await;
             return Err(Fatal);
         }
@@ -814,6 +839,7 @@ impl<R: Repo> Conn<R> {
             ClientMsg::RevokeDevice {
                 device: target,
                 signature,
+                pq_signature,
             } => {
                 if target == device {
                     self.error(
@@ -825,9 +851,12 @@ impl<R: Repo> Conn<R> {
                     return Ok(());
                 }
                 let revoke = device_revoke_bytes(&account, &target.0);
-                if !self.account_signed(account, &revoke, &signature.0).await? {
-                    self.error(ErrorCode::AuthFailed, "revocation not signed", None)
-                        .await;
+                if let Some(why) = self
+                    .account_signed(account, &revoke, &signature.0, &pq_signature)
+                    .await?
+                    .refusal("revocation not signed")
+                {
+                    self.error(ErrorCode::AuthFailed, why, None).await;
                     return Ok(());
                 }
                 if !self
@@ -843,11 +872,17 @@ impl<R: Repo> Conn<R> {
                 let _ = self.shared.hub.account(account).send(target);
                 self.send(ServerMsg::DeviceRevoked { device: target }).await
             }
-            ClientMsg::CloseAccount { signature } => {
+            ClientMsg::CloseAccount {
+                signature,
+                pq_signature,
+            } => {
                 let close = account_close_bytes(&account);
-                if !self.account_signed(account, &close, &signature.0).await? {
-                    self.error(ErrorCode::AuthFailed, "closing not signed", None)
-                        .await;
+                if let Some(why) = self
+                    .account_signed(account, &close, &signature.0, &pq_signature)
+                    .await?
+                    .refusal("closing not signed")
+                {
+                    self.error(ErrorCode::AuthFailed, why, None).await;
                     return Ok(());
                 }
                 // Each owned document's turn is held while it is deleted, so
@@ -1003,24 +1038,42 @@ impl<R: Repo> Conn<R> {
                 self.send(ServerMsg::Deleted { doc }).await
             }
             ClientMsg::PutKemCard { card } => {
-                // The card stays opaque: each app checks it against the
-                // identity it pinned before sealing anything with it, so the
-                // server only bounds its size.
+                // Each app still checks a card against the identity it
+                // pinned before sealing anything with it. Since protocol 9
+                // the server checks it too, against the account's own
+                // identity, because the card's ML-DSA-87 key becomes the
+                // one this account's logins, revocations and close must be
+                // signed with: a card someone else signed, or half a card,
+                // never pins anything.
                 if card.len() > MAX_KEM_CARD {
                     self.error(ErrorCode::TooLarge, "card too large", None)
                         .await;
                     return Ok(());
                 }
+                let Some(identity) = self.shared.repo.identity(account).await? else {
+                    return Err(Fatal);
+                };
+                let Some(checked) = checked_card(&card, &public_identity(&identity)) else {
+                    self.error(ErrorCode::BadRequest, "not this account's key card", None)
+                        .await;
+                    return Ok(());
+                };
+                let dsa = checked.dsa.map(|k| k.to_bytes());
                 match self
                     .shared
                     .repo
-                    .put_kem_card(account, card.into_vec())
+                    .put_kem_card(account, card.into_vec(), dsa)
                     .await
                 {
                     Ok(()) => self.send(ServerMsg::KemCardStored).await,
                     Err(RepoError::Closed) => {
                         self.error(ErrorCode::AccountClosed, OWN_ACCOUNT_CLOSED, None)
                             .await;
+                        Ok(())
+                    }
+                    Err(RepoError::Conflict(why)) => {
+                        tracing::warn!("a key card would drop or swap the pinned ML-DSA key");
+                        self.error(ErrorCode::Forbidden, why, None).await;
                         Ok(())
                     }
                     Err(e) => Err(e.into()),
@@ -1043,25 +1096,67 @@ impl<R: Repo> Conn<R> {
         }
     }
 
-    /// Whether `signature` over `bytes` checks against the account's own
-    /// signing key, the second half of its stored identity. An account with
-    /// no identity stored ends the connection.
+    /// Whether a request over `bytes` was signed by the account itself:
+    /// `signature` must check against its Ed25519 key, the second half of
+    /// its stored identity, and, once its ML-DSA-87 key is pinned
+    /// (protocol 9), `pq_signature` against that key. An account with no
+    /// identity stored ends the connection.
     async fn account_signed(
         &self,
         account: AccountId,
         bytes: &[u8],
         signature: &[u8; 64],
-    ) -> Result<bool, Fatal> {
+        pq_signature: &[u8],
+    ) -> Result<Signed, Fatal> {
         let Some(identity) = self.shared.repo.identity(account).await? else {
             return Err(Fatal);
         };
-        let mut ed = [0u8; 32];
-        ed.copy_from_slice(&identity[32..]);
+        let ed = public_identity(&identity).ed25519;
         let signed = VerifyingKey::from_bytes(&ed).ok().and_then(|k| {
             k.verify_strict(bytes, &Signature::from_bytes(signature))
                 .ok()
         });
-        Ok(signed.is_some())
+        if signed.is_none() {
+            return Ok(Signed::No);
+        }
+        let dsa = self.pinned_dsa(account, None).await?;
+        Ok(if pq_signed(dsa.as_ref(), bytes, pq_signature) {
+            Signed::Yes
+        } else {
+            Signed::WithoutPq
+        })
+    }
+
+    /// The account's pinned ML-DSA-87 key (protocol 9). At a login that
+    /// brings an ML-DSA certificate (`identity` given), an account that has
+    /// none pinned yet but holds a card from before protocol 9 that carries
+    /// one gets it pinned now, after the card is checked against
+    /// `identity`, so that certificate is checked against it at once. A
+    /// stored key that no longer reads ends the connection.
+    async fn pinned_dsa(
+        &self,
+        account: AccountId,
+        identity: Option<&PublicIdentity>,
+    ) -> Result<Option<DsaKey>, Fatal> {
+        let repo = &self.shared.repo;
+        if let Some(raw) = repo.dsa_key(account).await? {
+            return read_pinned(&raw).map(Some);
+        }
+        let Some(identity) = identity else {
+            return Ok(None);
+        };
+        let Some(card) = repo.kem_card(account).await? else {
+            return Ok(None);
+        };
+        let Some(key) = checked_card(&card, identity).and_then(|c| c.dsa) else {
+            return Ok(None);
+        };
+        repo.pin_dsa_key(account, key.to_bytes()).await?;
+        // Read back: a card stored in between may have pinned it first.
+        match repo.dsa_key(account).await? {
+            Some(raw) => read_pinned(&raw).map(Some),
+            None => Ok(None),
+        }
     }
 
     /// Turns down an edit sealed under an older key than the note's newest:
@@ -1377,6 +1472,68 @@ fn in_frames(page: Vec<(u64, Vec<u8>, ItemKind)>) -> Vec<Vec<Item>> {
         out.push(current);
     }
     out
+}
+
+/// How a request the account must sign itself came out (see
+/// `Conn::account_signed`).
+enum Signed {
+    Yes,
+    /// The Ed25519 signature failed.
+    No,
+    /// The Ed25519 signature held, but the account's pinned ML-DSA-87 key
+    /// did not sign it too (protocol 9).
+    WithoutPq,
+}
+
+impl Signed {
+    /// The words of the refusal, or `None` when the request was signed:
+    /// `unsigned` for a failed Ed25519 signature, and
+    /// [`PQ_SIGNATURE_REQUIRED`] for a missing or wrong ML-DSA one, so an
+    /// app holding only the old signature can tell it will never pass.
+    fn refusal(self, unsigned: &'static str) -> Option<&'static str> {
+        match self {
+            Signed::Yes => None,
+            Signed::No => Some(unsigned),
+            Signed::WithoutPq => Some(PQ_SIGNATURE_REQUIRED),
+        }
+    }
+}
+
+/// Whether `sig` is a valid ML-DSA-87 signature over `msg` by the pinned
+/// key; with no key pinned there is nothing to check yet, and anything
+/// passes (the Ed25519 signature was checked before). Once a key is
+/// pinned, an empty signature is refused like a wrong one.
+fn pq_signed(dsa: Option<&DsaKey>, msg: &[u8], sig: &[u8]) -> bool {
+    dsa.is_none_or(|key| !sig.is_empty() && key.verify(msg, sig).is_ok())
+}
+
+/// The stored identity (X25519 ‖ Ed25519) as the keys it holds.
+fn public_identity(identity: &[u8; 64]) -> PublicIdentity {
+    let mut keys = PublicIdentity {
+        x25519: [0; 32],
+        ed25519: [0; 32],
+    };
+    keys.x25519.copy_from_slice(&identity[..32]);
+    keys.ed25519.copy_from_slice(&identity[32..]);
+    keys
+}
+
+/// A pinned ML-DSA-87 key read back from the store. It was checked before
+/// it was pinned, so one that no longer reads means damaged storage: the
+/// connection ends rather than let the account in without the check.
+fn read_pinned(raw: &[u8]) -> Result<DsaKey, Fatal> {
+    DsaKey::from_bytes(raw).map_err(|_| {
+        tracing::error!("an account's pinned ML-DSA key does not read");
+        Fatal
+    })
+}
+
+/// `card` read as a key card that `identity` signed, with its ML-DSA part
+/// whole if it has one (see [`KemCard::verify`]); `None` for anything else.
+fn checked_card(card: &[u8], identity: &PublicIdentity) -> Option<KemCard> {
+    let card: KemCard = serde_json::from_slice(card).ok()?;
+    card.verify(identity).ok()?;
+    Some(card)
 }
 
 #[cfg(test)]

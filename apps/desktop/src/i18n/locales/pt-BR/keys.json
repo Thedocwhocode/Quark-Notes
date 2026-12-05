@@ -19,7 +19,7 @@
   "changing": "Trocando…",
   "changed": "Chave mestra trocada. Use as palavras novas nos seus outros aparelhos.",
   "relink_title": "Este aparelho precisa das palavras novas",
-  "relink_intro": "A chave mestra do cofre foi trocada em outro aparelho, e a conta antiga foi encerrada no servidor. Digite as 24 palavras novas para este aparelho voltar a sincronizar.",
+  "relink_intro": "A chave mestra do cofre foi trocada em outro aparelho. Digite as 24 palavras novas para este aparelho passar para a conta nova e voltar a sincronizar.",
   "relink_kept": "O que você escreveu aqui enquanto isso vem junto para a conta nova. Numa nota que outra pessoa compartilhou com você, suas edições vêm se ela compartilhar de novo com você como editor.",
   "relink_words": "As 24 palavras novas",
   "relink_password": "A senha deste aparelho",

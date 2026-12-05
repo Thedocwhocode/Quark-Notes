@@ -5,7 +5,10 @@
 use std::sync::Arc;
 
 use qn_core::proto::Role;
-use qn_core::{ACCOUNT_CLOSED_TEXT, Contact, SyncChanges, Workspace, check_server_url};
+use qn_core::{
+    ACCOUNT_CLOSED_TEXT, Contact, OLD_ACCOUNT_KEY_FOREIGN, OLD_ACCOUNT_LEFT_OPEN, OldAccountNotice,
+    SyncChanges, Workspace, check_server_url,
+};
 use qn_sync_client::{ClientError, Event, Host, Status, SyncClient, SyncHandle, fetch_header};
 use serde::Serialize;
 
@@ -27,6 +30,11 @@ pub struct SyncInfo {
     /// Another device changed the vault's keys and the server closed this
     /// device's account: it joins the new one with the new phrase.
     pub account_closed: bool,
+    /// This device moved to new keys but the old account stayed open on the
+    /// server: `left_open` (the change was made before v0.9.54) or
+    /// `key_foreign` (the server holds another ML-DSA key for it). Shown
+    /// until the person dismisses it, after reconnects too.
+    pub old_account_notice: Option<&'static str>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -84,6 +92,7 @@ struct BaseInfo {
     share_code: String,
     fingerprint: String,
     account_closed: bool,
+    old_account_notice: Option<OldAccountNotice>,
 }
 
 /// The client and the last status it reported.
@@ -138,6 +147,26 @@ fn build_info(base: &BaseInfo, status: &Status) -> SyncInfo {
         share_code: base.share_code.clone(),
         fingerprint: base.fingerprint.clone(),
         account_closed: enabled && account_closed,
+        old_account_notice: base.old_account_notice.map(|n| match n {
+            OldAccountNotice::LeftOpen => "left_open",
+            OldAccountNotice::KeyForeign => "key_foreign",
+        }),
+    }
+}
+
+/// The old account left open, when the client's error says so. The vault
+/// records it before the error is raised; the status says it first, so the
+/// cached screen info keeps it once the connection comes back.
+fn notice_in(status: &Status) -> Option<OldAccountNotice> {
+    let Status::Offline { error, .. } = status else {
+        return None;
+    };
+    if error.contains(OLD_ACCOUNT_LEFT_OPEN) {
+        Some(OldAccountNotice::LeftOpen)
+    } else if error.contains(OLD_ACCOUNT_KEY_FOREIGN) {
+        Some(OldAccountNotice::KeyForeign)
+    } else {
+        None
     }
 }
 
@@ -203,8 +232,15 @@ impl Host for ClientHost {
                     if st.generation != self.generation {
                         return;
                     }
+                    let notice = notice_in(&s);
                     st.status = s;
-                    st.base.as_ref().map(|base| build_info(base, &st.status))
+                    let status = st.status.clone();
+                    st.base.as_mut().map(|base| {
+                        if notice.is_some() {
+                            base.old_account_notice = notice;
+                        }
+                        build_info(base, &status)
+                    })
                 };
                 if let Some(info) = info {
                     b.notify(UiEvent::Status(info));
@@ -286,6 +322,7 @@ impl Backend {
                 share_code: ws.my_share_code(),
                 fingerprint: ws.my_fingerprint(),
                 account_closed: ws.account_closed_here()?,
+                old_account_notice: ws.old_account_notice()?,
             })
         })?;
         let mut st = self.sync_state();
@@ -300,6 +337,11 @@ impl Backend {
             .is_some_and(|old| old.account_closed && old.fingerprint == base.fingerprint)
         {
             base.account_closed = true;
+        }
+        // Likewise a notice the client recorded in between; dismissing it
+        // clears the cache first (`dismiss_old_account_notice`).
+        if base.old_account_notice.is_none() {
+            base.old_account_notice = st.base.as_ref().and_then(|old| old.old_account_notice);
         }
         let info = build_info(&base, &st.status);
         st.base = Some(base);
@@ -371,6 +413,18 @@ impl Backend {
     pub fn sync_disable(&self) -> CmdResult<SyncInfo> {
         self.stop_client();
         self.with(qn_core::Workspace::disable_sync)?;
+        let info = self.sync_info()?;
+        self.notify(UiEvent::Status(info.clone()));
+        Ok(info)
+    }
+
+    /// The person read the notice that the old account stayed open: it goes
+    /// from the vault and the cached screen info; the window hears the new state.
+    pub fn dismiss_old_account_notice(&self) -> CmdResult<SyncInfo> {
+        self.with(qn_core::Workspace::dismiss_old_account_notice)?;
+        if let Some(base) = self.sync_state().base.as_mut() {
+            base.old_account_notice = None;
+        }
         let info = self.sync_info()?;
         self.notify(UiEvent::Status(info.clone()));
         Ok(info)
@@ -550,12 +604,9 @@ mod tests {
     use qn_core::KdfParams;
     use qn_engine_client::EngineClient;
 
-    /// The client can record the closed account (`Event::Changes`) after
-    /// `sync_info` read the vault and before it took the sync lock. The
-    /// cached screen info must not lose that closure to the older read; a
-    /// new identity (joining the new keys) starts from the vault's answer.
-    #[test]
-    fn a_closure_seen_while_the_vault_was_read_stays_for_the_same_identity() {
+    /// A fresh vault with sync turned on, pointed at a port nobody serves.
+    /// The directory is returned so the vault outlives the test's body.
+    fn synced_backend() -> (tempfile::TempDir, Backend) {
         let dir = tempfile::tempdir().unwrap();
         let b = Backend::new(
             dir.path().join("vault"),
@@ -564,6 +615,16 @@ mod tests {
         );
         b.create("pão de queijo às três da tarde").unwrap();
         b.with(|ws| ws.enable_sync("ws://127.0.0.1:9")).unwrap();
+        (dir, b)
+    }
+
+    /// The client can record the closed account (`Event::Changes`) after
+    /// `sync_info` read the vault and before it took the sync lock. The
+    /// cached screen info must not lose that closure to the older read; a
+    /// new identity (joining the new keys) starts from the vault's answer.
+    #[test]
+    fn a_closure_seen_while_the_vault_was_read_stays_for_the_same_identity() {
+        let (_dir, b) = synced_backend();
         assert!(!b.sync_info().unwrap().account_closed);
         // The closure reaches the cache; the vault read already done says
         // nothing of it yet.
@@ -577,5 +638,32 @@ mod tests {
             !b.sync_info().unwrap().account_closed,
             "a new identity starts from the vault's answer"
         );
+    }
+
+    /// The notice that the old account stayed open (v0.9.54) comes from the
+    /// client's error first, outlives the reconnect that clears that error,
+    /// and goes only when the person dismisses it.
+    #[test]
+    fn the_old_account_notice_stays_until_dismissed() {
+        let (_dir, b) = synced_backend();
+        assert_eq!(b.sync_info().unwrap().old_account_notice, None);
+        let offline = Status::Offline {
+            error: format!("invalid data: {OLD_ACCOUNT_LEFT_OPEN}"),
+            retry_in: std::time::Duration::from_secs(1),
+        };
+        {
+            let mut st = b.sync_state();
+            let notice = notice_in(&offline);
+            assert_eq!(notice, Some(OldAccountNotice::LeftOpen));
+            st.base.as_mut().unwrap().old_account_notice = notice;
+            st.status = Status::Online;
+        }
+        let info = b.sync_info().unwrap();
+        assert_eq!(info.state, "online");
+        assert_eq!(info.old_account_notice, Some("left_open"));
+        let info = b.dismiss_old_account_notice().unwrap();
+        assert_eq!(info.old_account_notice, None);
+        assert_eq!(b.sync_info().unwrap().old_account_notice, None);
+        assert_eq!(notice_in(&Status::Online), None);
     }
 }

@@ -308,6 +308,7 @@ export const api = {
   syncInfo: () => invoke<SyncInfo>("sync_info"),
   syncEnable: (server: string) => invoke<SyncInfo>("sync_enable", { server }),
   syncDisable: () => invoke<SyncInfo>("sync_disable"),
+  syncDismissOldAccountNotice: () => invoke<SyncInfo>("sync_dismiss_old_account_notice"),
   noteShare: (id: string, code: string, role: Role = "editor") =>
     invoke<Member[]>("note_share", { id, code, role }),
   noteSetRole: (id: string, code: string, role: Role) =>

@@ -11,6 +11,7 @@ use futures_util::{SinkExt, StreamExt};
 use qn_crypto::{DeviceKey, Identity, MasterKey, random_bytes};
 use qn_sync_proto::{Auth, ClientMsg, ErrorCode, Fixed, ServerMsg, decode, encode};
 use qn_sync_server::{Limits, MemRepo, Options, Rate, app_with};
+use serde_bytes::ByteBuf;
 use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
@@ -71,6 +72,7 @@ impl User {
                 &client_nonce,
                 &self.id.account_id(),
             )),
+            cert_pq: ByteBuf::from(self.id.certify_device_pq(&self.dev.public()).unwrap()),
         }
     }
 }

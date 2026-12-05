@@ -51,7 +51,17 @@ pub use msg::{
 /// (`KeyEpoch::to_wire`). The messages are the same, but a v0.9.49 app
 /// cannot open such an invite or epoch and would turn it down without a
 /// word; the version keeps it off the server until it is updated.
-pub const PROTOCOL_VERSION: u16 = 8;
+///
+/// Protocol 9 (v0.9.54): the server checks the account's own card and pins
+/// its ML-DSA-87 key for good (see [`DSA_KEY_PINNED`]); from then on a
+/// login's device certificate, a device revocation and the closing of the
+/// account each need the identity's ML-DSA-87 signature too
+/// (`Auth::cert_pq`, the `pq_signature` of `ClientMsg::RevokeDevice` and
+/// `ClientMsg::CloseAccount`), so forging the Ed25519 key alone no longer
+/// logs in, revokes or closes. The new fields default to empty, but an app
+/// before protocol 9 would be turned away at login once the key is pinned;
+/// the version tells it to update first.
+pub const PROTOCOL_VERSION: u16 = 9;
 /// The message of an [`ErrorCode::AccountClosed`] about the account this
 /// connection logged in as: another device changed the vault's keys and
 /// closed it. The same code with [`OTHER_ACCOUNT_CLOSED`] is about someone
@@ -65,6 +75,17 @@ pub const OTHER_ACCOUNT_CLOSED: &str = "that account was closed";
 /// [`ClientMsg::PutHeader`](crate::ClientMsg::PutHeader) because the server
 /// holds a newer header for the account (from another of its devices).
 pub const HEADER_OLDER: &str = "older than the stored header";
+/// The message of an [`ErrorCode::AuthFailed`] when the account's ML-DSA-87
+/// key is pinned and the login, revocation or close lacks the matching
+/// ML-DSA-87 signature (protocol 9). An app that holds only an Ed25519
+/// signature for the step (a close record written before v0.9.54) knows
+/// from these words that it can never succeed.
+pub const PQ_SIGNATURE_REQUIRED: &str = "this account requires its ML-DSA-87 signature";
+/// The message of an [`ErrorCode::Forbidden`] refusing a
+/// [`ClientMsg::PutKemCard`](crate::ClientMsg::PutKemCard) that would drop
+/// or swap the account's pinned ML-DSA-87 key (protocol 9): once a card
+/// with that key is stored, the key never changes or goes.
+pub const DSA_KEY_PINNED: &str = "this account's ML-DSA-87 key is pinned";
 /// The message of an [`ErrorCode::NotFound`] for a document its owner
 /// deleted for good (protocol 5): a device that still lists the note stops
 /// following it quietly, and the note goes when the manifest says so.

@@ -9,7 +9,9 @@
 use std::str::FromStr;
 
 use deadpool_postgres::{Manager, ManagerConfig, Pool, RecyclingMethod};
-use qn_sync_proto::{AccountId, DeviceInfo, DocId, Fixed, ItemKind, Role, UpdateId};
+use qn_sync_proto::{
+    AccountId, DSA_KEY_PINNED, DeviceInfo, DocId, Fixed, ItemKind, Role, UpdateId,
+};
 use tokio_postgres::NoTls;
 
 use crate::repo::{
@@ -108,6 +110,11 @@ const MIGRATIONS: &[&[&str]] = &[
         // Protocol 7: each account's ML-KEM card, opaque to the server
         // (each app checks it against the identity it pinned).
         "ALTER TABLE qn_accounts ADD COLUMN kem_card BYTEA",
+    ],
+    &[
+        // Protocol 9: each account's ML-DSA-87 key, pinned from the first
+        // card that carries one and never changed or dropped after.
+        "ALTER TABLE qn_accounts ADD COLUMN dsa_key BYTEA",
     ],
 ];
 
@@ -640,9 +647,12 @@ impl Repo for PgRepo {
         if !open {
             return Ok(None);
         }
-        // The card goes with the account: no one seals for it again.
+        // The card goes with the account: no one seals for it again. Its
+        // pinned ML-DSA key goes too: a closed account never logs in, so
+        // nothing needs it, and a login with a close record from before
+        // ML-DSA then hears "closed" (and confirms) instead of a refusal.
         t.execute(
-            "UPDATE qn_accounts SET closed_at = $2, kem_card = NULL WHERE id = $1",
+            "UPDATE qn_accounts SET closed_at = $2, kem_card = NULL, dsa_key = NULL WHERE id = $1",
             &[&acc, &now().max(1)],
         )
         .await
@@ -781,18 +791,61 @@ impl Repo for PgRepo {
         Ok(n > 0)
     }
 
-    async fn put_kem_card(&self, account: AccountId, card: Vec<u8>) -> RepoResult<()> {
+    async fn put_kem_card(
+        &self,
+        account: AccountId,
+        card: Vec<u8>,
+        dsa: Option<Vec<u8>>,
+    ) -> RepoResult<()> {
         // Under the same mutex as closing an account, so a card never lands
-        // on an account that is being closed.
-        let changed = self
-            .write_locked(
-                "UPDATE qn_accounts SET kem_card = $2 WHERE id = $1 AND closed_at = 0",
-                &[&account.0.as_slice(), &card],
+        // on an account that is being closed. One statement stores the card
+        // and pins the key: it changes no row when the account is closed or
+        // when its pinned key differs from the card's (a card without one
+        // compares as NULL, so it cannot drop the pin either).
+        let acc = account.0.as_slice();
+        let _g = self.counters.lock().await;
+        fenced_tx!(self, t);
+        let changed = t
+            .execute(
+                "UPDATE qn_accounts SET kem_card = $2, dsa_key = COALESCE(dsa_key, $3)
+                 WHERE id = $1 AND closed_at = 0 AND (dsa_key IS NULL OR dsa_key = $3)",
+                &[&acc, &card, &dsa],
             )
-            .await?;
+            .await
+            .map_err(db)?;
         if changed == 0 {
-            return Err(RepoError::Closed);
+            let open = t
+                .query_opt("SELECT closed_at FROM qn_accounts WHERE id = $1", &[&acc])
+                .await
+                .map_err(db)?
+                .is_some_and(|r| r.get::<_, i64>(0) == 0);
+            return Err(if open {
+                RepoError::Conflict(DSA_KEY_PINNED)
+            } else {
+                RepoError::Closed
+            });
         }
+        t.commit().await.map_err(db)?;
+        Ok(())
+    }
+
+    async fn dsa_key(&self, account: AccountId) -> RepoResult<Option<Vec<u8>>> {
+        let c = self.pool.get().await.map_err(db)?;
+        Ok(c.query_opt(
+            "SELECT dsa_key FROM qn_accounts WHERE id = $1",
+            &[&account.0.as_slice()],
+        )
+        .await
+        .map_err(db)?
+        .and_then(|r| r.get(0)))
+    }
+
+    async fn pin_dsa_key(&self, account: AccountId, dsa: Vec<u8>) -> RepoResult<()> {
+        self.write_locked(
+            "UPDATE qn_accounts SET dsa_key = $2 WHERE id = $1 AND closed_at = 0 AND dsa_key IS NULL",
+            &[&account.0.as_slice(), &dsa],
+        )
+        .await?;
         Ok(())
     }
 

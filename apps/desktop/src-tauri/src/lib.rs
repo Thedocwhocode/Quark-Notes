@@ -762,6 +762,12 @@ async fn sync_enable(b: B<'_>, server: String) -> CmdResult<SyncInfo> {
 async fn sync_disable(b: B<'_>) -> CmdResult<SyncInfo> {
     blocking(&b, |b| b.sync_disable()).await
 }
+/// Dismisses the notice that the old account stayed open on the server after
+/// a change of keys.
+#[tauri::command]
+async fn sync_dismiss_old_account_notice(b: B<'_>) -> CmdResult<SyncInfo> {
+    blocking(&b, |b| b.dismiss_old_account_notice()).await
+}
 /// Shares note `id` with the person whose share code is `code`, as an editor or a
 /// reader. Needs sync; returns the note's people.
 #[tauri::command]
@@ -1085,6 +1091,7 @@ pub fn run() {
             sync_info,
             sync_enable,
             sync_disable,
+            sync_dismiss_old_account_notice,
             note_share,
             note_unshare,
             note_members,

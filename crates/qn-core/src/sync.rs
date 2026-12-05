@@ -20,8 +20,9 @@ use qn_crypto::{
 };
 use qn_sync_proto::{
     AccountId, Auth, ClientMsg, DOC_DELETED, DeviceInfo, DocId, ErrorCode, Fixed, HEADER_OLDER,
-    Item, ItemKind, MANIFEST_SALT, MAX_BASE, MAX_SMALL_BLOB, OWN_ACCOUNT_CLOSED, PROTOCOL_VERSION,
-    Role, ServerMsg, Sub, account_id, asset_salt, doc_id, doc_salt,
+    Item, ItemKind, MANIFEST_SALT, MAX_BASE, MAX_SMALL_BLOB, OWN_ACCOUNT_CLOSED,
+    PQ_SIGNATURE_REQUIRED, PROTOCOL_VERSION, Role, ServerMsg, Sub, account_id, asset_salt, doc_id,
+    doc_salt,
 };
 use serde::{Deserialize, Serialize};
 use serde_bytes::ByteBuf;
@@ -191,6 +192,17 @@ pub(crate) struct AccountClose {
     cert: Vec<u8>,
     #[zeroize(skip)]
     signature: Vec<u8>,
+    /// The old identity's ML-DSA-87 signatures over the same certificate
+    /// and close request (protocol 9), which the server requires once it
+    /// pinned the old account's ML-DSA key. Empty in a record written
+    /// before v0.9.54, which then cannot close a pinned account (see
+    /// `Workspace::old_account_left_open`).
+    #[zeroize(skip)]
+    #[serde(default)]
+    cert_pq: Vec<u8>,
+    #[zeroize(skip)]
+    #[serde(default)]
+    signature_pq: Vec<u8>,
 }
 
 impl AccountClose {
@@ -217,8 +229,51 @@ impl AccountClose {
 /// connection.
 const MOVE_LEFT_OUT: &str = "move_left_out";
 
-/// Room reserved for a written [`AccountClose`] record, well above its size.
-const CLOSE_RECORD_ROOM: usize = 4096;
+/// What the app says when an old account could not be closed because its
+/// close record predates the ML-DSA-87 signatures (see
+/// `Workspace::old_account_left_open`).
+pub const OLD_ACCOUNT_LEFT_OPEN: &str = "the old account on the sync server could not be closed: its keys were changed before v0.9.54 and the server now requires a signature only the old keys could make; it stays open there with what was sealed before, and the next connection logs in as the new account";
+
+/// What the app says when the server refused the old identity's own
+/// ML-DSA-87 signature on closing: the key it pinned for the old account is
+/// not the old identity's (see `Workspace::old_account_left_open`).
+pub const OLD_ACCOUNT_KEY_FOREIGN: &str = "the old account on the sync server could not be closed: the server refused the old keys' own ML-DSA-87 signature, so the key it holds for that account is someone else's; the old account stays open there with what was sealed before, and the next connection logs in as the new account";
+
+/// Meta key: this device moved to new keys but the old account stayed open
+/// on the sync server (`Workspace::old_account_left_open`). Holds which
+/// case, and stays until the person dismisses the notice, so a reconnect
+/// that clears the error never hides it.
+const OLD_ACCOUNT_NOTICE: &str = "old_account_notice";
+
+/// Why the old account stayed open on the sync server after a change of
+/// keys, kept until the person dismisses it
+/// ([`Workspace::old_account_notice`]). Analogy: a note on the fridge
+/// saying the old flat was never handed back, which stays there after the
+/// phone line comes back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OldAccountNotice {
+    /// The close record was made before v0.9.54, and the server asked for
+    /// the second signature it could not carry ([`OLD_ACCOUNT_LEFT_OPEN`]).
+    LeftOpen,
+    /// The server refused the old keys' own ML-DSA-87 signature
+    /// ([`OLD_ACCOUNT_KEY_FOREIGN`]).
+    KeyForeign,
+}
+
+impl OldAccountNotice {
+    /// How the notice is written in the vault.
+    fn as_bytes(self) -> &'static [u8] {
+        match self {
+            Self::LeftOpen => b"left_open",
+            Self::KeyForeign => b"key_foreign",
+        }
+    }
+}
+
+/// Room reserved for a written [`AccountClose`] record, at least twice its
+/// size (about 33 KiB since v0.9.54: two ML-DSA-87 signatures of 4627
+/// bytes, written as JSON numbers).
+const CLOSE_RECORD_ROOM: usize = 128 * 1024;
 
 /// What a key epoch of one note must show to be taken (ML-DSA part b).
 ///
@@ -1140,10 +1195,12 @@ impl Workspace {
             device: *device.to_bytes(),
             cert: self.identity.certify_device(&device.public()).to_vec(),
             signature: self.identity.sign_account_close().to_vec(),
+            cert_pq: self.identity.certify_device_pq(&device.public())?,
+            signature_pq: self.identity.sign_account_close_pq()?,
         };
-        // Written into room reserved up front (the record takes about a
-        // kilobyte), so the buffer holding the key never moves and leaves
-        // no copy behind; it is wiped when dropped.
+        // Written into room reserved up front (the record takes about
+        // 33 KiB), so the buffer holding the key never moves and leaves no
+        // copy behind; it is wiped when dropped.
         let mut out = zeroize::Zeroizing::new(Vec::with_capacity(CLOSE_RECORD_ROOM));
         serde_json::to_writer(&mut *out, &record)?;
         Ok(out)
@@ -1167,6 +1224,52 @@ impl Workspace {
         Err(CoreError::Invalid(
             "the old account on the sync server is closed; connecting as the new one".into(),
         ))
+    }
+
+    /// The server requires an ML-DSA-87 signature for the old account
+    /// that the close record cannot give: either the record was written
+    /// before v0.9.54 and has none (the old identity that could sign is
+    /// gone with the old keys), or its signature is the old identity's own
+    /// and the server pinned another key for the account. The refusal is
+    /// final either way, and waiting would keep this vault off the new
+    /// account for good (and block the next change of keys), so the record
+    /// goes and the old account stays open on the server, holding only
+    /// what was sealed before the change. Trusting the server's word here
+    /// gives it nothing: it is the one that would have to delete the old
+    /// account's data in the first place.
+    fn old_account_left_open(&mut self) -> Result<Vec<ClientMsg>> {
+        let legacy = self
+            .account_close()?
+            .is_some_and(|c| c.cert_pq.is_empty() || c.signature_pq.is_empty());
+        let (notice, text) = if legacy {
+            (OldAccountNotice::LeftOpen, OLD_ACCOUNT_LEFT_OPEN)
+        } else {
+            (OldAccountNotice::KeyForeign, OLD_ACCOUNT_KEY_FOREIGN)
+        };
+        // The notice is written before the record goes: a stop in between
+        // keeps the record, and the next connection tries again.
+        self.store.set_meta(OLD_ACCOUNT_NOTICE, notice.as_bytes())?;
+        self.store.delete_meta(ACCOUNT_CLOSE)?;
+        Err(CoreError::Invalid(text.into()))
+    }
+
+    /// Whether this device moved to new keys and left the old account open
+    /// on the sync server, and why. It stays until
+    /// [`Workspace::dismiss_old_account_notice`], so the screen keeps telling
+    /// the person, after the connection comes back, that the other devices
+    /// still on the old account need the new recovery phrase.
+    pub fn old_account_notice(&self) -> Result<Option<OldAccountNotice>> {
+        Ok(match self.store.meta(OLD_ACCOUNT_NOTICE)?.as_deref() {
+            None => None,
+            Some(b"key_foreign") => Some(OldAccountNotice::KeyForeign),
+            Some(_) => Some(OldAccountNotice::LeftOpen),
+        })
+    }
+
+    /// The person read the notice of [`Workspace::old_account_notice`].
+    pub fn dismiss_old_account_notice(&mut self) -> Result<()> {
+        self.store.delete_meta(OLD_ACCOUNT_NOTICE)?;
+        Ok(())
     }
 
     /// A new server holds none of our notes' key epochs, memberships or
@@ -1352,6 +1455,7 @@ impl Workspace {
                     s.phase = Phase::Closing;
                     return Ok(vec![ClientMsg::CloseAccount {
                         signature: Fixed(close.signature()?),
+                        pq_signature: ByteBuf::from(close.signature_pq.clone()),
                     }]);
                 }
                 ServerMsg::AccountClosed if s.phase == Phase::Closing => {
@@ -1361,6 +1465,13 @@ impl Workspace {
                     code: ErrorCode::AccountClosed,
                     ..
                 } => return self.old_account_closed(),
+                ServerMsg::Error {
+                    code: ErrorCode::AuthFailed,
+                    message,
+                    ..
+                } if message == PQ_SIGNATURE_REQUIRED => {
+                    return self.old_account_left_open();
+                }
                 ServerMsg::Error { message, .. } => {
                     return Err(CoreError::Invalid(format!(
                         "closing the old account on the sync server failed: {message}"
@@ -1399,17 +1510,20 @@ impl Workspace {
                 let client_nonce: [u8; 32] = qn_crypto::random_bytes()?;
                 // After the vault's keys changed, the old account is closed
                 // first, in a session of its own.
-                let (public, device, cert, phase) = match self.account_close()? {
+                let (public, device, cert, cert_pq, phase) = match self.account_close()? {
                     Some(close) => (
                         close.identity,
                         DeviceKey::from_bytes(&close.device)?,
                         close.cert()?,
+                        close.cert_pq.clone(),
                         Phase::ClosingAwaitWelcome,
                     ),
                     None => {
                         let device = self.device_key()?;
                         let cert = self.identity.certify_device(&device.public());
-                        (self.identity.public(), device, cert, Phase::AwaitWelcome)
+                        let cert_pq = self.identity.certify_device_pq(&device.public())?;
+                        let public = self.identity.public();
+                        (public, device, cert, cert_pq, Phase::AwaitWelcome)
                     }
                 };
                 let account = account_of(&public);
@@ -1422,6 +1536,7 @@ impl Workspace {
                     cert: Fixed(cert),
                     client_nonce: Fixed(client_nonce),
                     signature: Fixed(signature),
+                    cert_pq: ByteBuf::from(cert_pq),
                 })])
             }
             ServerMsg::Welcome { account } => {
@@ -4794,6 +4909,7 @@ impl Workspace {
         Ok(vec![ClientMsg::RevokeDevice {
             device,
             signature: Fixed(self.identity.sign_device_revoke(&device.0)),
+            pq_signature: ByteBuf::from(self.identity.sign_device_revoke_pq(&device.0)?),
         }])
     }
 
@@ -9880,6 +9996,119 @@ mod stale_tests {
         .unwrap();
     }
 
+    /// Starts a session and answers the server's challenge: the session
+    /// and the login the vault sent.
+    fn log_in(w: &mut Workspace, challenge: &ServerMsg) -> (SyncSession, Auth) {
+        let mut s = SyncSession::new();
+        let out = w.sync_handle(&mut s, challenge.clone()).unwrap();
+        let [ClientMsg::Auth(a)] = out.as_slice() else {
+            panic!("{out:?}")
+        };
+        (s, a.clone())
+    }
+
+    /// The old account's session hears an error that is not "closed": the
+    /// close fails and its record stays for the next try.
+    fn record_kept_after(w: &mut Workspace, s: &mut SyncSession, code: ErrorCode, message: &str) {
+        let error = ServerMsg::Error {
+            code,
+            message: message.into(),
+            doc: None,
+        };
+        let e = w.sync_handle(s, error).unwrap_err();
+        assert!(e.to_string().contains("closing the old account"), "{e}");
+        assert!(w.store.meta(ACCOUNT_CLOSE).unwrap().is_some());
+    }
+
+    /// A close record written before v0.9.54 holds no ML-DSA-87 signature,
+    /// and the old identity that could make one is gone. When the server
+    /// says the old account requires it, waiting would hold this vault off
+    /// the new account for good: the record goes and the next session logs
+    /// in as the new account. The same when the server refuses the old
+    /// identity's own signature (it pinned someone else's key), with words
+    /// that say so. Any other error leaves the record for the next try.
+    #[test]
+    fn a_close_record_from_before_ml_dsa_gives_way() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = workspace(&d);
+        w.enable_sync("ws://127.0.0.1:1/v1/sync").unwrap();
+        let phrase = w.begin_master_rotation(PASSWORD).unwrap();
+        w.confirm_master_rotation(phrase.expose()).unwrap();
+        let refused = || ServerMsg::Error {
+            code: ErrorCode::AuthFailed,
+            message: PQ_SIGNATURE_REQUIRED.into(),
+            doc: None,
+        };
+        let challenge = ServerMsg::Challenge {
+            protocol: PROTOCOL_VERSION,
+            server_name: "teste".into(),
+            nonce: Fixed([7; 32]),
+        };
+        assert_eq!(w.old_account_notice().unwrap(), None);
+        // Today's record, refused: the server holds another key for the
+        // old account.
+        let (mut s, a) = log_in(&mut w, &challenge);
+        assert!(!a.cert_pq.is_empty());
+        let e = w.sync_handle(&mut s, refused()).unwrap_err();
+        assert_eq!(
+            e.to_string(),
+            CoreError::Invalid(OLD_ACCOUNT_KEY_FOREIGN.into()).to_string()
+        );
+        assert!(w.store.meta(ACCOUNT_CLOSE).unwrap().is_none());
+        // The screen keeps saying so until the person dismisses it.
+        assert_eq!(
+            w.old_account_notice().unwrap(),
+            Some(OldAccountNotice::KeyForeign)
+        );
+        w.dismiss_old_account_notice().unwrap();
+        assert_eq!(w.old_account_notice().unwrap(), None);
+
+        // A record written by v0.9.53 itself (recorded from that version,
+        // not made by today's writer: test keys only), without the new
+        // fields.
+        let old = include_bytes!("sync/fixtures/account-close-v0.9.53.json");
+        let fields: serde_json::Value = serde_json::from_slice(old).unwrap();
+        assert!(fields.get("cert_pq").is_none() && fields.get("signature_pq").is_none());
+        w.store.set_meta(ACCOUNT_CLOSE, old).unwrap();
+        let (mut s, a) = log_in(&mut w, &challenge);
+        assert!(
+            a.cert_pq.is_empty(),
+            "an old record has no ML-DSA certificate"
+        );
+        // Any other error still leaves it for the next try.
+        record_kept_after(
+            &mut w,
+            &mut s,
+            ErrorCode::AuthFailed,
+            "signature check failed",
+        );
+        let mut s = SyncSession::new();
+        w.sync_handle(&mut s, challenge.clone()).unwrap();
+        let e = w.sync_handle(&mut s, refused()).unwrap_err();
+        assert_eq!(
+            e.to_string(),
+            CoreError::Invalid(OLD_ACCOUNT_LEFT_OPEN.into()).to_string()
+        );
+        assert!(w.store.meta(ACCOUNT_CLOSE).unwrap().is_none());
+        assert_eq!(
+            w.old_account_notice().unwrap(),
+            Some(OldAccountNotice::LeftOpen)
+        );
+        // The next session logs in as the new account, and the notice
+        // stays after it.
+        let mut s = SyncSession::new();
+        let out = w.sync_handle(&mut s, challenge).unwrap();
+        let [ClientMsg::Auth(a)] = out.as_slice() else {
+            panic!("{out:?}")
+        };
+        assert_eq!(a.identity_ed25519.0, w.identity.public().ed25519);
+        assert!(!a.cert_pq.is_empty());
+        assert_eq!(
+            w.old_account_notice().unwrap(),
+            Some(OldAccountNotice::LeftOpen)
+        );
+    }
+
     /// After the vault's keys changed, the next connection logs in as the
     /// old account with the kept record, closes it and nothing else; then
     /// the one after logs in as the new account and uploads its header.
@@ -9893,6 +10122,7 @@ mod stale_tests {
             let old_account = w.account();
             let old_device = w.device_key().unwrap().public();
             let old_close = w.identity.sign_account_close();
+            let old_dsa = w.identity.dsa_key();
             let phrase = w.begin_master_rotation(PASSWORD).unwrap();
             w.confirm_master_rotation(phrase.expose()).unwrap();
             let new_account = w.account();
@@ -9936,6 +10166,13 @@ mod stale_tests {
                     &ed25519_dalek::Signature::from_bytes(&a.cert.0),
                 )
                 .expect("the old identity certifies the closing key");
+            // With its ML-DSA-87 key too (protocol 9).
+            old_dsa
+                .verify(
+                    &qn_sync_proto::device_cert_bytes(&old_account, &a.device.0),
+                    &a.cert_pq,
+                )
+                .expect("the old identity's ML-DSA key certifies it too");
             assert!(!s.is_ready());
             assert!(w.sync_poll(&mut s).unwrap().is_empty(), "nothing else goes");
             let out = w
@@ -9946,28 +10183,29 @@ mod stale_tests {
                     },
                 )
                 .unwrap();
-            let [ClientMsg::CloseAccount { signature }] = out.as_slice() else {
+            let [
+                ClientMsg::CloseAccount {
+                    signature,
+                    pq_signature,
+                },
+            ] = out.as_slice()
+            else {
                 panic!("{out:?}")
             };
             assert_eq!(signature.0, old_close);
+            old_dsa
+                .verify(
+                    &qn_sync_proto::account_close_bytes(&old_account),
+                    pq_signature,
+                )
+                .expect("the close carries the old identity's ML-DSA signature");
             assert!(!s.is_ready());
             assert!(w.sync_poll(&mut s).unwrap().is_empty());
             // Anything else the old account's session hears is let be; an
             // error other than a closed account leaves the record for the
             // next try.
             assert!(w.sync_handle(&mut s, ServerMsg::Pong).unwrap().is_empty());
-            let e = w
-                .sync_handle(
-                    &mut s,
-                    ServerMsg::Error {
-                        code: ErrorCode::Internal,
-                        message: "falhou".into(),
-                        doc: None,
-                    },
-                )
-                .unwrap_err();
-            assert!(e.to_string().contains("closing the old account"), "{e}");
-            assert!(w.store.meta(ACCOUNT_CLOSE).unwrap().is_some());
+            record_kept_after(&mut w, &mut s, ErrorCode::Internal, "falhou");
 
             let done = match confirmed_by {
                 "answer" => ServerMsg::AccountClosed,

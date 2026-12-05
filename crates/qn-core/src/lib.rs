@@ -62,7 +62,8 @@ pub use summary::{
 };
 pub use sync::{
     ACCOUNT_CLOSED_TEXT, CarryLeft, Contact, DeviceView, IncomingHandover, IncomingShare, Member,
-    SyncChanges, SyncConfig, SyncSession, check_server_url, parse_share_code, share_code,
+    OLD_ACCOUNT_KEY_FOREIGN, OLD_ACCOUNT_LEFT_OPEN, OldAccountNotice, SyncChanges, SyncConfig,
+    SyncSession, check_server_url, parse_share_code, share_code,
 };
 pub use workspace::{NoteContent, NoteSummary, SearchHit, Workspace};
 

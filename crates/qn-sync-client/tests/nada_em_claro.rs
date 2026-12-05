@@ -424,16 +424,31 @@ fn assert_nothing_in_clear(loot: &Loot, server: &[Vec<u8>]) {
     let seen =
         |b: &[u8]| contains(&loot.sent, b).is_some() || contains(&loot.received, b).is_some();
     // An account's identity is stored as its two public keys joined; they
-    // travel as two separate 32-byte fields.
+    // travel as two separate 32-byte fields. An account's pinned ML-DSA-87
+    // public key (protocol 9) is read out of its key card, which travels as
+    // JSON with the key in base64: the exception covers only an entry equal
+    // to the ML-DSA key inside a key card the server stored and that card
+    // travelled whole, so no other field of that size slips through.
+    let carded: Vec<Vec<u8>> = logs
+        .iter()
+        .filter(|b| seen(b))
+        .filter_map(|b| serde_json::from_slice::<qn_crypto::KemCard>(b).ok())
+        .filter_map(|c| c.dsa.map(|k| k.to_bytes()))
+        .collect();
     let missing: Vec<String> = logs
         .iter()
         .filter(|b| !seen(b) && !(b.len() == 64 && seen(&b[..32]) && seen(&b[32..])))
+        .filter(|b| !carded.iter().any(|k| k.as_slice() == b.as_slice()))
         .map(|b| format!("{} bytes, starts {:02x?}", b.len(), &b[..16]))
         .collect();
     assert!(
         missing.is_empty(),
         "every stored entry turns up in the unmasked traffic; missing:\n{}",
         missing.join("\n")
+    );
+    assert!(
+        !carded.is_empty(),
+        "the audit saw a stored key card with its ML-DSA key"
     );
 
     let mut places: Vec<(String, &[u8])> = loot

@@ -16,6 +16,12 @@ pub struct Auth {
     pub client_nonce: Fixed<32>,
     /// Device signature over [`crate::auth_transcript`].
     pub signature: Fixed<64>,
+    /// The identity's ML-DSA-87 signature over the same
+    /// [`crate::device_cert_bytes`] as `cert` (protocol 9). Required once
+    /// the server pinned the account's ML-DSA key (see
+    /// [`ClientMsg::PutKemCard`]); empty from an app before protocol 9.
+    #[serde(default)]
+    pub cert_pq: ByteBuf,
 }
 
 /// Interest in a document from `since` (exclusive). With `salt`, the
@@ -105,9 +111,15 @@ pub enum ClientMsg {
     /// Stops a device of this account from logging in, and drops its live
     /// sessions. `signature` is the identity key's signature over
     /// [`crate::device_revoke_bytes`], so the server cannot forge one.
+    ///
+    /// `pq_signature` (protocol 9) is the identity's ML-DSA-87 signature
+    /// over the same bytes, required once the account's ML-DSA key is
+    /// pinned.
     RevokeDevice {
         device: Fixed<32>,
         signature: Fixed<64>,
+        #[serde(default)]
+        pq_signature: ByteBuf,
     },
     /// Closes this account for good, after its keys were changed for new
     /// ones (finding 8). `signature` is the identity key's signature over
@@ -116,8 +128,12 @@ pub enum ClientMsg {
     /// to it, drops its devices and deletes what it owned (documents,
     /// memberships, inbox, vault headers); envelopes it already sent stay
     /// with their recipients. Answered with [`ServerMsg::AccountClosed`].
+    /// `pq_signature` (protocol 9) is the ML-DSA-87 signature over the same
+    /// bytes, required once the account's ML-DSA key is pinned.
     CloseAccount {
         signature: Fixed<64>,
+        #[serde(default)]
+        pq_signature: ByteBuf,
     },
     /// Owner only: replace everything up to `covers` with one base item
     /// (a sealed snapshot). Old edits are deleted on the server.
@@ -139,10 +155,13 @@ pub enum ClientMsg {
     },
     /// Stores this account's ML-KEM card (protocol 7), replacing the one
     /// stored: the identity's signed post-quantum key, which others fetch
-    /// to seal shares in the hybrid mode. The server keeps the bytes as
-    /// they come (at most [`crate::MAX_KEM_CARD`]); each app checks the
-    /// signature against the identity it already pinned, so a card the
-    /// server swaps opens nothing. Answered with [`ServerMsg::KemCardStored`].
+    /// to seal shares in the hybrid mode. At most [`crate::MAX_KEM_CARD`];
+    /// each app checks the signature against the identity it already
+    /// pinned, so a card the server swaps opens nothing. Since protocol 9
+    /// the server checks the card too, against the account's own identity:
+    /// the first card with an ML-DSA-87 key pins that key for good, and a
+    /// later card without it or with another one is refused
+    /// ([`crate::DSA_KEY_PINNED`]). Answered with [`ServerMsg::KemCardStored`].
     PutKemCard {
         card: ByteBuf,
     },
@@ -453,6 +472,11 @@ mod tests {
             ClientMsg::RevokeDevice {
                 device: Fixed([7; 32]),
                 signature: Fixed([8; 64]),
+                pq_signature: ByteBuf::from(vec![9; 30]),
+            },
+            ClientMsg::CloseAccount {
+                signature: Fixed([8; 64]),
+                pq_signature: ByteBuf::from(vec![9; 30]),
             },
             ClientMsg::Subscribe {
                 docs: vec![Sub {
@@ -461,14 +485,7 @@ mod tests {
                     since: 7,
                 }],
             },
-            ClientMsg::Auth(Auth {
-                identity_x25519: Fixed([1; 32]),
-                identity_ed25519: Fixed([2; 32]),
-                device: Fixed([3; 32]),
-                cert: Fixed([4; 64]),
-                client_nonce: Fixed([5; 32]),
-                signature: Fixed([6; 64]),
-            }),
+            ClientMsg::Auth(sample_auth()),
         ];
         for m in msgs {
             let bytes = encode(&m).unwrap();
@@ -483,6 +500,65 @@ mod tests {
         })
         .unwrap();
         assert!(push.len() < 170, "{}", push.len());
+    }
+
+    /// A login with every field filled, the ML-DSA certificate included.
+    fn sample_auth() -> Auth {
+        Auth {
+            identity_x25519: Fixed([1; 32]),
+            identity_ed25519: Fixed([2; 32]),
+            device: Fixed([3; 32]),
+            cert: Fixed([4; 64]),
+            client_nonce: Fixed([5; 32]),
+            signature: Fixed([6; 64]),
+            cert_pq: ByteBuf::from(vec![7; 30]),
+        }
+    }
+
+    /// Protocol 9 added the ML-DSA-87 signatures beside fields that were
+    /// already there: a login, revocation or close written without them
+    /// still reads, with the new fields empty, so the server can tell "not
+    /// sent" from "wrong". The three messages were recorded from v0.9.53's
+    /// own `encode` (the fixture file), not made by today's writer, so a
+    /// writer and reader changed together cannot hide a break.
+    #[test]
+    fn messages_without_the_ml_dsa_signatures_still_read() {
+        let recorded: Vec<Vec<u8>> = include_str!("fixtures/protocol-8.hex")
+            .lines()
+            .filter(|l| !l.starts_with('#') && !l.is_empty())
+            .map(|l| {
+                (0..l.len())
+                    .step_by(2)
+                    .map(|i| u8::from_str_radix(&l[i..i + 2], 16).unwrap())
+                    .collect()
+            })
+            .collect();
+        let [auth, revoke, close] = recorded.as_slice() else {
+            panic!("the fixture holds three messages");
+        };
+        let ClientMsg::Auth(a) = decode::<ClientMsg>(auth).unwrap() else {
+            panic!("not a login");
+        };
+        let old = Auth {
+            cert_pq: ByteBuf::new(),
+            ..sample_auth()
+        };
+        assert_eq!(a, old);
+        assert_eq!(
+            decode::<ClientMsg>(revoke).unwrap(),
+            ClientMsg::RevokeDevice {
+                device: Fixed([7; 32]),
+                signature: Fixed([8; 64]),
+                pq_signature: ByteBuf::new(),
+            }
+        );
+        assert_eq!(
+            decode::<ClientMsg>(close).unwrap(),
+            ClientMsg::CloseAccount {
+                signature: Fixed([8; 64]),
+                pq_signature: ByteBuf::new(),
+            }
+        );
     }
 
     #[test]

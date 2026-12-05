@@ -69,8 +69,11 @@ impl DsaKey {
 
     /// Checks an ML-DSA-87 signature made with this key over `msg`. A
     /// signature of the wrong length, or one whose encoding FIPS 204 does
-    /// not accept, is refused like a wrong one.
-    pub(crate) fn verify(&self, msg: &[u8], sig: &[u8]) -> Result<(), CryptoError> {
+    /// not accept, is refused like a wrong one. Public for the sync server,
+    /// which checks the account's own signatures (protocol 9); every
+    /// message signed in this workspace starts with its own domain tag, so
+    /// the empty context string adds nothing (see [`DsaSecret::sign`]).
+    pub fn verify(&self, msg: &[u8], sig: &[u8]) -> Result<(), CryptoError> {
         let sig = Signature::<MlDsa87>::try_from(sig).map_err(|_| CryptoError::Signature)?;
         self.0.verify(msg, &sig).map_err(|_| CryptoError::Signature)
     }
