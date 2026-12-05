@@ -1928,9 +1928,9 @@ async fn closing_twice_at_once(addr: SocketAddr) {
 
 /// The owner deletes a shared note for good (protocol 5). Returns what the
 /// note left on the server before (its edit, key epoch and share envelope),
-/// none of which may be stored afterwards, and an edit of another note that
-/// must still be there.
-async fn doc_deleting(addr: SocketAddr) -> (Vec<Vec<u8>>, Vec<u8>) {
+/// none of which may be stored afterwards, and what another note left there
+/// (an edit and a share envelope still waiting), which must all stay.
+async fn doc_deleting(addr: SocketAddr) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
     let alice = User::new();
     let bob = User::new();
     let mut l = Client::login(addr, &alice, &alice.device()).await;
@@ -1961,6 +1961,22 @@ async fn doc_deleting(addr: SocketAddr) -> (Vec<Vec<u8>>, Vec<u8>) {
     let (other, other_sub) = alice.doc("kept");
     l.subscribe(other_sub).await;
     assert_eq!(ack_seq(l.push(other, 1, &kept).await), (1, false));
+    // The other note's share, also waiting in Bob's inbox: deleting one
+    // document must not take the envelopes of another.
+    l.grant(other, bob.account(), Role::Reader, Some(1), 0)
+        .await;
+    assert!(matches!(l.recv().await, ServerMsg::Granted { .. }));
+    let kept_envelope = b"the other note key, sealed to bob".to_vec();
+    l.send(ClientMsg::SendEnvelope {
+        to: bob.account(),
+        payload: ByteBuf::from(kept_envelope.clone()),
+        nonce: 6,
+        doc: Some(other),
+        key_version: Some(1),
+    })
+    .await;
+    assert!(matches!(l.recv().await, ServerMsg::Sent { nonce: 6, .. }));
+    assert!(matches!(b.recv().await, ServerMsg::Envelope { .. }));
     // The phone follows the note, Bob too.
     p.subscribe(sub.clone()).await;
     let member_sub = Sub {
@@ -1987,9 +2003,13 @@ async fn doc_deleting(addr: SocketAddr) -> (Vec<Vec<u8>>, Vec<u8>) {
             member: bob.account()
         }
     );
-    // A retry after a lost answer is answered the same way.
+    // A retry after a lost answer is answered the same way, and so is an
+    // id that never named anything.
     l.send(ClientMsg::DeleteDoc { doc }).await;
     assert_eq!(l.recv().await, ServerMsg::Deleted { doc });
+    let never = Fixed([0xEE; 16]);
+    l.send(ClientMsg::DeleteDoc { doc: never }).await;
+    assert_eq!(l.recv().await, ServerMsg::Deleted { doc: never });
     // No device brings the note back, nor writes to it.
     p.send(ClientMsg::Subscribe {
         docs: vec![sub.clone()],
@@ -2008,8 +2028,12 @@ async fn doc_deleting(addr: SocketAddr) -> (Vec<Vec<u8>>, Vec<u8>) {
     })
     .await;
     b.expect_error(ErrorCode::NotFound).await;
-    // Bob's inbox no longer holds the share.
+    // Bob's inbox no longer holds the deleted note's share, only the other.
     let mut b2 = Client::login(addr, &bob, &bob.device()).await;
+    match b2.recv().await {
+        ServerMsg::Envelope { payload, .. } => assert_eq!(payload.into_vec(), kept_envelope),
+        other => panic!("expected the other note's share, got {other:?}"),
+    }
     b2.quiet().await;
     // The other note is untouched.
     let (items, _) = p
@@ -2020,11 +2044,11 @@ async fn doc_deleting(addr: SocketAddr) -> (Vec<Vec<u8>>, Vec<u8>) {
         })
         .await;
     assert_eq!(items, vec![(1, kept.clone())]);
-    (vec![edit, epoch, envelope], kept)
+    (vec![edit, epoch, envelope], vec![kept, kept_envelope])
 }
 
-/// Fails if `stored` still holds one of `gone`, or lost `kept`.
-fn assert_deleted(stored: &[Vec<u8>], gone: &[Vec<u8>], kept: &[u8]) {
+/// Fails if `stored` still holds one of `gone`, or lost one of `kept`.
+fn assert_deleted(stored: &[Vec<u8>], gone: &[Vec<u8>], kept: &[Vec<u8>]) {
     for g in gone {
         assert!(
             !stored.iter().any(|s| s == g),
@@ -2032,7 +2056,13 @@ fn assert_deleted(stored: &[Vec<u8>], gone: &[Vec<u8>], kept: &[u8]) {
             String::from_utf8_lossy(g)
         );
     }
-    assert!(stored.iter().any(|s| s == kept), "the other note was lost");
+    for k in kept {
+        assert!(
+            stored.iter().any(|s| s == k),
+            "the other note lost {:?}",
+            String::from_utf8_lossy(k)
+        );
+    }
 }
 
 #[tokio::test]

@@ -4956,6 +4956,7 @@ name = "qn-store"
 version = "0.1.0"
 dependencies = [
  "qn-crypto",
+ "qn-store",
  "rusqlite",
  "tempfile",
  "thiserror 2.0.21",

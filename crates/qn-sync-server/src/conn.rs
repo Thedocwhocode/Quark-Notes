@@ -949,8 +949,28 @@ impl<R: Repo> Conn<R> {
                 self.send(ServerMsg::Compacted { doc, seq }).await
             }
             ClientMsg::DeleteDoc { doc } => {
+                // Checked before the document's live state is made, so an id
+                // that names nothing (or someone else's document) leaves no
+                // entry in the hub: asking for many would otherwise grow it
+                // for as long as the connection lasts. Already gone answers
+                // like a deletion, for a retry after a lost answer.
+                match self.shared.repo.access(doc, account).await? {
+                    Access::Owner => {}
+                    Access::NoDoc => return self.send(ServerMsg::Deleted { doc }).await,
+                    _ => {
+                        self.error(
+                            ErrorCode::Forbidden,
+                            "only the owner can delete a document",
+                            Some(doc),
+                        )
+                        .await;
+                        return Ok(());
+                    }
+                }
                 // Under the document's turn, like closing an account: no
-                // append, grant or share envelope lands half way.
+                // append, grant or share envelope lands half way. The repo
+                // decides again there, in case the document changed hands
+                // or went in the meantime.
                 let hub = self.shared.hub.doc(doc);
                 let turn = hub.lock.lock().await;
                 match self.shared.repo.delete_doc(doc, account).await? {
@@ -975,6 +995,10 @@ impl<R: Repo> Conn<R> {
                     }
                 }
                 drop(turn);
+                drop(hub);
+                // A deleted document never comes back, so its live state
+                // goes now unless a connection still listens to it.
+                self.shared.hub.forget_if_idle(doc);
                 self.send(ServerMsg::Deleted { doc }).await
             }
             ClientMsg::Ping | ClientMsg::FetchHeader { .. } | ClientMsg::Auth(_) => {

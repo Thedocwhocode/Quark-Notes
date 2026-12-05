@@ -1018,13 +1018,22 @@ fn purging_a_note_drops_its_queue_and_its_meta_only() {
     s.put_outbox(&[2; 16], "n2", 0, b"epoch of n2", 2).unwrap();
     s.put_outbox(&[3; 16], "xn1", 0, b"epoch of xn1", 3)
         .unwrap();
-    for key in [
+    let gone = [
         "seen_epoch:n1",
         "pass:n1",
+        "signed-from/n1",
+        "editor-pass/n1",
+    ];
+    let kept = [
         "seen_epoch:xn1",
         "pass:n2",
+        "signed-from/xn1",
+        "editor-pass/n2",
+        // A change of keys under way clears its own.
+        "carry_note/n1",
         "n1",
-    ] {
+    ];
+    for key in gone.iter().chain(&kept) {
         s.set_meta(key, b"kept").unwrap();
     }
 
@@ -1032,9 +1041,37 @@ fn purging_a_note_drops_its_queue_and_its_meta_only() {
 
     let left: Vec<String> = s.outbox().unwrap().into_iter().map(|r| r.1).collect();
     assert_eq!(left, ["n2", "xn1"]);
-    assert!(s.meta("seen_epoch:n1").unwrap().is_none());
-    assert!(s.meta("pass:n1").unwrap().is_none());
-    for key in ["seen_epoch:xn1", "pass:n2", "n1"] {
+    for key in gone {
+        assert!(s.meta(key).unwrap().is_none(), "{key} was kept");
+    }
+    for key in kept {
         assert!(s.meta(key).unwrap().is_some(), "{key} was dropped");
     }
+}
+
+/// A purge that fails half way changes nothing: the note, its queue and
+/// its notes all stay, here and inside a caller's transaction.
+#[test]
+fn a_purge_that_fails_half_way_keeps_everything() {
+    let mut s = mem();
+    s.put_note(&note("n1", None, 1)).unwrap();
+    s.put_outbox(&[1; 16], "n1", 0, b"epoch of n1", 1).unwrap();
+    s.set_meta("pass:n1", b"kept").unwrap();
+    // The last delete fails, after the note and its queue went.
+    s.run_sql_for_tests(
+        "CREATE TEMP TRIGGER no_meta_delete BEFORE DELETE ON meta
+         BEGIN SELECT RAISE(ABORT, 'refused'); END",
+    )
+    .unwrap();
+    assert!(s.purge_note("n1").is_err());
+    let around = s.transaction(|st| {
+        st.set_meta("other", b"x")?;
+        assert!(st.purge_note("n1").is_err());
+        Ok(())
+    });
+    assert!(around.is_ok(), "the caller's transaction goes on");
+    assert!(s.note("n1").is_ok(), "the note went");
+    assert_eq!(s.outbox().unwrap().len(), 1, "its queue went");
+    assert!(s.meta("pass:n1").unwrap().is_some());
+    assert!(s.meta("other").unwrap().is_some());
 }

@@ -34,7 +34,8 @@ use crate::sync::account_of;
 use crate::workspace::Workspace;
 
 /// Meta key prefix: the first key version from which a note takes only
-/// signed edits (4 bytes, big endian).
+/// signed edits (4 bytes, big endian). This and [`EDITOR_PASS`] are spelled
+/// out again in qn-store's `purge_note`, which drops them with the note.
 pub(crate) const SIGNED_FROM: &str = "signed-from/";
 /// Meta key prefix: the owner's newest pass for this account to edit a
 /// shared note (version, 4 bytes big endian, then the pass).

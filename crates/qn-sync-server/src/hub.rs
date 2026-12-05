@@ -61,6 +61,12 @@ fn on_channel<T: Clone, R>(
         .or_insert_with(|| broadcast::channel(capacity).0))
 }
 
+/// Whether a document's live state is still held (a connection between
+/// lookup and use) or listened to (a subscription).
+fn in_use(h: &Arc<DocHub>) -> bool {
+    Arc::strong_count(h) > 1 || h.tx.receiver_count() > 0
+}
+
 #[derive(Default)]
 pub(crate) struct Hub {
     docs: Mutex<HashMap<DocId, Arc<DocHub>>>,
@@ -121,13 +127,25 @@ impl Hub {
         on_channel(&self.accounts, account, 16, broadcast::Sender::clone)
     }
 
+    /// Forgets one document's live state when nobody holds or listens to
+    /// it (a document just deleted, which never comes back).
+    pub fn forget_if_idle(&self, doc: DocId) {
+        let mut docs = self
+            .docs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if docs.get(&doc).is_some_and(|h| !in_use(h)) {
+            docs.remove(&doc);
+        }
+    }
+
     /// Forgets channels nobody listens to, so memory follows live use.
     pub fn sweep(&self) {
         let mut docs = self
             .docs
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        docs.retain(|_, h| Arc::strong_count(h) > 1 || h.tx.receiver_count() > 0);
+        docs.retain(|_, h| in_use(h));
         drop(docs);
         let mut map = self
             .inboxes
@@ -167,6 +185,23 @@ mod tests {
         hub.inbox(Fixed([4; 16]));
         hub.sweep();
         assert_eq!(hub.sizes(), (1, 1));
+    }
+
+    #[test]
+    fn forgetting_one_doc_spares_it_while_in_use() {
+        let hub = Hub::default();
+        let held = hub.doc(Fixed([1; 16]));
+        let heard = hub.doc(Fixed([2; 16]));
+        let _rx = heard.tx.subscribe();
+        drop(heard);
+        hub.doc(Fixed([3; 16]));
+        for d in 1..=4 {
+            hub.forget_if_idle(Fixed([d; 16]));
+        }
+        assert_eq!(hub.sizes(), (2, 0));
+        drop(held);
+        hub.forget_if_idle(Fixed([1; 16]));
+        assert_eq!(hub.sizes(), (1, 0));
     }
 
     #[test]

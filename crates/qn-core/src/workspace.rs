@@ -910,28 +910,43 @@ impl Workspace {
     ///
     /// On the server, the note's document (when it is ours: a note shared
     /// with us belongs to its owner) and each file's document are queued
-    /// for deletion with the manifest change, and go once the manifest is
-    /// all there (see `Workspace::deletes_owed`).
+    /// for deletion in the same transaction that stores the manifest
+    /// change, so neither is kept without the other (a crash in between
+    /// would otherwise lose the files' ids with the manifest entries that
+    /// named them). They go once the manifest is all on the server (see
+    /// `Workspace::deletes_owed`).
     pub(crate) fn erase_note(&mut self, id: &str) -> Result<()> {
         let (note_doc, ours) = self.note_doc(id)?;
-        let mut files = Vec::new();
-        self.write_manifest(|_, m| {
-            m.remove_note(id)?;
-            // Its files go with it, everywhere.
-            for a in m.attachments() {
-                if a.note == id {
-                    m.remove_attachment(&a.id)?;
-                    files.push(a.id);
-                }
-            }
-            Ok(())
-        })?;
+        if self.manifest_stale {
+            self.reload_manifest()?;
+        }
+        // Its files go with it, everywhere.
+        let files: Vec<String> = self
+            .manifest
+            .attachments()
+            .into_iter()
+            .filter(|a| a.note == id)
+            .map(|a| a.id)
+            .collect();
         let mut server_docs: Vec<qn_sync_proto::DocId> =
             files.iter().map(|f| self.asset_doc(f).0).collect();
         if ours {
             server_docs.push(note_doc);
         }
-        self.queue_server_deletes(&server_docs)?;
+        let owed = self.server_deletes_queued(&server_docs)?;
+        self.write_manifest_with(
+            |_, m| {
+                m.remove_note(id)?;
+                for f in &files {
+                    m.remove_attachment(f)?;
+                }
+                Ok(())
+            },
+            |st| match &owed {
+                Some(bytes) => st.set_meta(crate::sync::PENDING_DELETES, bytes),
+                None => Ok(()),
+            },
+        )?;
         self.docs.remove(id);
         self.forget_vectors(id);
         self.store.purge_note(id)?;
@@ -1223,6 +1238,17 @@ impl Workspace {
         &mut self,
         f: impl FnOnce(&Self, &Manifest) -> Result<()>,
     ) -> Result<()> {
+        self.write_manifest_with(f, |_| Ok(()))
+    }
+
+    /// [`Workspace::write_manifest`], with `with` writing to the store in
+    /// the same transaction as the change: both are stored, or neither.
+    /// `with` runs only when the change changed something.
+    pub(crate) fn write_manifest_with(
+        &mut self,
+        f: impl FnOnce(&Self, &Manifest) -> Result<()>,
+        with: impl FnOnce(&qn_store::Store) -> qn_store::Result<()>,
+    ) -> Result<()> {
         if self.manifest_stale {
             self.reload_manifest()?;
         }
@@ -1235,7 +1261,10 @@ impl Workspace {
                 return Ok(false);
             };
             let id: [u8; 16] = qn_crypto::random_bytes()?;
-            self.store.append_manifest_update(&update, false, &id)?;
+            self.store.transaction(|st| {
+                st.append_manifest_update(&update, false, &id)?;
+                with(st)
+            })?;
             Ok(true)
         });
         match stored {
