@@ -332,11 +332,29 @@ mod tests {
         for field in ["suite", "recipient_kem", "kem_ct"] {
             assert!(!json.contains(field), "{field} in a classic envelope");
         }
-        // And an envelope written by an app before entrega 8 (no such
-        // fields at all) still reads as classic and opens.
+        // The JSON round trip keeps every field.
         let back: ShareEnvelope = serde_json::from_str(&json).unwrap();
         assert_eq!(back, env);
         assert!(open_share(&bob, &back, &alice.public()).is_ok());
+    }
+
+    /// An envelope written by the app before entrega 8 (v0.9.47, sealed with
+    /// the code of that version and frozen here) still parses, verifies and
+    /// gives the same note key. The reference is fixed text, not something
+    /// this version's serializer or KDF produced, so a change to either that
+    /// breaks old invites fails here. Alice is `MasterKey([1; 32])`, Bob is
+    /// `MasterKey([2; 32])` and the note key is `[3; 32]`, version 1.
+    #[test]
+    fn an_envelope_from_before_entrega_8_still_opens() {
+        const V0_9_47: &str = r#"{"note_id":"n1","version":1,"sender":{"x25519":"uCmcqshESbIqlZUdblTDawCtGKAzDCCqkALyp6epVzI=","ed25519":"birmM2/6cQ2YWT7v+ivW0SeBVjAvOszsbfx4SecmL+0="},"recipient_x25519":"6QSd3vY8WPjF0NxOaAnFPHciJUSBxHUyucSKABgJuXc=","ephemeral":"FrDaZ2dqhga+EWxPuChWBOCqrThNz4iJaICQIX9/UD8=","sealed":"7TUF9h7M8rMRxdWM5yJwpjfL2V8NvOniYaL8+CXcx2vPdP2AV6LIg/NIDexwuyGsT2ebxR6sVCpAFgxss0WCQNSertE09gw1","context":"Y3R4","signature":"3aK9qsyK5ZU21EEYKTTYMTz4ZhWeOQyboF2K3HFco49rpbLYJHy/oEhpcNvNLgco3rMmB5a71Ojxm2XGb5XyDw=="}"#;
+        let master = |b| crate::keys::MasterKey(crate::keys::Key32::from_bytes([b; 32]));
+        let alice = Identity::from_master(&master(1));
+        let bob = Identity::from_master(&master(2));
+        let env: ShareEnvelope = serde_json::from_str(V0_9_47).unwrap();
+        assert_eq!(env.suite, SUITE_CLASSIC);
+        let got = open_share(&bob, &env, &alice.public()).unwrap();
+        assert_eq!(got.key.expose(), &[3u8; 32]);
+        assert_eq!(got.version, 1);
     }
 
     /// The server (or anyone in the middle) turning a hybrid envelope into a

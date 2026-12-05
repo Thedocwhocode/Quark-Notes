@@ -738,8 +738,10 @@ dá desempenho e segurança de memória sem coletor de lixo.
      lá e nada de outro aparelho falta ler, para nenhuma edição se perder;
    - leva a limpeza aos outros aparelhos e a quem recebeu a nota compartilhada, que
      trocam o histórico pelo retrato;
-   - tem teste que procura o texto apagado nos bytes do cofre, do servidor e de um
-     aparelho novo, e não o encontra.
+   - tem teste que abre (decifra) o histórico guardado no cofre, no servidor e num
+     aparelho novo e não encontra o texto apagado em nenhuma versão; procurar só nos
+     bytes cifrados não prova nada, porque o texto cifrado já não aparece mesmo antes
+     da limpeza.
 
 **Pronto quando:** o teste de "nada em claro" passa com todos os tipos de conteúdo das
 fases 2 a 9; o modelo de ameaças está publicado no repositório; nenhuma revisão deixa
