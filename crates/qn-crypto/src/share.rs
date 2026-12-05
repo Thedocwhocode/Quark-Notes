@@ -13,6 +13,10 @@
 //! shows none of them. Think of a letter whose subject line moved from the
 //! outside of the envelope to the first line inside it. A key epoch keeps
 //! the plain shape: its note id travels in clear in the epoch anyway.
+//!
+//! From the ML-DSA delivery on, an invite also carries the sender's
+//! ML-DSA-87 signature (`pq_signature`, see [`crate::dsa`]). An epoch's
+//! envelopes do not need one: the epoch's own ML-DSA signature covers them.
 
 use serde::{Deserialize, Serialize};
 use x25519_dalek::{PublicKey, StaticSecret};
@@ -20,7 +24,7 @@ use x25519_dalek::{PublicKey, StaticSecret};
 use crate::pad::{pad_to, padded_len, unpad};
 use crate::{
     CryptoError, Identity, KEM_CT_LEN, Key32, NoteKey, PublicIdentity, Recipient, SUITE_CLASSIC,
-    SUITE_HYBRID, aad, open, random_bytes, seal,
+    SUITE_HYBRID, Signatory, aad, open, random_bytes, seal,
 };
 
 /// The hidden part of an invite is padded to at least this many bytes: it
@@ -71,6 +75,11 @@ pub struct ShareEnvelope {
     pub hidden: Vec<u8>,
     #[serde(with = "crate::b64")]
     pub signature: Vec<u8>,
+    /// Invites from the ML-DSA delivery on: the sender's ML-DSA-87
+    /// signature over the same bytes as `signature`. Left out of the JSON
+    /// when empty (an epoch's envelopes, and every envelope made before).
+    #[serde(default, skip_serializing_if = "Vec::is_empty", with = "crate::b64")]
+    pub pq_signature: Vec<u8>,
 }
 
 /// What [`open_invite`] gives back: the note the invite is for, the
@@ -143,7 +152,13 @@ impl ShareEnvelope {
     /// The classic transcript does not cover the two hybrid fields, so a
     /// classic envelope carrying either of them is refused here: no one can
     /// add bytes to an envelope that its signature does not vouch for.
-    pub(crate) fn check_signature(&self) -> Result<(), CryptoError> {
+    ///
+    /// `sender` is the envelope's sender, with their ML-DSA key when their
+    /// card is known; the ML-DSA signature is then required too.
+    pub(crate) fn check_signature(&self, sender: Signatory<'_>) -> Result<(), CryptoError> {
+        if sender.identity != &self.sender {
+            return Err(CryptoError::Signature);
+        }
         if self.suite == SUITE_CLASSIC && !(self.recipient_kem.is_empty() && self.kem_ct.is_empty())
         {
             return Err(CryptoError::Signature);
@@ -153,7 +168,7 @@ impl ShareEnvelope {
         if !self.hidden.is_empty() && !(self.note_id.is_empty() && self.context.is_empty()) {
             return Err(CryptoError::Format("an invite names its note twice"));
         }
-        self.sender.verify(&self.signed_bytes(), &self.signature)
+        sender.verify(&self.signed_bytes(), &self.signature, &self.pq_signature)
     }
 
     /// Binds the sealed hidden part to the envelope's key version and
@@ -328,6 +343,7 @@ fn seal_envelope(
         kem_ct: Vec::new(),
         hidden: Vec::new(),
         signature: Vec::new(),
+        pq_signature: Vec::new(),
     };
     let kem_ss = recipient.kem().map(|kem| {
         let (ct, ss) = kem.encapsulate();
@@ -349,7 +365,13 @@ fn seal_envelope(
         env.hidden = seal(&kek, &env.hidden_aad(), &padded)?;
     }
     env.sealed = seal(&kek, &key_aad(note_id, key.version), key.key.expose())?;
-    env.signature = sender.sign(&env.signed_bytes()).to_vec();
+    let msg = env.signed_bytes();
+    env.signature = sender.sign(&msg).to_vec();
+    // Only an invite stands alone; an epoch's envelope is covered by the
+    // epoch's ML-DSA signature (see the module docs).
+    if hide {
+        env.pq_signature = sender.sign_pq(&msg)?;
+    }
     Ok(env)
 }
 
@@ -357,7 +379,10 @@ fn seal_envelope(
 /// epoch's; an invite from entrega 8b2 on goes through [`open_invite`]).
 /// The caller must name the sender it trusts (a pinned contact, checked by
 /// fingerprint, or the note's owner from a signed member list). The server
-/// can never inject a key of its own.
+/// can never inject a key of its own. Such an envelope carries no ML-DSA
+/// signature of its own (an epoch's is covered by the epoch's, see the
+/// module docs), so only the sender's identity is asked for: a sender's
+/// ML-DSA key here could only refuse every envelope.
 pub fn open_share(
     me: &Identity,
     env: &ShareEnvelope,
@@ -378,11 +403,13 @@ pub fn open_share(
 /// Opens an invite addressed to `me`: one from entrega 8b2 on, whose note
 /// id and context are hidden, or an older one that shows them in clear
 /// (it was sealed before and still waits in someone's inbox). The checks
-/// on the sender are those of [`open_share`].
-pub fn open_invite(
+/// on the sender are those of [`open_share`]; give the sender's ML-DSA key
+/// ([`Signatory::hybrid`]) once their card is known, so an invite without
+/// the ML-DSA signature is refused.
+pub fn open_invite<'a>(
     me: &Identity,
     env: &ShareEnvelope,
-    expected_sender: &PublicIdentity,
+    expected_sender: impl Into<Signatory<'a>>,
 ) -> Result<OpenedInvite, CryptoError> {
     let kek = envelope_kek(me, env, expected_sender)?;
     let (note_id, context) = if env.hidden.is_empty() {
@@ -404,15 +431,12 @@ pub fn open_invite(
 /// key-encryption key: the sender is the one expected and signed every
 /// field, the envelope is addressed to `me` (and, hybrid, to `me`'s current
 /// ML-KEM key), and both DH results are contributory.
-fn envelope_kek(
+fn envelope_kek<'a>(
     me: &Identity,
     env: &ShareEnvelope,
-    expected_sender: &PublicIdentity,
+    expected_sender: impl Into<Signatory<'a>>,
 ) -> Result<Key32, CryptoError> {
-    if expected_sender != &env.sender {
-        return Err(CryptoError::Signature);
-    }
-    env.check_signature()?;
+    env.check_signature(expected_sender.into())?;
     if env.recipient_x25519 != me.public().x25519 {
         return Err(CryptoError::Decrypt);
     }
@@ -501,7 +525,7 @@ mod tests {
 
     /// Bob's recipient for the hybrid envelope, from his checked card.
     fn hybrid(bob: &Identity) -> Recipient {
-        bob.kem_card().verify(&bob.public()).unwrap()
+        bob.kem_card().unwrap().verify(&bob.public()).unwrap()
     }
 
     #[test]
@@ -693,6 +717,41 @@ mod tests {
         );
         let carol = Identity::from_master(&crate::MasterKey::generate().unwrap());
         assert!(open_invite(&carol, &env, &alice.public()).is_err());
+    }
+
+    /// An invite's ML-DSA signature: required once the sender's ML-DSA key
+    /// is known, so stripping it (to fall back on Ed25519) or checking
+    /// with someone else's key is refused; without the key it is ignored.
+    /// A plain envelope (an epoch's) carries none, which costs no
+    /// protection: the epoch's own ML-DSA signature covers it.
+    #[test]
+    fn an_invite_carries_a_required_ml_dsa_signature() {
+        let (alice, bob, key) = pair();
+        let mallory = Identity::from_master(&crate::MasterKey::generate().unwrap());
+        let env = seal_invite(&alice, &hybrid(&bob), &key, inside("n1", b"{}")).unwrap();
+        assert_eq!(env.pq_signature.len(), crate::DSA_SIG_LEN);
+        let (id, dsa, wrong) = (alice.public(), alice.dsa_key(), mallory.dsa_key());
+        assert!(open_invite(&bob, &env, Signatory::hybrid(&id, &dsa)).is_ok());
+        assert!(open_invite(&bob, &env, &id).is_ok());
+        assert!(open_invite(&bob, &env, Signatory::hybrid(&id, &wrong)).is_err());
+        let mut stripped = env.clone();
+        stripped.pq_signature.clear();
+        assert!(open_invite(&bob, &stripped, Signatory::hybrid(&id, &dsa)).is_err());
+        assert!(open_invite(&bob, &stripped, &id).is_ok());
+        let mut flipped = env.clone();
+        flipped.pq_signature[100] ^= 1;
+        assert!(open_invite(&bob, &flipped, Signatory::hybrid(&id, &dsa)).is_err());
+        // It survives JSON.
+        let back: ShareEnvelope =
+            serde_json::from_str(&serde_json::to_string(&env).unwrap()).unwrap();
+        assert!(open_invite(&bob, &back, Signatory::hybrid(&id, &dsa)).is_ok());
+        let plain = seal_share(&alice, &hybrid(&bob), "n1", &key, b"{}").unwrap();
+        assert!(plain.pq_signature.is_empty());
+        assert!(
+            !serde_json::to_string(&plain)
+                .unwrap()
+                .contains("pq_signature")
+        );
     }
 
     /// A reader's invite and an editor's, whose context carries a pass and

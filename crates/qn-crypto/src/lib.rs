@@ -5,7 +5,7 @@
 //!                             ├─wraps─► Master Key (random, 32 B)
 //! recovery phrase ─HKDF──► RK ┘             │
 //!                                           ├─HKDF─► SQLCipher key
-//!                                           ├─HKDF─► identity (X25519 + Ed25519 + ML-KEM-1024)
+//!                                           ├─HKDF─► identity (X25519 + Ed25519 + ML-KEM-1024 + ML-DSA-87)
 //!                                           ├─wraps─► note keys (random, per note)
 //!                                           └─wraps─► attachment keys (random, per file)
 //! ```
@@ -17,6 +17,7 @@
 mod aead;
 mod asset;
 mod b64;
+mod dsa;
 mod epoch;
 mod error;
 mod handover;
@@ -36,6 +37,7 @@ pub use asset::{
     ASSET_CHUNK, ASSET_PIECE_MAX, AssetIndex, AssetKey, WrappedAssetKey, file_fingerprint,
     piece_blob, split_piece,
 };
+pub use dsa::{DSA_KEY_LEN, DSA_SIG_LEN, DsaKey, Signatory};
 pub use epoch::KeyEpoch;
 pub use error::CryptoError;
 pub use handover::IdentityHandover;
@@ -92,6 +94,8 @@ mod tests {
         // The post-quantum half of the identity (the `zeroize` feature of
         // `ml-kem`).
         wipes_on_drop::<ml_kem::ml_kem_1024::DecapsulationKey>();
+        // And of the signature (the `zeroize` feature of `ml-dsa`).
+        wipes_on_drop::<ml_dsa::SigningKey<ml_dsa::MlDsa87>>();
     }
 
     #[test]

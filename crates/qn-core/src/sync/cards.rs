@@ -70,7 +70,7 @@ impl Workspace {
     /// identity always has its card.
     pub(super) fn recipient_for(&self, identity: &PublicIdentity) -> Result<Recipient> {
         if *identity == self.identity.public() {
-            return self.own_recipient();
+            return Ok(self.identity.recipient());
         }
         let account = account_of(identity);
         let Some(bytes) = self.store.contact_card(&account.0)? else {
@@ -91,11 +91,6 @@ impl Workspace {
         }
     }
 
-    /// This account itself as a recipient: always hybrid.
-    pub(super) fn own_recipient(&self) -> Result<Recipient> {
-        Ok(self.identity.kem_card().verify(&self.identity.public())?)
-    }
-
     /// Whether `identity` has a card pinned here (or is our own).
     pub(super) fn has_card(&self, identity: &PublicIdentity) -> Result<bool> {
         #[cfg(test)]
@@ -110,7 +105,7 @@ impl Workspace {
     /// then a request for the card of each person on our notes, among the
     /// contacts or waiting for an invite, that has none pinned yet.
     pub(super) fn cards_owed(&self, s: &mut SyncSession) -> Result<Vec<ClientMsg>> {
-        let own = serde_json::to_vec(&self.identity.kem_card())?;
+        let own = serde_json::to_vec(&self.identity.kem_card()?)?;
         let mut out = vec![ClientMsg::PutKemCard {
             card: ByteBuf::from(own),
         }];
@@ -499,7 +494,7 @@ mod tests {
         ServerMsg::KemCard {
             account: who.account(),
             card: Some(ByteBuf::from(
-                serde_json::to_vec(&who.identity.kem_card()).unwrap(),
+                serde_json::to_vec(&who.identity.kem_card().unwrap()).unwrap(),
             )),
         }
     }
@@ -508,7 +503,7 @@ mod tests {
     /// answer, or one that came late), so only a poll sends the invite.
     fn pin(w: &Workspace, bia: &Workspace, code: &str) {
         let account = bia.account().0;
-        let card = serde_json::to_vec(&bia.identity.kem_card()).unwrap();
+        let card = serde_json::to_vec(&bia.identity.kem_card().unwrap()).unwrap();
         w.store.remember_contact(&account, code, 1).unwrap();
         w.store.pin_contact_card(&account, &card).unwrap();
     }
@@ -605,13 +600,17 @@ mod tests {
         let swapped = ServerMsg::KemCard {
             account: bia.account(),
             card: Some(ByteBuf::from(
-                serde_json::to_vec(&carol.identity.kem_card()).unwrap(),
+                serde_json::to_vec(&carol.identity.kem_card().unwrap()).unwrap(),
             )),
         };
         assert!(w.sync_handle(&mut s, swapped).unwrap().is_empty());
         assert!(w.store.contact_card(&bia.account().0).unwrap().is_none());
         assert!(w.members(&note_id).unwrap()[0].waiting);
         assert_eq!(s.changes.errors.len(), 1);
+        // A card as this app writes it (with its ML-DSA key and both of
+        // its signatures) fits under the server's limit.
+        let own = serde_json::to_vec(&w.identity.kem_card().unwrap()).unwrap();
+        assert!(own.len() <= MAX_KEM_CARD, "{}", own.len());
         // Garbage and an oversized card are refused the same way.
         for bytes in [b"not a card".to_vec(), vec![b' '; MAX_KEM_CARD + 1]] {
             let bad = ServerMsg::KemCard {

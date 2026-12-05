@@ -739,7 +739,30 @@ dá desempenho e segurança de memória sem coletor de lixo.
      nota é o log e devolve o id antes de conferir as assinaturas, que ainda o cobrem, então
      uma época movida para outra nota é recusada. Convites e épocas antigos continuam
      abrindo (achado 6 fechado).
-   - **ML-DSA-87, a fazer:** assinaturas híbridas Ed25519 + ML-DSA-87.
+   - **ML-DSA-87:** assinaturas híbridas Ed25519 + ML-DSA-87 (FIPS 204), em três partes.
+     A assinatura Ed25519 fica exatamente como era e a ML-DSA vai num campo à parte sobre
+     os mesmos bytes, então um app de antes ainda confere tudo e não há troca de
+     protocolo. Quem já conhece a chave ML-DSA de alguém exige as duas assinaturas dele;
+     quem não conhece confere a Ed25519, como antes.
+     - **a, feita na v0.9.51:** `ml-dsa` 0.1.2 da RustCrypto (Rust puro, sem `unsafe`,
+       testado contra o ACVP do NIST, sem auditoria independente: o híbrido cobre esse
+       risco). A identidade deriva a chave ML-DSA-87 da chave mestra (`DsaKey`, travada
+       por um teste com o vetor do rascunho da IETF); o cartão leva essa chave, amarrada à
+       identidade pela Ed25519 e provada por uma assinatura da própria chave. Épocas e
+       convites levam `pq_signature`; os envelopes de uma época ficam cobertos pela
+       assinatura da época. `Signatory` diz quem assinou e, se a chave ML-DSA dele é
+       conhecida, torna a segunda assinatura obrigatória. O `qn-core` ainda confere só a
+       Ed25519.
+     - **b, a fazer:** o `qn-core` fixa a chave ML-DSA do cartão (troca o cartão fixado
+       sem ela pelo novo quando a chave ML-KEM é a mesma, e nunca o contrário: um servidor
+       pode servir o cartão sem a parte ML-DSA, que a assinatura antiga não cobre) e passa
+       a exigir as duas assinaturas em épocas e convites de quem tem a chave fixada. O que
+       essa pessoa assinou antes de atualizar (épocas antigas, convites ainda na caixa) não
+       tem a segunda assinatura: a regra para aceitá-los sem abrir brecha de rebaixamento
+       (por exemplo, pela versão da chave da nota) é decidida nessa parte.
+     - **c, a fazer:** a segunda assinatura nas edições, nos passes de editor, nas
+       decisões de membros, na ponte de troca de identidade e nos certificados de
+       aparelho. As edições ficam por último pelo tamanho (4627 bytes por assinatura).
 9. **Limpar o histórico de edições**, pedida em 05/12/2026 depois da entrega 7c. Cada
    nota e cada conversa guardam, cifrado, o histórico de todas as edições (é ele que
    deixa mesclar o que dois aparelhos escreveram ao mesmo tempo). Então uma frase

@@ -117,7 +117,7 @@ fn main() {
         seal_share(&owner, &member.public().into(), "nota", &note, b"ctx").expect("share");
     // The hybrid envelope (X25519 + ML-KEM-1024) and the signed card it is
     // sealed from.
-    let card = member.kem_card();
+    let card = member.kem_card().expect("card");
     let to = card.verify(&member.public()).expect("card");
     let hybrid = seal_share(&owner, &to, "nota", &note, b"ctx").expect("share");
     let newer = note.rotate().expect("rotate");

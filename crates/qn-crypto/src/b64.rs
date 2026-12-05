@@ -45,3 +45,35 @@ pub mod arr16 {
             .map_err(|_| serde::de::Error::custom("expected 16 bytes"))
     }
 }
+
+/// The traits a post-quantum public key (`KemKey`, `DsaKey`) shares: `Debug`
+/// shows the first 8 bytes of its digest, never the key itself; serde
+/// writes it as base64 of its encoded bytes and reads it back through its
+/// `from_bytes`, so a key of the wrong size never deserializes. The type
+/// needs `digest() -> [u8; 32]`, `to_bytes() -> Vec<u8>` and
+/// `from_bytes(&[u8]) -> Result<Self, CryptoError>`.
+macro_rules! public_key_traits {
+    ($t:ident) => {
+        impl ::std::fmt::Debug for $t {
+            fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+                let d = self.digest();
+                let hex: String = d[..8].iter().map(|b| format!("{b:02x}")).collect();
+                write!(f, "{}({hex}…)", stringify!($t))
+            }
+        }
+
+        impl ::serde::Serialize for $t {
+            fn serialize<S: ::serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+                $crate::b64::serialize(&self.to_bytes(), s)
+            }
+        }
+
+        impl<'de> ::serde::Deserialize<'de> for $t {
+            fn deserialize<D: ::serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+                let raw = $crate::b64::deserialize(d)?;
+                Self::from_bytes(&raw).map_err(::serde::de::Error::custom)
+            }
+        }
+    };
+}
+pub(crate) use public_key_traits;

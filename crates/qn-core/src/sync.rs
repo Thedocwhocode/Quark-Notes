@@ -1118,7 +1118,7 @@ impl Workspace {
             ) else {
                 continue;
             };
-            let mut recipients = vec![self.own_recipient()?];
+            let mut recipients = vec![self.identity.recipient()];
             for (_, code) in self.store.members(&note_id)? {
                 if let Ok(p) = parse_share_code(&code) {
                     recipients.push(self.recipient_for(&p)?);
@@ -3731,7 +3731,7 @@ impl Workspace {
         // Each member with their pinned card; one with none yet (they have
         // not opened the updated app) gets this key in the classic suite,
         // so a removal changes the key at once (entrega 8b).
-        let mut recipients = vec![self.own_recipient()?];
+        let mut recipients = vec![self.identity.recipient()];
         let mut listed = HashSet::new();
         for (account, code) in self.store.members(note_id)? {
             if Some(&account) == removed {

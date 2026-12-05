@@ -16,12 +16,17 @@
 //! knows which note's log it came from and puts the id back
 //! ([`KeyEpoch::from_wire`]) before checking the signatures, which still
 //! cover it. The server keeps the epoch without learning the note's id.
+//!
+//! From the ML-DSA delivery on, the owner also signs the epoch with
+//! ML-DSA-87 (`pq_signature`, see [`crate::dsa`]). That one signature is
+//! enough for the envelopes inside too: it covers each envelope's Ed25519
+//! signature, which changes with any change to the envelope.
 
 use serde::{Deserialize, Serialize};
 
 use crate::{
     CryptoError, EditorPass, Identity, NoteKey, PASS_LEN, PublicIdentity, Recipient, ShareEnvelope,
-    aad, open, open_share, seal, seal_share,
+    Signatory, aad, open, open_share, seal, seal_share,
 };
 
 /// Context bytes signed inside the envelopes of an epoch.
@@ -50,6 +55,11 @@ pub struct KeyEpoch {
     /// it so the server does not learn who may edit.
     #[serde(default, skip_serializing_if = "Vec::is_empty", with = "crate::b64")]
     pub passes: Vec<u8>,
+    /// The owner's ML-DSA-87 signature over the same bytes as `signature`.
+    /// Absent on epochs from before ML-DSA; an app from before it ignores
+    /// the field and checks `signature` as always.
+    #[serde(default, skip_serializing_if = "Vec::is_empty", with = "crate::b64")]
+    pub pq_signature: Vec<u8>,
 }
 
 /// Binds the sealed list of editor passes to its note and key version.
@@ -172,6 +182,7 @@ impl KeyEpoch {
             signature: Vec::new(),
             signed: editors.is_some(),
             passes: Vec::new(),
+            pq_signature: Vec::new(),
         };
         if let Some(editors) = editors.filter(|e| !e.is_empty()) {
             let mut plain =
@@ -185,7 +196,9 @@ impl KeyEpoch {
             }
             epoch.passes = seal(&new.key, &passes_aad(note_id, new.version), &plain)?;
         }
-        epoch.signature = owner.sign(&epoch.signed_bytes()).to_vec();
+        let msg = epoch.signed_bytes();
+        epoch.signature = owner.sign(&msg).to_vec();
+        epoch.pq_signature = owner.sign_pq(&msg)?;
         Ok(epoch)
     }
 
@@ -222,20 +235,26 @@ impl KeyEpoch {
     /// envelope's signature, and each envelope's signature covers the rest
     /// of that envelope, so any change anywhere is refused here, not only
     /// by the one member the changed envelope was meant for.
-    pub fn verify(&self, owner: &PublicIdentity) -> Result<(), CryptoError> {
-        if &self.owner != owner {
+    ///
+    /// `owner` is the owner's identity alone, or with their ML-DSA key from
+    /// their checked card ([`Signatory::hybrid`]); with the key, the epoch's
+    /// ML-DSA signature is required too (see [`crate::dsa`]).
+    pub fn verify<'a>(&self, owner: impl Into<Signatory<'a>>) -> Result<(), CryptoError> {
+        let owner = owner.into();
+        let owner_id = owner.identity;
+        if &self.owner != owner_id {
             return Err(CryptoError::Signature);
         }
-        owner.verify(&self.signed_bytes(), &self.signature)?;
+        owner.verify(&self.signed_bytes(), &self.signature, &self.pq_signature)?;
         for e in &self.envelopes {
             if e.note_id != self.note_id
                 || e.version != self.version
-                || &e.sender != owner
+                || &e.sender != owner_id
                 || e.context != EPOCH_CONTEXT
             {
                 return Err(CryptoError::Signature);
             }
-            e.check_signature()?;
+            e.check_signature(owner_id.into())?;
         }
         Ok(())
     }
@@ -444,7 +463,7 @@ mod tests {
         let (owner, member) = (person(), person());
         let old = NoteKey::generate().unwrap();
         let new = old.rotate().unwrap();
-        let card = member.kem_card().verify(&member.public()).unwrap();
+        let card = member.kem_card().unwrap().verify(&member.public()).unwrap();
         let epoch = KeyEpoch::create_signed(
             &owner,
             "n1",
@@ -493,6 +512,46 @@ mod tests {
     /// before entrega 8b2, with its note id in clear: recorded then and
     /// kept as it was, so a change to the format here cannot move it.
     const V0_9_49_EPOCH: &str = r#"{"note_id":"n1","version":2,"owner":{"x25519":"SsU5eOFGkkvsSvkUebAglCDnri+/s41RMOkGWFDFog0=","ed25519":"EQghHMBOQ0eDqSyiBGUmqpguO7v7Dwh0B0VLCAXJpU4="},"envelopes":[{"note_id":"n1","version":2,"sender":{"x25519":"SsU5eOFGkkvsSvkUebAglCDnri+/s41RMOkGWFDFog0=","ed25519":"EQghHMBOQ0eDqSyiBGUmqpguO7v7Dwh0B0VLCAXJpU4="},"recipient_x25519":"SsU5eOFGkkvsSvkUebAglCDnri+/s41RMOkGWFDFog0=","ephemeral":"xwgj6nwZ0QbGRetApB1v8Xls3/7MY6djoOF2J8t5PiQ=","sealed":"3UzcClM6pSxAcAYu1QPiaK5kLvbko4Hoz+ucah3v0NXrQqtVX3V4ndY8d1DQLGwDro1C3Fv6fz2KXtVN1i9xPiDSEQtpKvCX","context":"a2V5LWVwb2No","signature":"IQhV4BBF5wTXy48Wk0s2xkzzQ3KEPY64AfsipDgn8ZgKklFWCq1mkERP/NNZb0dScVbDgomOo3CpF6w682WrCQ=="}],"prev":"CrhzgcIdmEoBQi0fB1pmo1aVSXlhnSDBUcztIGrCG8RO25dvBC3h6e1D6/7+3BtIHFWjAnQJ98EClzaAQ6ZrWOMcn53Tz2JY","signature":"hljCFjqtpNmHShq2wGomj/41dlLIRbaWGtRufMTiE4m7q5crwOSNaETaZ7dubFkNERdMMPO60H5tZ5SgzSQVDA==","signed":true}"#;
+
+    /// The epoch's ML-DSA signature: required once the owner's ML-DSA key
+    /// is known, ignored before (as an app from before ML-DSA ignores it).
+    /// Stripping it, swapping it or checking with someone else's ML-DSA
+    /// key is refused; the frozen epoch from before ML-DSA still checks
+    /// with the owner's identity alone, and is refused once the ML-DSA key
+    /// is required, as anything without that signature is.
+    #[test]
+    fn an_epoch_carries_a_required_ml_dsa_signature() {
+        let (owner, bia, mallory) = (person(), person(), person());
+        let old = NoteKey::generate().unwrap();
+        let new = old.rotate().unwrap();
+        let to = [owner.public(), bia.public()].map(Recipient::from);
+        let epoch = KeyEpoch::create(&owner, "n1", &old, &new, &to).unwrap();
+        assert_eq!(epoch.pq_signature.len(), crate::DSA_SIG_LEN);
+        let (id, dsa) = (owner.public(), owner.dsa_key());
+        epoch.verify(Signatory::hybrid(&id, &dsa)).unwrap();
+        epoch.verify(&id).unwrap();
+        let wrong = mallory.dsa_key();
+        assert!(epoch.verify(Signatory::hybrid(&id, &wrong)).is_err());
+        let mut stripped = epoch.clone();
+        stripped.pq_signature.clear();
+        assert!(stripped.verify(Signatory::hybrid(&id, &dsa)).is_err());
+        stripped.verify(&id).unwrap();
+        // Another epoch's ML-DSA signature, over different bytes.
+        let other = KeyEpoch::create(&owner, "n2", &old, &new, &to).unwrap();
+        let mut swapped = epoch.clone();
+        swapped.pq_signature = other.pq_signature;
+        assert!(swapped.verify(Signatory::hybrid(&id, &dsa)).is_err());
+        // The ML-DSA signature survives the wire form.
+        let back = KeyEpoch::from_wire(&epoch.to_wire().unwrap(), "n1").unwrap();
+        back.verify(Signatory::hybrid(&id, &dsa)).unwrap();
+        let frozen = KeyEpoch::from_wire(V0_9_49_EPOCH.as_bytes(), "n1").unwrap();
+        frozen.verify(&frozen.owner).unwrap();
+        assert!(
+            frozen
+                .verify(Signatory::hybrid(&frozen.owner, &dsa))
+                .is_err()
+        );
+    }
 
     /// An epoch written before entrega 8b2 still reads and verifies; read as
     /// another note's it is refused outright; and it leaves in the new wire
