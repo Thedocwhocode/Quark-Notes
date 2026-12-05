@@ -432,7 +432,7 @@ mod tests {
         let mut digest = env.clone();
         digest.recipient_kem[0] ^= 1;
         assert!(base != kek(Some(&ss), &digest));
-        let mut ct = env.clone();
+        let mut ct = env;
         ct.kem_ct[0] ^= 1;
         assert!(base != kek(Some(&ss), &ct));
     }
