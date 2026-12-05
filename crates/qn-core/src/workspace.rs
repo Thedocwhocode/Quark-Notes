@@ -907,7 +907,13 @@ impl Workspace {
     /// here and the erase can be tried again; if purging fails after it,
     /// the removal already reaches the other devices and the next try (or
     /// the next projection of the manifest) finishes it here.
+    ///
+    /// On the server, the note's document (when it is ours: a note shared
+    /// with us belongs to its owner) and each file's document are queued
+    /// for deletion with the manifest change, and go once the manifest is
+    /// all there (see `Workspace::deletes_owed`).
     pub(crate) fn erase_note(&mut self, id: &str) -> Result<()> {
+        let (note_doc, ours) = self.note_doc(id)?;
         let mut files = Vec::new();
         self.write_manifest(|_, m| {
             m.remove_note(id)?;
@@ -920,11 +926,25 @@ impl Workspace {
             }
             Ok(())
         })?;
+        let mut server_docs: Vec<qn_sync_proto::DocId> =
+            files.iter().map(|f| self.asset_doc(f).0).collect();
+        if ours {
+            server_docs.push(note_doc);
+        }
+        self.queue_server_deletes(&server_docs)?;
         self.docs.remove(id);
         self.forget_vectors(id);
         self.store.purge_note(id)?;
         for f in files {
             self.store.drop_inbox(&f)?;
+            self.store.drop_copies(&f)?;
+        }
+        // Where this device had read each document up to: nothing left to read.
+        for d in &server_docs {
+            self.store.reset_cursor(&d.0)?;
+        }
+        if !ours {
+            self.store.reset_cursor(&note_doc.0)?;
         }
         Ok(())
     }

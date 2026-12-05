@@ -26,6 +26,9 @@ pub(crate) enum Live {
         kind: ItemKind,
     },
     Revoked(AccountId),
+    /// The owner deleted the document (protocol 5): members hear it as a
+    /// removal, the owner's devices as [`qn_sync_proto::ServerMsg::Deleted`].
+    Deleted,
     /// A member's role changed.
     Access {
         member: AccountId,

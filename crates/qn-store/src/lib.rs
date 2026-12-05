@@ -641,6 +641,17 @@ impl Store {
         self.conn.execute("DELETE FROM notes WHERE id = ?1", [id])?;
         self.conn
             .execute("DELETE FROM notes_fts WHERE note_id = ?1", [id])?;
+        // What waits to go to the server for it has no foreign key to the
+        // note (finding 5): its queued key changes, and the notes kept about
+        // it in `meta` under `<what>:<note id>` (keys it signed from, passes,
+        // epochs seen and made).
+        self.conn
+            .execute("DELETE FROM outbox WHERE note_id = ?1", [id])?;
+        self.conn.execute(
+            "DELETE FROM meta WHERE length(key) > length(?1) + 1
+               AND substr(key, length(key) - length(?1)) = ':' || ?1",
+            [id],
+        )?;
         Ok(())
     }
 

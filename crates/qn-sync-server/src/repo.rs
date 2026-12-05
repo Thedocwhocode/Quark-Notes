@@ -28,6 +28,11 @@ pub type RepoResult<T> = Result<T, RepoError>;
 
 pub type DeviceId = Fixed<32>;
 
+/// Why [`Repo::create_doc`] refuses a document that was deleted: its id can
+/// never be used again, so a device that still lists the note does not
+/// bring it back. The same words go to the device in the refusal.
+pub use qn_sync_proto::DOC_DELETED;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Access {
     NoDoc,
@@ -75,6 +80,17 @@ pub struct ClosedAccount {
     pub docs: Vec<(DocId, Vec<AccountId>)>,
 }
 
+/// What deleting a document did (protocol 5).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Deletion {
+    /// The document and everything kept for it are gone.
+    Gone,
+    /// There was no such document: never made, or already deleted.
+    Missing,
+    /// The document belongs to someone else; nothing changed.
+    NotOwner,
+}
+
 /// Outcome of an append: the update's sequence number, and whether the
 /// server already had it (a device resending after a lost Ack).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -115,6 +131,17 @@ pub trait Repo: Send + Sync + 'static {
         account: AccountId,
     ) -> impl Future<Output = RepoResult<Option<ClosedAccount>>> + Send;
 
+    /// Deletes one of the owner's documents for good, in one step: its log
+    /// (key epochs and bases included), its members and the share envelopes
+    /// that name it. The id is kept as deleted (with its owner, so closing
+    /// the account forgets it too), and [`Repo::create_doc`] refuses it from
+    /// then on.
+    fn delete_doc(
+        &self,
+        doc: DocId,
+        owner: AccountId,
+    ) -> impl Future<Output = RepoResult<Deletion>> + Send;
+
     /// The account's public identity keys (X25519 ‖ Ed25519).
     fn identity(
         &self,
@@ -150,7 +177,8 @@ pub trait Repo: Send + Sync + 'static {
     -> impl Future<Output = RepoResult<Option<Vec<u8>>>> + Send;
 
     /// Creates the doc for `owner`; no-op if it exists with that owner.
-    /// `Err(Closed)` once the owner's account was closed.
+    /// `Err(Closed)` once the owner's account was closed, and
+    /// `Err(Conflict(DOC_DELETED))` for a document that was deleted.
     fn create_doc(
         &self,
         doc: DocId,
@@ -245,12 +273,15 @@ pub trait Repo: Send + Sync + 'static {
     /// How many envelopes wait in the account's inbox.
     fn envelope_count(&self, to: AccountId) -> impl Future<Output = RepoResult<usize>> + Send;
 
-    /// Fails with [`RepoError::Closed`] if `to` was closed.
+    /// Fails with [`RepoError::Closed`] if `to` was closed. A share's
+    /// envelope names its document (`doc`), so deleting the document takes
+    /// the envelope too.
     fn push_envelope(
         &self,
         to: AccountId,
         from: AccountId,
         payload: Vec<u8>,
+        doc: Option<DocId>,
     ) -> impl Future<Output = RepoResult<u64>> + Send;
 
     /// The envelopes waiting in the account's inbox, oldest first.
@@ -296,7 +327,10 @@ struct Mem {
     devices: HashMap<DeviceId, Device>,
     headers: HashMap<Fixed<32>, (AccountId, Vec<u8>, u64)>,
     docs: HashMap<DocId, Doc>,
-    envelopes: BTreeMap<u64, (AccountId, AccountId, Vec<u8>)>,
+    /// Deleted documents and their owners (protocol 5).
+    deleted: HashMap<DocId, AccountId>,
+    /// Each envelope's recipient, sender, payload and, for a share, its document.
+    envelopes: BTreeMap<u64, (AccountId, AccountId, Vec<u8>, Option<DocId>)>,
     next_envelope: u64,
 }
 
@@ -345,10 +379,15 @@ impl MemRepo {
                 out.push(data.clone());
             }
         }
-        for (to, from, payload) in m.envelopes.values() {
+        for (to, from, payload, doc) in m.envelopes.values() {
             out.push(to.0.to_vec());
             out.push(from.0.to_vec());
             out.push(payload.clone());
+            out.extend(doc.map(|d| d.0.to_vec()));
+        }
+        for (id, owner) in &m.deleted {
+            out.push(id.0.to_vec());
+            out.push(owner.0.to_vec());
         }
         out
     }
@@ -488,8 +527,23 @@ impl Repo for MemRepo {
             for d in m.docs.values_mut() {
                 d.members.remove(&account);
             }
-            m.envelopes.retain(|_, (to, _, _)| to != &account);
+            m.envelopes.retain(|_, (to, _, _, _)| to != &account);
+            m.deleted.retain(|_, owner| owner != &account);
             Ok(Some(out))
+        })
+    }
+
+    async fn delete_doc(&self, doc: DocId, owner: AccountId) -> RepoResult<Deletion> {
+        self.with(|m| match m.docs.get(&doc) {
+            None => Ok(Deletion::Missing),
+            Some(d) if d.owner != owner => Ok(Deletion::NotOwner),
+            Some(_) => {
+                m.docs.remove(&doc);
+                m.deleted.insert(doc, owner);
+                m.envelopes
+                    .retain(|_, (_, _, _, about)| *about != Some(doc));
+                Ok(Deletion::Gone)
+            }
         })
     }
 
@@ -563,6 +617,7 @@ impl Repo for MemRepo {
     async fn create_doc(&self, doc: DocId, owner: AccountId) -> RepoResult<()> {
         self.with(|m| match m.docs.get(&doc) {
             _ if m.closed.contains(&owner) => Err(RepoError::Closed),
+            None if m.deleted.contains_key(&doc) => Err(RepoError::Conflict(DOC_DELETED)),
             Some(d) if d.owner != owner => Err(RepoError::Conflict("doc has another owner")),
             Some(_) => Ok(()),
             None => {
@@ -766,7 +821,7 @@ impl Repo for MemRepo {
     }
 
     async fn envelope_count(&self, to: AccountId) -> RepoResult<usize> {
-        self.with(|m| Ok(m.envelopes.values().filter(|(t, _, _)| t == &to).count()))
+        self.with(|m| Ok(m.envelopes.values().filter(|(t, _, _, _)| t == &to).count()))
     }
 
     async fn push_envelope(
@@ -774,6 +829,7 @@ impl Repo for MemRepo {
         to: AccountId,
         from: AccountId,
         payload: Vec<u8>,
+        doc: Option<DocId>,
     ) -> RepoResult<u64> {
         self.with(|m| {
             if m.closed.contains(&to) {
@@ -781,7 +837,7 @@ impl Repo for MemRepo {
             }
             m.next_envelope += 1;
             let id = m.next_envelope;
-            m.envelopes.insert(id, (to, from, payload));
+            m.envelopes.insert(id, (to, from, payload, doc));
             Ok(id)
         })
     }
@@ -790,8 +846,8 @@ impl Repo for MemRepo {
         self.with(|m| {
             Ok(m.envelopes
                 .iter()
-                .filter(|(_, (t, _, _))| t == &to)
-                .map(|(id, (_, from, payload))| StoredEnvelope {
+                .filter(|(_, (t, _, _, _))| t == &to)
+                .map(|(id, (_, from, payload, _))| StoredEnvelope {
                     id: *id,
                     from: *from,
                     payload: payload.clone(),
@@ -802,7 +858,7 @@ impl Repo for MemRepo {
 
     async fn drop_envelope(&self, to: AccountId, id: u64) -> RepoResult<()> {
         self.with(|m| {
-            if m.envelopes.get(&id).is_some_and(|(t, _, _)| t == &to) {
+            if m.envelopes.get(&id).is_some_and(|(t, _, _, _)| t == &to) {
                 m.envelopes.remove(&id);
             }
             Ok(())

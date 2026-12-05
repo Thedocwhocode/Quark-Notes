@@ -652,7 +652,19 @@ dá desempenho e segurança de memória sem coletor de lixo.
    de notas apagadas, e um teste próprio de apagamento confere que o servidor não tem
    mais nenhuma cópia da nota e que o histórico do manifesto não guarda mais chave
    embrulhada que a abra. O teste de "nada em claro" continua à parte, porque cópias
-   cifradas passariam nele sem terem sido apagadas.
+   cifradas passariam nele sem terem sido apagadas. Dividida em três partes:
+   - **7a, feita na v0.9.45:** protocolo 5 com `ClientMsg::DeleteDoc` e
+     `ServerMsg::Deleted`. O aparelho que apaga uma nota própria pede ao servidor que
+     apague o documento dela e o de cada anexo, depois que o manifesto que a tira está
+     todo lá; o pedido fica no cofre até a resposta. O servidor apaga registro, membros
+     e envelopes de convite da nota e guarda uma lápide que recusa recriar o documento.
+     Quem recebeu a nota fica com a cópia, só para leitura. `purge_note` também limpa a
+     fila de envio e as anotações da nota (achados 2 e 5 fechados). Teste de apagamento:
+     `crates/qn-sync-client/tests/apagar_no_servidor.rs`.
+   - **7b:** a compactação do manifesto descarta a chave embrulhada, o nome e a lista de
+     membros de notas apagadas (achado 4), com o teste conferindo o histórico.
+   - **7c:** as conversas guardadas esquecem o título das notas apagadas e as respostas
+     que as citaram (achado 3).
 8. **Preparação pós-quântica**, pelos princípios da [declaração 1 do CIRG](https://cirg.org/statements/1/)
    (Cryptography Incident Review Group, 30/11/2026). A declaração avalia um ataque
    quântico novo contra reticulados estruturados, conclui que ele fica muito longe de

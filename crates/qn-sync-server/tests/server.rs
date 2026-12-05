@@ -1926,6 +1926,136 @@ async fn closing_twice_at_once(addr: SocketAddr) {
     assert_eq!(closed, 1);
 }
 
+/// The owner deletes a shared note for good (protocol 5). Returns what the
+/// note left on the server before (its edit, key epoch and share envelope),
+/// none of which may be stored afterwards, and an edit of another note that
+/// must still be there.
+async fn doc_deleting(addr: SocketAddr) -> (Vec<Vec<u8>>, Vec<u8>) {
+    let alice = User::new();
+    let bob = User::new();
+    let mut l = Client::login(addr, &alice, &alice.device()).await;
+    let mut p = Client::login(addr, &alice, &alice.device()).await;
+    let mut b = Client::login(addr, &bob, &bob.device()).await;
+
+    let edit = b"an edit of the deleted note".to_vec();
+    let kept = b"an edit of another note".to_vec();
+    let (doc, sub) = alice.doc("gone");
+    l.subscribe(sub.clone()).await;
+    assert_eq!(ack_seq(l.push(doc, 1, &edit).await), (1, false));
+    assert_eq!(ack_seq(l.push_epoch(doc, 2, 2).await), (2, false));
+    let epoch = br#"{"note_id":"n","version":2,"envelopes":[]}"#.to_vec();
+    l.grant(doc, bob.account(), Role::Editor, Some(2), 0).await;
+    assert!(matches!(l.recv().await, ServerMsg::Granted { .. }));
+    // The share's envelope, still waiting in Bob's inbox (never acked).
+    let envelope = b"the note key, sealed to bob".to_vec();
+    l.send(ClientMsg::SendEnvelope {
+        to: bob.account(),
+        payload: ByteBuf::from(envelope.clone()),
+        nonce: 5,
+        doc: Some(doc),
+        key_version: Some(2),
+    })
+    .await;
+    assert!(matches!(l.recv().await, ServerMsg::Sent { nonce: 5, .. }));
+    assert!(matches!(b.recv().await, ServerMsg::Envelope { .. }));
+    let (other, other_sub) = alice.doc("kept");
+    l.subscribe(other_sub).await;
+    assert_eq!(ack_seq(l.push(other, 1, &kept).await), (1, false));
+    // The phone follows the note, Bob too.
+    p.subscribe(sub.clone()).await;
+    let member_sub = Sub {
+        doc,
+        salt: None,
+        since: 0,
+    };
+    b.subscribe(member_sub.clone()).await;
+
+    // Only the owner deletes.
+    b.send(ClientMsg::DeleteDoc { doc }).await;
+    b.expect_error(ErrorCode::Forbidden).await;
+
+    l.send(ClientMsg::DeleteDoc { doc }).await;
+    // The answer, and the notice to this session, which follows the note too.
+    assert_eq!(l.recv().await, ServerMsg::Deleted { doc });
+    assert_eq!(l.recv().await, ServerMsg::Deleted { doc });
+    // The phone hears the note is gone; Bob keeps his copy read-only.
+    assert_eq!(p.recv().await, ServerMsg::Deleted { doc });
+    assert_eq!(
+        b.recv().await,
+        ServerMsg::Revoked {
+            doc,
+            member: bob.account()
+        }
+    );
+    // A retry after a lost answer is answered the same way.
+    l.send(ClientMsg::DeleteDoc { doc }).await;
+    assert_eq!(l.recv().await, ServerMsg::Deleted { doc });
+    // No device brings the note back, nor writes to it.
+    p.send(ClientMsg::Subscribe {
+        docs: vec![sub.clone()],
+    })
+    .await;
+    p.expect_error(ErrorCode::NotFound).await;
+    assert!(matches!(
+        l.push(doc, 3, b"late").await,
+        ServerMsg::Error {
+            code: ErrorCode::NotFound,
+            ..
+        }
+    ));
+    b.send(ClientMsg::Subscribe {
+        docs: vec![member_sub],
+    })
+    .await;
+    b.expect_error(ErrorCode::NotFound).await;
+    // Bob's inbox no longer holds the share.
+    let mut b2 = Client::login(addr, &bob, &bob.device()).await;
+    b2.quiet().await;
+    // The other note is untouched.
+    let (items, _) = p
+        .subscribe(Sub {
+            doc: other,
+            salt: None,
+            since: 0,
+        })
+        .await;
+    assert_eq!(items, vec![(1, kept.clone())]);
+    (vec![edit, epoch, envelope], kept)
+}
+
+/// Fails if `stored` still holds one of `gone`, or lost `kept`.
+fn assert_deleted(stored: &[Vec<u8>], gone: &[Vec<u8>], kept: &[u8]) {
+    for g in gone {
+        assert!(
+            !stored.iter().any(|s| s == g),
+            "the server still keeps {:?}",
+            String::from_utf8_lossy(g)
+        );
+    }
+    assert!(stored.iter().any(|s| s == kept), "the other note was lost");
+}
+
+#[tokio::test]
+async fn deleting_a_doc_leaves_nothing_of_it_in_memory() {
+    let repo = MemRepo::new();
+    let (gone, kept) = doc_deleting(serve(repo.clone()).await).await;
+    assert_deleted(&repo.stored_bytes(), &gone, &kept);
+}
+
+/// The same deletion against the database, then a search of every table.
+async fn deleting_a_doc_on_db(url: &str) {
+    let repo = PgRepo::connect(url)
+        .await
+        .expect("connect to the test database")
+        .writing_without_claim_for_tests();
+    repo.reset_for_tests()
+        .await
+        .expect("reset the test database");
+    let audit = PgRepo::connect(url).await.expect("connect again");
+    let (gone, kept) = doc_deleting(serve(repo).await).await;
+    assert_deleted(&audit.stored_bytes().await.unwrap(), &gone, &kept);
+}
+
 // ------------------------------------------------------------------ runners
 
 macro_rules! mem_tests {
@@ -2056,6 +2186,7 @@ async fn database() {
     on_db(&url, envelopes_hand_over_the_newest_key_to_members_only).await;
     on_db(&url, account_closing).await;
     on_db(&url, closing_twice_at_once).await;
+    deleting_a_doc_on_db(&url).await;
     closing_is_refused_the_second_time(&url).await;
     one_server_process_per_database(&url).await;
     a_claim_that_fails_halfway_lets_go_of_the_lock(&url).await;

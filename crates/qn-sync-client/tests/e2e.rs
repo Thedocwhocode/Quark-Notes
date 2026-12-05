@@ -327,10 +327,7 @@ async fn the_assistant_s_memory_travels_and_forgetting_it_reaches_every_device()
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn edits_made_offline_go_out_once_on_reconnect() {
     let addr = serve().await;
-    let (mut a, phrase) = Dev::create();
-    a.start(addr).await;
-    let mut b = Dev::link(addr, &phrase).await;
-    b.start(addr).await;
+    let (mut a, mut b) = Dev::pair(addr).await;
 
     let note = a.with(|w| w.create_note(None, NoteKind::Doc).unwrap().id);
     a.poke();
@@ -721,10 +718,7 @@ async fn an_editor_back_online_seals_offline_edits_with_the_key_after_a_removal(
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_lost_device_can_be_revoked_from_another() {
     let addr = serve().await;
-    let (mut desk, phrase) = Dev::create();
-    desk.start(addr).await;
-    let mut laptop = Dev::link(addr, &phrase).await;
-    laptop.start(addr).await;
+    let (mut desk, mut laptop) = Dev::pair(addr).await;
 
     desk.client().list_devices().await.unwrap();
     desk.until("the device list", |d| {

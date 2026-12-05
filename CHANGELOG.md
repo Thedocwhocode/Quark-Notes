@@ -9,6 +9,37 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.9.45] - 2026-12-05
+
+### Em linguagem simples
+
+#### Adicionado
+
+- **Apagar uma nota para sempre agora apaga também no servidor do Sync.** Antes, a nota sumia dos seus aparelhos, mas as cópias cifradas dela e dos anexos continuavam guardadas no servidor, como cartas rasgadas em casa cujas cópias lacradas seguem no cofre do banco. Agora o aparelho onde você apaga pede ao servidor que destrua o registro inteiro da nota e o de cada arquivo anexado. Ele espera os seus outros aparelhos ficarem sabendo primeiro, e, se a internet cair no meio, guarda o pedido e repete na próxima conexão.
+- **Uma nota apagada não volta.** Se um notebook que estava offline voltar com edições feitas naquela nota, o servidor recusa recriá-la e a nota sai do notebook também. Para isso o servidor guarda só uma lápide: o código do documento e o dono, os dois já pseudônimos, sem nada do conteúdo.
+- **Quem recebeu a nota compartilhada fica com a cópia que tinha, só para leitura**, como acontece quando você tira alguém de uma nota. Só o dono apaga no servidor.
+
+#### Mudado
+
+- **Atualize o servidor e todos os aparelhos juntos.** O servidor e o app passam a falar a versão 5 do protocolo; um aparelho com versão anterior do app não conecta a um servidor atualizado, e vice-versa, até os dois estarem na mesma versão.
+- **Ainda falta uma parte:** o histórico da lista de notas da conta (o manifesto, também cifrado) ainda guarda o nome e a chave da nota apagada. Isso vem na próxima entrega.
+
+### Adicionado
+
+- Protocolo 5 (`crates/qn-sync-proto`): `ClientMsg::DeleteDoc { doc }` e `ServerMsg::Deleted { doc }`, e a constante `DOC_DELETED`. Só o dono apaga; `Deleted` responde também quando o documento já não existe, e chega a cada aparelho do dono que o segue; um membro recebe `Revoked`.
+- Servidor (`crates/qn-sync-server`): `Repo::delete_doc` (`Deletion::{Gone, Missing, NotOwner}`) em memória e no Postgres. Apaga registro, membros e envelopes de convite ligados ao documento (coluna nova `qn_envelopes.doc`) e grava a lápide em `qn_deleted_docs` (migração 6); `create_doc` recusa um documento com lápide (`Conflict(DOC_DELETED)`, que chega ao cliente como `NotFound`). `close_account` usa o mesmo apagador (`delete_doc_rows`) e leva as lápides da conta. `Live::Deleted` avisa as conexões que seguem o documento.
+- App (`crates/qn-core`): fila `pending_deletes` no cofre. `erase_note` enfileira o documento da nota (quando é própria) e o de cada anexo, só com o Sync ligado; `deletes_owed` manda os pedidos depois que todo o manifesto está no servidor e fora de uma mudança de conta ou servidor, um por conexão. `Deleted` tira o pedido da fila e deixa de seguir o documento, sem nunca apagar a nota localmente; `Forbidden` ou `NotFound` para um pedido o descarta; qualquer outra resposta o mantém para a próxima conexão. Um `NotFound` com `DOC_DELETED` ao seguir um documento é silencioso.
+- Testes: `crates/qn-sync-client/tests/apagar_no_servidor.rs` (servidor real; nenhum blob da nota nem do anexo continua lá, a cópia de quem recebeu vira só leitura, o laptop que volta offline não recria o documento), `doc_deleting` em memória e Postgres, `deleting_a_doc_leaves_nothing_of_it_in_memory`, `an_erased_note_is_deleted_on_the_server_after_the_manifest`, `erasing_without_sync_queues_no_deletion`, `a_refused_deletion_is_dropped_and_an_unsent_one_goes_again` e `purging_a_note_drops_its_queue_and_its_meta_only`. Sementes novas do fuzzer para as duas mensagens.
+
+### Corrigido
+
+- `Store::purge_note` apaga também a fila de envio da nota (`outbox`) e as anotações dela em `meta` (`<o quê>:<id>`), que não tinham vínculo com a nota e sobreviviam a ela (achado 5).
+
+### Mudado
+
+- `docs/MODELO-DE-AMEACAS.md`: achados 2 e 5 fechados, com a lápide descrita como metadado novo. `docs/PLANO-DE-MATURIDADE.md`: a entrega 7 dividida em 7a (feita), 7b (histórico do manifesto) e 7c (conversas).
+- Testes de sincronização: `Dev::pair` monta uma conta com dois aparelhos ligados.
+
 ## [v0.9.44] - 2026-12-04
 
 ### Em linguagem simples

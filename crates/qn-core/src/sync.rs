@@ -19,9 +19,9 @@ use qn_crypto::{
     seal_share, split_piece, split_update,
 };
 use qn_sync_proto::{
-    AccountId, Auth, ClientMsg, DeviceInfo, DocId, ErrorCode, Fixed, HEADER_OLDER, Item, ItemKind,
-    MANIFEST_SALT, MAX_SMALL_BLOB, OWN_ACCOUNT_CLOSED, PROTOCOL_VERSION, Role, ServerMsg, Sub,
-    account_id, asset_salt, doc_id, doc_salt,
+    AccountId, Auth, ClientMsg, DOC_DELETED, DeviceInfo, DocId, ErrorCode, Fixed, HEADER_OLDER,
+    Item, ItemKind, MANIFEST_SALT, MAX_SMALL_BLOB, OWN_ACCOUNT_CLOSED, PROTOCOL_VERSION, Role,
+    ServerMsg, Sub, account_id, asset_salt, doc_id, doc_salt,
 };
 use serde::{Deserialize, Serialize};
 use serde_bytes::ByteBuf;
@@ -86,6 +86,13 @@ pub const MAX_CONTACT_NAME: usize = 60;
 
 /// Where the removals still owed to the server are kept (in `meta`).
 const PENDING_REVOKES: &str = "pending_revokes";
+
+/// Where the server documents still to delete for good are kept (in
+/// `meta`): a note erased here, and its attached files, each one its own
+/// document. Written with the erase, and cleared one by one as the server
+/// confirms (protocol 5), so a deletion survives a closed app or a lost
+/// connection.
+const PENDING_DELETES: &str = "pending_deletes";
 
 /// Where the shares not yet delivered are kept (in `meta`).
 const PENDING_SHARES: &str = "pending_shares";
@@ -575,6 +582,9 @@ pub struct SyncSession {
     /// Our key epochs on their way, by update id: the note and the version
     /// they announce, so the `Ack` records the version as announced.
     epochs_in_flight: HashMap<[u8; 16], (String, u32)>,
+    /// Deletions sent on this connection and not answered yet
+    /// ([`Workspace::deletes_owed`]).
+    deleting: HashSet<DocId>,
     /// Shares whose grant this session holds back, by nonce, until no key
     /// change of ours is queued for the note and its newest key's epoch is
     /// read here (see [`Workspace::grant_ready`]).
@@ -633,6 +643,9 @@ impl SyncSession {
                         self.subscribing.remove(&sub.doc);
                     }
                 }
+                ClientMsg::DeleteDoc { doc } => {
+                    self.deleting.remove(doc);
+                }
                 // Not sent after all, so no answer will come for it: it goes
                 // on a later poll, not only on the next connection.
                 ClientMsg::PutHeader { generation, .. } => {
@@ -671,6 +684,7 @@ impl SyncSession {
             caught_up: HashSet::new(),
             awaiting_key: HashMap::new(),
             epochs_in_flight: HashMap::new(),
+            deleting: HashSet::new(),
             grants_held: HashSet::new(),
             roles_held: HashSet::new(),
             notices_sent: HashSet::new(),
@@ -1527,6 +1541,15 @@ impl Workspace {
                 // in would never subscribe it again. It waits, parked, for a
                 // newer key; if one already came while the answer was on its
                 // way, the next poll asks again.
+                // A deletion the server refused (not ours to delete): it is
+                // not asked again. Any other answer naming it (none today)
+                // leaves it owed, for the next connection.
+                if let Some(d) = doc
+                    && matches!(code, ErrorCode::Forbidden | ErrorCode::NotFound)
+                    && s.deleting.remove(&d)
+                {
+                    self.forget_pending_delete(d)?;
+                }
                 if let Some(d) = doc
                     && let Some(sent_at) = s.subscribing.remove(&d)
                 {
@@ -1535,6 +1558,12 @@ impl Workspace {
                     let outdated = sent_at != s.unparks;
                     if !outdated {
                         s.parked.insert(d);
+                    }
+                    // A note another device of ours deleted for good: it
+                    // goes here when the manifest saying so comes in, never
+                    // on the server's word alone.
+                    if code == ErrorCode::NotFound && message == DOC_DELETED {
+                        return Ok(vec![]);
                     }
                     // Being turned away from a note we were taken off, or
                     // an answer to an ask made before an invite let us back
@@ -1848,6 +1877,20 @@ impl Workspace {
                 }
                 self.sync_poll(s)
             }
+            ServerMsg::Deleted { doc } => {
+                // Our deletion went through (or one of our other devices
+                // deleted a note this device still lists). Either way the
+                // document is no longer followed here; a note itself goes
+                // only when the manifest says so, never on the server's word.
+                s.deleting.remove(&doc);
+                self.forget_pending_delete(doc)?;
+                s.targets.remove(&doc);
+                s.caught_up.remove(&doc);
+                s.subscribing.remove(&doc);
+                s.parked.insert(doc);
+                self.store.reset_cursor(&doc.0)?;
+                Ok(vec![])
+            }
             ServerMsg::Compacted { .. }
             | ServerMsg::Header { .. }
             | ServerMsg::Pong
@@ -1993,6 +2036,9 @@ impl Workspace {
                 kind: ItemKind::Data,
             });
         }
+        // Notes and files erased here, deleted on the server once the
+        // manifest that drops them is all there.
+        out.extend(self.deletes_owed(s)?);
         // Key epochs go first; a note with one still on its way holds its
         // edits back, so nothing is sealed under a key members lack.
         // One epoch per note on its way at a time: the next one builds on
@@ -3346,6 +3392,72 @@ impl Workspace {
         self.remove_and_rotate(note_id, &member.0)
     }
 
+    /// The server documents still to delete (see [`PENDING_DELETES`]).
+    fn pending_deletes(&self) -> Result<Vec<[u8; 16]>> {
+        match self.store.meta(PENDING_DELETES)? {
+            Some(bytes) => Ok(serde_json::from_slice(&bytes)?),
+            None => Ok(Vec::new()),
+        }
+    }
+
+    /// Saves the deletions still owed, removing the entry when none are left.
+    fn put_pending_deletes(&self, pending: &[[u8; 16]]) -> Result<()> {
+        if pending.is_empty() {
+            self.store.delete_meta(PENDING_DELETES)
+        } else {
+            self.store
+                .set_meta(PENDING_DELETES, &serde_json::to_vec(pending)?)
+        }
+        .map_err(Into::into)
+    }
+
+    /// Records server documents to delete for good: a note erased here (when
+    /// it is ours) and its attached files. Nothing is recorded while sync
+    /// is off: what never reached a server has nothing there to delete.
+    pub(crate) fn queue_server_deletes(&self, docs: &[DocId]) -> Result<()> {
+        if docs.is_empty() || self.sync_config()?.is_none() {
+            return Ok(());
+        }
+        let mut pending = self.pending_deletes()?;
+        for d in docs {
+            if !pending.contains(&d.0) {
+                pending.push(d.0);
+            }
+        }
+        self.put_pending_deletes(&pending)
+    }
+
+    /// Drops a deletion the server answered.
+    fn forget_pending_delete(&self, doc: DocId) -> Result<()> {
+        let mut pending = self.pending_deletes()?;
+        let before = pending.len();
+        pending.retain(|d| *d != doc.0);
+        if pending.len() != before {
+            self.put_pending_deletes(&pending)?;
+        }
+        Ok(())
+    }
+
+    /// The deletions to send now. They wait until every manifest change is
+    /// on the server, so the account's other devices learn the note is gone
+    /// before its document is, and while the vault moves to another account
+    /// or server (the ids belong to the account they were made for).
+    fn deletes_owed(&self, s: &mut SyncSession) -> Result<Vec<ClientMsg>> {
+        if !self.store.unsynced_manifest(1)?.is_empty()
+            || self.store.meta(ACCOUNT_MOVING)?.is_some()
+            || self.store.meta(SYNC_MOVING)?.is_some()
+        {
+            return Ok(Vec::new());
+        }
+        Ok(self
+            .pending_deletes()?
+            .into_iter()
+            .map(Fixed)
+            .filter(|d| s.deleting.insert(*d))
+            .map(|doc| ClientMsg::DeleteDoc { doc })
+            .collect())
+    }
+
     /// The removals still owed to the server (see [`PENDING_REVOKES`]).
     fn pending_revokes(&self) -> Result<Vec<PendingRevoke>> {
         match self.store.meta(PENDING_REVOKES)? {
@@ -4500,6 +4612,16 @@ mod stale_tests {
         let code = share_code(&workspace(&other).identity.public());
         let (s, note_id, doc) = one_edit_acked(&mut w);
         ((d, other), w, s, note_id, doc, code)
+    }
+
+    /// A vault with sync turned on (its folder returned so it lives as long
+    /// as the test) and one note as [`one_edit_acked`] leaves it.
+    fn synced_edit_acked() -> (tempfile::TempDir, Workspace, SyncSession, String, DocId) {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = workspace(&d);
+        w.enable_sync("ws://127.0.0.1:1/v1/sync").unwrap();
+        let (s, note_id, doc) = one_edit_acked(&mut w);
+        (d, w, s, note_id, doc)
     }
 
     /// A note followed and caught up, whose one edit, sent under key 1,
@@ -8798,5 +8920,124 @@ mod stale_tests {
         assert!(checks.words_found.is_empty(), "{:?}", checks.words_found);
         assert_eq!(ours.doc, theirs.doc, "one server document for both");
         assert_eq!(ours.account, owner.account().to_hex());
+    }
+
+    /// The manifest pushes in `out`, by update id.
+    fn manifest_pushes(w: &Workspace, out: &[ClientMsg]) -> Vec<[u8; 16]> {
+        let manifest = w.manifest_doc();
+        out.iter()
+            .filter_map(|m| match m {
+                ClientMsg::Push { doc, update, .. } if *doc == manifest => Some(update.0),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Acknowledges every manifest update not yet on the server (all sent
+    /// by earlier polls), returning what the answers sent.
+    fn manifest_acked(w: &mut Workspace, s: &mut SyncSession) -> Vec<ClientMsg> {
+        let manifest = w.manifest_doc();
+        let pushes: Vec<[u8; 16]> = w
+            .store
+            .unsynced_manifest(u32::MAX)
+            .unwrap()
+            .into_iter()
+            .filter_map(|u| u.update_id)
+            .collect();
+        let mut out = Vec::new();
+        for (seq, update) in (1..).zip(pushes) {
+            out.extend(w.sync_handle(s, ack(manifest, update, seq)).unwrap());
+        }
+        out
+    }
+
+    /// The deletions asked for in `out`.
+    fn deletes(out: &[ClientMsg]) -> Vec<DocId> {
+        out.iter()
+            .filter_map(|m| match m {
+                ClientMsg::DeleteDoc { doc } => Some(*doc),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Deliverable 7a: an erased note's document is deleted on the server
+    /// only after the manifest that drops it is stored there, asked once per
+    /// connection, and forgotten when the server answers; the document is
+    /// then no longer followed here.
+    #[test]
+    fn an_erased_note_is_deleted_on_the_server_after_the_manifest() {
+        let (_d, mut w, mut s, note_id, doc) = synced_edit_acked();
+        w.trash_note(&note_id).unwrap();
+        w.purge_note(&note_id).unwrap();
+        assert_eq!(w.pending_deletes().unwrap(), vec![doc.0]);
+
+        // The manifest that drops the note goes first; the deletion waits.
+        let out = w.sync_poll(&mut s).unwrap();
+        assert!(
+            !manifest_pushes(&w, &out).is_empty(),
+            "the manifest drops the note"
+        );
+        assert!(deletes(&out).is_empty(), "deleted before the manifest");
+        // The last acknowledgement frees the deletion (an answer polls again).
+        let out = manifest_acked(&mut w, &mut s);
+        assert_eq!(deletes(&out), vec![doc]);
+        assert!(
+            deletes(&w.sync_poll(&mut s).unwrap()).is_empty(),
+            "asked twice"
+        );
+
+        w.sync_handle(&mut s, ServerMsg::Deleted { doc }).unwrap();
+        assert!(w.pending_deletes().unwrap().is_empty());
+        assert!(s.deleting.is_empty());
+        assert!(s.parked.contains(&doc));
+        assert!(!s.targets.contains_key(&doc));
+    }
+
+    /// Nothing is queued while sync is off: a note that never reached a
+    /// server has nothing there to delete.
+    #[test]
+    fn erasing_without_sync_queues_no_deletion() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = workspace(&d);
+        let note = w.create_note(None, NoteKind::Doc).unwrap();
+        w.set_note_text(&note.id, "só aqui").unwrap();
+        w.trash_note(&note.id).unwrap();
+        w.purge_note(&note.id).unwrap();
+        assert!(w.store.meta(PENDING_DELETES).unwrap().is_none());
+    }
+
+    /// A deletion the server refuses is not asked again; one that was not
+    /// sent after all goes on the next poll; and one still owed when the
+    /// connection drops goes again on the next.
+    #[test]
+    fn a_refused_deletion_is_dropped_and_an_unsent_one_goes_again() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = workspace(&d);
+        w.enable_sync("ws://127.0.0.1:1/v1/sync").unwrap();
+        let mut s = SyncSession::ready_for_tests();
+        let (kept, refused) = (Fixed([7; 16]), Fixed([8; 16]));
+        w.queue_server_deletes(&[kept, refused]).unwrap();
+        w.sync_poll(&mut s).unwrap();
+        // The deletions go with the last answer or on the next poll.
+        let mut out = manifest_acked(&mut w, &mut s);
+        out.extend(w.sync_poll(&mut s).unwrap());
+        assert_eq!(deletes(&out), vec![kept, refused]);
+
+        w.sync_handle(
+            &mut s,
+            ServerMsg::Error {
+                code: ErrorCode::Forbidden,
+                message: "only the owner can delete a document".into(),
+                doc: Some(refused),
+            },
+        )
+        .unwrap();
+        assert_eq!(w.pending_deletes().unwrap(), vec![kept.0]);
+
+        s.release(&[ClientMsg::DeleteDoc { doc: kept }]);
+        assert_eq!(deletes(&w.sync_poll(&mut s).unwrap()), vec![kept]);
+        let (_, out) = reconnect(&mut w);
+        assert_eq!(deletes(&out), vec![kept], "owed again on a new connection");
     }
 }

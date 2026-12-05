@@ -1003,3 +1003,38 @@ fn copies_of_listed_files_wait_until_sent() {
     s.clear_sync_state().unwrap();
     assert!(s.copies_to_push().unwrap().is_empty());
 }
+
+/// Finding 5: erasing a note also drops what waited to go to the server for
+/// it (its queued key changes) and the notes kept about it in `meta` under
+/// `<what>:<note id>`, and leaves every other note's rows alone, including a
+/// note whose id ends with the erased one's.
+#[test]
+fn purging_a_note_drops_its_queue_and_its_meta_only() {
+    let s = mem();
+    for id in ["n1", "xn1", "n2"] {
+        s.put_note(&note(id, None, 1)).unwrap();
+    }
+    s.put_outbox(&[1; 16], "n1", 0, b"epoch of n1", 1).unwrap();
+    s.put_outbox(&[2; 16], "n2", 0, b"epoch of n2", 2).unwrap();
+    s.put_outbox(&[3; 16], "xn1", 0, b"epoch of xn1", 3)
+        .unwrap();
+    for key in [
+        "seen_epoch:n1",
+        "pass:n1",
+        "seen_epoch:xn1",
+        "pass:n2",
+        "n1",
+    ] {
+        s.set_meta(key, b"kept").unwrap();
+    }
+
+    s.purge_note("n1").unwrap();
+
+    let left: Vec<String> = s.outbox().unwrap().into_iter().map(|r| r.1).collect();
+    assert_eq!(left, ["n2", "xn1"]);
+    assert!(s.meta("seen_epoch:n1").unwrap().is_none());
+    assert!(s.meta("pass:n1").unwrap().is_none());
+    for key in ["seen_epoch:xn1", "pass:n2", "n1"] {
+        assert!(s.meta(key).unwrap().is_some(), "{key} was dropped");
+    }
+}

@@ -127,6 +127,16 @@ pub enum ClientMsg {
         update: UpdateId,
         data: ByteBuf,
     },
+    /// Owner only: deletes the document for good (protocol 5): its whole
+    /// log (edits, key epochs, bases), its members and the share envelopes
+    /// that name it. The id stays marked as deleted, so a device that still
+    /// lists the note cannot create it again. Members keep the copy they
+    /// have, read-only, as after a removal. Answered with
+    /// [`ServerMsg::Deleted`], also when the document is already gone (a
+    /// retry after a lost answer).
+    DeleteDoc {
+        doc: DocId,
+    },
     Ping,
 }
 
@@ -367,6 +377,12 @@ pub enum ServerMsg {
         update: UpdateId,
         key_version: u32,
     },
+    /// The document is deleted (see [`ClientMsg::DeleteDoc`]): the answer
+    /// to the device that asked, and a notice to the owner's other devices
+    /// that follow it. Members hear [`ServerMsg::Revoked`] instead.
+    Deleted {
+        doc: DocId,
+    },
 }
 
 /// `true`, the default for a `writable` that an older server leaves out.
@@ -402,6 +418,9 @@ mod tests {
                 nonce: 77,
                 doc: Some(Fixed([1; 16])),
                 key_version: Some(3),
+            },
+            ClientMsg::DeleteDoc {
+                doc: Fixed([4; 16]),
             },
             ClientMsg::RevokeDevice {
                 device: Fixed([7; 32]),
@@ -463,6 +482,9 @@ mod tests {
                 key_version: 7,
                 nonce: 9,
                 member_role: Some(Role::Reader),
+            },
+            ServerMsg::Deleted {
+                doc: Fixed([1; 16]),
             },
         ] {
             assert_eq!(decode::<ServerMsg>(&encode(&m).unwrap()).unwrap(), m);

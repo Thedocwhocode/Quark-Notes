@@ -26,7 +26,7 @@ use tokio::task::JoinHandle;
 use crate::Shared;
 use crate::hub::{DocHub, Live};
 use crate::limits::Scope;
-use crate::repo::{Access, DeviceId, Repo, RepoError};
+use crate::repo::{Access, DOC_DELETED, Deletion, DeviceId, Repo, RepoError};
 
 /// A client that says nothing for this long is gone (clients ping every 30 s).
 const IDLE: Duration = Duration::from_secs(90);
@@ -782,7 +782,7 @@ impl<R: Repo> Conn<R> {
                 let id = match self
                     .shared
                     .repo
-                    .push_envelope(to, account, payload.clone())
+                    .push_envelope(to, account, payload.clone(), share.map(|(doc, _)| doc))
                     .await
                 {
                     Ok(id) => id,
@@ -948,6 +948,35 @@ impl<R: Repo> Conn<R> {
                 };
                 self.send(ServerMsg::Compacted { doc, seq }).await
             }
+            ClientMsg::DeleteDoc { doc } => {
+                // Under the document's turn, like closing an account: no
+                // append, grant or share envelope lands half way.
+                let hub = self.shared.hub.doc(doc);
+                let turn = hub.lock.lock().await;
+                match self.shared.repo.delete_doc(doc, account).await? {
+                    Deletion::NotOwner => {
+                        drop(turn);
+                        self.error(
+                            ErrorCode::Forbidden,
+                            "only the owner can delete a document",
+                            Some(doc),
+                        )
+                        .await;
+                        return Ok(());
+                    }
+                    // Already gone: a retry after a lost answer.
+                    Deletion::Missing => {}
+                    Deletion::Gone => {
+                        *hub.key_version
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+                        let _ = hub.tx.send(Live::Deleted);
+                        tracing::info!("a document was deleted");
+                    }
+                }
+                drop(turn);
+                self.send(ServerMsg::Deleted { doc }).await
+            }
             ClientMsg::Ping | ClientMsg::FetchHeader { .. } | ClientMsg::Auth(_) => {
                 unreachable!("handled before login check")
             }
@@ -1098,6 +1127,12 @@ impl<R: Repo> Conn<R> {
             }
             match self.shared.repo.create_doc(doc, account).await {
                 Ok(()) => {}
+                // A note deleted on another device: gone, never made again.
+                Err(RepoError::Conflict(DOC_DELETED)) => {
+                    self.error(ErrorCode::NotFound, DOC_DELETED, Some(doc))
+                        .await;
+                    return Ok(());
+                }
                 Err(RepoError::Conflict(why)) => {
                     self.error(ErrorCode::Forbidden, why, Some(doc)).await;
                     return Ok(());
@@ -1189,6 +1224,20 @@ impl<R: Repo> Conn<R> {
                     }
                     Ok(Live::Revoked(member)) if member == account => {
                         let _ = tx.send(Out::Msg(ServerMsg::Revoked { doc, member })).await;
+                        break;
+                    }
+                    // A member keeps its copy, as after a removal; the
+                    // owner's other devices learn the note is gone.
+                    Ok(Live::Deleted) => {
+                        let m = if access == Access::Owner {
+                            ServerMsg::Deleted { doc }
+                        } else {
+                            ServerMsg::Revoked {
+                                doc,
+                                member: account,
+                            }
+                        };
+                        let _ = tx.send(Out::Msg(m)).await;
                         break;
                     }
                     Ok(Live::Access { member, writable }) if member == account => {
