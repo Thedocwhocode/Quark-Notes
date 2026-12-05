@@ -15,8 +15,8 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use qn_crypto::{
     ContentKind, DeviceKey, EditorPass, IdentityHandover, InviteInside, KeyEpoch, NoteKey,
-    PublicIdentity, RecoveryPhrase, ShareEnvelope, Vault, VaultHeader, WrappedNoteKey, open_invite,
-    piece_blob, seal_invite, split_piece, split_update,
+    PublicIdentity, RecoveryPhrase, ShareEnvelope, Signatory, Vault, VaultHeader, WrappedNoteKey,
+    open_invite, piece_blob, seal_invite, split_piece, split_update,
 };
 use qn_sync_proto::{
     AccountId, Auth, ClientMsg, DOC_DELETED, DeviceInfo, DocId, ErrorCode, Fixed, HEADER_OLDER,
@@ -219,6 +219,36 @@ const MOVE_LEFT_OUT: &str = "move_left_out";
 
 /// Room reserved for a written [`AccountClose`] record, well above its size.
 const CLOSE_RECORD_ROOM: usize = 4096;
+
+/// What a key epoch of one note must show to be taken (ML-DSA part b).
+///
+/// Analogy: once a notary started stamping their deeds with a second,
+/// forgery-proof seal, a deed dated after the first double-sealed one that
+/// shows only the old seal is a fake. The older deeds, stamped before the
+/// notary got the new seal, stay good with the old one alone.
+///
+/// In the code: an epoch at version `pq_seen` or above must carry the
+/// owner's ML-DSA signature, once one was taken (`pq_seen > 0`); an older
+/// one is checked with Ed25519 alone unless it carries an ML-DSA signature,
+/// which must then hold. Protection starts with the owner's first key
+/// change after they update: until then, no epoch of the note has ever
+/// carried the second seal, so none can be told apart by it.
+struct EpochRule {
+    /// The note's owner, as the vault has it (we, for our own notes).
+    owner: AccountId,
+    /// The owner's ML-DSA-87 key, when known (see `Workspace::account_dsa`).
+    dsa: Option<qn_crypto::DsaKey>,
+    /// See `Workspace::epoch_pq_seen`.
+    pq_seen: u32,
+}
+
+/// A key epoch that passed [`Workspace::check_epoch`], and whether its
+/// ML-DSA signature was checked with it (it then raises the note's
+/// `epoch_pq` mark).
+struct CheckedEpoch {
+    epoch: KeyEpoch,
+    pq_checked: bool,
+}
 
 /// People taken off our notes before a move, and the shares still on their
 /// way that are left (`None`: none).
@@ -2415,20 +2445,20 @@ impl Workspace {
                     // Whose note it is comes from the vault; a read that
                     // fails is this device's failure, not the epoch's: the
                     // cursor stays before it and it is read again.
-                    let owner = match self.store.note_owner(note_id) {
-                        Ok(owner) => owner,
+                    let rule = match self.epoch_rule(note_id) {
+                        Ok(rule) => rule,
                         Err(e) => {
                             self.store.advance_cursor(&doc.0, cursor)?;
-                            return Err(e.into());
+                            return Err(e);
                         }
                     };
-                    match self.check_epoch(note_id, owner, &item.data) {
+                    match Self::check_epoch(note_id, &rule, &item.data) {
                         Err(e) => s
                             .changes
                             .errors
                             .push(format!("a key change for a note was refused: {e}")),
-                        Ok(epoch) => {
-                            if let Err(e) = self.apply_epoch(s, note_id, &epoch) {
+                        Ok(checked) => {
+                            if let Err(e) = self.apply_epoch(s, note_id, &checked) {
                                 // Not all of it was written down here (the
                                 // vault refused a write): the cursor stays
                                 // before it, and the next connection reads it
@@ -2581,9 +2611,7 @@ impl Workspace {
     fn epoch_seen(&self, note_id: &str) -> Result<u32> {
         Ok(self
             .store
-            .meta(&format!("epoch_seen:{note_id}"))?
-            .and_then(|b| <[u8; 4]>::try_from(b.as_slice()).ok())
-            .map(u32::from_be_bytes)
+            .meta_u32(&format!("epoch_seen:{note_id}"))?
             .unwrap_or(0))
     }
 
@@ -2602,9 +2630,7 @@ impl Workspace {
     fn epoch_read(&self, note_id: &str) -> Result<u32> {
         Ok(self
             .store
-            .meta(&format!("epoch_read:{note_id}"))?
-            .and_then(|b| <[u8; 4]>::try_from(b.as_slice()).ok())
-            .map(u32::from_be_bytes)
+            .meta_u32(&format!("epoch_read:{note_id}"))?
             .unwrap_or(0))
     }
 
@@ -2803,32 +2829,82 @@ impl Workspace {
     /// that we were removed.
     #[cfg(test)]
     fn accept_epoch(&mut self, s: &mut SyncSession, note_id: &str, data: &[u8]) -> Result<()> {
-        let owner = self.store.note_owner(note_id)?;
-        let epoch = self.check_epoch(note_id, owner, data)?;
-        self.apply_epoch(s, note_id, &epoch)
+        let rule = self.epoch_rule(note_id)?;
+        let checked = Self::check_epoch(note_id, &rule, data)?;
+        self.apply_epoch(s, note_id, &checked)
     }
 
-    /// A key epoch of `note_id` that its owner signed (`owner`: the note's
-    /// owner as the vault has it, `None` for one of ours). An error here
-    /// means the epoch itself is not one to take; it reads nothing from the
-    /// vault, so a failed read is never taken for a bad epoch. The note's id
-    /// comes from the log the epoch was read from: one that names another
-    /// note, or was moved here from another note's log, is refused.
-    fn check_epoch(&self, note_id: &str, owner: Option<[u8; 16]>, data: &[u8]) -> Result<KeyEpoch> {
+    /// What a key epoch of `note_id` must show to be taken, read from the
+    /// vault (an error here is this device's failure, not the epoch's).
+    fn epoch_rule(&self, note_id: &str) -> Result<EpochRule> {
+        let owner = Fixed(
+            self.store
+                .note_owner(note_id)?
+                .unwrap_or_else(|| self.account().0),
+        );
+        Ok(EpochRule {
+            dsa: self.account_dsa(&owner)?,
+            pq_seen: self.epoch_pq_seen(note_id)?,
+            owner,
+        })
+    }
+
+    /// A key epoch of `note_id` that its owner signed, under `rule` (see
+    /// [`EpochRule`]). An error here means the epoch itself is not one to
+    /// take; it reads nothing from the vault (no `self`), so a failed read is
+    /// never taken for a bad epoch. The note's id comes from the log the
+    /// epoch was read from: one that names another note, or was moved here
+    /// from another note's log, is refused.
+    fn check_epoch(note_id: &str, rule: &EpochRule, data: &[u8]) -> Result<CheckedEpoch> {
         let epoch = KeyEpoch::from_wire(data, note_id)?;
-        let owner = owner.unwrap_or_else(|| self.account().0);
-        if account_of(&epoch.owner).0 != owner {
+        if account_of(&epoch.owner) != rule.owner {
             return Err(CoreError::Invalid("it is not from the note's owner".into()));
         }
-        epoch.verify(&epoch.owner)?;
-        Ok(epoch)
+        // The owner's ML-DSA key is put to work when the epoch carries an
+        // ML-DSA signature (it must then hold) or when this version must
+        // carry one; otherwise the epoch is from before the owner updated,
+        // and Ed25519 alone is checked, as an older app checks it.
+        let required = rule.pq_seen > 0 && epoch.version >= rule.pq_seen;
+        let dsa = rule
+            .dsa
+            .as_ref()
+            .filter(|_| required || !epoch.pq_signature.is_empty());
+        epoch.verify(Signatory {
+            identity: &epoch.owner,
+            dsa,
+        })?;
+        Ok(CheckedEpoch {
+            pq_checked: dsa.is_some(),
+            epoch,
+        })
+    }
+
+    /// The newest version of this note's key epochs taken with the owner's
+    /// ML-DSA signature checked (0 if none): from it on, every epoch must
+    /// carry one (see [`EpochRule`]).
+    fn epoch_pq_seen(&self, note_id: &str) -> Result<u32> {
+        Ok(self
+            .store
+            .meta_u32(&format!("epoch_pq:{note_id}"))?
+            .unwrap_or(0))
     }
 
     /// Takes in a checked key epoch. An error here is this device failing
     /// to write it down: the epoch is read again later.
-    fn apply_epoch(&mut self, s: &mut SyncSession, note_id: &str, epoch: &KeyEpoch) -> Result<()> {
+    fn apply_epoch(
+        &mut self,
+        s: &mut SyncSession,
+        note_id: &str,
+        checked: &CheckedEpoch,
+    ) -> Result<()> {
+        let epoch = &checked.epoch;
         // Announced in the note's log, whether or not the key is for us.
         self.raise_epoch_seen(note_id, epoch.version)?;
+        if checked.pq_checked {
+            // Only ever moves up, like `epoch_seen`.
+            self.store
+                .raise_meta_u32(&format!("epoch_pq:{note_id}"), epoch.version)?;
+        }
         if self.store.note_owner(note_id)?.is_none() {
             self.drop_members_left_out(s, note_id, epoch)?;
             self.raise_epoch_read(note_id, epoch.version)?;
@@ -4541,7 +4617,16 @@ impl Workspace {
                 "the share's sender does not match".into(),
             ));
         }
-        let opened = open_invite(&self.identity, &p.envelope, &p.envelope.sender)?;
+        // Once the sender's ML-DSA key is known (their card carries it), the
+        // invite must carry their ML-DSA signature too. One sealed before
+        // they updated is then refused like any invite that does not check:
+        // they send it again (see the threat model, finding 7).
+        let dsa = self.signer_dsa(&p.envelope.sender)?;
+        let sender = Signatory {
+            identity: &p.envelope.sender,
+            dsa: dsa.as_ref(),
+        };
+        let opened = open_invite(&self.identity, &p.envelope, sender)?;
         let key = opened.key;
         p.envelope.note_id = opened.note_id;
         let meta: ShareMeta = serde_json::from_slice(&key.decrypt(
@@ -5388,14 +5473,20 @@ mod stale_tests {
         (d, owner, other, bia, note)
     }
 
+    /// The invite `owner` sends `to` for the note `note_id` as `role`, under
+    /// the note's newest key, as it goes to the server.
+    fn invite_payload(owner: &Workspace, note_id: &str, to: &Workspace, role: Role) -> Vec<u8> {
+        let key = owner.note_key(note_id).unwrap();
+        owner
+            .share_payload(note_id, &to.identity.public(), role, &key)
+            .unwrap()
+    }
+
     /// Leaves in `to`'s inbox the invite numbered `id` that `owner` sends
     /// for the note `note_id` as `role`, under the note's newest key, as
     /// the server hands it over.
     fn invite(owner: &Workspace, note_id: &str, id: u64, to: &Workspace, role: Role) {
-        let key = owner.note_key(note_id).unwrap();
-        let payload = owner
-            .share_payload(note_id, &to.identity.public(), role, &key)
-            .unwrap();
+        let payload = invite_payload(owner, note_id, to, role);
         to.store
             .put_incoming_share(id, &owner.account().0, &payload, now_ms())
             .unwrap();
@@ -5993,7 +6084,11 @@ mod stale_tests {
         carla.lower_signed_from(&note.id, new.version).unwrap();
         assert_eq!(signed_in_manifest(&carla), None);
         let mut s = SyncSession::ready_for_tests();
-        carla.apply_epoch(&mut s, &note.id, &epoch).unwrap();
+        let checked = CheckedEpoch {
+            epoch,
+            pq_checked: false,
+        };
+        carla.apply_epoch(&mut s, &note.id, &checked).unwrap();
         assert_eq!(signed_in_manifest(&carla), Some(new.version));
     }
 
@@ -7594,10 +7689,7 @@ mod stale_tests {
     fn older_keys_from_a_later_invite_read_the_log_again() {
         let (_d, mut owner, _other, mut bia, note) = owner_bia_and_note();
         owner.remove_and_rotate(&note.id, &[9; 16]).unwrap();
-        let key = owner.note_key(&note.id).unwrap();
-        let full = owner
-            .share_payload(&note.id, &bia.identity.public(), Role::Editor, &key)
-            .unwrap();
+        let full = invite_payload(&owner, &note.id, &bia, Role::Editor);
         let mut legacy: serde_json::Value = serde_json::from_slice(&full).unwrap();
         assert!(legacy.as_object_mut().unwrap().remove("older").is_some());
         bia.store
@@ -7626,9 +7718,7 @@ mod stale_tests {
                 .any(|m| matches!(m, ClientMsg::Subscribe { .. }))
         );
 
-        let full = owner
-            .share_payload(&note.id, &bia.identity.public(), Role::Editor, &key)
-            .unwrap();
+        let full = invite_payload(&owner, &note.id, &bia, Role::Editor);
         bia.store
             .put_incoming_share(2, &owner.account().0, &full, now_ms())
             .unwrap();
@@ -7698,9 +7788,7 @@ mod stale_tests {
 
         // An invite that brings nothing new leaves the cursor alone.
         bia.store.advance_cursor(&doc.0, 9).unwrap();
-        let again = owner
-            .share_payload(&note.id, &bia.identity.public(), Role::Editor, &key)
-            .unwrap();
+        let again = invite_payload(&owner, &note.id, &bia, Role::Editor);
         bia.store
             .put_incoming_share(3, &owner.account().0, &again, now_ms())
             .unwrap();
@@ -8954,6 +9042,109 @@ mod stale_tests {
         assert!(next.editor_passes(&k3).unwrap().is_empty());
     }
 
+    /// Pins `who`'s card in `w`'s vault, as a checked card from the server
+    /// would be (ML-DSA part b tests).
+    fn pin_card_of(w: &Workspace, who: &Workspace) {
+        let account = who.account().0;
+        let card = serde_json::to_vec(&who.identity.kem_card().unwrap()).unwrap();
+        w.store
+            .remember_contact(&account, &share_code(&who.identity.public()), 1)
+            .unwrap();
+        w.store.pin_contact_card(&account, &card).unwrap();
+    }
+
+    /// ML-DSA part b, key epochs: while the owner's ML-DSA key is unknown,
+    /// Ed25519 alone is checked. Once it is known, an epoch from before the
+    /// owner updated still passes until the first one carrying their ML-DSA
+    /// signature is taken; from that version on, an epoch without the
+    /// signature, or with one that does not hold, is refused. An older
+    /// version without it (stale anyway) still passes.
+    #[test]
+    fn an_epoch_must_carry_the_ml_dsa_signature_once_one_was_taken() {
+        let (_d, owner, _other, mut bia, note) = owner_bia_and_note();
+        invite(&owner, &note.id, 1, &bia, Role::Reader);
+        bia.accept_share(1).unwrap();
+        let members = [owner.identity.public().into(), bia.identity.public().into()];
+        let mut key = owner.note_key(&note.id).unwrap();
+        // Epochs 2 to 6 in a chain, each in two forms: as the owner signs it
+        // now, and stripped of its ML-DSA signature (as an app from before
+        // the update signed it).
+        let mut chain = Vec::new();
+        for _ in 2..=6 {
+            let new = key.rotate().unwrap();
+            let epoch =
+                KeyEpoch::create_signed(&owner.identity, &note.id, &key, &new, &members, &[])
+                    .unwrap();
+            let mut stripped = epoch.clone();
+            stripped.pq_signature.clear();
+            chain.push((
+                serde_json::to_vec(&epoch).unwrap(),
+                serde_json::to_vec(&stripped).unwrap(),
+            ));
+            key = new;
+        }
+        let mut s = SyncSession::new();
+        let (bdoc, _) = bia.note_doc(&note.id).unwrap();
+        s.targets.insert(bdoc, Target::Note(note.id.clone()));
+        let take = |bia: &mut Workspace, s: &mut SyncSession, data: &[u8]| {
+            bia.accept_epoch(s, &note.id, data)
+        };
+
+        // The owner's ML-DSA key unknown: Ed25519 alone.
+        take(&mut bia, &mut s, &chain[0].1).unwrap();
+        assert_eq!(bia.epoch_pq_seen(&note.id).unwrap(), 0);
+
+        // Known now, but no epoch with the signature taken yet: one from
+        // before the owner updated still passes.
+        pin_card_of(&bia, &owner);
+        take(&mut bia, &mut s, &chain[1].1).unwrap();
+        assert_eq!(bia.epoch_pq_seen(&note.id).unwrap(), 0);
+
+        // The first signed one sets the mark.
+        take(&mut bia, &mut s, &chain[2].0).unwrap();
+        assert_eq!(bia.epoch_pq_seen(&note.id).unwrap(), 4);
+        assert_eq!(bia.newest_key_version(&note.id).unwrap(), 4);
+
+        // From there on, the signature is required and must hold.
+        let refused = take(&mut bia, &mut s, &chain[3].1).unwrap_err().to_string();
+        assert!(refused.contains("signature"), "{refused}");
+        let mut swapped: KeyEpoch = serde_json::from_slice(&chain[3].0).unwrap();
+        let other: KeyEpoch = serde_json::from_slice(&chain[4].0).unwrap();
+        swapped.pq_signature = other.pq_signature;
+        assert!(take(&mut bia, &mut s, &serde_json::to_vec(&swapped).unwrap()).is_err());
+        assert_eq!(bia.newest_key_version(&note.id).unwrap(), 4);
+        take(&mut bia, &mut s, &chain[3].0).unwrap();
+        assert_eq!(bia.epoch_pq_seen(&note.id).unwrap(), 5);
+
+        // An older version without it is stale and still passes.
+        take(&mut bia, &mut s, &chain[1].1).unwrap();
+        assert_eq!(bia.newest_key_version(&note.id).unwrap(), 5);
+    }
+
+    /// ML-DSA part b, invites: once the sender's card carries their ML-DSA
+    /// key, an invite without their ML-DSA signature is refused (one sealed
+    /// before they updated is sent again); with no card known, Ed25519 alone
+    /// is checked, as before.
+    #[test]
+    fn an_invite_must_carry_the_ml_dsa_signature_once_the_senders_card_is_known() {
+        let (_d, owner, _other, bia, note) = owner_bia_and_note();
+        let full = invite_payload(&owner, &note.id, &bia, Role::Editor);
+        let mut p: SharePayload = serde_json::from_slice(&full).unwrap();
+        p.envelope.pq_signature.clear();
+        let stripped = serde_json::to_vec(&p).unwrap();
+        let sender = owner.account().0;
+
+        assert!(bia.open_payload(&sender, &stripped).is_ok());
+        pin_card_of(&bia, &owner);
+        let refused = bia
+            .open_payload(&sender, &stripped)
+            .err()
+            .expect("refused")
+            .to_string();
+        assert!(refused.contains("signature"), "{refused}");
+        assert!(bia.open_payload(&sender, &full).is_ok());
+    }
+
     /// An invited editor learns, inside the owner's signature, from which
     /// key the note is signed and gets the owner's pass for the key it was
     /// shared under: their edits go signed with it and the owner takes
@@ -8962,11 +9153,7 @@ mod stale_tests {
     /// and their edits never leave.
     #[test]
     fn an_editors_edits_go_with_the_owners_pass_and_wait_without_it() {
-        let d = tempfile::tempdir().unwrap();
-        let mut owner = workspace(&d);
-        let note = owner.create_note(None, NoteKind::Doc).unwrap();
-        let bd = tempfile::tempdir().unwrap();
-        let mut bia = workspace(&bd);
+        let (_d, mut owner, _other, mut bia, note) = owner_bia_and_note();
         invite(&owner, &note.id, 1, &bia, Role::Editor);
         bia.accept_share(1).unwrap();
         assert_eq!(bia.signed_from(&note.id).unwrap(), Some(1));
@@ -9031,15 +9218,8 @@ mod stale_tests {
     /// did not sign, is not kept; an older one never replaces a newer one.
     #[test]
     fn a_pass_from_the_manifest_is_kept_only_if_it_holds() {
-        let d = tempfile::tempdir().unwrap();
-        let mut owner = workspace(&d);
-        let note = owner.create_note(None, NoteKind::Doc).unwrap();
-        let bd = tempfile::tempdir().unwrap();
-        let mut bia = workspace(&bd);
-        let key = owner.note_key(&note.id).unwrap();
-        let payload = owner
-            .share_payload(&note.id, &bia.identity.public(), Role::Editor, &key)
-            .unwrap();
+        let (_d, owner, _other, mut bia, note) = owner_bia_and_note();
+        let payload = invite_payload(&owner, &note.id, &bia, Role::Editor);
         bia.store
             .put_incoming_share(1, &owner.account().0, &payload, now_ms())
             .unwrap();

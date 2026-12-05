@@ -11,6 +11,13 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.9.52: la segunda firma ahora es obligatoria
+
+- **La segunda firma ahora se exige a quien ya actualizó.** En la v0.9.51 la app empezó a escribir una segunda firma, ML-DSA-87, en las invitaciones y los cambios de clave, pero todavía solo comprobaba la antigua. Ahora, en cuanto la app conoce la clave nueva de alguien (por su tarjeta), exige las dos. Es como la notaría que, tras empezar a usar un segundo sello a prueba de falsificaciones, rechaza toda escritura nueva que lleve solo el sello antiguo.
+- **La tarjeta de cada persona se cambia por la completa, nunca al revés.** Las personas que ya conocías tienen guardada en tu bóveda la tarjeta de antes, sin la clave nueva. La app vuelve a pedir su tarjeta y, cuando llega la misma tarjeta con la clave nueva, guarda esa en su lugar. Un servidor que después mande la tarjeta sin la clave nueva es ignorado.
+- **Lo que se firmó antes de que la persona actualizara sigue valiendo, con dos salvedades.** Los cambios de clave antiguos de una nota se siguen aceptando solo con la firma antigua; a partir del primer cambio de clave que el dueño haga después de actualizar, todos los siguientes necesitan las dos. En cambio, una invitación que alguien envió antes de actualizar y que aún esperaba en tu bandeja se rechaza si ya tienes su tarjeta nueva: pídele que la envíe de nuevo.
+- **Nada cambia en tu pantalla, y no hace falta actualizar todo a la vez.** El protocolo de Sync sigue siendo el 8.
+
 ### v0.9.51: una segunda firma, pensada para el futuro
 
 - **Una segunda firma, pensada para el futuro, en las invitaciones y los cambios de clave.** Cada invitación y cada cambio de clave de una nota compartida ya iban firmados por ti (Ed25519), y esa firma es la que impide que el servidor falsifique una invitación en tu nombre. Un ordenador cuántico grande podría, algún día, imitarla. Ahora llevan también una segunda firma, ML-DSA-87, de una familia matemática que ese ordenador no rompe. Es como firmar la misma página dos veces, con dos letras distintas: quien falsifique tiene que imitar las dos. Si algún día cae la primera, la segunda delata la falsificación; si la nueva tiene un defecto aún desconocido, la antigua sigue en pie.

@@ -23,7 +23,7 @@
 //!   classic suite for a member with none yet: a removal changes the key
 //!   at once rather than waiting for everyone to update.
 
-use qn_crypto::{KemCard, PublicIdentity, Recipient};
+use qn_crypto::{DsaKey, KemCard, PublicIdentity, Recipient};
 use qn_sync_proto::{AccountId, ClientMsg, MAX_KEM_CARD, Role};
 use serde::{Deserialize, Serialize};
 use serde_bytes::ByteBuf;
@@ -72,22 +72,51 @@ impl Workspace {
         if *identity == self.identity.public() {
             return Ok(self.identity.recipient());
         }
-        let account = account_of(identity);
-        let Some(bytes) = self.store.contact_card(&account.0)? else {
-            return Ok(Recipient::classic(*identity));
+        Ok(self
+            .pinned_card(identity)?
+            .map(|(_, r)| r)
+            .unwrap_or_else(|| Recipient::classic(*identity)))
+    }
+
+    /// The card pinned for `identity`, checked again, with who it seals to.
+    /// Pinned only after it checked, inside the encrypted vault: a card that
+    /// no longer reads is a damaged vault, taken as no card (the classic
+    /// suite still keeps keys from the server, and Ed25519 still checks
+    /// signatures).
+    fn pinned_card(&self, identity: &PublicIdentity) -> Result<Option<(KemCard, Recipient)>> {
+        let Some(bytes) = self.store.contact_card(&account_of(identity).0)? else {
+            return Ok(None);
         };
-        // Pinned only after it checked, inside the encrypted vault: a card
-        // that no longer reads is a damaged vault, and the classic suite
-        // still keeps the key from the server.
-        match serde_json::from_slice::<KemCard>(&bytes)
+        let pinned = serde_json::from_slice::<KemCard>(&bytes)
             .ok()
-            .and_then(|c| c.verify(identity).ok())
-        {
-            Some(r) => Ok(r),
-            None => {
-                eprintln!("a pinned key card no longer checks; sealing in the classic suite");
-                Ok(Recipient::classic(*identity))
-            }
+            .and_then(|c| c.verify(identity).ok().map(|r| (c, r)));
+        if pinned.is_none() {
+            eprintln!("a pinned key card no longer checks; taking it as no card");
+        }
+        Ok(pinned)
+    }
+
+    /// The ML-DSA-87 key `identity` signs with, when we know it (ML-DSA part
+    /// b): ours always, someone else's from their pinned card once it carries
+    /// one. With it known, their epochs and invites must carry the ML-DSA
+    /// signature too (see [`qn_crypto::Signatory`]); without it, Ed25519
+    /// alone is checked, as before.
+    pub(super) fn signer_dsa(&self, identity: &PublicIdentity) -> Result<Option<DsaKey>> {
+        if *identity == self.identity.public() {
+            return Ok(Some(self.identity.dsa_key()));
+        }
+        Ok(self.pinned_card(identity)?.and_then(|(c, _)| c.dsa))
+    }
+
+    /// The ML-DSA-87 key of whoever holds `account`, when we know who that
+    /// is and their pinned card carries one (see [`Workspace::signer_dsa`]).
+    pub(super) fn account_dsa(&self, account: &AccountId) -> Result<Option<DsaKey>> {
+        if *account == self.account() {
+            return Ok(Some(self.identity.dsa_key()));
+        }
+        match self.known_identity(account)? {
+            Some(identity) => self.signer_dsa(&identity),
+            None => Ok(None),
         }
     }
 
@@ -101,9 +130,27 @@ impl Workspace {
             || self.store.contact_card(&account_of(identity).0)?.is_some())
     }
 
+    /// Whether to ask the server for the card of `identity`: none pinned
+    /// yet, or one from before ML-DSA, which the same card with their
+    /// ML-DSA key may now replace (see [`Workspace::card_received`]).
+    fn card_wanted(&self, identity: &PublicIdentity) -> Result<bool> {
+        if !self.has_card(identity)? {
+            return Ok(true);
+        }
+        #[cfg(test)]
+        if !CARD_GATE.get() {
+            return Ok(false);
+        }
+        Ok(*identity != self.identity.public()
+            && self
+                .pinned_card(identity)?
+                .is_none_or(|(c, _)| c.dsa.is_none()))
+    }
+
     /// What each connection sends once logged in: this account's own card,
     /// then a request for the card of each person on our notes, among the
-    /// contacts or waiting for an invite, that has none pinned yet.
+    /// contacts or waiting for an invite, that has none pinned yet or one
+    /// from before ML-DSA.
     pub(super) fn cards_owed(&self, s: &mut SyncSession) -> Result<Vec<ClientMsg>> {
         let own = serde_json::to_vec(&self.identity.kem_card()?)?;
         let mut out = vec![ClientMsg::PutKemCard {
@@ -127,7 +174,7 @@ impl Workspace {
                 continue;
             };
             let account = account_of(&p);
-            if self.has_card(&p)? || !asked.insert(account.0) {
+            if !self.card_wanted(&p)? || !asked.insert(account.0) {
                 continue;
             }
             s.cards_asked.insert(account.0, now_ms());
@@ -175,9 +222,21 @@ impl Workspace {
         let bytes = serde_json::to_vec(&checked)?;
         self.store.transaction(|st| {
             st.remember_contact(&account.0, &code, now_ms())?;
-            // A card already pinned stays: one signed by the same identity
-            // but different (none is made that way) is not taken.
-            st.pin_contact_card(&account.0, &bytes)?;
+            if st.pin_contact_card(&account.0, &bytes)? {
+                return Ok(());
+            }
+            // A card already pinned stays, with one exception: a card from
+            // before ML-DSA gives way to the same card (same identity, same
+            // ML-KEM key) now carrying the identity's ML-DSA key. Never the
+            // other way: a server that strips the ML-DSA part later is not
+            // believed. A card with another ML-KEM key (none is made that
+            // way) is not taken either.
+            if let Some(old) = st.contact_card(&account.0)?
+                && let Ok(pinned) = serde_json::from_slice::<KemCard>(&old)
+                && is_upgrade(&pinned, &checked)
+            {
+                st.upgrade_contact_card(&account.0, &old, &bytes)?;
+            }
             Ok(())
         })?;
         self.awaiting_owed(s)
@@ -440,6 +499,13 @@ impl AwaitingLeft {
     }
 }
 
+/// Whether `new` may replace the pinned card `old` (ML-DSA part b): same
+/// owner, same ML-KEM key, and `new` adds the ML-DSA key `old` lacked. Both
+/// must have checked against the owner already.
+fn is_upgrade(old: &KemCard, new: &KemCard) -> bool {
+    old.dsa.is_none() && new.dsa.is_some() && old.owner == new.owner && old.key == new.key
+}
+
 #[cfg(test)]
 mod tests {
     use qn_crypto::{SUITE_CLASSIC, SUITE_HYBRID};
@@ -694,6 +760,70 @@ mod tests {
             .insert(bia.account().0, now_ms() - CARD_ASK_AGAIN_MS);
         assert_eq!(asks(&w.sync_poll(&mut s).unwrap()), 1, "asked again");
         assert_eq!(asks(&w.sync_poll(&mut s).unwrap()), 0);
+    }
+
+    /// ML-DSA part b: a card pinned from before ML-DSA is asked for again,
+    /// and gives way to the same card carrying the person's ML-DSA key, whose
+    /// signatures are then required. Never the other way: the card stripped
+    /// again is not believed, nor is a card with another ML-KEM key.
+    #[test]
+    fn a_card_from_before_ml_dsa_gives_way_to_the_full_card_never_back() {
+        let Scene {
+            mut w,
+            bia,
+            mut s,
+            _dirs,
+            ..
+        } = scene();
+        let account = bia.account();
+        let full = bia.identity.kem_card().unwrap();
+        let mut old = full.clone();
+        old.dsa = None;
+        old.dsa_signature.clear();
+        old.dsa_proof.clear();
+        let old_bytes = serde_json::to_vec(&old).unwrap();
+        let code = share_code(&bia.identity.public());
+        w.store.remember_contact(&account.0, &code, 1).unwrap();
+        w.store.pin_contact_card(&account.0, &old_bytes).unwrap();
+        assert_eq!(w.signer_dsa(&bia.identity.public()).unwrap(), None);
+        let asks = |out: &[ClientMsg]| {
+            out.iter()
+                .filter(|m| matches!(m, ClientMsg::FetchKemCard { account: a } if *a == account))
+                .count()
+        };
+        assert_eq!(asks(&w.cards_owed(&mut s).unwrap()), 1, "asked again");
+
+        w.sync_handle(&mut s, card_of(&bia)).unwrap();
+        assert_eq!(
+            w.signer_dsa(&bia.identity.public()).unwrap(),
+            Some(bia.identity.dsa_key())
+        );
+        assert_eq!(
+            w.account_dsa(&account).unwrap(),
+            Some(bia.identity.dsa_key())
+        );
+        assert_eq!(asks(&w.cards_owed(&mut s).unwrap()), 0);
+
+        // The server hands the stripped card again: the full one stays.
+        let stripped = ServerMsg::KemCard {
+            account,
+            card: Some(ByteBuf::from(old_bytes)),
+        };
+        w.sync_handle(&mut s, stripped).unwrap();
+        assert_eq!(
+            w.signer_dsa(&bia.identity.public()).unwrap(),
+            Some(bia.identity.dsa_key())
+        );
+
+        // Only the same card with the ML-DSA key added counts as an upgrade.
+        let c = tempfile::tempdir().unwrap();
+        let carol = workspace(&c);
+        let mut other_key = full.clone();
+        other_key.key = carol.identity.kem_card().unwrap().key;
+        assert!(is_upgrade(&old, &full));
+        assert!(!is_upgrade(&old, &other_key));
+        assert!(!is_upgrade(&full, &full));
+        assert!(!is_upgrade(&full, &old));
     }
 
     /// A key change seals to each member with their pinned card, and in

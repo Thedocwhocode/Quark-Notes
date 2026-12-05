@@ -866,11 +866,8 @@ fn erasing_a_pdf_or_its_note_leaves_none_of_its_words_behind() {
 #[test]
 fn a_raised_counter_never_goes_back() {
     let s = mem();
-    let read = |s: &Store| {
-        s.meta("c")
-            .unwrap()
-            .map(|b| u32::from_be_bytes(b.try_into().unwrap()))
-    };
+    let read = |s: &Store| s.meta_u32("c").unwrap();
+    assert_eq!(read(&s), None);
     s.raise_meta_u32("c", 3).unwrap();
     assert_eq!(read(&s), Some(3));
     s.raise_meta_u32("c", 2).unwrap();
@@ -884,6 +881,7 @@ fn a_raised_counter_never_goes_back() {
     assert_eq!(read(&s), Some(u32::MAX));
     // Something that is not a four-byte counter is replaced.
     s.set_meta("c", b"junk!").unwrap();
+    assert_eq!(read(&s), None, "not a counter");
     s.raise_meta_u32("c", 1).unwrap();
     assert_eq!(read(&s), Some(1));
 }
@@ -1093,4 +1091,11 @@ fn a_contacts_key_card_is_pinned_once() {
     assert!(!s.pin_contact_card(&bia, b"other").unwrap());
     assert_eq!(s.contact_card(&bia).unwrap(), Some(b"card".to_vec()));
     assert_eq!(s.contact_card(&[8; 16]).unwrap(), None);
+    // An upgrade takes the pinned card's place only while it is still the
+    // one the caller read.
+    assert!(!s.upgrade_contact_card(&bia, b"other", b"card2").unwrap());
+    assert!(s.upgrade_contact_card(&bia, b"card", b"card2").unwrap());
+    assert_eq!(s.contact_card(&bia).unwrap(), Some(b"card2".to_vec()));
+    assert!(!s.upgrade_contact_card(&bia, b"card", b"card3").unwrap());
+    assert!(!s.upgrade_contact_card(&[8; 16], b"card", b"card3").unwrap());
 }

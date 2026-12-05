@@ -9,6 +9,25 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.9.52] - 2026-12-05
+
+### Em linguagem simples
+
+#### Mudado
+
+- **A segunda assinatura agora é exigida de quem já atualizou.** Na v0.9.51 o app passou a escrever uma segunda assinatura, ML-DSA-87, nos convites e nas trocas de chave, mas ainda só conferia a antiga. Agora, assim que o app conhece a chave nova de alguém (pelo cartão dele), exige as duas. É como o cartório que, depois de começar a usar um segundo carimbo à prova de falsificação, passa a recusar escritura nova com só o carimbo antigo.
+- **O cartão de cada pessoa é trocado pelo completo, nunca o contrário.** Quem você já conhecia tem guardado no seu cofre o cartão de antes, sem a chave nova. O app pede o cartão de novo e, quando vem o mesmo cartão com a chave nova, guarda esse no lugar. Um servidor que depois mande o cartão sem a chave nova é ignorado.
+- **O que foi assinado antes de a pessoa atualizar continua valendo, com dois cuidados.** As trocas de chave antigas de uma nota seguem aceitas só com a assinatura antiga; a partir da primeira troca de chave que o dono fizer depois de atualizar, todas as seguintes precisam das duas. Já um convite que alguém mandou antes de atualizar e que ainda esperava na sua caixa é recusado se você já tem o cartão novo dessa pessoa: peça para ela mandar de novo.
+- **Nada muda na sua tela, e não precisa atualizar tudo junto.** O protocolo do Sync continua o 8.
+
+### Mudado
+
+- `crates/qn-core/src/sync/cards.rs`: `card_received` troca um cartão fixado sem a chave ML-DSA pelo mesmo cartão com ela (`is_upgrade`: mesma identidade, mesma chave ML-KEM, só o novo tem a chave ML-DSA), nunca o contrário. `card_wanted` faz `cards_owed` pedir de novo o cartão de quem só tem o antigo fixado. `pinned_card` lê e confere o cartão fixado num lugar só (usado por `recipient_for`); `signer_dsa` e `account_dsa` dão a chave ML-DSA de quem assinou: a nossa sempre, a dos outros pelo cartão fixado.
+- `crates/qn-core/src/sync.rs`: `open_payload` confere o convite com o `Signatory` do remetente, híbrido quando o cartão dele tem a chave ML-DSA. `check_epoch` recebe uma `EpochRule` (dono, chave ML-DSA do dono e a marca `epoch_pq` da nota) montada por `epoch_rule`, e devolve uma `CheckedEpoch`, que diz se a assinatura ML-DSA foi conferida; `apply_epoch` sobe a marca `epoch_pq:{nota}` (só sobe) quando foi. Uma época da versão da marca em diante sem a assinatura ML-DSA, ou com uma que não confere, é recusada; uma anterior confere só a Ed25519, a não ser que traga a ML-DSA, que então tem de valer. `check_epoch` virou função associada (não lê o cofre).
+- `crates/qn-store/src/lib.rs`: `upgrade_contact_card`, troca condicional do cartão fixado (só se ainda for o que foi lido), e `meta_u32`, a leitura dos contadores de `raise_meta_u32`, que passa a servir `epoch_seen`, `epoch_read`, `epoch_pq_seen` e `signed_from` no lugar de quatro cópias da mesma conversão.
+- Testes: `a_card_from_before_ml_dsa_gives_way_to_the_full_card_never_back`, `an_epoch_must_carry_the_ml_dsa_signature_once_one_was_taken`, `an_invite_must_carry_the_ml_dsa_signature_once_the_senders_card_is_known` e a troca condicional no teste do cofre. Os ajudantes de teste `invite_payload` e `owner_bia_and_note` tiram seis linhas repetidas.
+- `docs/PLANO-DE-MATURIDADE.md` e `docs/MODELO-DE-AMEACAS.md` (achado 7): ML-DSA parte b feita, com o limite de que a proteção das épocas de uma nota começa na primeira troca de chave do dono depois de atualizar.
+
 ## [v0.9.51] - 2026-12-05
 
 ### Em linguagem simples

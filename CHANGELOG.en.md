@@ -11,6 +11,13 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.9.52: the second signature is now required
+
+- **The second signature is now required from anyone who has updated.** In v0.9.51 the app started writing a second signature, ML-DSA-87, on invitations and key changes, but still only checked the old one. Now, as soon as the app knows someone's new key (from their card), it requires both. Think of a notary who, once they start using a second, forgery-proof stamp, turns down any new deed that carries only the old one.
+- **Each person's card is replaced by the full one, never the other way round.** People you already knew have their earlier card in your vault, without the new key. The app asks for their card again and, when the same card arrives with the new key, keeps that one instead. A server that later sends the card without the new key is ignored.
+- **What was signed before the person updated still counts, with two caveats.** A note's older key changes are still accepted with the old signature alone; from the first key change the owner makes after updating, every later one needs both. An invitation someone sent before updating that was still waiting in your inbox is turned down if you already have their new card: ask them to send it again.
+- **Nothing changes on your screen, and you do not need to update everything together.** The Sync protocol stays at 8.
+
 ### v0.9.51: a second, future-proof signature
 
 - **A second, future-proof signature on invitations and key changes.** Every invitation and every key change of a shared note was already signed by you (Ed25519), and that signature is what stops the server from forging an invitation in your name. A large quantum computer could one day imitate it. They now also carry a second signature, ML-DSA-87, from a family of mathematics that such a computer does not break. It is like signing the same page twice, in two different hands: a forger has to imitate both. If the first ever falls, the second gives the forgery away; if the new one has a flaw nobody knows yet, the old one still stands.
