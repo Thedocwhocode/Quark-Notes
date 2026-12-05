@@ -3131,7 +3131,7 @@ impl Workspace {
             ));
         }
         let rekeys = rekey.then(|| self.role_rekeys_owing(note_id)).transpose()?;
-        let payload = self.share_payload(note_id, &recipient, role, &key)?;
+        let (payload, left_out) = self.share_payload_full(note_id, &recipient, role, &key)?;
         let code = share_code(&recipient);
         let mut pending = self.pending_shares()?;
         // What the server last confirmed for them: a share to them still
@@ -3185,6 +3185,20 @@ impl Workspace {
             recorded: None,
             recorded_seq: None,
         };
+        // An invite that could not carry every older key (a note whose key
+        // changed a hundred times or more) would leave the person unable to
+        // read edits made under the keys left out, maybe the note's whole
+        // text. The note's history on the server is folded first into one
+        // snapshot under the key this invite hands over, so they read the
+        // note as it is now, with all its history inside the snapshot.
+        // Someone already on the note holds those keys. A fold that cannot
+        // be made yet (the note still syncing) stops the share, before
+        // anything is written: sharing again in a moment works.
+        let fold = if left_out && !was_member {
+            self.compact_note(s, note_id)?
+        } else {
+            Vec::new()
+        };
         let grant = grant_msg(&share);
         pending.push(share);
         let pending = serde_json::to_vec(&pending)?;
@@ -3218,7 +3232,9 @@ impl Workspace {
         if rekey && let Err(e) = self.rotate(note_id, None) {
             eprintln!("could not change the key after a role change, will try again: {e}");
         }
-        Ok(vec![grant])
+        // The fold goes before the grant: the server replaces the log with
+        // the snapshot, then lets the person in.
+        Ok(fold.into_iter().chain([grant]).collect())
     }
 
     /// The role a share still on its way is sealed with when it goes again
@@ -3271,6 +3287,20 @@ impl Workspace {
         role: Role,
         key: &NoteKey,
     ) -> Result<Vec<u8>> {
+        Ok(self.share_payload_full(note_id, recipient, role, key)?.0)
+    }
+
+    /// [`Self::share_payload`], and whether some older key was left out
+    /// for want of room: the person then cannot read the edits made under
+    /// it, and `share_note` folds the note's history on the server first
+    /// (see there).
+    fn share_payload_full(
+        &self,
+        note_id: &str,
+        recipient: &PublicIdentity,
+        role: Role,
+        key: &NoteKey,
+    ) -> Result<(Vec<u8>, bool)> {
         let row = self.store.note(note_id)?;
         let envelope_id: [u8; 16] = qn_crypto::random_bytes()?;
         let pass = (role == Role::Editor).then(|| {
@@ -3310,6 +3340,7 @@ impl Workspace {
         let mut size = serde_json::to_vec(&payload)?.len();
         let mut held = self.store.note_keys(note_id)?;
         held.reverse();
+        let mut left_out = false;
         for (version, raw) in held {
             if version >= key.version {
                 continue;
@@ -3328,6 +3359,7 @@ impl Workspace {
                     1
                 };
             if size + grows > MAX_SMALL_BLOB {
+                left_out = true;
                 break;
             }
             size += grows;
@@ -3335,7 +3367,7 @@ impl Workspace {
         }
         let bytes = serde_json::to_vec(&payload)?;
         debug_assert!(bytes.len() == size || payload.older.is_empty());
-        Ok(bytes)
+        Ok((bytes, left_out))
     }
 
     /// The older keys an invite carries, opened under the key it hands
@@ -7742,6 +7774,77 @@ mod stale_tests {
         assert_eq!(held.len(), carried.len() + 1);
         assert_eq!(held.first().unwrap().0, 601 - carried.len() as u32);
         assert_eq!(held.last().unwrap().0, 601);
+    }
+
+    /// A note whose key changed so often that an invite cannot carry every
+    /// older key: before letting someone new in, the owner folds the
+    /// note's history on the server into one snapshot under the key the
+    /// invite hands over, so they read the note as it is (its edits under
+    /// keys left out included). A note with a short key history is shared
+    /// without a fold, and so is one shared again with someone already on
+    /// it, who holds the older keys.
+    #[test]
+    fn an_invite_that_leaves_older_keys_out_folds_the_history_first() {
+        let dirs = [tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
+        let mut w = workspace(&dirs[0]);
+        let bia = workspace(&dirs[1]);
+        let (s, note_id, doc) = one_edit_acked(&mut w);
+        // The log read back up to that edit, as a caught-up session has.
+        w.store.advance_cursor(&doc.0, 1).unwrap();
+        stale_tests::pin_card_of(&w, &bia);
+        let code = share_code(&bia.identity.public());
+        let rotate = |w: &mut Workspace, times: u32| {
+            for _ in 0..times {
+                let next = w.note_key(&note_id).unwrap().rotate().unwrap();
+                w.store_note_key(&note_id, &next).unwrap();
+            }
+            let newest = w.newest_key_version(&note_id).unwrap();
+            w.raise_epoch_seen(&note_id, newest).unwrap();
+            w.raise_epoch_read(&note_id, newest).unwrap();
+            newest
+        };
+        let folds = |out: &[ClientMsg]| {
+            out.iter()
+                .filter(|m| matches!(m, ClientMsg::Compact { .. }))
+                .count()
+        };
+
+        // A few key changes: every older key fits, no fold.
+        rotate(&mut w, 3);
+        let out = w.share_note(&s, &note_id, &code, Role::Editor).unwrap();
+        assert_eq!(folds(&out), 0, "{out:?}");
+        assert!(matches!(out.last(), Some(ClientMsg::Grant { .. })));
+        w.put_pending_shares(&[]).unwrap();
+        w.store.remove_member(&note_id, &bia.account().0).unwrap();
+
+        // Six hundred: the invite leaves some out, the fold goes first.
+        let newest = rotate(&mut w, 600);
+        let out = w.share_note(&s, &note_id, &code, Role::Editor).unwrap();
+        assert_eq!(out.len(), 2, "{out:?}");
+        let ClientMsg::Compact {
+            doc: folded, data, ..
+        } = &out[0]
+        else {
+            panic!("the fold goes before the grant: {out:?}");
+        };
+        assert_eq!(*folded, doc);
+        assert!(matches!(out[1], ClientMsg::Grant { .. }));
+        // The snapshot opens under the key the invite hands over.
+        let key = w.note_key_version(&note_id, newest).unwrap();
+        assert!(key.open_update(&note_id, data).is_ok());
+        let pending = w.pending_shares().unwrap();
+        let carried: SharePayload = serde_json::from_slice(&pending[0].payload).unwrap();
+        assert_eq!(pending[0].key_version, newest);
+        assert!(
+            carried.older.len() < newest as usize - 1,
+            "keys were left out"
+        );
+
+        // Shared again with Bia once the server let her in (her share is
+        // through): she holds the older keys now, no second fold.
+        w.put_pending_shares(&[]).unwrap();
+        let again = w.share_note(&s, &note_id, &code, Role::Editor).unwrap();
+        assert_eq!(folds(&again), 0, "{again:?}");
     }
 
     /// Someone who took an invite from an older app (only the newest key)

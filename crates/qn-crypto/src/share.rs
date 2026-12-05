@@ -30,9 +30,11 @@ use crate::{
 /// The hidden part of an invite is padded to at least this many bytes: it
 /// fits the largest context the app writes (an editor's pass and an
 /// identity handover together, with the handover's two ML-DSA-87
-/// signatures since v0.9.53: about 13.3 KiB with the note id), so a
-/// reader's invite and an editor's, with or without a handover, have the
-/// same size. A test in `qn-core` fails if the context outgrows it. It was
+/// signatures since v0.9.53: about 13.3 KiB with the note id), so the
+/// hidden part of a reader's invite and an editor's, with or without a
+/// handover, has the same size (a hybrid envelope is still larger than a
+/// classic one by its ML-KEM fields, and its suite shows in clear). A test
+/// in `qn-core` fails if the context outgrows it. It was
 /// 1 KiB before the handover carried ML-DSA signatures; the size is only
 /// padding, so an app from before opens the bigger part as it opens the
 /// smaller one.

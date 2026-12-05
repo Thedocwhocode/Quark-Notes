@@ -732,7 +732,7 @@ dá desempenho e segurança de memória sem coletor de lixo.
      não esperar e esperar todos os cartões).
    - **8b2, feita na v0.9.50 (protocolo 8):** o id da nota, o papel, a hora, o passe de
      editor e a ponte da troca de identidade vão numa parte cifrada do convite
-     (`seal_invite`/`open_invite`), preenchida a um tamanho único (`HIDDEN_FLOOR`, 1 KiB; 16 KiB desde a v0.9.53, quando o cartão de mudança ganhou as assinaturas ML-DSA),
+     (`seal_invite`/`open_invite`), preenchida a um tamanho mínimo único (`HIDDEN_FLOOR`, 1 KiB; 16 KiB desde a v0.9.53, quando o cartão de mudança ganhou as assinaturas ML-DSA),
      então um convite de leitor e um de editor têm o mesmo tamanho. A assinatura cobre
      essa parte, e a chave da nota fica amarrada ao id escondido. As épocas de chave vão
      ao servidor sem o id da nota (`KeyEpoch::to_wire`/`from_wire`): quem lê sabe de que

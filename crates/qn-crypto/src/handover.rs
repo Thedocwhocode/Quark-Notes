@@ -204,9 +204,36 @@ mod tests {
 
     /// A card written by an app from before ML-DSA has no second
     /// signatures: it still holds for a reader who knows neither key, and
-    /// its serialized form gains no empty fields that would change it.
+    /// its serialized form gains no empty fields that would change it. The
+    /// card was recorded from v0.9.52's own `create` (the fixture file),
+    /// not made by today's writer, so a writer and reader changed together
+    /// cannot hide a break.
     #[test]
     fn a_card_from_before_ml_dsa_still_reads() {
+        use base64::Engine as _;
+        let fixture: serde_json::Value =
+            serde_json::from_str(include_str!("fixtures/handover-v0.9.52.json")).unwrap();
+        let dsa = |field: &str| {
+            let raw = base64::engine::general_purpose::STANDARD
+                .decode(fixture[field].as_str().unwrap())
+                .unwrap();
+            DsaKey::from_bytes(&raw).unwrap()
+        };
+        let (old_dsa, new_dsa) = (dsa("old_dsa"), dsa("new_dsa"));
+        let back: IdentityHandover = serde_json::from_value(fixture["card"].clone()).unwrap();
+        assert!(back.old_pq_sig.is_empty() && back.new_pq_sig.is_empty());
+        back.verify(None, None).unwrap();
+        // Written back, it is the same card: no empty fields appear.
+        assert_eq!(serde_json::to_value(&back).unwrap(), fixture["card"]);
+        // Whoever knows either passport's ML-DSA key refuses it.
+        assert!(back.verify(Some(&old_dsa), None).is_err());
+        assert!(back.verify(None, Some(&new_dsa)).is_err());
+    }
+
+    /// A card from today's writer with both second signatures taken off
+    /// behaves as the recorded one: it holds only without the keys.
+    #[test]
+    fn a_card_without_its_second_signatures_needs_no_ml_dsa_key() {
         let (old, new) = (person(), person());
         let mut h = IdentityHandover::create(&old, &new).unwrap();
         h.old_pq_sig.clear();
