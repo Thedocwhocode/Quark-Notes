@@ -95,6 +95,17 @@ impl Workspace {
         Ok((h.new == self.identity.public()).then_some(h))
     }
 
+    /// Whether a handover's signatures hold for this vault: the Ed25519
+    /// pair always, and each identity's ML-DSA signature as well once its
+    /// card is pinned here (ML-DSA part c), so a card with the second
+    /// signature torn off moves nothing. A failed read of the vault is an
+    /// error, never taken for a card that does not hold.
+    fn handover_holds(&self, h: &IdentityHandover) -> Result<bool> {
+        let old = self.signer_dsa(&h.old)?;
+        let new = self.signer_dsa(&h.new)?;
+        Ok(h.verify(old.as_ref(), new.as_ref()).is_ok())
+    }
+
     /// The moves this vault has followed (see [`MOVES_TAKEN`]).
     fn moves_taken(&self) -> Result<HashMap<String, String>> {
         match self.store.meta(MOVES_TAKEN)? {
@@ -127,7 +138,7 @@ impl Workspace {
         if owner == account_of(sender).0
             || h.new != *sender
             || account_of(&h.old).0 != owner
-            || h.verify().is_err()
+            || !self.handover_holds(h)?
         {
             return Ok(None);
         }
@@ -368,7 +379,7 @@ impl Workspace {
         if account_of(&h.new).0 != row.sender
             || h.new == me
             || h.old == me
-            || h.verify().is_err()
+            || !self.handover_holds(&h)?
             || self.notes_with_member(&account_of(&h.old).0)?.is_empty()
         {
             return Ok(None);
@@ -385,6 +396,7 @@ impl Workspace {
                 continue;
             }
             let Some(h) = self.notice_in_row(&row)? else {
+                self.drop_unstarted_moves(&row.payload)?;
                 self.store.answer_incoming_share(row.id, "decline")?;
                 continue;
             };
@@ -430,6 +442,7 @@ impl Workspace {
             .find(|r| r.id == id && r.answer.is_none() && is_notice(&r.payload))
             .ok_or_else(|| CoreError::NotFound(format!("notice {id}")))?;
         let Some(h) = self.notice_in_row(&row)? else {
+            self.drop_unstarted_moves(&row.payload)?;
             self.store.answer_incoming_share(id, "decline")?;
             return Err(CoreError::Invalid(
                 "this notice does not hold, or names no one on your notes, so it was turned down"
@@ -481,9 +494,66 @@ impl Workspace {
         Ok(notes.into_iter().map(|(n, _)| n).collect())
     }
 
-    /// Turns down a notice: nothing changes on our notes.
+    /// Turns down a notice: nothing changes on our notes, and a move begun
+    /// on it and cut halfway stops where it is ([`Self::drop_unstarted_moves`]).
     pub fn decline_handover(&mut self, id: u64) -> Result<()> {
+        if let Some(row) = self
+            .store
+            .incoming_shares()?
+            .into_iter()
+            .find(|r| r.id == id && is_notice(&r.payload))
+        {
+            self.drop_unstarted_moves(&row.payload)?;
+        }
         Ok(self.store.answer_incoming_share(id, "decline")?)
+    }
+
+    /// A notice turned down, by the person or because it no longer holds
+    /// (since v0.9.53 a card without the second signature of a passport
+    /// whose ML-DSA key we now know), takes back the shares again owed for
+    /// it on notes where the old identity is still listed: its removal
+    /// never happened there, so the note simply stays as it was. Without
+    /// this, an answer cut halfway would leave those shares owed forever
+    /// (`handovers_owed` waits while the old identity is listed), holding
+    /// back any change of our own keys. A note whose removal already went
+    /// through keeps its share again: the move started there, when the
+    /// notice held, and stopping now would leave the person off the note.
+    fn drop_unstarted_moves(&self, payload: &[u8]) -> Result<()> {
+        let Ok(notice) = serde_json::from_slice::<HandoverNotice>(payload) else {
+            return Ok(());
+        };
+        let h = notice.identity_handover;
+        let old = Fixed(account_of(&h.old).0).to_hex();
+        let code = share_code(&h.new);
+        let owed = self.handovers_owed_list()?;
+        let mut left = Vec::with_capacity(owed.len());
+        for item in &owed {
+            // A failed read stops here, before the notice is answered: it
+            // stays open and the clean-up runs again on the next answer.
+            if item.old == old && item.code == code && self.old_still_listed(item)? {
+                continue;
+            }
+            left.push(item.clone());
+        }
+        if left.len() != owed.len() {
+            self.put_handovers_owed(&left)?;
+        }
+        Ok(())
+    }
+
+    /// Whether the old identity of a share owed is still on its note (its
+    /// removal not made, or not through yet). A note no longer here lists
+    /// no one. A failed read is an error, not a "no": the callers keep the
+    /// share owed, or the notice open, and try again.
+    fn old_still_listed(&self, item: &HandoverOwed) -> Result<bool> {
+        let Some(old) = Fixed::<16>::from_hex(&item.old) else {
+            return Ok(false);
+        };
+        Ok(self
+            .store
+            .members(&item.note_id)?
+            .iter()
+            .any(|(a, _)| *a == old.0))
     }
 
     /// The re-shares still owed to new identities (see [`HANDOVERS_OWED`]).
@@ -548,12 +618,13 @@ impl Workspace {
             if !ours {
                 continue;
             }
-            let still_listed = Fixed::<16>::from_hex(&item.old).is_some_and(|old| {
-                self.store
-                    .members(&item.note_id)
-                    .is_ok_and(|m| m.iter().any(|(a, _)| *a == old.0))
+            // A failed read of who is on the note keeps the share owed for
+            // the next poll, as a removal still under way does.
+            let listed = self.old_still_listed(&item).unwrap_or_else(|e| {
+                eprintln!("could not read who is on a note to share it again, will try again: {e}");
+                true
             });
-            if revoking.contains(&doc.0) || still_listed {
+            if revoking.contains(&doc.0) || listed {
                 left.push(item);
                 continue;
             }
@@ -676,6 +747,8 @@ impl Workspace {
                     superseded: Vec::new(),
                     recorded: None,
                     recorded_seq: None,
+                    fold: false,
+                    keys_held: Some(true),
                 });
             }
         }
@@ -688,6 +761,7 @@ impl Workspace {
 
 #[cfg(test)]
 mod tests {
+    use super::super::stale_tests::pin_card_of;
     use super::super::{ShareMeta, SharePayload};
     use super::*;
     use crate::NoteKind;
@@ -833,7 +907,7 @@ mod tests {
         // and still not Dan.
         assert_eq!(decided(&ana), vec![carla_account]);
         let h = ana.own_handover().unwrap().expect("a handover is kept");
-        h.verify().unwrap();
+        h.verify(None, None).unwrap();
         assert_eq!((h.old, h.new), (old_ana, new_ana));
 
         // The new account invites Carla again, at the note's new place,
@@ -1042,6 +1116,151 @@ mod tests {
             carla.store.note_owner(&note).unwrap(),
             Some(ana.account().0)
         );
+    }
+
+    /// ML-DSA part c: once the old identity's card is pinned here, a
+    /// handover with that identity's ML-DSA signature torn off moves
+    /// nothing, whether it comes in an invite (to a member) or in a notice
+    /// (to an owner); the whole handover still does.
+    #[test]
+    fn a_handover_without_the_known_ml_dsa_signature_moves_nothing() {
+        let dirs: Vec<_> = (0..4).map(|_| tempfile::tempdir().unwrap()).collect();
+        let mut ana = workspace(&dirs[0]);
+        let mut carla = workspace(&dirs[1]);
+        let (ana2, carla2) = (workspace(&dirs[2]), workspace(&dirs[3]));
+        let note = anas_note_with_carla(&mut ana, &mut carla, 1);
+        pin_card_of(&carla, &ana);
+        pin_card_of(&ana, &carla);
+        let torn = |old: &Workspace, new: &Workspace| {
+            let whole = IdentityHandover::create(&old.identity, &new.identity).unwrap();
+            let mut torn = whole.clone();
+            torn.old_pq_sig.clear();
+            (whole, torn)
+        };
+
+        // To Carla, a member: the owner's move in an invite.
+        let (whole, stripped) = torn(&ana, &ana2);
+        let to = carla.identity.public();
+        let key = ana.note_key(&note).unwrap().rotate().unwrap();
+        for (id, h) in [(2, stripped), (3, whole)] {
+            let bytes = invite(&ana2, &to, &note, &key, Some(h));
+            carla
+                .store
+                .put_incoming_share(id, &ana2.account().0, &bytes, now_ms())
+                .unwrap();
+        }
+        let moved = |id| {
+            carla
+                .incoming_shares()
+                .unwrap()
+                .into_iter()
+                .find(|s| s.id == id)
+                .and_then(|s| s.moved_from_code)
+        };
+        assert_eq!(moved(2), None, "torn: an invite to a note here");
+        assert_eq!(moved(3), Some(share_code(&ana.identity.public())));
+        // A torn move turned down (a card made on v0.9.51 or v0.9.52 has
+        // no second signature at all): once Carla deletes her copy for
+        // good, Ana's new identity shares the note again as a new one.
+        assert!(carla.accept_share(2).is_err());
+        carla.trash_note(&note).unwrap();
+        carla.purge_note(&note).unwrap();
+        let again = invite(&ana2, &to, &note, &key, None);
+        carla
+            .store
+            .put_incoming_share(6, &ana2.account().0, &again, now_ms())
+            .unwrap();
+        assert_eq!(carla.accept_share(6).unwrap(), note);
+        assert_eq!(
+            carla.store.note_owner(&note).unwrap(),
+            Some(ana2.account().0)
+        );
+
+        // To Ana, the owner: a member's move in a notice.
+        let (whole, stripped) = torn(&carla, &carla2);
+        let from = carla2.account().0;
+        put_notice(&mut ana, 4, &from, &stripped);
+        assert!(ana.incoming_handovers().unwrap().is_empty());
+        assert_eq!(answer(&ana, 4).as_deref(), Some("decline"));
+        put_notice(&mut ana, 5, &from, &whole);
+        let shown = ana.incoming_handovers().unwrap();
+        assert_eq!(shown.len(), 1);
+        assert_eq!(shown[0].id, 5);
+    }
+
+    /// An answer cut halfway, then a notice that no longer holds: Ana
+    /// accepted Carla's move while Carla's ML-DSA key was unknown, the
+    /// first note's removal went through and the second's did not. Once
+    /// Carla's old card reaches Ana, the card (made before v0.9.53, with no
+    /// second signature) is turned down: the second note stays as it was,
+    /// with the old Carla on it and nothing owed, and the move begun on
+    /// the first one finishes. Declining a notice by hand does the same.
+    #[test]
+    fn a_move_cut_halfway_stops_cleanly_when_its_notice_no_longer_holds() {
+        let dirs: Vec<_> = (0..3).map(|_| tempfile::tempdir().unwrap()).collect();
+        let mut ana = workspace(&dirs[0]);
+        let mut carla = workspace(&dirs[1]);
+        let carla2 = workspace(&dirs[2]);
+        ana.enable_sync(SERVER).unwrap();
+        let first = anas_note_with_carla(&mut ana, &mut carla, 1);
+        let second = anas_note_with_carla(&mut ana, &mut carla, 2);
+        let old = carla.account().0;
+        let mut legacy = IdentityHandover::create(&carla.identity, &carla2.identity).unwrap();
+        legacy.old_pq_sig.clear();
+        legacy.new_pq_sig.clear();
+        put_notice(&mut ana, 9, &carla2.account().0, &legacy);
+        assert_eq!(
+            ana.incoming_handovers().unwrap().len(),
+            1,
+            "no key known yet"
+        );
+
+        let owed_for = |note: &str| HandoverOwed {
+            note_id: note.to_owned(),
+            code: share_code(&carla2.identity.public()),
+            role: "editor".into(),
+            old: Fixed(old).to_hex(),
+        };
+        ana.put_handovers_owed(&[owed_for(&first), owed_for(&second)])
+            .unwrap();
+        ana.store.remove_member(&first, &old).unwrap();
+
+        pin_card_of(&ana, &carla);
+        assert!(ana.incoming_handovers().unwrap().is_empty());
+        assert_eq!(answer(&ana, 9).as_deref(), Some("decline"));
+        let left = ana.handovers_owed_list().unwrap();
+        assert!(
+            left == vec![owed_for(&first)],
+            "only the move begun is owed"
+        );
+        assert!(
+            ana.store
+                .members(&second)
+                .unwrap()
+                .iter()
+                .any(|(a, _)| *a == old),
+            "the second note keeps the old Carla"
+        );
+        pin_card_of(&ana, &carla2);
+        let sa = session_with_list_read(&ana);
+        let out = ana.handovers_owed(&sa).unwrap();
+        assert!(
+            out.iter().any(|m| matches!(
+                m,
+                ClientMsg::Grant { member, .. } if *member == carla2.account()
+            )),
+            "{out:?}"
+        );
+        assert!(!ana.identity_changes_owed().unwrap());
+
+        // Declined by hand, a whole notice takes back what was not begun.
+        ana.put_handovers_owed(&[owed_for(&second)]).unwrap();
+        let whole = IdentityHandover::create(&carla.identity, &carla2.identity).unwrap();
+        put_notice(&mut ana, 10, &carla2.account().0, &whole);
+        assert_eq!(ana.incoming_handovers().unwrap().len(), 1);
+        ana.decline_handover(10).unwrap();
+        assert!(ana.handovers_owed_list().unwrap().is_empty());
+        assert!(!ana.identity_changes_owed().unwrap());
     }
 
     /// Ana's note shared with Carla as an editor, on both sides: Carla
