@@ -11,6 +11,13 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.9.48: una segunda cerradura para las invitaciones, pensada para el futuro
+
+- **Tu bóveda ganó una segunda cerradura para las invitaciones, pensada para el futuro.** Cuando compartes una nota, su clave viaja en un sobre cerrado con tu identidad (X25519). Quien copie esos sobres del servidor hoy podría intentar abrirlos dentro de muchos años con un ordenador cuántico grande. Ahora cada identidad tiene también una clave ML-KEM-1024, el estándar poscuántico del NIST, sacada de la misma clave maestra (así que tu frase de recuperación sigue bastando). El sobre nuevo se cierra con las dos cerraduras a la vez: para abrirlo hay que romper las dos, que usan matemáticas distintas. Si una falla algún día, la otra sigue resistiendo.
+- **Tu código para compartir y tu número de seguridad no cambian.** La clave nueva tiene 1568 bytes, demasiado larga para pegarla en un mensaje, así que viaja en una tarjeta firmada con tu identidad. El servidor solo lleva la tarjeta y no puede cambiarla por una suya sin que falle la firma.
+- **Por ahora, las invitaciones siguen con una sola cerradura.** Esta versión prepara la identidad y el formato del sobre. Las invitaciones pasan a usar las dos cerraduras cuando el servidor de Sync guarde las tarjetas (la próxima parte, que pide actualizar el servidor y todos los dispositivos juntos). Nada cambia en el uso de la app, y las invitaciones que ya tienes siguen abriéndose.
+- **El plan ganó la entrega 9 de la fase 10:** limpiar también el historial de ediciones de las notas y de las conversaciones, para que un texto borrado no quede ni en las versiones antiguas.
+
 ### v0.9.47: las conversaciones con tus notas olvidan lo que borraste
 
 - **Las conversaciones con tus notas olvidan lo que borraste.** Cuando preguntas a tus notas, la conversación guarda cada respuesta junto con el título de las notas de las que salió. Antes, borrar una nota para siempre dejaba ese título y esa respuesta en las conversaciones, como el índice de un libro que sigue citando un capítulo ya arrancado. Ahora cada respuesta sacada de esa nota pierde su texto y el título de la nota, y en su lugar aparece un aviso de que citaba una nota borrada. Tus preguntas quedan como las escribiste, y las demás notas que usó la respuesta siguen ahí para abrirlas. También vale para una nota borrada en otro de tus dispositivos, y el modelo deja de ver esas respuestas cuando sigues la conversación.

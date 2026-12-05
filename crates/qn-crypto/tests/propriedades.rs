@@ -209,12 +209,23 @@ proptest! {
 
     /// A share envelope changed anywhere in its JSON either stops parsing,
     /// parses back to the very same envelope, or fails to open. Nothing in
-    /// between: no changed field ever opens.
+    /// between: no changed field ever opens. Run on classic envelopes and on
+    /// hybrid ones (X25519 + ML-KEM-1024), where a change to the suite, the
+    /// ML-KEM key digest or the ciphertext must not open either.
     #[test]
-    fn a_changed_share_envelope_never_opens(change in change(), context in bytes(64)) {
+    fn a_changed_share_envelope_never_opens(
+        change in change(),
+        context in bytes(64),
+        hybrid in any::<bool>(),
+    ) {
         let (sender, me) = (person(), person());
         let key = NoteKey::generate().unwrap();
-        let env = seal_share(&sender, &me.public(), "nota", &key, &context).unwrap();
+        let to = if hybrid {
+            me.kem_card().verify(&me.public()).unwrap()
+        } else {
+            me.public().into()
+        };
+        let env = seal_share(&sender, &to, "nota", &key, &context).unwrap();
         let json = serde_json::to_vec(&env).unwrap();
         let bad = apply(&json, &change);
         if let Ok(parsed) = serde_json::from_slice::<ShareEnvelope>(&bad) {
@@ -234,8 +245,8 @@ proptest! {
         let (owner, member) = (person(), person());
         let old = NoteKey::generate().unwrap();
         let new = old.rotate().unwrap();
-        let epoch = KeyEpoch::create(&owner, "n1", &old, &new, &[owner.public(), member.public()])
-            .unwrap();
+        let to = [owner.public(), member.public()].map(Recipient::from);
+        let epoch = KeyEpoch::create(&owner, "n1", &old, &new, &to).unwrap();
         let json = serde_json::to_vec(&epoch).unwrap();
         let bad = apply(&json, &change);
         if let Ok(parsed) = serde_json::from_slice::<KeyEpoch>(&bad) {

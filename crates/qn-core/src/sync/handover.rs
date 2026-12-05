@@ -726,7 +726,14 @@ mod tests {
         })
         .unwrap();
         serde_json::to_vec(&SharePayload {
-            envelope: seal_share(&from.identity, to, note_id, key, &ctx).unwrap(),
+            envelope: seal_share(
+                &from.identity,
+                &qn_crypto::Recipient::classic(*to),
+                note_id,
+                key,
+                &ctx,
+            )
+            .unwrap(),
             meta: key.encrypt(note_id, ContentKind::Meta, &meta).unwrap(),
             older: Vec::new(),
         })

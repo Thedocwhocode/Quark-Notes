@@ -1,26 +1,36 @@
 //! A user's long-term identity: X25519 to receive shared keys, Ed25519 to sign
-//! what they share. Both are derived from the Master Key, so recovering the
-//! vault also recovers the identity with no extra secret to back up.
+//! what they share and ML-KEM-1024 as the post-quantum half of the hybrid
+//! envelope (see [`crate::KemCard`]). All three are derived from the Master
+//! Key, so recovering the vault also recovers the identity with no extra
+//! secret to back up.
 
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use x25519_dalek::{PublicKey, StaticSecret};
 
-use crate::{CryptoError, MasterKey};
+use crate::kem::KemSecret;
+use crate::{CryptoError, KemCard, KemKey, MasterKey};
 
 pub struct Identity {
     pub(crate) dh: StaticSecret,
     pub(crate) sign: SigningKey,
+    pub(crate) kem: KemSecret,
 }
 
 impl Identity {
-    /// Derives this account's X25519 and Ed25519 keys from the Master Key,
-    /// so the same vault always gives the same identity.
+    /// Derives this account's X25519, Ed25519 and ML-KEM-1024 keys from the
+    /// Master Key, so the same vault always gives the same identity. The
+    /// ML-KEM seed's two halves (`d` and `z` in FIPS 203) come from two
+    /// labels of their own.
     pub fn from_master(mk: &MasterKey) -> Self {
         let dh = StaticSecret::from(*mk.derive("identity/x25519").expose());
         let sign = SigningKey::from_bytes(mk.derive("identity/ed25519").expose());
-        Self { dh, sign }
+        let kem = KemSecret::from_halves(
+            mk.derive("identity/ml-kem-1024/d").expose(),
+            mk.derive("identity/ml-kem-1024/z").expose(),
+        );
+        Self { dh, sign, kem }
     }
 
     /// The public half of the identity, safe to share with others.
@@ -29,6 +39,17 @@ impl Identity {
             x25519: PublicKey::from(&self.dh).to_bytes(),
             ed25519: self.sign.verifying_key().to_bytes(),
         }
+    }
+
+    /// The identity's ML-KEM-1024 public key.
+    pub fn kem_key(&self) -> KemKey {
+        self.kem.public()
+    }
+
+    /// The card others need to seal keys to this identity with the hybrid
+    /// envelope: the ML-KEM key, signed with the identity's Ed25519 key.
+    pub fn kem_card(&self) -> KemCard {
+        KemCard::issue(self, self.kem_key())
     }
 
     /// Signs a message with the identity's Ed25519 key.

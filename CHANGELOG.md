@@ -9,6 +9,32 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.9.48] - 2026-12-05
+
+### Em linguagem simples
+
+#### Adicionado
+
+- **Seu cofre ganhou uma segunda fechadura para os convites, pensada para o futuro.** Quando você compartilha uma nota, a chave dela vai num envelope fechado com a sua identidade (X25519). Quem copiar esses envelopes do servidor hoje poderia tentar abri-los daqui a muitos anos, com um computador quântico grande. Agora cada identidade tem também uma chave ML-KEM-1024, o padrão pós-quântico do NIST, tirada da mesma chave mestra (então a frase de recuperação continua bastando). O envelope novo é fechado pelas duas fechaduras ao mesmo tempo: para abrir, é preciso quebrar as duas, que usam matemáticas diferentes. Se uma delas um dia falhar, a outra ainda segura.
+- **O código de compartilhamento e o número de segurança não mudam.** A chave nova tem 1568 bytes, longa demais para colar numa mensagem. Por isso ela viaja num cartão assinado com a sua identidade: o servidor só carrega o cartão e não consegue trocá-lo por um dele sem a assinatura falhar.
+
+#### Mudado
+
+- **Por enquanto, os convites continuam com uma fechadura só.** Esta versão prepara a identidade e o formato do envelope. Os convites passam a usar as duas fechaduras quando o servidor do Sync guardar os cartões (próxima parte, que pede atualizar servidor e aparelhos juntos). Nada muda no uso do app, e os convites que você já tem continuam abrindo.
+- **O plano ganhou a entrega 9 da fase 10:** limpar também o histórico de edições das notas e das conversas, para que um texto apagado não fique nem nas versões antigas.
+
+### Adicionado
+
+- `crates/qn-crypto/src/kem.rs`: ML-KEM-1024 (FIPS 203) com o crate `ml-kem` 0.3.4 da RustCrypto, Rust puro e sem `unsafe` no próprio crate, testado contra os vetores ACVP do NIST e o Wycheproof, mas nunca auditado de forma independente; o desenho híbrido cobre esse risco. `KemKey` (chave pública conferida ao ler: tamanho e verificação de módulo do FIPS 203), `KemSecret` (a chave secreta, apagada da memória ao sair de uso), `KemCard` (suíte, identidade dona, chave e assinatura Ed25519 sobre `aad("kem-card", …)`) e `Recipient` (para quem selar: só pela identidade, envelope clássico, ou por um cartão conferido com `KemCard::verify`, envelope híbrido; não há como anexar uma chave ML-KEM que ninguém assinou).
+- `Identity::from_master` deriva a semente ML-KEM das etiquetas `identity/ml-kem-1024/d` e `identity/ml-kem-1024/z`; `Identity::kem_key` e `Identity::kem_card`.
+- `ShareEnvelope` com identificador de algoritmo (`suite`: `SUITE_CLASSIC` = 0, `SUITE_HYBRID` = 1), `recipient_kem` (resumo SHA-256 da chave ML-KEM do destinatário) e `kem_ct` (o texto cifrado ML-KEM, 1568 bytes). O envelope híbrido junta o segredo ML-KEM aos dois resultados X25519 no HKDF e amarra no `info` a suíte, a chave ML-KEM e o hash do texto cifrado, como o X-Wing. A assinatura cobre a suíte e os dois campos novos, então transformar um envelope híbrido em clássico (rebaixamento) é recusado; um envelope clássico com campos ML-KEM acrescentados também. Um envelope clássico é escrito exatamente como antes (os campos novos ficam fora do JSON), e o KDF clássico não mudou.
+- `KeyEpoch::create` e `create_signed` recebem `&[Recipient]`, então uma época pode misturar envelopes clássicos e híbridos. O `qn-core` continua selando envelopes clássicos até a entrega 8b.
+- Testes: `the_ietf_example_seed_gives_the_published_public_key` (vetor conhecido: a semente de exemplo do rascunho da IETF dá a chave pública publicada), `a_key_of_the_wrong_size_or_out_of_range_is_refused`, `encapsulation_round_trips_and_a_changed_ciphertext_gives_another_secret`, `a_card_opens_only_for_its_owner_with_its_signature`, `a_hybrid_envelope_opens_only_for_its_recipient`, `a_classic_envelope_is_written_exactly_as_before`, `a_hybrid_envelope_cannot_be_downgraded`, `a_changed_hybrid_field_is_refused`, `the_key_depends_on_the_ml_kem_secret`, `every_hybrid_input_changes_the_kek`, `an_unknown_suite_is_refused_even_when_signed`, `an_epoch_carries_hybrid_envelopes` e a propriedade `a_changed_share_envelope_never_opens`, que agora também roda com envelopes híbridos. O alvo de fuzzing `json_de_fora` lê também cartões ML-KEM, e o corpus inicial ganhou um envelope híbrido e um cartão.
+
+### Mudado
+
+- `docs/MODELO-DE-AMEACAS.md` e `docs/PLANO-DE-MATURIDADE.md`: entrega 8a feita, com a escolha da biblioteca e o que ainda falta (8b); entrega 9 da fase 10 (limpar o histórico de edições) no plano. `docs/LICENCAS.md`: as dependências novas (`ml-kem`, `kem`, `module-lattice`, `sha3`, `shake`, `keccak`, `sponge-cursor`), todas MIT ou Apache-2.0.
+
 ## [v0.9.47] - 2026-12-05
 
 ### Em linguagem simples

@@ -712,12 +712,41 @@ dá desempenho e segurança de memória sem coletor de lixo.
    - **Escolha das bibliotecas:** só implementações em Rust puro e sem `unsafe`, como as
      da RustCrypto (`ml-kem`, `ml-dsa`, `slh-dsa`), conferindo antes o estado de
      auditoria e os vetores de teste oficiais do NIST.
+   - **8a, feita na v0.9.48:** `ml-kem` 0.3.4 da RustCrypto (Rust puro, sem `unsafe` no
+     crate, testado contra o ACVP do NIST e o Wycheproof, sem auditoria independente:
+     o híbrido cobre esse risco). A identidade deriva a chave ML-KEM-1024 da chave
+     mestra e a publica num `KemCard` assinado com a Ed25519 do código `qn1:`, que
+     continua igual. O `ShareEnvelope` tem `suite` (0 clássico, 1 híbrido),
+     `recipient_kem` e `kem_ct`; o KDF híbrido junta os três segredos e amarra as chaves
+     e o texto cifrado, e a assinatura barra o rebaixamento. As épocas aceitam
+     destinatários híbridos. O `qn-core` ainda sela tudo clássico.
+   - **8b, a fazer:** protocolo 7, com o servidor guardando e servindo os cartões; o app
+     publica o próprio cartão, busca e fixa o dos contatos (conferido pela identidade já
+     fixada) e passa a selar convites e épocas só no modo híbrido; o id da nota, o papel
+     e a hora vão para dentro da parte cifrada (achado 6). Depois, ML-DSA-87 nas
+     assinaturas.
+9. **Limpar o histórico de edições**, pedida em 05/12/2026 depois da entrega 7c. Cada
+   nota e cada conversa guardam, cifrado, o histórico de todas as edições (é ele que
+   deixa mesclar o que dois aparelhos escreveram ao mesmo tempo). Então uma frase
+   apagada, uma resposta esquecida ou uma lembrança editada ainda podem ser lidas por
+   quem tiver o cofre aberto e olhar versões antigas. A entrega:
+   - reescreve o documento como um retrato sem o passado (o mesmo caminho do
+     `ClientMsg::Compact` da 7b, agora para notas e conversas), sozinha quando uma
+     conversa esquece algo e, numa nota, quando a pessoa escolher "esquecer as versões
+     anteriores";
+   - manda o retrato limpo ao servidor só quando tudo o que o aparelho mandou já está
+     lá e nada de outro aparelho falta ler, para nenhuma edição se perder;
+   - leva a limpeza aos outros aparelhos e a quem recebeu a nota compartilhada, que
+     trocam o histórico pelo retrato;
+   - tem teste que procura o texto apagado nos bytes do cofre, do servidor e de um
+     aparelho novo, e não o encontra.
 
 **Pronto quando:** o teste de "nada em claro" passa com todos os tipos de conteúdo das
 fases 2 a 9; o modelo de ameaças está publicado no repositório; nenhuma revisão deixa
 um achado grave aberto; o playground mostra a mesma nota em claro e cifrada; e os
 envelopes de compartilhamento usam o par híbrido X25519 + ML-KEM-1024, com o
-identificador de algoritmo em cada formato.
+identificador de algoritmo em cada formato; e o texto apagado de uma nota ou conversa
+some também do histórico de edições, quando a pessoa pede ou a conversa esquece.
 
 ## Fase 11 · Modelos, tipos de nota e agentes de IA
 

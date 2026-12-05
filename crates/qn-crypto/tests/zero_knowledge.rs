@@ -201,7 +201,7 @@ fn user() -> Identity {
 fn sharing_delivers_the_key_only_to_the_recipient() {
     let (alice, bob, eve) = (user(), user(), user());
     let k = NoteKey::generate().unwrap();
-    let env = seal_share(&alice, &bob.public(), "n1", &k, b"").unwrap();
+    let env = seal_share(&alice, &bob.public().into(), "n1", &k, b"").unwrap();
     assert_eq!(open_share(&bob, &env, &alice.public()).unwrap(), k);
     assert!(open_share(&eve, &env, &alice.public()).is_err());
     let json = serde_json::to_string(&env).unwrap();
@@ -213,10 +213,10 @@ fn sharing_delivers_the_key_only_to_the_recipient() {
 fn a_server_cannot_forge_or_swap_a_share() {
     let (alice, bob, mallory) = (user(), user(), user());
     let k = NoteKey::generate().unwrap();
-    let env = seal_share(&alice, &bob.public(), "n1", &k, b"").unwrap();
+    let env = seal_share(&alice, &bob.public().into(), "n1", &k, b"").unwrap();
 
     // Mallory re-signs Alice's envelope as herself.
-    let forged = seal_share(&mallory, &bob.public(), "n1", &k, b"").unwrap();
+    let forged = seal_share(&mallory, &bob.public().into(), "n1", &k, b"").unwrap();
     assert_eq!(
         open_share(&bob, &forged, &alice.public()),
         Err(CryptoError::Signature)
@@ -251,7 +251,16 @@ fn low_order_recipient_key_is_refused() {
         x25519: [0; 32],
         ed25519: alice.public().ed25519,
     };
-    assert!(seal_share(&alice, &bogus, "n", &NoteKey::generate().unwrap(), b"").is_err());
+    assert!(
+        seal_share(
+            &alice,
+            &bogus.into(),
+            "n",
+            &NoteKey::generate().unwrap(),
+            b""
+        )
+        .is_err()
+    );
 }
 
 #[test]
@@ -265,10 +274,10 @@ fn re_signing_someone_elses_envelope_does_not_open() {
     // Mallory takes Alice's envelope to Bob, claims it and re-signs it.
     let (alice, bob, mallory) = (user(), user(), user());
     let k = NoteKey::generate().unwrap();
-    let env = seal_share(&alice, &bob.public(), "n1", &k, b"").unwrap();
+    let env = seal_share(&alice, &bob.public().into(), "n1", &k, b"").unwrap();
     let mallory_env = seal_share(
         &mallory,
-        &bob.public(),
+        &bob.public().into(),
         "n1",
         &NoteKey::generate().unwrap(),
         b"",
