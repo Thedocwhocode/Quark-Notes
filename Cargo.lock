@@ -4970,6 +4970,7 @@ dependencies = [
  "axum",
  "futures-util",
  "getrandom 0.4.3",
+ "loro",
  "qn-core",
  "qn-crypto",
  "qn-sync-client",

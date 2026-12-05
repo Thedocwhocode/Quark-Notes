@@ -11,6 +11,14 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.9.46: your account's index now forgets what you deleted
+
+- **Your account's index now forgets what you deleted.** Quark Notes keeps an encrypted index of everything the account holds: notes, folders, attachments, covers and who each note was shared with. That index is a notebook where nothing is erased: to remove a folder it crosses out the line, but the name stays readable under the stroke, together with the erased note's key and the list of who received it. Now, when something leaves the index, the device paints over those lines right away: it keeps that a folder was there, but no longer its name. It also forgets a field's old value once it changes (a folder's name before it was renamed, a note's previous key).
+- **The Sync server forgets too.** After the cleanup, the device waits until the server holds everything it sent, then sends a new, clean index to stand in for the whole notebook. The server drops the old notebook and passes the clean index to your other devices, which do the same cleanup. A device you link to the account afterwards downloads the clean index. If another device of yours wrote something this one hasn't read yet, it waits: cleaning first would erase the other device's change.
+- **Changes made with Sync paused could be lost.** With Sync paused, the app sometimes counted queued changes as already sent, and they never reached the server when you switched Sync back on. Now only a vault that never had a server set up does that; paused, everything stays queued until Sync is back.
+- **Use v0.9.46 on every device.** A device on an older version keeps syncing, but if it brings back a folder or note another device already cleaned, it may leave some of its fields blank on the new devices until the next edit.
+- **What stays:** the index still keeps the codes (ids) of notes, folders and people, and the names of the fields, as it always did. An index too large for one Sync message (rare) is cleaned on the device but not on the server.
+
 ### v0.9.45: erasing a note for good now erases it on the server too
 
 - **Erasing a note for good now erases it on the Sync server too.** Before, the note left your devices, but the encrypted copies of it and its attachments stayed on the server, like letters torn up at home whose sealed copies stay in the bank vault. Now the device where you erase it asks the server to destroy the note's whole record and that of each attached file. First it sends the server the list of notes without that note, so a device of yours that was offline finds the removal there when it connects. If the connection drops halfway, it keeps the request and repeats it on the next connection; with Sync paused, it keeps it until you switch Sync back on. If you move to another server before the request goes, it waits for you to come back to the old one: the new server never gets a request that isn't its own.

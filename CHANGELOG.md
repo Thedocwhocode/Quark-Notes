@@ -9,6 +9,40 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.9.46] - 2026-12-05
+
+### Em linguagem simples
+
+#### Adicionado
+
+- **O índice da sua conta agora esquece o que você apagou.** O Quark Notes guarda um índice cifrado de tudo o que a conta tem: notas, pastas, anexos, capas e com quem cada nota foi compartilhada. Esse índice é um caderno em que nada se apaga: para tirar uma pasta, ele risca a linha, mas o nome continua legível embaixo do risco, junto com a chave da nota apagada e a lista de quem a recebia. Agora, quando algo sai do índice, o aparelho passa corretivo nessas linhas na hora: guarda que ali houve uma pasta, mas não mais o nome dela. Também esquece o valor antigo de um campo que mudou (o nome de uma pasta antes de ser renomeada, a chave anterior de uma nota).
+- **O servidor do Sync também esquece.** Depois da limpeza, o aparelho espera o servidor ter guardado tudo o que ele mandou e manda um índice novo, já limpo, para ficar no lugar do caderno inteiro. O servidor descarta o caderno antigo e passa esse índice limpo aos seus outros aparelhos, que fazem a mesma limpeza. Um aparelho que você ligar à conta depois disso já baixa o índice limpo. Se um outro aparelho seu escreveu algo que este ainda não leu, ele espera: limpar antes apagaria a mudança do outro.
+
+#### Corrigido
+
+- **Mudanças feitas com o Sync pausado podiam se perder.** Com o Sync pausado, o app às vezes contava como já enviadas as mudanças guardadas na fila, e elas nunca chegavam ao servidor quando você religava. Agora só um cofre que nunca teve um servidor configurado faz isso; pausado, tudo fica na fila até voltar.
+
+#### Mudado
+
+- **Use a v0.9.46 em todos os aparelhos.** Um aparelho com versão anterior continua sincronizando, mas, se ele recriar uma pasta ou nota que outro aparelho já limpou, pode deixar campos dela em branco nos aparelhos novos até a próxima edição.
+- **O que fica:** o índice ainda guarda os códigos (ids) das notas, pastas e pessoas, e os nomes dos campos, como sempre guardou. Um índice grande demais para uma mensagem do Sync (raro) é limpo no aparelho, mas não no servidor.
+
+### Adicionado
+
+- `Manifest` (`crates/qn-core/src/manifest.rs`): `scrubbed`, `scrubbed_snapshot` e `scrubbed_doc` reescrevem o histórico com cada valor que o manifesto não mostra mais trocado por nulo (entradas removidas, campos sobrescritos), e conferem que o resultado mostra o mesmo e tem as mesmas mudanças; `take_removed` diz se uma entrada saiu desde a última pergunta, aqui ou por uma atualização de outro aparelho (`subscribe_root` com `removes_an_entry`); `import_scrubbed` aceita um histórico que difere deste só por valores que um dos lados esqueceu (o Loro recusa a importação com `UsedOpID`), comparando as mudanças em comum com `same_but_scrubbed` antes de juntar só as que faltam; `remove_members` tira as decisões sobre as pessoas de uma nota apagada; uma entrada que volta depois de removida começa do zero (`entry`). `Manifest::load` abre também um histórico guardado com as duas cópias.
+- `Workspace` (`crates/qn-core`): uma remoção, local ou recebida, grava `manifest_scrub` na mesma transação e chama `maybe_compact_manifest`, que guarda o retrato limpo, reescreve as atualizações ainda não enviadas a partir dele (`Store::replace_manifest_update`) e, com o Sync configurado, deixa devida a dobra no servidor (`manifest_fold`, com um marcador aleatório). Uma limpeza devida é feita também ao abrir o cofre.
+- Sync (`crates/qn-core/src/sync.rs`): `manifest_fold_owed` manda `ClientMsg::Compact` com o retrato limpo, selado como qualquer mudança do manifesto, quando o manifesto está lido até o fim, nada falta enviar e o cursor passou do último envio deste aparelho (`manifest_pushed`); uma por conexão até a resposta, e nunca acima de `MAX_BASE`. `Compacted` paga a dobra só se o marcador ainda for o mesmo. Cada `Ack` do manifesto guarda a maior posição enviada e move o cursor quando é a posição seguinte.
+- Testes: `crates/qn-sync-client/tests/compactar_manifesto.rs` (servidor real: nenhum blob do manifesto de antes da remoção continua no servidor, o laptop esquece o nome e um aparelho ligado depois nunca o recebe), oito testes do `Manifest` (o que se esquece e o que fica, aparelho limpo e aparelho com o histórico inteiro ainda se juntam, entrada que volta inteira, remoção notada aqui e de fora, as pessoas de uma nota saem sem levar as de outra, base dobrada chega a um aparelho que guardava parte do histórico, histórico guardado com as duas cópias abre, histórico que difere por mais que uma limpeza é recusado), e `a_removal_folds_the_manifest_once_the_server_holds_it_all`, `the_manifest_fold_waits_for_what_another_device_wrote`, `a_newer_manifest_fold_outlives_the_answer_to_an_older_one`, `a_removal_without_sync_scrubs_the_vault_and_owes_nothing`, `a_removal_with_sync_paused_keeps_what_is_owed` e `opening_a_vault_does_the_scrub_it_owes`.
+
+### Corrigido
+
+- `maybe_compact` (notas) e `maybe_compact_manifest` contavam como enviadas as atualizações de um cofre com o Sync só pausado (`sync_enabled` ausente), e elas se perdiam. Agora olham `sync_server` (`sync_set_up`): só um cofre que nunca teve servidor dobra tudo. `seed_sync` apaga `manifest_pushed` junto.
+
+### Mudado
+
+- `docs/MODELO-DE-AMEACAS.md`: achado 4 fechado. `docs/PLANO-DE-MATURIDADE.md`: entrega 7b feita.
+- `crates/qn-sync-client` ganha `loro` como dependência só de teste, para ler o histórico do manifesto de um aparelho no teste novo (o crate já estava na árvore).
+
 ## [v0.9.45] - 2026-12-05
 
 ### Em linguagem simples

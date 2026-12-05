@@ -875,6 +875,16 @@ impl Store {
             .collect())
     }
 
+    /// Replaces the bytes of the manifest update `seq`, keeping its place,
+    /// its id and whether it was sent (the same changes, written again).
+    pub fn replace_manifest_update(&self, seq: i64, data: &[u8]) -> Result<()> {
+        self.conn.execute(
+            "UPDATE manifest_updates SET data = ?2 WHERE seq = ?1",
+            params![seq, data],
+        )?;
+        Ok(())
+    }
+
     /// Stores a manifest snapshot and drops the synced updates it covers.
     pub fn compact_manifest(&self, snapshot: &[u8], up_to_seq: i64) -> Result<()> {
         self.set_meta("manifest_snapshot", snapshot)?;

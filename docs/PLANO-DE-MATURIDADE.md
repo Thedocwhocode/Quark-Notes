@@ -663,8 +663,15 @@ dá desempenho e segurança de memória sem coletor de lixo.
      Quem recebeu a nota fica com a cópia, só para leitura. `purge_note` também limpa a
      fila de envio e as anotações da nota (achados 2 e 5 fechados). Teste de apagamento:
      `crates/qn-sync-client/tests/apagar_no_servidor.rs`.
-   - **7b:** a compactação do manifesto descarta a chave embrulhada, o nome e a lista de
-     membros de notas apagadas (achado 4), com o teste conferindo o histórico.
+   - **7b, feita na v0.9.46:** uma remoção no manifesto (local ou vinda de outro
+     aparelho) reescreve o histórico com cada valor que ele não mostra mais trocado por
+     nulo: chave embrulhada, passes, nome de pasta, assinaturas dos membros, valores
+     sobrescritos. Com o Sync, o aparelho manda ao servidor o retrato limpo
+     (`ClientMsg::Compact`) quando tudo o que mandou está lá e nada de outro aparelho
+     falta ler; o servidor descarta o registro anterior e repassa o retrato. O teste
+     `crates/qn-sync-client/tests/compactar_manifesto.rs` confere servidor, outro
+     aparelho e aparelho novo (achado 4 fechado). De quebra, mudanças feitas com o Sync
+     pausado deixaram de se perder numa compactação.
    - **7c:** as conversas guardadas esquecem o título das notas apagadas e as respostas
      que as citaram (achado 3).
 8. **Preparação pós-quântica**, pelos princípios da [declaração 1 do CIRG](https://cirg.org/statements/1/)
