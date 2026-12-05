@@ -17,6 +17,7 @@
   "only_you": "Solo tú.",
   "no_name": "Sin nombre",
   "fingerprint": "Huella digital {{fingerprint}}",
+  "waiting": "Invitación a la espera de la tarjeta de clave de la persona; sale sola en cuanto llegue",
   "member_role_aria": "Rol de {{name}}",
   "remove_hint": "Quitar y cambiar la clave de la nota",
   "unshare": "Dejar de compartir",

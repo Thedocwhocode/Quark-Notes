@@ -720,11 +720,18 @@ dá desempenho e segurança de memória sem coletor de lixo.
      `recipient_kem` e `kem_ct`; o KDF híbrido junta os três segredos e amarra as chaves
      e o texto cifrado, e a assinatura barra o rebaixamento. As épocas aceitam
      destinatários híbridos. O `qn-core` ainda sela tudo clássico.
-   - **8b, a fazer:** protocolo 7, com o servidor guardando e servindo os cartões; o app
-     publica o próprio cartão, busca e fixa o dos contatos (conferido pela identidade já
-     fixada) e passa a selar convites e épocas só no modo híbrido; o id da nota, o papel
-     e a hora vão para dentro da parte cifrada (achado 6). Depois, ML-DSA-87 nas
-     assinaturas.
+   - **8b, feita na v0.9.49:** protocolo 7. O servidor guarda e serve os cartões como
+     bytes opacos (`PutKemCard`, `FetchKemCard`; coluna `qn_accounts.kem_card`, apagada
+     ao fechar a conta). O app publica o próprio cartão a cada conexão, busca o dos
+     contatos e dos membros das suas notas, confere cada um pela identidade que já
+     conhece e o fixa no cofre (`contacts.kem_card`, nunca trocado depois). Convites
+     novos são só híbridos: sem cartão fixado, o convite espera no aparelho
+     (`shares_awaiting_card`, "Convite à espera" na tela) e sai sozinho quando o cartão
+     chega. As épocas selam híbrido para quem tem cartão e clássico para quem ainda não
+     abriu o app atualizado (opção 1, provisória, à espera da escolha da pessoa entre
+     não esperar e esperar todos os cartões).
+   - **8b2, a fazer:** o id da nota, o papel e a hora vão para dentro da parte cifrada
+     (achado 6). Depois, ML-DSA-87 nas assinaturas.
 9. **Limpar o histórico de edições**, pedida em 05/12/2026 depois da entrega 7c. Cada
    nota e cada conversa guardam, cifrado, o histórico de todas as edições (é ele que
    deixa mesclar o que dois aparelhos escreveram ao mesmo tempo). Então uma frase

@@ -17,6 +17,7 @@
   "only_you": "Only you.",
   "no_name": "No name",
   "fingerprint": "Fingerprint {{fingerprint}}",
+  "waiting": "Invite waiting for this person's key card; it goes out on its own once the card arrives",
   "member_role_aria": "Role of {{name}}",
   "remove_hint": "Remove and change the note’s key",
   "unshare": "Stop sharing",

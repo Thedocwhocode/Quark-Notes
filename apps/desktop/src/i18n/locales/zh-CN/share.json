@@ -17,6 +17,7 @@
   "only_you": "仅你自己。",
   "no_name": "未命名",
   "fingerprint": "指纹 {{fingerprint}}",
+  "waiting": "邀请正在等待对方的密钥卡；密钥卡一到就会自动发出",
   "member_role_aria": "{{name}} 的权限",
   "remove_hint": "移除并更换笔记密钥",
   "unshare": "停止共享",

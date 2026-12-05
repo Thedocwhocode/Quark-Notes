@@ -11,6 +11,15 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.9.49: new invitations go out with both locks
+
+- **New invitations go out with both locks.** In v0.9.48 each identity gained a post-quantum key (ML-KEM-1024) on a signed card. The Sync server now keeps that card: your app publishes yours and fetches the card of whoever you invite. A card only counts if its signature matches the share code you already have for that person, like receiving the key to a new padlock by mail, checked against the seal you already know. From then on every new invitation is closed by both locks (X25519 and ML-KEM-1024), so someone who copies the server today cannot open it even with a future quantum computer.
+- **Each person's card is pinned in your vault.** The first card that checks is stored, encrypted, with the contact and never replaced. A dishonest server that later sends a different card is ignored.
+- **Waiting invitations.** If the person has not opened the updated Quark Notes yet, they have no card on the server. Instead of sending the invitation with a single lock, the app keeps it and shows in the list of people with access: "Invite waiting for this person's key card; it goes out on its own once the card arrives". As soon as their card shows up (the app checks again every minute while connected, and on each new connection), the invitation goes out by itself. Removing the person or changing their role while it waits only changes the kept invitation, without changing the note's key.
+- **Update the Sync server and every device together.** The Sync protocol is now 7. An old app does not connect to a new server (or the other way round), so anyone left on the previous version stops syncing until they update.
+- **In key changes, people who already have a card get both locks.** When you remove someone from a note, the new key goes to each person who stays: with both locks if their card is pinned, and with the classic lock, as before, if they have not opened the updated app yet. Your own copy always gets both. Sharing again with someone already on the note, to change their role, also takes effect at once, the same way: they already hold the key, and waiting for a card would leave an editor editing until they update.
+- **Still to come:** the note id, role and time of an invitation are still visible to the server next to the envelope; they move inside the encrypted part in the next step (8b2).
+
 ### v0.9.48: a second, future-proof lock for invitations
 
 - **Your vault gained a second lock for invitations, built for the future.** When you share a note, its key travels in an envelope closed with your identity (X25519). Someone who copies those envelopes from the server today could try to open them many years from now with a large quantum computer. Each identity now also has an ML-KEM-1024 key, NIST's post-quantum standard, taken from the same master key (so your recovery phrase is still all you need). The new envelope is closed by both locks at once: opening it means breaking both, and they rest on different kinds of math. If one ever fails, the other still holds.

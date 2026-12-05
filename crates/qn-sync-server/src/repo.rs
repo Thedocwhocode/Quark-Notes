@@ -162,6 +162,22 @@ pub trait Repo: Send + Sync + 'static {
         signature: [u8; 64],
     ) -> impl Future<Output = RepoResult<bool>> + Send;
 
+    /// Stores the account's ML-KEM card (protocol 7), replacing the one
+    /// stored before. The bytes stay opaque here: each app checks a card
+    /// against the identity it pinned, so a swapped card is refused there.
+    /// `Err(Closed)` once the account was closed.
+    fn put_kem_card(
+        &self,
+        account: AccountId,
+        card: Vec<u8>,
+    ) -> impl Future<Output = RepoResult<()>> + Send;
+
+    /// The account's ML-KEM card; `None` when it published none or was closed.
+    fn kem_card(
+        &self,
+        account: AccountId,
+    ) -> impl Future<Output = RepoResult<Option<Vec<u8>>>> + Send;
+
     /// Stores the header; refuses (Conflict) one whose generation is lower
     /// than the account's current header.
     fn put_header(
@@ -323,6 +339,8 @@ pub(crate) fn now() -> i64 {
 #[derive(Default)]
 struct Mem {
     accounts: HashMap<AccountId, [u8; 64]>,
+    /// Each account's ML-KEM card (protocol 7).
+    kem_cards: HashMap<AccountId, Vec<u8>>,
     closed: HashSet<AccountId>,
     devices: HashMap<DeviceId, Device>,
     headers: HashMap<Fixed<32>, (AccountId, Vec<u8>, u64)>,
@@ -359,6 +377,10 @@ impl MemRepo {
         for (id, key) in &m.accounts {
             out.push(id.0.to_vec());
             out.push(key.to_vec());
+        }
+        for (id, card) in &m.kem_cards {
+            out.push(id.0.to_vec());
+            out.push(card.clone());
         }
         for (id, d) in &m.devices {
             out.push(id.0.to_vec());
@@ -510,6 +532,7 @@ impl Repo for MemRepo {
             }
             out.devices.sort_by_key(|d| d.0);
             m.headers.retain(|_, (owner, _, _)| owner != &account);
+            m.kem_cards.remove(&account);
             let owned: Vec<DocId> = m
                 .docs
                 .iter()
@@ -582,6 +605,20 @@ impl Repo for MemRepo {
             }
             _ => Ok(false),
         })
+    }
+
+    async fn put_kem_card(&self, account: AccountId, card: Vec<u8>) -> RepoResult<()> {
+        self.with(|m| {
+            if m.closed.contains(&account) {
+                return Err(RepoError::Closed);
+            }
+            m.kem_cards.insert(account, card);
+            Ok(())
+        })
+    }
+
+    async fn kem_card(&self, account: AccountId) -> RepoResult<Option<Vec<u8>>> {
+        self.with(|m| Ok(m.kem_cards.get(&account).cloned()))
     }
 
     async fn put_header(

@@ -696,6 +696,63 @@ async fn too_large(addr: SocketAddr) {
     a.expect_error(ErrorCode::TooLarge).await;
 }
 
+/// Each account keeps one key card on the server, which anyone logged in
+/// may read; the server stores it as opaque bytes, bounds its size, keeps
+/// the newest one and forgets it when the account closes.
+async fn kem_cards(addr: SocketAddr) {
+    let alice = User::new();
+    let bob = User::new();
+    let mut a = Client::login(addr, &alice, &alice.device()).await;
+    let mut b = Client::login(addr, &bob, &bob.device()).await;
+    let fetch = |of: AccountId| ClientMsg::FetchKemCard { account: of };
+
+    // None yet: the person has not opened an app that publishes one.
+    b.send(fetch(alice.account())).await;
+    assert_eq!(
+        b.recv().await,
+        ServerMsg::KemCard {
+            account: alice.account(),
+            card: None
+        }
+    );
+    for card in [&b"first"[..], b"second"] {
+        a.send(ClientMsg::PutKemCard {
+            card: ByteBuf::from(card.to_vec()),
+        })
+        .await;
+        assert_eq!(a.recv().await, ServerMsg::KemCardStored);
+    }
+    b.send(fetch(alice.account())).await;
+    assert_eq!(
+        b.recv().await,
+        ServerMsg::KemCard {
+            account: alice.account(),
+            card: Some(ByteBuf::from(b"second".to_vec()))
+        }
+    );
+    a.send(ClientMsg::PutKemCard {
+        card: ByteBuf::from(vec![0; qn_sync_proto::MAX_KEM_CARD + 1]),
+    })
+    .await;
+    a.expect_error(ErrorCode::TooLarge).await;
+
+    // Closing the account takes the card with it.
+    a.send(ClientMsg::CloseAccount {
+        signature: Fixed(alice.id.sign_account_close()),
+    })
+    .await;
+    assert_eq!(a.recv().await, ServerMsg::AccountClosed);
+    assert!(a.closed().await);
+    b.send(fetch(alice.account())).await;
+    assert_eq!(
+        b.recv().await,
+        ServerMsg::KemCard {
+            account: alice.account(),
+            card: None
+        }
+    );
+}
+
 /// A document of megabyte items (an attachment's pieces) catches up whole:
 /// the server spreads a page over several messages that each fit a frame.
 async fn large_items_catch_up_in_frames_that_fit(addr: SocketAddr) {
@@ -2127,6 +2184,7 @@ mod mem {
         envelopes_hand_over_the_newest_key_to_members_only,
         account_closing,
         closing_twice_at_once,
+        kem_cards,
     );
 }
 
@@ -2216,6 +2274,7 @@ async fn database() {
     on_db(&url, envelopes_hand_over_the_newest_key_to_members_only).await;
     on_db(&url, account_closing).await;
     on_db(&url, closing_twice_at_once).await;
+    on_db(&url, kem_cards).await;
     deleting_a_doc_on_db(&url).await;
     closing_is_refused_the_second_time(&url).await;
     one_server_process_per_database(&url).await;
@@ -2568,6 +2627,11 @@ async fn closing_is_refused_the_second_time_on<R: Repo>(repo: R) {
             .unwrap()
     );
     repo.create_doc(doc, account).await.unwrap();
+    repo.put_kem_card(account, b"card".to_vec()).await.unwrap();
+    assert_eq!(
+        repo.kem_card(account).await.unwrap(),
+        Some(b"card".to_vec())
+    );
     assert!(!repo.is_closed(account).await.unwrap());
     let first = repo.close_account(account).await.unwrap().expect("closed");
     assert_eq!(first.devices, vec![device]);
@@ -2590,6 +2654,12 @@ async fn closing_is_refused_the_second_time_on<R: Repo>(repo: R) {
         .is_err()
     );
     assert!(repo.is_closed(account).await.unwrap());
+    // Its key card is gone and no new one is stored.
+    assert_eq!(repo.kem_card(account).await.unwrap(), None);
+    assert!(matches!(
+        repo.put_kem_card(account, b"again".to_vec()).await,
+        Err(qn_sync_server::RepoError::Closed)
+    ));
     assert_eq!(repo.close_account(account).await.unwrap(), None);
     assert!(matches!(
         repo.register_device(account, [1; 64], device, [2; 64])

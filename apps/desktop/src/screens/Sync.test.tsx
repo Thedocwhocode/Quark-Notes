@@ -6,6 +6,7 @@ import type { Api } from "../lib/api";
 import type {
   IncomingHandover,
   IncomingShare,
+  Member,
   NoteSummary,
   SyncEvent,
   SyncInfo,
@@ -169,16 +170,18 @@ describe("sync in the window", () => {
     );
   });
 
-  it("shares a note from its menu", async () => {
-    const noteShare = vi
-      .fn()
-      .mockResolvedValue([
-        { code: "qn1:bia", fingerprint: "1111 2222", role: "reader", name: "" },
-      ]);
-    const { api, push } = unlocked({
-      noteShare,
-      noteMembers: () => Promise.resolve([]),
-    });
+  /**
+   * Shares the note "Pauta" from its menu with "qn1:bia", as a reader when
+   * `reader` is set; the app answers with `member`. Returns the mock and
+   * the dialog.
+   */
+  async function shareFromMenu(
+    member: Member,
+    reader: boolean,
+    noteMembers: Api["noteMembers"] = () => Promise.resolve([]),
+  ) {
+    const noteShare = vi.fn().mockResolvedValue([member]);
+    const { api, push } = unlocked({ noteShare, noteMembers });
     render(<App api={api} />);
     const item = await screen.findByShadowText("Pauta");
     await push(onlineEvent());
@@ -189,13 +192,35 @@ describe("sync in the window", () => {
     fireEvent.input(await within(dialog).findByShadowLabelText(/código/i), {
       target: { value: "qn1:bia" },
     });
-    fireEvent.click(await within(dialog).findByShadowRole("button", { name: "Só leitura" }));
+    if (reader) {
+      fireEvent.click(await within(dialog).findByShadowRole("button", { name: "Só leitura" }));
+    }
     fireEvent.click(
       await within(dialog).findByShadowRole("button", { name: "Compartilhar" }),
+    );
+    return { noteShare, dialog, push };
+  }
+
+  it("shares a note from its menu", async () => {
+    const { noteShare, dialog } = await shareFromMenu(
+      { code: "qn1:bia", fingerprint: "1111 2222", role: "reader", name: "", waiting: false },
+      true,
     );
     await waitFor(() =>
       expect(noteShare).toHaveBeenCalledWith("n1", "qn1:bia", "reader"),
     );
+    await within(dialog).findByShadowText(/1111 2222/);
+  });
+
+  it("shows an invite waiting for the person's key card until it goes out", async () => {
+    const bia: Member = { code: "qn1:bia", fingerprint: "1111 2222", role: "editor", name: "", waiting: true };
+    const noteMembers = vi.fn().mockResolvedValue([]);
+    const { dialog, push } = await shareFromMenu(bia, false, noteMembers);
+    await within(dialog).findByShadowText(/Convite à espera/);
+    // The card came and the invite went out: the open window reads the list again.
+    noteMembers.mockResolvedValue([{ ...bia, waiting: false }]);
+    await push({ kind: "changes", notes: [], tree: true, shares: false, errors: [], attachments: [] });
+    await waitFor(() => expect(within(dialog).queryByShadowText(/Convite à espera/)).toBeNull());
     await within(dialog).findByShadowText(/1111 2222/);
   });
 
@@ -206,7 +231,7 @@ describe("sync in the window", () => {
       .fn()
       .mockResolvedValueOnce([])
       .mockResolvedValue([
-        { code: "qn1:bia", fingerprint: "1111 2222", role: "editor", name: "Bia" },
+        { code: "qn1:bia", fingerprint: "1111 2222", role: "editor", name: "Bia", waiting: false },
       ]);
     const { api, push } = unlocked({
       noteShare,

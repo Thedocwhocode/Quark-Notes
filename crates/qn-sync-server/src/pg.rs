@@ -104,6 +104,11 @@ const MIGRATIONS: &[&[&str]] = &[
         "ALTER TABLE qn_envelopes ADD COLUMN doc BYTEA",
         "CREATE INDEX IF NOT EXISTS qn_envelopes_by_doc ON qn_envelopes (doc)",
     ],
+    &[
+        // Protocol 7: each account's ML-KEM card, opaque to the server
+        // (each app checks it against the identity it pinned).
+        "ALTER TABLE qn_accounts ADD COLUMN kem_card BYTEA",
+    ],
 ];
 
 const TABLES: &[&str] = &[
@@ -211,6 +216,17 @@ pub struct PgRepo {
     /// a claim ([`PgRepo::writing_without_claim_for_tests`]). Never set in
     /// the server binary.
     unclaimed_writes: bool,
+}
+
+/// Opens a transaction named `$t` on a pooled connection and fences it
+/// (see [`PgRepo::fence`]): every write in this file starts this way. The
+/// connection lives, hidden, until the end of the caller's block.
+macro_rules! fenced_tx {
+    ($repo:ident, $t:ident) => {
+        let mut c = $repo.pool.get().await.map_err(db)?;
+        let $t = c.transaction().await.map_err(db)?;
+        $repo.fence(&$t).await?;
+    };
 }
 
 impl PgRepo {
@@ -334,6 +350,21 @@ impl PgRepo {
         Ok(())
     }
 
+    /// Runs one write statement in a fenced transaction of its own, under
+    /// the same mutex as closing an account and the counters, and returns
+    /// how many rows it changed.
+    async fn write_locked(
+        &self,
+        sql: &str,
+        params: &[&(dyn tokio_postgres::types::ToSql + Sync)],
+    ) -> RepoResult<u64> {
+        let _g = self.counters.lock().await;
+        fenced_tx!(self, t);
+        let changed = t.execute(sql, params).await.map_err(db)?;
+        t.commit().await.map_err(db)?;
+        Ok(changed)
+    }
+
     /// Runs the migrations this database has not had yet, each with its version bump in
     /// one transaction.
     async fn migrate(&self) -> RepoResult<()> {
@@ -455,9 +486,7 @@ impl PgRepo {
     /// that checks this server still holds the database.
     async fn next_counter(&self, name: &str) -> RepoResult<i64> {
         let _g = self.counters.lock().await;
-        let mut c = self.pool.get().await.map_err(db)?;
-        let t = c.transaction().await.map_err(db)?;
-        self.fence(&t).await?;
+        fenced_tx!(self, t);
         let row = t
             .query_opt("SELECT value FROM qn_counters WHERE name = $1", &[&name])
             .await
@@ -497,9 +526,7 @@ impl Repo for PgRepo {
         cert: [u8; 64],
     ) -> RepoResult<bool> {
         let _g = self.counters.lock().await;
-        let mut c = self.pool.get().await.map_err(db)?;
-        let t = c.transaction().await.map_err(db)?;
-        self.fence(&t).await?;
+        fenced_tx!(self, t);
         let acc = account.0.as_slice();
         match t
             .query_opt(
@@ -603,9 +630,7 @@ impl Repo for PgRepo {
         // Under the same mutex as logins, grants and envelopes, so none of
         // them lands between the check and the deletes.
         let _g = self.counters.lock().await;
-        let mut c = self.pool.get().await.map_err(db)?;
-        let t = c.transaction().await.map_err(db)?;
-        self.fence(&t).await?;
+        fenced_tx!(self, t);
         let acc = account.0.as_slice();
         let open = t
             .query_opt("SELECT closed_at FROM qn_accounts WHERE id = $1", &[&acc])
@@ -615,8 +640,9 @@ impl Repo for PgRepo {
         if !open {
             return Ok(None);
         }
+        // The card goes with the account: no one seals for it again.
         t.execute(
-            "UPDATE qn_accounts SET closed_at = $2 WHERE id = $1",
+            "UPDATE qn_accounts SET closed_at = $2, kem_card = NULL WHERE id = $1",
             &[&acc, &now().max(1)],
         )
         .await
@@ -672,9 +698,7 @@ impl Repo for PgRepo {
     async fn delete_doc(&self, doc: DocId, owner: AccountId) -> RepoResult<Deletion> {
         // Under the same mutex as grants and envelopes, like closing an account.
         let _g = self.counters.lock().await;
-        let mut c = self.pool.get().await.map_err(db)?;
-        let t = c.transaction().await.map_err(db)?;
-        self.fence(&t).await?;
+        fenced_tx!(self, t);
         let id = doc.0.as_slice();
         // Locking the row waits for an append already writing to the
         // document, as when closing an account.
@@ -745,9 +769,7 @@ impl Repo for PgRepo {
         device: DeviceId,
         signature: [u8; 64],
     ) -> RepoResult<bool> {
-        let mut c = self.pool.get().await.map_err(db)?;
-        let t = c.transaction().await.map_err(db)?;
-        self.fence(&t).await?;
+        fenced_tx!(self, t);
         let n = t
             .execute(
                 "UPDATE qn_devices SET revoked = TRUE, revoke_sig = $3 WHERE id = $1 AND account = $2",
@@ -759,6 +781,32 @@ impl Repo for PgRepo {
         Ok(n > 0)
     }
 
+    async fn put_kem_card(&self, account: AccountId, card: Vec<u8>) -> RepoResult<()> {
+        // Under the same mutex as closing an account, so a card never lands
+        // on an account that is being closed.
+        let changed = self
+            .write_locked(
+                "UPDATE qn_accounts SET kem_card = $2 WHERE id = $1 AND closed_at = 0",
+                &[&account.0.as_slice(), &card],
+            )
+            .await?;
+        if changed == 0 {
+            return Err(RepoError::Closed);
+        }
+        Ok(())
+    }
+
+    async fn kem_card(&self, account: AccountId) -> RepoResult<Option<Vec<u8>>> {
+        let c = self.pool.get().await.map_err(db)?;
+        Ok(c.query_opt(
+            "SELECT kem_card FROM qn_accounts WHERE id = $1 AND closed_at = 0",
+            &[&account.0.as_slice()],
+        )
+        .await
+        .map_err(db)?
+        .and_then(|r| r.get(0)))
+    }
+
     async fn put_header(
         &self,
         account: AccountId,
@@ -767,9 +815,7 @@ impl Repo for PgRepo {
         generation: u64,
     ) -> RepoResult<()> {
         let _g = self.counters.lock().await;
-        let mut c = self.pool.get().await.map_err(db)?;
-        let t = c.transaction().await.map_err(db)?;
-        self.fence(&t).await?;
+        fenced_tx!(self, t);
         let acc = account.0.as_slice();
         let lk = lookup.0.as_slice();
         if let Some(r) = t
@@ -817,9 +863,7 @@ impl Repo for PgRepo {
 
     async fn create_doc(&self, doc: DocId, owner: AccountId) -> RepoResult<()> {
         let _g = self.counters.lock().await;
-        let mut c = self.pool.get().await.map_err(db)?;
-        let t = c.transaction().await.map_err(db)?;
-        self.fence(&t).await?;
+        fenced_tx!(self, t);
         if account_closed(&t, owner.0.as_slice()).await? {
             return Err(RepoError::Closed);
         }
@@ -910,9 +954,7 @@ impl Repo for PgRepo {
         data: Vec<u8>,
         kind: ItemKind,
     ) -> RepoResult<Appended> {
-        let mut c = self.pool.get().await.map_err(db)?;
-        let t = c.transaction().await.map_err(db)?;
-        self.fence(&t).await?;
+        fenced_tx!(self, t);
         let d = doc.0.as_slice();
         if let Some(r) = t
             .query_opt(
@@ -1029,9 +1071,7 @@ impl Repo for PgRepo {
         update: UpdateId,
         data: Vec<u8>,
     ) -> RepoResult<u64> {
-        let mut c = self.pool.get().await.map_err(db)?;
-        let t = c.transaction().await.map_err(db)?;
-        self.fence(&t).await?;
+        fenced_tx!(self, t);
         let d = doc.0.as_slice();
         let head: i64 = t
             .query_opt("SELECT head FROM qn_docs WHERE id = $1", &[&d])
@@ -1072,9 +1112,7 @@ impl Repo for PgRepo {
         role: Option<Role>,
     ) -> RepoResult<()> {
         let _g = self.counters.lock().await;
-        let mut c = self.pool.get().await.map_err(db)?;
-        let t = c.transaction().await.map_err(db)?;
-        self.fence(&t).await?;
+        fenced_tx!(self, t);
         let d = doc.0.as_slice();
         let m = member.0.as_slice();
         if role.is_some() && account_closed(&t, m).await? {
@@ -1135,9 +1173,7 @@ impl Repo for PgRepo {
     ) -> RepoResult<u64> {
         let id = self.next_counter("envelope").await?;
         let _g = self.counters.lock().await;
-        let mut c = self.pool.get().await.map_err(db)?;
-        let t = c.transaction().await.map_err(db)?;
-        self.fence(&t).await?;
+        fenced_tx!(self, t);
         if account_closed(&t, to.0.as_slice()).await? {
             return Err(RepoError::Closed);
         }
@@ -1185,9 +1221,7 @@ impl Repo for PgRepo {
         before: Option<u64>,
     ) -> RepoResult<bool> {
         let _g = self.counters.lock().await;
-        let mut c = self.pool.get().await.map_err(db)?;
-        let t = c.transaction().await.map_err(db)?;
-        self.fence(&t).await?;
+        fenced_tx!(self, t);
         let d = doc.0.as_slice();
         let m = member.0.as_slice();
         // The affected-row count says whether the member went: no read
@@ -1229,18 +1263,12 @@ impl Repo for PgRepo {
     }
 
     async fn set_role(&self, doc: DocId, member: AccountId, role: Role) -> RepoResult<bool> {
-        let _g = self.counters.lock().await;
-        let mut c = self.pool.get().await.map_err(db)?;
-        let t = c.transaction().await.map_err(db)?;
-        self.fence(&t).await?;
-        let changed = t
-            .execute(
+        let changed = self
+            .write_locked(
                 "UPDATE qn_members SET role = $3 WHERE doc = $1 AND account = $2",
                 &[&doc.0.as_slice(), &member.0.as_slice(), &role.code()],
             )
-            .await
-            .map_err(db)?;
-        t.commit().await.map_err(db)?;
+            .await?;
         Ok(changed > 0)
     }
 
@@ -1257,9 +1285,7 @@ impl Repo for PgRepo {
     }
 
     async fn drop_envelope(&self, to: AccountId, id: u64) -> RepoResult<()> {
-        let mut c = self.pool.get().await.map_err(db)?;
-        let t = c.transaction().await.map_err(db)?;
-        self.fence(&t).await?;
+        fenced_tx!(self, t);
         t.execute(
             "DELETE FROM qn_envelopes WHERE id = $1 AND recipient = $2",
             &[&(id as i64), &to.0.as_slice()],
