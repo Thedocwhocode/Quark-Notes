@@ -33,12 +33,15 @@ fn write(target: &str, seeds: &[Vec<u8>]) {
 /// One message of each common kind, from both sides of the connection.
 fn frames(blob: &[u8]) -> Vec<Vec<u8>> {
     let (doc, update) = (Fixed([1; 16]), Fixed([2; 16]));
-    let client = [ClientMsg::Push {
-        doc,
-        update,
-        data: ByteBuf::from(blob.to_vec()),
-        kind: ItemKind::Data,
-    }];
+    let client = [
+        ClientMsg::Push {
+            doc,
+            update,
+            data: ByteBuf::from(blob.to_vec()),
+            kind: ItemKind::Data,
+        },
+        ClientMsg::DeleteDoc { doc },
+    ];
     let server = [
         ServerMsg::Ack {
             doc,
@@ -63,6 +66,7 @@ fn frames(blob: &[u8]) -> Vec<Vec<u8>> {
         ServerMsg::Header {
             blob: Some(ByteBuf::from(blob.to_vec())),
         },
+        ServerMsg::Deleted { doc },
     ];
     let mut out: Vec<Vec<u8>> = client.iter().map(|m| encode(m).expect("frame")).collect();
     out.extend(server.iter().map(|m| encode(m).expect("frame")));

@@ -11,6 +11,15 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.9.45: erasing a note for good now erases it on the server too
+
+- **Erasing a note for good now erases it on the Sync server too.** Before, the note left your devices, but the encrypted copies of it and its attachments stayed on the server, like letters torn up at home whose sealed copies stay in the bank vault. Now the device where you erase it asks the server to destroy the note's whole record and that of each attached file. First it sends the server the list of notes without that note, so a device of yours that was offline finds the removal there when it connects. If the connection drops halfway, it keeps the request and repeats it on the next connection; with Sync paused, it keeps it until you switch Sync back on. If you move to another server before the request goes, it waits for you to come back to the old one: the new server never gets a request that isn't its own.
+- **An erased note does not come back.** If a laptop that was offline returns with edits to that note, the server refuses to make it again and the note leaves the laptop too. For this the server keeps only a tombstone: the document's code and its owner, both already pseudonyms, with nothing of the content.
+- **Whoever received the shared note keeps the copy they had, read-only**, as when you remove someone from a note, even if their device was offline at the time. Only the owner erases on the server.
+- **Update the server and every device together.** Server and app now speak version 5 of the protocol; a device on an older app does not connect to an updated server, and the other way round, until both are on the same version.
+- **One part is still missing:** the history of the account's list of notes (the manifest, also encrypted) still keeps the erased note's name and key. That comes in the next delivery.
+- **Invitations sent before this version stay on the server.** They don't say which note they belong to, so the server can't find them when the note is erased. They stay encrypted, as they always were, and whoever accepts one later sees that the note no longer exists.
+
 ### v0.9.44: a fuzzer now combs through data from other people and the server
 
 - **A fuzzer now combs through data from other people and the server, learning from each try.** The v0.9.42 tests already tried thousands of damaged inputs, but blindly, like someone testing a thousand random keys. The new test is the locksmith who puts an ear to the lock: when an input makes the code take a new path, it keeps that input and varies from it, going deeper each time. It runs on Sync messages, encrypted data, signed edits, invitations and key changes; PDFs from outside are not covered yet. The first runs tried more than 15 million inputs, with no failure.

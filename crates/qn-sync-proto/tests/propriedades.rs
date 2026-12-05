@@ -100,6 +100,7 @@ fn client_msg() -> impl Strategy<Value = ClientMsg> {
         any::<[u8; 64]>().prop_map(|s| ClientMsg::CloseAccount {
             signature: Fixed(s)
         }),
+        id16().prop_map(|doc| ClientMsg::DeleteDoc { doc }),
         Just(ClientMsg::Ping),
     ]
 }
@@ -147,6 +148,7 @@ fn server_msg() -> impl Strategy<Value = ServerMsg> {
             }
         }),
         Just(ServerMsg::AccountClosed),
+        id16().prop_map(|doc| ServerMsg::Deleted { doc }),
     ]
 }
 

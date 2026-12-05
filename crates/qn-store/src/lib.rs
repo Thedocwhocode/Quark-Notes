@@ -636,11 +636,46 @@ impl Store {
         Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
 
-    /// Erases a note and everything that belongs to it, for good.
+    /// Erases a note and everything that belongs to it, for good. All of it
+    /// or none: a savepoint, which also nests inside a caller's transaction
+    /// (the manifest's projection purges inside one), so a failure half way
+    /// cannot leave the note gone with its queue and notes still kept.
     pub fn purge_note(&self, id: &str) -> Result<()> {
+        self.conn.execute_batch("SAVEPOINT purge_note")?;
+        match self.purge_note_rows(id) {
+            Ok(()) => {
+                self.conn.execute_batch("RELEASE purge_note")?;
+                Ok(())
+            }
+            Err(e) => {
+                let _ = self
+                    .conn
+                    .execute_batch("ROLLBACK TO purge_note; RELEASE purge_note");
+                Err(e)
+            }
+        }
+    }
+
+    /// The deletes of [`Store::purge_note`], inside its savepoint.
+    fn purge_note_rows(&self, id: &str) -> Result<()> {
         self.conn.execute("DELETE FROM notes WHERE id = ?1", [id])?;
         self.conn
             .execute("DELETE FROM notes_fts WHERE note_id = ?1", [id])?;
+        // What waits to go to the server for it has no foreign key to the
+        // note (finding 5): its queued key changes, and the notes kept about
+        // it in `meta`: under `<what>:<note id>` (epochs seen and made), and
+        // where its signed edits start and the owner's pass to edit it
+        // (qn-core's `SIGNED_FROM` and `EDITOR_PASS`). A change of keys
+        // under way keeps its own `carry_…/<note id>` entries: it clears
+        // them itself, and a half-made note it purges must not lose them.
+        self.conn
+            .execute("DELETE FROM outbox WHERE note_id = ?1", [id])?;
+        self.conn.execute(
+            "DELETE FROM meta WHERE (length(key) > length(?1) + 1
+                 AND substr(key, length(key) - length(?1)) = ':' || ?1)
+               OR key IN ('signed-from/' || ?1, 'editor-pass/' || ?1)",
+            [id],
+        )?;
         Ok(())
     }
 

@@ -30,7 +30,9 @@ pub use msg::{
 /// than the note's newest epoch and says so (`ServerMsg::Stale`).
 /// Version 4 (v0.9.25): an account can be closed for good after its keys
 /// were changed (`ClientMsg::CloseAccount`, `ErrorCode::AccountClosed`).
-pub const PROTOCOL_VERSION: u16 = 4;
+/// Version 5 (v0.9.45): the owner deletes a document for good on the
+/// server (`ClientMsg::DeleteDoc`, `ServerMsg::Deleted`).
+pub const PROTOCOL_VERSION: u16 = 5;
 /// The message of an [`ErrorCode::AccountClosed`] about the account this
 /// connection logged in as: another device changed the vault's keys and
 /// closed it. The same code with [`OTHER_ACCOUNT_CLOSED`] is about someone
@@ -44,6 +46,10 @@ pub const OTHER_ACCOUNT_CLOSED: &str = "that account was closed";
 /// [`ClientMsg::PutHeader`](crate::ClientMsg::PutHeader) because the server
 /// holds a newer header for the account (from another of its devices).
 pub const HEADER_OLDER: &str = "older than the stored header";
+/// The message of an [`ErrorCode::NotFound`] for a document its owner
+/// deleted for good (protocol 5): a device that still lists the note stops
+/// following it quietly, and the note goes when the manifest says so.
+pub const DOC_DELETED: &str = "this document was deleted";
 /// Largest frame either side accepts (a big note's first full state fits).
 pub const MAX_FRAME: usize = 16 * 1024 * 1024;
 /// Largest single update a client may push.

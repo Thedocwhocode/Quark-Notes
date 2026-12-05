@@ -22,6 +22,8 @@ test-faults = []
 medida = []
 
 [dev-dependencies]
+# Its own tests make a write fail on purpose too (a purge cut short).
+qn-store = { path = ".", features = ["test-faults"] }
 tempfile.workspace = true
 
 [lints]

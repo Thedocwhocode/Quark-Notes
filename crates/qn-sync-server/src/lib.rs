@@ -28,7 +28,8 @@ use axum::routing::get;
 pub use limits::{Limits, Rate};
 pub use pg::PgRepo;
 pub use repo::{
-    Access, Appended, ClosedAccount, DeviceId, MemRepo, Repo, RepoError, RepoResult, StoredEnvelope,
+    Access, Appended, ClosedAccount, DOC_DELETED, Deletion, DeviceId, MemRepo, Repo, RepoError,
+    RepoResult, StoredEnvelope,
 };
 
 pub(crate) struct Shared<R: Repo> {

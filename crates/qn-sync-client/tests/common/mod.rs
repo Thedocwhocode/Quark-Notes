@@ -110,6 +110,16 @@ impl Dev {
         Self::new(ws, dir)
     }
 
+    /// A new account with two devices, both started on `addr`: the first
+    /// one, and a second linked to it with the recovery phrase.
+    pub async fn pair(addr: SocketAddr) -> (Self, Self) {
+        let (mut first, phrase) = Self::create();
+        first.start(addr).await;
+        let mut second = Self::link(addr, &phrase).await;
+        second.start(addr).await;
+        (first, second)
+    }
+
     /// Runs `f` on the open vault.
     pub fn with<R>(&self, f: impl FnOnce(&mut Workspace) -> R) -> R {
         self.host.with_workspace(f).unwrap()

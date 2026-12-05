@@ -11,6 +11,15 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.9.45: borrar una nota para siempre ahora también la borra en el servidor
+
+- **Borrar una nota para siempre ahora también la borra en el servidor de Sync.** Antes, la nota desaparecía de tus dispositivos, pero las copias cifradas de ella y de sus adjuntos seguían guardadas en el servidor, como cartas rotas en casa cuyas copias selladas siguen en la caja fuerte del banco. Ahora el dispositivo donde la borras pide al servidor que destruya el registro entero de la nota y el de cada archivo adjunto. Antes envía al servidor la lista de notas sin esa nota, para que un dispositivo tuyo que estaba sin conexión encuentre allí el borrado cuando se conecte. Si la conexión se corta a mitad, guarda el pedido y lo repite en la próxima conexión; con Sync en pausa, lo guarda hasta que lo vuelvas a activar. Si cambias de servidor antes de que salga el pedido, espera a que vuelvas al servidor antiguo: el nuevo nunca recibe un pedido que no es suyo.
+- **Una nota borrada no vuelve.** Si un portátil que estaba sin conexión vuelve con ediciones de esa nota, el servidor se niega a crearla de nuevo y la nota sale también del portátil. Para eso el servidor guarda solo una lápida: el código del documento y el dueño, ambos ya seudónimos, sin nada del contenido.
+- **Quien recibió la nota compartida conserva la copia que tenía, solo para lectura**, como cuando quitas a alguien de una nota, aunque su dispositivo estuviera sin conexión en ese momento. Solo el dueño borra en el servidor.
+- **Actualiza el servidor y todos los dispositivos a la vez.** El servidor y la app pasan a hablar la versión 5 del protocolo; un dispositivo con una versión anterior de la app no se conecta a un servidor actualizado, ni al revés, hasta que ambos estén en la misma versión.
+- **Aún falta una parte:** el historial de la lista de notas de la cuenta (el manifiesto, también cifrado) todavía guarda el nombre y la clave de la nota borrada. Eso llega en la próxima entrega.
+- **Las invitaciones enviadas antes de esta versión se quedan en el servidor.** No dicen a qué nota pertenecen, así que el servidor no puede encontrarlas cuando la nota se borra. Siguen cifradas, como siempre lo estuvieron, y quien acepte una después verá que la nota ya no existe.
+
 ### v0.9.44: un fuzzer ahora revisa los datos de otras personas y del servidor
 
 - **Un fuzzer ahora revisa los datos de otras personas y del servidor, aprendiendo de cada intento.** Las pruebas de la v0.9.42 ya probaban miles de entradas dañadas, pero a ciegas, como quien prueba mil llaves al azar. La prueba nueva es el cerrajero que acerca el oído a la cerradura: cuando una entrada hace que el código siga un camino nuevo, la guarda y varía a partir de ella, entrando cada vez más hondo. Corre sobre los mensajes del Sync, los datos cifrados, las ediciones firmadas, las invitaciones y los cambios de clave; los PDF que llegan de fuera todavía no están incluidos. Las primeras rondas probaron más de 15 millones de entradas, sin ningún fallo.
