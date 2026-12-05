@@ -25,6 +25,7 @@ use std::time::Duration;
 
 use common::{Dev, pdf_with_content, serve};
 use qn_core::NoteKind;
+use qn_core::proto::Role;
 use qn_crypto::{ASSET_CHUNK, ASSET_PIECE_MAX, NONCE_LEN, TAG_LEN};
 use qn_sync_proto::{MANIFEST_SALT, asset_salt, doc_id, doc_salt};
 use qn_sync_server::MemRepo;
@@ -239,6 +240,148 @@ async fn the_server_sees_only_padded_sizes_and_random_note_ids() {
         notes.len()
     );
     assert_eq!(docs.len(), notes.len() + 3 + 3 + 1);
+}
+
+/// Entrega 8b2: an invite waiting in the server's inbox shows neither the
+/// note id, nor the role, nor when it was made, nor the editor's pass: all
+/// of them travel in the envelope's hidden part. A key epoch leaves the
+/// note id out as well. A reader's invite and an
+/// editor's have the same size. The server still learns the document and
+/// the role from the grant it enforces (kept on purpose, see
+/// `docs/METADADOS.md`).
+#[tokio::test]
+async fn a_stored_invite_shows_no_note_role_or_time() {
+    let repo = MemRepo::new();
+    let addr = serve(repo.clone(), "convite-cifrado").await;
+
+    // Bia's app publishes her ML-KEM card on its first connection, then
+    // goes offline, so the invites wait in her inbox for the test to read.
+    let (mut bia, _) = Dev::create();
+    let bia_account = bia.with(|w| w.account());
+    let bia_code = bia.code();
+    bia.start(addr).await;
+    bia.until("Bia's card on the server", |_| {
+        repo.has_kem_card(bia_account)
+    })
+    .await;
+    bia.stop().await;
+
+    let (mut ana, _) = Dev::create();
+    let (reader_note, editor_note) = ana.with(|w| {
+        w.name_contact(&bia_code, "Bia").unwrap();
+        let mut note = |text: &str| {
+            let n = w.create_note(None, NoteKind::Doc).unwrap();
+            w.set_note_text(&n.id, text).unwrap();
+            n.id
+        };
+        (note("Para ler\num"), note("Para editar\ndois"))
+    });
+    ana.start(addr).await;
+    ana.sent("both notes sent").await;
+    ana.client()
+        .share_as(&reader_note, &bia_code, Role::Reader)
+        .await
+        .unwrap();
+    ana.client()
+        .share_as(&editor_note, &bia_code, Role::Editor)
+        .await
+        .unwrap();
+    ana.until("both invites in Bia's inbox", |_| {
+        repo.inbox_of(bia_account).len() == 2
+    })
+    .await;
+
+    let stored = repo.inbox_of(bia_account);
+    for payload in &stored {
+        for leak in [
+            reader_note.as_str(),
+            editor_note.as_str(),
+            "reader",
+            "editor",
+            "issued_at",
+            "envelope_id",
+            "signed_from",
+            "\"role\"",
+            "\"pass\"",
+        ] {
+            assert!(
+                !String::from_utf8_lossy(payload).contains(leak),
+                "{leak} readable in a stored invite"
+            );
+        }
+        let v: serde_json::Value = serde_json::from_slice(payload).unwrap();
+        let env = &v["envelope"];
+        assert!(
+            env.get("note_id").is_none_or(|id| id == ""),
+            "the note id in clear"
+        );
+        assert!(
+            env["context"].as_str().is_none_or(str::is_empty),
+            "a context in clear"
+        );
+        assert!(env["hidden"].as_str().is_some_and(|h| !h.is_empty()));
+    }
+    // Same size: the reader's invite and the editor's, whose pass now
+    // travels hidden, cannot be told apart by length. The envelope's JSON
+    // has the same length; the sealed title, written as a list of numbers,
+    // has the same number of bytes (only its digits vary).
+    let parts = |p: &[u8]| {
+        let v: serde_json::Value = serde_json::from_slice(p).unwrap();
+        (
+            v["envelope"].to_string().len(),
+            v["meta"].as_array().map(Vec::len),
+        )
+    };
+    assert_eq!(parts(&stored[0]), parts(&stored[1]), "invite sizes differ");
+    eprintln!("convite guardado no servidor: {} bytes", stored[0].len());
+
+    // Bia still gets both, each with its role.
+    bia.start(addr).await;
+    bia.until("both invites", |d| {
+        d.with(|w| w.incoming_shares().unwrap().len()) == 2
+    })
+    .await;
+    let mut got: Vec<_> = bia.with(|w| {
+        w.incoming_shares()
+            .unwrap()
+            .into_iter()
+            .map(|s| (s.title, s.role))
+            .collect()
+    });
+    got.sort();
+    assert_eq!(
+        got,
+        [
+            ("Para editar".to_owned(), "editor".to_owned()),
+            ("Para ler".to_owned(), "reader".to_owned()),
+        ]
+    );
+    let ids: Vec<u64> = bia.with(|w| w.incoming_shares().unwrap().iter().map(|s| s.id).collect());
+    for id in ids {
+        bia.with(|w| w.accept_share(id).unwrap());
+    }
+    assert!(
+        bia.with(|w| w.store().note(&reader_note).is_ok() && w.store().note(&editor_note).is_ok())
+    );
+
+    // Taking Bia off the editor's note changes its key: the key epoch goes
+    // to the note's log without the note id too, so nothing the server
+    // keeps names either note.
+    ana.client().unshare(&editor_note, &bia_code).await.unwrap();
+    ana.until("the key epoch in the log", |_| {
+        repo.logged_updates()
+            .iter()
+            .any(|(_, data)| data.windows(11).any(|w| w == b"\"envelopes\""))
+    })
+    .await;
+    for piece in repo.stored_bytes() {
+        for id in [&reader_note, &editor_note] {
+            assert!(
+                !piece.windows(id.len()).any(|w| w == id.as_bytes()),
+                "the server keeps a note id in clear"
+            );
+        }
+    }
 }
 
 /// The version digit of a UUID in its text form.

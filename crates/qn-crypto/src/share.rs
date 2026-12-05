@@ -6,17 +6,38 @@
 //! recipient's ML-KEM-1024 key, from their signed [`crate::KemCard`], and
 //! feeds it to the same KDF as the two X25519 results (the idea of X-Wing):
 //! the sealed key stays closed unless both X25519 and ML-KEM are broken.
+//!
+//! An invite ([`seal_invite`], entrega 8b2) also seals the note id and the
+//! sender's context (role, time, editor pass, identity handover) under the
+//! same key-encryption key, padded, so the envelope the server stores
+//! shows none of them. Think of a letter whose subject line moved from the
+//! outside of the envelope to the first line inside it. A key epoch keeps
+//! the plain shape: its note id travels in clear in the epoch anyway.
 
 use serde::{Deserialize, Serialize};
 use x25519_dalek::{PublicKey, StaticSecret};
 
+use crate::pad::{pad_to, padded_len, unpad};
 use crate::{
     CryptoError, Identity, KEM_CT_LEN, Key32, NoteKey, PublicIdentity, Recipient, SUITE_CLASSIC,
     SUITE_HYBRID, aad, open, random_bytes, seal,
 };
 
+/// The hidden part of an invite is padded to at least this many bytes: it
+/// fits the largest context the app writes (an editor's pass and an
+/// identity handover together, about 890 bytes with the note id), so a
+/// reader's invite and an editor's, with or without a handover, have the
+/// same size. A test in `qn-core` fails if the context outgrows it, as the
+/// bigger ML-DSA signatures will.
+pub const HIDDEN_FLOOR: usize = 1024;
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ShareEnvelope {
+    /// The note the key is for. Empty in an invite from entrega 8b2 on (the
+    /// id is in `hidden`) and in an epoch's envelope on the wire (the epoch
+    /// gives it back, see [`crate::KeyEpoch::from_wire`]); left out of the
+    /// JSON when empty.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub note_id: String,
     pub version: u32,
     pub sender: PublicIdentity,
@@ -42,8 +63,23 @@ pub struct ShareEnvelope {
     /// Hybrid only: the ML-KEM-1024 ciphertext (1568 bytes).
     #[serde(default, skip_serializing_if = "Vec::is_empty", with = "crate::b64")]
     pub kem_ct: Vec<u8>,
+    /// Invites from entrega 8b2 on: the note id and the context, sealed
+    /// under the key-encryption key and padded to [`HIDDEN_FLOOR`] bytes or
+    /// more. `note_id` and `context` are then empty. Left out of the JSON
+    /// when empty, so every other envelope is written exactly as before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty", with = "crate::b64")]
+    pub hidden: Vec<u8>,
     #[serde(with = "crate::b64")]
     pub signature: Vec<u8>,
+}
+
+/// What [`open_invite`] gives back: the note the invite is for, the
+/// sender's signed context and the note key it hands over.
+#[derive(Debug)]
+pub struct OpenedInvite {
+    pub note_id: String,
+    pub context: Vec<u8>,
+    pub key: NoteKey,
 }
 
 /// Serde helper: a classic envelope leaves its suite out of the JSON.
@@ -91,6 +127,11 @@ impl ShareEnvelope {
         if !self.context.is_empty() {
             fields.push(&self.context);
         }
+        // An invite with a hidden part signs its ciphertext after a marker,
+        // so it can never share a transcript with a plain envelope.
+        if !self.hidden.is_empty() {
+            fields.extend([b"hidden".as_slice(), &self.hidden]);
+        }
         aad("share/sig", &fields)
     }
 
@@ -107,16 +148,68 @@ impl ShareEnvelope {
         {
             return Err(CryptoError::Signature);
         }
+        // An envelope names its note in one place only: a hidden part next
+        // to a note id or a context in clear would let the two disagree.
+        if !self.hidden.is_empty() && !(self.note_id.is_empty() && self.context.is_empty()) {
+            return Err(CryptoError::Format("an invite names its note twice"));
+        }
         self.sender.verify(&self.signed_bytes(), &self.signature)
     }
 
-    /// Binds the sealed note key to its note and key version.
-    fn key_aad(&self) -> Vec<u8> {
+    /// Binds the sealed hidden part to the envelope's key version and
+    /// suite (the KEK already binds both parties' keys and the ML-KEM
+    /// exchange).
+    fn hidden_aad(&self) -> Vec<u8> {
         aad(
-            "share/key",
-            &[self.note_id.as_bytes(), &self.version.to_be_bytes()],
+            "share/hidden",
+            &[
+                &self.version.to_be_bytes(),
+                &self.suite.to_be_bytes(),
+                &self.recipient_kem,
+            ],
         )
     }
+}
+
+/// Binds a sealed note key to its note and key version. For an invite, the
+/// note id is the hidden one, so the key opens only for the note the
+/// hidden part names.
+fn key_aad(note_id: &str, version: u32) -> Vec<u8> {
+    aad("share/key", &[note_id.as_bytes(), &version.to_be_bytes()])
+}
+
+/// The hidden part before padding: the note id and the context, each with
+/// its length in front (4 bytes, big-endian).
+fn frame_hidden(note_id: &str, context: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(8 + note_id.len() + context.len());
+    for field in [note_id.as_bytes(), context] {
+        out.extend_from_slice(&(field.len() as u32).to_be_bytes());
+        out.extend_from_slice(field);
+    }
+    out
+}
+
+/// Reads what [`frame_hidden`] wrote. Anything else, or a note id that is
+/// empty or not UTF-8, is refused; nothing may follow the two fields.
+fn unframe_hidden(bytes: &[u8]) -> Result<(String, Vec<u8>), CryptoError> {
+    const BAD: CryptoError = CryptoError::Format("the invite's hidden part is malformed");
+    let mut rest = bytes;
+    let mut take = || -> Result<Vec<u8>, CryptoError> {
+        let (len, tail) = rest.split_first_chunk::<4>().ok_or(BAD)?;
+        let len = u32::from_be_bytes(*len) as usize;
+        if tail.len() < len {
+            return Err(BAD);
+        }
+        let (field, tail) = tail.split_at(len);
+        rest = tail;
+        Ok(field.to_vec())
+    };
+    let note_id = String::from_utf8(take()?).map_err(|_| BAD)?;
+    let context = take()?;
+    if note_id.is_empty() || !rest.is_empty() {
+        return Err(BAD);
+    }
+    Ok((note_id, context))
 }
 
 /// Two DH results feed the KEK: ephemeral-static (confidentiality) and
@@ -158,11 +251,13 @@ fn kdf(
     Key32::from_bytes(*out)
 }
 
-/// Seals a note key for one recipient, from one sender, and signs it.
-/// A recipient built from a checked card gets a hybrid envelope; one built
-/// from an identity alone, a classic one. `context` is metadata chosen by
-/// the sender and covered by the signature; [`open_share`] does not compare
-/// it with anything, so the caller reads and checks it after opening.
+/// Seals a note key for one recipient, from one sender, and signs it, with
+/// the note id and `context` in clear (a key epoch's envelopes; see
+/// [`seal_invite`] for an invite). A recipient built from a checked card
+/// gets a hybrid envelope; one built from an identity alone, a classic one.
+/// `context` is metadata chosen by the sender and covered by the
+/// signature; [`open_share`] does not compare it with anything, so the
+/// caller reads and checks it after opening.
 pub fn seal_share(
     sender: &Identity,
     recipient: &Recipient,
@@ -170,6 +265,42 @@ pub fn seal_share(
     key: &NoteKey,
     context: &[u8],
 ) -> Result<ShareEnvelope, CryptoError> {
+    seal_envelope(sender, recipient, note_id, key, context, false)
+}
+
+/// What an invite carries in its hidden part: the note it is for and the
+/// sender's context (role, time, pass), both chosen by the sender.
+#[derive(Clone, Copy, Debug)]
+pub struct InviteInside<'a> {
+    pub note_id: &'a str,
+    pub context: &'a [u8],
+}
+
+/// Seals an invite: like [`seal_share`], but the note id and the context go
+/// inside, sealed under the same key-encryption key and padded, and the
+/// envelope shows neither. Open it with [`open_invite`].
+pub fn seal_invite(
+    sender: &Identity,
+    to: &Recipient,
+    key: &NoteKey,
+    inside: InviteInside<'_>,
+) -> Result<ShareEnvelope, CryptoError> {
+    seal_envelope(sender, to, inside.note_id, key, inside.context, true)
+}
+
+/// The sealing both [`seal_share`] and [`seal_invite`] share; `hide` puts
+/// the note id and the context in the hidden part.
+fn seal_envelope(
+    sender: &Identity,
+    recipient: &Recipient,
+    note_id: &str,
+    key: &NoteKey,
+    context: &[u8],
+    hide: bool,
+) -> Result<ShareEnvelope, CryptoError> {
+    if hide && note_id.is_empty() {
+        return Err(CryptoError::Format("an invite needs a note id"));
+    }
     let to = recipient.identity();
     let eph = StaticSecret::from(random_bytes::<32>()?);
     let eph_pub = PublicKey::from(&eph).to_bytes();
@@ -179,17 +310,23 @@ pub fn seal_share(
     if !eph_dh.was_contributory() || !auth_dh.was_contributory() {
         return Err(CryptoError::Format("recipient key is a low-order point"));
     }
+    let (clear_id, clear_context) = if hide {
+        (String::new(), Vec::new())
+    } else {
+        (note_id.to_owned(), context.to_vec())
+    };
     let mut env = ShareEnvelope {
-        note_id: note_id.to_owned(),
+        note_id: clear_id,
         version: key.version,
         sender: sender.public(),
         recipient_x25519: to.x25519,
         ephemeral: eph_pub,
         sealed: Vec::new(),
-        context: context.to_vec(),
+        context: clear_context,
         suite: SUITE_CLASSIC,
         recipient_kem: Vec::new(),
         kem_ct: Vec::new(),
+        hidden: Vec::new(),
         signature: Vec::new(),
     };
     let kem_ss = recipient.kem().map(|kem| {
@@ -205,19 +342,73 @@ pub fn seal_share(
         kem_ss.as_deref(),
         &env,
     );
-    env.sealed = seal(&kek, &env.key_aad(), key.key.expose())?;
+    if hide {
+        let framed = zeroize::Zeroizing::new(frame_hidden(note_id, context));
+        let target = padded_len((framed.len() + 1).max(HIDDEN_FLOOR));
+        let padded = zeroize::Zeroizing::new(pad_to(&framed, target));
+        env.hidden = seal(&kek, &env.hidden_aad(), &padded)?;
+    }
+    env.sealed = seal(&kek, &key_aad(note_id, key.version), key.key.expose())?;
     env.signature = sender.sign(&env.signed_bytes()).to_vec();
     Ok(env)
 }
 
-/// Opens an envelope addressed to `me`. The caller must name the sender it
-/// trusts (a pinned contact, checked by fingerprint, or the note's owner from
-/// a signed member list). The server can never inject a key of its own.
+/// Opens an envelope addressed to `me`, with its note id in clear (a key
+/// epoch's; an invite from entrega 8b2 on goes through [`open_invite`]).
+/// The caller must name the sender it trusts (a pinned contact, checked by
+/// fingerprint, or the note's owner from a signed member list). The server
+/// can never inject a key of its own.
 pub fn open_share(
     me: &Identity,
     env: &ShareEnvelope,
     expected_sender: &PublicIdentity,
 ) -> Result<NoteKey, CryptoError> {
+    if !env.hidden.is_empty() {
+        return Err(CryptoError::Format("an invite opens with open_invite"));
+    }
+    let kek = envelope_kek(me, env, expected_sender)?;
+    let raw = zeroize::Zeroizing::new(open(
+        &kek,
+        &key_aad(&env.note_id, env.version),
+        &env.sealed,
+    )?);
+    NoteKey::from_raw(&raw, env.version)
+}
+
+/// Opens an invite addressed to `me`: one from entrega 8b2 on, whose note
+/// id and context are hidden, or an older one that shows them in clear
+/// (it was sealed before and still waits in someone's inbox). The checks
+/// on the sender are those of [`open_share`].
+pub fn open_invite(
+    me: &Identity,
+    env: &ShareEnvelope,
+    expected_sender: &PublicIdentity,
+) -> Result<OpenedInvite, CryptoError> {
+    let kek = envelope_kek(me, env, expected_sender)?;
+    let (note_id, context) = if env.hidden.is_empty() {
+        (env.note_id.clone(), env.context.clone())
+    } else {
+        let padded = open(&kek, &env.hidden_aad(), &env.hidden)?;
+        let framed = zeroize::Zeroizing::new(unpad(padded)?);
+        unframe_hidden(&framed)?
+    };
+    let raw = zeroize::Zeroizing::new(open(&kek, &key_aad(&note_id, env.version), &env.sealed)?);
+    Ok(OpenedInvite {
+        key: NoteKey::from_raw(&raw, env.version)?,
+        note_id,
+        context,
+    })
+}
+
+/// Everything both openings check before decrypting, and the
+/// key-encryption key: the sender is the one expected and signed every
+/// field, the envelope is addressed to `me` (and, hybrid, to `me`'s current
+/// ML-KEM key), and both DH results are contributory.
+fn envelope_kek(
+    me: &Identity,
+    env: &ShareEnvelope,
+    expected_sender: &PublicIdentity,
+) -> Result<Key32, CryptoError> {
     if expected_sender != &env.sender {
         return Err(CryptoError::Signature);
     }
@@ -242,19 +433,27 @@ pub fn open_share(
     if !eph_dh.was_contributory() || !auth_dh.was_contributory() {
         return Err(CryptoError::Decrypt);
     }
-    let kek = kdf(
+    Ok(kdf(
         eph_dh.as_bytes(),
         auth_dh.as_bytes(),
         kem_ss.as_deref(),
         env,
-    );
-    let raw = zeroize::Zeroizing::new(open(&kek, &env.key_aad(), &env.sealed)?);
-    NoteKey::from_raw(&raw, env.version)
+    ))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An envelope the app wrote before entrega 8 (v0.9.47), frozen as
+    /// text. Alice is `MasterKey([1; 32])`, Bob is `MasterKey([2; 32])` and
+    /// the note key is `[3; 32]`, version 1.
+    const V0_9_47: &str = r#"{"note_id":"n1","version":1,"sender":{"x25519":"uCmcqshESbIqlZUdblTDawCtGKAzDCCqkALyp6epVzI=","ed25519":"birmM2/6cQ2YWT7v+ivW0SeBVjAvOszsbfx4SecmL+0="},"recipient_x25519":"6QSd3vY8WPjF0NxOaAnFPHciJUSBxHUyucSKABgJuXc=","ephemeral":"FrDaZ2dqhga+EWxPuChWBOCqrThNz4iJaICQIX9/UD8=","sealed":"7TUF9h7M8rMRxdWM5yJwpjfL2V8NvOniYaL8+CXcx2vPdP2AV6LIg/NIDexwuyGsT2ebxR6sVCpAFgxss0WCQNSertE09gw1","context":"Y3R4","signature":"3aK9qsyK5ZU21EEYKTTYMTz4ZhWeOQyboF2K3HFco49rpbLYJHy/oEhpcNvNLgco3rMmB5a71Ojxm2XGb5XyDw=="}"#;
+
+    /// An invite's hidden part, for the tests.
+    fn inside<'a>(note_id: &'a str, context: &'a [u8]) -> InviteInside<'a> {
+        InviteInside { note_id, context }
+    }
 
     fn pair() -> (Identity, Identity, NoteKey) {
         (
@@ -346,7 +545,6 @@ mod tests {
     /// `MasterKey([2; 32])` and the note key is `[3; 32]`, version 1.
     #[test]
     fn an_envelope_from_before_entrega_8_still_opens() {
-        const V0_9_47: &str = r#"{"note_id":"n1","version":1,"sender":{"x25519":"uCmcqshESbIqlZUdblTDawCtGKAzDCCqkALyp6epVzI=","ed25519":"birmM2/6cQ2YWT7v+ivW0SeBVjAvOszsbfx4SecmL+0="},"recipient_x25519":"6QSd3vY8WPjF0NxOaAnFPHciJUSBxHUyucSKABgJuXc=","ephemeral":"FrDaZ2dqhga+EWxPuChWBOCqrThNz4iJaICQIX9/UD8=","sealed":"7TUF9h7M8rMRxdWM5yJwpjfL2V8NvOniYaL8+CXcx2vPdP2AV6LIg/NIDexwuyGsT2ebxR6sVCpAFgxss0WCQNSertE09gw1","context":"Y3R4","signature":"3aK9qsyK5ZU21EEYKTTYMTz4ZhWeOQyboF2K3HFco49rpbLYJHy/oEhpcNvNLgco3rMmB5a71Ojxm2XGb5XyDw=="}"#;
         let master = |b| crate::keys::MasterKey(crate::keys::Key32::from_bytes([b; 32]));
         let alice = Identity::from_master(&master(1));
         let bob = Identity::from_master(&master(2));
@@ -453,6 +651,168 @@ mod tests {
         let mut ct = env;
         ct.kem_ct[0] ^= 1;
         assert!(base != kek(Some(&ss), &ct));
+    }
+
+    /// An invite shows neither its note id nor its context: both travel in
+    /// the hidden part, and only the recipient gets them back.
+    #[test]
+    fn an_invite_hides_its_note_and_context() {
+        let (alice, bob, key) = pair();
+        let note = "0190f3c2-7d1e-7a00-8000-123456789abc";
+        let ctx = br#"{"role":"reader","issued_at":1733370000000}"#;
+        let env = seal_invite(&alice, &hybrid(&bob), &key, inside(note, ctx)).unwrap();
+        assert!(env.note_id.is_empty() && env.context.is_empty());
+        let json = serde_json::to_string(&env).unwrap();
+        for leak in [note, "reader", "issued_at", "role"] {
+            assert!(!json.contains(leak), "{leak} in the envelope");
+        }
+        let opened = open_invite(&bob, &env, &alice.public()).unwrap();
+        assert_eq!(opened.note_id, note);
+        assert_eq!(opened.context, ctx);
+        assert_eq!(opened.key, key);
+        // It survives JSON, and the plain opening refuses it outright.
+        let back: ShareEnvelope = serde_json::from_str(&json).unwrap();
+        assert_eq!(
+            open_invite(&bob, &back, &alice.public()).unwrap().note_id,
+            note
+        );
+        assert_eq!(
+            open_share(&bob, &env, &alice.public()),
+            Err(CryptoError::Format("an invite opens with open_invite"))
+        );
+        // A classic invite (sealed again for someone with no card) hides
+        // them too.
+        let classic = seal_invite(&alice, &bob.public().into(), &key, inside(note, ctx)).unwrap();
+        assert_eq!(classic.suite, SUITE_CLASSIC);
+        assert!(!serde_json::to_string(&classic).unwrap().contains(note));
+        assert_eq!(
+            open_invite(&bob, &classic, &alice.public())
+                .unwrap()
+                .context,
+            ctx
+        );
+        let carol = Identity::from_master(&crate::MasterKey::generate().unwrap());
+        assert!(open_invite(&carol, &env, &alice.public()).is_err());
+    }
+
+    /// A reader's invite and an editor's, whose context carries a pass and
+    /// maybe a handover, have hidden parts of the same size: the length
+    /// does not tell the role.
+    #[test]
+    fn the_hidden_part_has_one_size_for_every_role() {
+        let (alice, bob, key) = pair();
+        let size = |ctx: &[u8]| {
+            seal_invite(&alice, &hybrid(&bob), &key, inside("n1", ctx))
+                .unwrap()
+                .hidden
+                .len()
+        };
+        let small = size(b"{}");
+        assert_eq!(small, size(&[b'x'; 900]));
+        assert_eq!(small, size(&[b'x'; HIDDEN_FLOOR - 64]));
+        assert_eq!(small, HIDDEN_FLOOR + crate::NONCE_LEN + crate::TAG_LEN);
+        // Past the floor it still grows, in padded steps, never failing.
+        assert!(size(&[b'x'; HIDDEN_FLOOR * 2]) > small);
+    }
+
+    /// Every change to an invite's hidden part, or an attempt to show its
+    /// note in clear next to it, is refused.
+    #[test]
+    fn a_changed_hidden_part_is_refused() {
+        let (alice, bob, key) = pair();
+        let env = seal_invite(&alice, &hybrid(&bob), &key, inside("n1", b"ctx")).unwrap();
+        let mut flipped = env.clone();
+        flipped.hidden[40] ^= 1;
+        assert_eq!(
+            open_invite(&bob, &flipped, &alice.public()).unwrap_err(),
+            CryptoError::Signature
+        );
+        // Dropping the hidden part and naming the note in clear needs a new
+        // signature, which only Alice can make.
+        let mut plain = env.clone();
+        plain.hidden.clear();
+        plain.note_id = "n1".into();
+        assert_eq!(
+            open_invite(&bob, &plain, &alice.public()).unwrap_err(),
+            CryptoError::Signature
+        );
+        // Even signed, a note id in clear next to a hidden part is refused.
+        let mut both = env.clone();
+        both.note_id = "n2".into();
+        both.signature = alice.sign(&both.signed_bytes()).to_vec();
+        assert_eq!(
+            open_invite(&bob, &both, &alice.public()).unwrap_err(),
+            CryptoError::Format("an invite names its note twice")
+        );
+        let mut ctx = env;
+        ctx.context = b"role=editor".to_vec();
+        ctx.signature = alice.sign(&ctx.signed_bytes()).to_vec();
+        assert!(open_invite(&bob, &ctx, &alice.public()).is_err());
+    }
+
+    /// The note key opens only for the note the hidden part names: a
+    /// hidden part rewritten for another note, under the right KEK and
+    /// signed again by the sender, still fails, because the sealed key is
+    /// bound to the first note.
+    #[test]
+    fn the_key_is_bound_to_the_hidden_note() {
+        let (alice, bob, key) = pair();
+        let mut env = seal_invite(&alice, &hybrid(&bob), &key, inside("n1", b"ctx")).unwrap();
+        let kek = envelope_kek(&bob, &env, &alice.public()).unwrap();
+        let framed = frame_hidden("n2", b"ctx");
+        env.hidden = seal(&kek, &env.hidden_aad(), &pad_to(&framed, HIDDEN_FLOOR)).unwrap();
+        env.signature = alice.sign(&env.signed_bytes()).to_vec();
+        assert_eq!(
+            open_invite(&bob, &env, &alice.public()).unwrap_err(),
+            CryptoError::Decrypt
+        );
+    }
+
+    /// Invites sealed before entrega 8b2, with the note in clear, still
+    /// open through [`open_invite`]: the frozen v0.9.47 one and a plain one
+    /// sealed now.
+    #[test]
+    fn open_invite_reads_an_older_plain_invite() {
+        let (alice, bob, key) = pair();
+        let env = seal_share(&alice, &hybrid(&bob), "n1", &key, b"ctx").unwrap();
+        let opened = open_invite(&bob, &env, &alice.public()).unwrap();
+        assert_eq!(
+            (opened.note_id.as_str(), opened.context.as_slice()),
+            ("n1", &b"ctx"[..])
+        );
+        assert_eq!(opened.key, key);
+        let master = |b| crate::keys::MasterKey(crate::keys::Key32::from_bytes([b; 32]));
+        let old: ShareEnvelope = serde_json::from_str(V0_9_47).unwrap();
+        let opened = open_invite(
+            &Identity::from_master(&master(2)),
+            &old,
+            &Identity::from_master(&master(1)).public(),
+        )
+        .unwrap();
+        assert_eq!(opened.note_id, "n1");
+        assert_eq!(opened.context, b"ctx");
+        assert_eq!(opened.key.key.expose(), &[3u8; 32]);
+    }
+
+    #[test]
+    fn a_malformed_hidden_part_is_refused() {
+        let good = frame_hidden("n1", b"ctx");
+        assert_eq!(
+            unframe_hidden(&good).unwrap(),
+            ("n1".to_owned(), b"ctx".to_vec())
+        );
+        let mut trailing = good.clone();
+        trailing.push(0);
+        let truncated = &good[..good.len() - 1];
+        let empty_id = frame_hidden("", b"ctx");
+        let mut not_utf8 = frame_hidden("n1", b"");
+        not_utf8[4] = 0xff;
+        for bad in [&trailing[..], truncated, &empty_id, &not_utf8, &[0, 0, 0]] {
+            assert!(unframe_hidden(bad).is_err());
+        }
+        // Sealing refuses an invite with no note.
+        let (alice, bob, key) = pair();
+        assert!(seal_invite(&alice, &hybrid(&bob), &key, inside("", b"")).is_err());
     }
 
     #[test]

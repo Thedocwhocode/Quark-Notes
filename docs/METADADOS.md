@@ -28,7 +28,7 @@ Duas defesas existem, e cada uma tem preço:
 |---|---|---|
 | Tamanho de cada edição e de cada estado inteiro de uma nota | O texto cifrado tinha exatamente o tamanho do conteúdo, mais 60 bytes fixos | Baixa: dá para estimar quanto cada pessoa escreve, e reconhecer uma nota de tamanho conhecido |
 | Tamanho exato de cada anexo | O último pedaço de um PDF não era preenchido; somando os pedaços, o servidor sabia o tamanho ao byte | Média: o tamanho exato de um PDF público costuma bastar para identificar qual é, numa base de artigos |
-| Quando cada nota foi criada | O id da nota era um UUIDv7, que leva os milissegundos da criação, e esse id vai em claro no envelope de um convite | Baixa: revela a data de notas compartilhadas |
+| Quando cada nota foi criada | O id da nota era um UUIDv7, que leva os milissegundos da criação, e esse id ia em claro no envelope de um convite e nas épocas de chave | Baixa: revela a data de notas compartilhadas |
 | Tamanho de cada entrada do manifesto | Igual às edições: renomear uma pasta e criar uma nota com chave embrulhada tinham tamanhos diferentes | Baixa |
 | Hora de cada edição | O servidor recebe cada edição quando ela chega | Baixa |
 | Quantas notas e quantos anexos cada conta tem | Cada nota, cada anexo e o manifesto são um documento no servidor | Baixa |
@@ -130,9 +130,9 @@ entre 19 e 20 KiB.
 | **Hora de cada edição** | Fica | Mandar em lotes atrasaria a edição a dois em tempo real, que depende de cada mudança chegar em segundos. O servidor já vê a hora da conexão de qualquer forma. Pode voltar como opção ("modo discreto", que junta edições em intervalos) se alguém pedir |
 | **Quantas notas e quantos anexos** | Fica | Esconder pediria documentos falsos, que custam espaço e tráfego para sempre e complicam a compactação. Reavaliar na versão em nuvem paga, onde o servidor é de outra pessoa (fase 14) |
 | **Quem compartilha com quem, e com que papel** | Fica | O servidor precisa saber quem pode ler e quem pode gravar cada documento para aplicar a regra. Esconder isso exigiria outra arquitetura (por exemplo, credenciais anônimas), fora do escopo de um caderno pessoal |
-| **Campos em claro do convite**: id da nota, papel, hora, e na troca de chaves da conta a ligação entre a identidade antiga e a nova | Fica até a entrega 8 | O envelope do convite vai ser refeito na [entrega 8](PLANO-DE-MATURIDADE.md#fase-10--auditoria-da-criptografia-ponta-a-ponta) para o par híbrido X25519 + ML-KEM-1024. Mudar o formato duas vezes obrigaria todo mundo a atualizar duas vezes; esses campos passam para dentro da parte cifrada nessa mesma troca |
+| **Campos em claro do convite**: id da nota, papel, hora, e na troca de chaves da conta a ligação entre a identidade antiga e a nova | Resolvido na v0.9.50 | Na entrega 8b2 esses campos foram para uma parte cifrada do convite, preenchida a um tamanho único, então convites de leitor e de editor têm o mesmo tamanho. As épocas de chave também deixaram de levar o id da nota. O servidor ainda sabe o documento e o papel pela permissão que aplica (linha "Quem compartilha com quem") |
 | **Número de pedaços de um anexo** (cerca de um por MiB) | Fica | Preencher o arquivo inteiro com o Padmé esconderia mais, mas mudaria a contagem de pedaços que o manifesto e os aparelhos com arquivos antigos esperam. O ganho é pequeno: o tamanho já fica só na faixa do megabyte |
-| **Ids de notas antigas** (UUIDv7) | Fica | Trocar mudaria o documento de cada nota no servidor. Só aparecem num convite novo para uma nota antiga |
+| **Ids de notas antigas** (UUIDv7) | Fica | Trocar mudaria o documento de cada nota no servidor. Desde a v0.9.50 não aparecem mais em convites novos nem em épocas novas; só nos convites e épocas guardados antes |
 | **Tamanho do cabeçalho do cofre e das épocas** | Fica | Têm tamanho praticamente fixo e não dizem nada do conteúdo. O número de chaves antigas que um convite carrega mostra quantas vezes a chave da nota mudou |
 
 ## O custo

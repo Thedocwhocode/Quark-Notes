@@ -1,7 +1,8 @@
 //! Fuzz target: JSON that comes from someone else, read the way the app
 //! reads it: a vault header (from the disk or the server), a share
-//! envelope (an invitation, classic or hybrid), a key epoch (a key change in
-//! a shared note), an ML-KEM card (someone's post-quantum key) and a
+//! envelope (an invitation, classic or hybrid, with or without its hidden
+//! part), a key epoch (a key change in a shared note, read from the wire
+//! without its note id), an ML-KEM card (someone's post-quantum key) and a
 //! recovery phrase typed or pasted in.
 //!
 //! Rules: nothing panics; a parsed envelope never opens, a parsed epoch
@@ -16,7 +17,8 @@ use std::sync::OnceLock;
 
 use libfuzzer_sys::fuzz_target;
 use qn_crypto::{
-    Identity, KemCard, KeyEpoch, MasterKey, RecoveryPhrase, ShareEnvelope, VaultHeader, open_share,
+    Identity, KemCard, KeyEpoch, MasterKey, RecoveryPhrase, ShareEnvelope, VaultHeader,
+    open_invite, open_share,
 };
 
 /// The receiver and the note's owner, made once for every run.
@@ -34,8 +36,9 @@ fuzz_target!(|data: &[u8]| {
     if let Ok(e) = serde_json::from_slice::<ShareEnvelope>(data) {
         assert!(open_share(me, &e, &e.sender).is_err());
         assert!(open_share(me, &e, &owner.public()).is_err());
+        assert!(open_invite(me, &e, &e.sender).is_err());
     }
-    if let Ok(e) = serde_json::from_slice::<KeyEpoch>(data) {
+    if let Ok(e) = KeyEpoch::from_wire(data, "n1") {
         assert!(e.verify(&owner.public()).is_err());
     }
     if let Ok(c) = serde_json::from_slice::<KemCard>(data) {

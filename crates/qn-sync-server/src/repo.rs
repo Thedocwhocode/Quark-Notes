@@ -440,6 +440,29 @@ impl MemRepo {
             .collect()
     }
 
+    /// The payloads waiting in `to`'s inbox, oldest first, for tests that
+    /// look at what a stored invite shows.
+    pub fn inbox_of(&self, to: AccountId) -> Vec<Vec<u8>> {
+        let m = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        m.envelopes
+            .values()
+            .filter(|e| e.0 == to)
+            .map(|e| e.2.clone())
+            .collect()
+    }
+
+    /// Whether `account` has published its ML-KEM card here.
+    pub fn has_kem_card(&self, account: AccountId) -> bool {
+        let m = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        m.kem_cards.contains_key(&account)
+    }
+
     /// Runs `f` on the data with the lock held; a lock poisoned by a panic is a `Db` error.
     fn with<T>(&self, f: impl FnOnce(&mut Mem) -> RepoResult<T>) -> RepoResult<T> {
         let mut g = self

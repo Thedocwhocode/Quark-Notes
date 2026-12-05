@@ -160,6 +160,7 @@ proptest! {
         let (me, owner) = (person(), person());
         if let Ok(e) = serde_json::from_slice::<ShareEnvelope>(&junk) {
             prop_assert!(open_share(&me, &e, &e.sender.clone()).is_err());
+            prop_assert!(open_invite(&me, &e, &e.sender.clone()).is_err());
         }
         if let Ok(e) = serde_json::from_slice::<KeyEpoch>(&junk) {
             prop_assert!(e.verify(&owner.public()).is_err());
@@ -211,12 +212,15 @@ proptest! {
     /// parses back to the very same envelope, or fails to open. Nothing in
     /// between: no changed field ever opens. Run on classic envelopes and on
     /// hybrid ones (X25519 + ML-KEM-1024), where a change to the suite, the
-    /// ML-KEM key digest or the ciphertext must not open either.
+    /// ML-KEM key digest or the ciphertext must not open either; and on
+    /// invites whose note id and context are hidden (entrega 8b2), where a
+    /// change to the hidden part must not open nor name another note.
     #[test]
     fn a_changed_share_envelope_never_opens(
         change in change(),
         context in bytes(64),
         hybrid in any::<bool>(),
+        invite in any::<bool>(),
     ) {
         let (sender, me) = (person(), person());
         let key = NoteKey::generate().unwrap();
@@ -225,11 +229,28 @@ proptest! {
         } else {
             me.public().into()
         };
-        let env = seal_share(&sender, &to, "nota", &key, &context).unwrap();
+        let env = if invite {
+            let inside = InviteInside {
+                note_id: "nota",
+                context: &context,
+            };
+            seal_invite(&sender, &to, &key, inside).unwrap()
+        } else {
+            seal_share(&sender, &to, "nota", &key, &context).unwrap()
+        };
         let json = serde_json::to_vec(&env).unwrap();
         let bad = apply(&json, &change);
         if let Ok(parsed) = serde_json::from_slice::<ShareEnvelope>(&bad) {
-            let opened = open_share(&me, &parsed, &sender.public());
+            // An invite opens only through open_invite, which also gives
+            // back the note and the context it hid.
+            let opened = if invite {
+                open_invite(&me, &parsed, &sender.public()).map(|o| {
+                    assert_eq!((o.note_id.as_str(), o.context.as_slice()), ("nota", context.as_slice()));
+                    o.key
+                })
+            } else {
+                open_share(&me, &parsed, &sender.public())
+            };
             if parsed == env {
                 prop_assert_eq!(opened.unwrap(), key);
             } else {

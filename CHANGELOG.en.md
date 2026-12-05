@@ -11,6 +11,13 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.9.50: the stored invitation no longer shows which note, role or time
+
+- **The invitation stored on the server no longer says which note it is for, with what role, or when it was made.** Up to v0.9.49 an invitation's envelope carried on the outside the note id, the role (reader or editor), the time of the invitation, the editor's pass and, after an account key change, the notice linking your old identity to the new one. All of that now goes inside the encrypted part, which only the invited person opens. Think of a letter whose subject line moved from the outside of the envelope to the first line inside. A reader's envelope and an editor's also have the same size, so not even the size gives the role away.
+- **A shared note's key change no longer says which note it is for either.** When you take someone off a note, the app changes its key and sends the server a notice with the new key for each member. That notice carried the note id outside; now it goes without it. Whoever receives it already knows which note it is for, since it arrives in that note's history, and checks the signature with the right id, so a notice the server moves to another note is refused.
+- **What the server still knows, on purpose:** to enforce who reads and who edits, it still receives, in a separate request, which document was shared with which account and with what role. What changes is the envelope itself, which sits in the person's inbox until they open the app: it no longer keeps any of that in view, nor the pass, nor the link between identities.
+- **Update the Sync server and every device together.** The Sync protocol is now 8. A v0.9.49 app could not open a new invitation and would turn it down without a word, so it does not connect to a new server until it is updated. Older invitations already waiting in the inbox keep opening.
+
 ### v0.9.49: new invitations go out with both locks
 
 - **New invitations go out with both locks.** In v0.9.48 each identity gained a post-quantum key (ML-KEM-1024) on a signed card. The Sync server now keeps that card: your app publishes yours and fetches the card of whoever you invite. A card only counts if its signature matches the share code you already have for that person, like receiving the key to a new padlock by mail, checked against the seal you already know. From then on every new invitation is closed by both locks (X25519 and ML-KEM-1024), so someone who copies the server today cannot open it even with a future quantum computer.
