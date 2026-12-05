@@ -2960,8 +2960,12 @@ impl Workspace {
             ));
         }
         // An invite is sealed only in the hybrid suite (entrega 8b): one to
-        // someone whose card is not pinned yet waits for it.
-        if !self.has_card(&recipient)? {
+        // someone whose card is not pinned yet waits for it. Someone already
+        // on the note holds its key anyway, so sharing with them again (a
+        // new role, maybe with a key change) goes out now, in the classic
+        // suite as a key change would: waiting could leave an editor's
+        // rights in place for as long as they keep the old app.
+        if !self.has_card(&recipient)? && !self.is_member(note_id, &account_of(&recipient))? {
             return self.await_card(note_id, &recipient, role);
         }
         // The newest key the server stored, whose epoch was read here: a
@@ -3546,22 +3550,18 @@ impl Workspace {
                 "only the owner can change who has this note".into(),
             ));
         }
-        // An invite still waiting for their card never reached the server:
-        // dropping it is all there is to do, unless they are also on the
-        // note already (a new role for a member, waiting).
-        if self.cancel_awaiting(note_id, code)?
-            && !self
-                .store
-                .members(note_id)?
-                .iter()
-                .any(|(a, _)| *a == member.0)
-        {
-            return Ok(());
-        }
         // The new key goes to everyone on the list, so the list must hold
         // what the account's other devices decided: someone shared there
-        // and not yet read here would be left without it.
+        // and not yet read here would be left without it. Read first, so
+        // that a person another device already added is not taken for
+        // someone only waiting here.
         self.members_read(s)?;
+        // An invite still waiting for their card never reached the server:
+        // dropping it is all there is to do, unless they are also on the
+        // note already (added from another device meanwhile).
+        if self.cancel_awaiting(note_id, code)? && !self.is_member(note_id, &member)? {
+            return Ok(());
+        }
         // The removal itself waits for the server to store the new key
         // epoch (see `PendingRevoke`); the next poll sends that epoch.
         self.remove_and_rotate(note_id, &member.0)
@@ -4500,7 +4500,13 @@ impl Workspace {
                 waiting: false,
             });
         }
-        out.extend(self.awaiting_members(note_id)?);
+        // A waiting invite for someone already listed (added from another
+        // device meanwhile) is not shown twice; it is dropped on the next poll.
+        for w in self.awaiting_members(note_id)? {
+            if !out.iter().any(|m| m.code == w.code) {
+                out.push(w);
+            }
+        }
         Ok(out)
     }
 

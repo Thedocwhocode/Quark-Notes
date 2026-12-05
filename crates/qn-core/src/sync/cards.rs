@@ -206,18 +206,29 @@ impl Workspace {
         let mut out = Vec::new();
         let mut changed = false;
         for a in waiting {
-            let Ok(p) = parse_share_code(&a.code) else {
-                left.push(a);
+            // A code that does not read, a note gone or no longer ours, or a
+            // person already on it: the invite will never go out.
+            let Some(p) = parse_share_code(&a.code).ok() else {
+                changed = true;
                 continue;
             };
+            if !self.still_wanted(&a, &p)? {
+                changed = true;
+                continue;
+            }
             if !self.has_card(&p)? {
-                // Asked again now and then, once per person.
+                // Asked again now and then, once per person. One never asked
+                // in this session was asked when it was made (`await_card`)
+                // or when the session started (`cards_owed`).
                 let account = account_of(&p);
                 let now = now_ms();
-                let due = s
-                    .cards_asked
-                    .get(&account.0)
-                    .is_none_or(|t| now - t >= CARD_ASK_AGAIN_MS);
+                let due = match s.cards_asked.get(&account.0) {
+                    Some(t) => now - t >= CARD_ASK_AGAIN_MS,
+                    None => {
+                        s.cards_asked.insert(account.0, now);
+                        false
+                    }
+                };
                 if due {
                     s.cards_asked.insert(account.0, now);
                     out.push(ClientMsg::FetchKemCard { account });
@@ -228,7 +239,8 @@ impl Workspace {
             changed = true;
             match self.share_note(&*s, &a.note_id, &a.code, role_of(&a.role)) {
                 Ok(msgs) => out.extend(msgs),
-                // Not yet: a removal or key change of the note on its way.
+                // Not yet: a removal or key change of the note on its way
+                // (what can never go out was dropped above).
                 Err(crate::CoreError::Invalid(_)) => left.push(a),
                 // The note is gone.
                 Err(crate::CoreError::NotFound(_)) => {}
@@ -241,26 +253,58 @@ impl Workspace {
         Ok(out)
     }
 
-    /// The identity behind an account we know: a saved contact, a member
-    /// of one of our notes, or someone an invite waits on.
+    /// Whether `account` is on `note_id`'s list of people here.
+    pub(super) fn is_member(&self, note_id: &str, account: &AccountId) -> Result<bool> {
+        Ok(self
+            .store
+            .members(note_id)?
+            .iter()
+            .any(|(a, _)| *a == account.0))
+    }
+
+    /// Whether a waiting invite can still go out one day: its note is still
+    /// here, ours and a note (not a conversation or a memory), and the
+    /// person is not on it yet (another device may have added them).
+    fn still_wanted(&self, a: &AwaitingShare, person: &PublicIdentity) -> Result<bool> {
+        let row = match self.store.note(&a.note_id) {
+            Ok(row) => row,
+            Err(qn_store::StoreError::NotFound(_)) => return Ok(false),
+            Err(e) => return Err(e.into()),
+        };
+        Ok(row.kind.is_note()
+            && self.note_doc(&a.note_id)?.1
+            && !self.is_member(&a.note_id, &account_of(person))?)
+    }
+
+    /// The identity behind an account we know: a saved contact, someone an
+    /// invite waits on, or a member of one of our notes. A source whose
+    /// share code does not lead to that account is passed over.
     fn known_identity(&self, account: &AccountId) -> Result<Option<PublicIdentity>> {
         let from_code = |code: &str| {
             parse_share_code(code)
                 .ok()
                 .filter(|p| account_of(p) == *account)
         };
-        if let Some(c) = self.store.contact(&account.0)? {
-            return Ok(from_code(&c.code));
+        if let Some(p) = self
+            .store
+            .contact(&account.0)?
+            .and_then(|c| from_code(&c.code))
+        {
+            return Ok(Some(p));
         }
-        for a in self.awaiting_shares()? {
-            if let Some(p) = from_code(&a.code) {
-                return Ok(Some(p));
-            }
+        if let Some(p) = self
+            .awaiting_shares()?
+            .iter()
+            .find_map(|a| from_code(&a.code))
+        {
+            return Ok(Some(p));
         }
         for note_id in self.store.all_note_ids()? {
             for (member, code) in self.store.members(&note_id)? {
-                if member == account.0 {
-                    return Ok(from_code(&code));
+                if member == account.0
+                    && let Some(p) = from_code(&code)
+                {
+                    return Ok(Some(p));
                 }
             }
         }
@@ -408,6 +452,16 @@ mod tests {
         }
     }
 
+    /// A [`Scene`] where we just invited Bia as an editor, with her share
+    /// code; the invite waits for her card.
+    fn invited() -> (Scene, String) {
+        let mut sc = scene();
+        let code = share_code(&sc.bia.identity.public());
+        sc.w.share_note(&sc.s, &sc.note_id, &code, Role::Editor)
+            .unwrap();
+        (sc, code)
+    }
+
     /// The server's answer carrying `who`'s own card for `who`'s account.
     fn card_of(who: &Workspace) -> ServerMsg {
         ServerMsg::KemCard {
@@ -531,15 +585,15 @@ mod tests {
     /// changes the role the invite will go out with.
     #[test]
     fn a_waiting_invite_is_changed_or_dropped_here_only() {
-        let Scene {
-            mut w,
-            bia,
-            mut s,
-            note_id,
-            ..
-        } = scene();
-        let code = share_code(&bia.identity.public());
-        w.share_note(&s, &note_id, &code, Role::Editor).unwrap();
+        let (
+            Scene {
+                mut w,
+                mut s,
+                note_id,
+                ..
+            },
+            code,
+        ) = invited();
 
         assert!(
             w.set_member_role(&mut s, &note_id, &code, Role::Reader)
@@ -634,5 +688,80 @@ mod tests {
         for who in [&w, &bia, &carol] {
             assert!(epoch.key_for(&who.identity).unwrap().is_some());
         }
+    }
+
+    /// Someone already on the note holds its key: sharing with them again
+    /// goes out now, without waiting for a card, and they are listed once.
+    #[test]
+    fn sharing_again_with_a_member_does_not_wait() {
+        let Scene {
+            mut w,
+            bia,
+            s,
+            note_id,
+            ..
+        } = scene();
+        let code = share_code(&bia.identity.public());
+        w.store
+            .add_member_since(&note_id, &bia.account().0, &code, "reader", 1)
+            .unwrap();
+        let out = w.share_note(&s, &note_id, &code, Role::Editor).unwrap();
+        assert_eq!(grants(&out).len(), 1, "it goes out now");
+        assert!(w.awaiting_shares().unwrap().is_empty());
+        let listed = w.members(&note_id).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert!(!listed[0].waiting);
+    }
+
+    /// A waiting invite that can never go out (the person was added from
+    /// another device, the note is gone) is dropped on the next poll and
+    /// never listed twice.
+    #[test]
+    fn a_waiting_invite_that_cannot_go_out_is_dropped() {
+        let (
+            Scene {
+                mut w,
+                bia,
+                mut s,
+                note_id,
+                ..
+            },
+            code,
+        ) = invited();
+        w.store
+            .add_member_since(&note_id, &bia.account().0, &code, "reader", 1)
+            .unwrap();
+        assert_eq!(w.members(&note_id).unwrap().len(), 1, "listed once");
+        w.sync_poll(&mut s).unwrap();
+        assert!(w.awaiting_shares().unwrap().is_empty());
+
+        let gone = AwaitingShare {
+            note_id: "no-such-note".into(),
+            code,
+            role: "editor".into(),
+        };
+        w.put_awaiting_shares(&[gone]).unwrap();
+        w.sync_poll(&mut s).unwrap();
+        assert!(w.awaiting_shares().unwrap().is_empty());
+    }
+
+    /// A contact saved with a code that does not lead to the account (an
+    /// old or damaged row) does not hide the identity an invite waits on.
+    #[test]
+    fn a_bad_contact_row_does_not_block_the_card() {
+        let Scene {
+            mut w,
+            bia,
+            mut s,
+            note_id,
+            ..
+        } = scene();
+        let code = share_code(&bia.identity.public());
+        w.store
+            .remember_contact(&bia.account().0, "qn1:not-a-code", 1)
+            .unwrap();
+        w.share_note(&s, &note_id, &code, Role::Reader).unwrap();
+        let out = w.sync_handle(&mut s, card_of(&bia)).unwrap();
+        assert_eq!(grants(&out).len(), 1);
     }
 }

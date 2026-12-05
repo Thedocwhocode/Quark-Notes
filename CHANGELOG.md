@@ -22,7 +22,7 @@ com os nomes dos arquivos e das funções. Cada correção tem um teste que falh
 #### Mudado
 
 - **Atualize o servidor do Sync e todos os aparelhos juntos.** O protocolo do Sync passa a ser o 7. Um app antigo não conecta num servidor novo (e o contrário também), então quem ficar na versão anterior para de sincronizar até atualizar.
-- **Nas trocas de chave, quem já tem cartão recebe as duas fechaduras.** Quando você tira alguém de uma nota, a chave nova vai para cada pessoa que ficou: com as duas fechaduras para quem já tem cartão fixado, e com a fechadura clássica, como antes, para quem ainda não abriu o app atualizado. A sua própria cópia sempre vai com as duas.
+- **Nas trocas de chave, quem já tem cartão recebe as duas fechaduras.** Quando você tira alguém de uma nota, a chave nova vai para cada pessoa que ficou: com as duas fechaduras para quem já tem cartão fixado, e com a fechadura clássica, como antes, para quem ainda não abriu o app atualizado. A sua própria cópia sempre vai com as duas. Compartilhar de novo com quem já está na nota, para mudar o papel, também vale na hora, do mesmo jeito: a pessoa já tem a chave, e esperar o cartão deixaria um editor editando enquanto não atualizasse.
 - **O que ainda falta:** o id da nota, o papel e a hora do convite continuam visíveis ao servidor ao lado do envelope; passam para dentro da parte cifrada na próxima parte (8b2).
 
 ### Adicionado
@@ -36,7 +36,7 @@ com os nomes dos arquivos e das funções. Cada correção tem um teste que falh
 
 ### Mudado
 
-- `share_payload`, `rotate` e `restart_on_new_server` selam com `recipient_for` e `own_recipient`. `share_note` põe o convite na fila quando a pessoa ainda não tem cartão fixado; `unshare_note` e `set_member_role` mudam primeiro a fila.
+- `share_payload`, `rotate` e `restart_on_new_server` selam com `recipient_for` e `own_recipient`. `share_note` põe o convite na fila quando a pessoa ainda não tem cartão fixado e não está na nota (quem já está recebe o novo papel na hora, como numa troca de chave); `unshare_note` lê a lista de pessoas antes de mexer na fila, e `set_member_role` muda primeiro a fila. Um convite que nunca vai sair (nota apagada ou que deixou de ser sua, pessoa já adicionada por outro aparelho) sai da fila na rodada seguinte (`still_wanted`), e a lista de pessoas não mostra ninguém duas vezes. Testes: `sharing_again_with_a_member_does_not_wait`, `a_waiting_invite_that_cannot_go_out_is_dropped`, `a_bad_contact_row_does_not_block_the_card`.
 - `crates/qn-sync-server/src/pg.rs`: as 14 escritas que abriam a transação com cerca repetindo as mesmas três linhas passam a usar a macro `fenced_tx!`, e `set_role` e `put_kem_card` usam `write_locked`. A linha de base da duplicação caiu.
 - `docs/PLANO-DE-MATURIDADE.md` e `docs/MODELO-DE-AMEACAS.md`: entrega 8b feita; o achado 6 (id da nota, papel e hora dentro da parte cifrada) vira a 8b2.
 
