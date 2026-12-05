@@ -4,7 +4,7 @@ import { screen, within } from "shadow-dom-testing-library";
 import { ApiContext } from "../lib/context";
 import type { Api } from "../lib/api";
 import type { AskAnswer, AskEvent, AskStatus, ChatMessage } from "../lib/types";
-import { AskDialog, turnsOf } from "./AskDialog";
+import { AskDialog, answerShown, turnsOf } from "./AskDialog";
 import { t } from "../i18n";
 
 const GiB = 1024 ** 3;
@@ -549,5 +549,15 @@ describe("turnsOf", () => {
       { question: "b", text: "", sources: [] },
       { question: "c", text: "3", sources: [] },
     ]);
+  });
+
+  it("marks an answer drawn from a note deleted since, and shows the word in its place", () => {
+    const turns = turnsOf([
+      { id: "1", role: "user", text: "E a consulta?", at: 0 },
+      { id: "2", role: "assistant", text: "", forgotten: true, at: 0 },
+    ]);
+    expect(turns).toEqual([{ question: "E a consulta?", text: "", sources: [], forgotten: true }]);
+    expect(answerShown(turns[0]!, t)).toBe(t("ask:forgotten"));
+    expect(answerShown({ question: "q", text: "Em março.", sources: [] }, t)).toBe("Em março.");
   });
 });

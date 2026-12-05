@@ -9,6 +9,32 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.9.47] - 2026-12-05
+
+### Em linguagem simples
+
+#### Adicionado
+
+- **As conversas com as suas notas esquecem o que você apagou.** Quando você pergunta às notas, a conversa guarda cada resposta junto com o título das notas de onde ela veio. Antes, apagar uma nota para sempre deixava esse título e essa resposta nas conversas, como o índice remissivo de um livro que continua citando um capítulo já arrancado. Agora, cada resposta tirada daquela nota perde o texto e o título dela, e no lugar aparece um aviso de que ela citava uma nota apagada. Suas perguntas ficam como você escreveu, e as outras notas que a resposta usou continuam lá para abrir. Vale também para uma nota apagada em outro aparelho seu, e o modelo deixa de ver essas respostas quando você continua a conversa.
+- **Uma lembrança esquecida sai também da conversa onde você a pediu.** Quando você diz "lembre que…", o assistente guarda a lembrança e a conversa guarda o pedido e a confirmação. Antes, esquecer ou editar a lembrança deixava as palavras antigas nesse par de mensagens. Agora o par sai da conversa, aqui e nos seus outros aparelhos, e o resto da conversa fica como estava.
+
+#### Mudado
+
+- **Use a v0.9.47 em todos os aparelhos.** Cada aparelho limpa as próprias conversas e manda a versão limpa aos outros. Um aparelho com a versão anterior recebe essas conversas já limpas, mas não limpa sozinho uma resposta que ele mesmo tenha dado com a nota antes de saber que ela foi apagada.
+- **O que fica:** como acontece com qualquer nota, o histórico de edições da conversa, cifrado no aparelho e no servidor, ainda guarda o texto antigo. Limpar o histórico das notas é um passo à parte.
+
+### Adicionado
+
+- `ChatMessage::forgotten` (`crates/qn-core/src/memory.rs`): uma resposta tirada de uma nota apagada para sempre perde o texto, as citações e a fonte daquela nota; as outras fontes ficam. Versões anteriores leem o campo como resposta vazia.
+- `ChatMessage::fact`: a resposta que guardou uma lembrança passa a levar o id dela (`keep_exchange`, no app). Quando a lembrança é esquecida ou editada, o par pergunta e confirmação sai da conversa; um par gravado antes da v0.9.47, sem o id, é achado pelo texto da lembrança no aparelho que a esqueceu, e a limpeza chega aos outros pelo Sync.
+- Dívida `chat_forgets` (`CHAT_FORGETS`, um mapa JSON do id ao texto da lembrança, quando conhecido): `erase_note` (para uma nota, `NoteKind::is_note`, ou uma lembrança), `write_fact` ao editar uma lembrança e `project_manifest` gravam o id na mesma transação que tira a nota da lista, e `settle_chat_forgets` paga a dívida reescrevendo cada conversa no lugar, mensagem por mensagem sob as mesmas chaves (`forget_change`), num só update. A reescrita mescla com mensagens que outro aparelho escreveu ao mesmo tempo e chega aos outros aparelhos pelo Sync como qualquer edição. A dívida só sai quando todas as conversas foram reescritas; uma falha a mantém, e a próxima exclusão, sincronização ou abertura do cofre tenta de novo (reescrever de novo não muda nada). O título e o trecho são refeitos sem mudar o lugar da conversa na lista (`after_quiet_change`), e o trecho pula uma resposta esquecida.
+- O histórico mandado ao modelo (`turns_of`, no app) deixa de fora as respostas esquecidas, como já deixava as lembranças. A janela mostra `ask:forgotten` no lugar delas (`answerShown`), nos quatro idiomas.
+- Testes: `a_note_deleted_for_good_leaves_the_conversations` (só a nota apagada sai, o lugar na lista fica, uma nota que a conversa nunca citou não muda nada), `a_note_deleted_on_another_device_leaves_the_conversations_here`, `a_rewrite_that_fails_stays_owed_until_the_vault_opens_again`, `a_conversation_forgets_without_losing_what_another_device_added`, `forgetting_a_memory_takes_its_exchange_out_of_the_conversations`, `editing_a_memory_takes_the_old_wording_out_of_the_conversations`, `a_memory_forgotten_on_another_device_takes_its_exchange_out_here`, `a_memory_forgotten_leaves_the_conversation_that_saved_it` (no app), `remember_and_forgotten_turns_are_left_out_of_the_history` e o teste de `turnsOf`/`answerShown`. Cada parte da correção foi conferida por mutação: tirá-la derruba um desses testes.
+
+### Mudado
+
+- `docs/MODELO-DE-AMEACAS.md`: achado 3 fechado. `docs/PLANO-DE-MATURIDADE.md`: entrega 7c feita, e com ela a entrega 7.
+
 ## [v0.9.46] - 2026-12-05
 
 ### Em linguagem simples

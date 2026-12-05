@@ -126,6 +126,10 @@ pub struct Workspace {
     /// Makes listing the conversations fail.
     #[cfg(test)]
     pub(crate) fail_chat_list: bool,
+    /// Makes the next rewrite of a conversation that forgets a deleted
+    /// note fail.
+    #[cfg(test)]
+    pub(crate) fail_chat_forget: bool,
     /// Passage vectors kept in memory after the first semantic search.
     pub(crate) vectors: Option<crate::semantic::VectorCache>,
     /// A key arrived outside the sync session (an accepted invite): the
@@ -313,6 +317,8 @@ impl Workspace {
             fail_manifest_store: false,
             #[cfg(test)]
             fail_chat_list: false,
+            #[cfg(test)]
+            fail_chat_forget: false,
             vectors: None,
             unpark_wanted: false,
             reread_wanted: Default::default(),
@@ -364,6 +370,9 @@ impl Workspace {
             });
         }
         let _ = ws.maybe_compact_manifest(removed);
+        // Conversations that still owe forgetting a deleted note (a crash
+        // or a failed write the last time): the debt is kept until paid.
+        let _ = ws.settle_chat_forgets();
         Ok(ws)
     }
 
@@ -967,6 +976,16 @@ impl Workspace {
             server_docs.push(note_doc);
         }
         let owed = self.server_deletes_queued(&server_docs)?;
+        // A note can be an answer's source and a memory was saved in a
+        // conversation: the conversations owe forgetting it from the same
+        // transaction that removes it. A memory's text finds the exchanges
+        // saved before they named their memory.
+        let kind = self.store.note(id)?.kind;
+        let traced = kind.is_note() || kind == NoteKind::Memory;
+        let fact = match kind {
+            NoteKind::Memory => self.doc(id).map(NoteDoc::text).ok(),
+            _ => None,
+        };
         self.write_manifest_with(
             |_, m| {
                 m.remove_note(id)?;
@@ -977,9 +996,14 @@ impl Workspace {
                 }
                 Ok(())
             },
-            |st| match &owed {
-                Some(bytes) => st.set_meta(crate::sync::PENDING_DELETES, bytes),
-                None => Ok(()),
+            |st| {
+                if traced {
+                    crate::memory::owe_chat_forgets(st, [(id, fact.clone())])?;
+                }
+                match &owed {
+                    Some(bytes) => st.set_meta(crate::sync::PENDING_DELETES, bytes),
+                    None => Ok(()),
+                }
             },
         )?;
         self.docs.remove(id);
@@ -996,6 +1020,9 @@ impl Workspace {
         if !ours {
             self.store.reset_cursor(&note_doc.0)?;
         }
+        // The note is gone either way; a conversation that cannot be
+        // rewritten now keeps the debt for the next try.
+        let _ = self.settle_chat_forgets();
         Ok(())
     }
 
@@ -1149,6 +1176,14 @@ impl Workspace {
     /// the next change does them again.
     pub(crate) fn after_stored_change(&mut self, id: &str, seq: i64) {
         let _ = self.refresh_summary(id);
+        let _ = self.maybe_compact(id, seq);
+    }
+
+    /// [`Workspace::after_stored_change`] for a change nobody typed (a
+    /// conversation forgetting a deleted note): the note keeps its place
+    /// in the list.
+    pub(crate) fn after_quiet_change(&mut self, id: &str, seq: i64) {
+        let _ = self.summarize(id, false);
         let _ = self.maybe_compact(id, seq);
     }
 
@@ -1519,10 +1554,17 @@ impl Workspace {
                     st.set_note_owner(&n.id, &owner.0)?;
                 }
             }
-            for id in &local_notes {
-                if !manifest_notes.contains(id.as_str()) {
-                    st.purge_note(id)?;
-                }
+            let gone: Vec<&str> = local_notes
+                .iter()
+                .map(String::as_str)
+                .filter(|id| !manifest_notes.contains(id))
+                .collect();
+            // Deleted on another device: the conversations here owe
+            // forgetting it, from the transaction that erases it here (that
+            // device rewrote its own conversations too).
+            crate::memory::owe_chat_forgets(st, gone.iter().map(|id| (*id, None)))?;
+            for id in gone {
+                st.purge_note(id)?;
             }
             Ok(())
         })?;
@@ -1549,6 +1591,9 @@ impl Workspace {
             }
         }
         self.retype_from_manifest()?;
+        if !erased.is_empty() {
+            let _ = self.settle_chat_forgets();
+        }
         Ok(erased)
     }
 
@@ -1799,8 +1844,11 @@ pub(crate) fn chat_title_and_excerpt(messages: &[crate::memory::ChatMessage]) ->
         .find(|m| m.role == crate::memory::Role::User)
         .map(|m| one_line(&m.text, 80))
         .unwrap_or_default();
+    // A forgotten answer has no text: the excerpt is the message before it.
     let last = messages
-        .last()
+        .iter()
+        .rev()
+        .find(|m| !m.text.trim().is_empty())
         .map(|m| one_line(&m.text, EXCERPT_CHARS))
         .unwrap_or_default();
     (first, last)

@@ -16,6 +16,12 @@
 //! devices. A memory is never indexed for search, so there is no vector
 //! or word index left to clean. Editing a memory replaces it with a new
 //! note, so the old wording does not stay behind in its edit history.
+//! The conversations forget too (see [`Workspace::settle_chat_forgets`]):
+//! the exchange that saved a memory goes when the memory goes, and each
+//! answer drawn from a note deleted for good loses its text and the
+//! note's title.
+
+use std::collections::{BTreeMap, BTreeSet};
 
 use qn_store::NoteKind;
 use serde::{Deserialize, Serialize};
@@ -71,6 +77,15 @@ pub struct ChatMessage {
     /// This message saved a memory (its text, as saved).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remembered: Option<String>,
+    /// The id of the memory this message saved, so the exchange goes when
+    /// the memory is forgotten or edited.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fact: Option<String>,
+    /// An answer drawn from a note deleted for good since: its text and
+    /// that note's title were taken out, and the window says so in their
+    /// place. Older versions read it as an empty answer.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub forgotten: bool,
     pub at: i64,
 }
 
@@ -85,6 +100,8 @@ impl ChatMessage {
             cited: Vec::new(),
             not_found: false,
             remembered: None,
+            fact: None,
+            forgotten: false,
             at: now_ms(),
         }
     }
@@ -120,6 +137,136 @@ pub(crate) fn chat_messages_of(doc: &NoteDoc) -> Vec<ChatMessage> {
             Some(m)
         })
         .collect()
+}
+
+/// The meta value that lists what the conversations still have to forget:
+/// notes deleted for good, whose titles and answers go, and memories
+/// forgotten or edited, whose "remember" exchange goes. It is a JSON map
+/// from the id to the memory's text when this device erased it (an
+/// exchange saved before v0.9.47 does not name its memory, so its text is
+/// what finds it), or `null`. It is written in the same transaction that
+/// deletes the note (here or, through the manifest, on another device), so
+/// a crash before the conversations are rewritten leaves the debt, not a
+/// title that stays forever.
+pub(crate) const CHAT_FORGETS: &str = "chat_forgets";
+
+/// The debt in [`CHAT_FORGETS`]: each id, with the memory's text when it
+/// is known.
+type Owed = BTreeMap<String, Option<String>>;
+
+/// Adds `gone` to the debt in [`CHAT_FORGETS`], inside the caller's
+/// transaction. A text already known is kept.
+pub(crate) fn owe_chat_forgets<'a>(
+    st: &qn_store::Store,
+    gone: impl IntoIterator<Item = (&'a str, Option<String>)>,
+) -> qn_store::Result<()> {
+    let mut owed = owed_chat_forgets(st)?;
+    let before = owed.clone();
+    for (id, text) in gone {
+        let entry = owed.entry(id.to_owned()).or_default();
+        if text.is_some() {
+            *entry = text;
+        }
+    }
+    if owed == before {
+        return Ok(());
+    }
+    set_owed(st, &owed)
+}
+
+/// What the conversations still have to forget. A value this version
+/// cannot read is dropped rather than kept forever.
+fn owed_chat_forgets(st: &qn_store::Store) -> qn_store::Result<Owed> {
+    Ok(st
+        .meta(CHAT_FORGETS)?
+        .and_then(|v| serde_json::from_slice(&v).ok())
+        .unwrap_or_default())
+}
+
+/// Writes the debt back, or takes it out when nothing is left.
+fn set_owed(st: &qn_store::Store, owed: &Owed) -> qn_store::Result<()> {
+    if owed.is_empty() {
+        return st.delete_meta(CHAT_FORGETS);
+    }
+    let json = serde_json::to_vec(owed).expect("a map of strings is JSON");
+    st.set_meta(CHAT_FORGETS, &json)
+}
+
+/// The debt as the messages are matched against it.
+struct Gone {
+    /// Notes and memories that are gone.
+    ids: BTreeSet<String>,
+    /// The text of memories this device erased, for the exchanges that do
+    /// not name their memory.
+    facts: BTreeSet<String>,
+}
+
+impl Gone {
+    /// The debt read for matching: every id, and the texts known.
+    fn of(owed: &Owed) -> Self {
+        Gone {
+            ids: owed.keys().cloned().collect(),
+            facts: owed.values().flatten().cloned().collect(),
+        }
+    }
+
+    /// Whether `m` saved a memory that is gone.
+    fn saved(&self, m: &ChatMessage) -> bool {
+        match (&m.fact, &m.remembered) {
+            (Some(id), _) => self.ids.contains(id),
+            (None, Some(text)) => self.facts.contains(text),
+            (None, None) => false,
+        }
+    }
+}
+
+/// Takes the notes in `gone` out of one message. An answer drawn from any
+/// of them loses its text (it may repeat what the note said, cited or
+/// not), its citations and the titles of those notes; the other notes it
+/// drew from stay, so they can still be opened. Returns whether anything
+/// changed: a message already forgotten is left as it is.
+fn forget_in_message(m: &mut ChatMessage, gone: &Gone) -> bool {
+    if !m.sources.iter().any(|s| gone.ids.contains(&s.note_id)) {
+        return false;
+    }
+    m.sources.retain(|s| !gone.ids.contains(&s.note_id));
+    if m.role == Role::Assistant {
+        m.text.clear();
+        m.cited.clear();
+        m.forgotten = true;
+    }
+    true
+}
+
+/// Messages to write (key and JSON) and keys to take out of a
+/// conversation, in one change.
+type ChatChange = (Vec<(String, String)>, Vec<String>);
+
+/// How a conversation forgets what is in `gone`, as one change: the
+/// messages rewritten, each under its own key, and the keys taken out. An
+/// exchange that saved a memory now gone is taken out whole, question
+/// and all, since both are the memory's own words.
+fn forget_change(doc: &NoteDoc, gone: &Gone) -> Result<ChatChange> {
+    let msgs = chat_messages_of(doc);
+    let mut puts = Vec::new();
+    let mut removes = Vec::new();
+    for (i, m) in msgs.iter().enumerate() {
+        if m.role == Role::Assistant && gone.saved(m) {
+            if let Some(q) = i.checked_sub(1).map(|j| &msgs[j])
+                && q.role == Role::User
+            {
+                removes.push(q.id.clone());
+            }
+            removes.push(m.id.clone());
+            continue;
+        }
+        let mut m = m.clone();
+        if forget_in_message(&mut m, gone) {
+            let key = std::mem::take(&mut m.id);
+            puts.push((key, serde_json::to_string(&m)?));
+        }
+    }
+    Ok((puts, removes))
 }
 
 /// Keys for messages added together to a conversation. They sort by how
@@ -202,20 +349,28 @@ impl Workspace {
 
     /// A new memory note holding `text` (already cleaned), or nothing.
     /// Writes a memory in full on this device, then lists it in the
-    /// manifest, taking `replacing` out in the same change. Until that one
-    /// change is stored, a failure takes the new memory out without
-    /// another manifest write, so nothing is ever half-made or listed twice.
-    fn write_fact(&mut self, text: String, replacing: Option<&str>) -> Result<Fact> {
+    /// manifest, taking `replacing` (its id and old text) out in the same
+    /// change, which also leaves the conversations owing to forget the
+    /// exchange that saved it. Until that one change is stored, a failure
+    /// takes the new memory out without another manifest write, so nothing
+    /// is ever half-made or listed twice.
+    fn write_fact(&mut self, text: String, replacing: Option<(&str, String)>) -> Result<Fact> {
         let note = self.make_note(None, NoteKind::Memory)?;
         let made = self.set_note_text(&note.id, &text).and_then(|summary| {
             let listed = self.manifest_note(&note.id)?;
-            self.write_manifest(|_, m| {
-                m.put_note(&listed)?;
-                match replacing {
-                    Some(old) => m.remove_note(old),
+            self.write_manifest_with(
+                |_, m| {
+                    m.put_note(&listed)?;
+                    match &replacing {
+                        Some((old, _)) => m.remove_note(old),
+                        None => Ok(()),
+                    }
+                },
+                |st| match &replacing {
+                    Some((old, was)) => owe_chat_forgets(st, [(*old, Some(was.clone()))]),
                     None => Ok(()),
-                }
-            })?;
+                },
+            )?;
             Ok(summary)
         });
         match made {
@@ -240,7 +395,8 @@ impl Workspace {
     pub fn edit_fact(&mut self, id: &str, text: &str) -> Result<Fact> {
         self.require_kind(id, NoteKind::Memory)?;
         let text = clean_fact(text)?;
-        if self.doc(id)?.text() == text {
+        let was = self.doc(id)?.text();
+        if was == text {
             return self
                 .facts()?
                 .into_iter()
@@ -250,10 +406,12 @@ impl Workspace {
         // The new one is written and swapped for the old one in a single
         // manifest change: a failure before it leaves the old one alone.
         // It replaces one already counted, so the limit does not apply.
-        let fact = self.write_fact(text, Some(id))?;
+        let fact = self.write_fact(text, Some((id, was)))?;
         // The edit is made. Wiping the old row is tidying: if it fails,
         // the row is no longer listed, so it is not shown, and it is
-        // wiped when the vault is next opened (or synced).
+        // wiped when the vault is next opened (or synced). The wipe also
+        // has the conversations forget the old wording; if it fails, that
+        // stays owed and the next opening pays it.
         let _ = self.erase(id);
         Ok(fact)
     }
@@ -415,6 +573,76 @@ impl Workspace {
         self.require_kind(id, NoteKind::Chat)?;
         self.erase(id)
     }
+
+    /// Pays the debt in [`CHAT_FORGETS`]: every conversation forgets the
+    /// notes listed there (see [`forget_in_message`]) and the exchanges
+    /// that saved a memory listed there. Each conversation is rewritten in
+    /// place, message by message under the same keys, so the change merges
+    /// with messages another device adds meanwhile, and the other devices
+    /// get the clean text through the sync like any edit. The debt is
+    /// cleared only once every conversation was rewritten; one that fails
+    /// keeps it, and the next deletion, sync or opening of the vault tries
+    /// again (a rewrite already made changes nothing).
+    pub(crate) fn settle_chat_forgets(&mut self) -> Result<()> {
+        let owed = owed_chat_forgets(&self.store)?;
+        if owed.is_empty() {
+            return Ok(());
+        }
+        let gone = Gone::of(&owed);
+        let mut failed = None;
+        for row in self.store.notes_of_kind(NoteKind::Chat)? {
+            if gone.ids.contains(&row.id) {
+                continue;
+            }
+            if let Err(e) = self.forget_in_chat(&row.id, &gone) {
+                failed.get_or_insert(e);
+            }
+        }
+        if let Some(e) = failed {
+            return Err(e);
+        }
+        // Only what was read: a deletion that came meanwhile stays owed.
+        self.store.transaction(|st| {
+            let mut left = owed_chat_forgets(st)?;
+            left.retain(|id, _| !owed.contains_key(id));
+            set_owed(st, &left)
+        })?;
+        Ok(())
+    }
+
+    /// Rewrites the messages of one conversation that drew on a note in
+    /// `gone` or saved a memory in it, in one change. Its title and excerpt
+    /// are made again without moving it in the list: nobody wrote in it.
+    fn forget_in_chat(&mut self, id: &str, gone: &Gone) -> Result<()> {
+        #[cfg(test)]
+        if std::mem::take(&mut self.fail_chat_forget) {
+            return Err(CoreError::Invalid("test: chat forget".into()));
+        }
+        // Every conversation is read; the ones not open stay out of memory.
+        let cached = self.docs.contains_key(id);
+        let (puts, removes) = forget_change(self.doc(id)?, gone)?;
+        if puts.is_empty() && removes.is_empty() {
+            if !cached {
+                self.docs.remove(id);
+            }
+            return Ok(());
+        }
+        let stored = self
+            .doc(id)
+            .and_then(|d| d.canvas_apply(&puts, &removes))
+            .and_then(|update| self.store_change(id, update));
+        match stored {
+            Err(e) => {
+                self.docs.remove(id);
+                Err(e)
+            }
+            Ok(Some(seq)) => {
+                self.after_quiet_change(id, seq);
+                Ok(())
+            }
+            Ok(None) => Ok(()),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -486,14 +714,9 @@ mod tests {
 
     fn said(role: Role, text: &str) -> ChatMessage {
         ChatMessage {
-            id: String::new(),
             role,
-            text: text.into(),
-            sources: vec![],
-            cited: vec![],
-            not_found: false,
-            remembered: None,
             at: 0,
+            ..ChatMessage::user(text)
         }
     }
 
@@ -987,6 +1210,210 @@ mod tests {
         ws.delete_chat(&chat.id).unwrap();
         assert!(ws.chats().unwrap().is_empty());
         assert!(ws.store().updates(&chat.id).unwrap().is_empty());
+    }
+
+    /// Two new notes `a` and `b`, and a conversation with two answers: the
+    /// first drew on `a` and `b`, the second (the last message) only on `a`.
+    /// Returns `(a, b, chat)`.
+    fn chat_citing(ws: &mut Workspace) -> (String, String, String) {
+        let a = ws.create_note(None, Kind::Doc).unwrap().id;
+        let b = ws.create_note(None, Kind::Doc).unwrap().id;
+        let (a, b) = (a.as_str(), b.as_str());
+        let source = |n, note_id: &str, title: &str| ChatSource {
+            n,
+            note_id: note_id.into(),
+            title: title.into(),
+            seq: 0,
+        };
+        let mut first = ChatMessage::assistant("Em março [1], com o eletro [2].");
+        first.sources = vec![source(1, a, "Consulta secreta"), source(2, b, "Exames")];
+        first.cited = vec![1, 2];
+        let mut last = ChatMessage::assistant("A dose foi ajustada [1].");
+        last.sources = vec![source(1, a, "Consulta secreta")];
+        last.cited = vec![1];
+        let (chat, _) = ws
+            .start_chat_with(&[
+                ChatMessage::user("Quando volto ao cardiologista?"),
+                first,
+                ChatMessage::user("E a dose?"),
+                last,
+            ])
+            .unwrap();
+        (a.to_owned(), b.to_owned(), chat.id)
+    }
+
+    /// Checks that the conversation forgot `a` and kept `b`.
+    fn forgot(ws: &mut Workspace, chat: &str, b: &str) {
+        let msgs = ws.chat(chat).unwrap();
+        assert_eq!(msgs[0].text, "Quando volto ao cardiologista?");
+        assert_eq!(msgs[2].text, "E a dose?");
+        for m in [&msgs[1], &msgs[3]] {
+            assert!(m.forgotten);
+            assert!(m.text.is_empty());
+            assert!(m.cited.is_empty());
+        }
+        let kept: Vec<_> = msgs[1].sources.iter().map(|s| s.note_id.as_str()).collect();
+        assert_eq!(kept, [b]);
+        assert!(msgs[3].sources.is_empty());
+        let json = serde_json::to_string(&msgs).unwrap();
+        assert!(!json.contains("Consulta secreta") && !json.contains("dose foi"));
+        let listed = ws.chats().unwrap();
+        assert_eq!(listed[0].excerpt, "E a dose?");
+        assert!(ws.store().meta(CHAT_FORGETS).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_note_deleted_for_good_leaves_the_conversations() {
+        let (_d, mut ws) = ws();
+        let (a, b, chat) = chat_citing(&mut ws);
+        let before = ws.chats().unwrap()[0].updated_at;
+        ws.trash_note(&a).unwrap();
+        ws.purge_note(&a).unwrap();
+        forgot(&mut ws, &chat, &b);
+        // Nobody wrote in it: it keeps its place in the list.
+        assert_eq!(ws.chats().unwrap()[0].updated_at, before);
+        // A note it never drew on changes nothing in it.
+        let updates = ws.store().updates(&chat).unwrap().len();
+        let c = ws.create_note(None, Kind::Doc).unwrap().id;
+        ws.trash_note(&c).unwrap();
+        ws.purge_note(&c).unwrap();
+        assert_eq!(ws.store().updates(&chat).unwrap().len(), updates);
+        // The other source goes when its note goes.
+        ws.trash_note(&b).unwrap();
+        ws.purge_note(&b).unwrap();
+        assert_eq!(ws.chat(&chat).unwrap()[1].sources, vec![]);
+    }
+
+    #[test]
+    fn a_note_deleted_on_another_device_leaves_the_conversations_here() {
+        let (_d, mut ws) = ws();
+        let (a, b, chat) = chat_citing(&mut ws);
+        // What the manifest brings when another device deleted it.
+        ws.write_manifest(|_, m| m.remove_note(&a)).unwrap();
+        let erased = ws.project_manifest().unwrap();
+        assert!(erased.contains(&a));
+        forgot(&mut ws, &chat, &b);
+    }
+
+    #[test]
+    fn a_rewrite_that_fails_stays_owed_until_the_vault_opens_again() {
+        let (d, mut ws) = ws();
+        let (a, b, chat) = chat_citing(&mut ws);
+        ws.trash_note(&a).unwrap();
+        ws.fail_chat_forget = true;
+        // The note goes all the same; the conversation owes it.
+        ws.purge_note(&a).unwrap();
+        assert!(ws.store().note(&a).is_err());
+        assert_eq!(ws.chat(&chat).unwrap()[3].text, "A dose foi ajustada [1].");
+        assert!(ws.store().meta(CHAT_FORGETS).unwrap().is_some());
+        drop(ws);
+        let mut ws = Workspace::unlock(d.path(), "senha-de-teste-longa").unwrap();
+        forgot(&mut ws, &chat, &b);
+    }
+
+    #[test]
+    fn a_conversation_forgets_without_losing_what_another_device_added() {
+        let gone = Gone::of(&Owed::from([("nota-apagada".to_owned(), None)]));
+        let mut answer = said(Role::Assistant, "Segundo a nota [1].");
+        answer.sources = vec![ChatSource {
+            n: 1,
+            note_id: "nota-apagada".into(),
+            title: "Segredo".into(),
+            seq: 0,
+        }];
+        let here = NoteDoc::new(1).unwrap();
+        let puts: Vec<_> = message_keys(0, 2)
+            .into_iter()
+            .zip([said(Role::User, "Pergunta"), answer])
+            .map(|(k, m)| (k, serde_json::to_string(&m).unwrap()))
+            .collect();
+        here.canvas_apply(&puts, &[]).unwrap();
+        let there = NoteDoc::new(2).unwrap();
+        there.import(&here.export_all().unwrap()).unwrap();
+        // Offline, the other device asks again while this one forgets.
+        let more: Vec<_> = message_keys(2, 1)
+            .into_iter()
+            .zip([said(Role::User, "Outra pergunta")])
+            .map(|(k, m)| (k, serde_json::to_string(&m).unwrap()))
+            .collect();
+        there.canvas_apply(&more, &[]).unwrap();
+        let (puts, removes) = forget_change(&here, &gone).unwrap();
+        here.canvas_apply(&puts, &removes).unwrap();
+        // Forgetting twice writes nothing.
+        assert_eq!(forget_change(&here, &gone).unwrap(), (vec![], vec![]));
+        there.import(&here.export_all().unwrap()).unwrap();
+        here.import(&there.export_all().unwrap()).unwrap();
+        for doc in [&here, &there] {
+            let msgs = chat_messages_of(doc);
+            let texts: Vec<_> = msgs.iter().map(|m| m.text.as_str()).collect();
+            assert_eq!(texts, ["Pergunta", "", "Outra pergunta"]);
+            assert!(msgs[1].forgotten && msgs[1].sources.is_empty());
+        }
+    }
+
+    /// A conversation where `fact` was saved, between two other exchanges.
+    /// `named` says whether the saving answer names its memory (exchanges
+    /// saved before v0.9.47 do not).
+    fn chat_saving(ws: &mut Workspace, fact: &Fact, named: bool) -> String {
+        let mut saved = ChatMessage::assistant(&fact.text);
+        saved.remembered = Some(fact.text.clone());
+        saved.fact = named.then(|| fact.id.clone());
+        let (chat, _) = ws
+            .start_chat_with(&[
+                ChatMessage::user("Oi"),
+                ChatMessage::assistant("Olá"),
+                ChatMessage::user(&format!("lembre que {}", fact.text)),
+                saved,
+                ChatMessage::user("E agora?"),
+                ChatMessage::assistant("Pronto"),
+            ])
+            .unwrap();
+        chat.id
+    }
+
+    /// Checks that the conversation lost the exchange that saved a memory,
+    /// and only it.
+    fn lost_the_exchange(ws: &mut Workspace, chat: &str) {
+        let msgs = ws.chat(chat).unwrap();
+        let texts: Vec<_> = msgs.iter().map(|m| m.text.as_str()).collect();
+        assert_eq!(texts, ["Oi", "Olá", "E agora?", "Pronto"]);
+        assert!(!serde_json::to_string(&msgs).unwrap().contains("losartana"));
+    }
+
+    #[test]
+    fn forgetting_a_memory_takes_its_exchange_out_of_the_conversations() {
+        let (_d, mut ws) = ws();
+        let fact = ws.remember("Tomo losartana às 8h").unwrap();
+        let other = ws.remember("Prefiro respostas curtas").unwrap();
+        let named = chat_saving(&mut ws, &fact, true);
+        let older = chat_saving(&mut ws, &fact, false);
+        let kept = chat_saving(&mut ws, &other, true);
+        ws.forget_fact(&fact.id).unwrap();
+        lost_the_exchange(&mut ws, &named);
+        lost_the_exchange(&mut ws, &older);
+        assert_eq!(ws.chat(&kept).unwrap().len(), 6);
+        assert!(ws.store().meta(CHAT_FORGETS).unwrap().is_none());
+    }
+
+    #[test]
+    fn editing_a_memory_takes_the_old_wording_out_of_the_conversations() {
+        let (_d, mut ws) = ws();
+        let fact = ws.remember("Tomo losartana às 8h").unwrap();
+        let named = chat_saving(&mut ws, &fact, true);
+        let older = chat_saving(&mut ws, &fact, false);
+        ws.edit_fact(&fact.id, "Tomo o remédio às 9h").unwrap();
+        lost_the_exchange(&mut ws, &named);
+        lost_the_exchange(&mut ws, &older);
+    }
+
+    #[test]
+    fn a_memory_forgotten_on_another_device_takes_its_exchange_out_here() {
+        let (_d, mut ws) = ws();
+        let fact = ws.remember("Tomo losartana às 8h").unwrap();
+        let chat = chat_saving(&mut ws, &fact, true);
+        ws.write_manifest(|_, m| m.remove_note(&fact.id)).unwrap();
+        ws.project_manifest().unwrap();
+        lost_the_exchange(&mut ws, &chat);
     }
 
     #[test]

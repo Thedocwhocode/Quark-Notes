@@ -33,6 +33,8 @@ export interface Turn {
   unsaved?: boolean;
   /** The question asked to remember this fact: shown as "Vou lembrar disso: …". */
   remembered?: string;
+  /** Drawn from a note deleted since: the window says so where the answer was. */
+  forgotten?: boolean;
 }
 
 /** The turns of a kept conversation: each question with its answer. */
@@ -46,12 +48,21 @@ export function turnsOf(messages: ChatMessage[]): Turn[] {
     } else if (question !== null) {
       const turn: Turn = { question, text: m.text, sources: m.sources ?? [] };
       if (m.remembered !== undefined) turn.remembered = m.remembered;
+      if (m.forgotten) turn.forgotten = true;
       out.push(turn);
       question = null;
     }
   }
   if (question !== null) out.push({ question, text: "", sources: [] });
   return out;
+}
+
+/** What a kept turn shows where its answer goes: the memory it kept, a word that the
+ * note it came from was deleted, or the answer itself. */
+export function answerShown(turn: Turn, t: (key: string, params?: Record<string, string>) => string): string {
+  if (turn.remembered !== undefined) return t("ask:remembered", { fact: turn.remembered });
+  if (turn.forgotten) return t("ask:forgotten");
+  return turn.text;
 }
 
 /** A model size in whole gigabytes, written the way the app's language writes numbers. */
@@ -575,7 +586,7 @@ export function AskDialog({
                         {turn.question}
                       </p>
                       <AnswerText
-                        text={turn.remembered !== undefined ? t("ask:remembered", { fact: turn.remembered }) : turn.text}
+                        text={answerShown(turn, t)}
                         sources={turn.sources}
                         onOpen={openSource}
                       />

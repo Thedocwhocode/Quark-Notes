@@ -41,6 +41,7 @@
   "passages": "Passages read",
   "disclaimer": "Answers come only from your notes, but a model can be wrong: check the sources.",
   "remembered": "I'll remember that: {{fact}}",
+  "forgotten": "This answer drew on a note you deleted, and was forgotten with it.",
   "model_qwen3_1_7b_q8_0_label": "Minimal",
   "model_qwen3_1_7b_q8_0_note": "For computers with little memory. Handles direct questions well.",
   "model_qwen3_4b_q4_k_m_label": "Light",
