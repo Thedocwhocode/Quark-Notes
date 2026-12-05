@@ -133,6 +133,9 @@ pub struct Workspace {
     /// Makes the next remaking of a note's title and excerpt fail.
     #[cfg(test)]
     pub(crate) fail_summarize: bool,
+    /// Makes the next read of a memory forgotten on another device fail.
+    #[cfg(test)]
+    pub(crate) fail_fact_read: bool,
     /// Passage vectors kept in memory after the first semantic search.
     pub(crate) vectors: Option<crate::semantic::VectorCache>,
     /// A key arrived outside the sync session (an accepted invite): the
@@ -324,6 +327,8 @@ impl Workspace {
             fail_chat_forget: false,
             #[cfg(test)]
             fail_summarize: false,
+            #[cfg(test)]
+            fail_fact_read: false,
             vectors: None,
             unpark_wanted: false,
             reread_wanted: Default::default(),
@@ -1500,20 +1505,23 @@ impl Workspace {
             notes.iter().map(|n| n.id.as_str()).collect();
         // The text of each memory forgotten on another device, read before
         // it is erased here: it finds the "remember" exchanges saved here
-        // before they named their memory.
+        // before they named their memory. A memory that cannot be read
+        // stops the projection, since erasing it without its text would
+        // leave those exchanges behind for good; the next sync tries again.
         let mut fact_texts: HashMap<String, String> = HashMap::new();
         for id in local_notes
             .iter()
             .filter(|id| !manifest_notes.contains(id.as_str()))
         {
-            if self
-                .store
-                .note(id)
-                .is_ok_and(|r| r.kind == NoteKind::Memory)
-                && let Ok(doc) = self.doc(id)
-            {
-                fact_texts.insert(id.clone(), doc.text());
+            if self.store.note(id)?.kind != NoteKind::Memory {
+                continue;
             }
+            #[cfg(test)]
+            if std::mem::take(&mut self.fail_fact_read) {
+                return Err(CoreError::Invalid("test: fact read".into()));
+            }
+            let text = self.doc(id)?.text();
+            fact_texts.insert(id.clone(), text);
         }
         self.store.transaction(|st| {
             // Folders in two passes so a child never points at a parent

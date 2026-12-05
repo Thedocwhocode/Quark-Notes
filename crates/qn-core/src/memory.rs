@@ -1460,15 +1460,49 @@ mod tests {
     }
 
     #[test]
-    fn a_rewrite_that_fails_during_a_sync_is_tried_again_by_the_next_one() {
+    fn a_memory_that_could_not_be_read_is_not_erased_until_it_is() {
         let (_d, mut ws) = ws();
-        let (a, b, chat) = chat_citing(&mut ws);
+        let fact = ws.remember("Tomo losartana às 8h").unwrap();
+        let older = chat_saving(&mut ws, &fact, false);
+        ws.write_manifest(|_, m| m.remove_note(&fact.id)).unwrap();
+        // Without its text the old exchange could never be found again:
+        // the projection stops, and the memory stays until it is read.
+        ws.fail_fact_read = true;
+        assert!(ws.project_manifest().is_err());
+        assert!(ws.store().note(&fact.id).is_ok());
+        ws.project_manifest().unwrap();
+        lost_the_exchange(&mut ws, &older);
+    }
+
+    /// A note deleted on another device whose rewrite failed during the
+    /// sync that brought it: gives the note still cited and the
+    /// conversation, with the debt left owed.
+    fn owed_after_a_failed_sync(ws: &mut Workspace) -> (String, String) {
+        let (a, b, chat) = chat_citing(ws);
         ws.write_manifest(|_, m| m.remove_note(&a)).unwrap();
         ws.fail_chat_forget = true;
         ws.project_manifest().unwrap();
         assert!(ws.store().meta(CHAT_FORGETS).unwrap().is_some());
+        (b, chat)
+    }
+
+    #[test]
+    fn a_rewrite_that_fails_during_a_sync_is_tried_again_by_the_next_one() {
+        let (_d, mut ws) = ws();
+        let (b, chat) = owed_after_a_failed_sync(&mut ws);
         // The next sync erases nothing new and still pays the debt.
         assert!(ws.project_manifest().unwrap().is_empty());
+        forgot(&mut ws, &chat, &b);
+    }
+
+    #[test]
+    fn a_rewrite_that_fails_is_tried_again_by_a_poll_without_a_new_manifest() {
+        let (_d, mut ws) = ws();
+        let (b, chat) = owed_after_a_failed_sync(&mut ws);
+        // Nothing more comes from the other devices: the next poll pays it.
+        ws.sync_poll(&mut crate::sync::SyncSession::ready_for_tests())
+            .unwrap();
+        assert!(ws.store().meta(CHAT_FORGETS).unwrap().is_none());
         forgot(&mut ws, &chat, &b);
     }
 

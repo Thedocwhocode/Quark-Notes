@@ -2011,6 +2011,11 @@ impl Workspace {
         if std::mem::take(&mut self.unpark_wanted) {
             s.unpark();
         }
+        // Conversations still owed a forgetting (a rewrite that failed
+        // earlier) are tried again on every poll, before the local edits
+        // go out: a sync that brings no change of the manifest would never
+        // try them otherwise. With nothing owed this is one read.
+        self.settle_chat_forgets_or_say();
         // Notes whose older keys just came in: followed again from the
         // start of their log (the cursor is already back in the vault).
         for doc in std::mem::take(&mut self.reread_wanted) {
