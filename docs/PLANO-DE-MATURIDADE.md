@@ -1324,6 +1324,41 @@ malware, então, acontece onde o arquivo é decifrado: no aparelho de quem o rec
    resta. Pedaços órfãos (de um envio interrompido ou de um anexo apagado) são limpos
    depois de um prazo, e um alarme avisa quando o disco do servidor passa de um nível.
    Isso também impede que o Sync vire hospedagem gratuita de arquivos de terceiros.
+   *Feito:* na v0.9.58 (protocolo 12). O servidor guarda por conta `used_bytes` e
+   `used_items` e confere o teto na mesma instrução que grava, dentro da transação do
+   item; o envio do dia fica em memória, por conta. Itens de até 64 KiB têm folga além
+   do teto, para uma conta cheia ainda poder apagar e escrever; o índice da conta tem
+   um espaço próprio para itens pequenos (256 MiB e 100 000 itens no histórico dele),
+   que vale mesmo numa conta já acima dos tetos (se o próprio histórico do índice já
+   passou desse espaço, o app dobra o índice levando a exclusão na base e só depois
+   apaga a nota; se nem a dobra cabe, apaga a nota antes da mudança no índice, que é o
+   que libera o espaço, com um recibo selado pela chave da conta que o servidor guarda
+   e entrega aos outros aparelhos do dono: os que acompanham a nota a tiram mesmo que o
+   aparelho que apagou caia antes de mandar a mudança do índice, e um anexo removido
+   sozinho continua esperando a mudança do índice, assim como uma exclusão posta na
+   fila por uma versão anterior, que só sai quando o espaço for liberado de outro
+   jeito), trocas de chave nunca são recusadas
+   por espaço, e envelopes não são recusados pelo envio do dia nem pelos tetos de espaço
+   (contam no dia), só quando grandes demais ou pelos tetos do que pode esperar: 1 000 na
+   caixa de cada destinatário e 512 MiB esperando de cada remetente. O servidor não inicia com tetos abaixo de um
+   item, e cada migração cerca o servidor da versão anterior. O espaço é cobrado do dono do documento e o envio do dia de quem escreve; as dobras
+   contam no dia, e uma dobra recusada por espaço continua devida. O app pausa só o que
+   vai para o dono cheio (ou tudo, quando é o dia), sem cifrar de novo durante a pausa,
+   e tenta de novo em 15 minutos, mesmo que a conexão caia e volte (as pausas ficam no
+   cofre; se o cofre não puder ser lido ou gravado, a conexão seguinte pode tentar uma
+   vez antes, e o servidor confere a cota de novo; antes, só quando o servidor confirma a remoção de
+   uma nota ou de um anexo removido do dono cheio; a pausa pelo dia espera o seu tempo); a janela de
+   sincronização mostra o espaço e as alterações guardadas. O alarme
+   `QN_STORAGE_ALERT_GIB` soma o que as contas guardam, não o disco: o espaço livre do
+   disco ainda fica para o monitoramento de quem hospeda. Um anexo removido em qualquer
+   aparelho pede ao servidor que apague os pedaços dele, na mesma transação da mudança
+   do manifesto. Um envio interrompido volta à fila na próxima conexão, porque o
+   manifesto e os pedaços ficam guardados no aparelho; se o aparelho nunca mais se
+   conectar, os pedaços já enviados ficam no servidor, contando no espaço da conta,
+   até a conta ser encerrada (limpar esses órfãos no servidor fica para depois).
+   Limites: anexos removidos antes da v0.9.58 continuam no servidor, e apagar a nota
+   deles não os remove (saem quando a conta é encerrada); o envio do dia recomeça
+   quando o servidor reinicia.
 3. **Leitor do protocolo à prova de entradas hostis.** Fuzzing do decodificador de
    quadros e de cada mensagem, com o tamanho declarado conferido antes de qualquer
    reserva de memória, tempo máximo por mensagem e o número de pedaços de um anexo

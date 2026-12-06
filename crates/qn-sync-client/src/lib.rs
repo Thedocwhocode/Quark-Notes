@@ -240,6 +240,12 @@ impl SyncHandle {
         self.act(|w, s| w.list_devices(s)).await
     }
 
+    /// Asks how much of this account's room on the server is used; the
+    /// answer arrives as [`SyncChanges::usage`].
+    pub async fn usage(&self) -> Result<(), ClientError> {
+        self.act(|w, s| w.sync_usage(s)).await
+    }
+
     /// Revokes another device of this account (hex id from the list).
     pub async fn revoke_device(&self, device: &str) -> Result<(), ClientError> {
         let device = device.to_owned();

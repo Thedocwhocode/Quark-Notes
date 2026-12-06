@@ -40,7 +40,10 @@ fn frames(blob: &[u8]) -> Vec<Vec<u8>> {
             data: ByteBuf::from(blob.to_vec()),
             kind: ItemKind::Data,
         },
-        ClientMsg::DeleteDoc { doc },
+        ClientMsg::DeleteDoc {
+            doc,
+            receipt: Some(ByteBuf::from(vec![9; 40])),
+        },
     ];
     let server = [
         ServerMsg::Ack {
@@ -66,7 +69,10 @@ fn frames(blob: &[u8]) -> Vec<Vec<u8>> {
         ServerMsg::Header {
             blob: Some(ByteBuf::from(blob.to_vec())),
         },
-        ServerMsg::Deleted { doc },
+        ServerMsg::Deleted {
+            doc,
+            receipt: Some(ByteBuf::from(vec![9; 40])),
+        },
     ];
     let mut out: Vec<Vec<u8>> = client.iter().map(|m| encode(m).expect("frame")).collect();
     out.extend(server.iter().map(|m| encode(m).expect("frame")));

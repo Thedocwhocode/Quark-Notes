@@ -26,5 +26,10 @@
   "old_account_left_open": "A conta antiga ficou aberta no servidor: a troca da chave mestra foi feita antes da v0.9.54 e o servidor agora pede uma assinatura que só as chaves antigas fariam. Ela guarda, sempre cifrado, o que havia antes da troca. Nos outros aparelhos que ainda estão nela, use \"Entrar com as palavras novas\" nesta tela.",
   "old_account_key_foreign": "A conta antiga ficou aberta no servidor: ele recusou a assinatura pós-quântica das chaves antigas, então a chave que guarda para essa conta não é a sua. Ela guarda, sempre cifrado, o que havia antes da troca. Nos outros aparelhos que ainda estão nela, use \"Entrar com as palavras novas\" nesta tela.",
   "old_account_dismiss": "Entendi",
-  "relink_elsewhere": "Trocou a chave mestra em outro aparelho e este continua na conta antiga?"
+  "relink_elsewhere": "Trocou a chave mestra em outro aparelho e este continua na conta antiga?",
+  "usage_title": "Espaço no servidor",
+  "usage_stored": "{{used}} de {{max}} usados pelas suas notas e arquivos",
+  "usage_items": "{{items}} de {{max}} alterações guardadas",
+  "usage_sent": "Enviado hoje: {{sent}} de {{max}}",
+  "usage_almost_full": "Sua conta está quase cheia. Apague notas ou arquivos anexados de que não precisa mais; quando encher, as mudanças novas esperam neste aparelho."
 }

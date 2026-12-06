@@ -14,9 +14,10 @@ use qn_sync_proto::{
 };
 use tokio_postgres::NoTls;
 
+use crate::limits::{Ceiling, passed};
 use crate::repo::{
-    Access, Appended, ClosedAccount, DOC_DELETED, Deletion, DeviceId, Repo, RepoError, RepoResult,
-    StoredEnvelope, StoredItem, now,
+    Access, Appended, ClosedAccount, DOC_DELETED, Deletion, DeviceId, EnvelopeCaps, INBOX_FULL,
+    Repo, RepoError, RepoResult, SENT_FULL, StoredEnvelope, StoredItem, now,
 };
 
 /// Ordered migrations. Never edit one that shipped; append a new one.
@@ -116,7 +117,31 @@ const MIGRATIONS: &[&[&str]] = &[
         // card that carries one and never changed or dropped after.
         "ALTER TABLE qn_accounts ADD COLUMN dsa_key BYTEA",
     ],
+    &[
+        // Protocol 12: what each account's documents keep, against its
+        // ceilings (phase 14, deliverable 1). Kept up to date in the same
+        // step as every write to a log, and counted once here from what is
+        // already stored.
+        "ALTER TABLE qn_accounts ADD COLUMN used_bytes BIGINT NOT NULL DEFAULT 0",
+        "ALTER TABLE qn_accounts ADD COLUMN used_items BIGINT NOT NULL DEFAULT 0",
+        RECOUNT_USAGE,
+        // And the owner's sealed receipt of a deletion, for the owner's
+        // devices that still list the note (none for documents deleted
+        // before it).
+        "ALTER TABLE qn_deleted_docs ADD COLUMN receipt BYTEA",
+        // And what each sender has waiting, counted at every envelope.
+        "CREATE INDEX IF NOT EXISTS qn_envelopes_by_sender ON qn_envelopes (sender)",
+    ],
 ];
+
+/// Counts what each account's documents keep from the logs themselves:
+/// once when protocol 12 adds the counters, and in tests to check that
+/// the counters kept step by step agree with a fresh count.
+const RECOUNT_USAGE: &str = "UPDATE qn_accounts SET
+            used_bytes = COALESCE((SELECT SUM(octet_length(u.data)) FROM qn_updates u
+                JOIN qn_docs d ON d.id = u.doc WHERE d.owner = qn_accounts.id), 0),
+            used_items = (SELECT COUNT(*) FROM qn_updates u
+                JOIN qn_docs d ON d.id = u.doc WHERE d.owner = qn_accounts.id)";
 
 const TABLES: &[&str] = &[
     "qn_deleted_docs",
@@ -147,13 +172,133 @@ async fn account_closed(t: &deadpool_postgres::Transaction<'_>, id: &[u8]) -> Re
     )
 }
 
+/// A count kept in a `BIGINT` column, from a `u64` (ceilings past
+/// `i64::MAX` are as good as none).
+fn big(n: u64) -> i64 {
+    i64::try_from(n).unwrap_or(i64::MAX)
+}
+
+/// What the log of document `id` keeps among items that `filter` (SQL on
+/// `qn_updates`, after `doc = $1`) selects: bytes and items, read inside
+/// `t`.
+async fn log_size(
+    t: &deadpool_postgres::Transaction<'_>,
+    id: &[u8],
+    filter: &str,
+    params: &[&(dyn tokio_postgres::types::ToSql + Sync)],
+) -> RepoResult<(i64, i64)> {
+    let sql = format!(
+        "SELECT COALESCE(SUM(octet_length(data)), 0), COUNT(*) FROM qn_updates WHERE doc = $1{filter}"
+    );
+    let mut all: Vec<&(dyn tokio_postgres::types::ToSql + Sync)> = vec![&id];
+    all.extend_from_slice(params);
+    let r = t.query_one(sql.as_str(), &all).await.map_err(db)?;
+    Ok((r.get(0), r.get(1)))
+}
+
+/// Adds `bytes` and `items` (either may be negative) to what `owner`'s
+/// documents keep, inside `t`. With a `ceiling`, and only when the change
+/// grows something, the change goes in only if it stays under it; past it,
+/// [`RepoError::OverQuota`] names which ceiling and nothing changed (the
+/// caller's transaction is dropped). One conditional `UPDATE`, so the
+/// check and the count are one step even with two pushes at once.
+///
+/// A ceiling with its own room (`own_log`, the folder list's small
+/// changes) gets a second chance when the account check fails: the change
+/// still goes in, counted as usual, if document `doc`'s own log stays
+/// within that room once it is in. So a full account can still record a
+/// deletion in its folder list, and the list's own log bounds what this
+/// lets through (see [`Quotas::manifest_ceiling`](crate::limits::Quotas)).
+/// The log's size is read only on that path, never on an accepted push.
+async fn add_usage(
+    t: &deadpool_postgres::Transaction<'_>,
+    owner: &[u8],
+    doc: &[u8],
+    bytes: i64,
+    items: i64,
+    ceiling: Option<Ceiling>,
+) -> RepoResult<()> {
+    let Some(c) = ceiling.filter(|_| bytes > 0 || items > 0) else {
+        t.execute(
+            "UPDATE qn_accounts SET used_bytes = used_bytes + $2, used_items = used_items + $3 WHERE id = $1",
+            &[&owner, &bytes, &items],
+        )
+        .await
+        .map_err(db)?;
+        return Ok(());
+    };
+    let changed = t
+        .execute(
+            // The casts pin the types: `$2 <= 0` alone would make them int4.
+            "UPDATE qn_accounts SET used_bytes = used_bytes + $2::int8, used_items = used_items + $3::int8
+             WHERE id = $1 AND ($2::int8 <= 0 OR used_bytes + $2::int8 <= $4)
+               AND ($3::int8 <= 0 OR used_items + $3::int8 <= $5)",
+            &[&owner, &bytes, &items, &big(c.bytes), &big(c.items)],
+        )
+        .await
+        .map_err(db)?;
+    if changed == 1 {
+        return Ok(());
+    }
+    // Refused: say which ceiling, from what the account keeps now
+    // (read before the folder list's own room adds the change).
+    let used = t
+        .query_opt(
+            "SELECT used_bytes, used_items FROM qn_accounts WHERE id = $1",
+            &[&owner],
+        )
+        .await
+        .map_err(db)?
+        .map(|r| (r.get::<_, i64>(0), r.get::<_, i64>(1)))
+        .unwrap_or((0, 0));
+    // The folder list's own room: its own log, with the change in, within
+    // what the ceiling grants it. The count goes in first, which locks the
+    // account's row, then the document's row is locked (the order every
+    // write takes them), so two pushes to the list cannot both read the old
+    // size; if the log has no room, the error drops the transaction and the
+    // count with it.
+    if let Some((room_bytes, room_items)) = c.own_log {
+        t.execute(
+            "UPDATE qn_accounts SET used_bytes = used_bytes + $2, used_items = used_items + $3 WHERE id = $1",
+            &[&owner, &bytes, &items],
+        )
+        .await
+        .map_err(db)?;
+        t.execute("UPDATE qn_docs SET head = head WHERE id = $1", &[&doc])
+            .await
+            .map_err(db)?;
+        let (log_bytes, log_items) = log_size(t, doc, "", &[]).await?;
+        let fits = |now: i64, by: i64, room: u64| by <= 0 || now.saturating_add(by) <= big(room);
+        if fits(log_bytes, bytes, room_bytes) && fits(log_items, items, room_items) {
+            return Ok(());
+        }
+    }
+    // Only a measure that grows can pass its ceiling: a fold that frees
+    // items is not refused for the items an account already has.
+    let grown = |now: i64, by: i64| {
+        if by > 0 {
+            now.saturating_add(by).max(0) as u64
+        } else {
+            0
+        }
+    };
+    let after = (grown(used.0, bytes), grown(used.1, items));
+    Err(RepoError::OverQuota(
+        passed(after, c).unwrap_or(qn_sync_proto::QuotaLimit::Storage),
+    ))
+}
+
 /// Deletes one document's log, members and row inside `t`, in the order
-/// the foreign keys need, and returns the members it had (sorted). Shared by
-/// closing an account and deleting one document.
+/// the foreign keys need, takes what its log kept off its owner's count,
+/// and returns the members it had (sorted). Shared by closing an account
+/// and deleting one document.
 async fn delete_doc_rows(
     t: &deadpool_postgres::Transaction<'_>,
     id: &[u8],
+    owner: &[u8],
 ) -> RepoResult<Vec<AccountId>> {
+    let (bytes, items) = log_size(t, id, "", &[]).await?;
+    add_usage(t, owner, id, -bytes, -items, None).await?;
     let mut members = Vec::new();
     for m in t
         .query(
@@ -392,8 +537,32 @@ impl PgRepo {
                 0
             }
         };
+        // The step that makes the writer table: the ones after it fence.
+        let writer_made = MIGRATIONS
+            .iter()
+            .position(|steps| {
+                steps
+                    .iter()
+                    .any(|q| q.contains("CREATE TABLE IF NOT EXISTS qn_writer"))
+            })
+            .unwrap_or(usize::MAX);
         for (i, steps) in MIGRATIONS.iter().enumerate().skip(current) {
             let t = c.transaction().await.map_err(db)?;
+            // A server of the previous version may still be writing (the
+            // new one started before the old one stopped). Raising the
+            // writer generation first fences it out for good: this waits
+            // for its writes under way (they hold the row for share, see
+            // `PgRepo::fence`), holds back the next ones until the step is
+            // in, and makes them fail after. So nothing it writes can slip
+            // past a step that reads the data, such as the protocol 12
+            // count of what each account keeps. The old server keeps its
+            // claim (the new one then refuses to start, as for any second
+            // server) until it is stopped.
+            if i > writer_made {
+                t.execute("UPDATE qn_writer SET generation = generation + 1", &[])
+                    .await
+                    .map_err(db)?;
+            }
             for sql in *steps {
                 t.batch_execute(sql).await.map_err(db)?;
             }
@@ -416,6 +585,14 @@ impl PgRepo {
         }
         drop(c);
         self.migrate().await
+    }
+
+    /// Counts every account's usage again from the logs, as the protocol 12
+    /// migration does, so a test can compare it with the running counters.
+    /// Tests only.
+    #[doc(hidden)]
+    pub async fn recount_usage_for_tests(&self) -> RepoResult<()> {
+        self.execute_for_tests(RECOUNT_USAGE).await
     }
 
     /// Runs one SQL statement on a pooled connection. Tests only.
@@ -689,7 +866,7 @@ impl Repo for PgRepo {
             .map_err(db)?;
         for r in docs {
             let id: Vec<u8> = r.get(0);
-            let members = delete_doc_rows(&t, &id).await?;
+            let members = delete_doc_rows(&t, &id, acc).await?;
             out.docs.push((fixed(id)?, members));
         }
         t.execute("DELETE FROM qn_members WHERE account = $1", &[&acc])
@@ -705,13 +882,27 @@ impl Repo for PgRepo {
         Ok(Some(out))
     }
 
-    async fn delete_doc(&self, doc: DocId, owner: AccountId) -> RepoResult<Deletion> {
+    async fn delete_doc(
+        &self,
+        doc: DocId,
+        owner: AccountId,
+        receipt: Option<&[u8]>,
+    ) -> RepoResult<Deletion> {
         // Under the same mutex as grants and envelopes, like closing an account.
         let _g = self.counters.lock().await;
         fenced_tx!(self, t);
         let id = doc.0.as_slice();
-        // Locking the row waits for an append already writing to the
-        // document, as when closing an account.
+        let acc = owner.0.as_slice();
+        // The owner's row first, then the document's, in the order every
+        // write takes them (append, compact, closing an account), so two of
+        // them can never wait on each other. Locking the document's row
+        // waits for an append already writing to it.
+        t.query_opt(
+            "SELECT 1 FROM qn_accounts WHERE id = $1 FOR UPDATE",
+            &[&acc],
+        )
+        .await
+        .map_err(db)?;
         let Some(r) = t
             .query_opt("SELECT owner FROM qn_docs WHERE id = $1 FOR UPDATE", &[&id])
             .await
@@ -719,21 +910,34 @@ impl Repo for PgRepo {
         else {
             return Ok(Deletion::Missing);
         };
-        if r.get::<_, Vec<u8>>(0) != owner.0.as_slice() {
+        if r.get::<_, Vec<u8>>(0) != acc {
             return Ok(Deletion::NotOwner);
         }
-        delete_doc_rows(&t, id).await?;
+        delete_doc_rows(&t, id, acc).await?;
         t.execute("DELETE FROM qn_envelopes WHERE doc = $1", &[&id])
             .await
             .map_err(db)?;
         t.execute(
-            "INSERT INTO qn_deleted_docs (id, owner) VALUES ($1, $2) ON CONFLICT (id) DO NOTHING",
-            &[&id, &owner.0.as_slice()],
+            "INSERT INTO qn_deleted_docs (id, owner, receipt) VALUES ($1, $2, $3)
+             ON CONFLICT (id) DO NOTHING",
+            &[&id, &acc, &receipt],
         )
         .await
         .map_err(db)?;
         t.commit().await.map_err(db)?;
         Ok(Deletion::Gone)
+    }
+
+    async fn deletion_receipt(&self, doc: DocId, owner: AccountId) -> RepoResult<Option<Vec<u8>>> {
+        let c = self.pool.get().await.map_err(db)?;
+        let row = c
+            .query_opt(
+                "SELECT receipt FROM qn_deleted_docs WHERE id = $1 AND owner = $2",
+                &[&doc.0.as_slice(), &owner.0.as_slice()],
+            )
+            .await
+            .map_err(db)?;
+        Ok(row.and_then(|r| r.get::<_, Option<Vec<u8>>>(0)))
     }
 
     async fn identity(&self, account: AccountId) -> RepoResult<Option<[u8; 64]>> {
@@ -1006,6 +1210,7 @@ impl Repo for PgRepo {
         update: UpdateId,
         data: Vec<u8>,
         kind: ItemKind,
+        ceiling: Option<Ceiling>,
     ) -> RepoResult<Appended> {
         fenced_tx!(self, t);
         let d = doc.0.as_slice();
@@ -1022,6 +1227,15 @@ impl Repo for PgRepo {
                 duplicate: true,
             });
         }
+        let owner: Vec<u8> = t
+            .query_opt("SELECT owner FROM qn_docs WHERE id = $1", &[&d])
+            .await
+            .map_err(db)?
+            .ok_or(RepoError::Conflict("no such doc"))?
+            .get(0);
+        // The owner's count before the document's head: the order every
+        // write takes the two rows (see `delete_doc`).
+        add_usage(&t, &owner, d, data.len() as i64, 1, ceiling).await?;
         let head: i64 = t
             .query_opt("SELECT head FROM qn_docs WHERE id = $1", &[&d])
             .await
@@ -1123,19 +1337,31 @@ impl Repo for PgRepo {
         device: DeviceId,
         update: UpdateId,
         data: Vec<u8>,
+        ceiling: Option<Ceiling>,
     ) -> RepoResult<u64> {
         fenced_tx!(self, t);
         let d = doc.0.as_slice();
-        let head: i64 = t
-            .query_opt("SELECT head FROM qn_docs WHERE id = $1", &[&d])
+        let row = t
+            .query_opt("SELECT head, owner FROM qn_docs WHERE id = $1", &[&d])
             .await
             .map_err(db)?
-            .ok_or(RepoError::Conflict("no such doc"))?
-            .get(0);
+            .ok_or(RepoError::Conflict("no such doc"))?;
+        let (head, owner): (i64, Vec<u8>) = (row.get(0), row.get(1));
         let covers = covers as i64;
         if covers > head {
             return Err(RepoError::Conflict("covers more than the log holds"));
         }
+        // What the fold takes out (key epochs stay), so the owner's counts
+        // move by the difference; the ceiling only holds a fold back on a
+        // count it grows (see `add_usage`).
+        let (freed, gone) = log_size(
+            &t,
+            d,
+            " AND seq <= $2 AND kind <> $3",
+            &[&covers, &ItemKind::KeyEpoch.code()],
+        )
+        .await?;
+        add_usage(&t, &owner, d, data.len() as i64 - freed, 1 - gone, ceiling).await?;
         let seq = head + 1;
         t.execute("UPDATE qn_docs SET head = $2 WHERE id = $1", &[&d, &seq])
             .await
@@ -1156,6 +1382,39 @@ impl Repo for PgRepo {
         .map_err(db)?;
         t.commit().await.map_err(db)?;
         Ok(seq as u64)
+    }
+
+    /// The bytes and items `account`'s documents keep, from the counters
+    /// on the account's row.
+    async fn usage(&self, account: AccountId) -> RepoResult<(u64, u64)> {
+        let c = self.pool.get().await.map_err(db)?;
+        Ok(c.query_opt(
+            "SELECT used_bytes, used_items FROM qn_accounts WHERE id = $1",
+            &[&account.0.as_slice()],
+        )
+        .await
+        .map_err(db)?
+        .map(|r| {
+            (
+                r.get::<_, i64>(0).max(0) as u64,
+                r.get::<_, i64>(1).max(0) as u64,
+            )
+        })
+        .unwrap_or((0, 0)))
+    }
+
+    /// Every byte the server keeps in document logs, summed over every
+    /// log in the database.
+    async fn total_stored(&self) -> RepoResult<u64> {
+        let c = self.pool.get().await.map_err(db)?;
+        let r = c
+            .query_one(
+                "SELECT CAST(COALESCE(SUM(used_bytes), 0) AS BIGINT) FROM qn_accounts",
+                &[],
+            )
+            .await
+            .map_err(db)?;
+        Ok(r.get::<_, i64>(0).max(0) as u64)
     }
 
     async fn set_member(
@@ -1223,12 +1482,41 @@ impl Repo for PgRepo {
         from: AccountId,
         payload: Vec<u8>,
         doc: Option<DocId>,
+        caps: EnvelopeCaps,
     ) -> RepoResult<u64> {
         let id = self.next_counter("envelope").await?;
+        // Every envelope is stored under this lock, by the one server that
+        // may write (the fence): the count below cannot change before the
+        // insert, so sends at once never take an inbox or a sender past
+        // its cap.
         let _g = self.counters.lock().await;
         fenced_tx!(self, t);
         if account_closed(&t, to.0.as_slice()).await? {
             return Err(RepoError::Closed);
+        }
+        let waiting = t
+            .query_one(
+                "SELECT COUNT(*) FROM qn_envelopes WHERE recipient = $1",
+                &[&to.0.as_slice()],
+            )
+            .await
+            .map_err(db)?
+            .get::<_, i64>(0);
+        if usize::try_from(waiting).unwrap_or(usize::MAX) >= caps.inbox {
+            return Err(RepoError::Conflict(INBOX_FULL));
+        }
+        let sent = t
+            .query_one(
+                "SELECT COALESCE(SUM(length(payload)), 0)::BIGINT FROM qn_envelopes
+                 WHERE sender = $1",
+                &[&from.0.as_slice()],
+            )
+            .await
+            .map_err(db)?
+            .get::<_, i64>(0);
+        let sent = u64::try_from(sent).unwrap_or(0);
+        if sent.saturating_add(payload.len() as u64) > caps.sent_bytes {
+            return Err(RepoError::Conflict(SENT_FULL));
         }
         t.execute(
             "INSERT INTO qn_envelopes (id, recipient, sender, payload, created_at, doc) VALUES ($1, $2, $3, $4, $5, $6)",
@@ -1323,18 +1611,6 @@ impl Repo for PgRepo {
             )
             .await?;
         Ok(changed > 0)
-    }
-
-    async fn envelope_count(&self, to: AccountId) -> RepoResult<usize> {
-        let c = self.pool.get().await.map_err(db)?;
-        let r = c
-            .query_one(
-                "SELECT COUNT(*) FROM qn_envelopes WHERE recipient = $1",
-                &[&to.0.as_slice()],
-            )
-            .await
-            .map_err(db)?;
-        Ok(r.get::<_, i64>(0) as usize)
     }
 
     async fn drop_envelope(&self, to: AccountId, id: u64) -> RepoResult<()> {

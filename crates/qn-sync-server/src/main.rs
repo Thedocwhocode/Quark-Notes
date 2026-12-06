@@ -7,10 +7,49 @@
 //! - `QN_CLIENT_IP_HEADER`: header with the client's real address, set by
 //!   the proxy in front (for example `CF-Connecting-IP`). Without it the
 //!   server uses the TCP peer, which behind a proxy is the proxy itself.
+//! - `QN_QUOTA_STORAGE_MIB`, `QN_QUOTA_ITEMS`, `QN_QUOTA_DAILY_MIB`: each
+//!   account's ceilings (defaults 5 GiB, 1,000,000 items, 2 GiB a day).
+//!   The server refuses to start with storage or the day below 16 MiB (the
+//!   largest item it accepts) or with 0 items: an item that can never fit
+//!   would be refused for ever, and the device would retry it for ever.
+//! - `QN_STORAGE_ALERT_GIB` (default 50, `0` = off): the server warns in its
+//!   log, once an hour, when all accounts together keep more than this.
 
 use std::net::SocketAddr;
 
-use qn_sync_server::{MemRepo, Options, PgRepo, app_with};
+use qn_sync_server::{MemRepo, Options, PgRepo, Quotas, app_with};
+
+/// A whole number from environment variable `name`, or `None` when it is
+/// missing; a value that is not a number stops the server with a clear
+/// message instead of silently using the default.
+fn env_number(name: &str) -> Result<Option<u64>, Box<dyn std::error::Error>> {
+    match std::env::var(name) {
+        Ok(v) => {
+            Ok(Some(v.trim().parse().map_err(|_| {
+                format!("{name} must be a whole number, got {v:?}")
+            })?))
+        }
+        Err(_) => Ok(None),
+    }
+}
+
+/// The ceilings from `QN_QUOTA_*`, each falling back to its default, and
+/// checked so that the largest item fits (see [`Quotas::check`]).
+fn quotas_from_env() -> Result<Quotas, Box<dyn std::error::Error>> {
+    const MIB: u64 = 1024 * 1024;
+    let mut q = Quotas::default();
+    if let Some(n) = env_number("QN_QUOTA_STORAGE_MIB")? {
+        q.stored = n.saturating_mul(MIB);
+    }
+    if let Some(n) = env_number("QN_QUOTA_ITEMS")? {
+        q.items = n;
+    }
+    if let Some(n) = env_number("QN_QUOTA_DAILY_MIB")? {
+        q.daily = n.saturating_mul(MIB);
+    }
+    q.check()?;
+    Ok(q)
+}
 
 /// Starts the sync server: listens on `QN_BIND`, keeps data in Postgres when
 /// `QN_DATABASE_URL` is set (and stops if it loses its claim on it) or in memory
@@ -28,6 +67,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing::info!("listening on {bind} as {name:?}");
     let options = Options {
         client_ip_header: std::env::var("QN_CLIENT_IP_HEADER").ok(),
+        quotas: quotas_from_env()?,
+        storage_alert: match env_number("QN_STORAGE_ALERT_GIB")?.unwrap_or(50) {
+            0 => None,
+            gib => Some(gib.saturating_mul(1024 * 1024 * 1024)),
+        },
         ..Options::default()
     };
     let router = match std::env::var("QN_DATABASE_URL") {

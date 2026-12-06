@@ -10,13 +10,13 @@
 
 use ed25519_dalek::{Signer, SigningKey};
 use qn_sync_proto::{
-    AccountId, MAX_BASE, MAX_UPDATE, UpdateId, account_close_bytes, account_id, auth_transcript,
-    device_cert_bytes, device_revoke_bytes,
+    AccountId, DocId, MAX_BASE, MAX_UPDATE, UpdateId, account_close_bytes, account_id,
+    auth_transcript, device_cert_bytes, device_revoke_bytes,
 };
 
 use crate::pad::{open_padded, seal_padded, seal_padded_after};
 use crate::{
-    CryptoError, Identity, Key32, MasterKey, NONCE_LEN, NoteKey, PublicIdentity, TAG_LEN, aad,
+    CryptoError, Identity, Key32, MasterKey, NONCE_LEN, NoteKey, PublicIdentity, TAG_LEN, aad, aead,
 };
 
 const HEADER_LEN: usize = 4 + 16;
@@ -263,6 +263,30 @@ impl ManifestKey {
     }
 }
 
+impl ManifestKey {
+    /// The AAD of a deletion receipt: the document it speaks for, under a
+    /// domain no manifest entry uses.
+    fn receipt_aad(doc: &DocId) -> Vec<u8> {
+        aad("sync/manifest/deleted", &[&doc.0])
+    }
+
+    /// A deletion receipt for `doc`: proof, for this account's other
+    /// devices, that one of them deleted the document for good. The server
+    /// keeps it with the deleted id and hands it to the owner's devices that
+    /// still follow the note. Only a holder of the account's master key can
+    /// make one, so neither the server nor a member of a shared note can
+    /// make a device drop a note that was never deleted.
+    pub fn seal_receipt(&self, doc: &DocId) -> Result<Vec<u8>, CryptoError> {
+        aead::seal(&self.0, &Self::receipt_aad(doc), &[])
+    }
+
+    /// Whether `receipt` is this account's deletion receipt for `doc` (see
+    /// [`ManifestKey::seal_receipt`]).
+    pub fn opens_receipt(&self, doc: &DocId, receipt: &[u8]) -> bool {
+        aead::open(&self.0, &Self::receipt_aad(doc), receipt).is_ok_and(|plain| plain.is_empty())
+    }
+}
+
 impl std::fmt::Debug for ManifestKey {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("ManifestKey(<redacted>)")
@@ -274,6 +298,22 @@ mod tests {
     use super::*;
     use ed25519_dalek::{Signature, VerifyingKey};
     use qn_sync_proto::Fixed;
+
+    /// A deletion receipt speaks for one document of one account: another
+    /// document, another account or a forged blob does not pass.
+    #[test]
+    fn a_deletion_receipt_speaks_for_one_document_of_one_account() {
+        let mine = MasterKey::generate().unwrap().manifest_key();
+        let theirs = MasterKey::generate().unwrap().manifest_key();
+        let (doc, other) = (Fixed([1; 16]), Fixed([2; 16]));
+        let receipt = mine.seal_receipt(&doc).unwrap();
+        assert!(receipt.len() <= qn_sync_proto::MAX_DELETE_RECEIPT);
+        assert!(mine.opens_receipt(&doc, &receipt));
+        assert!(!mine.opens_receipt(&other, &receipt));
+        assert!(!theirs.opens_receipt(&doc, &receipt));
+        assert!(!mine.opens_receipt(&doc, &[0; 40]));
+        assert!(!mine.opens_receipt(&doc, &[]));
+    }
 
     /// The ML-DSA-87 twins sign the very bytes their Ed25519 originals
     /// sign, each under its own tag, so one never passes for another, and

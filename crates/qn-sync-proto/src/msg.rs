@@ -150,8 +150,18 @@ pub enum ClientMsg {
     /// have, read-only, as after a removal. Answered with
     /// [`ServerMsg::Deleted`], also when the document is already gone (a
     /// retry after a lost answer).
+    ///
+    /// `receipt` (protocol 12) is the owner's sealed proof of the deletion,
+    /// at most [`crate::MAX_DELETE_RECEIPT`]: the server keeps it with the
+    /// deleted id and gives it, in [`ServerMsg::Deleted`], to the owner's
+    /// devices that still follow the document. A device that can open it
+    /// drops the note without waiting for the manifest, so the deletion
+    /// reaches every device even if the one that made it never comes back
+    /// to send its manifest change.
     DeleteDoc {
         doc: DocId,
+        #[serde(default)]
+        receipt: Option<ByteBuf>,
     },
     /// Stores this account's ML-KEM card (protocol 7), replacing the one
     /// stored: the identity's signed post-quantum key, which others fetch
@@ -170,6 +180,44 @@ pub enum ClientMsg {
         account: AccountId,
     },
     Ping,
+    /// How much of this account's ceilings it used (protocol 12): the
+    /// space and items its documents hold, and what it sent today.
+    /// Answered with [`ServerMsg::Usage`].
+    Usage,
+}
+
+/// Which of an account's ceilings a push would pass (protocol 12, phase
+/// 14). Each is code on the server, not configuration, like the per-address
+/// limits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum QuotaLimit {
+    /// The bytes kept in the logs of the documents the account owns. An
+    /// editor's push counts against the note owner's space.
+    Storage,
+    /// The number of items (edits, pieces of files, bases) those logs hold.
+    Items,
+    /// The bytes the account sent in the last day, whoever owns where they
+    /// went.
+    Daily,
+}
+
+/// One account's use of its ceilings, as [`ServerMsg::Usage`] reports it.
+/// Small items (an edit, a change of the folder list) get a little room
+/// past each ceiling, so an account that is full can still edit and delete
+/// notes to free space; the ceilings here are where large items stop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Usage {
+    /// Bytes kept in the account's documents, and the ceiling.
+    pub stored: u64,
+    pub stored_max: u64,
+    /// Items kept in those documents, and the ceiling.
+    pub items: u64,
+    pub items_max: u64,
+    /// Bytes sent since the account's day began, and the ceiling.
+    pub sent_today: u64,
+    pub sent_max: u64,
+    /// Seconds until that day ends and `sent_today` starts again from 0.
+    pub day_ends_in: u64,
 }
 
 /// What an item in a document's log holds.
@@ -412,8 +460,14 @@ pub enum ServerMsg {
     /// The document is deleted (see [`ClientMsg::DeleteDoc`]): the answer
     /// to the device that asked, and a notice to the owner's other devices
     /// that follow it. Members hear [`ServerMsg::Revoked`] instead.
+    /// `receipt` is the one the owner sent with [`ClientMsg::DeleteDoc`],
+    /// for the owner's other devices (also after the
+    /// [`crate::DOC_DELETED`] error a device that still lists the note gets
+    /// when it follows it again); the device that asked gets none.
     Deleted {
         doc: DocId,
+        #[serde(default)]
+        receipt: Option<ByteBuf>,
     },
     /// The card of [`ClientMsg::PutKemCard`] is stored.
     KemCardStored,
@@ -424,6 +478,19 @@ pub enum ServerMsg {
         account: AccountId,
         card: Option<ByteBuf>,
     },
+    /// The push of `update` was not stored: it would pass the account's
+    /// `limit` (protocol 12). Not a mistake of the device, so the
+    /// connection stays open; the device holds the item and tries again on
+    /// a later connection, once space was freed or the day turned. Key
+    /// epochs are never refused for space, so a removal always goes
+    /// through.
+    OverQuota {
+        doc: DocId,
+        update: UpdateId,
+        limit: QuotaLimit,
+    },
+    /// The answer to [`ClientMsg::Usage`].
+    Usage(Usage),
 }
 
 /// `true`, the default for a `writable` that an older server leaves out.
@@ -462,6 +529,7 @@ mod tests {
             },
             ClientMsg::DeleteDoc {
                 doc: Fixed([4; 16]),
+                receipt: Some(ByteBuf::from(vec![9; 40])),
             },
             ClientMsg::PutKemCard {
                 card: ByteBuf::from(vec![5; 40]),
@@ -469,6 +537,7 @@ mod tests {
             ClientMsg::FetchKemCard {
                 account: Fixed([6; 16]),
             },
+            ClientMsg::Usage,
             ClientMsg::RevokeDevice {
                 device: Fixed([7; 32]),
                 signature: Fixed([8; 64]),
@@ -589,6 +658,7 @@ mod tests {
             },
             ServerMsg::Deleted {
                 doc: Fixed([1; 16]),
+                receipt: Some(ByteBuf::from(vec![8; 40])),
             },
             ServerMsg::KemCardStored,
             ServerMsg::KemCard {
@@ -599,6 +669,20 @@ mod tests {
                 account: Fixed([6; 16]),
                 card: None,
             },
+            ServerMsg::OverQuota {
+                doc: Fixed([1; 16]),
+                update: Fixed([2; 16]),
+                limit: QuotaLimit::Daily,
+            },
+            ServerMsg::Usage(Usage {
+                stored: 1,
+                stored_max: 2,
+                items: 3,
+                items_max: 4,
+                sent_today: 5,
+                sent_max: 6,
+                day_ends_in: 7,
+            }),
         ] {
             assert_eq!(decode::<ServerMsg>(&encode(&m).unwrap()).unwrap(), m);
         }

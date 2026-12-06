@@ -27,8 +27,14 @@ pub(crate) enum Live {
     },
     Revoked(AccountId),
     /// The owner deleted the document (protocol 5): members hear it as a
-    /// removal, the owner's devices as [`qn_sync_proto::ServerMsg::Deleted`].
-    Deleted,
+    /// removal, the owner's devices as [`qn_sync_proto::ServerMsg::Deleted`],
+    /// with the owner's receipt when one came with the deletion. `from` is
+    /// the connection that asked: it already answers its own device, so
+    /// its follower of the document stops without a second notice.
+    Deleted {
+        receipt: Option<Arc<Vec<u8>>>,
+        from: u64,
+    },
     /// A member's role changed.
     Access {
         member: AccountId,

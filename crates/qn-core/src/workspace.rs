@@ -1026,12 +1026,20 @@ impl Workspace {
             .filter(|a| a.note == id)
             .map(|a| a.id)
             .collect();
-        let mut server_docs: Vec<qn_sync_proto::DocId> =
-            files.iter().map(|f| self.asset_doc(f).0).collect();
+        // A note of ours goes first, ahead of its files: when deletions go
+        // before the index change, the note's receipt (which drops it on our
+        // other devices, files and all) then reaches them before any of its
+        // files leaves the server, so a connection that drops in between
+        // never leaves a note listed with a file that is already gone.
+        let mut server_docs: Vec<qn_sync_proto::DocId> = Vec::with_capacity(files.len() + 1);
         if ours {
             server_docs.push(note_doc);
         }
-        let owed = self.server_deletes_queued(&server_docs)?;
+        server_docs.extend(files.iter().map(|f| self.asset_doc(f).0));
+        // A note of ours may go before its index change (its receipt drops
+        // it on our other devices, files and all); files of a note that is
+        // not ours wait for the change.
+        let owed = self.server_deletes_queued(&server_docs, !ours)?;
         // A note can be an answer's source and a memory was saved in a
         // conversation: the conversations owe forgetting it from the same
         // transaction that removes it. A memory's text finds the exchanges

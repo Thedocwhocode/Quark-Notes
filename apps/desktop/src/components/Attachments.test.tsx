@@ -5,7 +5,8 @@ import { ApiContext } from "../lib/context";
 import type { Api } from "../lib/api";
 import type { AttachmentInfo } from "../lib/types";
 import { t } from "../i18n";
-import { AttachPdfButton, AttachmentsBar, sizeText } from "./Attachments";
+import { AttachPdfButton, AttachmentsBar } from "./Attachments";
+import { sizeText } from "../lib/size";
 import { MAX_PDF_BYTES } from "./PdfDialog";
 
 const att = (id: string, note_id = "n1"): AttachmentInfo => ({
@@ -239,5 +240,7 @@ describe("sizeText", () => {
     expect(sizeText(10, "pt-BR")).toBe("1 KB");
     expect(sizeText(512 * 1024, "pt-BR")).toBe("512 KB");
     expect(sizeText(3.5 * 1024 * 1024, "pt-BR")).toBe("3,5 MB");
+    expect(sizeText(5 * 1024 * 1024 * 1024, "pt-BR")).toBe("5 GB");
+    expect(sizeText(0, "pt-BR")).toBe("0 KB");
   });
 });

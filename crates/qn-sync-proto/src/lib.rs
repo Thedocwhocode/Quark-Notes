@@ -19,8 +19,8 @@ pub use ids::{
     auth_transcript, device_cert_bytes, device_revoke_bytes, doc_id, doc_salt,
 };
 pub use msg::{
-    Auth, ClientMsg, DeviceInfo, ErrorCode, Item, ItemKind, Role, ServerMsg, Sub,
-    key_epoch_version, sealed_key_version,
+    Auth, ClientMsg, DeviceInfo, ErrorCode, Item, ItemKind, QuotaLimit, Role, ServerMsg, Sub,
+    Usage, key_epoch_version, sealed_key_version,
 };
 
 /// Bumped on any incompatible change to the messages.
@@ -73,7 +73,17 @@ pub use msg::{
 /// with the deleted text forgotten. An app before it holds the same ids
 /// with the text and cannot merge such a snapshot: every sync would stop on
 /// it. The version keeps those apps off until they update.
-pub const PROTOCOL_VERSION: u16 = 11;
+///
+/// Protocol 12 (v0.9.58): the server keeps a ceiling per account (phase 14,
+/// deliverable 1): bytes and items stored in the documents it owns, and
+/// bytes sent each day. A push past one is answered with
+/// [`ServerMsg::OverQuota`](crate::ServerMsg::OverQuota), which an app
+/// before it cannot read (it would stop on every such answer), and the app
+/// asks how much it used with [`ClientMsg::Usage`](crate::ClientMsg::Usage).
+/// A deletion also carries the owner's sealed receipt, which the server
+/// keeps and hands to the owner's other devices, so they drop the note even
+/// when the manifest change that drops it cannot reach the server.
+pub const PROTOCOL_VERSION: u16 = 12;
 /// The message of an [`ErrorCode::AccountClosed`] about the account this
 /// connection logged in as: another device changed the vault's keys and
 /// closed it. The same code with [`OTHER_ACCOUNT_CLOSED`] is about someone
@@ -100,10 +110,22 @@ pub const PQ_SIGNATURE_REQUIRED: &str = "this account requires its ML-DSA-87 sig
 pub const DSA_KEY_PINNED: &str = "this account's ML-DSA-87 key is pinned";
 /// The message of an [`ErrorCode::NotFound`] for a document its owner
 /// deleted for good (protocol 5): a device that still lists the note stops
-/// following it quietly, and the note goes when the manifest says so.
+/// following it quietly, and the note goes when the manifest says so, or
+/// (protocol 12) when the owner's receipt in the
+/// [`ServerMsg::Deleted`](crate::ServerMsg::Deleted) that follows proves it.
 pub const DOC_DELETED: &str = "this document was deleted";
+/// Largest deletion receipt the server keeps (protocol 12; see
+/// [`ClientMsg::DeleteDoc`](crate::ClientMsg::DeleteDoc)): a sealed empty
+/// message, 40 bytes, with room to spare.
+pub const MAX_DELETE_RECEIPT: usize = 128;
 /// Largest frame either side accepts (a big note's first full state fits).
 pub const MAX_FRAME: usize = 16 * 1024 * 1024;
+/// Items up to this size are "small" for the server's per-account ceilings
+/// (protocol 12): they may go a little past each ceiling, so an account
+/// that is full can still edit and delete notes and free space. Larger
+/// items (pieces of attached files, mostly) stop at the ceiling itself, and
+/// an app pauses those first when the server says the account is full.
+pub const SMALL_ITEM: usize = 64 * 1024;
 /// Largest single update a client may push.
 pub const MAX_UPDATE: usize = 8 * 1024 * 1024;
 /// Largest base (a sealed snapshot that replaces a document's edits). It

@@ -237,6 +237,14 @@ mod tests {
         assert!(w.store.meta(NOTE_FOLDS).unwrap().is_none());
     }
 
+    /// The update ids of the edits of `doc` the next poll sends.
+    fn polled_edits(w: &mut Workspace, s: &mut SyncSession, doc: DocId) -> Vec<[u8; 16]> {
+        edits(&w.sync_poll(s).unwrap(), doc)
+            .into_iter()
+            .map(|(update, _)| update)
+            .collect()
+    }
+
     /// As [`synced_note_with_a_deleted_secret`], with the edits carrying the
     /// secret sent and not answered yet.
     fn secret_on_its_way(w: &mut Workspace) -> (SyncSession, String, DocId, Vec<[u8; 16]>) {
@@ -244,10 +252,7 @@ mod tests {
         let (mut s, note_id, doc) = one_edit_acked(w);
         w.set_note_text(&note_id, "antes SEGREDO da troca").unwrap();
         w.set_note_text(&note_id, "antes da troca").unwrap();
-        let pushed: Vec<[u8; 16]> = edits(&w.sync_poll(&mut s).unwrap(), doc)
-            .into_iter()
-            .map(|(update, _)| update)
-            .collect();
+        let pushed = polled_edits(w, &mut s, doc);
         assert!(!pushed.is_empty(), "the secret's edits go out");
         (s, note_id, doc, pushed)
     }
@@ -507,6 +512,59 @@ mod tests {
         assert_eq!(folds(&out, doc).len(), 1);
         s.release(&out);
         assert!(owed_folds(&w.store).unwrap().contains_key(&note_id));
+        assert_eq!(folds(&w.sync_poll(&mut s).unwrap(), doc).len(), 1);
+    }
+
+    /// A fold the server turns back for the owner's space is not the end of
+    /// it: the request stays owed, folds of our notes wait (edits do not),
+    /// and once space comes free the fold goes again.
+    #[test]
+    fn a_fold_refused_for_space_stays_owed_and_waits_for_room() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = workspace(&d);
+        let (mut s, note_id, doc, last) = synced_note_with_a_deleted_secret(&mut w);
+        w.forget_note_versions(&note_id).unwrap();
+        let out = w.sync_poll(&mut s).unwrap();
+        let update = out
+            .iter()
+            .find_map(|m| match m {
+                ClientMsg::Compact { doc: d, update, .. } if *d == doc => Some(*update),
+                _ => None,
+            })
+            .expect("the history fold goes");
+        s.take_changes();
+        let asked = w
+            .sync_handle(
+                &mut s,
+                ServerMsg::OverQuota {
+                    doc,
+                    update,
+                    limit: qn_sync_proto::QuotaLimit::Storage,
+                },
+            )
+            .unwrap();
+        assert_eq!(asked, vec![ClientMsg::Usage]);
+        assert!(
+            owed_folds(&w.store).unwrap().contains_key(&note_id),
+            "still owed"
+        );
+        assert!(
+            folds(&w.sync_poll(&mut s).unwrap(), doc).is_empty(),
+            "waits"
+        );
+        w.set_note_text(&note_id, "depois da troca").unwrap();
+        let pushed = polled_edits(&mut w, &mut s, doc);
+        assert!(!pushed.is_empty(), "edits still go: only folds wait");
+        answer(&mut w, &mut s, doc, &pushed, last + 1);
+        // A deletion on the server frees space: the fold goes again.
+        w.sync_handle(
+            &mut s,
+            ServerMsg::Deleted {
+                doc: qn_sync_proto::Fixed([0x5e; 16]),
+                receipt: None,
+            },
+        )
+        .unwrap();
         assert_eq!(folds(&w.sync_poll(&mut s).unwrap(), doc).len(), 1);
     }
 }

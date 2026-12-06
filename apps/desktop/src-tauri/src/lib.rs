@@ -823,6 +823,12 @@ async fn contact_name(b: B<'_>, code: String, name: String) -> CmdResult<Vec<Con
 async fn devices_list(b: B<'_>) -> CmdResult<()> {
     b.list_devices().await
 }
+/// Asks the server how much of this account's room is used (phase 14); the
+/// answer arrives later as a sync event.
+#[tauri::command]
+async fn sync_usage(b: B<'_>) -> CmdResult<()> {
+    b.sync_usage().await
+}
 /// Revokes another device of this account, by the hex id from the device list;
 /// needs sync.
 #[tauri::command]
@@ -1104,6 +1110,7 @@ pub fn run() {
             contact_verify,
             contact_name,
             devices_list,
+            sync_usage,
             device_revoke,
             shares_incoming,
             share_accept,

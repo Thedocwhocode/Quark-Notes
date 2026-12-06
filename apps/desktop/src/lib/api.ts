@@ -325,6 +325,9 @@ export const api = {
   /** The list arrives as a `changes` sync event with `devices`. */
   devicesList: () => invoke<void>("devices_list"),
   deviceRevoke: (device: string) => invoke<void>("device_revoke", { device }),
+  /** How much of the account's room on the server is used: the answer
+   * arrives as a `changes` sync event with `usage`. */
+  syncUsage: () => invoke<void>("sync_usage"),
   noteUnshare: (id: string, code: string) =>
     invoke<Member[]>("note_unshare", { id, code }),
   noteMembers: (id: string) => invoke<Member[]>("note_members", { id }),

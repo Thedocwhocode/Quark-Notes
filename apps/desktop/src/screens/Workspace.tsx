@@ -22,6 +22,7 @@ import type {
   NoteKind,
   NoteSummary,
   SyncInfo,
+  SyncUsage,
 } from "../lib/types";
 import { Sidebar, type Place } from "../components/Sidebar";
 import { NoteList } from "../components/NoteList";
@@ -137,6 +138,8 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
   const [askClosed, setAskClosed] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
   const [devices, setDevices] = useState<DeviceView[] | null>(null);
+  // The account's room on the sync server, as the server last said.
+  const [usage, setUsage] = useState<SyncUsage | null>(null);
   // Notes this vault may only read (shared as reader, or access removed).
   const [readOnly, setReadOnly] = useState<Record<string, boolean>>({});
   // Bumped when a note changed outside its editor (on another device, or
@@ -315,11 +318,27 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
     });
   }, [api]);
 
+  // Which server and account the space used was read for: like a name
+  // tag on a meter reading, a reading for another server or account is
+  // thrown away instead of being shown under the new one.
+  const usageFor = useRef<string | null>(null);
+  // Every new sync state goes through here, whichever way it arrives (the
+  // status event, the sync window's answer, a key change or a relink):
+  // sync turned off, or another server or account, drops the old reading.
+  const takeSync = useCallback((info: SyncInfo) => {
+    const who = usageIdentity(info);
+    if (who !== usageFor.current) {
+      usageFor.current = who;
+      setUsage(null);
+    }
+    setSync(info);
+  }, []);
+
   useEffect(() => {
     let off: (() => void) | null = null;
     let alive = true;
     api.syncInfo().then(
-      (i) => alive && setSync(i),
+      (i) => alive && takeSync(i),
       () => undefined,
     );
     readShares().catch(() => undefined);
@@ -328,10 +347,11 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
       .onSync((e) => {
         if (e.kind === "status") {
           const { kind: _kind, ...info } = e;
-          setSync(info);
+          takeSync(info);
           return;
         }
         if (e.devices) setDevices(e.devices);
+        if (e.usage) setUsage(e.usage);
         if (e.tree) {
           api.folders().then(setFolders, () => undefined);
           setReadOnly({});
@@ -376,7 +396,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
       reads.shares++;
       reads.handovers++;
     };
-  }, [api, readShares, readHandovers]);
+  }, [api, readShares, readHandovers, takeSync]);
 
   const selectedNote = useMemo(
     () => notes.find((n) => n.id === selected) ?? null,
@@ -763,8 +783,9 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
       <SyncDialog
         open={syncOpen}
         info={sync}
+        usage={usage}
         onClose={() => setSyncOpen(false)}
-        onChange={setSync}
+        onChange={takeSync}
         onTrust={() => {
           setSyncOpen(false);
           setTrustOpen(true);
@@ -855,7 +876,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         onDone={() => {
           setRotateOpen(false);
           setNotice(t("keys:changed"));
-          api.syncInfo().then(setSync, () => undefined);
+          api.syncInfo().then(takeSync, () => undefined);
         }}
       />
       <RelinkDialog
@@ -864,7 +885,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         onDone={(left) => {
           setRelinkOpen(false);
           setNotice(carryNotice(left, t));
-          api.syncInfo().then(setSync, () => undefined);
+          api.syncInfo().then(takeSync, () => undefined);
           void loadNotes();
         }}
       />
@@ -915,4 +936,10 @@ function withoutNote(lists: Record<string, LeftNote[]>, id: string): Record<stri
     if (kept.length > 0) out[folder] = kept;
   }
   return changed ? out : lists;
+}
+
+/** The server and account a reading of the space used belongs to, or null
+ * with sync off: two readings with the same identity are for the same meter. */
+function usageIdentity(i: Pick<SyncInfo, "enabled" | "server" | "share_code">): string | null {
+  return i.enabled ? `${i.server ?? ""}\n${i.share_code}` : null;
 }

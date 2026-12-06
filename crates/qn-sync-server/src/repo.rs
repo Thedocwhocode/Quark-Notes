@@ -10,9 +10,11 @@ use std::future::Future;
 use std::sync::{Arc, Mutex};
 
 use qn_sync_proto::{
-    AccountId, DSA_KEY_PINNED, DeviceInfo, DocId, Fixed, ItemKind, Role, UpdateId,
+    AccountId, DSA_KEY_PINNED, DeviceInfo, DocId, Fixed, ItemKind, QuotaLimit, Role, UpdateId,
     key_epoch_version,
 };
+
+use crate::limits::{Ceiling, passed};
 
 #[derive(Debug, thiserror::Error)]
 pub enum RepoError {
@@ -23,6 +25,10 @@ pub enum RepoError {
     /// The account was closed for good (protocol 4).
     #[error("this account was closed")]
     Closed,
+    /// Storing the item would pass the owner's ceiling (protocol 12);
+    /// nothing changed.
+    #[error("the owner's {0:?} ceiling would be passed")]
+    OverQuota(QuotaLimit),
 }
 
 pub type RepoResult<T> = Result<T, RepoError>;
@@ -33,6 +39,26 @@ pub type DeviceId = Fixed<32>;
 /// never be used again, so a device that still lists the note does not
 /// bring it back. The same words go to the device in the refusal.
 pub use qn_sync_proto::DOC_DELETED;
+
+/// Why [`Repo::push_envelope`] refuses an envelope: the recipient's inbox
+/// already holds as many as it may.
+pub const INBOX_FULL: &str = "the recipient's inbox is full";
+
+/// Why [`Repo::push_envelope`] refuses an envelope: what the sender's
+/// envelopes already keep waiting, across all recipients, is at its cap.
+pub const SENT_FULL: &str = "too many envelopes from this account are waiting";
+
+/// How many envelopes may wait, counted when one is stored
+/// ([`Repo::push_envelope`]): per recipient, so no one fills an inbox, and
+/// in bytes per sender, so no account fills the disk by spreading envelopes
+/// over many inboxes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EnvelopeCaps {
+    /// Envelopes waiting in one recipient's inbox.
+    pub inbox: usize,
+    /// Bytes of the envelopes one sender has waiting, all recipients.
+    pub sent_bytes: u64,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Access {
@@ -136,12 +162,23 @@ pub trait Repo: Send + Sync + 'static {
     /// (key epochs and bases included), its members and the share envelopes
     /// that name it. The id is kept as deleted (with its owner, so closing
     /// the account forgets it too), and [`Repo::create_doc`] refuses it from
-    /// then on.
+    /// then on. `receipt` is the owner's sealed proof of the deletion
+    /// (protocol 12), kept with the id for [`Repo::deletion_receipt`].
     fn delete_doc(
         &self,
         doc: DocId,
         owner: AccountId,
+        receipt: Option<&[u8]>,
     ) -> impl Future<Output = RepoResult<Deletion>> + Send;
+
+    /// The receipt `owner` sent when deleting `doc`, if the document is one
+    /// of theirs that was deleted with one: for the owner's devices that
+    /// still follow it (see `ClientMsg::DeleteDoc`).
+    fn deletion_receipt(
+        &self,
+        doc: DocId,
+        owner: AccountId,
+    ) -> impl Future<Output = RepoResult<Option<Vec<u8>>>> + Send;
 
     /// The account's public identity keys (X25519 ‖ Ed25519).
     fn identity(
@@ -235,6 +272,13 @@ pub trait Repo: Send + Sync + 'static {
 
     /// Adds an update to the document's log and gives its sequence number; an update
     /// this device already pushed keeps its place and is marked a duplicate.
+    ///
+    /// With a `ceiling`, the update goes in only if the document owner's
+    /// documents then hold no more than it allows; otherwise nothing changes
+    /// and the answer is [`RepoError::OverQuota`]. The check and the write
+    /// are one step, so two pushes at once cannot both slip under it.
+    /// `None` stores it whatever the use (a key epoch: a removal must always
+    /// get through), though it still counts.
     fn append(
         &self,
         doc: DocId,
@@ -242,6 +286,7 @@ pub trait Repo: Send + Sync + 'static {
         update: UpdateId,
         data: Vec<u8>,
         kind: ItemKind,
+        ceiling: Option<Ceiling>,
     ) -> impl Future<Output = RepoResult<Appended>> + Send;
 
     /// Where an update this device already pushed sits in the log, if it
@@ -269,6 +314,10 @@ pub trait Repo: Send + Sync + 'static {
 
     /// Appends `data` as a base item and deletes the edits up to `covers`,
     /// in one step. Returns the base's sequence number.
+    ///
+    /// A fold usually frees space, and one that does always goes in. One
+    /// whose base is larger than what it replaces is held to `ceiling` like
+    /// an append ([`RepoError::OverQuota`], nothing changed).
     fn compact(
         &self,
         doc: DocId,
@@ -276,7 +325,17 @@ pub trait Repo: Send + Sync + 'static {
         device: DeviceId,
         update: UpdateId,
         data: Vec<u8>,
+        ceiling: Option<Ceiling>,
     ) -> impl Future<Output = RepoResult<u64>> + Send;
+
+    /// What the documents `account` owns keep: bytes of their logs' items
+    /// and the number of items (protocol 12). Only what the server stores
+    /// for the log is counted, not the ids around it.
+    fn usage(&self, account: AccountId) -> impl Future<Output = RepoResult<(u64, u64)>> + Send;
+
+    /// The bytes every document's log keeps, all accounts together: what the
+    /// disk alarm watches.
+    fn total_stored(&self) -> impl Future<Output = RepoResult<u64>> + Send;
 
     /// Adds or changes a member (`Some(role)`) or removes one (`None`).
     /// Adding a closed account fails with [`RepoError::Closed`].
@@ -307,18 +366,20 @@ pub trait Repo: Send + Sync + 'static {
         role: Role,
     ) -> impl Future<Output = RepoResult<bool>> + Send;
 
-    /// How many envelopes wait in the account's inbox.
-    fn envelope_count(&self, to: AccountId) -> impl Future<Output = RepoResult<usize>> + Send;
-
-    /// Fails with [`RepoError::Closed`] if `to` was closed. A share's
-    /// envelope names its document (`doc`), so deleting the document takes
-    /// the envelope too.
+    /// Fails with [`RepoError::Closed`] if `to` was closed, with
+    /// `Err(Conflict(INBOX_FULL))` if `to` already has `caps.inbox`
+    /// envelopes waiting, and with `Err(Conflict(SENT_FULL))` if this one
+    /// would take what `from` has waiting past `caps.sent_bytes`. Counted
+    /// and stored in one step, so sends at once never pass either cap. A
+    /// share's envelope names its document (`doc`), so deleting the
+    /// document takes the envelope too.
     fn push_envelope(
         &self,
         to: AccountId,
         from: AccountId,
         payload: Vec<u8>,
         doc: Option<DocId>,
+        caps: EnvelopeCaps,
     ) -> impl Future<Output = RepoResult<u64>> + Send;
 
     /// The envelopes waiting in the account's inbox, oldest first.
@@ -340,6 +401,37 @@ struct Doc {
     updates: BTreeMap<u64, (DeviceId, UpdateId, Vec<u8>, ItemKind)>,
     seen: HashMap<(DeviceId, UpdateId), u64>,
     head: u64,
+    /// Bytes and items the log keeps now, kept up to date by every change
+    /// to `updates`, so the owner's usage is a sum over documents rather
+    /// than a walk through every item at every push.
+    kept: (u64, u64),
+}
+
+impl Doc {
+    /// Adds an item at the end of the log and remembers which device sent
+    /// it under which id (for retries); gives back its place in the log.
+    fn push(&mut self, device: DeviceId, update: UpdateId, data: Vec<u8>, kind: ItemKind) -> u64 {
+        self.head += 1;
+        let seq = self.head;
+        self.kept.0 += data.len() as u64;
+        self.kept.1 += 1;
+        self.updates.insert(seq, (device, update, data, kind));
+        self.seen.insert((device, update), seq);
+        seq
+    }
+
+    /// Whether the log, after a change of `bytes` and `items`, stays within
+    /// a ceiling's own room for it (`own_log`, the folder list's small
+    /// changes); a change that grows nothing always does. The same test as
+    /// in the database (`pg::add_usage`).
+    fn own_room_fits(&self, c: Ceiling, bytes: i64, items: i64) -> bool {
+        let Some((room_bytes, room_items)) = c.own_log else {
+            return false;
+        };
+        let fits =
+            |now: u64, by: i64, room: u64| by <= 0 || now.saturating_add(by.unsigned_abs()) <= room;
+        fits(self.kept.0, bytes, room_bytes) && fits(self.kept.1, items, room_items)
+    }
 }
 
 struct Device {
@@ -368,11 +460,30 @@ struct Mem {
     devices: HashMap<DeviceId, Device>,
     headers: HashMap<Fixed<32>, (AccountId, Vec<u8>, u64)>,
     docs: HashMap<DocId, Doc>,
-    /// Deleted documents and their owners (protocol 5).
-    deleted: HashMap<DocId, AccountId>,
+    /// Deleted documents, their owners (protocol 5) and the owner's
+    /// receipt (protocol 12).
+    deleted: HashMap<DocId, (AccountId, Option<Vec<u8>>)>,
     /// Each envelope's recipient, sender, payload and, for a share, its document.
     envelopes: BTreeMap<u64, (AccountId, AccountId, Vec<u8>, Option<DocId>)>,
     next_envelope: u64,
+}
+
+impl Mem {
+    /// The document `doc`, to change, or a conflict if there is none.
+    fn doc_mut(&mut self, doc: DocId) -> RepoResult<&mut Doc> {
+        self.docs
+            .get_mut(&doc)
+            .ok_or(RepoError::Conflict("no such doc"))
+    }
+
+    /// The bytes and items the logs of `owner`'s documents keep: the sum of
+    /// each document's running total, one step per document.
+    fn usage_of(&self, owner: AccountId) -> (u64, u64) {
+        self.docs
+            .values()
+            .filter(|d| d.owner == owner)
+            .fold((0, 0), |(b, n), d| (b + d.kept.0, n + d.kept.1))
+    }
 }
 
 /// Everything in memory. Lost on restart; for tests and local trials.
@@ -430,9 +541,10 @@ impl MemRepo {
             out.push(payload.clone());
             out.extend(doc.map(|d| d.0.to_vec()));
         }
-        for (id, owner) in &m.deleted {
+        for (id, (owner, receipt)) in &m.deleted {
             out.push(id.0.to_vec());
             out.push(owner.0.to_vec());
+            out.extend(receipt.clone());
         }
         out
     }
@@ -598,18 +710,23 @@ impl Repo for MemRepo {
                 d.members.remove(&account);
             }
             m.envelopes.retain(|_, (to, _, _, _)| to != &account);
-            m.deleted.retain(|_, owner| owner != &account);
+            m.deleted.retain(|_, (owner, _)| owner != &account);
             Ok(Some(out))
         })
     }
 
-    async fn delete_doc(&self, doc: DocId, owner: AccountId) -> RepoResult<Deletion> {
+    async fn delete_doc(
+        &self,
+        doc: DocId,
+        owner: AccountId,
+        receipt: Option<&[u8]>,
+    ) -> RepoResult<Deletion> {
         self.with(|m| match m.docs.get(&doc) {
             None => Ok(Deletion::Missing),
             Some(d) if d.owner != owner => Ok(Deletion::NotOwner),
             Some(_) => {
                 m.docs.remove(&doc);
-                m.deleted.insert(doc, owner);
+                m.deleted.insert(doc, (owner, receipt.map(<[u8]>::to_vec)));
                 m.envelopes
                     .retain(|_, (_, _, _, about)| *about != Some(doc));
                 Ok(Deletion::Gone)
@@ -720,6 +837,15 @@ impl Repo for MemRepo {
         })
     }
 
+    async fn deletion_receipt(&self, doc: DocId, owner: AccountId) -> RepoResult<Option<Vec<u8>>> {
+        self.with(|m| {
+            Ok(match m.deleted.get(&doc) {
+                Some((o, receipt)) if *o == owner => receipt.clone(),
+                _ => None,
+            })
+        })
+    }
+
     async fn header(&self, lookup: Fixed<32>) -> RepoResult<Option<Vec<u8>>> {
         self.with(|m| Ok(m.headers.get(&lookup).map(|(_, b, _)| b.clone())))
     }
@@ -739,6 +865,7 @@ impl Repo for MemRepo {
                         updates: BTreeMap::new(),
                         seen: HashMap::new(),
                         head: 0,
+                        kept: (0, 0),
                     },
                 );
                 Ok(())
@@ -770,22 +897,25 @@ impl Repo for MemRepo {
         update: UpdateId,
         data: Vec<u8>,
         kind: ItemKind,
+        ceiling: Option<Ceiling>,
     ) -> RepoResult<Appended> {
         self.with(|m| {
-            let d = m
-                .docs
-                .get_mut(&doc)
-                .ok_or(RepoError::Conflict("no such doc"))?;
+            let d = m.doc_mut(doc)?;
             if let Some(seq) = d.seen.get(&(device, update)) {
                 return Ok(Appended {
                     seq: *seq,
                     duplicate: true,
                 });
             }
-            d.head += 1;
-            let seq = d.head;
-            d.updates.insert(seq, (device, update, data, kind));
-            d.seen.insert((device, update), seq);
+            let owner = d.owner;
+            let room = ceiling.filter(|c| !d.own_room_fits(*c, data.len() as i64, 1));
+            if let Some(c) = room {
+                let (bytes, items) = m.usage_of(owner);
+                if let Some(limit) = passed((bytes + data.len() as u64, items + 1), c) {
+                    return Err(RepoError::OverQuota(limit));
+                }
+            }
+            let seq = m.doc_mut(doc)?.push(device, update, data, kind);
             Ok(Appended {
                 seq,
                 duplicate: false,
@@ -846,23 +976,61 @@ impl Repo for MemRepo {
         device: DeviceId,
         update: UpdateId,
         data: Vec<u8>,
+        ceiling: Option<Ceiling>,
     ) -> RepoResult<u64> {
         self.with(|m| {
-            let d = m
-                .docs
-                .get_mut(&doc)
-                .ok_or(RepoError::Conflict("no such doc"))?;
+            let d = m.docs.get(&doc).ok_or(RepoError::Conflict("no such doc"))?;
             if covers > d.head {
                 return Err(RepoError::Conflict("covers more than the log holds"));
             }
-            d.head += 1;
-            let seq = d.head;
-            d.updates
-                .insert(seq, (device, update, data, ItemKind::Base));
-            d.seen.insert((device, update), seq);
+            // What the fold takes out: the items up to `covers`, key epochs
+            // aside (they stay).
+            let (freed, gone) = d
+                .updates
+                .range(..=covers)
+                .filter(|(_, (_, _, _, kind))| *kind != ItemKind::KeyEpoch)
+                .fold((0u64, 0u64), |(b, n), (_, (_, _, data, _))| {
+                    (b + data.len() as u64, n + 1)
+                });
+            let owner = d.owner;
+            let len = data.len() as u64;
+            let delta = (len as i64 - freed as i64, 1 - gone as i64);
+            let room = ceiling.filter(|c| !d.own_room_fits(*c, delta.0, delta.1));
+            if let Some(c) = room {
+                // Only a count the fold grows is held to its ceiling, as in
+                // the database (`pg::add_usage`).
+                let (bytes, items) = m.usage_of(owner);
+                let after = (
+                    if len > freed { bytes - freed + len } else { 0 },
+                    if gone == 0 { items + 1 } else { 0 },
+                );
+                if let Some(limit) = passed(after, c) {
+                    return Err(RepoError::OverQuota(limit));
+                }
+            }
+            let d = m.doc_mut(doc)?;
+            let seq = d.push(device, update, data, ItemKind::Base);
             d.updates
                 .retain(|s, (_, _, _, kind)| *s > covers || *kind == ItemKind::KeyEpoch);
+            d.kept = (d.kept.0 - freed, d.kept.1 - gone);
             Ok(seq)
+        })
+    }
+
+    /// The bytes and items `account`'s documents keep, walking the logs in memory.
+    async fn usage(&self, account: AccountId) -> RepoResult<(u64, u64)> {
+        self.with(|m| Ok(m.usage_of(account)))
+    }
+
+    /// Every byte the server keeps in document logs, summed over every
+    /// log in memory.
+    async fn total_stored(&self) -> RepoResult<u64> {
+        self.with(|m| {
+            Ok(m.docs
+                .values()
+                .flat_map(|d| d.updates.values())
+                .map(|(_, _, data, _)| data.len() as u64)
+                .sum())
         })
     }
 
@@ -876,10 +1044,7 @@ impl Repo for MemRepo {
             if role.is_some() && m.closed.contains(&member) {
                 return Err(RepoError::Closed);
             }
-            let d = m
-                .docs
-                .get_mut(&doc)
-                .ok_or(RepoError::Conflict("no such doc"))?;
+            let d = m.doc_mut(doc)?;
             match role {
                 Some(r) => {
                     let at = d.head;
@@ -900,10 +1065,7 @@ impl Repo for MemRepo {
         before: Option<u64>,
     ) -> RepoResult<bool> {
         self.with(|m| {
-            let d = m
-                .docs
-                .get_mut(&doc)
-                .ok_or(RepoError::Conflict("no such doc"))?;
+            let d = m.doc_mut(doc)?;
             if let Some((_, at)) = d.members.get(&member)
                 && before.is_some_and(|b| *at >= b)
             {
@@ -916,10 +1078,7 @@ impl Repo for MemRepo {
 
     async fn set_role(&self, doc: DocId, member: AccountId, role: Role) -> RepoResult<bool> {
         self.with(|m| {
-            let d = m
-                .docs
-                .get_mut(&doc)
-                .ok_or(RepoError::Conflict("no such doc"))?;
+            let d = m.doc_mut(doc)?;
             Ok(match d.members.get_mut(&member) {
                 Some((r, _)) => {
                     *r = role;
@@ -930,20 +1089,29 @@ impl Repo for MemRepo {
         })
     }
 
-    async fn envelope_count(&self, to: AccountId) -> RepoResult<usize> {
-        self.with(|m| Ok(m.envelopes.values().filter(|(t, _, _, _)| t == &to).count()))
-    }
-
     async fn push_envelope(
         &self,
         to: AccountId,
         from: AccountId,
         payload: Vec<u8>,
         doc: Option<DocId>,
+        caps: EnvelopeCaps,
     ) -> RepoResult<u64> {
         self.with(|m| {
             if m.closed.contains(&to) {
                 return Err(RepoError::Closed);
+            }
+            if m.envelopes.values().filter(|(t, ..)| t == &to).count() >= caps.inbox {
+                return Err(RepoError::Conflict(INBOX_FULL));
+            }
+            let sent: u64 = m
+                .envelopes
+                .values()
+                .filter(|(_, f, ..)| f == &from)
+                .map(|(_, _, p, _)| p.len() as u64)
+                .sum();
+            if sent.saturating_add(payload.len() as u64) > caps.sent_bytes {
+                return Err(RepoError::Conflict(SENT_FULL));
             }
             m.next_envelope += 1;
             let id = m.next_envelope;

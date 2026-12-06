@@ -44,6 +44,19 @@ fn logged_in(repo: &MemRepo, docs: &HashSet<DocId>) -> Vec<Vec<u8>> {
         .collect()
 }
 
+/// Makes a document note with `text` and attaches a PDF whose page reads
+/// `pdf_text`; gives back the note's id and the file's id.
+fn note_with_file(w: &mut qn_core::Workspace, text: &str, pdf_text: &str) -> (String, String) {
+    let n = w.create_note(None, NoteKind::Doc).unwrap().id;
+    w.set_note_text(&n, text).unwrap();
+    let pdf = pdf_with_content(pdf_text);
+    let att = match w.attach_pdf(&n, "anexo.pdf", &pdf).unwrap() {
+        qn_core::PdfAdded::Kept { attachment, .. } => attachment.id,
+        other => panic!("expected Kept, got {other:?}"),
+    };
+    (n, att)
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_erased_note_leaves_nothing_on_the_server() {
     let repo = MemRepo::default();
@@ -54,15 +67,11 @@ async fn an_erased_note_leaves_nothing_on_the_server() {
 
     // A note with a file, shared with Bia.
     let (note, att) = desk.with(|w| {
-        let n = w.create_note(None, NoteKind::Doc).unwrap().id;
-        w.set_note_text(&n, "# Diário\nsegredo que deve sumir")
-            .unwrap();
-        let pdf = pdf_with_content("anexo que deve sumir");
-        let att = match w.attach_pdf(&n, "anexo.pdf", &pdf).unwrap() {
-            qn_core::PdfAdded::Kept { attachment, .. } => attachment.id,
-            other => panic!("expected Kept, got {other:?}"),
-        };
-        (n, att)
+        note_with_file(
+            w,
+            "# Diário\nsegredo que deve sumir",
+            "anexo que deve sumir",
+        )
     });
     desk.poke();
     desk.client().share(&note, &bia.code()).await.unwrap();
@@ -152,4 +161,48 @@ async fn an_erased_note_leaves_nothing_on_the_server() {
     desk.stop().await;
     laptop.stop().await;
     bia.stop().await;
+}
+
+/// Phase 14, deliverable 1: removing one file (its note stays) deletes the
+/// file's document on the server too, so its pieces stop using the
+/// account's space; and the app can read how much space the account uses,
+/// before and after.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_removed_file_leaves_the_server_and_frees_its_space() {
+    let repo = MemRepo::default();
+    let addr = serve(repo.clone(), "anexo").await;
+    let (mut desk, _) = Dev::create();
+    desk.start(addr).await;
+    let (note, att) = desk.with(|w| note_with_file(w, "# Com anexo", "anexo que sai do servidor"));
+    desk.poke();
+    let account = desk.with(|w| w.account());
+    let file_doc = doc_id(&account, &asset_salt(&att));
+    desk.until("the file's pieces on the server", |_| {
+        repo.logged_updates().iter().any(|(d, _)| *d == file_doc)
+    })
+    .await;
+    desk.sent("the desktop's edits").await;
+    let used = |d: &Dev| {
+        d.saw_event(|e| matches!(e, qn_sync_client::Event::Changes(c) if c.usage.is_some()))
+    };
+    desk.client().usage().await.unwrap();
+    desk.until("the space used", used).await;
+    let with_file = repo.usage(account).await.unwrap();
+    assert!(with_file.0 > 0);
+
+    desk.with(|w| w.remove_attachment(&att).unwrap());
+    desk.poke();
+    desk.until("the server confirms the file's deletion", |d| {
+        d.with(|w| w.store().meta("pending_deletes").unwrap().is_none())
+    })
+    .await;
+    assert!(
+        !repo.logged_updates().iter().any(|(d, _)| *d == file_doc),
+        "the server still keeps the removed file's pieces"
+    );
+    let after = repo.usage(account).await.unwrap();
+    assert!(after.0 < with_file.0, "{after:?} >= {with_file:?}");
+    // The note itself stays.
+    assert_eq!(desk.body(&note).as_deref(), Some("# Com anexo"));
+    desk.stop().await;
 }

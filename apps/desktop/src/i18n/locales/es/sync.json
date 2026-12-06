@@ -26,5 +26,10 @@
   "old_account_left_open": "La cuenta antigua quedó abierta en el servidor: la clave maestra se cambió antes de la v0.9.54 y el servidor ahora pide una firma que solo las claves antiguas podrían hacer. Guarda, siempre cifrado, lo que había antes del cambio. En los otros dispositivos que siguen en ella, usa \"Entrar con las palabras nuevas\" en esta pantalla.",
   "old_account_key_foreign": "La cuenta antigua quedó abierta en el servidor: rechazó la firma poscuántica de las claves antiguas, así que la clave que guarda para esa cuenta no es la tuya. Guarda, siempre cifrado, lo que había antes del cambio. En los otros dispositivos que siguen en ella, usa \"Entrar con las palabras nuevas\" en esta pantalla.",
   "old_account_dismiss": "Entendido",
-  "relink_elsewhere": "¿Cambiaste la clave maestra en otro dispositivo y este sigue en la cuenta antigua?"
+  "relink_elsewhere": "¿Cambiaste la clave maestra en otro dispositivo y este sigue en la cuenta antigua?",
+  "usage_title": "Espacio en el servidor",
+  "usage_stored": "{{used}} de {{max}} usados por tus notas y archivos",
+  "usage_items": "{{items}} de {{max}} cambios guardados",
+  "usage_sent": "Enviado hoy: {{sent}} de {{max}}",
+  "usage_almost_full": "Tu cuenta está casi llena. Borra notas o archivos adjuntos que ya no necesites; cuando se llene, los cambios nuevos esperan en este dispositivo."
 }
