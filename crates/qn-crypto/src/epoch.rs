@@ -25,8 +25,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    CryptoError, EditorPass, Identity, NoteKey, PASS_LEN, PublicIdentity, Recipient, ShareEnvelope,
-    Signatory, aad, open, open_share, seal, seal_share,
+    CryptoError, DsaKey, EditorPass, Identity, NoteKey, PASS_LEN, PublicIdentity, Recipient,
+    ShareEnvelope, Signatory, aad, open, open_share, seal, seal_share,
 };
 
 /// Context bytes signed inside the envelopes of an epoch.
@@ -60,7 +60,17 @@ pub struct KeyEpoch {
     /// the field and checks `signature` as always.
     #[serde(default, skip_serializing_if = "Vec::is_empty", with = "crate::b64")]
     pub pq_signature: Vec<u8>,
+    /// Set on epochs made since ML-DSA part c3: from this key on, every
+    /// edit carries its author's ML-DSA signature too, and the passes are
+    /// hybrid. Covered by the signature, like `signed`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub edits_pq: bool,
 }
+
+/// An editor a new key cuts a pass for: their identity and, when the owner
+/// holds their checked card with one, their ML-DSA-87 key (see
+/// [`EditorPass::issue_hybrid`]).
+pub type PassFor = (PublicIdentity, Option<DsaKey>);
 
 /// Binds the sealed list of editor passes to its note and key version.
 fn passes_aad(note_id: &str, version: u32) -> Vec<u8> {
@@ -131,33 +141,62 @@ impl KeyEpoch {
         new: &NoteKey,
         recipients: &[Recipient],
     ) -> Result<Self, CryptoError> {
-        Self::build(owner, note_id, old, new, recipients, None)
+        Self::build(owner, note_id, old, new, recipients, None, false)
     }
 
-    /// The same, for a note that takes only signed edits from `new` on,
-    /// with a pass for each of `editors` (the owner needs none).
+    /// The same, for a note that takes only signed edits, each with both of
+    /// its author's signatures, from `new` on, with a hybrid pass for each
+    /// of `editors` (the owner needs none).
     pub fn create_signed(
         owner: &Identity,
         note_id: &str,
         old: &NoteKey,
         new: &NoteKey,
         recipients: &[Recipient],
-        editors: &[PublicIdentity],
+        editors: &[PassFor],
     ) -> Result<Self, CryptoError> {
-        Self::build(owner, note_id, old, new, recipients, Some(editors))
+        Self::build(owner, note_id, old, new, recipients, Some(editors), true)
     }
 
-    /// Shared body of the two public constructors: checks the new version
+    /// The same as [`KeyEpoch::create_signed`], marked `edits_pq` only when
+    /// `edits_pq` says so; unmarked, it carries classic passes, as a signed
+    /// epoch from before ML-DSA part c3. For an epoch that announces again,
+    /// on a new server, a key the note already uses: marking it would make
+    /// the history already written under that key, signed only with
+    /// Ed25519, need ML-DSA signatures it never had.
+    pub fn create_signed_marked(
+        owner: &Identity,
+        note_id: &str,
+        old: &NoteKey,
+        new: &NoteKey,
+        recipients: &[Recipient],
+        editors: &[PassFor],
+        edits_pq: bool,
+    ) -> Result<Self, CryptoError> {
+        Self::build(
+            owner,
+            note_id,
+            old,
+            new,
+            recipients,
+            Some(editors),
+            edits_pq,
+        )
+    }
+
+    /// Shared body of the public constructors: checks the new version
     /// comes right after the old one, seals the new key to every recipient,
     /// keeps the old key under the new one, seals the editors' passes when
-    /// there are any and signs the whole epoch.
+    /// there are any (hybrid when `pq` marks a signed epoch `edits_pq`,
+    /// classic otherwise) and signs the whole epoch.
     fn build(
         owner: &Identity,
         note_id: &str,
         old: &NoteKey,
         new: &NoteKey,
         recipients: &[Recipient],
-        editors: Option<&[PublicIdentity]>,
+        editors: Option<&[PassFor]>,
+        pq: bool,
     ) -> Result<Self, CryptoError> {
         if old.version.checked_add(1) != Some(new.version) {
             return Err(CryptoError::Format(
@@ -183,16 +222,29 @@ impl KeyEpoch {
             signed: editors.is_some(),
             passes: Vec::new(),
             pq_signature: Vec::new(),
+            edits_pq: editors.is_some() && pq,
         };
         if let Some(editors) = editors.filter(|e| !e.is_empty()) {
-            let mut plain =
-                zeroize::Zeroizing::new(Vec::with_capacity(editors.len() * (64 + PASS_LEN)));
-            for e in editors {
+            // Each entry: the editor, then, marked `edits_pq`, the pass's
+            // length (two bytes) and the hybrid pass, whose length depends
+            // on whether it names the editor's ML-DSA key; unmarked, the
+            // classic pass of fixed length, as before ML-DSA part c3.
+            let mut plain = zeroize::Zeroizing::new(Vec::new());
+            for (e, dsa) in editors {
                 plain.extend_from_slice(&e.x25519);
                 plain.extend_from_slice(&e.ed25519);
-                plain.extend_from_slice(
-                    &EditorPass::issue(owner, note_id, new.version, e).to_bytes(),
-                );
+                if epoch.edits_pq {
+                    let pass =
+                        EditorPass::issue_hybrid(owner, note_id, new.version, e, dsa.as_ref())?;
+                    let pass = pass.to_bytes();
+                    let len = u16::try_from(pass.len()).expect("a pass fits in two bytes");
+                    plain.extend_from_slice(&len.to_be_bytes());
+                    plain.extend_from_slice(&pass);
+                } else {
+                    plain.extend_from_slice(
+                        &EditorPass::issue(owner, note_id, new.version, e).to_bytes(),
+                    );
+                }
             }
             epoch.passes = seal(&new.key, &passes_aad(note_id, new.version), &plain)?;
         }
@@ -225,6 +277,11 @@ impl KeyEpoch {
         if self.signed {
             fields.push(b"signed-edits");
             fields.push(&self.passes);
+        }
+        // And one since ML-DSA part c3 adds a second marker: a server that
+        // took it off would turn the epoch's signatures false.
+        if self.edits_pq {
+            fields.push(b"pq-edits");
         }
         aad("key-epoch", &fields)
     }
@@ -270,13 +327,16 @@ impl KeyEpoch {
     }
 
     /// The editors' passes this epoch carries, opened with its key. Each is
-    /// checked: signed by this epoch's owner for this note and version. An
-    /// epoch from before signed edits carries none. Call
-    /// [`KeyEpoch::verify`] first.
+    /// checked: signed by this epoch's owner for this note and version (with
+    /// Ed25519; the ML-DSA half of a hybrid pass is checked by whoever keeps
+    /// it, with the owner's key from their card). An epoch from before
+    /// signed edits carries none; one since ML-DSA part c3 carries only
+    /// hybrid passes. Call [`KeyEpoch::verify`] first.
     pub fn editor_passes(
         &self,
         new: &NoteKey,
     ) -> Result<Vec<(PublicIdentity, EditorPass)>, CryptoError> {
+        const WRONG: CryptoError = CryptoError::Format("editor passes have the wrong length");
         if new.version != self.version {
             return Err(CryptoError::Format("wrong key for this epoch"));
         }
@@ -288,20 +348,39 @@ impl KeyEpoch {
             &passes_aad(&self.note_id, self.version),
             &self.passes,
         )?);
-        if plain.len() % (64 + PASS_LEN) != 0 {
-            return Err(CryptoError::Format("editor passes have the wrong length"));
+        // Split into (editor, pass bytes): fixed-length classic passes
+        // before ML-DSA part c3, length-prefixed hybrid ones since.
+        let mut entries: Vec<(&[u8], &[u8])> = Vec::new();
+        if self.edits_pq {
+            let mut rest: &[u8] = &plain;
+            while !rest.is_empty() {
+                if rest.len() < 66 {
+                    return Err(WRONG);
+                }
+                let len = u16::from_be_bytes([rest[64], rest[65]]) as usize;
+                if rest.len() < 66 + len {
+                    return Err(WRONG);
+                }
+                entries.push((&rest[..64], &rest[66..66 + len]));
+                rest = &rest[66 + len..];
+            }
+        } else {
+            if plain.len() % (64 + PASS_LEN) != 0 {
+                return Err(WRONG);
+            }
+            let (chunks, rest) = plain.as_chunks::<{ 64 + PASS_LEN }>();
+            debug_assert!(rest.is_empty(), "length checked above");
+            entries.extend(chunks.iter().map(|c| (&c[..64], &c[64..])));
         }
-        let (chunks, rest) = plain.as_chunks::<{ 64 + PASS_LEN }>();
-        debug_assert!(rest.is_empty(), "length checked above");
-        chunks
-            .iter()
-            .map(|c| {
+        entries
+            .into_iter()
+            .map(|(who, raw)| {
                 let editor = PublicIdentity {
-                    x25519: c[..32].try_into().expect("32 bytes"),
-                    ed25519: c[32..64].try_into().expect("32 bytes"),
+                    x25519: who[..32].try_into().expect("32 bytes"),
+                    ed25519: who[32..64].try_into().expect("32 bytes"),
                 };
-                let pass = EditorPass::from_bytes(&c[64..])?;
-                if pass.owner != self.owner {
+                let pass = EditorPass::from_bytes(raw)?;
+                if pass.owner != self.owner || pass.is_hybrid() != self.edits_pq {
                     return Err(CryptoError::Signature);
                 }
                 pass.verify(&self.note_id, self.version, &editor)?;
@@ -334,6 +413,16 @@ mod tests {
         Identity::from_master(&MasterKey::generate().unwrap())
     }
 
+    /// An owner and an editor, Bia, with a note key and its rotation, both
+    /// of them receiving the new one.
+    fn owner_and_bia() -> (Identity, Identity, NoteKey, NoteKey, [Recipient; 2]) {
+        let (owner, bia) = (person(), person());
+        let old = NoteKey::generate().unwrap();
+        let new = old.rotate().unwrap();
+        let to = [owner.public(), bia.public()].map(Recipient::from);
+        (owner, bia, old, new, to)
+    }
+
     #[test]
     fn only_remaining_members_get_the_new_key() {
         let owner = person();
@@ -356,14 +445,18 @@ mod tests {
         let old = NoteKey::generate().unwrap();
         let new = old.rotate().unwrap();
         let to = [owner.public(), bia.public(), dan.public()].map(Recipient::from);
-        let epoch =
-            KeyEpoch::create_signed(&owner, "n1", &old, &new, &to, &[bia.public()]).unwrap();
+        let editors = [(bia.public(), Some(bia.dsa_key()))];
+        let epoch = KeyEpoch::create_signed(&owner, "n1", &old, &new, &to, &editors).unwrap();
         epoch.verify(&owner.public()).unwrap();
-        assert!(epoch.signed);
+        assert!(epoch.signed && epoch.edits_pq);
         let passes = epoch.editor_passes(&new).unwrap();
         assert_eq!(passes.len(), 1);
         assert_eq!(passes[0].0, bia.public());
-        assert!(passes[0].1.verify("n1", new.version, &bia.public()).is_ok());
+        // Hybrid since ML-DSA part c3, vouching for Bia's ML-DSA key.
+        let pass = &passes[0].1;
+        pass.verify_pq("n1", new.version, &bia.public(), &owner.dsa_key())
+            .unwrap();
+        assert_eq!(pass.editor_dsa(), Some(&bia.dsa_key()));
         // Through JSON, as it travels.
         let back: KeyEpoch = serde_json::from_slice(&serde_json::to_vec(&epoch).unwrap()).unwrap();
         back.verify(&owner.public()).unwrap();
@@ -376,11 +469,14 @@ mod tests {
         let mut unmarked = epoch.clone();
         unmarked.signed = false;
         assert!(unmarked.verify(&owner.public()).is_err());
+        let mut classic = epoch.clone();
+        classic.edits_pq = false;
+        assert!(classic.verify(&owner.public()).is_err());
         let mut emptied = epoch.clone();
         emptied.passes.clear();
         assert!(emptied.verify(&owner.public()).is_err());
-        let other =
-            KeyEpoch::create_signed(&owner, "n1", &old, &new, &to, &[dan.public()]).unwrap();
+        let other = KeyEpoch::create_signed(&owner, "n1", &old, &new, &to, &[(dan.public(), None)])
+            .unwrap();
         let mut swapped = epoch;
         swapped.passes = other.passes;
         assert!(swapped.verify(&owner.public()).is_err());
@@ -388,13 +484,91 @@ mod tests {
         // No editors: still marked, with no passes.
         let alone = KeyEpoch::create_signed(&owner, "n1", &old, &new, &to, &[]).unwrap();
         alone.verify(&owner.public()).unwrap();
-        assert!(alone.signed && alone.editor_passes(&new).unwrap().is_empty());
+        assert!(alone.signed && alone.edits_pq && alone.editor_passes(&new).unwrap().is_empty());
         // An epoch from before signed edits: unmarked, no passes, and its
         // JSON has neither field, as older apps wrote it.
         let legacy = KeyEpoch::create(&owner, "n1", &old, &new, &to).unwrap();
         assert!(!legacy.signed && legacy.editor_passes(&new).unwrap().is_empty());
         let json = String::from_utf8(serde_json::to_vec(&legacy).unwrap()).unwrap();
-        assert!(!json.contains("signed") && !json.contains("passes"));
+        assert!(!json.contains("signed") && !json.contains("passes") && !json.contains("edits_pq"));
+    }
+
+    /// An epoch announcing again a key the note already uses, made before
+    /// its owner moved it to edits with both signatures: signed, not marked
+    /// `edits_pq`, with classic passes that read; the mark still covered by
+    /// the signature.
+    #[test]
+    fn an_epoch_can_be_signed_without_the_pq_mark() {
+        let (owner, bia, old, new, to) = owner_and_bia();
+        let editors = [(bia.public(), Some(bia.dsa_key()))];
+        let epoch =
+            KeyEpoch::create_signed_marked(&owner, "n1", &old, &new, &to, &editors, false).unwrap();
+        epoch.verify(&owner.public()).unwrap();
+        assert!(epoch.signed && !epoch.edits_pq);
+        let passes = epoch.editor_passes(&new).unwrap();
+        assert_eq!(passes.len(), 1);
+        assert!(!passes[0].1.is_hybrid());
+        passes[0]
+            .1
+            .verify("n1", new.version, &bia.public())
+            .unwrap();
+        let mut marked = epoch;
+        marked.edits_pq = true;
+        assert!(marked.verify(&owner.public()).is_err());
+        let pq =
+            KeyEpoch::create_signed_marked(&owner, "n1", &old, &new, &to, &editors, true).unwrap();
+        assert!(pq.edits_pq && pq.editor_passes(&new).unwrap()[0].1.is_hybrid());
+    }
+
+    /// A signed epoch with a classic pass, written by v0.9.54 (commit
+    /// 4a86cb0) before ML-DSA part c3 and kept as it was: its passes still
+    /// read, classic, and a hybrid pass slipped into it is refused (the
+    /// epoch says which kind it carries).
+    #[test]
+    fn an_epoch_from_before_hybrid_passes_still_reads() {
+        #[derive(Deserialize)]
+        struct Fixture {
+            epoch: KeyEpoch,
+            key: String,
+            version: u32,
+            editor: PublicIdentity,
+        }
+        let f: Fixture =
+            serde_json::from_str(include_str!("fixtures/epoch-with-pass-v0.9.54.json")).unwrap();
+        let raw: Vec<u8> = (0..f.key.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&f.key[i..i + 2], 16).unwrap())
+            .collect();
+        let key = NoteKey::from_raw(&raw, f.version).unwrap();
+        f.epoch.verify(&f.epoch.owner).unwrap();
+        assert!(f.epoch.signed && !f.epoch.edits_pq);
+        let passes = f.epoch.editor_passes(&key).unwrap();
+        assert_eq!(passes.len(), 1);
+        assert_eq!(passes[0].0, f.editor);
+        assert!(!passes[0].1.is_hybrid());
+        passes[0].1.verify("n1", f.version, &f.editor).unwrap();
+        // Marked hybrid after the fact: the owner's signature breaks, and
+        // the classic passes do not read as hybrid ones.
+        let mut marked = f.epoch.clone();
+        marked.edits_pq = true;
+        assert!(marked.verify(&f.epoch.owner).is_err());
+        assert!(marked.editor_passes(&key).is_err());
+    }
+
+    #[test]
+    fn hybrid_passes_cut_short_or_padded_are_refused() {
+        let (owner, bia, old, new, to) = owner_and_bia();
+        let editors = [(bia.public(), None)];
+        let mut epoch = KeyEpoch::create_signed(&owner, "n1", &old, &new, &to, &editors).unwrap();
+        let plain = open(&new.key, &passes_aad("n1", new.version), &epoch.passes).unwrap();
+        for bad in [
+            &plain[..plain.len() - 1],
+            &plain[..65],
+            &[&plain[..], &[0]].concat(),
+        ] {
+            epoch.passes = seal(&new.key, &passes_aad("n1", new.version), bad).unwrap();
+            assert!(epoch.editor_passes(&new).is_err(), "{} bytes", bad.len());
+        }
     }
 
     #[test]
@@ -494,7 +668,8 @@ mod tests {
         let id = "0193b2c4-7d5e-7a10-8f00-aaaaaaaaaaaa";
         let to = [owner.public(), member.public()].map(Recipient::from);
         let epoch =
-            KeyEpoch::create_signed(&owner, id, &old, &new, &to, &[member.public()]).unwrap();
+            KeyEpoch::create_signed(&owner, id, &old, &new, &to, &[(member.public(), None)])
+                .unwrap();
         let wire = epoch.to_wire().unwrap();
         assert!(!wire.windows(id.len()).any(|w| w == id.as_bytes()));
         assert!(!wire.windows(9).any(|w| w == b"\"note_id\""));

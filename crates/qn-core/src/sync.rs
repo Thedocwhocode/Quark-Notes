@@ -22,7 +22,7 @@ use qn_sync_proto::{
     AccountId, Auth, ClientMsg, DOC_DELETED, DeviceInfo, DocId, ErrorCode, Fixed, HEADER_OLDER,
     Item, ItemKind, MANIFEST_SALT, MAX_BASE, MAX_SMALL_BLOB, OWN_ACCOUNT_CLOSED,
     PQ_SIGNATURE_REQUIRED, PROTOCOL_VERSION, Role, ServerMsg, Sub, account_id, asset_salt, doc_id,
-    doc_salt,
+    doc_salt, to_hex,
 };
 use serde::{Deserialize, Serialize};
 use serde_bytes::ByteBuf;
@@ -587,7 +587,13 @@ struct ShareContext {
     /// owner knows it (see `edits.rs`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     signed_from: Option<u32>,
-    /// For an editor: the owner's pass for the key handed over, hex.
+    /// From which key version the note takes only edits signed with both
+    /// keys (ML-DSA part c3), as the owner knows it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    edits_pq_from: Option<u32>,
+    /// For an editor: the owner's pass for the key handed over, hex (a
+    /// hybrid pass since v0.9.55, vouching for the editor's ML-DSA key
+    /// when the owner knows it).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pass: Option<String>,
     /// The owner's old identity handing over to the one that sealed this
@@ -1301,17 +1307,29 @@ impl Workspace {
                     recipients.push(self.recipient_for(&p)?);
                 }
             }
-            let editors = self.note_editors(&note_id)?;
+            // The key is the one the note already uses, with history under
+            // it: the epoch carries only the marks the note already holds
+            // from that key on. Marking it signed or `edits_pq` anew would
+            // have every reader refuse the edits written under it before,
+            // unsigned or signed with Ed25519 alone (CodeRabbit on PR 88).
+            let signed = self.signed_from(&note_id)?.is_some_and(|v| v <= newest);
+            let pq = signed && self.edits_pq_from(&note_id)?.is_some_and(|v| v <= newest);
+            let epoch = if signed {
+                let editors = self.note_editors(&note_id)?;
+                KeyEpoch::create_signed_marked(
+                    &self.identity,
+                    &note_id,
+                    &prev,
+                    &key,
+                    &recipients,
+                    &editors,
+                    pq,
+                )?
+            } else {
+                KeyEpoch::create(&self.identity, &note_id, &prev, &key, &recipients)?
+            };
             // The wire form leaves the note's id out (entrega 8b2).
-            let epoch = KeyEpoch::create_signed(
-                &self.identity,
-                &note_id,
-                &prev,
-                &key,
-                &recipients,
-                &editors,
-            )?
-            .to_wire()?;
+            let epoch = epoch.to_wire()?;
             let id: [u8; 16] = qn_crypto::random_bytes()?;
             self.store.transaction(|st| {
                 st.put_outbox(
@@ -1634,6 +1652,9 @@ impl Workspace {
                         // the epoch to come back from the log.
                         if epoch.signed {
                             self.lower_signed_from(&note_id, v)?;
+                        }
+                        if epoch.edits_pq {
+                            self.lower_edits_pq_from(&note_id, v)?;
                         }
                     }
                     if self.reused_epoch(&note_id)? == Some(update.0) {
@@ -2462,7 +2483,13 @@ impl Workspace {
                     out.push(ClientMsg::Push {
                         doc,
                         update: Fixed(id),
-                        data: ByteBuf::from(key.seal_update(&note_id, &Fixed(id), &plain)?),
+                        data: ByteBuf::from(crate::edits::seal_edit(
+                            key,
+                            &note_id,
+                            &Fixed(id),
+                            &plain,
+                            u.data.len(),
+                        )?),
                         kind: ItemKind::Data,
                     });
                 }
@@ -3023,11 +3050,7 @@ impl Workspace {
     /// What a key epoch of `note_id` must show to be taken, read from the
     /// vault (an error here is this device's failure, not the epoch's).
     fn epoch_rule(&self, note_id: &str) -> Result<EpochRule> {
-        let owner = Fixed(
-            self.store
-                .note_owner(note_id)?
-                .unwrap_or_else(|| self.account().0),
-        );
+        let owner = self.note_owner_account(note_id)?;
         Ok(EpochRule {
             dsa: self.account_dsa(&owner)?,
             pq_seen: self.epoch_pq_seen(note_id)?,
@@ -3134,6 +3157,12 @@ impl Workspace {
         let mut learned = false;
         if epoch.signed {
             learned |= self.lower_signed_from(note_id, epoch.version)?;
+        }
+        // Signed with it too: from this key on, edits carry both
+        // signatures (ML-DSA part c3). Before the passes, which must then
+        // be hybrid.
+        if epoch.edits_pq {
+            learned |= self.lower_edits_pq_from(note_id, epoch.version)?;
         }
         if let Some(key) = &key {
             let me = self.identity.public();
@@ -3491,15 +3520,26 @@ impl Workspace {
     ) -> Result<(Vec<u8>, bool)> {
         let row = self.store.note(note_id)?;
         let envelope_id: [u8; 16] = qn_crypto::random_bytes()?;
-        let pass = (role == Role::Editor).then(|| {
-            Fixed(EditorPass::issue(&self.identity, note_id, key.version, recipient).to_bytes())
-                .to_hex()
-        });
+        let pass = match role {
+            Role::Editor => {
+                let dsa = self.signer_dsa(recipient)?;
+                let pass = EditorPass::issue_hybrid(
+                    &self.identity,
+                    note_id,
+                    key.version,
+                    recipient,
+                    dsa.as_ref(),
+                )?;
+                Some(to_hex(&pass.to_bytes()))
+            }
+            _ => None,
+        };
         let context = serde_json::to_vec(&ShareContext {
             role: role_name(role).into(),
             envelope_id: Fixed(envelope_id).to_hex(),
             issued_at: now_ms(),
             signed_from: self.signed_from(note_id)?,
+            edits_pq_from: self.edits_pq_from(note_id)?,
             pass,
             handover: self.own_handover()?,
         })?;
@@ -4247,10 +4287,10 @@ impl Workspace {
         let to_record = serde_json::to_vec(&to_record)?;
         // A pass for every editor who keeps the note: someone removed, or
         // made a reader, gets none for the new key.
-        let editors: Vec<PublicIdentity> = self
+        let editors: Vec<qn_crypto::PassFor> = self
             .note_editors(note_id)?
             .into_iter()
-            .filter(|e| Some(&account_of(e).0) != removed)
+            .filter(|(e, _)| Some(&account_of(e).0) != removed)
             .collect();
         let epoch =
             KeyEpoch::create_signed(&self.identity, note_id, &old, &new, &recipients, &editors)?
@@ -4532,11 +4572,13 @@ impl Workspace {
     }
 
     /// Moves each of our notes that is shared and does not yet take only
-    /// signed edits (made by an older version of the app) to a new key whose
-    /// epoch is marked signed, with a pass for each editor. Once that epoch
-    /// is read back here and by the members, the note takes only signed
-    /// edits from the new key on. Waits for the same things a removal's key
-    /// change waits for, so it never stops a poll.
+    /// edits signed with both keys (made by an older version of the app) to
+    /// a new key whose epoch is marked signed and `edits_pq`, with a hybrid
+    /// pass for each editor. Once that epoch is read back here and by the
+    /// members, the note takes only such edits from the new key on (and a
+    /// note from before signed edits takes only signed ones). Waits for the
+    /// same things a removal's key change waits for, so it never stops a
+    /// poll.
     fn signing_owed(&mut self, s: &SyncSession) -> Result<()> {
         // The passes come from the roles listed here, which another device
         // may have changed in the manifest not read yet: a pass given now
@@ -4556,7 +4598,7 @@ impl Workspace {
             .collect();
         for (doc, note_id) in notes {
             if self.store.note_owner(&note_id)?.is_some()
-                || self.signed_from(&note_id)?.is_some()
+                || self.edits_pq_from(&note_id)?.is_some()
                 || queued.contains(&note_id)
                 || revoking.contains(&doc.0)
                 || self.store.members(&note_id)?.is_empty()
@@ -4872,7 +4914,13 @@ impl Workspace {
             doc,
             covers,
             update: Fixed(id),
-            data: ByteBuf::from(key.seal_update(note_id, &Fixed(id), &signed)?),
+            data: ByteBuf::from(crate::edits::seal_edit(
+                &key,
+                note_id,
+                &Fixed(id),
+                &signed,
+                snapshot.len(),
+            )?),
         }])
     }
 
@@ -5062,6 +5110,7 @@ impl Workspace {
                 envelope_id: String::new(),
                 issued_at: 0,
                 signed_from: None,
+                edits_pq_from: None,
                 pass: None,
                 handover: None,
             }
@@ -5245,12 +5294,13 @@ impl Workspace {
         if let Some(v) = ctx.signed_from {
             learned |= self.lower_signed_from(&note_id, v)?;
         }
+        // Before the pass: a classic one is no use where the note needs
+        // hybrid passes (see `keep_editor_pass`).
+        if let Some(v) = ctx.edits_pq_from {
+            learned |= self.lower_edits_pq_from(&note_id, v)?;
+        }
         if role_of(&ctx.role) == Role::Editor
-            && let Some(pass) = ctx
-                .pass
-                .as_deref()
-                .and_then(Fixed::<{ qn_crypto::PASS_LEN }>::from_hex)
-                .and_then(|b| EditorPass::from_bytes(&b.0).ok())
+            && let Some(pass) = ctx.pass.as_deref().and_then(crate::edits::parse_pass_hex)
         {
             learned |= self.keep_editor_pass(&note_id, key.version, &pass)?;
         }
@@ -5415,9 +5465,9 @@ mod url_tests {
 #[cfg(test)]
 mod stale_tests {
     use super::*;
-    use crate::edits::{BAD_SIGNATURE, NOT_AN_EDITOR, UNSIGNED_REFUSED};
+    use crate::edits::{BAD_SIGNATURE, NOT_AN_EDITOR, PQ_MISSING, UNSIGNED_REFUSED};
     use crate::{KdfParams, NoteKind};
-    use qn_crypto::{Signed, open_signed, seal_share, sign_edit};
+    use qn_crypto::{Signed, open_signed, seal_share, sign_edit, sign_edit_hybrid};
     use qn_sync_proto::OTHER_ACCOUNT_CLOSED;
 
     const PASSWORD: &str = "senha-de-teste-longa";
@@ -5462,13 +5512,23 @@ mod stale_tests {
         let id = || qn_crypto::Identity::from_master(&qn_crypto::MasterKey::generate().unwrap());
         let (owner, old, editor) = (id(), id(), id());
         let note_id = "0190f3c2-7d1e-7a00-8000-123456789abc";
-        let pass = EditorPass::issue(&owner, note_id, u32::MAX, &editor.public());
+        // A hybrid pass vouching for the editor's ML-DSA key (v0.9.55), the
+        // largest kind.
+        let pass = EditorPass::issue_hybrid(
+            &owner,
+            note_id,
+            u32::MAX,
+            &editor.public(),
+            Some(&editor.dsa_key()),
+        )
+        .unwrap();
         let context = serde_json::to_vec(&ShareContext {
             role: role_name(Role::Editor).into(),
             envelope_id: Fixed([0xff; 16]).to_hex(),
             issued_at: i64::MAX,
             signed_from: Some(u32::MAX),
-            pass: Some(Fixed(pass.to_bytes()).to_hex()),
+            edits_pq_from: Some(u32::MAX),
+            pass: Some(to_hex(&pass.to_bytes())),
             handover: Some(IdentityHandover::create(&old, &owner).unwrap()),
         })
         .unwrap();
@@ -5545,6 +5605,18 @@ mod stale_tests {
         let (mut s, note_id, doc, first) = one_edit_on_its_way(w);
         w.sync_handle(&mut s, ack(doc, first, 1)).unwrap();
         (s, note_id, doc)
+    }
+
+    /// [`one_edit_acked`] on a first server, then Bia removed and the new
+    /// key 2 acknowledged there: a note whose key in use is not its first,
+    /// with history under it, ready to move to another server.
+    pub(in crate::sync) fn on_its_second_key(w: &mut Workspace) -> (String, DocId) {
+        w.enable_sync("ws://127.0.0.1:1/v1/sync").unwrap();
+        let (mut s, note_id, doc) = one_edit_acked(w);
+        w.remove_and_rotate(&note_id, &[9; 16]).unwrap();
+        let (e, _) = pushed_epoch(&w.sync_poll(&mut s).unwrap()).unwrap();
+        w.sync_handle(&mut s, ack(doc, e, 2)).unwrap();
+        (note_id, doc)
     }
 
     /// A note followed and caught up, with one edit sent under key 1.
@@ -6254,7 +6326,7 @@ mod stale_tests {
             &old,
             &won,
             &[w.identity.public().into(), bia_id.into()],
-            &[bia_id],
+            &[(bia_id, None)],
         )
         .unwrap();
         let mut out = w
@@ -6327,16 +6399,13 @@ mod stale_tests {
     fn moving_a_note_to_a_signed_key_waits_for_the_list() {
         let d = tempfile::tempdir().unwrap();
         let mut w = workspace(&d);
-        let other = tempfile::tempdir().unwrap();
-        let bia_id = workspace(&other).identity.public();
-        let (mut s, note_id, doc) = one_edit_acked(&mut w);
-        share_delivered(&mut w, &mut s, &note_id, doc, &bia_id);
-        w.store
-            .run_sql_for_tests(&format!(
-                "DELETE FROM meta WHERE key = '{}{note_id}';",
-                crate::edits::SIGNED_FROM
-            ))
-            .unwrap();
+        let bia_id = workspace(&tempfile::tempdir().unwrap()).identity.public();
+        let (mut s, note_id, _) = shared_with(&mut w, &bia_id);
+        forget_marks(
+            &w,
+            &note_id,
+            &[crate::edits::SIGNED_FROM, crate::edits::EDITS_PQ_FROM],
+        );
         s.caught_up.remove(&w.manifest_doc());
         w.sync_poll(&mut s).unwrap();
         assert!(!w.queued_key_changes().unwrap().contains(&note_id));
@@ -6351,16 +6420,13 @@ mod stale_tests {
     fn moving_a_note_to_a_signed_key_that_fails_does_not_stop_the_poll() {
         let d = tempfile::tempdir().unwrap();
         let mut w = workspace(&d);
-        let other = tempfile::tempdir().unwrap();
-        let bia_id = workspace(&other).identity.public();
-        let (mut s, note_id, doc) = one_edit_acked(&mut w);
-        share_delivered(&mut w, &mut s, &note_id, doc, &bia_id);
-        w.store
-            .run_sql_for_tests(&format!(
-                "DELETE FROM meta WHERE key = '{}{note_id}';",
-                crate::edits::SIGNED_FROM
-            ))
-            .unwrap();
+        let bia_id = workspace(&tempfile::tempdir().unwrap()).identity.public();
+        let (mut s, note_id, _) = shared_with(&mut w, &bia_id);
+        forget_marks(
+            &w,
+            &note_id,
+            &[crate::edits::SIGNED_FROM, crate::edits::EDITS_PQ_FROM],
+        );
         w.store
             .run_sql_for_tests(
                 "CREATE TEMP TRIGGER fail_keys BEFORE INSERT ON note_keys \
@@ -6403,6 +6469,7 @@ mod stale_tests {
                 envelope_id: Fixed(qn_crypto::random_bytes::<16>().unwrap()).to_hex(),
                 issued_at: now_ms(),
                 signed_from: Some(1),
+                edits_pq_from: None,
                 pass: None,
                 handover: None,
             })
@@ -8700,6 +8767,38 @@ mod stale_tests {
         assert!(sent.iter().all(|(_, v)| *v == 2), "{sent:?}");
     }
 
+    /// CodeRabbit on PR 88: a new server hears again the key a note
+    /// already uses, with history under it; the epoch carries only the
+    /// marks the note held from that key on, so that history, unsigned or
+    /// signed with Ed25519 alone, is not refused by those who read it.
+    #[test]
+    fn a_key_announced_again_carries_only_the_marks_the_note_had() {
+        for (signed, pq) in [(false, false), (true, false), (true, true)] {
+            let d = tempfile::tempdir().unwrap();
+            let mut w = workspace(&d);
+            let (note_id, _) = on_its_second_key(&mut w);
+            // As a note from before signed edits, or before both signatures.
+            forget_marks(
+                &w,
+                &note_id,
+                &[crate::edits::SIGNED_FROM, crate::edits::EDITS_PQ_FROM],
+            );
+            if signed {
+                w.lower_signed_from(&note_id, 2).unwrap();
+            }
+            if pq {
+                w.lower_edits_pq_from(&note_id, 2).unwrap();
+            }
+            w.enable_sync("ws://127.0.0.1:2/v1/sync").unwrap();
+            let (_, out) = reconnect(&mut w);
+            let (_, epoch) = pushed_epoch_of(&out, &note_id).expect("the key is announced");
+            assert_eq!(
+                (epoch.version, epoch.signed, epoch.edits_pq),
+                (2, signed, pq)
+            );
+        }
+    }
+
     /// Two key changes of ours queued at once (2, then 3): the manifest,
     /// which this account's other devices read, gets each key only once
     /// the server stored its epoch. A change to the note while both wait
@@ -8746,11 +8845,7 @@ mod stale_tests {
     fn a_refused_announcement_of_a_key_held_keeps_it() {
         let d = tempfile::tempdir().unwrap();
         let mut w = workspace(&d);
-        w.enable_sync("ws://127.0.0.1:1/v1/sync").unwrap();
-        let (mut s, note_id, doc) = one_edit_acked(&mut w);
-        w.remove_and_rotate(&note_id, &[9; 16]).unwrap();
-        let (e, _) = pushed_epoch(&w.sync_poll(&mut s).unwrap()).unwrap();
-        w.sync_handle(&mut s, ack(doc, e, 2)).unwrap();
+        let (note_id, doc) = on_its_second_key(&mut w);
         let key = w.note_key_version(&note_id, 2).unwrap();
 
         w.enable_sync("ws://127.0.0.1:2/v1/sync").unwrap();
@@ -9499,6 +9594,61 @@ mod stale_tests {
             .collect()
     }
 
+    /// An edit by `editor` on key 1 of `note_id`, signed with both keys,
+    /// under a hybrid pass from `owner` that vouches for `vouched` as the
+    /// editor's ML-DSA key.
+    fn hybrid_edit(
+        owner: &qn_crypto::Identity,
+        editor: &qn_crypto::Identity,
+        note_id: &str,
+        id: [u8; 16],
+        vouched: &qn_crypto::DsaKey,
+        data: &[u8],
+    ) -> Vec<u8> {
+        let pass =
+            EditorPass::issue_hybrid(owner, note_id, 1, &editor.public(), Some(vouched)).unwrap();
+        sign_edit_hybrid(editor, note_id, 1, &Fixed(id), Some(&pass), data).unwrap()
+    }
+
+    /// Clears the marks of where `note_id` starts taking only signed edits
+    /// (`keys` among `SIGNED_FROM` and `EDITS_PQ_FROM`), as a vault from an
+    /// older version has them.
+    fn forget_marks(w: &Workspace, note_id: &str, keys: &[&str]) {
+        let list: Vec<String> = keys.iter().map(|k| format!("'{k}{note_id}'")).collect();
+        w.store
+            .run_sql_for_tests(&format!(
+                "DELETE FROM meta WHERE key IN ({});",
+                list.join(", ")
+            ))
+            .unwrap();
+    }
+
+    /// A note of `w`'s with one edit the server took, shared with `who`
+    /// and the invite delivered.
+    fn shared_with(w: &mut Workspace, who: &PublicIdentity) -> (SyncSession, String, DocId) {
+        let (mut s, note_id, doc) = one_edit_acked(w);
+        share_delivered(w, &mut s, &note_id, doc, who);
+        (s, note_id, doc)
+    }
+
+    /// The next sync moves `note_id` to a new key marked for edits signed
+    /// with both keys; once the server takes it, no second move follows.
+    /// Returns the new epoch.
+    fn moves_once_to_a_pq_key(
+        w: &mut Workspace,
+        s: &mut SyncSession,
+        note_id: &str,
+        doc: DocId,
+    ) -> KeyEpoch {
+        let (eid, epoch) =
+            pushed_epoch_of(&w.sync_poll(s).unwrap(), note_id).expect("moved to a new key");
+        assert!(epoch.signed && epoch.edits_pq);
+        // The server's seq for it: the note's one edit took 1.
+        w.sync_handle(s, ack(doc, eid, 2)).unwrap();
+        assert!(pushed_epoch(&w.sync_poll(s).unwrap()).is_none());
+        epoch
+    }
+
     /// A note made now signs its own edits and, from its first key on,
     /// takes an edit only from its owner or from someone holding the
     /// owner's pass for that key. A reader holds the same key, and a
@@ -9512,18 +9662,24 @@ mod stale_tests {
         let mut w = workspace(&d);
         let (mut s, note_id, doc) = one_edit_acked(&mut w);
         assert_eq!(w.signed_from(&note_id).unwrap(), Some(1));
+        assert_eq!(w.edits_pq_from(&note_id).unwrap(), Some(1));
         let key = w.note_key_version(&note_id, 1).unwrap();
 
-        // Our own edit goes signed by us, with no pass.
+        // Our own edit goes signed by us with both keys, with no pass.
         w.set_note_text(&note_id, "minha").unwrap();
         let sent = pushed_data(&w.sync_poll(&mut s).unwrap(), doc);
         assert_eq!(sent.len(), 1);
         let (_, id, _) = split_update(&sent[0]).unwrap();
         let plain = key.open_update(&note_id, &sent[0]).unwrap();
         match open_signed(&note_id, 1, &id, &plain).unwrap() {
-            Signed::Edit { author, pass, .. } => {
+            Signed::Edit {
+                author, pass, pq, ..
+            } => {
                 assert_eq!(author, w.identity.public());
                 assert!(pass.is_none());
+                pq.expect("signed with ML-DSA too")
+                    .verify(&w.identity.dsa_key())
+                    .unwrap();
             }
             Signed::Legacy(_) => panic!("our edit went unsigned"),
         }
@@ -9541,34 +9697,60 @@ mod stale_tests {
             s.take_changes().errors
         };
         let body = |w: &mut Workspace| w.read_note(&note_id).unwrap().body;
+        // Sends one edit and expects it skipped for `why`.
+        let mut refused = |w: &mut Workspace, s: &mut SyncSession, plain, id, why: &str| {
+            let errors = send(w, s, plain, id);
+            assert!(errors.contains(&why.to_string()), "{errors:?}");
+        };
 
         // Unsigned, as an older app (or anyone with the key) would seal it.
-        let errors = send(&mut w, &mut s, crdt.clone(), [1; 16]);
-        assert!(errors.contains(&UNSIGNED_REFUSED.to_string()), "{errors:?}");
+        refused(&mut w, &mut s, crdt.clone(), [1; 16], UNSIGNED_REFUSED);
         // Signed by Bia, with no pass.
         let id = [2; 16];
         let plain = sign_edit(&bia.identity, &note_id, 1, &Fixed(id), None, &crdt);
-        let errors = send(&mut w, &mut s, plain, id);
-        assert!(errors.contains(&NOT_AN_EDITOR.to_string()), "{errors:?}");
+        refused(&mut w, &mut s, plain, id, NOT_AN_EDITOR);
         // With a pass Mallory wrote for her.
         let id = [3; 16];
         let forged = EditorPass::issue(&mallory.identity, &note_id, 1, &bia.identity.public());
         let plain = sign_edit(&bia.identity, &note_id, 1, &Fixed(id), Some(&forged), &crdt);
-        let errors = send(&mut w, &mut s, plain, id);
-        assert!(errors.contains(&NOT_AN_EDITOR.to_string()), "{errors:?}");
+        refused(&mut w, &mut s, plain, id, NOT_AN_EDITOR);
         // A real pass, but the edit tampered with on the way.
         let id = [4; 16];
         let pass = EditorPass::issue(&w.identity, &note_id, 1, &bia.identity.public());
         let mut plain = sign_edit(&bia.identity, &note_id, 1, &Fixed(id), Some(&pass), &crdt);
         let last = plain.len() - 1;
         plain[last] ^= 1;
-        let errors = send(&mut w, &mut s, plain, id);
-        assert!(errors.contains(&BAD_SIGNATURE.to_string()), "{errors:?}");
+        refused(&mut w, &mut s, plain, id, BAD_SIGNATURE);
         assert!(!body(&mut w).contains("Bia"), "none of it got in");
 
-        // The owner's pass: taken.
+        // The owner's classic pass on a classic edit, as v0.9.54 wrote
+        // them: the note takes both signatures from its first key on.
         let id = [5; 16];
         let plain = sign_edit(&bia.identity, &note_id, 1, &Fixed(id), Some(&pass), &crdt);
+        refused(&mut w, &mut s, plain, id, PQ_MISSING);
+        // The classic pass on a hybrid edit: the pass lacks the owner's
+        // ML-DSA signature, so a forger of Ed25519 alone could have cut it.
+        let id = [6; 16];
+        let plain =
+            sign_edit_hybrid(&bia.identity, &note_id, 1, &Fixed(id), Some(&pass), &crdt).unwrap();
+        refused(&mut w, &mut s, plain, id, PQ_MISSING);
+        // A hybrid pass of the owner's vouching for someone else's ML-DSA
+        // key: Bia's second signature does not hold under it.
+        let id = [7; 16];
+        let wrong = mallory.identity.dsa_key();
+        let plain = hybrid_edit(&w.identity, &bia.identity, &note_id, id, &wrong, &crdt);
+        refused(&mut w, &mut s, plain, id, BAD_SIGNATURE);
+        // CodeRabbit on PR 88: with the mark for signed edits missing (it
+        // is learned apart from the one for both signatures), an unsigned
+        // edit is still refused where both signatures are required.
+        forget_marks(&w, &note_id, &[crate::edits::SIGNED_FROM]);
+        refused(&mut w, &mut s, crdt.clone(), [9; 16], PQ_MISSING);
+        assert!(!body(&mut w).contains("Bia"), "none of it got in");
+
+        // The owner's hybrid pass on a hybrid edit: taken.
+        let id = [8; 16];
+        let hers = bia.identity.dsa_key();
+        let plain = hybrid_edit(&w.identity, &bia.identity, &note_id, id, &hers, &crdt);
         let errors = send(&mut w, &mut s, plain, id);
         assert!(errors.is_empty(), "{errors:?}");
         assert!(body(&mut w).contains("escrito pela Bia"));
@@ -9584,12 +9766,11 @@ mod stale_tests {
         let mut w = workspace(&d);
         let (mut s, note_id, doc) = one_edit_acked(&mut w);
         // As a note made by an older app.
-        w.store
-            .run_sql_for_tests(&format!(
-                "DELETE FROM meta WHERE key = '{}{note_id}';",
-                crate::edits::SIGNED_FROM
-            ))
-            .unwrap();
+        forget_marks(
+            &w,
+            &note_id,
+            &[crate::edits::SIGNED_FROM, crate::edits::EDITS_PQ_FROM],
+        );
         assert_eq!(w.signed_from(&note_id).unwrap(), None);
         let bd = tempfile::tempdir().unwrap();
         let (_, crdt) = edit_by(&bd, "historia antiga");
@@ -9638,12 +9819,10 @@ mod stale_tests {
     fn a_shared_note_from_before_moves_to_a_signed_key_with_passes_for_editors_only() {
         let d = tempfile::tempdir().unwrap();
         let mut w = workspace(&d);
-        let bd = tempfile::tempdir().unwrap();
-        let bia = workspace(&bd).identity.public();
-        let cd = tempfile::tempdir().unwrap();
-        let carla = workspace(&cd).identity.public();
-        let (mut s, note_id, doc) = one_edit_acked(&mut w);
-        share_delivered(&mut w, &mut s, &note_id, doc, &bia);
+        // Only their public identities are needed: their vaults can go.
+        let bia = workspace(&tempfile::tempdir().unwrap()).identity.public();
+        let carla = workspace(&tempfile::tempdir().unwrap()).identity.public();
+        let (mut s, note_id, doc) = shared_with(&mut w, &bia);
         let out = w
             .share_note(&s, &note_id, &share_code(&carla), Role::Reader)
             .unwrap();
@@ -9659,26 +9838,25 @@ mod stale_tests {
         )
         .unwrap();
         manifest_caught_up(&mut w, &mut s);
-        w.store
-            .run_sql_for_tests(&format!(
-                "DELETE FROM meta WHERE key = '{}{note_id}';",
-                crate::edits::SIGNED_FROM
-            ))
-            .unwrap();
+        forget_marks(
+            &w,
+            &note_id,
+            &[crate::edits::SIGNED_FROM, crate::edits::EDITS_PQ_FROM],
+        );
 
-        let (eid, epoch) =
-            pushed_epoch_of(&w.sync_poll(&mut s).unwrap(), &note_id).expect("moved to a new key");
-        assert!(epoch.signed);
+        // Only once, and from key 2 on this device takes only signed edits,
+        // signed with both keys.
+        let epoch = moves_once_to_a_pq_key(&mut w, &mut s, &note_id, doc);
         assert_eq!(epoch.version, 2);
+        assert_eq!(w.signed_from(&note_id).unwrap(), Some(2));
+        assert_eq!(w.edits_pq_from(&note_id).unwrap(), Some(2));
         let k2 = w.note_key_version(&note_id, 2).unwrap();
         let passes = epoch.editor_passes(&k2).unwrap();
         let holders: Vec<PublicIdentity> = passes.iter().map(|(who, _)| *who).collect();
         assert_eq!(holders, vec![bia], "Bia edits, Carla only reads");
         assert!(passes[0].1.verify(&note_id, 2, &bia).is_ok());
-        // Only once, and from key 2 on this device takes only signed edits.
-        w.sync_handle(&mut s, ack(doc, eid, 2)).unwrap();
-        assert_eq!(w.signed_from(&note_id).unwrap(), Some(2));
-        assert!(pushed_epoch(&w.sync_poll(&mut s).unwrap()).is_none());
+        let dsa = w.identity.dsa_key();
+        assert!(passes[0].1.verify_pq(&note_id, 2, &bia, &dsa).is_ok());
 
         // Bia made a reader: the next key leaves her pass out.
         let out = w
@@ -9690,6 +9868,26 @@ mod stale_tests {
         let k3 = w.note_key_version(&note_id, 3).unwrap();
         assert!(next.signed);
         assert!(next.editor_passes(&k3).unwrap().is_empty());
+    }
+
+    /// ML-DSA part c3: a note shared by v0.9.54, already signed but not with
+    /// both keys, also moves to a new key once, marked `edits_pq`, and from
+    /// it on takes only edits signed with both keys; where its signed edits
+    /// start stays as it was.
+    #[test]
+    fn a_signed_note_from_v0_9_54_moves_to_a_key_for_edits_with_both_signatures() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = workspace(&d);
+        let bia = workspace(&tempfile::tempdir().unwrap()).identity.public();
+        let (mut s, note_id, doc) = shared_with(&mut w, &bia);
+        manifest_caught_up(&mut w, &mut s);
+        forget_marks(&w, &note_id, &[crate::edits::EDITS_PQ_FROM]);
+        moves_once_to_a_pq_key(&mut w, &mut s, &note_id, doc);
+        assert_eq!(w.signed_from(&note_id).unwrap(), Some(1));
+        assert_eq!(w.edits_pq_from(&note_id).unwrap(), Some(2));
+        // The manifest carries it to the account's other devices.
+        let mn = w.manifest_note(&note_id).unwrap();
+        assert_eq!((mn.signed_from, mn.edits_pq_from), (Some(1), Some(2)));
     }
 
     /// Pins `who`'s card in `w`'s vault, as a checked card from the server
@@ -9867,6 +10065,141 @@ mod stale_tests {
         assert!(bia.open_payload(&sender, &full).is_ok());
     }
 
+    /// ML-DSA part c3, an invited editor: the invite says, inside the
+    /// owner's signature, that the note takes edits signed with both keys
+    /// from its first key on, and hands over the owner's hybrid pass, which
+    /// vouches for Bia's ML-DSA key when the owner knows it. Her edits
+    /// carry both signatures, and a broken second one is refused wherever
+    /// her key is known (from the pass or a card); with neither, Ed25519
+    /// alone is checked, the known limit. On Bia's side, the owner's
+    /// classic edit is taken while she cannot check a second signature
+    /// anyway, and refused once she knows the owner's ML-DSA key.
+    #[test]
+    fn an_invited_editor_signs_with_both_keys_under_a_hybrid_pass() {
+        let (_d, owner, _other, mut bia, note) = owner_bia_and_note();
+        pin_card_of(&owner, &bia);
+        invite(&owner, &note.id, 1, &bia, Role::Editor);
+        bia.accept_share(1).unwrap();
+        assert_eq!(bia.edits_pq_from(&note.id).unwrap(), Some(1));
+        let (_, pass) = bia.editor_pass(&note.id).unwrap().expect("a pass");
+        assert!(pass.is_hybrid());
+        assert_eq!(pass.editor_dsa(), Some(&bia.identity.dsa_key()));
+        let text = bia.editor_pass_text(&note.id).unwrap().unwrap();
+        assert_eq!(
+            crate::edits::parse_pass_text(&text).map(|(v, p)| (v, p.to_bytes())),
+            Some((1, pass.to_bytes()))
+        );
+
+        let id = Fixed([1; 16]);
+        let plain = bia
+            .sign_outgoing(&note.id, 1, &id, b"crdt")
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            owner.check_incoming(&note.id, 1, &id, &plain).unwrap(),
+            Ok(&b"crdt"[..])
+        );
+        // Her ML-DSA signature broken (Ed25519 does not cover it): refused
+        // with her key known, here from the pass alone once her card goes.
+        let at = 4 + 1 + 64 + 64 + 2 + pass.to_bytes().len() + 10;
+        let mut broken = plain;
+        broken[at] ^= 1;
+        assert_eq!(
+            owner.check_incoming(&note.id, 1, &id, &broken).unwrap(),
+            Err(BAD_SIGNATURE)
+        );
+        owner
+            .store
+            .run_sql_for_tests("UPDATE contacts SET kem_card = NULL;")
+            .unwrap();
+        assert!(owner.signer_dsa(&bia.identity.public()).unwrap().is_none());
+        assert_eq!(
+            owner.check_incoming(&note.id, 1, &id, &broken).unwrap(),
+            Err(BAD_SIGNATURE),
+            "the pass vouches for her key"
+        );
+
+        // The owner's edits, seen from Bia's side.
+        let classic = sign_edit(&owner.identity, &note.id, 1, &id, None, b"crdt");
+        let hybrid = owner
+            .sign_outgoing(&note.id, 1, &id, b"crdt")
+            .unwrap()
+            .unwrap();
+        assert!(bia.account_dsa(&owner.account()).unwrap().is_none());
+        assert_eq!(
+            bia.check_incoming(&note.id, 1, &id, &classic).unwrap(),
+            Ok(&b"crdt"[..]),
+            "nothing here could check a second signature yet"
+        );
+        pin_card_of(&bia, &owner);
+        assert_eq!(
+            bia.check_incoming(&note.id, 1, &id, &classic).unwrap(),
+            Err(PQ_MISSING)
+        );
+        assert_eq!(
+            bia.check_incoming(&note.id, 1, &id, &hybrid).unwrap(),
+            Ok(&b"crdt"[..])
+        );
+    }
+
+    /// ML-DSA part c3, an editor with only a classic pass where the note
+    /// now takes edits signed with both keys: the pass is not kept, and
+    /// their edits wait for the owner's hybrid one instead of going out to
+    /// be refused.
+    #[test]
+    fn a_classic_pass_where_hybrid_ones_are_needed_is_not_kept() {
+        let (_d, owner, _other, mut bia, note) = owner_bia_and_note();
+        invite(&owner, &note.id, 1, &bia, Role::Editor);
+        bia.accept_share(1).unwrap();
+        bia.store
+            .run_sql_for_tests(&format!(
+                "DELETE FROM meta WHERE key = '{}{}';",
+                crate::edits::EDITOR_PASS,
+                note.id
+            ))
+            .unwrap();
+        pin_card_of(&bia, &owner);
+        let classic = EditorPass::issue(&owner.identity, &note.id, 1, &bia.identity.public());
+        assert!(!bia.keep_editor_pass(&note.id, 1, &classic).unwrap());
+        let id = Fixed([1; 16]);
+        assert_eq!(bia.sign_outgoing(&note.id, 1, &id, b"crdt").unwrap(), None);
+        // A hybrid pass whose ML-DSA signature is not the owner's: not kept.
+        let mallory = qn_crypto::Identity::from_master(&qn_crypto::MasterKey::generate().unwrap());
+        let mut forged =
+            EditorPass::issue_hybrid(&owner.identity, &note.id, 1, &bia.identity.public(), None)
+                .unwrap()
+                .to_bytes();
+        let theirs = EditorPass::issue_hybrid(&mallory, &note.id, 1, &bia.identity.public(), None)
+            .unwrap()
+            .to_bytes();
+        let n = forged.len();
+        forged[n - qn_crypto::DSA_SIG_LEN..].copy_from_slice(&theirs[n - qn_crypto::DSA_SIG_LEN..]);
+        let forged = EditorPass::from_bytes(&forged).unwrap();
+        assert!(!bia.keep_editor_pass(&note.id, 1, &forged).unwrap());
+        // The owner's own hybrid pass: kept, and the edits go.
+        let real =
+            EditorPass::issue_hybrid(&owner.identity, &note.id, 1, &bia.identity.public(), None)
+                .unwrap();
+        // One that vouches for an ML-DSA key that is not Bia's: not kept,
+        // so her edits wait here instead of going out to be refused.
+        let wrong = EditorPass::issue_hybrid(
+            &owner.identity,
+            &note.id,
+            1,
+            &bia.identity.public(),
+            Some(&mallory.dsa_key()),
+        )
+        .unwrap();
+        assert!(!bia.keep_editor_pass(&note.id, 1, &wrong).unwrap());
+        assert_eq!(bia.sign_outgoing(&note.id, 1, &id, b"crdt").unwrap(), None);
+        assert!(bia.keep_editor_pass(&note.id, 1, &real).unwrap());
+        assert!(
+            bia.sign_outgoing(&note.id, 1, &id, b"crdt")
+                .unwrap()
+                .is_some()
+        );
+    }
+
     /// An invited editor learns, inside the owner's signature, from which
     /// key the note is signed and gets the owner's pass for the key it was
     /// shared under: their edits go signed with it and the owner takes
@@ -9901,7 +10234,7 @@ mod stale_tests {
             &old,
             &new,
             &[owner.identity.public().into(), bia.identity.public().into()],
-            &[bia.identity.public()],
+            &[(bia.identity.public(), Some(bia.identity.dsa_key()))],
         )
         .unwrap();
         assert_eq!(bia.sign_outgoing(&note.id, 2, &id, b"crdt").unwrap(), None);
@@ -9968,7 +10301,7 @@ mod stale_tests {
         let theirs = EditorPass::issue(&owner.identity, &note.id, 1, &carla);
         let own = EditorPass::issue(&bia.identity, &note.id, 1, &bia.identity.public());
         for p in [theirs, own] {
-            let t = format!("1:{}", Fixed(p.to_bytes()).to_hex());
+            let t = format!("1:{}", to_hex(&p.to_bytes()));
             bia.take_editor_pass_text(&note.id, &t).unwrap();
         }
         bia.take_editor_pass_text(&note.id, "1:zz").unwrap();
@@ -9977,7 +10310,7 @@ mod stale_tests {
 
         // Newer stays.
         let p2 = EditorPass::issue(&owner.identity, &note.id, 2, &bia.identity.public());
-        bia.take_editor_pass_text(&note.id, &format!("2:{}", Fixed(p2.to_bytes()).to_hex()))
+        bia.take_editor_pass_text(&note.id, &format!("2:{}", to_hex(&p2.to_bytes())))
             .unwrap();
         bia.take_editor_pass_text(&note.id, &text).unwrap();
         assert_eq!(bia.editor_pass(&note.id).unwrap().map(|(v, _)| v), Some(2));

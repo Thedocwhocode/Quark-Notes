@@ -1049,12 +1049,14 @@ fn purging_a_note_drops_its_queue_and_its_meta_only() {
         "seen_epoch:n1",
         "pass:n1",
         "signed-from/n1",
+        "edits-pq-from/n1",
         "editor-pass/n1",
     ];
     let kept = [
         "seen_epoch:xn1",
         "pass:n2",
         "signed-from/xn1",
+        "edits-pq-from/xn1",
         "editor-pass/n2",
         // A change of keys under way clears its own.
         "carry_note/n1",

@@ -309,6 +309,33 @@ proptest! {
         }
     }
 
+    /// The same for a hybrid edit (ML-DSA part c3) carrying a hybrid pass:
+    /// one flipped bit after the magic is always caught, by `open_signed`
+    /// or else by one of the two ML-DSA checks it leaves to the caller (the
+    /// editor's signature on the edit, the owner's on the pass).
+    #[test]
+    fn hybrid_edits_fail_closed(at in any::<usize>(), bit in 0u8..8) {
+        let (owner, editor) = (person(), person());
+        let id = Fixed([3; 16]);
+        let pass =
+            EditorPass::issue_hybrid(&owner, "n1", 7, &editor.public(), Some(&editor.dsa_key()))
+                .unwrap();
+        let good =
+            sign_edit_hybrid(&editor, "n1", 7, &id, Some(&pass), b"loro-update-bytes").unwrap();
+        let mut bad = good;
+        let i = SIGNED_MAGIC.len() + at % (bad.len() - SIGNED_MAGIC.len());
+        bad[i] ^= 1 << bit;
+        let caught = match open_signed("n1", 7, &id, &bad) {
+            Err(_) => true,
+            Ok(Signed::Edit { pass: Some(p), pq: Some(pq), .. }) => {
+                pq.verify(&editor.dsa_key()).is_err()
+                    || p.verify_pq("n1", 7, &editor.public(), &owner.dsa_key()).is_err()
+            }
+            Ok(_) => false,
+        };
+        prop_assert!(caught, "bit {bit} at {i} slipped through");
+    }
+
     // ------------------------------------------------------ vault header
 
     /// A vault header changed anywhere in its JSON (on disk or by the

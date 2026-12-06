@@ -734,13 +734,8 @@ impl Workspace {
             .store
             .put_note(&row)
             .and_then(|()| self.store.put_note_key(&id, wrapped.0, &wrapped.1))
-            .and_then(|()| {
-                self.store.set_meta(
-                    &format!("{}{id}", crate::edits::SIGNED_FROM),
-                    &1u32.to_be_bytes(),
-                )
-            })
             .map_err(CoreError::from)
+            .and_then(|()| self.mark_new_note_signed(&id))
             .and_then(|()| NoteDoc::new(self.peer));
         match made {
             Ok(doc) => {
@@ -1486,6 +1481,7 @@ impl Workspace {
                 .map(|o| qn_sync_proto::Fixed(o).to_hex()),
             old_keys,
             signed_from: self.signed_from(id)?,
+            edits_pq_from: self.edits_pq_from(id)?,
             pass: self.editor_pass_text(id)?,
         })
     }
@@ -1623,6 +1619,10 @@ impl Workspace {
             }
             if let Some(v) = n.signed_from {
                 self.lower_signed_from(&n.id, v)?;
+            }
+            // Before the pass, as when an invite is read.
+            if let Some(v) = n.edits_pq_from {
+                self.lower_edits_pq_from(&n.id, v)?;
             }
             if let Some(p) = &n.pass {
                 self.take_editor_pass_text(&n.id, p)?;

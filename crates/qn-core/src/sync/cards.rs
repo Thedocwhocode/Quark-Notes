@@ -154,7 +154,7 @@ impl Workspace {
     /// one. With it known, their epochs and invites must carry the ML-DSA
     /// signature too (see [`qn_crypto::Signatory`]); without it, Ed25519
     /// alone is checked, as before.
-    pub(super) fn signer_dsa(&self, identity: &PublicIdentity) -> Result<Option<DsaKey>> {
+    pub(crate) fn signer_dsa(&self, identity: &PublicIdentity) -> Result<Option<DsaKey>> {
         if *identity == self.identity.public() {
             return Ok(Some(self.identity.dsa_key()));
         }
@@ -163,7 +163,7 @@ impl Workspace {
 
     /// The ML-DSA-87 key of whoever holds `account`, when we know who that
     /// is and their pinned card carries one (see [`Workspace::signer_dsa`]).
-    pub(super) fn account_dsa(&self, account: &AccountId) -> Result<Option<DsaKey>> {
+    pub(crate) fn account_dsa(&self, account: &AccountId) -> Result<Option<DsaKey>> {
         if *account == self.account() {
             return Ok(Some(self.identity.dsa_key()));
         }

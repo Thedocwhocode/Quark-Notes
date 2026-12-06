@@ -1,7 +1,9 @@
 //! Fuzz target: the plaintext of a synced edit after it was opened, which
 //! another member of a shared note wrote, read by the signature check, and
 //! an editor's pass read from its bytes and checked against the owner's
-//! signature.
+//! signature. Both kinds: classic, and hybrid (ML-DSA part c3), whose
+//! ML-DSA signatures are the caller's to check but whose Ed25519 one is
+//! checked here all the same.
 //!
 //! Rules: nothing panics; no input passes the signature check. The bytes
 //! name their own author, so a real attacker can sign as themselves (who
@@ -15,7 +17,8 @@ use std::sync::OnceLock;
 
 use libfuzzer_sys::fuzz_target;
 use qn_crypto::{
-    EditorPass, Identity, MasterKey, PASS_LEN, PublicIdentity, SIGNED_MAGIC, Signed, open_signed,
+    DSA_SIG_LEN, EditorPass, Identity, MAX_PASS_LEN, MasterKey, PASS_LEN, PublicIdentity,
+    SIGNED_MAGIC, Signed, open_signed,
 };
 use qn_sync_proto::Fixed;
 
@@ -41,9 +44,12 @@ fuzz_target!(|data: &[u8]| {
     let mut forged = SIGNED_MAGIC.to_vec();
     forged.extend_from_slice(data);
     assert!(open_signed("n1", 7, &id, &forged).is_err());
+    // The three lengths a pass may have: classic, hybrid without the
+    // editor's ML-DSA key, hybrid with it.
+    let lengths = [PASS_LEN, PASS_LEN + 1 + DSA_SIG_LEN, MAX_PASS_LEN];
     match EditorPass::from_bytes(data) {
         Ok(pass) => {
-            assert_eq!(data.len(), PASS_LEN);
+            assert!(lengths.contains(&data.len()));
             assert!(pass.verify("n1", 7, editor()).is_err());
         }
         Err(_) => assert_ne!(data.len(), PASS_LEN),

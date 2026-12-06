@@ -52,8 +52,12 @@ pub struct ManifestNote {
     /// The first key version from which the note takes only signed edits,
     /// once a device of the account learned it (see `edits.rs`).
     pub signed_from: Option<u32>,
+    /// The first key version from which the note takes only edits signed
+    /// with both keys (ML-DSA part c3), once a device learned it.
+    pub edits_pq_from: Option<u32>,
     /// The owner's newest pass letting this account edit a note shared with
-    /// it: `"<version>:<hex>"`.
+    /// it: `"<version>:<hex>"`, the hex as long as the pass (classic or
+    /// hybrid).
     pub pass: Option<String>,
 }
 
@@ -179,6 +183,51 @@ fn set(map: &LoroMap, key: &str, value: LoroValue) -> Result<()> {
         map.insert(key, value).map_err(crdt)?;
     }
     Ok(())
+}
+
+/// Writes the mark `v` under `key` only when it is lower than the one
+/// there, or none is (a value that is not a version counts as none): the
+/// marks from which a note takes only signed edits only ever move down,
+/// on every device as in the manifest.
+///
+/// Two devices may lower a mark at once (2 on one, 3 on the other) before
+/// they sync; the plain value under `key` then holds whichever write the
+/// merge keeps, perhaps 3. So each lowering also leaves `"{key}@{v}"`, a
+/// key of its own that no other write touches, and the merge keeps both;
+/// [`field_mark`] reads the lowest of them all (CodeRabbit on PR 88). The
+/// plain value stays for the apps from before, which read only it.
+fn set_lower(map: &LoroMap, key: &str, v: u32) -> Result<()> {
+    let plain = match map.get(key) {
+        Some(ValueOrContainer::Value(LoroValue::I64(n))) => u32::try_from(n).ok(),
+        _ => None,
+    };
+    let current = map
+        .keys()
+        .filter_map(|k| mark_in_key(&k, key))
+        .chain(plain)
+        .min();
+    if current.is_none_or(|c| c > v) {
+        map.insert(key, LoroValue::from(i64::from(v)))
+            .map_err(crdt)?;
+        map.insert(&format!("{key}@{v}"), LoroValue::from(true))
+            .map_err(crdt)?;
+    }
+    Ok(())
+}
+
+/// The version a key `"{key}@{v}"` left by [`set_lower`] names, if `k` is
+/// one for `key`.
+fn mark_in_key(k: &str, key: &str) -> Option<u32> {
+    k.strip_prefix(key)?.strip_prefix('@')?.parse().ok()
+}
+
+/// The lowest mark under `key` in an entry: the plain value or any
+/// `"{key}@{v}"` key [`set_lower`] left, whichever names the lower version.
+fn field_mark(f: &Fields, key: &str) -> Option<u32> {
+    f.keys()
+        .filter_map(|k| mark_in_key(k, key))
+        .chain(field_i64(f, key).and_then(|v| u32::try_from(v).ok()))
+        .min()
 }
 
 /// How two changes under the same id compare (see [`compare`]).
@@ -478,10 +527,15 @@ impl Manifest {
             let old = serde_json::to_string(&n.old_keys)?;
             set(&m, "old_keys", LoroValue::from(old.as_str()))?;
         }
-        // Written only when known: a device that has not learned them yet
-        // does not erase what another wrote.
+        // Written only when known, and only downwards: a device that has
+        // not learned them yet, or not yet read the lower mark another of
+        // our devices wrote, does not erase or raise it (CodeRabbit on PR
+        // 88).
         if let Some(v) = n.signed_from {
-            set(&m, "signed_from", LoroValue::from(i64::from(v)))?;
+            set_lower(&m, "signed_from", v)?;
+        }
+        if let Some(v) = n.edits_pq_from {
+            set_lower(&m, "edits_pq_from", v)?;
         }
         if let Some(p) = &n.pass {
             set(&m, "pass", LoroValue::from(p.as_str()))?;
@@ -624,7 +678,8 @@ impl Manifest {
                     old_keys: field_str(&f, "old_keys")
                         .and_then(|j| serde_json::from_str(&j).ok())
                         .unwrap_or_default(),
-                    signed_from: field_i64(&f, "signed_from").and_then(|v| u32::try_from(v).ok()),
+                    signed_from: field_mark(&f, "signed_from"),
+                    edits_pq_from: field_mark(&f, "edits_pq_from"),
                     pass: field_str(&f, "pass"),
                     id,
                 })
@@ -1156,6 +1211,7 @@ mod tests {
             owner: None,
             old_keys: vec![],
             signed_from: None,
+            edits_pq_from: None,
             pass: None,
         }
     }
@@ -1349,6 +1405,65 @@ mod tests {
         assert!(a.covers().is_empty());
     }
 
+    /// Note "n1" with these two marks.
+    fn marked(signed_from: Option<u32>, edits_pq_from: Option<u32>) -> ManifestNote {
+        ManifestNote {
+            signed_from,
+            edits_pq_from,
+            ..note("n1")
+        }
+    }
+
+    /// The two marks note "n1" holds in `m`.
+    fn marks(m: &Manifest) -> (Option<u32>, Option<u32>) {
+        let n = m.notes().into_iter().find(|n| n.id == "n1").unwrap();
+        (n.signed_from, n.edits_pq_from)
+    }
+
+    /// The marks from which a note takes only signed edits only move
+    /// down: a device that writes a higher one, or none, leaves the lower
+    /// one another device wrote (CodeRabbit on PR 88).
+    #[test]
+    fn the_signed_edit_marks_only_move_down() {
+        let m = Manifest::load(1, None, &[]).unwrap();
+        let with = marked;
+        m.change(|m| m.put_note(&with(Some(3), Some(4)))).unwrap();
+        assert_eq!(marks(&m), (Some(3), Some(4)));
+        m.change(|m| m.put_note(&with(Some(5), Some(6)))).unwrap();
+        assert_eq!(marks(&m), (Some(3), Some(4)), "never raised");
+        m.change(|m| m.put_note(&with(None, None))).unwrap();
+        assert_eq!(marks(&m), (Some(3), Some(4)), "never erased");
+        m.change(|m| m.put_note(&with(Some(2), Some(1)))).unwrap();
+        assert_eq!(marks(&m), (Some(2), Some(1)), "lowered");
+    }
+
+    /// Two devices lower the same mark at once, to 2 and to 3, before
+    /// they sync: after the merge, both read 2, whichever plain value the
+    /// merge kept, and so does a device that only now loads the manifest
+    /// (CodeRabbit on PR 88).
+    #[test]
+    fn marks_lowered_on_two_devices_at_once_keep_the_lowest() {
+        let a = Manifest::load(1, None, &[]).unwrap();
+        let first = a.change(|m| m.put_note(&note("n1"))).unwrap().unwrap();
+        let b = Manifest::load(2, None, &[]).unwrap();
+        b.import(&first).unwrap();
+        let with = |v| marked(Some(v), Some(v));
+        let from_a = a.change(|m| m.put_note(&with(2))).unwrap().unwrap();
+        let from_b = b.change(|m| m.put_note(&with(3))).unwrap().unwrap();
+        a.import(&from_b).unwrap();
+        b.import(&from_a).unwrap();
+        assert_eq!(marks(&a), (Some(2), Some(2)));
+        assert_eq!(marks(&b), (Some(2), Some(2)));
+        let c = Manifest::load(3, None, &[]).unwrap();
+        c.import(&first).unwrap();
+        c.import(&from_a).unwrap();
+        c.import(&from_b).unwrap();
+        assert_eq!(marks(&c), (Some(2), Some(2)));
+        // A later write of 3 from either side still changes nothing.
+        b.change(|m| m.put_note(&with(3))).unwrap();
+        assert_eq!(marks(&b), (Some(2), Some(2)));
+    }
+
     /// Every string value the manifest's history holds, as JSON.
     fn history(m: &Manifest) -> String {
         let json = m
@@ -1363,6 +1478,7 @@ mod tests {
             key: key.into(),
             pass: Some(format!("pass-{key}")),
             signed_from: Some(2),
+            edits_pq_from: None,
             ..note(id)
         }
     }
@@ -1480,6 +1596,7 @@ mod tests {
         let back = ManifestNote {
             pass: None,
             signed_from: None,
+            edits_pq_from: None,
             ..secret_note("x", "K")
         };
         let up = b.change(|m| m.put_note(&back)).unwrap().unwrap();

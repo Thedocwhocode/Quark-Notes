@@ -52,6 +52,20 @@ O formato é o da ISO/IEC 7816-4: o conteúdo, um byte `0x80` e zeros. Ler de vo
 cortar os zeros do fim e o marcador; isso só acontece depois de a etiqueta do AEAD
 conferir, então ninguém sem a chave consegue fabricar um preenchimento.
 
+Desde a v0.9.55, cada edição de nota começa com as duas assinaturas do autor (Ed25519 e
+ML-DSA-87) e, na de um editor, o passe do dono: uns 4,7 KiB a mais, ou até 12 KiB, sempre
+do mesmo tamanho para o mesmo autor com o mesmo passe. Arredondar a edição inteira a
+levaria para a faixa do Padmé, onde os degraus são finos (256 bytes perto de 5 KiB), e o
+servidor voltaria a distinguir uma edição de 5 caracteres de uma de 150. Por isso essa
+parte fixa fica fora do arredondamento (`pad_after`, `NoteKey::seal_update_after`): só o
+que vem depois dela cai nas faixas acima, e a parte fixa é somada de volta como é. O
+tamanho dela diz duas coisas ao servidor. Se a edição é do dono ou de um editor, o que
+ele já sabe pela conta que a mandou e pela conta dona do documento. E o formato do passe
+do editor: clássico (de antes da v0.9.55), híbrido sem a chave ML-DSA do editor, ou
+híbrido com ela, então quem olha os tamanhos sabe se o dono já tinha o cartão novo
+daquele editor quando trocou a chave. Esse formato só muda numa troca de chave, que o
+servidor também vê; o texto da edição continua escondido nas faixas.
+
 Vale para as edições e os estados inteiros das notas (`NoteKey::seal_update`), para o
 manifesto (`ManifestKey::seal`) e para os títulos que vão dentro de um convite
 (`NoteKey::encrypt`). O preenchimento nunca empurra um texto cifrado para além do limite
@@ -101,7 +115,11 @@ olha o que o servidor guardou. Ele reprova a CI se:
   fique desatualizado sem ninguém perceber).
 
 Na v0.9.41, o servidor guardou isto (cada tamanho já inclui os 60 bytes fixos de
-cabeçalho, nonce e etiqueta de uma edição, ou os 48 de um pedaço de anexo):
+cabeçalho, nonce e etiqueta de uma edição, ou os 48 de um pedaço de anexo). Desde a
+v0.9.55, cada edição do dono soma a isso 4.762 bytes de assinaturas, sempre os mesmos:
+as quatro notas mais curtas ficam todas com 5.334 bytes, a de 450 caracteres com 5.846, a
+de 1.500 com 6.870, a de 6.000 com 10.966 e a de 20.000 com 25.302 (o teste mede de novo
+a cada execução).
 
 | O que foi escrito | Tamanho no servidor |
 |---|---|

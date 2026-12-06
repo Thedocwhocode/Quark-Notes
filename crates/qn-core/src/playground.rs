@@ -139,7 +139,7 @@ impl Workspace {
             out.held = Some(Held::AwaitingPass);
             return Ok(out);
         };
-        let blob = key.seal_update(id, &update, &signed)?;
+        let blob = crate::edits::seal_edit(&key, id, &update, &signed, plain.len())?;
         let frame = encode(&ClientMsg::Push {
             doc,
             update,
