@@ -149,6 +149,10 @@ pub struct Workspace {
     /// Notes whose log is read again from the start on the next poll:
     /// older keys for them came in with an invite.
     pub(crate) reread_wanted: std::collections::HashSet<qn_sync_proto::DocId>,
+    /// Notes whose scrub failed in this session: the next passes try the
+    /// others first, so a few notes that keep failing never hold back the
+    /// cleanup of the rest (see [`Workspace::settle_note_scrubs`]).
+    pub(crate) scrub_failed: std::collections::HashSet<String>,
     /// The encrypted scratch disk: any file the app needs on disk for a
     /// while goes here, never in clear. Wiped when the vault locks. If it
     /// could not open, the reason, kept for whoever asks for it: the vault
@@ -337,6 +341,7 @@ impl Workspace {
             vectors: None,
             unpark_wanted: false,
             reread_wanted: Default::default(),
+            scrub_failed: Default::default(),
             rascunho,
         };
         if ws.store.meta("manifest_backfilled")?.is_none() {
@@ -1340,25 +1345,30 @@ impl Workspace {
     /// Folds a note's stored updates into one snapshot once there are many,
     /// forgetting what the note no longer shows (see
     /// [`Workspace::scrub_note_history`]); for a note of ours that syncs,
-    /// the server's copy is then owed the same fold. Should the scrub fail,
-    /// the updates are folded as they are, so the store never grows
-    /// without bound; the next fold tries the scrub again.
+    /// the server's copy is owed the same fold in the same transaction,
+    /// so the count that triggers it is never spent without the request.
+    /// Should the scrub fail, the updates are folded as they are, so the
+    /// store never grows without bound, and the note is owed the scrub
+    /// (and, if ours, the fold) again, in the same transaction.
     fn maybe_compact(&mut self, id: &str) -> Result<()> {
         let updates = self.store.updates(id)?;
         let set_up = self.sync_set_up()?;
         if foldable(&updates, set_up) < COMPACT_AFTER {
             return Ok(());
         }
-        if let Err(e) = self.scrub_note_history(id) {
+        if let Err(e) = self.scrub_note_history(id, true) {
             eprintln!("could not forget a note's earlier versions, folded as it is: {e}");
+            let fold = self.server_history_ours(id)?;
             let last = self.sent_unless_syncing(&updates, set_up)?;
             let snapshot = self.doc(id)?.snapshot()?;
-            self.store.compact(id, &snapshot, last)?;
-            return Ok(());
-        }
-        if self.server_history_ours(id)? {
-            self.store
-                .transaction(|st| crate::history::owe_folds(st, [id]))?;
+            self.store.transaction(|st| {
+                st.compact(id, &snapshot, last)?;
+                crate::history::owe_scrubs(st, [id])?;
+                if fold {
+                    crate::history::owe_folds(st, [id])?;
+                }
+                Ok(())
+            })?;
         }
         Ok(())
     }
@@ -1862,6 +1872,9 @@ impl Workspace {
     /// After sync is turned on (or moved to a new server): everything this
     /// vault holds goes up as one update per note plus the whole manifest.
     pub(crate) fn seed_sync(&mut self) -> Result<()> {
+        // A note still owed a scrub goes up with what it no longer shows:
+        // the server's copy is owed a fold, asked before it goes up.
+        self.owe_folds_for_owed_scrubs()?;
         self.store.mark_all_synced()?;
         // Where the old server put our changes means nothing on the new one.
         self.store.delete_meta(crate::sync::MANIFEST_PUSHED)?;

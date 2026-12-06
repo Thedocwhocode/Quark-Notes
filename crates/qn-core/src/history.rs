@@ -41,6 +41,9 @@ pub(crate) const NOTE_SCRUBS: &str = "note_scrubs";
 /// Meta key: our notes whose history on the server is owed a scrubbed
 /// fold, as a JSON map from note id to the number of the latest request.
 pub(crate) const NOTE_FOLDS: &str = "note_folds";
+/// Meta key: the number of the latest fold request ever made (see
+/// [`owe_folds`]), kept when every request is paid.
+const NOTE_FOLD_COUNT: &str = "note_fold_count";
 /// Meta key: every note of this vault was owed a scrub once, here and,
 /// for ours, on the server. A vault kept by a version before the scrub
 /// holds in each note's history everything ever deleted from it; without
@@ -94,13 +97,17 @@ pub(crate) fn owe_scrubs<'a>(
 }
 
 /// Adds notes to the fold debt in [`NOTE_FOLDS`], inside the caller's
-/// transaction: each gets a request numbered after every earlier one.
+/// transaction: each gets a request numbered after every earlier one,
+/// paid or not. The count lives in [`NOTE_FOLD_COUNT`], so a number is
+/// never given twice: an answer to a fold still on its way, for a request
+/// paid meanwhile, can never pay a newer one that took its number.
 pub(crate) fn owe_folds<'a>(
     st: &qn_store::Store,
     ids: impl IntoIterator<Item = &'a str>,
 ) -> qn_store::Result<()> {
     let mut owed: BTreeMap<String, u64> = json_meta(st, NOTE_FOLDS)?;
-    let next = owed.values().max().map_or(1, |n| n + 1);
+    let counted: u64 = json_meta(st, NOTE_FOLD_COUNT)?;
+    let next = owed.values().copied().max().unwrap_or(0).max(counted) + 1;
     let before = owed.clone();
     for id in ids {
         owed.insert(id.to_owned(), next);
@@ -108,6 +115,7 @@ pub(crate) fn owe_folds<'a>(
     if owed == before {
         return Ok(());
     }
+    set_json_meta(st, NOTE_FOLD_COUNT, &next, false)?;
     set_json_meta(st, NOTE_FOLDS, &owed, false)
 }
 
@@ -134,7 +142,15 @@ impl Workspace {
     /// have yet stay apart, scrubbed too. With sync never set up, every
     /// update counts as sent first, since it has nowhere to go. The copy
     /// in memory is read again from the store, so it forgets as well.
-    pub(crate) fn scrub_note_history(&mut self, id: &str) -> Result<()> {
+    ///
+    /// With `fold`, a note of ours that syncs is also owed a fold of its
+    /// history on the server (see [`NOTE_FOLDS`]), in the same transaction
+    /// as the scrub: a crash or a failed write never leaves the copy here
+    /// clean and the server's with nothing asking to clean it. A scrub
+    /// paying a debt or made for a fold passes `false`: owing a fold on
+    /// every scrub would have two devices of ours fold each other's folds.
+    pub(crate) fn scrub_note_history(&mut self, id: &str, fold: bool) -> Result<()> {
+        let fold = fold && self.server_history_ours(id)?;
         let updates = self.store.updates(id)?;
         let sync = self.sync_set_up()?;
         let last = self.sent_unless_syncing(&updates, sync)?;
@@ -145,6 +161,9 @@ impl Workspace {
             st.compact(id, &snapshot, last)?;
             for (u, data) in unsent.iter().zip(&again) {
                 st.replace_update(u.seq, data)?;
+            }
+            if fold {
+                owe_folds(st, [id])?;
             }
             Ok(())
         })?;
@@ -182,29 +201,29 @@ impl Workspace {
     /// owner's to fold.
     pub fn forget_note_versions(&mut self, id: &str) -> Result<()> {
         self.store.note(id)?;
-        self.scrub_note_history(id)?;
-        if self.server_history_ours(id)? {
-            self.store.transaction(|st| owe_folds(st, [id]))?;
-        }
-        Ok(())
+        self.scrub_note_history(id, true)
     }
 
     /// Pays part of the debt in [`NOTE_SCRUBS`]: up to
     /// [`SCRUBS_PER_PASS`] notes scrubbed here. A note gone meanwhile
-    /// needs none. A note that fails keeps its place, and the next pass
-    /// tries it again; the error is returned once the others were tried.
-    /// Owes, once, every note of a vault that predates the scrub.
+    /// needs none. A note that fails keeps its debt and goes to the back
+    /// of the line for this session (`Workspace::scrub_failed`): every
+    /// pass takes the notes not failed yet first, so the others still move
+    /// on; the error is returned once the others were tried. Owes, once,
+    /// every note of a vault that predates the scrub; a note whose owner
+    /// cannot be read stops that, to be tried again, rather than being
+    /// taken for someone else's and never folded on the server.
     pub(crate) fn settle_note_scrubs(&mut self) -> Result<()> {
         if self.store.meta(NOTE_HISTORY_SEEDED)?.is_none() {
             let ids = self.store.all_note_ids()?;
-            let ours: Vec<&str> = if self.sync_set_up()? {
-                ids.iter()
-                    .map(String::as_str)
-                    .filter(|id| matches!(self.store.note_owner(id), Ok(None)))
-                    .collect()
-            } else {
-                Vec::new()
-            };
+            let mut ours = Vec::new();
+            if self.sync_set_up()? {
+                for id in &ids {
+                    if self.store.note_owner(id)?.is_none() {
+                        ours.push(id.as_str());
+                    }
+                }
+            }
             self.store.transaction(|st| {
                 owe_scrubs(st, ids.iter().map(String::as_str))?;
                 owe_folds(st, ours.iter().copied())?;
@@ -212,23 +231,31 @@ impl Workspace {
             })?;
         }
         let owed: BTreeSet<String> = json_meta(&self.store, NOTE_SCRUBS)?;
+        let (fresh, retried): (Vec<String>, Vec<String>) = owed
+            .into_iter()
+            .partition(|id| !self.scrub_failed.contains(id));
         let mut done = Vec::new();
         let mut failed = None;
-        for id in owed.into_iter().take(SCRUBS_PER_PASS) {
+        for id in fresh.into_iter().chain(retried).take(SCRUBS_PER_PASS) {
             match self.store.note(&id) {
                 Err(qn_store::StoreError::NotFound(_)) => done.push(id),
                 Err(e) => {
                     failed.get_or_insert_with(|| CoreError::from(e));
+                    self.scrub_failed.insert(id);
                 }
-                Ok(_) => match self.scrub_note_history(&id) {
+                Ok(_) => match self.scrub_note_history(&id, false) {
                     Ok(()) => done.push(id),
                     Err(e) => {
                         failed.get_or_insert(e);
+                        self.scrub_failed.insert(id);
                     }
                 },
             }
         }
         if !done.is_empty() {
+            for id in &done {
+                self.scrub_failed.remove(id);
+            }
             self.store.transaction(|st| {
                 let mut left: BTreeSet<String> = json_meta(st, NOTE_SCRUBS)?;
                 for id in &done {
@@ -238,6 +265,23 @@ impl Workspace {
             })?;
         }
         failed.map_or(Ok(()), Err)
+    }
+
+    /// Owes a fold on the server for every note of ours whose scrub is
+    /// still owed here, inside the caller's transaction. Called when sync
+    /// is set up (see [`Workspace::seed_sync`]): such a note goes up with
+    /// its whole history, deleted text included, and the scrub that pays
+    /// its debt later forgets only the copy here.
+    pub(crate) fn owe_folds_for_owed_scrubs(&mut self) -> Result<()> {
+        let owed: BTreeSet<String> = json_meta(&self.store, NOTE_SCRUBS)?;
+        let mut ours = Vec::new();
+        for id in &owed {
+            if self.store.note_owner(id)?.is_none() {
+                ours.push(id.as_str());
+            }
+        }
+        self.store.transaction(|st| owe_folds(st, ours))?;
+        Ok(())
     }
 
     /// [`Workspace::settle_note_scrubs`] where a failure only waits for the
@@ -413,5 +457,85 @@ mod tests {
         for id in &ids {
             assert!(!stored_history(&ws, id).contains("SEGREDO"));
         }
+    }
+
+    /// A request paid while a fold of it may still be on its way never
+    /// gives its number to a newer one: that fold's answer can only pay
+    /// its own request.
+    #[test]
+    fn a_fold_number_is_never_given_twice() {
+        let (_d, ws) = ws();
+        owe_folds(&ws.store, ["a"]).unwrap();
+        let first = owed_folds(&ws.store).unwrap()["a"];
+        fold_paid(&ws.store, "a", first).unwrap();
+        assert!(ws.store.meta(NOTE_FOLDS).unwrap().is_none());
+        owe_folds(&ws.store, ["a"]).unwrap();
+        let second = owed_folds(&ws.store).unwrap()["a"];
+        assert!(second > first);
+        // The answer to the first fold arrives late: the second stays owed.
+        fold_paid(&ws.store, "a", first).unwrap();
+        assert_eq!(owed_folds(&ws.store).unwrap()["a"], second);
+    }
+
+    /// Notes whose scrub keeps failing go to the back of the line: the
+    /// others are still reached, however many fail.
+    #[test]
+    fn notes_that_keep_failing_do_not_hold_back_the_others() {
+        let (_d, mut ws) = ws();
+        let broken: Vec<String> = (0..SCRUBS_PER_PASS)
+            .map(|_| note_with_a_deleted_secret(&mut ws))
+            .collect();
+        let good = note_with_a_deleted_secret(&mut ws);
+        for id in &broken {
+            ws.store.compact(id, b"not a snapshot", 0).unwrap();
+            ws.docs.remove(id);
+        }
+        owe_scrubs(&ws.store, broken.iter().map(String::as_str)).unwrap();
+        owe_scrubs(&ws.store, [good.as_str()]).unwrap();
+        // However the ids sort, two passes reach the good note.
+        let _ = ws.settle_note_scrubs();
+        assert!(ws.settle_note_scrubs().is_err());
+        let left: BTreeSet<String> = json_meta(&ws.store, NOTE_SCRUBS).unwrap();
+        assert!(!left.contains(&good));
+        assert_eq!(left.len(), SCRUBS_PER_PASS, "the broken ones stay owed");
+        assert!(!stored_history(&ws, &good).contains("SEGREDO"));
+    }
+
+    /// A note still owed its scrub when sync is set up goes up with what
+    /// it no longer shows: the server's copy is owed a fold before it
+    /// goes. Someone else's note is not ours to fold.
+    #[test]
+    fn a_note_owed_a_scrub_when_sync_is_set_up_is_owed_a_fold() {
+        let (_d, mut ws) = ws();
+        let id = note_with_a_deleted_secret(&mut ws);
+        let theirs = note_with_a_deleted_secret(&mut ws);
+        ws.store.set_note_owner(&theirs, &[7; 16]).unwrap();
+        owe_scrubs(&ws.store, [id.as_str(), theirs.as_str()]).unwrap();
+        ws.enable_sync("wss://exemplo.org/v1/sync").unwrap();
+        let owed = owed_folds(&ws.store).unwrap();
+        assert!(owed.contains_key(&id));
+        assert!(!owed.contains_key(&theirs));
+    }
+
+    /// Many changes to a note of ours that syncs fold it here and owe the
+    /// server's copy the same fold, together.
+    #[test]
+    fn many_changes_to_a_synced_note_owe_its_server_fold() {
+        let (_d, mut ws) = ws();
+        ws.store.set_meta("sync_server", b"wss://exemplo").unwrap();
+        let id = note_with_a_deleted_secret(&mut ws);
+        for i in 0..crate::workspace::COMPACT_AFTER_FOR_TESTS {
+            ws.set_note_text(&id, &format!("Plano\n🦀 {i}")).unwrap();
+            let seqs: Vec<i64> = ws
+                .store
+                .updates(&id)
+                .unwrap()
+                .iter()
+                .map(|u| u.seq)
+                .collect();
+            ws.store.mark_synced(&seqs).unwrap();
+        }
+        assert!(!stored_history(&ws, &id).contains("SEGREDO"));
+        assert!(owed_folds(&ws.store).unwrap().contains_key(&id));
     }
 }

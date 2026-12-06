@@ -778,6 +778,11 @@ impl SyncChanges {
     }
 }
 
+/// A fold of a note on its way to the server: the id of the update it
+/// carries, and the history request it pays (note id and request number),
+/// if a history fold.
+type FoldInFlight = ([u8; 16], Option<(String, u64)>);
+
 /// One connection's worth of sync state. Start a new one per connection.
 pub struct SyncSession {
     phase: Phase,
@@ -788,9 +793,13 @@ pub struct SyncSession {
     /// Documents waiting for a key this device does not have yet. They are
     /// followed again once a key arrives (manifest or key epoch).
     parked: HashSet<DocId>,
-    /// Subscriptions sent and not answered yet, with the count of
-    /// [`SyncSession::unpark`] calls when each went out.
-    subscribing: HashMap<DocId, u64>,
+    /// Subscriptions sent and not answered yet, oldest first, each with
+    /// the count of [`SyncSession::unpark`] calls when it went out. The
+    /// server answers them in the order they went, so the front is the
+    /// one an answer is for, and an answer with more behind it is for a
+    /// subscription a newer one replaced (see
+    /// [`SyncSession::subscription_answered`]).
+    subscribing: HashMap<DocId, VecDeque<u64>>,
     /// How many times parked documents were followed again.
     unparks: u64,
     /// Documents whose log this session has read up to the head the server
@@ -816,9 +825,18 @@ pub struct SyncSession {
     /// this connection: not sent again until the next one, whether the
     /// server answers `Compacted` or turns it down.
     folds_sent: HashSet<DocId>,
-    /// History folds (see [`crate::history`]) on their way on this
-    /// connection: the note and the number of the request each answers.
-    history_folds: HashMap<DocId, (String, u64)>,
+    /// Folds of our notes' history on their way on this connection, by
+    /// document: the fold's update id and, for a history fold (see
+    /// [`crate::history`]), the note and the number of the request it
+    /// pays. Every fold is here from the moment it goes until the server
+    /// answers it, whoever made it (a poll, a share, the person), and no
+    /// other fold of the note goes meanwhile (see
+    /// [`Workspace::compact_note`]): the server's `Compacted` names no
+    /// update, so only one fold a note at a time tells which request it
+    /// answers. One the server turns down for another reason than its size
+    /// or a newer key stays here until the connection ends: no fold of
+    /// that note goes before, and a debt it would have paid stays owed.
+    folds_in_flight: HashMap<DocId, FoldInFlight>,
     /// Role changes this session holds back, by nonce, while a share to
     /// the same person on the same note waits for the server's answer to
     /// its grant (see [`Workspace::roles_released`]).
@@ -887,7 +905,13 @@ impl SyncSession {
                 ClientMsg::Subscribe { docs } => {
                     for sub in docs {
                         self.targets.remove(&sub.doc);
-                        self.subscribing.remove(&sub.doc);
+                        // The newest one went last and was not sent.
+                        if let Some(sent) = self.subscribing.get_mut(&sub.doc) {
+                            sent.pop_back();
+                            if sent.is_empty() {
+                                self.subscribing.remove(&sub.doc);
+                            }
+                        }
                     }
                 }
                 ClientMsg::DeleteDoc { doc } => {
@@ -905,11 +929,17 @@ impl SyncSession {
                 // sent after all: no answer will come for it, so a later
                 // poll of this connection sends it. One the server turned
                 // down was sent, and stays marked.
-                ClientMsg::Compact { doc, .. } => {
+                ClientMsg::Compact { doc, update, .. } => {
                     self.folds_sent.remove(doc);
-                    // A history fold not sent stays owed; no answer will
-                    // pay it, nor should a later share fold's.
-                    self.history_folds.remove(doc);
+                    // Not on its way after all: a history fold not sent
+                    // stays owed, and another fold of the note may go.
+                    if self
+                        .folds_in_flight
+                        .get(doc)
+                        .is_some_and(|(id, _)| id == &update.0)
+                    {
+                        self.folds_in_flight.remove(doc);
+                    }
                 }
                 // Not sent after all, so no answer will come for it: it goes
                 // on a later poll, not only on the next connection.
@@ -952,7 +982,7 @@ impl SyncSession {
             deleting: HashSet::new(),
             grants_held: HashSet::new(),
             folds_sent: HashSet::new(),
-            history_folds: HashMap::new(),
+            folds_in_flight: HashMap::new(),
             roles_held: HashSet::new(),
             notices_sent: HashSet::new(),
             headers_unanswered: VecDeque::new(),
@@ -968,6 +998,18 @@ impl SyncSession {
     /// Whether the session is past the login and can sync.
     pub fn is_ready(&self) -> bool {
         self.phase == Phase::Ready
+    }
+
+    /// Refuses, with "connect to the sync server to {what}", a step that
+    /// needs the server (sharing, devices, folds) while not logged in.
+    pub(crate) fn connected_to(&self, what: &str) -> Result<()> {
+        if self.is_ready() {
+            Ok(())
+        } else {
+            Err(CoreError::Invalid(format!(
+                "connect to the sync server to {what}"
+            )))
+        }
     }
 
     /// A session past the handshake, for tests that drive sync without a
@@ -1002,6 +1044,22 @@ impl SyncSession {
     /// Takes the changes collected so far.
     pub fn take_changes(&mut self) -> SyncChanges {
         std::mem::take(&mut self.changes)
+    }
+
+    /// Takes the answer the server just gave to a subscription of `doc`
+    /// off the line: the count of unparks when it went out, and whether a
+    /// newer subscription of the same document is still unanswered. Such
+    /// an answer is for one the newer replaced (the note was parked and
+    /// followed again meanwhile): its head says nothing of what the newer
+    /// one still has to read. `None` when none was waiting.
+    fn subscription_answered(&mut self, doc: &DocId) -> Option<(u64, bool)> {
+        let sent = self.subscribing.get_mut(doc)?;
+        let at = sent.pop_front();
+        let later = !sent.is_empty();
+        if !later {
+            self.subscribing.remove(doc);
+        }
+        at.map(|at| (at, later))
     }
 
     /// Follows parked documents again from their cursor.
@@ -1849,7 +1907,16 @@ impl Workspace {
                 head,
                 writable,
             } => {
-                s.subscribing.remove(&doc);
+                // An answer to a subscription a newer one replaced: the
+                // newer one's catch-up comes after it, and its head would
+                // step the cursor over what that catch-up has to bring
+                // (an update this device parked on, say). Its own answer
+                // does the rest.
+                if s.subscription_answered(&doc)
+                    .is_some_and(|(_, later)| later)
+                {
+                    return Ok(vec![]);
+                }
                 // The server sends a document's catch-up before saying it
                 // is followed, on the same connection, so every key epoch
                 // that was in the log when this device subscribed has been
@@ -1942,8 +2009,13 @@ impl Workspace {
                     self.forget_pending_delete(d)?;
                 }
                 if let Some(d) = doc
-                    && let Some(sent_at) = s.subscribing.remove(&d)
+                    && let Some((sent_at, later)) = s.subscription_answered(&d)
                 {
+                    // A refusal of a subscription a newer one replaced:
+                    // the newer one gets its own answer.
+                    if later {
+                        return Ok(vec![]);
+                    }
                     let target = s.targets.remove(&d);
                     s.caught_up.remove(&d);
                     let outdated = sent_at != s.unparks;
@@ -1997,7 +2069,18 @@ impl Workspace {
                 if let Some(Target::Note(note_id)) = s.targets.get(&doc).cloned() {
                     self.raise_epoch_seen(&note_id, key_version)?;
                 }
-                if !s.in_flight.remove(&update.0) {
+                // A fold of ours turned back: answered, so another may go.
+                // A history fold stays owed and goes again by itself; one
+                // the person or a share asked for is said.
+                let history = match s.folds_in_flight.get(&doc) {
+                    Some((id, debt)) if *id == update.0 => {
+                        let history = debt.is_some();
+                        s.folds_in_flight.remove(&doc);
+                        history
+                    }
+                    _ => false,
+                };
+                if !s.in_flight.remove(&update.0) && !history {
                     // Not an edit of ours on its way: a fold of the history.
                     s.changes.errors.push(
                         "the note's key changed while its history was being folded; fold it again in a moment"
@@ -2451,7 +2534,7 @@ impl Workspace {
             });
             // Following it again means reading its log again first.
             s.caught_up.remove(&doc);
-            s.subscribing.insert(doc, s.unparks);
+            s.subscribing.entry(doc).or_default().push_back(s.unparks);
             s.targets.insert(doc, target);
         }
         if !subs.is_empty() {
@@ -3380,16 +3463,12 @@ impl Workspace {
     /// the server must know the person).
     pub fn share_note(
         &mut self,
-        s: &SyncSession,
+        s: &mut SyncSession,
         note_id: &str,
         code: &str,
         role: Role,
     ) -> Result<Vec<ClientMsg>> {
-        if !s.is_ready() {
-            return Err(CoreError::Invalid(
-                "connect to the sync server to share".into(),
-            ));
-        }
+        s.connected_to("share")?;
         self.same_account(s)?;
         let recipient = parse_share_code(code)?;
         if recipient == self.identity.public() {
@@ -3536,19 +3615,6 @@ impl Workspace {
         // waits for the server's `Compacted` (`folded_shares_released`);
         // the share remembers the fold on disk, so a refusal or a lost
         // answer folds again on the next connection before any grant.
-        let fold = if left_out && !keys_held {
-            self.compact_note(s, note_id)?
-        } else {
-            Vec::new()
-        };
-        share.fold = !fold.is_empty();
-        let first = if share.fold {
-            fold
-        } else {
-            vec![grant_msg(&share)]
-        };
-        pending.push(share);
-        let pending = serde_json::to_vec(&pending)?;
         // An invite that waited here for this person's card is replaced by
         // this share, in the same write: its older role never goes out
         // after it.
@@ -3558,22 +3624,51 @@ impl Workspace {
             Some(r) => Some(Some(serde_json::to_vec(&r)?)),
             None => None,
         };
-        self.store.transaction(|st| {
-            st.add_member_since(note_id, &member.0, &code, role_name(role), key.version)?;
-            st.remember_contact(&member.0, &code, now_ms())?;
-            st.set_meta(PENDING_SHARES, &pending)?;
-            if let Some(left) = &awaiting {
-                left.save(st)?;
+        // The fold, last before the write: it goes in the session's folds
+        // on their way (see `SyncSession::folds_in_flight`), and once on
+        // this connection, so the poll does not send it a second time
+        // (`fold_ready`). A write that fails gives it back (see below).
+        let fold = if left_out && !keys_held {
+            self.compact_note(s, note_id)?
+        } else {
+            Vec::new()
+        };
+        share.fold = !fold.is_empty();
+        let first = if share.fold {
+            s.folds_sent.insert(doc);
+            fold
+        } else {
+            vec![grant_msg(&share)]
+        };
+        let folding = share.fold;
+        pending.push(share);
+        let stored = serde_json::to_vec(&pending)
+            .map_err(CoreError::from)
+            .and_then(|pending| {
+                Ok(self.store.transaction(|st| {
+                    st.add_member_since(note_id, &member.0, &code, role_name(role), key.version)?;
+                    st.remember_contact(&member.0, &code, now_ms())?;
+                    st.set_meta(PENDING_SHARES, &pending)?;
+                    if let Some(left) = &awaiting {
+                        left.save(st)?;
+                    }
+                    if let Some(bytes) = &rekeys {
+                        st.set_meta(ROLE_REKEYS, bytes)?;
+                    }
+                    match &roles {
+                        Some(Some(bytes)) => st.set_meta(members::PENDING_ROLES, bytes),
+                        Some(None) => st.delete_meta(members::PENDING_ROLES),
+                        None => Ok(()),
+                    }
+                })?)
+            });
+        if let Err(e) = stored {
+            // Nothing written, so the fold does not go.
+            if folding {
+                s.release(&first);
             }
-            if let Some(bytes) = &rekeys {
-                st.set_meta(ROLE_REKEYS, bytes)?;
-            }
-            match &roles {
-                Some(Some(bytes)) => st.set_meta(members::PENDING_ROLES, bytes),
-                Some(None) => st.delete_meta(members::PENDING_ROLES),
-                None => Ok(()),
-            }
-        })?;
+            return Err(e);
+        }
         // The key change is owed (saved above): if it fails now, the next
         // poll makes it (`role_rekeys_owed`).
         if rekey && let Err(e) = self.rotate(note_id, None) {
@@ -3879,7 +3974,7 @@ impl Workspace {
             return Ok(true);
         }
         let doc = Fixed(p.doc);
-        if s.folds_sent.contains(&doc) {
+        if s.folds_sent.contains(&doc) || s.folds_in_flight.contains_key(&doc) {
             return Ok(false);
         }
         if matches!(
@@ -4106,11 +4201,7 @@ impl Workspace {
         code: &str,
         role: Role,
     ) -> Result<Vec<ClientMsg>> {
-        if !s.is_ready() {
-            return Err(CoreError::Invalid(
-                "connect to the sync server to change sharing".into(),
-            ));
-        }
+        s.connected_to("change sharing")?;
         self.same_account(s)?;
         let member = account_of(&parse_share_code(code)?);
         let (doc, ours) = self.note_doc(note_id)?;
@@ -4201,11 +4292,7 @@ impl Workspace {
     /// key epoch signed by us). They keep what they already downloaded, but
     /// cannot read anything written from now on.
     pub fn unshare_note(&mut self, s: &SyncSession, note_id: &str, code: &str) -> Result<()> {
-        if !s.is_ready() {
-            return Err(CoreError::Invalid(
-                "connect to the sync server to stop sharing".into(),
-            ));
-        }
+        s.connected_to("stop sharing")?;
         self.same_account(s)?;
         let member = account_of(&parse_share_code(code)?);
         let (_, ours) = self.note_doc(note_id)?;
@@ -4982,12 +5069,21 @@ impl Workspace {
     /// shows, as the copy here does from now on. Edits after our cursor
     /// stay. Returns the message to send; nothing if there is nothing to
     /// fold yet.
-    pub fn compact_note(&mut self, s: &SyncSession, note_id: &str) -> Result<Vec<ClientMsg>> {
-        if !s.is_ready() {
-            return Err(CoreError::Invalid(
-                "connect to the sync server to fold the history".into(),
-            ));
-        }
+    pub fn compact_note(&mut self, s: &mut SyncSession, note_id: &str) -> Result<Vec<ClientMsg>> {
+        self.compact_note_paying(s, note_id, None)
+    }
+
+    /// [`Workspace::compact_note`], with the history fold request it pays
+    /// (`debt`, see [`crate::history`]): the fold goes in the session's
+    /// folds on their way with it, so only the server's answer to this
+    /// fold pays it. Refused while another fold of the note is on its way.
+    pub(crate) fn compact_note_paying(
+        &mut self,
+        s: &mut SyncSession,
+        note_id: &str,
+        debt: Option<(String, u64)>,
+    ) -> Result<Vec<ClientMsg>> {
+        s.connected_to("fold the history")?;
         self.same_account(s)?;
         self.store.note(note_id)?;
         let (doc, ours) = self.note_doc(note_id)?;
@@ -5002,6 +5098,14 @@ impl Workspace {
             // stopped at an update under a key not here yet).
             return Err(CoreError::Invalid(
                 "this note is still syncing; fold its history in a moment".into(),
+            ));
+        }
+        if s.folds_in_flight.contains_key(&doc) {
+            // The server's answer names no fold: a second one now could
+            // take the first one's answer for its own.
+            return Err(CoreError::Invalid(
+                "a fold of this note's history is still on its way; fold it again in a moment"
+                    .into(),
             ));
         }
         if self.store.outbox()?.iter().any(|(_, n, kind, _)| {
@@ -5022,7 +5126,7 @@ impl Workspace {
         // The copy here forgets first what the note no longer shows, and
         // the base is made from it: the server's history forgets the same
         // (see `crate::history`).
-        self.scrub_note_history(note_id)?;
+        self.scrub_note_history(note_id, false)?;
         let snapshot = self.note_snapshot(note_id)?;
         let key = self.sealing_key(note_id)?;
         let id: [u8; 16] = qn_crypto::random_bytes()?;
@@ -5030,17 +5134,13 @@ impl Workspace {
         let signed = self
             .sign_outgoing(note_id, key.version, &Fixed(id), &snapshot)?
             .ok_or_else(|| CoreError::Invalid("the owner's fold could not be signed".into()))?;
+        let data = crate::edits::seal_edit(&key, note_id, &Fixed(id), &signed, snapshot.len())?;
+        s.folds_in_flight.insert(doc, (id, debt));
         Ok(vec![ClientMsg::Compact {
             doc,
             covers,
             update: Fixed(id),
-            data: ByteBuf::from(crate::edits::seal_edit(
-                &key,
-                note_id,
-                &Fixed(id),
-                &signed,
-                snapshot.len(),
-            )?),
+            data: ByteBuf::from(data),
         }])
     }
 
@@ -5048,11 +5148,7 @@ impl Workspace {
 
     /// Asks the server for this account's devices; needs a ready session.
     pub fn list_devices(&self, s: &SyncSession) -> Result<Vec<ClientMsg>> {
-        if !s.is_ready() {
-            return Err(CoreError::Invalid(
-                "connect to the sync server to see your devices".into(),
-            ));
-        }
+        s.connected_to("see your devices")?;
         self.same_account(s)?;
         Ok(vec![ClientMsg::ListDevices])
     }
@@ -5061,11 +5157,7 @@ impl Workspace {
     /// is signed with the account's identity key; the server ends the
     /// device's sessions and refuses its logins from now on.
     pub fn revoke_device(&self, s: &SyncSession, device_hex: &str) -> Result<Vec<ClientMsg>> {
-        if !s.is_ready() {
-            return Err(CoreError::Invalid(
-                "connect to the sync server to revoke a device".into(),
-            ));
-        }
+        s.connected_to("revoke a device")?;
         self.same_account(s)?;
         let device = Fixed::<32>::from_hex(device_hex.trim())
             .ok_or_else(|| CoreError::Invalid("not a device id".into()))?;
@@ -5752,6 +5844,46 @@ mod stale_tests {
         (d, w, s, note_id, doc)
     }
 
+    /// Two test folders kept alive as long as the vaults in them.
+    type TwoFolders = (tempfile::TempDir, tempfile::TempDir);
+
+    /// The vault of [`synced_edit_acked`] sharing its note with Bia as an
+    /// editor: both folders, the vault, Bia's vault, the session, the
+    /// note, its document and what the share sent.
+    fn synced_and_shared_with_bia() -> (
+        TwoFolders,
+        Workspace,
+        Workspace,
+        SyncSession,
+        String,
+        DocId,
+        Vec<ClientMsg>,
+    ) {
+        let (d, mut w, mut s, note_id, doc) = synced_edit_acked();
+        let other = tempfile::tempdir().unwrap();
+        let bia_ws = workspace(&other);
+        let out = share_as_editor(&mut w, &mut s, &note_id, &bia_ws);
+        ((d, other), w, bia_ws, s, note_id, doc, out)
+    }
+
+    /// Shares the note of [`edit_acked_and_someone`] as a reader, then
+    /// again as an editor before the server answered the first: the
+    /// setup, the session and what each share sent.
+    fn shared_then_replaced() -> (
+        TwoFolders,
+        Workspace,
+        SyncSession,
+        String,
+        DocId,
+        Vec<ClientMsg>,
+        Vec<ClientMsg>,
+    ) {
+        let (dirs, mut w, mut s, note_id, doc, code) = edit_acked_and_someone();
+        let first = w.share_note(&mut s, &note_id, &code, Role::Reader).unwrap();
+        let second = w.share_note(&mut s, &note_id, &code, Role::Editor).unwrap();
+        (dirs, w, s, note_id, doc, first, second)
+    }
+
     /// A note followed and caught up, whose one edit, sent under key 1,
     /// the server has acknowledged.
     pub(in crate::sync) fn one_edit_acked(w: &mut Workspace) -> (SyncSession, String, DocId) {
@@ -6164,7 +6296,7 @@ mod stale_tests {
         let out = w.sync_poll(&mut s).unwrap();
         let epoch = epoch_push(&out).expect("the epoch goes out");
         assert!(edits(&out, doc).is_empty(), "edits wait behind the epoch");
-        let fold = w.compact_note(&s, &note_id).unwrap_err().to_string();
+        let fold = w.compact_note(&mut s, &note_id).unwrap_err().to_string();
         assert!(fold.contains("new key is still on its way"), "{fold}");
 
         // Stored: from now on, key 2.
@@ -6173,7 +6305,7 @@ mod stale_tests {
         let sent = edits(&out, doc);
         assert!(!sent.is_empty());
         assert!(sent.iter().all(|(_, v)| *v == 2), "{sent:?}");
-        assert!(w.compact_note(&s, &note_id).is_ok());
+        assert!(w.compact_note(&mut s, &note_id).is_ok());
     }
 
     #[test]
@@ -6266,11 +6398,11 @@ mod stale_tests {
         let other = tempfile::tempdir().unwrap();
         let bia = workspace(&other).identity.public();
         let code = share_code(&bia);
-        let (s, note_id, _) = one_edit_acked(&mut w);
+        let (mut s, note_id, _) = one_edit_acked(&mut w);
         w.record_member_removed(&note_id, &account_of(&bia).0, 3)
             .unwrap();
         let refused = w
-            .share_note(&s, &note_id, &code, Role::Editor)
+            .share_note(&mut s, &note_id, &code, Role::Editor)
             .unwrap_err()
             .to_string();
         assert!(refused.contains("removal"), "{refused}");
@@ -6278,7 +6410,7 @@ mod stale_tests {
         // Someone else is shared as before.
         let third = tempfile::tempdir().unwrap();
         let carol = share_code(&workspace(&third).identity.public());
-        assert!(w.share_note(&s, &note_id, &carol, Role::Reader).is_ok());
+        assert!(w.share_note(&mut s, &note_id, &carol, Role::Reader).is_ok());
     }
 
     #[test]
@@ -6288,7 +6420,7 @@ mod stale_tests {
         w.remove_and_rotate(&note_id, &bia.0).unwrap();
 
         let refused = w
-            .share_note(&s, &note_id, &code, Role::Editor)
+            .share_note(&mut s, &note_id, &code, Role::Editor)
             .unwrap_err()
             .to_string();
         assert!(refused.contains("still on its way"), "{refused}");
@@ -6296,10 +6428,10 @@ mod stale_tests {
         let epoch = epoch_push(&w.sync_poll(&mut s).unwrap()).unwrap();
         w.sync_handle(&mut s, ack(doc, epoch, 2)).unwrap();
         // The epoch is stored but the removal is not confirmed yet.
-        assert!(w.share_note(&s, &note_id, &code, Role::Editor).is_err());
+        assert!(w.share_note(&mut s, &note_id, &code, Role::Editor).is_err());
         w.sync_handle(&mut s, ServerMsg::Revoked { doc, member: bia })
             .unwrap();
-        assert!(w.share_note(&s, &note_id, &code, Role::Editor).is_ok());
+        assert!(w.share_note(&mut s, &note_id, &code, Role::Editor).is_ok());
     }
 
     fn envelopes(out: &[ClientMsg]) -> Vec<AccountId> {
@@ -6351,7 +6483,7 @@ mod stale_tests {
     /// editor.
     fn share_as_editor(
         w: &mut Workspace,
-        s: &SyncSession,
+        s: &mut SyncSession,
         note_id: &str,
         person: &Workspace,
     ) -> Vec<ClientMsg> {
@@ -6374,11 +6506,11 @@ mod stale_tests {
     #[test]
     fn a_share_replaces_a_role_change_still_on_its_way() {
         let (_dirs, mut w, mut s, note_id, _, code) = edit_acked_and_someone();
-        w.share_note(&s, &note_id, &code, Role::Editor).unwrap();
+        w.share_note(&mut s, &note_id, &code, Role::Editor).unwrap();
         w.set_member_role(&mut s, &note_id, &code, Role::Reader)
             .unwrap();
         assert_eq!(w.pending_roles().unwrap().len(), 1);
-        w.share_note(&s, &note_id, &code, Role::Editor).unwrap();
+        w.share_note(&mut s, &note_id, &code, Role::Editor).unwrap();
         assert!(w.pending_roles().unwrap().is_empty());
     }
 
@@ -6388,7 +6520,7 @@ mod stale_tests {
     #[test]
     fn a_role_change_whose_key_change_fails_is_undone() {
         let (_dirs, mut w, mut s, note_id, doc, code) = edit_acked_and_someone();
-        let out = w.share_note(&s, &note_id, &code, Role::Reader).unwrap();
+        let out = w.share_note(&mut s, &note_id, &code, Role::Reader).unwrap();
         let bia = grants(&out)[0].0;
         granted(&mut w, &mut s, doc, bia, Role::Reader, grant_nonce(&out));
         let keys_before = w.store.note_keys(&note_id).unwrap().len();
@@ -6435,7 +6567,7 @@ mod stale_tests {
         share_delivered(&mut w, &mut s, &note_id, doc, &bia_id);
         let before = w.newest_key_version(&note_id).unwrap();
         let mut out = w
-            .share_note(&s, &note_id, &share_code(&bia_id), Role::Reader)
+            .share_note(&mut s, &note_id, &share_code(&bia_id), Role::Reader)
             .unwrap();
         out.extend(w.sync_poll(&mut s).unwrap());
         let (eid, epoch) = pushed_epoch_of(&out, &note_id).expect("the key changes");
@@ -6741,7 +6873,7 @@ mod stale_tests {
     #[test]
     fn a_role_change_after_a_granted_share_still_goes_on_reconnect() {
         let (_dirs, mut w, mut s, note_id, doc, code) = edit_acked_and_someone();
-        let out = w.share_note(&s, &note_id, &code, Role::Editor).unwrap();
+        let out = w.share_note(&mut s, &note_id, &code, Role::Editor).unwrap();
         let bia = grants(&out)[0].0;
         let nonce = grant_nonce(&out);
         granted(&mut w, &mut s, doc, bia, Role::Editor, nonce);
@@ -6770,7 +6902,7 @@ mod stale_tests {
         let bia_ws = workspace(&other);
         let code = share_code(&bia_ws.identity.public());
         let (mut s, note_id, doc) = one_edit_acked(&mut w);
-        let out = w.share_note(&s, &note_id, &code, Role::Editor).unwrap();
+        let out = w.share_note(&mut s, &note_id, &code, Role::Editor).unwrap();
         let bia = grants(&out)[0].0;
         let out = w
             .set_member_role(&mut s, &note_id, &code, Role::Reader)
@@ -6899,7 +7031,7 @@ mod stale_tests {
     #[test]
     fn an_envelope_under_a_newer_key_keeps_a_later_role_change() {
         let (_dirs, mut w, mut s, note_id, doc, code) = edit_acked_and_someone();
-        let out = w.share_note(&s, &note_id, &code, Role::Editor).unwrap();
+        let out = w.share_note(&mut s, &note_id, &code, Role::Editor).unwrap();
         let bia = grants(&out)[0].0;
         let nonce = grant_nonce(&out);
         granted(&mut w, &mut s, doc, bia, Role::Editor, nonce);
@@ -6919,7 +7051,7 @@ mod stale_tests {
         assert_eq!((got.added, got.role), (Some(2), Role::Reader));
 
         // The same, from a share granted by an older version of the app.
-        let out = w.share_note(&s, &note_id, &code, Role::Reader).unwrap();
+        let out = w.share_note(&mut s, &note_id, &code, Role::Reader).unwrap();
         let nonce = grant_nonce(&out);
         granted(&mut w, &mut s, doc, bia, Role::Reader, nonce);
         let mut pending = w.pending_shares().unwrap();
@@ -6946,7 +7078,7 @@ mod stale_tests {
         let bia_id = workspace(&other).identity.public();
         let code = share_code(&bia_id);
         let (mut s, note_id, doc) = one_edit_acked(&mut w);
-        let out = w.share_note(&s, &note_id, &code, Role::Reader).unwrap();
+        let out = w.share_note(&mut s, &note_id, &code, Role::Reader).unwrap();
         let bia = grants(&out)[0].0;
         let nonce = grant_nonce(&out);
         granted(&mut w, &mut s, doc, bia, Role::Reader, nonce);
@@ -6956,7 +7088,7 @@ mod stale_tests {
         let (mut s, _) = reconnect(&mut w);
         w.sync_poll(&mut s).unwrap();
         let err = w
-            .share_note(&s, &note_id, &code, Role::Reader)
+            .share_note(&mut s, &note_id, &code, Role::Reader)
             .unwrap_err()
             .to_string();
         assert!(err.contains("still syncing"), "{err}");
@@ -6973,7 +7105,7 @@ mod stale_tests {
         manifest_caught_up(&mut w, &mut s);
         let key = (note_id.clone(), bia.0);
         assert_eq!(w.decided_members()[&key].role, Role::Editor);
-        let out = w.share_note(&s, &note_id, &code, Role::Reader).unwrap();
+        let out = w.share_note(&mut s, &note_id, &code, Role::Reader).unwrap();
         let nonce = grant_nonce(&out);
         granted(&mut w, &mut s, doc, bia, Role::Reader, nonce);
         assert_eq!(w.decided_members()[&key].role, Role::Reader);
@@ -6981,10 +7113,10 @@ mod stale_tests {
 
     #[test]
     fn a_share_hands_over_its_key_only_after_the_server_grants_access() {
-        let (_dirs, mut w, s, note_id, doc, code) = edit_acked_and_someone();
+        let (_dirs, mut w, mut s, note_id, doc, code) = edit_acked_and_someone();
 
         // First the grant, naming the key it will hand over; no key yet.
-        let out = w.share_note(&s, &note_id, &code, Role::Editor).unwrap();
+        let out = w.share_note(&mut s, &note_id, &code, Role::Editor).unwrap();
         let bia = grants(&out)[0].0;
         let nonce = grant_nonce(&out);
         assert_ne!(nonce, 0);
@@ -7024,7 +7156,7 @@ mod stale_tests {
     #[test]
     fn a_share_under_a_key_another_device_replaced_is_undone_not_delivered() {
         let (_dirs, mut w, mut s, note_id, doc, code) = edit_acked_and_someone();
-        let out = w.share_note(&s, &note_id, &code, Role::Editor).unwrap();
+        let out = w.share_note(&mut s, &note_id, &code, Role::Editor).unwrap();
         let bia = grants(&out)[0].0;
         let nonce = grant_nonce(&out);
 
@@ -7065,7 +7197,7 @@ mod stale_tests {
     #[test]
     fn removing_someone_drops_a_share_to_them_still_on_its_way() {
         let (_dirs, mut w, mut s, note_id, doc, code) = edit_acked_and_someone();
-        let out = w.share_note(&s, &note_id, &code, Role::Editor).unwrap();
+        let out = w.share_note(&mut s, &note_id, &code, Role::Editor).unwrap();
         let bia = grants(&out)[0].0;
         let nonce = grant_nonce(&out);
         w.remove_and_rotate(&note_id, &bia.0).unwrap();
@@ -7746,7 +7878,7 @@ mod stale_tests {
             },
         )
         .unwrap();
-        let out = share_as_editor(&mut w, &s, &note_id, &bia_ws);
+        let out = share_as_editor(&mut w, &mut s, &note_id, &bia_ws);
         let (bia, version) = grants(&out)[0];
         assert_eq!(version, Some(2));
         let nonce = grant_nonce(&out);
@@ -7833,13 +7965,13 @@ mod stale_tests {
     #[test]
     fn a_turned_back_share_to_a_member_keeps_their_role() {
         let (_dirs, mut w, mut s, note_id, doc, code) = edit_acked_and_someone();
-        let out = w.share_note(&s, &note_id, &code, Role::Reader).unwrap();
+        let out = w.share_note(&mut s, &note_id, &code, Role::Reader).unwrap();
         let bia = grants(&out)[0].0;
         let nonce = grant_nonce(&out);
         granted(&mut w, &mut s, doc, bia, Role::Reader, nonce);
         w.sync_handle(&mut s, ServerMsg::Sent { to: bia, nonce })
             .unwrap();
-        let out = w.share_note(&s, &note_id, &code, Role::Editor).unwrap();
+        let out = w.share_note(&mut s, &note_id, &code, Role::Editor).unwrap();
         let nonce = grant_nonce(&out);
         w.sync_handle(
             &mut s,
@@ -7866,13 +7998,13 @@ mod stale_tests {
     #[test]
     fn a_turned_back_share_to_someone_removed_meanwhile_takes_them_off() {
         let (_dirs, mut w, mut s, note_id, doc, code) = edit_acked_and_someone();
-        let out = w.share_note(&s, &note_id, &code, Role::Reader).unwrap();
+        let out = w.share_note(&mut s, &note_id, &code, Role::Reader).unwrap();
         let bia = grants(&out)[0].0;
         let nonce = grant_nonce(&out);
         granted(&mut w, &mut s, doc, bia, Role::Reader, nonce);
         w.sync_handle(&mut s, ServerMsg::Sent { to: bia, nonce })
             .unwrap();
-        let out = w.share_note(&s, &note_id, &code, Role::Editor).unwrap();
+        let out = w.share_note(&mut s, &note_id, &code, Role::Editor).unwrap();
         w.sync_handle(
             &mut s,
             ServerMsg::GrantStale {
@@ -7906,7 +8038,7 @@ mod stale_tests {
         let bia_ws = workspace(&other);
         let code = share_code(&bia_ws.identity.public());
         let (mut s, note_id, doc) = one_edit_acked(&mut w);
-        let out = w.share_note(&s, &note_id, &code, Role::Editor).unwrap();
+        let out = w.share_note(&mut s, &note_id, &code, Role::Editor).unwrap();
         let bia = grants(&out)[0].0;
         let nonce = grant_nonce(&out);
         let out = granted(&mut w, &mut s, doc, bia, Role::Editor, nonce);
@@ -7971,7 +8103,7 @@ mod stale_tests {
         assert_eq!(decided[&(note_id.clone(), bia.0)].added, Some(2));
 
         // Removed on another device before the envelope landed.
-        let out = w.share_note(&s, &note_id, &code, Role::Reader).unwrap();
+        let out = w.share_note(&mut s, &note_id, &code, Role::Reader).unwrap();
         let nonce = grant_nonce(&out);
         granted(&mut w, &mut s, doc, bia, Role::Reader, nonce);
         w.sync_handle(
@@ -8004,7 +8136,7 @@ mod stale_tests {
         let bia_ws = workspace(&other);
         let code = share_code(&bia_ws.identity.public());
         let (mut s, note_id, doc) = one_edit_acked(&mut w);
-        let out = w.share_note(&s, &note_id, &code, Role::Editor).unwrap();
+        let out = w.share_note(&mut s, &note_id, &code, Role::Editor).unwrap();
         let bia = grants(&out)[0].0;
         let nonce = grant_nonce(&out);
         granted(&mut w, &mut s, doc, bia, Role::Editor, nonce);
@@ -8359,7 +8491,7 @@ mod stale_tests {
 
         // A few key changes: every older key fits, no fold.
         rotate(&mut w, 3);
-        let out = w.share_note(&s, &note_id, &code, Role::Editor).unwrap();
+        let out = w.share_note(&mut s, &note_id, &code, Role::Editor).unwrap();
         assert_eq!(folds(&out), 0, "{out:?}");
         assert!(matches!(out.last(), Some(ClientMsg::Grant { .. })));
         w.put_pending_shares(&[]).unwrap();
@@ -8368,7 +8500,7 @@ mod stale_tests {
         // Six hundred: the invite leaves some out. Only the fold goes; the
         // grant waits for the server to confirm it.
         let newest = rotate(&mut w, 600);
-        let out = w.share_note(&s, &note_id, &code, Role::Editor).unwrap();
+        let out = w.share_note(&mut s, &note_id, &code, Role::Editor).unwrap();
         let [
             ClientMsg::Compact {
                 doc: folded, data, ..
@@ -8508,15 +8640,23 @@ mod stale_tests {
         // Shared again before the server confirmed that envelope (`Sent`):
         // the grant let her in, but the keys may not have reached her yet,
         // so the new invite, which leaves older keys out, folds again.
-        let early = w.share_note(&s, &note_id, &code, Role::Editor).unwrap();
+        let early = w.share_note(&mut s, &note_id, &code, Role::Editor).unwrap();
         assert_eq!(folds(&early), 1, "{early:?}");
         assert_eq!(grants(&early), 0, "{early:?}");
         let first = w.pending_shares().unwrap();
         assert!(first[0].fold && !first[0].holds_keys());
+        // Only one fold of a note is on its way at a time (the server's
+        // answer names no update): shared again before the server folds,
+        // the share is refused rather than racing the first fold.
+        assert!(w.share_note(&mut s, &note_id, &code, Role::Editor).is_err());
+        let folded = w
+            .sync_handle(&mut s, ServerMsg::Compacted { doc, seq: 4 })
+            .unwrap();
+        assert_eq!(grants(&folded), 1, "{folded:?}");
         // Replaced in turn while its grant is on its way, and that grant
         // goes through: the server lists her, but no envelope reached her,
         // so the share still knows she lacks the keys.
-        let replaced = w.share_note(&s, &note_id, &code, Role::Editor).unwrap();
+        let replaced = w.share_note(&mut s, &note_id, &code, Role::Editor).unwrap();
         assert_eq!(folds(&replaced), 1, "{replaced:?}");
         w.sync_handle(
             &mut s2,
@@ -8534,7 +8674,7 @@ mod stale_tests {
         // Shared again with Bia once the server let her in (her share is
         // through): she holds the older keys now, no second fold.
         w.put_pending_shares(&[]).unwrap();
-        let again = w.share_note(&s, &note_id, &code, Role::Editor).unwrap();
+        let again = w.share_note(&mut s, &note_id, &code, Role::Editor).unwrap();
         assert_eq!(folds(&again), 0, "{again:?}");
 
         // The note erased while a fold is still owed: nothing is left to
@@ -8783,13 +8923,7 @@ mod stale_tests {
         const FAIL_SEED: &str = "CREATE TEMP TRIGGER fail_seed BEFORE INSERT ON note_updates \
             BEGIN SELECT RAISE(ABORT, 'falha de teste'); END;";
         for by_call in [true, false] {
-            let d = tempfile::tempdir().unwrap();
-            let mut w = workspace(&d);
-            w.enable_sync("ws://127.0.0.1:1/v1/sync").unwrap();
-            let other = tempfile::tempdir().unwrap();
-            let bia_ws = workspace(&other);
-            let (mut s, note_id, doc) = one_edit_acked(&mut w);
-            let out = share_as_editor(&mut w, &s, &note_id, &bia_ws);
+            let (_dirs, mut w, _, mut s, _, doc, out) = synced_and_shared_with_bia();
             let bia = grants(&out)[0].0;
             let nonce = grant_nonce(&out);
             granted(&mut w, &mut s, doc, bia, Role::Editor, nonce);
@@ -8874,7 +9008,7 @@ mod stale_tests {
             },
         )
         .unwrap();
-        let out = w.share_note(&s, &note_id, &code, Role::Editor).unwrap();
+        let out = w.share_note(&mut s, &note_id, &code, Role::Editor).unwrap();
         let bia = grants(&out)[0].0;
         let nonce = grant_nonce(&out);
         granted(&mut w, &mut s, doc, bia, Role::Editor, nonce);
@@ -9041,7 +9175,7 @@ mod stale_tests {
         let (bia_ws, carol_ws) = (workspace(&b), workspace(&c));
         let carol = share_code(&carol_ws.identity.public());
         let (mut s, note_id, doc) = one_edit_acked(&mut w);
-        let out = share_as_editor(&mut w, &s, &note_id, &bia_ws);
+        let out = share_as_editor(&mut w, &mut s, &note_id, &bia_ws);
         let bia = grants(&out)[0].0;
         let nonce = grant_nonce(&out);
         granted(&mut w, &mut s, doc, bia, Role::Editor, nonce);
@@ -9067,7 +9201,7 @@ mod stale_tests {
         w.sync_poll(&mut s).unwrap();
         manifest_caught_up(&mut w, &mut s);
         let err = w
-            .share_note(&s, &note_id, &carol, Role::Editor)
+            .share_note(&mut s, &note_id, &carol, Role::Editor)
             .unwrap_err()
             .to_string();
         assert!(err.contains("still on its way"), "{err}");
@@ -9084,7 +9218,9 @@ mod stale_tests {
                 .any(|(a, _)| *a == bia.0)
         );
         // Now a new share goes, under key 2.
-        let out = w.share_note(&s, &note_id, &carol, Role::Editor).unwrap();
+        let out = w
+            .share_note(&mut s, &note_id, &carol, Role::Editor)
+            .unwrap();
         assert_eq!(grants(&out)[0].1, Some(2));
     }
 
@@ -9094,13 +9230,7 @@ mod stale_tests {
     /// turned back and lost.
     #[test]
     fn a_share_on_its_way_moves_to_the_new_server_under_the_newest_key() {
-        let d = tempfile::tempdir().unwrap();
-        let mut w = workspace(&d);
-        w.enable_sync("ws://127.0.0.1:1/v1/sync").unwrap();
-        let other = tempfile::tempdir().unwrap();
-        let bia_ws = workspace(&other);
-        let (mut s, note_id, doc) = one_edit_acked(&mut w);
-        let out = share_as_editor(&mut w, &s, &note_id, &bia_ws);
+        let (_dirs, mut w, bia_ws, mut s, note_id, doc, out) = synced_and_shared_with_bia();
         let bia = grants(&out)[0].0;
         assert_eq!(grants(&out)[0].1, Some(1));
         // The key changes (someone else removed) before the grant's answer.
@@ -9132,13 +9262,7 @@ mod stale_tests {
     #[test]
     fn a_share_waits_behind_a_queued_key_change_and_goes_under_its_key() {
         for moved in [false, true] {
-            let d = tempfile::tempdir().unwrap();
-            let mut w = workspace(&d);
-            w.enable_sync("ws://127.0.0.1:1/v1/sync").unwrap();
-            let other = tempfile::tempdir().unwrap();
-            let bia_ws = workspace(&other);
-            let (s, note_id, doc) = one_edit_acked(&mut w);
-            let out = share_as_editor(&mut w, &s, &note_id, &bia_ws);
+            let (_dirs, mut w, bia_ws, _, note_id, doc, out) = synced_and_shared_with_bia();
             let bia = grants(&out)[0].0;
             let old_nonce = grant_nonce(&out);
             w.remove_and_rotate(&note_id, &[9; 16]).unwrap();
@@ -9183,9 +9307,9 @@ mod stale_tests {
             let other = tempfile::tempdir().unwrap();
             let bia_ws = workspace(&other);
             let bia_id = bia_ws.identity.public();
-            let (s, note_id, doc) = one_edit_acked(&mut w);
+            let (mut s, note_id, doc) = one_edit_acked(&mut w);
             let out = w
-                .share_note(&s, &note_id, &share_code(&bia_id), Role::Editor)
+                .share_note(&mut s, &note_id, &share_code(&bia_id), Role::Editor)
                 .unwrap();
             let bia = grants(&out)[0].0;
             let to: Vec<PublicIdentity> = if kept_by_winner {
@@ -9289,9 +9413,7 @@ mod stale_tests {
     /// they stay with the role the server granted, not off the list.
     #[test]
     fn a_granted_share_that_was_replaced_survives_the_replacement_refused() {
-        let (_dirs, mut w, mut s, note_id, doc, code) = edit_acked_and_someone();
-        let first_out = w.share_note(&s, &note_id, &code, Role::Reader).unwrap();
-        let second_out = w.share_note(&s, &note_id, &code, Role::Editor).unwrap();
+        let (_dirs, mut w, mut s, note_id, doc, first_out, second_out) = shared_then_replaced();
         let bia = grants(&first_out)[0].0;
         let out = granted(
             &mut w,
@@ -9328,9 +9450,7 @@ mod stale_tests {
     /// before the replacement, and both answers count.
     #[test]
     fn a_replaced_grant_unanswered_is_asked_again_on_a_new_connection() {
-        let (_dirs, mut w, s, note_id, doc, code) = edit_acked_and_someone();
-        let first_out = w.share_note(&s, &note_id, &code, Role::Reader).unwrap();
-        let second_out = w.share_note(&s, &note_id, &code, Role::Editor).unwrap();
+        let (_dirs, mut w, _, _, doc, first_out, second_out) = shared_then_replaced();
         let bia = grants(&first_out)[0].0;
         let (mut s, out) = reconnect(&mut w);
         let nonces: Vec<u64> = out
@@ -9356,9 +9476,9 @@ mod stale_tests {
     /// server says they hold the first role. They stay on the list with it.
     #[test]
     fn a_granted_share_whose_reply_was_lost_survives_both_retries_refused() {
-        let (_dirs, mut w, s, note_id, doc, code) = edit_acked_and_someone();
-        let first_out = w.share_note(&s, &note_id, &code, Role::Reader).unwrap();
-        w.share_note(&s, &note_id, &code, Role::Editor).unwrap();
+        let (_dirs, mut w, mut s, note_id, doc, code) = edit_acked_and_someone();
+        let first_out = w.share_note(&mut s, &note_id, &code, Role::Reader).unwrap();
+        w.share_note(&mut s, &note_id, &code, Role::Editor).unwrap();
         let bia = grants(&first_out)[0].0;
         let (mut s, out) = reconnect(&mut w);
         let nonces: Vec<u64> = out
@@ -9395,9 +9515,9 @@ mod stale_tests {
     /// leave our list.
     #[test]
     fn a_removal_between_two_refused_retries_takes_them_off() {
-        let (_dirs, mut w, s, note_id, doc, code) = edit_acked_and_someone();
-        let first_out = w.share_note(&s, &note_id, &code, Role::Reader).unwrap();
-        w.share_note(&s, &note_id, &code, Role::Editor).unwrap();
+        let (_dirs, mut w, mut s, note_id, doc, code) = edit_acked_and_someone();
+        let first_out = w.share_note(&mut s, &note_id, &code, Role::Reader).unwrap();
+        w.share_note(&mut s, &note_id, &code, Role::Editor).unwrap();
         let bia = grants(&first_out)[0].0;
         let (mut s, out) = reconnect(&mut w);
         let nonces: Vec<u64> = out
@@ -9436,7 +9556,7 @@ mod stale_tests {
     #[test]
     fn a_refused_share_the_server_says_left_no_role_leaves_them_off() {
         let (_dirs, mut w, mut s, note_id, doc, code) = edit_acked_and_someone();
-        let out = w.share_note(&s, &note_id, &code, Role::Editor).unwrap();
+        let out = w.share_note(&mut s, &note_id, &code, Role::Editor).unwrap();
         let bia = grants(&out)[0].0;
         w.sync_handle(
             &mut s,
@@ -9459,8 +9579,8 @@ mod stale_tests {
     #[test]
     fn two_refused_shares_to_a_newcomer_leave_them_off() {
         let (_dirs, mut w, mut s, note_id, doc, code) = edit_acked_and_someone();
-        let first_out = w.share_note(&s, &note_id, &code, Role::Reader).unwrap();
-        let second_out = w.share_note(&s, &note_id, &code, Role::Editor).unwrap();
+        let first_out = w.share_note(&mut s, &note_id, &code, Role::Reader).unwrap();
+        let second_out = w.share_note(&mut s, &note_id, &code, Role::Editor).unwrap();
         let bia = grants(&first_out)[0].0;
         for out in [&first_out, &second_out] {
             w.sync_handle(
@@ -9591,9 +9711,9 @@ mod stale_tests {
         let (b, c) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let (bia_ws, carol_ws) = (workspace(&b), workspace(&c));
         let (bia_id, carol_id) = (bia_ws.identity.public(), carol_ws.identity.public());
-        let (s, note_id, _) = one_edit_acked(&mut w);
+        let (mut s, note_id, _) = one_edit_acked(&mut w);
         let out = w
-            .share_note(&s, &note_id, &share_code(&bia_id), Role::Editor)
+            .share_note(&mut s, &note_id, &share_code(&bia_id), Role::Editor)
             .unwrap();
         let bia = grants(&out)[0].0;
         // The other device's key 2, without Bia, arrives by the manifest.
@@ -9851,6 +9971,42 @@ mod stale_tests {
         );
     }
 
+    /// A note parked during its catch-up and followed again before the
+    /// first subscription's answer came: that answer is for the replaced
+    /// subscription, and its head must not step the cursor over what the
+    /// newer one still has to bring. Only the newer one's answer counts.
+    #[test]
+    fn an_answer_to_a_replaced_subscription_leaves_the_cursor() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = workspace(&d);
+        let (mut s, _note_id, doc) = one_edit_acked(&mut w);
+        let before = w.store.cursor(&doc.0).unwrap();
+        // Followed again (a first subscription) ...
+        s.targets.remove(&doc);
+        s.caught_up.remove(&doc);
+        w.sync_poll(&mut s).unwrap();
+        // ... parked on an update its catch-up brought, then followed
+        // again once a key came (a second subscription).
+        s.targets.remove(&doc);
+        s.parked.insert(doc);
+        s.unpark();
+        w.sync_poll(&mut s).unwrap();
+        assert_eq!(s.subscribing[&doc].len(), 2);
+
+        let subscribed = ServerMsg::Subscribed {
+            doc,
+            head: before + 3,
+            writable: true,
+        };
+        w.sync_handle(&mut s, subscribed.clone()).unwrap();
+        assert_eq!(w.store.cursor(&doc.0).unwrap(), before, "not stepped");
+        assert!(!s.caught_up.contains(&doc));
+        w.sync_handle(&mut s, subscribed).unwrap();
+        assert_eq!(w.store.cursor(&doc.0).unwrap(), before + 3);
+        assert!(s.caught_up.contains(&doc));
+        assert!(!s.subscribing.contains_key(&doc));
+    }
+
     /// A note made now signs its own edits and, from its first key on,
     /// takes an edit only from its owner or from someone holding the
     /// owner's pass for that key. A reader holds the same key, and a
@@ -10026,7 +10182,7 @@ mod stale_tests {
         let carla = workspace(&tempfile::tempdir().unwrap()).identity.public();
         let (mut s, note_id, doc) = shared_with(&mut w, &bia);
         let out = w
-            .share_note(&s, &note_id, &share_code(&carla), Role::Reader)
+            .share_note(&mut s, &note_id, &share_code(&carla), Role::Reader)
             .unwrap();
         let carla_acc = grants(&out)[0].0;
         let nonce = grant_nonce(&out);

@@ -19,7 +19,7 @@ com os nomes dos arquivos e das funções. Cada correção tem um teste que falh
 - **Quando isso acontece.** Sozinho, a cada 200 mudanças de uma nota (o que também devolve o espaço que as assinaturas pós-quânticas ocupavam), quando uma conversa esquece algo, uma vez em cada nota quando você abre o cofre pela primeira vez nesta versão, e quando você escolhe "Esquecer versões anteriores" na janela de compartilhamento da nota.
 - **Chega ao servidor e a quem tem a nota.** Numa nota sua, o histórico limpo vai para o servidor, que apaga o registro antigo e o repassa aos seus aparelhos e a quem recebeu a nota. Quem ainda guarda o texto confere que a única diferença é o que a nota já não mostra, junta só o que lhe falta e se limpa também. O app só manda quando o servidor já guardou todas as suas edições daquela nota e nada de outro aparelho está por ler, para nenhuma edição se perder.
 - **Servidor e apps precisam ser atualizados juntos.** O protocolo do Sync passa a ser o 11, porque um app de antes não saberia juntar o histórico limpo e pararia em toda sincronização.
-- **Limites.** Um membro limpa só a própria cópia: o histórico no servidor só é limpo pelo dono da nota. Até a próxima limpeza, quem for convidado ainda lê o que foi apagado desde a anterior. Os bancos de dados apagam as linhas antigas, mas o espaço (cifrado) só é sobrescrito quando o banco o reaproveita.
+- **Limites.** Um membro limpa só a própria cópia: o histórico no servidor só é limpo pelo dono da nota. Até a próxima limpeza, quem for convidado ainda lê o que foi apagado desde a anterior. Os bancos de dados apagam as linhas antigas, mas o espaço (cifrado) só é sobrescrito quando o banco o reaproveita. Se o servidor recusar o histórico limpo de uma nota por ser grande demais, o app avisa, e as versões anteriores continuam lá até uma limpeza posterior caber. Numa nota compartilhada com você, "Esquecer versões anteriores" limpa só a cópia deste aparelho, e a dica do botão agora diz isso.
 
 ### Mudado
 
@@ -41,6 +41,20 @@ com os nomes dos arquivos e das funções. Cada correção tem um teste que falh
   - a dívida de limpeza entra na mesma transação da atualização guardada, e uma dobra que não acrescenta nada não grava linha vazia;
   - a fusão lê o histórico de cada lado uma vez só (eram quatro leituras).
   - Testes novos: `an_older_vault_steps_over_its_own_edits_when_followed_again`, `an_answer_while_the_note_is_parked_still_counts`, `a_note_that_fails_to_fold_does_not_hold_the_others`, `an_update_that_does_not_match_the_copy_here_parks_only_its_note` e `a_fold_that_adds_nothing_is_not_stored`.
+- Revisão do CodeRabbit no PR, corrigida antes de mesclar:
+  - a limpeza e o pedido de dobra no servidor entram na mesma transação (`scrub_note_history(id, fold)`), em "Esquecer versões anteriores" e na limpeza a cada 200 mudanças (`maybe_compact`, que também deixa a limpeza e a dobra devidas quando a limpeza falha e o histórico é dobrado como está); a conversa reescrita grava a mudança e as duas dívidas numa transação só (`forget_in_chat`);
+  - os números dos pedidos de dobra nunca se repetem (`note_fold_count`), para a resposta atrasada a uma dobra paga não quitar um pedido novo;
+  - a marca de um cofre antigo não é gravada se o dono de uma nota não puder ser lido (o erro sobe e a marca espera);
+  - ao ligar o Sync, toda nota nossa que ainda deve a limpeza deve também a dobra no servidor (`owe_folds_for_owed_scrubs`, em `seed_sync`), porque ela sobe com o histórico inteiro;
+  - notas cuja limpeza falha vão para o fim da fila na sessão (`Workspace::scrub_failed`), e as outras seguem;
+  - um nulo no lugar de um contêiner nunca conta como limpeza (`scrub_merge::compare`);
+  - a resposta a uma assinatura de nota que outra mais nova substituiu (a nota estacionou e foi seguida de novo) não move o cursor: `SyncSession::subscribing` guarda a fila das assinaturas e `subscription_answered` diz se a resposta é da mais nova;
+  - toda dobra de uma nota, venha da olhada, de um compartilhamento ou do pedido direto (`SyncHandle::compact`), fica registrada até a resposta (`SyncSession::folds_in_flight`, `compact_note_paying`), e nenhuma outra dobra da nota sai antes, porque o `Compacted` não diz a qual dobra responde; só a resposta à dobra que deve um pedido o paga; um compartilhamento que falha ao gravar devolve a dobra;
+  - as dobras montadas numa olhada voltam para a fila se a baixa das dívidas falhar;
+  - os testes de `doc.rs` repetem o que a fusão devolve sobre a cópia de **antes** da dobra, e as atualizações reescritas são aplicadas sobre a base de antes delas;
+  - a dica de "Esquecer versões anteriores" diz, nas quatro línguas, que numa nota compartilhada com você só a cópia deste aparelho é limpa.
+  - limpeza do código: a recusa "conecte-se ao servidor" de sete comandos virou uma função só (`SyncSession::connected_to`), e os testes repetidos de compartilhamento e dobra ganharam ajudantes (`synced_and_shared_with_bia`, `shared_then_replaced`, `forgotten_and_polled`, `first_answer_then_the_owed_fold`); a linha de base de duplicação do Rust caiu de 1 539 para 1 504 linhas.
+  - Testes novos: `a_fold_number_is_never_given_twice`, `notes_that_keep_failing_do_not_hold_back_the_others`, `a_note_owed_a_scrub_when_sync_is_set_up_is_owed_a_fold`, `many_changes_to_a_synced_note_owe_its_server_fold`, `a_null_over_a_container_is_not_a_scrub` (falha sem a correção), `an_answer_to_a_replaced_subscription_leaves_the_cursor`, `a_fold_on_its_way_holds_the_others_and_pays_only_its_own_request` e `a_fold_not_sent_after_all_goes_on_a_later_poll`.
 
 ## [v0.9.56] - 2026-12-06
 

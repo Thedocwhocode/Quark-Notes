@@ -771,7 +771,7 @@ impl Workspace {
     /// (a removal or key change of the note still on its way, the newest
     /// key's epoch not read here) waits for a later poll; one no longer
     /// listed here, or no longer counted in, is dropped.
-    pub(super) fn reshares_owed(&mut self, s: &super::SyncSession) -> Result<Vec<ClientMsg>> {
+    pub(super) fn reshares_owed(&mut self, s: &mut super::SyncSession) -> Result<Vec<ClientMsg>> {
         let owed = self.reshares()?;
         if owed.is_empty() {
             return Ok(vec![]);

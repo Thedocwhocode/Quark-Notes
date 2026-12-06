@@ -124,6 +124,11 @@ fn compare(mine: &Atom, theirs: &Atom) -> Option<Scrubbed> {
             },
         ) if ca == cb && ka == kb => match (va, vb) {
             _ if va == vb => Some(Scrubbed::Same),
+            // No scrub writes a null over a container (the manifest's
+            // keeps them, the note's leaves them out): such a pair is a
+            // forgery, not a scrub. Any other value may have been scrubbed.
+            (LoroValue::Null, LoroValue::Container(_))
+            | (LoroValue::Container(_), LoroValue::Null) => None,
             (LoroValue::Null, _) => Some(Scrubbed::Here),
             (_, LoroValue::Null) => Some(Scrubbed::There),
             _ => None,
@@ -427,5 +432,41 @@ mod tests {
             }
             assert!(halves == whole, "a cut at {cut} gave other steps");
         }
+    }
+
+    /// A null over a value the map no longer shows (written over since)
+    /// is what a scrub writes, but no scrub writes one over a container:
+    /// such an update is turned back, while the same null over a plain
+    /// value is taken.
+    #[test]
+    fn a_null_over_a_container_is_not_a_scrub() {
+        let doc = LoroDoc::new();
+        doc.set_peer_id(1).unwrap();
+        let map = doc.get_map("m");
+        map.insert_container("k", loro::LoroText::new()).unwrap();
+        map.insert("j", "antes").unwrap();
+        doc.commit();
+        map.insert("k", "depois").unwrap();
+        map.insert("j", "depois").unwrap();
+        doc.commit();
+        let json = doc
+            .export_json_updates_without_peer_compression(
+                &VersionVector::default(),
+                &doc.oplog_vv(),
+            )
+            .unwrap();
+        let text = serde_json::to_string(&json).unwrap();
+        let rewrite = |from: &str| {
+            let forged = text.replacen(from, "null", 1);
+            assert_ne!(forged, text, "the value was in the JSON");
+            let other = LoroDoc::new();
+            other.import_json_updates(forged.as_str()).unwrap();
+            other.export(loro::ExportMode::Snapshot).unwrap()
+        };
+        let here = |at: &LoroDoc| {
+            LoroDoc::from_snapshot(&at.export(loro::ExportMode::Snapshot).unwrap()).unwrap()
+        };
+        assert!(import_scrubbed(&here(&doc), &rewrite("\"🦜:cid:0@1:Text\"")).is_err());
+        assert!(import_scrubbed(&here(&doc), &rewrite("\"antes\"")).is_ok());
     }
 }

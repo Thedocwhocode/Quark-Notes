@@ -429,11 +429,7 @@ impl Workspace {
     /// through (`handovers_owed`). Returns the notes. Needs the sync
     /// server: a removal reads who is on the note first.
     pub fn accept_handover(&mut self, s: &SyncSession, id: u64) -> Result<Vec<String>> {
-        if !s.is_ready() {
-            return Err(CoreError::Invalid(
-                "connect to the sync server to answer this".into(),
-            ));
-        }
+        s.connected_to("answer this")?;
         self.same_account(s)?;
         let row = self
             .store
@@ -582,7 +578,7 @@ impl Workspace {
     /// (a removal that failed halfway; answering the notice again makes
     /// it) waits too. A note deleted meanwhile, or no longer ours, is dropped;
     /// one that cannot be read or shared yet waits for the next poll.
-    pub(super) fn handovers_owed(&mut self, s: &SyncSession) -> Result<Vec<ClientMsg>> {
+    pub(super) fn handovers_owed(&mut self, s: &mut SyncSession) -> Result<Vec<ClientMsg>> {
         let owed = self.handovers_owed_list()?;
         if owed.is_empty() || self.members_read(s).is_err() {
             return Ok(vec![]);
@@ -1243,8 +1239,8 @@ mod tests {
             "the second note keeps the old Carla"
         );
         pin_card_of(&ana, &carla2);
-        let sa = session_with_list_read(&ana);
-        let out = ana.handovers_owed(&sa).unwrap();
+        let mut sa = session_with_list_read(&ana);
+        let out = ana.handovers_owed(&mut sa).unwrap();
         assert!(
             out.iter().any(|m| matches!(
                 m,
@@ -1387,7 +1383,7 @@ mod tests {
             .accept_handover(&SyncSession::ready_for_tests(), 7)
             .unwrap_err();
         assert!(e.to_string().contains("still syncing"), "{e}");
-        let sa = session_with_list_read(&ana);
+        let mut sa = session_with_list_read(&ana);
         assert_eq!(ana.accept_handover(&sa, 7).unwrap(), vec![note.clone()]);
         assert_eq!(answer(&ana, 7).as_deref(), Some("accept"));
         assert!(ana.incoming_handovers().unwrap().is_empty());
@@ -1399,7 +1395,7 @@ mod tests {
             "the old identity comes off the note, under a new key"
         );
         // The share again waits for that removal.
-        assert!(ana.handovers_owed(&sa).unwrap().is_empty());
+        assert!(ana.handovers_owed(&mut sa).unwrap().is_empty());
         assert_eq!(ana.handovers_owed_list().unwrap().len(), 1);
         assert!(ana.identity_changes_owed().unwrap());
         assert!(ana.sharing_holds_rotation().unwrap().is_some());
@@ -1411,9 +1407,9 @@ mod tests {
         ana.store
             .add_member_since(&note, &old_account, &old_code, "editor", 1)
             .unwrap();
-        assert!(ana.handovers_owed(&sa).unwrap().is_empty());
+        assert!(ana.handovers_owed(&mut sa).unwrap().is_empty());
         ana.store.remove_member(&note, &old_account).unwrap();
-        let out = ana.handovers_owed(&sa).unwrap();
+        let out = ana.handovers_owed(&mut sa).unwrap();
         assert!(
             out.iter().any(|m| matches!(
                 m,
@@ -1570,8 +1566,8 @@ mod tests {
             .unwrap();
         ana.trash_note(&note).unwrap();
         ana.purge_note(&note).unwrap();
-        let sa = session_with_list_read(&ana);
-        assert!(ana.handovers_owed(&sa).unwrap().is_empty());
+        let mut sa = session_with_list_read(&ana);
+        assert!(ana.handovers_owed(&mut sa).unwrap().is_empty());
         assert!(ana.handovers_owed_list().unwrap().is_empty());
         assert!(!ana.identity_changes_owed().unwrap());
     }

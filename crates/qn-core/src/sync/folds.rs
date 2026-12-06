@@ -27,8 +27,9 @@ enum Fold {
     Paid,
     /// Not now: it goes on a later poll.
     Waits,
-    /// It goes: the note's document and the fold.
-    Goes(DocId, Vec<ClientMsg>),
+    /// It goes: the fold, already among the session's folds on their way
+    /// with the request it pays (see `SyncSession::folds_in_flight`).
+    Goes(Vec<ClientMsg>),
 }
 
 impl Workspace {
@@ -62,12 +63,10 @@ impl Workspace {
             if sent >= FOLDS_PER_POLL {
                 break;
             }
-            match self.history_fold(s, &id) {
+            match self.history_fold(s, &id, number) {
                 Ok(Fold::Paid) => paid.push((id, number)),
                 Ok(Fold::Waits) => {}
-                Ok(Fold::Goes(doc, fold)) => {
-                    s.folds_sent.insert(doc);
-                    s.history_folds.insert(doc, (id, number));
+                Ok(Fold::Goes(fold)) => {
                     out.extend(fold);
                     sent += 1;
                 }
@@ -77,18 +76,25 @@ impl Workspace {
             }
         }
         if !paid.is_empty() {
-            self.store.transaction(|st| {
+            let cleared = self.store.transaction(|st| {
                 for (id, number) in &paid {
                     fold_paid(st, id, *number)?;
                 }
                 Ok(())
-            })?;
+            });
+            if let Err(e) = cleared {
+                // The folds built above will not go: given back, so this
+                // connection sends them on a later poll.
+                s.release(&out);
+                return Err(e.into());
+            }
         }
         Ok(out)
     }
 
-    /// What becomes of the history fold owed for note `id` this poll.
-    fn history_fold(&mut self, s: &SyncSession, id: &str) -> Result<Fold> {
+    /// What becomes of the history fold owed for note `id` this poll, as
+    /// request `number`.
+    fn history_fold(&mut self, s: &mut SyncSession, id: &str, number: u64) -> Result<Fold> {
         match self.store.note(id) {
             Err(qn_store::StoreError::NotFound(_)) => return Ok(Fold::Paid),
             Err(e) => return Err(e.into()),
@@ -101,26 +107,30 @@ impl Workspace {
         // The fold covers the log up to the cursor: an edit of ours not
         // answered yet, or answered but past the cursor, would stay on the
         // server with what it carried. It waits for both (an answer steps
-        // the cursor over it; see `sync::own`).
-        if s.folds_sent.contains(&doc)
+        // the cursor over it; see `sync::own`), and for any fold of the
+        // note on its way, whoever made it: the server's answer names no
+        // fold, so the one it answers must be the only one.
+        if s.folds_in_flight.contains_key(&doc)
             || self.store.has_unsynced(id)?
             || self.note_own_past_cursor(doc)?
         {
             return Ok(Fold::Waits);
         }
-        match self.compact_note(s, id) {
+        match self.compact_note_paying(s, id, Some((id.to_owned(), number))) {
             // Nothing on the server to fold.
             Ok(fold) if fold.is_empty() => Ok(Fold::Paid),
-            Ok(fold) => Ok(Fold::Goes(doc, fold)),
+            Ok(fold) => Ok(Fold::Goes(fold)),
             Err(CoreError::Invalid(_)) => Ok(Fold::Waits),
             Err(e) => Err(e),
         }
     }
 
-    /// The server folded note `doc`'s history: the request it answered is
-    /// paid (a newer one, made since, stays owed).
+    /// The server folded note `doc`'s history: the fold on its way is
+    /// answered (the only one of the note, see
+    /// `SyncSession::folds_in_flight`), and the request it paid, if a
+    /// history fold, is paid (a newer one, made since, stays owed).
     pub(crate) fn history_folded(&mut self, s: &mut SyncSession, doc: DocId) -> Result<()> {
-        if let Some((id, number)) = s.history_folds.remove(&doc) {
+        if let Some((_, Some((id, number)))) = s.folds_in_flight.remove(&doc) {
             fold_paid(&self.store, &id, number)?;
         }
         Ok(())
@@ -131,7 +141,10 @@ impl Workspace {
     /// the person told that the server keeps the note's earlier versions.
     /// `true` when `doc` had such a fold on its way.
     pub(crate) fn history_fold_refused(&mut self, s: &mut SyncSession, doc: DocId) -> Result<bool> {
-        let Some((id, number)) = s.history_folds.remove(&doc) else {
+        let Some((_, debt)) = s.folds_in_flight.remove(&doc) else {
+            return Ok(false);
+        };
+        let Some((id, number)) = debt else {
             return Ok(false);
         };
         fold_paid(&self.store, &id, number)?;
@@ -195,6 +208,35 @@ mod tests {
         (s, note_id, doc, last)
     }
 
+    /// The synced note above, its earlier versions forgotten, and what the
+    /// next poll sends (the history fold among it).
+    fn forgotten_and_polled(w: &mut Workspace) -> (SyncSession, String, DocId, Vec<ClientMsg>) {
+        let (mut s, note_id, doc, _) = synced_note_with_a_deleted_secret(w);
+        w.forget_note_versions(&note_id).unwrap();
+        let out = w.sync_poll(&mut s).unwrap();
+        (s, note_id, doc, out)
+    }
+
+    /// Answers the fold on its way at `last + 1`, which leaves the history
+    /// request of `note_id` owed (that fold did not pay it), then sends
+    /// the owed fold and answers it at `last + 2`, which pays it.
+    fn first_answer_then_the_owed_fold(
+        w: &mut Workspace,
+        s: &mut SyncSession,
+        note_id: &str,
+        doc: DocId,
+        last: u64,
+    ) {
+        w.sync_handle(s, ServerMsg::Compacted { doc, seq: last + 1 })
+            .unwrap();
+        assert!(owed_folds(&w.store).unwrap().contains_key(note_id));
+        assert_eq!(w.store.cursor(&doc.0).unwrap(), last + 1, "past our base");
+        assert_eq!(folds(&w.sync_poll(s).unwrap(), doc).len(), 1);
+        w.sync_handle(s, ServerMsg::Compacted { doc, seq: last + 2 })
+            .unwrap();
+        assert!(w.store.meta(NOTE_FOLDS).unwrap().is_none());
+    }
+
     /// As [`synced_note_with_a_deleted_secret`], with the edits carrying the
     /// secret sent and not answered yet.
     fn secret_on_its_way(w: &mut Workspace) -> (SyncSession, String, DocId, Vec<[u8; 16]>) {
@@ -250,14 +292,7 @@ mod tests {
 
         // Asked again before the answer: the answer pays only the first.
         w.forget_note_versions(&note_id).unwrap();
-        w.sync_handle(&mut s, ServerMsg::Compacted { doc, seq: last + 1 })
-            .unwrap();
-        assert!(owed_folds(&w.store).unwrap().contains_key(&note_id));
-        assert_eq!(w.store.cursor(&doc.0).unwrap(), last + 1, "past our base");
-        assert_eq!(folds(&w.sync_poll(&mut s).unwrap(), doc).len(), 1);
-        w.sync_handle(&mut s, ServerMsg::Compacted { doc, seq: last + 2 })
-            .unwrap();
-        assert!(w.store.meta(NOTE_FOLDS).unwrap().is_none());
+        first_answer_then_the_owed_fold(&mut w, &mut s, &note_id, doc, last);
 
         // The fold, as the members' devices get it: their copy owes the
         // same scrub, paid on their next poll.
@@ -408,9 +443,8 @@ mod tests {
     fn a_fold_too_large_for_the_server_is_dropped_and_said() {
         let d = tempfile::tempdir().unwrap();
         let mut w = workspace(&d);
-        let (mut s, note_id, doc, _) = synced_note_with_a_deleted_secret(&mut w);
-        w.forget_note_versions(&note_id).unwrap();
-        assert_eq!(folds(&w.sync_poll(&mut s).unwrap(), doc).len(), 1);
+        let (mut s, _, doc, out) = forgotten_and_polled(&mut w);
+        assert_eq!(folds(&out, doc).len(), 1);
         s.take_changes();
         w.sync_handle(
             &mut s,
@@ -439,5 +473,40 @@ mod tests {
         w.store.set_note_owner(&note_id, &[7; 16]).unwrap();
         w.sync_poll(&mut s).unwrap();
         assert!(w.store.meta(NOTE_FOLDS).unwrap().is_none());
+    }
+
+    /// A fold the person asked for (or a share's) is on its way when a
+    /// history fold is owed: the history fold waits for its answer, and
+    /// that answer pays nothing; the history fold then goes, and only its
+    /// own answer pays the request. No second fold of a note goes while
+    /// one is on its way, so an answer is never taken for another's.
+    #[test]
+    fn a_fold_on_its_way_holds_the_others_and_pays_only_its_own_request() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = workspace(&d);
+        let (mut s, note_id, doc, last) = synced_note_with_a_deleted_secret(&mut w);
+        let direct = w.compact_note(&mut s, &note_id).unwrap();
+        assert_eq!(folds(&direct, doc).len(), 1);
+        assert!(w.compact_note(&mut s, &note_id).is_err(), "one at a time");
+        crate::history::owe_folds(&w.store, [note_id.as_str()]).unwrap();
+        assert!(folds(&w.sync_poll(&mut s).unwrap(), doc).is_empty());
+
+        // The answer to the fold the person asked for, then the history
+        // fold's own.
+        first_answer_then_the_owed_fold(&mut w, &mut s, &note_id, doc, last);
+    }
+
+    /// A fold the poll built and then could not send (the poll failed
+    /// later) is given back: the request stays owed, and the next poll of
+    /// the same connection sends it.
+    #[test]
+    fn a_fold_not_sent_after_all_goes_on_a_later_poll() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = workspace(&d);
+        let (mut s, note_id, doc, out) = forgotten_and_polled(&mut w);
+        assert_eq!(folds(&out, doc).len(), 1);
+        s.release(&out);
+        assert!(owed_folds(&w.store).unwrap().contains_key(&note_id));
+        assert_eq!(folds(&w.sync_poll(&mut s).unwrap(), doc).len(), 1);
     }
 }

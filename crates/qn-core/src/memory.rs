@@ -625,30 +625,33 @@ impl Workspace {
         let (puts, removes) = forget_change(self.doc(id)?, gone)?;
         let changed = !puts.is_empty() || !removes.is_empty();
         if changed {
-            let stored = self
-                .doc(id)
-                .and_then(|d| d.canvas_apply(&puts, &removes))
-                .and_then(|update| self.store_change(id, update));
+            // What the conversation forgot is still in its history: the
+            // history forgets it too, here and, ours as it is, on the
+            // server (see `Workspace::settle_note_scrubs`). The debts go in
+            // the transaction that stores the change: kept without them, a
+            // retry would find nothing to change and never owe them.
+            let stored = self.server_history_ours(id).and_then(|fold| {
+                let update = self.doc(id)?.canvas_apply(&puts, &removes)?;
+                let Some(update) = update else {
+                    return Ok(false);
+                };
+                self.store.transaction(|st| {
+                    st.append_update(id, &update, false, None)?;
+                    crate::history::owe_scrubs(st, [id])?;
+                    if fold {
+                        crate::history::owe_folds(st, [id])?;
+                    }
+                    Ok(())
+                })?;
+                Ok(true)
+            });
             match stored {
                 Err(e) => {
                     self.docs.remove(id);
                     return Err(e);
                 }
-                Ok(Some(_)) => {
-                    self.after_quiet_change(id);
-                    // What the conversation forgot is still in its history:
-                    // the history forgets it too, here and, ours as it
-                    // is, on the server (see `Workspace::settle_note_scrubs`).
-                    let fold = self.server_history_ours(id)?;
-                    self.store.transaction(|st| {
-                        crate::history::owe_scrubs(st, [id])?;
-                        if fold {
-                            crate::history::owe_folds(st, [id])?;
-                        }
-                        Ok(())
-                    })?;
-                }
-                Ok(None) => {}
+                Ok(true) => self.after_quiet_change(id),
+                Ok(false) => {}
             }
         }
         // The list's title and excerpt, made again while they differ from

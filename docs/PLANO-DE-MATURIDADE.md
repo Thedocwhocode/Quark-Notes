@@ -898,6 +898,11 @@ dá desempenho e segurança de memória sem coletor de lixo.
      chegar uma mudança de outro aparelho;
    - o banco do servidor e o do aparelho apagam as linhas antigas, mas o espaço só é
      sobrescrito quando o banco reaproveita as páginas (cifradas, como sempre);
+   - uma dobra que o servidor recusa por tamanho é dispensada com aviso, e as versões
+     anteriores ficam no servidor até uma dobra posterior caber;
+   - sai uma dobra por vez em cada nota (o `Compacted` não diz a qual dobra responde):
+     uma dobra pedida à mão ou por um compartilhamento segura a do histórico até a
+     resposta, e uma recusada por outro motivo segura as outras até a conexão cair;
    - uma dobra que não confere (mudanças em comum que diferem pelo que a nota mostra)
      é recusada como o Loro recusaria: só aquela nota para, com o cursor guardado, e é
      lida de novo na próxima conexão; as outras notas seguem sincronizando (o

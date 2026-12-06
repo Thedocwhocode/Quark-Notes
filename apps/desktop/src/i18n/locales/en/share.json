@@ -3,7 +3,7 @@
   "role_reader": "Can view",
   "versions_forgotten": "Earlier versions forgotten on this device. For your own notes, the server forgets them too at the next sync.",
   "title": "Share “{{title}}”",
-  "forget_versions_hint": "Removes from the note’s encrypted history, on this device and on the server, the text you already took out of it. What the note shows stays the same.",
+  "forget_versions_hint": "Removes from the note’s encrypted history the text you already took out of it. On notes that are yours, on this device and on the server; on notes shared with you, only on this device (the server copy is cleaned by the owner). What the note shows stays the same.",
   "forget_versions": "Forget earlier versions",
   "close": "Close",
   "intro": "Paste the person’s share code (it starts with qn1:). The note’s key is sent to them encrypted; the server can’t open it.",

@@ -506,12 +506,16 @@ mod tests {
         let (snapshot, _) = a.scrubbed(&[]).unwrap();
         let _ = after;
 
+        // The copy as it stood before the fold: what the import returns
+        // is replayed on it, so the check shows what that update adds.
+        let before = c.snapshot().unwrap();
         let merged = c
             .import(&snapshot)
             .unwrap()
             .expect("merged by what it adds");
         assert_eq!(c.text(), "Plano final da c e mais");
-        let again = NoteDoc::load(4, Some(&c.snapshot().unwrap()), &[]).unwrap();
+        let again = NoteDoc::load(4, Some(&before), &[]).unwrap();
+        assert_eq!(again.text(), "Plano final da c");
         again.import(&merged).unwrap();
         assert_eq!(again.text(), c.text());
 
@@ -563,12 +567,16 @@ mod tests {
         }
         assert_eq!(b.text(), "final");
         let (snapshot, _) = a.scrubbed(&[]).unwrap();
+        // b as it stood before the fold, to replay what the import returns.
+        let before = b.snapshot().unwrap();
         let merged = b.import(&snapshot).unwrap().expect("a scrub merged");
         assert_eq!(b.text(), "final");
-        // What it added loads in a copy made from b, as stored.
-        let again = NoteDoc::load(3, Some(&b.snapshot().unwrap()), &[]).unwrap();
+        // b held every change already: what the import returns loads on
+        // the copy as it was and changes nothing it shows.
+        let again = NoteDoc::load(3, Some(&before), &[]).unwrap();
         again.import(&merged).unwrap();
         assert_eq!(again.text(), "final");
+        assert_eq!(again.version(), b.version());
     }
 
     /// Our updates not sent yet are written again from the scrubbed
@@ -577,12 +585,24 @@ mod tests {
     fn unsent_updates_are_scrubbed_too() {
         let a = NoteDoc::new(1).unwrap();
         a.set_text("fica").unwrap();
+        // What the server has, before the two edits not sent yet.
+        let base = a.snapshot().unwrap();
         let typed = a.set_text("fica SUMIU").unwrap().unwrap();
         let deleted = a.set_text("fica").unwrap().unwrap();
         let (snapshot, again) = a.scrubbed(&[typed.clone(), deleted]).unwrap();
         assert_eq!(again.len(), 2);
         let b = NoteDoc::load(2, Some(&snapshot), &again).unwrap();
         assert_eq!(b.text(), "fica");
+        // The rewritten edits alone carry what they did, on the base: the
+        // first types placeholders where the word was, the second deletes
+        // them, and the copy ends with every change of `a` and no word.
+        let c = NoteDoc::load(3, Some(&base), &[]).unwrap();
+        c.import(&again[0]).unwrap();
+        assert_eq!(c.text(), format!("fica{}", "\u{FFFD}".repeat(6)));
+        c.import(&again[1]).unwrap();
+        assert_eq!(c.text(), "fica");
+        assert_eq!(c.version(), a.version());
+        assert!(!c.history_json().contains("SUMIU"));
         // Small updates are stored as written, so their bytes show what
         // they carry: the update as typed holds the word, the scrubbed
         // ones do not.

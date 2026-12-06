@@ -378,7 +378,7 @@ impl Workspace {
                 continue;
             }
             changed = true;
-            match self.share_note(&*s, &a.note_id, &a.code, role_of(&a.role)) {
+            match self.share_note(s, &a.note_id, &a.code, role_of(&a.role)) {
                 Ok(msgs) => {
                     // The note's people list changed (no longer waiting):
                     // an open share window reads it again.
@@ -641,7 +641,7 @@ mod tests {
     fn invited() -> (Scene, String) {
         let mut sc = scene();
         let code = share_code(&sc.bia.identity.public());
-        sc.w.share_note(&sc.s, &sc.note_id, &code, Role::Editor)
+        sc.w.share_note(&mut sc.s, &sc.note_id, &code, Role::Editor)
             .unwrap();
         (sc, code)
     }
@@ -692,7 +692,7 @@ mod tests {
         } = scene();
         let code = share_code(&bia.identity.public());
 
-        let out = w.share_note(&s, &note_id, &code, Role::Editor).unwrap();
+        let out = w.share_note(&mut s, &note_id, &code, Role::Editor).unwrap();
         assert_eq!(
             out,
             vec![ClientMsg::FetchKemCard {
@@ -748,7 +748,7 @@ mod tests {
         let c = tempfile::tempdir().unwrap();
         let carol = workspace(&c);
         w.share_note(
-            &s,
+            &mut s,
             &note_id,
             &share_code(&bia.identity.public()),
             Role::Reader,
@@ -854,7 +854,7 @@ mod tests {
             ..
         } = scene();
         w.share_note(
-            &s,
+            &mut s,
             &note_id,
             &share_code(&bia.identity.public()),
             Role::Editor,
@@ -1152,7 +1152,7 @@ mod tests {
         let Scene {
             mut w,
             bia,
-            s,
+            mut s,
             note_id,
             _dirs,
             ..
@@ -1161,7 +1161,7 @@ mod tests {
         w.store
             .add_member_since(&note_id, &bia.account().0, &code, "reader", 1)
             .unwrap();
-        let out = w.share_note(&s, &note_id, &code, Role::Editor).unwrap();
+        let out = w.share_note(&mut s, &note_id, &code, Role::Editor).unwrap();
         assert_eq!(grants(&out).len(), 1, "it goes out now");
         assert!(w.awaiting_shares().unwrap().is_empty());
         let listed = w.members(&note_id).unwrap();
@@ -1218,7 +1218,7 @@ mod tests {
         w.store
             .remember_contact(&bia.account().0, "qn1:not-a-code", 1)
             .unwrap();
-        w.share_note(&s, &note_id, &code, Role::Reader).unwrap();
+        w.share_note(&mut s, &note_id, &code, Role::Reader).unwrap();
         let out = w.sync_handle(&mut s, card_of(&bia)).unwrap();
         assert_eq!(grants(&out).len(), 1);
     }
@@ -1261,7 +1261,7 @@ mod tests {
             code,
         ) = invited();
         pin(&w, &bia, &code);
-        let out = w.share_note(&s, &note_id, &code, Role::Reader).unwrap();
+        let out = w.share_note(&mut s, &note_id, &code, Role::Reader).unwrap();
         assert_eq!(grants(&out).len(), 1);
         assert!(w.awaiting_shares().unwrap().is_empty());
         let out = w.sync_poll(&mut s).unwrap();
