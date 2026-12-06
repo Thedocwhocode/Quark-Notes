@@ -40,6 +40,7 @@ import type {
   Edited,
   FunctionInfo,
   AttachmentInfo,
+  IncomingAttachment,
   ImportReport,
   PdfAdded,
   IncomingShare,
@@ -144,6 +145,9 @@ export const api = {
   attachPdf: (noteId: string, name: string, bytes: Uint8Array) =>
     invoke<PdfAdded>("pdf_add", bytes, { headers: pdfHeaders(name, { "x-nota": noteId }) }),
   attachments: (noteId: string) => invoke<AttachmentInfo[]>("attachments_list", { noteId }),
+  /** The note's PDFs still on their way from another device. */
+  incomingAttachments: (noteId: string) =>
+    invoke<IncomingAttachment[]>("attachments_incoming", { noteId }),
   /** Saves an opened copy in the Downloads folder; resolves to its path. */
   saveAttachment: (id: string) => invoke<string>("attachment_save", { id }),
   removeAttachment: (id: string) => invoke<void>("attachment_remove", { id }),

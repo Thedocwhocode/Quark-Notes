@@ -6,9 +6,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use qn_core::{
-    AttachmentError, AttachmentInfo, CoreError, ImportError, ImportReport, KdfParams,
-    MAX_ATTACHMENT_BYTES, MAX_IMPORT_BYTES, MAX_IMPORT_REFS, NoteContent, NoteKind, NoteSummary,
-    PdfAdded, Playground, TextEdit, WeakPassword, Workspace,
+    AttachmentError, AttachmentInfo, CoreError, ImportError, ImportReport, IncomingAttachment,
+    KdfParams, MAX_ATTACHMENT_BYTES, MAX_IMPORT_BYTES, MAX_IMPORT_REFS, NoteContent, NoteKind,
+    NoteSummary, PdfAdded, Playground, TextEdit, WeakPassword, Workspace,
 };
 use qn_engine_client::{
     EngineClient, EngineError, FunctionInfo, RenderRequest, Rendered, byte_to_utf16,
@@ -464,6 +464,11 @@ impl Backend {
     /// A note's attachments, oldest first.
     pub fn attachments(&self, note_id: &str) -> CmdResult<Vec<AttachmentInfo>> {
         self.with(|ws| ws.attachments(note_id))
+    }
+
+    /// A note's files still on their way here, oldest first.
+    pub fn incoming_attachments(&self, note_id: &str) -> CmdResult<Vec<IncomingAttachment>> {
+        self.with(|ws| ws.incoming_attachments(note_id))
     }
 
     /// An attachment's details and its bytes, opened.

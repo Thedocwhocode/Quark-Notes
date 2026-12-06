@@ -26,5 +26,9 @@
   "remove_label": "Quitar “{{name}}”",
   "remove_title": "¿Quitar el PDF?",
   "remove_body": "“{{name}}” sale del cofre para siempre. La nota queda como está.",
-  "removed": "Se quitó “{{name}}”."
+  "removed": "Se quitó “{{name}}”.",
+  "incoming_label": "“{{name}}”, llegando de otro dispositivo",
+  "incoming_progress": "Llegando… {{percent}}%",
+  "incoming_interrupted": "Envío no terminado",
+  "incoming_interrupted_hint": "El dispositivo que adjuntó “{{name}}” se detuvo antes de terminar de enviarlo. El PDF llegará cuando ese dispositivo se conecte de nuevo, si todavía tiene el archivo."
 }

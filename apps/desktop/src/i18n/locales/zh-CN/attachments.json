@@ -26,5 +26,9 @@
   "remove_label": "移除“{{name}}”",
   "remove_title": "移除这个 PDF？",
   "remove_body": "“{{name}}”将永久移出保险库。笔记保持不变。",
-  "removed": "已移除“{{name}}”。"
+  "removed": "已移除“{{name}}”。",
+  "incoming_label": "“{{name}}”，正在从另一台设备接收",
+  "incoming_progress": "正在接收… {{percent}}%",
+  "incoming_interrupted": "上传未完成",
+  "incoming_interrupted_hint": "附加“{{name}}”的设备在发送完成前停止了。如果该设备仍保留该文件，它重新连接后这个 PDF 就会到达。"
 }

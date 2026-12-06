@@ -259,6 +259,16 @@ async fn pdf_add(b: B<'_>, request: tauri::ipc::Request<'_>) -> CmdResult<qn_cor
 async fn attachments_list(b: B<'_>, note_id: String) -> CmdResult<Vec<qn_core::AttachmentInfo>> {
     blocking(&b, move |b| b.attachments(&note_id)).await
 }
+/// The files of note `note_id` still on their way from another device,
+/// oldest first, each with how much of it came and whether its upload was
+/// left unfinished.
+#[tauri::command]
+async fn attachments_incoming(
+    b: B<'_>,
+    note_id: String,
+) -> CmdResult<Vec<qn_core::IncomingAttachment>> {
+    blocking(&b, move |b| b.incoming_attachments(&note_id)).await
+}
 /// Saves an opened copy of an attached PDF in the Downloads folder, under a
 /// name not taken there, and says where it went.
 #[tauri::command]
@@ -1088,6 +1098,7 @@ pub fn run() {
             voice_transcribe_audio,
             pdf_add,
             attachments_list,
+            attachments_incoming,
             attachment_save,
             attachment_remove,
             dictation_start,

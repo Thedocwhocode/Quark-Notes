@@ -268,7 +268,7 @@ describe("the library view in the workspace", () => {
     expect(await screen.findByShadowRole("button", { name: "Artigo da subpasta" })).toBeTruthy();
     await waitFor(() => expect(screen.queryByShadowLabelText("Lendo os artigos…")).toBeNull());
     const before = libraryList.mock.calls.length;
-    act(() => emit({ kind: "changes", notes: [], tree: false, shares: false, errors: [], attachments: ["nc"] }));
+    act(() => emit({ kind: "changes", notes: [], tree: false, shares: false, errors: [], attachments: ["nc"], incoming: [] }));
     await waitFor(() => expect(libraryList.mock.calls.length).toBeGreaterThan(before));
   });
 
@@ -374,7 +374,7 @@ describe("covers in the note list", () => {
     // The same list read again draws nothing; a note changed elsewhere is
     // the only one drawn again.
     list = [{ ...note, updated_at: 2 }, other];
-    act(() => emit({ kind: "changes", notes: ["n1"], tree: false, shares: false, errors: [], attachments: [] }));
+    act(() => emit({ kind: "changes", notes: ["n1"], tree: false, shares: false, errors: [], attachments: [], incoming: [] }));
     await waitFor(() => expect(covers).toHaveBeenCalledTimes(2));
     expect(covers.mock.calls[1][0]).toEqual(["n1"]);
     await new Promise((r) => setTimeout(r, 30));
@@ -402,7 +402,7 @@ describe("covers in the note list", () => {
     render(<App api={api} />);
     await waitFor(() => expect(covers).toHaveBeenCalledTimes(1));
     list = [{ ...note, updated_at: 2 }];
-    act(() => emit({ kind: "changes", notes: ["n1"], tree: false, shares: false, errors: [], attachments: [] }));
+    act(() => emit({ kind: "changes", notes: ["n1"], tree: false, shares: false, errors: [], attachments: [], incoming: [] }));
     await waitFor(() => expect(covers).toHaveBeenCalledTimes(2));
     const page = async () => (await screen.findByShadowTestId("cover-thumb")).shadowRoot!.querySelector(".qn-cover-page")!;
     await waitFor(async () => expect((await page()).textContent).toBe("nova"));

@@ -3,7 +3,7 @@ import { act, fireEvent, render, waitFor } from "@testing-library/react";
 import { screen } from "shadow-dom-testing-library";
 import { ApiContext } from "../lib/context";
 import type { Api } from "../lib/api";
-import type { AttachmentInfo } from "../lib/types";
+import type { AttachmentInfo, IncomingAttachment } from "../lib/types";
 import { t } from "../i18n";
 import { AttachPdfButton, AttachmentsBar } from "./Attachments";
 import { sizeText } from "../lib/size";
@@ -21,7 +21,7 @@ const att = (id: string, note_id = "n1"): AttachmentInfo => ({
 function bar(extra: Partial<Api>, props: { noteId?: string; readOnly?: boolean } = {}) {
   const onNotice = vi.fn();
   const onError = vi.fn();
-  const api = extra as unknown as Api;
+  const api = { incomingAttachments: vi.fn().mockResolvedValue([]), ...extra } as unknown as Api;
   const view = render(
     <ApiContext.Provider value={api}>
       <AttachmentsBar noteId={props.noteId ?? "n1"} version={0} readOnly={props.readOnly} onNotice={onNotice} onError={onError} />
@@ -101,6 +101,38 @@ describe("attachments bar", () => {
     expect(button("attachments:save_copy_label", "a1.pdf").disabled).toBe(true);
     done("/home/a/Downloads/a1.pdf");
     await waitFor(() => expect(button("attachments:remove_label", "a2.pdf").disabled).toBe(false));
+  });
+
+  it("shows a PDF on its way with how much came, and one left unfinished with why, with nothing to save or remove", async () => {
+    const coming = (id: string, received: number, interrupted: boolean): IncomingAttachment => ({
+      id,
+      note_id: "n1",
+      name: `${id}.pdf`,
+      size: 4 * 1024 * 1024,
+      received,
+      pieces: 4,
+      interrupted,
+      created_at: 0,
+    });
+    bar({
+      attachments: vi.fn().mockResolvedValue([]),
+      incomingAttachments: vi.fn().mockResolvedValue([coming("c1", 1, false), coming("c2", 2, true)]),
+    });
+    expect(await screen.findByShadowText(t("attachments:incoming_progress", { percent: 25 }))).toBeTruthy();
+    expect(screen.getByShadowText(t("attachments:incoming_interrupted"))).toBeTruthy();
+    expect(screen.getByShadowText(t("attachments:incoming_interrupted_hint", { name: "c2.pdf" }))).toBeTruthy();
+    expect(screen.getByShadowRole("listitem", { name: t("attachments:incoming_label", { name: "c1.pdf" }) })).toBeTruthy();
+    expect(screen.queryByShadowRole("button", { name: t("attachments:save_copy_label", { name: "c1.pdf" }) })).toBeNull();
+    expect(screen.queryByShadowRole("button", { name: t("attachments:remove_label", { name: "c2.pdf" }) })).toBeNull();
+  });
+
+  it("still lists the kept PDFs when the ones on their way cannot be read", async () => {
+    const { onError } = bar({
+      attachments: vi.fn().mockResolvedValue([att("a1")]),
+      incomingAttachments: vi.fn().mockRejectedValue("falhou"),
+    });
+    expect(await screen.findByShadowText("a1.pdf")).toBeTruthy();
+    await waitFor(() => expect(onError).toHaveBeenCalled());
   });
 
   it("offers no removal on a note shared to read only", async () => {

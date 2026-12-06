@@ -101,6 +101,24 @@ impl From<AttachmentRow> for AttachmentInfo {
     }
 }
 
+/// A file the manifest lists for a note that is not here yet: another
+/// device added it, and its pieces are on their way.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct IncomingAttachment {
+    pub id: String,
+    pub note_id: String,
+    pub name: String,
+    pub size: u64,
+    /// Pieces kept here so far, of `pieces`.
+    pub received: u32,
+    pub pieces: u32,
+    /// The server emptied its upload before it was finished (the sending
+    /// device stopped for a long time): it comes only if that device sends
+    /// it again.
+    pub interrupted: bool,
+    pub created_at: i64,
+}
+
 /// What adding a PDF did.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "outcome", rename_all = "snake_case")]
@@ -247,6 +265,58 @@ impl Workspace {
             .attachments(note_id)?
             .into_iter()
             .map(Into::into)
+            .collect())
+    }
+
+    /// A note's files still on their way here, oldest first: listed by the
+    /// manifest, neither kept here nor kept under another id. Each says how
+    /// many of its pieces came and whether its upload was left unfinished.
+    pub fn incoming_attachments(&self, note_id: &str) -> Result<Vec<IncomingAttachment>> {
+        self.store.note(note_id)?;
+        let mut out = Vec::new();
+        for entry in self.awaited_files()? {
+            if entry.note != note_id {
+                continue;
+            }
+            out.push(IncomingAttachment {
+                received: self.store.inbox_count(&entry.id)?.min(entry.pieces),
+                interrupted: self.store.upload_interrupted(&entry.id)?.is_some(),
+                pieces: entry.pieces,
+                name: clean_name(&entry.name),
+                size: entry.size,
+                created_at: entry.created,
+                note_id: entry.note,
+                id: entry.id,
+            });
+        }
+        out.sort_by(|a, b| (a.created_at, &a.id).cmp(&(b.created_at, &b.id)));
+        Ok(out)
+    }
+
+    /// The files this device waits for: listed by the manifest for a note
+    /// it has, and neither kept here nor kept under another id (the same
+    /// bytes, by their keyed fingerprint). Sync follows each one's document
+    /// (unless this device is the one sending it); the window lists them as
+    /// on their way.
+    pub(crate) fn awaited_files(&self) -> Result<Vec<ManifestAttachment>> {
+        let listed = self.manifest.attachments();
+        if listed.is_empty() {
+            return Ok(Vec::new());
+        }
+        let index = self.mk.asset_index();
+        let mut here = std::collections::HashSet::new();
+        let mut same = std::collections::HashSet::new();
+        for row in self.store.all_attachments()? {
+            same.insert(index.fingerprint(&row.sha256));
+            here.insert(row.id);
+        }
+        Ok(listed
+            .into_iter()
+            .filter(|a| {
+                !here.contains(&a.id)
+                    && !same.contains(&a.fingerprint)
+                    && self.store.note(&a.note).is_ok()
+            })
             .collect())
     }
 

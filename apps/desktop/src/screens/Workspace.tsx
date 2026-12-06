@@ -116,6 +116,8 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
   const [addingPdf, setAddingPdf] = useState<Folder | null>(null);
   // Bumped per note when a PDF was attached to it, so its list is read again.
   const [attached, setAttached] = useState<Record<string, number>>({});
+  // Per note, bumped when a PDF on its way to it moved on.
+  const [arriving, setArriving] = useState<Record<string, number>>({});
   const [error, setError] = useState<string | null>(null);
   const [sync, setSync] = useState<SyncInfo | null>(null);
   const [syncOpen, setSyncOpen] = useState(false);
@@ -369,11 +371,21 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
             return n;
           });
         // A file that came from another device, or was removed there: the
-        // note's list of attachments is read again.
+        // note's list of attachments (and its record, which offers reading
+        // the PDF) is read again.
         if (e.attachments.length > 0)
           setAttached((m) => {
             const n = { ...m };
             for (const id of e.attachments) n[id] = (n[id] ?? 0) + 1;
+            return n;
+          });
+        // A PDF on its way moved on, or its upload was left unfinished: only
+        // the row of attachments reads again. The record is left alone, so a
+        // filling under way there is not cut short by a piece arriving.
+        if (e.incoming.length > 0)
+          setArriving((m) => {
+            const n = { ...m };
+            for (const id of e.incoming) n[id] = (n[id] ?? 0) + 1;
             return n;
           });
         if (e.errors.length > 0)
@@ -463,7 +475,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
       {n.kind === "doc" && (
         <AttachmentsBar
           noteId={n.id}
-          version={attached[n.id] ?? 0}
+          version={(attached[n.id] ?? 0) + (arriving[n.id] ?? 0)}
           readOnly={!!readOnly[n.id]}
           onNotice={setNotice}
           onError={setError}

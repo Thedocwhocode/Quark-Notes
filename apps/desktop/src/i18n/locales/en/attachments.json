@@ -26,5 +26,9 @@
   "remove_label": "Remove “{{name}}”",
   "remove_title": "Remove the PDF?",
   "remove_body": "“{{name}}” leaves the vault for good. The note stays as it is.",
-  "removed": "“{{name}}” was removed."
+  "removed": "“{{name}}” was removed.",
+  "incoming_label": "“{{name}}”, arriving from another device",
+  "incoming_progress": "Arriving… {{percent}}%",
+  "incoming_interrupted": "Upload not finished",
+  "incoming_interrupted_hint": "The device that attached “{{name}}” stopped before it finished sending it. The PDF arrives when that device connects again, if it still has the file."
 }

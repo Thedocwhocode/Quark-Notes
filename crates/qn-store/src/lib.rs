@@ -1646,6 +1646,11 @@ impl Store {
                     "DELETE FROM attachment_inbox WHERE attachment_id = ?1",
                     [&row.id],
                 )?;
+                // Here at last: no longer an upload left unfinished.
+                s.conn.execute(
+                    "DELETE FROM meta WHERE key = ?1",
+                    [upload_interrupted_key(&row.id)],
+                )?;
             }
             // Whether added here or received, the file's document is
             // settled from this device too once the server has it all
@@ -1772,13 +1777,46 @@ impl Store {
         self.ids("SELECT DISTINCT attachment_id FROM attachment_inbox ORDER BY attachment_id")
     }
 
-    /// Forgets what came of a file that will not be kept.
+    /// Forgets what came of a file that will not be kept, and the mark
+    /// that its upload was left unfinished.
     pub fn drop_inbox(&self, attachment_id: &str) -> Result<()> {
         self.conn.execute(
             "DELETE FROM attachment_inbox WHERE attachment_id = ?1",
             [attachment_id],
         )?;
-        Ok(())
+        self.clear_upload_interrupted(attachment_id)
+    }
+
+    // ------------------------------------ uploads left unfinished (protocol 13)
+
+    /// Marks a file on its way here whose upload the server emptied before
+    /// it was finished (`head`: where the emptying ended). The device that
+    /// sends it sends it again if it still has it; until a piece past `head`
+    /// comes, the window says the upload was not finished.
+    pub fn mark_upload_interrupted(&self, attachment_id: &str, head: u64) -> Result<()> {
+        self.set_meta(&upload_interrupted_key(attachment_id), &head.to_be_bytes())
+    }
+
+    /// Where the emptying of an unfinished upload ended, if it is marked.
+    pub fn upload_interrupted(&self, attachment_id: &str) -> Result<Option<u64>> {
+        Ok(self
+            .meta(&upload_interrupted_key(attachment_id))?
+            .and_then(|b| <[u8; 8]>::try_from(b.as_slice()).ok())
+            .map(u64::from_be_bytes))
+    }
+
+    /// The files marked as left unfinished, by id.
+    pub fn interrupted_uploads(&self) -> Result<Vec<String>> {
+        self.ids(
+            "SELECT substr(key, length('upload_interrupted:') + 1) FROM meta \
+             WHERE key LIKE 'upload\\_interrupted:%' ESCAPE '\\' ORDER BY key",
+        )
+    }
+
+    /// Takes the mark off: the upload goes on, or the file is no longer
+    /// awaited.
+    pub fn clear_upload_interrupted(&self, attachment_id: &str) -> Result<()> {
+        self.delete_meta(&upload_interrupted_key(attachment_id))
     }
 
     /// The attachment with this id; `NotFound` when there is none.
@@ -2303,6 +2341,7 @@ impl Store {
              DELETE FROM meta WHERE key IN ('sync_server_name', 'header_uploaded', 'header_superseded', 'pending_revokes', 'sync_quota_pauses');
              DELETE FROM meta WHERE key LIKE 'epoch\\_seen:%' ESCAPE '\\';
              DELETE FROM meta WHERE key LIKE 'epoch\\_read:%' ESCAPE '\\';
+             DELETE FROM meta WHERE key LIKE 'upload\\_interrupted:%' ESCAPE '\\';
              DELETE FROM meta WHERE key LIKE 'epoch\\_reused:%' ESCAPE '\\'
                  AND value NOT IN (SELECT id FROM outbox);
              UPDATE attachment_pieces SET pushed = 0;
@@ -2326,6 +2365,12 @@ impl Store {
             .query_row("SELECT value FROM meta WHERE key = ?1", [key], |r| r.get(0))
             .optional()?)
     }
+}
+
+/// The key/value setting that marks a file's upload as left unfinished
+/// (see [`Store::mark_upload_interrupted`]).
+fn upload_interrupted_key(attachment_id: &str) -> String {
+    format!("upload_interrupted:{attachment_id}")
 }
 
 const NOTE_SELECT: &str = "SELECT id, folder_id, kind, title, excerpt, pinned, created_at, updated_at, trashed_at, key_version FROM notes";
