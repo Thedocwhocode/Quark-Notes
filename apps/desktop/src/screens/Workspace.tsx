@@ -322,16 +322,23 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
   // tag on a meter reading, a reading for another server or account is
   // thrown away instead of being shown under the new one.
   const usageFor = useRef<string | null>(null);
+  // Every new sync state goes through here, whichever way it arrives (the
+  // status event, the sync window's answer, a key change or a relink):
+  // sync turned off, or another server or account, drops the old reading.
+  const takeSync = useCallback((info: SyncInfo) => {
+    const who = usageIdentity(info);
+    if (who !== usageFor.current) {
+      usageFor.current = who;
+      setUsage(null);
+    }
+    setSync(info);
+  }, []);
 
   useEffect(() => {
     let off: (() => void) | null = null;
     let alive = true;
     api.syncInfo().then(
-      (i) => {
-        if (!alive) return;
-        usageFor.current = usageIdentity(i);
-        setSync(i);
-      },
+      (i) => alive && takeSync(i),
       () => undefined,
     );
     readShares().catch(() => undefined);
@@ -340,14 +347,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
       .onSync((e) => {
         if (e.kind === "status") {
           const { kind: _kind, ...info } = e;
-          setSync(info);
-          // Sync turned off, or another server or account: the space used
-          // belonged to the old one.
-          const who = usageIdentity(info);
-          if (who !== usageFor.current) {
-            usageFor.current = who;
-            setUsage(null);
-          }
+          takeSync(info);
           return;
         }
         if (e.devices) setDevices(e.devices);
@@ -396,7 +396,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
       reads.shares++;
       reads.handovers++;
     };
-  }, [api, readShares, readHandovers]);
+  }, [api, readShares, readHandovers, takeSync]);
 
   const selectedNote = useMemo(
     () => notes.find((n) => n.id === selected) ?? null,
@@ -785,7 +785,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         info={sync}
         usage={usage}
         onClose={() => setSyncOpen(false)}
-        onChange={setSync}
+        onChange={takeSync}
         onTrust={() => {
           setSyncOpen(false);
           setTrustOpen(true);
@@ -876,7 +876,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         onDone={() => {
           setRotateOpen(false);
           setNotice(t("keys:changed"));
-          api.syncInfo().then(setSync, () => undefined);
+          api.syncInfo().then(takeSync, () => undefined);
         }}
       />
       <RelinkDialog
@@ -885,7 +885,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         onDone={(left) => {
           setRelinkOpen(false);
           setNotice(carryNotice(left, t));
-          api.syncInfo().then(setSync, () => undefined);
+          api.syncInfo().then(takeSync, () => undefined);
           void loadNotes();
         }}
       />

@@ -59,6 +59,39 @@ function unlocked(extra: Partial<Api> = {}) {
   return { api, notes, folders, push: (e: SyncEvent) => act(() => push(e)) };
 }
 
+/** Opens the sync window online with "wss://s" and pushes a reading of the
+ * space used (4.6 of 5 GB); gives back the window, the reading and `push`. */
+async function openWithUsage(extra: Partial<Api> = {}) {
+  const syncUsage = vi.fn().mockResolvedValue(undefined);
+  const { api, push } = unlocked({ syncUsage, ...extra });
+  render(<App api={api} />);
+  await screen.findByShadowText("Pauta");
+  await push(onlineEvent());
+  fireEvent.click(await screen.findByShadowText("Sincronizado"));
+  const dialog = await findDialog();
+  await waitFor(() => expect(syncUsage).toHaveBeenCalled());
+  const GIB = 1024 * 1024 * 1024;
+  await push({
+    kind: "changes",
+    notes: [],
+    tree: false,
+    shares: false,
+    errors: [],
+    attachments: [],
+    usage: {
+      stored: 4.6 * GIB,
+      stored_max: 5 * GIB,
+      items: 10,
+      items_max: 1000,
+      sent_today: 512 * 1024,
+      sent_max: 2 * GIB,
+      day_ends_in: 3600,
+    },
+  });
+  const usage = await within(dialog).findByShadowTestId("sync-usage");
+  return { dialog, usage, push };
+}
+
 describe("sync in the window", () => {
   it("shows the status and turns sync on from the dialog", async () => {
     const syncEnable = vi
@@ -265,33 +298,7 @@ describe("sync in the window", () => {
   });
 
   it("shows the space the account uses on the server, and warns when almost full", async () => {
-    const syncUsage = vi.fn().mockResolvedValue(undefined);
-    const { api, push } = unlocked({ syncUsage });
-    render(<App api={api} />);
-    await screen.findByShadowText("Pauta");
-    await push(onlineEvent());
-    fireEvent.click(await screen.findByShadowText("Sincronizado"));
-    const dialog = await findDialog();
-    await waitFor(() => expect(syncUsage).toHaveBeenCalled());
-    const GIB = 1024 * 1024 * 1024;
-    await push({
-      kind: "changes",
-      notes: [],
-      tree: false,
-      shares: false,
-      errors: [],
-      attachments: [],
-      usage: {
-        stored: 4.6 * GIB,
-        stored_max: 5 * GIB,
-        items: 10,
-        items_max: 1000,
-        sent_today: 512 * 1024,
-        sent_max: 2 * GIB,
-        day_ends_in: 3600,
-      },
-    });
-    const usage = await within(dialog).findByShadowTestId("sync-usage");
+    const { dialog, usage, push } = await openWithUsage();
     expect(usage.textContent).toContain("4,6 GB de 5 GB usados");
     expect(usage.textContent).toContain("Enviado hoje: 512 KB de 2 GB");
     expect(usage.textContent).toContain("10 de 1.000 alterações guardadas");
@@ -301,6 +308,16 @@ describe("sync in the window", () => {
     expect(within(dialog).queryByShadowTestId("sync-usage")).not.toBeNull();
     // Another server: the reading belonged to the old one and goes away.
     await push(onlineEvent("wss://other"));
+    await waitFor(() =>
+      expect(within(dialog).queryByShadowTestId("sync-usage")).toBeNull(),
+    );
+  });
+
+  it("forgets the space used as soon as the window turns sync off, before any status event", async () => {
+    const syncDisable = vi.fn().mockResolvedValue(off);
+    const { dialog } = await openWithUsage({ syncDisable });
+    fireEvent.click(await within(dialog).findByShadowRole("button", { name: "Desligar" }));
+    await waitFor(() => expect(syncDisable).toHaveBeenCalled());
     await waitFor(() =>
       expect(within(dialog).queryByShadowTestId("sync-usage")).toBeNull(),
     );
