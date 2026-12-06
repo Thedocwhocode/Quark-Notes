@@ -1094,16 +1094,15 @@ fn a_vault_from_before_settles_only_what_it_still_sends() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("v12.db");
     let key = Key32::random().unwrap();
-    // The vault as version 12 left it, written row by row in its own
-    // columns (not with today's writers): a file all sent, one half sent,
-    // and a copy queued.
-    drop(Store::open(&path, &key).unwrap());
+    // The vault as version 12 left it: its schema as recorded from before
+    // migration 13 (`fixtures/cofre-v12.sql`, not today's migrations), and
+    // rows written in its own columns (not with today's writers): a file
+    // all sent, one half sent, and a copy queued.
     run_raw(
         &path,
         &key,
-        "DROP TRIGGER attachment_unsettled_gone;
-         DROP TABLE attachment_unsettled;
-         PRAGMA user_version = 12;
+        &(include_str!("fixtures/cofre-v12.sql").to_owned()
+            + "PRAGMA user_version = 12;
          INSERT INTO notes (id, created_at, updated_at) VALUES ('n1', 1, 1);
          INSERT INTO attachments (id, note_id, name, mime, size, sha256, key, created_at)
              VALUES ('sent', 'n1', 'a.pdf', 'application/pdf', 1, 'h1', x'00', 1),
@@ -1111,7 +1110,7 @@ fn a_vault_from_before_settles_only_what_it_still_sends() {
          INSERT INTO attachment_pieces (attachment_id, seq, data, pushed)
              VALUES ('sent', 0, x'78', 1), ('half', 0, x'78', 1), ('half', 1, x'79', 0);
          INSERT INTO attachment_copies (attachment_id, seq, total, data)
-             VALUES ('copy', 0, 1, x'71');",
+             VALUES ('copy', 0, 1, x'71');"),
     );
     let s = Store::open(&path, &key).unwrap();
     assert_eq!(s.unsettled_reaped_seen("sent").unwrap(), None);
