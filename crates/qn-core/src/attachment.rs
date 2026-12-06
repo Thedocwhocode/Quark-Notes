@@ -1161,6 +1161,32 @@ pub(crate) mod tests {
         assert_eq!(owed(&w), vec![doc.0]);
     }
 
+    /// Phase 14, deliverable 1: erasing a note of ours queues its own
+    /// document ahead of its files. When deletions go before the index
+    /// change (a full index), the note's receipt then reaches our other
+    /// devices before any of its files leaves the server, so a connection
+    /// that drops in between never leaves the note listed there with a file
+    /// that is already gone.
+    #[test]
+    fn erasing_a_note_queues_it_ahead_of_its_files() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = ws(d.path());
+        w.enable_sync("ws://127.0.0.1:1/v1/sync").unwrap();
+        let (note, att, _) = kept(w.add_pdf(None, "a.pdf", &pdf("", None, "a")).unwrap());
+        let (note_doc, ours) = w.note_doc(&note.id).unwrap();
+        assert!(ours);
+        let file_doc = w.asset_doc(&att.id).0;
+        w.trash_note(&note.id).unwrap();
+        w.purge_note(&note.id).unwrap();
+        let owed: Vec<([u8; 16], bool)> = w
+            .pending_deletes()
+            .unwrap()
+            .into_iter()
+            .map(|p| (p.doc, p.behind_index))
+            .collect();
+        assert_eq!(owed, vec![(note_doc.0, false), (file_doc.0, false)]);
+    }
+
     #[test]
     fn removing_an_attachment_or_erasing_its_note_drops_the_file() {
         let d = tempfile::tempdir().unwrap();

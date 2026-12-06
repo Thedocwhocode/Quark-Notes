@@ -871,7 +871,10 @@ const QUOTA_SAID_AT: &str = "sync_quota_said_at";
 const QUOTA_PAUSES: &str = "sync_quota_pauses";
 
 /// The pauses kept in the store across connections ([`QUOTA_PAUSES`]).
-/// They are about one server: another one starts without them.
+/// They are about one server: another one starts without them. They are
+/// also about one account: a move to a new account, on this server or
+/// another, drops them with the rest of the sync state
+/// (`Store::clear_sync_state`).
 #[derive(Serialize, Deserialize)]
 struct SavedPauses {
     server: String,
@@ -5720,13 +5723,14 @@ impl Workspace {
             ));
         }
         // A fold turned back for space (or for the day) pauses the owner's
-        // folds: one asked for directly waits too, before anything is
-        // scrubbed or sealed, and goes once the pause ends.
+        // folds: one asked for directly is refused during the pause, before
+        // anything is scrubbed or sealed, and is not queued: it must be
+        // asked for again once the pause ends.
         self.quota_pauses_loaded(s);
         s.end_quota_pauses(now_ms());
         if !s.quota_pauses.is_empty() && s.folds_held(self.ceiling_owner(s, doc)) {
             return Err(CoreError::Invalid(
-                "the sync server has no room for this fold right now; it goes once there is room"
+                "the sync server has no room for this fold right now; fold it again once there is room"
                     .into(),
             ));
         }

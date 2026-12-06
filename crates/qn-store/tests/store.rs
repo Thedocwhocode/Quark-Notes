@@ -416,8 +416,11 @@ fn a_key_is_added_only_where_none_is_and_forgotten_by_version() {
     assert_eq!(s.note_keys("n").unwrap().len(), 2);
     s.raise_meta_u32("epoch_seen:n", 3).unwrap();
     s.raise_meta_u32("epoch_seenxn", 3).unwrap();
+    // The pauses kept for a full account were about the old account.
+    s.set_meta("sync_quota_pauses", b"{}").unwrap();
     s.clear_sync_state().unwrap();
     assert_eq!(s.meta("epoch_seen:n").unwrap(), None);
+    assert_eq!(s.meta("sync_quota_pauses").unwrap(), None);
     assert!(
         s.meta("epoch_seenxn").unwrap().is_some(),
         "_ is not a wildcard"

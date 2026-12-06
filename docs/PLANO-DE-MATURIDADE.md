@@ -1335,7 +1335,9 @@ malware, então, acontece onde o arquivo é decifrado: no aparelho de quem o rec
    que libera o espaço, com um recibo selado pela chave da conta que o servidor guarda
    e entrega aos outros aparelhos do dono: os que acompanham a nota a tiram mesmo que o
    aparelho que apagou caia antes de mandar a mudança do índice, e um anexo removido
-   sozinho continua esperando a mudança do índice), trocas de chave nunca são recusadas
+   sozinho continua esperando a mudança do índice, assim como uma exclusão posta na
+   fila por uma versão anterior, que só sai quando o espaço for liberado de outro
+   jeito), trocas de chave nunca são recusadas
    por espaço, e envelopes não são recusados pelo envio do dia nem pelos tetos de espaço
    (contam no dia), só quando grandes demais ou pelos tetos do que pode esperar: 1 000 na
    caixa de cada destinatário e 512 MiB esperando de cada remetente. O servidor não inicia com tetos abaixo de um

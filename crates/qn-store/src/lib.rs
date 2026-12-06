@@ -2201,11 +2201,14 @@ impl Store {
     /// stores it; the Ack and a refusal delete the mark on the normal path,
     /// and a mark left behind is removed here once its id has left the
     /// outbox. Copies of listed files queued for the old server go too: the
-    /// move seals them again for the new one.
+    /// move seals them again for the new one. So do the sending pauses kept
+    /// for a full account (`sync_quota_pauses`): they were about the old
+    /// account, and the account that replaces it (on this server or
+    /// another) must not wait on the old one's space or day.
     pub fn clear_sync_state(&self) -> Result<()> {
         self.conn.execute_batch(
             "DELETE FROM sync_cursors;
-             DELETE FROM meta WHERE key IN ('sync_server_name', 'header_uploaded', 'header_superseded', 'pending_revokes');
+             DELETE FROM meta WHERE key IN ('sync_server_name', 'header_uploaded', 'header_superseded', 'pending_revokes', 'sync_quota_pauses');
              DELETE FROM meta WHERE key LIKE 'epoch\\_seen:%' ESCAPE '\\';
              DELETE FROM meta WHERE key LIKE 'epoch\\_read:%' ESCAPE '\\';
              DELETE FROM meta WHERE key LIKE 'epoch\\_reused:%' ESCAPE '\\'
