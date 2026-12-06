@@ -16,8 +16,8 @@ use tokio_postgres::NoTls;
 
 use crate::limits::{Ceiling, passed};
 use crate::repo::{
-    Access, Appended, ClosedAccount, DOC_DELETED, Deletion, DeviceId, INBOX_FULL, Repo, RepoError,
-    RepoResult, StoredEnvelope, StoredItem, now,
+    Access, Appended, ClosedAccount, DOC_DELETED, Deletion, DeviceId, EnvelopeCaps, INBOX_FULL,
+    Repo, RepoError, RepoResult, SENT_FULL, StoredEnvelope, StoredItem, now,
 };
 
 /// Ordered migrations. Never edit one that shipped; append a new one.
@@ -129,6 +129,8 @@ const MIGRATIONS: &[&[&str]] = &[
         // devices that still list the note (none for documents deleted
         // before it).
         "ALTER TABLE qn_deleted_docs ADD COLUMN receipt BYTEA",
+        // And what each sender has waiting, counted at every envelope.
+        "CREATE INDEX IF NOT EXISTS qn_envelopes_by_sender ON qn_envelopes (sender)",
     ],
 ];
 
@@ -1480,12 +1482,13 @@ impl Repo for PgRepo {
         from: AccountId,
         payload: Vec<u8>,
         doc: Option<DocId>,
-        max_pending: usize,
+        caps: EnvelopeCaps,
     ) -> RepoResult<u64> {
         let id = self.next_counter("envelope").await?;
         // Every envelope is stored under this lock, by the one server that
         // may write (the fence): the count below cannot change before the
-        // insert, so two senders at once never take the inbox past it.
+        // insert, so sends at once never take an inbox or a sender past
+        // its cap.
         let _g = self.counters.lock().await;
         fenced_tx!(self, t);
         if account_closed(&t, to.0.as_slice()).await? {
@@ -1499,8 +1502,21 @@ impl Repo for PgRepo {
             .await
             .map_err(db)?
             .get::<_, i64>(0);
-        if usize::try_from(waiting).unwrap_or(usize::MAX) >= max_pending {
+        if usize::try_from(waiting).unwrap_or(usize::MAX) >= caps.inbox {
             return Err(RepoError::Conflict(INBOX_FULL));
+        }
+        let sent = t
+            .query_one(
+                "SELECT COALESCE(SUM(length(payload)), 0)::BIGINT FROM qn_envelopes
+                 WHERE sender = $1",
+                &[&from.0.as_slice()],
+            )
+            .await
+            .map_err(db)?
+            .get::<_, i64>(0);
+        let sent = u64::try_from(sent).unwrap_or(0);
+        if sent.saturating_add(payload.len() as u64) > caps.sent_bytes {
+            return Err(RepoError::Conflict(SENT_FULL));
         }
         t.execute(
             "INSERT INTO qn_envelopes (id, recipient, sender, payload, created_at, doc) VALUES ($1, $2, $3, $4, $5, $6)",

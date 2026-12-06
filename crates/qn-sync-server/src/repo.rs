@@ -44,6 +44,22 @@ pub use qn_sync_proto::DOC_DELETED;
 /// already holds as many as it may.
 pub const INBOX_FULL: &str = "the recipient's inbox is full";
 
+/// Why [`Repo::push_envelope`] refuses an envelope: what the sender's
+/// envelopes already keep waiting, across all recipients, is at its cap.
+pub const SENT_FULL: &str = "too many envelopes from this account are waiting";
+
+/// How many envelopes may wait, counted when one is stored
+/// ([`Repo::push_envelope`]): per recipient, so no one fills an inbox, and
+/// in bytes per sender, so no account fills the disk by spreading envelopes
+/// over many inboxes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EnvelopeCaps {
+    /// Envelopes waiting in one recipient's inbox.
+    pub inbox: usize,
+    /// Bytes of the envelopes one sender has waiting, all recipients.
+    pub sent_bytes: u64,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Access {
     NoDoc,
@@ -350,18 +366,20 @@ pub trait Repo: Send + Sync + 'static {
         role: Role,
     ) -> impl Future<Output = RepoResult<bool>> + Send;
 
-    /// Fails with [`RepoError::Closed`] if `to` was closed, and with
-    /// `Err(Conflict(INBOX_FULL))` if `to` already has `max_pending`
-    /// envelopes waiting: counted and stored in one step, so two senders
-    /// at once never take the inbox past it. A share's envelope names its
-    /// document (`doc`), so deleting the document takes the envelope too.
+    /// Fails with [`RepoError::Closed`] if `to` was closed, with
+    /// `Err(Conflict(INBOX_FULL))` if `to` already has `caps.inbox`
+    /// envelopes waiting, and with `Err(Conflict(SENT_FULL))` if this one
+    /// would take what `from` has waiting past `caps.sent_bytes`. Counted
+    /// and stored in one step, so sends at once never pass either cap. A
+    /// share's envelope names its document (`doc`), so deleting the
+    /// document takes the envelope too.
     fn push_envelope(
         &self,
         to: AccountId,
         from: AccountId,
         payload: Vec<u8>,
         doc: Option<DocId>,
-        max_pending: usize,
+        caps: EnvelopeCaps,
     ) -> impl Future<Output = RepoResult<u64>> + Send;
 
     /// The envelopes waiting in the account's inbox, oldest first.
@@ -1077,14 +1095,23 @@ impl Repo for MemRepo {
         from: AccountId,
         payload: Vec<u8>,
         doc: Option<DocId>,
-        max_pending: usize,
+        caps: EnvelopeCaps,
     ) -> RepoResult<u64> {
         self.with(|m| {
             if m.closed.contains(&to) {
                 return Err(RepoError::Closed);
             }
-            if m.envelopes.values().filter(|(t, ..)| t == &to).count() >= max_pending {
+            if m.envelopes.values().filter(|(t, ..)| t == &to).count() >= caps.inbox {
                 return Err(RepoError::Conflict(INBOX_FULL));
+            }
+            let sent: u64 = m
+                .envelopes
+                .values()
+                .filter(|(_, f, ..)| f == &from)
+                .map(|(_, _, p, _)| p.len() as u64)
+                .sum();
+            if sent.saturating_add(payload.len() as u64) > caps.sent_bytes {
+                return Err(RepoError::Conflict(SENT_FULL));
             }
             m.next_envelope += 1;
             let id = m.next_envelope;

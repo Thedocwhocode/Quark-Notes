@@ -185,8 +185,10 @@ const MIB: u64 = 1024 * 1024;
 /// them; pieces of files (1 MiB each) do not. The same line the apps use
 /// to decide what to pause. Envelopes (invites, at most 128 KiB each) are
 /// not stored in an account's documents: they count in the sender's day
-/// but are never refused for it. What bounds them is only each
-/// recipient's inbox, which holds at most 1 000 waiting envelopes.
+/// but are never refused for it, nor for these ceilings. What bounds them
+/// is what may wait (`EnvelopeCaps` in `conn.rs`): 1 000 per recipient's
+/// inbox and 512 MiB per sender over all inboxes. The per-address limits
+/// do not cover them.
 pub use qn_sync_proto::SMALL_ITEM;
 
 /// Ceilings per account, checked before anything is written (phase 14,

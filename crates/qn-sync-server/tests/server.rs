@@ -3479,14 +3479,19 @@ async fn usage_is_counted_on<R: Repo>(repo: R) {
     inbox_cap_holds_on(&repo).await;
 }
 
-/// The inbox cap is counted with the insert: senders racing for the last
-/// places never take an inbox past it, and a full inbox refuses the next
-/// envelope until one is taken out.
+/// The envelope caps are counted with the insert: senders racing for the
+/// last places never take an inbox past its cap, a full inbox refuses the
+/// next envelope until one is taken out, and one sender spreading
+/// envelopes over many inboxes stops at its own cap in bytes.
 async fn inbox_cap_holds_on<R: Repo>(repo: &R) {
-    use qn_sync_server::{INBOX_FULL, RepoError};
+    use qn_sync_server::{EnvelopeCaps, INBOX_FULL, RepoError, SENT_FULL};
     let carol = qn_sync_proto::Fixed([0xc3; 16]);
     let dan = qn_sync_proto::Fixed([0xd4; 16]);
-    let send = |n: u8| repo.push_envelope(carol, dan, vec![n], None, 3);
+    let caps = EnvelopeCaps {
+        inbox: 3,
+        sent_bytes: 1_000,
+    };
+    let send = |n: u8| repo.push_envelope(carol, dan, vec![n], None, caps);
     send(1).await.unwrap();
     // Two places left and four senders at once: exactly two get in.
     let all = futures_util::future::join_all((2..6).map(send)).await;
@@ -3504,6 +3509,32 @@ async fn inbox_cap_holds_on<R: Repo>(repo: &R) {
     // Taking one out makes room for one more.
     repo.drop_envelope(carol, waiting[0].id).await.unwrap();
     send(9).await.unwrap();
+    // Eve spreads 300-byte envelopes over many inboxes: with 1 000 bytes
+    // she may have three waiting, whoever they are for, even racing.
+    let eve = qn_sync_proto::Fixed([0xe5; 16]);
+    let to = |n: u8| qn_sync_proto::Fixed([0x50 + n; 16]);
+    let spread = |n: u8| repo.push_envelope(to(n), eve, vec![n; 300], None, caps);
+    let all = futures_util::future::join_all((0..5).map(spread)).await;
+    assert_eq!(all.iter().filter(|r| r.is_ok()).count(), 3);
+    assert!(
+        all.iter()
+            .all(|r| r.is_ok() || matches!(r, Err(RepoError::Conflict(SENT_FULL))))
+    );
+    // A smaller one still fits under her cap; one more byte does not.
+    repo.push_envelope(to(9), eve, vec![0; 100], None, caps)
+        .await
+        .unwrap();
+    assert!(matches!(
+        repo.push_envelope(to(9), eve, vec![0; 1], None, caps).await,
+        Err(RepoError::Conflict(SENT_FULL))
+    ));
+    // Once one of hers is taken out, she has room again.
+    let first = all.iter().position(Result::is_ok).unwrap();
+    let id = *all[first].as_ref().unwrap();
+    repo.drop_envelope(to(first as u8), id).await.unwrap();
+    repo.push_envelope(to(9), eve, vec![0; 300], None, caps)
+        .await
+        .unwrap();
 }
 
 /// An account already past its ceilings (an upgrade can leave one there)

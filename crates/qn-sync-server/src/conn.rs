@@ -28,14 +28,22 @@ use tokio::task::JoinHandle;
 use crate::Shared;
 use crate::hub::{DocHub, Live};
 use crate::limits::Scope;
-use crate::repo::{Access, DOC_DELETED, Deletion, DeviceId, INBOX_FULL, Repo, RepoError};
+use crate::repo::{
+    Access, DOC_DELETED, Deletion, DeviceId, EnvelopeCaps, INBOX_FULL, Repo, RepoError, SENT_FULL,
+};
 
 /// A client that says nothing for this long is gone (clients ping every 30 s).
 const IDLE: Duration = Duration::from_secs(90);
 const PAGE: u32 = 500;
 const MAX_SUBSCRIPTIONS: usize = 10_000;
 const MAX_HEADER_FETCHES: u32 = 3;
-const MAX_PENDING_ENVELOPES: usize = 1_000;
+/// How many envelopes may wait: 1 000 per recipient, and 512 MiB per
+/// sender over all recipients (some 16 000 invites of 32 KiB), so one
+/// account cannot fill the disk by spreading envelopes over many inboxes.
+const ENVELOPE_CAPS: EnvelopeCaps = EnvelopeCaps {
+    inbox: 1_000,
+    sent_bytes: 512 * 1024 * 1024,
+};
 const MAX_STRIKES: u32 = 5;
 /// What one catch-up message may carry in items' data, so the frame stays
 /// under [`MAX_FRAME`]: an attachment's pieces are a megabyte each, and a
@@ -845,14 +853,14 @@ impl<R: Repo> Conn<R> {
                         account,
                         payload.clone(),
                         share.map(|(doc, _)| doc),
-                        MAX_PENDING_ENVELOPES,
+                        ENVELOPE_CAPS,
                     )
                     .await
                 {
                     Ok(id) => id,
-                    Err(RepoError::Conflict(INBOX_FULL)) => {
+                    Err(RepoError::Conflict(why @ (INBOX_FULL | SENT_FULL))) => {
                         drop(_turn);
-                        self.error(ErrorCode::TooLarge, INBOX_FULL, None).await;
+                        self.error(ErrorCode::TooLarge, why, None).await;
                         return Ok(());
                     }
                     Err(RepoError::Closed) => {
@@ -865,10 +873,12 @@ impl<R: Repo> Conn<R> {
                 };
                 drop(_turn);
                 // The envelope uses the sender's day but is never refused
-                // for it: an invite or a key change must not wait on space.
-                // It is still refused when too large or when the
-                // recipient's inbox is full (`MAX_PENDING_ENVELOPES`
-                // waiting, counted with the insert in `push_envelope`).
+                // for it, nor for the account's ceilings: an invite or a
+                // key change must not wait on space. It is still refused
+                // when too large, or past `ENVELOPE_CAPS` (the recipient's
+                // inbox full, or the sender's waiting envelopes at their
+                // cap), counted with the insert in `push_envelope`. The
+                // per-address limits do not cover envelopes.
                 self.shared.budget.count(account, payload.len());
                 let _ = self.shared.hub.inbox(to).send(crate::repo::StoredEnvelope {
                     id,
