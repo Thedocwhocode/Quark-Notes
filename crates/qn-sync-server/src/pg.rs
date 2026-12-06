@@ -16,8 +16,8 @@ use tokio_postgres::NoTls;
 
 use crate::limits::{Ceiling, passed};
 use crate::repo::{
-    Access, Appended, ClosedAccount, DOC_DELETED, Deletion, DeviceId, Repo, RepoError, RepoResult,
-    StoredEnvelope, StoredItem, now,
+    Access, Appended, ClosedAccount, DOC_DELETED, Deletion, DeviceId, INBOX_FULL, Repo, RepoError,
+    RepoResult, StoredEnvelope, StoredItem, now,
 };
 
 /// Ordered migrations. Never edit one that shipped; append a new one.
@@ -125,6 +125,10 @@ const MIGRATIONS: &[&[&str]] = &[
         "ALTER TABLE qn_accounts ADD COLUMN used_bytes BIGINT NOT NULL DEFAULT 0",
         "ALTER TABLE qn_accounts ADD COLUMN used_items BIGINT NOT NULL DEFAULT 0",
         RECOUNT_USAGE,
+        // And the owner's sealed receipt of a deletion, for the owner's
+        // devices that still list the note (none for documents deleted
+        // before it).
+        "ALTER TABLE qn_deleted_docs ADD COLUMN receipt BYTEA",
     ],
 ];
 
@@ -876,7 +880,12 @@ impl Repo for PgRepo {
         Ok(Some(out))
     }
 
-    async fn delete_doc(&self, doc: DocId, owner: AccountId) -> RepoResult<Deletion> {
+    async fn delete_doc(
+        &self,
+        doc: DocId,
+        owner: AccountId,
+        receipt: Option<&[u8]>,
+    ) -> RepoResult<Deletion> {
         // Under the same mutex as grants and envelopes, like closing an account.
         let _g = self.counters.lock().await;
         fenced_tx!(self, t);
@@ -907,13 +916,26 @@ impl Repo for PgRepo {
             .await
             .map_err(db)?;
         t.execute(
-            "INSERT INTO qn_deleted_docs (id, owner) VALUES ($1, $2) ON CONFLICT (id) DO NOTHING",
-            &[&id, &acc],
+            "INSERT INTO qn_deleted_docs (id, owner, receipt) VALUES ($1, $2, $3)
+             ON CONFLICT (id) DO NOTHING",
+            &[&id, &acc, &receipt],
         )
         .await
         .map_err(db)?;
         t.commit().await.map_err(db)?;
         Ok(Deletion::Gone)
+    }
+
+    async fn deletion_receipt(&self, doc: DocId, owner: AccountId) -> RepoResult<Option<Vec<u8>>> {
+        let c = self.pool.get().await.map_err(db)?;
+        let row = c
+            .query_opt(
+                "SELECT receipt FROM qn_deleted_docs WHERE id = $1 AND owner = $2",
+                &[&doc.0.as_slice(), &owner.0.as_slice()],
+            )
+            .await
+            .map_err(db)?;
+        Ok(row.and_then(|r| r.get::<_, Option<Vec<u8>>>(0)))
     }
 
     async fn identity(&self, account: AccountId) -> RepoResult<Option<[u8; 64]>> {
@@ -1458,12 +1480,27 @@ impl Repo for PgRepo {
         from: AccountId,
         payload: Vec<u8>,
         doc: Option<DocId>,
+        max_pending: usize,
     ) -> RepoResult<u64> {
         let id = self.next_counter("envelope").await?;
+        // Every envelope is stored under this lock, by the one server that
+        // may write (the fence): the count below cannot change before the
+        // insert, so two senders at once never take the inbox past it.
         let _g = self.counters.lock().await;
         fenced_tx!(self, t);
         if account_closed(&t, to.0.as_slice()).await? {
             return Err(RepoError::Closed);
+        }
+        let waiting = t
+            .query_one(
+                "SELECT COUNT(*) FROM qn_envelopes WHERE recipient = $1",
+                &[&to.0.as_slice()],
+            )
+            .await
+            .map_err(db)?
+            .get::<_, i64>(0);
+        if usize::try_from(waiting).unwrap_or(usize::MAX) >= max_pending {
+            return Err(RepoError::Conflict(INBOX_FULL));
         }
         t.execute(
             "INSERT INTO qn_envelopes (id, recipient, sender, payload, created_at, doc) VALUES ($1, $2, $3, $4, $5, $6)",
@@ -1558,18 +1595,6 @@ impl Repo for PgRepo {
             )
             .await?;
         Ok(changed > 0)
-    }
-
-    async fn envelope_count(&self, to: AccountId) -> RepoResult<usize> {
-        let c = self.pool.get().await.map_err(db)?;
-        let r = c
-            .query_one(
-                "SELECT COUNT(*) FROM qn_envelopes WHERE recipient = $1",
-                &[&to.0.as_slice()],
-            )
-            .await
-            .map_err(db)?;
-        Ok(r.get::<_, i64>(0) as usize)
     }
 
     async fn drop_envelope(&self, to: AccountId, id: u64) -> RepoResult<()> {

@@ -40,6 +40,10 @@ pub type DeviceId = Fixed<32>;
 /// bring it back. The same words go to the device in the refusal.
 pub use qn_sync_proto::DOC_DELETED;
 
+/// Why [`Repo::push_envelope`] refuses an envelope: the recipient's inbox
+/// already holds as many as it may.
+pub const INBOX_FULL: &str = "the recipient's inbox is full";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Access {
     NoDoc,
@@ -142,12 +146,23 @@ pub trait Repo: Send + Sync + 'static {
     /// (key epochs and bases included), its members and the share envelopes
     /// that name it. The id is kept as deleted (with its owner, so closing
     /// the account forgets it too), and [`Repo::create_doc`] refuses it from
-    /// then on.
+    /// then on. `receipt` is the owner's sealed proof of the deletion
+    /// (protocol 12), kept with the id for [`Repo::deletion_receipt`].
     fn delete_doc(
         &self,
         doc: DocId,
         owner: AccountId,
+        receipt: Option<&[u8]>,
     ) -> impl Future<Output = RepoResult<Deletion>> + Send;
+
+    /// The receipt `owner` sent when deleting `doc`, if the document is one
+    /// of theirs that was deleted with one: for the owner's devices that
+    /// still follow it (see `ClientMsg::DeleteDoc`).
+    fn deletion_receipt(
+        &self,
+        doc: DocId,
+        owner: AccountId,
+    ) -> impl Future<Output = RepoResult<Option<Vec<u8>>>> + Send;
 
     /// The account's public identity keys (X25519 ‖ Ed25519).
     fn identity(
@@ -335,18 +350,18 @@ pub trait Repo: Send + Sync + 'static {
         role: Role,
     ) -> impl Future<Output = RepoResult<bool>> + Send;
 
-    /// How many envelopes wait in the account's inbox.
-    fn envelope_count(&self, to: AccountId) -> impl Future<Output = RepoResult<usize>> + Send;
-
-    /// Fails with [`RepoError::Closed`] if `to` was closed. A share's
-    /// envelope names its document (`doc`), so deleting the document takes
-    /// the envelope too.
+    /// Fails with [`RepoError::Closed`] if `to` was closed, and with
+    /// `Err(Conflict(INBOX_FULL))` if `to` already has `max_pending`
+    /// envelopes waiting: counted and stored in one step, so two senders
+    /// at once never take the inbox past it. A share's envelope names its
+    /// document (`doc`), so deleting the document takes the envelope too.
     fn push_envelope(
         &self,
         to: AccountId,
         from: AccountId,
         payload: Vec<u8>,
         doc: Option<DocId>,
+        max_pending: usize,
     ) -> impl Future<Output = RepoResult<u64>> + Send;
 
     /// The envelopes waiting in the account's inbox, oldest first.
@@ -427,8 +442,9 @@ struct Mem {
     devices: HashMap<DeviceId, Device>,
     headers: HashMap<Fixed<32>, (AccountId, Vec<u8>, u64)>,
     docs: HashMap<DocId, Doc>,
-    /// Deleted documents and their owners (protocol 5).
-    deleted: HashMap<DocId, AccountId>,
+    /// Deleted documents, their owners (protocol 5) and the owner's
+    /// receipt (protocol 12).
+    deleted: HashMap<DocId, (AccountId, Option<Vec<u8>>)>,
     /// Each envelope's recipient, sender, payload and, for a share, its document.
     envelopes: BTreeMap<u64, (AccountId, AccountId, Vec<u8>, Option<DocId>)>,
     next_envelope: u64,
@@ -507,9 +523,10 @@ impl MemRepo {
             out.push(payload.clone());
             out.extend(doc.map(|d| d.0.to_vec()));
         }
-        for (id, owner) in &m.deleted {
+        for (id, (owner, receipt)) in &m.deleted {
             out.push(id.0.to_vec());
             out.push(owner.0.to_vec());
+            out.extend(receipt.clone());
         }
         out
     }
@@ -675,18 +692,23 @@ impl Repo for MemRepo {
                 d.members.remove(&account);
             }
             m.envelopes.retain(|_, (to, _, _, _)| to != &account);
-            m.deleted.retain(|_, owner| owner != &account);
+            m.deleted.retain(|_, (owner, _)| owner != &account);
             Ok(Some(out))
         })
     }
 
-    async fn delete_doc(&self, doc: DocId, owner: AccountId) -> RepoResult<Deletion> {
+    async fn delete_doc(
+        &self,
+        doc: DocId,
+        owner: AccountId,
+        receipt: Option<&[u8]>,
+    ) -> RepoResult<Deletion> {
         self.with(|m| match m.docs.get(&doc) {
             None => Ok(Deletion::Missing),
             Some(d) if d.owner != owner => Ok(Deletion::NotOwner),
             Some(_) => {
                 m.docs.remove(&doc);
-                m.deleted.insert(doc, owner);
+                m.deleted.insert(doc, (owner, receipt.map(<[u8]>::to_vec)));
                 m.envelopes
                     .retain(|_, (_, _, _, about)| *about != Some(doc));
                 Ok(Deletion::Gone)
@@ -794,6 +816,15 @@ impl Repo for MemRepo {
             m.headers.retain(|_, (owner, _, _)| owner != &account);
             m.headers.insert(lookup, (account, blob, generation));
             Ok(())
+        })
+    }
+
+    async fn deletion_receipt(&self, doc: DocId, owner: AccountId) -> RepoResult<Option<Vec<u8>>> {
+        self.with(|m| {
+            Ok(match m.deleted.get(&doc) {
+                Some((o, receipt)) if *o == owner => receipt.clone(),
+                _ => None,
+            })
         })
     }
 
@@ -1040,20 +1071,20 @@ impl Repo for MemRepo {
         })
     }
 
-    async fn envelope_count(&self, to: AccountId) -> RepoResult<usize> {
-        self.with(|m| Ok(m.envelopes.values().filter(|(t, _, _, _)| t == &to).count()))
-    }
-
     async fn push_envelope(
         &self,
         to: AccountId,
         from: AccountId,
         payload: Vec<u8>,
         doc: Option<DocId>,
+        max_pending: usize,
     ) -> RepoResult<u64> {
         self.with(|m| {
             if m.closed.contains(&to) {
                 return Err(RepoError::Closed);
+            }
+            if m.envelopes.values().filter(|(t, ..)| t == &to).count() >= max_pending {
+                return Err(RepoError::Conflict(INBOX_FULL));
             }
             m.next_envelope += 1;
             let id = m.next_envelope;

@@ -16,9 +16,9 @@ use futures_util::{SinkExt, StreamExt};
 use qn_crypto::{DsaKey, KemCard, PublicIdentity};
 use qn_sync_proto::{
     AccountId, Auth, ClientMsg, DocId, ErrorCode, Fixed, Item, ItemKind, MANIFEST_SALT, MAX_BASE,
-    MAX_FRAME, MAX_KEM_CARD, MAX_SMALL_BLOB, MAX_UPDATE, OTHER_ACCOUNT_CLOSED, OWN_ACCOUNT_CLOSED,
-    PQ_SIGNATURE_REQUIRED, PROTOCOL_VERSION, QuotaLimit, Role, ServerMsg, Sub, UpdateId, Usage,
-    account_close_bytes, account_id, auth_transcript, decode, device_cert_bytes,
+    MAX_DELETE_RECEIPT, MAX_FRAME, MAX_KEM_CARD, MAX_SMALL_BLOB, MAX_UPDATE, OTHER_ACCOUNT_CLOSED,
+    OWN_ACCOUNT_CLOSED, PQ_SIGNATURE_REQUIRED, PROTOCOL_VERSION, QuotaLimit, Role, ServerMsg, Sub,
+    UpdateId, Usage, account_close_bytes, account_id, auth_transcript, decode, device_cert_bytes,
     device_revoke_bytes, doc_id, encode, key_epoch_version, sealed_key_version,
 };
 use serde_bytes::ByteBuf;
@@ -28,7 +28,7 @@ use tokio::task::JoinHandle;
 use crate::Shared;
 use crate::hub::{DocHub, Live};
 use crate::limits::Scope;
-use crate::repo::{Access, DOC_DELETED, Deletion, DeviceId, Repo, RepoError};
+use crate::repo::{Access, DOC_DELETED, Deletion, DeviceId, INBOX_FULL, Repo, RepoError};
 
 /// A client that says nothing for this long is gone (clients ping every 30 s).
 const IDLE: Duration = Duration::from_secs(90);
@@ -791,11 +791,6 @@ impl<R: Repo> Conn<R> {
                         .await;
                     return Ok(());
                 }
-                if self.shared.repo.envelope_count(to).await? >= MAX_PENDING_ENVELOPES {
-                    self.error(ErrorCode::TooLarge, "the recipient's inbox is full", None)
-                        .await;
-                    return Ok(());
-                }
                 let share = match (doc, key_version) {
                     (Some(doc), Some(v)) => Some((doc, v)),
                     (None, None) => None,
@@ -845,10 +840,21 @@ impl<R: Repo> Conn<R> {
                 let id = match self
                     .shared
                     .repo
-                    .push_envelope(to, account, payload.clone(), share.map(|(doc, _)| doc))
+                    .push_envelope(
+                        to,
+                        account,
+                        payload.clone(),
+                        share.map(|(doc, _)| doc),
+                        MAX_PENDING_ENVELOPES,
+                    )
                     .await
                 {
                     Ok(id) => id,
+                    Err(RepoError::Conflict(INBOX_FULL)) => {
+                        drop(_turn);
+                        self.error(ErrorCode::TooLarge, INBOX_FULL, None).await;
+                        return Ok(());
+                    }
                     Err(RepoError::Closed) => {
                         drop(_turn);
                         self.error(ErrorCode::AccountClosed, OTHER_ACCOUNT_CLOSED, None)
@@ -860,8 +866,9 @@ impl<R: Repo> Conn<R> {
                 drop(_turn);
                 // The envelope uses the sender's day but is never refused
                 // for it: an invite or a key change must not wait on space.
-                // What bounds it is only the recipient's inbox (at most
-                // `MAX_PENDING_ENVELOPES` waiting, checked above).
+                // It is still refused when too large or when the
+                // recipient's inbox is full (`MAX_PENDING_ENVELOPES`
+                // waiting, counted with the insert in `push_envelope`).
                 self.shared.budget.count(account, payload.len());
                 let _ = self.shared.hub.inbox(to).send(crate::repo::StoredEnvelope {
                     id,
@@ -1070,7 +1077,21 @@ impl<R: Repo> Conn<R> {
                 };
                 self.send(ServerMsg::Compacted { doc, seq }).await
             }
-            ClientMsg::DeleteDoc { doc } => {
+            ClientMsg::DeleteDoc { doc, receipt } => {
+                // The receipt is kept for good with the deleted id: a few
+                // dozen bytes, never more.
+                if receipt
+                    .as_ref()
+                    .is_some_and(|r| r.len() > MAX_DELETE_RECEIPT)
+                {
+                    self.error(
+                        ErrorCode::BadRequest,
+                        "deletion receipt too large",
+                        Some(doc),
+                    )
+                    .await;
+                    return Ok(());
+                }
                 // Checked before the document's live state is made, so an id
                 // that names nothing (or someone else's document) leaves no
                 // entry in the hub: asking for many would otherwise grow it
@@ -1078,7 +1099,9 @@ impl<R: Repo> Conn<R> {
                 // like a deletion, for a retry after a lost answer.
                 match self.shared.repo.access(doc, account).await? {
                     Access::Owner => {}
-                    Access::NoDoc => return self.send(ServerMsg::Deleted { doc }).await,
+                    Access::NoDoc => {
+                        return self.send(ServerMsg::Deleted { doc, receipt: None }).await;
+                    }
                     _ => {
                         self.error(
                             ErrorCode::Forbidden,
@@ -1095,7 +1118,13 @@ impl<R: Repo> Conn<R> {
                 // or went in the meantime.
                 let hub = self.shared.hub.doc(doc);
                 let turn = hub.lock.lock().await;
-                match self.shared.repo.delete_doc(doc, account).await? {
+                let receipt = receipt.map(ByteBuf::into_vec);
+                match self
+                    .shared
+                    .repo
+                    .delete_doc(doc, account, receipt.as_deref())
+                    .await?
+                {
                     Deletion::NotOwner => {
                         drop(turn);
                         self.error(
@@ -1112,7 +1141,7 @@ impl<R: Repo> Conn<R> {
                         *hub.key_version
                             .lock()
                             .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
-                        let _ = hub.tx.send(Live::Deleted);
+                        let _ = hub.tx.send(Live::Deleted(receipt.map(Arc::new)));
                         tracing::info!("a document was deleted");
                     }
                 }
@@ -1121,7 +1150,7 @@ impl<R: Repo> Conn<R> {
                 // A deleted document never comes back, so its live state
                 // goes now unless a connection still listens to it.
                 self.shared.hub.forget_if_idle(doc);
-                self.send(ServerMsg::Deleted { doc }).await
+                self.send(ServerMsg::Deleted { doc, receipt: None }).await
             }
             ClientMsg::PutKemCard { card } => {
                 // Each app still checks a card against the identity it
@@ -1439,9 +1468,19 @@ impl<R: Repo> Conn<R> {
             match self.shared.repo.create_doc(doc, account).await {
                 Ok(()) => {}
                 // A note deleted on another device: gone, never made again.
+                // The owner's receipt follows, so this device can drop the
+                // note even if the manifest change that drops it never
+                // reaches the server.
                 Err(RepoError::Conflict(DOC_DELETED)) => {
                     self.error(ErrorCode::NotFound, DOC_DELETED, Some(doc))
                         .await;
+                    if let Some(r) = self.shared.repo.deletion_receipt(doc, account).await? {
+                        self.send(ServerMsg::Deleted {
+                            doc,
+                            receipt: Some(ByteBuf::from(r)),
+                        })
+                        .await?;
+                    }
                     return Ok(());
                 }
                 Err(RepoError::Conflict(why)) => {
@@ -1546,9 +1585,12 @@ impl<R: Repo> Conn<R> {
                     }
                     // A member keeps its copy, as after a removal; the
                     // owner's other devices learn the note is gone.
-                    Ok(Live::Deleted) => {
+                    Ok(Live::Deleted(receipt)) => {
                         let m = if access == Access::Owner {
-                            ServerMsg::Deleted { doc }
+                            ServerMsg::Deleted {
+                                doc,
+                                receipt: receipt.map(|r| ByteBuf::from(r.to_vec())),
+                            }
                         } else {
                             ServerMsg::Revoked {
                                 doc,

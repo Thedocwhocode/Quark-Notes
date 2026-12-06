@@ -1052,7 +1052,7 @@ impl SyncSession {
                         }
                     }
                 }
-                ClientMsg::DeleteDoc { doc } => {
+                ClientMsg::DeleteDoc { doc, .. } => {
                     self.deleting.remove(doc);
                 }
                 ClientMsg::Compact { update, .. }
@@ -2524,12 +2524,16 @@ impl Workspace {
                 }
                 self.sync_poll(s)
             }
-            ServerMsg::Deleted { doc } => {
+            ServerMsg::Deleted { doc, receipt } => {
                 // Our deletion went through (or one of our other devices
                 // deleted a note this device still lists). Either way the
                 // document is no longer followed here; a note itself goes
-                // only when the manifest says so, never on the server's word.
+                // when the manifest says so, or when the deleting device's
+                // receipt proves it, never on the server's word alone.
                 s.deleting.remove(&doc);
+                if let Some(receipt) = receipt {
+                    self.deletion_proven(s, doc, &receipt)?;
+                }
                 // Space came free on the document owner's account: what
                 // waited for it may go again (the day's allowance did not
                 // change).
@@ -4774,14 +4778,49 @@ impl Workspace {
         let Some(server) = self.configured_server()? else {
             return Ok(Vec::new());
         };
-        Ok(self
-            .pending_deletes()?
+        self.pending_deletes()?
             .into_iter()
             .filter(|p| p.server == server)
             .map(|p| Fixed(p.doc))
             .filter(|d| s.deleting.insert(*d))
-            .map(|doc| ClientMsg::DeleteDoc { doc })
-            .collect())
+            .map(|doc| {
+                // The receipt lets our other devices drop the note even if
+                // this one never sends the manifest change (see
+                // `Workspace::deletion_proven`).
+                let receipt = self.mk.manifest_key().seal_receipt(&doc)?;
+                Ok(ClientMsg::DeleteDoc {
+                    doc,
+                    receipt: Some(ByteBuf::from(receipt)),
+                })
+            })
+            .collect()
+    }
+
+    /// A deletion one of our devices proved with its receipt
+    /// ([`ClientMsg::DeleteDoc`]): a note of ours that this device still
+    /// lists goes here now, with the manifest change that drops it, as if
+    /// it had been erased here. Without this, a note deleted on a device
+    /// that then never came back would stay listed here for ever when its
+    /// manifest change could not go first (a full index:
+    /// [`SyncSession::deletes_before_index`]). A receipt that does not open
+    /// under this account's key, or a note shared with us, changes nothing:
+    /// the server alone never makes a note go.
+    fn deletion_proven(&mut self, s: &mut SyncSession, doc: DocId, receipt: &[u8]) -> Result<()> {
+        if !self.mk.manifest_key().opens_receipt(&doc, receipt) {
+            return Ok(());
+        }
+        let account = self.account();
+        let Some(note) = self.store.all_note_ids()?.into_iter().find(|n| {
+            doc_id(&account, &doc_salt(n)) == doc
+                && self.store.note_owner(n).is_ok_and(|owner| owner.is_none())
+        }) else {
+            return Ok(());
+        };
+        self.erase_note(&note)?;
+        // Its files went with it.
+        s.changes.attachments.insert(note);
+        s.changes.tree = true;
+        Ok(())
     }
 
     /// The removals still owed to the server (see [`PENDING_REVOKES`]).
@@ -11623,7 +11662,7 @@ mod stale_tests {
     fn deletes(out: &[ClientMsg]) -> Vec<DocId> {
         out.iter()
             .filter_map(|m| match m {
-                ClientMsg::DeleteDoc { doc } => Some(*doc),
+                ClientMsg::DeleteDoc { doc, .. } => Some(*doc),
                 _ => None,
             })
             .collect()
@@ -11655,7 +11694,8 @@ mod stale_tests {
             "asked twice"
         );
 
-        w.sync_handle(&mut s, ServerMsg::Deleted { doc }).unwrap();
+        w.sync_handle(&mut s, ServerMsg::Deleted { doc, receipt: None })
+            .unwrap();
         assert!(owed(&w).is_empty());
         assert!(s.deleting.is_empty());
         assert!(s.parked.contains(&doc));
@@ -11847,7 +11887,59 @@ mod stale_tests {
             assert!(s.deletes_before_index, "too_large: {too_large}");
             assert!(!w.store.unsynced_manifest(1).unwrap().is_empty());
             assert_eq!(deletes(&out), vec![doc], "too_large: {too_large}");
+            // With the receipt that lets our other devices drop the note
+            // if this one never sends the index change.
+            let receipt = out
+                .iter()
+                .find_map(|m| match m {
+                    ClientMsg::DeleteDoc { receipt, .. } => receipt.clone(),
+                    _ => None,
+                })
+                .expect("the deletion carries its receipt");
+            assert!(w.mk.manifest_key().opens_receipt(&doc, &receipt));
         }
+    }
+
+    /// Phase 14, deliverable 1: a deletion another device of ours proved
+    /// with its receipt drops the note here at once, with the index change
+    /// that drops it, even if that device never sends its own (it went
+    /// offline right after deleting, with its index change still queued).
+    /// A receipt that does not open under this account's key, or one for
+    /// another document, changes nothing: the server alone never makes a
+    /// note go.
+    #[test]
+    fn a_proven_deletion_drops_the_note_without_waiting_for_the_index() {
+        let (_d, mut w, mut s, note_id, doc) = synced_edit_acked();
+        manifest_acked_from(&mut w, &mut s, 1);
+        let seal = |key: &qn_crypto::ManifestKey, d: DocId| {
+            Some(ByteBuf::from(key.seal_receipt(&d).unwrap()))
+        };
+        let forged = seal(
+            &qn_crypto::MasterKey::generate().unwrap().manifest_key(),
+            doc,
+        );
+        let elsewhere = seal(&w.mk.manifest_key(), Fixed([0x77; 16]));
+        for receipt in [None, forged, elsewhere] {
+            w.sync_handle(&mut s, ServerMsg::Deleted { doc, receipt })
+                .unwrap();
+            assert!(
+                w.store.note(&note_id).is_ok(),
+                "dropped on the server's word"
+            );
+            assert!(w.store.unsynced_manifest(1).unwrap().is_empty());
+        }
+        s.take_changes();
+
+        let receipt = seal(&w.mk.manifest_key(), doc);
+        w.sync_handle(&mut s, ServerMsg::Deleted { doc, receipt })
+            .unwrap();
+        assert!(w.store.note(&note_id).is_err(), "the note goes here");
+        assert!(
+            !w.store.unsynced_manifest(1).unwrap().is_empty(),
+            "the index change that drops it goes from here"
+        );
+        assert!(owed(&w).is_empty(), "already deleted on the server");
+        assert!(s.take_changes().tree, "the window reads the list again");
     }
 
     /// Phase 14, deliverable 1: when the server says the account is full,
@@ -11919,6 +12011,7 @@ mod stale_tests {
             &mut s,
             ServerMsg::Deleted {
                 doc: Fixed([0x5e; 16]),
+                receipt: None,
             },
         )
         .unwrap();
@@ -12152,7 +12245,10 @@ mod stale_tests {
         .unwrap();
         assert_eq!(owed(&w), vec![kept.0]);
 
-        s.release(&[ClientMsg::DeleteDoc { doc: kept }]);
+        s.release(&[ClientMsg::DeleteDoc {
+            doc: kept,
+            receipt: None,
+        }]);
         assert_eq!(deletes(&w.sync_poll(&mut s).unwrap()), vec![kept]);
         let (_, out) = reconnect(&mut w);
         assert_eq!(deletes(&out), vec![kept], "owed again on a new connection");
@@ -12213,8 +12309,14 @@ mod stale_tests {
         let (mut s, out) = all_sent(&mut w);
         assert!(deletes(&out).is_empty(), "sent to the new server");
         // Another device's deletion of the same id, heard there.
-        w.sync_handle(&mut s, ServerMsg::Deleted { doc: gone })
-            .unwrap();
+        w.sync_handle(
+            &mut s,
+            ServerMsg::Deleted {
+                doc: gone,
+                receipt: None,
+            },
+        )
+        .unwrap();
         assert_eq!(owed(&w), vec![gone.0], "dropped by the new server");
 
         w.enable_sync("ws://127.0.0.1:1/v1/sync").unwrap();

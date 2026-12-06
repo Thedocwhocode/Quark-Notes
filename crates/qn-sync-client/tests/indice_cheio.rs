@@ -19,15 +19,27 @@
 //!   change that drops the note in it, and nothing of the index is left
 //!   waiting on the device;
 //! - the note's document is deleted, and the account's usage falls.
+//!
+//! When even the fold cannot help, the note's deletion goes before the
+//! index change. A second test makes the device that deleted it drop off
+//! right then, its index change never sent, and checks that the account's
+//! other device still drops the note: the deletion's receipt, kept by the
+//! server, proves it.
 
 mod common;
 
 use std::net::SocketAddr;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use common::Dev;
-use qn_sync_proto::{DocId, MANIFEST_SALT, doc_id, doc_salt};
-use qn_sync_server::{MemRepo, Options, Quotas, Repo, app_with};
+use common::{Dev, url};
+use futures_util::{SinkExt, StreamExt};
+use qn_sync_proto::{
+    ClientMsg, DocId, MANIFEST_SALT, QuotaLimit, ServerMsg, decode, doc_id, doc_salt, encode,
+};
+use qn_sync_server::{Access, MemRepo, Options, Quotas, Repo, app_with};
+use tokio_tungstenite::tungstenite::Message;
 
 /// How long a device waits for something before the test fails.
 const WAIT: Duration = Duration::from_secs(20);
@@ -162,4 +174,147 @@ async fn a_full_index_still_lets_an_erased_note_go() {
     let (now, _) = repo.usage(account).await.unwrap();
     assert!(now + 40_000 < used, "the space came free: {now} of {used}");
     desk.stop().await;
+}
+
+/// A door in front of the server at `server` that turns down every change
+/// to the account index `index` while `refuse` is set, as a server with
+/// no room for it would ([`QuotaLimit::Storage`]), and passes everything
+/// else through. Gives back the address devices connect to.
+async fn index_refusing_door(
+    server: SocketAddr,
+    index: DocId,
+    refuse: Arc<AtomicBool>,
+) -> SocketAddr {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        while let Ok((tcp, _)) = listener.accept().await {
+            let refuse = refuse.clone();
+            tokio::spawn(async move {
+                let Ok(device) = tokio_tungstenite::accept_async(tcp).await else {
+                    return;
+                };
+                let Ok((upstream, _)) = tokio_tungstenite::connect_async(url(server)).await else {
+                    return;
+                };
+                let (mut to_device, mut from_device) = device.split();
+                let (mut to_server, mut from_server) = upstream.split();
+                let (refusals, mut refused) = tokio::sync::mpsc::unbounded_channel::<Message>();
+                // The server's answers and the door's refusals, to the device.
+                tokio::spawn(async move {
+                    loop {
+                        let m = tokio::select! {
+                            m = from_server.next() => match m {
+                                Some(Ok(m)) => m,
+                                _ => break,
+                            },
+                            Some(m) = refused.recv() => m,
+                        };
+                        if to_device.send(m).await.is_err() {
+                            break;
+                        }
+                    }
+                });
+                while let Some(Ok(m)) = from_device.next().await {
+                    if let Message::Binary(frame) = &m
+                        && refuse.load(Ordering::SeqCst)
+                        && let Ok(msg) = decode::<ClientMsg>(frame)
+                        && let Some(update) = index_change(&msg, index)
+                    {
+                        let no = ServerMsg::OverQuota {
+                            doc: index,
+                            update,
+                            limit: QuotaLimit::Storage,
+                        };
+                        let _ = refusals.send(Message::Binary(encode(&no).unwrap().into()));
+                        continue;
+                    }
+                    if to_server.send(m).await.is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+    });
+    addr
+}
+
+/// The update id of `msg` when it is a change to the index `index` (an
+/// edit or a fold).
+fn index_change(msg: &ClientMsg, index: DocId) -> Option<qn_sync_proto::UpdateId> {
+    match msg {
+        ClientMsg::Push { doc, update, .. } | ClientMsg::Compact { doc, update, .. }
+            if *doc == index =>
+        {
+            Some(*update)
+        }
+        _ => None,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_note_deleted_by_a_device_that_drops_off_still_leaves_the_other() {
+    let repo = MemRepo::default();
+    let (server, _task) = serve_at(repo.clone(), "127.0.0.1:0".parse().unwrap(), roomy()).await;
+    let (mut desk, phrase) = Dev::create();
+    let account = desk.with(|w| w.account());
+    let index = doc_id(&account, &MANIFEST_SALT);
+    let refuse = Arc::new(AtomicBool::new(false));
+    let door = index_refusing_door(server, index, refuse.clone()).await;
+    desk.start(door).await;
+    let mut laptop = Dev::link(door, &phrase).await;
+    laptop.start(door).await;
+
+    // A note both devices have.
+    let note = desk.with(|w| {
+        let n = w.create_note(None, qn_core::NoteKind::Doc).unwrap().id;
+        w.set_note_text(&n, "rascunho que vai sumir").unwrap();
+        n
+    });
+    desk.poke();
+    laptop
+        .reads("the note on the laptop", &note, "rascunho que vai sumir")
+        .await;
+    laptop.stop().await;
+
+    // The index has no room at all: neither the change that drops the note
+    // nor the fold for room goes, so the deletion goes first.
+    refuse.store(true, Ordering::SeqCst);
+    desk.with(|w| {
+        w.trash_note(&note).unwrap();
+        w.purge_note(&note).unwrap();
+    });
+    desk.poke();
+    let note_doc = doc_id(&account, &doc_salt(&note));
+    desk.until("the note's document is deleted on the server", |_| {
+        log_bytes(&repo, note_doc) == 0
+    })
+    .await;
+    assert_eq!(repo.access(note_doc, account).await.unwrap(), Access::NoDoc);
+    // The desk drops off right then, its index change still queued.
+    desk.stop().await;
+    assert!(
+        !desk.with(|w| w.store().unsynced_manifest(1).unwrap().is_empty()),
+        "the index change that drops the note never reached the server"
+    );
+
+    // The laptop comes back and drops the note on the receipt alone, then
+    // sends the index change itself once there is room.
+    refuse.store(false, Ordering::SeqCst);
+    laptop.start(door).await;
+    laptop
+        .until("the note leaves the laptop", |d| d.body(&note).is_none())
+        .await;
+    laptop.poke();
+    laptop
+        .until("the laptop's index change reaches the server", |d| {
+            d.with(|w| w.store().unsynced_manifest(1).unwrap().is_empty())
+        })
+        .await;
+    assert_eq!(
+        repo.access(note_doc, account).await.unwrap(),
+        Access::NoDoc,
+        "the laptop made the deleted note's document again"
+    );
+    laptop.stop().await;
 }

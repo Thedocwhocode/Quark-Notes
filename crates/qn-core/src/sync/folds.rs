@@ -561,6 +561,7 @@ mod tests {
             &mut s,
             ServerMsg::Deleted {
                 doc: qn_sync_proto::Fixed([0x5e; 16]),
+                receipt: None,
             },
         )
         .unwrap();

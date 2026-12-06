@@ -12,8 +12,8 @@ use futures_util::{SinkExt, StreamExt};
 use qn_crypto::{DeviceKey, Identity, MasterKey, Vault, VaultHeader};
 use qn_sync_proto::{
     AccountId, Auth, ClientMsg, DSA_KEY_PINNED, DocId, ErrorCode, Fixed, Item, ItemKind,
-    MANIFEST_SALT, PQ_SIGNATURE_REQUIRED, QuotaLimit, Role, ServerMsg, Sub, UpdateId, decode,
-    doc_id, doc_salt, encode,
+    MANIFEST_SALT, MAX_DELETE_RECEIPT, PQ_SIGNATURE_REQUIRED, QuotaLimit, Role, ServerMsg, Sub,
+    UpdateId, decode, doc_id, doc_salt, encode,
 };
 use qn_sync_server::{MemRepo, PgRepo, Repo};
 use serde_bytes::ByteBuf;
@@ -2279,15 +2279,30 @@ async fn doc_deleting(addr: SocketAddr) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
     b.subscribe(member_sub.clone()).await;
 
     // Only the owner deletes.
-    b.send(ClientMsg::DeleteDoc { doc }).await;
+    b.send(ClientMsg::DeleteDoc { doc, receipt: None }).await;
     b.expect_error(ErrorCode::Forbidden).await;
+    // The receipt is kept for good: one too large is refused, and the
+    // document stays.
+    l.send(ClientMsg::DeleteDoc {
+        doc,
+        receipt: Some(ByteBuf::from(vec![1; MAX_DELETE_RECEIPT + 1])),
+    })
+    .await;
+    l.expect_error(ErrorCode::BadRequest).await;
 
-    l.send(ClientMsg::DeleteDoc { doc }).await;
-    // The answer, and the notice to this session, which follows the note too.
-    assert_eq!(l.recv().await, ServerMsg::Deleted { doc });
-    assert_eq!(l.recv().await, ServerMsg::Deleted { doc });
-    // The phone hears the note is gone; Bob keeps his copy read-only.
-    assert_eq!(p.recv().await, ServerMsg::Deleted { doc });
+    let receipt = ByteBuf::from(b"the owner's sealed receipt".to_vec());
+    l.send(ClientMsg::DeleteDoc {
+        doc,
+        receipt: Some(receipt.clone()),
+    })
+    .await;
+    // The answer, and the notice to this session, which follows the note
+    // too: only the notice carries the receipt.
+    assert_eq!(l.recv().await, deleted(doc, None));
+    assert_eq!(l.recv().await, deleted(doc, Some(&receipt)));
+    // The phone hears the note is gone, with the owner's receipt; Bob
+    // keeps his copy read-only.
+    assert_eq!(p.recv().await, deleted(doc, Some(&receipt)));
     assert_eq!(
         b.recv().await,
         ServerMsg::Revoked {
@@ -2297,17 +2312,23 @@ async fn doc_deleting(addr: SocketAddr) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
     );
     // A retry after a lost answer is answered the same way, and so is an
     // id that never named anything.
-    l.send(ClientMsg::DeleteDoc { doc }).await;
-    assert_eq!(l.recv().await, ServerMsg::Deleted { doc });
+    l.send(ClientMsg::DeleteDoc { doc, receipt: None }).await;
+    assert_eq!(l.recv().await, deleted(doc, None));
     let never = Fixed([0xEE; 16]);
-    l.send(ClientMsg::DeleteDoc { doc: never }).await;
-    assert_eq!(l.recv().await, ServerMsg::Deleted { doc: never });
-    // No device brings the note back, nor writes to it.
+    l.send(ClientMsg::DeleteDoc {
+        doc: never,
+        receipt: None,
+    })
+    .await;
+    assert_eq!(l.recv().await, deleted(never, None));
+    // No device brings the note back, nor writes to it. One of the
+    // owner's that still lists it gets the receipt after the refusal.
     p.send(ClientMsg::Subscribe {
         docs: vec![sub.clone()],
     })
     .await;
     p.expect_error(ErrorCode::NotFound).await;
+    assert_eq!(p.recv().await, deleted(doc, Some(&receipt)));
     assert!(matches!(
         l.push(doc, 3, b"late").await,
         ServerMsg::Error {
@@ -2576,6 +2597,7 @@ async fn a_migration_fences_the_previous_version(url: &str) {
     old.execute_for_tests(
         "ALTER TABLE qn_accounts DROP COLUMN used_bytes;
          ALTER TABLE qn_accounts DROP COLUMN used_items;
+         ALTER TABLE qn_deleted_docs DROP COLUMN receipt;
          UPDATE qn_schema SET version = version - 1",
     )
     .await
@@ -3140,6 +3162,14 @@ async fn usage(c: &mut Client) -> (u64, u64, u64) {
     }
 }
 
+/// The server's word that `doc` is deleted, with the owner's `receipt`.
+fn deleted(doc: DocId, receipt: Option<&ByteBuf>) -> ServerMsg {
+    ServerMsg::Deleted {
+        doc,
+        receipt: receipt.cloned(),
+    }
+}
+
 /// The refusal for update `n` of `doc` for passing `limit`.
 fn over(doc: DocId, n: u8, limit: QuotaLimit) -> ServerMsg {
     ServerMsg::OverQuota {
@@ -3242,10 +3272,10 @@ async fn quotas_hold(addr: SocketAddr) {
     }
 
     // Deleting the note gives everything back.
-    a.send(ClientMsg::DeleteDoc { doc }).await;
-    assert_eq!(a.recv().await, ServerMsg::Deleted { doc });
+    a.send(ClientMsg::DeleteDoc { doc, receipt: None }).await;
+    assert_eq!(a.recv().await, deleted(doc, None));
     // The subscription hears of it as well.
-    assert_eq!(a.recv().await, ServerMsg::Deleted { doc });
+    assert_eq!(a.recv().await, deleted(doc, None));
     let (stored, items, sent) = usage(&mut a).await;
     assert_eq!((stored, items), (0, 0));
     // Refused pushes and folds were not counted as sent; what went in was.
@@ -3430,15 +3460,50 @@ async fn usage_is_counted_on<R: Repo>(repo: R) {
     .unwrap();
     assert_eq!(repo.usage(alice).await.unwrap(), (9, 2));
     assert!(matches!(
-        repo.delete_doc(one, alice).await.unwrap(),
+        repo.delete_doc(one, alice, Some(b"receipt")).await.unwrap(),
         qn_sync_server::Deletion::Gone
     ));
+    // The owner's receipt is kept with the deleted id, for the owner only.
+    assert_eq!(
+        repo.deletion_receipt(one, alice).await.unwrap(),
+        Some(b"receipt".to_vec())
+    );
+    assert_eq!(repo.deletion_receipt(one, bob).await.unwrap(), None);
+    assert_eq!(repo.deletion_receipt(two, bob).await.unwrap(), None);
     assert_eq!(repo.usage(alice).await.unwrap(), (0, 0));
     assert_eq!(repo.total_stored().await.unwrap(), 7);
     // Closing an account takes what it kept off the total.
     assert!(repo.close_account(bob).await.unwrap().is_some());
     assert_eq!(repo.usage(bob).await.unwrap(), (0, 0));
     assert_eq!(repo.total_stored().await.unwrap(), 0);
+    inbox_cap_holds_on(&repo).await;
+}
+
+/// The inbox cap is counted with the insert: senders racing for the last
+/// places never take an inbox past it, and a full inbox refuses the next
+/// envelope until one is taken out.
+async fn inbox_cap_holds_on<R: Repo>(repo: &R) {
+    use qn_sync_server::{INBOX_FULL, RepoError};
+    let carol = qn_sync_proto::Fixed([0xc3; 16]);
+    let dan = qn_sync_proto::Fixed([0xd4; 16]);
+    let send = |n: u8| repo.push_envelope(carol, dan, vec![n], None, 3);
+    send(1).await.unwrap();
+    // Two places left and four senders at once: exactly two get in.
+    let all = futures_util::future::join_all((2..6).map(send)).await;
+    assert_eq!(all.iter().filter(|r| r.is_ok()).count(), 2);
+    assert!(
+        all.iter()
+            .all(|r| r.is_ok() || matches!(r, Err(RepoError::Conflict(INBOX_FULL))))
+    );
+    let waiting = repo.envelopes(carol).await.unwrap();
+    assert_eq!(waiting.len(), 3);
+    assert!(matches!(
+        send(9).await,
+        Err(RepoError::Conflict(INBOX_FULL))
+    ));
+    // Taking one out makes room for one more.
+    repo.drop_envelope(carol, waiting[0].id).await.unwrap();
+    send(9).await.unwrap();
 }
 
 /// An account already past its ceilings (an upgrade can leave one there)
@@ -3587,7 +3652,9 @@ async fn counters_match_a_recount(url: &str) {
     )
     .await
     .unwrap();
-    repo.delete_doc(docs[1], alice).await.unwrap();
+    repo.delete_doc(docs[1], alice, None).await.unwrap();
+    // A deletion without a receipt keeps none.
+    assert_eq!(repo.deletion_receipt(docs[1], alice).await.unwrap(), None);
     let kept = (
         repo.usage(alice).await.unwrap(),
         repo.usage(bob).await.unwrap(),

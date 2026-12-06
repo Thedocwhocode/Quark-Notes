@@ -80,6 +80,9 @@ pub use msg::{
 /// [`ServerMsg::OverQuota`](crate::ServerMsg::OverQuota), which an app
 /// before it cannot read (it would stop on every such answer), and the app
 /// asks how much it used with [`ClientMsg::Usage`](crate::ClientMsg::Usage).
+/// A deletion also carries the owner's sealed receipt, which the server
+/// keeps and hands to the owner's other devices, so they drop the note even
+/// when the manifest change that drops it cannot reach the server.
 pub const PROTOCOL_VERSION: u16 = 12;
 /// The message of an [`ErrorCode::AccountClosed`] about the account this
 /// connection logged in as: another device changed the vault's keys and
@@ -107,8 +110,14 @@ pub const PQ_SIGNATURE_REQUIRED: &str = "this account requires its ML-DSA-87 sig
 pub const DSA_KEY_PINNED: &str = "this account's ML-DSA-87 key is pinned";
 /// The message of an [`ErrorCode::NotFound`] for a document its owner
 /// deleted for good (protocol 5): a device that still lists the note stops
-/// following it quietly, and the note goes when the manifest says so.
+/// following it quietly, and the note goes when the manifest says so, or
+/// (protocol 12) when the owner's receipt in the
+/// [`ServerMsg::Deleted`](crate::ServerMsg::Deleted) that follows proves it.
 pub const DOC_DELETED: &str = "this document was deleted";
+/// Largest deletion receipt the server keeps (protocol 12; see
+/// [`ClientMsg::DeleteDoc`](crate::ClientMsg::DeleteDoc)): a sealed empty
+/// message, 40 bytes, with room to spare.
+pub const MAX_DELETE_RECEIPT: usize = 128;
 /// Largest frame either side accepts (a big note's first full state fits).
 pub const MAX_FRAME: usize = 16 * 1024 * 1024;
 /// Items up to this size are "small" for the server's per-account ceilings

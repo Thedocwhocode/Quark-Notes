@@ -1332,7 +1332,9 @@ malware, então, acontece onde o arquivo é decifrado: no aparelho de quem o rec
    que vale mesmo numa conta já acima dos tetos (se o próprio histórico do índice já
    passou desse espaço, o app dobra o índice levando a exclusão na base e só depois
    apaga a nota; se nem a dobra cabe, apaga a nota antes da mudança no índice, que é o
-   que libera o espaço), e trocas de chave e envelopes nunca são
+   que libera o espaço, com um recibo selado pela chave da conta que o servidor guarda
+   e entrega aos outros aparelhos do dono: eles tiram a nota mesmo que o aparelho que
+   apagou caia antes de mandar a mudança do índice), e trocas de chave e envelopes nunca são
    recusados (os envelopes contam no dia). O servidor não inicia com tetos abaixo de um
    item, e cada migração cerca o servidor da versão anterior. O espaço é cobrado do dono do documento e o envio do dia de quem escreve; as dobras
    contam no dia, e uma dobra recusada por espaço continua devida. O app pausa só o que

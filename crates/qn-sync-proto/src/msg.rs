@@ -150,8 +150,18 @@ pub enum ClientMsg {
     /// have, read-only, as after a removal. Answered with
     /// [`ServerMsg::Deleted`], also when the document is already gone (a
     /// retry after a lost answer).
+    ///
+    /// `receipt` (protocol 12) is the owner's sealed proof of the deletion,
+    /// at most [`crate::MAX_DELETE_RECEIPT`]: the server keeps it with the
+    /// deleted id and gives it, in [`ServerMsg::Deleted`], to the owner's
+    /// devices that still follow the document. A device that can open it
+    /// drops the note without waiting for the manifest, so the deletion
+    /// reaches every device even if the one that made it never comes back
+    /// to send its manifest change.
     DeleteDoc {
         doc: DocId,
+        #[serde(default)]
+        receipt: Option<ByteBuf>,
     },
     /// Stores this account's ML-KEM card (protocol 7), replacing the one
     /// stored: the identity's signed post-quantum key, which others fetch
@@ -450,8 +460,14 @@ pub enum ServerMsg {
     /// The document is deleted (see [`ClientMsg::DeleteDoc`]): the answer
     /// to the device that asked, and a notice to the owner's other devices
     /// that follow it. Members hear [`ServerMsg::Revoked`] instead.
+    /// `receipt` is the one the owner sent with [`ClientMsg::DeleteDoc`],
+    /// for the owner's other devices (also after the
+    /// [`crate::DOC_DELETED`] error a device that still lists the note gets
+    /// when it follows it again); the device that asked gets none.
     Deleted {
         doc: DocId,
+        #[serde(default)]
+        receipt: Option<ByteBuf>,
     },
     /// The card of [`ClientMsg::PutKemCard`] is stored.
     KemCardStored,
@@ -513,6 +529,7 @@ mod tests {
             },
             ClientMsg::DeleteDoc {
                 doc: Fixed([4; 16]),
+                receipt: Some(ByteBuf::from(vec![9; 40])),
             },
             ClientMsg::PutKemCard {
                 card: ByteBuf::from(vec![5; 40]),
@@ -641,6 +658,7 @@ mod tests {
             },
             ServerMsg::Deleted {
                 doc: Fixed([1; 16]),
+                receipt: Some(ByteBuf::from(vec![8; 40])),
             },
             ServerMsg::KemCardStored,
             ServerMsg::KemCard {

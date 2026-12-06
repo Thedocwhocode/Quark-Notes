@@ -124,7 +124,11 @@ fn client_msg() -> impl Strategy<Value = ClientMsg> {
                 signature: Fixed(s),
                 cert_pq: ByteBuf::from(pq),
             })),
-        id16().prop_map(|doc| ClientMsg::DeleteDoc { doc }),
+        // The deletion receipt of protocol 12, when there is one.
+        (id16(), proptest::option::of(bytes(128))).prop_map(|(doc, r)| ClientMsg::DeleteDoc {
+            doc,
+            receipt: r.map(ByteBuf::from),
+        }),
         Just(ClientMsg::Ping),
     ]
 }
@@ -172,7 +176,10 @@ fn server_msg() -> impl Strategy<Value = ServerMsg> {
             }
         }),
         Just(ServerMsg::AccountClosed),
-        id16().prop_map(|doc| ServerMsg::Deleted { doc }),
+        (id16(), proptest::option::of(bytes(128))).prop_map(|(doc, r)| ServerMsg::Deleted {
+            doc,
+            receipt: r.map(ByteBuf::from),
+        }),
     ]
 }
 
