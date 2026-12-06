@@ -9,7 +9,7 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
-## [v0.9.56] - 2026-12-05
+## [v0.9.56] - 2026-12-06
 
 ### Em linguagem simples
 
@@ -23,6 +23,7 @@ com os nomes dos arquivos e das funções. Cada correção tem um teste que falh
 
 - `crates/qn-core/src/sync.rs`: `owe_rekeys_for_member` grava, na mesma transação que fixa o cartão, uma troca de chave devida em cada nota nossa em que a conta é membro (com `editors_only`, só onde ela edita e a nota tem `edits-pq-from`), na fila `ROLE_REKEYS`, que já refaz uma troca que falha ou perde para a época de outro aparelho; `with_rekeys_owed` junta a fila para ela e para `role_rekeys_owing`. `role_rekeys_owed`, na olhada seguinte, faz a troca.
 - `crates/qn-core/src/sync/cards.rs`: `card_received` chama `owe_rekeys_for_member` quando o cartão é fixado pela primeira vez e, com `editors_only`, quando um cartão de antes do ML-DSA dá lugar ao completo (só se a troca no cofre aconteceu).
+- `crates/qn-store/src/lib.rs`: `our_notes_with_member` acha, numa consulta só, as notas nossas (sem dono em `shared_notes`) em que a conta é membro, com o papel dela, para um cartão que chega não varrer todas as notas do cofre. Teste `our_notes_with_member_lists_only_our_notes_they_are_on`.
 - Testes: `a_first_card_changes_the_key_of_the_notes_they_are_on`, `a_card_owes_key_changes_only_on_our_notes_they_are_on` e `a_card_that_gains_ml_dsa_changes_the_key_only_where_they_edit`.
 - `docs/PLANO-DE-MATURIDADE.md` e `docs/MODELO-DE-AMEACAS.md` (achado 7): a fresta da entrega 8b fechada, com os limites (chaves antigas seguem clássicas; com dois aparelhos do dono pode haver uma troca a mais).
 

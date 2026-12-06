@@ -168,17 +168,7 @@ fn owe_rekeys_for_member(
     editors_only: bool,
 ) -> qn_store::Result<usize> {
     let mut notes = Vec::new();
-    for note_id in st.all_note_ids()? {
-        if st.note_owner(&note_id)?.is_some() {
-            continue;
-        }
-        let Some((_, _, role)) = st
-            .members_with_roles(&note_id)?
-            .into_iter()
-            .find(|(a, _, _)| a == account)
-        else {
-            continue;
-        };
+    for (note_id, role) in st.our_notes_with_member(account)? {
         if editors_only
             && (role == "reader"
                 || st
