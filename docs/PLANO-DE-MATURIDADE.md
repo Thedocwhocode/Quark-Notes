@@ -846,11 +846,15 @@ dá desempenho e segurança de memória sem coletor de lixo.
      depois". Quando o cartão dele é fixado, cada nota nossa em que ele está passa a
      dever uma troca de chave (`owe_rekeys_for_member`, gravada na mesma transação que
      o cartão, na fila `role_rekeys` que já refaz uma troca que falha ou perde para
-     outro aparelho), e a próxima olhada a faz, híbrida para ele. Um cartão antigo que
-     só ganha a chave ML-DSA (a chave ML-KEM é a mesma) troca a chave só das notas em
-     que a pessoa edita e que exigem as duas assinaturas, para o passe novo levar a
-     chave ML-DSA dela (e quem não tem o cartão dela passar a conferir as duas
-     assinaturas das edições dela, o limite da c3). Limites: as chaves antigas que ele já tinha continuam seladas
+     outro aparelho). A troca sai, híbrida para ele, na primeira olhada em que nada a
+     segura: manifesto e nota em dia, nenhuma troca de chave dela a caminho, membros
+     acertados e a época vencedora já lida; até lá, e depois de uma troca que falha,
+     ela segue na fila para a olhada seguinte. Um cartão antigo que só ganha a chave
+     ML-DSA (a chave ML-KEM é a mesma) troca a chave só das notas em que a pessoa edita
+     e que já exigem as duas assinaturas, para o passe novo levar a chave ML-DSA dela
+     (e quem não tem o cartão dela passar a conferir as duas assinaturas das edições
+     dela, o limite da c3); uma nota que ainda não as exige não troca por causa do
+     cartão, e a troca da c3 que a leva a exigi-las já sai com o passe completo. Limites: as chaves antigas que ele já tinha continuam seladas
      do jeito clássico (o que foi escrito antes da troca segue protegido só por
      X25519 para ele), e com dois aparelhos do dono cada um pode fazer a sua troca
      quando fixa o cartão, o que custa uma troca a mais e nada de segurança.
