@@ -728,8 +728,11 @@ dá desempenho e segurança de memória sem coletor de lixo.
      novos são só híbridos: sem cartão fixado, o convite espera no aparelho
      (`shares_awaiting_card`, "Convite à espera" na tela) e sai sozinho quando o cartão
      chega. As épocas selam híbrido para quem tem cartão e clássico para quem ainda não
-     abriu o app atualizado (opção 1, provisória, à espera da escolha da pessoa entre
-     não esperar e esperar todos os cartões).
+     abriu o app atualizado (opção 1, "trocar na hora", escolhida pela pessoa em
+     05/12/2026 como a mais robusta: uma remoção nunca espera um cartão). A fresta que
+     isso deixava foi fechada na v0.9.56: quando o primeiro cartão de um membro chega,
+     as notas nossas em que ele está trocam de chave de novo, e a nova vai híbrida para
+     ele.
    - **8b2, feita na v0.9.50 (protocolo 8):** o id da nota, o papel, a hora, o passe de
      editor e a ponte da troca de identidade vão numa parte cifrada do convite
      (`seal_invite`/`open_invite`), preenchida a um tamanho mínimo único (`HIDDEN_FLOOR`, 1 KiB; 16 KiB desde a v0.9.53, quando o cartão de mudança ganhou as assinaturas ML-DSA),
@@ -837,6 +840,24 @@ dá desempenho e segurança de memória sem coletor de lixo.
          assinatura e, numa edição de editor, o passe híbrido (até 7348 bytes), cada
          atualização do CRDT leva cerca de 12 KiB a mais; a entrega 9 junta o histórico
          num retrato e devolve a maior parte.
+   - **Troca de chave quando o cartão de um membro chega, feita na v0.9.56**, pedida em
+     05/12/2026 ("Pois feche essa fresta também"). Toda chave que um membro sem cartão
+     recebeu foi selada só com X25519, então ficava exposta ao "guardar agora, decifrar
+     depois". Quando o cartão dele é fixado, cada nota nossa em que ele está passa a
+     dever uma troca de chave (`owe_rekeys_for_member`, gravada na mesma transação que
+     o cartão, na fila `role_rekeys` que já refaz uma troca que falha ou perde para
+     outro aparelho). A troca sai, híbrida para ele, na primeira olhada em que nada a
+     segura: manifesto e nota em dia, nenhuma troca de chave dela a caminho, membros
+     acertados e a época vencedora já lida; até lá, e depois de uma troca que falha,
+     ela segue na fila para a olhada seguinte. Um cartão antigo que só ganha a chave
+     ML-DSA (a chave ML-KEM é a mesma) troca a chave só das notas em que a pessoa edita
+     e que já exigem as duas assinaturas, para o passe novo levar a chave ML-DSA dela
+     (e quem não tem o cartão dela passar a conferir as duas assinaturas das edições
+     dela, o limite da c3); uma nota que ainda não as exige não troca por causa do
+     cartão, e a troca da c3 que a leva a exigi-las já sai com o passe completo. Limites: as chaves antigas que ele já tinha continuam seladas
+     do jeito clássico (o que foi escrito antes da troca segue protegido só por
+     X25519 para ele), e com dois aparelhos do dono cada um pode fazer a sua troca
+     quando fixa o cartão, o que custa uma troca a mais e nada de segurança.
 9. **Limpar o histórico de edições**, pedida em 05/12/2026 depois da entrega 7c. Cada
    nota e cada conversa guardam, cifrado, o histórico de todas as edições (é ele que
    deixa mesclar o que dois aparelhos escreveram ao mesmo tempo). Então uma frase

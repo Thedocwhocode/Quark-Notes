@@ -11,6 +11,12 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.9.56: the key changes again once a member's card arrives
+
+- **Anyone who had not updated the app gets the new key as soon as they do.** When the owner changes a note's key (for example, when removing someone), the app does not wait for every member's post-quantum card: anyone without it gets the new key the classic way, so the removal takes effect at once. That left a gap: that key stayed on the server protected only by classic encryption. Now, as soon as that person's card arrives, the owner's app changes the key of the notes they are on, and the new key reaches them the hybrid way. Like changing the lock the moment someone leaves and, when the neighbour's new safe arrives, changing it again so their copy is kept inside it.
+- **An editor with an old card gets the full pass on their own.** If an editor's card gains the post-quantum signing key, the notes they edit that require both signatures change key, and the new pass already carries that key. Until now, anyone without their card checked their edits with the classic signature only (the limit of v0.9.55); with the new pass, everyone checks both.
+- **A limit that remains.** The keys the person received before their card stay protected the classic way only, so what was written before the change keeps that protection for them.
+
 ### v0.9.55: edits and editor passes get the second signature
 
 - **Every edit on a shared note now goes out with both signatures.** Until now, whoever edited someone else's note signed the edit only with the classic signature (Ed25519). Now they also sign with the post-quantum one (ML-DSA-87), both over the same text. Think of a cheque signed in two different inks: forging one is not enough, because the bank checks both.

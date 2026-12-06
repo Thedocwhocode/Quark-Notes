@@ -1066,6 +1066,20 @@ impl Store {
         Ok(out)
     }
 
+    /// Our own notes (none shared with us by someone else) where `account`
+    /// is a member: `(note id, role)`, in one query, so a key card that
+    /// arrives does not walk every note of the vault.
+    pub fn our_notes_with_member(&self, account: &[u8; 16]) -> Result<Vec<(String, String)>> {
+        let mut st = self.conn.prepare(
+            "SELECT m.note_id, m.role FROM note_members m
+             WHERE m.account = ?1
+               AND NOT EXISTS (SELECT 1 FROM shared_notes s WHERE s.note_id = m.note_id)
+             ORDER BY m.note_id",
+        )?;
+        let rows = st.query_map([&account[..]], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
     /// People this note is shared with: `(account, share code, role)`.
     pub fn members_with_roles(&self, note_id: &str) -> Result<Vec<([u8; 16], String, String)>> {
         let mut st = self.conn.prepare(

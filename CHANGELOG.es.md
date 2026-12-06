@@ -11,6 +11,12 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.9.56: la clave cambia de nuevo cuando llega la tarjeta de un miembro
+
+- **Quien todavía no tenía la app actualizada recibe la clave nueva en cuanto actualiza.** Cuando el dueño cambia la clave de una nota (por ejemplo, al sacar a alguien), la app no espera la tarjeta poscuántica de cada miembro: quien todavía no la tiene recibe la clave nueva por el camino clásico, para que la expulsión valga en el acto. Eso dejaba una rendija: esa clave quedaba guardada en el servidor protegida solo por la criptografía clásica. Ahora, en cuanto llega la tarjeta de esa persona, la app del dueño cambia la clave de las notas en que está, y la clave nueva le llega por el camino híbrido. Es como cambiar la cerradura en el momento en que alguien se va y, cuando llega la caja fuerte nueva del vecino, cambiarla otra vez para guardar su copia dentro.
+- **Un editor con tarjeta antigua recibe el pase completo solo.** Si la tarjeta de un editor gana la clave poscuántica de firma, las notas en que edita y que exigen las dos firmas cambian de clave, y el pase nuevo ya lleva esa clave. Hasta ahora, quien no tenía su tarjeta comprobaba sus ediciones solo con la firma clásica (el límite de la v0.9.55); con el pase nuevo, todos comprueban las dos.
+- **Un límite que sigue.** Las claves que la persona ya había recibido antes de la tarjeta siguen protegidas solo por el camino clásico, así que lo escrito antes del cambio conserva esa protección para ella.
+
 ### v0.9.55: las ediciones y los pases de editor reciben la segunda firma
 
 - **Cada edición en una nota compartida ahora sale con las dos firmas.** Hasta ahora, quien editaba la nota de otra persona firmaba la edición solo con la firma clásica (Ed25519). Ahora firma también con la poscuántica (ML-DSA-87), las dos sobre el mismo texto. Piensa en un cheque firmado con dos tintas distintas: falsificar una no basta, porque el banco revisa las dos.

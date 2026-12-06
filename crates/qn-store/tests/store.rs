@@ -1129,3 +1129,26 @@ fn a_contacts_key_card_is_pinned_once() {
     assert!(!s.upgrade_contact_card(&bia, b"card", b"card3").unwrap());
     assert!(!s.upgrade_contact_card(&[8; 16], b"card", b"card3").unwrap());
 }
+
+/// A key card that arrives looks up, in one query, only our own notes the
+/// account is on, with its role there: a note someone else owns, or one
+/// they are not on, is left out.
+#[test]
+fn our_notes_with_member_lists_only_our_notes_they_are_on() {
+    let s = mem();
+    for id in ["a", "b", "c"] {
+        s.put_note(&note(id, None, 1)).unwrap();
+    }
+    s.add_member_since("a", &[5; 16], "qn1:x", "editor", 1)
+        .unwrap();
+    s.add_member_since("b", &[5; 16], "qn1:x", "reader", 1)
+        .unwrap();
+    s.add_member_since("c", &[6; 16], "qn1:y", "editor", 1)
+        .unwrap();
+    s.set_note_owner("b", &[7; 16]).unwrap();
+    assert_eq!(
+        s.our_notes_with_member(&[5; 16]).unwrap(),
+        vec![("a".to_owned(), "editor".to_owned())]
+    );
+    assert!(s.our_notes_with_member(&[8; 16]).unwrap().is_empty());
+}

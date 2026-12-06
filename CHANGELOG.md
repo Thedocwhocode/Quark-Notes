@@ -9,6 +9,24 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.9.56] - 2026-12-06
+
+### Em linguagem simples
+
+#### Mudado
+
+- **Quem ainda não tinha o app atualizado recebe a chave nova assim que atualiza.** Quando o dono troca a chave de uma nota (por exemplo, ao tirar alguém dela), o app não espera o cartão pós-quântico de cada membro: quem ainda não tem o cartão recebe a chave nova pelo caminho clássico, para a remoção valer na hora. Era uma fresta: essa chave ficava guardada no servidor protegida só pela criptografia clássica. Agora, assim que o cartão dessa pessoa chega, o app do dono troca a chave das notas em que ela está, e a chave nova vai para ela pelo caminho híbrido. É como trocar a fechadura na hora em que alguém sai e, quando o cofre novo do vizinho chega, trocar de novo para guardar a cópia dele lá dentro.
+- **Um editor com cartão antigo ganha o passe completo sozinho.** Se o cartão de um editor ganha a chave pós-quântica de assinatura, as notas em que ele edita e que exigem as duas assinaturas trocam de chave, e o passe novo já leva essa chave. Até aqui, quem não tinha o cartão dele conferia as edições dele só com a assinatura clássica (o limite da v0.9.55); com o passe novo, todo mundo confere as duas.
+- **Um limite que continua.** As chaves que a pessoa já tinha recebido antes do cartão continuam protegidas só pelo caminho clássico, então o que foi escrito antes da troca segue com essa proteção para ela.
+
+### Mudado
+
+- `crates/qn-core/src/sync.rs`: `owe_rekeys_for_member` grava, na mesma transação que fixa o cartão, uma troca de chave devida em cada nota nossa em que a conta é membro (com `editors_only`, só onde ela edita e a nota tem `edits-pq-from`), na fila `ROLE_REKEYS`, que já refaz uma troca que falha ou perde para a época de outro aparelho; `with_rekeys_owed` junta a fila para ela e para `role_rekeys_owing`. `role_rekeys_owed`, na olhada seguinte, faz a troca.
+- `crates/qn-core/src/sync/cards.rs`: `card_received` chama `owe_rekeys_for_member` quando o cartão é fixado pela primeira vez e, com `editors_only`, quando um cartão de antes do ML-DSA dá lugar ao completo (só se a troca no cofre aconteceu).
+- `crates/qn-store/src/lib.rs`: `our_notes_with_member` acha, numa consulta só, as notas nossas (sem dono em `shared_notes`) em que a conta é membro, com o papel dela, para um cartão que chega não varrer todas as notas do cofre. Teste `our_notes_with_member_lists_only_our_notes_they_are_on`.
+- Testes: `a_first_card_changes_the_key_of_the_notes_they_are_on`, `a_card_owes_key_changes_only_on_our_notes_they_are_on` e `a_card_that_gains_ml_dsa_changes_the_key_only_where_they_edit`.
+- `docs/PLANO-DE-MATURIDADE.md` e `docs/MODELO-DE-AMEACAS.md` (achado 7): a fresta da entrega 8b fechada, com os limites (chaves antigas seguem clássicas; com dois aparelhos do dono pode haver uma troca a mais).
+
 ## [v0.9.55] - 2026-12-05
 
 ### Em linguagem simples
