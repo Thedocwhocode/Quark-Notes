@@ -1355,7 +1355,20 @@ malware, então, acontece onde o arquivo é decifrado: no aparelho de quem o rec
    do manifesto. Um envio interrompido volta à fila na próxima conexão, porque o
    manifesto e os pedaços ficam guardados no aparelho; se o aparelho nunca mais se
    conectar, os pedaços já enviados ficam no servidor, contando no espaço da conta,
-   até a conta ser encerrada (limpar esses órfãos no servidor fica para depois).
+   até a limpeza dos órfãos abaixo.
+   *Feito também:* na v0.9.59 (protocolo 13), a limpeza dos órfãos de envios
+   interrompidos. O servidor guarda cada arquivo novo como provisório até um aparelho
+   confirmá-lo (`Settle`), o que ele faz quando todos os pedaços e o manifesto da conta
+   estão no servidor; um aparelho que recebeu o arquivo também confirma. Quem manda
+   (`Upload`) renova o prazo a cada inscrição; quem só espera (`Follow`) não renova. O
+   que ficou `QN_ORPHAN_DAYS` (30 por padrão) sem ser tocado é esvaziado, com o uso
+   devolvido à conta, e quem acompanha o documento é avisado (`Reaped`): o aparelho que
+   guarda o arquivo manda tudo de novo e só depois confirma, citando o esvaziamento que
+   viu, e uma confirmação antiga é recusada. Documentos de antes do protocolo 13 contam
+   como confirmados. Limites: um aparelho que só acompanha um arquivo esvaziado ainda
+   não mostra que o envio não foi concluído (fica para a próxima entrega); um aparelho
+   que cai entre o último pedaço e a confirmação, sem outro aparelho receber o arquivo
+   no prazo, tem o envio esvaziado e manda de novo quando voltar.
    Limites: anexos removidos antes da v0.9.58 continuam no servidor, e apagar a nota
    deles não os remove (saem quando a conta é encerrada); o envio do dia recomeça
    quando o servidor reinicia.

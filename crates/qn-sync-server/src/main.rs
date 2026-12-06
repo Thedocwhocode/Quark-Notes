@@ -14,6 +14,10 @@
 //!   would be refused for ever, and the device would retry it for ever.
 //! - `QN_STORAGE_ALERT_GIB` (default 50, `0` = off): the server warns in its
 //!   log, once an hour, when all accounts together keep more than this.
+//! - `QN_ORPHAN_DAYS` (default 30, `0` = off): an attached file whose
+//!   upload stopped half way, untouched for this many days, is emptied and
+//!   its space given back to the account (the device sends it again if it
+//!   comes back).
 
 use std::net::SocketAddr;
 
@@ -71,6 +75,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         storage_alert: match env_number("QN_STORAGE_ALERT_GIB")?.unwrap_or(50) {
             0 => None,
             gib => Some(gib.saturating_mul(1024 * 1024 * 1024)),
+        },
+        orphan_after: match env_number("QN_ORPHAN_DAYS")?.unwrap_or(30) {
+            0 => None,
+            days => Some(std::time::Duration::from_secs(
+                days.saturating_mul(24 * 60 * 60),
+            )),
         },
         ..Options::default()
     };

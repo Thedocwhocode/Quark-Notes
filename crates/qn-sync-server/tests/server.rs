@@ -102,6 +102,7 @@ impl User {
                 doc,
                 salt: Some(salt),
                 since: 0,
+                intent: qn_sync_proto::SubIntent::Plain,
             },
         )
     }
@@ -509,11 +510,13 @@ async fn squatting_and_access(addr: SocketAddr) {
         doc: doc_id(&alice.account(), &MANIFEST_SALT),
         salt: Some(MANIFEST_SALT),
         since: 0,
+        intent: qn_sync_proto::SubIntent::Plain,
     };
     let mm = Sub {
         doc: doc_id(&mallory.account(), &MANIFEST_SALT),
         salt: Some(MANIFEST_SALT),
         since: 0,
+        intent: qn_sync_proto::SubIntent::Plain,
     };
     a.subscribe(ma).await;
     m.subscribe(mm).await;
@@ -543,6 +546,7 @@ async fn sharing_grant_and_revoke(addr: SocketAddr) {
         doc,
         salt: None,
         since: 0,
+        intent: qn_sync_proto::SubIntent::Plain,
     };
     let (items, _) = b.subscribe(member_sub.clone()).await;
     assert_eq!(items, vec![(1, b"hello".to_vec())]);
@@ -1058,6 +1062,7 @@ async fn reader_role(addr: SocketAddr) {
         doc,
         salt: None,
         since: 0,
+        intent: qn_sync_proto::SubIntent::Plain,
     };
     let (items, head, writable) = b.subscribe_full(member).await;
     assert_eq!((items.len(), head, writable), (1, 1, false));
@@ -1165,6 +1170,7 @@ async fn key_epochs_and_compaction(addr: SocketAddr) {
             doc,
             salt: None,
             since: 0,
+            intent: qn_sync_proto::SubIntent::Plain,
         })
         .await;
     assert_eq!(items, vec![(4, ItemKind::KeyEpoch), (6, ItemKind::Base)]);
@@ -1323,6 +1329,7 @@ async fn stale_edits_are_turned_back(addr: SocketAddr) {
             doc,
             salt: None,
             since: 0,
+            intent: qn_sync_proto::SubIntent::Plain,
         })
         .await;
     assert_eq!(head, 6);
@@ -1436,6 +1443,7 @@ async fn key_changes_under_load_never_let_an_old_key_in(addr: SocketAddr) {
             doc,
             salt: None,
             since: 0,
+            intent: qn_sync_proto::SubIntent::Plain,
         })
         .await;
     let mut epoch = 1u32;
@@ -1564,6 +1572,7 @@ async fn hostile_key_epochs_and_edits_are_refused(addr: SocketAddr) {
             doc,
             salt: None,
             since: 0,
+            intent: qn_sync_proto::SubIntent::Plain,
         })
         .await;
     assert_eq!(head, 2, "only the epoch and the honest edit were stored");
@@ -2109,6 +2118,7 @@ async fn account_closing(addr: SocketAddr) {
         doc,
         salt: None,
         since: 0,
+        intent: qn_sync_proto::SubIntent::Plain,
     };
     b.subscribe(member_sub.clone()).await;
     let (bobs, bobs_sub) = bob.doc("bobs");
@@ -2275,6 +2285,7 @@ async fn doc_deleting(addr: SocketAddr) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
         doc,
         salt: None,
         since: 0,
+        intent: qn_sync_proto::SubIntent::Plain,
     };
     b.subscribe(member_sub.clone()).await;
 
@@ -2354,6 +2365,7 @@ async fn doc_deleting(addr: SocketAddr) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
             doc: other,
             salt: None,
             since: 0,
+            intent: qn_sync_proto::SubIntent::Plain,
         })
         .await;
     assert_eq!(items, vec![(1, kept.clone())]);
@@ -2571,6 +2583,20 @@ async fn database() {
     an_unclaimed_server_does_not_write(&url).await;
     a_server_whose_claim_was_lost_cannot_write(&url).await;
     a_migration_fences_the_previous_version(&url).await;
+    // What an emptying gave back matches a count made from scratch.
+    let emptied = orphans_are_emptied_on(fresh_db(&url).await).await;
+    emptied.recount_usage_for_tests().await.unwrap();
+    assert_eq!(
+        emptied
+            .usage(qn_sync_proto::Fixed([0xa1; 16]))
+            .await
+            .unwrap(),
+        (40, 4)
+    );
+    an_emptying_is_told_and_the_upload_goes_again(
+        serve_repo_with(fresh_db(&url).await, reaping_fast()).await,
+    )
+    .await;
 }
 
 /// CodeRabbit on PR 91: a server of the new version that starts while one
@@ -2593,11 +2619,12 @@ async fn a_migration_fences_the_previous_version(url: &str) {
             .expect("the old server writes")
     );
     // The database as the previous version left it: without the protocol
-    // 12 step, which is the last one.
+    // 13 step, which is the last one.
     old.execute_for_tests(
-        "ALTER TABLE qn_accounts DROP COLUMN used_bytes;
-         ALTER TABLE qn_accounts DROP COLUMN used_items;
-         ALTER TABLE qn_deleted_docs DROP COLUMN receipt;
+        "DROP INDEX qn_docs_provisional;
+         ALTER TABLE qn_docs DROP COLUMN provisional;
+         ALTER TABLE qn_docs DROP COLUMN touched_at;
+         ALTER TABLE qn_docs DROP COLUMN reaped_head;
          UPDATE qn_schema SET version = version - 1",
     )
     .await
@@ -2658,7 +2685,11 @@ async fn a_server_whose_claim_was_lost_cannot_write(url: &str) {
         .expect_err("the first server no longer writes");
     assert!(fenced.to_string().contains("took over"), "{fenced}");
     let fenced = first
-        .create_doc(qn_sync_proto::Fixed([0xc1; 16]), account(0xa1))
+        .create_doc(
+            qn_sync_proto::Fixed([0xc1; 16]),
+            account(0xa1),
+            qn_sync_proto::SubIntent::Plain,
+        )
         .await
         .expect_err("no write of any kind");
     assert!(fenced.to_string().contains("took over"), "{fenced}");
@@ -2960,7 +2991,9 @@ async fn closing_is_refused_the_second_time_on<R: Repo>(repo: R) {
             .await
             .unwrap()
     );
-    repo.create_doc(doc, account).await.unwrap();
+    repo.create_doc(doc, account, qn_sync_proto::SubIntent::Plain)
+        .await
+        .unwrap();
     repo.put_kem_card(account, b"card".to_vec(), None)
         .await
         .unwrap();
@@ -2974,7 +3007,8 @@ async fn closing_is_refused_the_second_time_on<R: Repo>(repo: R) {
     assert_eq!(first.docs, vec![(doc, vec![])]);
     // A document of the closed account is neither made again nor written.
     assert!(matches!(
-        repo.create_doc(doc, account).await,
+        repo.create_doc(doc, account, qn_sync_proto::SubIntent::Plain)
+            .await,
         Err(qn_sync_server::RepoError::Closed)
     ));
     assert!(repo.owned_docs(account).await.unwrap().is_empty());
@@ -3298,6 +3332,7 @@ async fn the_account_index_has_room(addr: SocketAddr) {
         doc: index,
         salt: Some(MANIFEST_SALT),
         since: 0,
+        intent: qn_sync_proto::SubIntent::Plain,
     })
     .await;
     for n in 1..=2 {
@@ -3400,8 +3435,12 @@ async fn usage_is_counted_on<R: Repo>(repo: R) {
         qn_sync_proto::Fixed([0x11; 16]),
         qn_sync_proto::Fixed([0x22; 16]),
     );
-    repo.create_doc(one, alice).await.unwrap();
-    repo.create_doc(two, bob).await.unwrap();
+    repo.create_doc(one, alice, qn_sync_proto::SubIntent::Plain)
+        .await
+        .unwrap();
+    repo.create_doc(two, bob, qn_sync_proto::SubIntent::Plain)
+        .await
+        .unwrap();
     let room = Some(Ceiling {
         bytes: 25,
         items: 10,
@@ -3553,8 +3592,12 @@ async fn a_full_account_still_changes_its_folder_list_on<R: Repo>(repo: R) {
         qn_sync_proto::Fixed([0x11; 16]),
         qn_sync_proto::Fixed([0x22; 16]),
     );
-    repo.create_doc(list, alice).await.unwrap();
-    repo.create_doc(notes, alice).await.unwrap();
+    repo.create_doc(list, alice, qn_sync_proto::SubIntent::Plain)
+        .await
+        .unwrap();
+    repo.create_doc(notes, alice, qn_sync_proto::SubIntent::Plain)
+        .await
+        .unwrap();
     let push = |doc, n: u8, len: usize, ceiling| {
         repo.append(
             doc,
@@ -3636,9 +3679,15 @@ async fn counters_match_a_recount(url: &str) {
         .await
         .unwrap();
     let docs = [0x11, 0x22, 0x33].map(|b| qn_sync_proto::Fixed([b; 16]));
-    repo.create_doc(docs[0], alice).await.unwrap();
-    repo.create_doc(docs[1], alice).await.unwrap();
-    repo.create_doc(docs[2], bob).await.unwrap();
+    repo.create_doc(docs[0], alice, qn_sync_proto::SubIntent::Plain)
+        .await
+        .unwrap();
+    repo.create_doc(docs[1], alice, qn_sync_proto::SubIntent::Plain)
+        .await
+        .unwrap();
+    repo.create_doc(docs[2], bob, qn_sync_proto::SubIntent::Plain)
+        .await
+        .unwrap();
     for (n, (doc, dev, len)) in [
         (docs[0], da, 300),
         (docs[0], db, 70),
@@ -3703,6 +3752,243 @@ async fn counters_match_a_recount(url: &str) {
         ),
         kept
     );
+}
+
+/// Milliseconds since 1970, as the repository stamps activity.
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64
+}
+
+/// Protocol 13, in the repository: a provisional document (an upload) left
+/// untouched is emptied, its space given back, its row and head kept;
+/// pushes and upload subscriptions are activity, follows are not; a plain
+/// or settled document is never emptied; a settle that crosses an
+/// emptying is answered with its head; and only the owner settles. The
+/// repository comes back, for a recount on the database.
+async fn orphans_are_emptied_on<R: Repo>(repo: R) -> R {
+    use qn_sync_proto::SubIntent::{Follow, Plain, Upload};
+    use qn_sync_server::Settling;
+    let alice = qn_sync_proto::Fixed([0xa1; 16]);
+    let bob = qn_sync_proto::Fixed([0xb2; 16]);
+    let device = qn_sync_proto::Fixed([0xd1; 32]);
+    repo.register_device(alice, [1; 64], device, [2; 64])
+        .await
+        .unwrap();
+    let doc = |b: u8| qn_sync_proto::Fixed([b; 16]);
+    let (upload, note, settled, alive, empty) = (doc(1), doc(2), doc(3), doc(4), doc(5));
+    repo.create_doc(upload, alice, Upload).await.unwrap();
+    repo.create_doc(note, alice, Plain).await.unwrap();
+    repo.create_doc(settled, alice, Upload).await.unwrap();
+    repo.create_doc(alive, alice, Upload).await.unwrap();
+    repo.create_doc(empty, alice, Upload).await.unwrap();
+    let push = |d, n: u8| {
+        repo.append(
+            d,
+            device,
+            qn_sync_proto::Fixed([n; 16]),
+            vec![n; 10],
+            ItemKind::Data,
+            None,
+        )
+    };
+    for (d, n) in [
+        (upload, 1),
+        (upload, 2),
+        (note, 3),
+        (settled, 4),
+        (alive, 5),
+    ] {
+        push(d, n).await.unwrap();
+    }
+    assert!(matches!(
+        repo.settle(settled, alice, 0).await.unwrap(),
+        Settling::Settled
+    ));
+    // Only the owner settles; an id that names nothing is settled.
+    assert!(matches!(
+        repo.settle(upload, bob, 0).await.unwrap(),
+        Settling::NotOwner
+    ));
+    assert!(matches!(
+        repo.settle(doc(9), alice, 0).await.unwrap(),
+        Settling::Settled
+    ));
+    assert_eq!(repo.usage(alice).await.unwrap(), (50, 5));
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    let cutoff = now_ms();
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    // The upload's device comes back to `alive` (a subscription as an
+    // upload counts), and only follows `upload`: that counts for nothing.
+    repo.create_doc(alive, alice, Upload).await.unwrap();
+    repo.create_doc(upload, alice, Follow).await.unwrap();
+    // Only `upload`: the note and the settled file are kept for good, the
+    // empty one has nothing to give back, `alive` was touched.
+    assert_eq!(
+        repo.provisional_before(cutoff, 10).await.unwrap(),
+        vec![upload]
+    );
+    assert_eq!(repo.reap(alive, cutoff).await.unwrap(), None);
+    assert_eq!(repo.reap(note, cutoff).await.unwrap(), None);
+    assert_eq!(repo.reap(upload, cutoff).await.unwrap(), Some(2));
+    // Emptied once: a second pass finds nothing new.
+    assert_eq!(repo.reap(upload, cutoff).await.unwrap(), None);
+    assert!(
+        repo.provisional_before(cutoff, 10)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(repo.usage(alice).await.unwrap(), (30, 3));
+    assert_eq!(repo.head(upload).await.unwrap(), 2);
+    assert_eq!(repo.reaped_head(upload).await.unwrap(), 2);
+    assert!(
+        repo.updates_since(upload, 0, qn_sync_proto::Fixed([0; 32]), 10)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    // A settle that never heard of the emptying is answered with it.
+    assert!(matches!(
+        repo.settle(upload, alice, 0).await.unwrap(),
+        Settling::Reaped(2)
+    ));
+    // The same piece sent again is stored again, after the head.
+    let again = push(upload, 1).await.unwrap();
+    assert_eq!((again.seq, again.duplicate), (3, false));
+    assert!(matches!(
+        repo.settle(upload, alice, 2).await.unwrap(),
+        Settling::Settled
+    ));
+    // Settled: kept for good, and no emptying is told any more.
+    assert_eq!(repo.reaped_head(upload).await.unwrap(), 0);
+    let later = now_ms() + 60_000;
+    assert_eq!(
+        repo.provisional_before(later, 10).await.unwrap(),
+        vec![alive]
+    );
+    assert_eq!(repo.reap(upload, later).await.unwrap(), None);
+    assert_eq!(repo.usage(alice).await.unwrap(), (40, 4));
+    repo
+}
+
+/// Emptying left the reaper quick: a document untouched for 300 ms is
+/// emptied by a pass every 50 ms.
+fn reaping_fast() -> qn_sync_server::Options {
+    qn_sync_server::Options {
+        orphan_after: Some(Duration::from_millis(300)),
+        reap_every: Some(Duration::from_millis(50)),
+        ..Default::default()
+    }
+}
+
+/// Protocol 13, end to end on a server whose emptying pass runs: whoever
+/// follows an upload is told when it is emptied, the space comes back,
+/// following it again as an upload says so again, a settle that crosses
+/// it is answered with it, the pieces sent again continue the log and,
+/// once settled, the document is never emptied again.
+async fn an_emptying_is_told_and_the_upload_goes_again(addr: SocketAddr) {
+    let alice = User::new();
+    let mut up = Client::login(addr, &alice, &alice.device()).await;
+    let mut other = Client::login(addr, &alice, &alice.device()).await;
+    let (doc, plain) = alice.doc("file");
+    let upload = Sub {
+        intent: qn_sync_proto::SubIntent::Upload,
+        ..plain.clone()
+    };
+    assert_eq!(up.subscribe(upload.clone()).await, (vec![], 0));
+    for n in [1, 2] {
+        assert!(matches!(
+            up.push(doc, n, &[n; 100]).await,
+            ServerMsg::Ack { .. }
+        ));
+    }
+    // Another device follows it to receive it.
+    let follow = Sub {
+        intent: qn_sync_proto::SubIntent::Follow,
+        ..plain
+    };
+    assert_eq!(other.subscribe(follow).await.1, 2);
+    for c in [&mut up, &mut other] {
+        match c.recv().await {
+            ServerMsg::Reaped { doc: d, head } => assert_eq!((d, head), (doc, 2)),
+            m => panic!("expected the emptying, got {m:?}"),
+        }
+    }
+    up.send(ClientMsg::Usage).await;
+    match up.recv().await {
+        ServerMsg::Usage(u) => assert_eq!((u.stored, u.items), (0, 0)),
+        m => panic!("expected the usage, got {m:?}"),
+    }
+    // Followed again as an upload, it says so again, after `Subscribed`.
+    let mut back = Client::login(addr, &alice, &alice.device()).await;
+    assert_eq!(back.subscribe(upload).await, (vec![], 2));
+    assert!(matches!(
+        back.recv().await,
+        ServerMsg::Reaped { head: 2, .. }
+    ));
+    back.send(ClientMsg::Settle {
+        doc,
+        reaped_seen: 0,
+    })
+    .await;
+    assert!(matches!(
+        back.recv().await,
+        ServerMsg::Reaped { head: 2, .. }
+    ));
+    match back.push(doc, 1, &[1; 100]).await {
+        ServerMsg::Ack { seq, .. } => assert_eq!(seq, 3),
+        m => panic!("expected the ack, got {m:?}"),
+    }
+    back.send(ClientMsg::Settle {
+        doc,
+        reaped_seen: 2,
+    })
+    .await;
+    assert!(matches!(back.recv().await, ServerMsg::Settled { doc: d } if d == doc));
+    // Settled: a few passes later it is still all there.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    for c in [&mut up, &mut other, &mut back] {
+        while let Some(m) = c.try_recv(Duration::from_millis(50)).await {
+            assert!(
+                !matches!(m, ServerMsg::Reaped { .. }),
+                "a settled document was emptied: {m:?}"
+            );
+        }
+    }
+    let mut fresh = Client::login(addr, &alice, &alice.device()).await;
+    let (_, sub) = alice.doc("file");
+    let (items, head) = fresh.subscribe(sub).await;
+    assert_eq!((items.len(), head), (1, 3));
+    // Someone else's settle is refused.
+    let bob = User::new();
+    let mut thief = Client::login(addr, &bob, &bob.device()).await;
+    thief
+        .send(ClientMsg::Settle {
+            doc,
+            reaped_seen: 0,
+        })
+        .await;
+    thief.expect_error(ErrorCode::Forbidden).await;
+}
+
+mod orphans_in_memory {
+    use super::*;
+
+    #[tokio::test]
+    async fn the_repository_empties_them() {
+        orphans_are_emptied_on(MemRepo::new()).await;
+    }
+
+    #[tokio::test]
+    async fn the_server_tells_and_takes_them_again() {
+        an_emptying_is_told_and_the_upload_goes_again(
+            serve_repo_with(MemRepo::new(), reaping_fast()).await,
+        )
+        .await;
+    }
 }
 
 mod quotas_in_memory {

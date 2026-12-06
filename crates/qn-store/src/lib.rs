@@ -1647,6 +1647,14 @@ impl Store {
                     [&row.id],
                 )?;
             }
+            // Whether added here or received, the file's document is
+            // settled from this device too once the server has it all
+            // (protocol 13): a device that received it settles an upload
+            // whose own device stopped before it could.
+            s.conn.execute(
+                "INSERT OR IGNORE INTO attachment_unsettled (attachment_id) VALUES (?1)",
+                [&row.id],
+            )?;
             Ok(())
         })
     }
@@ -1847,6 +1855,12 @@ impl Store {
             for (i, p) in pieces.iter().enumerate() {
                 st.execute(params![id, i as i64, total, p])?;
             }
+            // The copy's document is an upload of ours like any other: it
+            // is settled once all of it is there (protocol 13).
+            self.conn.execute(
+                "INSERT OR IGNORE INTO attachment_unsettled (attachment_id) VALUES (?1)",
+                [id],
+            )?;
             Ok(())
         })();
         match written {
@@ -1895,13 +1909,89 @@ impl Store {
         Ok(())
     }
 
-    /// Every queued piece of a listed copy goes (it is no longer listed).
+    /// Every queued piece of a listed copy goes (it is no longer listed),
+    /// with the settle its document was owed: a document nobody settles is
+    /// emptied by the server in time, which is what a removed file wants.
     pub fn drop_copies(&self, id: &str) -> Result<()> {
         self.conn.execute(
             "DELETE FROM attachment_copies WHERE attachment_id = ?1",
             [id],
         )?;
+        self.conn.execute(
+            "DELETE FROM attachment_unsettled WHERE attachment_id = ?1",
+            [id],
+        )?;
         Ok(())
+    }
+
+    // ------------------------------------------------- settles (protocol 13)
+
+    /// Files whose document is owed a settle and has all its pieces on the
+    /// server (none left to send here, no copy queued), as `(file, the
+    /// head the server last said it emptied the document at)`, in id order.
+    ///
+    /// > Analogy: the parcel slip is signed only once the last box is on
+    /// > the truck, not when the first one leaves the house.
+    pub fn settles_ready(&self, limit: u32) -> Result<Vec<(String, u64)>> {
+        let mut st = self.conn.prepare(
+            "SELECT u.attachment_id, u.reaped_seen FROM attachment_unsettled u
+             WHERE NOT EXISTS (SELECT 1 FROM attachment_pieces p
+                               WHERE p.attachment_id = u.attachment_id AND p.pushed = 0)
+               AND NOT EXISTS (SELECT 1 FROM attachment_copies c
+                               WHERE c.attachment_id = u.attachment_id)
+             ORDER BY u.attachment_id LIMIT ?1",
+        )?;
+        let rows = st.query_map([limit as i64], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as u64))
+        })?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    /// The emptied head the settle owed for this file names, or `None`
+    /// when none is owed.
+    pub fn unsettled_reaped_seen(&self, id: &str) -> Result<Option<u64>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT reaped_seen FROM attachment_unsettled WHERE attachment_id = ?1",
+                [id],
+                |r| r.get::<_, i64>(0),
+            )
+            .optional()?
+            .map(|v| v as u64))
+    }
+
+    /// The server settled this file's document after a settle that named
+    /// `reaped_seen`: nothing is owed any more, unless an emptying newer
+    /// than that was recorded meanwhile.
+    pub fn settled(&self, id: &str, reaped_seen: u64) -> Result<()> {
+        self.conn.execute(
+            "DELETE FROM attachment_unsettled WHERE attachment_id = ?1 AND reaped_seen <= ?2",
+            params![id, reaped_seen as i64],
+        )?;
+        Ok(())
+    }
+
+    /// The server emptied this file's document at `head` (protocol 13):
+    /// every piece kept here goes again, and the settle owed names that
+    /// head, so it is taken once they are all there again. For a listed
+    /// copy, queue its pieces again first ([`Store::put_copy_pieces`]).
+    /// One transaction: a stop in between never leaves the settle owed
+    /// with pieces still marked as on the server.
+    pub fn reaped(&mut self, id: &str, head: u64) -> Result<()> {
+        self.transaction(|s| {
+            s.conn.execute(
+                "UPDATE attachment_pieces SET pushed = 0 WHERE attachment_id = ?1",
+                [id],
+            )?;
+            s.conn.execute(
+                "INSERT INTO attachment_unsettled (attachment_id, reaped_seen) VALUES (?1, ?2)
+                 ON CONFLICT (attachment_id)
+                 DO UPDATE SET reaped_seen = max(reaped_seen, excluded.reaped_seen)",
+                params![id, head as i64],
+            )?;
+            Ok(())
+        })
     }
 
     /// Whether pieces of this listed copy are still queued.
@@ -2204,7 +2294,9 @@ impl Store {
     /// move seals them again for the new one. So do the sending pauses kept
     /// for a full account (`sync_quota_pauses`): they were about the old
     /// account, and the account that replaces it (on this server or
-    /// another) must not wait on the old one's space or day.
+    /// another) must not wait on the old one's space or day. Every file
+    /// kept here owes the new server a settle once its pieces are there
+    /// (protocol 13); a copy owes its own when it is queued again.
     pub fn clear_sync_state(&self) -> Result<()> {
         self.conn.execute_batch(
             "DELETE FROM sync_cursors;
@@ -2215,7 +2307,9 @@ impl Store {
                  AND value NOT IN (SELECT id FROM outbox);
              UPDATE attachment_pieces SET pushed = 0;
              DELETE FROM attachment_copies;
-             DELETE FROM attachment_inbox;",
+             DELETE FROM attachment_inbox;
+             DELETE FROM attachment_unsettled;
+             INSERT INTO attachment_unsettled (attachment_id) SELECT id FROM attachments;",
         )?;
         Ok(())
     }

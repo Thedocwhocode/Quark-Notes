@@ -18,8 +18,8 @@ use qn_sync_proto::{
     AccountId, Auth, ClientMsg, DocId, ErrorCode, Fixed, Item, ItemKind, MANIFEST_SALT, MAX_BASE,
     MAX_DELETE_RECEIPT, MAX_FRAME, MAX_KEM_CARD, MAX_SMALL_BLOB, MAX_UPDATE, OTHER_ACCOUNT_CLOSED,
     OWN_ACCOUNT_CLOSED, PQ_SIGNATURE_REQUIRED, PROTOCOL_VERSION, QuotaLimit, Role, ServerMsg, Sub,
-    UpdateId, Usage, account_close_bytes, account_id, auth_transcript, decode, device_cert_bytes,
-    device_revoke_bytes, doc_id, encode, key_epoch_version, sealed_key_version,
+    SubIntent, UpdateId, Usage, account_close_bytes, account_id, auth_transcript, decode,
+    device_cert_bytes, device_revoke_bytes, doc_id, encode, key_epoch_version, sealed_key_version,
 };
 use serde_bytes::ByteBuf;
 use tokio::sync::{broadcast, mpsc};
@@ -30,6 +30,7 @@ use crate::hub::{DocHub, Live};
 use crate::limits::Scope;
 use crate::repo::{
     Access, DOC_DELETED, Deletion, DeviceId, EnvelopeCaps, INBOX_FULL, Repo, RepoError, SENT_FULL,
+    Settling,
 };
 
 /// A client that says nothing for this long is gone (clients ping every 30 s).
@@ -901,6 +902,24 @@ impl<R: Repo> Conn<R> {
                 let items = self.shared.repo.devices(account).await?;
                 self.send(ServerMsg::Devices { items }).await
             }
+            ClientMsg::Settle { doc, reaped_seen } => {
+                // Owner only, decided by the repo on the document's row
+                // (an emptying under way finishes first). An id that names
+                // nothing answers settled: there is nothing to keep.
+                match self.shared.repo.settle(doc, account, reaped_seen).await? {
+                    Settling::Settled => self.send(ServerMsg::Settled { doc }).await,
+                    Settling::Reaped(head) => self.send(ServerMsg::Reaped { doc, head }).await,
+                    Settling::NotOwner => {
+                        self.error(
+                            ErrorCode::Forbidden,
+                            "only the owner can settle a document",
+                            Some(doc),
+                        )
+                        .await;
+                        Ok(())
+                    }
+                }
+            }
             ClientMsg::Usage => {
                 // What this account keeps and sent today, against its
                 // ceilings, so the app can show the space left.
@@ -1490,7 +1509,12 @@ impl<R: Repo> Conn<R> {
         device: DeviceId,
         sub: Sub,
     ) -> Result<(), Fatal> {
-        let Sub { doc, salt, since } = sub;
+        let Sub {
+            doc,
+            salt,
+            since,
+            intent,
+        } = sub;
         if let Some(salt) = salt {
             if doc_id(&account, &salt) != doc {
                 self.error(
@@ -1501,7 +1525,7 @@ impl<R: Repo> Conn<R> {
                 .await;
                 return Ok(());
             }
-            match self.shared.repo.create_doc(doc, account).await {
+            match self.shared.repo.create_doc(doc, account, intent).await {
                 Ok(()) => {}
                 // A note deleted on another device: gone, never made again.
                 // The owner's receipt follows, so this device can drop the
@@ -1526,11 +1550,23 @@ impl<R: Repo> Conn<R> {
         // turn, which Grant and Revoke also take: every role change is then
         // either in the snapshot or queued after it, never both. The turn is
         // released before any reply, since a reply can wait on the client.
+        //
+        // A provisional document of ours (protocol 13) is also asked, in
+        // the same turn, whether its log was emptied: an emptying takes the
+        // turn too, so it is either seen here or heard live after, never
+        // missed in between. Notes and the folder list are never
+        // provisional, so they skip the question.
         let hub = self.shared.hub.doc(doc);
-        let (mut rx, verdict) = {
+        let (mut rx, verdict, reaped) = {
             let _turn = hub.lock.lock().await;
             let rx = hub.tx.subscribe();
-            (rx, self.access_verdict(doc, account, Need::Read).await?)
+            let verdict = self.access_verdict(doc, account, Need::Read).await?;
+            let reaped = if salt.is_some() && intent != SubIntent::Plain {
+                self.shared.repo.reaped_head(doc).await?
+            } else {
+                0
+            };
+            (rx, verdict, reaped)
         };
         let access = match verdict {
             Ok(access) => access,
@@ -1594,6 +1630,12 @@ impl<R: Repo> Conn<R> {
             writable: access.can_write(),
         })
         .await?;
+        // Still provisional and emptied once: the device that keeps the
+        // file sends its pieces again (it compares the head with the last
+        // emptying it took in, so it acts on each one once).
+        if reaped > 0 {
+            self.send(ServerMsg::Reaped { doc, head: reaped }).await?;
+        }
         let tx = self.tx.clone();
         let conn = self.id;
         let handle = tokio::spawn(async move {
@@ -1644,6 +1686,12 @@ impl<R: Repo> Conn<R> {
                         };
                         let _ = tx.send(Out::Msg(m)).await;
                         break;
+                    }
+                    Ok(Live::Reaped { head }) => {
+                        let m = ServerMsg::Reaped { doc, head };
+                        if tx.send(Out::Msg(m)).await.is_err() {
+                            break;
+                        }
                     }
                     Ok(Live::Access { member, writable }) if member == account => {
                         let m = ServerMsg::Access { doc, writable };

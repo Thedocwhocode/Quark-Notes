@@ -29,7 +29,7 @@ pub use limits::{Ceiling, Limits, Quotas, Rate, SMALL_ITEM};
 pub use pg::PgRepo;
 pub use repo::{
     Access, Appended, ClosedAccount, DOC_DELETED, Deletion, DeviceId, EnvelopeCaps, INBOX_FULL,
-    MemRepo, Repo, RepoError, RepoResult, SENT_FULL, StoredEnvelope,
+    MemRepo, Repo, RepoError, RepoResult, SENT_FULL, Settling, StoredEnvelope,
 };
 
 pub(crate) struct Shared<R: Repo> {
@@ -60,7 +60,18 @@ pub struct Options {
     /// Bytes all accounts together may keep before the server warns, once
     /// an hour, in its log (the disk alarm). `None` = no alarm.
     pub storage_alert: Option<u64>,
+    /// How long a provisional document (an attached file still uploading,
+    /// protocol 13) may go untouched before the server empties it and
+    /// gives its space back (see [`Repo::reap`]). `None` = never.
+    pub orphan_after: Option<std::time::Duration>,
+    /// How often the server looks for such documents. `None` = once an
+    /// hour.
+    pub reap_every: Option<std::time::Duration>,
 }
+
+/// How many provisional documents one look of the emptying pass reads at a
+/// time.
+const REAP_BATCH: u32 = 100;
 
 /// The disk alarm: once an hour, warns in the log when every account's
 /// documents together keep more than `alert` bytes, so whoever runs the
@@ -84,6 +95,66 @@ async fn storage_alarm<R: Repo>(shared: Arc<Shared<R>>, alert: u64) {
             ),
             Ok(_) => {}
             Err(e) => tracing::warn!("disk alarm could not read the total stored: {e}"),
+        }
+    }
+}
+
+/// The emptying pass (protocol 13, phase 14 deliverable 1): every `every`,
+/// empties the provisional documents nobody wrote to, or followed to send
+/// to, for `after` (see [`Repo::reap`]): the pieces of an upload whose
+/// device never came back. Ends when the app is dropped.
+///
+/// > Analogy: the coat check's monthly round. A ticket nobody touched for
+/// > a month goes to lost and found; a coat whose owner still comes by,
+/// > even to say "the rest is on its way", stays on its hook.
+async fn reaper<R: Repo>(
+    shared: Arc<Shared<R>>,
+    after: std::time::Duration,
+    every: std::time::Duration,
+) {
+    let mut tick = tokio::time::interval(every);
+    loop {
+        tick.tick().await;
+        if Arc::strong_count(&shared) == 1 {
+            return;
+        }
+        let after_ms = i64::try_from(after.as_millis()).unwrap_or(i64::MAX);
+        let cutoff = repo::now().saturating_sub(after_ms);
+        match reap_untouched(&shared, cutoff).await {
+            Ok(0) => {}
+            Ok(n) => tracing::info!(
+                documents = n,
+                "emptied uploads left untouched; their space was given back"
+            ),
+            Err(e) => tracing::warn!("the emptying pass failed, tried again later: {e}"),
+        }
+    }
+}
+
+/// Empties every provisional document untouched since `cutoff`, each
+/// under its document's turn (as a deletion takes it), so no push lands
+/// half way, and tells whoever follows it. Returns how many were emptied.
+async fn reap_untouched<R: Repo>(shared: &Shared<R>, cutoff: i64) -> RepoResult<usize> {
+    let mut emptied = 0;
+    loop {
+        let due = shared.repo.provisional_before(cutoff, REAP_BATCH).await?;
+        let full = due.len() as u32 == REAP_BATCH;
+        let before = emptied;
+        for doc in due {
+            let hub = shared.hub.doc(doc);
+            let turn = hub.lock.lock().await;
+            if let Some(head) = shared.repo.reap(doc, cutoff).await? {
+                let _ = hub.tx.send(hub::Live::Reaped { head });
+                emptied += 1;
+            }
+            drop(turn);
+            drop(hub);
+            shared.hub.forget_if_idle(doc);
+        }
+        // A batch where nothing was emptied (each touched since it was
+        // listed) would only be listed again.
+        if !full || emptied == before {
+            return Ok(emptied);
         }
     }
 }
@@ -113,6 +184,12 @@ pub fn app_with<R: Repo>(repo: R, server_name: impl Into<String>, options: Optio
     });
     if let Some(alert) = options.storage_alert {
         tokio::spawn(storage_alarm(Arc::clone(&shared), alert));
+    }
+    if let Some(after) = options.orphan_after {
+        let every = options
+            .reap_every
+            .unwrap_or(std::time::Duration::from_secs(60 * 60));
+        tokio::spawn(reaper(Arc::clone(&shared), after, every));
     }
     Router::new()
         .route("/v1/sync", get(ws_handler::<R>))

@@ -20,7 +20,7 @@ pub use ids::{
 };
 pub use msg::{
     Auth, ClientMsg, DeviceInfo, ErrorCode, Item, ItemKind, QuotaLimit, Role, ServerMsg, Sub,
-    Usage, key_epoch_version, sealed_key_version,
+    SubIntent, Usage, key_epoch_version, sealed_key_version,
 };
 
 /// Bumped on any incompatible change to the messages.
@@ -83,7 +83,16 @@ pub use msg::{
 /// A deletion also carries the owner's sealed receipt, which the server
 /// keeps and hands to the owner's other devices, so they drop the note even
 /// when the manifest change that drops it cannot reach the server.
-pub const PROTOCOL_VERSION: u16 = 12;
+///
+/// Protocol 13 (v0.9.59): the pieces of an upload that never finished no
+/// longer stay on the server for good (phase 14, deliverable 1). A device
+/// says why it creates a file's document ([`SubIntent`](crate::SubIntent)),
+/// the document stays provisional until the device settles it
+/// ([`ClientMsg::Settle`](crate::ClientMsg::Settle)), and the server
+/// empties one left untouched for a long time and says so
+/// ([`ServerMsg::Reaped`](crate::ServerMsg::Reaped)), which an app before
+/// it cannot read.
+pub const PROTOCOL_VERSION: u16 = 13;
 /// The message of an [`ErrorCode::AccountClosed`] about the account this
 /// connection logged in as: another device changed the vault's keys and
 /// closed it. The same code with [`OTHER_ACCOUNT_CLOSED`] is about someone

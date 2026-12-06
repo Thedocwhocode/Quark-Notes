@@ -35,6 +35,12 @@ pub(crate) enum Live {
         receipt: Option<Arc<Vec<u8>>>,
         from: u64,
     },
+    /// The server emptied this provisional document, untouched for a long
+    /// time (protocol 13): every item up to `head` is gone. Its followers
+    /// hear [`qn_sync_proto::ServerMsg::Reaped`].
+    Reaped {
+        head: u64,
+    },
     /// A member's role changed.
     Access {
         member: AccountId,

@@ -11,6 +11,15 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.9.59: interrupted uploads stop taking space for ever
+
+- **Interrupted uploads no longer take space for ever.** When a device started sending a large file and never came back (lost, wiped, uninstalled), the pieces already sent stayed on the server, counting against the account until it was closed. Now the server keeps each new file as "on its way" until a device confirms it arrived whole, and empties what stayed on its way for 30 days with nobody touching it, giving the space back to the account. Like a parcel left at the post office counter: if nobody picks it up in time, it goes back and frees the shelf, but whoever holds the receipt can send it again.
+- **Nothing is lost for it.** Each device confirms the file once all its pieces and the account's list of attachments are on the server, and a device that received the file confirms it too, so one of them coming back is enough. If the server emptied an upload, the device that still holds the file sends it all again on its next connection, by itself, and only confirms afterwards. An old confirmation, from before the server emptied it, does not count: the server asks for the upload again.
+- **Files already sent stay as they are.** What went up before this version counts as confirmed and is never emptied.
+- **Whoever hosts picks the time.** The `QN_ORPHAN_DAYS` variable changes the 30 days (`0` turns the clean-up off); the server checks once an hour.
+- **Server and apps must update together.** The Sync protocol is now 13, because an older app could not confirm its files and the server would empty its uploads.
+- **Limits.** A device that only follows an emptied file (without holding it whole) does not yet show that the upload was not finished: that comes in a coming version. If the sending device drops off in the instant between the last piece and the confirmation, and no other device receives the file within 30 days, the upload is emptied; when it comes back, it sends it again.
+
 ### v0.9.58: every account has its space on the server
 
 - **Each account has a space ceiling on the Sync server.** Until now, one account could send as much as it liked and fill the server's disk, stalling everyone. Now the server counts, per account, how much it stores (5 GiB and a million items by default) and how much it sends a day (2 GiB), and turns down what would go past the ceiling. Like a building that gives each flat its own parking space: no one leaves the neighbour without a spot. Whoever hosts the server changes the ceilings with `QN_QUOTA_STORAGE_MIB`, `QN_QUOTA_ITEMS` and `QN_QUOTA_DAILY_MIB`, and the server warns in its log when the total stored passes `QN_STORAGE_ALERT_GIB` (50 GiB by default).

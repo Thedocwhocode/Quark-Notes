@@ -21,8 +21,8 @@ use qn_crypto::{
 use qn_sync_proto::{
     AccountId, Auth, ClientMsg, DOC_DELETED, DeviceInfo, DocId, ErrorCode, Fixed, HEADER_OLDER,
     Item, ItemKind, MANIFEST_SALT, MAX_BASE, MAX_SMALL_BLOB, OWN_ACCOUNT_CLOSED,
-    PQ_SIGNATURE_REQUIRED, PROTOCOL_VERSION, QuotaLimit, Role, SMALL_ITEM, ServerMsg, Sub, Usage,
-    account_id, asset_salt, doc_id, doc_salt, to_hex,
+    PQ_SIGNATURE_REQUIRED, PROTOCOL_VERSION, QuotaLimit, Role, SMALL_ITEM, ServerMsg, Sub,
+    SubIntent, Usage, account_id, asset_salt, doc_id, doc_salt, to_hex,
 };
 use serde::{Deserialize, Serialize};
 use serde_bytes::ByteBuf;
@@ -56,6 +56,9 @@ const MAX_PUSH_PAGES: u32 = 64;
 const PIECES_IN_FLIGHT: usize = 4;
 /// How many pieces still to send one poll looks through at most.
 const PIECE_SCAN: u32 = 64;
+/// How many settles of our uploads one poll sends at most (protocol 13);
+/// the rest go on the next.
+const SETTLE_SCAN: u32 = 64;
 
 const SHARE_CODE_PREFIX: &str = "qn1:";
 
@@ -766,6 +769,10 @@ enum Target {
     Attachment(String),
 }
 
+/// A document this account follows: its id, what it holds, the salt it is
+/// subscribed with when it is ours, and why it is followed (protocol 13).
+type Followed = (DocId, Target, Option<qn_sync_proto::Salt>, SubIntent);
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Phase {
     AwaitChallenge,
@@ -915,6 +922,15 @@ pub struct SyncSession {
     /// Deletions sent on this connection and not answered yet
     /// ([`Workspace::deletes_owed`]).
     deleting: HashSet<DocId>,
+    /// Settles of our files' documents sent on this connection (protocol
+    /// 13, [`Workspace::settles_owed`]), by document: the file and the
+    /// emptied head the settle named. Each goes once a connection.
+    settling: HashMap<DocId, (String, u64)>,
+    /// The newest head the server said it emptied each document at on this
+    /// connection (protocol 13). An `Ack` at or below it is for a piece
+    /// that went before the emptying, so it is gone: the piece is not
+    /// marked as on the server, and goes again.
+    reaped: HashMap<DocId, u64>,
     /// Shares whose grant this session holds back, by nonce, until no key
     /// change of ours is queued for the note and its newest key's epoch is
     /// read here (see [`Workspace::grant_ready`]).
@@ -1167,6 +1183,8 @@ impl SyncSession {
             awaiting_key: HashMap::new(),
             epochs_in_flight: HashMap::new(),
             deleting: HashSet::new(),
+            settling: HashMap::new(),
+            reaped: HashMap::new(),
             grants_held: HashSet::new(),
             folds_sent: HashSet::new(),
             folds_in_flight: HashMap::new(),
@@ -1749,19 +1767,38 @@ impl Workspace {
 
     /// Every document this account should follow: the manifest, each note
     /// that is ours or was shared with us, and each attached file that has
-    /// pieces to send or is still to come here.
-    fn all_targets(&self) -> Result<Vec<(DocId, Target, Option<qn_sync_proto::Salt>)>> {
-        let mut out = vec![(self.manifest_doc(), Target::Manifest, Some(MANIFEST_SALT))];
+    /// pieces to send or is still to come here, each with why it is
+    /// followed (protocol 13): a file this device sends is an upload (the
+    /// server keeps its document as on its way, and each subscription
+    /// counts as activity), one still to come here is only followed.
+    fn all_targets(&self) -> Result<Vec<Followed>> {
+        let mut out = vec![(
+            self.manifest_doc(),
+            Target::Manifest,
+            Some(MANIFEST_SALT),
+            SubIntent::Plain,
+        )];
         let shared: HashMap<String, [u8; 16]> = self.store.shared_notes()?.into_iter().collect();
         for n in self.store.all_note_ids()? {
             let salt = doc_salt(&n);
             match shared.get(&n) {
-                Some(owner) => out.push((doc_id(&Fixed(*owner), &salt), Target::Note(n), None)),
-                None => out.push((doc_id(&self.account(), &salt), Target::Note(n), Some(salt))),
+                Some(owner) => out.push((
+                    doc_id(&Fixed(*owner), &salt),
+                    Target::Note(n),
+                    None,
+                    SubIntent::Plain,
+                )),
+                None => out.push((
+                    doc_id(&self.account(), &salt),
+                    Target::Note(n),
+                    Some(salt),
+                    SubIntent::Plain,
+                )),
             }
         }
-        let mut files: BTreeSet<String> = self.store.attachments_to_push()?.into_iter().collect();
-        files.extend(self.store.copies_to_push()?);
+        let mut sending: BTreeSet<String> = self.store.attachments_to_push()?.into_iter().collect();
+        sending.extend(self.store.copies_to_push()?);
+        let mut files: BTreeSet<String> = BTreeSet::new();
         let listed = self.manifest.attachments();
         if !listed.is_empty() {
             // A file is fetched only when this device has its note and has
@@ -1777,14 +1814,19 @@ impl Workspace {
                 if !here.contains(&a.id)
                     && !same.contains(&a.fingerprint)
                     && self.store.note(&a.note).is_ok()
+                    && !sending.contains(&a.id)
                 {
                     files.insert(a.id);
                 }
             }
         }
-        for id in files {
+        for (id, intent) in sending
+            .into_iter()
+            .map(|id| (id, SubIntent::Upload))
+            .chain(files.into_iter().map(|id| (id, SubIntent::Follow)))
+        {
             let (doc, salt) = self.asset_doc(&id);
-            out.push((doc, Target::Attachment(id), Some(salt)));
+            out.push((doc, Target::Attachment(id), Some(salt), intent));
         }
         Ok(out)
     }
@@ -1937,6 +1979,13 @@ impl Workspace {
                 doc, update, seq, ..
             } => {
                 s.push_sizes.remove(&update.0);
+                // A piece that went before the server emptied its document
+                // (protocol 13) is gone with it: it goes again.
+                if s.reaped.get(&doc).is_some_and(|head| seq <= *head)
+                    && s.pieces.remove(&update.0).is_some()
+                {
+                    return self.sync_poll(s);
+                }
                 if let Some((file, place)) = s.pieces.remove(&update.0) {
                     self.store.mark_piece_pushed(&file, place)?;
                     // A piece of a listed copy is not kept here: it goes
@@ -2090,8 +2139,8 @@ impl Workspace {
                     None => self
                         .all_targets()?
                         .into_iter()
-                        .find(|(d, _, _)| *d == doc)
-                        .map(|(_, t, _)| t),
+                        .find(|(d, ..)| *d == doc)
+                        .map(|(_, t, ..)| t),
                 };
                 if let Some(Target::Note(id)) = target {
                     s.parked.remove(&doc);
@@ -2151,6 +2200,18 @@ impl Workspace {
             ServerMsg::Usage(usage) => {
                 s.changes.usage = Some(usage);
                 Ok(vec![])
+            }
+            ServerMsg::Settled { doc } => {
+                // Kept for good now: nothing more is owed for it, unless an
+                // emptying newer than the one the settle named was heard of.
+                if let Some((file, reaped_seen)) = s.settling.remove(&doc) {
+                    self.store.settled(&file, reaped_seen)?;
+                }
+                Ok(vec![])
+            }
+            ServerMsg::Reaped { doc, head } => {
+                self.document_reaped(s, doc, head)?;
+                self.sync_poll(s)
             }
             ServerMsg::Error { code, message, doc } => {
                 // A fold the server turned down for its size. One that
@@ -2991,7 +3052,7 @@ impl Workspace {
             out.extend(self.history_folds_owed(s));
         }
         let mut subs = Vec::new();
-        for (doc, target, salt) in self.all_targets()? {
+        for (doc, target, salt, intent) in self.all_targets()? {
             if s.targets.contains_key(&doc) || s.parked.contains(&doc) {
                 continue;
             }
@@ -2999,6 +3060,7 @@ impl Workspace {
                 doc,
                 salt,
                 since: self.store.cursor(&doc.0)?,
+                intent,
             });
             // Following it again means reading its log again first.
             s.caught_up.remove(&doc);
@@ -3048,6 +3110,9 @@ impl Workspace {
         // just found the index cannot make room). Each goes once a
         // connection, so the call above and this one never repeat one.
         out.extend(self.deletes_owed(s)?);
+        // Our uploads whose pieces are all on the server, settled once the
+        // index listing them is too (protocol 13).
+        out.extend(self.settles_owed(s)?);
         // Key epochs go first; a note with one still on its way holds its
         // edits back, so nothing is sealed under a key members lack.
         // One epoch per note on its way at a time: the next one builds on
@@ -4882,6 +4947,77 @@ impl Workspace {
         } else {
             Some(serde_json::to_vec(&pending)?)
         }))
+    }
+
+    /// The settles our uploads are owed (protocol 13): each file whose
+    /// pieces are all on the server, once the index changes listing it are
+    /// there too (a document settled before its listing would be kept for
+    /// good with nobody knowing what it is, if this device then stopped).
+    /// Each goes once a connection; none while the vault moves.
+    ///
+    /// > Analogy: the coat check keeps a ticket "pending" until you come
+    /// > back with every piece and say "that's all": only then does the
+    /// > coat stay on its hook for good.
+    fn settles_owed(&self, s: &mut SyncSession) -> Result<Vec<ClientMsg>> {
+        if !self.store.unsynced_manifest(1)?.is_empty()
+            || self.store.meta(ACCOUNT_MOVING)?.is_some()
+            || self.store.meta(SYNC_MOVING)?.is_some()
+        {
+            return Ok(Vec::new());
+        }
+        let mut out = Vec::new();
+        // Those already sent on this connection are looked past.
+        let scan = SETTLE_SCAN.saturating_add(s.settling.len() as u32);
+        for (file, reaped_seen) in self.store.settles_ready(scan)? {
+            let (doc, _) = self.asset_doc(&file);
+            if s.settling.contains_key(&doc) {
+                continue;
+            }
+            s.settling.insert(doc, (file, reaped_seen));
+            out.push(ClientMsg::Settle { doc, reaped_seen });
+        }
+        Ok(out)
+    }
+
+    /// The server emptied one of our documents at `head` (protocol 13),
+    /// said when it was followed, while followed, or in answer to a
+    /// settle. A file kept here sends all its pieces again, a listed copy
+    /// is sealed and queued again, and the settle owed names that head. A
+    /// file this device does not hold only remembers it: its pieces were
+    /// gone before they reached here.
+    fn document_reaped(&mut self, s: &mut SyncSession, doc: DocId, head: u64) -> Result<()> {
+        let seen = s.reaped.entry(doc).or_insert(0);
+        *seen = (*seen).max(head);
+        let file = match s.settling.get(&doc) {
+            Some((file, _)) => Some(file.clone()),
+            None => match s.targets.get(&doc) {
+                Some(Target::Attachment(id)) => Some(id.clone()),
+                _ => None,
+            },
+        };
+        let Some(file) = file else {
+            return Ok(());
+        };
+        // Said again (each time an upload is followed, until it is
+        // settled): the pieces already went again after that emptying.
+        if self
+            .store
+            .unsettled_reaped_seen(&file)?
+            .is_some_and(|seen| seen >= head)
+        {
+            return Ok(());
+        }
+        // A settle on its way was answered with this: it goes again once
+        // the pieces are there again.
+        s.settling.remove(&doc);
+        if self.store.attachment(&file).is_ok() || self.queue_copy(&file)? {
+            self.store.reaped(&file, head)?;
+        } else {
+            // Neither kept nor a copy any more: nothing of it to send, and
+            // no settle to owe (an empty document stays emptied).
+            self.store.drop_copies(&file)?;
+        }
+        Ok(())
     }
 
     /// The deletions to send now, to the server in use. They wait until
@@ -12165,6 +12301,165 @@ mod stale_tests {
             vec![file],
             "the index is there: the file goes"
         );
+    }
+
+    /// The pieces of `file` among `out`, by update id, in order.
+    fn piece_pushes(out: &[ClientMsg], file: DocId) -> Vec<[u8; 16]> {
+        out.iter()
+            .filter_map(|m| match m {
+                ClientMsg::Push { doc, update, .. } if *doc == file => Some(update.0),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The emptied head the settle of `file` among `out` names, if one went.
+    fn settle_of(out: &[ClientMsg], file: DocId) -> Option<u64> {
+        out.iter().find_map(|m| match m {
+            ClientMsg::Settle { doc, reaped_seen } if *doc == file => Some(*reaped_seen),
+            _ => None,
+        })
+    }
+
+    /// Phase 14, deliverable 1 (protocol 13): a file added here is followed
+    /// as an upload, settled once every piece and the index listing it are
+    /// on the server, and only once a connection. An emptying the server
+    /// reports sends every piece again; a late `Ack` from before it is not
+    /// taken (that piece goes again too); the settle that follows names the
+    /// emptying, an emptying said again sends nothing more, and the server's
+    /// `Settled` leaves nothing owed.
+    #[test]
+    fn an_upload_is_settled_and_sent_again_after_an_emptying() {
+        let (_d, mut w, mut s, head, _) = vault_all_sent();
+        let bytes = crate::attachment::tests::pdf("Pedaços órfãos", None, "um");
+        let att = match w.add_pdf(None, "a.pdf", &bytes).unwrap() {
+            crate::PdfAdded::Kept { attachment, .. } => attachment.id,
+            other => panic!("expected Kept, got {other:?}"),
+        };
+        let (file, _) = w.asset_doc(&att);
+        let mut out = w.sync_poll(&mut s).unwrap();
+        assert!(
+            out.iter().any(|m| matches!(m, ClientMsg::Subscribe { docs }
+                if docs.iter().any(|d| d.doc == file && d.intent == SubIntent::Upload))),
+            "followed as an upload"
+        );
+        out.extend(
+            w.sync_handle(
+                &mut s,
+                ServerMsg::Subscribed {
+                    doc: file,
+                    head: 0,
+                    writable: true,
+                },
+            )
+            .unwrap(),
+        );
+        out.extend(w.sync_poll(&mut s).unwrap());
+        let pushes = piece_pushes(&out, file);
+        assert!(!pushes.is_empty());
+        assert_eq!(settle_of(&out, file), None, "the pieces are on their way");
+        for (i, u) in pushes.iter().enumerate() {
+            w.sync_handle(&mut s, ack(file, *u, i as u64 + 1)).unwrap();
+        }
+        assert_eq!(
+            settle_of(&w.sync_poll(&mut s).unwrap(), file),
+            None,
+            "the index listing it is not there yet"
+        );
+        let (_, mut out) = manifest_acked_from(&mut w, &mut s, head + 1);
+        out.extend(w.sync_poll(&mut s).unwrap());
+        assert_eq!(settle_of(&out, file), Some(0));
+        assert_eq!(
+            settle_of(&w.sync_poll(&mut s).unwrap(), file),
+            None,
+            "once a connection"
+        );
+        // The server emptied it before the settle: every piece goes again.
+        let out = w
+            .sync_handle(&mut s, ServerMsg::Reaped { doc: file, head: 5 })
+            .unwrap();
+        let again = piece_pushes(&out, file);
+        assert_eq!(again, pushes);
+        // A late answer for a piece that went before the emptying.
+        let out = w.sync_handle(&mut s, ack(file, again[0], 2)).unwrap();
+        assert_eq!(
+            w.store.unpushed_pieces(100).unwrap().len(),
+            pushes.len(),
+            "not taken as on the server"
+        );
+        assert_eq!(piece_pushes(&out, file), vec![again[0]], "it goes again");
+        let mut acked = Vec::new();
+        for (i, u) in again.iter().enumerate() {
+            acked.extend(w.sync_handle(&mut s, ack(file, *u, 6 + i as u64)).unwrap());
+        }
+        assert!(w.store.unpushed_pieces(100).unwrap().is_empty());
+        assert_eq!(settle_of(&acked, file), Some(5), "the settle names it");
+        // Said again (as when it is followed anew): nothing goes again.
+        let out = w
+            .sync_handle(&mut s, ServerMsg::Reaped { doc: file, head: 5 })
+            .unwrap();
+        assert!(piece_pushes(&out, file).is_empty());
+        assert_eq!(settle_of(&out, file), None, "the settle is on its way");
+        assert!(w.store.unpushed_pieces(100).unwrap().is_empty());
+        w.sync_handle(&mut s, ServerMsg::Settled { doc: file })
+            .unwrap();
+        assert!(w.store.settles_ready(10).unwrap().is_empty());
+        assert_eq!(w.store.unsettled_reaped_seen(&att).unwrap(), None);
+    }
+
+    /// Phase 14, deliverable 1 (protocol 13): a file received from another
+    /// device is settled from here too (its own device may have stopped
+    /// before it could). When the server answers that the document was
+    /// emptied, this device sends the whole file again, as an upload, and
+    /// settles it naming that emptying.
+    #[test]
+    fn a_received_file_settles_and_fills_an_emptied_upload() {
+        let (_d, mut w, mut s, head, _) = vault_all_sent();
+        let note = w.create_note(None, NoteKind::Doc).unwrap().id;
+        let row = qn_store::AttachmentRow {
+            id: "recebido".into(),
+            note_id: note,
+            name: "r.pdf".into(),
+            mime: "application/pdf".into(),
+            size: 3,
+            sha256: "h".into(),
+            doi: None,
+            key: vec![1],
+            created_at: 1,
+        };
+        w.store
+            .put_received_attachment(&row, &[b"um".to_vec(), b"dois".to_vec()])
+            .unwrap();
+        let (file, _) = w.asset_doc("recebido");
+        let (_, mut out) = manifest_acked_from(&mut w, &mut s, head + 1);
+        out.extend(w.sync_poll(&mut s).unwrap());
+        assert_eq!(settle_of(&out, file), Some(0));
+        let mut out = w
+            .sync_handle(&mut s, ServerMsg::Reaped { doc: file, head: 3 })
+            .unwrap();
+        assert!(
+            out.iter().any(|m| matches!(m, ClientMsg::Subscribe { docs }
+                if docs.iter().any(|d| d.doc == file && d.intent == SubIntent::Upload))),
+            "followed as an upload to send it again"
+        );
+        out.extend(
+            w.sync_handle(
+                &mut s,
+                ServerMsg::Subscribed {
+                    doc: file,
+                    head: 3,
+                    writable: true,
+                },
+            )
+            .unwrap(),
+        );
+        let pushes = piece_pushes(&out, file);
+        assert_eq!(pushes.len(), 2, "the whole file goes again");
+        let mut acked = Vec::new();
+        for (i, u) in pushes.iter().enumerate() {
+            acked.extend(w.sync_handle(&mut s, ack(file, *u, 4 + i as u64)).unwrap());
+        }
+        assert_eq!(settle_of(&acked, file), Some(3));
     }
 
     /// Phase 14, deliverable 1: a fold of the index answered while an

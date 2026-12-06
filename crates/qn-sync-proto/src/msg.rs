@@ -25,12 +25,64 @@ pub struct Auth {
 }
 
 /// Interest in a document from `since` (exclusive). With `salt`, the
-/// document is created for the caller if it does not exist yet.
+/// document is created for the caller if it does not exist yet, as
+/// `intent` says (protocol 13).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Sub {
     pub doc: DocId,
     pub salt: Option<Salt>,
     pub since: u64,
+    /// Why the device follows it: only says something when the device
+    /// creates its own document (with `salt`). An app before protocol 13
+    /// sends none, which reads as [`SubIntent::Plain`].
+    #[serde(default)]
+    pub intent: SubIntent,
+}
+
+impl Sub {
+    /// Interest in a document that is kept for good once made (a note,
+    /// the folder list, or one shared with us): [`SubIntent::Plain`].
+    pub fn plain(doc: DocId, salt: Option<Salt>, since: u64) -> Self {
+        Self {
+            doc,
+            salt,
+            since,
+            intent: SubIntent::Plain,
+        }
+    }
+}
+
+/// How a document the device creates for itself is kept (protocol 13,
+/// phase 14 deliverable 1: the pieces of an upload that never finished).
+///
+/// The server cannot tell a note from an attached file, nor a finished
+/// upload from half of one: both are sealed. So the device says it. A
+/// file's document starts *provisional*: kept while its upload goes on,
+/// and emptied by the server (its space given back) once nobody has
+/// written to it for a long time. The device makes it *settled* with
+/// [`ClientMsg::Settle`] once every piece is on the server and the folder
+/// list that names the file is too; from then on it is kept like any
+/// other document.
+///
+/// > Analogy: a coat check that tags a coat "being collected" while the
+/// > pieces of an outfit arrive. A ticket left unclaimed for a month goes
+/// > to lost and found; once the whole outfit is in and the owner signs
+/// > for it, it stays for as long as they keep the ticket.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum SubIntent {
+    /// Kept for good once made: notes, the folder list, a shared note.
+    #[default]
+    Plain,
+    /// A file whose pieces this device is sending: created provisional,
+    /// and each subscription counts as activity, so an upload held back
+    /// (a full account) is not taken for abandoned while its device still
+    /// connects.
+    Upload,
+    /// A file this device waits for: created provisional, and never
+    /// counted as activity, so a device that only waits cannot keep an
+    /// abandoned upload alive, nor make a file's document settled before
+    /// the device sending it has said so.
+    Follow,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -184,6 +236,18 @@ pub enum ClientMsg {
     /// space and items its documents hold, and what it sent today.
     /// Answered with [`ServerMsg::Usage`].
     Usage,
+    /// Owner only (protocol 13): every piece of this file is on the server
+    /// and the folder list that names it is too, so the server keeps its
+    /// document for good (see [`SubIntent`]). `reaped_seen` is the newest
+    /// [`ServerMsg::Reaped`] head this device took in for it (0: none):
+    /// pieces it counts as sent before that were emptied, so if the
+    /// server emptied the log since then, it answers `Reaped` again and
+    /// keeps the document provisional; otherwise [`ServerMsg::Settled`].
+    Settle {
+        doc: DocId,
+        #[serde(default)]
+        reaped_seen: u64,
+    },
 }
 
 /// Which of an account's ceilings a push would pass (protocol 12, phase
@@ -491,6 +555,22 @@ pub enum ServerMsg {
     },
     /// The answer to [`ClientMsg::Usage`].
     Usage(Usage),
+    /// The answer to [`ClientMsg::Settle`]: the document is kept for good
+    /// (or it is gone, and there is nothing left to keep).
+    Settled {
+        doc: DocId,
+    },
+    /// The server emptied this provisional document because nobody wrote to
+    /// it for a long time (protocol 13): every item up to `head` is gone and
+    /// its space was given back; items after `head` came later and stay. A
+    /// device that keeps the file sends its pieces again, and a device that
+    /// waits for it keeps waiting. Sent to whoever follows it when it
+    /// happens, after `Subscribed` while it is still provisional, and in
+    /// answer to a [`ClientMsg::Settle`] that did not see it yet.
+    Reaped {
+        doc: DocId,
+        head: u64,
+    },
 }
 
 /// `true`, the default for a `writable` that an older server leaves out.
@@ -548,11 +628,25 @@ mod tests {
                 pq_signature: ByteBuf::from(vec![9; 30]),
             },
             ClientMsg::Subscribe {
-                docs: vec![Sub {
-                    doc: Fixed([3; 16]),
-                    salt: None,
-                    since: 7,
-                }],
+                docs: vec![
+                    Sub::plain(Fixed([3; 16]), None, 7),
+                    Sub {
+                        doc: Fixed([4; 16]),
+                        salt: Some(Fixed([5; 16])),
+                        since: 0,
+                        intent: SubIntent::Upload,
+                    },
+                    Sub {
+                        doc: Fixed([6; 16]),
+                        salt: Some(Fixed([7; 16])),
+                        since: 2,
+                        intent: SubIntent::Follow,
+                    },
+                ],
+            },
+            ClientMsg::Settle {
+                doc: Fixed([4; 16]),
+                reaped_seen: 9,
             },
             ClientMsg::Auth(sample_auth()),
         ];
@@ -630,6 +724,50 @@ mod tests {
         );
     }
 
+    /// A subscription from an app before protocol 13 has no `intent`, and
+    /// a settle written without `reaped_seen` has none either: both read
+    /// with the defaults (kept for good; nothing emptied seen), so a frame
+    /// that leaves them out is never refused.
+    #[test]
+    fn subscriptions_and_settles_without_the_new_fields_still_read() {
+        #[derive(Serialize)]
+        struct OldSub {
+            doc: Fixed<16>,
+            salt: Option<Fixed<16>>,
+            since: u64,
+        }
+        #[derive(Serialize)]
+        enum Old {
+            Subscribe { docs: Vec<OldSub> },
+            Settle { doc: Fixed<16> },
+        }
+        let sub = encode(&Old::Subscribe {
+            docs: vec![OldSub {
+                doc: Fixed([1; 16]),
+                salt: Some(Fixed([2; 16])),
+                since: 3,
+            }],
+        })
+        .unwrap();
+        assert_eq!(
+            decode::<ClientMsg>(&sub).unwrap(),
+            ClientMsg::Subscribe {
+                docs: vec![Sub::plain(Fixed([1; 16]), Some(Fixed([2; 16])), 3)],
+            }
+        );
+        let settle = encode(&Old::Settle {
+            doc: Fixed([1; 16]),
+        })
+        .unwrap();
+        assert_eq!(
+            decode::<ClientMsg>(&settle).unwrap(),
+            ClientMsg::Settle {
+                doc: Fixed([1; 16]),
+                reaped_seen: 0,
+            }
+        );
+    }
+
     #[test]
     fn stale_replies_roundtrip() {
         for m in [
@@ -683,6 +821,13 @@ mod tests {
                 sent_max: 6,
                 day_ends_in: 7,
             }),
+            ServerMsg::Settled {
+                doc: Fixed([1; 16]),
+            },
+            ServerMsg::Reaped {
+                doc: Fixed([1; 16]),
+                head: 12,
+            },
         ] {
             assert_eq!(decode::<ServerMsg>(&encode(&m).unwrap()).unwrap(), m);
         }

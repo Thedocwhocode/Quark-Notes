@@ -20,6 +20,27 @@ fn mem() -> Store {
     Store::open_in_memory(&Key32::random().unwrap()).unwrap()
 }
 
+/// A vault in memory with one note, `n1`, holding the file `a1` made of
+/// these pieces, none on the server yet.
+fn mem_with_file(pieces: &[&[u8]]) -> Store {
+    let mut s = mem();
+    s.put_note(&note("n1", None, 1)).unwrap();
+    let pieces: Vec<Vec<u8>> = pieces.iter().map(|p| p.to_vec()).collect();
+    s.put_attachment(&attachment("a1", "n1", "h1", None, 1), &pieces)
+        .unwrap();
+    s
+}
+
+/// Runs `sql` straight on the encrypted vault file at `path`, past the
+/// store: how a test builds a vault as an older version left it.
+fn run_raw(path: &std::path::Path, key: &Key32, sql: &str) {
+    let conn = rusqlite::Connection::open(path).unwrap();
+    let hex: String = key.expose().iter().map(|b| format!("{b:02x}")).collect();
+    conn.execute_batch(&format!("PRAGMA key = \"x'{hex}'\";"))
+        .unwrap();
+    conn.execute_batch(sql).unwrap();
+}
+
 /// Finding 8: the copy under a new key holds everything, opens only with
 /// that key, and leaves the original as it was.
 #[test]
@@ -268,14 +289,11 @@ fn version_one_databases_migrate() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("v1.db");
     let key = Key32::random().unwrap();
-    {
-        // Build a v1 database by hand: schema 1 only, one old update.
-        let conn = rusqlite::Connection::open(&path).unwrap();
-        let hex: String = key.expose().iter().map(|b| format!("{b:02x}")).collect();
-        conn.execute_batch(&format!("PRAGMA key = \"x'{hex}'\";"))
-            .unwrap();
-        conn.execute_batch(
-            "CREATE TABLE folders (id TEXT PRIMARY KEY, parent_id TEXT REFERENCES folders(id) ON DELETE SET NULL, name TEXT NOT NULL, sort INTEGER NOT NULL DEFAULT 0);
+    // Build a v1 database by hand: schema 1 only, one old update.
+    run_raw(
+        &path,
+        &key,
+        "CREATE TABLE folders (id TEXT PRIMARY KEY, parent_id TEXT REFERENCES folders(id) ON DELETE SET NULL, name TEXT NOT NULL, sort INTEGER NOT NULL DEFAULT 0);
              INSERT INTO folders (id, name) VALUES ('f', 'Antiga');
              CREATE TABLE notes (id TEXT PRIMARY KEY, folder_id TEXT, kind TEXT NOT NULL DEFAULT 'doc', title TEXT NOT NULL DEFAULT '', excerpt TEXT NOT NULL DEFAULT '', pinned INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, trashed_at INTEGER, key_version INTEGER NOT NULL DEFAULT 1);
              CREATE TABLE note_updates (seq INTEGER PRIMARY KEY AUTOINCREMENT, note_id TEXT NOT NULL, data BLOB NOT NULL, synced INTEGER NOT NULL DEFAULT 0);
@@ -283,9 +301,7 @@ fn version_one_databases_migrate() {
              INSERT INTO note_updates (note_id, data) VALUES ('n', x'01');
              CREATE TABLE meta (key TEXT PRIMARY KEY, value BLOB NOT NULL);
              PRAGMA user_version = 1;",
-        )
-        .unwrap();
-    }
+    );
     let s = Store::open(&path, &key).unwrap();
     let pending = s.unsynced(10).unwrap();
     assert_eq!(pending.len(), 1);
@@ -646,10 +662,7 @@ fn an_attachment_keeps_its_pieces_in_order_and_goes_with_its_note() {
 
 #[test]
 fn the_same_file_is_never_kept_twice_and_a_refused_one_leaves_nothing() {
-    let mut s = mem();
-    s.put_note(&note("n1", None, 1)).unwrap();
-    s.put_attachment(&attachment("a1", "n1", "h1", None, 1), &[b"x".to_vec()])
-        .unwrap();
+    let mut s = mem_with_file(&[b"x"]);
     assert!(
         s.put_attachment(&attachment("a2", "n1", "h1", None, 2), &[b"y".to_vec()])
             .is_err()
@@ -660,10 +673,7 @@ fn the_same_file_is_never_kept_twice_and_a_refused_one_leaves_nothing() {
 
 #[test]
 fn deleting_an_attachment_drops_its_pieces() {
-    let mut s = mem();
-    s.put_note(&note("n1", None, 1)).unwrap();
-    s.put_attachment(&attachment("a1", "n1", "h1", None, 1), &[b"x".to_vec()])
-        .unwrap();
+    let s = mem_with_file(&[b"x"]);
     s.delete_attachment("a1").unwrap();
     assert!(s.attachments("n1").unwrap().is_empty());
     assert!(s.attachment_pieces("a1").unwrap().is_empty());
@@ -671,13 +681,7 @@ fn deleting_an_attachment_drops_its_pieces() {
 
 #[test]
 fn pieces_go_up_once_and_a_received_file_waits_in_the_inbox_until_kept() {
-    let mut s = mem();
-    s.put_note(&note("n1", None, 1)).unwrap();
-    s.put_attachment(
-        &attachment("a1", "n1", "h1", None, 1),
-        &[b"x".to_vec(), b"y".to_vec()],
-    )
-    .unwrap();
+    let mut s = mem_with_file(&[b"x", b"y"]);
     assert_eq!(s.attachments_to_push().unwrap(), vec!["a1".to_string()]);
     assert_eq!(
         s.unpushed_pieces(10).unwrap(),
@@ -730,10 +734,7 @@ fn pieces_go_up_once_and_a_received_file_waits_in_the_inbox_until_kept() {
 
 #[test]
 fn a_pdf_is_pending_until_indexed_and_its_words_are_found_with_their_page() {
-    let mut s = mem();
-    s.put_note(&note("n1", None, 1)).unwrap();
-    s.put_attachment(&attachment("a1", "n1", "h1", None, 1), &[b"x".to_vec()])
-        .unwrap();
+    let mut s = mem_with_file(&[b"x"]);
     assert_eq!(
         s.pdf_semantic_pending("m", 8).unwrap(),
         vec!["a1".to_string()]
@@ -959,20 +960,17 @@ fn members_from_before_count_from_zero_and_read_epochs_carry_over() {
             .unwrap();
         s.raise_meta_u32("epoch_seen:n", 4).unwrap();
     }
-    {
-        let conn = rusqlite::Connection::open(&path).unwrap();
-        let hex: String = key.expose().iter().map(|b| format!("{b:02x}")).collect();
-        conn.execute_batch(&format!("PRAGMA key = \"x'{hex}'\";"))
-            .unwrap();
-        conn.execute_batch(
-            "DROP TABLE attachment_copies;
+    run_raw(
+        &path,
+        &key,
+        "DROP TRIGGER attachment_unsettled_gone;
+             DROP TABLE attachment_unsettled;
+             DROP TABLE attachment_copies;
              ALTER TABLE note_members DROP COLUMN since;
              ALTER TABLE contacts DROP COLUMN kem_card;
              DELETE FROM meta WHERE key LIKE 'epoch\\_read:%' ESCAPE '\\';
              PRAGMA user_version = 9;",
-        )
-        .unwrap();
-    }
+    );
     let s = Store::open(&path, &key).unwrap();
     assert_eq!(
         s.members_since("n").unwrap(),
@@ -1032,6 +1030,98 @@ fn copies_of_listed_files_wait_until_sent() {
     assert_eq!(s.copies_to_push().unwrap(), vec!["b"]);
     s.clear_sync_state().unwrap();
     assert!(s.copies_to_push().unwrap().is_empty());
+}
+
+/// Protocol 13: a file added here, received or queued as a copy owes the
+/// server a settle once all its pieces are there; an emptying the server
+/// reports sends them all again and is named by the settle; the settle
+/// goes once taken, or with the file; a move to another server owes one
+/// for every file kept here again.
+#[test]
+fn settles_wait_for_every_piece_and_follow_emptyings() {
+    let mut s = mem_with_file(&[b"x", b"y"]);
+    s.put_received_attachment(&attachment("a2", "n1", "h2", None, 2), &[b"z".to_vec()])
+        .unwrap();
+    s.put_copy_pieces("c1", &[b"q".to_vec()]).unwrap();
+    // The received file's pieces are on the server already; the others
+    // wait for theirs.
+    assert_eq!(s.settles_ready(10).unwrap(), vec![("a2".into(), 0)]);
+    s.mark_piece_pushed("a1", 0).unwrap();
+    assert_eq!(s.settles_ready(10).unwrap().len(), 1);
+    s.mark_piece_pushed("a1", 1).unwrap();
+    s.drop_copy_piece("c1", 0).unwrap();
+    assert_eq!(
+        s.settles_ready(10).unwrap(),
+        vec![("a1".into(), 0), ("a2".into(), 0), ("c1".into(), 0)]
+    );
+    assert_eq!(s.settles_ready(1).unwrap().len(), 1);
+    // Emptied at 7: every piece goes again, and the settle names 7.
+    s.reaped("a1", 7).unwrap();
+    assert_eq!(s.unsettled_reaped_seen("a1").unwrap(), Some(7));
+    assert_eq!(s.unpushed_pieces(10).unwrap().len(), 2);
+    assert!(
+        !s.settles_ready(10)
+            .unwrap()
+            .iter()
+            .any(|(id, _)| id == "a1")
+    );
+    // An older emptying said late never lowers it.
+    s.reaped("a1", 3).unwrap();
+    assert_eq!(s.unsettled_reaped_seen("a1").unwrap(), Some(7));
+    s.mark_piece_pushed("a1", 0).unwrap();
+    s.mark_piece_pushed("a1", 1).unwrap();
+    // A settle that named an older emptying takes nothing off.
+    s.settled("a1", 0).unwrap();
+    assert_eq!(s.unsettled_reaped_seen("a1").unwrap(), Some(7));
+    s.settled("a1", 7).unwrap();
+    assert_eq!(s.unsettled_reaped_seen("a1").unwrap(), None);
+    // The settle goes with its file, and with a dropped copy.
+    s.delete_attachment("a2").unwrap();
+    s.drop_copies("c1").unwrap();
+    assert!(s.settles_ready(10).unwrap().is_empty());
+    // A move to another server: every file kept here owes one again.
+    s.clear_sync_state().unwrap();
+    assert_eq!(s.unsettled_reaped_seen("a1").unwrap(), Some(0));
+    assert!(s.settles_ready(10).unwrap().is_empty());
+}
+
+/// A vault from before protocol 13 owes a settle only for what it still
+/// has to send: files with pieces not on the server, and queued copies.
+/// Files sent before are settled already (the server keeps documents from
+/// before protocol 13 as they are).
+#[test]
+fn a_vault_from_before_settles_only_what_it_still_sends() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("v12.db");
+    let key = Key32::random().unwrap();
+    {
+        let mut s = Store::open(&path, &key).unwrap();
+        s.put_note(&note("n1", None, 1)).unwrap();
+        s.put_attachment(&attachment("sent", "n1", "h1", None, 1), &[b"x".to_vec()])
+            .unwrap();
+        s.mark_piece_pushed("sent", 0).unwrap();
+        s.put_attachment(
+            &attachment("half", "n1", "h2", None, 2),
+            &[b"x".to_vec(), b"y".to_vec()],
+        )
+        .unwrap();
+        s.mark_piece_pushed("half", 0).unwrap();
+        s.put_copy_pieces("copy", &[b"q".to_vec()]).unwrap();
+    }
+    run_raw(
+        &path,
+        &key,
+        "DROP TRIGGER attachment_unsettled_gone;
+             DROP TABLE attachment_unsettled;
+             PRAGMA user_version = 12;",
+    );
+    let s = Store::open(&path, &key).unwrap();
+    assert_eq!(s.unsettled_reaped_seen("sent").unwrap(), None);
+    assert_eq!(s.unsettled_reaped_seen("half").unwrap(), Some(0));
+    assert_eq!(s.unsettled_reaped_seen("copy").unwrap(), Some(0));
+    // The trigger came with the table: a file erased takes its settle.
+    s.delete_attachment("half").unwrap();
+    assert_eq!(s.unsettled_reaped_seen("half").unwrap(), None);
 }
 
 /// Finding 5: erasing a note also drops what waited to go to the server for
