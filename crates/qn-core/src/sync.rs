@@ -931,6 +931,11 @@ pub struct SyncSession {
     /// that went before the emptying, so it is gone: the piece is not
     /// marked as on the server, and goes again.
     reaped: HashMap<DocId, u64>,
+    /// The emptied head each settle the server took on this connection
+    /// named (protocol 13). A live notice of that same emptying can still
+    /// arrive after the answer (it travels apart from it): it is old news,
+    /// and the file is not sent again for it.
+    settled: HashMap<DocId, u64>,
     /// Shares whose grant this session holds back, by nonce, until no key
     /// change of ours is queued for the note and its newest key's epoch is
     /// read here (see [`Workspace::grant_ready`]).
@@ -1119,6 +1124,11 @@ impl SyncSession {
                 ClientMsg::DeleteDoc { doc, .. } => {
                     self.deleting.remove(doc);
                 }
+                // A settle not sent after all: the store still owes it, so
+                // a later poll of this connection sends it.
+                ClientMsg::Settle { doc, .. } => {
+                    self.settling.remove(doc);
+                }
                 ClientMsg::Compact { update, .. }
                     if self
                         .manifest_fold
@@ -1185,6 +1195,7 @@ impl SyncSession {
             deleting: HashSet::new(),
             settling: HashMap::new(),
             reaped: HashMap::new(),
+            settled: HashMap::new(),
             grants_held: HashSet::new(),
             folds_sent: HashSet::new(),
             folds_in_flight: HashMap::new(),
@@ -2206,6 +2217,8 @@ impl Workspace {
                 // emptying newer than the one the settle named was heard of.
                 if let Some((file, reaped_seen)) = s.settling.remove(&doc) {
                     self.store.settled(&file, reaped_seen)?;
+                    let kept = s.settled.entry(doc).or_insert(0);
+                    *kept = (*kept).max(reaped_seen);
                 }
                 Ok(vec![])
             }
@@ -4966,9 +4979,13 @@ impl Workspace {
             return Ok(Vec::new());
         }
         let mut out = Vec::new();
-        // Those already sent on this connection are looked past.
+        // Those already sent on this connection are looked past, and at
+        // most `SETTLE_SCAN` new ones go at a time.
         let scan = SETTLE_SCAN.saturating_add(s.settling.len() as u32);
         for (file, reaped_seen) in self.store.settles_ready(scan)? {
+            if out.len() >= SETTLE_SCAN as usize {
+                break;
+            }
             let (doc, _) = self.asset_doc(&file);
             if s.settling.contains_key(&doc) {
                 continue;
@@ -4988,6 +5005,10 @@ impl Workspace {
     fn document_reaped(&mut self, s: &mut SyncSession, doc: DocId, head: u64) -> Result<()> {
         let seen = s.reaped.entry(doc).or_insert(0);
         *seen = (*seen).max(head);
+        // A late notice of an emptying a settle already answered for.
+        if s.settled.get(&doc).is_some_and(|h| *h >= head) {
+            return Ok(());
+        }
         let file = match s.settling.get(&doc) {
             Some((file, _)) => Some(file.clone()),
             None => match s.targets.get(&doc) {
@@ -12321,6 +12342,36 @@ mod stale_tests {
         })
     }
 
+    /// Adds a PDF titled `title`, lets the server take its document, and
+    /// gives the attachment, its document and all that went out meanwhile
+    /// (the follow and the pieces).
+    fn pdf_being_sent(
+        w: &mut Workspace,
+        s: &mut SyncSession,
+        title: &str,
+    ) -> (String, DocId, Vec<ClientMsg>) {
+        let bytes = crate::attachment::tests::pdf(title, None, "um");
+        let att = match w.add_pdf(None, "a.pdf", &bytes).unwrap() {
+            crate::PdfAdded::Kept { attachment, .. } => attachment.id,
+            other => panic!("expected Kept, got {other:?}"),
+        };
+        let (file, _) = w.asset_doc(&att);
+        let mut out = w.sync_poll(s).unwrap();
+        out.extend(
+            w.sync_handle(
+                s,
+                ServerMsg::Subscribed {
+                    doc: file,
+                    head: 0,
+                    writable: true,
+                },
+            )
+            .unwrap(),
+        );
+        out.extend(w.sync_poll(s).unwrap());
+        (att, file, out)
+    }
+
     /// Phase 14, deliverable 1 (protocol 13): a file added here is followed
     /// as an upload, settled once every piece and the index listing it are
     /// on the server, and only once a connection. An emptying the server
@@ -12331,30 +12382,12 @@ mod stale_tests {
     #[test]
     fn an_upload_is_settled_and_sent_again_after_an_emptying() {
         let (_d, mut w, mut s, head, _) = vault_all_sent();
-        let bytes = crate::attachment::tests::pdf("Pedaços órfãos", None, "um");
-        let att = match w.add_pdf(None, "a.pdf", &bytes).unwrap() {
-            crate::PdfAdded::Kept { attachment, .. } => attachment.id,
-            other => panic!("expected Kept, got {other:?}"),
-        };
-        let (file, _) = w.asset_doc(&att);
-        let mut out = w.sync_poll(&mut s).unwrap();
+        let (att, file, out) = pdf_being_sent(&mut w, &mut s, "Pedaços órfãos");
         assert!(
             out.iter().any(|m| matches!(m, ClientMsg::Subscribe { docs }
                 if docs.iter().any(|d| d.doc == file && d.intent == SubIntent::Upload))),
             "followed as an upload"
         );
-        out.extend(
-            w.sync_handle(
-                &mut s,
-                ServerMsg::Subscribed {
-                    doc: file,
-                    head: 0,
-                    writable: true,
-                },
-            )
-            .unwrap(),
-        );
-        out.extend(w.sync_poll(&mut s).unwrap());
         let pushes = piece_pushes(&out, file);
         assert!(!pushes.is_empty());
         assert_eq!(settle_of(&out, file), None, "the pieces are on their way");
@@ -12405,6 +12438,30 @@ mod stale_tests {
             .unwrap();
         assert!(w.store.settles_ready(10).unwrap().is_empty());
         assert_eq!(w.store.unsettled_reaped_seen(&att).unwrap(), None);
+        // A live notice of that same emptying, arriving after the answer.
+        let out = w
+            .sync_handle(&mut s, ServerMsg::Reaped { doc: file, head: 5 })
+            .unwrap();
+        assert!(piece_pushes(&out, file).is_empty(), "old news");
+        assert!(w.store.unpushed_pieces(100).unwrap().is_empty());
+        assert_eq!(w.store.unsettled_reaped_seen(&att).unwrap(), None);
+    }
+
+    /// A settle that was not sent after all (the caller gave the output
+    /// back) goes on a later poll of the same connection, not only on the
+    /// next one.
+    #[test]
+    fn a_settle_given_back_goes_on_a_later_poll() {
+        let (_d, mut w, mut s, head, _) = vault_all_sent();
+        let (_, file, out) = pdf_being_sent(&mut w, &mut s, "Devolvido");
+        for (i, u) in piece_pushes(&out, file).iter().enumerate() {
+            w.sync_handle(&mut s, ack(file, *u, i as u64 + 1)).unwrap();
+        }
+        let (_, mut out) = manifest_acked_from(&mut w, &mut s, head + 1);
+        out.extend(w.sync_poll(&mut s).unwrap());
+        assert_eq!(settle_of(&out, file), Some(0));
+        s.release(&out);
+        assert_eq!(settle_of(&w.sync_poll(&mut s).unwrap(), file), Some(0));
     }
 
     /// Phase 14, deliverable 1 (protocol 13): a file received from another

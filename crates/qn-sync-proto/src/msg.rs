@@ -80,8 +80,9 @@ pub enum SubIntent {
     Upload,
     /// A file this device waits for: created provisional, and never
     /// counted as activity, so a device that only waits cannot keep an
-    /// abandoned upload alive, nor make a file's document settled before
-    /// the device sending it has said so.
+    /// abandoned upload alive. Waiting settles nothing: only a `Settle`
+    /// does, from the sending device or from a device of the owner that
+    /// has since received the whole file.
     Follow,
 }
 
@@ -730,31 +731,30 @@ mod tests {
     /// that leaves them out is never refused.
     #[test]
     fn subscriptions_and_settles_without_the_new_fields_still_read() {
-        #[derive(Serialize)]
-        struct OldSub {
-            doc: Fixed<16>,
-            salt: Option<Fixed<16>>,
-            since: u64,
-        }
-        #[derive(Serialize)]
-        enum Old {
-            Subscribe { docs: Vec<OldSub> },
-            Settle { doc: Fixed<16> },
-        }
-        let sub = encode(&Old::Subscribe {
-            docs: vec![OldSub {
-                doc: Fixed([1; 16]),
-                salt: Some(Fixed([2; 16])),
-                since: 3,
-            }],
-        })
-        .unwrap();
+        // Recorded from the protocol 12 encoder (v0.9.58, main e718462):
+        // `ClientMsg::Subscribe` with one `Sub { doc: [1; 16], salt:
+        // Some([2; 16]), since: 3 }`. Not made with today's `encode`, so a
+        // change to both sides at once cannot hide a frame a deployed app
+        // sends.
+        const PROTOCOL_12_SUBSCRIBE: &str = "a169537562736372696265a164646f637381a363646f63500101010101010101\
+            01010101010101016473616c7450020202020202020202020202020202026573\
+            696e636503";
+        let hex = PROTOCOL_12_SUBSCRIBE;
+        let sub: Vec<u8> = (0..hex.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+            .collect();
         assert_eq!(
             decode::<ClientMsg>(&sub).unwrap(),
             ClientMsg::Subscribe {
                 docs: vec![Sub::plain(Fixed([1; 16]), Some(Fixed([2; 16])), 3)],
             }
         );
+        // A settle without the field (a new message, so nothing recorded).
+        #[derive(Serialize)]
+        enum Old {
+            Settle { doc: Fixed<16> },
+        }
         let settle = encode(&Old::Settle {
             doc: Fixed([1; 16]),
         })

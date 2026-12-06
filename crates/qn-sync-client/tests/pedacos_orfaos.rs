@@ -63,6 +63,31 @@ fn has_file(d: &Dev, att: &str, bytes: &[u8]) -> bool {
     })
 }
 
+/// Puts an upload that nobody will settle into `repo`, under an account of
+/// its own: one piece, then silence, so the emptying pass takes it.
+async fn abandoned_upload(repo: &MemRepo) -> qn_sync_proto::DocId {
+    let account = qn_sync_proto::Fixed([0x5e; 16]);
+    let device = qn_sync_proto::Fixed([0x5e; 32]);
+    let doc = qn_sync_proto::Fixed([0x5e; 16]);
+    repo.register_device(account, [1; 64], device, [2; 64])
+        .await
+        .unwrap();
+    repo.create_doc(doc, account, qn_sync_proto::SubIntent::Upload)
+        .await
+        .unwrap();
+    repo.append(
+        doc,
+        device,
+        qn_sync_proto::Fixed([0x5e; 16]),
+        vec![0; 10],
+        qn_sync_proto::ItemKind::Data,
+        None,
+    )
+    .await
+    .unwrap();
+    doc
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_settled_upload_outlives_the_emptying_pass() {
     let repo = MemRepo::new();
@@ -93,8 +118,18 @@ async fn a_settled_upload_outlives_the_emptying_pass() {
     })
     .await;
 
-    // The emptying window passes several times over.
-    tokio::time::sleep(Duration::from_millis(2500)).await;
+    // A sentinel: an upload nobody settles, put straight into the
+    // repository. Once the emptying pass has taken it, the pass has run
+    // after both settles, so waiting for it replaces a fixed pause.
+    let sentinel = abandoned_upload(&repo).await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    while repo.reaped_head(sentinel).await.unwrap() == 0 {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the emptying pass never ran"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
     assert!(
         repo.provisional_before(i64::MAX, 10)
             .await

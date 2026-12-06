@@ -1000,11 +1000,16 @@ impl Repo for MemRepo {
             let Some(d) = m.docs.get_mut(&doc).filter(|d| d.reapable(cutoff)) else {
                 return Ok(None);
             };
-            // The retry marks go with the items: a device that sends the
-            // same piece again stores it again, after the head.
-            d.updates.clear();
-            d.seen.clear();
-            d.kept = (0, 0);
+            // Key epochs stay, as in a fold: a member still needs the chain
+            // of keys. The retry marks go with the items: a device that
+            // sends the same piece again stores it again, after the head.
+            d.updates
+                .retain(|_, (_, _, _, kind)| *kind == ItemKind::KeyEpoch);
+            let left = &d.updates;
+            d.seen.retain(|_, seq| left.contains_key(seq));
+            d.kept = left.values().fold((0, 0), |(b, n), (_, _, data, _)| {
+                (b + data.len() as u64, n + 1)
+            });
             d.reaped_head = d.head;
             Ok(Some(d.head))
         })

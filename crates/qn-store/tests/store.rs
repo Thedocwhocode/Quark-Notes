@@ -1094,26 +1094,24 @@ fn a_vault_from_before_settles_only_what_it_still_sends() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("v12.db");
     let key = Key32::random().unwrap();
-    {
-        let mut s = Store::open(&path, &key).unwrap();
-        s.put_note(&note("n1", None, 1)).unwrap();
-        s.put_attachment(&attachment("sent", "n1", "h1", None, 1), &[b"x".to_vec()])
-            .unwrap();
-        s.mark_piece_pushed("sent", 0).unwrap();
-        s.put_attachment(
-            &attachment("half", "n1", "h2", None, 2),
-            &[b"x".to_vec(), b"y".to_vec()],
-        )
-        .unwrap();
-        s.mark_piece_pushed("half", 0).unwrap();
-        s.put_copy_pieces("copy", &[b"q".to_vec()]).unwrap();
-    }
+    // The vault as version 12 left it, written row by row in its own
+    // columns (not with today's writers): a file all sent, one half sent,
+    // and a copy queued.
+    drop(Store::open(&path, &key).unwrap());
     run_raw(
         &path,
         &key,
         "DROP TRIGGER attachment_unsettled_gone;
-             DROP TABLE attachment_unsettled;
-             PRAGMA user_version = 12;",
+         DROP TABLE attachment_unsettled;
+         PRAGMA user_version = 12;
+         INSERT INTO notes (id, created_at, updated_at) VALUES ('n1', 1, 1);
+         INSERT INTO attachments (id, note_id, name, mime, size, sha256, key, created_at)
+             VALUES ('sent', 'n1', 'a.pdf', 'application/pdf', 1, 'h1', x'00', 1),
+                    ('half', 'n1', 'b.pdf', 'application/pdf', 2, 'h2', x'00', 2);
+         INSERT INTO attachment_pieces (attachment_id, seq, data, pushed)
+             VALUES ('sent', 0, x'78', 1), ('half', 0, x'78', 1), ('half', 1, x'79', 0);
+         INSERT INTO attachment_copies (attachment_id, seq, total, data)
+             VALUES ('copy', 0, 1, x'71');",
     );
     let s = Store::open(&path, &key).unwrap();
     assert_eq!(s.unsettled_reaped_seen("sent").unwrap(), None);

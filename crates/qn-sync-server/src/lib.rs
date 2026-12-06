@@ -15,7 +15,7 @@ mod pg;
 mod repo;
 
 use std::net::{IpAddr, SocketAddr};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use axum::Router;
 use axum::extract::ws::WebSocketUpgrade;
@@ -64,8 +64,8 @@ pub struct Options {
     /// protocol 13) may go untouched before the server empties it and
     /// gives its space back (see [`Repo::reap`]). `None` = never.
     pub orphan_after: Option<std::time::Duration>,
-    /// How often the server looks for such documents. `None` = once an
-    /// hour.
+    /// How often the server looks for such documents. `None`, or zero
+    /// (which a timer cannot take), = once an hour.
     pub reap_every: Option<std::time::Duration>,
 }
 
@@ -75,18 +75,19 @@ const REAP_BATCH: u32 = 100;
 
 /// The disk alarm: once an hour, warns in the log when every account's
 /// documents together keep more than `alert` bytes, so whoever runs the
-/// server grows the disk (or the ceilings come down) before it fills. Ends
-/// when the app is dropped (only this task still holds the shared state).
+/// server grows the disk (or the ceilings come down) before it fills. Holds
+/// the shared state only weakly, between looks, so it ends when the app is
+/// dropped, even with other background tasks still running.
 ///
 /// > Analogy: the gauge on a water tank. It does not stop anyone using
 /// > water; it tells the caretaker to order more before it runs dry.
-async fn storage_alarm<R: Repo>(shared: Arc<Shared<R>>, alert: u64) {
+async fn storage_alarm<R: Repo>(shared: Weak<Shared<R>>, alert: u64) {
     let mut tick = tokio::time::interval(std::time::Duration::from_secs(60 * 60));
     loop {
         tick.tick().await;
-        if Arc::strong_count(&shared) == 1 {
+        let Some(shared) = shared.upgrade() else {
             return;
-        }
+        };
         match shared.repo.total_stored().await {
             Ok(total) if total > alert => tracing::warn!(
                 total_bytes = total,
@@ -102,22 +103,23 @@ async fn storage_alarm<R: Repo>(shared: Arc<Shared<R>>, alert: u64) {
 /// The emptying pass (protocol 13, phase 14 deliverable 1): every `every`,
 /// empties the provisional documents nobody wrote to, or followed to send
 /// to, for `after` (see [`Repo::reap`]): the pieces of an upload whose
-/// device never came back. Ends when the app is dropped.
+/// device never came back. Holds the shared state only weakly, between
+/// passes, so it ends when the app is dropped.
 ///
 /// > Analogy: the coat check's monthly round. A ticket nobody touched for
 /// > a month goes to lost and found; a coat whose owner still comes by,
 /// > even to say "the rest is on its way", stays on its hook.
 async fn reaper<R: Repo>(
-    shared: Arc<Shared<R>>,
+    shared: Weak<Shared<R>>,
     after: std::time::Duration,
     every: std::time::Duration,
 ) {
     let mut tick = tokio::time::interval(every);
     loop {
         tick.tick().await;
-        if Arc::strong_count(&shared) == 1 {
+        let Some(shared) = shared.upgrade() else {
             return;
-        }
+        };
         let after_ms = i64::try_from(after.as_millis()).unwrap_or(i64::MAX);
         let cutoff = repo::now().saturating_sub(after_ms);
         match reap_untouched(&shared, cutoff).await {
@@ -183,13 +185,14 @@ pub fn app_with<R: Repo>(repo: R, server_name: impl Into<String>, options: Optio
             .filter(|h| !h.is_empty()),
     });
     if let Some(alert) = options.storage_alert {
-        tokio::spawn(storage_alarm(Arc::clone(&shared), alert));
+        tokio::spawn(storage_alarm(Arc::downgrade(&shared), alert));
     }
     if let Some(after) = options.orphan_after {
         let every = options
             .reap_every
+            .filter(|d| !d.is_zero())
             .unwrap_or(std::time::Duration::from_secs(60 * 60));
-        tokio::spawn(reaper(Arc::clone(&shared), after, every));
+        tokio::spawn(reaper(Arc::downgrade(&shared), after, every));
     }
     Router::new()
         .route("/v1/sync", get(ws_handler::<R>))

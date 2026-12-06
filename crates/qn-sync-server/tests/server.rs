@@ -2591,7 +2591,7 @@ async fn database() {
             .usage(qn_sync_proto::Fixed([0xa1; 16]))
             .await
             .unwrap(),
-        (40, 4)
+        (60, 6)
     );
     an_emptying_is_told_and_the_upload_goes_again(
         serve_repo_with(fresh_db(&url).await, reaping_fast()).await,
@@ -3871,6 +3871,48 @@ async fn orphans_are_emptied_on<R: Repo>(repo: R) -> R {
     );
     assert_eq!(repo.reap(upload, later).await.unwrap(), None);
     assert_eq!(repo.usage(alice).await.unwrap(), (40, 4));
+    // Key epochs stay through an emptying, as through a fold, and a base
+    // stored after the cutoff counts as activity, as a push does.
+    let (keyed, based) = (doc(6), doc(7));
+    repo.create_doc(keyed, alice, Upload).await.unwrap();
+    repo.create_doc(based, alice, Upload).await.unwrap();
+    push(keyed, 6).await.unwrap();
+    repo.append(
+        keyed,
+        device,
+        qn_sync_proto::Fixed([7; 16]),
+        vec![7; 10],
+        ItemKind::KeyEpoch,
+        None,
+    )
+    .await
+    .unwrap();
+    push(based, 8).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    let cutoff = now_ms();
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    repo.compact(
+        based,
+        1,
+        device,
+        qn_sync_proto::Fixed([9; 16]),
+        vec![9; 10],
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(repo.usage(alice).await.unwrap(), (70, 7));
+    assert_eq!(repo.reap(based, cutoff).await.unwrap(), None);
+    assert_eq!(repo.reap(keyed, cutoff).await.unwrap(), Some(2));
+    assert_eq!(
+        repo.updates_since(keyed, 0, qn_sync_proto::Fixed([0; 32]), 10)
+            .await
+            .unwrap()
+            .len(),
+        1,
+        "the key epoch stays"
+    );
+    assert_eq!(repo.usage(alice).await.unwrap(), (60, 6));
     repo
 }
 
@@ -3899,20 +3941,28 @@ async fn an_emptying_is_told_and_the_upload_goes_again(addr: SocketAddr) {
         ..plain.clone()
     };
     assert_eq!(up.subscribe(upload.clone()).await, (vec![], 0));
+    // Another device follows it to receive it, before anything is there
+    // to empty: the emptying can only reach it live.
+    let follow = Sub {
+        intent: qn_sync_proto::SubIntent::Follow,
+        ..plain
+    };
+    assert_eq!(other.subscribe(follow).await, (vec![], 0));
     for n in [1, 2] {
         assert!(matches!(
             up.push(doc, n, &[n; 100]).await,
             ServerMsg::Ack { .. }
         ));
     }
-    // Another device follows it to receive it.
-    let follow = Sub {
-        intent: qn_sync_proto::SubIntent::Follow,
-        ..plain
-    };
-    assert_eq!(other.subscribe(follow).await.1, 2);
     for c in [&mut up, &mut other] {
-        match c.recv().await {
+        // The pieces reach the follower live first.
+        let told = loop {
+            let m = c.recv().await;
+            if !matches!(m, ServerMsg::Updates { .. }) {
+                break m;
+            }
+        };
+        match told {
             ServerMsg::Reaped { doc: d, head } => assert_eq!((d, head), (doc, 2)),
             m => panic!("expected the emptying, got {m:?}"),
         }

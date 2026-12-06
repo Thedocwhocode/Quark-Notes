@@ -1288,11 +1288,16 @@ impl Repo for PgRepo {
         else {
             return Ok(None);
         };
-        let (bytes, items) = log_size(&t, id, "", &[]).await?;
+        // Key epochs stay, as in a fold (see `compact`).
+        let epoch = ItemKind::KeyEpoch.code();
+        let (bytes, items) = log_size(&t, id, " AND kind <> $2", &[&epoch]).await?;
         add_usage(&t, &owner, id, -bytes, -items, None).await?;
-        t.execute("DELETE FROM qn_updates WHERE doc = $1", &[&id])
-            .await
-            .map_err(db)?;
+        t.execute(
+            "DELETE FROM qn_updates WHERE doc = $1 AND kind <> $2",
+            &[&id, &epoch],
+        )
+        .await
+        .map_err(db)?;
         t.execute(
             "UPDATE qn_docs SET reaped_head = head WHERE id = $1",
             &[&id],
@@ -1510,12 +1515,18 @@ impl Repo for PgRepo {
         .await?;
         add_usage(&t, &owner, d, data.len() as i64 - freed, 1 - gone, ceiling).await?;
         let seq = head + 1;
-        t.execute("UPDATE qn_docs SET head = $2 WHERE id = $1", &[&d, &seq])
-            .await
-            .map_err(db)?;
+        // A new base counts as activity, as a push does (`append`), so a
+        // provisional document is not emptied right after it.
+        let at = now();
+        t.execute(
+            "UPDATE qn_docs SET head = $2, touched_at = $3 WHERE id = $1",
+            &[&d, &seq, &at],
+        )
+        .await
+        .map_err(db)?;
         t.execute(
             "INSERT INTO qn_updates (doc, seq, device, update_id, data, created_at, kind) VALUES ($1, $2, $3, $4, $5, $6, $7)",
-            &[&d, &seq, &device.0.as_slice(), &update.0.as_slice(), &data, &now(), &ItemKind::Base.code()],
+            &[&d, &seq, &device.0.as_slice(), &update.0.as_slice(), &data, &at, &ItemKind::Base.code()],
         )
         .await
         .map_err(db)?;
