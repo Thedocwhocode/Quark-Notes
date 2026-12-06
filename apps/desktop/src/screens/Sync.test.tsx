@@ -264,6 +264,40 @@ describe("sync in the window", () => {
     expect(await within(dialog).findByShadowText("Bia")).toBeTruthy();
   });
 
+  it("shows the space the account uses on the server, and warns when almost full", async () => {
+    const syncUsage = vi.fn().mockResolvedValue(undefined);
+    const { api, push } = unlocked({ syncUsage });
+    render(<App api={api} />);
+    await screen.findByShadowText("Pauta");
+    await push(onlineEvent());
+    fireEvent.click(await screen.findByShadowText("Sincronizado"));
+    const dialog = await findDialog();
+    await waitFor(() => expect(syncUsage).toHaveBeenCalled());
+    const GIB = 1024 * 1024 * 1024;
+    await push({
+      kind: "changes",
+      notes: [],
+      tree: false,
+      shares: false,
+      errors: [],
+      attachments: [],
+      usage: {
+        stored: 4.6 * GIB,
+        stored_max: 5 * GIB,
+        items: 10,
+        items_max: 1000,
+        sent_today: 512 * 1024,
+        sent_max: 2 * GIB,
+        day_ends_in: 3600,
+      },
+    });
+    const usage = await within(dialog).findByShadowTestId("sync-usage");
+    expect(usage.textContent).toContain("4,6 GB de 5 GB usados");
+    expect(usage.textContent).toContain("Enviado hoje: 512 KB de 2 GB");
+    expect(usage.textContent).toContain("10 de 1.000 alterações guardadas");
+    expect(usage.textContent).toContain("quase cheia");
+  });
+
   it("names a contact in the contacts screen", async () => {
     const contactName = vi.fn().mockResolvedValue([
       { code: "qn1:ana", fingerprint: "EF56 7890", first_seen: 1, verified: false, name: "Ana" },

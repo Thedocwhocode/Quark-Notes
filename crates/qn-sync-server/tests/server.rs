@@ -12,10 +12,10 @@ use futures_util::{SinkExt, StreamExt};
 use qn_crypto::{DeviceKey, Identity, MasterKey, Vault, VaultHeader};
 use qn_sync_proto::{
     AccountId, Auth, ClientMsg, DSA_KEY_PINNED, DocId, ErrorCode, Fixed, Item, ItemKind,
-    MANIFEST_SALT, PQ_SIGNATURE_REQUIRED, Role, ServerMsg, Sub, UpdateId, decode, doc_id, doc_salt,
-    encode,
+    MANIFEST_SALT, PQ_SIGNATURE_REQUIRED, QuotaLimit, Role, ServerMsg, Sub, UpdateId, decode,
+    doc_id, doc_salt, encode,
 };
-use qn_sync_server::{MemRepo, PgRepo, Repo, app};
+use qn_sync_server::{MemRepo, PgRepo, Repo};
 use serde_bytes::ByteBuf;
 use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite::Message;
@@ -23,18 +23,9 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
 const NAME: &str = "test-server";
 
+/// Serves `repo` with the default options on a free local port.
 async fn serve<R: Repo>(repo: R) -> SocketAddr {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    tokio::spawn(async move {
-        axum::serve(
-            listener,
-            app(repo, NAME).into_make_service_with_connect_info::<std::net::SocketAddr>(),
-        )
-        .await
-        .unwrap();
-    });
-    addr
+    serve_repo_with(repo, qn_sync_server::Options::default()).await
 }
 
 struct User {
@@ -2545,6 +2536,12 @@ async fn database() {
     on_db(&url, a_pinned_ml_dsa_key_is_required).await;
     a_card_from_before_is_pinned_at_login_on_db(&url).await;
     the_ml_dsa_key_is_pinned_once(&url).await;
+    quotas_hold(serve_repo_with(fresh_db(&url).await, tiny_quotas()).await).await;
+    the_account_index_has_room(serve_repo_with(fresh_db(&url).await, tiny_quotas()).await).await;
+    the_day_has_a_ceiling(serve_repo_with(fresh_db(&url).await, daily_only()).await).await;
+    items_have_a_ceiling(serve_repo_with(fresh_db(&url).await, few_items()).await).await;
+    usage_is_counted_on(fresh_db(&url).await).await;
+    counters_match_a_recount(&url).await;
     deleting_a_doc_on_db(&url).await;
     closing_is_refused_the_second_time(&url).await;
     one_server_process_per_database(&url).await;
@@ -2920,7 +2917,8 @@ async fn closing_is_refused_the_second_time_on<R: Repo>(repo: R) {
             device,
             qn_sync_proto::Fixed([1; 16]),
             vec![1],
-            ItemKind::Data
+            ItemKind::Data,
+            None
         )
         .await
         .is_err()
@@ -3017,4 +3015,497 @@ async fn closing_is_refused_the_second_time(url: &str) {
         .writing_without_claim_for_tests();
     repo.reset_for_tests().await.expect("reset");
     closing_is_refused_the_second_time_on(repo).await;
+}
+
+// ---------------------------------------------------------------- quotas
+
+/// A fresh database repository for one scenario (it is emptied first).
+async fn fresh_db(url: &str) -> PgRepo {
+    let repo = PgRepo::connect(url)
+        .await
+        .expect("connect to the test database")
+        .writing_without_claim_for_tests();
+    repo.reset_for_tests().await.expect("reset");
+    repo
+}
+
+/// Serves `repo` with these options on a free local port.
+async fn serve_repo_with<R: Repo>(repo: R, options: qn_sync_server::Options) -> SocketAddr {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let router = qn_sync_server::app_with(repo, NAME, options);
+    let service = router.into_make_service_with_connect_info::<SocketAddr>();
+    tokio::spawn(async move { axum::serve(listener, service).await.unwrap() });
+    addr
+}
+
+/// Options with these ceilings and every other setting at its default.
+fn with_quotas(q: qn_sync_server::Quotas) -> qn_sync_server::Options {
+    qn_sync_server::Options {
+        quotas: q,
+        ..Default::default()
+    }
+}
+
+/// Room for two large items: 200 KB, a 10 KB grace for small ones, 20 KB
+/// more for small items in the account index, and no day or item limit in
+/// the way.
+fn tiny_quotas() -> qn_sync_server::Options {
+    with_quotas(qn_sync_server::Quotas {
+        stored: 200_000,
+        stored_grace: 10_000,
+        items: 1_000,
+        items_grace: 10,
+        daily: u64::MAX / 4,
+        daily_grace: 0,
+        manifest_grace: 20_000,
+        manifest_items_grace: 10,
+    })
+}
+
+/// Only the day is tight: 150 KB, with a 1 KB grace for small items.
+fn daily_only() -> qn_sync_server::Options {
+    with_quotas(qn_sync_server::Quotas {
+        daily: 150_000,
+        daily_grace: 1_000,
+        ..Default::default()
+    })
+}
+
+/// Only the item count is tight: three items, one more for small ones.
+fn few_items() -> qn_sync_server::Options {
+    with_quotas(qn_sync_server::Quotas {
+        items: 3,
+        items_grace: 1,
+        ..Default::default()
+    })
+}
+
+/// A push of `data` as update `n`, and the answer.
+async fn push_bytes(c: &mut Client, doc: DocId, n: u8, data: Vec<u8>) -> ServerMsg {
+    c.push(doc, n, &data).await
+}
+
+/// What the server says the account keeps: (stored, items, sent today).
+async fn usage(c: &mut Client) -> (u64, u64, u64) {
+    c.send(ClientMsg::Usage).await;
+    match c.recv().await {
+        ServerMsg::Usage(u) => (u.stored, u.items, u.sent_today),
+        other => panic!("expected usage, got {other:?}"),
+    }
+}
+
+/// The refusal for update `n` of `doc` for passing `limit`.
+fn over(doc: DocId, n: u8, limit: QuotaLimit) -> ServerMsg {
+    ServerMsg::OverQuota {
+        doc,
+        update: Fixed([n; 16]),
+        limit,
+    }
+}
+
+/// Storage ceilings (phase 14, deliverable 1): a large item that would
+/// pass the ceiling is refused and leaves nothing behind; a small one may
+/// use the grace, so a full account can still change its folder list and
+/// delete notes; a retry of a stored item is acknowledged, not refused;
+/// key epochs always go in; a fold that frees space and deleting a note
+/// both give the space back. A refusal is not a strike: the connection
+/// stays open after more refusals than strikes allow.
+async fn quotas_hold(addr: SocketAddr) {
+    const BIG: usize = 100_000;
+    let alice = User::new();
+    let (doc, sub) = alice.doc("full");
+    let mut a = Client::login(addr, &alice, &alice.device()).await;
+    a.subscribe(sub).await;
+    assert_eq!(usage(&mut a).await, (0, 0, 0));
+
+    assert_eq!(
+        ack_seq(push_bytes(&mut a, doc, 1, vec![1; BIG]).await),
+        (1, false)
+    );
+    assert_eq!(
+        push_bytes(&mut a, doc, 2, vec![2; BIG + 1]).await,
+        over(doc, 2, QuotaLimit::Storage)
+    );
+    assert_eq!(
+        usage(&mut a).await.0,
+        BIG as u64,
+        "nothing kept from the refusal"
+    );
+    // Exactly up to the ceiling is fine.
+    assert_eq!(
+        ack_seq(push_bytes(&mut a, doc, 3, vec![3; BIG]).await),
+        (2, false)
+    );
+    // Past it, a small item still fits in the grace, until that runs out.
+    assert_eq!(
+        ack_seq(push_bytes(&mut a, doc, 4, vec![4; 6_000]).await),
+        (3, false)
+    );
+    assert_eq!(
+        push_bytes(&mut a, doc, 5, vec![5; 6_000]).await,
+        over(doc, 5, QuotaLimit::Storage)
+    );
+    // Refusals are not strikes.
+    for _ in 0..8 {
+        assert_eq!(
+            push_bytes(&mut a, doc, 5, vec![5; 6_000]).await,
+            over(doc, 5, QuotaLimit::Storage)
+        );
+    }
+    // A retry of what is stored gets its Ack back, even when full.
+    assert_eq!(
+        ack_seq(push_bytes(&mut a, doc, 1, vec![1; BIG]).await),
+        (1, true)
+    );
+    // A key epoch always goes in (taking a member out must not wait for
+    // space), and is counted.
+    assert_eq!(ack_seq(a.push_epoch(doc, 6, 2).await), (4, false));
+    let (stored, items, _) = usage(&mut a).await;
+    assert_eq!(items, 4);
+    assert!(stored > 2 * BIG as u64 + 6_000);
+
+    // A fold that keeps less than it takes out frees the space.
+    a.send(ClientMsg::Compact {
+        doc,
+        covers: 4,
+        update: Fixed([7; 16]),
+        data: ByteBuf::from(sealed(2, b"base")),
+    })
+    .await;
+    assert_eq!(a.recv().await, ServerMsg::Compacted { doc, seq: 5 });
+    let (after, items, _) = usage(&mut a).await;
+    assert_eq!(items, 2, "the epoch and the base");
+    assert!(after < 1_000, "{after}");
+    assert_eq!(
+        ack_seq(push_bytes(&mut a, doc, 8, sealed(2, &[8; BIG])).await),
+        (6, false)
+    );
+    // A fold that would grow past the ceiling is turned back as over the
+    // ceiling (so the app keeps it owed and tries again once there is
+    // room), without a strike, and the log stays as it was.
+    let big_base = sealed(2, &vec![9; 150_000]);
+    for _ in 0..6 {
+        a.send(ClientMsg::Compact {
+            doc,
+            covers: 5,
+            update: Fixed([9; 16]),
+            data: ByteBuf::from(big_base.clone()),
+        })
+        .await;
+        assert_eq!(a.recv().await, over(doc, 9, QuotaLimit::Storage));
+    }
+
+    // Deleting the note gives everything back.
+    a.send(ClientMsg::DeleteDoc { doc }).await;
+    assert_eq!(a.recv().await, ServerMsg::Deleted { doc });
+    // The subscription hears of it as well.
+    assert_eq!(a.recv().await, ServerMsg::Deleted { doc });
+    let (stored, items, sent) = usage(&mut a).await;
+    assert_eq!((stored, items), (0, 0));
+    // Refused pushes and folds were not counted as sent; what went in was.
+    let epoch = r#"{"note_id":"n","version":2,"envelopes":[]}"#.len();
+    assert_eq!(sent, (2 * BIG + 6_000 + epoch + 8 + BIG + 4) as u64);
+}
+
+/// A full account can still change its account index (the folder list
+/// and the list of notes), so deleting a note never waits for space: small
+/// items there get extra room past the usual grace, large ones do not, and
+/// the extra room has an end too.
+async fn the_account_index_has_room(addr: SocketAddr) {
+    const BIG: usize = 100_000;
+    let alice = User::new();
+    let (doc, sub) = alice.doc("full");
+    let index = doc_id(&alice.account(), &MANIFEST_SALT);
+    let mut a = Client::login(addr, &alice, &alice.device()).await;
+    a.subscribe(sub).await;
+    a.subscribe(Sub {
+        doc: index,
+        salt: Some(MANIFEST_SALT),
+        since: 0,
+    })
+    .await;
+    for n in 1..=2 {
+        assert_eq!(
+            ack_seq(push_bytes(&mut a, doc, n, vec![n; BIG]).await),
+            (u64::from(n), false)
+        );
+    }
+    assert_eq!(
+        ack_seq(push_bytes(&mut a, doc, 3, vec![3; 8_000]).await),
+        (3, false)
+    );
+    // The note is full, grace included.
+    assert_eq!(
+        push_bytes(&mut a, doc, 4, vec![4; 8_000]).await,
+        over(doc, 4, QuotaLimit::Storage)
+    );
+    // The index still takes small items, past the grace…
+    for n in 5..=6 {
+        assert_eq!(
+            ack_seq(push_bytes(&mut a, index, n, vec![n; 8_000]).await),
+            (u64::from(n - 4), false)
+        );
+    }
+    // …but not a large one,
+    assert_eq!(
+        push_bytes(&mut a, index, 7, vec![7; BIG]).await,
+        over(index, 7, QuotaLimit::Storage)
+    );
+    // and its extra room runs out as well.
+    assert_eq!(
+        push_bytes(&mut a, index, 8, vec![8; 8_000]).await,
+        over(index, 8, QuotaLimit::Storage)
+    );
+}
+
+/// The day's ceiling counts what the writer sent; a retry of a stored item
+/// is not new traffic, and a small item still gets the grace.
+async fn the_day_has_a_ceiling(addr: SocketAddr) {
+    let alice = User::new();
+    let (doc, sub) = alice.doc("day");
+    let mut a = Client::login(addr, &alice, &alice.device()).await;
+    a.subscribe(sub).await;
+    assert_eq!(
+        ack_seq(push_bytes(&mut a, doc, 1, vec![1; 100_000]).await),
+        (1, false)
+    );
+    assert_eq!(
+        push_bytes(&mut a, doc, 2, vec![2; 70_000]).await,
+        over(doc, 2, QuotaLimit::Daily)
+    );
+    assert_eq!(
+        ack_seq(push_bytes(&mut a, doc, 1, vec![1; 100_000]).await),
+        (1, true)
+    );
+    // 60 KB is a small item: it may use the 1 KB grace, but no more.
+    assert_eq!(
+        push_bytes(&mut a, doc, 3, vec![3; 60_000]).await,
+        over(doc, 3, QuotaLimit::Daily)
+    );
+    assert_eq!(
+        ack_seq(push_bytes(&mut a, doc, 4, vec![4; 50_500]).await),
+        (2, false)
+    );
+    assert_eq!(usage(&mut a).await.2, 150_500);
+}
+
+/// The item ceiling, with its grace for small items.
+async fn items_have_a_ceiling(addr: SocketAddr) {
+    let alice = User::new();
+    let (doc, sub) = alice.doc("items");
+    let mut a = Client::login(addr, &alice, &alice.device()).await;
+    a.subscribe(sub).await;
+    for n in 1..=3 {
+        assert_eq!(ack_seq(a.push(doc, n, b"x").await), (u64::from(n), false));
+    }
+    assert_eq!(
+        push_bytes(&mut a, doc, 4, vec![4; 70_000]).await,
+        over(doc, 4, QuotaLimit::Items)
+    );
+    assert_eq!(ack_seq(a.push(doc, 5, b"x").await), (4, false));
+    assert_eq!(a.push(doc, 6, b"x").await, over(doc, 6, QuotaLimit::Items));
+}
+
+/// The repository counts each owner's bytes and items through appends,
+/// folds, deletions and closed accounts, charges a document's owner for
+/// what any writer adds, lets only one of two writes at once take the last
+/// room, and adds it all up for the disk alarm.
+async fn usage_is_counted_on<R: Repo>(repo: R) {
+    use qn_sync_server::{Ceiling, RepoError};
+    let alice = qn_sync_proto::Fixed([0xa1; 16]);
+    let bob = qn_sync_proto::Fixed([0xb2; 16]);
+    let device = qn_sync_proto::Fixed([0xd1; 32]);
+    for (who, dev) in [(alice, device), (bob, qn_sync_proto::Fixed([0xd2; 32]))] {
+        repo.register_device(who, [1; 64], dev, [2; 64])
+            .await
+            .unwrap();
+    }
+    let (one, two) = (
+        qn_sync_proto::Fixed([0x11; 16]),
+        qn_sync_proto::Fixed([0x22; 16]),
+    );
+    repo.create_doc(one, alice).await.unwrap();
+    repo.create_doc(two, bob).await.unwrap();
+    let room = Some(Ceiling {
+        bytes: 25,
+        items: 10,
+    });
+    let push = |doc, n: u8, len: usize, kind| {
+        repo.append(
+            doc,
+            device,
+            qn_sync_proto::Fixed([n; 16]),
+            vec![n; len],
+            kind,
+            room,
+        )
+    };
+    push(one, 1, 10, ItemKind::Data).await.unwrap();
+    push(one, 2, 10, ItemKind::Data).await.unwrap();
+    assert!(matches!(
+        push(one, 3, 10, ItemKind::Data).await,
+        Err(RepoError::OverQuota(QuotaLimit::Storage))
+    ));
+    // Two writes at once with room for one: exactly one gets in.
+    let (x, y) = tokio::join!(
+        push(one, 6, 5, ItemKind::Data),
+        push(one, 7, 5, ItemKind::Data)
+    );
+    assert_eq!(usize::from(x.is_ok()) + usize::from(y.is_ok()), 1);
+    // Another account's device writing to alice's document is charged to
+    // alice, the owner, and refused when she is full.
+    assert!(matches!(
+        repo.append(
+            one,
+            qn_sync_proto::Fixed([0xd2; 32]),
+            qn_sync_proto::Fixed([8; 16]),
+            vec![8],
+            ItemKind::Data,
+            room,
+        )
+        .await,
+        Err(RepoError::OverQuota(QuotaLimit::Storage))
+    ));
+    push(two, 4, 7, ItemKind::Data).await.unwrap();
+    assert_eq!(repo.usage(alice).await.unwrap(), (25, 3));
+    assert_eq!(repo.usage(bob).await.unwrap(), (7, 1));
+    assert_eq!(repo.total_stored().await.unwrap(), 32);
+    // A fold of the first two items into one of 4 bytes.
+    repo.compact(
+        one,
+        2,
+        device,
+        qn_sync_proto::Fixed([5; 16]),
+        vec![5; 4],
+        room,
+    )
+    .await
+    .unwrap();
+    assert_eq!(repo.usage(alice).await.unwrap(), (9, 2));
+    assert!(matches!(
+        repo.delete_doc(one, alice).await.unwrap(),
+        qn_sync_server::Deletion::Gone
+    ));
+    assert_eq!(repo.usage(alice).await.unwrap(), (0, 0));
+    assert_eq!(repo.total_stored().await.unwrap(), 7);
+    // Closing an account takes what it kept off the total.
+    assert!(repo.close_account(bob).await.unwrap().is_some());
+    assert_eq!(repo.usage(bob).await.unwrap(), (0, 0));
+    assert_eq!(repo.total_stored().await.unwrap(), 0);
+}
+
+/// The counters kept write by write agree with a fresh count from the logs
+/// after mixed traffic (pushes by two writers, a key epoch, a fold, a
+/// deleted document), and the protocol 12 count fills counters that start
+/// at nothing from what is already stored.
+async fn counters_match_a_recount(url: &str) {
+    let repo = fresh_db(url).await;
+    let alice = qn_sync_proto::Fixed([0xa1; 16]);
+    let bob = qn_sync_proto::Fixed([0xb2; 16]);
+    let (da, db) = (
+        qn_sync_proto::Fixed([0xd1; 32]),
+        qn_sync_proto::Fixed([0xd2; 32]),
+    );
+    repo.register_device(alice, [1; 64], da, [2; 64])
+        .await
+        .unwrap();
+    repo.register_device(bob, [3; 64], db, [4; 64])
+        .await
+        .unwrap();
+    let docs = [0x11, 0x22, 0x33].map(|b| qn_sync_proto::Fixed([b; 16]));
+    repo.create_doc(docs[0], alice).await.unwrap();
+    repo.create_doc(docs[1], alice).await.unwrap();
+    repo.create_doc(docs[2], bob).await.unwrap();
+    for (n, (doc, dev, len)) in [
+        (docs[0], da, 300),
+        (docs[0], db, 70),
+        (docs[1], da, 5),
+        (docs[2], db, 40),
+        (docs[2], da, 9),
+        (docs[0], da, 12),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let n = u8::try_from(n).unwrap() + 1;
+        repo.append(
+            doc,
+            dev,
+            qn_sync_proto::Fixed([n; 16]),
+            vec![n; len],
+            ItemKind::Data,
+            None,
+        )
+        .await
+        .unwrap();
+    }
+    let epoch = br#"{"note_id":"n","version":2,"envelopes":[]}"#.to_vec();
+    repo.append(
+        docs[2],
+        db,
+        qn_sync_proto::Fixed([20; 16]),
+        epoch,
+        ItemKind::KeyEpoch,
+        None,
+    )
+    .await
+    .unwrap();
+    repo.compact(
+        docs[0],
+        2,
+        da,
+        qn_sync_proto::Fixed([21; 16]),
+        vec![21; 50],
+        None,
+    )
+    .await
+    .unwrap();
+    repo.delete_doc(docs[1], alice).await.unwrap();
+    let kept = (
+        repo.usage(alice).await.unwrap(),
+        repo.usage(bob).await.unwrap(),
+    );
+    assert_eq!(kept.0, (50 + 12, 2));
+    repo.execute_for_tests("UPDATE qn_accounts SET used_bytes = 0, used_items = 0")
+        .await
+        .unwrap();
+    assert_eq!(repo.usage(alice).await.unwrap(), (0, 0));
+    repo.recount_usage_for_tests().await.unwrap();
+    assert_eq!(
+        (
+            repo.usage(alice).await.unwrap(),
+            repo.usage(bob).await.unwrap()
+        ),
+        kept
+    );
+}
+
+mod quotas_in_memory {
+    use super::*;
+
+    #[tokio::test]
+    async fn storage() {
+        quotas_hold(serve_repo_with(MemRepo::new(), tiny_quotas()).await).await;
+    }
+
+    #[tokio::test]
+    async fn account_index() {
+        the_account_index_has_room(serve_repo_with(MemRepo::new(), tiny_quotas()).await).await;
+    }
+
+    #[tokio::test]
+    async fn the_day() {
+        the_day_has_a_ceiling(serve_repo_with(MemRepo::new(), daily_only()).await).await;
+    }
+
+    #[tokio::test]
+    async fn items() {
+        items_have_a_ceiling(serve_repo_with(MemRepo::new(), few_items()).await).await;
+    }
+
+    #[tokio::test]
+    async fn the_repository_counts() {
+        usage_is_counted_on(MemRepo::new()).await;
+    }
 }

@@ -574,6 +574,8 @@ interface SyncChanges {
   errors: string[];
   /** This account's devices, when the server just listed them. */
   devices?: DeviceView[] | null;
+  /** The account's room on the server, when the server just said. */
+  usage?: SyncUsage | null;
   /** Notes whose attached files changed (one came, or was removed). */
   attachments: string[];
 }
@@ -588,6 +590,18 @@ export interface Contact {
   verified: boolean;
   /** Given by the user, kept only in this vault; empty if none. */
   name: string;
+}
+
+/** What the account keeps on the sync server and sent today, against its
+ * ceilings (protocol 12). Sizes in bytes, `day_ends_in` in seconds. */
+export interface SyncUsage {
+  stored: number;
+  stored_max: number;
+  items: number;
+  items_max: number;
+  sent_today: number;
+  sent_max: number;
+  day_ends_in: number;
 }
 
 export interface DeviceView {

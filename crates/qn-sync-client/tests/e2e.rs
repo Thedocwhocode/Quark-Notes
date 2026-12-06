@@ -650,9 +650,16 @@ async fn a_reader_and_a_dishonest_server_cannot_slip_an_edit_into_a_note() {
     let doc = doc_id(&ana.with(|w| w.account()), &doc_salt(&note));
     for (n, blob) in [signed, unsigned, ahead].into_iter().enumerate() {
         let id = [0xd0 + n as u8; 16];
-        repo.append(doc, Fixed([0xee; 32]), Fixed(id), blob, ItemKind::Data)
-            .await
-            .unwrap();
+        repo.append(
+            doc,
+            Fixed([0xee; 32]),
+            Fixed(id),
+            blob,
+            ItemKind::Data,
+            None,
+        )
+        .await
+        .unwrap();
     }
     ana.start(addr).await;
     bia.start(addr).await;

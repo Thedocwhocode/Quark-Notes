@@ -25,7 +25,7 @@ use axum::http::request::Parts;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 
-pub use limits::{Limits, Rate};
+pub use limits::{Ceiling, Limits, Quotas, Rate, SMALL_ITEM};
 pub use pg::PgRepo;
 pub use repo::{
     Access, Appended, ClosedAccount, DOC_DELETED, Deletion, DeviceId, MemRepo, Repo, RepoError,
@@ -38,6 +38,10 @@ pub(crate) struct Shared<R: Repo> {
     /// Signed into every login, so a login for one server is useless on another.
     pub name: String,
     pub limiter: limits::Limiter,
+    /// Each account's ceilings (phase 14, deliverable 1).
+    pub quotas: Quotas,
+    /// What each account sent today, against [`Quotas::daily`].
+    pub budget: limits::DailyBudget,
     client_ip_header: Option<String>,
 }
 
@@ -51,6 +55,37 @@ pub struct Options {
     /// When set and missing from a request, the request is refused: the
     /// limits would otherwise all fall on the proxy's address.
     pub client_ip_header: Option<String>,
+    /// Per-account ceilings: storage, items and bytes a day.
+    pub quotas: Quotas,
+    /// Bytes all accounts together may keep before the server warns, once
+    /// an hour, in its log (the disk alarm). `None` = no alarm.
+    pub storage_alert: Option<u64>,
+}
+
+/// The disk alarm: once an hour, warns in the log when every account's
+/// documents together keep more than `alert` bytes, so whoever runs the
+/// server grows the disk (or the ceilings come down) before it fills. Ends
+/// when the app is dropped (only this task still holds the shared state).
+///
+/// > Analogy: the gauge on a water tank. It does not stop anyone using
+/// > water; it tells the caretaker to order more before it runs dry.
+async fn storage_alarm<R: Repo>(shared: Arc<Shared<R>>, alert: u64) {
+    let mut tick = tokio::time::interval(std::time::Duration::from_secs(60 * 60));
+    loop {
+        tick.tick().await;
+        if Arc::strong_count(&shared) == 1 {
+            return;
+        }
+        match shared.repo.total_stored().await {
+            Ok(total) if total > alert => tracing::warn!(
+                total_bytes = total,
+                alert_bytes = alert,
+                "stored data passed the disk alarm; grow the disk or lower the ceilings"
+            ),
+            Ok(_) => {}
+            Err(e) => tracing::warn!("disk alarm could not read the total stored: {e}"),
+        }
+    }
 }
 
 /// Builds the HTTP app: `GET /v1/sync` (WebSocket) and `GET /health`.
@@ -69,11 +104,16 @@ pub fn app_with<R: Repo>(repo: R, server_name: impl Into<String>, options: Optio
         hub: hub::Hub::default(),
         name: server_name.into(),
         limiter: limits::Limiter::new(options.limits),
+        quotas: options.quotas,
+        budget: limits::DailyBudget::new(options.quotas),
         client_ip_header: options
             .client_ip_header
             .map(|h| h.trim().to_ascii_lowercase())
             .filter(|h| !h.is_empty()),
     });
+    if let Some(alert) = options.storage_alert {
+        tokio::spawn(storage_alarm(Arc::clone(&shared), alert));
+    }
     Router::new()
         .route("/v1/sync", get(ws_handler::<R>))
         .route("/health", get(|| async { "ok" }))

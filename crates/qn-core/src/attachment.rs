@@ -275,19 +275,38 @@ impl Workspace {
     /// removal can be tried again. If the file then cannot be erased here,
     /// the manifest takes it back, so the other devices do not erase a
     /// file this one still keeps.
+    ///
+    /// On the server, the file's document (its pieces) is queued for
+    /// deletion in the same transaction that stores the manifest change,
+    /// as when a note is erased, and goes once that change is all on the
+    /// server (see `Workspace::deletes_owed`). Before v0.9.58 it stayed on
+    /// the server and used the account's space for good (phase 14,
+    /// deliverable 1).
     pub fn remove_attachment(&mut self, id: &str) -> Result<()> {
         let row = self.store.attachment(id)?;
         self.ensure_writable(&row.note_id)?;
         let entry = self.manifest_attachment(&row)?;
-        self.write_manifest(|_, m| m.remove_attachment(id))?;
+        let doc = self.asset_doc(id).0;
+        let owed = self.server_deletes_queued(&[doc])?;
+        self.write_manifest_with(
+            |_, m| m.remove_attachment(id),
+            |st| match &owed {
+                Some(bytes) => st.set_meta(crate::sync::PENDING_DELETES, bytes),
+                None => Ok(()),
+            },
+        )?;
         if let Err(e) = self.store.delete_attachment(id) {
             // If putting the entry back fails too, that error goes up
             // instead; the state still converges, because the next
             // projection of the manifest erases a local file it does not
             // list (`project_attachments`), here as on the other devices.
             self.write_manifest(|_, m| m.put_attachment(&entry))?;
+            // Listed again, so its pieces stay on the server too.
+            self.forget_pending_delete(doc)?;
             return Err(e.into());
         }
+        // Nothing left to read in its document.
+        self.store.reset_cursor(&doc.0)?;
         Ok(())
     }
 
@@ -1096,6 +1115,39 @@ pub(crate) mod tests {
         w.remove_attachment(&att.id).unwrap();
         assert_eq!(count(&w, &note.id), 0);
         assert!(w.manifest.attachment(&att.id).is_none());
+    }
+
+    /// Phase 14, deliverable 1: removing a file queues its document (its
+    /// pieces) for deletion on the server, in the same step as the list
+    /// change; before v0.9.58 the pieces stayed there and used the account's
+    /// space for good. A removal that is undone here queues nothing.
+    #[test]
+    fn removing_a_file_deletes_its_pieces_on_the_server_too() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = ws(d.path());
+        w.enable_sync("ws://127.0.0.1:1/v1/sync").unwrap();
+        let (_, att, _) = kept(w.add_pdf(None, "a.pdf", &pdf("", None, "a")).unwrap());
+        let doc = w.asset_doc(&att.id).0;
+        let owed = |w: &Workspace| -> Vec<[u8; 16]> {
+            w.pending_deletes()
+                .unwrap()
+                .into_iter()
+                .map(|p| p.doc)
+                .collect()
+        };
+        w.store()
+            .run_sql_for_tests(
+                "CREATE TEMP TRIGGER fail_erase BEFORE DELETE ON attachments \
+                 BEGIN SELECT RAISE(ABORT, 'falha de teste'); END;",
+            )
+            .unwrap();
+        assert!(w.remove_attachment(&att.id).is_err());
+        assert!(owed(&w).is_empty(), "the file is listed again, so it stays");
+        w.store()
+            .run_sql_for_tests("DROP TRIGGER fail_erase")
+            .unwrap();
+        w.remove_attachment(&att.id).unwrap();
+        assert_eq!(owed(&w), vec![doc.0]);
     }
 
     #[test]

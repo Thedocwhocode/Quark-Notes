@@ -15,11 +15,11 @@ use ed25519_dalek::{Signature, VerifyingKey};
 use futures_util::{SinkExt, StreamExt};
 use qn_crypto::{DsaKey, KemCard, PublicIdentity};
 use qn_sync_proto::{
-    AccountId, Auth, ClientMsg, DocId, ErrorCode, Fixed, Item, ItemKind, MAX_BASE, MAX_FRAME,
-    MAX_KEM_CARD, MAX_SMALL_BLOB, MAX_UPDATE, OTHER_ACCOUNT_CLOSED, OWN_ACCOUNT_CLOSED,
-    PQ_SIGNATURE_REQUIRED, PROTOCOL_VERSION, Role, ServerMsg, Sub, UpdateId, account_close_bytes,
-    account_id, auth_transcript, decode, device_cert_bytes, device_revoke_bytes, doc_id, encode,
-    key_epoch_version, sealed_key_version,
+    AccountId, Auth, ClientMsg, DocId, ErrorCode, Fixed, Item, ItemKind, MANIFEST_SALT, MAX_BASE,
+    MAX_FRAME, MAX_KEM_CARD, MAX_SMALL_BLOB, MAX_UPDATE, OTHER_ACCOUNT_CLOSED, OWN_ACCOUNT_CLOSED,
+    PQ_SIGNATURE_REQUIRED, PROTOCOL_VERSION, QuotaLimit, Role, ServerMsg, Sub, UpdateId, Usage,
+    account_close_bytes, account_id, auth_transcript, decode, device_cert_bytes,
+    device_revoke_bytes, doc_id, encode, key_epoch_version, sealed_key_version,
 };
 use serde_bytes::ByteBuf;
 use tokio::sync::{broadcast, mpsc};
@@ -72,6 +72,12 @@ enum Phase {
 
 /// Ends the connection (the client reconnects and catches up).
 struct Fatal;
+
+/// The first four bytes of an id (an account, a document), in hex: enough
+/// to tell them apart in the server's log without writing whole ids there.
+fn short_id(id: &[u8]) -> String {
+    id.iter().take(4).map(|b| format!("{b:02x}")).collect()
+}
 
 impl From<RepoError> for Fatal {
     fn from(e: RepoError) -> Self {
@@ -515,28 +521,16 @@ impl<R: Repo> Conn<R> {
                             Some(_) => {
                                 // A retry of an epoch already stored (the Ack
                                 // was lost) gets its original Ack.
-                                let stored =
-                                    self.shared.repo.stored_seq(doc, device, update).await?;
-                                drop(_turn);
-                                return match stored {
-                                    Some(seq) => {
-                                        self.send(ServerMsg::Ack {
-                                            doc,
-                                            update,
-                                            seq,
-                                            duplicate: true,
-                                        })
-                                        .await
-                                    }
-                                    None => {
-                                        self.send(ServerMsg::EpochStale {
-                                            doc,
-                                            update,
-                                            key_version: newest,
-                                        })
-                                        .await
-                                    }
-                                };
+                                if self.ack_if_stored(_turn, doc, device, update).await? {
+                                    return Ok(());
+                                }
+                                return self
+                                    .send(ServerMsg::EpochStale {
+                                        doc,
+                                        update,
+                                        key_version: newest,
+                                    })
+                                    .await;
                             }
                             None => {
                                 drop(_turn);
@@ -560,14 +554,7 @@ impl<R: Repo> Conn<R> {
                                     self.shared.repo.stored_seq(doc, device, update).await?
                                 {
                                     drop(_turn);
-                                    return self
-                                        .send(ServerMsg::Ack {
-                                            doc,
-                                            update,
-                                            seq,
-                                            duplicate: true,
-                                        })
-                                        .await;
+                                    return self.ack_again(doc, update, seq).await;
                                 }
                                 return self.send_stale(_turn, doc, update, newest).await;
                             }
@@ -576,11 +563,61 @@ impl<R: Repo> Conn<R> {
                             }
                         },
                     };
-                    let a = self
+                    // Quotas (phase 14, deliverable 1). A key epoch is never
+                    // refused for space, or a full account could not take a
+                    // member out; it is only counted (below, once stored).
+                    // Anything else must fit the writer's day and the
+                    // owner's ceilings, checked and counted in the same step
+                    // as the write. A small change of the owner's own folder
+                    // list gets more room (`Quotas::manifest_ceiling`): a
+                    // deletion starts there, and is how a full account
+                    // frees space.
+                    let counted = kind != ItemKind::KeyEpoch;
+                    let ceiling = counted.then(|| self.ceiling_for(account, doc, data.len()));
+                    let taken = if counted {
+                        match self.shared.budget.take(account, data.len()) {
+                            Some(t) => Some(t),
+                            None => {
+                                // A retry of an item already stored is not
+                                // new traffic: it gets its original Ack.
+                                if self.ack_if_stored(_turn, doc, device, update).await? {
+                                    return Ok(());
+                                }
+                                return self
+                                    .over_quota(account, doc, update, QuotaLimit::Daily)
+                                    .await;
+                            }
+                        }
+                    } else {
+                        None
+                    };
+                    let a = match self
                         .shared
                         .repo
-                        .append(doc, device, update, data.clone(), kind)
-                        .await?;
+                        .append(doc, device, update, data.clone(), kind, ceiling)
+                        .await
+                    {
+                        Ok(a) => a,
+                        Err(e) => {
+                            if let Some(t) = taken {
+                                self.shared.budget.give_back(account, t);
+                            }
+                            if let RepoError::OverQuota(limit) = e {
+                                drop(_turn);
+                                return self.over_quota(account, doc, update, limit).await;
+                            }
+                            return Err(e.into());
+                        }
+                    };
+                    if a.duplicate
+                        && let Some(t) = taken
+                    {
+                        self.shared.budget.give_back(account, t);
+                    }
+                    if !counted && !a.duplicate {
+                        // A key epoch: counted once it is in, never refused.
+                        self.shared.budget.count(account, data.len());
+                    }
                     if let Some(v) = announced
                         && !a.duplicate
                     {
@@ -836,6 +873,23 @@ impl<R: Repo> Conn<R> {
                 let items = self.shared.repo.devices(account).await?;
                 self.send(ServerMsg::Devices { items }).await
             }
+            ClientMsg::Usage => {
+                // What this account keeps and sent today, against its
+                // ceilings, so the app can show the space left.
+                let (stored, items) = self.shared.repo.usage(account).await?;
+                let (sent_today, day_left) = self.shared.budget.used(account);
+                let q = self.shared.quotas;
+                self.send(ServerMsg::Usage(Usage {
+                    stored,
+                    stored_max: q.stored,
+                    items,
+                    items_max: q.items,
+                    sent_today,
+                    sent_max: q.daily,
+                    day_ends_in: day_left.as_secs(),
+                }))
+                .await
+            }
             ClientMsg::RevokeDevice {
                 device: target,
                 signature,
@@ -960,19 +1014,46 @@ impl<R: Repo> Conn<R> {
                             return self.refuse_unannounced(_turn, doc).await;
                         }
                     }
+                    // A fold is held to the owner's ceilings only when it
+                    // keeps more than it takes out (the repo decides, in the
+                    // same step as the write), and the owner's folder list
+                    // gets its extra room, as for a push. Its bytes come out
+                    // of the writer's day like any other upload, or a fold
+                    // of the same size, again and again, would move any
+                    // amount a day. A refusal is answered like a push's
+                    // (`OverQuota`, no strike): the account is full for now,
+                    // so the app keeps the fold owed and sends it later.
+                    let taken = match self.shared.budget.take(account, data.len()) {
+                        Some(t) => t,
+                        None => {
+                            drop(_turn);
+                            return self
+                                .over_quota(account, doc, update, QuotaLimit::Daily)
+                                .await;
+                        }
+                    };
+                    let ceiling = self.ceiling_for(account, doc, data.len());
                     let seq = match self
                         .shared
                         .repo
-                        .compact(doc, covers, device, update, data.clone())
+                        .compact(doc, covers, device, update, data.clone(), Some(ceiling))
                         .await
                     {
                         Ok(seq) => seq,
-                        Err(RepoError::Conflict(why)) => {
+                        Err(e) => {
+                            self.shared.budget.give_back(account, taken);
                             drop(_turn);
-                            self.error(ErrorCode::BadRequest, why, Some(doc)).await;
-                            return Ok(());
+                            return match e {
+                                RepoError::Conflict(why) => {
+                                    self.error(ErrorCode::BadRequest, why, Some(doc)).await;
+                                    Ok(())
+                                }
+                                RepoError::OverQuota(limit) => {
+                                    self.over_quota(account, doc, update, limit).await
+                                }
+                                e => Err(e.into()),
+                            };
                         }
-                        Err(e) => return Err(e.into()),
                     };
                     let _ = hub.tx.send(Live::Update {
                         seq,
@@ -1159,6 +1240,38 @@ impl<R: Repo> Conn<R> {
         }
     }
 
+    /// Answers a retry: if this device already stored `update` in `doc`
+    /// (looked up while still holding the note's turn), sends its original
+    /// Ack again and says so. The turn is let go either way, so the caller
+    /// only sends its own refusal when this gives back `false`.
+    async fn ack_if_stored(
+        &self,
+        turn: tokio::sync::MutexGuard<'_, ()>,
+        doc: DocId,
+        device: DeviceId,
+        update: UpdateId,
+    ) -> Result<bool, Fatal> {
+        let stored = self.shared.repo.stored_seq(doc, device, update).await?;
+        drop(turn);
+        match stored {
+            Some(seq) => self.ack_again(doc, update, seq).await.map(|()| true),
+            None => Ok(false),
+        }
+    }
+
+    /// Sends again the Ack of an item this device already stored at `seq`:
+    /// its first Ack was lost with the connection, so the retry is answered
+    /// as a duplicate instead of being stored, counted or turned down.
+    async fn ack_again(&self, doc: DocId, update: UpdateId, seq: u64) -> Result<(), Fatal> {
+        self.send(ServerMsg::Ack {
+            doc,
+            update,
+            seq,
+            duplicate: true,
+        })
+        .await
+    }
+
     /// Turns down an edit sealed under an older key than the note's newest:
     /// lets go of the note's turn, then tells the device which key version
     /// to seal it under again.
@@ -1176,6 +1289,44 @@ impl<R: Repo> Conn<R> {
             key_version: newest,
         })
         .await
+    }
+
+    /// Turns down an item that would pass one of the account's ceilings
+    /// (phase 14, deliverable 1). Not a strike: a full account is not
+    /// misbehaving, and its app pauses sending until space is freed. Call
+    /// after letting go of the note's turn. The log names a short prefix of
+    /// the account, enough to tell accounts apart, never the whole id.
+    async fn over_quota(
+        &self,
+        account: AccountId,
+        doc: DocId,
+        update: UpdateId,
+        limit: QuotaLimit,
+    ) -> Result<(), Fatal> {
+        // The day is the writer's; storage and items are the document
+        // owner's, who may be someone else when `account` edits a note
+        // shared with it. The log names the writer and the document, never
+        // anything of the item.
+        tracing::warn!(
+            writer = %short_id(&account.0),
+            doc = %short_id(&doc.0),
+            ?limit,
+            "an item passed the day of its writer or the ceilings of its document's owner"
+        );
+        self.send(ServerMsg::OverQuota { doc, update, limit }).await
+    }
+
+    /// The storage ceilings for an item of `len` bytes that `account` sends
+    /// to `doc`: the owner's own folder list gets
+    /// [`crate::Quotas::manifest_ceiling`], anything else the plain
+    /// [`crate::Quotas::ceiling`]. Only the owner writes its folder list, so
+    /// the list's id is the writer's.
+    fn ceiling_for(&self, account: AccountId, doc: DocId, len: usize) -> crate::Ceiling {
+        if doc == doc_id(&account, &MANIFEST_SALT) {
+            self.shared.quotas.manifest_ceiling(len)
+        } else {
+            self.shared.quotas.ceiling(len)
+        }
     }
 
     /// Turns down an edit sealed under a key no key epoch of the note

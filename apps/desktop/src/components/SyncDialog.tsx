@@ -4,7 +4,8 @@ import { useEffect, useState } from "react";
 import { Alert, Button, Chip, Dialog, IconButton, TextField, Tooltip } from "../ui";
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
-import type { SyncInfo } from "../lib/types";
+import { sizeText } from "../lib/size";
+import type { SyncInfo, SyncUsage } from "../lib/types";
 import { t as translate, useT, type I18n, messageText } from "../i18n";
 
 /** The chip tone for each state color of `syncLabel`. */
@@ -42,6 +43,47 @@ export interface SyncDialogProps {
   onTrust?: () => void;
   /** Opens joining the new account after another device changed the keys. */
   onRelink?: () => void;
+  /** The account's room on the server, as last heard (asked for on open). */
+  usage?: SyncUsage | null;
+}
+
+/** Share of the space at which the dialog warns that the account is almost full. */
+const ALMOST_FULL = 0.9;
+
+/** The account's room on the sync server: the space its notes and files
+ * use against the ceiling, how many changes it keeps against the most it
+ * may, and what was sent today against the day's. The
+ * server never opens what it keeps; it only weighs it. */
+function UsageSummary({ usage }: { usage: SyncUsage }) {
+  const { t, locale } = useT();
+  const size = (n: number) => sizeText(n, locale);
+  const near = (used: number, max: number) => max > 0 && used >= max * ALMOST_FULL;
+  const full = near(usage.stored, usage.stored_max) || near(usage.items, usage.items_max);
+  return (
+    <div data-testid="sync-usage" style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+      <p className="qn-text" style={{ fontWeight: 650, fontSize: 14 }}>{t("sync:usage_title")}</p>
+      <meter
+        min={0}
+        max={Math.max(1, usage.stored_max)}
+        value={usage.stored}
+        aria-label={t("sync:usage_title")}
+        style={{ width: "100%" }}
+      />
+      <p className="qn-text" style={{ fontSize: 13 }}>
+        {t("sync:usage_stored", { used: size(usage.stored), max: size(usage.stored_max) })}
+      </p>
+      <p className="qn-text" style={{ fontSize: 13, color: "var(--md-sys-color-on-surface-variant)" }}>
+        {t("sync:usage_items", {
+          items: usage.items.toLocaleString(locale),
+          max: usage.items_max.toLocaleString(locale),
+        })}
+      </p>
+      <p className="qn-text" style={{ fontSize: 13, color: "var(--md-sys-color-on-surface-variant)" }}>
+        {t("sync:usage_sent", { sent: size(usage.sent_today), max: size(usage.sent_max) })}
+      </p>
+      {full && <Alert severity="warning">{t("sync:usage_almost_full")}</Alert>}
+    </div>
+  );
 }
 
 /** Turns sync on or off with a server address and shows this vault's share code. */
@@ -52,6 +94,7 @@ export function SyncDialog({
   onChange,
   onTrust,
   onRelink,
+  usage,
 }: SyncDialogProps) {
   const api = useApi();
   const { t, tr, locale } = useT();
@@ -67,6 +110,13 @@ export function SyncDialog({
       setCopied(false);
     }
   }, [open, info?.server]);
+
+  // The space used is asked for each time the dialog opens online; the
+  // answer comes back as a sync event (see `usage`).
+  const online = info?.state === "online";
+  useEffect(() => {
+    if (open && online) api.syncUsage().catch(() => undefined);
+  }, [open, online, api]);
 
   const label = syncLabel(info, t);
 
@@ -150,6 +200,7 @@ export function SyncDialog({
             </span>
           </Alert>
         )}
+        {usage && info?.enabled && !info.account_closed && <UsageSummary usage={usage} />}
         <p className="qn-text" style={{ fontSize: 14, color: "var(--md-sys-color-on-surface-variant)" }}>
           {t("sync:intro")}
         </p>

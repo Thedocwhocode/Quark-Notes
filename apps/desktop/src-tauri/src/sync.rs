@@ -461,6 +461,13 @@ impl Backend {
         h.list_devices().await.map_err(client_error)
     }
 
+    /// Asks the server how much of this account's room is used; the answer
+    /// arrives as a `changes` event with `usage`.
+    pub async fn sync_usage(&self) -> CmdResult<()> {
+        let h = self.handle().ok_or_else(not_syncing)?;
+        h.usage().await.map_err(client_error)
+    }
+
     /// Revokes another device of this account, by the hex id from the list. Needs sync.
     pub async fn revoke_device(&self, device: &str) -> CmdResult<()> {
         let h = self.handle().ok_or_else(not_syncing)?;

@@ -26,5 +26,10 @@
   "old_account_left_open": "The old account stayed open on the server: the master key was changed before v0.9.54, and the server now asks for a signature only the old keys could make. It keeps, always encrypted, what was there before the change. On other devices still on it, use \"Join with the new words\" on this screen.",
   "old_account_key_foreign": "The old account stayed open on the server: it refused the old keys' post-quantum signature, so the key it holds for that account is not yours. It keeps, always encrypted, what was there before the change. On other devices still on it, use \"Join with the new words\" on this screen.",
   "old_account_dismiss": "Got it",
-  "relink_elsewhere": "Changed the master key on another device and this one is still on the old account?"
+  "relink_elsewhere": "Changed the master key on another device and this one is still on the old account?",
+  "usage_title": "Space on the server",
+  "usage_stored": "{{used}} of {{max}} used by your notes and files",
+  "usage_items": "{{items}} of {{max}} changes kept",
+  "usage_sent": "Sent today: {{sent}} of {{max}}",
+  "usage_almost_full": "Your account is almost full. Delete notes or attached files you no longer need; new changes wait on this device once it is full."
 }

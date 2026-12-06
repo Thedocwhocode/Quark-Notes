@@ -11,6 +11,15 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.9.58: every account has its space on the server
+
+- **Each account has a space ceiling on the Sync server.** Until now, one account could send as much as it liked and fill the server's disk, stalling everyone. Now the server counts, per account, how much it stores (5 GiB and a million items by default) and how much it sends a day (2 GiB), and turns down what would go past the ceiling. Like a building that gives each flat its own parking space: no one leaves the neighbour without a spot. Whoever hosts the server changes the ceilings with `QN_QUOTA_STORAGE_MIB`, `QN_QUOTA_ITEMS` and `QN_QUOTA_DAILY_MIB`, and the server warns in its log when the total stored passes `QN_STORAGE_ALERT_GIB` (50 GiB by default).
+- **A full account is not silenced.** Small items (text edits, up to 64 KiB) get some room past the ceiling, so you can still delete things and write while you free space. The account index (the list of folders and notes) gets even more room for small items, so deleting a note never waits for space. Key changes are never turned down, so removing a member always takes effect.
+- **The app tells you and waits, losing nothing.** When the server turns down a send for lack of space, the app tells you once, keeps what did not go up and tries again in 15 minutes or as soon as you delete something. If it was a large attachment, only large items wait; text keeps going. Space is charged to each note's owner: if a note shared with you lives in a full account, only that note's changes wait, and your own notes keep going up. A history clean-up turned down for lack of space stays owed and goes later by itself. The warning appears at most once an hour, even if the connection drops and comes back.
+- **The sync window shows the space used.** A bar shows how much of your quota is taken, how many changes are kept and how much you sent today, with a warning when space or changes pass 90%.
+- **Removed attachments leave the server.** Until now, removing a file from a note deleted only this device's copy: its encrypted pieces stayed on the server, taking space. Now the app asks the server to delete them. Limit: files removed on earlier versions stay on the server until their note is deleted.
+- **Server and apps must update together.** The Sync protocol is now 12, because an older app would not understand the "no space" answer and would stop syncing.
+
 ### v0.9.57: deleted text leaves old versions too
 
 - **Text you deleted also disappears from old versions.** Every note and conversation keeps, encrypted, the history of every edit: it is what lets two devices' simultaneous edits merge. Until now a deleted sentence stayed in that history, and anyone holding the note's key (another device of yours, a member, someone invited later) could read it in old versions. Now the app rewrites the history with each deleted letter replaced by a blank of the same size. Like using correction fluid on a notebook's old pages without tearing them out: the page numbers stay the same, so it still fits with anyone's copy, but what was deleted can no longer be read.

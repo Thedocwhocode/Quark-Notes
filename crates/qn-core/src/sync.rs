@@ -21,8 +21,8 @@ use qn_crypto::{
 use qn_sync_proto::{
     AccountId, Auth, ClientMsg, DOC_DELETED, DeviceInfo, DocId, ErrorCode, Fixed, HEADER_OLDER,
     Item, ItemKind, MANIFEST_SALT, MAX_BASE, MAX_SMALL_BLOB, OWN_ACCOUNT_CLOSED,
-    PQ_SIGNATURE_REQUIRED, PROTOCOL_VERSION, Role, ServerMsg, Sub, account_id, asset_salt, doc_id,
-    doc_salt, to_hex,
+    PQ_SIGNATURE_REQUIRED, PROTOCOL_VERSION, QuotaLimit, Role, SMALL_ITEM, ServerMsg, Sub, Usage,
+    account_id, asset_salt, doc_id, doc_salt, to_hex,
 };
 use serde::{Deserialize, Serialize};
 use serde_bytes::ByteBuf;
@@ -757,6 +757,9 @@ pub struct SyncChanges {
     pub errors: Vec<String>,
     /// This account's devices, when the server just listed them.
     pub devices: Option<Vec<DeviceView>>,
+    /// What this account keeps on the server and sent today, against its
+    /// ceilings, when the server just said (protocol 12).
+    pub usage: Option<Usage>,
     /// Notes whose attached files changed (one came, or was removed).
     pub attachments: BTreeSet<String>,
     /// The server just said this device's own account is closed (another
@@ -773,6 +776,7 @@ impl SyncChanges {
             && !self.shares
             && self.errors.is_empty()
             && self.devices.is_none()
+            && self.usage.is_none()
             && self.attachments.is_empty()
             && !self.account_closed
     }
@@ -782,6 +786,49 @@ impl SyncChanges {
 /// carries, and the history request it pays (note id and request number),
 /// if a history fold.
 type FoldInFlight = ([u8; 16], Option<(String, u64)>);
+
+/// How long sending stays paused after the server said the account is
+/// full, before this connection tries again (ms). Deleting a note on the
+/// server lifts the pause at once.
+const QUOTA_RETRY_MS: i64 = 15 * 60 * 1000;
+
+/// Sending held back because the server turned an item away for one of the
+/// account's ceilings (protocol 12): until `until` (ms), large items wait
+/// (pieces of attached files), and with `all` every change of content
+/// waits too. Key changes always go: the server never refuses them for
+/// space, and taking a member out must not wait.
+///
+/// > Analogy: a full suitcase. You stop packing the big things first; only
+/// > when even socks no longer fit do you stop packing altogether, until
+/// > something comes out.
+///
+/// With `folds`, folds of notes wait too: one was turned back for space,
+/// and stays owed until the pause ends.
+#[derive(Clone, Copy, Debug, Default)]
+struct QuotaPause {
+    all: bool,
+    folds: bool,
+    until: i64,
+}
+
+/// Whose ceiling a [`QuotaPause`] is about. Space and items are counted
+/// against a document's owner, so a full owner holds back only changes to
+/// that owner's documents (a person whose share lives in a full account
+/// still syncs their own notes). The day's allowance is counted against
+/// whoever writes, so it holds back everything this device sends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum PauseFor {
+    Owner([u8; 16]),
+    Day,
+}
+
+/// How long the person is told at most once that the server is full,
+/// across connections (ms): a connection that drops and comes back must
+/// not repeat it every few seconds.
+const QUOTA_SAID_EVERY_MS: i64 = 60 * 60 * 1000;
+
+/// Store key: when the person was last told that the server is full (ms).
+const QUOTA_SAID_AT: &str = "sync_quota_said_at";
 
 /// One connection's worth of sync state. Start a new one per connection.
 pub struct SyncSession {
@@ -874,6 +921,15 @@ pub struct SyncSession {
     /// ML-KEM card (ms), so an invite waiting for one asks again now and
     /// then, not on every poll (see `Workspace::awaiting_owed`).
     cards_asked: HashMap<[u8; 16], i64>,
+    /// Sending held back after the server said an account is full, or the
+    /// day's allowance is used up, by whose ceiling it is.
+    quota_pauses: HashMap<PauseFor, QuotaPause>,
+    /// Whether this connection already told the person the account is full
+    /// (once is enough; the space used is on the sync screen).
+    quota_said: bool,
+    /// Sizes of the changes of content on their way, by update id, so a
+    /// refusal for space tells a large item from a small one.
+    push_sizes: HashMap<[u8; 16], usize>,
     changes: SyncChanges,
 }
 
@@ -892,16 +948,50 @@ impl SyncSession {
         matches!(self.targets.get(&doc), Some(Target::Note(_))) || self.parked.contains(&doc)
     }
 
+    /// Forgets a push of ours that will not be answered on this connection
+    /// (given back, or turned away), so a later poll offers it again.
+    fn forget_push(&mut self, update: &[u8; 16]) {
+        self.in_flight.remove(update);
+        self.pieces.remove(update);
+        self.epochs_in_flight.remove(update);
+        self.push_sizes.remove(update);
+    }
+
+    /// Ends the pauses whose time is up (`now` in ms): whatever waited goes
+    /// on the next poll, and the server says again if it is still full.
+    fn end_quota_pauses(&mut self, now: i64) {
+        self.quota_pauses.retain(|_, p| now < p.until);
+    }
+
+    /// Whether a change of content of `len` bytes to a document of `owner`
+    /// waits for a pause. Our account index (`index`) is never held for its
+    /// owner's ceilings when the change is small: the server keeps extra
+    /// room there, so a full account can still delete notes.
+    fn quota_holds(&self, owner: [u8; 16], index: bool, len: usize) -> bool {
+        let stops = |p: &QuotaPause, all: bool| (all && p.all) || len > SMALL_ITEM;
+        self.quota_pauses
+            .get(&PauseFor::Day)
+            .is_some_and(|p| stops(p, true))
+            || self
+                .quota_pauses
+                .get(&PauseFor::Owner(owner))
+                .is_some_and(|p| stops(p, !index))
+    }
+
+    /// Whether folds of `owner`'s notes wait: one was turned back for space
+    /// (or for the day) and the pause has not ended.
+    fn folds_held(&self, owner: [u8; 16]) -> bool {
+        [PauseFor::Day, PauseFor::Owner(owner)]
+            .iter()
+            .any(|k| self.quota_pauses.get(k).is_some_and(|p| p.folds))
+    }
+
     /// Undoes what [`Workspace::sync_poll`] claimed for messages that will
     /// not be sent after all, so the next poll offers them again.
     pub fn release(&mut self, msgs: &[ClientMsg]) {
         for m in msgs {
             match m {
-                ClientMsg::Push { update, .. } => {
-                    self.in_flight.remove(&update.0);
-                    self.pieces.remove(&update.0);
-                    self.epochs_in_flight.remove(&update.0);
-                }
+                ClientMsg::Push { update, .. } => self.forget_push(&update.0),
                 ClientMsg::Subscribe { docs } => {
                     for sub in docs {
                         self.targets.remove(&sub.doc);
@@ -991,6 +1081,9 @@ impl SyncSession {
             account: None,
             manifest_fold: None,
             cards_asked: HashMap::new(),
+            quota_pauses: HashMap::new(),
+            quota_said: false,
+            push_sizes: HashMap::new(),
             changes: SyncChanges::default(),
         }
     }
@@ -1739,6 +1832,7 @@ impl Workspace {
             ServerMsg::Ack {
                 doc, update, seq, ..
             } => {
+                s.push_sizes.remove(&update.0);
                 if let Some((file, place)) = s.pieces.remove(&update.0) {
                     self.store.mark_piece_pushed(&file, place)?;
                     // A piece of a listed copy is not kept here: it goes
@@ -1947,6 +2041,13 @@ impl Workspace {
                 Ok(vec![])
             }
             ServerMsg::DeviceRevoked { .. } => Ok(vec![ClientMsg::ListDevices]),
+            ServerMsg::OverQuota { doc, update, limit } => {
+                Ok(self.over_quota(s, doc, update, limit))
+            }
+            ServerMsg::Usage(usage) => {
+                s.changes.usage = Some(usage);
+                Ok(vec![])
+            }
             ServerMsg::Error { code, message, doc } => {
                 // A fold the server turned down for its size. One that
                 // only forgot earlier versions is dropped, and said
@@ -2062,6 +2163,7 @@ impl Workspace {
             } => {
                 // Nothing was stored. The edit stays local and goes again,
                 // sealed under the newer key, once that key is here.
+                s.push_sizes.remove(&update.0);
                 let wanted = s.awaiting_key.entry(doc).or_insert(0);
                 *wanted = (*wanted).max(key_version);
                 // The server holds an epoch for that version: sealing under
@@ -2374,6 +2476,11 @@ impl Workspace {
                 // document is no longer followed here; a note itself goes
                 // only when the manifest says so, never on the server's word.
                 s.deleting.remove(&doc);
+                // Space came free on the document owner's account: what
+                // waited for it may go again (the day's allowance did not
+                // change).
+                let owner = self.ceiling_owner(s, doc);
+                s.quota_pauses.remove(&PauseFor::Owner(owner));
                 self.forget_pending_delete(doc)?;
                 s.targets.remove(&doc);
                 s.caught_up.remove(&doc);
@@ -2417,12 +2524,162 @@ impl Workspace {
         Ok(())
     }
 
+    /// The account whose ceilings a change to `doc` counts against on the
+    /// server: a shared note's owner, ours for everything else (our notes,
+    /// our account index, our attached files).
+    fn ceiling_owner(&self, s: &SyncSession, doc: DocId) -> [u8; 16] {
+        match s.targets.get(&doc) {
+            Some(Target::Note(id)) => {
+                self.note_owner_account(id)
+                    .unwrap_or_else(|_| self.account())
+                    .0
+            }
+            _ => self.account().0,
+        }
+    }
+
+    /// Whether a change of content of `len` bytes to `doc` waits for a
+    /// pause (see [`SyncSession::quota_holds`]).
+    fn quota_holds(&self, s: &SyncSession, doc: DocId, len: usize) -> bool {
+        !s.quota_pauses.is_empty()
+            && s.quota_holds(self.ceiling_owner(s, doc), doc == self.manifest_doc(), len)
+    }
+
+    /// The server turned change `update` to `doc` away for passing one of
+    /// the ceilings of the document's owner, or this device's day
+    /// (protocol 12). Nothing of it is lost: it stays queued here and goes
+    /// again once there is room. A change of content pauses that owner's
+    /// changes (large items first, all of them when even a small one did
+    /// not fit); a fold pauses that owner's folds and stays owed (a history
+    /// fold is not paid, so it goes again). The person is told at most once
+    /// an hour, and the space used is asked for when a pause starts, so the
+    /// sync screen can show it.
+    fn over_quota(
+        &mut self,
+        s: &mut SyncSession,
+        doc: DocId,
+        update: Fixed<16>,
+        limit: QuotaLimit,
+    ) -> Vec<ClientMsg> {
+        let ours = s.in_flight.contains(&update.0) || s.pieces.contains_key(&update.0);
+        let fold = !ours
+            && s.folds_in_flight
+                .get(&doc)
+                .is_some_and(|(id, _)| id == &update.0);
+        let size = s.push_sizes.get(&update.0).copied();
+        s.forget_push(&update.0);
+        if fold {
+            s.folds_in_flight.remove(&doc);
+            s.folds_sent.remove(&doc);
+        }
+        let key = match limit {
+            QuotaLimit::Daily => PauseFor::Day,
+            QuotaLimit::Storage | QuotaLimit::Items => PauseFor::Owner(self.ceiling_owner(s, doc)),
+        };
+        let fresh = !s.quota_pauses.contains_key(&key);
+        let pause = s.quota_pauses.entry(key).or_default();
+        pause.until = now_ms().saturating_add(QUOTA_RETRY_MS);
+        if fold {
+            pause.folds = true;
+        } else if ours {
+            // An item of unknown size counts as small: pausing too much
+            // only waits a while; pausing too little would knock again at
+            // once.
+            pause.all |= size.is_none_or(|n| n <= SMALL_ITEM);
+        }
+        if !std::mem::replace(&mut s.quota_said, true) && self.quota_say_now() {
+            s.changes.errors.push(
+                match limit {
+                    QuotaLimit::Storage => {
+                        "An account on the sync server is full: changes to its notes wait on this device until space is freed (deleting notes or attached files)."
+                    }
+                    QuotaLimit::Items => {
+                        "An account on the sync server holds as many changes as it may: changes to its notes wait on this device until notes are deleted."
+                    }
+                    QuotaLimit::Daily => {
+                        "You sent as much as the sync server takes in a day: new changes wait on this device and go as the day's allowance frees up."
+                    }
+                }
+                .into(),
+            );
+        }
+        if fresh {
+            vec![ClientMsg::Usage]
+        } else {
+            vec![]
+        }
+    }
+
+    /// Whether to tell the person now that the server is full: at most once
+    /// an hour across connections, kept in the store. A store that cannot be
+    /// read or written still lets the message through, once per connection.
+    fn quota_say_now(&mut self) -> bool {
+        let now = now_ms();
+        let last = self
+            .store
+            .meta(QUOTA_SAID_AT)
+            .ok()
+            .flatten()
+            .and_then(|v| <[u8; 8]>::try_from(v.as_slice()).ok())
+            .map(i64::from_le_bytes);
+        if last.is_some_and(|t| now.saturating_sub(t) < QUOTA_SAID_EVERY_MS && t <= now) {
+            return false;
+        }
+        if let Err(e) = self.store.set_meta(QUOTA_SAID_AT, &now.to_le_bytes()) {
+            eprintln!(
+                "quark-notes: could not note when the person was told of a full account: {e}"
+            );
+        }
+        true
+    }
+
+    /// Holds back, until their pause ends, the changes of content and the
+    /// folds in `out` that a [`QuotaPause`] stops, and gives them back to
+    /// the session so a later poll offers them again (a history fold held
+    /// here stays owed); records the size of every change of content that
+    /// does go. Key changes are never held: the server takes them whatever
+    /// the space, and taking a member out must not wait. Most of what a
+    /// pause stops is never built (see [`Workspace::poll_into`]); this is
+    /// the last, cheap check.
+    fn hold_for_quota(&self, s: &mut SyncSession, out: &mut Vec<ClientMsg>) {
+        let mut held = Vec::new();
+        out.retain(|m| {
+            let keep = match m {
+                ClientMsg::Push {
+                    doc,
+                    update,
+                    data,
+                    kind: ItemKind::Data,
+                } => {
+                    let wait = self.quota_holds(s, *doc, data.len());
+                    if !wait {
+                        s.push_sizes.insert(update.0, data.len());
+                    }
+                    !wait
+                }
+                ClientMsg::Compact { doc, .. } => {
+                    s.quota_pauses.is_empty() || !s.folds_held(self.ceiling_owner(s, *doc))
+                }
+                _ => true,
+            };
+            if !keep {
+                held.push(m.clone());
+            }
+            keep
+        });
+        s.release(&held);
+    }
+
     /// New subscriptions, pending answers to shares and local changes not
     /// yet on the server. Call after local edits and on a timer.
     pub fn sync_poll(&mut self, s: &mut SyncSession) -> Result<Vec<ClientMsg>> {
         let mut out = Vec::new();
+        s.end_quota_pauses(now_ms());
         match self.poll_into(s, &mut out) {
-            Ok(()) => Ok(out),
+            Ok(()) => {
+                self.hold_for_quota(s, &mut out);
+                Ok(out)
+            }
             Err(e) => {
                 // Nothing built here is sent. What it claimed (a header's
                 // generation, pushes on their way, documents followed) is
@@ -2521,7 +2778,11 @@ impl Workspace {
         out.extend(self.header_owed(s)?);
         // Our notes' history on the server, folded to forget what the
         // notes no longer show, a few notes a poll.
-        out.extend(self.history_folds_owed(s));
+        // Not while a fold of ours waits for space: it would be built only
+        // to be held back.
+        if !s.folds_held(self.account().0) {
+            out.extend(self.history_folds_owed(s));
+        }
         let mut subs = Vec::new();
         for (doc, target, salt) in self.all_targets()? {
             if s.targets.contains_key(&doc) || s.parked.contains(&doc) {
@@ -2550,7 +2811,7 @@ impl Workspace {
         let mk = self.mk.manifest_key();
         for u in self.store.unsynced_manifest(PUSH_BATCH)? {
             let Some(id) = u.update_id else { continue };
-            if !s.in_flight.insert(id) {
+            if self.quota_holds(s, manifest_doc, u.data.len()) || !s.in_flight.insert(id) {
                 continue;
             }
             out.push(ClientMsg::Push {
@@ -2643,6 +2904,12 @@ impl Workspace {
                     // local for now.
                     continue;
                 }
+                // Its owner's account is full: not signed and sealed only to
+                // be held back (the sealed edit is a little larger, which
+                // the last check catches).
+                if self.quota_holds(s, doc, u.data.len()) {
+                    continue;
+                }
                 if let Some(&wanted) = s.awaiting_key.get(&doc) {
                     if self.newest_key_version(&note_id)? < wanted {
                         // The server turned an edit back for a newer key
@@ -2699,7 +2966,11 @@ impl Workspace {
     /// hash that takes a key, of the file and the place, so a piece sent
     /// again (after a lost connection) is the same update to the server.
     fn push_pieces(&mut self, s: &mut SyncSession, out: &mut Vec<ClientMsg>) -> Result<()> {
-        if s.pieces.len() >= PIECES_IN_FLIGHT {
+        // Pieces are large items of our own account: none is read and
+        // sealed while a pause holds large items back.
+        if s.pieces.len() >= PIECES_IN_FLIGHT
+            || s.quota_holds(self.account().0, false, SMALL_ITEM + 1)
+        {
             return Ok(());
         }
         let index = self.mk.asset_index();
@@ -4359,8 +4630,9 @@ impl Workspace {
         Ok(Some(serde_json::to_vec(&pending)?))
     }
 
-    /// Drops a deletion the server in use answered.
-    fn forget_pending_delete(&self, doc: DocId) -> Result<()> {
+    /// Drops a deletion the server in use answered (or one no longer owed:
+    /// a removal undone).
+    pub(crate) fn forget_pending_delete(&self, doc: DocId) -> Result<()> {
         let server = self.configured_server()?;
         let mut pending = self.pending_deletes()?;
         let before = pending.len();
@@ -5145,6 +5417,14 @@ impl Workspace {
     }
 
     // ---------------------------------------------------------------- devices
+
+    /// Asks the server how much of this account's room is used (protocol
+    /// 12); the answer comes as [`SyncChanges::usage`]. Needs a ready session.
+    pub fn sync_usage(&self, s: &SyncSession) -> Result<Vec<ClientMsg>> {
+        s.connected_to("see the space used")?;
+        self.same_account(s)?;
+        Ok(vec![ClientMsg::Usage])
+    }
 
     /// Asks the server for this account's devices; needs a ready session.
     pub fn list_devices(&self, s: &SyncSession) -> Result<Vec<ClientMsg>> {
@@ -11207,6 +11487,186 @@ mod stale_tests {
         assert!(s.deleting.is_empty());
         assert!(s.parked.contains(&doc));
         assert!(!s.targets.contains_key(&doc));
+    }
+
+    /// Phase 14, deliverable 1: when the server says the account is full,
+    /// the change stays queued here and sending pauses: large items first,
+    /// everything but key changes once even a small one did not fit. The
+    /// person is told once, the space used is asked for, and the pause
+    /// ends after a while or as soon as a deletion frees space.
+    #[test]
+    fn a_full_account_pauses_sending_until_space_comes_free() {
+        let (_d, mut w, mut s, note_id, doc) = synced_edit_acked();
+        w.set_note_text(&note_id, "mais uma edição").unwrap();
+        let out = w.sync_poll(&mut s).unwrap();
+        let edit = out
+            .iter()
+            .find_map(|m| match m {
+                ClientMsg::Push { doc: d, update, .. } if *d == doc => Some(*update),
+                _ => None,
+            })
+            .expect("the edit goes");
+        let answer = w
+            .sync_handle(
+                &mut s,
+                ServerMsg::OverQuota {
+                    doc,
+                    update: edit,
+                    limit: QuotaLimit::Storage,
+                },
+            )
+            .unwrap();
+        assert_eq!(answer, vec![ClientMsg::Usage], "asks for the space used");
+        let said = s.take_changes().errors;
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(said[0].contains("full"), "{said:?}");
+        // A small item was refused: nothing of content goes, the edit stays
+        // queued, and the person is not told again.
+        let pushes = |out: &[ClientMsg]| {
+            out.iter()
+                .filter(|m| {
+                    matches!(
+                        m,
+                        ClientMsg::Push {
+                            kind: ItemKind::Data,
+                            ..
+                        }
+                    )
+                })
+                .count()
+        };
+        assert_eq!(pushes(&w.sync_poll(&mut s).unwrap()), 0);
+        assert!(
+            w.store
+                .unsynced_after(0, 10)
+                .unwrap()
+                .iter()
+                .any(|(n, _)| *n == note_id)
+        );
+        w.sync_handle(
+            &mut s,
+            ServerMsg::OverQuota {
+                doc,
+                update: edit,
+                limit: QuotaLimit::Storage,
+            },
+        )
+        .unwrap();
+        assert!(s.take_changes().errors.is_empty());
+        // A deletion on the server frees space: the edit goes again.
+        w.sync_handle(
+            &mut s,
+            ServerMsg::Deleted {
+                doc: Fixed([0x5e; 16]),
+            },
+        )
+        .unwrap();
+        assert_eq!(pushes(&w.sync_poll(&mut s).unwrap()), 1);
+
+        // The answer to asking for the space used reaches the screen.
+        let usage = qn_sync_proto::Usage {
+            stored: 10,
+            stored_max: 20,
+            items: 1,
+            items_max: 5,
+            sent_today: 3,
+            sent_max: 30,
+            day_ends_in: 60,
+        };
+        assert_eq!(w.sync_usage(&s).unwrap(), vec![ClientMsg::Usage]);
+        w.sync_handle(&mut s, ServerMsg::Usage(usage)).unwrap();
+        assert_eq!(s.take_changes().usage, Some(usage));
+    }
+
+    /// The pause holds back large items only when a large one was refused,
+    /// never key changes, and ends on its own after a while.
+    #[test]
+    fn the_pause_tells_large_items_from_small_ones_and_ends() {
+        let d = tempfile::tempdir().unwrap();
+        let w = workspace(&d);
+        let mut s = SyncSession::ready_for_tests();
+        let own = PauseFor::Owner(w.account().0);
+        let push = |n: u8, len: usize, kind| ClientMsg::Push {
+            doc: Fixed([1; 16]),
+            update: Fixed([n; 16]),
+            data: ByteBuf::from(vec![0; len]),
+            kind,
+        };
+        let now = 1_000;
+        let pause = |all| QuotaPause {
+            all,
+            folds: false,
+            until: now + 10,
+        };
+        s.quota_pauses.insert(own, pause(false));
+        let mut out = vec![
+            push(1, SMALL_ITEM + 1, ItemKind::Data),
+            push(2, 10, ItemKind::Data),
+            push(3, SMALL_ITEM + 1, ItemKind::KeyEpoch),
+        ];
+        s.in_flight.insert([1; 16]);
+        w.hold_for_quota(&mut s, &mut out);
+        assert_eq!(out.len(), 2, "the large edit waits");
+        assert!(
+            !s.in_flight.contains(&[1; 16]),
+            "and is offered again later"
+        );
+        assert_eq!(s.push_sizes.get(&[2; 16]), Some(&10));
+        s.quota_pauses.insert(own, pause(true));
+        let mut out = vec![push(4, 10, ItemKind::Data), push(5, 10, ItemKind::KeyEpoch)];
+        w.hold_for_quota(&mut s, &mut out);
+        assert_eq!(out, vec![push(5, 10, ItemKind::KeyEpoch)]);
+        s.end_quota_pauses(now + 10);
+        let mut out = vec![push(4, 10, ItemKind::Data)];
+        w.hold_for_quota(&mut s, &mut out);
+        assert_eq!(out.len(), 1, "the pause ended");
+        assert!(s.quota_pauses.is_empty());
+    }
+
+    /// A full owner holds back only changes to that owner's documents, and
+    /// small changes to our account index never wait for our own ceilings
+    /// (so a full account can still delete notes); the day's pause holds
+    /// back everything this device sends.
+    #[test]
+    fn a_full_owner_holds_back_only_their_documents() {
+        let (mine, theirs) = ([1; 16], [2; 16]);
+        let mut s = SyncSession::ready_for_tests();
+        s.quota_pauses.insert(
+            PauseFor::Owner(theirs),
+            QuotaPause {
+                all: true,
+                folds: true,
+                until: i64::MAX,
+            },
+        );
+        assert!(s.quota_holds(theirs, false, 10));
+        assert!(!s.quota_holds(mine, false, 10), "our own notes still go");
+        assert!(!s.quota_holds(mine, false, SMALL_ITEM + 1));
+        assert!(s.folds_held(theirs) && !s.folds_held(mine));
+        s.quota_pauses.insert(
+            PauseFor::Owner(mine),
+            QuotaPause {
+                all: true,
+                folds: false,
+                until: i64::MAX,
+            },
+        );
+        assert!(s.quota_holds(mine, false, 10));
+        assert!(!s.quota_holds(mine, true, 10), "a small index change goes");
+        assert!(
+            s.quota_holds(mine, true, SMALL_ITEM + 1),
+            "a large one waits"
+        );
+        s.quota_pauses.clear();
+        s.quota_pauses.insert(
+            PauseFor::Day,
+            QuotaPause {
+                all: true,
+                folds: false,
+                until: i64::MAX,
+            },
+        );
+        assert!(s.quota_holds(mine, true, 10) && s.quota_holds(theirs, false, 10));
     }
 
     /// Nothing is queued while sync is off: a note that never reached a

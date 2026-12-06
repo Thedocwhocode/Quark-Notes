@@ -9,14 +9,9 @@ import { useAlive } from "../lib/alive";
 import { errorText } from "../lib/api";
 import { useT } from "../i18n";
 import type { AttachmentInfo, PdfAdded } from "../lib/types";
+import { sizeText } from "../lib/size";
 import { ConfirmDialog } from "./NameDialog";
 import { MAX_PDF_BYTES, PDF_ACCEPT, pdfOutcome } from "./PdfDialog";
-
-/** A size in the units people read: KB under a megabyte, MB above. */
-export function sizeText(bytes: number, locale: string): string {
-  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024)).toLocaleString(locale)} KB`;
-  return `${(bytes / (1024 * 1024)).toLocaleString(locale, { maximumFractionDigits: 1 })} MB`;
-}
 
 /** "Anexar PDF", beside the note's other tools. */
 export function AttachPdfButton({

@@ -1324,6 +1324,22 @@ malware, então, acontece onde o arquivo é decifrado: no aparelho de quem o rec
    resta. Pedaços órfãos (de um envio interrompido ou de um anexo apagado) são limpos
    depois de um prazo, e um alarme avisa quando o disco do servidor passa de um nível.
    Isso também impede que o Sync vire hospedagem gratuita de arquivos de terceiros.
+   *Feito:* na v0.9.58 (protocolo 12). O servidor guarda por conta `used_bytes` e
+   `used_items` e confere o teto na mesma instrução que grava, dentro da transação do
+   item; o envio do dia fica em memória, por conta. Itens de até 64 KiB têm folga além
+   do teto, para uma conta cheia ainda poder apagar e escrever; o índice da conta tem
+   folga maior ainda para itens pequenos, e trocas de chave nunca são recusadas. O
+   espaço é cobrado do dono do documento e o envio do dia de quem escreve; as dobras
+   contam no dia, e uma dobra recusada por espaço continua devida. O app pausa só o que
+   vai para o dono cheio (ou tudo, quando é o dia), sem cifrar de novo durante a pausa,
+   e tenta de novo em 15 minutos ou depois de uma remoção; a janela de sincronização
+   mostra o espaço e as alterações guardadas. O alarme é
+   `QN_STORAGE_ALERT_GIB`. Um anexo removido em qualquer aparelho pede ao servidor que
+   apague os pedaços dele, na mesma transação da mudança do manifesto; um envio
+   interrompido não deixa órfãos, porque o manifesto e os pedaços ficam guardados no
+   aparelho e voltam à fila na próxima conexão. Limites: anexos removidos antes da
+   v0.9.58 continuam no servidor até a nota deles ser apagada, e o envio do dia
+   recomeça quando o servidor reinicia.
 3. **Leitor do protocolo à prova de entradas hostis.** Fuzzing do decodificador de
    quadros e de cada mensagem, com o tamanho declarado conferido antes de qualquer
    reserva de memória, tempo máximo por mensagem e o número de pedaços de um anexo

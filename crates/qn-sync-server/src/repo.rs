@@ -10,9 +10,11 @@ use std::future::Future;
 use std::sync::{Arc, Mutex};
 
 use qn_sync_proto::{
-    AccountId, DSA_KEY_PINNED, DeviceInfo, DocId, Fixed, ItemKind, Role, UpdateId,
+    AccountId, DSA_KEY_PINNED, DeviceInfo, DocId, Fixed, ItemKind, QuotaLimit, Role, UpdateId,
     key_epoch_version,
 };
+
+use crate::limits::{Ceiling, passed};
 
 #[derive(Debug, thiserror::Error)]
 pub enum RepoError {
@@ -23,6 +25,10 @@ pub enum RepoError {
     /// The account was closed for good (protocol 4).
     #[error("this account was closed")]
     Closed,
+    /// Storing the item would pass the owner's ceiling (protocol 12);
+    /// nothing changed.
+    #[error("the owner's {0:?} ceiling would be passed")]
+    OverQuota(QuotaLimit),
 }
 
 pub type RepoResult<T> = Result<T, RepoError>;
@@ -235,6 +241,13 @@ pub trait Repo: Send + Sync + 'static {
 
     /// Adds an update to the document's log and gives its sequence number; an update
     /// this device already pushed keeps its place and is marked a duplicate.
+    ///
+    /// With a `ceiling`, the update goes in only if the document owner's
+    /// documents then hold no more than it allows; otherwise nothing changes
+    /// and the answer is [`RepoError::OverQuota`]. The check and the write
+    /// are one step, so two pushes at once cannot both slip under it.
+    /// `None` stores it whatever the use (a key epoch: a removal must always
+    /// get through), though it still counts.
     fn append(
         &self,
         doc: DocId,
@@ -242,6 +255,7 @@ pub trait Repo: Send + Sync + 'static {
         update: UpdateId,
         data: Vec<u8>,
         kind: ItemKind,
+        ceiling: Option<Ceiling>,
     ) -> impl Future<Output = RepoResult<Appended>> + Send;
 
     /// Where an update this device already pushed sits in the log, if it
@@ -269,6 +283,10 @@ pub trait Repo: Send + Sync + 'static {
 
     /// Appends `data` as a base item and deletes the edits up to `covers`,
     /// in one step. Returns the base's sequence number.
+    ///
+    /// A fold usually frees space, and one that does always goes in. One
+    /// whose base is larger than what it replaces is held to `ceiling` like
+    /// an append ([`RepoError::OverQuota`], nothing changed).
     fn compact(
         &self,
         doc: DocId,
@@ -276,7 +294,17 @@ pub trait Repo: Send + Sync + 'static {
         device: DeviceId,
         update: UpdateId,
         data: Vec<u8>,
+        ceiling: Option<Ceiling>,
     ) -> impl Future<Output = RepoResult<u64>> + Send;
+
+    /// What the documents `account` owns keep: bytes of their logs' items
+    /// and the number of items (protocol 12). Only what the server stores
+    /// for the log is counted, not the ids around it.
+    fn usage(&self, account: AccountId) -> impl Future<Output = RepoResult<(u64, u64)>> + Send;
+
+    /// The bytes every document's log keeps, all accounts together: what the
+    /// disk alarm watches.
+    fn total_stored(&self) -> impl Future<Output = RepoResult<u64>> + Send;
 
     /// Adds or changes a member (`Some(role)`) or removes one (`None`).
     /// Adding a closed account fails with [`RepoError::Closed`].
@@ -342,6 +370,18 @@ struct Doc {
     head: u64,
 }
 
+impl Doc {
+    /// Adds an item at the end of the log and remembers which device sent
+    /// it under which id (for retries); gives back its place in the log.
+    fn push(&mut self, device: DeviceId, update: UpdateId, data: Vec<u8>, kind: ItemKind) -> u64 {
+        self.head += 1;
+        let seq = self.head;
+        self.updates.insert(seq, (device, update, data, kind));
+        self.seen.insert((device, update), seq);
+        seq
+    }
+}
+
 struct Device {
     account: AccountId,
     revoked: bool,
@@ -373,6 +413,28 @@ struct Mem {
     /// Each envelope's recipient, sender, payload and, for a share, its document.
     envelopes: BTreeMap<u64, (AccountId, AccountId, Vec<u8>, Option<DocId>)>,
     next_envelope: u64,
+}
+
+impl Mem {
+    /// The document `doc`, to change, or a conflict if there is none.
+    fn doc_mut(&mut self, doc: DocId) -> RepoResult<&mut Doc> {
+        self.docs
+            .get_mut(&doc)
+            .ok_or(RepoError::Conflict("no such doc"))
+    }
+
+    /// The bytes and items the logs of `owner`'s documents keep. Walks the
+    /// documents: fine for tests and local trials, which is what this
+    /// store is for.
+    fn usage_of(&self, owner: AccountId) -> (u64, u64) {
+        self.docs
+            .values()
+            .filter(|d| d.owner == owner)
+            .flat_map(|d| d.updates.values())
+            .fold((0, 0), |(b, n), (_, _, data, _)| {
+                (b + data.len() as u64, n + 1)
+            })
+    }
 }
 
 /// Everything in memory. Lost on restart; for tests and local trials.
@@ -770,22 +832,24 @@ impl Repo for MemRepo {
         update: UpdateId,
         data: Vec<u8>,
         kind: ItemKind,
+        ceiling: Option<Ceiling>,
     ) -> RepoResult<Appended> {
         self.with(|m| {
-            let d = m
-                .docs
-                .get_mut(&doc)
-                .ok_or(RepoError::Conflict("no such doc"))?;
+            let d = m.doc_mut(doc)?;
             if let Some(seq) = d.seen.get(&(device, update)) {
                 return Ok(Appended {
                     seq: *seq,
                     duplicate: true,
                 });
             }
-            d.head += 1;
-            let seq = d.head;
-            d.updates.insert(seq, (device, update, data, kind));
-            d.seen.insert((device, update), seq);
+            let owner = d.owner;
+            if let Some(c) = ceiling {
+                let (bytes, items) = m.usage_of(owner);
+                if let Some(limit) = passed((bytes + data.len() as u64, items + 1), c) {
+                    return Err(RepoError::OverQuota(limit));
+                }
+            }
+            let seq = m.doc_mut(doc)?.push(device, update, data, kind);
             Ok(Appended {
                 seq,
                 duplicate: false,
@@ -846,23 +910,58 @@ impl Repo for MemRepo {
         device: DeviceId,
         update: UpdateId,
         data: Vec<u8>,
+        ceiling: Option<Ceiling>,
     ) -> RepoResult<u64> {
         self.with(|m| {
-            let d = m
-                .docs
-                .get_mut(&doc)
-                .ok_or(RepoError::Conflict("no such doc"))?;
+            let d = m.docs.get(&doc).ok_or(RepoError::Conflict("no such doc"))?;
             if covers > d.head {
                 return Err(RepoError::Conflict("covers more than the log holds"));
             }
-            d.head += 1;
-            let seq = d.head;
-            d.updates
-                .insert(seq, (device, update, data, ItemKind::Base));
-            d.seen.insert((device, update), seq);
+            // What the fold takes out: the items up to `covers`, key epochs
+            // aside (they stay).
+            let (freed, gone) = d
+                .updates
+                .range(..=covers)
+                .filter(|(_, (_, _, _, kind))| *kind != ItemKind::KeyEpoch)
+                .fold((0u64, 0u64), |(b, n), (_, (_, _, data, _))| {
+                    (b + data.len() as u64, n + 1)
+                });
+            let owner = d.owner;
+            if let Some(c) = ceiling {
+                // Only a count the fold grows is held to its ceiling, as in
+                // the database (`pg::add_usage`).
+                let (bytes, items) = m.usage_of(owner);
+                let len = data.len() as u64;
+                let after = (
+                    if len > freed { bytes - freed + len } else { 0 },
+                    if gone == 0 { items + 1 } else { 0 },
+                );
+                if let Some(limit) = passed(after, c) {
+                    return Err(RepoError::OverQuota(limit));
+                }
+            }
+            let d = m.doc_mut(doc)?;
+            let seq = d.push(device, update, data, ItemKind::Base);
             d.updates
                 .retain(|s, (_, _, _, kind)| *s > covers || *kind == ItemKind::KeyEpoch);
             Ok(seq)
+        })
+    }
+
+    /// The bytes and items `account`'s documents keep, walking the logs in memory.
+    async fn usage(&self, account: AccountId) -> RepoResult<(u64, u64)> {
+        self.with(|m| Ok(m.usage_of(account)))
+    }
+
+    /// Every byte the server keeps in document logs, summed over every
+    /// log in memory.
+    async fn total_stored(&self) -> RepoResult<u64> {
+        self.with(|m| {
+            Ok(m.docs
+                .values()
+                .flat_map(|d| d.updates.values())
+                .map(|(_, _, data, _)| data.len() as u64)
+                .sum())
         })
     }
 
@@ -876,10 +975,7 @@ impl Repo for MemRepo {
             if role.is_some() && m.closed.contains(&member) {
                 return Err(RepoError::Closed);
             }
-            let d = m
-                .docs
-                .get_mut(&doc)
-                .ok_or(RepoError::Conflict("no such doc"))?;
+            let d = m.doc_mut(doc)?;
             match role {
                 Some(r) => {
                     let at = d.head;
@@ -900,10 +996,7 @@ impl Repo for MemRepo {
         before: Option<u64>,
     ) -> RepoResult<bool> {
         self.with(|m| {
-            let d = m
-                .docs
-                .get_mut(&doc)
-                .ok_or(RepoError::Conflict("no such doc"))?;
+            let d = m.doc_mut(doc)?;
             if let Some((_, at)) = d.members.get(&member)
                 && before.is_some_and(|b| *at >= b)
             {
@@ -916,10 +1009,7 @@ impl Repo for MemRepo {
 
     async fn set_role(&self, doc: DocId, member: AccountId, role: Role) -> RepoResult<bool> {
         self.with(|m| {
-            let d = m
-                .docs
-                .get_mut(&doc)
-                .ok_or(RepoError::Conflict("no such doc"))?;
+            let d = m.doc_mut(doc)?;
             Ok(match d.members.get_mut(&member) {
                 Some((r, _)) => {
                     *r = role;

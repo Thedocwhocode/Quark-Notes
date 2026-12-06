@@ -22,6 +22,7 @@ import type {
   NoteKind,
   NoteSummary,
   SyncInfo,
+  SyncUsage,
 } from "../lib/types";
 import { Sidebar, type Place } from "../components/Sidebar";
 import { NoteList } from "../components/NoteList";
@@ -137,6 +138,8 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
   const [askClosed, setAskClosed] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
   const [devices, setDevices] = useState<DeviceView[] | null>(null);
+  // The account's room on the sync server, as the server last said.
+  const [usage, setUsage] = useState<SyncUsage | null>(null);
   // Notes this vault may only read (shared as reader, or access removed).
   const [readOnly, setReadOnly] = useState<Record<string, boolean>>({});
   // Bumped when a note changed outside its editor (on another device, or
@@ -329,9 +332,12 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         if (e.kind === "status") {
           const { kind: _kind, ...info } = e;
           setSync(info);
+          // Sync turned off: the space used belonged to that server.
+          if (!info.enabled) setUsage(null);
           return;
         }
         if (e.devices) setDevices(e.devices);
+        if (e.usage) setUsage(e.usage);
         if (e.tree) {
           api.folders().then(setFolders, () => undefined);
           setReadOnly({});
@@ -763,6 +769,7 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
       <SyncDialog
         open={syncOpen}
         info={sync}
+        usage={usage}
         onClose={() => setSyncOpen(false)}
         onChange={setSync}
         onTrust={() => {
