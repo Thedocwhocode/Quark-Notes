@@ -196,9 +196,18 @@ async fn log_size(
 /// [`RepoError::OverQuota`] names which ceiling and nothing changed (the
 /// caller's transaction is dropped). One conditional `UPDATE`, so the
 /// check and the count are one step even with two pushes at once.
+///
+/// A ceiling with its own room (`own_log`, the folder list's small
+/// changes) gets a second chance when the account check fails: the change
+/// still goes in, counted as usual, if document `doc`'s own log stays
+/// within that room once it is in. So a full account can still record a
+/// deletion in its folder list, and the list's own log bounds what this
+/// lets through (see [`Quotas::manifest_ceiling`](crate::limits::Quotas)).
+/// The log's size is read only on that path, never on an accepted push.
 async fn add_usage(
     t: &deadpool_postgres::Transaction<'_>,
     owner: &[u8],
+    doc: &[u8],
     bytes: i64,
     items: i64,
     ceiling: Option<Ceiling>,
@@ -225,7 +234,8 @@ async fn add_usage(
     if changed == 1 {
         return Ok(());
     }
-    // Refused: say which ceiling, from what the account keeps now.
+    // Refused: say which ceiling, from what the account keeps now
+    // (read before the folder list's own room adds the change).
     let used = t
         .query_opt(
             "SELECT used_bytes, used_items FROM qn_accounts WHERE id = $1",
@@ -235,6 +245,28 @@ async fn add_usage(
         .map_err(db)?
         .map(|r| (r.get::<_, i64>(0), r.get::<_, i64>(1)))
         .unwrap_or((0, 0));
+    // The folder list's own room: its own log, with the change in, within
+    // what the ceiling grants it. The count goes in first, which locks the
+    // account's row, then the document's row is locked (the order every
+    // write takes them), so two pushes to the list cannot both read the old
+    // size; if the log has no room, the error drops the transaction and the
+    // count with it.
+    if let Some((room_bytes, room_items)) = c.own_log {
+        t.execute(
+            "UPDATE qn_accounts SET used_bytes = used_bytes + $2, used_items = used_items + $3 WHERE id = $1",
+            &[&owner, &bytes, &items],
+        )
+        .await
+        .map_err(db)?;
+        t.execute("UPDATE qn_docs SET head = head WHERE id = $1", &[&doc])
+            .await
+            .map_err(db)?;
+        let (log_bytes, log_items) = log_size(t, doc, "", &[]).await?;
+        let fits = |now: i64, by: i64, room: u64| by <= 0 || now.saturating_add(by) <= big(room);
+        if fits(log_bytes, bytes, room_bytes) && fits(log_items, items, room_items) {
+            return Ok(());
+        }
+    }
     // Only a measure that grows can pass its ceiling: a fold that frees
     // items is not refused for the items an account already has.
     let grown = |now: i64, by: i64| {
@@ -260,7 +292,7 @@ async fn delete_doc_rows(
     owner: &[u8],
 ) -> RepoResult<Vec<AccountId>> {
     let (bytes, items) = log_size(t, id, "", &[]).await?;
-    add_usage(t, owner, -bytes, -items, None).await?;
+    add_usage(t, owner, id, -bytes, -items, None).await?;
     let mut members = Vec::new();
     for m in t
         .query(
@@ -499,8 +531,32 @@ impl PgRepo {
                 0
             }
         };
+        // The step that makes the writer table: the ones after it fence.
+        let writer_made = MIGRATIONS
+            .iter()
+            .position(|steps| {
+                steps
+                    .iter()
+                    .any(|q| q.contains("CREATE TABLE IF NOT EXISTS qn_writer"))
+            })
+            .unwrap_or(usize::MAX);
         for (i, steps) in MIGRATIONS.iter().enumerate().skip(current) {
             let t = c.transaction().await.map_err(db)?;
+            // A server of the previous version may still be writing (the
+            // new one started before the old one stopped). Raising the
+            // writer generation first fences it out for good: this waits
+            // for its writes under way (they hold the row for share, see
+            // `PgRepo::fence`), holds back the next ones until the step is
+            // in, and makes them fail after. So nothing it writes can slip
+            // past a step that reads the data, such as the protocol 12
+            // count of what each account keeps. The old server keeps its
+            // claim (the new one then refuses to start, as for any second
+            // server) until it is stopped.
+            if i > writer_made {
+                t.execute("UPDATE qn_writer SET generation = generation + 1", &[])
+                    .await
+                    .map_err(db)?;
+            }
             for sql in *steps {
                 t.batch_execute(sql).await.map_err(db)?;
             }
@@ -1155,7 +1211,7 @@ impl Repo for PgRepo {
             .get(0);
         // The owner's count before the document's head: the order every
         // write takes the two rows (see `delete_doc`).
-        add_usage(&t, &owner, data.len() as i64, 1, ceiling).await?;
+        add_usage(&t, &owner, d, data.len() as i64, 1, ceiling).await?;
         let head: i64 = t
             .query_opt("SELECT head FROM qn_docs WHERE id = $1", &[&d])
             .await
@@ -1281,7 +1337,7 @@ impl Repo for PgRepo {
             &[&covers, &ItemKind::KeyEpoch.code()],
         )
         .await?;
-        add_usage(&t, &owner, data.len() as i64 - freed, 1 - gone, ceiling).await?;
+        add_usage(&t, &owner, d, data.len() as i64 - freed, 1 - gone, ceiling).await?;
         let seq = head + 1;
         t.execute("UPDATE qn_docs SET head = $2 WHERE id = $1", &[&d, &seq])
             .await

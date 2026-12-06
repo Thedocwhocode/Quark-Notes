@@ -14,9 +14,9 @@ import type {
 import { findDialog } from "../test/dialog";
 import { fakeApi, off } from "../test/app";
 
-/** The status event of sync coming online with the server "wss://s". */
-function onlineEvent(): SyncEvent {
-  return { kind: "status", ...off, enabled: true, server: "wss://s", state: "online" };
+/** The status event of sync coming online with `server` ("wss://s" unless given). */
+function onlineEvent(server = "wss://s"): SyncEvent {
+  return { kind: "status", ...off, enabled: true, server, state: "online" };
 }
 
 /** Opens "Contatos e aparelhos" from the sync chip once it says "Sincronizado". */
@@ -296,6 +296,14 @@ describe("sync in the window", () => {
     expect(usage.textContent).toContain("Enviado hoje: 512 KB de 2 GB");
     expect(usage.textContent).toContain("10 de 1.000 alterações guardadas");
     expect(usage.textContent).toContain("quase cheia");
+    // The same server and account again: the reading stays.
+    await push(onlineEvent());
+    expect(within(dialog).queryByShadowTestId("sync-usage")).not.toBeNull();
+    // Another server: the reading belonged to the old one and goes away.
+    await push(onlineEvent("wss://other"));
+    await waitFor(() =>
+      expect(within(dialog).queryByShadowTestId("sync-usage")).toBeNull(),
+    );
   });
 
   it("names a contact in the contacts screen", async () => {

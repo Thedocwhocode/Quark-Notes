@@ -1328,18 +1328,25 @@ malware, então, acontece onde o arquivo é decifrado: no aparelho de quem o rec
    `used_items` e confere o teto na mesma instrução que grava, dentro da transação do
    item; o envio do dia fica em memória, por conta. Itens de até 64 KiB têm folga além
    do teto, para uma conta cheia ainda poder apagar e escrever; o índice da conta tem
-   folga maior ainda para itens pequenos, e trocas de chave nunca são recusadas. O
-   espaço é cobrado do dono do documento e o envio do dia de quem escreve; as dobras
+   um espaço próprio para itens pequenos (256 MiB e 100 000 itens no histórico dele),
+   que vale mesmo numa conta já acima dos tetos, e trocas de chave e envelopes nunca são
+   recusados (os envelopes contam no dia). O servidor não inicia com tetos abaixo de um
+   item, e cada migração cerca o servidor da versão anterior. O espaço é cobrado do dono do documento e o envio do dia de quem escreve; as dobras
    contam no dia, e uma dobra recusada por espaço continua devida. O app pausa só o que
    vai para o dono cheio (ou tudo, quando é o dia), sem cifrar de novo durante a pausa,
-   e tenta de novo em 15 minutos ou depois de uma remoção; a janela de sincronização
-   mostra o espaço e as alterações guardadas. O alarme é
-   `QN_STORAGE_ALERT_GIB`. Um anexo removido em qualquer aparelho pede ao servidor que
-   apague os pedaços dele, na mesma transação da mudança do manifesto; um envio
-   interrompido não deixa órfãos, porque o manifesto e os pedaços ficam guardados no
-   aparelho e voltam à fila na próxima conexão. Limites: anexos removidos antes da
-   v0.9.58 continuam no servidor até a nota deles ser apagada, e o envio do dia
-   recomeça quando o servidor reinicia.
+   e tenta de novo em 15 minutos (antes, só quando o servidor confirma a remoção de
+   uma nota do dono cheio; a pausa pelo dia espera o seu tempo); a janela de
+   sincronização mostra o espaço e as alterações guardadas. O alarme
+   `QN_STORAGE_ALERT_GIB` soma o que as contas guardam, não o disco: o espaço livre do
+   disco ainda fica para o monitoramento de quem hospeda. Um anexo removido em qualquer
+   aparelho pede ao servidor que apague os pedaços dele, na mesma transação da mudança
+   do manifesto. Um envio interrompido volta à fila na próxima conexão, porque o
+   manifesto e os pedaços ficam guardados no aparelho; se o aparelho nunca mais se
+   conectar, os pedaços já enviados ficam no servidor, contando no espaço da conta,
+   até a conta ser encerrada (limpar esses órfãos no servidor fica para depois).
+   Limites: anexos removidos antes da v0.9.58 continuam no servidor, e apagar a nota
+   deles não os remove (saem quando a conta é encerrada); o envio do dia recomeça
+   quando o servidor reinicia.
 3. **Leitor do protocolo à prova de entradas hostis.** Fuzzing do decodificador de
    quadros e de cada mensagem, com o tamanho declarado conferido antes de qualquer
    reserva de memória, tempo máximo por mensagem e o número de pedaços de um anexo

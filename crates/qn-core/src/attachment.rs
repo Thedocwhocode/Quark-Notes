@@ -300,9 +300,18 @@ impl Workspace {
             // instead; the state still converges, because the next
             // projection of the manifest erases a local file it does not
             // list (`project_attachments`), here as on the other devices.
-            self.write_manifest(|_, m| m.put_attachment(&entry))?;
-            // Listed again, so its pieces stay on the server too.
-            self.forget_pending_delete(doc)?;
+            // Listed again, so its pieces stay on the server too: the
+            // deletion owed is cancelled in the same transaction that puts
+            // the entry back, so a crash between the two cannot leave the
+            // file listed with its server copy still due to go.
+            let left = self.server_deletes_without(doc)?;
+            self.write_manifest_with(
+                |_, m| m.put_attachment(&entry),
+                |st| match &left {
+                    Some(owed) => crate::sync::store_pending_deletes(st, owed.as_deref()),
+                    None => Ok(()),
+                },
+            )?;
             return Err(e.into());
         }
         // Nothing left to read in its document.

@@ -318,11 +318,20 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
     });
   }, [api]);
 
+  // Which server and account the space used was read for: like a name
+  // tag on a meter reading, a reading for another server or account is
+  // thrown away instead of being shown under the new one.
+  const usageFor = useRef<string | null>(null);
+
   useEffect(() => {
     let off: (() => void) | null = null;
     let alive = true;
     api.syncInfo().then(
-      (i) => alive && setSync(i),
+      (i) => {
+        if (!alive) return;
+        usageFor.current = usageIdentity(i);
+        setSync(i);
+      },
       () => undefined,
     );
     readShares().catch(() => undefined);
@@ -332,8 +341,13 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         if (e.kind === "status") {
           const { kind: _kind, ...info } = e;
           setSync(info);
-          // Sync turned off: the space used belonged to that server.
-          if (!info.enabled) setUsage(null);
+          // Sync turned off, or another server or account: the space used
+          // belonged to the old one.
+          const who = usageIdentity(info);
+          if (who !== usageFor.current) {
+            usageFor.current = who;
+            setUsage(null);
+          }
           return;
         }
         if (e.devices) setDevices(e.devices);
@@ -922,4 +936,10 @@ function withoutNote(lists: Record<string, LeftNote[]>, id: string): Record<stri
     if (kept.length > 0) out[folder] = kept;
   }
   return changed ? out : lists;
+}
+
+/** The server and account a reading of the space used belongs to, or null
+ * with sync off: two readings with the same identity are for the same meter. */
+function usageIdentity(i: Pick<SyncInfo, "enabled" | "server" | "share_code">): string | null {
+  return i.enabled ? `${i.server ?? ""}\n${i.share_code}` : null;
 }

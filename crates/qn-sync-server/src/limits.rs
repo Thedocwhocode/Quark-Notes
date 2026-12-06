@@ -18,7 +18,7 @@ use std::net::IpAddr;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use qn_sync_proto::{AccountId, QuotaLimit};
+use qn_sync_proto::{AccountId, MAX_FRAME, QuotaLimit};
 
 /// A ceiling: at most `max` events per `window`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -181,9 +181,12 @@ const GIB: u64 = 1024 * 1024 * 1024;
 const MIB: u64 = 1024 * 1024;
 
 /// An item this size or smaller is small: an edit, a change of the folder
-/// list, an envelope. Small items get the room past each ceiling that
-/// [`Quotas`] gives them; pieces of files (1 MiB each) do not. The same
-/// line the apps use to decide what to pause.
+/// list. Small items get the room past each ceiling that [`Quotas`] gives
+/// them; pieces of files (1 MiB each) do not. The same line the apps use
+/// to decide what to pause. Envelopes (invites, at most 128 KiB each) are
+/// not stored in an account's documents: they count in the sender's day
+/// but are never refused for it, held instead by the recipient's inbox
+/// cap and the per-address limits.
 pub use qn_sync_proto::SMALL_ITEM;
 
 /// Ceilings per account, checked before anything is written (phase 14,
@@ -215,20 +218,24 @@ pub struct Quotas {
     pub items_grace: u64,
     /// How far past `daily` a small item may still go.
     pub daily_grace: u64,
-    /// How far past the small-item ceilings a small change of the owner's
-    /// own folder list (the manifest) may still go. Deleting a note or a
-    /// file first changes that list, and the server is only asked to free
-    /// the note's space once the change is in: without this room an account
-    /// past its grace could never delete anything. Bounded, so the list
-    /// cannot become a way around the ceilings.
+    /// How much the owner's own folder list (the manifest) may keep in its
+    /// own log, whatever the account keeps, for small changes. Deleting a
+    /// note or a file first changes that list, and the server is only
+    /// asked to free the note's space once the change is in: without this
+    /// room an account past its ceilings (one that already held more when
+    /// the ceilings came in, too) could never delete anything. It counts
+    /// the list's own log, not the account, so it holds however full the
+    /// account is; the app folds the list often, which keeps that log far
+    /// below it. Bounded, so the list cannot become a way around the
+    /// ceilings: the account keeps at most this much more.
     pub manifest_grace: u64,
-    /// How many items past the small-item ceiling the folder list may hold.
+    /// How many items the folder list's own log may hold that way.
     pub manifest_items_grace: u64,
 }
 
 impl Default for Quotas {
     /// 5 GiB and a million items stored, 2 GiB sent a day, with room past
-    /// each for small items and more for the folder list.
+    /// each for small items and room of its own for the folder list.
     fn default() -> Self {
         Self {
             stored: 5 * GIB,
@@ -251,6 +258,11 @@ pub struct Ceiling {
     pub bytes: u64,
     /// Most items they may hold with it in.
     pub items: u64,
+    /// Past those, the item still goes in if the log of its own document
+    /// keeps at most these bytes and items with it in: the room of the
+    /// owner's folder list ([`Quotas::manifest_grace`]). `None` for every
+    /// other item.
+    pub own_log: Option<(u64, u64)>,
 }
 
 impl Quotas {
@@ -260,27 +272,49 @@ impl Quotas {
             Ceiling {
                 bytes: self.stored.saturating_add(self.stored_grace),
                 items: self.items.saturating_add(self.items_grace),
+                own_log: None,
             }
         } else {
             Ceiling {
                 bytes: self.stored,
                 items: self.items,
+                own_log: None,
             }
         }
     }
 
     /// The storage ceilings for an item of `len` bytes going to the owner's
-    /// own folder list: a small one gets [`Quotas::manifest_grace`] on top
-    /// of the small-item room; a large one is held like any other.
+    /// own folder list: a small one may also use the list's own room
+    /// ([`Quotas::manifest_grace`]), however full the account is; a large
+    /// one is held like any other.
     pub(crate) fn manifest_ceiling(&self, len: usize) -> Ceiling {
         let c = self.ceiling(len);
         if len > SMALL_ITEM {
             return c;
         }
         Ceiling {
-            bytes: c.bytes.saturating_add(self.manifest_grace),
-            items: c.items.saturating_add(self.manifest_items_grace),
+            own_log: Some((self.manifest_grace, self.manifest_items_grace)),
+            ..c
         }
+    }
+
+    /// Checks that each ceiling takes at least the largest item the server
+    /// accepts ([`MAX_FRAME`], 16 MiB) and at least one item: below that, an
+    /// item could never fit, not even on an empty account or a new day, and
+    /// the apps would wait for room that never comes. The binary refuses
+    /// to start on such values (`main.rs`).
+    pub fn check(&self) -> Result<(), String> {
+        let least = MAX_FRAME as u64;
+        if self.stored < least || self.daily < least {
+            return Err(format!(
+                "QN_QUOTA_STORAGE_MIB and QN_QUOTA_DAILY_MIB must be at least {} (the largest item the server accepts)",
+                least / MIB
+            ));
+        }
+        if self.items == 0 {
+            return Err("QN_QUOTA_ITEMS must be at least 1".into());
+        }
+        Ok(())
     }
 
     /// The daily ceiling for an item of `len` bytes.
@@ -349,7 +383,8 @@ impl DailyBudget {
     }
 
     /// Counts `len` bytes without a ceiling: for what is never refused for
-    /// space (key epochs, folds that free space), which still uses the day.
+    /// space (key epochs, folds that free space, envelopes to other
+    /// accounts), which still uses the day.
     pub(crate) fn count(&self, account: AccountId, len: usize) {
         self.take_at(account, len, Instant::now(), false);
     }
@@ -570,14 +605,19 @@ mod tests {
     }
 
     /// Small items get the grace, large ones the plain ceiling, small
-    /// changes of the folder list more room still; storage is named first.
+    /// changes of the folder list the room of the list's own log on top
+    /// (and nothing else does); storage is named first.
     #[test]
     fn ceilings_tell_small_items_from_large_ones() {
         let q = Quotas::default();
         assert_eq!(
-            q.manifest_ceiling(SMALL_ITEM).bytes,
-            q.stored + q.stored_grace + q.manifest_grace
+            q.manifest_ceiling(SMALL_ITEM),
+            Ceiling {
+                own_log: Some((q.manifest_grace, q.manifest_items_grace)),
+                ..q.ceiling(SMALL_ITEM)
+            }
         );
+        assert_eq!(q.ceiling(SMALL_ITEM).own_log, None);
         assert_eq!(
             q.manifest_ceiling(SMALL_ITEM + 1),
             q.ceiling(SMALL_ITEM + 1)
@@ -588,15 +628,39 @@ mod tests {
             q.ceiling(SMALL_ITEM + 1),
             Ceiling {
                 bytes: q.stored,
-                items: q.items
+                items: q.items,
+                own_log: None,
             }
         );
         let c = Ceiling {
             bytes: 10,
             items: 2,
+            own_log: None,
         };
         assert_eq!(passed((11, 3), c), Some(QuotaLimit::Storage));
         assert_eq!(passed((10, 3), c), Some(QuotaLimit::Items));
         assert_eq!(passed((10, 2), c), None);
+    }
+    /// CodeRabbit on PR 91: a ceiling smaller than the largest item would
+    /// keep the apps waiting for room that never comes, so the binary
+    /// refuses it; the defaults pass.
+    #[test]
+    fn ceilings_below_one_item_are_refused() {
+        assert!(Quotas::default().check().is_ok());
+        let small_day = Quotas {
+            daily: MIB,
+            ..Quotas::default()
+        };
+        assert!(small_day.check().unwrap_err().contains("at least 16"));
+        let small_store = Quotas {
+            stored: 15 * MIB,
+            ..Quotas::default()
+        };
+        assert!(small_store.check().is_err());
+        let no_items = Quotas {
+            items: 0,
+            ..Quotas::default()
+        };
+        assert!(no_items.check().is_err());
     }
 }

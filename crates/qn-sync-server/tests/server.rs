@@ -2541,6 +2541,7 @@ async fn database() {
     the_day_has_a_ceiling(serve_repo_with(fresh_db(&url).await, daily_only()).await).await;
     items_have_a_ceiling(serve_repo_with(fresh_db(&url).await, few_items()).await).await;
     usage_is_counted_on(fresh_db(&url).await).await;
+    a_full_account_still_changes_its_folder_list_on(fresh_db(&url).await).await;
     counters_match_a_recount(&url).await;
     deleting_a_doc_on_db(&url).await;
     closing_is_refused_the_second_time(&url).await;
@@ -2548,6 +2549,50 @@ async fn database() {
     a_claim_that_fails_halfway_lets_go_of_the_lock(&url).await;
     an_unclaimed_server_does_not_write(&url).await;
     a_server_whose_claim_was_lost_cannot_write(&url).await;
+    a_migration_fences_the_previous_version(&url).await;
+}
+
+/// CodeRabbit on PR 91: a server of the new version that starts while one
+/// of the previous version still writes runs its migrations first. Each
+/// migration raises the writer generation, so the old server's writes
+/// fail from then on, and none can slip past the protocol 12 count of
+/// what each account keeps (which would leave the counters low).
+async fn a_migration_fences_the_previous_version(url: &str) {
+    drop(fresh_db(url).await);
+    let old = PgRepo::connect(url).await.expect("connect");
+    let claim = old
+        .claim_sole_writer()
+        .await
+        .expect("the old server's claim");
+    let account = |b: u8| qn_sync_proto::Fixed([b; 16]);
+    let device = |b: u8| qn_sync_proto::Fixed([b; 32]);
+    assert!(
+        old.register_device(account(0xc1), [1; 64], device(0xf1), [2; 64])
+            .await
+            .expect("the old server writes")
+    );
+    // The database as the previous version left it: without the protocol
+    // 12 step, which is the last one.
+    old.execute_for_tests(
+        "ALTER TABLE qn_accounts DROP COLUMN used_bytes;
+         ALTER TABLE qn_accounts DROP COLUMN used_items;
+         UPDATE qn_schema SET version = version - 1",
+    )
+    .await
+    .expect("go back one step");
+    let new = PgRepo::connect(url)
+        .await
+        .expect("the new version migrates");
+    let fenced = old
+        .register_device(account(0xc2), [3; 64], device(0xf2), [4; 64])
+        .await
+        .expect_err("the old server no longer writes");
+    assert!(fenced.to_string().contains("took over"), "{fenced}");
+    assert!(
+        !new.account_exists(account(0xc2)).await.unwrap(),
+        "nothing it tried was kept"
+    );
+    drop(claim);
 }
 
 /// The database drops the session that holds the first server's claim
@@ -3330,6 +3375,7 @@ async fn usage_is_counted_on<R: Repo>(repo: R) {
     let room = Some(Ceiling {
         bytes: 25,
         items: 10,
+        own_log: None,
     });
     let push = |doc, n: u8, len: usize, kind| {
         repo.append(
@@ -3393,6 +3439,86 @@ async fn usage_is_counted_on<R: Repo>(repo: R) {
     assert!(repo.close_account(bob).await.unwrap().is_some());
     assert_eq!(repo.usage(bob).await.unwrap(), (0, 0));
     assert_eq!(repo.total_stored().await.unwrap(), 0);
+}
+
+/// An account already past its ceilings (an upgrade can leave one there)
+/// can still change its folder list within that list's own room: a
+/// deletion is never stuck behind a full account. The room is the list's
+/// own log, so it is used up by what the list keeps, given back by a fold,
+/// and only one of two pushes at once takes its last place.
+async fn a_full_account_still_changes_its_folder_list_on<R: Repo>(repo: R) {
+    use qn_sync_server::{Ceiling, RepoError};
+    let alice = qn_sync_proto::Fixed([0xa1; 16]);
+    let device = qn_sync_proto::Fixed([0xd1; 32]);
+    repo.register_device(alice, [1; 64], device, [2; 64])
+        .await
+        .unwrap();
+    let (list, notes) = (
+        qn_sync_proto::Fixed([0x11; 16]),
+        qn_sync_proto::Fixed([0x22; 16]),
+    );
+    repo.create_doc(list, alice).await.unwrap();
+    repo.create_doc(notes, alice).await.unwrap();
+    let push = |doc, n: u8, len: usize, ceiling| {
+        repo.append(
+            doc,
+            device,
+            qn_sync_proto::Fixed([n; 16]),
+            vec![n; len],
+            ItemKind::Data,
+            ceiling,
+        )
+    };
+    // Past the account's ceilings before any ceiling applies.
+    for n in 1..=3 {
+        push(notes, n, 10, None).await.unwrap();
+    }
+    let full = Ceiling {
+        bytes: 25,
+        items: 10,
+        own_log: None,
+    };
+    let list_room = Some(Ceiling {
+        own_log: Some((12, 3)),
+        ..full
+    });
+    assert!(matches!(
+        push(notes, 4, 1, Some(full)).await,
+        Err(RepoError::OverQuota(QuotaLimit::Storage))
+    ));
+    // The list's own room takes changes the account check refuses.
+    push(list, 5, 5, list_room).await.unwrap();
+    push(list, 6, 5, list_room).await.unwrap();
+    // Two at once with room for one: exactly one gets in.
+    let (x, y) = tokio::join!(push(list, 7, 2, list_room), push(list, 8, 2, list_room));
+    assert_eq!(usize::from(x.is_ok()) + usize::from(y.is_ok()), 1);
+    assert!(matches!(
+        push(list, 9, 1, list_room).await,
+        Err(RepoError::OverQuota(_))
+    ));
+    // What the room let in is still counted on the account.
+    assert_eq!(repo.usage(alice).await.unwrap(), (42, 6));
+    // A fold gives the room back: the list then keeps one item of 4 bytes.
+    let head = repo.head(list).await.unwrap();
+    repo.compact(
+        list,
+        head,
+        device,
+        qn_sync_proto::Fixed([0x0f; 16]),
+        vec![0x0f; 4],
+        list_room,
+    )
+    .await
+    .unwrap();
+    assert_eq!(repo.usage(alice).await.unwrap(), (34, 4));
+    push(list, 10, 5, list_room).await.unwrap();
+    push(list, 11, 1, list_room).await.unwrap();
+    // Three items in the list's log: the item room is used up too.
+    assert!(matches!(
+        push(list, 12, 1, list_room).await,
+        Err(RepoError::OverQuota(_))
+    ));
+    assert_eq!(repo.usage(alice).await.unwrap(), (40, 6));
 }
 
 /// The counters kept write by write agree with a fresh count from the logs
@@ -3507,5 +3633,10 @@ mod quotas_in_memory {
     #[tokio::test]
     async fn the_repository_counts() {
         usage_is_counted_on(MemRepo::new()).await;
+    }
+
+    #[tokio::test]
+    async fn a_full_account_changes_its_folder_list() {
+        a_full_account_still_changes_its_folder_list_on(MemRepo::new()).await;
     }
 }

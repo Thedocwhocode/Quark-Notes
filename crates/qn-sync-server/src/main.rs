@@ -9,6 +9,9 @@
 //!   server uses the TCP peer, which behind a proxy is the proxy itself.
 //! - `QN_QUOTA_STORAGE_MIB`, `QN_QUOTA_ITEMS`, `QN_QUOTA_DAILY_MIB`: each
 //!   account's ceilings (defaults 5 GiB, 1,000,000 items, 2 GiB a day).
+//!   The server refuses to start with storage or the day below 16 MiB (the
+//!   largest item it accepts) or with 0 items: an item that can never fit
+//!   would be refused for ever, and the device would retry it for ever.
 //! - `QN_STORAGE_ALERT_GIB` (default 50, `0` = off): the server warns in its
 //!   log, once an hour, when all accounts together keep more than this.
 
@@ -30,7 +33,8 @@ fn env_number(name: &str) -> Result<Option<u64>, Box<dyn std::error::Error>> {
     }
 }
 
-/// The ceilings from `QN_QUOTA_*`, each falling back to its default.
+/// The ceilings from `QN_QUOTA_*`, each falling back to its default, and
+/// checked so that the largest item fits (see [`Quotas::check`]).
 fn quotas_from_env() -> Result<Quotas, Box<dyn std::error::Error>> {
     const MIB: u64 = 1024 * 1024;
     let mut q = Quotas::default();
@@ -43,6 +47,7 @@ fn quotas_from_env() -> Result<Quotas, Box<dyn std::error::Error>> {
     if let Some(n) = env_number("QN_QUOTA_DAILY_MIB")? {
         q.daily = n.saturating_mul(MIB);
     }
+    q.check()?;
     Ok(q)
 }
 

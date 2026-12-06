@@ -368,6 +368,10 @@ struct Doc {
     updates: BTreeMap<u64, (DeviceId, UpdateId, Vec<u8>, ItemKind)>,
     seen: HashMap<(DeviceId, UpdateId), u64>,
     head: u64,
+    /// Bytes and items the log keeps now, kept up to date by every change
+    /// to `updates`, so the owner's usage is a sum over documents rather
+    /// than a walk through every item at every push.
+    kept: (u64, u64),
 }
 
 impl Doc {
@@ -376,9 +380,24 @@ impl Doc {
     fn push(&mut self, device: DeviceId, update: UpdateId, data: Vec<u8>, kind: ItemKind) -> u64 {
         self.head += 1;
         let seq = self.head;
+        self.kept.0 += data.len() as u64;
+        self.kept.1 += 1;
         self.updates.insert(seq, (device, update, data, kind));
         self.seen.insert((device, update), seq);
         seq
+    }
+
+    /// Whether the log, after a change of `bytes` and `items`, stays within
+    /// a ceiling's own room for it (`own_log`, the folder list's small
+    /// changes); a change that grows nothing always does. The same test as
+    /// in the database (`pg::add_usage`).
+    fn own_room_fits(&self, c: Ceiling, bytes: i64, items: i64) -> bool {
+        let Some((room_bytes, room_items)) = c.own_log else {
+            return false;
+        };
+        let fits =
+            |now: u64, by: i64, room: u64| by <= 0 || now.saturating_add(by.unsigned_abs()) <= room;
+        fits(self.kept.0, bytes, room_bytes) && fits(self.kept.1, items, room_items)
     }
 }
 
@@ -423,17 +442,13 @@ impl Mem {
             .ok_or(RepoError::Conflict("no such doc"))
     }
 
-    /// The bytes and items the logs of `owner`'s documents keep. Walks the
-    /// documents: fine for tests and local trials, which is what this
-    /// store is for.
+    /// The bytes and items the logs of `owner`'s documents keep: the sum of
+    /// each document's running total, one step per document.
     fn usage_of(&self, owner: AccountId) -> (u64, u64) {
         self.docs
             .values()
             .filter(|d| d.owner == owner)
-            .flat_map(|d| d.updates.values())
-            .fold((0, 0), |(b, n), (_, _, data, _)| {
-                (b + data.len() as u64, n + 1)
-            })
+            .fold((0, 0), |(b, n), d| (b + d.kept.0, n + d.kept.1))
     }
 }
 
@@ -801,6 +816,7 @@ impl Repo for MemRepo {
                         updates: BTreeMap::new(),
                         seen: HashMap::new(),
                         head: 0,
+                        kept: (0, 0),
                     },
                 );
                 Ok(())
@@ -843,7 +859,8 @@ impl Repo for MemRepo {
                 });
             }
             let owner = d.owner;
-            if let Some(c) = ceiling {
+            let room = ceiling.filter(|c| !d.own_room_fits(*c, data.len() as i64, 1));
+            if let Some(c) = room {
                 let (bytes, items) = m.usage_of(owner);
                 if let Some(limit) = passed((bytes + data.len() as u64, items + 1), c) {
                     return Err(RepoError::OverQuota(limit));
@@ -927,11 +944,13 @@ impl Repo for MemRepo {
                     (b + data.len() as u64, n + 1)
                 });
             let owner = d.owner;
-            if let Some(c) = ceiling {
+            let len = data.len() as u64;
+            let delta = (len as i64 - freed as i64, 1 - gone as i64);
+            let room = ceiling.filter(|c| !d.own_room_fits(*c, delta.0, delta.1));
+            if let Some(c) = room {
                 // Only a count the fold grows is held to its ceiling, as in
                 // the database (`pg::add_usage`).
                 let (bytes, items) = m.usage_of(owner);
-                let len = data.len() as u64;
                 let after = (
                     if len > freed { bytes - freed + len } else { 0 },
                     if gone == 0 { items + 1 } else { 0 },
@@ -944,6 +963,7 @@ impl Repo for MemRepo {
             let seq = d.push(device, update, data, ItemKind::Base);
             d.updates
                 .retain(|s, (_, _, _, kind)| *s > covers || *kind == ItemKind::KeyEpoch);
+            d.kept = (d.kept.0 - freed, d.kept.1 - gone);
             Ok(seq)
         })
     }

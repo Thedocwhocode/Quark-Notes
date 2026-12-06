@@ -858,6 +858,11 @@ impl<R: Repo> Conn<R> {
                     Err(e) => return Err(e.into()),
                 };
                 drop(_turn);
+                // The envelope uses the sender's day but is never refused
+                // for it: an invite or a key change must not wait on space,
+                // and the recipient's inbox cap and the per-address limits
+                // already bound how much one sender can push this way.
+                self.shared.budget.count(account, payload.len());
                 let _ = self.shared.hub.inbox(to).send(crate::repo::StoredEnvelope {
                     id,
                     from: account,
