@@ -66,6 +66,21 @@ enum Atom {
     Other(ContainerID, serde_json::Value),
 }
 
+/// One step of a history with the steps it comes right after: its
+/// change's dependencies for a change's first step, else the step before
+/// it under the same peer. Told this way, it does not depend on how the
+/// steps were grouped into changes either (a change cut in two depends,
+/// in its second half, on the step before), and two copies that wrote the
+/// same step under one peer id after different histories tell apart even
+/// when what they wrote is the same: the field they won is not.
+#[derive(PartialEq)]
+struct Step {
+    /// What the step does.
+    atom: Atom,
+    /// The steps it comes right after, sorted.
+    deps: Vec<OpId>,
+}
+
 /// How the same step compares on both sides (see [`compare`]).
 #[derive(PartialEq)]
 enum Scrubbed {
@@ -164,20 +179,25 @@ fn history(doc: &LoroDoc) -> Result<Vec<JsonChange>> {
 /// Every step of `changes` (a [`history`]) within `common`, by id (see
 /// [`Atom`]): a step is kept when its counter lies below `common`'s for
 /// its peer, wherever its operation was cut.
-fn atoms(changes: Vec<JsonChange>, common: &VersionVector) -> BTreeMap<OpId, Atom> {
+fn atoms(changes: Vec<JsonChange>, common: &VersionVector) -> BTreeMap<OpId, Step> {
     let mut out = BTreeMap::new();
     atoms_in(changes, &mut out);
     out.retain(|(peer, counter), _| common.get(peer).is_some_and(|end| counter < end));
     out
 }
 
-/// Adds every step of `changes` to `out`, by id (see [`atoms`]).
-fn atoms_in(changes: Vec<JsonChange>, out: &mut BTreeMap<OpId, Atom>) {
+/// Adds every step of `changes` to `out`, by id, with what it comes right
+/// after (see [`atoms`] and [`Step`]).
+fn atoms_in(changes: Vec<JsonChange>, out: &mut BTreeMap<OpId, Step>) {
     let one = |c: &ContainerID, content: JsonOpContent| {
         Atom::Other(c.clone(), serde_json::to_value(content).unwrap_or_default())
     };
     for change in changes {
         let peer = change.id.peer;
+        let start = change.id.counter;
+        let mut first: Vec<OpId> = change.deps.iter().map(|d| (d.peer, d.counter)).collect();
+        first.sort_unstable();
+        let mut steps: Vec<(OpId, Atom)> = Vec::new();
         for op in change.ops {
             let c = op.container;
             let at = |k: usize| (peer, op.counter + k as i32);
@@ -185,25 +205,25 @@ fn atoms_in(changes: Vec<JsonChange>, out: &mut BTreeMap<OpId, Atom>) {
                 JsonOpContent::Text(TextOp::Insert { pos, text }) => {
                     for (k, ch) in text.chars().enumerate() {
                         let pos = pos + k as u32;
-                        out.insert(
+                        steps.push((
                             at(k),
                             Atom::Char {
                                 container: c.clone(),
                                 pos,
                                 ch,
                             },
-                        );
+                        ));
                     }
                 }
                 JsonOpContent::Map(MapOp::Insert { key, value }) => {
-                    out.insert(
+                    steps.push((
                         at(0),
                         Atom::Put {
                             container: c,
                             key,
                             value,
                         },
-                    );
+                    ));
                 }
                 JsonOpContent::List(ListOp::Insert { pos, value })
                 | JsonOpContent::MovableList(MovableListOp::Insert { pos, value }) => {
@@ -212,7 +232,7 @@ fn atoms_in(changes: Vec<JsonChange>, out: &mut BTreeMap<OpId, Atom>) {
                             pos: pos + k as u32,
                             value: vec![v],
                         };
-                        out.insert(at(k), one(&c, JsonOpContent::List(step)));
+                        steps.push((at(k), one(&c, JsonOpContent::List(step))));
                     }
                 }
                 JsonOpContent::Text(TextOp::Delete { pos, len, start_id })
@@ -225,15 +245,23 @@ fn atoms_in(changes: Vec<JsonChange>, out: &mut BTreeMap<OpId, Atom>) {
                             len: 1,
                             start_id,
                         };
-                        out.insert(at(k as usize), one(&c, JsonOpContent::List(step)));
+                        steps.push((at(k as usize), one(&c, JsonOpContent::List(step))));
                     }
                 }
                 // One step each (a mark, a move, a tree change, a removal
                 // from a map...): kept whole.
                 content => {
-                    out.insert(at(0), one(&c, content));
+                    steps.push((at(0), one(&c, content)));
                 }
             }
+        }
+        for ((peer, counter), atom) in steps {
+            let deps = if counter == start {
+                first.clone()
+            } else {
+                vec![(peer, counter - 1)]
+            };
+            out.insert((peer, counter), Step { atom, deps });
         }
     }
 }
@@ -353,7 +381,13 @@ pub(crate) fn import_scrubbed(doc: &LoroDoc, update: &[u8]) -> Result<Merged> {
         return Err(refused());
     }
     let mut we_hold_more = false;
-    for ((id, sa), sb) in a.iter().zip(b.values()) {
+    for ((id, step_a), step_b) in a.iter().zip(b.values()) {
+        // The same step after other steps: two copies under one peer id,
+        // whatever they wrote (the field each won is not the same).
+        if step_a.deps != step_b.deps {
+            return Err(refused());
+        }
+        let (sa, sb) = (&step_a.atom, &step_b.atom);
         let fits = match (compare(sa, sb), sa, sb) {
             (Some(Scrubbed::Same), ..) => true,
             (Some(Scrubbed::Here), Atom::Put { container, key, .. }, _) => {
@@ -468,5 +502,37 @@ mod tests {
         };
         assert!(import_scrubbed(&here(&doc), &rewrite("\"🦜:cid:0@1:Text\"")).is_err());
         assert!(import_scrubbed(&here(&doc), &rewrite("\"antes\"")).is_ok());
+    }
+
+    /// Two copies under one peer id write the same value under the same
+    /// id, but only one has first taken in another writer's value for the
+    /// field: the same steps, after other histories, and the field each
+    /// shows differs. Turned back both ways, though nothing written differs.
+    #[test]
+    fn the_same_step_after_another_history_is_turned_back() {
+        let writer = LoroDoc::new();
+        writer.set_peer_id(2).unwrap();
+        writer.get_map("m").insert("k", "q").unwrap();
+        writer.commit();
+        let theirs = writer.export(loro::ExportMode::Snapshot).unwrap();
+
+        let saw = LoroDoc::new();
+        saw.set_peer_id(1).unwrap();
+        saw.import(&theirs).unwrap();
+        saw.get_map("m").insert("k", "p").unwrap();
+        saw.commit();
+        let blind = LoroDoc::new();
+        blind.set_peer_id(1).unwrap();
+        blind.get_map("m").insert("k", "p").unwrap();
+        blind.commit();
+
+        let snapshot = |d: &LoroDoc| d.export(loro::ExportMode::Snapshot).unwrap();
+        let (one, two) = (snapshot(&saw), snapshot(&blind));
+        assert!(import_scrubbed(&LoroDoc::from_snapshot(&one).unwrap(), &two).is_err());
+        assert!(import_scrubbed(&LoroDoc::from_snapshot(&two).unwrap(), &one).is_err());
+
+        // The same steps after the same history still merge.
+        let again = LoroDoc::from_snapshot(&one).unwrap();
+        assert!(import_scrubbed(&again, &one).is_ok());
     }
 }

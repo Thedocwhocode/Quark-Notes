@@ -634,7 +634,24 @@ impl Workspace {
                 }
             }
         }
-        self.put_handovers_owed(&left)?;
+        // A test can make this save fail (`fail_handovers_store`).
+        #[cfg(test)]
+        let fails = std::mem::take(&mut self.fail_handovers_store);
+        #[cfg(not(test))]
+        let fails = false;
+        let saved = if fails {
+            Err(CoreError::Invalid("could not save the shares owed".into()))
+        } else {
+            self.put_handovers_owed(&left)
+        };
+        if let Err(e) = saved {
+            // Nothing built here goes: given back to the session, so a
+            // note's fold does not stay claimed (holding the note's other
+            // folds, and the share again, for the rest of the connection).
+            // The shares owed stay stored as they were, for the next poll.
+            s.release(&out);
+            return Err(e);
+        }
         Ok(out)
     }
 
@@ -1240,14 +1257,7 @@ mod tests {
         );
         pin_card_of(&ana, &carla2);
         let mut sa = session_with_list_read(&ana);
-        let out = ana.handovers_owed(&mut sa).unwrap();
-        assert!(
-            out.iter().any(|m| matches!(
-                m,
-                ClientMsg::Grant { member, .. } if *member == carla2.account()
-            )),
-            "{out:?}"
-        );
+        shares_owed_go_to(&mut ana, &mut sa, &carla2);
         assert!(!ana.identity_changes_owed().unwrap());
 
         // Declined by hand, a whole notice takes back what was not begun.
@@ -1258,6 +1268,52 @@ mod tests {
         ana.decline_handover(10).unwrap();
         assert!(ana.handovers_owed_list().unwrap().is_empty());
         assert!(!ana.identity_changes_owed().unwrap());
+    }
+
+    /// The shares owed built, then their queue not saved: what was built
+    /// goes back to the session (the share's grant held for a later poll
+    /// of the same connection, as a note's fold would be), and the share
+    /// stays owed until a save goes through.
+    #[test]
+    fn shares_owed_whose_queue_is_not_saved_are_given_back() {
+        let dirs: Vec<_> = (0..3).map(|_| tempfile::tempdir().unwrap()).collect();
+        let (mut ana, mut carla) = (workspace(&dirs[0]), workspace(&dirs[1]));
+        let carla2 = workspace(&dirs[2]);
+        ana.enable_sync(SERVER).unwrap();
+        let note = anas_note_with_carla(&mut ana, &mut carla, 1);
+        let owed = HandoverOwed {
+            note_id: note.clone(),
+            code: share_code(&carla2.identity.public()),
+            role: "editor".into(),
+            old: Fixed(carla.account().0).to_hex(),
+        };
+        ana.put_handovers_owed(std::slice::from_ref(&owed)).unwrap();
+        ana.store.remove_member(&note, &carla.account().0).unwrap();
+        pin_card_of(&ana, &carla2);
+        let mut sa = session_with_list_read(&ana);
+
+        ana.fail_handovers_store = true;
+        assert!(ana.handovers_owed(&mut sa).is_err());
+        assert!(ana.handovers_owed_list().unwrap() == vec![owed]);
+        assert!(
+            !sa.grants_held.is_empty(),
+            "the share's grant was given back"
+        );
+
+        shares_owed_go_to(&mut ana, &mut sa, &carla2);
+        assert!(ana.handovers_owed_list().unwrap().is_empty());
+    }
+
+    /// Ana's poll of the shares owed, which shares a note with `to`.
+    fn shares_owed_go_to(ana: &mut Workspace, sa: &mut SyncSession, to: &Workspace) {
+        let out = ana.handovers_owed(sa).unwrap();
+        assert!(
+            out.iter().any(|m| matches!(
+                m,
+                ClientMsg::Grant { member, .. } if *member == to.account()
+            )),
+            "{out:?}"
+        );
     }
 
     /// Ana's note shared with Carla as an editor, on both sides: Carla

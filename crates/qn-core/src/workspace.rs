@@ -141,6 +141,9 @@ pub struct Workspace {
     /// Makes the next read of a memory forgotten on another device fail.
     #[cfg(test)]
     pub(crate) fail_fact_read: bool,
+    /// Makes the next save of the shares owed to new identities fail.
+    #[cfg(test)]
+    pub(crate) fail_handovers_store: bool,
     /// Passage vectors kept in memory after the first semantic search.
     pub(crate) vectors: Option<crate::semantic::VectorCache>,
     /// A key arrived outside the sync session (an accepted invite): the
@@ -340,6 +343,8 @@ impl Workspace {
             fail_summarize: false,
             #[cfg(test)]
             fail_fact_read: false,
+            #[cfg(test)]
+            fail_handovers_store: false,
             vectors: None,
             unpark_wanted: false,
             reread_wanted: Default::default(),
