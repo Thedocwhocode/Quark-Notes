@@ -1343,7 +1343,8 @@ malware, então, acontece onde o arquivo é decifrado: no aparelho de quem o rec
    contam no dia, e uma dobra recusada por espaço continua devida. O app pausa só o que
    vai para o dono cheio (ou tudo, quando é o dia), sem cifrar de novo durante a pausa,
    e tenta de novo em 15 minutos, mesmo que a conexão caia e volte (as pausas ficam no
-   cofre; antes, só quando o servidor confirma a remoção de
+   cofre; se o cofre não puder ser lido ou gravado, a conexão seguinte tenta uma vez
+   antes e o servidor recusa de novo; antes, só quando o servidor confirma a remoção de
    uma nota ou de um anexo removido do dono cheio; a pausa pelo dia espera o seu tempo); a janela de
    sincronização mostra o espaço e as alterações guardadas. O alarme
    `QN_STORAGE_ALERT_GIB` soma o que as contas guardam, não o disco: o espaço livre do
