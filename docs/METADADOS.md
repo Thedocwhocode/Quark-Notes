@@ -58,8 +58,13 @@ do mesmo tamanho para o mesmo autor com o mesmo passe. Arredondar a edição int
 levaria para a faixa do Padmé, onde os degraus são finos (256 bytes perto de 5 KiB), e o
 servidor voltaria a distinguir uma edição de 5 caracteres de uma de 150. Por isso essa
 parte fixa fica fora do arredondamento (`pad_after`, `NoteKey::seal_update_after`): só o
-que vem depois dela cai nas faixas acima, e a parte fixa é somada de volta como é. Ela
-não diz nada novo ao servidor, que já sabe de que conta veio a edição.
+que vem depois dela cai nas faixas acima, e a parte fixa é somada de volta como é. O
+tamanho dela diz duas coisas ao servidor. Se a edição é do dono ou de um editor, o que
+ele já sabe pela conta que a mandou e pela conta dona do documento. E o formato do passe
+do editor: clássico (de antes da v0.9.55), híbrido sem a chave ML-DSA do editor, ou
+híbrido com ela, então quem olha os tamanhos sabe se o dono já tinha o cartão novo
+daquele editor quando trocou a chave. Esse formato só muda numa troca de chave, que o
+servidor também vê; o texto da edição continua escondido nas faixas.
 
 Vale para as edições e os estados inteiros das notas (`NoteKey::seal_update`), para o
 manifesto (`ManifestKey::seal`) e para os títulos que vão dentro de um convite

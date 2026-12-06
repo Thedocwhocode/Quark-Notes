@@ -185,6 +185,22 @@ fn set(map: &LoroMap, key: &str, value: LoroValue) -> Result<()> {
     Ok(())
 }
 
+/// Writes the mark `v` under `key` only when it is lower than the one
+/// there, or none is (a value that is not a version counts as none): the
+/// marks from which a note takes only signed edits only ever move down,
+/// on every device as in the manifest.
+fn set_lower(map: &LoroMap, key: &str, v: u32) -> Result<()> {
+    let current = match map.get(key) {
+        Some(ValueOrContainer::Value(LoroValue::I64(n))) => u32::try_from(n).ok(),
+        _ => None,
+    };
+    if current.is_none_or(|c| c > v) {
+        map.insert(key, LoroValue::from(i64::from(v)))
+            .map_err(crdt)?;
+    }
+    Ok(())
+}
+
 /// How two changes under the same id compare (see [`compare`]).
 #[derive(PartialEq)]
 enum Scrubbed {
@@ -482,13 +498,15 @@ impl Manifest {
             let old = serde_json::to_string(&n.old_keys)?;
             set(&m, "old_keys", LoroValue::from(old.as_str()))?;
         }
-        // Written only when known: a device that has not learned them yet
-        // does not erase what another wrote.
+        // Written only when known, and only downwards: a device that has
+        // not learned them yet, or not yet read the lower mark another of
+        // our devices wrote, does not erase or raise it (CodeRabbit on PR
+        // 88).
         if let Some(v) = n.signed_from {
-            set(&m, "signed_from", LoroValue::from(i64::from(v)))?;
+            set_lower(&m, "signed_from", v)?;
         }
         if let Some(v) = n.edits_pq_from {
-            set(&m, "edits_pq_from", LoroValue::from(i64::from(v)))?;
+            set_lower(&m, "edits_pq_from", v)?;
         }
         if let Some(p) = &n.pass {
             set(&m, "pass", LoroValue::from(p.as_str()))?;
@@ -1357,6 +1375,31 @@ mod tests {
         let gone = c.change(|m| m.remove_cover("u-1")).unwrap().unwrap();
         a.import(&gone).unwrap();
         assert!(a.covers().is_empty());
+    }
+
+    /// The marks from which a note takes only signed edits only move
+    /// down: a device that writes a higher one, or none, leaves the lower
+    /// one another device wrote (CodeRabbit on PR 88).
+    #[test]
+    fn the_signed_edit_marks_only_move_down() {
+        let m = Manifest::load(1, None, &[]).unwrap();
+        let with = |signed_from, edits_pq_from| ManifestNote {
+            signed_from,
+            edits_pq_from,
+            ..note("n1")
+        };
+        let marks = |m: &Manifest| {
+            let n = m.notes().into_iter().find(|n| n.id == "n1").unwrap();
+            (n.signed_from, n.edits_pq_from)
+        };
+        m.change(|m| m.put_note(&with(Some(3), Some(4)))).unwrap();
+        assert_eq!(marks(&m), (Some(3), Some(4)));
+        m.change(|m| m.put_note(&with(Some(5), Some(6)))).unwrap();
+        assert_eq!(marks(&m), (Some(3), Some(4)), "never raised");
+        m.change(|m| m.put_note(&with(None, None))).unwrap();
+        assert_eq!(marks(&m), (Some(3), Some(4)), "never erased");
+        m.change(|m| m.put_note(&with(Some(2), Some(1)))).unwrap();
+        assert_eq!(marks(&m), (Some(2), Some(1)), "lowered");
     }
 
     /// Every string value the manifest's history holds, as JSON.

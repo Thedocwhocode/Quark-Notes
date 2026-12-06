@@ -287,11 +287,19 @@ impl Workspace {
         plain: &'a [u8],
     ) -> Result<std::result::Result<&'a [u8], &'static str>> {
         let strict = self.must_be_signed(note_id, version)?;
+        let owner_dsa = self.note_owner_dsa(note_id)?;
+        // From `edits_pq_from` on, with the owner's key known, the note
+        // takes only edits signed with both keys: an unsigned one too is
+        // refused, even where the mark for signed edits (learned apart) is
+        // missing or later (CodeRabbit on PR 88).
+        let pq_strict = owner_dsa.is_some() && self.needs_pq(note_id, version)?;
         let (author, pass, data, pq) = match open_signed(note_id, version, id, plain) {
             Err(_) => return Ok(Err(BAD_SIGNATURE)),
             Ok(Signed::Legacy(data)) => {
                 return Ok(if strict {
                     Err(UNSIGNED_REFUSED)
+                } else if pq_strict {
+                    Err(PQ_MISSING)
                 } else {
                     Ok(data)
                 });
@@ -308,7 +316,6 @@ impl Workspace {
             Some(p) if !by_owner => self.is_owner_identity(note_id, &p.owner)?,
             _ => false,
         };
-        let owner_dsa = self.note_owner_dsa(note_id)?;
         // Every ML-DSA signature that can be checked here must hold, even
         // where it is not yet required: the owner's on the pass, and the
         // author's on the edit, with the key the owner's pass vouches for
@@ -320,7 +327,7 @@ impl Workspace {
             _ => None,
         };
         let author_dsa = if by_owner {
-            owner_dsa.clone()
+            owner_dsa
         } else if let Some(k) = pass
             .as_ref()
             .filter(|_| owners_pass)
@@ -337,7 +344,6 @@ impl Workspace {
         if pass_pq == Some(false) || edit_pq == Some(false) {
             return Ok(Err(BAD_SIGNATURE));
         }
-        let pq_strict = owner_dsa.is_some() && self.needs_pq(note_id, version)?;
         if !(by_owner || owners_pass) {
             return Ok(if strict || pq_strict {
                 Err(NOT_AN_EDITOR)

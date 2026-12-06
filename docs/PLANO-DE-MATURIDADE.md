@@ -823,7 +823,8 @@ dá desempenho e segurança de memória sem coletor de lixo.
          o dono escreve: a troca de chave marcada `edits_pq`, o convite, o manifesto e
          as notas criadas agora) e só onde a chave ML-DSA do dono já é conhecida; o
          histórico de antes continua valendo com a Ed25519. Uma nota compartilhada antes
-         passa a uma chave nova assim na primeira sincronização do dono. Uma assinatura
+         passa a uma chave nova assim numa sincronização do dono, assim que nada a segura
+         (outra troca dela a caminho, membros ou remoção por acertar, época não lida). Uma assinatura
          ML-DSA que dá para conferir precisa valer mesmo onde ainda não é exigida. Como
          um app de antes leria a edição nova como assinatura ruim e a pularia, o
          protocolo subiu para 10: servidor e aparelhos atualizam juntos. O convite

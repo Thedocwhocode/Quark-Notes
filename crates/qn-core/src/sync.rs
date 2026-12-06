@@ -1307,17 +1307,29 @@ impl Workspace {
                     recipients.push(self.recipient_for(&p)?);
                 }
             }
-            let editors = self.note_editors(&note_id)?;
+            // The key is the one the note already uses, with history under
+            // it: the epoch carries only the marks the note already holds
+            // from that key on. Marking it signed or `edits_pq` anew would
+            // have every reader refuse the edits written under it before,
+            // unsigned or signed with Ed25519 alone (CodeRabbit on PR 88).
+            let signed = self.signed_from(&note_id)?.is_some_and(|v| v <= newest);
+            let pq = signed && self.edits_pq_from(&note_id)?.is_some_and(|v| v <= newest);
+            let epoch = if signed {
+                let editors = self.note_editors(&note_id)?;
+                KeyEpoch::create_signed_marked(
+                    &self.identity,
+                    &note_id,
+                    &prev,
+                    &key,
+                    &recipients,
+                    &editors,
+                    pq,
+                )?
+            } else {
+                KeyEpoch::create(&self.identity, &note_id, &prev, &key, &recipients)?
+            };
             // The wire form leaves the note's id out (entrega 8b2).
-            let epoch = KeyEpoch::create_signed(
-                &self.identity,
-                &note_id,
-                &prev,
-                &key,
-                &recipients,
-                &editors,
-            )?
-            .to_wire()?;
+            let epoch = epoch.to_wire()?;
             let id: [u8; 16] = qn_crypto::random_bytes()?;
             self.store.transaction(|st| {
                 st.put_outbox(
@@ -5595,6 +5607,18 @@ mod stale_tests {
         (s, note_id, doc)
     }
 
+    /// [`one_edit_acked`] on a first server, then Bia removed and the new
+    /// key 2 acknowledged there: a note whose key in use is not its first,
+    /// with history under it, ready to move to another server.
+    pub(in crate::sync) fn on_its_second_key(w: &mut Workspace) -> (String, DocId) {
+        w.enable_sync("ws://127.0.0.1:1/v1/sync").unwrap();
+        let (mut s, note_id, doc) = one_edit_acked(w);
+        w.remove_and_rotate(&note_id, &[9; 16]).unwrap();
+        let (e, _) = pushed_epoch(&w.sync_poll(&mut s).unwrap()).unwrap();
+        w.sync_handle(&mut s, ack(doc, e, 2)).unwrap();
+        (note_id, doc)
+    }
+
     /// A note followed and caught up, with one edit sent under key 1.
     fn one_edit_on_its_way(w: &mut Workspace) -> (SyncSession, String, DocId, [u8; 16]) {
         let note = w.create_note(None, NoteKind::Doc).unwrap();
@@ -8743,6 +8767,38 @@ mod stale_tests {
         assert!(sent.iter().all(|(_, v)| *v == 2), "{sent:?}");
     }
 
+    /// CodeRabbit on PR 88: a new server hears again the key a note
+    /// already uses, with history under it; the epoch carries only the
+    /// marks the note held from that key on, so that history, unsigned or
+    /// signed with Ed25519 alone, is not refused by those who read it.
+    #[test]
+    fn a_key_announced_again_carries_only_the_marks_the_note_had() {
+        for (signed, pq) in [(false, false), (true, false), (true, true)] {
+            let d = tempfile::tempdir().unwrap();
+            let mut w = workspace(&d);
+            let (note_id, _) = on_its_second_key(&mut w);
+            // As a note from before signed edits, or before both signatures.
+            forget_marks(
+                &w,
+                &note_id,
+                &[crate::edits::SIGNED_FROM, crate::edits::EDITS_PQ_FROM],
+            );
+            if signed {
+                w.lower_signed_from(&note_id, 2).unwrap();
+            }
+            if pq {
+                w.lower_edits_pq_from(&note_id, 2).unwrap();
+            }
+            w.enable_sync("ws://127.0.0.1:2/v1/sync").unwrap();
+            let (_, out) = reconnect(&mut w);
+            let (_, epoch) = pushed_epoch_of(&out, &note_id).expect("the key is announced");
+            assert_eq!(
+                (epoch.version, epoch.signed, epoch.edits_pq),
+                (2, signed, pq)
+            );
+        }
+    }
+
     /// Two key changes of ours queued at once (2, then 3): the manifest,
     /// which this account's other devices read, gets each key only once
     /// the server stored its epoch. A change to the note while both wait
@@ -8789,11 +8845,7 @@ mod stale_tests {
     fn a_refused_announcement_of_a_key_held_keeps_it() {
         let d = tempfile::tempdir().unwrap();
         let mut w = workspace(&d);
-        w.enable_sync("ws://127.0.0.1:1/v1/sync").unwrap();
-        let (mut s, note_id, doc) = one_edit_acked(&mut w);
-        w.remove_and_rotate(&note_id, &[9; 16]).unwrap();
-        let (e, _) = pushed_epoch(&w.sync_poll(&mut s).unwrap()).unwrap();
-        w.sync_handle(&mut s, ack(doc, e, 2)).unwrap();
+        let (note_id, doc) = on_its_second_key(&mut w);
         let key = w.note_key_version(&note_id, 2).unwrap();
 
         w.enable_sync("ws://127.0.0.1:2/v1/sync").unwrap();
@@ -9688,6 +9740,11 @@ mod stale_tests {
         let wrong = mallory.identity.dsa_key();
         let plain = hybrid_edit(&w.identity, &bia.identity, &note_id, id, &wrong, &crdt);
         refused(&mut w, &mut s, plain, id, BAD_SIGNATURE);
+        // CodeRabbit on PR 88: with the mark for signed edits missing (it
+        // is learned apart from the one for both signatures), an unsigned
+        // edit is still refused where both signatures are required.
+        forget_marks(&w, &note_id, &[crate::edits::SIGNED_FROM]);
+        refused(&mut w, &mut s, crdt.clone(), [9; 16], PQ_MISSING);
         assert!(!body(&mut w).contains("Bia"), "none of it got in");
 
         // The owner's hybrid pass on a hybrid edit: taken.

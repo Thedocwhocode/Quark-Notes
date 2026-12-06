@@ -37,8 +37,16 @@ const WAIT: Duration = Duration::from_secs(30);
 /// update id in clear, nonce and tag.
 const SYNC_OVERHEAD: usize = 4 + 16 + NONCE_LEN + TAG_LEN;
 /// What the owner's signatures add before an edit's data (ML-DSA part c3:
-/// Ed25519 and ML-DSA-87, no pass), the same for every edit.
-const EDIT_HEAD: usize = qn_crypto::hybrid_edit_overhead(0);
+/// Ed25519 and ML-DSA-87, no pass), the same for every edit. Measured by
+/// hand on v0.9.55 and kept here, not read from the code under test
+/// (`edit_head_is_the_measured_one` holds the helper to it).
+const EDIT_HEAD: usize = 4762;
+
+/// The helper the app pads with agrees with the size measured by hand.
+#[test]
+fn edit_head_is_the_measured_one() {
+    assert_eq!(qn_crypto::hybrid_edit_overhead(0), EDIT_HEAD);
+}
 /// What a file's piece adds around its plaintext: place and piece count in
 /// clear, nonce and tag.
 const PIECE_OVERHEAD: usize = 8 + NONCE_LEN + TAG_LEN;
