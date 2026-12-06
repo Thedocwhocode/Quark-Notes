@@ -946,6 +946,20 @@ pub struct SyncSession {
     /// ([`SyncSession::manifest_full`]): the server's answer marks the
     /// updates up to it as sent, so the deletions waiting for them go.
     manifest_fold_carries: Option<i64>,
+    /// For the rest of this connection, the deletions owed go before the
+    /// index changes that drop their notes. Set when the index is full
+    /// ([`SyncSession::manifest_full`]) and the fold for room cannot help:
+    /// its base is larger than the server takes ([`SyncSession::fold_base_cap`])
+    /// or the server refused it for the account's ceilings. The order
+    /// would otherwise hold the deletions for ever, and they are what
+    /// frees the space those changes wait for. The cost is small: until
+    /// the change arrives, another device keeps the note listed and finds
+    /// its document gone (it stops following it, and drops the note when
+    /// the index says so).
+    deletes_before_index: bool,
+    /// The largest sealed base the server takes in a fold ([`MAX_BASE`]);
+    /// a field so a test can lower it without building a 16 MiB index.
+    fold_base_cap: usize,
     /// When this connection last asked the server for each person's
     /// ML-KEM card (ms), so an invite waiting for one asks again now and
     /// then, not on every poll (see `Workspace::awaiting_owed`).
@@ -1117,6 +1131,8 @@ impl SyncSession {
             manifest_fold: None,
             manifest_full: false,
             manifest_fold_carries: None,
+            deletes_before_index: false,
+            fold_base_cap: MAX_BASE,
             cards_asked: HashMap::new(),
             quota_pauses: HashMap::new(),
             quota_said: false,
@@ -2626,7 +2642,12 @@ impl Workspace {
         }
         if manifest {
             s.manifest_fold = None;
-            s.manifest_fold_carries = None;
+            // A fold for room the account's ceilings turned away: it
+            // cannot shrink the log enough, so the deletions stop waiting
+            // for the index (see `SyncSession::deletes_before_index`).
+            if s.manifest_fold_carries.take().is_some() && limit != QuotaLimit::Daily {
+                s.deletes_before_index = true;
+            }
             // The fold for room did not fit either: the changes go one by
             // one again, and a refusal of one tries the fold again once
             // the folds' pause ends.
@@ -4741,9 +4762,10 @@ impl Workspace {
     /// there before the document goes (a device of ours that comes online
     /// later reads it there, and drops the note), and while the vault moves
     /// to another account or server (the ids belong to the account they
-    /// were made for).
+    /// were made for). The wait for the manifest is lifted when the index
+    /// is full and cannot be folded ([`SyncSession::deletes_before_index`]).
     fn deletes_owed(&self, s: &mut SyncSession) -> Result<Vec<ClientMsg>> {
-        if !self.store.unsynced_manifest(1)?.is_empty()
+        if (!s.deletes_before_index && !self.store.unsynced_manifest(1)?.is_empty())
             || self.store.meta(ACCOUNT_MOVING)?.is_some()
             || self.store.meta(SYNC_MOVING)?.is_some()
         {
@@ -5433,10 +5455,15 @@ impl Workspace {
             .seal(&Fixed(id), &self.manifest.scrubbed_snapshot()?)?;
         // A fold for room alone pays no debt: its token matches none.
         s.manifest_fold = Some((id, token.unwrap_or_default()));
-        if data.len() > MAX_BASE {
+        if data.len() > s.fold_base_cap {
             // Held for this connection; the history stays as it is there,
-            // and the changes go one by one again.
+            // and the changes go one by one again. A fold for room that
+            // cannot go lets the deletions go first instead, or they would
+            // wait for ever (see `SyncSession::deletes_before_index`).
             eprintln!("Quark Notes: the note index is too large to fold on the server");
+            if s.manifest_full {
+                s.deletes_before_index = true;
+            }
             s.manifest_full = false;
             return Ok(());
         }
@@ -5549,6 +5576,11 @@ impl Workspace {
             .ok_or_else(|| CoreError::Invalid("the owner's fold could not be signed".into()))?;
         let data = crate::edits::seal_edit(&key, note_id, &Fixed(id), &signed, snapshot.len())?;
         s.folds_in_flight.insert(doc, (id, debt));
+        // Its size, measured as `hold_for_quota` measures the folds a poll
+        // builds: a fold asked for by a command goes out without passing
+        // there, and a refusal for the day must tell a large fold from a
+        // small one (see `Workspace::over_quota`).
+        s.fold_sizes.insert(doc, data.len());
         Ok(vec![ClientMsg::Compact {
             doc,
             covers,
@@ -11630,6 +11662,47 @@ mod stale_tests {
         assert!(!s.targets.contains_key(&doc));
     }
 
+    /// Phase 14, deliverable 1: a fold asked for by a command (not built by
+    /// a poll) records its size too, so a large one refused for the day
+    /// pauses only folds and large items, not the small edits that still
+    /// fit in the day's small-item room.
+    #[test]
+    fn a_fold_asked_for_by_a_command_records_its_size() {
+        let (_d, mut w, mut s, note_id, doc) = synced_edit_acked();
+        // Text that does not compress, larger than a small item.
+        let mut x: u64 = 0x9e37_79b9_7f4a_7c15;
+        let text: String = (0..SMALL_ITEM + 4096)
+            .map(|_| {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                char::from(b'a' + (x % 26) as u8)
+            })
+            .collect();
+        w.set_note_text(&note_id, &text).unwrap();
+        let out = w.compact_note(&mut s, &note_id).unwrap();
+        let fold = out
+            .iter()
+            .find_map(|m| match m {
+                ClientMsg::Compact { update, .. } => Some(*update),
+                _ => None,
+            })
+            .expect("the fold goes");
+        assert!(s.fold_sizes.get(&doc).is_some_and(|n| *n > SMALL_ITEM));
+        w.sync_handle(
+            &mut s,
+            ServerMsg::OverQuota {
+                doc,
+                update: fold,
+                limit: QuotaLimit::Daily,
+            },
+        )
+        .unwrap();
+        let day = s.quota_pauses.get(&PauseFor::Day).expect("a pause");
+        assert!(day.folds, "folds wait");
+        assert!(!day.all, "small edits still go");
+    }
+
     /// Phase 14, deliverable 1: an index whose own history was already
     /// over its room (an account from before the room existed) refuses the
     /// change that drops an erased note. The app does not wait for room
@@ -11713,6 +11786,68 @@ mod stale_tests {
         assert!(deletes(&out).is_empty());
         let (_, out) = manifest_acked_from(&mut w, &mut s, head + 2);
         assert_eq!(deletes(&out), vec![doc], "the deletion goes after the fold");
+    }
+
+    /// Phase 14, deliverable 1: a full index the fold for room cannot
+    /// help (its base is larger than the server takes, or the server
+    /// refuses the fold for the account's ceilings) would hold the
+    /// deletion for ever behind the index change. For the rest of the
+    /// connection the deletion goes first instead, since it is what frees
+    /// the space; the index change stays queued.
+    #[test]
+    fn a_full_index_that_cannot_fold_lets_the_deletion_go_first() {
+        for too_large in [true, false] {
+            let (_d, mut w, mut s, note_id, doc) = synced_edit_acked();
+            let manifest = w.manifest_doc();
+            manifest_acked_from(&mut w, &mut s, 1);
+            if too_large {
+                s.fold_base_cap = 16;
+            }
+            w.trash_note(&note_id).unwrap();
+            w.purge_note(&note_id).unwrap();
+            let out = w.sync_poll(&mut s).unwrap();
+            for update in manifest_pushes(&w, &out) {
+                w.sync_handle(
+                    &mut s,
+                    ServerMsg::OverQuota {
+                        doc: manifest,
+                        update: Fixed(update),
+                        limit: QuotaLimit::Storage,
+                    },
+                )
+                .unwrap();
+            }
+            assert!(s.manifest_full);
+            let out = w.sync_poll(&mut s).unwrap();
+            let out = if too_large {
+                assert!(folds(manifest, &out).is_empty(), "too large to send");
+                out
+            } else {
+                let fold = out
+                    .iter()
+                    .find_map(|m| match m {
+                        ClientMsg::Compact { doc: d, update, .. } if *d == manifest => {
+                            Some(*update)
+                        }
+                        _ => None,
+                    })
+                    .expect("the fold for room goes");
+                assert!(deletes(&out).is_empty(), "the fold may still help");
+                w.sync_handle(
+                    &mut s,
+                    ServerMsg::OverQuota {
+                        doc: manifest,
+                        update: fold,
+                        limit: QuotaLimit::Storage,
+                    },
+                )
+                .unwrap();
+                w.sync_poll(&mut s).unwrap()
+            };
+            assert!(s.deletes_before_index, "too_large: {too_large}");
+            assert!(!w.store.unsynced_manifest(1).unwrap().is_empty());
+            assert_eq!(deletes(&out), vec![doc], "too_large: {too_large}");
+        }
     }
 
     /// Phase 14, deliverable 1: when the server says the account is full,

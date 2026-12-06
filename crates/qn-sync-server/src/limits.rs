@@ -185,8 +185,8 @@ const MIB: u64 = 1024 * 1024;
 /// them; pieces of files (1 MiB each) do not. The same line the apps use
 /// to decide what to pause. Envelopes (invites, at most 128 KiB each) are
 /// not stored in an account's documents: they count in the sender's day
-/// but are never refused for it, held instead by the recipient's inbox
-/// cap and the per-address limits.
+/// but are never refused for it. What bounds them is only each
+/// recipient's inbox, which holds at most 1 000 waiting envelopes.
 pub use qn_sync_proto::SMALL_ITEM;
 
 /// Ceilings per account, checked before anything is written (phase 14,
@@ -227,7 +227,10 @@ pub struct Quotas {
     /// the list's own log, not the account, so it holds however full the
     /// account is; the app folds the list often, which keeps that log far
     /// below it. Bounded, so the list cannot become a way around the
-    /// ceilings: the account keeps at most this much more.
+    /// ceilings: this is room for the list's own log, not a ceiling on the
+    /// account. An account that is already past its ceilings (lowered
+    /// ceilings, or the recount of protocol 12) still takes small changes
+    /// of its list while that log fits, and their bytes add to its total.
     pub manifest_grace: u64,
     /// How many items the folder list's own log may hold that way.
     pub manifest_items_grace: u64,

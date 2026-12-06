@@ -1331,13 +1331,14 @@ malware, então, acontece onde o arquivo é decifrado: no aparelho de quem o rec
    um espaço próprio para itens pequenos (256 MiB e 100 000 itens no histórico dele),
    que vale mesmo numa conta já acima dos tetos (se o próprio histórico do índice já
    passou desse espaço, o app dobra o índice levando a exclusão na base e só depois
-   apaga a nota), e trocas de chave e envelopes nunca são
+   apaga a nota; se nem a dobra cabe, apaga a nota antes da mudança no índice, que é o
+   que libera o espaço), e trocas de chave e envelopes nunca são
    recusados (os envelopes contam no dia). O servidor não inicia com tetos abaixo de um
    item, e cada migração cerca o servidor da versão anterior. O espaço é cobrado do dono do documento e o envio do dia de quem escreve; as dobras
    contam no dia, e uma dobra recusada por espaço continua devida. O app pausa só o que
    vai para o dono cheio (ou tudo, quando é o dia), sem cifrar de novo durante a pausa,
    e tenta de novo em 15 minutos (antes, só quando o servidor confirma a remoção de
-   uma nota do dono cheio; a pausa pelo dia espera o seu tempo); a janela de
+   uma nota ou de um anexo removido do dono cheio; a pausa pelo dia espera o seu tempo); a janela de
    sincronização mostra o espaço e as alterações guardadas. O alarme
    `QN_STORAGE_ALERT_GIB` soma o que as contas guardam, não o disco: o espaço livre do
    disco ainda fica para o monitoramento de quem hospeda. Um anexo removido em qualquer
