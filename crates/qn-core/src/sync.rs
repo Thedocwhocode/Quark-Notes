@@ -129,9 +129,21 @@ pub(crate) struct PendingDelete {
     /// our other devices, which do not follow a file's document once they
     /// hold the file, so the index change is the only way they learn it
     /// went. A note of ours goes first, with the files it takes along: its
-    /// receipt drops it on the other devices.
-    #[serde(default)]
+    /// receipt drops it on the other devices. An entry kept by a version
+    /// before this field reads as waiting ([`waits_behind_index`]): it
+    /// cannot tell whether it was such a file, and waiting is how every
+    /// deletion went then.
+    #[serde(default = "waits_behind_index")]
     pub(crate) behind_index: bool,
+}
+
+/// The order an entry of [`PENDING_DELETES`] kept before
+/// [`PendingDelete::behind_index`] existed goes in: behind the index
+/// change, as all deletions went then, so a shared note's file queued
+/// by an older version never goes before the index change that tells our
+/// other devices it went.
+fn waits_behind_index() -> bool {
+    true
 }
 
 /// Where the shares not yet delivered are kept (in `meta`).
@@ -6345,6 +6357,19 @@ mod stale_tests {
     use crate::{KdfParams, NoteKind};
     use qn_crypto::{Signed, open_signed, seal_share, sign_edit, sign_edit_hybrid};
     use qn_sync_proto::OTHER_ACCOUNT_CLOSED;
+
+    /// A deletion queued by a version before `behind_index` reads as
+    /// waiting for the index change: it may be a shared note's file,
+    /// which must not go before the change that tells the other devices.
+    #[test]
+    fn a_deletion_queued_by_an_older_version_waits_for_the_index() {
+        let doc = r#""doc":[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16],"server":"wss://s""#;
+        let old: Vec<PendingDelete> = serde_json::from_str(&format!("[{{{doc}}}]")).unwrap();
+        assert!(old[0].behind_index);
+        let new: Vec<PendingDelete> =
+            serde_json::from_str(&format!(r#"[{{{doc},"behind_index":false}}]"#)).unwrap();
+        assert!(!new[0].behind_index);
+    }
 
     const PASSWORD: &str = "senha-de-teste-longa";
 
