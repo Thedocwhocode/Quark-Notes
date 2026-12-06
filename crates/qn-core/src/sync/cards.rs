@@ -28,7 +28,10 @@ use qn_sync_proto::{AccountId, ClientMsg, MAX_KEM_CARD, Role};
 use serde::{Deserialize, Serialize};
 use serde_bytes::ByteBuf;
 
-use super::{Member, SyncSession, account_of, parse_share_code, role_name, role_of, share_code};
+use super::{
+    Member, SyncSession, account_of, owe_rekeys_for_member, parse_share_code, role_name, role_of,
+    share_code,
+};
 use crate::{Result, Workspace, now_ms};
 
 /// The invites waiting for their person's ML-KEM card, as JSON
@@ -266,8 +269,9 @@ impl Workspace {
 
     /// The server's answer to [`ClientMsg::FetchKemCard`]. A card that
     /// checks against the identity we know for that account is pinned, and
-    /// the invites waiting for it go out now. No card (they have not
-    /// opened the updated app yet) leaves the invites waiting.
+    /// the invites waiting for it go out now, and our notes they are on
+    /// owe a key change (see [`owe_rekeys_for_member`]). No card (they have
+    /// not opened the updated app yet) leaves the invites waiting.
     pub(super) fn card_received(
         &mut self,
         s: &mut SyncSession,
@@ -303,8 +307,11 @@ impl Workspace {
         let bytes = serde_json::to_vec(&checked)?;
         self.store.transaction(|st| {
             st.remember_contact(&account.0, &code, now_ms())?;
+            // A first card means every key of our notes they hold went to
+            // them the classic way: those notes owe a key change, saved
+            // with the card so neither is kept without the other.
             if st.pin_contact_card(&account.0, &bytes)? {
-                return Ok(());
+                return owe_rekeys_for_member(st, &account.0, false).map(drop);
             }
             // A card already pinned stays, with one exception: a card from
             // before ML-DSA gives way to the same card (same identity, same
@@ -315,8 +322,11 @@ impl Workspace {
             if let Some(old) = st.contact_card(&account.0)?
                 && let Ok(pinned) = serde_json::from_slice::<KemCard>(&old)
                 && is_upgrade(&pinned, &checked)
+                && st.upgrade_contact_card(&account.0, &old, &bytes)?
             {
-                st.upgrade_contact_card(&account.0, &old, &bytes)?;
+                // Their ML-KEM key is the same, so the keys they hold stay
+                // sealed as before; only a pass of theirs can be classic.
+                owe_rekeys_for_member(st, &account.0, true)?;
             }
             Ok(())
         })?;
@@ -593,7 +603,7 @@ mod tests {
     use qn_sync_proto::{DocId, ServerMsg};
 
     use super::super::stale_tests::{
-        grant_nonce, granted, grants, one_edit_acked, pushed_epoch, pushed_epoch_of, workspace,
+        ack, grant_nonce, granted, grants, one_edit_acked, pushed_epoch, pushed_epoch_of, workspace,
     };
     use super::*;
 
@@ -977,6 +987,162 @@ mod tests {
         for who in [&w, &bia, &carol] {
             assert!(epoch.key_for(&who.identity).unwrap().is_some());
         }
+    }
+
+    /// `who` listed on our note with `role`, as a share from before key
+    /// cards left them (nothing pinned for them yet).
+    fn listed(w: &Workspace, note_id: &str, who: &Workspace, role: &str) {
+        let code = share_code(&who.identity.public());
+        w.store
+            .add_member_since(note_id, &who.account().0, &code, role, 1)
+            .unwrap();
+    }
+
+    /// A [`Scene`] with Carol listed on the note as `carol_role` and Bia as
+    /// `bia_role` (or not at all), both from before key cards: Carol, and
+    /// the folder that keeps her vault for the test.
+    fn with_carol(
+        bia_role: Option<&str>,
+        carol_role: &str,
+    ) -> (Scene, Workspace, tempfile::TempDir) {
+        let sc = scene();
+        let c = tempfile::tempdir().unwrap();
+        let carol = workspace(&c);
+        if let Some(role) = bia_role {
+            listed(&sc.w, &sc.note_id, &sc.bia, role);
+        }
+        listed(&sc.w, &sc.note_id, &carol, carol_role);
+        (sc, carol, c)
+    }
+
+    /// The suite of the envelope in `epoch` addressed to `who`, if any.
+    fn suite_for(epoch: &qn_crypto::KeyEpoch, who: &Workspace) -> Option<u16> {
+        epoch
+            .envelopes
+            .iter()
+            .find(|e| e.recipient_x25519 == who.identity.public().x25519)
+            .map(|e| e.suite)
+    }
+
+    /// The fresta of entrega 8b closed: a member whose card was not there
+    /// when the key last changed got it the classic way. Their first card
+    /// makes the note owe a key change, saved with the card, and the next
+    /// poll makes it, hybrid for them; it is done once the server stores
+    /// it. The same card again owes nothing more.
+    #[test]
+    fn a_first_card_changes_the_key_of_the_notes_they_are_on() {
+        let (sc, carol, _c) = with_carol(Some("editor"), "reader");
+        let Scene {
+            mut w,
+            bia,
+            mut s,
+            note_id,
+            doc,
+            _dirs,
+        } = sc;
+        let before = w.newest_key_version(&note_id).unwrap();
+
+        w.sync_handle(&mut s, card_of(&bia)).unwrap();
+        let owed = w.role_rekeys().unwrap();
+        assert_eq!(owed.len(), 1);
+        assert_eq!(
+            (owed[0].note_id.as_str(), owed[0].epoch),
+            (note_id.as_str(), None)
+        );
+
+        let (eid, epoch) =
+            pushed_epoch_of(&w.sync_poll(&mut s).unwrap(), &note_id).expect("the key changes");
+        assert_eq!(epoch.version, before + 1);
+        assert_eq!(suite_for(&epoch, &bia), Some(SUITE_HYBRID));
+        assert_eq!(
+            suite_for(&epoch, &carol),
+            Some(SUITE_CLASSIC),
+            "no card yet"
+        );
+        assert!(epoch.key_for(&bia.identity).unwrap().is_some());
+        assert_eq!(w.role_rekeys().unwrap()[0].epoch, Some(eid));
+        w.sync_handle(&mut s, ack(doc, eid, 2)).unwrap();
+        assert!(w.role_rekeys().unwrap().is_empty(), "done once stored");
+
+        w.sync_handle(&mut s, card_of(&bia)).unwrap();
+        assert!(
+            w.role_rekeys().unwrap().is_empty(),
+            "the same card owes nothing"
+        );
+    }
+
+    /// A card that arrives for someone on no note of ours, or only on a
+    /// note someone else owns, owes no key change: we do not hand out the
+    /// keys of notes we do not own.
+    #[test]
+    fn a_card_owes_key_changes_only_on_our_notes_they_are_on() {
+        let (sc, carol, _c) = with_carol(None, "editor");
+        let Scene {
+            mut w,
+            bia,
+            mut s,
+            note_id,
+            _dirs,
+            ..
+        } = sc;
+        let code = share_code(&bia.identity.public());
+        w.store
+            .remember_contact(&bia.account().0, &code, 1)
+            .unwrap();
+        w.sync_handle(&mut s, card_of(&bia)).unwrap();
+        assert!(w.role_rekeys().unwrap().is_empty(), "not on any note");
+
+        w.store.set_note_owner(&note_id, &[7; 16]).unwrap();
+        w.sync_handle(&mut s, card_of(&carol)).unwrap();
+        assert!(w.role_rekeys().unwrap().is_empty(), "not our note");
+    }
+
+    /// A card from before ML-DSA that now carries the ML-DSA key keeps the
+    /// same ML-KEM key, so the keys they hold need no new seal: only a note
+    /// where they edit, and that takes edits signed with both keys, owes a
+    /// key change, whose pass for them carries their ML-DSA key. A reader
+    /// there owes none.
+    #[test]
+    fn a_card_that_gains_ml_dsa_changes_the_key_only_where_they_edit() {
+        let (sc, carol, _c) = with_carol(Some("editor"), "reader");
+        let Scene {
+            mut w,
+            bia,
+            mut s,
+            note_id,
+            _dirs,
+            ..
+        } = sc;
+        for who in [&bia, &carol] {
+            let mut old = who.identity.kem_card().unwrap();
+            old.dsa = None;
+            old.dsa_signature.clear();
+            old.dsa_proof.clear();
+            let bytes = serde_json::to_vec(&old).unwrap();
+            let code = share_code(&who.identity.public());
+            w.store
+                .remember_contact(&who.account().0, &code, 1)
+                .unwrap();
+            assert!(w.store.pin_contact_card(&who.account().0, &bytes).unwrap());
+        }
+
+        w.sync_handle(&mut s, card_of(&carol)).unwrap();
+        assert!(
+            w.role_rekeys().unwrap().is_empty(),
+            "a reader keeps her key"
+        );
+
+        w.sync_handle(&mut s, card_of(&bia)).unwrap();
+        assert_eq!(w.role_rekeys().unwrap().len(), 1);
+        let (_, epoch) =
+            pushed_epoch_of(&w.sync_poll(&mut s).unwrap(), &note_id).expect("the key changes");
+        let key = w.note_key_version(&note_id, epoch.version).unwrap();
+        let passes = epoch.editor_passes(&key).unwrap();
+        let (_, pass) = passes
+            .iter()
+            .find(|(who, _)| *who == bia.identity.public())
+            .expect("her pass");
+        assert_eq!(pass.editor_dsa(), Some(&bia.identity.dsa_key()));
     }
 
     /// Someone already on the note holds its key: sharing with them again

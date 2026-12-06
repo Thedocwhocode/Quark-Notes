@@ -112,10 +112,12 @@ pub(crate) struct PendingDelete {
 /// Where the shares not yet delivered are kept (in `meta`).
 const PENDING_SHARES: &str = "pending_shares";
 /// Meta key: our notes whose key must change because someone's role there
-/// changed, each with the epoch of ours that does it once one is queued.
-/// Saved with the role change, and cleared only when the server stores
-/// that epoch: a key change that fails, or that loses to another device's
-/// epoch (which may still hold the old editor's pass), is made again.
+/// changed, or because a member's key card just arrived (see
+/// [`owe_rekeys_for_member`]), each with the epoch of ours that does it
+/// once one is queued. Saved with the role change or the card, and cleared
+/// only when the server stores that epoch: a key change that fails, or
+/// that loses to another device's epoch (which may still hold the old
+/// editor's pass, or the key sealed the classic way), is made again.
 const ROLE_REKEYS: &str = "role_rekeys";
 
 /// One entry of [`ROLE_REKEYS`].
@@ -128,6 +130,77 @@ struct RoleRekey {
     /// same version again would only lose again).
     #[serde(default)]
     after: Option<u32>,
+}
+
+/// `all` with each note of `notes` owing a key change with no epoch yet:
+/// an entry already there for it is replaced, so a key change on its way
+/// (made before the reason for this one) is made again.
+fn with_rekeys_owed(
+    mut all: Vec<RoleRekey>,
+    notes: impl IntoIterator<Item = String>,
+) -> Vec<RoleRekey> {
+    for note_id in notes {
+        all.retain(|r| r.note_id != note_id);
+        all.push(RoleRekey {
+            note_id,
+            epoch: None,
+            after: None,
+        });
+    }
+    all
+}
+
+/// Owes, through `st` (inside the caller's transaction, the one that pins
+/// the card), a key change on each of our notes where `account` is a
+/// member: their key card was just pinned, so every key of those notes
+/// they hold went to them the classic way (see [`Workspace::rotate`]), and
+/// the next one, made by the poll (`role_rekeys_owed`), reaches them with
+/// ML-KEM-1024 too. With `editors_only` (a card from before ML-DSA that
+/// now carries their ML-DSA key), only the notes where they edit and that
+/// take edits signed with both keys: their pass there carries no ML-DSA
+/// key of theirs, so a reader without their card checks their edits with
+/// Ed25519 alone (the limit of ML-DSA part c3); the new key's pass carries
+/// it, and every reader checks both signatures.
+/// Returns how many notes owe one now.
+fn owe_rekeys_for_member(
+    st: &qn_store::Store,
+    account: &[u8; 16],
+    editors_only: bool,
+) -> qn_store::Result<usize> {
+    let mut notes = Vec::new();
+    for note_id in st.all_note_ids()? {
+        if st.note_owner(&note_id)?.is_some() {
+            continue;
+        }
+        let Some((_, _, role)) = st
+            .members_with_roles(&note_id)?
+            .into_iter()
+            .find(|(a, _, _)| a == account)
+        else {
+            continue;
+        };
+        if editors_only
+            && (role == "reader"
+                || st
+                    .meta(&format!("{}{note_id}", crate::edits::EDITS_PQ_FROM))?
+                    .is_none())
+        {
+            continue;
+        }
+        notes.push(note_id);
+    }
+    if notes.is_empty() {
+        return Ok(0);
+    }
+    let bad = |e: serde_json::Error| qn_store::StoreError::Invalid(e.to_string());
+    let all = match st.meta(ROLE_REKEYS)? {
+        Some(bytes) => serde_json::from_slice(&bytes).map_err(bad)?,
+        None => Vec::new(),
+    };
+    let n = notes.len();
+    let all = with_rekeys_owed(all, notes);
+    st.set_meta(ROLE_REKEYS, &serde_json::to_vec(&all).map_err(bad)?)?;
+    Ok(n)
 }
 
 /// Set (in `meta`) while the vault moves to another sync server, until
@@ -4244,7 +4317,9 @@ impl Workspace {
         let new = old.rotate()?;
         // Each member with their pinned card; one with none yet (they have
         // not opened the updated app) gets this key in the classic suite,
-        // so a removal changes the key at once (entrega 8b).
+        // so a removal changes the key at once (entrega 8b). Their card,
+        // once it arrives, makes the key change again, hybrid for them
+        // (see `owe_rekeys_for_member`).
         let mut recipients = vec![self.identity.recipient()];
         let mut listed = HashSet::new();
         for (account, code) in self.store.members(note_id)? {
@@ -4630,13 +4705,7 @@ impl Workspace {
     /// The list of owed key changes with `note_id` owing one (no epoch
     /// yet), to save in the same transaction as the role change.
     fn role_rekeys_owing(&self, note_id: &str) -> Result<Vec<u8>> {
-        let mut all = self.role_rekeys()?;
-        all.retain(|r| r.note_id != note_id);
-        all.push(RoleRekey {
-            note_id: note_id.to_owned(),
-            epoch: None,
-            after: None,
-        });
+        let all = with_rekeys_owed(self.role_rekeys()?, [note_id.to_owned()]);
         Ok(serde_json::to_vec(&all)?)
     }
 
