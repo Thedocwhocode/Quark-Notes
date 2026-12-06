@@ -387,6 +387,8 @@ impl Workspace {
         let _ = ws.maybe_compact_manifest(removed);
         // Conversations that still owe forgetting a deleted note (a crash
         // or a failed write the last time): the debt is kept until paid.
+        // Then the notes still owed forgetting their earlier versions, a
+        // few at a time (every note, once, in a vault from before the scrub).
         ws.settle_chat_forgets_or_say();
         Ok(ws)
     }
@@ -873,8 +875,9 @@ impl Workspace {
     /// use it to bring in an edit made on another device without a server.
     pub fn import_update(&mut self, id: &str, update: &[u8]) -> Result<NoteSummary> {
         self.ensure_writable(id)?;
-        self.doc(id)?.import(update)?;
-        self.store.append_update(id, update, false, None)?;
+        let merged = self.doc(id)?.import(update)?;
+        self.store
+            .append_update(id, merged.as_deref().unwrap_or(update), false, None)?;
         self.refresh_summary(id)
     }
 
@@ -889,14 +892,45 @@ impl Workspace {
         if self.store.note(id).is_err() {
             return Ok(false);
         }
-        if self
-            .store
-            .append_update(id, update, true, Some(update_id))?
-            .is_none()
-        {
+        // Merged here first: an update holding changes this note holds too,
+        // scrubbed on one side only (a fold, see `crate::history`), is
+        // stored by what it adds, as the merge returns it; stored as it
+        // came, it would not load with the history here.
+        let before = self.doc(id)?.version();
+        let merged = self.doc(id)?.import(update)?;
+        if merged.is_some() && self.doc(id)?.version() == before {
+            // Changes all here already (an update delivered again after its
+            // stored copy was folded away): nothing to keep, but the other
+            // side forgot what the copy here may still hold.
+            crate::history::owe_scrubs(&self.store, [id])?;
             return Ok(false);
         }
-        self.doc(id)?.import(update)?;
+        // Kept with its scrub debt in one step: a crash in between must not
+        // leave what the copy here should forget unowed.
+        let kept = self.store.transaction(|st| {
+            let kept = st.append_update(
+                id,
+                merged.as_deref().unwrap_or(update),
+                true,
+                Some(update_id),
+            )?;
+            if kept.is_some() && merged.is_some() {
+                // The other side forgot what the copy here may still hold.
+                crate::history::owe_scrubs(st, [id])?;
+            }
+            Ok(kept)
+        });
+        match kept {
+            // Delivered again: here already, and merging it changed nothing.
+            Ok(None) => return Ok(false),
+            Ok(Some(_)) => {}
+            Err(e) => {
+                // Not stored: the copy in memory goes, so it is read again
+                // from the store and the update is taken when it comes again.
+                self.docs.remove(id);
+                return Err(e.into());
+            }
+        }
         self.refresh_summary(id)?;
         Ok(true)
     }
@@ -1155,12 +1189,12 @@ impl Workspace {
         id: &str,
         update: Option<Vec<u8>>,
     ) -> Result<NoteSummary> {
-        let Some(seq) = self.store_change(id, update)? else {
+        if self.store_change(id, update)?.is_none() {
             return Ok(self.store.note(id)?.into());
-        };
+        }
         let summary = self.refresh_summary(id)?;
         // Folding old updates is only tidying, done again next time.
-        let _ = self.maybe_compact(id, seq);
+        let _ = self.maybe_compact(id);
         Ok(summary)
     }
 
@@ -1184,17 +1218,17 @@ impl Workspace {
     /// The title, the excerpt and the tidying that follow a stored change.
     /// The change is kept whatever happens here, so nothing is reported:
     /// the next change does them again.
-    pub(crate) fn after_stored_change(&mut self, id: &str, seq: i64) {
+    pub(crate) fn after_stored_change(&mut self, id: &str) {
         let _ = self.refresh_summary(id);
-        let _ = self.maybe_compact(id, seq);
+        let _ = self.maybe_compact(id);
     }
 
     /// After a change nobody typed (a conversation forgetting a deleted
     /// note): folds old updates, which is only tidying. The title and
     /// excerpt are the caller's to make again, without moving the note in
     /// the list.
-    pub(crate) fn after_quiet_change(&mut self, id: &str, seq: i64) {
-        let _ = self.maybe_compact(id, seq);
+    pub(crate) fn after_quiet_change(&mut self, id: &str) {
+        let _ = self.maybe_compact(id);
     }
 
     /// Makes the note's title, excerpt and search text again from its text.
@@ -1299,28 +1333,33 @@ impl Workspace {
     /// changes not sent yet are still owed to that server once sync is back
     /// on, which uploads nothing else (only a first server, or a new one,
     /// gets the whole vault, see [`Workspace::seed_sync`]).
-    fn sync_set_up(&self) -> Result<bool> {
+    pub(crate) fn sync_set_up(&self) -> Result<bool> {
         Ok(self.store.meta("sync_server")?.is_some())
     }
 
-    /// Folds a note's stored updates into one snapshot once there are many;
-    /// with sync never set up they count as sent first, since they have
-    /// nowhere to go.
-    fn maybe_compact(&mut self, id: &str, last_seq: i64) -> Result<()> {
+    /// Folds a note's stored updates into one snapshot once there are many,
+    /// forgetting what the note no longer shows (see
+    /// [`Workspace::scrub_note_history`]); for a note of ours that syncs,
+    /// the server's copy is then owed the same fold. Should the scrub fail,
+    /// the updates are folded as they are, so the store never grows
+    /// without bound; the next fold tries the scrub again.
+    fn maybe_compact(&mut self, id: &str) -> Result<()> {
         let updates = self.store.updates(id)?;
         let set_up = self.sync_set_up()?;
         if foldable(&updates, set_up) < COMPACT_AFTER {
             return Ok(());
         }
-        // With sync never set up, local updates have nowhere to go: fold
-        // them all. (Turning sync on later uploads the whole note in one
-        // update.) Paused, they still go to the server once it is back on.
-        if !set_up {
-            let seqs: Vec<i64> = updates.iter().map(|u| u.seq).collect();
-            self.store.mark_synced(&seqs)?;
+        if let Err(e) = self.scrub_note_history(id) {
+            eprintln!("could not forget a note's earlier versions, folded as it is: {e}");
+            let last = self.sent_unless_syncing(&updates, set_up)?;
+            let snapshot = self.doc(id)?.snapshot()?;
+            self.store.compact(id, &snapshot, last)?;
+            return Ok(());
         }
-        let snapshot = self.doc(id)?.snapshot()?;
-        self.store.compact(id, &snapshot, last_seq)?;
+        if self.server_history_ours(id)? {
+            self.store
+                .transaction(|st| crate::history::owe_folds(st, [id]))?;
+        }
         Ok(())
     }
 }
@@ -1827,6 +1866,7 @@ impl Workspace {
         // Where the old server put our changes means nothing on the new one.
         self.store.delete_meta(crate::sync::MANIFEST_PUSHED)?;
         self.store.delete_meta(crate::sync::MANIFEST_OWN)?;
+        self.store.delete_meta(crate::sync::NOTE_OWN)?;
         let all = self.manifest.export_all()?;
         let id: [u8; 16] = qn_crypto::random_bytes()?;
         self.store.append_manifest_update(&all, false, &id)?;

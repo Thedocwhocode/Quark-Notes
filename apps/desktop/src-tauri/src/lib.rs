@@ -796,10 +796,12 @@ async fn note_set_role(
 async fn note_writable(b: B<'_>, id: String) -> CmdResult<bool> {
     blocking(&b, move |b| b.note_writable(&id)).await
 }
-/// Asks the server to fold its history of note `id`; needs sync.
+/// Forgets note `id`'s earlier versions: its history here drops what the note no
+/// longer shows and, for a note of ours that syncs, the server's copy follows on the
+/// next sync. Works offline.
 #[tauri::command]
-async fn note_compact(b: B<'_>, id: String) -> CmdResult<()> {
-    b.compact_note(&id).await
+async fn note_forget_versions(b: B<'_>, id: String) -> CmdResult<()> {
+    blocking(&b, move |b| b.change(|ws| ws.forget_note_versions(&id))).await
 }
 /// The saved contacts, each with the fingerprint of its share code.
 #[tauri::command]
@@ -1097,7 +1099,7 @@ pub fn run() {
             note_members,
             note_set_role,
             note_writable,
-            note_compact,
+            note_forget_versions,
             contacts_list,
             contact_verify,
             contact_name,

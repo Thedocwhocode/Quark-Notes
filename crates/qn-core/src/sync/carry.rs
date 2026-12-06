@@ -673,7 +673,8 @@ impl Workspace {
         let update = (|| -> Result<Option<Vec<u8>>> {
             let doc = self.doc(id)?;
             let before = doc.version();
-            doc.import(snapshot)?;
+            // What it adds is read below, merged or not by a scrub.
+            let _ = doc.import(snapshot)?;
             Ok(if doc.version() == before {
                 None
             } else {

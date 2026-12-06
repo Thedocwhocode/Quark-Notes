@@ -177,19 +177,12 @@ pub(crate) fn owe_chat_forgets<'a>(
 /// What the conversations still have to forget. A value this version
 /// cannot read is dropped rather than kept forever.
 fn owed_chat_forgets(st: &qn_store::Store) -> qn_store::Result<Owed> {
-    Ok(st
-        .meta(CHAT_FORGETS)?
-        .and_then(|v| serde_json::from_slice(&v).ok())
-        .unwrap_or_default())
+    crate::history::json_meta(st, CHAT_FORGETS)
 }
 
 /// Writes the debt back, or takes it out when nothing is left.
 fn set_owed(st: &qn_store::Store, owed: &Owed) -> qn_store::Result<()> {
-    if owed.is_empty() {
-        return st.delete_meta(CHAT_FORGETS);
-    }
-    let json = serde_json::to_vec(owed).expect("a map of strings is JSON");
-    st.set_meta(CHAT_FORGETS, &json)
+    crate::history::set_json_meta(st, CHAT_FORGETS, owed, owed.is_empty())
 }
 
 /// The debt as the messages are matched against it.
@@ -564,7 +557,7 @@ impl Workspace {
             }
             // Kept: what follows only tidies, so the messages are not
             // reported as lost (a second try would add them twice).
-            Ok(Some(seq)) => self.after_stored_change(chat_id, seq),
+            Ok(Some(_)) => self.after_stored_change(chat_id),
             Ok(None) => {}
         }
         let out = staged
@@ -641,7 +634,20 @@ impl Workspace {
                     self.docs.remove(id);
                     return Err(e);
                 }
-                Ok(Some(seq)) => self.after_quiet_change(id, seq),
+                Ok(Some(_)) => {
+                    self.after_quiet_change(id);
+                    // What the conversation forgot is still in its history:
+                    // the history forgets it too, here and, ours as it
+                    // is, on the server (see `Workspace::settle_note_scrubs`).
+                    let fold = self.server_history_ours(id)?;
+                    self.store.transaction(|st| {
+                        crate::history::owe_scrubs(st, [id])?;
+                        if fold {
+                            crate::history::owe_folds(st, [id])?;
+                        }
+                        Ok(())
+                    })?;
+                }
                 Ok(None) => {}
             }
         }
@@ -669,6 +675,8 @@ impl Workspace {
                 "could not have the conversations forget what was deleted, will try again: {e}"
             );
         }
+        // The conversations just rewritten owe their history a scrub.
+        self.settle_note_scrubs_or_say();
     }
 
     /// Takes out of messages about to be kept the notes they drew on that

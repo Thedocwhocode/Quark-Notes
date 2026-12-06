@@ -4,7 +4,13 @@
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use loro::{ExportMode, Frontiers, LoroDoc, LoroText, LoroValue, UpdateOptions, VersionVector};
+use std::collections::{HashMap, HashSet};
+
+use loro::cursor::Side;
+use loro::{
+    ContainerID, ExportMode, Frontiers, ID, LoroDoc, LoroText, LoroValue, UpdateOptions,
+    ValueOrContainer, VersionVector,
+};
 use serde::Deserialize;
 
 use crate::{CoreError, Result};
@@ -23,8 +29,63 @@ pub struct NoteDoc {
 }
 
 /// Wraps a Loro error as [`CoreError::Crdt`].
-fn crdt(e: impl std::fmt::Display) -> CoreError {
+pub(crate) fn crdt(e: impl std::fmt::Display) -> CoreError {
     CoreError::Crdt(e.to_string())
+}
+
+/// The same changes as each of `updates`, read again from `clean`: a
+/// document that holds every one of them, maybe with what they carried
+/// forgotten (a scrubbed history). Kept as written, an update would hold
+/// under the same ids what the clean snapshot forgot.
+pub(crate) fn same_changes(clean: &LoroDoc, updates: &[Vec<u8>]) -> Result<Vec<Vec<u8>>> {
+    updates
+        .iter()
+        .map(|u| {
+            let meta = LoroDoc::decode_import_blob_meta(u, false).map_err(crdt)?;
+            let spans: Vec<loro::IdSpan> = meta
+                .partial_end_vv
+                .iter()
+                .filter_map(|(peer, end)| {
+                    let start = meta.partial_start_vv.get(peer).copied().unwrap_or(0);
+                    (start < *end).then(|| loro::IdSpan::new(*peer, start, *end))
+                })
+                .collect();
+            clean
+                .export(ExportMode::updates_in_range(spans))
+                .map_err(crdt)
+        })
+        .collect()
+}
+
+/// The ids of the characters text container `id` shows now: one per
+/// character, read from a stable position at each index (in this build
+/// an index counts Unicode scalars, as the history's inserts do).
+pub(crate) fn shown_chars(doc: &LoroDoc, id: &ContainerID) -> HashSet<ID> {
+    let text = doc.get_text(id.clone());
+    if text.is_deleted() {
+        return HashSet::new();
+    }
+    (0..text.len_unicode())
+        .filter_map(|i| text.get_cursor(i, Side::Middle).and_then(|c| c.id))
+        .collect()
+}
+
+/// What stands in the history for a character the note no longer shows:
+/// one as long in UTF-16 as the one it replaces (and one scalar, as all
+/// are), so offsets into an older version (see [`NoteDoc::apply_edits_at`])
+/// still fall where they fell.
+fn blank(c: char) -> char {
+    if c.len_utf16() == 1 {
+        '\u{FFFD}'
+    } else {
+        '\u{10FFFD}'
+    }
+}
+
+/// Whether `c` is the blank a scrub put in place of `original` (see
+/// [`blank`]).
+pub(crate) fn is_blank(c: char, original: char) -> bool {
+    c != original && c == blank(original)
 }
 
 /// Applies sequential editor edits to a text container, checking bounds.
@@ -62,7 +123,18 @@ impl NoteDoc {
             me.doc.import(s).map_err(crdt)?;
         }
         if !updates.is_empty() {
-            me.doc.import_batch(updates).map_err(crdt)?;
+            match me.doc.import_batch(updates) {
+                Ok(_) => {}
+                // A change stored as it came, holding what the history here
+                // forgot (or the other way round): merged one by one, each
+                // as `import` would (see `crate::scrub_merge`).
+                Err(loro::LoroError::UsedOpID { .. }) => {
+                    for u in updates {
+                        me.import(u)?;
+                    }
+                }
+                Err(e) => return Err(crdt(e)),
+            }
         }
         Ok(me)
     }
@@ -214,9 +286,20 @@ impl NoteDoc {
     }
 
     /// Merges an update from elsewhere (another device or a collaborator).
-    pub fn import(&self, update: &[u8]) -> Result<()> {
-        self.doc.import(update).map_err(crdt)?;
-        Ok(())
+    ///
+    /// An update that holds changes this note holds too, scrubbed on one
+    /// side and not on the other (a fold of its owner's, everything a
+    /// device sent up to a new server), is merged by what it adds only
+    /// (see [`crate::scrub_merge`]): that part is returned, to be stored in
+    /// place of the update, which would not load with the history here.
+    pub fn import(&self, update: &[u8]) -> Result<Option<Vec<u8>>> {
+        match self.doc.import(update) {
+            Ok(_) => Ok(None),
+            Err(loro::LoroError::UsedOpID { .. }) => Ok(Some(
+                crate::scrub_merge::import_scrubbed(&self.doc, update)?.missing,
+            )),
+            Err(e) => Err(crdt(e)),
+        }
     }
 
     /// The whole history as one update (what a fresh server needs).
@@ -234,6 +317,103 @@ impl NoteDoc {
         self.doc.export(ExportMode::updates(vv)).map_err(crdt)
     }
 
+    /// The history with what the note no longer shows forgotten, as a
+    /// snapshot, and `unsent` (our updates the server does not have yet)
+    /// written again from it. Every change keeps its id, place and length,
+    /// so the result merges with any copy of the note as the full history
+    /// would; only the content goes: each character inserted and later
+    /// deleted becomes a placeholder, and each element value no longer
+    /// shown becomes null. Fails, handing on nothing, if the clean history
+    /// would show anything else or lack a change.
+    pub fn scrubbed(&self, unsent: &[Vec<u8>]) -> Result<(Vec<u8>, Vec<Vec<u8>>)> {
+        let clean = self.scrubbed_doc()?;
+        let snapshot = clean.export(ExportMode::Snapshot).map_err(crdt)?;
+        Ok((snapshot, same_changes(&clean, unsent)?))
+    }
+
+    /// [`NoteDoc::scrubbed`]'s clean history, as a document of its own.
+    fn scrubbed_doc(&self) -> Result<LoroDoc> {
+        use loro::json::{JsonOp, JsonOpContent, MapOp, TextOp};
+        // Without peer compression every change names its peer, so a
+        // character's id is the change's peer and the op's counter plus
+        // its place in the insert.
+        let mut json = self
+            .doc
+            .export_json_updates_without_peer_compression(
+                &VersionVector::default(),
+                &self.version(),
+            )
+            .map_err(crdt)?;
+        let mut shown: HashMap<ContainerID, HashSet<ID>> = HashMap::new();
+        for change in json.changes.iter_mut() {
+            let peer = change.id.peer;
+            for JsonOp {
+                content,
+                container,
+                counter,
+            } in change.ops.iter_mut()
+            {
+                match content {
+                    JsonOpContent::Text(TextOp::Insert { text, .. }) => {
+                        let ids = shown
+                            .entry(container.clone())
+                            .or_insert_with(|| shown_chars(&self.doc, container));
+                        *text = text
+                            .chars()
+                            .zip(*counter..)
+                            .map(|(c, n)| {
+                                if ids.contains(&ID::new(peer, n)) {
+                                    c
+                                } else {
+                                    blank(c)
+                                }
+                            })
+                            .collect();
+                    }
+                    // An element no longer shown (removed, or written over):
+                    // its value goes. Containers and nulls carry nothing.
+                    JsonOpContent::Map(MapOp::Insert { key, value })
+                        if container.is_root()
+                            && !matches!(value, LoroValue::Null | LoroValue::Container(_)) =>
+                    {
+                        let map = self.doc.get_map(container.clone());
+                        // A root map is never deleted.
+                        let still =
+                            matches!(map.get(key), Some(ValueOrContainer::Value(v)) if v == *value);
+                        if !still {
+                            *value = LoroValue::Null;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let clean = LoroDoc::new();
+        clean.import_json_updates(json).map_err(crdt)?;
+        // Never hand on a note that shows anything else, or lacks a change.
+        if clean.oplog_vv() != self.version() || clean.get_deep_value() != self.doc.get_deep_value()
+        {
+            return Err(CoreError::Crdt(
+                "the scrubbed note does not match the note".into(),
+            ));
+        }
+        Ok(clean)
+    }
+
+    /// Every content the history holds, in every version, as JSON text:
+    /// what someone holding the note's key could read from it.
+    #[cfg(test)]
+    pub(crate) fn history_json(&self) -> String {
+        let json = self
+            .doc
+            .export_json_updates_without_peer_compression(
+                &VersionVector::default(),
+                &self.version(),
+            )
+            .unwrap();
+        serde_json::to_string(&json).unwrap()
+    }
+
     /// Commits pending edits and returns what changed since `before`, or
     /// `None` when nothing did.
     fn finish(&self, before: &VersionVector) -> Result<Option<Vec<u8>>> {
@@ -242,5 +422,173 @@ impl NoteDoc {
             return Ok(None);
         }
         Ok(Some(self.updates_since(before)?))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Text typed and deleted leaves the history; what the note shows, the
+    /// ids and the old versions' offsets stay.
+    #[test]
+    fn scrub_forgets_deleted_text_and_keeps_the_rest() {
+        let a = NoteDoc::new(1).unwrap();
+        a.set_text("bom dia SEGREDO 🦀 fim").unwrap();
+        let old = a.version_token();
+        a.set_text("bom dia 🦀 fim").unwrap();
+        a.canvas_put("x", "{\"v\":\"ELEMENTO-VELHO\"}").unwrap();
+        a.canvas_put("x", "{\"v\":\"novo\"}").unwrap();
+        a.canvas_put("y", "{\"v\":\"APAGADO\"}").unwrap();
+        a.canvas_remove("y").unwrap();
+        assert!(a.history_json().contains("SEGREDO"));
+
+        let (snapshot, again) = a.scrubbed(&[]).unwrap();
+        assert!(again.is_empty());
+        let b = NoteDoc::load(2, Some(&snapshot), &[]).unwrap();
+        let h = b.history_json();
+        for gone in ["SEGREDO", "ELEMENTO-VELHO", "APAGADO"] {
+            assert!(!h.contains(gone), "{gone} is still in the history");
+        }
+        assert!(h.contains("novo") && h.contains('🦀'));
+        assert_eq!(b.text(), a.text());
+        assert_eq!(b.canvas_elements(), a.canvas_elements());
+        assert_eq!(b.version(), a.version());
+
+        // An edit made on the old version lands where it was meant, on the
+        // scrubbed copy as on the full one.
+        let edit = [TextEdit {
+            from: 0,
+            to: 3,
+            insert: "Boa".into(),
+        }];
+        a.apply_edits_at(&old, &edit).unwrap();
+        b.apply_edits_at(&old, &edit).unwrap();
+        assert_eq!(b.text(), a.text());
+        assert_eq!(b.text(), "Boa dia 🦀 fim");
+    }
+
+    /// A scrubbed copy and a full one merge as two full ones would, both
+    /// ways, with edits made apart.
+    #[test]
+    fn scrubbed_copy_merges_with_a_full_one() {
+        let a = NoteDoc::new(1).unwrap();
+        a.set_text("um dois três").unwrap();
+        a.set_text("um três").unwrap();
+        let (snapshot, _) = a.scrubbed(&[]).unwrap();
+        let b = NoteDoc::load(2, Some(&snapshot), &[]).unwrap();
+        let from_a = a.set_text("um três quatro").unwrap().unwrap();
+        let from_b = b.set_text("zero um três").unwrap().unwrap();
+        a.import(&from_b).unwrap();
+        b.import(&from_a).unwrap();
+        assert_eq!(a.text(), b.text());
+        assert_eq!(a.text(), "zero um três quatro");
+        // The full copy's history still holds what the scrub forgot, and
+        // the scrubbed one gets none of it back from the merge.
+        assert!(!b.history_json().contains("dois"));
+    }
+
+    /// A fold made from the scrubbed history reaches a copy that kept the
+    /// whole of it (a member's): the same changes with other contents,
+    /// which Loro alone turns back. Merged by what it adds, and the copy
+    /// learns it owes the scrub; forged contents in a change both hold
+    /// (a character that is still shown) are turned back.
+    #[test]
+    fn a_full_copy_takes_a_scrubbed_fold_and_refuses_a_forged_one() {
+        let a = NoteDoc::new(1).unwrap();
+        a.set_text("Plano").unwrap();
+        a.set_text("Plano SEGREDO").unwrap();
+        a.set_text("Plano final").unwrap();
+        let c = NoteDoc::load(3, Some(&a.snapshot().unwrap()), &[]).unwrap();
+        let mine = c.set_text("Plano final da c").unwrap().unwrap();
+        a.import(&mine).unwrap();
+        let after = a.set_text("Plano final da c e mais").unwrap().unwrap();
+        let (snapshot, _) = a.scrubbed(&[]).unwrap();
+        let _ = after;
+
+        let merged = c
+            .import(&snapshot)
+            .unwrap()
+            .expect("merged by what it adds");
+        assert_eq!(c.text(), "Plano final da c e mais");
+        let again = NoteDoc::load(4, Some(&c.snapshot().unwrap()), &[]).unwrap();
+        again.import(&merged).unwrap();
+        assert_eq!(again.text(), c.text());
+
+        // A "fold" that blanks a character still shown is not a scrub.
+        let forged = NoteDoc::load(5, Some(&a.snapshot().unwrap()), &[]).unwrap();
+        let json = forged
+            .doc
+            .export_json_updates_without_peer_compression(
+                &VersionVector::default(),
+                &forged.version(),
+            )
+            .unwrap();
+        let mut text = serde_json::to_string(&json).unwrap();
+        text = text.replacen("Plano", "\u{FFFD}lano", 1);
+        let bad = LoroDoc::new();
+        bad.import_json_updates(text.as_str()).unwrap();
+        let fresh = NoteDoc::load(6, Some(&a.snapshot().unwrap()), &[]).unwrap();
+        assert!(
+            fresh
+                .import(&bad.export(ExportMode::Snapshot).unwrap())
+                .is_err()
+        );
+    }
+
+    /// A copy that got the owner's typing one key at a time (and its
+    /// backspaces) holds the same changes grouped otherwise than the
+    /// scrubbed history read back in one piece; it still takes the fold.
+    #[test]
+    fn a_copy_fed_key_by_key_takes_a_scrubbed_fold() {
+        let a = NoteDoc::new(1).unwrap();
+        let mut sent = Vec::new();
+        let mut typed = String::new();
+        for ch in "Plano SEGREDO".chars() {
+            typed.push(ch);
+            sent.extend(a.set_text(&typed).unwrap());
+        }
+        // Backspaces from the end, then a word typed again.
+        while typed.len() > "Plano ".len() {
+            typed.pop();
+            sent.extend(a.set_text(&typed).unwrap());
+        }
+        sent.extend(a.set_text("Plano final").unwrap());
+        // Then a deletion at the start, forward this time.
+        sent.extend(a.set_text("final").unwrap());
+
+        let b = NoteDoc::new(2).unwrap();
+        for u in &sent {
+            b.import(u).unwrap();
+        }
+        assert_eq!(b.text(), "final");
+        let (snapshot, _) = a.scrubbed(&[]).unwrap();
+        let merged = b.import(&snapshot).unwrap().expect("a scrub merged");
+        assert_eq!(b.text(), "final");
+        // What it added loads in a copy made from b, as stored.
+        let again = NoteDoc::load(3, Some(&b.snapshot().unwrap()), &[]).unwrap();
+        again.import(&merged).unwrap();
+        assert_eq!(again.text(), "final");
+    }
+
+    /// Our updates not sent yet are written again from the scrubbed
+    /// history: they forget the same text and load with the snapshot.
+    #[test]
+    fn unsent_updates_are_scrubbed_too() {
+        let a = NoteDoc::new(1).unwrap();
+        a.set_text("fica").unwrap();
+        let typed = a.set_text("fica SUMIU").unwrap().unwrap();
+        let deleted = a.set_text("fica").unwrap().unwrap();
+        let (snapshot, again) = a.scrubbed(&[typed.clone(), deleted]).unwrap();
+        assert_eq!(again.len(), 2);
+        let b = NoteDoc::load(2, Some(&snapshot), &again).unwrap();
+        assert_eq!(b.text(), "fica");
+        // Small updates are stored as written, so their bytes show what
+        // they carry: the update as typed holds the word, the scrubbed
+        // ones do not.
+        for u in &again {
+            assert!(!String::from_utf8_lossy(u).contains("SUMIU"));
+        }
+        assert!(String::from_utf8_lossy(&typed).contains("SUMIU"));
     }
 }

@@ -34,6 +34,9 @@ pub(crate) mod carry;
 use carry::ACCOUNT_CLOSED_HERE;
 pub use carry::CarryLeft;
 mod cards;
+mod folds;
+mod own;
+pub(crate) use own::NOTE_OWN;
 mod handover;
 use handover::is_notice;
 mod members;
@@ -214,10 +217,11 @@ pub(crate) const MANIFEST_PUSHED: &str = "manifest_pushed";
 /// reaches us after our answer, the cursor steps over ours from this list
 /// once it reaches them (see `Workspace::manifest_skip_own`).
 pub(crate) const MANIFEST_OWN: &str = "manifest_own";
-/// The most places [`MANIFEST_OWN`] keeps. Each leaves it once the cursor
-/// passes it, so it stays short; past this many the oldest goes, and the
-/// cursor waits at it until the next fold's answer moves it on.
-const MANIFEST_OWN_MAX: usize = 4096;
+/// The most places of our own changes past the cursor kept for one
+/// document ([`MANIFEST_OWN`], [`NOTE_OWN`]). Each leaves once the
+/// cursor passes it, so the list stays short; past this many the oldest
+/// goes, and the cursor waits at it until a later read moves it on.
+const OWN_PLACES_MAX: usize = 4096;
 /// Set (in `meta`) after the vault's keys changed, until the old account's
 /// sync state is forgotten and everything the vault holds is queued for
 /// the new account (see `Workspace::finish_account_move`).
@@ -812,6 +816,9 @@ pub struct SyncSession {
     /// this connection: not sent again until the next one, whether the
     /// server answers `Compacted` or turns it down.
     folds_sent: HashSet<DocId>,
+    /// History folds (see [`crate::history`]) on their way on this
+    /// connection: the note and the number of the request each answers.
+    history_folds: HashMap<DocId, (String, u64)>,
     /// Role changes this session holds back, by nonce, while a share to
     /// the same person on the same note waits for the server's answer to
     /// its grant (see [`Workspace::roles_released`]).
@@ -859,6 +866,14 @@ impl Default for SyncSession {
 }
 
 impl SyncSession {
+    /// Whether `doc` is a note's document this connection follows, or
+    /// followed until it stopped at a key not here yet (parked): an answer
+    /// about a change of ours to it is a place of ours in its log (see
+    /// `sync::own`), parked or not.
+    fn follows_note(&self, doc: DocId) -> bool {
+        matches!(self.targets.get(&doc), Some(Target::Note(_))) || self.parked.contains(&doc)
+    }
+
     /// Undoes what [`Workspace::sync_poll`] claimed for messages that will
     /// not be sent after all, so the next poll offers them again.
     pub fn release(&mut self, msgs: &[ClientMsg]) {
@@ -892,6 +907,9 @@ impl SyncSession {
                 // down was sent, and stays marked.
                 ClientMsg::Compact { doc, .. } => {
                     self.folds_sent.remove(doc);
+                    // A history fold not sent stays owed; no answer will
+                    // pay it, nor should a later share fold's.
+                    self.history_folds.remove(doc);
                 }
                 // Not sent after all, so no answer will come for it: it goes
                 // on a later poll, not only on the next connection.
@@ -934,6 +952,7 @@ impl SyncSession {
             deleting: HashSet::new(),
             grants_held: HashSet::new(),
             folds_sent: HashSet::new(),
+            history_folds: HashMap::new(),
             roles_held: HashSet::new(),
             notices_sent: HashSet::new(),
             headers_unanswered: VecDeque::new(),
@@ -1766,6 +1785,8 @@ impl Workspace {
                 })?;
                 if doc == self.manifest_doc() {
                     self.manifest_acked(seq)?;
+                } else if s.follows_note(doc) {
+                    self.note_acked(doc, seq)?;
                 }
                 if s.in_flight.remove(&update.0) {
                     // A key epoch going through frees the note's held edits.
@@ -1823,7 +1844,11 @@ impl Workspace {
                 s.changes.tree = true;
                 Ok(vec![])
             }
-            ServerMsg::Subscribed { doc, writable, .. } => {
+            ServerMsg::Subscribed {
+                doc,
+                head,
+                writable,
+            } => {
                 s.subscribing.remove(&doc);
                 // The server sends a document's catch-up before saying it
                 // is followed, on the same connection, so every key epoch
@@ -1836,6 +1861,11 @@ impl Workspace {
                 // target) is not caught up.
                 if s.targets.contains_key(&doc) && s.caught_up.insert(doc) {
                     s.poll_wanted = true;
+                }
+                // Everything up to `head` that did not come is ours (see
+                // `Workspace::note_subscribed`).
+                if matches!(s.targets.get(&doc), Some(Target::Note(_))) {
+                    self.note_subscribed(doc, head)?;
                 }
                 self.mirror_role(s, doc, writable)?;
                 Ok(vec![])
@@ -1851,20 +1881,24 @@ impl Workspace {
             }
             ServerMsg::DeviceRevoked { .. } => Ok(vec![ClientMsg::ListDevices]),
             ServerMsg::Error { code, message, doc } => {
-                // A fold an invite waits for (see `PendingShare::fold`) the
-                // server turned down for its size: the invite stays held,
+                // A fold the server turned down for its size. One that
+                // only forgot earlier versions is dropped, and said
+                // (`Workspace::history_fold_refused`). One an invite waits
+                // for (see `PendingShare::fold`): the invite stays held,
                 // and is not sent alone; said, since it may never fit.
                 if code == ErrorCode::TooLarge
                     && let Some(d) = doc
-                    && (s.folds_sent.contains(&d)
-                        || self
-                            .pending_shares()?
-                            .iter()
-                            .any(|p| p.fold && Fixed(p.doc) == d))
                 {
-                    s.changes.errors.push(
-                        "a note's history is too large to fold on the server, so an invite to it waits".into(),
-                    );
+                    let history = self.history_fold_refused(s, d)?;
+                    let invite = self
+                        .pending_shares()?
+                        .iter()
+                        .any(|p| p.fold && Fixed(p.doc) == d);
+                    if invite || (s.folds_sent.contains(&d) && !history) {
+                        s.changes.errors.push(
+                            "a note's history is too large to fold on the server, so an invite to it waits".into(),
+                        );
+                    }
                 }
                 // Another device of the account changed the vault's keys and
                 // closed this account: this device joins the new one with the
@@ -2270,6 +2304,11 @@ impl Workspace {
                     self.manifest_folded(s, seq)?;
                     return Ok(vec![]);
                 }
+                // The base is ours, and the server does not send it back.
+                if s.follows_note(doc) {
+                    self.note_acked(doc, seq)?;
+                }
+                self.history_folded(s, doc)?;
                 self.folded_shares_released(s, doc)
             }
             ServerMsg::KemCard { account, card } => self.card_received(s, account, card),
@@ -2397,6 +2436,9 @@ impl Workspace {
         // The header for linking devices, once the manifest is all on the
         // server.
         out.extend(self.header_owed(s)?);
+        // Our notes' history on the server, folded to forget what the
+        // notes no longer show, a few notes a poll.
+        out.extend(self.history_folds_owed(s));
         let mut subs = Vec::new();
         for (doc, target, salt) in self.all_targets()? {
             if s.targets.contains_key(&doc) || s.parked.contains(&doc) {
@@ -2797,9 +2839,35 @@ impl Workspace {
                             continue;
                         }
                     };
-                    if self.import_remote(note_id, data, id.0)? {
+                    let changed = match self.import_remote(note_id, data, id.0) {
+                        Ok(changed) => changed,
+                        // Changes held here too, under the same ids, that
+                        // differ by more than a scrub: two devices under one
+                        // peer id, or a fold this version cannot merge.
+                        // Skipped, the changes it folded in would never come
+                        // again, and stopping the whole sync would hold
+                        // every other note: this note alone stops here, its
+                        // cursor kept, and is read again on the next
+                        // connection (or when a key arrives).
+                        Err(e) if crate::scrub_merge::is_refusal(&e) => {
+                            s.changes.errors.push(
+                                "an update to a note did not match the copy here; that note waits for the next sync"
+                                    .into(),
+                            );
+                            s.parked.insert(doc);
+                            s.targets.remove(&doc);
+                            s.caught_up.remove(&doc);
+                            break;
+                        }
+                        Err(e) => return Err(e),
+                    };
+                    if changed {
                         s.changes.notes.insert(note_id.clone());
                         s.changes.tree = true;
+                    }
+                    // A fold: what it forgot is still in the copy here.
+                    if item.kind == ItemKind::Base {
+                        self.folded_elsewhere(note_id)?;
                     }
                 }
                 (Target::Attachment(_), ItemKind::Data) => {
@@ -2818,9 +2886,11 @@ impl Workspace {
             cursor = item.seq;
         }
         self.store.advance_cursor(&doc.0, cursor)?;
-        if *target == Target::Manifest {
-            // Changes of ours may lie right after what was just read.
-            self.manifest_skip_own()?;
+        // Changes of ours may lie right after what was just read.
+        match target {
+            Target::Manifest => self.manifest_skip_own()?,
+            Target::Note(_) => self.note_skip_own(doc)?,
+            Target::Attachment(_) => {}
         }
         if let Some((Some(entry), false)) = &file
             && let Some(note) = self.finish_received(entry, &mut s.changes.errors)?
@@ -4790,12 +4860,7 @@ impl Workspace {
             self.store.set_meta(MANIFEST_PUSHED, &v)?;
         }
         let mut own = self.manifest_own(&doc)?;
-        if seq > self.store.cursor(&doc.0)? && !own.contains(&seq) {
-            own.push(seq);
-            own.sort_unstable();
-            if own.len() > MANIFEST_OWN_MAX {
-                own.remove(0);
-            }
+        if add_own_place(&mut own, seq, self.store.cursor(&doc.0)?) {
             self.set_manifest_own(&doc, &own)?;
         }
         self.manifest_skip_own()
@@ -4829,10 +4894,8 @@ impl Workspace {
         Ok(())
     }
 
-    /// Moves the manifest's cursor over our own changes right after it.
-    /// Places in a log are never given twice, so one of ours right after
-    /// the cursor means nothing else is unread before it; the server never
-    /// sends it back, so nothing else would move the cursor past it.
+    /// Moves the manifest's cursor over our own changes right after it
+    /// (see [`skip_own_places`]).
     fn manifest_skip_own(&mut self) -> Result<()> {
         let doc = self.manifest_doc();
         let own = self.manifest_own(&doc)?;
@@ -4840,18 +4903,10 @@ impl Workspace {
             return Ok(());
         }
         let cursor = self.store.cursor(&doc.0)?;
-        let mut to = cursor;
-        for &seq in &own {
-            if seq == to + 1 {
-                to = seq;
-            } else if seq > to {
-                break;
-            }
-        }
+        let (to, left) = skip_own_places(cursor, &own);
         if to > cursor {
             self.store.advance_cursor(&doc.0, to)?;
         }
-        let left: Vec<u64> = own.into_iter().filter(|&seq| seq > to).collect();
         self.set_manifest_own(&doc, &left)
     }
 
@@ -4923,8 +4978,10 @@ impl Workspace {
     }
 
     /// Replaces the server's copy of one of our notes' history with a single
-    /// sealed snapshot (the base). Edits after our cursor stay. Returns the
-    /// message to send; nothing if there is nothing to fold yet.
+    /// sealed snapshot (the base), which forgets what the note no longer
+    /// shows, as the copy here does from now on. Edits after our cursor
+    /// stay. Returns the message to send; nothing if there is nothing to
+    /// fold yet.
     pub fn compact_note(&mut self, s: &SyncSession, note_id: &str) -> Result<Vec<ClientMsg>> {
         if !s.is_ready() {
             return Err(CoreError::Invalid(
@@ -4962,6 +5019,10 @@ impl Workspace {
         if covers == 0 {
             return Ok(vec![]);
         }
+        // The copy here forgets first what the note no longer shows, and
+        // the base is made from it: the server's history forgets the same
+        // (see `crate::history`).
+        self.scrub_note_history(note_id)?;
         let snapshot = self.note_snapshot(note_id)?;
         let key = self.sealing_key(note_id)?;
         let id: [u8; 16] = qn_crypto::random_bytes()?;
@@ -5488,6 +5549,39 @@ fn is_private_host(host: &str) -> bool {
     }
 }
 
+/// Adds `seq`, the place the server gave a change of ours, to `own`, the
+/// places of our changes past the cursor, kept in order: a place at or
+/// before `cursor` is read already, and one held already stays once.
+/// `true` when `own` changed.
+fn add_own_place(own: &mut Vec<u64>, seq: u64, cursor: u64) -> bool {
+    if seq <= cursor || own.contains(&seq) {
+        return false;
+    }
+    own.push(seq);
+    own.sort_unstable();
+    if own.len() > OWN_PLACES_MAX {
+        own.remove(0);
+    }
+    true
+}
+
+/// Where the cursor moves over our own changes in `own` right after it,
+/// and the places left past it. Places in a log are never given twice, so
+/// one of ours right after the cursor means nothing else is unread before
+/// it; the server never sends it back, so nothing else would move the
+/// cursor past it.
+fn skip_own_places(cursor: u64, own: &[u64]) -> (u64, Vec<u64>) {
+    let mut to = cursor;
+    for &seq in own {
+        if seq == to + 1 {
+            to = seq;
+        } else if seq > to {
+            break;
+        }
+    }
+    (to, own.iter().copied().filter(|&seq| seq > to).collect())
+}
+
 #[cfg(test)]
 mod url_tests {
     use super::check_server_url;
@@ -5548,7 +5642,7 @@ mod stale_tests {
         .unwrap();
     }
 
-    fn edits(out: &[ClientMsg], doc: DocId) -> Vec<([u8; 16], u32)> {
+    pub(in crate::sync) fn edits(out: &[ClientMsg], doc: DocId) -> Vec<([u8; 16], u32)> {
         out.iter()
             .filter_map(|m| match m {
                 ClientMsg::Push {
@@ -9706,6 +9800,55 @@ mod stale_tests {
         w.sync_handle(s, ack(doc, eid, 2)).unwrap();
         assert!(pushed_epoch(&w.sync_poll(s).unwrap()).is_none());
         epoch
+    }
+
+    /// Changes that reuse the ids of changes held here and differ by more
+    /// than a scrub (characters turned into others) are not merged:
+    /// that note alone stops, parked with its cursor kept so it is read
+    /// again later, and the rest of the sync goes on.
+    #[test]
+    fn an_update_that_does_not_match_the_copy_here_parks_only_its_note() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = workspace(&d);
+        let (mut s, note_id, doc) = one_edit_acked(&mut w);
+        w.set_note_text(&note_id, "Plano unico").unwrap();
+        let held = loro::LoroDoc::new();
+        held.import(&w.doc(&note_id).unwrap().export_all().unwrap())
+            .unwrap();
+        let json = held
+            .export_json_updates_without_peer_compression(
+                &loro::VersionVector::default(),
+                &held.oplog_vv(),
+            )
+            .unwrap();
+        let text =
+            serde_json::to_string(&json)
+                .unwrap()
+                .replacen("antes da troca", "ANTES da troca", 1);
+        assert!(text.contains("ANTES"), "the forgery took");
+        let forged = loro::LoroDoc::new();
+        forged.import_json_updates(text.as_str()).unwrap();
+        let crdt = forged.export(loro::ExportMode::Snapshot).unwrap();
+        let key = w.note_key_version(&note_id, 1).unwrap();
+        let id = [7; 16];
+        let plain = sign_edit_hybrid(&w.identity, &note_id, 1, &Fixed(id), None, &crdt).unwrap();
+        let blob = key.seal_update(&note_id, &Fixed(id), &plain).unwrap();
+
+        let before = w.store.cursor(&doc.0).unwrap();
+        w.sync_handle(&mut s, one_update(doc, before + 1, blob))
+            .unwrap();
+        let errors = s.take_changes().errors;
+        assert!(
+            errors.iter().any(|e| e.contains("did not match")),
+            "{errors:?}"
+        );
+        assert!(s.parked.contains(&doc) && !s.targets.contains_key(&doc));
+        assert_eq!(w.store.cursor(&doc.0).unwrap(), before, "read again later");
+        assert_eq!(w.read_note(&note_id).unwrap().body, "Plano unico");
+        assert!(
+            s.targets.contains_key(&w.manifest_doc()),
+            "the rest goes on"
+        );
     }
 
     /// A note made now signs its own edits and, from its first key on,
