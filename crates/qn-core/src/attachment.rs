@@ -287,7 +287,9 @@ impl Workspace {
         self.ensure_writable(&row.note_id)?;
         let entry = self.manifest_attachment(&row)?;
         let doc = self.asset_doc(id).0;
-        let owed = self.server_deletes_queued(&[doc])?;
+        // It waits for the index change even when deletions go first: our
+        // other devices learn it went only from that change.
+        let owed = self.server_deletes_queued(&[doc], true)?;
         self.write_manifest_with(
             |_, m| m.remove_attachment(id),
             |st| match &owed {

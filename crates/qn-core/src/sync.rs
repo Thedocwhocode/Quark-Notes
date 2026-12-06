@@ -123,6 +123,15 @@ pub(crate) fn store_pending_deletes(
 pub(crate) struct PendingDelete {
     pub(crate) doc: [u8; 16],
     pub(crate) server: String,
+    /// Waits for the index change even when deletions go first
+    /// ([`SyncSession::deletes_before_index`]): a file removed on its own
+    /// (or one of a note that is not ours). Its receipt could not reach
+    /// our other devices, which do not follow a file's document once they
+    /// hold the file, so the index change is the only way they learn it
+    /// went. A note of ours goes first, with the files it takes along: its
+    /// receipt drops it on the other devices.
+    #[serde(default)]
+    pub(crate) behind_index: bool,
 }
 
 /// Where the shares not yet delivered are kept (in `meta`).
@@ -818,7 +827,7 @@ const QUOTA_RETRY_MS: i64 = 15 * 60 * 1000;
 ///
 /// With `folds`, folds of notes wait too: one was turned back for space,
 /// and stays owed until the pause ends.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
 struct QuotaPause {
     all: bool,
     folds: bool,
@@ -830,7 +839,7 @@ struct QuotaPause {
 /// that owner's documents (a person whose share lives in a full account
 /// still syncs their own notes). The day's allowance is counted against
 /// whoever writes, so it holds back everything this device sends.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 enum PauseFor {
     Owner([u8; 16]),
     Day,
@@ -843,6 +852,19 @@ const QUOTA_SAID_EVERY_MS: i64 = 60 * 60 * 1000;
 
 /// Store key: when the person was last told that the server is full (ms).
 const QUOTA_SAID_AT: &str = "sync_quota_said_at";
+
+/// Store key: the [`QuotaPause`]s standing, with the server they are
+/// about ([`SavedPauses`]), so a connection that drops and comes back
+/// keeps waiting instead of knocking again at once.
+const QUOTA_PAUSES: &str = "sync_quota_pauses";
+
+/// The pauses kept in the store across connections ([`QUOTA_PAUSES`]).
+/// They are about one server: another one starts without them.
+#[derive(Serialize, Deserialize)]
+struct SavedPauses {
+    server: String,
+    pauses: Vec<(PauseFor, QuotaPause)>,
+}
 
 /// One connection's worth of sync state. Start a new one per connection.
 pub struct SyncSession {
@@ -960,6 +982,13 @@ pub struct SyncSession {
     /// The largest sealed base the server takes in a fold ([`MAX_BASE`]);
     /// a field so a test can lower it without building a 16 MiB index.
     fold_base_cap: usize,
+    /// The index sealed larger than [`SyncSession::fold_base_cap`] on this
+    /// connection: no fold of it is built again (sealing it on every poll
+    /// only to drop it), and if the index then turns out full, the
+    /// deletions go first at once (see `Workspace::manifest_fold_owed`).
+    /// Kept apart from [`SyncSession::manifest_fold`], which stands only
+    /// for a fold actually sent.
+    manifest_fold_oversize: bool,
     /// When this connection last asked the server for each person's
     /// ML-KEM card (ms), so an invite waiting for one asks again now and
     /// then, not on every poll (see `Workspace::awaiting_owed`).
@@ -967,6 +996,10 @@ pub struct SyncSession {
     /// Sending held back after the server said an account is full, or the
     /// day's allowance is used up, by whose ceiling it is.
     quota_pauses: HashMap<PauseFor, QuotaPause>,
+    /// Whether the pauses kept from an earlier connection were read into
+    /// [`SyncSession::quota_pauses`] (once per connection, see
+    /// `Workspace::quota_pauses_loaded`).
+    pauses_loaded: bool,
     /// Whether this connection already told the person the account is full
     /// (once is enough; the space used is on the sync screen).
     quota_said: bool,
@@ -1133,8 +1166,10 @@ impl SyncSession {
             manifest_fold_carries: None,
             deletes_before_index: false,
             fold_base_cap: MAX_BASE,
+            manifest_fold_oversize: false,
             cards_asked: HashMap::new(),
             quota_pauses: HashMap::new(),
+            pauses_loaded: false,
             quota_said: false,
             push_sizes: HashMap::new(),
             fold_sizes: HashMap::new(),
@@ -2538,7 +2573,9 @@ impl Workspace {
                 // waited for it may go again (the day's allowance did not
                 // change).
                 let owner = self.ceiling_owner(s, doc);
-                s.quota_pauses.remove(&PauseFor::Owner(owner));
+                if s.quota_pauses.remove(&PauseFor::Owner(owner)).is_some() {
+                    self.save_quota_pauses(s);
+                }
                 self.forget_pending_delete(doc)?;
                 s.targets.remove(&doc);
                 s.caught_up.remove(&doc);
@@ -2663,6 +2700,7 @@ impl Workspace {
             QuotaLimit::Daily => PauseFor::Day,
             QuotaLimit::Storage | QuotaLimit::Items => PauseFor::Owner(self.ceiling_owner(s, doc)),
         };
+        self.quota_pauses_loaded(s);
         let fresh = !s.quota_pauses.contains_key(&key);
         let pause = s.quota_pauses.entry(key).or_default();
         pause.until = now_ms().saturating_add(QUOTA_RETRY_MS);
@@ -2679,6 +2717,7 @@ impl Workspace {
             pause.all |= small;
             pause.folds |= day_gone;
         }
+        self.save_quota_pauses(s);
         if !std::mem::replace(&mut s.quota_said, true) && self.quota_say_now() {
             s.changes.errors.push(
                 match limit {
@@ -2699,6 +2738,61 @@ impl Workspace {
             vec![ClientMsg::Usage]
         } else {
             vec![]
+        }
+    }
+
+    /// Reads into `s`, once per connection, the pauses an earlier connection
+    /// kept in the store ([`QUOTA_PAUSES`]): those for the server in use
+    /// whose time is not up. None ends later than a fresh pause would
+    /// (a clock set back cannot stretch one). A store that cannot be read
+    /// starts without them: the server says again if it is still full.
+    fn quota_pauses_loaded(&self, s: &mut SyncSession) {
+        if std::mem::replace(&mut s.pauses_loaded, true) {
+            return;
+        }
+        let saved = self
+            .store
+            .meta(QUOTA_PAUSES)
+            .ok()
+            .flatten()
+            .and_then(|v| serde_json::from_slice::<SavedPauses>(&v).ok());
+        let server = self.configured_server().ok().flatten();
+        let Some(saved) = saved.filter(|p| server.as_ref() == Some(&p.server)) else {
+            return;
+        };
+        let now = now_ms();
+        let latest = now.saturating_add(QUOTA_RETRY_MS);
+        for (key, mut pause) in saved.pauses {
+            if pause.until > now {
+                pause.until = pause.until.min(latest);
+                s.quota_pauses.entry(key).or_insert(pause);
+            }
+        }
+    }
+
+    /// Keeps `s`'s pauses in the store for the next connection (see
+    /// [`Workspace::quota_pauses_loaded`]); none left: the key goes. A
+    /// store that cannot be written only loses them for the next
+    /// connection, which then knocks once and is told again.
+    fn save_quota_pauses(&self, s: &SyncSession) {
+        let result = match self.configured_server() {
+            Ok(Some(server)) if !s.quota_pauses.is_empty() => {
+                let saved = SavedPauses {
+                    server,
+                    pauses: s.quota_pauses.iter().map(|(k, p)| (*k, *p)).collect(),
+                };
+                serde_json::to_vec(&saved)
+                    .map_err(CoreError::from)
+                    .and_then(|v| Ok(self.store.set_meta(QUOTA_PAUSES, &v)?))
+            }
+            Ok(_) => self
+                .store
+                .delete_meta(QUOTA_PAUSES)
+                .map_err(CoreError::from),
+            Err(e) => Err(e),
+        };
+        if let Err(e) = result {
+            eprintln!("quark-notes: could not keep the sync pauses for the next connection: {e}");
         }
     }
 
@@ -2771,6 +2865,7 @@ impl Workspace {
     /// yet on the server. Call after local edits and on a timer.
     pub fn sync_poll(&mut self, s: &mut SyncSession) -> Result<Vec<ClientMsg>> {
         let mut out = Vec::new();
+        self.quota_pauses_loaded(s);
         s.end_quota_pauses(now_ms());
         match self.poll_into(s, &mut out) {
             Ok(()) => {
@@ -2904,6 +2999,13 @@ impl Workspace {
                 self.store.drop_incoming_share(share.id)?;
             }
         }
+        // When the deletions go before the index changes, they go ahead of
+        // them on the wire too: an index change sent first into a full
+        // account would be refused, though the deletion behind it frees
+        // the room (and the refusal would pause our changes).
+        if s.deletes_before_index {
+            out.extend(self.deletes_owed(s)?);
+        }
         let manifest_doc = self.manifest_doc();
         let mk = self.mk.manifest_key();
         // While the index has no room, its changes go inside its fold.
@@ -2927,7 +3029,9 @@ impl Workspace {
         // The server's copy of the manifest folded, once scrubbed here.
         self.manifest_fold_owed(s, out)?;
         // Notes and files erased here, deleted on the server once the
-        // manifest that drops them is all there.
+        // manifest that drops them is all there (or now, if the fold above
+        // just found the index cannot make room). Each goes once a
+        // connection, so the call above and this one never repeat one.
         out.extend(self.deletes_owed(s)?);
         // Key epochs go first; a note with one still on its way holds its
         // edits back, so nothing is sealed under a key members lack.
@@ -4713,7 +4817,11 @@ impl Workspace {
     /// owes them. `None` when nothing is owed: no documents, or a vault
     /// never set up to sync, which has nothing on a server. A vault whose
     /// sync is only paused keeps its server, and owes the deletion there.
-    pub(crate) fn server_deletes_queued(&self, docs: &[DocId]) -> Result<Option<Vec<u8>>> {
+    pub(crate) fn server_deletes_queued(
+        &self,
+        docs: &[DocId],
+        behind_index: bool,
+    ) -> Result<Option<Vec<u8>>> {
         let Some(server) = self.configured_server()? else {
             return Ok(None);
         };
@@ -4722,12 +4830,12 @@ impl Workspace {
         }
         let mut pending = self.pending_deletes()?;
         for d in docs {
-            let entry = PendingDelete {
-                doc: d.0,
-                server: server.clone(),
-            };
-            if !pending.contains(&entry) {
-                pending.push(entry);
+            if !pending.iter().any(|p| p.doc == d.0 && p.server == server) {
+                pending.push(PendingDelete {
+                    doc: d.0,
+                    server: server.clone(),
+                    behind_index,
+                });
             }
         }
         Ok(Some(serde_json::to_vec(&pending)?))
@@ -4769,7 +4877,8 @@ impl Workspace {
     /// were made for). The wait for the manifest is lifted when the index
     /// is full and cannot be folded ([`SyncSession::deletes_before_index`]).
     fn deletes_owed(&self, s: &mut SyncSession) -> Result<Vec<ClientMsg>> {
-        if (!s.deletes_before_index && !self.store.unsynced_manifest(1)?.is_empty())
+        let index_waits = !self.store.unsynced_manifest(1)?.is_empty();
+        if (!s.deletes_before_index && index_waits)
             || self.store.meta(ACCOUNT_MOVING)?.is_some()
             || self.store.meta(SYNC_MOVING)?.is_some()
         {
@@ -4780,7 +4889,7 @@ impl Workspace {
         };
         self.pending_deletes()?
             .into_iter()
-            .filter(|p| p.server == server)
+            .filter(|p| p.server == server && !(index_waits && p.behind_index))
             .map(|p| Fixed(p.doc))
             .filter(|d| s.deleting.insert(*d))
             .map(|doc| {
@@ -5366,6 +5475,15 @@ impl Workspace {
             v.extend_from_slice(&seq.to_be_bytes());
             self.store.set_meta(MANIFEST_PUSHED, &v)?;
         }
+        self.manifest_own_place(seq)
+    }
+
+    /// Notes `seq` as the place of a change of ours in the account index
+    /// (a change or a fold's base) and moves the cursor over our changes
+    /// right after it: one that waits behind an unread change of another
+    /// device is passed once that change is read (see `skip_own_places`).
+    fn manifest_own_place(&mut self, seq: u64) -> Result<()> {
+        let doc = self.manifest_doc();
         let mut own = self.manifest_own(&doc)?;
         if add_own_place(&mut own, seq, self.store.cursor(&doc.0)?) {
             self.set_manifest_own(&doc, &own)?;
@@ -5439,6 +5557,14 @@ impl Workspace {
             return Ok(());
         }
         let doc = self.manifest_doc();
+        // Already found too large on this connection: not sealed again. A
+        // full index it cannot help lets the deletions go first.
+        if s.manifest_fold_oversize {
+            if std::mem::take(&mut s.manifest_full) {
+                s.deletes_before_index = true;
+            }
+            return Ok(());
+        }
         // Not while a fold of ours waits for space or for the day: it would
         // be built (and its snapshot sealed) on every poll only to be held
         // back. The debt stays owed.
@@ -5492,20 +5618,21 @@ impl Workspace {
             .mk
             .manifest_key()
             .seal(&Fixed(id), &self.manifest.scrubbed_snapshot()?)?;
-        // A fold for room alone pays no debt: its token matches none.
-        s.manifest_fold = Some((id, token.unwrap_or_default()));
         if data.len() > s.fold_base_cap {
             // Held for this connection; the history stays as it is there,
             // and the changes go one by one again. A fold for room that
             // cannot go lets the deletions go first instead, or they would
-            // wait for ever (see `SyncSession::deletes_before_index`).
+            // wait for ever (see `SyncSession::deletes_before_index`), and
+            // so does a full index found later on this connection.
             eprintln!("Quark Notes: the note index is too large to fold on the server");
-            if s.manifest_full {
+            s.manifest_fold_oversize = true;
+            if std::mem::take(&mut s.manifest_full) {
                 s.deletes_before_index = true;
             }
-            s.manifest_full = false;
             return Ok(());
         }
+        // A fold for room alone pays no debt: its token matches none.
+        s.manifest_fold = Some((id, token.unwrap_or_default()));
         s.manifest_fold_carries = carries;
         out.push(ClientMsg::Compact {
             doc,
@@ -5532,11 +5659,12 @@ impl Workspace {
         }
         // The log the fold replaced no longer takes room.
         s.manifest_full = false;
-        let doc = self.manifest_doc();
-        if self.store.cursor(&doc.0)? + 1 == seq {
-            self.store.advance_cursor(&doc.0, seq)?;
-            self.manifest_skip_own()?;
-        }
+        // The base is a change of ours like any other: when an earlier
+        // change of another device is still unread, its place waits with
+        // our others, so reading that change moves the cursor past the base
+        // too (otherwise the next fold, which covers only what lies before
+        // the cursor, would leave this base behind in the log).
+        self.manifest_own_place(seq)?;
         if self.store.meta(MANIFEST_FOLD)?.as_deref() == Some(token.as_slice()) {
             self.store.delete_meta(MANIFEST_FOLD)?;
         }
@@ -5577,6 +5705,17 @@ impl Workspace {
             // stopped at an update under a key not here yet).
             return Err(CoreError::Invalid(
                 "this note is still syncing; fold its history in a moment".into(),
+            ));
+        }
+        // A fold turned back for space (or for the day) pauses the owner's
+        // folds: one asked for directly waits too, before anything is
+        // scrubbed or sealed, and goes once the pause ends.
+        self.quota_pauses_loaded(s);
+        s.end_quota_pauses(now_ms());
+        if !s.quota_pauses.is_empty() && s.folds_held(self.ceiling_owner(s, doc)) {
+            return Err(CoreError::Invalid(
+                "the sync server has no room for this fold right now; it goes once there is room"
+                    .into(),
             ));
         }
         if s.folds_in_flight.contains_key(&doc) {
@@ -11637,6 +11776,43 @@ mod stale_tests {
             .collect()
     }
 
+    /// Answers every change of the account index in `out` with a refusal
+    /// for the account's space, as a full server does.
+    fn refuse_index_pushes(w: &mut Workspace, s: &mut SyncSession, out: &[ClientMsg]) {
+        let manifest = w.manifest_doc();
+        for update in manifest_pushes(w, out) {
+            w.sync_handle(
+                s,
+                ServerMsg::OverQuota {
+                    doc: manifest,
+                    update: Fixed(update),
+                    limit: QuotaLimit::Storage,
+                },
+            )
+            .unwrap();
+        }
+    }
+
+    /// Writes `text` into note `note_id` and polls: the update that carries
+    /// the edit to `doc` (the poll must send it).
+    fn edit_pushed(
+        w: &mut Workspace,
+        s: &mut SyncSession,
+        note_id: &str,
+        doc: DocId,
+        text: &str,
+    ) -> Fixed<16> {
+        w.set_note_text(note_id, text).unwrap();
+        w.sync_poll(s)
+            .unwrap()
+            .iter()
+            .find_map(|m| match m {
+                ClientMsg::Push { doc: d, update, .. } if *d == doc => Some(*update),
+                _ => None,
+            })
+            .expect("the edit goes")
+    }
+
     /// Acknowledges every manifest update not yet on the server (all sent
     /// by earlier polls), returning what the answers sent.
     fn manifest_acked(w: &mut Workspace, s: &mut SyncSession) -> Vec<ClientMsg> {
@@ -11654,7 +11830,7 @@ mod stale_tests {
 
     /// Owes the deletion of `docs` on the server in use.
     fn owe(w: &Workspace, docs: &[DocId]) {
-        let bytes = w.server_deletes_queued(docs).unwrap().unwrap();
+        let bytes = w.server_deletes_queued(docs, false).unwrap().unwrap();
         w.store.set_meta(PENDING_DELETES, &bytes).unwrap();
     }
 
@@ -11846,17 +12022,7 @@ mod stale_tests {
             w.trash_note(&note_id).unwrap();
             w.purge_note(&note_id).unwrap();
             let out = w.sync_poll(&mut s).unwrap();
-            for update in manifest_pushes(&w, &out) {
-                w.sync_handle(
-                    &mut s,
-                    ServerMsg::OverQuota {
-                        doc: manifest,
-                        update: Fixed(update),
-                        limit: QuotaLimit::Storage,
-                    },
-                )
-                .unwrap();
-            }
+            refuse_index_pushes(&mut w, &mut s, &out);
             assert!(s.manifest_full);
             let out = w.sync_poll(&mut s).unwrap();
             let out = if too_large {
@@ -11898,6 +12064,202 @@ mod stale_tests {
                 .expect("the deletion carries its receipt");
             assert!(w.mk.manifest_key().opens_receipt(&doc, &receipt));
         }
+    }
+
+    /// Phase 14, deliverable 1: a routine fold of the index found too
+    /// large is not sealed again on this connection, and leaves no claim
+    /// of a fold on its way behind: when an index change is then refused
+    /// for the account's ceilings, the deletion goes first at once, ahead
+    /// of the index changes on the wire, instead of waiting behind them
+    /// until the connection ends.
+    #[test]
+    fn an_index_too_large_to_fold_still_lets_a_later_deletion_go_first() {
+        let (_d, mut w, mut s, note_id, doc) = synced_edit_acked();
+        let manifest = w.manifest_doc();
+        manifest_acked_from(&mut w, &mut s, 1);
+        s.fold_base_cap = 16;
+        w.store.set_meta(MANIFEST_FOLD, b"routine").unwrap();
+        let out = w.sync_poll(&mut s).unwrap();
+        assert!(folds(manifest, &out).is_empty(), "too large to send");
+        assert!(s.manifest_fold_oversize);
+        assert!(s.manifest_fold.is_none(), "no fold is on its way");
+
+        w.trash_note(&note_id).unwrap();
+        w.purge_note(&note_id).unwrap();
+        let out = w.sync_poll(&mut s).unwrap();
+        assert!(deletes(&out).is_empty(), "the index change goes first");
+        refuse_index_pushes(&mut w, &mut s, &out);
+        let out = w.sync_poll(&mut s).unwrap();
+        assert!(s.deletes_before_index);
+        assert_eq!(deletes(&out), vec![doc]);
+
+        // From then on, a deletion goes ahead of the index changes.
+        let (_d2, mut w2, mut s2, note2, doc2) = synced_edit_acked();
+        manifest_acked_from(&mut w2, &mut s2, 1);
+        s2.deletes_before_index = true;
+        w2.trash_note(&note2).unwrap();
+        w2.purge_note(&note2).unwrap();
+        let out = w2.sync_poll(&mut s2).unwrap();
+        let manifest2 = w2.manifest_doc();
+        let delete_at = out
+            .iter()
+            .position(|m| matches!(m, ClientMsg::DeleteDoc { doc, .. } if *doc == doc2))
+            .expect("the deletion goes");
+        let push_at = out
+            .iter()
+            .position(|m| matches!(m, ClientMsg::Push { doc, .. } if *doc == manifest2))
+            .expect("the index change goes too");
+        assert!(delete_at < push_at);
+    }
+
+    /// Phase 14, deliverable 1: when deletions go ahead of the index
+    /// changes, a note of ours goes first (its receipt drops it on our other
+    /// devices), but a file removed on its own still waits for the index
+    /// change that drops it: our other devices learn of it only from that
+    /// change. Once the index change is on the server, the file goes too.
+    #[test]
+    fn a_file_removed_on_its_own_waits_for_the_index_even_when_deletions_go_first() {
+        let (_d, mut w, mut s, note_id, doc) = synced_edit_acked();
+        manifest_acked_from(&mut w, &mut s, 1);
+        s.deletes_before_index = true;
+        let file = Fixed([7; 16]);
+        let bytes = w.server_deletes_queued(&[file], true).unwrap().unwrap();
+        w.store.set_meta(PENDING_DELETES, &bytes).unwrap();
+        w.trash_note(&note_id).unwrap();
+        w.purge_note(&note_id).unwrap();
+        let out = w.sync_poll(&mut s).unwrap();
+        assert_eq!(deletes(&out), vec![doc], "the note goes, the file waits");
+        let (_, mut out) = manifest_acked_from(&mut w, &mut s, 2);
+        out.extend(w.sync_poll(&mut s).unwrap());
+        assert_eq!(
+            deletes(&out),
+            vec![file],
+            "the index is there: the file goes"
+        );
+    }
+
+    /// Phase 14, deliverable 1: a fold of the index answered while an
+    /// earlier change of another device is still unread leaves the cursor
+    /// where it is, but keeps the base's place with our own: reading that
+    /// change moves the cursor past the base too, so the next fold takes it
+    /// in instead of leaving it behind in the log.
+    #[test]
+    fn a_fold_answered_before_an_earlier_change_is_read_past_after_it() {
+        let (_d, mut w, mut s, _note_id, _doc) = synced_edit_acked();
+        let manifest = w.manifest_doc();
+        let (last, _) = manifest_acked_from(&mut w, &mut s, 1);
+        assert_eq!(w.store.cursor(&manifest.0).unwrap(), last);
+        s.manifest_fold = Some(([9; 16], b"token".to_vec()));
+        w.sync_handle(
+            &mut s,
+            ServerMsg::Compacted {
+                doc: manifest,
+                seq: last + 2,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            w.store.cursor(&manifest.0).unwrap(),
+            last,
+            "a change waits before it"
+        );
+        assert_eq!(w.manifest_own(&manifest).unwrap(), vec![last + 2]);
+        // The earlier change is read: the cursor moves over the base too.
+        w.store.advance_cursor(&manifest.0, last + 1).unwrap();
+        w.manifest_skip_own().unwrap();
+        assert_eq!(w.store.cursor(&manifest.0).unwrap(), last + 2);
+        assert!(w.manifest_own(&manifest).unwrap().is_empty());
+    }
+
+    /// Phase 14, deliverable 1: a fold asked for directly waits while the
+    /// owner's folds are paused (one was turned back for the day), before
+    /// anything is scrubbed or sealed, and goes once the pause ends.
+    #[test]
+    fn a_direct_fold_waits_for_the_folds_pause() {
+        let (_d, mut w, mut s, note_id, _doc) = synced_edit_acked();
+        w.set_note_text(&note_id, "texto novo").unwrap();
+        s.quota_pauses.insert(
+            PauseFor::Day,
+            QuotaPause {
+                all: false,
+                folds: true,
+                until: i64::MAX,
+            },
+        );
+        s.pauses_loaded = true;
+        let refused = w.compact_note(&mut s, &note_id).unwrap_err();
+        assert!(matches!(refused, CoreError::Invalid(_)), "{refused}");
+        assert!(s.folds_in_flight.is_empty(), "nothing was sealed");
+        s.quota_pauses.clear();
+        let out = w.compact_note(&mut s, &note_id).unwrap();
+        assert!(
+            out.iter().any(|m| matches!(m, ClientMsg::Compact { .. })),
+            "the pause ended: the fold goes"
+        );
+    }
+
+    /// Phase 14, deliverable 1: a pause outlives the connection. A device
+    /// that reconnects keeps waiting until the pause's time is up (never
+    /// longer than a fresh pause), instead of knocking again at once; a
+    /// pause about another server is dropped.
+    #[test]
+    fn a_quota_pause_survives_a_reconnect() {
+        let (_d, mut w, mut s, note_id, doc) = synced_edit_acked();
+        let update = edit_pushed(&mut w, &mut s, &note_id, doc, "mais texto");
+        w.sync_handle(
+            &mut s,
+            ServerMsg::OverQuota {
+                doc,
+                update,
+                limit: QuotaLimit::Daily,
+            },
+        )
+        .unwrap();
+        assert!(w.store.meta(QUOTA_PAUSES).unwrap().is_some(), "kept");
+
+        // A new connection reads it back.
+        let mut again = SyncSession::new();
+        w.quota_pauses_loaded(&mut again);
+        let day = again
+            .quota_pauses
+            .get(&PauseFor::Day)
+            .expect("still paused");
+        assert!(day.all, "a small item did not fit: nothing goes");
+        assert!(day.until <= now_ms() + QUOTA_RETRY_MS);
+
+        // A pause from a clock set back is cut to a fresh pause's length.
+        let mut saved: SavedPauses =
+            serde_json::from_slice(&w.store.meta(QUOTA_PAUSES).unwrap().unwrap()).unwrap();
+        saved.pauses[0].1.until = i64::MAX;
+        w.store
+            .set_meta(QUOTA_PAUSES, &serde_json::to_vec(&saved).unwrap())
+            .unwrap();
+        let mut later = SyncSession::new();
+        w.quota_pauses_loaded(&mut later);
+        let day = later
+            .quota_pauses
+            .get(&PauseFor::Day)
+            .expect("still paused");
+        assert!(day.until <= now_ms() + QUOTA_RETRY_MS);
+
+        // Another server starts without it.
+        saved.server = "wss://outro.exemplo.com/v1/sync".into();
+        w.store
+            .set_meta(QUOTA_PAUSES, &serde_json::to_vec(&saved).unwrap())
+            .unwrap();
+        let mut other = SyncSession::new();
+        w.quota_pauses_loaded(&mut other);
+        assert!(other.quota_pauses.is_empty());
+
+        // Ended pauses are not kept.
+        saved.server = w.configured_server().unwrap().unwrap();
+        saved.pauses[0].1.until = 1;
+        w.store
+            .set_meta(QUOTA_PAUSES, &serde_json::to_vec(&saved).unwrap())
+            .unwrap();
+        let mut done = SyncSession::new();
+        w.quota_pauses_loaded(&mut done);
+        assert!(done.quota_pauses.is_empty());
     }
 
     /// Phase 14, deliverable 1: a deletion another device of ours proved
@@ -11950,15 +12312,7 @@ mod stale_tests {
     #[test]
     fn a_full_account_pauses_sending_until_space_comes_free() {
         let (_d, mut w, mut s, note_id, doc) = synced_edit_acked();
-        w.set_note_text(&note_id, "mais uma edição").unwrap();
-        let out = w.sync_poll(&mut s).unwrap();
-        let edit = out
-            .iter()
-            .find_map(|m| match m {
-                ClientMsg::Push { doc: d, update, .. } if *d == doc => Some(*update),
-                _ => None,
-            })
-            .expect("the edit goes");
+        let edit = edit_pushed(&mut w, &mut s, &note_id, doc, "mais uma edição");
         let answer = w
             .sync_handle(
                 &mut s,

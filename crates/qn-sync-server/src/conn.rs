@@ -94,7 +94,12 @@ impl From<RepoError> for Fatal {
     }
 }
 
+/// Numbers each connection, so a live notice can say which one caused it.
+static NEXT_CONN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
 struct Conn<R: Repo> {
+    /// This connection's number (see [`NEXT_CONN`]).
+    id: u64,
     shared: Arc<Shared<R>>,
     ip: IpAddr,
     tx: Tx,
@@ -132,6 +137,7 @@ pub(crate) async fn run<R: Repo>(socket: WebSocket, shared: Arc<Shared<R>>, ip: 
         return;
     }
     let mut conn = Conn {
+        id: NEXT_CONN.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
         shared: shared.clone(),
         ip,
         tx: tx.clone(),
@@ -1151,7 +1157,10 @@ impl<R: Repo> Conn<R> {
                         *hub.key_version
                             .lock()
                             .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
-                        let _ = hub.tx.send(Live::Deleted(receipt.map(Arc::new)));
+                        let _ = hub.tx.send(Live::Deleted {
+                            receipt: receipt.map(Arc::new),
+                            from: self.id,
+                        });
                         tracing::info!("a document was deleted");
                     }
                 }
@@ -1455,6 +1464,23 @@ impl<R: Repo> Conn<R> {
         })
     }
 
+    /// Answers a subscription to our own document that another device of
+    /// ours deleted: `DOC_DELETED`, then the owner's receipt when the
+    /// deletion carried one, so this device can drop the note even if the
+    /// manifest change that drops it never reaches the server.
+    async fn deleted_with_receipt(&mut self, doc: DocId, account: AccountId) -> Result<(), Fatal> {
+        self.error(ErrorCode::NotFound, DOC_DELETED, Some(doc))
+            .await;
+        if let Some(r) = self.shared.repo.deletion_receipt(doc, account).await? {
+            self.send(ServerMsg::Deleted {
+                doc,
+                receipt: Some(ByteBuf::from(r)),
+            })
+            .await?;
+        }
+        Ok(())
+    }
+
     /// Starts sending the client a document's updates after `since`, then each new one
     /// live. With a salt the document is the account's own: its id must come from the salt, and
     /// it is created if new.
@@ -1482,16 +1508,7 @@ impl<R: Repo> Conn<R> {
                 // note even if the manifest change that drops it never
                 // reaches the server.
                 Err(RepoError::Conflict(DOC_DELETED)) => {
-                    self.error(ErrorCode::NotFound, DOC_DELETED, Some(doc))
-                        .await;
-                    if let Some(r) = self.shared.repo.deletion_receipt(doc, account).await? {
-                        self.send(ServerMsg::Deleted {
-                            doc,
-                            receipt: Some(ByteBuf::from(r)),
-                        })
-                        .await?;
-                    }
-                    return Ok(());
+                    return self.deleted_with_receipt(doc, account).await;
                 }
                 Err(RepoError::Conflict(why)) => {
                     self.error(ErrorCode::Forbidden, why, Some(doc)).await;
@@ -1517,6 +1534,21 @@ impl<R: Repo> Conn<R> {
         };
         let access = match verdict {
             Ok(access) => access,
+            // Our own document, deleted by another device of ours after it
+            // was looked up above but before the turn: answered as if it
+            // had been gone already, with the receipt. A deletion after the
+            // turn reaches this follower live instead.
+            Err(_)
+                if salt.is_some()
+                    && self
+                        .shared
+                        .repo
+                        .deletion_receipt(doc, account)
+                        .await?
+                        .is_some() =>
+            {
+                return self.deleted_with_receipt(doc, account).await;
+            }
             Err((code, why)) => {
                 self.error(code, why, Some(doc)).await;
                 return Ok(());
@@ -1563,6 +1595,7 @@ impl<R: Repo> Conn<R> {
         })
         .await?;
         let tx = self.tx.clone();
+        let conn = self.id;
         let handle = tokio::spawn(async move {
             loop {
                 match rx.recv().await {
@@ -1595,7 +1628,9 @@ impl<R: Repo> Conn<R> {
                     }
                     // A member keeps its copy, as after a removal; the
                     // owner's other devices learn the note is gone.
-                    Ok(Live::Deleted(receipt)) => {
+                    // The device that asked has its own answer already.
+                    Ok(Live::Deleted { from, .. }) if from == conn => break,
+                    Ok(Live::Deleted { receipt, .. }) => {
                         let m = if access == Access::Owner {
                             ServerMsg::Deleted {
                                 doc,

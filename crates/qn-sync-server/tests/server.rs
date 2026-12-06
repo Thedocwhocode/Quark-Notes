@@ -2296,10 +2296,10 @@ async fn doc_deleting(addr: SocketAddr) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
         receipt: Some(receipt.clone()),
     })
     .await;
-    // The answer, and the notice to this session, which follows the note
-    // too: only the notice carries the receipt.
+    // One answer, without the receipt: this session follows the note too,
+    // but it asked, so its follower adds no second notice (the retry
+    // below is the next thing it hears).
     assert_eq!(l.recv().await, deleted(doc, None));
-    assert_eq!(l.recv().await, deleted(doc, Some(&receipt)));
     // The phone hears the note is gone, with the owner's receipt; Bob
     // keeps his copy read-only.
     assert_eq!(p.recv().await, deleted(doc, Some(&receipt)));
@@ -3273,8 +3273,8 @@ async fn quotas_hold(addr: SocketAddr) {
 
     // Deleting the note gives everything back.
     a.send(ClientMsg::DeleteDoc { doc, receipt: None }).await;
-    assert_eq!(a.recv().await, deleted(doc, None));
-    // The subscription hears of it as well.
+    // Only the direct reply: the session that asked does not also hear of
+    // it through its subscription.
     assert_eq!(a.recv().await, deleted(doc, None));
     let (stored, items, sent) = usage(&mut a).await;
     assert_eq!((stored, items), (0, 0));

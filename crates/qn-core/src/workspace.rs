@@ -1031,7 +1031,10 @@ impl Workspace {
         if ours {
             server_docs.push(note_doc);
         }
-        let owed = self.server_deletes_queued(&server_docs)?;
+        // A note of ours may go before its index change (its receipt drops
+        // it on our other devices, files and all); files of a note that is
+        // not ours wait for the change.
+        let owed = self.server_deletes_queued(&server_docs, !ours)?;
         // A note can be an answer's source and a memory was saved in a
         // conversation: the conversations owe forgetting it from the same
         // transaction that removes it. A memory's text finds the exchanges
