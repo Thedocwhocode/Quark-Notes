@@ -149,10 +149,12 @@ pub struct Workspace {
     /// Notes whose log is read again from the start on the next poll:
     /// older keys for them came in with an invite.
     pub(crate) reread_wanted: std::collections::HashSet<qn_sync_proto::DocId>,
-    /// Notes whose scrub failed in this session: the next passes try the
-    /// others first, so a few notes that keep failing never hold back the
-    /// cleanup of the rest (see [`Workspace::settle_note_scrubs`]).
-    pub(crate) scrub_failed: std::collections::HashSet<String>,
+    /// Notes whose scrub failed in this session, each with the pass of
+    /// its last failure: the next passes try the others first, then the
+    /// failed ones from the longest ago, so a few notes that keep failing
+    /// never hold back the cleanup of the rest, nor of one another (see
+    /// [`Workspace::settle_note_scrubs`]).
+    pub(crate) scrub_failed: std::collections::HashMap<String, u64>,
     /// The encrypted scratch disk: any file the app needs on disk for a
     /// while goes here, never in clear. Wiped when the vault locks. If it
     /// could not open, the reason, kept for whoever asks for it: the vault

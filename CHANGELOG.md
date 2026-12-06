@@ -46,7 +46,7 @@ com os nomes dos arquivos e das funções. Cada correção tem um teste que falh
   - os números dos pedidos de dobra nunca se repetem (`note_fold_count`), para a resposta atrasada a uma dobra paga não quitar um pedido novo;
   - a marca de um cofre antigo não é gravada se o dono de uma nota não puder ser lido (o erro sobe e a marca espera);
   - ao ligar o Sync, toda nota nossa que ainda deve a limpeza deve também a dobra no servidor (`owe_folds_for_owed_scrubs`, em `seed_sync`), porque ela sobe com o histórico inteiro;
-  - notas cuja limpeza falha vão para o fim da fila na sessão (`Workspace::scrub_failed`), e as outras seguem;
+  - notas cuja limpeza falha vão para o fim da fila na sessão (`Workspace::scrub_failed`), e as outras seguem; entre as que falharam, vai antes a que falhou há mais tempo, para elas se revezarem e uma que voltou a ser legível não ficar presa atrás das outras (teste `failed_notes_take_turns`, que falha sem a correção);
   - um nulo no lugar de um contêiner nunca conta como limpeza (`scrub_merge::compare`);
   - a resposta a uma assinatura de nota que outra mais nova substituiu (a nota estacionou e foi seguida de novo) não move o cursor: `SyncSession::subscribing` guarda a fila das assinaturas e `subscription_answered` diz se a resposta é da mais nova;
   - toda dobra de uma nota, venha da olhada, de um compartilhamento ou do pedido direto (`SyncHandle::compact`), fica registrada até a resposta (`SyncSession::folds_in_flight`, `compact_note_paying`), e nenhuma outra dobra da nota sai antes, porque o `Compacted` não diz a qual dobra responde; só a resposta à dobra que deve um pedido o paga; um compartilhamento que falha ao gravar devolve a dobra;

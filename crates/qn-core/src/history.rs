@@ -208,8 +208,9 @@ impl Workspace {
     /// [`SCRUBS_PER_PASS`] notes scrubbed here. A note gone meanwhile
     /// needs none. A note that fails keeps its debt and goes to the back
     /// of the line for this session (`Workspace::scrub_failed`): every
-    /// pass takes the notes not failed yet first, so the others still move
-    /// on; the error is returned once the others were tried. Owes, once,
+    /// pass takes the notes not failed yet first, then the failed ones
+    /// from the longest ago, so the others still move on and the failed
+    /// ones take turns; the error is returned once the others were tried. Owes, once,
     /// every note of a vault that predates the scrub; a note whose owner
     /// cannot be read stops that, to be tried again, rather than being
     /// taken for someone else's and never folded on the server.
@@ -231,9 +232,13 @@ impl Workspace {
             })?;
         }
         let owed: BTreeSet<String> = json_meta(&self.store, NOTE_SCRUBS)?;
-        let (fresh, retried): (Vec<String>, Vec<String>) = owed
+        let (fresh, mut retried): (Vec<String>, Vec<String>) = owed
             .into_iter()
-            .partition(|id| !self.scrub_failed.contains(id));
+            .partition(|id| !self.scrub_failed.contains_key(id));
+        // Failed longest ago first (the sort keeps the order of ties), so
+        // a note failed once is not shut out by others that keep failing.
+        retried.sort_by_key(|id| self.scrub_failed[id]);
+        let pass = self.scrub_failed.values().max().map_or(0, |last| last + 1);
         let mut done = Vec::new();
         let mut failed = None;
         for id in fresh.into_iter().chain(retried).take(SCRUBS_PER_PASS) {
@@ -241,13 +246,13 @@ impl Workspace {
                 Err(qn_store::StoreError::NotFound(_)) => done.push(id),
                 Err(e) => {
                     failed.get_or_insert_with(|| CoreError::from(e));
-                    self.scrub_failed.insert(id);
+                    self.scrub_failed.insert(id, pass);
                 }
                 Ok(_) => match self.scrub_note_history(&id, false) {
                     Ok(()) => done.push(id),
                     Err(e) => {
                         failed.get_or_insert(e);
-                        self.scrub_failed.insert(id);
+                        self.scrub_failed.insert(id, pass);
                     }
                 },
             }
@@ -499,6 +504,38 @@ mod tests {
         assert!(!left.contains(&good));
         assert_eq!(left.len(), SCRUBS_PER_PASS, "the broken ones stay owed");
         assert!(!stored_history(&ws, &good).contains("SEGREDO"));
+    }
+
+    /// Notes that failed take turns: with more failed notes than a pass
+    /// takes, one that can be scrubbed again is reached, however the ids
+    /// sort and however often the others keep failing.
+    #[test]
+    fn failed_notes_take_turns() {
+        let (_d, mut ws) = ws();
+        let notes: Vec<String> = (0..=SCRUBS_PER_PASS)
+            .map(|_| note_with_a_deleted_secret(&mut ws))
+            .collect();
+        // The note the others would shut out if failures kept their place:
+        // the last in the order the passes read the owed ids in.
+        let last = notes.iter().max().unwrap().clone();
+        let readable = ws.doc(&last).unwrap().snapshot().unwrap();
+        for id in &notes {
+            ws.store.compact(id, b"not a snapshot", 0).unwrap();
+            ws.docs.remove(id);
+        }
+        owe_scrubs(&ws.store, notes.iter().map(String::as_str)).unwrap();
+        // Two passes: every note has failed once.
+        assert!(ws.settle_note_scrubs().is_err());
+        assert!(ws.settle_note_scrubs().is_err());
+        assert_eq!(ws.scrub_failed.len(), notes.len());
+        // That note can be read again; the others keep failing.
+        ws.store.compact(&last, &readable, 0).unwrap();
+        for _ in 0..3 {
+            let _ = ws.settle_note_scrubs();
+        }
+        let left: BTreeSet<String> = json_meta(&ws.store, NOTE_SCRUBS).unwrap();
+        assert!(!left.contains(&last), "its turn came");
+        assert_eq!(left.len(), SCRUBS_PER_PASS, "the broken ones stay owed");
     }
 
     /// A note still owed its scrub when sync is set up goes up with what
