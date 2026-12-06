@@ -3,11 +3,22 @@ import { act, fireEvent, render, waitFor } from "@testing-library/react";
 import { screen } from "shadow-dom-testing-library";
 import { ApiContext } from "../lib/context";
 import type { Api } from "../lib/api";
-import type { AttachmentInfo } from "../lib/types";
+import type { AttachmentInfo, IncomingAttachment } from "../lib/types";
 import { t } from "../i18n";
-import { AttachPdfButton, AttachmentsBar } from "./Attachments";
+import { AttachPdfButton, AttachmentsBar, incomingNews } from "./Attachments";
 import { sizeText } from "../lib/size";
 import { MAX_PDF_BYTES } from "./PdfDialog";
+
+const coming = (id: string, received: number, interrupted: boolean): IncomingAttachment => ({
+  id,
+  note_id: "n1",
+  name: `${id}.pdf`,
+  size: 4 * 1024 * 1024,
+  received,
+  pieces: 4,
+  interrupted,
+  created_at: 0,
+});
 
 const att = (id: string, note_id = "n1"): AttachmentInfo => ({
   id,
@@ -21,16 +32,16 @@ const att = (id: string, note_id = "n1"): AttachmentInfo => ({
 function bar(extra: Partial<Api>, props: { noteId?: string; readOnly?: boolean } = {}) {
   const onNotice = vi.fn();
   const onError = vi.fn();
-  const api = extra as unknown as Api;
+  const api = { incomingAttachments: vi.fn().mockResolvedValue([]), ...extra } as unknown as Api;
   const view = render(
     <ApiContext.Provider value={api}>
       <AttachmentsBar noteId={props.noteId ?? "n1"} version={0} readOnly={props.readOnly} onNotice={onNotice} onError={onError} />
     </ApiContext.Provider>,
   );
-  const rerender = (noteId: string) =>
+  const rerender = (noteId: string, version = 0) =>
     view.rerender(
       <ApiContext.Provider value={api}>
-        <AttachmentsBar noteId={noteId} version={0} onNotice={onNotice} onError={onError} />
+        <AttachmentsBar noteId={noteId} version={version} onNotice={onNotice} onError={onError} />
       </ApiContext.Provider>,
     );
   return { onNotice, onError, rerender, view };
@@ -103,6 +114,28 @@ describe("attachments bar", () => {
     await waitFor(() => expect(button("attachments:remove_label", "a2.pdf").disabled).toBe(false));
   });
 
+  it("shows a PDF on its way with how much came, and one left unfinished with why, with nothing to save or remove", async () => {
+    bar({
+      attachments: vi.fn().mockResolvedValue([]),
+      incomingAttachments: vi.fn().mockResolvedValue([coming("c1", 1, false), coming("c2", 2, true)]),
+    });
+    expect(await screen.findByShadowText(t("attachments:incoming_progress", { percent: 25 }))).toBeTruthy();
+    expect(screen.getByShadowText(t("attachments:incoming_interrupted"))).toBeTruthy();
+    expect(screen.getByShadowText(t("attachments:incoming_interrupted_hint", { name: "c2.pdf" }))).toBeTruthy();
+    expect(screen.getByShadowRole("listitem", { name: t("attachments:incoming_label", { name: "c1.pdf" }) })).toBeTruthy();
+    expect(screen.queryByShadowRole("button", { name: t("attachments:save_copy_label", { name: "c1.pdf" }) })).toBeNull();
+    expect(screen.queryByShadowRole("button", { name: t("attachments:remove_label", { name: "c2.pdf" }) })).toBeNull();
+  });
+
+  it("still lists the kept PDFs when the ones on their way cannot be read", async () => {
+    const { onError } = bar({
+      attachments: vi.fn().mockResolvedValue([att("a1")]),
+      incomingAttachments: vi.fn().mockRejectedValue("falhou"),
+    });
+    expect(await screen.findByShadowText("a1.pdf")).toBeTruthy();
+    await waitFor(() => expect(onError).toHaveBeenCalled());
+  });
+
   it("offers no removal on a note shared to read only", async () => {
     bar({ attachments: vi.fn().mockResolvedValue([att("a1")]) }, { readOnly: true });
     expect(await screen.findByShadowRole("button", { name: t("attachments:save_copy_label", { name: "a1.pdf" }) })).toBeTruthy();
@@ -120,6 +153,50 @@ describe("attachments bar", () => {
     late([att("a1")]);
     await new Promise((r) => setTimeout(r, 0));
     expect(screen.queryByShadowText("a1.pdf")).toBeNull();
+  });
+
+  it("keeps a save question open while pieces of another PDF of the note come", async () => {
+    const incomingAttachments = vi
+      .fn()
+      .mockResolvedValueOnce([coming("c1", 1, false)])
+      .mockResolvedValue([coming("c1", 2, false)]);
+    const { rerender } = bar({ attachments: vi.fn().mockResolvedValue([att("a1")]), incomingAttachments });
+    fireEvent.click(await screen.findByShadowRole("button", { name: t("attachments:save_copy_label", { name: "a1.pdf" }) }));
+    expect(await screen.findByShadowText(t("attachments:save_body", { name: "a1.pdf" }))).toBeTruthy();
+    // A piece came: the same note is read again.
+    rerender("n1", 1);
+    expect(await screen.findByShadowText(t("attachments:incoming_progress", { percent: 50 }))).toBeTruthy();
+    expect(screen.getByShadowText(t("attachments:save_body", { name: "a1.pdf" }))).toBeTruthy();
+    expect(screen.getByShadowText("a1.pdf")).toBeTruthy();
+  });
+
+  it("drops a question about a PDF that is gone when the note is read again", async () => {
+    const attachments = vi.fn().mockResolvedValueOnce([att("a1")]).mockResolvedValue([]);
+    const { rerender } = bar({ attachments });
+    fireEvent.click(await screen.findByShadowRole("button", { name: t("attachments:remove_label", { name: "a1.pdf" }) }));
+    expect(await screen.findAllByShadowRole("button", { name: t("attachments:remove") })).not.toHaveLength(0);
+    rerender("n1", 1);
+    await waitFor(() => expect(screen.queryAllByShadowRole("button", { name: t("attachments:remove") })).toHaveLength(0));
+  });
+
+  it("tells a screen reader when a PDF on its way is left unfinished or goes on, and not of each piece", async () => {
+    const incomingAttachments = vi
+      .fn()
+      .mockResolvedValueOnce([coming("c1", 1, false)])
+      .mockResolvedValueOnce([coming("c1", 2, false)])
+      .mockResolvedValueOnce([coming("c1", 2, true)])
+      .mockResolvedValue([coming("c1", 3, false)]);
+    const { rerender } = bar({ attachments: vi.fn().mockResolvedValue([]), incomingAttachments });
+    const status = await screen.findByShadowRole("status");
+    expect(await screen.findByShadowText(t("attachments:incoming_progress", { percent: 25 }))).toBeTruthy();
+    expect(status.textContent).toBe("");
+    rerender("n1", 1);
+    expect(await screen.findByShadowText(t("attachments:incoming_progress", { percent: 50 }))).toBeTruthy();
+    expect(status.textContent).toBe("");
+    rerender("n1", 2);
+    await waitFor(() => expect(status.textContent).toBe(t("attachments:incoming_now_interrupted", { name: "c1.pdf" })));
+    rerender("n1", 3);
+    await waitFor(() => expect(status.textContent).toBe(t("attachments:incoming_resumed", { name: "c1.pdf" })));
   });
 
   it("drops a pending save or removal question when another note opens", async () => {
@@ -140,6 +217,24 @@ describe("attachments bar", () => {
     expect(screen.queryAllByShadowRole("button", { name: t("attachments:save_confirm") })).toHaveLength(0);
     expect(saveAttachment).not.toHaveBeenCalled();
     expect(removeAttachment).not.toHaveBeenCalled();
+  });
+});
+
+describe("news of the PDFs on their way", () => {
+  it("says nothing on a note's first reading, nor for a file new or with more pieces", () => {
+    expect(incomingNews(null, [coming("c1", 0, true)], t)).toBe("");
+    const before = new Map([["c1", false]]);
+    expect(incomingNews(before, [coming("c1", 3, false), coming("c2", 0, true)], t)).toBe("");
+  });
+
+  it("names each file left unfinished or going on again", () => {
+    const before = new Map([
+      ["c1", false],
+      ["c2", true],
+    ]);
+    expect(incomingNews(before, [coming("c1", 1, true), coming("c2", 2, false)], t)).toBe(
+      `${t("attachments:incoming_now_interrupted", { name: "c1.pdf" })} ${t("attachments:incoming_resumed", { name: "c2.pdf" })}`,
+    );
   });
 });
 

@@ -11,6 +11,12 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.9.60: el PDF que todavía está llegando aparece en la nota
+
+- **El PDF que todavía está llegando aparece en la nota.** Cuando otro dispositivo adjunta un PDF, ahora aparece enseguida en la fila de adjuntos de la nota, atenuado, con cuánto ha llegado ("Llegando… 40%"). Antes solo aparecía cuando llegaba entero, y quien abría la nota no sabía que había un archivo en camino.
+- **Un envío que no terminó se dice con todas las letras.** Si el dispositivo que envió el PDF se detuvo antes de terminar y el servidor vació el envío tras 30 días (v0.9.59), la nota muestra "Envío no terminado", y al pasar el ratón se explica: el PDF llega cuando ese dispositivo se conecte de nuevo, si todavía tiene el archivo. Como el seguimiento del paquete que dice "devuelto al remitente" en vez de dejarte esperando en la ventana. El aviso desaparece cuando llega a este dispositivo el primer fragmento enviado después del vaciado, y vuelve el progreso. Un lector de pantalla también recibe el aviso, una vez, cuando el envío se detiene y cuando vuelve, sin leer cada fragmento.
+- **Nada cambia en el servidor ni en el protocolo.** Esta versión habla con servidores y dispositivos de la v0.9.59.
+
 ### v0.9.59: los envíos interrumpidos dejan de ocupar espacio para siempre
 
 - **Los envíos interrumpidos ya no ocupan espacio para siempre.** Cuando un dispositivo empezaba a enviar un archivo grande y no volvía nunca (perdido, formateado, desinstalado), los trozos ya enviados se quedaban en el servidor contando en el espacio de la cuenta hasta cerrarla. Ahora el servidor guarda cada archivo nuevo como "en camino" hasta que un dispositivo confirma que llegó entero, y vacía lo que estuvo 30 días en camino sin que nadie lo tocara, devolviendo el espacio a la cuenta. Como el paquete que se queda en el mostrador de correos: si nadie lo recoge a tiempo, vuelve al remitente y libera el estante, pero quien tiene el recibo puede enviarlo de nuevo.

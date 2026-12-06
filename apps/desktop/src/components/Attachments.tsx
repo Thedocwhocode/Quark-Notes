@@ -1,14 +1,16 @@
 // The PDFs kept with a note: a button beside the note's tools attaches one,
 // and a row above the text lists them, each with "Salvar cópia" (an opened
 // copy in the Downloads folder) and "Remover". The files stay sealed in the
-// vault; the window only ever holds the one being added.
+// vault; the window only ever holds the one being added. A PDF another
+// device attached that is still on its way shows in the same row with how
+// much of it came, or that its upload was not finished (protocol 13).
 import { useEffect, useRef, useState } from "react";
 import { IconButton, Icon, Tooltip } from "../ui";
 import { useApi } from "../lib/context";
 import { useAlive } from "../lib/alive";
 import { errorText } from "../lib/api";
-import { useT } from "../i18n";
-import type { AttachmentInfo, PdfAdded } from "../lib/types";
+import { useT, type I18n } from "../i18n";
+import type { AttachmentInfo, IncomingAttachment, PdfAdded } from "../lib/types";
 import { sizeText } from "../lib/size";
 import { ConfirmDialog } from "./NameDialog";
 import { MAX_PDF_BYTES, PDF_ACCEPT, pdfOutcome } from "./PdfDialog";
@@ -97,6 +99,7 @@ export function AttachmentsBar({
   const api = useApi();
   const { t, locale } = useT();
   const [list, setList] = useState<AttachmentInfo[]>([]);
+  const [incoming, setIncoming] = useState<IncomingAttachment[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
   const [removing, setRemoving] = useState<AttachmentInfo | null>(null);
   const [saving, setSaving] = useState<AttachmentInfo | null>(null);
@@ -106,24 +109,51 @@ export function AttachmentsBar({
   const noteRef = useRef(noteId);
   noteRef.current = noteId;
   const alive = useAlive();
+  // What a screen reader is told of the files on their way: only a file
+  // left unfinished, or going on again, never each piece that comes.
+  const [announce, setAnnounce] = useState("");
+  // Each awaited file's last state (left unfinished or not), for the note
+  // open; `null` until its first reading, which is shown, not announced.
+  const seen = useRef<Map<string, boolean> | null>(null);
+
+  // Another note: nothing of the one left behind stays. A question asked
+  // about it never carries over: confirming it would save or remove the
+  // wrong file. A reading again of the same note (a piece came, a file was
+  // attached) keeps the list on screen and the question open.
+  useEffect(() => {
+    setList([]);
+    setIncoming([]);
+    setSaving(null);
+    setRemoving(null);
+    setAnnounce("");
+    seen.current = null;
+  }, [noteId]);
 
   useEffect(() => {
     const read = ++reads.current;
-    setList([]);
-    // A question asked about the note left behind never carries over to
-    // the next one: confirming it would save or remove the wrong file.
-    setSaving(null);
-    setRemoving(null);
-    api.attachments(noteId).then(
-      (l) => {
-        if (alive.current && read === reads.current) setList(l);
-      },
-      (e) => {
-        if (alive.current && read === reads.current) onError(errorText(e));
-      },
-    );
-    // onError is a callback from the parent; reading again when it changes
-    // identity would only repeat the same read.
+    // Read apart: a failure of one list never hides the other.
+    const fresh = () => alive.current && read === reads.current;
+    const failed = (e: unknown) => {
+      if (fresh()) onError(errorText(e));
+    };
+    api.attachments(noteId).then((l) => {
+      if (!fresh()) return;
+      setList(l);
+      // A question about a file no longer here has nothing to act on.
+      const here = (a: AttachmentInfo | null) => (a && l.some((x) => x.id === a.id) ? a : null);
+      setSaving(here);
+      setRemoving(here);
+    }, failed);
+    api.incomingAttachments(noteId).then((l) => {
+      if (!fresh()) return;
+      setIncoming(l);
+      const said = incomingNews(seen.current, l, t);
+      seen.current = new Map(l.map((a) => [a.id, a.interrupted]));
+      if (said) setAnnounce(said);
+    }, failed);
+    // onError is a callback from the parent and t follows the language;
+    // reading again when either changes identity would only repeat the
+    // same read.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [api, noteId, version]);
 
@@ -153,9 +183,16 @@ export function AttachmentsBar({
     }
   }
 
-  if (list.length === 0) return null;
+  // Always in the page, so a change of its text is read out.
+  const status = (
+    <div role="status" aria-live="polite" className="qn-sr-only">
+      {announce}
+    </div>
+  );
+  if (list.length === 0 && incoming.length === 0) return status;
   return (
     <>
+      {status}
       <div
         role="list"
         aria-label={t("attachments:list_label")}
@@ -196,6 +233,9 @@ export function AttachmentsBar({
             )}
           </div>
         ))}
+        {incoming.map((a) => (
+          <IncomingRow key={a.id} file={a} />
+        ))}
       </div>
       <ConfirmDialog
         open={!!saving && saving.note_id === noteId}
@@ -222,5 +262,62 @@ export function AttachmentsBar({
         }}
       />
     </>
+  );
+}
+
+/**
+ * What to announce of a new reading of the files on their way, against
+ * the last one (`null` for the note's first reading, which says nothing):
+ * the files now left unfinished, and those going on again. Empty when no
+ * file changed that way, so a piece that came is not read out.
+ */
+export function incomingNews(
+  before: Map<string, boolean> | null,
+  now: IncomingAttachment[],
+  t: I18n["t"],
+): string {
+  if (!before) return "";
+  const said: string[] = [];
+  for (const a of now) {
+    const was = before.get(a.id);
+    if (was === undefined || was === a.interrupted) continue;
+    said.push(
+      a.interrupted
+        ? t("attachments:incoming_now_interrupted", { name: a.name })
+        : t("attachments:incoming_resumed", { name: a.name }),
+    );
+  }
+  return said.join(" ");
+}
+
+/** A PDF on its way from another device: how much of it came, or that the
+ * device sending it stopped before it finished (it comes only if that device
+ * sends it again). Nothing to save or remove until it is here. */
+function IncomingRow({ file }: { file: IncomingAttachment }) {
+  const { t } = useT();
+  const percent = file.pieces > 0 ? Math.floor((file.received * 100) / file.pieces) : 0;
+  const status = file.interrupted
+    ? t("attachments:incoming_interrupted")
+    : t("attachments:incoming_progress", { percent });
+  const hint = file.interrupted ? t("attachments:incoming_interrupted_hint", { name: file.name }) : undefined;
+  return (
+    <div
+      role="listitem"
+      aria-label={t("attachments:incoming_label", { name: file.name })}
+      title={hint}
+      style={{ display: "flex", alignItems: "center", gap: 4, padding: "2px 8px", borderRadius: 8, background: "var(--md-sys-color-surface-container)", opacity: 0.8, minWidth: 0, maxWidth: "100%" }}
+    >
+      <Icon name={file.interrupted ? "cloud_off" : "cloud_sync"} size={18} />
+      <span className="qn-text" style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: 260 }}>
+        {file.name}
+      </span>
+      <span
+        className="qn-text"
+        style={{ fontSize: 12, whiteSpace: "nowrap", color: file.interrupted ? "var(--md-sys-color-error)" : "var(--md-sys-color-on-surface-variant)" }}
+      >
+        {status}
+      </span>
+      {hint && <span className="qn-sr-only">{hint}</span>}
+    </div>
   );
 }

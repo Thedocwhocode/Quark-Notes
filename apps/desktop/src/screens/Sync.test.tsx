@@ -78,6 +78,7 @@ async function openWithUsage(extra: Partial<Api> = {}) {
     shares: false,
     errors: [],
     attachments: [],
+    incoming: [],
     usage: {
       stored: 4.6 * GIB,
       stored_max: 5 * GIB,
@@ -143,6 +144,7 @@ describe("sync in the window", () => {
       shares: false,
       errors: [],
       attachments: [],
+      incoming: [],
     });
     await waitFor(() => expect(notes.mock.calls.length).toBeGreaterThan(n0));
     expect(folders.mock.calls.length).toBeGreaterThan(f0);
@@ -162,8 +164,32 @@ describe("sync in the window", () => {
       shares: false,
       errors: [],
       attachments: ["n1"],
+      incoming: [],
     });
     await waitFor(() => expect(attachments.mock.calls.length).toBeGreaterThan(before));
+  });
+
+  it("reads only the row of attachments again when a PDF on its way moved on", async () => {
+    const incomingAttachments = vi.fn().mockResolvedValue([]);
+    const referenceGet = vi.fn().mockResolvedValue(null);
+    const { api, push } = unlocked({ incomingAttachments, referenceGet });
+    render(<App api={api} />);
+    fireEvent.click(await screen.findByShadowText("Pauta"));
+    await waitFor(() => expect(incomingAttachments).toHaveBeenCalledWith("n1"));
+    const before = incomingAttachments.mock.calls.length;
+    const records = referenceGet.mock.calls.length;
+    await push({
+      kind: "changes",
+      notes: [],
+      tree: false,
+      shares: false,
+      errors: [],
+      attachments: [],
+      incoming: ["n1"],
+    });
+    await waitFor(() => expect(incomingAttachments.mock.calls.length).toBeGreaterThan(before));
+    // The record is not read again: a filling under way there stays.
+    expect(referenceGet.mock.calls.length).toBe(records);
   });
 
   it("lists invitations and opens the note once accepted", async () => {
@@ -252,7 +278,7 @@ describe("sync in the window", () => {
     await within(dialog).findByShadowText(/Convite à espera/);
     // The card came and the invite went out: the open window reads the list again.
     noteMembers.mockResolvedValue([{ ...bia, waiting: false }]);
-    await push({ kind: "changes", notes: [], tree: true, shares: false, errors: [], attachments: [] });
+    await push({ kind: "changes", notes: [], tree: true, shares: false, errors: [], attachments: [], incoming: [] });
     await waitFor(() => expect(within(dialog).queryByShadowText(/Convite à espera/)).toBeNull());
     await within(dialog).findByShadowText(/1111 2222/);
   });
@@ -395,6 +421,7 @@ describe("sync in the window", () => {
       shares: false,
       errors: [],
       attachments: [],
+      incoming: [],
       devices: [
         {
           id: "aa".repeat(32),

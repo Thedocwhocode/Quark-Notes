@@ -41,6 +41,22 @@ export interface AttachmentInfo {
   created_at: number;
 }
 
+/** A PDF another device attached to a note, still on its way here. */
+export interface IncomingAttachment {
+  id: string;
+  note_id: string;
+  name: string;
+  /** Its size in bytes. */
+  size: number;
+  /** Pieces kept here so far, of `pieces`. */
+  received: number;
+  pieces: number;
+  /** The sending device stopped before it finished: it comes only if that
+   * device sends it again. */
+  interrupted: boolean;
+  created_at: number;
+}
+
 /** What adding a PDF did. */
 export type PdfAdded =
   | {
@@ -578,6 +594,10 @@ interface SyncChanges {
   usage?: SyncUsage | null;
   /** Notes whose attached files changed (one came, or was removed). */
   attachments: string[];
+  /** Notes with a PDF on its way here that moved on, or whose upload was
+   * left unfinished or taken up again: only their row of attachments reads
+   * again. */
+  incoming: string[];
 }
 
 export type Role = "editor" | "reader";

@@ -699,11 +699,17 @@ fn pieces_go_up_once_and_a_received_file_waits_in_the_inbox_until_kept() {
     assert!(s.unpushed_pieces(10).unwrap().is_empty());
     assert!(s.attachments_to_push().unwrap().is_empty());
 
-    // Moving to another server: everything goes up again.
+    // Moving to another server: everything goes up again, and an upload
+    // left unfinished on the old one is no longer marked.
     s.put_inbox_piece("b1", 0, 1, b"z").unwrap();
+    s.mark_upload_interrupted("b1", 9).unwrap();
+    assert_eq!(s.upload_interrupted("b1").unwrap(), Some(9));
     s.clear_sync_state().unwrap();
     assert_eq!(s.unpushed_pieces(10).unwrap().len(), 2);
     assert!(s.inbox_attachments().unwrap().is_empty());
+    assert_eq!(s.upload_interrupted("b1").unwrap(), None);
+    s.mark_upload_interrupted("b1", 3).unwrap();
+    assert_eq!(s.interrupted_uploads().unwrap(), vec!["b1".to_string()]);
 
     // A file from another device: pieces wait, once each, until it is kept.
     assert!(s.put_inbox_piece("b1", 1, 2, b"q").unwrap());
@@ -723,13 +729,16 @@ fn pieces_go_up_once_and_a_received_file_waits_in_the_inbox_until_kept() {
     .unwrap();
     assert!(s.inbox_pieces("b1").unwrap().is_empty());
     assert_eq!(s.inbox_count("b1").unwrap(), 0);
+    assert_eq!(s.upload_interrupted("b1").unwrap(), None, "here at last");
     // Its pieces are on the server already.
     assert!(!s.attachments_to_push().unwrap().contains(&"b1".to_string()));
     assert_eq!(s.all_attachments().unwrap().len(), 2);
 
     s.put_inbox_piece("c1", 0, 1, b"r").unwrap();
+    s.mark_upload_interrupted("c1", 2).unwrap();
     s.drop_inbox("c1").unwrap();
     assert!(s.inbox_attachments().unwrap().is_empty());
+    assert_eq!(s.upload_interrupted("c1").unwrap(), None);
 }
 
 #[test]

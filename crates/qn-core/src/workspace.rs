@@ -1726,7 +1726,8 @@ impl Workspace {
     }
 
     /// Keeps each file whose pieces are all in the inbox (and whose note is
-    /// here), and drops what came for a file the manifest no longer lists.
+    /// here), and drops what came for a file the manifest no longer lists,
+    /// with the mark that its upload was left unfinished.
     /// Runs when the manifest changes and once per sync session, so a step
     /// that stopped after the last piece came and before the file was kept
     /// is finished without waiting for another device. Returns the notes
@@ -1744,6 +1745,13 @@ impl Workspace {
                         changed.insert(note);
                     }
                 }
+            }
+        }
+        // A file removed before any of it came leaves no inbox, only the
+        // mark that its upload was left unfinished.
+        for id in self.store.interrupted_uploads()? {
+            if self.manifest.attachment(&id).is_none() {
+                self.store.clear_upload_interrupted(&id)?;
             }
         }
         Ok(changed)

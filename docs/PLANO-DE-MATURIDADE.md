@@ -1365,8 +1365,10 @@ malware, então, acontece onde o arquivo é decifrado: no aparelho de quem o rec
    devolvido à conta, e quem acompanha o documento é avisado (`Reaped`): o aparelho que
    guarda o arquivo manda tudo de novo e só depois confirma, citando o esvaziamento que
    viu, e uma confirmação antiga é recusada. Documentos de antes do protocolo 13 contam
-   como confirmados. Limites: um aparelho que só acompanha um arquivo esvaziado ainda
-   não mostra que o envio não foi concluído (fica para a próxima entrega); um aparelho
+   como confirmados. Na v0.9.60, o aparelho que só espera o arquivo mostra na nota o
+   PDF "chegando", com quanto já veio, e "Envio não concluído" quando o servidor
+   esvaziou o envio, até chegar um pedaço depois do esvaziamento (o aparelho que
+   guarda o arquivo está mandando de novo). Limite: um aparelho
    que cai entre o último pedaço e a confirmação, sem outro aparelho receber o arquivo
    no prazo, tem o envio esvaziado e manda de novo quando voltar.
    Limites: anexos removidos antes da v0.9.58 continuam no servidor, e apagar a nota

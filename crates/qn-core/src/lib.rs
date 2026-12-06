@@ -32,7 +32,9 @@ mod sync;
 mod workspace;
 
 pub use ask::{MAX_PASSAGES, Passage};
-pub use attachment::{AttachmentError, AttachmentInfo, MAX_ATTACHMENT_BYTES, PdfAdded};
+pub use attachment::{
+    AttachmentError, AttachmentInfo, IncomingAttachment, MAX_ATTACHMENT_BYTES, PdfAdded,
+};
 pub use cloud::{CloudChoice, MAX_CLOUD_KEY_BYTES, check_cloud_key};
 pub use cover::{
     COVER_ELEMENT, COVER_FIELDS, CoverChoice, CoverContext, CoverKind, CoverRequest, CoverTemplate,
