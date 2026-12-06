@@ -30,5 +30,7 @@
   "incoming_label": "“{{name}}”, chegando de outro aparelho",
   "incoming_progress": "Chegando… {{percent}}%",
   "incoming_interrupted": "Envio não concluído",
-  "incoming_interrupted_hint": "O aparelho que anexou “{{name}}” parou antes de terminar de enviá-lo. O PDF chega quando esse aparelho se conectar de novo, se ainda tiver o arquivo."
+  "incoming_interrupted_hint": "O aparelho que anexou “{{name}}” parou antes de terminar de enviá-lo. O PDF chega quando esse aparelho se conectar de novo, se ainda tiver o arquivo.",
+  "incoming_now_interrupted": "O envio de “{{name}}” não foi concluído",
+  "incoming_resumed": "“{{name}}” voltou a chegar"
 }

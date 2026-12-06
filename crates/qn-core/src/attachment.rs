@@ -320,6 +320,16 @@ impl Workspace {
             .collect())
     }
 
+    /// The files on their way here ([`Self::awaited_files`]), each id with
+    /// the note it belongs to.
+    pub(crate) fn awaited_by_note(&self) -> Result<std::collections::BTreeMap<String, String>> {
+        Ok(self
+            .awaited_files()?
+            .into_iter()
+            .map(|a| (a.id, a.note))
+            .collect())
+    }
+
     /// An attachment's file, opened and checked against the hash it was
     /// kept with.
     pub fn attachment_file(&self, id: &str) -> Result<(AttachmentInfo, Vec<u8>)> {

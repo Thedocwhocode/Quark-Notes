@@ -9,7 +9,7 @@
 //! share envelopes to the recipient's public key. The server only orders
 //! and relays.
 
-use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -3350,6 +3350,15 @@ impl Workspace {
     ) -> Result<()> {
         let mut cursor = self.store.cursor(&doc.0)?;
         let mut manifest_changed = false;
+        // For the manifest: the files on their way here before this read,
+        // so the notes whose list of awaited files changes are told.
+        let awaited_before = match target {
+            Target::Manifest => Some(self.awaited_by_note()?),
+            _ => None,
+        };
+        // For a file's pieces: the place of the last piece kept, which says
+        // whether an upload emptied by the server is being sent again.
+        let mut kept_up_to = 0;
         // For a file's pieces: what the manifest says of the file, read
         // once, and whether it is already kept here.
         let file = match target {
@@ -3521,6 +3530,7 @@ impl Workspace {
                         if self.take_piece(entry, &item.data)? {
                             // The window shows how much of it came.
                             s.changes.incoming.insert(entry.note.clone());
+                            kept_up_to = item.seq;
                         } else {
                             s.changes.errors.push(
                                 "a piece of an attached file was not what it should be and was skipped"
@@ -3534,19 +3544,30 @@ impl Workspace {
             }
             cursor = item.seq;
         }
-        self.store.advance_cursor(&doc.0, cursor)?;
-        // Read past where the server emptied an unfinished upload: the
-        // sending device is sending it again.
-        if let Target::Attachment(id) = target
-            && self
+        // A piece kept from past where the server emptied an unfinished
+        // upload: the sending device is sending it again. A skipped piece
+        // moves the cursor but says nothing of that. The cursor and the mark
+        // move in one transaction, so a stop between them cannot leave the
+        // notice up for a piece that already came (the cursor would be past
+        // it, and nothing would read it again).
+        let resumed = match target {
+            Target::Attachment(id) => self
                 .store
                 .upload_interrupted(id)?
-                .is_some_and(|head| cursor > head)
-        {
-            self.store.clear_upload_interrupted(id)?;
+                .is_some_and(|head| kept_up_to > head)
+                .then_some(id),
+            _ => None,
+        };
+        if let Some(id) = resumed {
+            self.store.transaction(|st| {
+                st.advance_cursor(&doc.0, cursor)?;
+                st.clear_upload_interrupted(id)
+            })?;
             if let Some((Some(entry), _)) = &file {
                 s.changes.incoming.insert(entry.note.clone());
             }
+        } else {
+            self.store.advance_cursor(&doc.0, cursor)?;
         }
         // Changes of ours may lie right after what was just read.
         match target {
@@ -3566,6 +3587,15 @@ impl Workspace {
             // and is tried again later.
             if self.manifest.take_removed() {
                 let _ = self.maybe_compact_manifest(true);
+            }
+            // A file added to a note (before its first piece) or taken off
+            // it before it came: that note's list of files on their way
+            // changed. Told before the projection, which a failure can stop
+            // (it is tried again later, and the files it keeps are told as
+            // `attachments`).
+            if let Some(before) = awaited_before {
+                let after = self.awaited_by_note()?;
+                s.changes.incoming.extend(changed_notes(&before, &after));
             }
             self.project_manifest_change(s)?;
         }
@@ -6461,6 +6491,27 @@ fn is_private_host(host: &str) -> bool {
         }
         Err(_) => false,
     }
+}
+
+/// The notes whose list of awaited files differs between two readings
+/// (file id to note): a file added, a file gone, or one moved to another
+/// note (both notes).
+fn changed_notes(
+    before: &BTreeMap<String, String>,
+    after: &BTreeMap<String, String>,
+) -> BTreeSet<String> {
+    let mut notes = BTreeSet::new();
+    for (id, note) in before {
+        if after.get(id) != Some(note) {
+            notes.insert(note.clone());
+        }
+    }
+    for (id, note) in after {
+        if before.get(id) != Some(note) {
+            notes.insert(note.clone());
+        }
+    }
+    notes
 }
 
 /// Adds `seq`, the place the server gave a change of ours, to `own`, the
@@ -12530,8 +12581,13 @@ mod stale_tests {
             .unwrap();
         assert!(s.take_changes().incoming.contains(&note));
         assert!(incoming(&w)[0].interrupted, "left unfinished");
+        // A piece past the emptying that does not fit the file is skipped:
+        // it moves the cursor but says nothing of the upload going on.
+        let bad = ByteBuf::from(b"xyz".to_vec());
+        w.sync_handle(&mut s, piece(5, &bad)).unwrap();
+        assert!(incoming(&w)[0].interrupted, "a skipped piece is no news");
         // The sending device sends it again: a piece past the emptying.
-        w.sync_handle(&mut s, piece(5, &pieces[0])).unwrap();
+        w.sync_handle(&mut s, piece(6, &pieces[0])).unwrap();
         let changes = s.take_changes();
         assert!(changes.incoming.contains(&note));
         assert!(changes.attachments.is_empty(), "nothing kept changed");
@@ -12543,7 +12599,7 @@ mod stale_tests {
         assert!(!incoming(&w)[0].interrupted, "old news");
         // The last piece: kept, no longer on its way, the mark gone.
         s.take_changes();
-        w.sync_handle(&mut s, piece(6, &pieces[1])).unwrap();
+        w.sync_handle(&mut s, piece(7, &pieces[1])).unwrap();
         assert!(s.take_changes().attachments.contains(&note));
         assert!(w.store.attachment(&att).is_ok());
         assert!(incoming(&w).is_empty());
@@ -12552,6 +12608,54 @@ mod stale_tests {
         w.store.mark_upload_interrupted("removido", 2).unwrap();
         w.finish_inbox(&mut Vec::new()).unwrap();
         assert!(w.store.interrupted_uploads().unwrap().is_empty());
+    }
+
+    /// Phase 14: a file another device lists on a note before sending a
+    /// piece of it, or takes off before it came, changes that note's list
+    /// of files on their way, and the window is told (as `incoming`, not
+    /// as a reload of the note's record).
+    #[test]
+    fn a_file_listed_or_taken_off_elsewhere_tells_its_note() {
+        let (_d, mut w, mut s, _, doc) = vault_all_sent();
+        let (att, _, _) = pdf_being_sent(&mut w, &mut s, "Do outro lado", "um");
+        let note = w.store.attachment(&att).unwrap().note_id;
+        let from = manifest_next(&w);
+        let (head, _) = manifest_acked_from(&mut w, &mut s, from);
+        s.take_changes();
+        // Another device lists a different file on the same note.
+        let mut other = w.manifest.attachment(&att).unwrap();
+        other.id = "chegando".into();
+        other.fingerprint = "outro".into();
+        let listed = foreign(&w, |m| m.put_attachment(&other));
+        w.sync_handle(&mut s, one_update(doc, head + 1, listed))
+            .unwrap();
+        assert!(s.take_changes().incoming.contains(&note));
+        let shown = w.incoming_attachments(&note).unwrap();
+        assert_eq!(shown.len(), 1);
+        assert_eq!(shown[0].id, "chegando");
+        // It takes it off before sending a piece.
+        let gone = foreign(&w, |m| m.remove_attachment("chegando"));
+        w.sync_handle(&mut s, one_update(doc, head + 2, gone))
+            .unwrap();
+        assert!(s.take_changes().incoming.contains(&note));
+        assert!(w.incoming_attachments(&note).unwrap().is_empty());
+    }
+
+    /// The notes told when the list of awaited files changes: added, gone,
+    /// moved (both notes), and none when nothing changed.
+    #[test]
+    fn changed_notes_names_every_note_whose_awaited_files_changed() {
+        let map = |pairs: &[(&str, &str)]| -> BTreeMap<String, String> {
+            pairs
+                .iter()
+                .map(|(a, b)| (a.to_string(), b.to_string()))
+                .collect()
+        };
+        let before = map(&[("a", "n1"), ("b", "n2"), ("c", "n3")]);
+        let after = map(&[("a", "n1"), ("c", "n4"), ("d", "n5")]);
+        let notes: Vec<String> = changed_notes(&before, &after).into_iter().collect();
+        assert_eq!(notes, ["n2", "n3", "n4", "n5"]);
+        assert!(changed_notes(&before, &before).is_empty());
     }
 
     /// Phase 14, deliverable 1 (protocol 13): a file received from another

@@ -30,5 +30,7 @@
   "incoming_label": "“{{name}}”, arriving from another device",
   "incoming_progress": "Arriving… {{percent}}%",
   "incoming_interrupted": "Upload not finished",
-  "incoming_interrupted_hint": "The device that attached “{{name}}” stopped before it finished sending it. The PDF arrives when that device connects again, if it still has the file."
+  "incoming_interrupted_hint": "The device that attached “{{name}}” stopped before it finished sending it. The PDF arrives when that device connects again, if it still has the file.",
+  "incoming_now_interrupted": "The upload of “{{name}}” was not finished",
+  "incoming_resumed": "“{{name}}” is arriving again"
 }

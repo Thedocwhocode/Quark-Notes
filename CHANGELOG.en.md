@@ -14,7 +14,7 @@ Back to the [README](README.en.md).
 ### v0.9.60: a PDF still arriving shows on the note
 
 - **A PDF still arriving shows on the note.** When another device attaches a PDF, it now shows at once in the note's row of attachments, dimmed, with how much has come ("Arriving… 40%"). Before, it only showed once it had arrived whole, and whoever opened the note did not know a file was on its way.
-- **An upload that did not finish is said plainly.** If the device that sent the PDF stopped before finishing and the server emptied the upload after 30 days (v0.9.59), the note shows "Upload not finished", and hovering explains: the PDF arrives when that device connects again, if it still has the file. Like parcel tracking saying "returned to sender" instead of leaving you waiting at the window. As soon as the sending device starts sending again, the notice goes and the progress comes back.
+- **An upload that did not finish is said plainly.** If the device that sent the PDF stopped before finishing and the server emptied the upload after 30 days (v0.9.59), the note shows "Upload not finished", and hovering explains: the PDF arrives when that device connects again, if it still has the file. Like parcel tracking saying "returned to sender" instead of leaving you waiting at the window. The notice goes once the first piece sent after the emptying reaches this device, and the progress comes back. A screen reader is also told, once, when the upload stops and when it comes back, without reading out each piece.
 - **Nothing changes on the server or in the protocol.** This version talks to v0.9.59 servers and devices.
 
 ### v0.9.59: interrupted uploads stop taking space for ever
