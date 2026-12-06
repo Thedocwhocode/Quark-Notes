@@ -898,6 +898,18 @@ impl Store {
             .collect())
     }
 
+    /// Marks the manifest updates up to `seq` as on the server: a fold of
+    /// the server's copy carried them (the base it stored is the whole
+    /// index as it stood here when the fold was built, so they need not go
+    /// one by one). Updates written after the fold was built stay unsent.
+    pub fn mark_manifest_synced_through(&self, seq: i64) -> Result<()> {
+        self.conn.execute(
+            "UPDATE manifest_updates SET synced = 1 WHERE seq <= ?1 AND synced = 0",
+            [seq],
+        )?;
+        Ok(())
+    }
+
     /// Replaces the bytes of the manifest update `seq`, keeping its place,
     /// its id and whether it was sent (the same changes, written again).
     pub fn replace_manifest_update(&self, seq: i64, data: &[u8]) -> Result<()> {

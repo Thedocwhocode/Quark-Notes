@@ -1329,7 +1329,9 @@ malware, então, acontece onde o arquivo é decifrado: no aparelho de quem o rec
    item; o envio do dia fica em memória, por conta. Itens de até 64 KiB têm folga além
    do teto, para uma conta cheia ainda poder apagar e escrever; o índice da conta tem
    um espaço próprio para itens pequenos (256 MiB e 100 000 itens no histórico dele),
-   que vale mesmo numa conta já acima dos tetos, e trocas de chave e envelopes nunca são
+   que vale mesmo numa conta já acima dos tetos (se o próprio histórico do índice já
+   passou desse espaço, o app dobra o índice levando a exclusão na base e só depois
+   apaga a nota), e trocas de chave e envelopes nunca são
    recusados (os envelopes contam no dia). O servidor não inicia com tetos abaixo de um
    item, e cada migração cerca o servidor da versão anterior. O espaço é cobrado do dono do documento e o envio do dia de quem escreve; as dobras
    contam no dia, e uma dobra recusada por espaço continua devida. O app pausa só o que

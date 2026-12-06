@@ -931,6 +931,21 @@ pub struct SyncSession {
     /// until the server answers it: a refusal leaves it here, so the fold
     /// is not sent again and again (see `Workspace::manifest_fold_owed`).
     manifest_fold: Option<([u8; 16], Vec<u8>)>,
+    /// The server turned a change of ours to the account index away for
+    /// the account's ceilings (protocol 12): the index's own room is used
+    /// up too, which happens when its history was already over that room
+    /// (an account from before the room existed). Waiting would never
+    /// free it, and the deletion of a note waits for the index change that
+    /// drops it, so the index is folded instead, with the changes still
+    /// queued here in the base: a fold frees the room of the log it
+    /// replaces (see `Workspace::manifest_fold_owed`). Index changes are
+    /// not pushed one by one meanwhile.
+    manifest_full: bool,
+    /// The last manifest update of ours that the fold on its way carries
+    /// (its place in the store), when it was built for room
+    /// ([`SyncSession::manifest_full`]): the server's answer marks the
+    /// updates up to it as sent, so the deletions waiting for them go.
+    manifest_fold_carries: Option<i64>,
     /// When this connection last asked the server for each person's
     /// ML-KEM card (ms), so an invite waiting for one asks again now and
     /// then, not on every poll (see `Workspace::awaiting_owed`).
@@ -1033,6 +1048,7 @@ impl SyncSession {
                         .is_some_and(|(id, _)| id == &update.0) =>
                 {
                     self.manifest_fold = None;
+                    self.manifest_fold_carries = None;
                 }
                 // A note's fold for a share (`Workspace::fold_ready`) not
                 // sent after all: no answer will come for it, so a later
@@ -1099,6 +1115,8 @@ impl SyncSession {
             poll_wanted: false,
             account: None,
             manifest_fold: None,
+            manifest_full: false,
+            manifest_fold_carries: None,
             cards_asked: HashMap::new(),
             quota_pauses: HashMap::new(),
             quota_said: false,
@@ -2608,6 +2626,13 @@ impl Workspace {
         }
         if manifest {
             s.manifest_fold = None;
+            s.manifest_fold_carries = None;
+            // The fold for room did not fit either: the changes go one by
+            // one again, and a refusal of one tries the fold again once
+            // the folds' pause ends.
+            s.manifest_full = false;
+        } else if ours && doc == self.manifest_doc() && limit != QuotaLimit::Daily {
+            s.manifest_full = true;
         }
         let key = match limit {
             QuotaLimit::Daily => PauseFor::Day,
@@ -2856,7 +2881,13 @@ impl Workspace {
         }
         let manifest_doc = self.manifest_doc();
         let mk = self.mk.manifest_key();
-        for u in self.store.unsynced_manifest(PUSH_BATCH)? {
+        // While the index has no room, its changes go inside its fold.
+        let index_changes = if s.manifest_full {
+            Vec::new()
+        } else {
+            self.store.unsynced_manifest(PUSH_BATCH)?
+        };
+        for u in index_changes {
             let Some(id) = u.update_id else { continue };
             if self.quota_holds(s, manifest_doc, u.data.len()) || !s.in_flight.insert(id) {
                 continue;
@@ -5333,10 +5364,19 @@ impl Workspace {
     /// every change of ours is on the server and read past, so the base
     /// takes them in too and nothing another device sent is lost: what lies
     /// after the cursor stays in the log. One per connection until answered.
+    ///
+    /// Also built, owed or not, when the index has no room left for a
+    /// change of ours ([`SyncSession::manifest_full`]). That fold carries
+    /// the changes still queued here (the base is the index as it stands
+    /// here, them included) instead of waiting for them, since they would
+    /// never fit: the server takes a fold that shrinks the log whatever the
+    /// account holds, and the answer marks them as sent, so a deletion
+    /// waiting for them goes after the index that drops the note is there.
     fn manifest_fold_owed(&mut self, s: &mut SyncSession, out: &mut Vec<ClientMsg>) -> Result<()> {
-        let Some(token) = self.store.meta(MANIFEST_FOLD)? else {
+        let token = self.store.meta(MANIFEST_FOLD)?;
+        if token.is_none() && !s.manifest_full {
             return Ok(());
-        };
+        }
         let doc = self.manifest_doc();
         // Not while a fold of ours waits for space or for the day: it would
         // be built (and its snapshot sealed) on every poll only to be held
@@ -5344,17 +5384,46 @@ impl Workspace {
         if s.manifest_fold.is_some()
             || s.folds_held(self.account().0)
             || !s.caught_up.contains(&doc)
-            || !self.store.unsynced_manifest(1)?.is_empty()
         {
             return Ok(());
         }
+        let queued = self.store.unsynced_manifest(u32::MAX)?;
+        let carries = if s.manifest_full {
+            // None of them may still be on its way: the server could store
+            // it after the fold, and its answer would come for a change the
+            // fold already marked as sent.
+            if queued
+                .iter()
+                .any(|u| u.update_id.is_some_and(|id| s.in_flight.contains(&id)))
+            {
+                return Ok(());
+            }
+            match queued.last() {
+                Some(u) => Some(u.seq),
+                None => {
+                    // Nothing waits for room any more.
+                    s.manifest_full = false;
+                    if token.is_none() {
+                        return Ok(());
+                    }
+                    None
+                }
+            }
+        } else if queued.is_empty() {
+            None
+        } else {
+            return Ok(());
+        };
         let covers = self.store.cursor(&doc.0)?;
         if covers < self.manifest_pushed_seq(&doc)? {
             return Ok(());
         }
         if covers == 0 {
             // Read to its end and empty: nothing on the server to fold.
-            self.store.delete_meta(MANIFEST_FOLD)?;
+            if token.is_some() {
+                self.store.delete_meta(MANIFEST_FOLD)?;
+            }
+            s.manifest_full = false;
             return Ok(());
         }
         let id: [u8; 16] = qn_crypto::random_bytes()?;
@@ -5362,12 +5431,16 @@ impl Workspace {
             .mk
             .manifest_key()
             .seal(&Fixed(id), &self.manifest.scrubbed_snapshot()?)?;
-        s.manifest_fold = Some((id, token));
+        // A fold for room alone pays no debt: its token matches none.
+        s.manifest_fold = Some((id, token.unwrap_or_default()));
         if data.len() > MAX_BASE {
-            // Held for this connection; the history stays as it is there.
+            // Held for this connection; the history stays as it is there,
+            // and the changes go one by one again.
             eprintln!("Quark Notes: the note index is too large to fold on the server");
+            s.manifest_full = false;
             return Ok(());
         }
+        s.manifest_fold_carries = carries;
         out.push(ClientMsg::Compact {
             doc,
             covers,
@@ -5385,6 +5458,14 @@ impl Workspace {
         let Some((_, token)) = s.manifest_fold.take() else {
             return Ok(());
         };
+        if let Some(through) = s.manifest_fold_carries.take() {
+            // The base holds the changes that waited for room: they are on
+            // the server now, and the deletions waiting for them can go.
+            self.store.mark_manifest_synced_through(through)?;
+            s.poll_wanted = true;
+        }
+        // The log the fold replaced no longer takes room.
+        s.manifest_full = false;
         let doc = self.manifest_doc();
         if self.store.cursor(&doc.0)? + 1 == seq {
             self.store.advance_cursor(&doc.0, seq)?;
@@ -11547,6 +11628,91 @@ mod stale_tests {
         assert!(s.deleting.is_empty());
         assert!(s.parked.contains(&doc));
         assert!(!s.targets.contains_key(&doc));
+    }
+
+    /// Phase 14, deliverable 1: an index whose own history was already
+    /// over its room (an account from before the room existed) refuses the
+    /// change that drops an erased note. The app does not wait for room
+    /// that would never come: it folds the index with that change in the
+    /// base, and the note's deletion goes only once the server stored the
+    /// fold, so the index that drops it is there first.
+    #[test]
+    fn a_full_index_folds_to_let_a_deletion_through() {
+        let (_d, mut w, mut s, note_id, doc) = synced_edit_acked();
+        let manifest = w.manifest_doc();
+        let (head, _) = manifest_acked_from(&mut w, &mut s, 1);
+        assert_eq!(w.store.cursor(&manifest.0).unwrap(), head);
+        w.trash_note(&note_id).unwrap();
+        w.purge_note(&note_id).unwrap();
+
+        let out = w.sync_poll(&mut s).unwrap();
+        let sent = manifest_pushes(&w, &out);
+        assert!(!sent.is_empty(), "the index drops the note");
+        assert!(deletes(&out).is_empty());
+        for update in sent {
+            w.sync_handle(
+                &mut s,
+                ServerMsg::OverQuota {
+                    doc: manifest,
+                    update: Fixed(update),
+                    limit: QuotaLimit::Items,
+                },
+            )
+            .unwrap();
+        }
+        assert!(s.manifest_full);
+
+        // The next poll sends the fold in place of the changes, with the
+        // removal in its base; the deletion still waits.
+        let out = w.sync_poll(&mut s).unwrap();
+        assert!(manifest_pushes(&w, &out).is_empty(), "sent one by one");
+        assert!(deletes(&out).is_empty(), "deleted before the index");
+        let base = out
+            .iter()
+            .find_map(|m| match m {
+                ClientMsg::Compact {
+                    doc: d,
+                    covers,
+                    data,
+                    ..
+                } if *d == manifest => {
+                    assert_eq!(*covers, head);
+                    Some(data.to_vec())
+                }
+                _ => None,
+            })
+            .expect("the index is folded");
+        let plain = w.mk.manifest_key().open(&base).unwrap();
+        let folded = crate::manifest::Manifest::load(0xB0B, Some(&plain), &[]).unwrap();
+        assert!(!folded.has_note(&note_id), "the base drops the note");
+        assert!(
+            folds(manifest, &w.sync_poll(&mut s).unwrap()).is_empty(),
+            "sent twice"
+        );
+        // A change made while the fold is on its way is not in it.
+        w.create_folder("depois da dobra", None).unwrap();
+
+        w.sync_handle(
+            &mut s,
+            ServerMsg::Compacted {
+                doc: manifest,
+                seq: head + 1,
+            },
+        )
+        .unwrap();
+        assert!(s.take_poll_wanted());
+        assert!(!s.manifest_full);
+        assert!(s.manifest_fold.is_none());
+        let out = w.sync_poll(&mut s).unwrap();
+        assert_eq!(
+            manifest_pushes(&w, &out).len(),
+            1,
+            "the change made meanwhile goes on its own"
+        );
+        // The deletion goes once the index here is all on the server.
+        assert!(deletes(&out).is_empty());
+        let (_, out) = manifest_acked_from(&mut w, &mut s, head + 2);
+        assert_eq!(deletes(&out), vec![doc], "the deletion goes after the fold");
     }
 
     /// Phase 14, deliverable 1: when the server says the account is full,
