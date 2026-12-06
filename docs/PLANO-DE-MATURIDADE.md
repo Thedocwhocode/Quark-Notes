@@ -858,7 +858,7 @@ dá desempenho e segurança de memória sem coletor de lixo.
      do jeito clássico (o que foi escrito antes da troca segue protegido só por
      X25519 para ele), e com dois aparelhos do dono cada um pode fazer a sua troca
      quando fixa o cartão, o que custa uma troca a mais e nada de segurança.
-9. **Limpar o histórico de edições**, pedida em 05/12/2026 depois da entrega 7c. Cada
+9. **Limpar o histórico de edições**, pedida em 05/12/2026 depois da entrega 7c, feita na v0.9.57. Cada
    nota e cada conversa guardam, cifrado, o histórico de todas as edições (é ele que
    deixa mesclar o que dois aparelhos escreveram ao mesmo tempo). Então uma frase
    apagada, uma resposta esquecida ou uma lembrança editada ainda podem ser lidas por
@@ -875,6 +875,43 @@ dá desempenho e segurança de memória sem coletor de lixo.
      aparelho novo e não encontra o texto apagado em nenhuma versão; procurar só nos
      bytes cifrados não prova nada, porque o texto cifrado já não aparece mesmo antes
      da limpeza.
+
+   **Feita na v0.9.57 (protocolo 11).** A limpeza troca cada letra apagada por um
+   caractere em branco do mesmo tamanho e mantém o id de cada mudança, então o
+   histórico limpo ainda mescla com qualquer cópia da nota. Ela roda sozinha a cada
+   200 mudanças de uma nota (o que também devolve o espaço das assinaturas
+   pós-quânticas), quando uma conversa esquece algo, uma vez em cada nota de um cofre
+   de versão anterior, e quando a pessoa escolhe "Esquecer versões anteriores" no
+   compartilhamento. Numa nota nossa, o retrato limpo vai ao servidor, que apaga o
+   registro anterior e o repassa a quem tem a nota; um aparelho ou membro que ainda
+   guarda o texto compara as mudanças em comum letra por letra (só podem diferir por
+   letras que a nota não mostra mais), junta só o que lhe falta e se limpa também.
+   O teste ponta a ponta abre o histórico da dona, de um membro e de alguém convidado
+   depois e não acha a palavra apagada. Limites:
+   - um membro limpa só a própria cópia; o histórico no servidor só é dobrado pelo dono;
+   - o retrato só sai quando o servidor já guardou todas as nossas edições daquela nota
+     e nada de outro aparelho está por ler, então uma nota editada ao mesmo tempo em
+     outro aparelho espera a próxima sincronização; até lá, quem for convidado lê o
+     que foi apagado desde a última dobra;
+   - o aparelho guarda no máximo 4 096 marcas das próprias edições à frente do cursor
+     de cada nota; passando disso, a mais antiga sai e a dobra daquela nota espera
+     chegar uma mudança de outro aparelho;
+   - o banco do servidor e o do aparelho apagam as linhas antigas, mas o espaço só é
+     sobrescrito quando o banco reaproveita as páginas (cifradas, como sempre);
+   - uma dobra que o servidor recusa por tamanho é dispensada com aviso, e as versões
+     anteriores ficam no servidor até uma dobra posterior caber;
+   - sai uma dobra por vez em cada nota (o `Compacted` não diz a qual dobra responde):
+     uma dobra pedida à mão ou por um compartilhamento segura a do histórico até a
+     resposta, e uma recusada por outro motivo segura as outras até a conexão cair;
+   - uma dobra que não confere (mudanças em comum que diferem pelo que a nota mostra)
+     é recusada como o Loro recusaria: só aquela nota para, com o cursor guardado, e é
+     lida de novo na próxima conexão; as outras notas seguem sincronizando (o
+     manifesto, desde a v0.9.46, ainda para o Sync inteiro);
+   - um cofre de versão anterior nunca anotou onde ficaram as próprias edições; ao
+     seguir cada nota de novo, o servidor diz até onde o registro vai (lido antes de
+     mandar o que falta), e o aparelho passa o cursor por elas para a dobra cobri-las;
+   - servidor e aparelhos atualizam juntos: um app de antes não saberia juntar o
+     retrato limpo e pararia em toda sincronização.
 
 **Pronto quando:** o teste de "nada em claro" passa com todos os tipos de conteúdo das
 fases 2 a 9; o modelo de ameaças está publicado no repositório; nenhuma revisão deixa

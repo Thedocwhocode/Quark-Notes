@@ -765,6 +765,16 @@ impl Store {
         Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
 
+    /// Whether note `note_id` holds an update the server has not
+    /// acknowledged yet.
+    pub fn has_unsynced(&self, note_id: &str) -> Result<bool> {
+        Ok(self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM note_updates WHERE note_id = ?1 AND synced = 0)",
+            [note_id],
+            |r| r.get(0),
+        )?)
+    }
+
     /// Updates not yet pushed to the server, across all notes, oldest first.
     pub fn unsynced(&self, limit: u32) -> Result<Vec<(String, UpdateRow)>> {
         self.unsynced_after(0, limit)
@@ -827,6 +837,17 @@ impl Store {
     pub fn mark_all_synced(&self) -> Result<()> {
         self.conn.execute_batch(
             "UPDATE note_updates SET synced = 1; UPDATE manifest_updates SET synced = 1;",
+        )?;
+        Ok(())
+    }
+
+    /// Replaces the bytes of note update `seq`, keeping its note, place,
+    /// id and whether it was sent (the same changes, written again: a
+    /// history scrub).
+    pub fn replace_update(&self, seq: i64, data: &[u8]) -> Result<()> {
+        self.conn.execute(
+            "UPDATE note_updates SET data = ?2 WHERE seq = ?1",
+            params![seq, data],
         )?;
         Ok(())
     }

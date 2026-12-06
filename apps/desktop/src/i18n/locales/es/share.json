@@ -1,10 +1,10 @@
 {
   "role_editor": "Puede editar",
   "role_reader": "Solo lectura",
-  "compacted": "Historial compactado: el servidor ahora guarda una sola instantánea cifrada de la nota.",
+  "versions_forgotten": "Versiones anteriores olvidadas en este dispositivo. En tus propias notas, el servidor también las olvida en la próxima sincronización.",
   "title": "Compartir “{{title}}”",
-  "compact_hint": "Une todo el historial de la nota en el servidor en una sola instantánea cifrada. Los cambios siguen iguales.",
-  "compact": "Compactar historial",
+  "forget_versions_hint": "Borra del historial cifrado de la nota el texto que ya quitaste. En tus notas, en este dispositivo y en el servidor; en notas compartidas contigo, solo en este dispositivo (la copia del servidor la limpia quien es dueño). Lo que la nota muestra sigue igual.",
+  "forget_versions": "Olvidar versiones anteriores",
   "close": "Cerrar",
   "intro": "Pega el código para compartir de la persona (empieza con qn1:). La clave de la nota se le envía cifrada; el servidor no puede abrirla.",
   "offline": "Para compartir necesitas conexión con el servidor de sincronización.",

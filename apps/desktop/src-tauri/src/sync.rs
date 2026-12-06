@@ -467,12 +467,6 @@ impl Backend {
         h.revoke_device(device).await.map_err(client_error)
     }
 
-    /// Folds the server's history of one of this vault's notes.
-    pub async fn compact_note(&self, id: &str) -> CmdResult<()> {
-        let h = self.handle().ok_or_else(not_syncing)?;
-        h.compact(id).await.map_err(client_error)
-    }
-
     /// The saved contacts, each with the fingerprint of its share code.
     pub fn contacts(&self) -> CmdResult<Vec<Contact>> {
         self.with(|ws| ws.contacts())

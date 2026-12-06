@@ -80,13 +80,15 @@ export function ShareDialog({
     }
   };
 
-  const compact = async () => {
+  // Forgets the note's earlier versions: here at once, and on the server
+  // with the next sync (offline too, the server's copy just waits).
+  const forgetVersions = async () => {
     if (!note) return;
     setBusy(true);
     setError(null);
     try {
-      await api.noteCompact(note.id);
-      setNotice(t("share:compacted"));
+      await api.noteForgetVersions(note.id);
+      setNotice(t("share:versions_forgotten"));
     } catch (e) {
       setError(errorText(e));
     } finally {
@@ -103,10 +105,10 @@ export function ShareDialog({
       contentStyle={{ gap: 16 }}
       actions={
         <>
-          <Tooltip title={t("share:compact_hint")}>
+          <Tooltip title={t("share:forget_versions_hint")}>
             <span>
-              <Button disabled={busy || !online} onClick={compact}>
-                {t("share:compact")}
+              <Button disabled={busy} onClick={forgetVersions}>
+                {t("share:forget_versions")}
               </Button>
             </span>
           </Tooltip>

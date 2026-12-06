@@ -15,6 +15,7 @@ mod error;
 pub mod folder_style;
 mod grobid;
 mod guard;
+mod history;
 mod library;
 mod manifest;
 #[cfg(test)]
@@ -24,6 +25,7 @@ mod password;
 mod pdf_search;
 mod playground;
 mod rotation;
+mod scrub_merge;
 mod semantic;
 mod summary;
 mod sync;

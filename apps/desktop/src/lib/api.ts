@@ -315,7 +315,7 @@ export const api = {
     invoke<Member[]>("note_set_role", { id, code, role }),
   noteWritable: (id: string) => invoke<boolean>("note_writable", { id }),
   /** Folds the server's history of one of your notes into one snapshot. */
-  noteCompact: (id: string) => invoke<void>("note_compact", { id }),
+  noteForgetVersions: (id: string) => invoke<void>("note_forget_versions", { id }),
   contacts: () => invoke<Contact[]>("contacts_list"),
   contactVerify: (code: string, verified: boolean) =>
     invoke<Contact[]>("contact_verify", { code, verified }),

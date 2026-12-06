@@ -1320,6 +1320,14 @@ impl<R: Repo> Conn<R> {
         if let Some(old) = self.forwarders.remove(&doc) {
             old.abort();
         }
+        // The head is read before the catch-up: every item up to it was
+        // stored before this read, so the catch-up below sends each one
+        // that is not this device's own. `Subscribed` then tells the device
+        // that whatever up to `head` it did not get is its own (its cursor
+        // may step over it, see the client's `Subscribed`); a head read
+        // after could name an item another device stored meanwhile, which
+        // comes live, after that message.
+        let head = self.shared.repo.head(doc).await?;
         let mut cursor = since;
         loop {
             let page = self
@@ -1343,7 +1351,6 @@ impl<R: Repo> Conn<R> {
                 break;
             }
         }
-        let head = self.shared.repo.head(doc).await?;
         self.send(ServerMsg::Subscribed {
             doc,
             head,

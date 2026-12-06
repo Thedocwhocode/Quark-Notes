@@ -17,6 +17,7 @@ use loro::{
     VersionVector,
 };
 
+use crate::doc::crdt;
 use crate::{CoreError, Result};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -150,11 +151,6 @@ pub struct Manifest {
     removed: Arc<AtomicBool>,
 }
 
-/// Wraps a Loro error as [`CoreError::Crdt`].
-fn crdt(e: impl std::fmt::Display) -> CoreError {
-    CoreError::Crdt(e.to_string())
-}
-
 /// An optional string as a Loro value, `None` as null.
 fn opt_str(v: &Option<String>) -> LoroValue {
     match v {
@@ -228,107 +224,6 @@ fn field_mark(f: &Fields, key: &str) -> Option<u32> {
         .filter_map(|k| mark_in_key(k, key))
         .chain(field_i64(f, key).and_then(|v| u32::try_from(v).ok()))
         .min()
-}
-
-/// How two changes under the same id compare (see [`compare`]).
-#[derive(PartialEq)]
-enum Scrubbed {
-    /// The same change.
-    Same,
-    /// The same change, but this side holds null where the other kept a
-    /// value: perhaps this side scrubbed it.
-    Here,
-    /// The same change, but the other side holds null where this side kept
-    /// a value: perhaps the other side scrubbed it.
-    There,
-}
-
-/// Whether two changes under the same id (`mine`, `theirs`) are the same
-/// change, but perhaps for a value one side scrubbed (null) and the other
-/// kept; `None` when they differ in anything else.
-fn compare(mine: &loro::json::JsonOp, theirs: &loro::json::JsonOp) -> Option<Scrubbed> {
-    use loro::json::{JsonOpContent, MapOp};
-    if mine.container != theirs.container {
-        return None;
-    }
-    if let (
-        JsonOpContent::Map(MapOp::Insert { key: ka, value: va }),
-        JsonOpContent::Map(MapOp::Insert { key: kb, value: vb }),
-    ) = (&mine.content, &theirs.content)
-    {
-        return match (ka == kb, va, vb) {
-            (false, ..) => None,
-            _ if va == vb => Some(Scrubbed::Same),
-            (true, LoroValue::Null, _) => Some(Scrubbed::Here),
-            (true, _, LoroValue::Null) => Some(Scrubbed::There),
-            _ => None,
-        };
-    }
-    match (
-        serde_json::to_value(&mine.content),
-        serde_json::to_value(&theirs.content),
-    ) {
-        (Ok(x), Ok(y)) if x == y => Some(Scrubbed::Same),
-        _ => None,
-    }
-}
-
-/// A change's id, as `(peer, counter)`.
-type OpId = (u64, i32);
-
-/// For each field of each root map in `doc`'s history up to `vv`, the
-/// change that wins it (the one Loro shows: the highest Lamport time, then
-/// the highest peer), a removal included.
-fn winners(doc: &LoroDoc, vv: &VersionVector) -> Result<HashMap<(ContainerID, String), OpId>> {
-    use loro::json::{JsonOpContent, MapOp};
-    let json = doc
-        .export_json_updates_without_peer_compression(&VersionVector::default(), vv)
-        .map_err(crdt)?;
-    let mut best: HashMap<(ContainerID, String), ((u32, u64), OpId)> = HashMap::new();
-    for c in &json.changes {
-        for op in &c.ops {
-            let (JsonOpContent::Map(MapOp::Insert { key, .. })
-            | JsonOpContent::Map(MapOp::Delete { key })) = &op.content
-            else {
-                continue;
-            };
-            if !op.container.is_root() {
-                continue;
-            }
-            // An op's Lamport time counts on from its change's.
-            let lamport = c.lamport + (op.counter - c.id.counter) as u32;
-            let rank = (lamport, c.id.peer);
-            let slot = best
-                .entry((op.container.clone(), key.clone()))
-                .or_insert((rank, (c.id.peer, op.counter)));
-            if rank > slot.0 {
-                *slot = (rank, (c.id.peer, op.counter));
-            }
-        }
-    }
-    Ok(best.into_iter().map(|(k, (_, id))| (k, id)).collect())
-}
-
-/// Whether the null `op` (id `id`) in `doc` may be a scrubbed value: the
-/// scrub forgets only what is no longer shown (an entry since removed, or a
-/// field since written again), never the value that wins a field. A null
-/// that wins its field was written as null, so the other side's value
-/// under the same id is another change: two devices under one peer id.
-fn may_be_scrubbed(
-    doc: &LoroDoc,
-    winners: &HashMap<(ContainerID, String), OpId>,
-    id: OpId,
-    op: &loro::json::JsonOp,
-) -> bool {
-    use loro::json::{JsonOpContent, MapOp};
-    let JsonOpContent::Map(MapOp::Insert { key, .. }) = &op.content else {
-        return false;
-    };
-    if !op.container.is_root() {
-        return false;
-    }
-    doc.get_map(op.container.clone()).is_deleted()
-        || winners.get(&(op.container.clone(), key.clone())) != Some(&id)
 }
 
 /// Whether a change takes an entry out of one of the [`ROOTS`] (an entry's
@@ -922,83 +817,14 @@ impl Manifest {
 
     /// Merges a whole history (a base another device folded, or everything
     /// a device sent up to a new server), or a change delivered again, that
-    /// holds changes this manifest holds too, scrubbed on one side and not on the other (see
-    /// [`Manifest::scrubbed_snapshot`]). Loro turns such an import back, as
-    /// it would two devices that wrote under the same peer id, so here the
-    /// changes held on both sides are compared first: they may differ only
-    /// by values one side could have forgotten (never the value that wins
-    /// its field, see [`may_be_scrubbed`]), else the import is turned back
-    /// as Loro turned it. Then only the changes this manifest lacks are
-    /// merged, and the scrub is owed only if the other side forgot a value
-    /// this side still holds.
+    /// holds changes this manifest holds too, scrubbed on one side and not
+    /// on the other (see [`Manifest::scrubbed_snapshot`] and
+    /// [`crate::scrub_merge`]). The scrub is owed only if the other side
+    /// forgot a value this side still holds.
     fn import_scrubbed(&self, update: &[u8]) -> Result<()> {
-        let refused = || CoreError::Crdt("an update reuses changes this manifest holds".into());
-        let mut other = LoroDoc::new();
-        if other.import(update).map_err(crdt)?.pending.is_some() {
-            // An update that builds on changes it does not carry (one
-            // delivered again after a scrub here): compared on top of the
-            // history it builds on, as held here.
-            let meta = LoroDoc::decode_import_blob_meta(update, false).map_err(crdt)?;
-            other = self
-                .doc
-                .fork_at(&meta.start_frontiers)
-                .map_err(|_| refused())?;
-            if other
-                .import(update)
-                .map_err(|_| refused())?
-                .pending
-                .is_some()
-            {
-                return Err(refused());
-            }
-        }
-        let mine = self.version();
-        let theirs = other.oplog_vv();
-        let mut common = VersionVector::default();
-        for (peer, counter) in mine.iter() {
-            if let Some(t) = theirs.get(peer) {
-                common.insert(*peer, (*counter).min(*t));
-            }
-        }
-        let ops = |d: &LoroDoc| -> Result<std::collections::BTreeMap<OpId, loro::json::JsonOp>> {
-            let json = d
-                .export_json_updates_without_peer_compression(&VersionVector::default(), &common)
-                .map_err(crdt)?;
-            Ok(json
-                .changes
-                .into_iter()
-                .flat_map(|c| {
-                    let peer = c.id.peer;
-                    c.ops.into_iter().map(move |op| ((peer, op.counter), op))
-                })
-                .collect())
-        };
-        let (a, b) = (ops(&self.doc)?, ops(&other)?);
-        if a.len() != b.len() || !a.keys().eq(b.keys()) {
-            return Err(refused());
-        }
-        let (won_here, won_there) = (winners(&self.doc, &mine)?, winners(&other, &theirs)?);
-        let mut we_hold_more = false;
-        for ((id, oa), ob) in a.iter().zip(b.values()) {
-            let fits = match compare(oa, ob) {
-                Some(Scrubbed::Same) => true,
-                Some(Scrubbed::Here) => may_be_scrubbed(&self.doc, &won_here, *id, oa),
-                Some(Scrubbed::There) => {
-                    we_hold_more = true;
-                    may_be_scrubbed(&other, &won_there, *id, ob)
-                }
-                None => false,
-            };
-            if !fits {
-                return Err(refused());
-            }
-        }
-        let missing = other
-            .export(loro::ExportMode::updates(&mine))
-            .map_err(crdt)?;
-        self.doc.import(&missing).map_err(crdt)?;
+        let merged = crate::scrub_merge::import_scrubbed(&self.doc, update)?;
         // What this device holds needs the scrub the other had.
-        if we_hold_more {
+        if merged.we_hold_more {
             self.removed.store(true, Ordering::Relaxed);
         }
         Ok(())
@@ -1035,23 +861,7 @@ impl Manifest {
     pub fn scrubbed(&self, updates: &[Vec<u8>]) -> Result<(Vec<u8>, Vec<Vec<u8>>)> {
         let clean = self.scrubbed_doc()?;
         let snapshot = clean.export(loro::ExportMode::Snapshot).map_err(crdt)?;
-        let again = updates
-            .iter()
-            .map(|u| {
-                let meta = LoroDoc::decode_import_blob_meta(u, false).map_err(crdt)?;
-                let spans: Vec<loro::IdSpan> = meta
-                    .partial_end_vv
-                    .iter()
-                    .filter_map(|(peer, end)| {
-                        let start = meta.partial_start_vv.get(peer).copied().unwrap_or(0);
-                        (start < *end).then(|| loro::IdSpan::new(*peer, start, *end))
-                    })
-                    .collect();
-                clean
-                    .export(loro::ExportMode::updates_in_range(spans))
-                    .map_err(crdt)
-            })
-            .collect::<Result<Vec<_>>>()?;
+        let again = crate::doc::same_changes(&clean, updates)?;
         Ok((snapshot, again))
     }
 

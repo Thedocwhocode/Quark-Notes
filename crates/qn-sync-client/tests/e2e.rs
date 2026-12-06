@@ -2238,3 +2238,85 @@ async fn joining_the_new_keys_does_not_double_a_pdf_kept_on_both_sides() {
     a.stop().await;
     b.stop().await;
 }
+
+/// Every version of `note` this device keeps (its stored snapshot and
+/// the changes after it), as Loro's JSON export of the whole history.
+fn stored_history(d: &Dev, note: &str) -> String {
+    d.with(|w| {
+        let doc = loro::LoroDoc::new();
+        if let Some(snapshot) = w.store().snapshot(note).unwrap() {
+            doc.import(&snapshot).unwrap();
+        }
+        let updates: Vec<Vec<u8>> = w
+            .store()
+            .updates(note)
+            .unwrap()
+            .into_iter()
+            .map(|u| u.data)
+            .collect();
+        if let Err(e) = doc.import_batch(&updates) {
+            panic!("{} updates: {e}", updates.len());
+        }
+        let json = doc
+            .export_json_updates_without_peer_compression(
+                &loro::VersionVector::default(),
+                &doc.oplog_vv(),
+            )
+            .unwrap();
+        serde_json::to_string(&json).unwrap()
+    })
+}
+
+/// Deliverable 9: "Esquecer versões anteriores" takes text typed and
+/// deleted out of every version kept, here and on the server. The
+/// server never sends the owner's own edits back, so the fold covers them
+/// only because each answer steps the cursor over them; the member's copy
+/// forgets once the fold reaches it, and someone invited afterwards
+/// reads a history that never held the deleted text.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn forgetting_earlier_versions_reaches_the_server_and_every_member() {
+    let addr = serve().await;
+    let [mut ana, mut bia, mut dani] = online(addr).await;
+
+    let note = ana.posted_note("the note on the server", "Plano").await;
+    let bia_code = bia.code();
+    share_when_ready(&ana, &note, &bia_code, Role::Editor).await;
+    accept_invites(&bia, "bia's invite", 1).await;
+    bia.reads("bia reads the note", &note, "Plano").await;
+
+    ana.write(&note, "Plano SEGREDO");
+    bia.reads("the secret reaches bia", &note, "Plano SEGREDO")
+        .await;
+    ana.write(&note, "Plano final");
+    bia.reads("the secret is deleted", &note, "Plano final")
+        .await;
+    assert!(stored_history(&ana, &note).contains("SEGREDO"));
+    assert!(stored_history(&bia, &note).contains("SEGREDO"));
+
+    ana.with(|w| w.forget_note_versions(&note)).unwrap();
+    assert!(!stored_history(&ana, &note).contains("SEGREDO"));
+    ana.poke();
+    ana.until("the server's history is folded", |d| {
+        d.with(|w| w.store().meta("note_folds").unwrap().is_none())
+    })
+    .await;
+    bia.poke();
+    bia.until("bia's copy forgets the secret", |d| {
+        d.with(|w| w.store().meta("note_scrubs").unwrap().is_none())
+            && !stored_history(d, &note).contains("SEGREDO")
+    })
+    .await;
+    assert_eq!(bia.body(&note).as_deref(), Some("Plano final"));
+
+    let dani_code = dani.code();
+    share_when_ready(&ana, &note, &dani_code, Role::Reader).await;
+    accept_invites(&dani, "dani's invite", 1).await;
+    dani.poke();
+    dani.reads("dani reads the note", &note, "Plano final")
+        .await;
+    assert!(!stored_history(&dani, &note).contains("SEGREDO"));
+
+    ana.stop().await;
+    bia.stop().await;
+    dani.stop().await;
+}

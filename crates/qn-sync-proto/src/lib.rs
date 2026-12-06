@@ -67,7 +67,13 @@ pub use msg::{
 /// signature and would silently skip, losing other people's edits; and the
 /// server takes share envelopes up to the larger [`MAX_SMALL_BLOB`]. The
 /// version makes the server and every device update together.
-pub const PROTOCOL_VERSION: u16 = 10;
+///
+/// Protocol 11 (v0.9.57): a note's history on the server can now be folded
+/// into a scrubbed snapshot (deliverable 9), which keeps every change's id
+/// with the deleted text forgotten. An app before it holds the same ids
+/// with the text and cannot merge such a snapshot: every sync would stop on
+/// it. The version keeps those apps off until they update.
+pub const PROTOCOL_VERSION: u16 = 11;
 /// The message of an [`ErrorCode::AccountClosed`] about the account this
 /// connection logged in as: another device changed the vault's keys and
 /// closed it. The same code with [`OTHER_ACCOUNT_CLOSED`] is about someone

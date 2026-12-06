@@ -1,10 +1,10 @@
 {
   "role_editor": "Can edit",
   "role_reader": "Can view",
-  "compacted": "History compacted: the server now keeps a single encrypted snapshot of the note.",
+  "versions_forgotten": "Earlier versions forgotten on this device. For your own notes, the server forgets them too at the next sync.",
   "title": "Share “{{title}}”",
-  "compact_hint": "Merges the note’s whole history on the server into one encrypted snapshot. Your changes stay the same.",
-  "compact": "Compact history",
+  "forget_versions_hint": "Removes from the note’s encrypted history the text you already took out of it. On notes that are yours, on this device and on the server; on notes shared with you, only on this device (the server copy is cleaned by the owner). What the note shows stays the same.",
+  "forget_versions": "Forget earlier versions",
   "close": "Close",
   "intro": "Paste the person’s share code (it starts with qn1:). The note’s key is sent to them encrypted; the server can’t open it.",
   "offline": "Sharing needs a connection to the sync server.",
