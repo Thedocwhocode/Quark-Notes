@@ -11,6 +11,15 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.9.59: los envíos interrumpidos dejan de ocupar espacio para siempre
+
+- **Los envíos interrumpidos ya no ocupan espacio para siempre.** Cuando un dispositivo empezaba a enviar un archivo grande y no volvía nunca (perdido, formateado, desinstalado), los trozos ya enviados se quedaban en el servidor contando en el espacio de la cuenta hasta cerrarla. Ahora el servidor guarda cada archivo nuevo como "en camino" hasta que un dispositivo confirma que llegó entero, y vacía lo que estuvo 30 días en camino sin que nadie lo tocara, devolviendo el espacio a la cuenta. Como el paquete que se queda en el mostrador de correos: si nadie lo recoge a tiempo, vuelve al remitente y libera el estante, pero quien tiene el recibo puede enviarlo de nuevo.
+- **Nada se pierde por ello.** Cada dispositivo confirma el archivo en cuanto todos sus trozos y la lista de adjuntos de la cuenta están en el servidor, y un dispositivo que recibió el archivo también lo confirma, así que basta con que uno de ellos vuelva. Si el servidor vació un envío, el dispositivo que aún guarda el archivo lo envía todo de nuevo en su próxima conexión, solo, y confirma después. Una confirmación antigua, de antes de que el servidor lo vaciara, no vale: el servidor pide el envío de nuevo.
+- **Los archivos ya enviados quedan como están.** Lo que se subió antes de esta versión cuenta como confirmado y nunca se vacía.
+- **Quien aloja elige el plazo.** La variable `QN_ORPHAN_DAYS` cambia los 30 días (`0` apaga la limpieza); el servidor revisa una vez por hora.
+- **Servidor y apps deben actualizarse juntos.** El protocolo de Sync pasa a ser el 13, porque una app anterior no sabría confirmar sus archivos y el servidor vaciaría sus envíos.
+- **Límites.** Un dispositivo que solo sigue un archivo vaciado (sin tenerlo entero) aún no muestra que el envío no terminó: eso llega en una versión próxima. Si el dispositivo que envió cae en el instante entre el último trozo y la confirmación, y ningún otro dispositivo recibe el archivo en 30 días, el envío se vacía; cuando vuelva, lo envía de nuevo.
+
 ### v0.9.58: cada cuenta tiene su espacio en el servidor
 
 - **Cada cuenta tiene un tope de espacio en el servidor de Sync.** Hasta ahora, una cuenta podía enviar todo lo que quisiera y llenar el disco del servidor, bloqueando a todos. Ahora el servidor cuenta, por cuenta, cuánto guarda (5 GiB y un millón de elementos por defecto) y cuánto envía al día (2 GiB), y rechaza lo que pasaría del tope. Como un edificio que da a cada piso su plaza de garaje: nadie deja al vecino sin sitio. Quien aloja el servidor cambia los topes con `QN_QUOTA_STORAGE_MIB`, `QN_QUOTA_ITEMS` y `QN_QUOTA_DAILY_MIB`, y el servidor avisa en su registro cuando el total guardado pasa de `QN_STORAGE_ALERT_GIB` (50 GiB por defecto).

@@ -10,8 +10,8 @@ use std::future::Future;
 use std::sync::{Arc, Mutex};
 
 use qn_sync_proto::{
-    AccountId, DSA_KEY_PINNED, DeviceInfo, DocId, Fixed, ItemKind, QuotaLimit, Role, UpdateId,
-    key_epoch_version,
+    AccountId, DSA_KEY_PINNED, DeviceInfo, DocId, Fixed, ItemKind, QuotaLimit, Role, SubIntent,
+    UpdateId, key_epoch_version,
 };
 
 use crate::limits::{Ceiling, passed};
@@ -115,6 +115,18 @@ pub enum Deletion {
     /// There was no such document: never made, or already deleted.
     Missing,
     /// The document belongs to someone else; nothing changed.
+    NotOwner,
+}
+
+/// What became of a [`Repo::settle`] (protocol 13).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Settling {
+    /// Kept for good from now on (or already, or gone: nothing to keep).
+    Settled,
+    /// Still provisional: its log was emptied at this head after the last
+    /// emptying the device saw, so pieces it counts as sent are gone.
+    Reaped(u64),
+    /// Someone else's document: only its owner settles it.
     NotOwner,
 }
 
@@ -253,11 +265,56 @@ pub trait Repo: Send + Sync + 'static {
     /// Creates the doc for `owner`; no-op if it exists with that owner.
     /// `Err(Closed)` once the owner's account was closed, and
     /// `Err(Conflict(DOC_DELETED))` for a document that was deleted.
+    ///
+    /// `intent` (protocol 13) says how a new one is kept: for good
+    /// ([`SubIntent::Plain`]), or provisional, until [`Repo::settle`]
+    /// ([`SubIntent::Upload`], [`SubIntent::Follow`]). A document that
+    /// exists keeps how it is kept (one kept for good never becomes
+    /// provisional again); [`SubIntent::Upload`] counts as activity on a
+    /// provisional one, so [`Repo::reap`] leaves it alone for a while.
     fn create_doc(
         &self,
         doc: DocId,
         owner: AccountId,
+        intent: SubIntent,
     ) -> impl Future<Output = RepoResult<()>> + Send;
+
+    /// The head at which a provisional document's log was last emptied by
+    /// [`Repo::reap`]; 0 when it never was, when it is kept for good, or
+    /// when there is no such document.
+    fn reaped_head(&self, doc: DocId) -> impl Future<Output = RepoResult<u64>> + Send;
+
+    /// Owner only: keeps a provisional document for good, unless its log
+    /// was emptied after `reaped_seen` (the newest emptying the device
+    /// took in), which leaves it provisional and says at which head. A
+    /// document kept for good already, or gone, answers
+    /// [`Settling::Settled`].
+    fn settle(
+        &self,
+        doc: DocId,
+        owner: AccountId,
+        reaped_seen: u64,
+    ) -> impl Future<Output = RepoResult<Settling>> + Send;
+
+    /// Up to `limit` provisional documents with items that nobody wrote to,
+    /// or followed to send to, since `cutoff` (milliseconds since 1970),
+    /// longest untouched first: what [`Repo::reap`] would empty.
+    fn provisional_before(
+        &self,
+        cutoff: i64,
+        limit: u32,
+    ) -> impl Future<Output = RepoResult<Vec<DocId>>> + Send;
+
+    /// Empties a provisional document untouched since `cutoff`, in one
+    /// step: its log goes and what it kept comes off its owner's count, but
+    /// the document stays, with its owner and head, so its id still works
+    /// (no deletion is recorded: a device that sends the pieces again
+    /// continues the log after the head). Returns the head it was emptied
+    /// at; `None` when it is not provisional, was touched since, has
+    /// nothing new to empty, or is gone (decided again here, after
+    /// [`Repo::provisional_before`]).
+    fn reap(&self, doc: DocId, cutoff: i64)
+    -> impl Future<Output = RepoResult<Option<u64>>> + Send;
 
     /// What the account may do with the document: owner, member by role, `Denied`, or
     /// `NoDoc` when it does not exist.
@@ -272,6 +329,8 @@ pub trait Repo: Send + Sync + 'static {
 
     /// Adds an update to the document's log and gives its sequence number; an update
     /// this device already pushed keeps its place and is marked a duplicate.
+    /// A new update counts as activity on a provisional document (see
+    /// [`Repo::reap`]).
     ///
     /// With a `ceiling`, the update goes in only if the document owner's
     /// documents then hold no more than it allows; otherwise nothing changes
@@ -405,6 +464,12 @@ struct Doc {
     /// to `updates`, so the owner's usage is a sum over documents rather
     /// than a walk through every item at every push.
     kept: (u64, u64),
+    /// Kept only until settled (protocol 13, see [`SubIntent`]).
+    provisional: bool,
+    /// When it was last written to or followed to send to (milliseconds).
+    touched_at: i64,
+    /// The head at which [`Repo::reap`] last emptied it (0: never).
+    reaped_head: u64,
 }
 
 impl Doc {
@@ -417,7 +482,14 @@ impl Doc {
         self.kept.1 += 1;
         self.updates.insert(seq, (device, update, data, kind));
         self.seen.insert((device, update), seq);
+        self.touched_at = now();
         seq
+    }
+
+    /// Whether [`Repo::reap`] would empty it: provisional, untouched since
+    /// `cutoff`, and holding items written after its last emptying.
+    fn reapable(&self, cutoff: i64) -> bool {
+        self.provisional && self.touched_at < cutoff && self.head > self.reaped_head
     }
 
     /// Whether the log, after a change of `bytes` and `items`, stays within
@@ -850,12 +922,17 @@ impl Repo for MemRepo {
         self.with(|m| Ok(m.headers.get(&lookup).map(|(_, b, _)| b.clone())))
     }
 
-    async fn create_doc(&self, doc: DocId, owner: AccountId) -> RepoResult<()> {
-        self.with(|m| match m.docs.get(&doc) {
+    async fn create_doc(&self, doc: DocId, owner: AccountId, intent: SubIntent) -> RepoResult<()> {
+        self.with(|m| match m.docs.get_mut(&doc) {
             _ if m.closed.contains(&owner) => Err(RepoError::Closed),
             None if m.deleted.contains_key(&doc) => Err(RepoError::Conflict(DOC_DELETED)),
             Some(d) if d.owner != owner => Err(RepoError::Conflict("doc has another owner")),
-            Some(_) => Ok(()),
+            Some(d) => {
+                if d.provisional && intent == SubIntent::Upload {
+                    d.touched_at = now();
+                }
+                Ok(())
+            }
             None => {
                 m.docs.insert(
                     doc,
@@ -866,10 +943,75 @@ impl Repo for MemRepo {
                         seen: HashMap::new(),
                         head: 0,
                         kept: (0, 0),
+                        provisional: intent != SubIntent::Plain,
+                        touched_at: now(),
+                        reaped_head: 0,
                     },
                 );
                 Ok(())
             }
+        })
+    }
+
+    async fn reaped_head(&self, doc: DocId) -> RepoResult<u64> {
+        self.with(|m| {
+            Ok(m.docs
+                .get(&doc)
+                .filter(|d| d.provisional)
+                .map_or(0, |d| d.reaped_head))
+        })
+    }
+
+    async fn settle(&self, doc: DocId, owner: AccountId, reaped_seen: u64) -> RepoResult<Settling> {
+        self.with(|m| {
+            Ok(match m.docs.get_mut(&doc) {
+                None => Settling::Settled,
+                Some(d) if d.owner != owner => Settling::NotOwner,
+                Some(d) if d.provisional && d.reaped_head > reaped_seen => {
+                    Settling::Reaped(d.reaped_head)
+                }
+                Some(d) => {
+                    d.provisional = false;
+                    Settling::Settled
+                }
+            })
+        })
+    }
+
+    async fn provisional_before(&self, cutoff: i64, limit: u32) -> RepoResult<Vec<DocId>> {
+        self.with(|m| {
+            let mut due: Vec<(i64, DocId)> = m
+                .docs
+                .iter()
+                .filter(|(_, d)| d.reapable(cutoff))
+                .map(|(id, d)| (d.touched_at, *id))
+                .collect();
+            due.sort();
+            Ok(due
+                .into_iter()
+                .take(limit as usize)
+                .map(|(_, id)| id)
+                .collect())
+        })
+    }
+
+    async fn reap(&self, doc: DocId, cutoff: i64) -> RepoResult<Option<u64>> {
+        self.with(|m| {
+            let Some(d) = m.docs.get_mut(&doc).filter(|d| d.reapable(cutoff)) else {
+                return Ok(None);
+            };
+            // Key epochs stay, as in a fold: a member still needs the chain
+            // of keys. The retry marks go with the items: a device that
+            // sends the same piece again stores it again, after the head.
+            d.updates
+                .retain(|_, (_, _, _, kind)| *kind == ItemKind::KeyEpoch);
+            let left = &d.updates;
+            d.seen.retain(|_, seq| left.contains_key(seq));
+            d.kept = left.values().fold((0, 0), |(b, n), (_, _, data, _)| {
+                (b + data.len() as u64, n + 1)
+            });
+            d.reaped_head = d.head;
+            Ok(Some(d.head))
         })
     }
 

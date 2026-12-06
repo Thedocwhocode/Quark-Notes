@@ -10,14 +10,14 @@ use std::str::FromStr;
 
 use deadpool_postgres::{Manager, ManagerConfig, Pool, RecyclingMethod};
 use qn_sync_proto::{
-    AccountId, DSA_KEY_PINNED, DeviceInfo, DocId, Fixed, ItemKind, Role, UpdateId,
+    AccountId, DSA_KEY_PINNED, DeviceInfo, DocId, Fixed, ItemKind, Role, SubIntent, UpdateId,
 };
 use tokio_postgres::NoTls;
 
 use crate::limits::{Ceiling, passed};
 use crate::repo::{
     Access, Appended, ClosedAccount, DOC_DELETED, Deletion, DeviceId, EnvelopeCaps, INBOX_FULL,
-    Repo, RepoError, RepoResult, SENT_FULL, StoredEnvelope, StoredItem, now,
+    Repo, RepoError, RepoResult, SENT_FULL, Settling, StoredEnvelope, StoredItem, now,
 };
 
 /// Ordered migrations. Never edit one that shipped; append a new one.
@@ -131,6 +131,21 @@ const MIGRATIONS: &[&[&str]] = &[
         "ALTER TABLE qn_deleted_docs ADD COLUMN receipt BYTEA",
         // And what each sender has waiting, counted at every envelope.
         "CREATE INDEX IF NOT EXISTS qn_envelopes_by_sender ON qn_envelopes (sender)",
+    ],
+    &[
+        // Protocol 13: a document kept only until its device settles it
+        // (an attached file's pieces while they upload), when it was last
+        // written to or followed to send to, and the head at which an
+        // untouched one was last emptied (phase 14, deliverable 1).
+        // Documents from before stay kept for good: the server cannot tell
+        // which were uploads that never finished.
+        "ALTER TABLE qn_docs ADD COLUMN provisional BOOLEAN NOT NULL DEFAULT FALSE",
+        "ALTER TABLE qn_docs ADD COLUMN touched_at BIGINT NOT NULL DEFAULT 0",
+        "ALTER TABLE qn_docs ADD COLUMN reaped_head BIGINT NOT NULL DEFAULT 0",
+        // A plain index (no partial one, which pgrust may not take): the
+        // emptying pass reads provisional documents by when they were
+        // touched.
+        "CREATE INDEX IF NOT EXISTS qn_docs_provisional ON qn_docs (provisional, touched_at)",
     ],
 ];
 
@@ -1118,7 +1133,7 @@ impl Repo for PgRepo {
         .map(|r| r.get(0)))
     }
 
-    async fn create_doc(&self, doc: DocId, owner: AccountId) -> RepoResult<()> {
+    async fn create_doc(&self, doc: DocId, owner: AccountId, intent: SubIntent) -> RepoResult<()> {
         let _g = self.counters.lock().await;
         fenced_tx!(self, t);
         if account_closed(&t, owner.0.as_slice()).await? {
@@ -1135,6 +1150,18 @@ impl Repo for PgRepo {
             Some(r) if r.get::<_, Vec<u8>>(0) != owner.0.as_slice() => {
                 Err(RepoError::Conflict("doc has another owner"))
             }
+            // A device that sends a provisional file's pieces keeps it from
+            // being taken for abandoned (see `Repo::reap`).
+            Some(_) if intent == SubIntent::Upload => {
+                t.execute(
+                    "UPDATE qn_docs SET touched_at = $2 WHERE id = $1 AND provisional",
+                    &[&doc.0.as_slice(), &now()],
+                )
+                .await
+                .map_err(db)?;
+                t.commit().await.map_err(db)?;
+                Ok(())
+            }
             Some(_) => Ok(()),
             None if t
                 .query_opt(
@@ -1149,8 +1176,14 @@ impl Repo for PgRepo {
             }
             None => {
                 t.execute(
-                    "INSERT INTO qn_docs (id, owner, head, created_at) VALUES ($1, $2, 0, $3)",
-                    &[&doc.0.as_slice(), &owner.0.as_slice(), &now()],
+                    "INSERT INTO qn_docs (id, owner, head, created_at, provisional, touched_at)
+                     VALUES ($1, $2, 0, $3, $4, $3)",
+                    &[
+                        &doc.0.as_slice(),
+                        &owner.0.as_slice(),
+                        &now(),
+                        &(intent != SubIntent::Plain),
+                    ],
                 )
                 .await
                 .map_err(db)?;
@@ -1158,6 +1191,121 @@ impl Repo for PgRepo {
                 Ok(())
             }
         }
+    }
+
+    async fn reaped_head(&self, doc: DocId) -> RepoResult<u64> {
+        let c = self.pool.get().await.map_err(db)?;
+        Ok(c.query_opt(
+            "SELECT reaped_head FROM qn_docs WHERE id = $1 AND provisional",
+            &[&doc.0.as_slice()],
+        )
+        .await
+        .map_err(db)?
+        .map_or(0, |r| r.get::<_, i64>(0) as u64))
+    }
+
+    async fn settle(&self, doc: DocId, owner: AccountId, reaped_seen: u64) -> RepoResult<Settling> {
+        fenced_tx!(self, t);
+        let id = doc.0.as_slice();
+        // Locking the row waits for an emptying under way (`reap`), so a
+        // settle never keeps for good a log being emptied.
+        let Some(r) = t
+            .query_opt(
+                "SELECT owner, provisional, reaped_head FROM qn_docs WHERE id = $1 FOR UPDATE",
+                &[&id],
+            )
+            .await
+            .map_err(db)?
+        else {
+            return Ok(Settling::Settled);
+        };
+        if r.get::<_, Vec<u8>>(0) != owner.0.as_slice() {
+            return Ok(Settling::NotOwner);
+        }
+        let reaped = r.get::<_, i64>(2) as u64;
+        if !r.get::<_, bool>(1) {
+            return Ok(Settling::Settled);
+        }
+        if reaped > reaped_seen {
+            return Ok(Settling::Reaped(reaped));
+        }
+        t.execute(
+            "UPDATE qn_docs SET provisional = FALSE WHERE id = $1",
+            &[&id],
+        )
+        .await
+        .map_err(db)?;
+        t.commit().await.map_err(db)?;
+        Ok(Settling::Settled)
+    }
+
+    async fn provisional_before(&self, cutoff: i64, limit: u32) -> RepoResult<Vec<DocId>> {
+        let c = self.pool.get().await.map_err(db)?;
+        c.query(
+            "SELECT id FROM qn_docs WHERE provisional AND touched_at < $1 AND head > reaped_head
+             ORDER BY touched_at LIMIT $2",
+            &[&cutoff, &i64::from(limit)],
+        )
+        .await
+        .map_err(db)?
+        .into_iter()
+        .map(|r| fixed(r.get(0)))
+        .collect()
+    }
+
+    async fn reap(&self, doc: DocId, cutoff: i64) -> RepoResult<Option<u64>> {
+        // Under the same mutex as closing an account and deleting a
+        // document, which also take a document's log away.
+        let _g = self.counters.lock().await;
+        fenced_tx!(self, t);
+        let id = doc.0.as_slice();
+        let Some(owner) = t
+            .query_opt("SELECT owner FROM qn_docs WHERE id = $1", &[&id])
+            .await
+            .map_err(db)?
+            .map(|r| r.get::<_, Vec<u8>>(0))
+        else {
+            return Ok(None);
+        };
+        // The owner's row first, then the document's, in the order every
+        // write takes them (see `delete_doc`); then decided again on the
+        // locked row, since a push may have come since it was listed.
+        t.query_opt(
+            "SELECT 1 FROM qn_accounts WHERE id = $1 FOR UPDATE",
+            &[&owner],
+        )
+        .await
+        .map_err(db)?;
+        let Some(head) = t
+            .query_opt(
+                "SELECT head FROM qn_docs WHERE id = $1 AND owner = $2 AND provisional
+                   AND touched_at < $3 AND head > reaped_head FOR UPDATE",
+                &[&id, &owner, &cutoff],
+            )
+            .await
+            .map_err(db)?
+            .map(|r| r.get::<_, i64>(0))
+        else {
+            return Ok(None);
+        };
+        // Key epochs stay, as in a fold (see `compact`).
+        let epoch = ItemKind::KeyEpoch.code();
+        let (bytes, items) = log_size(&t, id, " AND kind <> $2", &[&epoch]).await?;
+        add_usage(&t, &owner, id, -bytes, -items, None).await?;
+        t.execute(
+            "DELETE FROM qn_updates WHERE doc = $1 AND kind <> $2",
+            &[&id, &epoch],
+        )
+        .await
+        .map_err(db)?;
+        t.execute(
+            "UPDATE qn_docs SET reaped_head = head WHERE id = $1",
+            &[&id],
+        )
+        .await
+        .map_err(db)?;
+        t.commit().await.map_err(db)?;
+        Ok(Some(head as u64))
     }
 
     async fn access(&self, doc: DocId, account: AccountId) -> RepoResult<Access> {
@@ -1244,10 +1392,14 @@ impl Repo for PgRepo {
             .get(0);
         let seq = head + 1;
         // Zero rows: the document was deleted (its account closed) after
-        // the head was read.
-        if t.execute("UPDATE qn_docs SET head = $2 WHERE id = $1", &[&d, &seq])
-            .await
-            .map_err(db)?
+        // the head was read. A new item counts as activity on a
+        // provisional document (see `Repo::reap`).
+        if t.execute(
+            "UPDATE qn_docs SET head = $2, touched_at = $3 WHERE id = $1",
+            &[&d, &seq, &now()],
+        )
+        .await
+        .map_err(db)?
             == 0
         {
             return Err(RepoError::Conflict("no such doc"));
@@ -1363,12 +1515,18 @@ impl Repo for PgRepo {
         .await?;
         add_usage(&t, &owner, d, data.len() as i64 - freed, 1 - gone, ceiling).await?;
         let seq = head + 1;
-        t.execute("UPDATE qn_docs SET head = $2 WHERE id = $1", &[&d, &seq])
-            .await
-            .map_err(db)?;
+        // A new base counts as activity, as a push does (`append`), so a
+        // provisional document is not emptied right after it.
+        let at = now();
+        t.execute(
+            "UPDATE qn_docs SET head = $2, touched_at = $3 WHERE id = $1",
+            &[&d, &seq, &at],
+        )
+        .await
+        .map_err(db)?;
         t.execute(
             "INSERT INTO qn_updates (doc, seq, device, update_id, data, created_at, kind) VALUES ($1, $2, $3, $4, $5, $6, $7)",
-            &[&d, &seq, &device.0.as_slice(), &update.0.as_slice(), &data, &now(), &ItemKind::Base.code()],
+            &[&d, &seq, &device.0.as_slice(), &update.0.as_slice(), &data, &at, &ItemKind::Base.code()],
         )
         .await
         .map_err(db)?;

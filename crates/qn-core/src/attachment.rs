@@ -373,8 +373,27 @@ impl Workspace {
     /// with this vault's keys, or whose file does not match what it lists,
     /// is left out: no device of the account could open it either.
     pub(crate) fn queue_listed_copies(&mut self) -> Result<()> {
+        self.queue_copies(None).map(|_| ())
+    }
+
+    /// Queues again the pieces of the one listed copy `id`, whose document
+    /// the server emptied (protocol 13). Returns whether there was such a
+    /// copy to queue: `false` when `id` is no longer listed, or is kept
+    /// here under its own id, or cannot be sealed (see
+    /// [`Workspace::queue_listed_copies`]).
+    pub(crate) fn queue_copy(&mut self, id: &str) -> Result<bool> {
+        Ok(self.queue_copies(Some(id))? > 0)
+    }
+
+    /// The shared body of [`Workspace::queue_listed_copies`] and
+    /// [`Workspace::queue_copy`]: every listed copy, or only `only`, sealed
+    /// and queued in one transaction. Returns how many were queued.
+    fn queue_copies(&mut self, only: Option<&str>) -> Result<usize> {
         let mut sealed: Vec<(String, Vec<Vec<u8>>)> = Vec::new();
         for (entry, kept) in self.listed_copies()? {
+            if only.is_some_and(|id| id != entry.id) {
+                continue;
+            }
             let Ok(wrapped) = serde_json::from_str::<WrappedAssetKey>(&entry.key) else {
                 continue;
             };
@@ -395,7 +414,7 @@ impl Workspace {
             sealed.push((entry.id, pieces));
         }
         if sealed.is_empty() {
-            return Ok(());
+            return Ok(0);
         }
         self.store.transaction(|st| {
             for (id, pieces) in &sealed {
@@ -403,7 +422,7 @@ impl Workspace {
             }
             Ok(())
         })?;
-        Ok(())
+        Ok(sealed.len())
     }
 
     /// Keeps a file whose sealed pieces came from another device, once all

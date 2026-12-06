@@ -206,6 +206,30 @@ const MIGRATIONS: &[&str] = &[
     // time one checks against their identity, so a different card offered
     // later (by a server that swapped it) is never used.
     "ALTER TABLE contacts ADD COLUMN kem_card BLOB",
+    // 13: files whose document this device still owes the server a
+    // settle for (sync protocol 13). The server keeps the document of a
+    // file on its way provisional, and empties one nobody touched for a
+    // month: the pieces of an upload whose device never came back. A row
+    // here goes once the server says the document is settled. Each file
+    // added here, received from another device or queued as a copy gets
+    // one (see `Store::settles_ready`); `reaped_seen` is the head the
+    // server last said it emptied the document at, so a settle that
+    // crosses a newer emptying is answered with it, not taken. Files with
+    // pieces still to send, and copies queued, owe one now; files sent
+    // before this version are settled already (the server keeps documents
+    // from before protocol 13 as they are).
+    "CREATE TABLE attachment_unsettled (
+        attachment_id TEXT PRIMARY KEY,
+        reaped_seen INTEGER NOT NULL DEFAULT 0
+    );
+    INSERT OR IGNORE INTO attachment_unsettled (attachment_id)
+        SELECT DISTINCT attachment_id FROM attachment_pieces WHERE pushed = 0;
+    INSERT OR IGNORE INTO attachment_unsettled (attachment_id)
+        SELECT DISTINCT attachment_id FROM attachment_copies;
+    CREATE TRIGGER attachment_unsettled_gone AFTER DELETE ON attachments
+    BEGIN
+        DELETE FROM attachment_unsettled WHERE attachment_id = OLD.id;
+    END",
 ];
 
 /// Runs the migrations this database has not had yet, each with its version bump in one

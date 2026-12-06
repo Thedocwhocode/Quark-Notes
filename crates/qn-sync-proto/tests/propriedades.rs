@@ -43,13 +43,23 @@ fn client_msg() -> impl Strategy<Value = ClientMsg> {
                 kind: [ItemKind::Data, ItemKind::KeyEpoch, ItemKind::Base][k as usize],
             }
         }),
-        proptest::collection::vec((id16(), proptest::option::of(id16()), any::<u64>()), 0..5)
-            .prop_map(|subs| ClientMsg::Subscribe {
-                docs: subs
-                    .into_iter()
-                    .map(|(doc, salt, since)| Sub { doc, salt, since })
-                    .collect(),
-            }),
+        proptest::collection::vec(
+            (id16(), proptest::option::of(id16()), any::<u64>(), 0u8..3),
+            0..5
+        )
+        .prop_map(|subs| ClientMsg::Subscribe {
+            docs: subs
+                .into_iter()
+                .map(|(doc, salt, since, i)| Sub {
+                    doc,
+                    salt,
+                    since,
+                    intent: [SubIntent::Plain, SubIntent::Upload, SubIntent::Follow][i as usize],
+                })
+                .collect(),
+        }),
+        (id16(), any::<u64>())
+            .prop_map(|(doc, reaped_seen)| ClientMsg::Settle { doc, reaped_seen }),
         (any::<[u8; 32]>(), bytes(300), any::<u64>()).prop_map(|(lookup, blob, generation)| {
             ClientMsg::PutHeader {
                 lookup: Fixed(lookup),
