@@ -1565,14 +1565,15 @@ malware, então, acontece onde o arquivo é decifrado: no aparelho de quem o rec
      de uma queda saem numa verificação do Defender feita mais de dez minutos
      depois), com `-DisableRemediation`
      para que o Defender não aja sozinho. Do ClamAV, o app só usa um socket cujas
-     pastas são do sistema ou do dono do socket e que nenhum outro usuário nem outro
-     grupo pode escrever (um em `/tmp` é recusado), confere também as pastas acima de
+     pastas são do sistema ou do dono do socket e que nenhum outro usuário nem grupo
+     algum pode escrever (um em `/tmp` é recusado), confere também as pastas acima de
      cada passo do nome dado (um atalho numa pasta aberta é recusado) e que o dono do
      socket é o sistema, o próprio usuário ou uma conta do ClamAV, e guarda o caminho real que
      conferiu, para que nenhum programa se passe pelo antivírus e leia o arquivo;
-     cada passo da conversa, a conexão incluída, cabe num prazo, e no máximo duas
-     conexões abandonadas presas num daemon de fila cheia esperam ao mesmo tempo
-     (além delas, a verificação falha na hora); com ele, a
+     cada passo da conversa, a conexão incluída, cabe num prazo, e no máximo quatro
+     threads de conexão existem ao mesmo tempo, presas ou não, mesmo com muitas
+     verificações juntas (uma nova espera a vez no próprio prazo, e falha na hora
+     se as quatro estão presas num daemon de fila cheia); com ele, a
      verificação já vem marcada. Do Defender, o app lê `AntivirusEnabled`,
      `AMRunningMode`, `MAPSReporting` e `SubmitSamplesConsent` a cada vez que o
      diálogo abre (a saída do PowerShell vai para um arquivo, sem thread presa num

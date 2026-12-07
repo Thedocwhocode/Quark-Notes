@@ -7,8 +7,8 @@ use std::io::{Read, Write};
 use std::os::unix::fs::{FileTypeExt, MetadataExt};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
-use std::sync::{Arc, mpsc};
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
 use crate::{Unchecked, Verdict};
@@ -136,9 +136,8 @@ fn trusted(socket: &Path) -> Option<PathBuf> {
 /// [`safe_folder`] for a socket owned by `owner`.
 fn folders_safe(dir: &Path, owner: u32) -> bool {
     std::fs::canonicalize(dir).is_ok_and(|real| {
-        real.ancestors().all(|d| {
-            std::fs::metadata(d).is_ok_and(|m| safe_folder(m.mode(), m.uid(), m.gid(), owner))
-        })
+        real.ancestors()
+            .all(|d| std::fs::metadata(d).is_ok_and(|m| safe_folder(m.mode(), m.uid(), owner)))
     })
 }
 
@@ -168,31 +167,98 @@ fn own_uid() -> Option<u32> {
     mine.ok().map(|m| m.uid())
 }
 
-/// Whether a folder with these permission bits, owner and group can hold a
+/// Whether a folder with these permission bits and owner can hold a
 /// trusted socket owned by `socket_owner`: it belongs to the system
-/// (`root`) or to the daemon's own user, no other user may write in it,
-/// and its group may write only when that group is `root`'s.
-fn safe_folder(mode: u32, owner: u32, group: u32, socket_owner: u32) -> bool {
+/// (`root`) or to the daemon's own user, and neither its group nor anyone
+/// else may write in it. No group counts as safe, not even `root`'s: other
+/// users can belong to it (on macOS group 0 is `wheel`), and any member
+/// could swap the socket between the check and the scan.
+fn safe_folder(mode: u32, owner: u32, socket_owner: u32) -> bool {
     let owner_ok = owner == 0 || owner == socket_owner;
-    let others_write = mode & 0o002 != 0;
-    let group_write = mode & 0o020 != 0;
-    owner_ok && !others_write && (!group_write || group == 0)
+    owner_ok && mode & 0o022 == 0
 }
 
-/// How many connect threads the app may have given up on while they still
-/// wait on a daemon. A thread stuck on a daemon whose queue is full keeps
-/// its place until the kernel answers it; while every place is taken no
-/// new connect starts and the check counts as failed, so checks repeated
-/// against a stuck daemon cannot pile up threads. Connects that answer in
-/// time take no place, so checks made side by side never hit this.
-const MAX_LEFT_CONNECTS: usize = 2;
+/// How many connect threads may exist at once, stuck or not. A connect
+/// takes its place before its thread starts and gives it back only when
+/// the kernel answers it, so however many checks run side by side, and
+/// however many of them a daemon whose queue is full leaves waiting, no
+/// more threads than this ever wait on a daemon. A check that finds every
+/// place taken by live connects waits for one to end, within its own
+/// deadline; one that finds every place held by connects already given up
+/// on fails at once, since none of them will end soon.
+const MAX_CONNECTS: usize = 4;
 
-/// The connect threads given up on and still waiting, at most
-/// [`MAX_LEFT_CONNECTS`].
-static LEFT_CONNECTS: AtomicUsize = AtomicUsize::new(0);
+/// The places for connect threads (see [`MAX_CONNECTS`]): a count under a
+/// lock, and a signal for checks waiting on a place.
+struct Places {
+    count: Mutex<Count>,
+    freed: Condvar,
+}
 
-/// A connect thread's state, shared with its caller: still waiting, done,
-/// or given up on by the caller (it then holds a place in the count).
+/// How many connect threads run, and how many of those the caller has
+/// given up on (always at most `running`).
+struct Count {
+    running: usize,
+    left: usize,
+}
+
+impl Places {
+    /// No connect running.
+    const fn new() -> Self {
+        Places {
+            count: Mutex::new(Count {
+                running: 0,
+                left: 0,
+            }),
+            freed: Condvar::new(),
+        }
+    }
+
+    /// The count, locked. Nothing panics while it is held, so a poisoned
+    /// lock still holds a true count.
+    fn lock(&self) -> MutexGuard<'_, Count> {
+        self.count.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Takes a place within `wait`: at once when one is free, after a live
+    /// connect ends when they are all taken, and never while every place
+    /// is held by connects given up on (an error at once).
+    fn take(&self, wait: Duration) -> std::io::Result<()> {
+        let all_left = |c: &Count| c.left >= MAX_CONNECTS;
+        let (mut count, _) = self
+            .freed
+            .wait_timeout_while(self.lock(), wait, |c| {
+                c.running >= MAX_CONNECTS && !all_left(c)
+            })
+            .unwrap_or_else(PoisonError::into_inner);
+        if all_left(&count) {
+            return Err(std::io::ErrorKind::WouldBlock.into());
+        }
+        if count.running >= MAX_CONNECTS {
+            return Err(std::io::ErrorKind::TimedOut.into());
+        }
+        count.running += 1;
+        Ok(())
+    }
+
+    /// Gives a place back (and the given-up mark it held, if any), waking
+    /// the checks waiting on one.
+    fn give_back(&self, was_left: bool) {
+        let mut count = self.lock();
+        count.running -= 1;
+        if was_left {
+            count.left -= 1;
+        }
+        drop(count);
+        self.freed.notify_all();
+    }
+}
+
+/// The places every real connect shares.
+static PLACES: Places = Places::new();
+
+/// A connect thread's state, shared with its caller and changed only under
+/// the places' lock: still waiting, done, or given up on by the caller.
 const WAITING: u8 = 0;
 const DONE: u8 = 1;
 const LEFT: u8 = 2;
@@ -204,16 +270,16 @@ const LEFT: u8 = 2;
 /// [`connect_with`]).
 fn connect(socket: &Path, deadline: Instant) -> std::io::Result<UnixStream> {
     let path = socket.to_path_buf();
-    connect_with(&LEFT_CONNECTS, deadline, move || UnixStream::connect(path))
+    connect_with(&PLACES, deadline, move || UnixStream::connect(path))
 }
 
 /// Runs `open` on a thread of its own and waits for it until `deadline`.
-/// Nothing starts once the deadline has passed, or while `left` already
-/// counts [`MAX_LEFT_CONNECTS`] threads given up on (an error, at once).
-/// A thread given up on ends by itself when `open` returns, dropping the
+/// The thread starts only once it has a place in `places` (see
+/// [`MAX_CONNECTS`]), and nothing starts once the deadline has passed. A
+/// thread given up on ends by itself when `open` returns, dropping the
 /// connection and giving its place back.
 fn connect_with<F>(
-    left: &'static AtomicUsize,
+    places: &'static Places,
     deadline: Instant,
     open: F,
 ) -> std::io::Result<UnixStream>
@@ -221,37 +287,53 @@ where
     F: FnOnce() -> std::io::Result<UnixStream> + Send + 'static,
 {
     // The time left is taken first, so a deadline already gone starts nothing.
-    let wait = time_left(deadline)?;
-    if left.load(Ordering::SeqCst) >= MAX_LEFT_CONNECTS {
-        return Err(std::io::ErrorKind::WouldBlock.into());
-    }
+    places.take(time_left(deadline)?)?;
+    // Waiting for a place may have used up the time.
+    let wait = match time_left(deadline) {
+        Ok(wait) => wait,
+        Err(e) => {
+            places.give_back(false);
+            return Err(e);
+        }
+    };
     let state = Arc::new(AtomicU8::new(WAITING));
     let theirs = Arc::clone(&state);
     let (tell, heard) = mpsc::channel();
-    std::thread::Builder::new()
+    let started = std::thread::Builder::new()
         .name("qn-clamd-connect".into())
         .spawn(move || {
             let connected = open();
-            // Given up on: the place the caller took for it comes back.
-            if theirs.swap(DONE, Ordering::SeqCst) == LEFT {
-                left.fetch_sub(1, Ordering::SeqCst);
-            }
+            // Under the lock, so the caller cannot mark it as given up on
+            // in between: the place, and the mark if it was given up on,
+            // come back together.
+            let was_left = {
+                let _count = places.lock();
+                theirs.swap(DONE, Ordering::SeqCst) == LEFT
+            };
+            places.give_back(was_left);
             // The caller may have gone already; nothing to do then.
             let _ = tell.send(connected);
-        })?;
+        });
+    if let Err(e) = started {
+        places.give_back(false);
+        return Err(e);
+    }
     if let Ok(connected) = heard.recv_timeout(wait) {
         return connected;
     }
-    // The place is taken before the thread is marked as given up on, so the
-    // thread can never give back a place not yet taken; if it finished in
-    // between, the place goes back at once and its connection is dropped.
-    left.fetch_add(1, Ordering::SeqCst);
+    // Given up on, unless it finished in between (its connection is then
+    // dropped with the channel, and its place is already back).
+    let mut count = places.lock();
     if state
         .compare_exchange(WAITING, LEFT, Ordering::SeqCst, Ordering::SeqCst)
-        .is_err()
+        .is_ok()
     {
-        left.fetch_sub(1, Ordering::SeqCst);
+        count.left += 1;
     }
+    drop(count);
+    // Checks waiting on a place learn whether every place is now held by
+    // connects given up on.
+    places.freed.notify_all();
     Err(std::io::ErrorKind::TimedOut.into())
 }
 
@@ -379,6 +461,7 @@ fn printable(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicBool, AtomicUsize};
 
     #[test]
     fn the_configuration_names_the_socket_unless_commented_out() {
@@ -432,18 +515,18 @@ mod tests {
         const DAEMON: u32 = 105;
         const STRANGER: u32 = 1001;
         // The system's own folders, and the daemon's own.
-        assert!(safe_folder(0o755, 0, 0, DAEMON));
-        assert!(safe_folder(0o750, DAEMON, DAEMON, DAEMON));
-        // root's group may write: only root is in it.
-        assert!(safe_folder(0o775, 0, 0, DAEMON));
+        assert!(safe_folder(0o755, 0, DAEMON));
+        assert!(safe_folder(0o750, DAEMON, DAEMON));
         // Anyone may write (/tmp, even with its sticky bit).
-        assert!(!safe_folder(0o1777, 0, 0, DAEMON));
-        assert!(!safe_folder(0o757, DAEMON, DAEMON, DAEMON));
-        // Another group may write.
-        assert!(!safe_folder(0o775, DAEMON, 50, DAEMON));
-        assert!(!safe_folder(0o775, 0, 50, DAEMON));
+        assert!(!safe_folder(0o1777, 0, DAEMON));
+        assert!(!safe_folder(0o757, DAEMON, DAEMON));
+        // Its group may write, whatever the group, root's (group 0, wheel
+        // on macOS) included: any member could swap the socket.
+        assert!(!safe_folder(0o775, DAEMON, DAEMON));
+        assert!(!safe_folder(0o775, 0, DAEMON));
+        assert!(!safe_folder(0o770, 0, DAEMON));
         // Owned by someone else: they could open it up at any time.
-        assert!(!safe_folder(0o755, STRANGER, STRANGER, DAEMON));
+        assert!(!safe_folder(0o755, STRANGER, DAEMON));
     }
 
     /// A socket owned by a stranger, standing in that stranger's own folder
@@ -465,7 +548,7 @@ mod tests {
         assert!(trusted_owner(ME, Some(ME), passwd));
         // The folder check alone would pass (the folder is Mallory's and
         // Mallory owns the socket); the owner check does not.
-        assert!(safe_folder(0o755, MALLORY, MALLORY, MALLORY));
+        assert!(safe_folder(0o755, MALLORY, MALLORY));
         assert!(!trusted_owner(MALLORY, Some(ME), passwd));
         assert!(!trusted_owner(MALLORY, None, passwd));
         // A daemon account must be named exactly, with a readable id.
@@ -648,78 +731,144 @@ mod tests {
     /// Asks [`connect_with`] with a connect that only records that it ran:
     /// the error it ended with, and whether a connect was started at all.
     fn refused_without_trying(
-        left: &'static AtomicUsize,
+        places: &'static Places,
         deadline: Instant,
     ) -> (std::io::ErrorKind, bool) {
-        let tried = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let tried = Arc::new(AtomicBool::new(false));
         let mark = Arc::clone(&tried);
-        let got = connect_with(left, deadline, move || {
+        let got = connect_with(places, deadline, move || {
             mark.store(true, Ordering::SeqCst);
             Ok(UnixStream::pair()?.0)
         });
         (failure(got), tried.load(Ordering::SeqCst))
     }
 
-    /// Whether every place in `left` comes back within five seconds.
-    fn places_come_back(left: &AtomicUsize) -> bool {
+    /// Asserts that every place is held by a connect given up on, and that
+    /// a new check then fails at once without starting a connect.
+    fn every_place_is_left(places: &'static Places) {
+        assert_eq!(places.lock().left, MAX_CONNECTS);
+        let asked = Instant::now();
+        let (why, tried) = refused_without_trying(places, asked + Duration::from_secs(5));
+        assert_eq!(why, std::io::ErrorKind::WouldBlock);
+        assert!(asked.elapsed() < Duration::from_secs(1));
+        assert!(!tried, "a connect was started past the cap");
+    }
+
+    /// Whether every place in `places` comes back within five seconds.
+    fn places_come_back(places: &Places) -> bool {
+        let empty = |c: &Count| c.running == 0 && c.left == 0;
         let freed = Instant::now() + Duration::from_secs(5);
-        while left.load(Ordering::SeqCst) != 0 && Instant::now() < freed {
+        while !empty(&places.lock()) && Instant::now() < freed {
             std::thread::yield_now();
         }
-        left.load(Ordering::SeqCst) == 0
+        empty(&places.lock())
+    }
+
+    /// A daemon whose queue is full, as far as connects go: each connect to
+    /// it counts itself and waits until [`StuckDaemon::answer`], as the
+    /// kernel would answer it once the daemon goes away.
+    #[derive(Default)]
+    struct StuckDaemon {
+        answered: Arc<AtomicBool>,
+        started: Arc<AtomicUsize>,
+    }
+
+    impl StuckDaemon {
+        /// A connect to this daemon, for [`connect_with`].
+        fn connect(&self) -> impl FnOnce() -> std::io::Result<UnixStream> + Send + 'static {
+            let (answered, started) = (Arc::clone(&self.answered), Arc::clone(&self.started));
+            move || {
+                started.fetch_add(1, Ordering::SeqCst);
+                while !answered.load(Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                Err(std::io::ErrorKind::ConnectionRefused.into())
+            }
+        }
+
+        /// Lets every waiting connect end.
+        fn answer(&self) {
+            self.answered.store(true, Ordering::SeqCst);
+        }
+
+        /// How many connects were started.
+        fn started(&self) -> usize {
+            self.started.load(Ordering::SeqCst)
+        }
     }
 
     #[test]
     fn a_deadline_already_gone_starts_no_connect() {
-        static LEFT: AtomicUsize = AtomicUsize::new(0);
+        static PLACES: Places = Places::new();
         let late = Instant::now() - Duration::from_millis(1);
-        let (why, tried) = refused_without_trying(&LEFT, late);
+        let (why, tried) = refused_without_trying(&PLACES, late);
         assert_eq!(why, std::io::ErrorKind::TimedOut);
         assert!(!tried, "a connect was started");
-        assert_eq!(LEFT.load(Ordering::SeqCst), 0);
+        assert!(places_come_back(&PLACES));
     }
 
-    /// Connects stuck as on a daemon whose queue is full (each blocks until
-    /// its gate is dropped) never pile up: past the cap a check fails at
-    /// once without starting one, and the places come back once they end.
+    /// Connects stuck one after another never pile up: past the cap a
+    /// check fails at once without starting one, and the places come back
+    /// once they end.
     #[test]
     fn connects_stuck_on_a_full_queue_do_not_pile_up() {
-        static LEFT: AtomicUsize = AtomicUsize::new(0);
-        let mut gates = Vec::new();
-        for _ in 0..MAX_LEFT_CONNECTS {
-            let (gate, stuck) = mpsc::channel::<()>();
-            gates.push(gate);
+        static PLACES: Places = Places::new();
+        let daemon = StuckDaemon::default();
+        for _ in 0..MAX_CONNECTS {
             let deadline = Instant::now() + Duration::from_millis(100);
-            let got = connect_with(&LEFT, deadline, move || {
-                let _ = stuck.recv();
-                Err(std::io::ErrorKind::ConnectionRefused.into())
-            });
+            let got = connect_with(&PLACES, deadline, daemon.connect());
             assert_eq!(failure(got), std::io::ErrorKind::TimedOut);
         }
-        assert_eq!(LEFT.load(Ordering::SeqCst), MAX_LEFT_CONNECTS);
-        // Every place is taken: no new connect, and no wait for the deadline.
-        let asked = Instant::now();
-        let (why, tried) = refused_without_trying(&LEFT, asked + Duration::from_secs(5));
-        assert_eq!(why, std::io::ErrorKind::WouldBlock);
-        assert!(asked.elapsed() < Duration::from_secs(1));
-        assert!(!tried, "a connect was started past the cap");
+        every_place_is_left(&PLACES);
         // The kernel answers the stuck ones: their places come back.
-        drop(gates);
-        assert!(places_come_back(&LEFT));
+        daemon.answer();
+        assert!(places_come_back(&PLACES));
         let deadline = Instant::now() + Duration::from_secs(5);
-        assert!(connect_with(&LEFT, deadline, || Ok(UnixStream::pair()?.0)).is_ok());
+        assert!(connect_with(&PLACES, deadline, || Ok(UnixStream::pair()?.0)).is_ok());
     }
 
-    /// Connects that answer in time take no place, however many run side by
-    /// side, so ordinary checks made together are never refused.
+    /// Many checks started at the same moment against a stuck daemon:
+    /// only as many connects as there are places ever start, the other
+    /// checks give up within their deadline without starting one, and the
+    /// next check fails at once.
+    #[test]
+    fn stuck_connects_started_side_by_side_stop_at_the_cap() {
+        static PLACES: Places = Places::new();
+        let daemon = StuckDaemon::default();
+        let checks: Vec<_> = (0..3 * MAX_CONNECTS)
+            .map(|_| {
+                let open = daemon.connect();
+                std::thread::spawn(move || {
+                    let deadline = Instant::now() + Duration::from_millis(300);
+                    failure(connect_with(&PLACES, deadline, open))
+                })
+            })
+            .collect();
+        for check in checks {
+            let why = check.join().expect("thread");
+            assert!(matches!(
+                why,
+                std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+            ));
+        }
+        assert_eq!(daemon.started(), MAX_CONNECTS);
+        every_place_is_left(&PLACES);
+        daemon.answer();
+        assert!(places_come_back(&PLACES));
+        assert_eq!(daemon.started(), MAX_CONNECTS);
+    }
+
+    /// Connects that answer in time only wait their turn for a place,
+    /// however many run side by side, so ordinary checks made together are
+    /// never refused.
     #[test]
     fn connects_that_answer_in_time_are_never_refused() {
-        static LEFT: AtomicUsize = AtomicUsize::new(0);
-        let side_by_side: Vec<_> = (0..4 * MAX_LEFT_CONNECTS)
+        static PLACES: Places = Places::new();
+        let side_by_side: Vec<_> = (0..4 * MAX_CONNECTS)
             .map(|_| {
                 std::thread::spawn(|| {
                     let deadline = Instant::now() + Duration::from_secs(5);
-                    connect_with(&LEFT, deadline, || {
+                    connect_with(&PLACES, deadline, || {
                         std::thread::sleep(Duration::from_millis(100));
                         Ok(UnixStream::pair()?.0)
                     })
@@ -730,7 +879,7 @@ mod tests {
         for one in side_by_side {
             assert!(one.join().expect("thread"));
         }
-        assert_eq!(LEFT.load(Ordering::SeqCst), 0);
+        assert!(places_come_back(&PLACES));
     }
 
     /// A real daemon whose queue is full: it listens but never accepts, so
@@ -738,13 +887,13 @@ mod tests {
     /// at the deadline, and past the cap no new one starts.
     #[test]
     fn a_daemon_whose_queue_is_full_cannot_pile_up_connects() {
-        static LEFT: AtomicUsize = AtomicUsize::new(0);
+        static PLACES: Places = Places::new();
         let tmp = tempfile::tempdir().expect("dir");
         let path = tmp.path().join("full.sock");
         let listener = std::os::unix::net::UnixListener::bind(&path).expect("bind");
         let attempt = |wait: Duration| {
             let to = path.clone();
-            connect_with(&LEFT, Instant::now() + wait, move || {
+            connect_with(&PLACES, Instant::now() + wait, move || {
                 UnixStream::connect(to)
             })
         };
@@ -758,19 +907,15 @@ mod tests {
             assert!(queued.len() < 10_000, "the queue never filled");
         };
         assert_eq!(full.kind(), std::io::ErrorKind::TimedOut);
-        // One more is given up on too, and then the cap is reached.
-        if LEFT.load(Ordering::SeqCst) < MAX_LEFT_CONNECTS {
+        // More are given up on too, until every place is held.
+        while PLACES.lock().left < MAX_CONNECTS {
             let again = attempt(Duration::from_millis(200));
             assert_eq!(failure(again), std::io::ErrorKind::TimedOut);
         }
-        assert_eq!(LEFT.load(Ordering::SeqCst), MAX_LEFT_CONNECTS);
-        let asked = Instant::now();
-        let refused = attempt(Duration::from_secs(5));
-        assert_eq!(failure(refused), std::io::ErrorKind::WouldBlock);
-        assert!(asked.elapsed() < Duration::from_secs(1));
+        every_place_is_left(&PLACES);
         // The daemon goes away: the stuck connects end and give their places back.
         drop(queued);
         drop(listener);
-        assert!(places_come_back(&LEFT));
+        assert!(places_come_back(&PLACES));
     }
 }
