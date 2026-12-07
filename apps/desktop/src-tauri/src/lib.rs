@@ -11,6 +11,7 @@ mod mic;
 pub mod msg;
 pub mod semantic;
 pub mod sync;
+pub mod tasks;
 pub mod voice;
 
 use std::sync::Arc;
@@ -699,6 +700,89 @@ async fn ask_conversation(b: B<'_>, id: String) -> CmdResult<Vec<qn_core::ChatMe
 async fn ask_delete_conversation(b: B<'_>, id: String) -> CmdResult<()> {
     blocking(&b, move |b| b.ask_delete_conversation(&id)).await
 }
+/// What a quick-entry line means, read as it is typed; nothing is kept.
+#[tauri::command]
+async fn tasks_parse(
+    b: B<'_>,
+    line: String,
+    today: String,
+    lang: String,
+) -> CmdResult<qn_core::planner::QuickTask> {
+    blocking(&b, move |b| b.tasks_parse(&line, &today, &lang)).await
+}
+/// Every task and project, in list order (the old trash is emptied first).
+#[tauri::command]
+async fn tasks_list(b: B<'_>, today: String) -> CmdResult<qn_core::TaskList> {
+    blocking(&b, move |b| b.tasks_list(&today)).await
+}
+/// Adds a task from a quick-entry line.
+#[tauri::command]
+async fn tasks_add(
+    b: B<'_>,
+    line: String,
+    today: String,
+    lang: String,
+    place: qn_core::NewTaskPlace,
+) -> CmdResult<qn_core::planner::Task> {
+    blocking(&b, move |b| b.tasks_add(&line, &today, &lang, place)).await
+}
+/// Saves a task as edited.
+#[tauri::command]
+async fn tasks_update(
+    b: B<'_>,
+    shown: qn_core::planner::Task,
+    edited: qn_core::planner::Task,
+) -> CmdResult<qn_core::planner::Task> {
+    blocking(&b, move |b| b.tasks_update(shown, edited)).await
+}
+/// Completes a task (a repeating one moves to its next date).
+#[tauri::command]
+async fn tasks_complete(
+    b: B<'_>,
+    id: String,
+    today: String,
+) -> CmdResult<qn_core::planner::Completion> {
+    blocking(&b, move |b| b.tasks_complete(&id, &today)).await
+}
+/// Takes back a task's completion.
+#[tauri::command]
+async fn tasks_reopen(b: B<'_>, id: String) -> CmdResult<()> {
+    blocking(&b, move |b| b.tasks_reopen(&id)).await
+}
+/// Puts a task and its subtasks in the trash.
+#[tauri::command]
+async fn tasks_trash(b: B<'_>, id: String, today: String) -> CmdResult<()> {
+    blocking(&b, move |b| b.tasks_trash(&id, &today)).await
+}
+/// Takes a task out of the trash, with the subtasks that went with it.
+#[tauri::command]
+async fn tasks_restore(b: B<'_>, id: String) -> CmdResult<()> {
+    blocking(&b, move |b| b.tasks_restore(&id)).await
+}
+/// Deletes a task in the trash for good.
+#[tauri::command]
+async fn tasks_purge(b: B<'_>, id: String) -> CmdResult<()> {
+    blocking(&b, move |b| b.tasks_purge(&id)).await
+}
+/// Moves a dragged task.
+#[tauri::command]
+async fn tasks_move(
+    b: B<'_>,
+    id: String,
+    to: qn_core::TaskMove,
+) -> CmdResult<qn_core::planner::Task> {
+    blocking(&b, move |b| b.tasks_move(&id, to)).await
+}
+/// Shows a project as a board or a list.
+#[tauri::command]
+async fn tasks_set_view(b: B<'_>, path: String, board: bool) -> CmdResult<()> {
+    blocking(&b, move |b| b.tasks_set_view(&path, board)).await
+}
+/// Sets a project's board columns.
+#[tauri::command]
+async fn tasks_set_columns(b: B<'_>, path: String, columns: Vec<String>) -> CmdResult<()> {
+    blocking(&b, move |b| b.tasks_set_columns(&path, &columns)).await
+}
 /// Everything the assistant remembers, newest first.
 #[tauri::command]
 async fn memory_list(b: B<'_>) -> CmdResult<Vec<qn_core::Fact>> {
@@ -1140,6 +1224,18 @@ pub fn run() {
             ask_conversations,
             ask_conversation,
             ask_delete_conversation,
+            tasks_parse,
+            tasks_list,
+            tasks_add,
+            tasks_update,
+            tasks_complete,
+            tasks_reopen,
+            tasks_trash,
+            tasks_restore,
+            tasks_purge,
+            tasks_move,
+            tasks_set_view,
+            tasks_set_columns,
             memory_list,
             memory_add,
             memory_edit,

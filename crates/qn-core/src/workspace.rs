@@ -1344,6 +1344,9 @@ impl Workspace {
                 let (first, last) = chat_title_and_excerpt(&messages);
                 (first, last, String::new())
             }
+            // The task list has no title of its own: the Tasks tab shows
+            // its tasks, never the document.
+            NoteKind::Tasks => (String::new(), String::new(), String::new()),
         };
         row.title = title;
         row.excerpt = excerpt;
@@ -1356,7 +1359,7 @@ impl Workspace {
             self.store
                 .set_text_hash(id, &qn_semantic::chunk::text_hash(&row.title, &index_body))?;
         } else {
-            // Conversations and memories are never searched.
+            // Conversations, memories and the task list are never searched.
             self.store.unindex(id)?;
         }
         Ok(row.into())
@@ -1792,10 +1795,10 @@ impl Workspace {
         }
     }
 
-    /// An older version of the app took a chat or a memory it did not
-    /// know for a text note. Once the manifest says what it is, it leaves
-    /// the notes, the search and the index of meanings.
-    /// Memories and conversations are always listed in the manifest (the
+    /// An older version of the app took a chat, a memory or a task list it
+    /// did not know for a text note. Once the manifest says what it is, it
+    /// leaves the notes, the search and the index of meanings.
+    /// Memories, conversations and task lists are always listed in the manifest (the
     /// edit and the new memory reach it in one change; a new conversation
     /// reaches it only once its first messages are kept), so a row of
     /// theirs it does not list was left by a wipe that failed, kept on this
@@ -1806,13 +1809,15 @@ impl Workspace {
     /// (it finds the "remember" exchanges saved before they named their
     /// memory), and one that cannot be read is kept until it can.
     pub(crate) fn drop_unlisted_memories(&mut self) {
-        for kind in [NoteKind::Memory, NoteKind::Chat] {
+        for kind in [NoteKind::Memory, NoteKind::Chat, NoteKind::Tasks] {
             let Ok(mut rows) = self.store.notes_of_kind(kind) else {
                 continue;
             };
             rows.retain(|r| !self.manifest.has_note(&r.id));
             for row in rows {
-                if kind == NoteKind::Chat {
+                // A task list is listed before its first task is written
+                // (see `crate::tasks`), so one left unlisted holds none.
+                if kind != NoteKind::Memory {
                     self.drop_unlisted(&row.id);
                     continue;
                 }
@@ -1842,15 +1847,15 @@ impl Workspace {
         Ok(self.doc(id)?.text())
     }
 
-    /// Applies the chat and memory kinds the manifest gives to notes kept
-    /// here under another kind, then makes their titles and search text again.
+    /// Applies the chat, memory and task-list kinds the manifest gives to
+    /// notes kept here under another kind, then makes their titles and search text again.
     pub(crate) fn retype_from_manifest(&mut self) -> Result<()> {
         let mut retyped: Vec<String> = Vec::new();
         let notes = self.manifest.notes();
         self.store.transaction(|st| {
             for n in &notes {
                 let kind = NoteKind::parse(&n.kind);
-                if !matches!(kind, NoteKind::Chat | NoteKind::Memory) {
+                if kind.is_note() {
                     continue;
                 }
                 let Ok(mut row) = st.note(&n.id) else {

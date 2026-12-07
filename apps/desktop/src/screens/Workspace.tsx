@@ -27,6 +27,7 @@ import type {
 import { Sidebar, type Place } from "../components/Sidebar";
 import { NoteList } from "../components/NoteList";
 import { LibraryView } from "../components/LibraryView";
+import { TasksView } from "../components/TasksView";
 import { NameDialog, ConfirmDialog } from "../components/NameDialog";
 import { ReferencesDialog, type LeftNote } from "../components/ReferencesDialog";
 import { PdfDialog } from "../components/PdfDialog";
@@ -98,6 +99,9 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
   const showLibrary = library && libraryFolder !== undefined;
   // Bumped whenever the list of notes changes, so the table is read again.
   const [notesVersion, setNotesVersion] = useState(0);
+  // Bumped when sync brought changes, so the Tasks tab reads its list again
+  // (the task list travels as one more document of the vault).
+  const [tasksVersion, setTasksVersion] = useState(0);
   // Bumped whenever a sync may have changed who has a note, so an open share
   // window reads its list of people again.
   const [membersVersion, setMembersVersion] = useState(0);
@@ -180,6 +184,8 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         apply();
         return true;
       };
+      // The Tasks tab reads its own list; there are no notes to show.
+      if (at.kind === "tasks") return show(() => setNotes([]));
       try {
         if (at.kind === "search") {
           const hits = await api.search(at.query);
@@ -359,7 +365,10 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
           setReadOnly({});
           setMembersVersion((v) => v + 1);
         }
-        if (e.tree || e.notes.length > 0) void loadNotesRef.current();
+        if (e.tree || e.notes.length > 0) {
+          void loadNotesRef.current();
+          setTasksVersion((v) => v + 1);
+        }
         if (e.shares) {
           readShares().catch(() => undefined);
           readHandovers().catch(() => undefined);
@@ -444,7 +453,9 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
           ? t("workspace:search_title", { query: place.query })
           : place.kind === "root"
             ? t("workspace:no_folder")
-            : (folders.find((f) => f.id === place.id)?.name ?? t("workspace:folder"));
+            : place.kind === "tasks"
+              ? t("sidebar:tasks")
+              : (folders.find((f) => f.id === place.id)?.name ?? t("workspace:folder"));
 
   const create = async (kind: NoteKind) => {
     try {
@@ -603,6 +614,12 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
         onSync={() => setSyncOpen(true)}
         onInbox={() => setInboxOpen(true)}
       />
+      {place.kind === "tasks" ? (
+        <div style={{ gridColumn: "2 / span 2", minWidth: 0, height: "100%", background: "var(--md-sys-color-surface-container-low)" }}>
+          <TasksView version={tasksVersion} />
+        </div>
+      ) : (
+      <>
       <NoteList
         title={title}
         notes={notes}
@@ -674,6 +691,8 @@ export function WorkspaceScreen({ onLocked }: { onLocked: () => void }) {
           </div>
         )}
       </div>
+      </>
+      )}
 
       <NameDialog
         open={dialog?.kind === "new-folder"}

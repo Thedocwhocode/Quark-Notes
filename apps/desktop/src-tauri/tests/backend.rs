@@ -287,3 +287,48 @@ fn many_language_writes_at_once_leave_the_newest_choice_on_disk() {
     }
     assert_eq!(b.locale().as_deref(), Some(LOCALES[(40 % 4) as usize]));
 }
+
+#[test]
+fn the_tasks_tab_round_trip_and_the_shapes_the_window_reads() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = backend(tmp.path());
+    assert_eq!(b.tasks_list("2026-12-07").unwrap_err().code, "vault_locked");
+    b.create("pão de queijo às três da tarde").unwrap();
+    // A day the window should never send is refused by name.
+    assert_eq!(b.tasks_list("ontem").unwrap_err().code, "invalid_input");
+
+    // The preview reads the line without keeping anything, warnings included.
+    let preview = b
+        .tasks_parse("Ler 31/02 amanhã #Tese", "2026-12-07", "pt-BR")
+        .unwrap();
+    let json = serde_json::to_value(&preview).unwrap();
+    assert_eq!(json["project"], "Tese");
+    assert_eq!(json["due"], "2026-12-08");
+    assert_eq!(json["issues"][0]["kind"], "bad_date");
+    assert!(b.tasks_list("2026-12-07").unwrap().tasks.is_empty());
+
+    let t = b
+        .tasks_add(
+            "Backup toda segunda",
+            "2026-12-07",
+            "pt-BR",
+            qn_core::NewTaskPlace::default(),
+        )
+        .unwrap();
+    let done = b.tasks_complete(&t.id, "2026-12-07").unwrap();
+    let json = serde_json::to_value(done).unwrap();
+    assert_eq!(json["kind"], "rescheduled");
+    assert_eq!(json["due"], "2026-12-14");
+
+    b.tasks_trash(&t.id, "2026-12-07").unwrap();
+    b.tasks_restore(&t.id).unwrap();
+    b.tasks_set_view("Tese", true).unwrap();
+    b.tasks_set_columns("Tese", &["Lendo".into()]).unwrap();
+    let list = b.tasks_list("2026-12-07").unwrap();
+    let json = serde_json::to_value(&list).unwrap();
+    assert_eq!(json["tasks"][0]["title"], "Backup");
+    assert_eq!(json["projects"][0]["path"], "Tese");
+    assert_eq!(json["projects"][0]["board"], true);
+    // Notes stay free of the list.
+    assert!(b.notes(None).unwrap().is_empty());
+}

@@ -13,11 +13,13 @@
 //! - [`repeat`]: regras de repetição e a próxima data de cada uma.
 //! - [`filter`]: filtros de uma linha (`@trabalho & até amanhã & p1`).
 //! - [`quick`]: a entrada rápida em linguagem natural, em quatro idiomas.
+//! - [`rank`]: a posição de cada tarefa ao arrastar, sem renumerar as outras.
 
 pub mod date;
 pub mod filter;
 pub mod model;
 pub mod quick;
+pub mod rank;
 pub mod repeat;
 mod words;
 

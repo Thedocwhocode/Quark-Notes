@@ -741,3 +741,82 @@ export interface CoverRendered {
   css: string;
   diagnostics: Diagnostic[];
 }
+
+// ------------------------------------------------------------- tasks (phase 13)
+
+/** P1 (most urgent) to P4 (no priority, the default). */
+export type Priority = "p1" | "p2" | "p3" | "p4";
+
+/** A repeat rule as the planner keeps it; the tab only shows that there is one. */
+export type Repeat = Record<string, unknown>;
+
+/** A task kept in the vault (`qn_planner::Task`). Days are "YYYY-MM-DD", times "HH:MM". */
+export interface Task {
+  id: string;
+  title: string;
+  /** Project path, sub-projects after a slash ("Tese/Cap2"). */
+  project?: string | null;
+  labels?: string[];
+  priority: Priority;
+  due?: string | null;
+  at?: string | null;
+  estimate_min?: number | null;
+  spent_min: number;
+  repeat?: Repeat | null;
+  /** The task it is a subtask of. */
+  parent?: string | null;
+  done_on?: string | null;
+  trashed_on?: string | null;
+  note?: string | null;
+  /** Place in the list when dragged; compared letter by letter. */
+  rank?: string | null;
+  /** Board column within its project; none means the first column. */
+  column?: string | null;
+}
+
+/** A warning about the quick-entry line, shown under the field. */
+export type QuickIssue = { kind: "no_title" } | { kind: "two_dates" } | { kind: "bad_date"; text: string };
+
+/** What the quick-entry reader understood of a line, before it is saved. */
+export interface QuickTask {
+  title: string;
+  project: string | null;
+  labels: string[];
+  priority: Priority;
+  due: string | null;
+  at: string | null;
+  estimate_min: number | null;
+  repeat: Repeat | null;
+  issues: QuickIssue[];
+}
+
+/** What completing a task did: done, or moved to its next date. */
+export type Completion = { kind: "done" } | { kind: "rescheduled"; due: string };
+
+/** How one project is shown. */
+export interface ProjectView {
+  path: string;
+  board: boolean;
+  columns: string[];
+}
+
+/** Every task (in list order) and every project. */
+export interface TaskList {
+  tasks: Task[];
+  projects: ProjectView[];
+}
+
+/** Where a new task goes when its line does not say. */
+export interface NewTaskPlace {
+  project?: string | null;
+  parent?: string | null;
+  column?: string | null;
+}
+
+/** Where a dragged task lands. */
+export interface TaskMove {
+  after?: string | null;
+  before?: string | null;
+  set_column?: boolean;
+  column?: string | null;
+}

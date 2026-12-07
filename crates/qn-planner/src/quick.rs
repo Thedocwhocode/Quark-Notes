@@ -15,7 +15,7 @@ use crate::repeat::{Every, Repeat};
 use crate::words::{self, Token};
 
 /// O que a entrada rápida entendeu de uma linha.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
 pub struct QuickTask {
     /// O texto que sobrou, sem as partes reconhecidas.
     pub title: String,
@@ -37,8 +37,10 @@ pub struct QuickTask {
     pub issues: Vec<Issue>,
 }
 
-/// Um aviso sobre a linha digitada.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// Um aviso sobre a linha digitada. Vai para a tela como
+/// `{"kind": "two_dates"}` ou `{"kind": "bad_date", "text": "31/02"}`.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(tag = "kind", content = "text", rename_all = "snake_case")]
 pub enum Issue {
     /// Depois de tirar datas e marcadores não sobrou título.
     NoTitle,

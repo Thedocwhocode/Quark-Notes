@@ -1222,6 +1222,10 @@ Postgres), na VPS da fase 0, com domínio próprio.
    `crates/qn-planner` foi escrito a partir dele, sem dependência nova (datas sem
    biblioteca, pelo algoritmo público de Howard Hinnant). As abas ainda não usam o núcleo.
 2. Aba Tarefas e entrada rápida, guardando no cofre e sincronizando.
+   *Feito na v0.9.69:* a aba Tarefas tem entrada rápida com pré-visualização, Entrada,
+   Próximos, Feitas, Lixeira de 30 dias, projetos aninhados em lista ou quadro, subtarefas e
+   ordem por arrastar. A lista vive num documento cifrado do cofre, campo a campo, e
+   sincroniza (protocolo 15). O texto está nas seções 6 a 8 de [PLANEJADOR.md](PLANEJADOR.md).
 3. Aba Hoje (grade do dia e da semana) e lembretes.
 4. Aba Pomodoro e o registro de foco nas tarefas.
 5. Ligação com as notas e com o Assistente.

@@ -153,8 +153,93 @@ Uma linha com operadores e termos: `@trabalho & (até amanhã | atrasadas) & !p4
 - **Erros, cada um com nome:** filtro vazio, parêntese sem par, operador sem termo de
   um dos lados, termo desconhecido (com o texto dele) e aninhamento fundo demais.
 
+## 6. Onde as tarefas moram (entrega 2)
+
+As tarefas ficam no cofre cifrado, como as notas, e vão para os outros aparelhos pelo
+mesmo canal cifrado. O servidor continua sem saber o que é nota e o que é tarefa: vê
+só documentos cifrados.
+
+> **Analogia.** É um caderno de tarefas guardado no mesmo cofre das notas. O carteiro
+> leva o cofre fechado; não sabe que caderno vai lá dentro.
+
+- **Um documento só, de um tipo novo.** Todas as tarefas da conta moram num documento
+  do tipo `tasks`, fora da lista de notas, da busca e do compartilhamento (como as
+  conversas com o assistente). Se dois aparelhos criarem o seu antes de se falarem,
+  os dois ficam: a lista junta o que há em todos, e cada tarefa é escrita no documento
+  em que nasceu. Tarefas novas vão para o de menor identificador, o mesmo em todo
+  aparelho.
+- **Campo por campo.** Cada campo de cada tarefa é um valor separado no documento
+  (`t:<id>:<campo>`). Mudar o título num aparelho e concluir a mesma tarefa no outro
+  guarda as duas coisas; só o mesmo campo mudado nos dois ao mesmo tempo fica com a
+  última escrita. Ao salvar, só vão os campos que mudaram; um campo que ficou vazio
+  sai do documento.
+- **Campo que não conhecemos fica.** Um campo escrito por uma versão mais nova do app
+  não é apagado por esta: ela só escreve o que mudou.
+- **Apagar de vez deixa uma lápide.** Apagar tira todos os campos e deixa
+  `t:<id>:gone`. Se outro aparelho editar a tarefa ao mesmo tempo, a lápide impede que
+  ela volte pela metade. Uma tarefa sem título também não aparece.
+- **A lixeira de 30 dias se esvazia sozinha:** ao abrir a lista, o que está na lixeira
+  há 30 dias ou mais é apagado de vez.
+- **Versão antiga não mexe.** Um app anterior a esta entrega leria o documento de
+  tarefas como uma nota de texto vazia, e poderia salvá-lo como nota. Por isso o
+  protocolo de sincronização sobe para 15: o servidor e todos os aparelhos se
+  atualizam juntos, e um aparelho que ainda guardou o documento como nota o corrige
+  pelo que o índice cifrado diz.
+
+## 7. Projetos, ordem e quadro
+
+- **Projetos aninhados** saem do caminho do projeto da tarefa ("Tese/Cap2" fica
+  dentro de "Tese"). Um projeto pode existir sem tarefas: basta guardar a forma de
+  vê-lo.
+- **Cada projeto em lista ou quadro** (`p:view:<caminho>`, "list" ou "board"). No
+  quadro, as colunas são do projeto (`p:cols:<caminho>`, uma lista de nomes); a
+  tarefa guarda a coluna em que está. A primeira coluna, sem nome guardado, recebe as
+  tarefas sem coluna, e a última é sempre "Feitas": soltar uma tarefa ali a conclui.
+- **Ordem por arrastar.** Cada tarefa tem uma posição em texto que se ordena letra a
+  letra. Pôr uma tarefa entre outras duas gera um texto entre os delas, sem mexer em
+  mais nenhuma; assim dois aparelhos que reordenam ao mesmo tempo não se atropelam.
+  Duas posições iguais se desempatam pelo identificador. Para quem não arrasta, há
+  "subir" e "descer" no teclado.
+- **Posições que não crescem sem fim.** Uma tarefa nova no fim ganha a posição mais
+  curta depois da última (sobe o primeiro dígito que não é `z`), então o fim cresce
+  um caractere a cada 61 tarefas. Quando uma posição nova passaria de 32 caracteres,
+  ou quando os vizinhos não deixam espaço (posições iguais vindas de dois aparelhos,
+  ou uma posição ausente ou estragada), todas as tarefas ganham posições novas, curtas
+  e igualmente espaçadas, na ordem em que aparecem, e a mudança é feita em seguida.
+  É a única vez em que mover uma tarefa grava outras.
+- **Subtarefas** apontam para a mãe e aparecem logo abaixo dela, com a barrinha de
+  progresso (concluídas de quantas, sem contar as da lixeira). Pôr a mãe na lixeira
+  leva as filhas junto; tirá-la de lá traz de volta as que foram com ela no mesmo
+  dia (a regra é o dia: uma filha posta na lixeira à parte, mas no mesmo dia da mãe,
+  também volta). Apagar de vez leva só as filhas que estão na lixeira; uma filha
+  ainda aberta, criada em outro aparelho enquanto a mãe estava lá, fica.
+- **Nenhuma tarefa aberta some da vista.** Uma subtarefa aberta cuja mãe está
+  concluída ou em outro projeto aparece em linha própria; um laço de mães (que só uma
+  sincronização ruim produz) mostra uma tarefa do laço, com as outras embaixo, uma
+  vez só.
+- **Editar grava só o que mudou no formulário**, por cima da tarefa como ela está
+  agora: se outro aparelho a concluiu ou moveu enquanto o editor estava aberto, isso
+  fica.
+- **A vista e as colunas de um projeto** são gravadas na lista principal e apagadas
+  das outras listas (as criadas sem rede), para que a escolha mais nova seja a lida.
+- **Gravação em mais de uma lista.** Quando uma mudança toca tarefas de duas listas
+  (só acontece depois que listas criadas sem rede se juntam), cada lista é gravada à
+  parte; uma falha no meio pode deixar a primeira gravada e a segunda não, e a
+  próxima ação refaz o que faltar.
+
+## 8. A aba Tarefas
+
+- **Entrada rápida** no topo: o que se digita é lido pelo mesmo leitor da seção 4, e
+  o que ele entendeu aparece como etiquetas antes de salvar. Os avisos (duas datas,
+  data que não existe) aparecem ali também. O modelo local não entra nesta entrega.
+- **Vistas:** Entrada (abertas sem projeto), Próximos (abertas com dia, agrupadas por
+  dia, atrasadas primeiro), Feitas e Lixeira, mais cada projeto.
+- **Cada tarefa** se conclui pela caixinha, abre para editar título, nota, dia, hora,
+  prioridade, etiquetas e projeto, ganha subtarefas e vai para a lixeira.
+- **Só neste aparelho e no cofre:** nada da aba sai do cofre a não ser cifrado.
+
 ## O que ainda não está aqui
 
-As abas (Tarefas, Hoje, Pomodoro), os lembretes, a ligação com as notas, o QR code e o
-encurtador são as próximas entregas da fase 13, cada uma no seu PR, e cada uma ganha
-sua seção neste texto antes do código.
+Hoje, os lembretes, o Pomodoro, a ligação com as notas, o QR code e o encurtador são
+as próximas entregas da fase 13, cada uma no seu PR, e cada uma ganha sua seção neste
+texto antes do código.

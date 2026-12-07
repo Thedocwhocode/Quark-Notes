@@ -56,6 +56,9 @@ pub enum NoteKind {
     /// Something the assistant was asked to remember. Never listed with
     /// the notes.
     Memory,
+    /// The account's task list (phase 13): one value per field of each
+    /// task. Never listed with the notes.
+    Tasks,
 }
 
 impl NoteKind {
@@ -66,6 +69,7 @@ impl NoteKind {
             Self::Canvas => "canvas",
             Self::Chat => "chat",
             Self::Memory => "memory",
+            Self::Tasks => "tasks",
         }
     }
 
@@ -75,6 +79,7 @@ impl NoteKind {
             "canvas" => Self::Canvas,
             "chat" => Self::Chat,
             "memory" => Self::Memory,
+            "tasks" => Self::Tasks,
             _ => Self::Doc,
         }
     }

@@ -6,7 +6,8 @@ import { LanguageMenu } from "./LanguagePicker";
 import { getLocale, useT } from "../i18n";
 import { FolderIcon } from "./FolderIcon";
 
-export type Place = { kind: "all" } | { kind: "root" } | { kind: "folder"; id: string } | { kind: "trash" } | { kind: "search"; query: string };
+/** What the middle and right columns show: a list of notes, or the Tasks tab. */
+export type Place = { kind: "all" } | { kind: "root" } | { kind: "folder"; id: string } | { kind: "trash" } | { kind: "search"; query: string } | { kind: "tasks" };
 
 export interface TreeNode {
   folder: Folder;
@@ -194,6 +195,7 @@ export function Sidebar({ folders, place, onPlace, onNewFolder, onRenameFolder, 
       </form>
       <List dense style={{ padding: "0 8px" }}>
         <ListItem selected={place.kind === "all"} onClick={() => onPlace({ kind: "all" })} start={<Icon name="notes" />} headline={t("sidebar:all_notes")} />
+        <ListItem selected={place.kind === "tasks"} onClick={() => onPlace({ kind: "tasks" })} start={<Icon name="checklist" />} headline={t("sidebar:tasks")} />
       </List>
       <div style={{ display: "flex", alignItems: "center", paddingLeft: 16, paddingRight: 16, marginTop: 8 }}>
         <p className="qn-caption" style={{ flex: 1, color: "var(--md-sys-color-on-surface-variant)", fontSize: 11 }}>

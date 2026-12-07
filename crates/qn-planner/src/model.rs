@@ -83,10 +83,19 @@ pub struct Task {
     /// Nota livre.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+    /// Posição na lista ao arrastar (ver [`crate::rank`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rank: Option<String>,
+    /// Coluna do quadro do projeto em que está; sem coluna, fica na
+    /// primeira.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub column: Option<String>,
 }
 
-/// O que aconteceu ao concluir uma tarefa.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// O que aconteceu ao concluir uma tarefa. Vai para a tela como
+/// `{"kind": "done"}` ou `{"kind": "rescheduled", "due": "2026-12-14"}`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", content = "due", rename_all = "snake_case")]
 pub enum Completion {
     /// Ficou concluída.
     Done,
