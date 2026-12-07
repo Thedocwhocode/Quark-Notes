@@ -131,8 +131,9 @@ const CUT_FROM_CATALOG: &[&[u8]] = &[
 
 /// What a copy leaves out of each page it keeps: the notes written on it
 /// (annotations), its actions, its own XMP, the private data of the
-/// program that made it, its thumbnail, its article beads and the files
-/// associated with it (`AF`).
+/// program that made it, its thumbnail, its article beads, the files
+/// associated with it (`AF`) and its presentation steps (`PresSteps`),
+/// whose navigation nodes can carry an action, a script among them.
 const CUT_FROM_PAGE: &[&[u8]] = &[
     b"Annots",
     b"AA",
@@ -141,6 +142,7 @@ const CUT_FROM_PAGE: &[&[u8]] = &[
     b"Thumb",
     b"B",
     b"AF",
+    b"PresSteps",
 ];
 
 /// What a copy leaves out of every dictionary it keeps, wherever it is (a
@@ -1029,6 +1031,16 @@ pub fn first_pages_pdf(bytes: &[u8], pages: u32) -> Option<Vec<u8>> {
     std::panic::catch_unwind(|| cut_pages(bytes, pages, MAX_INFLATE_TOTAL))
         .ok()
         .flatten()
+}
+
+/// The whole file as a clean copy (phase 14 deliverable 5): every page,
+/// with what [`first_pages_pdf`] leaves out taken out, so no script,
+/// action run on opening, form, embedded file or link rides along in a
+/// copy saved outside the vault. `None` when no such copy can be made
+/// (an encrypted file, one that will not parse or one past the budget);
+/// the caller then offers the original only with a warning.
+pub fn clean_pdf(bytes: &[u8]) -> Option<Vec<u8>> {
+    first_pages_pdf(bytes, u32::MAX)
 }
 
 /// [`first_pages_pdf`] within a budget of `total` bytes for the object streams;

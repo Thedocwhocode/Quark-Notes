@@ -85,6 +85,10 @@ pub enum AttachmentError {
     /// The kept pieces no longer give back the file that was kept.
     #[error("the attachment is damaged")]
     Damaged,
+    /// No clean copy can be made of the file (encrypted, unreadable or too
+    /// large to rewrite); only the original can be saved, with a warning.
+    #[error("no clean copy can be made of this file")]
+    CannotClean,
 }
 
 /// An attachment as the window shows it.
@@ -359,6 +363,26 @@ impl Workspace {
             return Err(AttachmentError::Damaged.into());
         }
         Ok((row.into(), bytes))
+    }
+
+    /// The bytes a copy saved outside the vault gets (phase 14 deliverable
+    /// 5): by default the clean copy ([`qn_cite::clean_pdf`]), without
+    /// scripts, actions run on opening, forms, links or embedded files;
+    /// the original only when `clean` is false, which the window offers
+    /// with a warning. [`AttachmentError::CannotClean`] when no clean copy
+    /// can be made.
+    ///
+    /// > Analogy: a package handed over with its leaflets, stickers and
+    /// > hidden pockets taken out, keeping only the pages to read.
+    pub fn attachment_copy(&self, id: &str, clean: bool) -> Result<(AttachmentInfo, Vec<u8>)> {
+        let (info, bytes) = self.attachment_file(id)?;
+        if !clean {
+            return Ok((info, bytes));
+        }
+        // The opened original is wiped once the copy is made, or refused.
+        let bytes = zeroize::Zeroizing::new(bytes);
+        let copy = qn_cite::clean_pdf(&bytes).ok_or(AttachmentError::CannotClean)?;
+        Ok((info, copy))
     }
 
     /// Erases an attachment for good, here and (through the manifest) on
@@ -1189,6 +1213,60 @@ pub(crate) mod tests {
             err,
             CoreError::Attachment(AttachmentError::Damaged)
         ));
+    }
+
+    /// Phase 14 deliverable 5: a copy saved outside the vault is clean by
+    /// default (no script run on opening, no embedded file), keeps the
+    /// pages to read, and the original comes back only when asked for; a
+    /// file no clean copy can be made of says so.
+    #[test]
+    fn a_saved_copy_is_clean_unless_the_original_is_asked_for() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = ws(d.path());
+        let mut doc = Document::load_mem(&pdf_printing("Texto do artigo")).unwrap();
+        let script = doc.add_object(dictionary! {
+            "S" => "JavaScript", "JS" => Object::string_literal("app.alert('oi')"),
+        });
+        let embedded = doc.add_object(Stream::new(dictionary! {}, b"MZ programa".to_vec()));
+        // A script in a page's presentation steps, a navigation node's action.
+        let step = doc.add_object(dictionary! {
+            "S" => "JavaScript", "JS" => Object::string_literal("passo_escondido()"),
+        });
+        let first = *doc.get_pages().values().next().unwrap();
+        let node = dictionary! { "Type" => "NavNode", "NA" => step };
+        doc.get_object_mut(first)
+            .and_then(Object::as_dict_mut)
+            .unwrap()
+            .set("PresSteps", node);
+        let catalog = doc.catalog_mut().unwrap();
+        catalog.set("OpenAction", script);
+        catalog.set("AF", vec![Object::Reference(embedded)]);
+        let mut hostile = Vec::new();
+        doc.save_to(&mut hostile).unwrap();
+        let (_, att, _) = kept(w.add_pdf(None, "a.pdf", &hostile).unwrap());
+
+        let (info, original) = w.attachment_copy(&att.id, false).unwrap();
+        assert_eq!(info.id, att.id);
+        assert_eq!(original, hostile);
+        let (_, clean) = w.attachment_copy(&att.id, true).unwrap();
+        for bad in [
+            &b"JavaScript"[..],
+            b"OpenAction",
+            b"MZ programa",
+            b"passo_escondido",
+        ] {
+            assert!(contains(&original, bad));
+            assert!(!contains(&clean, bad), "{}", String::from_utf8_lossy(bad));
+        }
+        assert!(qn_cite::first_pages_text(&clean, 1, 1000).contains("Texto do artigo"));
+
+        // A file that is a PDF only by its first bytes has no clean copy.
+        let (_, broken, _) = kept(w.add_pdf(None, "b.pdf", b"%PDF-1.5\nnada aqui").unwrap());
+        assert!(matches!(
+            w.attachment_copy(&broken.id, true).unwrap_err(),
+            CoreError::Attachment(AttachmentError::CannotClean)
+        ));
+        assert!(w.attachment_copy(&broken.id, false).is_ok());
     }
 
     #[test]

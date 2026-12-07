@@ -135,6 +135,7 @@
   "attachment_wrong_note": "Só notas de texto recebem PDF.",
   "attachment_in_trash": "A nota está na lixeira. Restaure-a antes de anexar.",
   "attachment_damaged": "O PDF guardado não confere com o original e não foi aberto. Remova-o e anexe-o de novo.",
+  "attachment_cannot_clean": "Não dá para fazer uma cópia limpa deste PDF (ele é cifrado, está danificado ou é grande demais para reescrever). Se precisar dele, salve o original, marcando essa opção.",
   "model_busy_reading": "O modelo está lendo o PDF de uma ficha. Espere terminar ou pare a leitura.",
   "reference_none": "Esta nota não tem ficha de artigo.",
   "reference_no_pdf": "Esta nota não tem PDF para ler. Anexe o PDF do artigo e tente de novo.",

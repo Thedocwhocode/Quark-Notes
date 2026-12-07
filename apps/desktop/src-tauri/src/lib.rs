@@ -270,15 +270,22 @@ async fn attachments_incoming(
     blocking(&b, move |b| b.incoming_attachments(&note_id)).await
 }
 /// Saves an opened copy of an attached PDF in the Downloads folder, under a
-/// name not taken there, and says where it went.
+/// name not taken there, and says where it went. The copy is clean (no
+/// scripts, actions, forms, links or embedded files) unless `original` asks
+/// for the file as it was kept (phase 14 deliverable 5).
 #[tauri::command]
-async fn attachment_save(app: tauri::AppHandle, b: B<'_>, id: String) -> CmdResult<String> {
+async fn attachment_save(
+    app: tauri::AppHandle,
+    b: B<'_>,
+    id: String,
+    original: bool,
+) -> CmdResult<String> {
     let dir = app
         .path()
         .download_dir()
         .map_err(|_| Msg::new("export_no_folder"))?;
     blocking(&b, move |b| {
-        let (info, bytes) = b.attachment_file(&id)?;
+        let (info, bytes) = b.attachment_copy(&id, !original)?;
         backend::save_pdf(&dir, &info.name, &bytes).map(|p| p.display().to_string())
     })
     .await

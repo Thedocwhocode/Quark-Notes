@@ -149,7 +149,8 @@ export const api = {
   incomingAttachments: (noteId: string) =>
     invoke<IncomingAttachment[]>("attachments_incoming", { noteId }),
   /** Saves an opened copy in the Downloads folder; resolves to its path. */
-  saveAttachment: (id: string) => invoke<string>("attachment_save", { id }),
+  saveAttachment: (id: string, original: boolean) =>
+    invoke<string>("attachment_save", { id, original }),
   removeAttachment: (id: string) => invoke<void>("attachment_remove", { id }),
   moveNote: (id: string, folderId: string | null) =>
     invoke<NoteSummary>("note_move", { id, folderId }),
