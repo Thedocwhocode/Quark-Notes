@@ -9,6 +9,22 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.9.61] - 2026-12-06
+
+### Em linguagem simples
+
+#### Mudado
+
+- **O servidor de sincronização continua sem ler o que guarda, e agora isso é conferido.** Os PDFs e as notas chegam ao servidor cifrados, em pedaços, e ele só os guarda e repassa. Um arquivo feito para atacar quem o abre (um PDF malicioso, por exemplo) não tem com o que atacar no servidor, porque lá não existe nenhum programa que abra PDF, imagem, arquivo compactado ou documento do Office. Agora um teste quebra a montagem do app no dia em que alguém, sem querer, trouxer para o servidor um leitor desses, fizer o servidor gravar arquivos no disco ou criar um endereço que entregue um arquivo pelo navegador. É como uma agência dos Correios que não tem abridor de cartas no balcão: se ninguém pode abrir os envelopes ali, uma carta com veneno dentro não faz mal a quem trabalha lá.
+- **Ninguém mexe no que é de outra conta, nem forjando o endereço.** Testes novos fazem um estranho, alguém que só lê e alguém que edita tentarem, com o identificador de uma nota de outra pessoa, apagá-la, trocar o conteúdo dela, compartilhá-la, tirar alguém dela, publicar uma chave nova ou mandar uma chave falsa aos membros. Tudo é recusado e a nota fica como estava. Também ficou provado que quem só lê não consegue se promover, que ninguém tira um convite da caixa de outra pessoa mesmo sabendo o número dele, que ninguém desliga o aparelho de outra conta e que quem fica tentando é desconectado na quinta recusa.
+- **Nada muda para quem usa o app.** O servidor já se comportava assim; esta versão só trava esse comportamento com testes. Conversa com servidores e aparelhos da v0.9.60.
+
+### Mudado
+
+- `crates/qn-sync-server/tests/sem_leitores.rs` (novo): `the_server_builds_no_reader_of_file_formats` roda `cargo tree --frozen -e normal` no servidor e falha se aparecer uma crate de `FORMAT_READERS` (leitores de PDF, imagem e fonte, arquivos compactados, descompressão, Office e XML, áudio e vídeo, adivinhação de tipo), conferindo antes que a lista trouxe `qn-sync-server`, `tokio` e `axum` (um comando quebrado não passa vazio); `no_piece_becomes_a_file_on_disk` falha se o código de `src/` (em qualquer subpasta) tiver, fora de comentários, os identificadores `fs`, `File`, `OpenOptions`, `DirBuilder`, `Mmap` ou `MmapMut` (pegando também `use std::{fs}` e `use tokio::fs as disk`); `no_route_hands_out_a_file` lê cada `.route("…")`, mesmo várias na mesma linha, exige que sejam só `/v1/sync` e `/health`, e recusa à parte `route_service`, `nest`, `nest_service`, `fallback`, `merge`, `ServeDir` e `ServeFile`; `the_guards_catch_what_slips_past_a_plain_search` confere as guardas em código feito para escapar de uma busca simples.
+- `crates/qn-sync-server/tests/server.rs`: `forged_ids_reach_nothing_of_another_account`, na memória e no Postgres (`database`): estranho, leitor e editor mandam, cada pedido numa conexão própria, `Push` de dados (menos o editor), `Push` de época de chave, `Compact`, `DeleteDoc`, `Grant`, `Revoke`, `Settle` e `SendEnvelope` citando o documento, e o estranho também `Subscribe` sem sal; cada um recebe `Forbidden` (ou `BadRequest` quando o pedido concede ou tira a própria conta). Depois: o leitor que se concede `Editor` recebe `BadRequest`; `AckEnvelope` com o id de um envelope de outra conta não o apaga; `RevokeDevice` assinado por outra identidade sobre o aparelho da dona dá `NotFound` e o aparelho continua entrando; o histórico, os membros e os papéis seguem iguais; e a quinta recusa encerra a conexão (`MAX_STRIKES`). O histórico é lido por um aparelho que não escreveu nele (a leitura de recuperação deixa de fora o que o próprio aparelho mandou) e pela leitora, conferindo os três itens.
+- `docs/PLANO-DE-MATURIDADE.md`: fase 14, itens 1 e 5 feitos.
+
 ## [v0.9.60] - 2026-12-06
 
 ### Em linguagem simples

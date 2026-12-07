@@ -1104,6 +1104,202 @@ async fn reader_push_is_refused(addr: SocketAddr) {
     }
 }
 
+/// Phase 14: every request that names another account's document,
+/// envelope or device with a forged or leaked id is refused, whatever the
+/// asker's place: a stranger, a reader or an editor. Each attempt reaches
+/// nothing (the owner's log, members and inbox stay as they were), and a
+/// reader stays read-only.
+async fn forged_ids_reach_nothing_of_another_account(addr: SocketAddr) {
+    let alice = User::new();
+    let rita = User::new();
+    let eddie = User::new();
+    let mallory = User::new();
+    let alice_dev = alice.device();
+    let (rita_dev, eddie_dev, mallory_dev) = (rita.device(), eddie.device(), mallory.device());
+    let (doc, sub) = alice.doc("only-mine");
+    let mut a = Client::login(addr, &alice, &alice_dev).await;
+    // The server knows an account once it has logged in.
+    for (user, dev) in [
+        (&rita, &rita_dev),
+        (&eddie, &eddie_dev),
+        (&mallory, &mallory_dev),
+    ] {
+        drop(Client::login(addr, user, dev).await);
+    }
+    a.subscribe(sub.clone()).await;
+    for n in 1..=3 {
+        a.push(doc, n, b"secret").await;
+    }
+    for (member, role) in [
+        (rita.account(), Role::Reader),
+        (eddie.account(), Role::Editor),
+    ] {
+        a.grant(doc, member, role, Some(1), 0).await;
+        assert!(matches!(a.recv().await, ServerMsg::Granted { .. }));
+    }
+
+    // What each of them may not do to Alice's document, and the code the
+    // server answers. The editor's own edits are allowed, so they are left
+    // out of its row. Each attempt gets a connection of its own: five
+    // refusals on one connection end it (checked at the end).
+    let askers = [
+        ("stranger", &mallory, &mallory_dev),
+        ("reader", &rita, &rita_dev),
+        ("editor", &eddie, &eddie_dev),
+    ];
+    for (who, user, dev) in askers {
+        let mut refused = Vec::new();
+        if who != "editor" {
+            refused.push(ClientMsg::Push {
+                doc,
+                update: Fixed([0xd0; 16]),
+                data: ByteBuf::from(b"x".to_vec()),
+                kind: ItemKind::Data,
+            });
+        }
+        refused.extend([
+            ClientMsg::Push {
+                doc,
+                update: Fixed([0xd1; 16]),
+                data: ByteBuf::from(br#"{"note_id":"n","version":2,"envelopes":[]}"#.to_vec()),
+                kind: ItemKind::KeyEpoch,
+            },
+            ClientMsg::Compact {
+                doc,
+                covers: 3,
+                update: Fixed([0xd2; 16]),
+                data: ByteBuf::from(sealed(1, b"swapped base")),
+            },
+            ClientMsg::DeleteDoc { doc, receipt: None },
+            ClientMsg::Grant {
+                doc,
+                member: mallory.account(),
+                role: Role::Editor,
+                key_version: Some(1),
+                nonce: 0,
+            },
+            ClientMsg::Revoke {
+                doc,
+                member: rita.account(),
+                before: None,
+            },
+            ClientMsg::Settle {
+                doc,
+                reaped_seen: 0,
+            },
+            // A share envelope that names the document is the owner's.
+            ClientMsg::SendEnvelope {
+                to: rita.account(),
+                payload: ByteBuf::from(b"forged key".to_vec()),
+                nonce: 0,
+                doc: Some(doc),
+                key_version: Some(1),
+            },
+        ]);
+        // A stranger may not even follow it.
+        if who == "stranger" {
+            refused.push(ClientMsg::Subscribe {
+                docs: vec![Sub {
+                    salt: None,
+                    ..sub.clone()
+                }],
+            });
+        }
+        for msg in refused {
+            // Granting or removing oneself is turned back as a bad request
+            // before any role is looked at.
+            let to_self = matches!(&msg,
+                ClientMsg::Grant { member, .. } | ClientMsg::Revoke { member, .. }
+                    if *member == user.account());
+            let expect = if to_self {
+                ErrorCode::BadRequest
+            } else {
+                ErrorCode::Forbidden
+            };
+            let what = format!("{who}: {msg:?}");
+            let mut c = Client::login(addr, user, dev).await;
+            c.send(msg).await;
+            match c.recv().await {
+                ServerMsg::Error { code, .. } => assert_eq!(code, expect, "{what}"),
+                other => panic!("{what} must be refused, got {other:?}"),
+            }
+        }
+    }
+
+    // A reader cannot promote itself.
+    let mut r = Client::login(addr, &rita, &rita_dev).await;
+    r.grant(doc, rita.account(), Role::Editor, None, 0).await;
+    r.expect_error(ErrorCode::BadRequest).await;
+
+    // An envelope id that leaks to Mallory does not let her drop it from
+    // Rita's inbox.
+    a.send(ClientMsg::SendEnvelope {
+        to: rita.account(),
+        payload: ByteBuf::from(b"for rita".to_vec()),
+        nonce: 7,
+        doc: None,
+        key_version: None,
+    })
+    .await;
+    a.recv().await;
+    let id = match r.recv().await {
+        ServerMsg::Envelope { id, .. } => id,
+        other => panic!("expected the envelope, got {other:?}"),
+    };
+    let mut m = Client::login(addr, &mallory, &mallory_dev).await;
+    m.send(ClientMsg::AckEnvelope { id }).await;
+    m.send(ClientMsg::Ping).await;
+    assert_eq!(m.recv().await, ServerMsg::Pong);
+    let mut r = Client::login(addr, &rita, &rita_dev).await;
+    match r.recv().await {
+        ServerMsg::Envelope {
+            id: kept, payload, ..
+        } => {
+            assert_eq!((kept, payload.as_ref()), (id, &b"for rita"[..]));
+        }
+        other => panic!("the envelope must still wait for Rita, got {other:?}"),
+    }
+
+    // Mallory's own signature over Alice's device id revokes nothing.
+    m.send(mallory.revoke(alice_dev.key.public())).await;
+    m.expect_error(ErrorCode::NotFound).await;
+    drop(Client::login(addr, &alice, &alice_dev).await);
+
+    // Alice's log, members and roles are as she left them. A device that
+    // wrote nothing reads the log: catch-up leaves out a device's own
+    // edits, so the one that pushed them would see an empty log either way.
+    let whole: Vec<(u64, Vec<u8>)> = (1..=3).map(|seq| (seq, b"secret".to_vec())).collect();
+    let mut fresh = Client::login(addr, &alice, &alice.device()).await;
+    assert_eq!(fresh.subscribe(sub).await, (whole.clone(), 3));
+    let member = Sub {
+        doc,
+        salt: None,
+        since: 0,
+        intent: qn_sync_proto::SubIntent::Plain,
+    };
+    let (items, rita_head, rita_writes) = r
+        .subscribe_with(member.clone(), |i| (i.seq, i.data.into_vec()))
+        .await;
+    assert_eq!((items, rita_head, rita_writes), (whole, 3, false));
+    let mut e = Client::login(addr, &eddie, &eddie_dev).await;
+    let (_, _, eddie_writes) = e.subscribe_full(member.clone()).await;
+    assert!(eddie_writes);
+
+    // Someone who keeps guessing is cut off: the fifth refusal ends the
+    // connection.
+    let mut m = Client::login(addr, &mallory, &mallory_dev).await;
+    for _ in 0..4 {
+        m.send(ClientMsg::Subscribe {
+            docs: vec![member.clone()],
+        })
+        .await;
+        m.expect_error(ErrorCode::Forbidden).await;
+    }
+    m.send(ClientMsg::Subscribe { docs: vec![member] }).await;
+    m.expect_error(ErrorCode::Forbidden).await;
+    assert!(m.closed().await, "five refusals must end the connection");
+}
+
 async fn key_epochs_and_compaction(addr: SocketAddr) {
     let alice = User::new();
     let bob = User::new();
@@ -2438,6 +2634,7 @@ mod mem {
         large_items_catch_up_in_frames_that_fit,
         reader_role,
         reader_push_is_refused,
+        forged_ids_reach_nothing_of_another_account,
         key_epochs_and_compaction,
         stale_edits_are_turned_back,
         key_changes_under_load_never_let_an_old_key_in,
@@ -2551,6 +2748,7 @@ async fn database() {
     on_db(&url, large_items_catch_up_in_frames_that_fit).await;
     on_db(&url, reader_role).await;
     on_db(&url, reader_push_is_refused).await;
+    on_db(&url, forged_ids_reach_nothing_of_another_account).await;
     on_db(&url, key_epochs_and_compaction).await;
     on_db(&url, stale_edits_are_turned_back).await;
     on_db(&url, key_changes_under_load_never_let_an_old_key_in).await;

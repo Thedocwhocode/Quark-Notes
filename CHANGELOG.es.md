@@ -11,6 +11,12 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.9.61: el servidor de sincronización sigue sin leer lo que guarda, y ahora se comprueba
+
+- **El servidor de sincronización sigue sin leer lo que guarda, y ahora se comprueba.** Los PDF y las notas llegan al servidor cifrados, en pedazos, y él solo los guarda y los reenvía. Un archivo hecho para atacar a quien lo abre (un PDF malicioso, por ejemplo) no tiene con qué atacar en el servidor, porque allí no hay ningún programa que abra PDF, imágenes, archivos comprimidos o documentos de Office. Ahora una prueba rompe la compilación de la app el día en que alguien, sin querer, traiga al servidor un lector de esos, haga que el servidor escriba archivos en el disco o cree una dirección que entregue un archivo por el navegador. Es como una oficina de correos sin abrecartas en el mostrador: si nadie puede abrir sobres allí, una carta con veneno no daña a quien trabaja en ella.
+- **Nadie toca lo de otra cuenta, ni falsificando la dirección.** Pruebas nuevas hacen que un extraño, alguien que solo lee y alguien que edita intenten, con el identificador de una nota de otra persona, borrarla, cambiar su contenido, compartirla, sacar a alguien de ella, publicar una clave nueva o enviar una clave falsa a los miembros. Todo se rechaza y la nota queda como estaba. También quedó probado que quien solo lee no puede ascenderse, que nadie saca una invitación del buzón de otra persona aunque sepa su número, que nadie desactiva el dispositivo de otra cuenta y que quien sigue intentando es desconectado en el quinto rechazo.
+- **Nada cambia para quien usa la app.** El servidor ya se comportaba así; esta versión solo fija ese comportamiento con pruebas. Habla con servidores y dispositivos de la v0.9.60.
+
 ### v0.9.60: el PDF que todavía está llegando aparece en la nota
 
 - **El PDF que todavía está llegando aparece en la nota.** Cuando otro dispositivo adjunta un PDF, ahora aparece enseguida en la fila de adjuntos de la nota, atenuado, con cuánto ha llegado ("Llegando… 40%"). Antes solo aparecía cuando llegaba entero, y quien abría la nota no sabía que había un archivo en camino.

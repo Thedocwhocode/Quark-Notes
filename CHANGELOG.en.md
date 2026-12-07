@@ -11,6 +11,12 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.9.61: the sync server still reads nothing it keeps, and that is now checked
+
+- **The sync server still reads nothing it keeps, and that is now checked.** PDFs and notes reach the server encrypted, in pieces, and it only keeps and passes them on. A file made to attack whoever opens it (a malicious PDF, say) has nothing to attack on the server, because no program there opens a PDF, an image, an archive or an Office document. A test now breaks the app's build the day someone, by mistake, brings such a reader into the server, makes it write files to disk or adds an address that hands out a file in the browser. Like a post office with no letter opener at the counter: if nobody can open envelopes there, a poisoned letter harms none of the staff.
+- **Nobody touches another account's things, not even by forging the address.** New tests have a stranger, someone who only reads and someone who edits try, with the id of another person's note, to delete it, swap its content, share it, take someone off it, publish a new key or send members a fake key. All of it is refused and the note stays as it was. They also prove that a reader cannot promote themselves, that nobody can take an invite out of someone else's inbox even knowing its number, that nobody can switch off another account's device, and that whoever keeps trying is disconnected at the fifth refusal.
+- **Nothing changes for whoever uses the app.** The server already behaved this way; this version only locks it in with tests. It talks to v0.9.60 servers and devices.
+
 ### v0.9.60: a PDF still arriving shows on the note
 
 - **A PDF still arriving shows on the note.** When another device attaches a PDF, it now shows at once in the note's row of attachments, dimmed, with how much has come ("Arriving… 40%"). Before, it only showed once it had arrived whole, and whoever opened the note did not know a file was on its way.
