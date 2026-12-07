@@ -4467,13 +4467,18 @@ impl Workspace {
                 continue;
             }
             // The mark goes only with the check's outcome (see
-            // `owe_rotation_for_removed`), or once a newer key of ours
-            // already left everyone unvouched out.
+            // `owe_rotation_for_removed`). A newer key alone settles
+            // nothing: it may have come through the manifest, its epoch
+            // (and who it hands the key to) not read yet. Like a cheque
+            // that arrived before its remittance slip, it waits until the
+            // slip says who was paid; reading that epoch redoes this check
+            // for its own recipients (CodeRabbit on PR 100).
             let newest = self.newest_key_version(note_id)?;
             match awaits_share_parts(&value) {
                 Some((version, kept)) if version >= newest => {
                     self.owe_rotation_for_removed(note_id, version, &kept, newest)?;
                 }
+                Some(_) if self.epoch_read(note_id)? < newest => {}
                 _ => self.store.delete_meta(&key)?,
             }
         }
@@ -9275,6 +9280,59 @@ mod stale_tests {
         changed_again_without(&out, &note_id, &bia_ws);
         assert!(edits(&out, doc).is_empty(), "the edit waits for key 3");
         assert!(w.store.meta(&mark).unwrap().is_none());
+    }
+
+    /// A newer key 3 reaches this device through the manifest before its
+    /// epoch is in the log (another device of ours made it, Bia still in
+    /// it), and the server refuses Bia's new share at that key. The hold on
+    /// key 2 stays until key 3's epoch is read: a newer key alone does not
+    /// show who it was handed to. Once read, the key changes again without
+    /// her, and the edit waits for that key (CodeRabbit on PR 100).
+    #[test]
+    fn a_newer_key_from_the_manifest_keeps_the_hold_until_its_epoch_is_read() {
+        let (d, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (mut w, bia_ws, mut s, note_id, doc, bia, winner, [_, refusal]) =
+            awaiting_a_new_share(&d, &b);
+        w.sync_handle(&mut s, epoch_item(doc, 3, &winner)).unwrap();
+        assert!(edits(&w.sync_poll(&mut s).unwrap(), doc).is_empty());
+        // Key 3, Bia in it, known here only from the manifest.
+        let (third, third_key) = rival_epoch(
+            &w,
+            &note_id,
+            &[w.identity.public(), bia_ws.identity.public()],
+        );
+        w.store_note_key(&note_id, &third_key).unwrap();
+        let ServerMsg::GrantStale { nonce, .. } = refusal else {
+            unreachable!()
+        };
+        let refusal = ServerMsg::GrantStale {
+            doc,
+            member: bia,
+            key_version: 3,
+            nonce,
+            member_role: None,
+        };
+        let mut out = w.sync_handle(&mut s, refusal).unwrap();
+        out.extend(w.sync_poll(&mut s).unwrap());
+        assert!(edits(&out, doc).is_empty(), "nothing before key 3 is read");
+        assert!(fold_waits_for_key(&mut w, &mut s, &note_id), "nor a fold");
+
+        let mut out = w.sync_handle(&mut s, epoch_item(doc, 4, &third)).unwrap();
+        out.extend(w.sync_poll(&mut s).unwrap());
+        let (again_id, again) = pushed_epoch_of(&out, &note_id).expect("the key changes again");
+        assert_eq!(again.version, 4);
+        assert!(
+            again.key_for(&bia_ws.identity).unwrap().is_none(),
+            "left out"
+        );
+        assert!(edits(&out, doc).is_empty(), "the edit waits for key 4");
+        let mut out = w.sync_handle(&mut s, ack(doc, again_id, 5)).unwrap();
+        out.extend(w.sync_poll(&mut s).unwrap());
+        let sent = edits(&out, doc);
+        assert!(
+            !sent.is_empty() && sent.iter().all(|(_, v)| *v == 4),
+            "{sent:?}"
+        );
     }
 
     /// Shares `w`'s note with `who` and walks it to delivered (granted,
