@@ -1582,9 +1582,11 @@ malware, então, acontece onde o arquivo é decifrado: no aparelho de quem o rec
      se não der para ler) o diálogo avisa e deixa a verificação desmarcada, e o app
      se recusa a verificar sem esse sim. O texto diz também que a proteção em tempo
      real do Windows segue as mesmas regras e pode olhar a cópia salva de qualquer
-     jeito; um Defender desligado ou fora do modo normal não é usado. Se o app não
-     conseguir saber se há antivírus, o diálogo diz isso e o botão vira "Salvar sem
-     verificar". Um resultado que não seja limpo não salva
+     jeito; um Defender desligado, fora do modo normal ou cujo modo não dá para ler
+     não é usado. Se a procura em si falhar e o app não souber se há antivírus, o
+     diálogo diz isso e o botão vira "Salvar sem verificar"; um ClamAV instalado que
+     não responde conta como antivírus nenhum (botão de salvar comum). Uma resposta
+     do ClamAV sem o NUL final é erro, nunca "limpo". Um resultado que não seja limpo não salva
      nada e oferece salvar mesmo assim: ameaça encontrada (com o nome, quando o
      antivírus dá), arquivo grande demais para o antivírus, antivírus que não
      respondeu, e o código 2 do Defender, que a Microsoft documenta tanto para

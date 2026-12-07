@@ -340,41 +340,90 @@ describe("the antivirus check before a copy is saved", () => {
     await waitFor(() => expect(saveAttachment).toHaveBeenCalledWith("a1", false, true, false));
   });
 
-  it("still says why a copy was held back when another note is open by then", async () => {
-    let answer: (o: SaveOutcome) => void = () => {};
-    const saveAttachment = vi.fn(() => new Promise<SaveOutcome>((r) => (answer = r)));
-    const { onError, onNotice, rerender } = bar({
-      attachments: vi.fn().mockResolvedValue([att("a1")]),
-      saveAttachment,
-      antivirusInfo: vi.fn().mockResolvedValue(clamav),
-    });
+  /**
+   * Opens the save dialog with ClamAV ticked and confirms it, with the check
+   * still running: `answer` gives the check's outcome later. `attachments`
+   * reads the note (the first reading should hold `a1`).
+   */
+  async function saveWaitingOnClamav(attachments = vi.fn().mockResolvedValue([att("a1")])) {
+    let resolve: (o: SaveOutcome) => void = () => {};
+    const saveAttachment = vi.fn(() => new Promise<SaveOutcome>((r) => (resolve = r)));
+    const shown = bar({ attachments, saveAttachment, antivirusInfo: vi.fn().mockResolvedValue(clamav) });
     await openSave();
     await scanBox("ClamAV");
     await confirmSave();
     await waitFor(() => expect(saveAttachment).toHaveBeenCalled());
+    return { ...shown, attachments, answer: (o: SaveOutcome) => resolve(o) };
+  }
+
+  /** ClamAV's answer that it found something, with no name given. */
+  const flaggedByClamav: SaveOutcome = { kind: "flagged", scanner: "ClamAV", signature: null };
+
+  /** What the app says when ClamAV held `a1.pdf` back. */
+  const heldByClamav = () => t("attachments:held_flagged", { name: "a1.pdf", scanner: "ClamAV" });
+
+  it("still says why a copy was held back when another note is open by then", async () => {
+    const { onError, onNotice, rerender, answer } = await saveWaitingOnClamav();
     rerender("n2");
-    await act(async () => answer({ kind: "flagged", scanner: "ClamAV", signature: null }));
-    await waitFor(() => expect(onError).toHaveBeenCalledWith(t("attachments:held_flagged", { name: "a1.pdf", scanner: "ClamAV" })));
+    await act(async () => answer(flaggedByClamav));
+    await waitFor(() => expect(onError).toHaveBeenCalledWith(heldByClamav()));
     expect(onNotice).not.toHaveBeenCalled();
     expect(screen.queryByShadowText(t("attachments:held_title"))).toBeNull();
   });
 
   it("says why when the file is gone from the note by the time the check answers", async () => {
-    let answer: (o: SaveOutcome) => void = () => {};
-    const saveAttachment = vi.fn(() => new Promise<SaveOutcome>((r) => (answer = r)));
-    const attachments = vi.fn().mockResolvedValueOnce([att("a1")]).mockResolvedValue([]);
-    const { onError, rerender } = bar({ attachments, saveAttachment, antivirusInfo: vi.fn().mockResolvedValue(clamav) });
-    await openSave();
-    await scanBox("ClamAV");
-    await confirmSave();
-    await waitFor(() => expect(saveAttachment).toHaveBeenCalled());
+    const { onError, rerender, attachments, answer } = await saveWaitingOnClamav(
+      vi.fn().mockResolvedValueOnce([att("a1")]).mockResolvedValue([]),
+    );
     // Another device removed the file: the note is read again, now empty.
     rerender("n1", 1);
     await waitFor(() => expect(attachments).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(screen.queryByShadowText("a1.pdf")).toBeNull());
-    await act(async () => answer({ kind: "flagged", scanner: "ClamAV", signature: null }));
-    await waitFor(() => expect(onError).toHaveBeenCalledWith(t("attachments:held_flagged", { name: "a1.pdf", scanner: "ClamAV" })));
+    await act(async () => answer(flaggedByClamav));
+    await waitFor(() => expect(onError).toHaveBeenCalledWith(heldByClamav()));
     expect(screen.queryByShadowText(t("attachments:held_title"))).toBeNull();
+  });
+
+  /**
+   * A save held by ClamAV whose answer comes in the same moment as a reading
+   * of the note that no longer has the file, in the order given: the list
+   * on screen has not been drawn again when the answer is applied.
+   */
+  async function heldAsTheFileGoes(listFirst: boolean) {
+    let relist: (l: AttachmentInfo[]) => void = () => {};
+    const { onError, rerender, attachments, answer } = await saveWaitingOnClamav(
+      vi
+        .fn()
+        .mockResolvedValueOnce([att("a1")])
+        .mockImplementation(() => new Promise<AttachmentInfo[]>((r) => (relist = r))),
+    );
+    rerender("n1", 1);
+    await waitFor(() => expect(attachments).toHaveBeenCalledTimes(2));
+    await act(async () => {
+      if (listFirst) relist([]);
+      answer(flaggedByClamav);
+      if (!listFirst) relist([]);
+    });
+    await waitFor(() => expect(onError).toHaveBeenCalledWith(heldByClamav()));
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(screen.queryByShadowText(t("attachments:held_title"))).toBeNull();
+  }
+
+  it("says why when the note is read again without the file just before the check answers", async () => {
+    await heldAsTheFileGoes(true);
+  });
+
+  it("says why when the check answers just before the note is read again without the file", async () => {
+    await heldAsTheFileGoes(false);
+  });
+
+  it("says why a copy was held back when the bar has closed by the time the check answers", async () => {
+    const { onError, onNotice, view, answer } = await saveWaitingOnClamav();
+    // A canvas note, the library or the trash opens: the bar goes away.
+    view.unmount();
+    await act(async () => answer(flaggedByClamav));
+    expect(onError).toHaveBeenCalledWith(heldByClamav());
+    expect(onNotice).not.toHaveBeenCalled();
   });
 
   it("says so, and saves only unchecked, when the app cannot tell whether there is an antivirus", async () => {

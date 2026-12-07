@@ -91,8 +91,8 @@ impl Defender {
                 .join("v1.0")
                 .join("powershell.exe")
         });
-        // Settings that cannot be read count as "at work" and "may send":
-        // the person is then asked, which is the careful side.
+        // Settings that cannot be read leave Defender out: its running mode
+        // is then unknown, and it may be in Passive Mode.
         let printed = powershell
             .map(|ps| {
                 let mut cmd = Command::new(ps);
@@ -177,14 +177,15 @@ fn version_key(name: &str) -> Option<Vec<u64>> {
 /// unless it is off ("False") or runs in any mode other than "Normal" (an
 /// empty mode is an older Defender, which has none but normal). Only cloud
 /// protection off (0) or samples never sent (2) keep the file here. A line
-/// that does not have the four parts counts as at work and may send, and
+/// that does not have the four parts counts as not at work, since its
+/// running mode is unknown (Defender may then be in Passive Mode), and
 /// numbers that do not read count as may send: the person is then asked,
 /// which is the careful side.
 fn settings(printed: &str) -> Settings {
     let fields: Vec<&str> = printed.trim().split('|').map(str::trim).collect();
     let [enabled, mode, maps, consent] = fields[..] else {
         return Settings {
-            active: true,
+            active: false,
             may_send: true,
         };
     };
@@ -396,10 +397,11 @@ mod tests {
         ] {
             assert!(!at_work(set_aside), "{set_aside:?}");
         }
-        // A line without its four parts counts as at work: the person is
-        // then asked.
-        for unreadable in ["", "False", "False|Passive Mode", "garbage"] {
-            assert!(at_work(unreadable), "{unreadable:?}");
+        // A line without its four parts leaves Defender out: its running
+        // mode is unknown, and it may be in Passive Mode.
+        for unreadable in ["", "True", "True|Normal", "True|Normal|0", "garbage"] {
+            assert!(!at_work(unreadable), "{unreadable:?}");
+            assert!(settings(unreadable).may_send, "{unreadable:?}");
         }
     }
 

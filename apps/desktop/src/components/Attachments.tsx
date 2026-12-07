@@ -7,7 +7,7 @@
 // vault; the window only ever holds the one being added. A PDF another
 // device attached that is still on its way shows in the same row with how
 // much of it came, or that its upload was not finished (protocol 13).
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Button, Checkbox, Dialog, IconButton, Icon, Tooltip } from "../ui";
 import { useApi } from "../lib/context";
 import { useAlive } from "../lib/alive";
@@ -84,6 +84,9 @@ export function AttachPdfButton({
   );
 }
 
+/** A copy the antivirus held back, with what "save anyway" needs. */
+type Held = { a: AttachmentInfo; original: boolean; outcome: SaveOutcome };
+
 /** The note's PDFs, or nothing when it has none. */
 export function AttachmentsBar({
   noteId,
@@ -108,7 +111,14 @@ export function AttachmentsBar({
   const [saving, setSaving] = useState<AttachmentInfo | null>(null);
   // A copy the antivirus check held back, with how it was asked for, so
   // "save anyway" saves the same copy, unchecked.
-  const [held, setHeld] = useState<{ a: AttachmentInfo; original: boolean; outcome: SaveOutcome } | null>(null);
+  const [held, setHeldState] = useState<Held | null>(null);
+  // The same answer, read at once by a list read that ends before the next
+  // render: it must learn of an answer it would otherwise drop unseen.
+  const heldRef = useRef<Held | null>(null);
+  const setHeld = useCallback((h: Held | null) => {
+    heldRef.current = h;
+    setHeldState(h);
+  }, []);
   // Each read is numbered, so one that ends late (for a note closed since)
   // never replaces the list of the note now open.
   const reads = useRef(0);
@@ -138,7 +148,7 @@ export function AttachmentsBar({
     setHeld(null);
     setAnnounce("");
     seen.current = null;
-  }, [noteId]);
+  }, [noteId, setHeld]);
 
   useEffect(() => {
     const read = ++reads.current;
@@ -149,12 +159,21 @@ export function AttachmentsBar({
     };
     api.attachments(noteId).then((l) => {
       if (!fresh()) return;
+      // Read at once by an antivirus answer that comes back before the
+      // next render.
+      listRef.current = l;
       setList(l);
       // A question about a file no longer here has nothing to act on.
       const here = (a: AttachmentInfo | null) => (a && l.some((x) => x.id === a.id) ? a : null);
       setSaving(here);
       setRemoving(here);
-      setHeld((h) => (h && here(h.a) ? h : null));
+      // An antivirus answer about a file gone has no dialog to open, but
+      // the person still learns the copy was not saved, and why.
+      const h = heldRef.current;
+      if (h && !here(h.a)) {
+        setHeld(null);
+        onError(heldText(h.outcome, h.a.name, t));
+      }
     }, failed);
     api.incomingAttachments(noteId).then((l) => {
       if (!fresh()) return;
@@ -173,14 +192,16 @@ export function AttachmentsBar({
     setBusy(a.id);
     try {
       const outcome = await api.saveAttachment(a.id, original, scan, allowSend);
-      if (!alive.current) return;
-      // The dialog only opens for a file still shown: with another note
-      // open by now, or the file gone from this one, there is nothing to
-      // ask about, but the person still learns the copy was not saved, and
-      // why.
-      const shown = noteRef.current === a.note_id && listRef.current.some((x) => x.id === a.id);
-      if (outcome.kind === "saved") onNotice(t("attachments:saved", { path: outcome.path }));
-      else if (shown) setHeld({ a, original, outcome });
+      // The dialog only opens for a file still shown: with the bar gone
+      // (another kind of note, the library or the trash open), another
+      // note open by now, or the file gone from this one, there is nothing
+      // to ask about, but the person still learns the copy was not saved,
+      // and why. The list is read as it is now, not as last drawn.
+      const shown =
+        alive.current && noteRef.current === a.note_id && listRef.current.some((x) => x.id === a.id);
+      if (outcome.kind === "saved") {
+        if (alive.current) onNotice(t("attachments:saved", { path: outcome.path }));
+      } else if (shown) setHeld({ a, original, outcome });
       else onError(heldText(outcome, a.name, t));
     } catch (e) {
       if (alive.current) onError(errorText(e));

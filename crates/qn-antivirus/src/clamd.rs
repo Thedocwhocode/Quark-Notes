@@ -158,13 +158,29 @@ fn trusted_owner(uid: u32, own: Option<u32>, passwd: &str) -> bool {
 }
 
 /// The user id the app runs as, read without unsafe code: on Linux, the
-/// owner of `/proc/self`; elsewhere, the owner of the home folder.
+/// real id on the `Uid:` line of `/proc/self/status` (not the owner of
+/// `/proc/self`, which the kernel makes `root` once the app marks itself
+/// not dumpable, as it does at start); elsewhere, the owner of the home
+/// folder.
 fn own_uid() -> Option<u32> {
     #[cfg(target_os = "linux")]
-    let mine = std::fs::metadata("/proc/self");
+    {
+        status_uid(&std::fs::read_to_string("/proc/self/status").ok()?)
+    }
     #[cfg(not(target_os = "linux"))]
-    let mine = std::fs::metadata(std::env::var_os("HOME")?);
-    mine.ok().map(|m| m.uid())
+    {
+        std::fs::metadata(std::env::var_os("HOME")?)
+            .ok()
+            .map(|m| m.uid())
+    }
+}
+
+/// The real user id on the `Uid:` line of a `/proc/<pid>/status` text (the
+/// first of its four ids: real, effective, saved, file system).
+#[cfg(any(target_os = "linux", test))]
+fn status_uid(status: &str) -> Option<u32> {
+    let ids = status.lines().find_map(|l| l.strip_prefix("Uid:"))?;
+    ids.split_whitespace().next()?.parse().ok()
 }
 
 /// Whether a folder with these permission bits and owner can hold a
@@ -355,7 +371,9 @@ fn send(s: &mut UnixStream, mut buf: &[u8], deadline: Instant) -> std::io::Resul
 
 /// Reads one NUL-ended reply, at most [`MAX_REPLY`] bytes, by `deadline`
 /// (each read may only wait the time left); the daemon may also close the
-/// connection right after it.
+/// connection right after it. A reply without its NUL (the peer closed
+/// first, or sent more than [`MAX_REPLY`]) is an error, never a verdict: a
+/// cut-off `stream: OK` must not pass as clean.
 fn reply(s: &mut UnixStream, deadline: Instant) -> std::io::Result<String> {
     let mut out = Vec::new();
     let mut buf = [0u8; 512];
@@ -368,9 +386,11 @@ fn reply(s: &mut UnixStream, deadline: Instant) -> std::io::Result<String> {
             Err(e) => return Err(e),
         }
     }
-    if let Some(end) = out.iter().position(|&b| b == 0) {
-        out.truncate(end);
-    }
+    let end = out
+        .iter()
+        .position(|&b| b == 0)
+        .ok_or(std::io::ErrorKind::UnexpectedEof)?;
+    out.truncate(end);
     Ok(String::from_utf8_lossy(&out).into_owned())
 }
 
@@ -723,6 +743,38 @@ mod tests {
         assert!(connect(&path, Instant::now()).is_err());
     }
 
+    /// The reply a peer gives by writing `sent` and closing.
+    fn reply_to(sent: &[u8]) -> std::io::Result<String> {
+        let (mut ours, mut theirs) = UnixStream::pair()?;
+        theirs.write_all(sent)?;
+        drop(theirs);
+        reply(&mut ours, Instant::now() + Duration::from_secs(5))
+    }
+
+    /// Only a reply ended by its NUL counts: a `stream: OK` cut off before
+    /// it (the peer closed first), or a flood with no NUL at all, is an
+    /// error and never a clean verdict.
+    #[test]
+    fn a_reply_without_its_nul_is_never_a_verdict() {
+        assert_eq!(reply_to(b"stream: OK\0").expect("whole"), "stream: OK");
+        let cut = reply_to(b"stream: OK").expect_err("cut off");
+        assert_eq!(cut.kind(), std::io::ErrorKind::UnexpectedEof);
+        assert!(reply_to(&[b'x'; 2 * MAX_REPLY]).is_err());
+    }
+
+    /// The app's real user id comes from the `Uid:` line, whatever the
+    /// effective one, and a text without it gives none.
+    #[test]
+    fn the_real_user_id_is_read_from_the_status_text() {
+        let status =
+            "Name:\tquark-notes\nUmask:\t0022\nUid:\t1000\t0\t0\t0\nGid:\t1000\t1000\t1000\t1000\n";
+        assert_eq!(status_uid(status), Some(1000));
+        assert_eq!(status_uid("Name:\tx\n"), None);
+        assert_eq!(status_uid("Uid:\tnot-a-number\n"), None);
+        #[cfg(target_os = "linux")]
+        assert!(own_uid().is_some());
+    }
+
     /// The error a connect ended with (it must have failed).
     fn failure(got: std::io::Result<UnixStream>) -> std::io::ErrorKind {
         got.map(|_| ()).expect_err("the connect should fail").kind()
@@ -884,7 +936,10 @@ mod tests {
 
     /// A real daemon whose queue is full: it listens but never accepts, so
     /// once its queue fills a connect waits. Those connects are given up on
-    /// at the deadline, and past the cap no new one starts.
+    /// at the deadline, and past the cap no new one starts. Linux only: on
+    /// a full queue Linux makes a connect wait, while macOS and the BSDs
+    /// refuse it at once (the cap itself is checked everywhere above).
+    #[cfg(target_os = "linux")]
     #[test]
     fn a_daemon_whose_queue_is_full_cannot_pile_up_connects() {
         static PLACES: Places = Places::new();

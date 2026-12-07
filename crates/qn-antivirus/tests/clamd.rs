@@ -42,23 +42,39 @@ fn a_daemon_that_answers_is_still_refused_in_a_folder_anyone_can_write_to() {
     assert!(Clamd::at(&open.join("missing.sock")).is_none());
 }
 
+/// A folder where a socket can be trusted, with a daemon answering in its
+/// `private` folder: every folder above a trusted socket must be safe, and
+/// the system's temporary folder never is, so the build folder is tried,
+/// then the home folder. With neither, the test fails and says why: a check
+/// that cannot run is an error, never "nothing to check".
+fn trusted_fixture() -> (tempfile::TempDir, PathBuf) {
+    let bases = [
+        Some(PathBuf::from(env!("CARGO_TARGET_TMPDIR"))),
+        std::env::var_os("HOME").map(PathBuf::from),
+    ];
+    for base in bases.iter().flatten() {
+        let Ok(tmp) = tempfile::tempdir_in(base) else {
+            continue;
+        };
+        let target = folder(tmp.path(), "private", 0o700).join("clamd.sock");
+        answers_pong(&target);
+        if Clamd::at(&target).is_some() {
+            return (tmp, target);
+        }
+    }
+    panic!(
+        "no folder with safe parents to hold a trusted socket (tried {bases:?}): \
+         some folder above each is writable by its group or others, or owned by \
+         another user"
+    );
+}
+
 /// A link to a real, trusted socket is refused when the link itself stands
 /// in a folder anyone can write to (anyone could point it elsewhere), and
 /// accepted in a folder only this user can write to.
 #[test]
 fn a_link_where_anyone_could_swap_it_is_refused_even_to_a_trusted_socket() {
-    // The build folder, not the system's temporary one: every folder above
-    // a trusted socket must be safe, and `/tmp` never is.
-    let tmp = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("dir");
-    let private = folder(tmp.path(), "private", 0o700);
-    let target = private.join("clamd.sock");
-    answers_pong(&target);
-    if Clamd::at(&target).is_none() {
-        // Some folder above the build folder is open to others here, so no
-        // socket in it can be trusted and the link proves nothing.
-        eprintln!("skipped: the build folder's ancestors are not safe on this machine");
-        return;
-    }
+    let (tmp, target) = trusted_fixture();
     let open = folder(tmp.path(), "open", 0o777);
     let swappable = open.join("clamd.ctl");
     std::os::unix::fs::symlink(&target, &swappable).expect("link");
