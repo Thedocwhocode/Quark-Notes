@@ -1318,6 +1318,13 @@ malware, então, acontece onde o arquivo é decifrado: no aparelho de quem o rec
      domínio separado, com `Content-Type: application/octet-stream`,
      `Content-Disposition: attachment`, `X-Content-Type-Options: nosniff` e
      `Content-Security-Policy: sandbox`, para que nada seja aberto como página.
+   *Feito:* na v0.9.61, `crates/qn-sync-server/tests/sem_leitores.rs` conferido em todo
+   `cargo test`: falha se a montagem normal do servidor (o `cargo tree` dele, com o que
+   vem por outras crates) incluir um leitor de PDF, imagem, fonte, arquivo compactado,
+   Office, áudio ou vídeo, um descompressor ou um adivinhador de tipo de arquivo; se o
+   código do servidor abrir ou gravar arquivos (`std::fs`, `tokio::fs`, `File`,
+   `OpenOptions`); e se ele ganhar rota além de `/v1/sync` e `/health` (inclusive
+   `nest`, `fallback`, `ServeDir` e `ServeFile`).
 2. **Cotas por conta.** Hoje os limites são por IP; faltam limites por conta. Entram
    teto de espaço guardado, de número de pedaços e de bytes enviados por dia, conferidos
    antes de gravar; uma conta no limite recebe um erro claro, e a janela diz quanto
@@ -1401,6 +1408,17 @@ malware, então, acontece onde o arquivo é decifrado: no aparelho de quem o rec
    confere se o aparelho tem acesso àquele item, e quem só lê não escreve nem apaga.
    Testes tentam, com identificadores forjados, ler, trocar e apagar itens de outra
    conta, e todos devem falhar.
+   *Feito:* na v0.9.61, o teste `forged_ids_reach_nothing_of_another_account` (na
+   memória e no Postgres) faz um estranho, um leitor e um editor pedirem, sobre o
+   documento de outra pessoa, tudo o que é só do dono ou de quem escreve: escrever
+   (estranho e leitor), publicar época de chave, trocar a base (`Compact`), apagar,
+   compartilhar, tirar um membro, confirmar o envio (`Settle`), mandar envelope de
+   chave citando o documento e, para o estranho, acompanhá-lo. Tudo é recusado, e no
+   fim o histórico, os membros e os papéis estão como estavam. Também: um leitor não se
+   promove; um id de envelope que vaza não deixa outra conta tirá-lo da caixa do
+   destinatário; a assinatura de outra conta não revoga um aparelho; e cinco recusas
+   seguidas encerram a conexão de quem fica tentando. O código já conferia tudo isso;
+   os testes travam o comportamento.
 6. **Integridade e dados roubados.** A cifra dos pedaços já impede trocar, mover,
    cortar ou adulterar um pedaço sem ser notado. Falta perceber um arquivo inteiro
    trocado por uma versão antiga e válida, ou apagado. Um manifesto assinado sozinho
