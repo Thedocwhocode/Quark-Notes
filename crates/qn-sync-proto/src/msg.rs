@@ -410,6 +410,14 @@ pub enum ServerMsg {
     },
     Welcome {
         account: AccountId,
+        /// The log's generation (protocol 14, phase 14 deliverable 7b): a
+        /// random id the server keeps with its data and makes anew whenever
+        /// that data came back from a backup. A device that saw another one
+        /// before knows the server may have lost what it confirmed since the
+        /// backup, and sends everything it holds again. `None` from a server
+        /// before protocol 14.
+        #[serde(default)]
+        generation: Option<Fixed<16>>,
     },
     /// The server stored the update as `seq`. `duplicate` = it already had it.
     Ack {

@@ -1,7 +1,7 @@
 // The people this vault deals with (trust on first use, with a "verified"
 // mark after comparing fingerprints) and this account's devices, where a
 // lost one can be revoked.
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, Button, Chip, Dialog, Switch, Tabs } from "../ui";
 import { useApi } from "../lib/context";
 import { errorText } from "../lib/api";
@@ -77,8 +77,27 @@ export function TrustDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // The list on screen when a fresh one was asked for. Until the server's
+  // answer replaces it, that old list (maybe from before a restore) stays
+  // hidden, so a "revoked" row is never read as the server's word. A
+  // request that fails ends the wait (`failed`): the error shows with the
+  // refresh button, and the old list stays hidden.
+  const devicesNow = useRef(devices);
+  devicesNow.current = devices;
+  const [stale, setStale] = useState<{ list: DeviceView[] | null; failed: boolean } | null>(null);
+  const fresh = !stale || devices !== stale.list;
+  // Which request is the latest, so an older one that fails late does not
+  // end the wait for a newer one.
+  const asked = useRef(0);
+
   const refreshDevices = useCallback(() => {
-    if (online) api.devicesList().catch((e) => setError(errorText(e)));
+    if (!online) return;
+    const n = ++asked.current;
+    setStale({ list: devicesNow.current, failed: false });
+    api.devicesList().catch((e) => {
+      setError(errorText(e));
+      if (asked.current === n) setStale((s) => (s ? { ...s, failed: true } : s));
+    });
   }, [api, online]);
 
   useEffect(() => {
@@ -119,7 +138,11 @@ export function TrustDialog({
         </>
       }
     >
-        <Tabs value={tab === "contacts" ? 0 : 1} onChange={(i) => setTab(i === 0 ? "contacts" : "devices")} tabs={[t("trust:tab_contacts"), t("trust:tab_devices")]} />
+        <Tabs value={tab === "contacts" ? 0 : 1} onChange={(i) => {
+          setTab(i === 0 ? "contacts" : "devices");
+          // Opening the devices tab asks the server again, as the button does.
+          if (i === 1) refreshDevices();
+        }} tabs={[t("trust:tab_contacts"), t("trust:tab_devices")]} />
         {tab === "contacts" ? (
           <>
             <p className="qn-text" style={{ fontSize: 14, color: "var(--md-sys-color-on-surface-variant)" }}>
@@ -166,16 +189,19 @@ export function TrustDialog({
                 {t("trust:devices_offline")}
               </Alert>
             )}
-            {online && !devices && (
+            {online && (!devices || !fresh) && !stale?.failed && (
               <p className="qn-text" style={{ fontSize: 14, paddingTop: 16, paddingBottom: 16 }}>{t("trust:loading")}</p>
             )}
-            {devices && (
+            {devices && fresh && (
               <div role="list" className="qn-rows">
                 {devices.map((d) => (
                   <div role="listitem" className="qn-row" key={d.id}>
                     <div className="qn-row-main" style={{ opacity: d.revoked ? 0.6 : 1 }}>
                       <code>{d.id.slice(0, 16)}…</code>
                       <div className="qn-row-meta">{t("trust:device_meta", { created: when(d.created_at), seen: when(d.last_seen) })}</div>
+                      {/* Known here but gone from a server restored from an
+                          older backup: still revocable (the server keeps it). */}
+                      {!d.on_server && <div className="qn-row-meta">{t("trust:off_server")}</div>}
                     </div>
                     {d.this_device ? (
                       <Chip tone="primary" label={t("trust:this_device")} />

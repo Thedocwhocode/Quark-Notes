@@ -92,7 +92,15 @@ pub use msg::{
 /// empties one left untouched for a long time and says so
 /// ([`ServerMsg::Reaped`](crate::ServerMsg::Reaped)), which an app before
 /// it cannot read.
-pub const PROTOCOL_VERSION: u16 = 13;
+///
+/// Protocol 14 (v0.9.67): the server names its log's generation in
+/// [`ServerMsg::Welcome`](crate::ServerMsg::Welcome), made anew whenever its
+/// data comes back from a backup (phase 14, deliverable 7b). A device that
+/// sees a new one, or a log shorter than what it already read, sends again
+/// everything the server may have lost since the backup. An app before it
+/// would keep its place past the restored log's end and miss everything
+/// written after the restore until the log grew back past that place.
+pub const PROTOCOL_VERSION: u16 = 14;
 /// The message of an [`ErrorCode::AccountClosed`] about the account this
 /// connection logged in as: another device changed the vault's keys and
 /// closed it. The same code with [`OTHER_ACCOUNT_CLOSED`] is about someone

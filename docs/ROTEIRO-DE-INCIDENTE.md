@@ -27,6 +27,7 @@ quantos aparelhos uma conta tem e quais contas compartilham notas entre si
 | Alertas | Mesmo log, linhas com alvo `qn_security::alert`, nível `ERROR` | `... logs sync \| grep 'qn_security::alert'` |
 | Contadores desde o último início | Página interna `GET /metrics` (formato Prometheus), em `QN_ADMIN_BIND` | No compose ela fica no endereço local do contêiner: `docker compose -f deploy/docker-compose.yml exec sync bash -c 'exec 3<>/dev/tcp/127.0.0.1/9787; printf "GET /metrics HTTP/1.0\r\n\r\n" >&3; cat <&3'` |
 | Disco | Log, aviso "stored data passed the disk alarm" | Ver `QN_STORAGE_ALERT_GIB` em `crates/qn-sync-server/src/main.rs` |
+| Backup | Log do serviço `backup`: `qn_backup: ok` a cada cópia, `qn_backup: FALHOU:` e o motivo quando falha | `docker compose -f deploy/docker-compose.yml --profile backup logs backup`; um dia sem `qn_backup: ok` pede olhar o motivo e o bucket |
 
 Cada linha de segurança traz o tipo do evento (`event`), o número da conexão
 (`conn`), o endereço do cliente (`ip`) e o motivo. A exceção é a conexão recusada pelo
@@ -94,15 +95,13 @@ Na ordem, sem pular:
    nenhum. Numa VPS nova com volume novo, a variável basta.
 4. **Reconstrua de uma imagem limpa.** Faça o deploy de novo a partir do `main`, numa
    VPS nova se a invasão foi da máquina e não só do contêiner.
-5. **Decida sobre o banco.** Se ele pode ter sido apagado ou adulterado, restaure o
-   último backup de antes do incidente (veja "Restaurar o backup"). Atenção: o que foi
-   confirmado pelo servidor entre o backup e o incidente **não volta sozinho**. Cada
-   aparelho guarda a nota inteira e lembra até onde o servidor já confirmou; ele não
-   reenvia o que já foi confirmado, então essas edições ficam só nos aparelhos que as
-   viram. Até o reenvio automático chegar (backup imutável, parte b desta entrega),
-   avise as pessoas que o servidor voltou a uma data e confira, na restauração, se uma
-   edição feita depois do backup está mesmo no servidor (veja como em "Restaurar o
-   backup").
+5. **Decida sobre o banco.** Se ele pode ter sido apagado ou adulterado, restaure a
+   última cópia de antes do incidente (veja "Restaurar o backup"). O que o servidor
+   confirmou entre a cópia e o incidente volta sozinho: cada aparelho percebe, no
+   próximo login, que o servidor voltou de um backup e reenvia o que tem. Mesmo
+   assim, avise as pessoas que o servidor voltou a uma data e que vale abrir o app
+   em cada aparelho, porque um aparelho que ficar desligado só reenvia quando ligar
+   (veja os limites em "Restaurar o backup").
 6. **Avise as pessoas** (veja "Comunicação").
 
 ## Aparelho roubado ou perdido
@@ -134,18 +133,143 @@ de quem é cada conta.
 
 ## Restaurar o backup
 
-Enquanto o backup imutável fora do servidor (próxima parte desta entrega) não chega,
-vale o procedimento do [guia do deploy](../deploy/README.md#backup-do-postgres): um
-`pg_restore` num Postgres limpo. Depois, confira em duas etapas:
+As cópias ficam no bucket com bloqueio de objetos, cifradas para uma chave guardada
+fora do servidor ([guia do deploy](../deploy/README.md#backup-imutável-do-postgres)).
 
-1. Dois aparelhos que já usavam a conta voltam a sincronizar entre si. Isso prova que o
-   servidor responde, e só isso: eles mostram as edições que já tinham guardadas, com ou
-   sem o servidor.
-2. A prova de que uma edição feita **depois** do backup está no servidor vem de um
-   aparelho que nunca a recebeu: ligue à conta um aparelho novo (ou uma instalação
-   limpa, sem dados, na mesma conta) e abra a nota. Esse aparelho só tem o que o
-   servidor lhe entrega. Se a edição não aparece nele, é o limite descrito no passo 5
-   de "Grave": ela está nos aparelhos que a viram, não no servidor.
+Os comandos rodam **na VPS**, por SSH, onde o banco existe; o guia do deploy
+mostra como levar a cópia e a chave até lá e como achar o projeto do compose.
+
+1. **Escolha a cópia e confira que ela é autêntica.** A mais recente de antes do
+   incidente. Se o banco pode ter sido adulterado sem ninguém perceber por alguns
+   dias, volte a uma cópia de antes do primeiro sinal no log; os aparelhos reenviam
+   o que veio depois dela. Baixe-a com o `buscar.sh`, no seu computador, com uma
+   credencial sua que só lê o bucket (o comando está no guia do deploy). A
+   credencial do servidor grava, e a chave pública do age mora nele: quem o invadiu
+   pode gravar uma cópia forjada, com soma que confere, por cima de um nome ou sob
+   um nome novo. Nada guardado no servidor consegue provar o contrário, porque o
+   invasor tem tudo o que o backup automático tem. A prova vem de fora dele: a data
+   em que o **provedor** gravou cada objeto, que ninguém com a credencial muda. O
+   `buscar.sh` só aceita uma cópia (e a soma dela) que o provedor gravou antes de
+   `QN_RESTORE_BEFORE`, logo depois da hora escrita no nome, numa versão só, e a
+   baixa exatamente na versão que conferiu; um bucket que não guarda versões (a
+   versão aparece como `null`) é recusado, porque lá uma gravação por cima não
+   deixaria rastro. Em
+   `QN_RESTORE_BEFORE` vai o momento mais antigo em que o servidor ou a credencial
+   de gravação podem ter caído em outras mãos; na dúvida, um momento anterior (os
+   aparelhos reenviam o que vier depois). Uma cópia gravada antes disso só pode ter
+   vindo do backup agendado. Um nome com mais de uma versão pode ser sinal de
+   invasão (ou de que ela começou antes do que se pensava), ou só de duas cópias
+   rodadas no mesmo segundo: o script para, e
+   você só segue escolhendo a versão pela data do provedor (ele lista as versões da
+   cópia e as da soma de uma vez). No R2, que não guarda versões, confirme antes
+   que a regra de bloqueio do bucket cobre o prefixo das cópias e que o prazo dela
+   alcança a cópia escolhida: depois do prazo, uma gravação comum troca o objeto. Restaurar uma cópia forjada seria grave: o SQL dela roda no banco com o
+   usuário dono dele. Troque a credencial de gravação do bucket depois de qualquer
+   invasão.
+2. **Pare todos os servidores do Sync que usam o banco.** O `sync` do compose
+   (`docker compose -p NOME -f ARQUIVO stop sync`) e qualquer outro apontado para o
+   mesmo banco (um deploy antigo, uma réplica, um de teste), e deixe-os parados até
+   o passo 4. A restauração recusa um banco com outras conexões abertas e, durante
+   ela inteira, segura as travas que um servidor precisa para subir: um servidor que
+   suba no meio espera ela acabar (até 30 minutos; passado isso, ele para com um
+   erro no log e é só subi-lo de novo quando ela terminar), e só então completa as
+   migrações do banco restaurado e passa a gravar; um que já estava de pé faz a
+   restauração desistir. A restauração apaga antes todas as tabelas do Sync no
+   banco, então uma cópia de uma versão mais antiga do servidor também volta num
+   banco já migrado, sem sobras do banco de antes.
+3. **Restaure.** Rode `qn-restore` com a cópia, a chave secreta e a URL do banco
+   (o comando completo está no guia do deploy; rode com `--user` do seu usuário,
+   que lê a chave guardada só para você), numa VPS limpa: a chave secreta passa por
+   ela durante a restauração, e quem controlar a VPS nessa hora a leva. Ele confere
+   a soma `.sha256` (e para sem ela, a não ser com `QN_RESTORE_NO_SHA256=1`), recusa
+   uma cópia adulterada ou cifrada para outra chave, troca todo o conteúdo do banco
+   pelo da cópia, apaga a geração do registro (a cópia já vem sem ela) e sobe o
+   número da trava de servidor único, para que um servidor antigo ainda ligado em
+   algum lugar não consiga voltar a gravar. Tudo isso numa transação só: se algo
+   falha no meio (uma cópia cortada, o disco cheio), o banco fica como estava, com
+   a mesma geração de escrita, e tentar de novo parte do mesmo ponto. Uma cópia de
+   um servidor anterior às migrações da geração do registro (13) ou da trava de
+   escrita também volta: a restauração pula a tabela que a cópia não tem, e o
+   servidor completa as migrações ao subir, com a geração nascendo vazia (nova).
+4. **Suba o Sync.** Ele cria uma geração nova do registro. Cada aparelho, no próximo
+   login, vê a geração diferente (ou um registro que termina antes do ponto que ele
+   já tinha lido) e reenvia sozinho: as edições e as notas novas (o que o servidor já
+   tem não muda nada), as chaves mais novas das notas dele (e, quando a cópia parou
+   algumas trocas antes, cada troca no meio, só para quem já estava na nota naquela
+   chave), os convites de quem participa delas, as remoções de pessoas das notas
+   dele, as revogações de aparelhos que ele fez, as notas que ele apagou para
+   sempre e as limpezas do histórico ("esquecer versões antigas"), que a cópia
+   tinha desfeito. O app não pede nada a ninguém.
+5. **Confira.** Um aparelho ligado à conta **depois** da restauração (ou uma
+   instalação limpa) só tem o que o servidor lhe entrega: abra nele uma nota editada
+   depois da data da cópia, quando o aparelho que a editou já tiver entrado.
+
+Os limites, para dizer às pessoas com franqueza:
+
+- **Um aparelho desligado só reenvia quando ligar.** Até lá, o que só ele tinha
+  continua só nele.
+- **O fechamento de uma conta feito depois da cópia volta atrás, até o aparelho
+  que fez a troca de chaves entrar.** A conta antiga reaparece no servidor. O
+  aparelho que fez a troca guarda o pedido de fechamento (os quatro mais recentes)
+  e, quando entra e percebe a restauração, fecha a conta antiga de novo sozinho,
+  antes de seguir na conta nova. **Não peça uma segunda troca de chaves:** ela
+  fecha a conta em uso, não a antiga. Se a troca foi por vazamento, abrir o app
+  logo que o Sync volta não basta: quem tem as chaves vazadas pode entrar na conta
+  antiga antes do fechamento. Então suba o Sync com o acesso restrito aos aparelhos
+  de confiança, como na revogação de aparelho logo abaixo, peça à pessoa que abra
+  o app nesse aparelho e só devolva o acesso público quando ele voltar a
+  sincronizar na conta nova (ele fecha as contas antigas antes de seguir nela). Se
+  não houver como restringir o acesso, diga com franqueza que a exposição continua
+  até esse aparelho entrar: nesse intervalo, quem tem as chaves vazadas lê o que a
+  conta antiga tinha na cópia. Se esse aparelho não existe mais, a conta antiga
+  fica aberta no servidor restaurado com o que a cópia tinha, cifrado com as chaves
+  antigas, e quem tem as chaves vazadas consegue ler esse conteúdo; diga isso à
+  pessoa com franqueza. O mesmo vale, mesmo com o aparelho ainda em uso, em três
+  casos em que ele não tem o que reenviar. Uma troca de chaves fechada numa versão
+  anterior à 0.9.67: até essa versão, o aparelho apagava o pedido de fechamento
+  assim que o servidor confirmava (é como ter jogado fora o canhoto antes de a loja
+  perder o registro). Uma troca mais antiga que as quatro guardadas: com cinco ou
+  mais trocas depois da cópia, o pedido da primeira já saiu da lista, e aquela conta
+  pode ficar aberta. E um aparelho que mudou para outro servidor depois da troca e
+  voltou para o restaurado: a mudança de servidor apaga os pedidos guardados,
+  porque o servidor novo nunca teve aquelas contas.
+- **Quem participa de uma nota vê o convite de novo.** É o reenvio, não um convite
+  novo, e não dá acesso a nada que a pessoa já não tivesse.
+- **Uma revogação de aparelho feita depois da cópia só volta a valer quando o
+  aparelho que a fez entra de novo.** Até lá, o servidor restaurado não sabe dela:
+  o aparelho revogado (um celular roubado, por exemplo) consegue entrar. Quando o
+  aparelho que revogou entra, ele reenvia a revogação, e o servidor passa a recusar
+  o revogado, mesmo um aparelho que a cópia não conhecia. Por isso, logo depois de
+  subir o Sync, avise as pessoas que revogaram aparelhos nos últimos dias para abrir
+  o app no aparelho de onde revogaram, antes de qualquer outra coisa; se esse
+  aparelho não existe mais, que revoguem de novo, de outro aparelho da conta: na
+  aba Aparelhos, o app mostra também os aparelhos que ele já viu na lista do
+  servidor e que o servidor restaurado não lista mais (com uma linha dizendo isso),
+  e a revogação deles vale, porque o servidor guarda a revogação de um aparelho que
+  não conhece e o recusa daí em diante. O app guarda até 64 desses aparelhos, os
+  vistos mais recentemente. Se nenhum aparelho que sobrou chegou a ver o perdido na
+  lista, ou se ele já saiu dessa memória de 64 (uma conta com muitos aparelhos
+  trocados), o caminho é a troca completa das chaves da conta, que fecha a conta
+  antiga e, com ela, a entrada de todos os aparelhos antigos. Se a
+  revogação foi o motivo do incidente (um aparelho roubado ou perdido), abrir o
+  app logo que o Sync volta não basta: o aparelho revogado pode entrar primeiro.
+  Então não reabra o Sync a todos de uma vez. Suba-o com o acesso restrito aos
+  aparelhos de confiança (uma lista de endereços permitidos no proxy ou no
+  firewall da VPS, ou o domínio fechado ao público e aberto só por uma VPN), peça à
+  pessoa que abra o app no aparelho de onde revogou (ou revogue de novo, de outro
+  aparelho da conta) e confirme que a revogação chegou ao servidor restaurado:
+  atualize a aba Aparelhos (feche e abra de novo) e veja o aparelho perdido como
+  revogado **sem** a linha que diz que o servidor não o lista mais. Essa linha quer
+  dizer que o "revogado" vem só da memória do app, e não prova nada sobre o
+  servidor restaurado (o reenvio pode nem ter chegado); a confirmação é o servidor
+  listar o aparelho, revogado. Se o aparelho perdido não aparece na aba e o caminho foi a troca completa das chaves, a confirmação é a troca ter terminado no aparelho que a fez, com a conta antiga fechada. Só então devolva o acesso público. Se não houver como restringir o acesso, diga com franqueza que a
+  exposição continua até a revogação chegar: nesse intervalo, o aparelho revogado
+  entra e lê o que a conta dele lê.
+  > Analogia: depois de trocar a fechadura, você só entrega as chaves novas e
+  > reabre a porta da rua quando confirma que a antiga não abre mais.
+  O mesmo vale para uma nota apagada: só quem apagou pede de novo.
+- **Uma restauração feita sem o `qn-restore`, que mantenha a geração antiga e não
+  encurte o registro, não é percebida.** Por isso restaure sempre com ele.
 
 ## Depois do incidente
 

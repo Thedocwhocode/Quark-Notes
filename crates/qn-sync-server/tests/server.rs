@@ -151,7 +151,7 @@ impl Client {
         let (mut c, nonce) = Self::connect(addr).await;
         c.send_auth(user, dev, &nonce, None).await;
         match c.recv().await {
-            ServerMsg::Welcome { account } => assert_eq!(account, user.account()),
+            ServerMsg::Welcome { account, .. } => assert_eq!(account, user.account()),
             other => panic!("expected welcome, got {other:?}"),
         }
         c
@@ -2261,6 +2261,33 @@ async fn device_revocation(addr: SocketAddr) {
         }
         other => panic!("expected the device list, got {other:?}"),
     }
+
+    // A device this server never saw (one revoked after the backup it came
+    // back from, told again by the device that revoked it) is kept as
+    // revoked, so it is refused when it first logs in here (v0.9.67).
+    let tablet = alice.device();
+    let unseen = tablet.key.public();
+    l.send(alice.revoke(unseen)).await;
+    assert_eq!(
+        l.recv().await,
+        ServerMsg::DeviceRevoked {
+            device: Fixed(unseen)
+        }
+    );
+    let (mut late, nonce) = Client::connect(addr).await;
+    late.send_auth(&alice, &tablet, &nonce, None).await;
+    late.expect_error(ErrorCode::AuthFailed).await;
+    l.send(ClientMsg::ListDevices).await;
+    match l.recv().await {
+        ServerMsg::Devices { items } => {
+            let tablet = items.iter().find(|d| d.device.0 == unseen).unwrap();
+            assert!(tablet.revoked);
+        }
+        other => panic!("expected the device list, got {other:?}"),
+    }
+    // Someone else's device is still not theirs to revoke.
+    l.send(alice.revoke(theirs)).await;
+    l.expect_error(ErrorCode::NotFound).await;
 }
 
 async fn header_generations(addr: SocketAddr) {
@@ -2654,6 +2681,76 @@ mod mem {
     );
 }
 
+/// The log generation a new login of `user` on `dev` is welcomed with
+/// (protocol 14).
+async fn generation_at_login(addr: SocketAddr, user: &User, dev: &Device) -> [u8; 16] {
+    let (mut c, nonce) = Client::connect(addr).await;
+    c.send_auth(user, dev, &nonce, None).await;
+    match c.recv().await {
+        ServerMsg::Welcome {
+            generation: Some(g),
+            ..
+        } => g.0,
+        other => panic!("expected a welcome with the log generation, got {other:?}"),
+    }
+}
+
+/// Protocol 14 (v0.9.67): every login is welcomed with the log's
+/// generation, the same at each login and on another server process on
+/// the same storage, and a new one once the data came back from a backup
+/// (which leaves it out), so the devices know to send again what the
+/// backup lacks.
+#[tokio::test]
+async fn the_log_generation_marks_a_restore_in_memory() {
+    let repo = MemRepo::new();
+    let alice = User::new();
+    let dev = alice.device();
+    let addr = serve(repo.clone()).await;
+    let seen = generation_at_login(addr, &alice, &dev).await;
+    assert_eq!(generation_at_login(addr, &alice, &dev).await, seen);
+    let again = serve(repo.clone()).await;
+    assert_eq!(generation_at_login(again, &alice, &dev).await, seen);
+    let restored = serve(repo.restored_copy()).await;
+    let after = generation_at_login(restored, &alice, &dev).await;
+    assert_ne!(after, seen, "data from a backup gets a new generation");
+    assert_eq!(generation_at_login(restored, &alice, &dev).await, after);
+}
+
+/// [`the_log_generation_marks_a_restore_in_memory`] on a database, where a restore
+/// is the backup script's dump, made without the generation's row
+/// (`deploy/backup`): a server started again on the same database keeps
+/// the generation, and one started on the restored data makes a new one.
+async fn the_log_generation_marks_a_restore_on_db(url: &str) {
+    let first = fresh_db(url).await;
+    let alice = User::new();
+    let dev = alice.device();
+    let again = PgRepo::connect(url)
+        .await
+        .expect("connect again")
+        .writing_without_claim_for_tests();
+    let one = generation_at_login(serve(first).await, &alice, &dev).await;
+    let reopened = PgRepo::connect(url)
+        .await
+        .expect("connect again")
+        .writing_without_claim_for_tests();
+    let two = generation_at_login(serve(reopened).await, &alice, &dev).await;
+    assert_eq!(one, two, "a server started again keeps the generation");
+    let restored = generation_at_login(
+        serve({
+            again
+                .execute_for_tests("DELETE FROM qn_log_generation")
+                .await
+                .expect("leave the generation out");
+            again
+        })
+        .await,
+        &alice,
+        &dev,
+    )
+    .await;
+    assert_ne!(restored, one, "data from a backup gets a new generation");
+}
+
 #[tokio::test]
 async fn a_card_from_before_is_pinned_at_login_in_memory() {
     let repo = MemRepo::new();
@@ -2772,6 +2869,7 @@ async fn database() {
     the_day_has_a_ceiling(serve_repo_with(fresh_db(&url).await, daily_only()).await).await;
     items_have_a_ceiling(serve_repo_with(fresh_db(&url).await, few_items()).await).await;
     usage_is_counted_on(fresh_db(&url).await).await;
+    device_tombstones_have_a_ceiling_on(fresh_db(&url).await).await;
     a_full_account_still_changes_its_folder_list_on(fresh_db(&url).await).await;
     counters_match_a_recount(&url).await;
     deleting_a_doc_on_db(&url).await;
@@ -2781,6 +2879,9 @@ async fn database() {
     an_unclaimed_server_does_not_write(&url).await;
     a_server_whose_claim_was_lost_cannot_write(&url).await;
     a_migration_fences_the_previous_version(&url).await;
+    a_server_started_mid_restore_migrates_the_restored_database(&url).await;
+    a_claim_migrates_what_a_restore_brought_back(&url).await;
+    the_log_generation_marks_a_restore_on_db(&url).await;
     // What an emptying gave back matches a count made from scratch.
     let emptied = orphans_are_emptied_on(fresh_db(&url).await).await;
     emptied.recount_usage_for_tests().await.unwrap();
@@ -2816,17 +2917,10 @@ async fn a_migration_fences_the_previous_version(url: &str) {
             .await
             .expect("the old server writes")
     );
-    // The database as the previous version left it: without the protocol
-    // 13 step, which is the last one.
-    old.execute_for_tests(
-        "DROP INDEX qn_docs_provisional;
-         ALTER TABLE qn_docs DROP COLUMN provisional;
-         ALTER TABLE qn_docs DROP COLUMN touched_at;
-         ALTER TABLE qn_docs DROP COLUMN reaped_head;
-         UPDATE qn_schema SET version = version - 1",
-    )
-    .await
-    .expect("go back one step");
+    // The database as the previous version left it.
+    old.execute_for_tests(ONE_STEP_BACK)
+        .await
+        .expect("go back one step");
     let new = PgRepo::connect(url)
         .await
         .expect("the new version migrates");
@@ -2839,6 +2933,92 @@ async fn a_migration_fences_the_previous_version(url: &str) {
         !new.account_exists(account(0xc2)).await.unwrap(),
         "nothing it tried was kept"
     );
+    drop(claim);
+}
+
+/// Takes the database back to the previous version's schema: without the
+/// protocol 14 step (the log's generation), which is the last one, as a
+/// copy made before it restores it.
+const ONE_STEP_BACK: &str = "DROP TABLE qn_log_generation;
+     UPDATE qn_schema SET version = version - 1";
+
+/// Fails unless the last step's table is there again.
+const LAST_STEP_IS_IN: &str = "SELECT value FROM qn_log_generation LIMIT 0";
+
+/// The schema lock's key ("QNMIGR"), as the server and restore.sh take it.
+/// A test of the server's own pins restore.sh to it; here, a key that no
+/// longer matched would let the server start without waiting.
+const SCHEMA_LOCK: i64 = 0x514E_4D49_4752;
+
+/// The schema version a database has now, read on its own connection.
+async fn schema_version(url: &str) -> i64 {
+    let (c, conn) = tokio_postgres::connect(url, tokio_postgres::NoTls)
+        .await
+        .expect("connect to read the version");
+    tokio::spawn(conn);
+    c.query_one("SELECT version FROM qn_schema", &[])
+        .await
+        .expect("read the version")
+        .get(0)
+}
+
+/// CodeRabbit on PR 100: a server that starts while a restore is under way
+/// waits for it, then migrates the database the restore left. Reading the
+/// version of the database being replaced, it would skip the steps an older
+/// copy still needs, and serve without them.
+async fn a_server_started_mid_restore_migrates_the_restored_database(url: &str) {
+    drop(fresh_db(url).await);
+    let current = schema_version(url).await;
+    let (mut restore, conn) = tokio_postgres::connect(url, tokio_postgres::NoTls)
+        .await
+        .expect("connect as the restore");
+    tokio::spawn(conn);
+    // As restore.sh: the schema lock for the whole transaction, then an
+    // older copy in place of what was there.
+    let t = restore.transaction().await.expect("begin the restore");
+    t.execute("SELECT pg_advisory_xact_lock($1)", &[&SCHEMA_LOCK])
+        .await
+        .expect("take the schema lock");
+    t.batch_execute(ONE_STEP_BACK)
+        .await
+        .expect("restore an older copy");
+    let address = url.to_owned();
+    let starting = tokio::spawn(async move { PgRepo::connect(&address).await });
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    assert!(
+        !starting.is_finished(),
+        "the server must wait for the restore to end"
+    );
+    t.commit().await.expect("the restore ends");
+    let started = starting
+        .await
+        .expect("the start ran")
+        .expect("the server migrates the restored database");
+    assert_eq!(schema_version(url).await, current, "every step is back");
+    started
+        .execute_for_tests(LAST_STEP_IS_IN)
+        .await
+        .expect("the last step is back");
+}
+
+/// A restore that ran between a server's migrations and its claim (the
+/// moment it takes the database) can bring back an older copy too: the
+/// claim migrates it before the server serves.
+async fn a_claim_migrates_what_a_restore_brought_back(url: &str) {
+    drop(fresh_db(url).await);
+    let current = schema_version(url).await;
+    let repo = PgRepo::connect(url).await.expect("connect");
+    repo.execute_for_tests(ONE_STEP_BACK)
+        .await
+        .expect("a restore of an older copy");
+    let claim = repo
+        .claim_sole_writer()
+        .await
+        .expect("the claim migrates and holds");
+    assert_eq!(schema_version(url).await, current, "every step is back");
+    repo.execute_for_tests(LAST_STEP_IS_IN)
+        .await
+        .expect("the last step is back");
     drop(claim);
 }
 
@@ -3613,6 +3793,66 @@ async fn items_have_a_ceiling(addr: SocketAddr) {
     );
     assert_eq!(ack_seq(a.push(doc, 5, b"x").await), (4, false));
     assert_eq!(a.push(doc, 6, b"x").await, over(doc, 6, QuotaLimit::Items));
+}
+
+/// v0.9.67: an unknown device revoked by its account becomes a tombstone,
+/// until the account has [`MAX_DEVICES`] devices on record; past that the
+/// revocation is refused, so signed revocations of made-up keys cannot fill
+/// the database. Another account's device is never touched, and its own
+/// login is refused once revoked this way.
+async fn device_tombstones_have_a_ceiling_on<R: Repo>(repo: R) {
+    use qn_sync_server::MAX_DEVICES;
+    let alice = qn_sync_proto::Fixed([0xa1; 16]);
+    let bob = qn_sync_proto::Fixed([0xb2; 16]);
+    let laptop = qn_sync_proto::Fixed([0xd1; 32]);
+    let bobs = qn_sync_proto::Fixed([0xd2; 32]);
+    repo.register_device(alice, [1; 64], laptop, [2; 64])
+        .await
+        .unwrap();
+    repo.register_device(bob, [3; 64], bobs, [4; 64])
+        .await
+        .unwrap();
+    assert!(!repo.revoke_device(alice, bobs, [5; 64]).await.unwrap());
+    assert!(
+        repo.register_device(bob, [3; 64], bobs, [4; 64])
+            .await
+            .unwrap()
+    );
+    // The laptop is on record already: room for MAX_DEVICES - 1 more.
+    for n in 1..MAX_DEVICES {
+        let mut key = [0u8; 32];
+        key[..8].copy_from_slice(&(n as u64).to_be_bytes());
+        assert!(
+            repo.revoke_device(alice, qn_sync_proto::Fixed(key), [5; 64])
+                .await
+                .unwrap(),
+            "tombstone {n}"
+        );
+    }
+    assert!(
+        !repo
+            .revoke_device(alice, qn_sync_proto::Fixed([0xee; 32]), [5; 64])
+            .await
+            .unwrap()
+    );
+    // A device already on record is still revoked past the ceiling.
+    assert!(repo.revoke_device(alice, laptop, [5; 64]).await.unwrap());
+    let mut first = [0u8; 32];
+    first[..8].copy_from_slice(&1u64.to_be_bytes());
+    assert!(
+        !repo
+            .register_device(alice, [1; 64], qn_sync_proto::Fixed(first), [2; 64])
+            .await
+            .unwrap()
+    );
+    let devices = repo.devices(alice).await.unwrap();
+    assert_eq!(devices.len(), MAX_DEVICES);
+    assert!(devices.iter().all(|d| d.revoked));
+}
+
+#[tokio::test]
+async fn device_tombstones_have_a_ceiling() {
+    device_tombstones_have_a_ceiling_on(MemRepo::new()).await;
 }
 
 /// The repository counts each owner's bytes and items through appends,

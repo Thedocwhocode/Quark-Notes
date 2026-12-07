@@ -19,5 +19,6 @@
   "device_meta": "Linked {{created}} · last seen {{seen}}",
   "this_device": "This computer",
   "revoked": "Revoked",
-  "revoke": "Revoke"
+  "revoke": "Revoke",
+  "off_server": "No longer on the server's list: the server came back from a backup taken before this device joined. If it was lost, revoke it here: the server keeps the revocation and refuses the device."
 }

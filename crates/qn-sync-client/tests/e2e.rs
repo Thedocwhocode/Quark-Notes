@@ -10,7 +10,7 @@ use common::{Dev, FAST, PW, header_blob, pdf_with_content, serve as serve_repo, 
 use qn_core::proto::Role;
 use qn_core::{ChatMessage, NoteKind, Workspace};
 use qn_sync_client::{ClientError, Event, Status, SyncClient, fetch_header};
-use qn_sync_server::{MemRepo, Repo};
+use qn_sync_server::{Access, MemRepo, Repo};
 
 /// How long a device waits for something before the test fails.
 const WAIT: Duration = Duration::from_secs(15);
@@ -2326,4 +2326,214 @@ async fn forgetting_earlier_versions_reaches_the_server_and_every_member() {
     ana.stop().await;
     bia.stop().await;
     dani.stop().await;
+}
+
+/// A relay whose server the test can swap: the devices keep one address,
+/// and so one server URL, while the server behind it changes, as when the
+/// same domain comes back from a backup. Connections made before a swap
+/// stay with the old server, so the test stops its devices first.
+///
+/// > Analogy: the post office keeps its street address while the sorting
+/// > room behind the counter is rebuilt from last week's copy.
+async fn swappable(to: SocketAddr) -> (SocketAddr, std::sync::Arc<std::sync::Mutex<SocketAddr>>) {
+    let target = std::sync::Arc::new(std::sync::Mutex::new(to));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let current = target.clone();
+    tokio::spawn(async move {
+        while let Ok((mut inner, _)) = listener.accept().await {
+            let to = *current.lock().unwrap();
+            tokio::spawn(async move {
+                if let Ok(mut outer) = tokio::net::TcpStream::connect(to).await {
+                    let _ = tokio::io::copy_bidirectional(&mut inner, &mut outer).await;
+                }
+            });
+        }
+    });
+    (addr, target)
+}
+
+/// Waits until `test` holds for what the repository answers, failing the
+/// test (and naming `what`) after [`WAIT`].
+async fn repo_until<F, Fut>(what: &str, test: F)
+where
+    F: Fn() -> Fut,
+    Fut: std::future::Future<Output = bool>,
+{
+    let deadline = tokio::time::Instant::now() + WAIT;
+    while !test().await {
+        assert!(tokio::time::Instant::now() < deadline, "timed out: {what}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_server_restored_from_a_backup_gets_back_what_it_lost() {
+    // Phase 14, deliverable 7b: the server is put back from last night's
+    // copy. What the devices did since (an edit, a new note, two removals
+    // with their key changes, a revoked device) is no longer there. The
+    // owner's device notices the new log generation, sends everything
+    // again, climbs the key versions the copy lacks, and removes again the
+    // people and the device it had removed.
+    use qn_core::proto::{doc_id, doc_salt};
+
+    let (first, repo) = serve_keeping().await;
+    let (addr, target) = swappable(first).await;
+    let (mut ana, phrase) = Dev::create();
+    ana.start(addr).await;
+    let [mut bia, mut caio, mut dan, mut eva] = online(addr).await;
+    let note = ana.posted_note("the note on the server", "Ata\nv1").await;
+    // A note the copy still holds, deleted for good after it.
+    let doomed = ana.posted_note("a note to delete", "Apagar").await;
+    let mut laptop = Dev::link(addr, &phrase).await;
+    laptop.start(addr).await;
+    laptop
+        .reads("the note on the laptop", &note, "Ata\nv1")
+        .await;
+
+    // Before the copy: Bia edits the note, Caio and Dan read it.
+    share_editor_and_reader(&ana, &note, &bia.code(), &caio.code()).await;
+    ana.client()
+        .share_as(&note, &dan.code(), Role::Reader)
+        .await
+        .unwrap();
+    ana.delivered("the invites").await;
+    for d in [&bia, &caio, &dan] {
+        accept_invites(d, "the invite", 1).await;
+        d.reads("the note", &note, "Ata\nv1").await;
+    }
+    // Eva comes and goes before the copy, so the copy already holds a key
+    // change: the versions made after it must then be announced again in
+    // order, one step at a time.
+    ana.client()
+        .share_as(&note, &eva.code(), Role::Reader)
+        .await
+        .unwrap();
+    accept_invites(&eva, "eva's invite", 1).await;
+    eva.reads("eva reads the note", &note, "Ata\nv1").await;
+    ana.client().unshare(&note, &eva.code()).await.unwrap();
+    ana.poke();
+    ana.until("eva's removal settles", settled).await;
+    caio.stop().await;
+    dan.stop().await;
+    eva.stop().await;
+    let account = ana.with(|w| w.account());
+    let doc = doc_id(&account, &doc_salt(&note));
+    let copied = repo.newest_key_version(doc).await.unwrap();
+    assert!(copied >= 1, "the copy holds a key change");
+    let caio_account = caio.with(|w| w.account());
+    let dan_account = dan.with(|w| w.account());
+    let backup = repo.restored_copy();
+
+    // After the copy: an edit, a new note, two removals and a revoked
+    // device, all lost when the server comes back from the copy.
+    ana.write(&note, "Ata\nv2");
+    bia.reads("bia reads v2", &note, "Ata\nv2").await;
+    let fresh = ana
+        .posted_note("the new note", "Nova depois do backup")
+        .await;
+    let doomed_doc = doc_id(&account, &doc_salt(&doomed));
+    ana.with(|w| {
+        w.trash_note(&doomed).unwrap();
+        w.purge_note(&doomed).unwrap();
+    });
+    ana.poke();
+    repo_until("the note deleted on the server", || async {
+        repo.access(doomed_doc, account).await.unwrap() == Access::NoDoc
+    })
+    .await;
+    let start = newest_key(&ana, &note);
+    for code in [caio.code(), dan.code()] {
+        ana.client().unshare(&note, &code).await.unwrap();
+        ana.poke();
+        ana.until("the removal settles", settled).await;
+    }
+    assert_eq!(newest_key(&ana, &note), start + 2);
+    assert_eq!(
+        start, copied,
+        "the copy's newest key is the one changed from"
+    );
+    ana.client().list_devices().await.unwrap();
+    ana.until("the device list", |d| {
+        d.devices().is_some_and(|v| v.len() == 2)
+    })
+    .await;
+    let lost = ana
+        .devices()
+        .unwrap()
+        .into_iter()
+        .find(|d| !d.this_device)
+        .unwrap()
+        .id;
+    ana.client().revoke_device(&lost).await.unwrap();
+    ana.client().list_devices().await.unwrap();
+    ana.until("the laptop revoked", |d| {
+        d.devices()
+            .is_some_and(|v| v.iter().any(|x| x.id == lost && x.revoked))
+    })
+    .await;
+    laptop.stop().await;
+
+    // The server comes back from the copy, at the same address.
+    ana.stop().await;
+    bia.stop().await;
+    *target.lock().unwrap() = serve_repo(backup.clone(), "e2e").await;
+    ana.start(addr).await;
+    bia.start(addr).await;
+
+    // The removals and the revoked device are made again on the restored
+    // server, and the key versions it lacks are announced again.
+    repo_until("caio and dan removed again", || async {
+        backup.access(doc, caio_account).await.unwrap() == Access::Denied
+            && backup.access(doc, dan_account).await.unwrap() == Access::Denied
+    })
+    .await;
+    repo_until("the laptop revoked again", || async {
+        backup.devices(account).await.unwrap().iter().any(|d| {
+            d.revoked
+                && d.device
+                    .0
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect::<String>()
+                    == lost
+        })
+    })
+    .await;
+    repo_until("the deleted note deleted again", || async {
+        backup.access(doomed_doc, account).await.unwrap() == Access::NoDoc
+    })
+    .await;
+    ana.until("nothing left to send again", settled).await;
+    let newest = newest_key(&ana, &note);
+    repo_until("every key version on the server", || async {
+        backup.newest_key_version(doc).await.unwrap() == newest
+    })
+    .await;
+
+    // Bia still edits with Ana; what they write now reaches both.
+    ana.write(&note, "Ata\nv3 depois da restauração");
+    bia.reads("bia reads v3", &note, "Ata\nv3 depois da restauração")
+        .await;
+    bia.write(&note, "Ata\nv4 da Bia");
+    ana.reads("ana reads bia's v4", &note, "Ata\nv4 da Bia")
+        .await;
+
+    // A device linked now gets everything, including what the copy lacked.
+    let mut phone = Dev::link(addr, &phrase).await;
+    phone.start(addr).await;
+    phone
+        .reads("the note on a new device", &note, "Ata\nv4 da Bia")
+        .await;
+    phone
+        .reads(
+            "the note made after the copy",
+            &fresh,
+            "Nova depois do backup",
+        )
+        .await;
+
+    ana.stop().await;
+    bia.stop().await;
+    phone.stop().await;
 }

@@ -1303,6 +1303,17 @@ impl Store {
         Ok(())
     }
 
+    /// When the oldest item queued for `note_id` was queued (`None`: none
+    /// is), so an item that must go before all of them can be queued
+    /// earlier still (the outbox goes out oldest first).
+    pub fn outbox_first_at(&self, note_id: &str) -> Result<Option<i64>> {
+        Ok(self.conn.query_row(
+            "SELECT MIN(created_at) FROM outbox WHERE note_id = ?1",
+            [note_id],
+            |r| r.get(0),
+        )?)
+    }
+
     /// Queued items, oldest first: `(id, note, kind, data)`.
     pub fn outbox(&self) -> Result<Vec<OutboxRow>> {
         let mut st = self
@@ -2312,6 +2323,20 @@ impl Store {
         Ok(())
     }
 
+    /// Every key/value setting whose key starts with `prefix`, in key
+    /// order. `%`, `_` and `\\` in the prefix are matched as themselves.
+    pub fn meta_prefixed(&self, prefix: &str) -> Result<Vec<(String, Vec<u8>)>> {
+        let escaped = prefix
+            .replace('\\', "\\\\")
+            .replace('%', "\\%")
+            .replace('_', "\\_");
+        let mut stmt = self
+            .conn
+            .prepare("SELECT key, value FROM meta WHERE key LIKE ?1 ESCAPE '\\' ORDER BY key")?;
+        let rows = stmt.query_map([format!("{escaped}%")], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// Removes a key/value setting, if there is one.
     pub fn delete_meta(&self, key: &str) -> Result<()> {
         self.conn
@@ -2334,14 +2359,25 @@ impl Store {
     /// account, and the account that replaces it (on this server or
     /// another) must not wait on the old one's space or day. Every file
     /// kept here owes the new server a settle once its pieces are there
-    /// (protocol 13); a copy owes its own when it is queued again.
+    /// (protocol 13); a copy owes its own when it is queued again. What the
+    /// old server confirmed that a backup of it would lose (`restore_done:`)
+    /// and what is owed again to it after one (`restore_owed:`, v0.9.67)
+    /// go as well: a new server never held any of it. So do the log
+    /// positions of the notes' newest key epochs (`epoch_logged:`): a new
+    /// server, or one back from a backup, numbers its log again. And the other devices the old server
+    /// listed (`sync_known_devices`): a new server lists its own.
     pub fn clear_sync_state(&self) -> Result<()> {
         self.conn.execute_batch(
             "DELETE FROM sync_cursors;
-             DELETE FROM meta WHERE key IN ('sync_server_name', 'header_uploaded', 'header_superseded', 'pending_revokes', 'sync_quota_pauses');
+             DELETE FROM meta WHERE key IN ('sync_server_name', 'sync_log_generation', 'header_uploaded', 'header_superseded', 'pending_revokes', 'sync_quota_pauses', 'sync_known_devices');
              DELETE FROM meta WHERE key LIKE 'epoch\\_seen:%' ESCAPE '\\';
              DELETE FROM meta WHERE key LIKE 'epoch\\_read:%' ESCAPE '\\';
+             DELETE FROM meta WHERE key LIKE 'epoch\\_turned\\_back:%' ESCAPE '\\';
+             DELETE FROM meta WHERE key LIKE 'epoch\\_awaits\\_share:%' ESCAPE '\\';
+             DELETE FROM meta WHERE key LIKE 'epoch\\_logged:%' ESCAPE '\\';
              DELETE FROM meta WHERE key LIKE 'upload\\_interrupted:%' ESCAPE '\\';
+             DELETE FROM meta WHERE key LIKE 'restore\\_done:%' ESCAPE '\\';
+             DELETE FROM meta WHERE key LIKE 'restore\\_owed:%' ESCAPE '\\';
              DELETE FROM meta WHERE key LIKE 'epoch\\_reused:%' ESCAPE '\\'
                  AND value NOT IN (SELECT id FROM outbox);
              UPDATE attachment_pieces SET pushed = 0;

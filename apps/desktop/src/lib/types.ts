@@ -648,6 +648,9 @@ export interface DeviceView {
   last_seen: number;
   revoked: boolean;
   this_device: boolean;
+  /** False for a device the server listed before and no longer lists (it
+   * came back from an older backup); it can still be revoked. */
+  on_server: boolean;
 }
 
 export type SyncEvent =

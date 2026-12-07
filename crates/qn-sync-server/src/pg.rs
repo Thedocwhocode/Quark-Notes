@@ -17,7 +17,7 @@ use tokio_postgres::NoTls;
 use crate::limits::{Ceiling, passed};
 use crate::repo::{
     Access, Appended, ClosedAccount, DOC_DELETED, Deletion, DeviceId, EnvelopeCaps, INBOX_FULL,
-    Repo, RepoError, RepoResult, SENT_FULL, Settling, StoredEnvelope, StoredItem, now,
+    MAX_DEVICES, Repo, RepoError, RepoResult, SENT_FULL, Settling, StoredEnvelope, StoredItem, now,
 };
 
 /// Ordered migrations. Never edit one that shipped; append a new one.
@@ -88,9 +88,12 @@ const MIGRATIONS: &[&[&str]] = &[
     ],
     &[
         // The writer's generation: each claim of the database raises it,
-        // and every write checks it (see `PgRepo::claim_sole_writer`).
+        // and every write checks it (see `PgRepo::claim_sole_writer`). A
+        // restore of a copy made before this step creates the table itself,
+        // already above the generation of before (deploy/backup/restore.sh),
+        // so the first row goes in only when there is none: one row, always.
         "CREATE TABLE IF NOT EXISTS qn_writer (generation BIGINT NOT NULL)",
-        "INSERT INTO qn_writer (generation) VALUES (0)",
+        "INSERT INTO qn_writer (generation) SELECT 0 WHERE NOT EXISTS (SELECT 1 FROM qn_writer)",
     ],
     &[
         // Protocol 4: an account closed for good (0 while it is open).
@@ -147,6 +150,13 @@ const MIGRATIONS: &[&[&str]] = &[
         // touched.
         "CREATE INDEX IF NOT EXISTS qn_docs_provisional ON qn_docs (provisional, touched_at)",
     ],
+    &[
+        // Protocol 14: the log's generation (phase 14, deliverable 7b), one
+        // row made the first time a device logs in. The nightly backup
+        // leaves this table's row out, so data brought back from it gets a
+        // new generation, and every device sends again what was lost.
+        "CREATE TABLE IF NOT EXISTS qn_log_generation (value BYTEA NOT NULL)",
+    ],
 ];
 
 /// Counts what each account's documents keep from the logs themselves:
@@ -159,6 +169,7 @@ const RECOUNT_USAGE: &str = "UPDATE qn_accounts SET
                 JOIN qn_docs d ON d.id = u.doc WHERE d.owner = qn_accounts.id)";
 
 const TABLES: &[&str] = &[
+    "qn_log_generation",
     "qn_deleted_docs",
     "qn_envelopes",
     "qn_updates",
@@ -343,6 +354,21 @@ fn fixed<const N: usize>(v: Vec<u8>) -> RepoResult<Fixed<N>> {
 /// The lock key of [`PgRepo::claim_sole_writer`] ("QNSYNC" in ASCII).
 const SOLE_WRITER_LOCK: i64 = 0x514E_5359_4E43;
 
+/// The lock key of the schema ("QNMIGR" in ASCII): held by [`PgRepo::migrate`]
+/// while it reads the schema version and runs the steps, and by
+/// `deploy/backup/restore.sh` for its whole transaction. So a server started
+/// half way through a restore waits for it, then migrates the restored
+/// database, instead of reading the version of the database being replaced
+/// and skipping the steps an older copy still needs (CodeRabbit on PR 100).
+/// A key of its own, not the writer's: a server of the previous version
+/// still holding the writer's lock must not stop the new one migrating
+/// (each step fences it out, see [`PgRepo::migrate`]).
+const SCHEMA_LOCK: i64 = 0x514E_4D49_4752;
+
+/// How long a starting server waits for a restore or another server's
+/// migration to end before it gives up.
+const SCHEMA_WAIT: &str = "30min";
+
 /// Held while this process is the database's one writer.
 pub struct SoleWriter {
     client: deadpool_postgres::ClientWrapper,
@@ -462,6 +488,18 @@ impl PgRepo {
             .await
             .map_err(db)?
             .get(0);
+        // A restore that ran between this process's migrations and this
+        // claim may have brought back an older copy, with steps it still
+        // needs. No restore runs while this lock is held (restore.sh takes
+        // it too), so the version read now is the one this server serves.
+        let version: i64 = c
+            .query_one("SELECT version FROM qn_schema", &[])
+            .await
+            .map_err(db)?
+            .get(0);
+        if version < MIGRATIONS.len() as i64 {
+            self.migrate().await?;
+        }
         let t = c.transaction().await.map_err(db)?;
         t.execute("UPDATE qn_writer SET generation = generation + 1", &[])
             .await
@@ -533,9 +571,38 @@ impl PgRepo {
     }
 
     /// Runs the migrations this database has not had yet, each with its version bump in
-    /// one transaction.
+    /// one transaction, under the schema lock (see [`SCHEMA_LOCK`]): a restore or
+    /// another server's migration under way is waited for, so the version read
+    /// here is the one of the database the steps then change.
+    ///
+    /// > Analogy: the builder waits for the movers to finish before measuring
+    /// > the room; measured mid-move, the plan would fit the old furniture.
     async fn migrate(&self) -> RepoResult<()> {
-        let mut c = self.pool.get().await.map_err(db)?;
+        // Out of the pool, as in `claim_sole_writer`: dropping it ends the
+        // session and the lock with it, so the lock never goes back to the
+        // pool still held.
+        let mut c = deadpool_postgres::Object::take(self.pool.get().await.map_err(db)?);
+        let free: bool = c
+            .query_one("SELECT pg_try_advisory_lock($1)", &[&SCHEMA_LOCK])
+            .await
+            .map_err(db)?
+            .get(0);
+        if !free {
+            tracing::info!("a restore or another server's migration is under way; waiting for it");
+            c.batch_execute(&format!("SET statement_timeout = '{SCHEMA_WAIT}'"))
+                .await
+                .map_err(db)?;
+            c.query_one("SELECT pg_advisory_lock($1)", &[&SCHEMA_LOCK])
+                .await
+                .map_err(|e| {
+                    RepoError::Db(format!(
+                        "a restore or another server's migration kept the schema busy past {SCHEMA_WAIT}: {e}"
+                    ))
+                })?;
+            c.batch_execute("RESET statement_timeout")
+                .await
+                .map_err(db)?;
+        }
         c.batch_execute("CREATE TABLE IF NOT EXISTS qn_schema (version BIGINT NOT NULL)")
             .await
             .map_err(db)?;
@@ -998,16 +1065,52 @@ impl Repo for PgRepo {
         device: DeviceId,
         signature: [u8; 64],
     ) -> RepoResult<bool> {
+        // Under the same mutex as a device's login: two revocations of
+        // devices it never saw, counted at the same time, could both find
+        // room under MAX_DEVICES and pass it together, and a login of the
+        // same device could insert it between the count and the tombstone
+        // (CodeRabbit on PR 100).
+        let _g = self.counters.lock().await;
         fenced_tx!(self, t);
+        let (dev, acc) = (device.0.as_slice(), account.0.as_slice());
         let n = t
             .execute(
                 "UPDATE qn_devices SET revoked = TRUE, revoke_sig = $3 WHERE id = $1 AND account = $2",
-                &[&device.0.as_slice(), &account.0.as_slice(), &signature.as_slice()],
+                &[&dev, &acc, &signature.as_slice()],
             )
             .await
             .map_err(db)?;
+        if n > 0 {
+            t.commit().await.map_err(db)?;
+            return Ok(true);
+        }
+        // Not one of the account's devices on record: another account's
+        // stays untouched; an unknown one becomes a tombstone (see the
+        // trait), with no certificate, never seen.
+        let taken = t
+            .query_opt("SELECT 1 FROM qn_devices WHERE id = $1", &[&dev])
+            .await
+            .map_err(db)?
+            .is_some();
+        let on_record: i64 = t
+            .query_one(
+                "SELECT count(*) FROM qn_devices WHERE account = $1",
+                &[&acc],
+            )
+            .await
+            .map_err(db)?
+            .get(0);
+        if taken || on_record >= MAX_DEVICES as i64 {
+            return Ok(false);
+        }
+        t.execute(
+            "INSERT INTO qn_devices (id, account, cert, revoked, created_at, last_seen, revoke_sig) VALUES ($1, $2, $3, TRUE, $4, 0, $5)",
+            &[&dev, &acc, &Vec::<u8>::new(), &now(), &signature.as_slice()],
+        )
+        .await
+        .map_err(db)?;
         t.commit().await.map_err(db)?;
-        Ok(n > 0)
+        Ok(true)
     }
 
     async fn put_kem_card(
@@ -1575,6 +1678,43 @@ impl Repo for PgRepo {
         Ok(r.get::<_, i64>(0).max(0) as u64)
     }
 
+    /// Read from its one row; made under the counters' mutex the first
+    /// time (after a restore, the backup left the row out), so two logins
+    /// at once cannot each make their own.
+    async fn log_generation(&self) -> RepoResult<[u8; 16]> {
+        const READ: &str = "SELECT value FROM qn_log_generation";
+        // Exactly one row of 16 bytes counts; anything else (rows written
+        // by hand) is replaced below.
+        let stored = |rows: Vec<tokio_postgres::Row>| match rows.as_slice() {
+            [r] => <[u8; 16]>::try_from(r.get::<_, Vec<u8>>(0).as_slice()).ok(),
+            _ => None,
+        };
+        {
+            let c = self.pool.get().await.map_err(db)?;
+            if let Some(g) = stored(c.query(READ, &[]).await.map_err(db)?) {
+                return Ok(g);
+            }
+        }
+        let _g = self.counters.lock().await;
+        fenced_tx!(self, t);
+        if let Some(g) = stored(t.query(READ, &[]).await.map_err(db)?) {
+            return Ok(g);
+        }
+        t.execute("DELETE FROM qn_log_generation", &[])
+            .await
+            .map_err(db)?;
+        let mut g = [0u8; 16];
+        getrandom::fill(&mut g).map_err(|e| RepoError::Db(e.to_string()))?;
+        t.execute(
+            "INSERT INTO qn_log_generation (value) VALUES ($1)",
+            &[&g.as_slice()],
+        )
+        .await
+        .map_err(db)?;
+        t.commit().await.map_err(db)?;
+        Ok(g)
+    }
+
     async fn set_member(
         &self,
         doc: DocId,
@@ -1781,5 +1921,46 @@ impl Repo for PgRepo {
         .map_err(db)?;
         t.commit().await.map_err(db)?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// The restore script (`deploy/backup/restore.sh`) holds this same lock
+    /// for its whole transaction, so a server started half way through a
+    /// restore cannot claim the database and write before the new writer
+    /// generation lands. A key changed on one side only would quietly drop
+    /// that guard.
+    ///
+    /// > Analogy: the "closed for stocktaking" sign and the shop key are
+    /// > the same key; change the lock and the sign must change with it.
+    #[test]
+    fn the_restore_script_holds_the_writer_lock() {
+        let script = include_str!("../../../deploy/backup/restore.sh");
+        assert!(
+            script.contains(&format!("writer_lock={}", super::SOLE_WRITER_LOCK)),
+            "restore.sh must take the server's lock key {}",
+            super::SOLE_WRITER_LOCK
+        );
+        assert!(script.contains("pg_try_advisory_xact_lock($writer_lock)"));
+        // And the schema's, so a server starting mid-restore waits to
+        // migrate the restored database (see `SCHEMA_LOCK`).
+        assert!(
+            script.contains(&format!("schema_lock={}", super::SCHEMA_LOCK)),
+            "restore.sh must take the schema lock key {}",
+            super::SCHEMA_LOCK
+        );
+        assert!(script.contains("pg_try_advisory_xact_lock($schema_lock)"));
+        // A copy from before the writer table gets the table from the
+        // script, shaped as the migration makes it.
+        let made = super::MIGRATIONS
+            .iter()
+            .flat_map(|steps| steps.iter())
+            .find_map(|q| q.strip_prefix("CREATE TABLE IF NOT EXISTS qn_writer "))
+            .expect("the writer table's migration");
+        assert!(
+            script.contains(&format!("CREATE TABLE qn_writer {made}")),
+            "restore.sh must create qn_writer as the migration does: {made}"
+        );
     }
 }

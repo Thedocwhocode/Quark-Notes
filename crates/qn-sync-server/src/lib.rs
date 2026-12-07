@@ -30,7 +30,7 @@ pub use limits::{Ceiling, Limits, Quotas, Rate, SMALL_ITEM};
 pub use pg::PgRepo;
 pub use repo::{
     Access, Appended, ClosedAccount, DOC_DELETED, Deletion, DeviceId, EnvelopeCaps, INBOX_FULL,
-    MemRepo, Repo, RepoError, RepoResult, SENT_FULL, Settling, StoredEnvelope,
+    MAX_DEVICES, MemRepo, Repo, RepoError, RepoResult, SENT_FULL, Settling, StoredEnvelope,
 };
 pub use watch::AlertRules;
 
