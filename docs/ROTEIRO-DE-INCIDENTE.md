@@ -97,8 +97,9 @@ Na ordem, sem pular:
    aparelho guarda a nota inteira e lembra até onde o servidor já confirmou; ele não
    reenvia o que já foi confirmado, então essas edições ficam só nos aparelhos que as
    viram. Até o reenvio automático chegar (backup imutável, parte b desta entrega),
-   avise as pessoas que o servidor voltou a uma data e confira, na restauração, uma
-   edição feita depois do backup.
+   avise as pessoas que o servidor voltou a uma data e confira, na restauração, se uma
+   edição feita depois do backup está mesmo no servidor (veja como em "Restaurar o
+   backup").
 6. **Avise as pessoas** (veja "Comunicação").
 
 ## Aparelho roubado ou perdido
@@ -132,10 +133,16 @@ de quem é cada conta.
 
 Enquanto o backup imutável fora do servidor (próxima parte desta entrega) não chega,
 vale o procedimento do [guia do deploy](../deploy/README.md#backup-do-postgres): um
-`pg_restore` num Postgres limpo, conferindo depois que dois aparelhos voltam a
-sincronizar e que uma edição feita **depois** do backup aparece nos dois. Se não
-aparece, é o limite descrito no passo 5 de "Grave": a edição está nos aparelhos que a
-viram, não no servidor.
+`pg_restore` num Postgres limpo. Depois, confira em duas etapas:
+
+1. Dois aparelhos que já usavam a conta voltam a sincronizar entre si. Isso prova que o
+   servidor responde, e só isso: eles mostram as edições que já tinham guardadas, com ou
+   sem o servidor.
+2. A prova de que uma edição feita **depois** do backup está no servidor vem de um
+   aparelho que nunca a recebeu: ligue à conta um aparelho novo (ou uma instalação
+   limpa, sem dados, na mesma conta) e abra a nota. Esse aparelho só tem o que o
+   servidor lhe entrega. Se a edição não aparece nele, é o limite descrito no passo 5
+   de "Grave": ela está nos aparelhos que a viram, não no servidor.
 
 ## Depois do incidente
 
