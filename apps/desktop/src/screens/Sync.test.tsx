@@ -4,6 +4,7 @@ import { screen, within } from "shadow-dom-testing-library";
 import { App } from "../App";
 import type { Api } from "../lib/api";
 import type {
+  DeviceView,
   IncomingHandover,
   IncomingShare,
   Member,
@@ -17,6 +18,17 @@ import { fakeApi, off } from "../test/app";
 /** The status event of sync coming online with `server` ("wss://s" unless given). */
 function onlineEvent(server = "wss://s"): SyncEvent {
   return { kind: "status", ...off, enabled: true, server, state: "online" };
+}
+
+/** A device row: id `c` repeated, another device, on the server, not revoked,
+ * unless `over` says otherwise. */
+function device(c: string, over: Partial<DeviceView> = {}): DeviceView {
+  return { id: c.repeat(32), created_at: 1, last_seen: 2, revoked: false, this_device: false, on_server: true, ...over };
+}
+
+/** The changes event that carries a fresh device list from the server. */
+function devicesEvent(devices: DeviceView[]): SyncEvent {
+  return { kind: "changes", notes: [], tree: false, shares: false, errors: [], attachments: [], incoming: [], devices };
 }
 
 /** Opens "Contatos e aparelhos" from the sync chip once it says "Sincronizado". */
@@ -414,41 +426,13 @@ describe("sync in the window", () => {
     await screen.findByShadowText(/EF56 7890/);
     fireEvent.click(screen.getByShadowRole("tab", { name: "Aparelhos" }));
     await waitFor(() => expect(devicesList).toHaveBeenCalled());
-    await push({
-      kind: "changes",
-      notes: [],
-      tree: false,
-      shares: false,
-      errors: [],
-      attachments: [],
-      incoming: [],
-      devices: [
-        {
-          id: "aa".repeat(32),
-          created_at: 1,
-          last_seen: 2,
-          revoked: false,
-          this_device: true,
-          on_server: true,
-        },
-        {
-          id: "bb".repeat(32),
-          created_at: 1,
-          last_seen: 2,
-          revoked: false,
-          this_device: false,
-          on_server: true,
-        },
-        {
-          id: "cc".repeat(32),
-          created_at: 1,
-          last_seen: 3,
-          revoked: false,
-          this_device: false,
-          on_server: false,
-        },
-      ],
-    });
+    await push(
+      devicesEvent([
+        device("aa", { this_device: true }),
+        device("bb"),
+        device("cc", { last_seen: 3, on_server: false }),
+      ]),
+    );
     expect(await screen.findByShadowText("Este computador")).toBeTruthy();
     const revoke = screen.getAllByShadowRole("button", { name: "Revogar" });
     expect(revoke).toHaveLength(2);
@@ -463,6 +447,33 @@ describe("sync in the window", () => {
     await waitFor(() =>
       expect(deviceRevoke).toHaveBeenCalledWith("cc".repeat(32)),
     );
+  });
+
+  it("hides the old device list until the server sends a fresh one", async () => {
+    const devicesList = vi.fn().mockResolvedValue(undefined);
+    const { api, push } = unlocked({ devicesList, contacts: () => Promise.resolve([]) });
+    const listWith = (revoked: boolean) =>
+      devicesEvent([device("aa", { this_device: true }), device("bb", { revoked })]);
+    render(<App api={api} />);
+    await screen.findByShadowText("Pauta");
+    await push(onlineEvent());
+    await openContacts();
+    const tab = await screen.findByShadowRole("tab", { name: "Aparelhos" });
+    const before = devicesList.mock.calls.length;
+    fireEvent.click(tab);
+    // Opening the tab asks the server again; its answer comes after.
+    await waitFor(() => expect(devicesList.mock.calls.length).toBeGreaterThan(before));
+    await push(listWith(true));
+    expect(await screen.findByShadowText("Revogado")).toBeTruthy();
+    // Asking again hides the old list: its "revoked" may predate a restore.
+    const asked = devicesList.mock.calls.length;
+    fireEvent.click(screen.getByShadowRole("button", { name: "Atualizar" }));
+    await waitFor(() => expect(devicesList.mock.calls.length).toBe(asked + 1));
+    expect(screen.queryByShadowText("Revogado")).toBeNull();
+    expect(screen.getByShadowText("Carregando…")).toBeTruthy();
+    // The server's answer shows again, with what it says now.
+    await push(listWith(false));
+    expect(await screen.findByShadowRole("button", { name: "Revogar" })).toBeTruthy();
   });
 });
 
