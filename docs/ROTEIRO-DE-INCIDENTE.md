@@ -82,9 +82,11 @@ Na ordem, sem pular:
    sincronizam quando o servidor voltar.
 3. **Troque os segredos.** A senha do banco primeiro no próprio Postgres, porque
    `POSTGRES_PASSWORD` só vale quando o volume é criado e mudar a variável depois não
-   troca nada: `docker compose -f deploy/docker-compose.yml exec db psql -U quark -c
-   "ALTER ROLE quark PASSWORD 'nova-senha'"` (com o valor novo saído do OpenBao), e só
-   então o segredo no OpenBao e a variável do serviço. Depois o token do OpenBao usado
+   troca nada. Abra o `psql` interativo, `docker compose -f deploy/docker-compose.yml exec
+   db psql -U quark -d quark`, e digite `\password quark`: ele pede a senha nova (o valor
+   saído do OpenBao) sem eco, e ela não fica no histórico do shell nem nos argumentos
+   do processo, como ficaria num `ALTER ROLE ... PASSWORD '...'` na linha de comando.
+   Só então troque o segredo no OpenBao e a variável do serviço. Depois o token do OpenBao usado
    pelo deploy e qualquer chave de acesso à VPS e ao destino do backup. Não reutilize
    nenhum. Numa VPS nova com volume novo, a variável basta.
 4. **Reconstrua de uma imagem limpa.** Faça o deploy de novo a partir do `main`, numa
