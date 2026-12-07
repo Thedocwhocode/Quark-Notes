@@ -19,5 +19,6 @@
   "device_meta": "Vinculado el {{created}} · visto {{seen}}",
   "this_device": "Esta computadora",
   "revoked": "Revocado",
-  "revoke": "Revocar"
+  "revoke": "Revocar",
+  "off_server": "Ya no está en la lista del servidor, que volvió de una copia anterior a este aparato. Si se perdió, revócalo aquí: el servidor guarda la revocación y rechaza el aparato."
 }

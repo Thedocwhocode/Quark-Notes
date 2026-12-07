@@ -139,29 +139,49 @@ fora do servidor ([guia do deploy](../deploy/README.md#backup-imutável-do-postg
 Os comandos rodam **na VPS**, por SSH, onde o banco existe; o guia do deploy
 mostra como levar a cópia e a chave até lá e como achar o projeto do compose.
 
-1. **Escolha a cópia.** A mais recente de antes do incidente. Se o banco pode ter
-   sido adulterado sem ninguém perceber por alguns dias, volte a uma cópia de antes
-   do primeiro sinal no log; os aparelhos reenviam o que veio depois dela. Baixe a
-   **versão mais antiga** da cópia e do `.sha256`, pelo ID da versão, com uma
-   credencial sua: quem roubou a credencial do servidor não apaga nada, mas pode
-   gravar uma versão nova por cima, e um download sem versão traria a dele. Um nome
-   com mais de uma versão é, ele mesmo, um sinal de invasão.
+1. **Escolha a cópia e confira que ela é autêntica.** A mais recente de antes do
+   incidente. Se o banco pode ter sido adulterado sem ninguém perceber por alguns
+   dias, volte a uma cópia de antes do primeiro sinal no log; os aparelhos reenviam
+   o que veio depois dela. Baixe-a com o `buscar.sh`, no seu computador, com uma
+   credencial sua que só lê o bucket (o comando está no guia do deploy). A
+   credencial do servidor grava, e a chave pública do age mora nele: quem o invadiu
+   pode gravar uma cópia forjada, com soma que confere, por cima de um nome ou sob
+   um nome novo. Nada guardado no servidor consegue provar o contrário, porque o
+   invasor tem tudo o que o backup automático tem. A prova vem de fora dele: a data
+   em que o **provedor** gravou cada objeto, que ninguém com a credencial muda. O
+   `buscar.sh` só aceita uma cópia (e a soma dela) que o provedor gravou antes de
+   `QN_RESTORE_BEFORE`, logo depois da hora escrita no nome, numa versão só. Em
+   `QN_RESTORE_BEFORE` vai o momento mais antigo em que o servidor ou a credencial
+   de gravação podem ter caído em outras mãos; na dúvida, um momento anterior (os
+   aparelhos reenviam o que vier depois). Uma cópia gravada antes disso só pode ter
+   vindo do backup agendado. Um nome com mais de uma versão é, ele mesmo, um sinal
+   de invasão (ou de que ela começou antes do que se pensava): o script para, e
+   você só segue escolhendo a versão pela data do provedor. No R2, que não guarda
+   versões, confirme antes que a regra de bloqueio do bucket cobre o prefixo das
+   cópias. Restaurar uma cópia forjada seria grave: o SQL dela roda no banco com o
+   usuário dono dele. Troque a credencial de gravação do bucket depois de qualquer
+   invasão.
 2. **Pare todos os servidores do Sync que usam o banco.** O `sync` do compose
    (`docker compose -p NOME -f ARQUIVO stop sync`) e qualquer outro apontado para o
    mesmo banco (um deploy antigo, uma réplica, um de teste), e deixe-os parados até
    o passo 4. A restauração recusa um banco com outras conexões abertas e, durante
-   ela inteira, segura a trava que um servidor precisa para subir: um servidor que
-   suba no meio para sozinho, sem escrever, e um que já estava de pé faz a
-   restauração desistir.
+   ela inteira, segura as travas que um servidor precisa para subir: um servidor que
+   suba no meio espera ela acabar, e só então completa as migrações do banco
+   restaurado e passa a gravar; um que já estava de pé faz a restauração desistir.
 3. **Restaure.** Rode `qn-restore` com a cópia, a chave secreta e a URL do banco
    (o comando completo está no guia do deploy; rode com `--user` do seu usuário,
-   que lê a chave guardada só para você). Ele confere a soma `.sha256`, recusa
+   que lê a chave guardada só para você), numa VPS limpa: a chave secreta passa por
+   ela durante a restauração, e quem controlar a VPS nessa hora a leva. Ele confere
+   a soma `.sha256` (e para sem ela, a não ser com `QN_RESTORE_NO_SHA256=1`), recusa
    uma cópia adulterada ou cifrada para outra chave, troca todo o conteúdo do banco
    pelo da cópia, apaga a geração do registro (a cópia já vem sem ela) e sobe o
    número da trava de servidor único, para que um servidor antigo ainda ligado em
    algum lugar não consiga voltar a gravar. Tudo isso numa transação só: se algo
    falha no meio (uma cópia cortada, o disco cheio), o banco fica como estava, com
-   a mesma geração de escrita, e tentar de novo parte do mesmo ponto.
+   a mesma geração de escrita, e tentar de novo parte do mesmo ponto. Uma cópia de
+   um servidor anterior às migrações da geração do registro (13) ou da trava de
+   escrita também volta: a restauração pula a tabela que a cópia não tem, e o
+   servidor completa as migrações ao subir, com a geração nascendo vazia (nova).
 4. **Suba o Sync.** Ele cria uma geração nova do registro. Cada aparelho, no próximo
    login, vê a geração diferente (ou um registro que termina antes do ponto que ele
    já tinha lido) e reenvia sozinho: as edições e as notas novas (o que o servidor já
@@ -191,10 +211,27 @@ Os limites, para dizer às pessoas com franqueza:
   o revogado, mesmo um aparelho que a cópia não conhecia. Por isso, logo depois de
   subir o Sync, avise as pessoas que revogaram aparelhos nos últimos dias para abrir
   o app no aparelho de onde revogaram, antes de qualquer outra coisa; se esse
-  aparelho não existe mais, que revoguem de novo, de outro aparelho da conta. Se a
-  revogação foi o motivo do incidente, combine com a pessoa antes de subir o Sync,
-  para ela abrir o app no minuto em que ele voltar. O mesmo vale para uma nota apagada: só quem
-  apagou pede de novo.
+  aparelho não existe mais, que revoguem de novo, de outro aparelho da conta: na
+  aba Aparelhos, o app mostra também os aparelhos que ele já viu na lista do
+  servidor e que o servidor restaurado não lista mais (com uma linha dizendo isso),
+  e a revogação deles vale, porque o servidor guarda a revogação de um aparelho que
+  não conhece e o recusa daí em diante. Se nenhum aparelho que sobrou chegou a ver
+  o perdido na lista, o caminho é a troca completa das chaves da conta, que fecha a
+  conta antiga e, com ela, a entrada de todos os aparelhos antigos. Se a
+  revogação foi o motivo do incidente (um aparelho roubado ou perdido), abrir o
+  app logo que o Sync volta não basta: o aparelho revogado pode entrar primeiro.
+  Então não reabra o Sync a todos de uma vez. Suba-o com o acesso restrito aos
+  aparelhos de confiança (uma lista de endereços permitidos no proxy ou no
+  firewall da VPS, ou o domínio fechado ao público e aberto só por uma VPN), peça à
+  pessoa que abra o app no aparelho de onde revogou (ou revogue de novo, de outro
+  aparelho da conta) e confirme que a revogação chegou: na aba Aparelhos, que lê a
+  lista do servidor, o aparelho perdido aparece como revogado. Só então devolva o
+  acesso público. Se não houver como restringir o acesso, diga com franqueza que a
+  exposição continua até a revogação chegar: nesse intervalo, o aparelho revogado
+  entra e lê o que a conta dele lê.
+  > Analogia: depois de trocar a fechadura, você só entrega as chaves novas e
+  > reabre a porta da rua quando confirma que a antiga não abre mais.
+  O mesmo vale para uma nota apagada: só quem apagou pede de novo.
 - **Uma restauração feita sem o `qn-restore`, que mantenha a geração antiga e não
   encurte o registro, não é percebida.** Por isso restaure sempre com ele.
 

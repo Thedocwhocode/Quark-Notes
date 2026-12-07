@@ -2879,6 +2879,8 @@ async fn database() {
     an_unclaimed_server_does_not_write(&url).await;
     a_server_whose_claim_was_lost_cannot_write(&url).await;
     a_migration_fences_the_previous_version(&url).await;
+    a_server_started_mid_restore_migrates_the_restored_database(&url).await;
+    a_claim_migrates_what_a_restore_brought_back(&url).await;
     the_log_generation_marks_a_restore_on_db(&url).await;
     // What an emptying gave back matches a count made from scratch.
     let emptied = orphans_are_emptied_on(fresh_db(&url).await).await;
@@ -2915,17 +2917,10 @@ async fn a_migration_fences_the_previous_version(url: &str) {
             .await
             .expect("the old server writes")
     );
-    // The database as the previous version left it: without the protocol
-    // 13 step, which is the last one.
-    old.execute_for_tests(
-        "DROP INDEX qn_docs_provisional;
-         ALTER TABLE qn_docs DROP COLUMN provisional;
-         ALTER TABLE qn_docs DROP COLUMN touched_at;
-         ALTER TABLE qn_docs DROP COLUMN reaped_head;
-         UPDATE qn_schema SET version = version - 1",
-    )
-    .await
-    .expect("go back one step");
+    // The database as the previous version left it.
+    old.execute_for_tests(ONE_STEP_BACK)
+        .await
+        .expect("go back one step");
     let new = PgRepo::connect(url)
         .await
         .expect("the new version migrates");
@@ -2938,6 +2933,92 @@ async fn a_migration_fences_the_previous_version(url: &str) {
         !new.account_exists(account(0xc2)).await.unwrap(),
         "nothing it tried was kept"
     );
+    drop(claim);
+}
+
+/// Takes the database back to the previous version's schema: without the
+/// protocol 14 step (the log's generation), which is the last one, as a
+/// copy made before it restores it.
+const ONE_STEP_BACK: &str = "DROP TABLE qn_log_generation;
+     UPDATE qn_schema SET version = version - 1";
+
+/// Fails unless the last step's table is there again.
+const LAST_STEP_IS_IN: &str = "SELECT value FROM qn_log_generation LIMIT 0";
+
+/// The schema lock's key ("QNMIGR"), as the server and restore.sh take it.
+/// A test of the server's own pins restore.sh to it; here, a key that no
+/// longer matched would let the server start without waiting.
+const SCHEMA_LOCK: i64 = 0x514E_4D49_4752;
+
+/// The schema version a database has now, read on its own connection.
+async fn schema_version(url: &str) -> i64 {
+    let (c, conn) = tokio_postgres::connect(url, tokio_postgres::NoTls)
+        .await
+        .expect("connect to read the version");
+    tokio::spawn(conn);
+    c.query_one("SELECT version FROM qn_schema", &[])
+        .await
+        .expect("read the version")
+        .get(0)
+}
+
+/// CodeRabbit on PR 100: a server that starts while a restore is under way
+/// waits for it, then migrates the database the restore left. Reading the
+/// version of the database being replaced, it would skip the steps an older
+/// copy still needs, and serve without them.
+async fn a_server_started_mid_restore_migrates_the_restored_database(url: &str) {
+    drop(fresh_db(url).await);
+    let current = schema_version(url).await;
+    let (mut restore, conn) = tokio_postgres::connect(url, tokio_postgres::NoTls)
+        .await
+        .expect("connect as the restore");
+    tokio::spawn(conn);
+    // As restore.sh: the schema lock for the whole transaction, then an
+    // older copy in place of what was there.
+    let t = restore.transaction().await.expect("begin the restore");
+    t.execute("SELECT pg_advisory_xact_lock($1)", &[&SCHEMA_LOCK])
+        .await
+        .expect("take the schema lock");
+    t.batch_execute(ONE_STEP_BACK)
+        .await
+        .expect("restore an older copy");
+    let address = url.to_owned();
+    let starting = tokio::spawn(async move { PgRepo::connect(&address).await });
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    assert!(
+        !starting.is_finished(),
+        "the server must wait for the restore to end"
+    );
+    t.commit().await.expect("the restore ends");
+    let started = starting
+        .await
+        .expect("the start ran")
+        .expect("the server migrates the restored database");
+    assert_eq!(schema_version(url).await, current, "every step is back");
+    started
+        .execute_for_tests(LAST_STEP_IS_IN)
+        .await
+        .expect("the last step is back");
+}
+
+/// A restore that ran between a server's migrations and its claim (the
+/// moment it takes the database) can bring back an older copy too: the
+/// claim migrates it before the server serves.
+async fn a_claim_migrates_what_a_restore_brought_back(url: &str) {
+    drop(fresh_db(url).await);
+    let current = schema_version(url).await;
+    let repo = PgRepo::connect(url).await.expect("connect");
+    repo.execute_for_tests(ONE_STEP_BACK)
+        .await
+        .expect("a restore of an older copy");
+    let claim = repo
+        .claim_sole_writer()
+        .await
+        .expect("the claim migrates and holds");
+    assert_eq!(schema_version(url).await, current, "every step is back");
+    repo.execute_for_tests(LAST_STEP_IS_IN)
+        .await
+        .expect("the last step is back");
     drop(claim);
 }
 

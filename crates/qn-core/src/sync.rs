@@ -344,6 +344,16 @@ impl AccountClose {
 /// the same prefix), kept across a restore of the same server.
 const EPOCH_READ: &str = "epoch_read:";
 
+/// Meta key prefix: where in each note's log this device saw each of the
+/// note's key epochs (`epoch_logged:{note}:{version, 8 hex digits}`, the
+/// log position, see [`Workspace::log_epoch`]), so a removal owed after a
+/// restore can name the place of the key that left the person out on a
+/// later connection too. Cleared with
+/// the rest of a server's state on a move or a restore
+/// (`Store::clear_sync_state`, which names the same prefix): a log that
+/// came back from a backup numbers its entries again.
+const EPOCH_LOGGED: &str = "epoch_logged:";
+
 const MOVE_LEFT_OUT: &str = "move_left_out";
 
 /// The values of [`MOVE_LEFT_OUT`]: who took the people off, a move to
@@ -748,6 +758,11 @@ pub struct DeviceView {
     pub last_seen: i64,
     pub revoked: bool,
     pub this_device: bool,
+    /// False for a device the server listed here before and no longer
+    /// lists (it came back from a backup taken before the device joined).
+    /// It can still be revoked: the server keeps a revocation for a device
+    /// it does not know, and refuses that device from then on.
+    pub on_server: bool,
 }
 
 /// Signed inside the share envelope: what the owner grants, and an id so a
@@ -1124,12 +1139,12 @@ pub struct SyncSession {
     /// whether even small items no longer fit. One entry per document,
     /// overwritten by the next fold: it cannot grow past the documents.
     fold_sizes: HashMap<DocId, usize>,
-    /// The newest key epoch of each note read in its log on this
-    /// connection, or stored there by us, as `(version, seq)`. A removal
-    /// owed again to a server that came back from a backup takes off only
-    /// the grants made before that place (see
+    /// The key epochs of each note read in its log on this connection, or
+    /// stored there by us, as version -> `seq`. A removal owed again to a
+    /// server that came back from a backup takes off only the grants made
+    /// before the place of the key that left the person out (see
     /// `Workspace::restore_owed_removals`).
-    epochs_logged: HashMap<String, (u32, u64)>,
+    epochs_logged: HashMap<String, BTreeMap<u32, u64>>,
     /// The removals owed to such a server sent on this connection, as
     /// `(document, member)`: each goes once per connection.
     owed_removals_sent: HashSet<([u8; 16], [u8; 16])>,
@@ -1161,16 +1176,12 @@ impl SyncSession {
     }
 
     /// Remembers that the log of `note_id` holds its key epoch for
-    /// `version` at `seq`, keeping the newest version (see
-    /// [`SyncSession::epochs_logged`]).
+    /// `version` at `seq` (see [`SyncSession::epochs_logged`]).
     fn epoch_logged(&mut self, note_id: &str, version: u32, seq: u64) {
-        let newest = self
-            .epochs_logged
+        self.epochs_logged
             .entry(note_id.to_owned())
-            .or_insert((version, seq));
-        if version >= newest.0 {
-            *newest = (version, seq);
-        }
+            .or_default()
+            .insert(version, seq);
     }
 
     /// Ends the pauses whose time is up (`now` in ms): whatever waited goes
@@ -1263,6 +1274,12 @@ impl SyncSession {
                     {
                         self.headers_unanswered.remove(i);
                     }
+                }
+                // A removal owed after a restore, not sent after all: the
+                // vault still owes it, so a later poll of this connection
+                // sends it (CodeRabbit on PR 100).
+                ClientMsg::Revoke { doc, member, .. } => {
+                    self.owed_removals_sent.remove(&(doc.0, member.0));
                 }
                 ClientMsg::Grant {
                     nonce, key_version, ..
@@ -2157,7 +2174,7 @@ impl Workspace {
                 // the key in use away).
                 let mut reused_mark = None;
                 if let Some((note_id, v)) = s.epochs_in_flight.remove(&update.0) {
-                    s.epoch_logged(&note_id, v, seq);
+                    self.log_epoch(s, &note_id, v, seq)?;
                     // Stored: from now on we may seal under this key.
                     self.raise_epoch_seen(&note_id, v)?;
                     self.raise_epoch_read(&note_id, v)?;
@@ -2349,7 +2366,7 @@ impl Workspace {
             }
             ServerMsg::Devices { items } => {
                 let me = self.device_key()?.public();
-                s.changes.devices = Some(items.iter().map(|d| device_view(d, &me)).collect());
+                s.changes.devices = Some(self.device_list(&items, &me)?);
                 Ok(vec![])
             }
             ServerMsg::DeviceRevoked { device } => {
@@ -3631,7 +3648,7 @@ impl Workspace {
                                 self.store.advance_cursor(&doc.0, cursor)?;
                                 return Err(e);
                             }
-                            s.epoch_logged(note_id, checked.epoch.version, item.seq);
+                            self.log_epoch(s, note_id, checked.epoch.version, item.seq)?;
                         }
                     }
                 }
@@ -3870,6 +3887,55 @@ impl Workspace {
         Ok(self
             .store
             .raise_meta_u32(&format!("{EPOCH_READ}{note_id}"), version)?)
+    }
+
+    /// Remembers that the log of `note_id` holds its key epoch for
+    /// `version` at `seq`, in this connection and in the vault, keeping the
+    /// newest version. Stored before the cursor moves past the epoch: a
+    /// connection cut after that would not read it again, and a removal
+    /// owed after a restore waits for this position (CodeRabbit on PR 100).
+    ///
+    /// > Analogy: noting in the ledger's margin on which page the last
+    /// > change of locks was written, so the next shift need not reread the
+    /// > whole book to find it.
+    fn log_epoch(&self, s: &mut SyncSession, note_id: &str, version: u32, seq: u64) -> Result<()> {
+        s.epoch_logged(note_id, version, seq);
+        self.store.set_meta(
+            &format!("{EPOCH_LOGGED}{note_id}:{version:08x}"),
+            &seq.to_be_bytes(),
+        )?;
+        Ok(())
+    }
+
+    /// Where the log of `note_id` holds each key epoch seen here, as
+    /// version -> position, from this connection or an earlier one with
+    /// the same server (see [`Workspace::log_epoch`]).
+    fn stored_epochs(&self, note_id: &str) -> Result<BTreeMap<u32, u64>> {
+        let prefix = format!("{EPOCH_LOGGED}{note_id}:");
+        Ok(self
+            .store
+            .meta_prefixed(&prefix)?
+            .into_iter()
+            .filter_map(|(k, v)| {
+                let version = u32::from_str_radix(k.strip_prefix(&prefix)?, 16).ok()?;
+                let seq = u64::from_be_bytes(v.as_slice().try_into().ok()?);
+                Some((version, seq))
+            })
+            .collect())
+    }
+
+    /// Where the log of `note_id` holds each key epoch, what an earlier
+    /// connection stored completed by what this connection read.
+    pub(super) fn epoch_positions(
+        &self,
+        s: &SyncSession,
+        note_id: &str,
+    ) -> Result<BTreeMap<u32, u64>> {
+        let mut all = self.stored_epochs(note_id)?;
+        if let Some(live) = s.epochs_logged.get(note_id) {
+            all.extend(live);
+        }
+        Ok(all)
     }
 
     /// The queued epochs of `note_id` that announce, on a new server (or
@@ -6649,6 +6715,7 @@ fn device_view(d: &DeviceInfo, me: &[u8; 32]) -> DeviceView {
         last_seen: d.last_seen,
         revoked: d.revoked,
         this_device: &d.device.0 == me,
+        on_server: true,
     }
 }
 

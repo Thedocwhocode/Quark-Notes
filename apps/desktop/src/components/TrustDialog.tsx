@@ -176,6 +176,9 @@ export function TrustDialog({
                     <div className="qn-row-main" style={{ opacity: d.revoked ? 0.6 : 1 }}>
                       <code>{d.id.slice(0, 16)}…</code>
                       <div className="qn-row-meta">{t("trust:device_meta", { created: when(d.created_at), seen: when(d.last_seen) })}</div>
+                      {/* Known here but gone from a server restored from an
+                          older backup: still revocable (the server keeps it). */}
+                      {!d.on_server && <div className="qn-row-meta">{t("trust:off_server")}</div>}
                     </div>
                     {d.this_device ? (
                       <Chip tone="primary" label={t("trust:this_device")} />

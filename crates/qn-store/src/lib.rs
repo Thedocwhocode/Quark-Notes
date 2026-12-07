@@ -2362,13 +2362,17 @@ impl Store {
     /// (protocol 13); a copy owes its own when it is queued again. What the
     /// old server confirmed that a backup of it would lose (`restore_done:`)
     /// and what is owed again to it after one (`restore_owed:`, v0.9.67)
-    /// go as well: a new server never held any of it.
+    /// go as well: a new server never held any of it. So do the log
+    /// positions of the notes' newest key epochs (`epoch_logged:`): a new
+    /// server, or one back from a backup, numbers its log again. And the other devices the old server
+    /// listed (`sync_known_devices`): a new server lists its own.
     pub fn clear_sync_state(&self) -> Result<()> {
         self.conn.execute_batch(
             "DELETE FROM sync_cursors;
-             DELETE FROM meta WHERE key IN ('sync_server_name', 'sync_log_generation', 'header_uploaded', 'header_superseded', 'pending_revokes', 'sync_quota_pauses');
+             DELETE FROM meta WHERE key IN ('sync_server_name', 'sync_log_generation', 'header_uploaded', 'header_superseded', 'pending_revokes', 'sync_quota_pauses', 'sync_known_devices');
              DELETE FROM meta WHERE key LIKE 'epoch\\_seen:%' ESCAPE '\\';
              DELETE FROM meta WHERE key LIKE 'epoch\\_read:%' ESCAPE '\\';
+             DELETE FROM meta WHERE key LIKE 'epoch\\_logged:%' ESCAPE '\\';
              DELETE FROM meta WHERE key LIKE 'upload\\_interrupted:%' ESCAPE '\\';
              DELETE FROM meta WHERE key LIKE 'restore\\_done:%' ESCAPE '\\';
              DELETE FROM meta WHERE key LIKE 'restore\\_owed:%' ESCAPE '\\';

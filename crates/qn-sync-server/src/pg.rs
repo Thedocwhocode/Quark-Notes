@@ -351,6 +351,21 @@ fn fixed<const N: usize>(v: Vec<u8>) -> RepoResult<Fixed<N>> {
 /// The lock key of [`PgRepo::claim_sole_writer`] ("QNSYNC" in ASCII).
 const SOLE_WRITER_LOCK: i64 = 0x514E_5359_4E43;
 
+/// The lock key of the schema ("QNMIGR" in ASCII): held by [`PgRepo::migrate`]
+/// while it reads the schema version and runs the steps, and by
+/// `deploy/backup/restore.sh` for its whole transaction. So a server started
+/// half way through a restore waits for it, then migrates the restored
+/// database, instead of reading the version of the database being replaced
+/// and skipping the steps an older copy still needs (CodeRabbit on PR 100).
+/// A key of its own, not the writer's: a server of the previous version
+/// still holding the writer's lock must not stop the new one migrating
+/// (each step fences it out, see [`PgRepo::migrate`]).
+const SCHEMA_LOCK: i64 = 0x514E_4D49_4752;
+
+/// How long a starting server waits for a restore or another server's
+/// migration to end before it gives up.
+const SCHEMA_WAIT: &str = "30min";
+
 /// Held while this process is the database's one writer.
 pub struct SoleWriter {
     client: deadpool_postgres::ClientWrapper,
@@ -470,6 +485,18 @@ impl PgRepo {
             .await
             .map_err(db)?
             .get(0);
+        // A restore that ran between this process's migrations and this
+        // claim may have brought back an older copy, with steps it still
+        // needs. No restore runs while this lock is held (restore.sh takes
+        // it too), so the version read now is the one this server serves.
+        let version: i64 = c
+            .query_one("SELECT version FROM qn_schema", &[])
+            .await
+            .map_err(db)?
+            .get(0);
+        if version < MIGRATIONS.len() as i64 {
+            self.migrate().await?;
+        }
         let t = c.transaction().await.map_err(db)?;
         t.execute("UPDATE qn_writer SET generation = generation + 1", &[])
             .await
@@ -541,9 +568,38 @@ impl PgRepo {
     }
 
     /// Runs the migrations this database has not had yet, each with its version bump in
-    /// one transaction.
+    /// one transaction, under the schema lock (see [`SCHEMA_LOCK`]): a restore or
+    /// another server's migration under way is waited for, so the version read
+    /// here is the one of the database the steps then change.
+    ///
+    /// > Analogy: the builder waits for the movers to finish before measuring
+    /// > the room; measured mid-move, the plan would fit the old furniture.
     async fn migrate(&self) -> RepoResult<()> {
-        let mut c = self.pool.get().await.map_err(db)?;
+        // Out of the pool, as in `claim_sole_writer`: dropping it ends the
+        // session and the lock with it, so the lock never goes back to the
+        // pool still held.
+        let mut c = deadpool_postgres::Object::take(self.pool.get().await.map_err(db)?);
+        let free: bool = c
+            .query_one("SELECT pg_try_advisory_lock($1)", &[&SCHEMA_LOCK])
+            .await
+            .map_err(db)?
+            .get(0);
+        if !free {
+            tracing::info!("a restore or another server's migration is under way; waiting for it");
+            c.batch_execute(&format!("SET statement_timeout = '{SCHEMA_WAIT}'"))
+                .await
+                .map_err(db)?;
+            c.query_one("SELECT pg_advisory_lock($1)", &[&SCHEMA_LOCK])
+                .await
+                .map_err(|e| {
+                    RepoError::Db(format!(
+                        "a restore or another server's migration kept the schema busy past {SCHEMA_WAIT}: {e}"
+                    ))
+                })?;
+            c.batch_execute("RESET statement_timeout")
+                .await
+                .map_err(db)?;
+        }
         c.batch_execute("CREATE TABLE IF NOT EXISTS qn_schema (version BIGINT NOT NULL)")
             .await
             .map_err(db)?;
@@ -1878,5 +1934,13 @@ mod tests {
             super::SOLE_WRITER_LOCK
         );
         assert!(script.contains("pg_try_advisory_xact_lock($writer_lock)"));
+        // And the schema's, so a server starting mid-restore waits to
+        // migrate the restored database (see `SCHEMA_LOCK`).
+        assert!(
+            script.contains(&format!("schema_lock={}", super::SCHEMA_LOCK)),
+            "restore.sh must take the schema lock key {}",
+            super::SCHEMA_LOCK
+        );
+        assert!(script.contains("pg_try_advisory_xact_lock($schema_lock)"));
     }
 }

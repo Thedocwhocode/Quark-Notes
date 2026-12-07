@@ -19,5 +19,6 @@
   "device_meta": "Ligado em {{created}} · visto {{seen}}",
   "this_device": "Este computador",
   "revoked": "Revogado",
-  "revoke": "Revogar"
+  "revoke": "Revogar",
+  "off_server": "Não está mais na lista do servidor, que voltou de um backup anterior a este aparelho. Se ele foi perdido, revogue aqui: o servidor guarda a revogação e recusa o aparelho."
 }

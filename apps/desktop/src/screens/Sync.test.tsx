@@ -429,6 +429,7 @@ describe("sync in the window", () => {
           last_seen: 2,
           revoked: false,
           this_device: true,
+          on_server: true,
         },
         {
           id: "bb".repeat(32),
@@ -436,13 +437,31 @@ describe("sync in the window", () => {
           last_seen: 2,
           revoked: false,
           this_device: false,
+          on_server: true,
+        },
+        {
+          id: "cc".repeat(32),
+          created_at: 1,
+          last_seen: 3,
+          revoked: false,
+          this_device: false,
+          on_server: false,
         },
       ],
     });
     expect(await screen.findByShadowText("Este computador")).toBeTruthy();
-    fireEvent.click(screen.getByShadowRole("button", { name: "Revogar" }));
+    const revoke = screen.getAllByShadowRole("button", { name: "Revogar" });
+    expect(revoke).toHaveLength(2);
+    fireEvent.click(revoke[0]);
     await waitFor(() =>
       expect(deviceRevoke).toHaveBeenCalledWith("bb".repeat(32)),
+    );
+    // A device the restored server no longer lists is still revocable,
+    // with a line that says why it is not on the server's list.
+    expect(screen.getByShadowText(/Não está mais na lista do servidor/)).toBeTruthy();
+    fireEvent.click(revoke[1]);
+    await waitFor(() =>
+      expect(deviceRevoke).toHaveBeenCalledWith("cc".repeat(32)),
     );
   });
 });

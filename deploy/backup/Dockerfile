@@ -14,6 +14,8 @@ RUN apt-get update \
 
 COPY deploy/backup/backup.sh /usr/local/bin/qn-backup
 COPY deploy/backup/restore.sh /usr/local/bin/qn-restore
+# Para o operador, no computador dele: baixa e confere uma cópia do bucket.
+COPY deploy/backup/buscar.sh /usr/local/bin/qn-buscar
 
 # Sem privilégios: o usuário postgres da imagem, que não é dono de banco nenhum aqui.
 USER postgres

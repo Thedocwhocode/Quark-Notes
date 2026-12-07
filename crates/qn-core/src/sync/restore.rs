@@ -29,12 +29,13 @@
 
 use std::collections::{HashMap, HashSet};
 
-use qn_sync_proto::{AccountId, ClientMsg, DocId, Fixed, ItemKind};
+use qn_sync_proto::{AccountId, ClientMsg, DeviceInfo, DocId, Fixed, ItemKind};
+use serde::{Deserialize, Serialize};
 use serde_bytes::ByteBuf;
 
 use super::{
-    EPOCH_READ, EPOCH_REUSED, LEFT_OUT_BY_RESTORE, PENDING_REVOKES, PendingDelete, REUSED_STEP,
-    SyncSession, Target, store_left_out, store_pending_deletes,
+    DeviceView, EPOCH_READ, EPOCH_REUSED, LEFT_OUT_BY_RESTORE, PENDING_REVOKES, PendingDelete,
+    REUSED_STEP, SyncSession, Target, device_view, store_left_out, store_pending_deletes,
 };
 use crate::history::owe_folds;
 use crate::workspace::MANIFEST_FOLD;
@@ -78,6 +79,27 @@ const DONE: &str = "restore_done:";
 /// lists that already carry them ([`PENDING_DELETES`](super::PENDING_DELETES), `NOTE_FOLDS` and
 /// [`MANIFEST_FOLD`]).
 const OWED: &str = "restore_owed:";
+
+/// Meta key: the other devices of this account that the server listed
+/// here (JSON, see [`KnownDevice`]), so a device that a server back from a
+/// backup no longer lists can still be shown and revoked (CodeRabbit on PR
+/// 100). Kept across a restore of the same server ([`Workspace::finish_restore`]),
+/// cleared on a move to another one (`Store::clear_sync_state`, which names
+/// the same key).
+pub(super) const KNOWN_DEVICES: &str = "sync_known_devices";
+
+/// How many of those devices are kept, the most recently seen first: an
+/// account rarely has more than a handful, and a few dozen bytes each.
+const KNOWN_DEVICES_MAX: usize = 64;
+
+/// One other device of this account, as the server last listed it.
+#[derive(Serialize, Deserialize)]
+struct KnownDevice {
+    /// The device's public key, hex.
+    id: String,
+    created_at: i64,
+    last_seen: i64,
+}
 
 /// The key of a removal of `member` from our document `doc`, under `base`
 /// ([`DONE`] or [`OWED`]).
@@ -216,16 +238,20 @@ impl Workspace {
         if self.store.meta(SYNC_RESTORED)?.is_none() {
             return Ok(());
         }
-        let mut kept: Vec<(String, Vec<u8>)> =
-            ["sync_server_name", SYNC_GENERATION, PENDING_REVOKES]
-                .into_iter()
-                .filter_map(|k| {
-                    self.store
-                        .meta(k)
-                        .transpose()
-                        .map(|v| v.map(|v| (k.to_owned(), v)))
-                })
-                .collect::<std::result::Result<_, _>>()?;
+        let mut kept: Vec<(String, Vec<u8>)> = [
+            "sync_server_name",
+            SYNC_GENERATION,
+            PENDING_REVOKES,
+            KNOWN_DEVICES,
+        ]
+        .into_iter()
+        .filter_map(|k| {
+            self.store
+                .meta(k)
+                .transpose()
+                .map(|v| v.map(|v| (k.to_owned(), v)))
+        })
+        .collect::<std::result::Result<_, _>>()?;
         kept.extend(self.store.meta_prefixed(DONE)?);
         // What this device read stays read: the same server, and the
         // epochs it lost are announced again below. A note whose newest
@@ -368,6 +394,68 @@ impl Workspace {
             .collect()
     }
 
+    /// This account's devices as the server listed them (`items`; `me` is
+    /// this device), followed by every other device this vault saw listed
+    /// before and the server no longer lists, marked as off the server
+    /// ([`DeviceView::on_server`]), and revoked when the server confirmed
+    /// its revocation. A server that came back from a backup does not know
+    /// a device that joined after it: shown here, it can still be revoked
+    /// from this device before it logs in again (CodeRabbit on PR 100).
+    ///
+    /// > Analogy: the doorman's own notebook of everyone who ever got a key.
+    /// > When the office's register is restored from an old copy, the
+    /// > notebook still names the newer key holder, so the lock can still
+    /// > be changed against them.
+    pub(super) fn device_list(
+        &self,
+        items: &[DeviceInfo],
+        me: &[u8; 32],
+    ) -> Result<Vec<DeviceView>> {
+        let mut known: Vec<KnownDevice> = match self.store.meta(KNOWN_DEVICES)? {
+            // A list this version cannot read is started again.
+            Some(v) => serde_json::from_slice(&v).unwrap_or_default(),
+            None => Vec::new(),
+        };
+        let mut views: Vec<DeviceView> = items.iter().map(|d| device_view(d, me)).collect();
+        for v in views.iter().filter(|v| !v.this_device) {
+            match known.iter_mut().find(|k| k.id == v.id) {
+                Some(k) => {
+                    k.created_at = v.created_at;
+                    k.last_seen = k.last_seen.max(v.last_seen);
+                }
+                None => known.push(KnownDevice {
+                    id: v.id.clone(),
+                    created_at: v.created_at,
+                    last_seen: v.last_seen,
+                }),
+            }
+        }
+        known.sort_by_key(|k| std::cmp::Reverse(k.last_seen));
+        known.truncate(KNOWN_DEVICES_MAX);
+        for k in &known {
+            if views.iter().any(|v| v.id == k.id) {
+                continue;
+            }
+            let Some(device) = Fixed::<32>::from_hex(&k.id) else {
+                continue;
+            };
+            if &device.0 == me {
+                continue;
+            }
+            views.push(DeviceView {
+                id: k.id.clone(),
+                created_at: k.created_at,
+                last_seen: k.last_seen,
+                revoked: self.store.meta(&device_key(DONE, device.0))?.is_some(),
+                this_device: false,
+                on_server: false,
+            });
+        }
+        self.store
+            .set_meta(KNOWN_DEVICES, &serde_json::to_vec(&known)?)?;
+        Ok(views)
+    }
+
     /// The removals still owed to a server that came back from a backup,
     /// each sent once per connection, from the poll, and only once its
     /// note's log was read here and holds the note's newest key, the one
@@ -386,6 +474,7 @@ impl Workspace {
             return Ok(vec![]);
         }
         let pending = self.pending_shares()?;
+        let decided = self.decided_members();
         let mut out = Vec::new();
         let mut settled = Vec::new();
         for (doc, member) in owed {
@@ -409,12 +498,24 @@ impl Workspace {
                 continue;
             }
             let newest = self.newest_key_version(&note_id)?;
-            let Some(&(version, seq)) = s.epochs_logged.get(&note_id) else {
+            let positions = self.epoch_positions(s, &note_id)?;
+            let Some((&version, &top)) = positions.last_key_value() else {
                 continue;
             };
             if version < newest {
                 continue;
             }
+            // The place of the key that left them out (the first one
+            // logged from it on), not the newest: a share made after that
+            // key, under it or a later one, is a share made knowing of the
+            // removal and stays (CodeRabbit on PR 100). A share under an
+            // older key loses to the removal, as on every device (see
+            // `members`). With no decision to go by, the newest key's.
+            let seq = decided
+                .get(&(note_id, member))
+                .and_then(|d| d.removed)
+                .and_then(|removed| positions.range(removed..).next())
+                .map_or(top, |(_, &seq)| seq);
             s.owed_removals_sent.insert((doc, member));
             out.push(ClientMsg::Revoke {
                 doc: id,
@@ -736,13 +837,37 @@ mod tests {
             w.restore_owed_removals(&mut s).unwrap().is_empty(),
             "older key"
         );
-        s.epoch_logged(&note_id, 2, 40);
+        w.log_epoch(&mut s, &note_id, 2, 40).unwrap();
+        // A later key (3, at 50) is logged too: the removal still names
+        // the place of key 2, which left them out, so a share made under
+        // key 2 after it, knowing of the removal, stays (CodeRabbit on PR
+        // 100).
+        w.log_epoch(&mut s, &note_id, 3, 50).unwrap();
         let out = w.restore_owed_removals(&mut s).unwrap();
         assert!(removes(&out, doc, bia, Some(40)), "{out:?}");
         assert!(w.restore_owed_removals(&mut s).unwrap().is_empty(), "once");
+
+        // Not sent after all (a later step of the poll failed): a later
+        // poll of the same connection sends it (CodeRabbit on PR 100).
+        s.release(&out);
+        let out = w.restore_owed_removals(&mut s).unwrap();
+        assert!(removes(&out, doc, bia, Some(40)), "released: {out:?}");
+
+        // Cut before the server answered: the next connection does not
+        // read the epoch again (the cursor is past it), and names the
+        // place the vault kept (CodeRabbit on PR 100).
+        let (mut s, _) = welcome(&mut w, 2);
+        s.targets.insert(doc, Target::Note(note_id.clone()));
+        s.caught_up.insert(doc);
+        let out = w.restore_owed_removals(&mut s).unwrap();
+        assert!(removes(&out, doc, bia, Some(40)), "kept: {out:?}");
         both_confirmed(&mut w, &mut s, doc, bia, laptop);
         assert!(w.store.meta_prefixed(OWED).unwrap().is_empty());
         assert!(tells_none(&welcome(&mut w, 2).1.unwrap()));
+
+        // Another restore numbers the log again: the kept place goes.
+        assert!(asks_to_reconnect(&welcome(&mut w, 3).1));
+        assert!(w.stored_epochs(&note_id).unwrap().is_empty());
     }
 
     #[test]
@@ -893,6 +1018,63 @@ mod tests {
         let me = w.account();
         w.removal_confirmed(doc, me).unwrap();
         assert!(removals_under(&w.store, DONE).unwrap().is_empty());
+    }
+
+    /// A device the server listed, as the server sends it.
+    fn listed(device: [u8; 32], seen: i64) -> DeviceInfo {
+        DeviceInfo {
+            device: Fixed(device),
+            created_at: 1,
+            last_seen: seen,
+            revoked: false,
+        }
+    }
+
+    /// A device that joined after the backup is still shown, and can be
+    /// revoked, once the restored server no longer lists it (CodeRabbit on
+    /// PR 100).
+    #[test]
+    fn a_device_the_restored_server_forgot_can_still_be_revoked() {
+        let (_d, mut w, _, _, _) = synced_edit_acked();
+        let me = w.device_key().unwrap().public();
+        let phone = [5u8; 32];
+        assert!(welcome(&mut w, 1).1.is_ok());
+        let first = w
+            .device_list(&[listed(me, 9), listed(phone, 8)], &me)
+            .unwrap();
+        assert!(first.iter().all(|d| d.on_server));
+
+        // Back from a backup taken before the phone joined.
+        assert!(asks_to_reconnect(&welcome(&mut w, 2).1));
+        let (mut s, _) = welcome(&mut w, 2);
+        let after = w.device_list(&[listed(me, 10)], &me).unwrap();
+        let lost = after
+            .iter()
+            .find(|d| d.id == Fixed(phone).to_hex())
+            .expect("the phone is still shown");
+        assert!(!lost.on_server && !lost.revoked && !lost.this_device);
+        let out = w.revoke_device(&s, &lost.id).unwrap();
+        assert!(matches!(&out[..], [ClientMsg::RevokeDevice { device, .. }] if device.0 == phone));
+
+        // The server keeps the revocation: the phone shows as revoked.
+        w.sync_handle(
+            &mut s,
+            ServerMsg::DeviceRevoked {
+                device: Fixed(phone),
+            },
+        )
+        .unwrap();
+        let after = w.device_list(&[listed(me, 11)], &me).unwrap();
+        assert!(
+            after
+                .iter()
+                .any(|d| d.id == Fixed(phone).to_hex() && d.revoked)
+        );
+        assert_eq!(after.iter().filter(|d| d.this_device).count(), 1);
+
+        // Another server never knew it: the list is forgotten on a move.
+        w.enable_sync("ws://127.0.0.1:2/v1/sync").unwrap();
+        assert!(w.store.meta(KNOWN_DEVICES).unwrap().is_none());
     }
 
     #[test]

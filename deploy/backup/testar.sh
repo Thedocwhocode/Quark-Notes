@@ -14,10 +14,14 @@
 #   - uma restauração que falha no meio deixa o banco exatamente como estava;
 #   - os dados voltam iguais, a geração do registro volta vazia (nova) e a geração
 #     de escrita sobe acima da de antes;
+#   - uma cópia sem a soma ao lado é recusada, a não ser com QN_RESTORE_NO_SHA256=1;
+#   - uma cópia de um servidor anterior às migrações da geração também volta;
 #   - o servidor sobe sobre os dados restaurados e responde;
 #   - com QN_TEST_S3_ENDPOINT (um S3 de teste, como o moto, com credenciais
 #     quaisquer em AWS_ACCESS_KEY_ID e AWS_SECRET_ACCESS_KEY), uma cópia maior que
-#     uma parte vai ao bucket em partes e volta igual, byte a byte.
+#     uma parte vai ao bucket em partes e volta igual, byte a byte, e a busca
+#     da cópia (buscar.sh) recusa uma cópia gravada depois do momento de
+#     confiança, um nome com duas versões e um nome com data inventada.
 #
 # > Analogia: o treino de incêndio. Ninguém espera o prédio pegar fogo para
 # > descobrir que a escada de emergência está trancada.
@@ -49,6 +53,7 @@ suffix=$$
 src_name=qn_backup_src_$suffix
 dst_name=qn_backup_dst_$suffix
 big_name=qn_backup_big_$suffix
+old_name=qn_backup_old_$suffix
 src=$(db_url "$src_name")
 dst=$(db_url "$dst_name")
 work=$(mktemp -d)
@@ -64,9 +69,12 @@ cleanup() {
   q "$QN_TEST_ADMIN_URL" "DROP DATABASE IF EXISTS $src_name" > /dev/null 2>&1 || true
   q "$QN_TEST_ADMIN_URL" "DROP DATABASE IF EXISTS $dst_name" > /dev/null 2>&1 || true
   q "$QN_TEST_ADMIN_URL" "DROP DATABASE IF EXISTS $big_name" > /dev/null 2>&1 || true
+  q "$QN_TEST_ADMIN_URL" "DROP DATABASE IF EXISTS $old_name" > /dev/null 2>&1 || true
   rm -f -- "$work"/key.txt "$work"/server.log "$work"/sem-leitura.txt "$work"/sem-leitura.err "$work"/copias/*.age "$work"/copias/*.sha256
   rm -f -- "$work"/grande/*.age "$work"/grande/*.sha256 "$work"/baixada
-  rmdir -- "$work/copias" "$work/grande" "$work" 2>/dev/null || true
+  rm -f -- "$work"/busca/*.age "$work"/busca/*.sha256 "$work"/forjada "$work"/forjada.sha256 "$work"/busca.err
+  rm -f -- "$work"/antiga/*.age "$work"/antiga/*.sha256
+  rmdir -- "$work/copias" "$work/grande" "$work/busca" "$work/antiga" "$work" 2>/dev/null || true
 }
 trap cleanup EXIT
 
@@ -170,6 +178,59 @@ CREATE TABLE enchimento AS
   esac
   q "$QN_TEST_ADMIN_URL" "DROP DATABASE $big_name" > /dev/null
   echo "testar-backup: envio em partes ok ($etag)"
+
+  # 3c. A busca da cópia, como o operador faz antes de restaurar (buscar.sh): só
+  # uma cópia que o provedor gravou antes do momento de confiança, perto da hora
+  # do nome, numa versão só e com a soma que confere (CodeRabbit no PR 100).
+  name=$(basename "$local_copy")
+  later=$(date -u -d '+1 hour' +%Y-%m-%dT%H:%M:%SZ)
+  # buscar.sh neste bucket, para a pasta da busca.
+  fetch() {
+    QN_BACKUP_S3_BUCKET="$bucket" QN_BACKUP_S3_ENDPOINT="$QN_TEST_S3_ENDPOINT" \
+      QN_FETCH_DIR="$work/busca" "$here/buscar.sh" "$@"
+  }
+  # Grava o arquivo $2 na chave quark-notes/$1, como um invasor com a credencial
+  # do servidor faria (com o Content-MD5 que o bloqueio de objetos exige).
+  put() {
+    aws s3api --endpoint-url "$QN_TEST_S3_ENDPOINT" put-object --bucket "$bucket" \
+      --key "quark-notes/$1" --body "$2" \
+      --content-md5 "$(openssl dgst -md5 -binary "$2" | base64)" > /dev/null
+  }
+  # A busca de $2 tem que parar, e pelo motivo $1 (QN_RESTORE_BEFORE é "$later",
+  # a não ser que o chamador o defina).
+  refused() {
+    if QN_RESTORE_BEFORE="${QN_RESTORE_BEFORE:-$later}" fetch "$2" 2> "$work/busca.err"; then
+      fail "a busca de $2 seguiu; devia parar por \"$1\""
+    fi
+    grep -q -- "$1" "$work/busca.err" || { cat "$work/busca.err" >&2; fail "a busca de $2 parou por outro motivo, não \"$1\""; }
+  }
+  QN_RESTORE_BEFORE="$later" fetch "$name"
+  cmp -s -- "$local_copy" "$work/busca/$name" || fail "a cópia buscada difere da enviada"
+  # O R2 não guarda versões: a data vem de uma consulta ao objeto.
+  QN_BACKUP_NO_VERSIONS=1 QN_RESTORE_BEFORE="$later" fetch "$name"
+  QN_RESTORE_BEFORE=2000-01-01T00:00:00Z refused "depois de QN_RESTORE_BEFORE" "$name"
+  # Um invasor grava uma cópia forjada, com soma que confere, por cima do nome.
+  printf 'forjada\n' > "$work/forjada"
+  (cd "$work" && sha256sum forjada | sed "s/forjada\$/$name/" > forjada.sha256)
+  put "$name" "$work/forjada"
+  put "$name.sha256" "$work/forjada.sha256"
+  refused "tem 2 versões" "$name"
+  # O operador escolhe as versões verdadeiras (as mais antigas) e a busca segue.
+  first() {
+    aws s3api --endpoint-url "$QN_TEST_S3_ENDPOINT" list-object-versions --bucket "$bucket" \
+      --prefix "quark-notes/$1" \
+      --query "Versions[?Key=='quark-notes/$1' && IsLatest==\`false\`].VersionId" --output text
+  }
+  QN_RESTORE_BEFORE="$later" fetch "$name" "$(first "$name")" "$(first "$name.sha256")"
+  cmp -s -- "$local_copy" "$work/busca/$name" || fail "a versão escolhida difere da enviada"
+  # Uma cópia forjada com um nome novo, de data inventada: a data do provedor
+  # (agora) não bate com a do nome.
+  fake=quark-sync-2020-01-01T000000Z.dump.age
+  (cd "$work" && sha256sum forjada | sed "s/forjada\$/$fake/" > forjada.sha256)
+  put "$fake" "$work/forjada"
+  put "$fake.sha256" "$work/forjada.sha256"
+  refused "data inventada" "$fake"
+  echo "testar-backup: busca autenticada ok (versão única, data do provedor, soma)"
 fi
 
 # 4. A restauração recusa um banco com outra conexão aberta (um servidor vivo).
@@ -220,7 +281,8 @@ dump_data() {
 [ "$(q "$dst" "SELECT generation FROM qn_writer")" -gt 7 ] || fail "a geração de escrita não subiu"
 
 # 6b. Uma restauração que falha no meio não deixa nada pela metade. Uma cópia sem
-# .sha256 ao lado (a soma não é conferida) e com o último byte trocado: o age só
+# .sha256 ao lado (recusada, a não ser com QN_RESTORE_NO_SHA256=1, e então a soma
+# não é conferida) e com o último byte trocado: o age só
 # percebe no fim, e a transação inteira é desfeita. O banco fica como estava: a
 # mesma geração de escrita, uma linha de controle em qn_log_generation que o
 # passo 3 da restauração apagaria, e as mesmas atualizações.
@@ -230,12 +292,27 @@ broken="$work/copias/quebrada.dump.age"
 cp -- "$copy" "$broken"
 flip_byte "$broken" $(($(stat -c %s "$broken") - 1))
 if "$here/restore.sh" "$broken" "$work/key.txt" "$dst" 2> /dev/null; then
+  fail "a restauração seguiu sem a soma e sem QN_RESTORE_NO_SHA256=1"
+fi
+if QN_RESTORE_NO_SHA256=1 "$here/restore.sh" "$broken" "$work/key.txt" "$dst" 2> /dev/null; then
   fail "a restauração aceitou uma cópia corrompida no fim"
 fi
 [ "$(q "$dst" "SELECT generation FROM qn_writer")" = "$gen" ] || fail "uma restauração que falhou mudou a geração de escrita"
 [ "$(q "$dst" "SELECT count(*) FROM qn_log_generation")" = "1" ] || fail "uma restauração que falhou apagou a geração do registro"
 [ "$(q "$dst" "SELECT count(*) FROM qn_updates")" = "2" ] || fail "uma restauração que falhou mexeu nas atualizações"
 q "$dst" "DELETE FROM qn_log_generation" > /dev/null
+
+# 6c. Uma cópia de um banco sem qn_log_generation e sem qn_writer (um servidor de
+# antes dessas migrações) volta num banco vazio, em vez de falhar no fim.
+q "$QN_TEST_ADMIN_URL" "CREATE DATABASE $old_name" > /dev/null
+q "$(db_url "$old_name")" "CREATE TABLE antiga (x int); INSERT INTO antiga VALUES (42);" > /dev/null
+QN_BACKUP_DATABASE_URL="$(db_url "$old_name")" QN_BACKUP_AGE_RECIPIENT="$recipient" \
+  QN_BACKUP_DIR="$work/antiga" "$here/backup.sh" > /dev/null
+q "$QN_TEST_ADMIN_URL" "DROP DATABASE $old_name" > /dev/null
+q "$QN_TEST_ADMIN_URL" "CREATE DATABASE $old_name" > /dev/null
+"$here/restore.sh" "$(ls "$work"/antiga/*.dump.age)" "$work/key.txt" "$(db_url "$old_name")" > /dev/null
+[ "$(q "$(db_url "$old_name")" "SELECT x FROM antiga")" = "42" ] || fail "a cópia antiga não voltou"
+q "$QN_TEST_ADMIN_URL" "DROP DATABASE $old_name" > /dev/null
 
 # 7. O servidor sobe sobre os dados restaurados.
 start_server "$dst"
