@@ -174,8 +174,11 @@ fn version_key(name: &str) -> Option<Vec<u64>> {
 }
 
 /// Defender's settings as [`READ_SETTINGS`] prints them. It is at work
-/// unless it is off ("False") or runs in any mode other than "Normal" (an
-/// empty mode is an older Defender, which has none but normal). Only cloud
+/// only when it says it is on ("True") and runs in "Normal" mode (an empty
+/// mode, beside a status that did read, is an older Defender, which has
+/// none but normal). An empty or unknown on/off field means the status
+/// could not be read (PowerShell then still prints four parts, as
+/// `||0|2`), so Defender is left out: its mode is unknown. Only cloud
 /// protection off (0) or samples never sent (2) keep the file here. A line
 /// that does not have the four parts counts as not at work, since its
 /// running mode is unknown (Defender may then be in Passive Mode), and
@@ -191,7 +194,7 @@ fn settings(printed: &str) -> Settings {
     };
     // "Passive Mode" and "PassiveMode" are the same mode.
     let mode: String = mode.split_whitespace().collect();
-    let on = !enabled.eq_ignore_ascii_case("false");
+    let on = enabled.eq_ignore_ascii_case("true");
     let normal = mode.is_empty() || mode.eq_ignore_ascii_case("normal");
     let may_send = match (maps.parse::<u8>(), consent.parse::<u8>()) {
         (Ok(maps), Ok(consent)) => maps != 0 && consent != 2,
@@ -402,6 +405,11 @@ mod tests {
         for unreadable in ["", "True", "True|Normal", "True|Normal|0", "garbage"] {
             assert!(!at_work(unreadable), "{unreadable:?}");
             assert!(settings(unreadable).may_send, "{unreadable:?}");
+        }
+        // So does a status that did not read: PowerShell still prints the
+        // four parts, with the status ones empty.
+        for unread_status in ["|||", "||0|2", "|Normal|0|2", "Yes|Normal|0|2"] {
+            assert!(!at_work(unread_status), "{unread_status:?}");
         }
     }
 

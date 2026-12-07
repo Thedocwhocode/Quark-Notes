@@ -373,13 +373,16 @@ fn send(s: &mut UnixStream, mut buf: &[u8], deadline: Instant) -> std::io::Resul
 /// (each read may only wait the time left); the daemon may also close the
 /// connection right after it. A reply without its NUL (the peer closed
 /// first, or sent more than [`MAX_REPLY`]) is an error, never a verdict: a
-/// cut-off `stream: OK` must not pass as clean.
+/// cut-off `stream: OK` must not pass as clean. Each read asks for no more
+/// than the bytes still allowed, so a NUL past the limit is never read,
+/// however the reply is split.
 fn reply(s: &mut UnixStream, deadline: Instant) -> std::io::Result<String> {
     let mut out = Vec::new();
     let mut buf = [0u8; 512];
     while !out.contains(&0) && out.len() < MAX_REPLY {
         s.set_read_timeout(Some(time_left(deadline)?))?;
-        match s.read(&mut buf) {
+        let room = buf.len().min(MAX_REPLY - out.len());
+        match s.read(&mut buf[..room]) {
             Ok(0) => break,
             Ok(n) => out.extend_from_slice(&buf[..n]),
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
@@ -745,10 +748,23 @@ mod tests {
 
     /// The reply a peer gives by writing `sent` and closing.
     fn reply_to(sent: &[u8]) -> std::io::Result<String> {
+        reply_in_pieces(&[sent])
+    }
+
+    /// What `reply` makes of `pieces` sent one after another, with a pause
+    /// between them so that a read can end at each seam.
+    fn reply_in_pieces(pieces: &[&[u8]]) -> std::io::Result<String> {
         let (mut ours, mut theirs) = UnixStream::pair()?;
-        theirs.write_all(sent)?;
-        drop(theirs);
-        reply(&mut ours, Instant::now() + Duration::from_secs(5))
+        let pieces: Vec<Vec<u8>> = pieces.iter().map(|p| p.to_vec()).collect();
+        let writer = std::thread::spawn(move || {
+            for p in pieces {
+                let _ = theirs.write_all(&p);
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        });
+        let got = reply(&mut ours, Instant::now() + Duration::from_secs(5));
+        let _ = writer.join();
+        got
     }
 
     /// Only a reply ended by its NUL counts: a `stream: OK` cut off before
@@ -760,6 +776,22 @@ mod tests {
         let cut = reply_to(b"stream: OK").expect_err("cut off");
         assert_eq!(cut.kind(), std::io::ErrorKind::UnexpectedEof);
         assert!(reply_to(&[b'x'; 2 * MAX_REPLY]).is_err());
+    }
+
+    /// The limit holds at its edge however the reply is split: a NUL that
+    /// is the last allowed byte counts, one just past it never does, even
+    /// after a short first read.
+    #[test]
+    fn a_nul_past_the_reply_limit_is_never_read() {
+        let mut fits = vec![b'x'; MAX_REPLY - 2];
+        fits.push(0);
+        assert_eq!(
+            reply_in_pieces(&[b"x", &fits]).expect("fits").len(),
+            MAX_REPLY - 1
+        );
+        let mut past = vec![b'x'; MAX_REPLY - 1];
+        past.push(0);
+        assert!(reply_in_pieces(&[b"x", &past]).is_err());
     }
 
     /// The app's real user id comes from the `Uid:` line, whatever the
