@@ -1561,18 +1561,25 @@ malware, então, acontece onde o arquivo é decifrado: no aparelho de quem o rec
      diz isso com essas palavras e só verifica com o sim da pessoa, a cada vez.
    - *Feito na v0.9.65:* o crate `qn-antivirus`, sem dependência nenhuma, conversa
      com o `clamd` pelo socket local (comando `INSTREAM`) e com o Defender pelo
-     `MpCmdRun.exe` numa cópia na pasta do próprio app, apagada ao fim (e as sobras
-     de uma queda, antes da varredura seguinte), com `-DisableRemediation`
+     `MpCmdRun.exe` numa cópia na pasta do próprio app, apagada ao fim (as sobras
+     de uma queda saem numa verificação do Defender feita mais de dez minutos
+     depois), com `-DisableRemediation`
      para que o Defender não aja sozinho. Do ClamAV, o app só usa um socket cujas
-     pastas nenhum outro usuário pode escrever (um em `/tmp` é recusado), para que
-     nenhum programa se passe pelo antivírus e leia o arquivo; com ele, a
-     verificação já vem marcada. Do Defender, o app lê `MAPSReporting` e
-     `SubmitSamplesConsent` a cada vez que o diálogo abre; só nuvem desligada ou
+     pastas são do sistema ou do dono do socket e que nenhum outro usuário nem outro
+     grupo pode escrever (um em `/tmp` é recusado), e guarda o caminho real que
+     conferiu, para que nenhum programa se passe pelo antivírus e leia o arquivo;
+     cada passo da conversa, a conexão incluída, cabe num prazo; com ele, a
+     verificação já vem marcada. Do Defender, o app lê `AntivirusEnabled`,
+     `AMRunningMode`, `MAPSReporting` e `SubmitSamplesConsent` a cada vez que o
+     diálogo abre (a saída do PowerShell vai para um arquivo, sem thread presa num
+     cano); só nuvem desligada ou
      amostras nunca enviadas contam como "não envia", e em qualquer outro caso (ou
      se não der para ler) o diálogo avisa e deixa a verificação desmarcada, e o app
      se recusa a verificar sem esse sim. O texto diz também que a proteção em tempo
      real do Windows segue as mesmas regras e pode olhar a cópia salva de qualquer
-     jeito; um Defender em modo passivo não é usado. Um resultado que não seja limpo não salva
+     jeito; um Defender desligado ou fora do modo normal não é usado. Se o app não
+     conseguir saber se há antivírus, o diálogo diz isso e o botão vira "Salvar sem
+     verificar". Um resultado que não seja limpo não salva
      nada e oferece salvar mesmo assim: ameaça encontrada (com o nome, quando o
      antivírus dá), arquivo grande demais para o antivírus, antivírus que não
      respondeu, e o código 2 do Defender, que a Microsoft documenta tanto para

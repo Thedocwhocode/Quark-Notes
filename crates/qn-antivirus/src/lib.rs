@@ -14,7 +14,9 @@
 //!   the file. Depending on how sample submission and cloud protection are
 //!   set, Defender may send the file to Microsoft for analysis, so
 //!   [`Scanner::may_send_away`] says whether that can happen, and the app
-//!   asks before each check when it can.
+//!   asks before each check when it can. Defender is used only when it is
+//!   the antivirus at work, not in the passive mode another antivirus puts
+//!   it in.
 //!
 //! No crate is needed: both conversations are written here with the
 //! standard library alone.
@@ -65,13 +67,15 @@ pub enum Unchecked {
 }
 
 /// The antivirus on this computer, if one the app knows how to ask is
-/// installed and running: ClamAV first, then Defender.
-pub fn find() -> Option<Scanner> {
+/// installed and running: ClamAV first, then Defender. `scratch` is a
+/// folder of the app's own, used only by Defender (made, private, when it
+/// is needed): ClamAV takes the file through its socket and needs none.
+pub fn find(scratch: &Path) -> Option<Scanner> {
     #[cfg(unix)]
     if let Some(c) = Clamd::find() {
         return Some(Scanner::Clamav(c));
     }
-    Defender::find().map(Scanner::Defender)
+    Defender::find(scratch).map(Scanner::Defender)
 }
 
 impl Scanner {
@@ -96,7 +100,8 @@ impl Scanner {
 
     /// Asks the antivirus about `bytes`. Defender reads files, not
     /// streams, so it gets a copy in `scratch`, removed afterwards; give it
-    /// a folder of the app's own (see [`sweep`]), not a shared one.
+    /// a folder of the app's own (see [`sweep`]), not a shared one. ClamAV
+    /// does not touch `scratch`.
     pub fn scan(&self, bytes: &[u8], scratch: &Path) -> Verdict {
         match self {
             #[cfg(unix)]

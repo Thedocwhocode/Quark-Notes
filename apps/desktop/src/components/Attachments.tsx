@@ -114,6 +114,10 @@ export function AttachmentsBar({
   const reads = useRef(0);
   const noteRef = useRef(noteId);
   noteRef.current = noteId;
+  // The files shown now, for an answer that comes back after the list
+  // has changed.
+  const listRef = useRef(list);
+  listRef.current = list;
   const alive = useAlive();
   // What a screen reader is told of the files on their way: only a file
   // left unfinished, or going on again, never each piece that comes.
@@ -170,10 +174,13 @@ export function AttachmentsBar({
     try {
       const outcome = await api.saveAttachment(a.id, original, scan, allowSend);
       if (!alive.current) return;
+      // The dialog only opens for a file still shown: with another note
+      // open by now, or the file gone from this one, there is nothing to
+      // ask about, but the person still learns the copy was not saved, and
+      // why.
+      const shown = noteRef.current === a.note_id && listRef.current.some((x) => x.id === a.id);
       if (outcome.kind === "saved") onNotice(t("attachments:saved", { path: outcome.path }));
-      else if (noteRef.current === a.note_id) setHeld({ a, original, outcome });
-      // Another note is open by now: no dialog there, but the person still
-      // learns the copy was not saved, and why.
+      else if (shown) setHeld({ a, original, outcome });
       else onError(heldText(outcome, a.name, t));
     } catch (e) {
       if (alive.current) onError(errorText(e));
@@ -374,7 +381,9 @@ function IncomingRow({ file }: { file: IncomingAttachment }) {
  * off when the check may send it to Microsoft, which the dialog says in
  * those words, so the person agrees each time. Saving waits until the app
  * has said whether there is an antivirus, so a quick click never skips a
- * check that comes ticked.
+ * check that comes ticked. When the app could not tell, the dialog says so
+ * and its button says the copy goes unchecked, never as if there were
+ * simply no antivirus.
  */
 function SaveCopyDialog({
   open,
@@ -394,12 +403,15 @@ function SaveCopyDialog({
   const [scan, setScan] = useState(false);
   // True until the app has answered whether there is an antivirus.
   const [looking, setLooking] = useState(true);
+  // The app could not tell whether there is one.
+  const [unknown, setUnknown] = useState(false);
   useEffect(() => {
     if (!open) return;
     setOriginal(false);
     setAntivirus(null);
     setScan(false);
     setLooking(true);
+    setUnknown(false);
     let current = true;
     // Asked each time: Defender's settings may have changed since.
     api.antivirusInfo().then(
@@ -409,9 +421,12 @@ function SaveCopyDialog({
         setScan(!!av && !av.may_send);
         setLooking(false);
       },
-      // No answer is no antivirus: the copy is saved as before.
+      // No answer is not "no antivirus": the dialog says the copy would go
+      // unchecked, and the person chooses.
       () => {
-        if (current) setLooking(false);
+        if (!current) return;
+        setUnknown(true);
+        setLooking(false);
       },
     );
     return () => {
@@ -434,7 +449,7 @@ function SaveCopyDialog({
             disabled={looking}
             onClick={() => onConfirm(original, checking, checking && !!antivirus?.may_send)}
           >
-            {t("attachments:save_confirm")}
+            {unknown ? t("attachments:held_save_unchecked") : t("attachments:save_confirm")}
           </Button>
         </>
       }
@@ -443,6 +458,7 @@ function SaveCopyDialog({
       <p>{original ? t("attachments:save_original_hint") : t("attachments:save_clean_hint")}</p>
       <Checkbox checked={original} onChange={setOriginal} label={t("attachments:save_original")} />
       {looking && <p role="status">{t("attachments:scan_looking")}</p>}
+      {unknown && <p role="alert">{t("attachments:scan_info_failed")}</p>}
       {antivirus && (
         <>
           <Checkbox checked={scan} onChange={setScan} label={t("attachments:scan", { scanner: antivirus.name })} />

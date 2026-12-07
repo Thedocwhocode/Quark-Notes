@@ -269,13 +269,25 @@ async fn attachments_incoming(
 ) -> CmdResult<Vec<qn_core::IncomingAttachment>> {
     blocking(&b, move |b| b.incoming_attachments(&note_id)).await
 }
+/// The app's own folder for the antivirus' scratch files. Defender reads
+/// its copy (and the app reads Defender's settings) from there, not from
+/// the shared temporary folder, which on Windows may be open to other
+/// users; the folder is made, private, only when Defender needs it.
+fn antivirus_scratch(app: &tauri::AppHandle) -> CmdResult<std::path::PathBuf> {
+    Ok(app
+        .path()
+        .app_local_data_dir()
+        .map_err(Msg::internal)?
+        .join("antivirus"))
+}
 /// The antivirus found on this computer, if any, and whether checking a
 /// file may send it away (phase 14 deliverable 6). Defender's settings are
 /// read each time, so the dialog says what holds now.
 #[tauri::command]
-async fn antivirus_info() -> CmdResult<Option<backend::AntivirusInfo>> {
-    tauri::async_runtime::spawn_blocking(|| {
-        qn_antivirus::find().map(|s| backend::AntivirusInfo {
+async fn antivirus_info(app: tauri::AppHandle) -> CmdResult<Option<backend::AntivirusInfo>> {
+    let scratch = antivirus_scratch(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        qn_antivirus::find(&scratch).map(|s| backend::AntivirusInfo {
             name: s.name(),
             may_send: s.may_send_away(),
         })
@@ -303,18 +315,11 @@ async fn attachment_save(
         .path()
         .download_dir()
         .map_err(|_| Msg::new("export_no_folder"))?;
-    // Defender reads its copy from a folder of the app's own, not the
-    // shared temporary one, which on Windows may be open to other users.
-    let scratch = app
-        .path()
-        .app_local_data_dir()
-        .map_err(Msg::internal)?
-        .join("antivirus");
+    let scratch = antivirus_scratch(&app)?;
     blocking(&b, move |b| {
         let (info, bytes) = b.attachment_copy(&id, !original)?;
         if scan {
-            backend::private_dir(&scratch).map_err(Msg::internal)?;
-            let found = qn_antivirus::find();
+            let found = qn_antivirus::find(&scratch);
             if let Some(stop) = backend::check_copy(found.as_ref(), allow_send, &bytes, &scratch) {
                 return Ok(stop);
             }

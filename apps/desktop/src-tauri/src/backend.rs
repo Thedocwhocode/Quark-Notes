@@ -698,19 +698,6 @@ pub fn check_copy<A: Antivirus>(
     stop_for(scanner.scan(bytes, scratch), scanner.name())
 }
 
-/// Makes `dir` (and its parents) if missing; on Unix the folder itself is
-/// readable by this user only.
-pub fn private_dir(dir: &Path) -> std::io::Result<()> {
-    let mut builder = std::fs::DirBuilder::new();
-    builder.recursive(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt;
-        builder.mode(0o700);
-    }
-    builder.create(dir)
-}
-
 /// A verdict from the antivirus named `scanner` as what to tell the
 /// window, or `None` when the file is clean.
 fn stop_for(verdict: qn_antivirus::Verdict, scanner: &'static str) -> Option<SaveOutcome> {
@@ -973,8 +960,8 @@ pub fn engine_path() -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::{
-        Antivirus, SaveOutcome, check_copy, header_text, private_dir, save_export,
-        save_export_with, save_pdf, stop_for, user_error,
+        Antivirus, SaveOutcome, check_copy, header_text, save_export, save_export_with, save_pdf,
+        stop_for, user_error,
     };
     use qn_core::{AttachmentError, CoreError, LeftNote};
     use std::path::Path;
@@ -1135,18 +1122,6 @@ mod tests {
             })
         );
         assert_eq!(local.asked.get(), 1);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn the_antivirus_folder_is_this_users_only() {
-        use std::os::unix::fs::PermissionsExt;
-        let dir = tempfile::tempdir().unwrap();
-        let scratch = dir.path().join("dados").join("antivirus");
-        private_dir(&scratch).unwrap();
-        private_dir(&scratch).unwrap();
-        let mode = std::fs::metadata(&scratch).unwrap().permissions().mode() & 0o777;
-        assert_eq!(mode, 0o700);
     }
 
     #[test]

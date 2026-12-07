@@ -5,8 +5,12 @@
 //! but [`Defender::find`] finds it only on Windows.
 //!
 //! The copy is written in the folder the app gives (its own, not the
-//! shared temporary folder) and removed once scanned. A copy left behind
-//! by a crash is removed by [`sweep`] before the next scan.
+//! shared temporary folder, made private to this user if it is new) and
+//! removed once scanned. What PowerShell prints about Defender's settings
+//! goes to a file there too, read once PowerShell has ended: no thread is
+//! left reading a pipe that a program it started could keep open. A file
+//! left behind by a crash is removed by [`sweep`] at the next check made
+//! once it is older than any check may run.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -24,24 +28,27 @@ const ASK_WAIT: Duration = Duration::from_secs(20);
 /// How often a running program is looked at while the app waits for it.
 const POLL: Duration = Duration::from_millis(50);
 
-/// How long what a finished program printed is waited for: a program it
-/// started may still hold the pipe open.
-const OUTPUT_WAIT: Duration = Duration::from_secs(2);
+/// The most read of what PowerShell printed, in bytes: the settings are
+/// one short line.
+const MAX_PRINTED: u64 = 4096;
 
 /// How old a copy must be for [`sweep`] to take it as left behind: older
 /// than any scan may run.
 const LEFT_BEHIND: Duration = Duration::from_secs(10 * 60);
 
-/// The start of every copy's name, so [`sweep`] knows its own files.
+/// The start of every scratch file's name, so [`sweep`] knows its own.
 const COPY_PREFIX: &str = "qn-antivirus-";
 
-/// Reads whether Defender is the antivirus at work (`AntivirusEnabled`,
-/// false when another antivirus has put it in passive mode or it is off),
-/// then the two settings that decide whether it may send a file to
-/// Microsoft: cloud protection (`MAPSReporting`) and sample submission
-/// (`SubmitSamplesConsent`), one per line.
+/// Prints, on one line split by `|`: whether Defender is on
+/// (`AntivirusEnabled`), how it runs (`AMRunningMode`: "Normal", or
+/// "Passive Mode", "SxS Passive Mode" or "EDR Block Mode" when another
+/// antivirus is the one at work; empty on an older Defender), then the two
+/// settings that decide whether it may send a file to Microsoft: cloud
+/// protection (`MAPSReporting`) and sample submission
+/// (`SubmitSamplesConsent`).
 const READ_SETTINGS: &str = "$s = Get-MpComputerStatus; $p = Get-MpPreference; \
-     Write-Output $s.AntivirusEnabled $p.MAPSReporting $p.SubmitSamplesConsent";
+     '{0}|{1}|{2}|{3}' -f $s.AntivirusEnabled, $s.AMRunningMode, \
+     $p.MAPSReporting, $p.SubmitSamplesConsent";
 
 /// Windows' flag that starts a console program without a window.
 #[cfg(windows)]
@@ -66,20 +73,13 @@ struct Settings {
     may_send: bool,
 }
 
-/// What a program that ran said: its exit code (none if a signal or the
-/// timeout ended it) and what it printed.
-struct Ran {
-    /// The exit code.
-    code: Option<i32>,
-    /// What it printed on its standard output.
-    stdout: String,
-}
-
 impl Defender {
     /// Defender's scanner on Windows, with whether it may send files away;
     /// nothing on other systems, where it is not installed, or where it is
-    /// not the antivirus at work (another one has put it in passive mode).
-    pub fn find() -> Option<Self> {
+    /// not the antivirus at work (off, or put in passive mode by another
+    /// one). What PowerShell prints goes to a file in `scratch`, the app's
+    /// own folder.
+    pub fn find(scratch: &Path) -> Option<Self> {
         if !cfg!(windows) {
             return None;
         }
@@ -94,12 +94,11 @@ impl Defender {
         // Settings that cannot be read count as "at work" and "may send":
         // the person is then asked, which is the careful side.
         let printed = powershell
-            .and_then(|ps| {
+            .map(|ps| {
                 let mut cmd = Command::new(ps);
                 cmd.args(["-NoProfile", "-NonInteractive", "-Command", READ_SETTINGS]);
-                run(cmd, ASK_WAIT)
+                printed(cmd, ASK_WAIT, scratch)
             })
-            .map(|ran| ran.stdout)
             .unwrap_or_default();
         let settings = settings(&printed);
         settings.active.then_some(Self {
@@ -114,18 +113,20 @@ impl Defender {
     }
 
     /// Scans a copy of `bytes`, written in `scratch` (the app's own folder)
-    /// and removed afterwards; copies a crash left there are swept first. `-DisableRemediation` keeps Defender from acting on
-    /// what it finds: the app shows the verdict and the person decides.
+    /// and removed afterwards; old files a crash left there are swept
+    /// first. `-DisableRemediation` keeps Defender from acting on what it
+    /// finds: the app shows the verdict and the person decides. Only the
+    /// exit code counts, so nothing it prints is kept.
     pub fn scan(&self, bytes: &[u8], scratch: &Path) -> Verdict {
-        sweep(scratch);
-        let Ok(copy) = PrivateCopy::write(bytes, scratch) else {
+        let Ok(copy) = ScratchFile::write(bytes, scratch, "pdf") else {
             return Verdict::Unchecked(Unchecked::Failed);
         };
         let mut cmd = Command::new(&self.mpcmdrun);
         cmd.args(["-Scan", "-ScanType", "3", "-File"])
             .arg(&copy.path)
             .arg("-DisableRemediation");
-        exit_verdict(run(cmd, SCAN_WAIT).and_then(|ran| ran.code))
+        let code = run(cmd, SCAN_WAIT, Stdio::null()).and_then(|status| status.code());
+        exit_verdict(code)
     }
 }
 
@@ -172,26 +173,32 @@ fn version_key(name: &str) -> Option<Vec<u64>> {
     Some(key)
 }
 
-/// Defender's settings as [`READ_SETTINGS`] prints them: whether it is at
-/// work ("True" or "False"), then `MAPSReporting` and
-/// `SubmitSamplesConsent`. Only cloud protection off (0) or samples never
-/// sent (2) keep the file here. Anything that does not read as those three
-/// counts as at work and may send, so the person is asked.
+/// Defender's settings as [`READ_SETTINGS`] prints them. It is at work
+/// unless it is off ("False") or runs in any mode other than "Normal" (an
+/// empty mode is an older Defender, which has none but normal). Only cloud
+/// protection off (0) or samples never sent (2) keep the file here. A line
+/// that does not have the four parts counts as at work and may send, and
+/// numbers that do not read count as may send: the person is then asked,
+/// which is the careful side.
 fn settings(printed: &str) -> Settings {
-    let careful = Settings {
-        active: true,
-        may_send: true,
+    let fields: Vec<&str> = printed.trim().split('|').map(str::trim).collect();
+    let [enabled, mode, maps, consent] = fields[..] else {
+        return Settings {
+            active: true,
+            may_send: true,
+        };
     };
-    let words: Vec<&str> = printed.split_whitespace().collect();
-    let [enabled, maps, consent] = words[..] else {
-        return careful;
-    };
-    let (Ok(maps), Ok(consent)) = (maps.parse::<u8>(), consent.parse::<u8>()) else {
-        return careful;
+    // "Passive Mode" and "PassiveMode" are the same mode.
+    let mode: String = mode.split_whitespace().collect();
+    let on = !enabled.eq_ignore_ascii_case("false");
+    let normal = mode.is_empty() || mode.eq_ignore_ascii_case("normal");
+    let may_send = match (maps.parse::<u8>(), consent.parse::<u8>()) {
+        (Ok(maps), Ok(consent)) => maps != 0 && consent != 2,
+        _ => true,
     };
     Settings {
-        active: !enabled.eq_ignore_ascii_case("false"),
-        may_send: maps != 0 && consent != 2,
+        active: on && normal,
+        may_send,
     }
 }
 
@@ -205,11 +212,36 @@ fn exit_verdict(code: Option<i32>) -> Verdict {
     }
 }
 
-/// Runs `cmd` with no input and no window, keeping what it prints; one
-/// still running after `wait` is stopped and gives nothing.
-fn run(mut cmd: Command, wait: Duration) -> Option<Ran> {
+/// What `cmd` printed, read from a file in `scratch` once it has ended
+/// (at most [`MAX_PRINTED`] bytes); nothing when it could not run, ran
+/// past `wait` or the file could not be made. A file is used rather than a
+/// pipe because a pipe's reader waits until every program holding it
+/// closes it, and a program `cmd` started might never: a file is simply
+/// read once `cmd` is done, like a letter left in a box instead of a phone
+/// line someone else can keep busy.
+fn printed(cmd: Command, wait: Duration, scratch: &Path) -> String {
+    let Ok((out, file)) = ScratchFile::create(scratch, "txt") else {
+        return String::new();
+    };
+    if run(cmd, wait, Stdio::from(file)).is_none() {
+        return String::new();
+    }
+    let mut text = String::new();
+    let read =
+        std::fs::File::open(&out.path).and_then(|f| f.take(MAX_PRINTED).read_to_string(&mut text));
+    if read.is_err() {
+        return String::new();
+    }
+    text
+}
+
+/// Runs `cmd` with no input, no window and its standard output sent to
+/// `stdout`, and returns how it ended; one still running after `wait` is
+/// stopped and gives nothing. No thread is started: the app only looks at
+/// the program now and then until it ends or its time is up.
+fn run(mut cmd: Command, wait: Duration, stdout: Stdio) -> Option<std::process::ExitStatus> {
     cmd.stdin(Stdio::null())
-        .stdout(Stdio::piped())
+        .stdout(stdout)
         .stderr(Stdio::null());
     #[cfg(windows)]
     {
@@ -217,35 +249,17 @@ fn run(mut cmd: Command, wait: Duration) -> Option<Ran> {
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
     let mut child = cmd.spawn().ok()?;
-    // Read on another thread, so a full pipe never holds the program up.
-    let Some(mut out) = child.stdout.take() else {
-        stop(&mut child);
-        return None;
-    };
-    let (said, heard) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let mut text = String::new();
-        let _ = out.read_to_string(&mut text);
-        let _ = said.send(text);
-    });
     let deadline = Instant::now() + wait;
-    let status = loop {
+    loop {
         match child.try_wait() {
-            Ok(Some(status)) => break Some(status),
+            Ok(Some(status)) => return Some(status),
             Ok(None) if Instant::now() < deadline => std::thread::sleep(POLL),
             _ => {
                 stop(&mut child);
-                break None;
+                return None;
             }
         }
-    }?;
-    // A program it started may keep the pipe open after it ends: what it
-    // printed is waited for a little, never for that one.
-    let stdout = heard.recv_timeout(OUTPUT_WAIT).unwrap_or_default();
-    Some(Ran {
-        code: status.code(),
-        stdout,
-    })
+    }
 }
 
 /// Stops `child` and waits for it, so no finished program is left behind.
@@ -254,26 +268,29 @@ fn stop(child: &mut std::process::Child) {
     let _ = child.wait();
 }
 
-/// A copy of the file for the scanner, removed when dropped. On Unix only
-/// this user can read it; on Windows it takes the folder's permissions,
-/// which is why the app gives a folder of its own.
-struct PrivateCopy {
-    /// Where it was written.
+/// A file of the app's own in the scratch folder (a copy for the scanner,
+/// or what PowerShell printed), removed when dropped. On Unix only this
+/// user can read it; on Windows it takes the folder's permissions, which is
+/// why the app gives a folder of its own.
+struct ScratchFile {
+    /// Where it was made.
     path: PathBuf,
 }
 
-impl PrivateCopy {
-    /// Writes `bytes` to a new file in `dir`, under a name no other file
-    /// has (a name taken is never overwritten).
-    fn write(bytes: &[u8], dir: &Path) -> std::io::Result<Self> {
-        use std::io::Write;
-        let stamp = std::time::SystemTime::now()
+impl ScratchFile {
+    /// Makes the folder private if it is new, sweeps old files out of it
+    /// (see [`sweep`]) and makes a new file there, under a name no other
+    /// file has (a name taken is never overwritten), ending in `.{ext}`.
+    fn create(dir: &Path, ext: &str) -> std::io::Result<(Self, std::fs::File)> {
+        own_folder(dir)?;
+        sweep(dir);
+        let stamp = SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_nanos());
         let mut last = std::io::Error::other("no name free");
         for n in 0..16 {
             let path = dir.join(format!(
-                "{COPY_PREFIX}{}-{stamp}-{n}.pdf",
+                "{COPY_PREFIX}{}-{stamp}-{n}.{ext}",
                 std::process::id()
             ));
             let mut options = std::fs::OpenOptions::new();
@@ -284,27 +301,45 @@ impl PrivateCopy {
                 options.mode(0o600);
             }
             match options.open(&path) {
-                Ok(mut f) => {
-                    let copy = Self { path };
-                    f.write_all(bytes)?;
-                    return Ok(copy);
-                }
+                Ok(f) => return Ok((Self { path }, f)),
                 Err(e) => last = e,
             }
         }
         Err(last)
     }
+
+    /// A new file in `dir` holding `bytes`.
+    fn write(bytes: &[u8], dir: &Path, ext: &str) -> std::io::Result<Self> {
+        use std::io::Write;
+        let (file, mut handle) = Self::create(dir, ext)?;
+        handle.write_all(bytes)?;
+        Ok(file)
+    }
 }
 
-impl Drop for PrivateCopy {
-    /// Removes the copy (Defender may already have moved it away).
+impl Drop for ScratchFile {
+    /// Removes the file (Defender may already have moved a copy away).
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.path);
     }
 }
 
-/// Removes copies a crash or a forced stop left in `dir`: files whose name
-/// starts with the copies' own prefix and that are older than any scan.
+/// Makes `dir` and any folder missing above it; a folder it makes is this
+/// user's only on Unix (on Windows the app's folder already sits in the
+/// user's own profile). A folder already there is left as it is.
+fn own_folder(dir: &Path) -> std::io::Result<()> {
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.create(dir)
+}
+
+/// Removes files a crash or a forced stop left in `dir`: files whose name
+/// starts with the app's own prefix and that are older than any check.
 /// Nothing else in the folder is touched.
 pub fn sweep(dir: &Path) {
     let Ok(entries) = std::fs::read_dir(dir) else {
@@ -330,26 +365,41 @@ mod tests {
     #[test]
     fn only_cloud_protection_off_or_samples_never_sent_keep_the_file_here() {
         let kept = |p: &str| !settings(p).may_send;
-        assert!(kept("True\r\n0\r\n1\r\n"));
-        assert!(kept("True\n2\n2\n"));
+        assert!(kept("True|Normal|0|1\r\n"));
+        assert!(kept("True|Normal|2|2\n"));
         for may in [
-            "True\n2\n1\n",
-            "True\n1\n3\n",
-            "1\n0\n",
+            "True|Normal|2|1",
+            "True|Normal|1|3",
+            "True|Normal|x|2",
+            "True|Normal|0",
             "",
             "garbage",
-            "True 1",
+            "True 0 2",
         ] {
             assert!(settings(may).may_send, "{may:?}");
         }
     }
 
     #[test]
-    fn defender_in_passive_mode_is_not_used_and_unreadable_counts_as_at_work() {
-        assert!(!settings("False\r\n0\r\n2\r\n").active);
-        assert!(settings("True\n0\n2\n").active);
-        for unreadable in ["", "False", "False x y", "garbage"] {
-            assert!(settings(unreadable).active, "{unreadable:?}");
+    fn only_defender_on_and_in_normal_mode_is_at_work() {
+        let at_work = |p: &str| settings(p).active;
+        assert!(at_work("True|Normal|0|2\r\n"));
+        assert!(at_work("true|normal|0|2"));
+        // An older Defender has no running mode: it runs normally.
+        assert!(at_work("True||0|2"));
+        for set_aside in [
+            "False|Normal|0|2",
+            "True|Passive Mode|0|2",
+            "True|PassiveMode|0|2",
+            "True|SxS Passive Mode|0|2",
+            "True|EDR Block Mode|0|2",
+        ] {
+            assert!(!at_work(set_aside), "{set_aside:?}");
+        }
+        // A line without its four parts counts as at work: the person is
+        // then asked.
+        for unreadable in ["", "False", "False|Passive Mode", "garbage"] {
+            assert!(at_work(unreadable), "{unreadable:?}");
         }
     }
 
@@ -415,24 +465,47 @@ mod tests {
         if !cfg!(unix) {
             return;
         }
-        let mut slow = Command::new("/bin/sh");
-        slow.args(["-c", "sleep 5"]);
+        let tmp = tempfile::tempdir().expect("dir");
+        let sh = |script: &str| {
+            let mut cmd = Command::new("/bin/sh");
+            cmd.args(["-c", script]);
+            cmd
+        };
         let started = Instant::now();
-        assert!(run(slow, Duration::from_millis(200)).is_none());
+        assert!(run(sh("sleep 5"), Duration::from_millis(200), Stdio::null()).is_none());
+        assert!(
+            printed(
+                sh("echo late; sleep 5"),
+                Duration::from_millis(200),
+                tmp.path()
+            )
+            .is_empty()
+        );
         assert!(started.elapsed() < Duration::from_secs(4));
-        let mut quick = Command::new("/bin/sh");
-        quick.args(["-c", "echo 1; echo 3; exit 2"]);
-        let ran = run(quick, Duration::from_secs(10)).expect("ran");
-        assert_eq!(ran.code, Some(2));
-        assert_eq!(ran.stdout, "1\n3\n");
-        // A program that leaves a child holding the pipe is not waited on
-        // for that child.
-        let mut parent = Command::new("/bin/sh");
-        parent.args(["-c", "sleep 30 & echo ok"]);
+        let status = run(sh("exit 2"), Duration::from_secs(10), Stdio::null()).expect("ran");
+        assert_eq!(status.code(), Some(2));
+        assert_eq!(
+            printed(sh("echo 1; echo 3"), Duration::from_secs(10), tmp.path()),
+            "1\n3\n"
+        );
+        // A program that leaves a child holding its output open is not
+        // waited on for that child: what it printed is read at once.
         let started = Instant::now();
-        let ran = run(parent, Duration::from_secs(10)).expect("ran");
-        assert_eq!(ran.code, Some(0));
+        let text = printed(
+            sh("sleep 30 & echo ok"),
+            Duration::from_secs(10),
+            tmp.path(),
+        );
+        assert_eq!(text, "ok\n");
         assert!(started.elapsed() < Duration::from_secs(10));
+        // Only so much is read, and no file is left behind.
+        let long = printed(
+            sh("yes | head -c 100000"),
+            Duration::from_secs(10),
+            tmp.path(),
+        );
+        assert_eq!(long.len() as u64, MAX_PRINTED);
+        assert_eq!(std::fs::read_dir(tmp.path()).expect("dir").count(), 0);
     }
 
     #[test]
@@ -461,10 +534,22 @@ mod tests {
     #[test]
     fn the_private_copy_is_gone_once_dropped() {
         let dir = tempfile::tempdir().expect("dir");
-        let copy = PrivateCopy::write(b"%PDF-1.5", dir.path()).expect("copy");
+        let copy = ScratchFile::write(b"%PDF-1.5", dir.path(), "pdf").expect("copy");
         let path = copy.path.clone();
         assert_eq!(std::fs::read(&path).expect("read"), b"%PDF-1.5");
         drop(copy);
         assert!(!path.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_new_scratch_folder_and_its_files_are_this_users_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().expect("dir");
+        let dir = tmp.path().join("app").join("antivirus");
+        let copy = ScratchFile::write(b"%PDF", &dir, "pdf").expect("copy");
+        let mode = |p: &Path| std::fs::metadata(p).expect("meta").permissions().mode() & 0o777;
+        assert_eq!(mode(&dir), 0o700);
+        assert_eq!(mode(&copy.path), 0o600);
     }
 }

@@ -359,6 +359,35 @@ describe("the antivirus check before a copy is saved", () => {
     expect(screen.queryByShadowText(t("attachments:held_title"))).toBeNull();
   });
 
+  it("says why when the file is gone from the note by the time the check answers", async () => {
+    let answer: (o: SaveOutcome) => void = () => {};
+    const saveAttachment = vi.fn(() => new Promise<SaveOutcome>((r) => (answer = r)));
+    const attachments = vi.fn().mockResolvedValueOnce([att("a1")]).mockResolvedValue([]);
+    const { onError, rerender } = bar({ attachments, saveAttachment, antivirusInfo: vi.fn().mockResolvedValue(clamav) });
+    await openSave();
+    await scanBox("ClamAV");
+    await confirmSave();
+    await waitFor(() => expect(saveAttachment).toHaveBeenCalled());
+    // Another device removed the file: the note is read again, now empty.
+    rerender("n1", 1);
+    await waitFor(() => expect(attachments).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.queryByShadowText("a1.pdf")).toBeNull());
+    await act(async () => answer({ kind: "flagged", scanner: "ClamAV", signature: null }));
+    await waitFor(() => expect(onError).toHaveBeenCalledWith(t("attachments:held_flagged", { name: "a1.pdf", scanner: "ClamAV" })));
+    expect(screen.queryByShadowText(t("attachments:held_title"))).toBeNull();
+  });
+
+  it("says so, and saves only unchecked, when the app cannot tell whether there is an antivirus", async () => {
+    const saveAttachment = vi.fn().mockResolvedValue(saved());
+    bar({ attachments: vi.fn().mockResolvedValue([att("a1")]), saveAttachment, antivirusInfo: vi.fn().mockRejectedValue(new Error("no answer")) });
+    await openSave();
+    expect(await screen.findByShadowText(t("attachments:scan_info_failed"))).toBeTruthy();
+    expect(screen.queryAllByShadowRole("button", { name: t("attachments:save_confirm") })).toHaveLength(0);
+    const unchecked = await screen.findAllByShadowRole("button", { name: t("attachments:held_save_unchecked") });
+    fireEvent.click(unchecked[unchecked.length - 1]);
+    await waitFor(() => expect(saveAttachment).toHaveBeenCalledWith("a1", false, false, false));
+  });
+
   it("puts each held outcome in words", () => {
     expect(heldText({ kind: "flagged", scanner: "ClamAV", signature: null }, "a.pdf", t)).toBe(
       t("attachments:held_flagged", { name: "a.pdf", scanner: "ClamAV" }),
