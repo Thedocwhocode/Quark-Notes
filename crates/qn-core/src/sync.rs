@@ -3634,7 +3634,7 @@ impl Workspace {
             return Ok(false);
         };
         if total != entry.pieces
-            || total > crate::attachment::MAX_PIECES
+            || !entry.fits()
             || sealed.len() > crate::attachment::MAX_SEALED_PIECE
         {
             return Ok(false);
@@ -12639,6 +12639,51 @@ mod stale_tests {
             .unwrap();
         assert!(s.take_changes().incoming.contains(&note));
         assert!(w.incoming_attachments(&note).unwrap().is_empty());
+    }
+
+    /// Phase 14 deliverable 3: an entry whose size or piece count is past
+    /// the 100 MB ceiling, or whose count does not match its size, is not
+    /// followed nor shown as on its way, and a piece sent for it is not
+    /// kept: a made-up count of millions of pieces costs nothing here.
+    #[test]
+    fn a_file_listed_past_the_ceiling_is_not_awaited() {
+        let (_d, mut w, mut s, _, doc) = vault_all_sent();
+        let (att, _, _) = pdf_being_sent(&mut w, &mut s, "Teto", "um");
+        let note = w.store.attachment(&att).unwrap().note_id;
+        let from = manifest_next(&w);
+        let (head, _) = manifest_acked_from(&mut w, &mut s, from);
+        let base = w.manifest.attachment(&att).unwrap();
+        let ceiling = crate::attachment::MAX_ATTACHMENT_BYTES as u64;
+        let odd = [
+            ("milhoes", base.size, u32::MAX),
+            ("um-a-menos", base.size, base.pieces + 1),
+            (
+                "grande-demais",
+                ceiling + 1,
+                crate::attachment::piece_count(ceiling + 1),
+            ),
+        ];
+        for (i, (id, size, pieces)) in odd.into_iter().enumerate() {
+            let mut entry = base.clone();
+            entry.id = id.into();
+            entry.fingerprint = format!("outro-{id}");
+            entry.size = size;
+            entry.pieces = pieces;
+            assert!(!entry.fits(), "{id}");
+            let listed = foreign(&w, |m| m.put_attachment(&entry));
+            w.sync_handle(&mut s, one_update(doc, head + 1 + i as u64, listed))
+                .unwrap();
+            assert!(w.incoming_attachments(&note).unwrap().is_empty(), "{id}");
+            assert!(!w.awaited_files().unwrap().iter().any(|a| a.id == id));
+            // A piece that names it is not kept either.
+            let mut blob = 0u32.to_be_bytes().to_vec();
+            blob.extend_from_slice(&pieces.to_be_bytes());
+            blob.extend_from_slice(b"selado");
+            assert!(!w.take_piece(&entry, &blob).unwrap(), "{id}");
+            assert_eq!(w.store.inbox_count(id).unwrap(), 0);
+        }
+        // The file as its own devices list it still fits.
+        assert!(base.fits());
     }
 
     /// The notes told when the list of awaited files changes: added, gone,

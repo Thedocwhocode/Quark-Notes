@@ -7,12 +7,12 @@
 
 use std::collections::HashMap;
 use std::net::IpAddr;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::extract::ws::{Message, WebSocket};
 use ed25519_dalek::{Signature, VerifyingKey};
-use futures_util::{SinkExt, StreamExt};
+use futures_util::{Sink, SinkExt, StreamExt};
 use qn_crypto::{DsaKey, KemCard, PublicIdentity};
 use qn_sync_proto::{
     AccountId, Auth, ClientMsg, DocId, ErrorCode, Fixed, Item, ItemKind, MANIFEST_SALT, MAX_BASE,
@@ -22,8 +22,9 @@ use qn_sync_proto::{
     device_cert_bytes, device_revoke_bytes, doc_id, encode, key_epoch_version, sealed_key_version,
 };
 use serde_bytes::ByteBuf;
-use tokio::sync::{broadcast, mpsc};
+use tokio::sync::{Notify, broadcast, mpsc};
 use tokio::task::JoinHandle;
+use tokio::time::Instant;
 
 use crate::Shared;
 use crate::hub::{DocHub, Live};
@@ -34,7 +35,22 @@ use crate::repo::{
 };
 
 /// A client that says nothing for this long is gone (clients ping every 30 s).
+/// It also bounds how long one message may take to arrive: the wait covers
+/// the whole message, so a client that sends a frame a byte at a time is cut
+/// off after this long too.
 const IDLE: Duration = Duration::from_secs(90);
+/// The most server work one message may cost (phase 14 deliverable 3):
+/// reading and writing the repository and checking signatures. Time spent
+/// waiting for the client to take what is sent back does not count, and a
+/// subscription to many documents starts the count again for each one
+/// (see [`Budget`]). A message past it closes the connection; the client
+/// reconnects and carries on from its cursors.
+const WORK_LIMIT: Duration = Duration::from_secs(30);
+/// How long the client may take to accept one frame before the server
+/// gives up on it. Generous (a 16 MiB frame at about 55 KB/s), so only a
+/// client that stops reading is cut off, and the server never keeps
+/// writing to one forever.
+const SEND_STALL: Duration = Duration::from_secs(300);
 const PAGE: u32 = 500;
 const MAX_SUBSCRIPTIONS: usize = 10_000;
 const MAX_HEADER_FETCHES: u32 = 3;
@@ -109,29 +125,188 @@ struct Conn<R: Repo> {
     inbox: Option<JoinHandle<()>>,
     header_fetches: u32,
     strikes: u32,
+    /// The server work spent on the message being handled ([`WORK_LIMIT`]).
+    budget: Arc<Budget>,
+}
+
+/// What one message has cost the server so far (phase 14 deliverable 3).
+///
+/// It keeps the moment the count started; the work spent is the time since
+/// then, less any wait for the client. A wait for the client to take a
+/// reply stops the count while it lasts and then moves the start forward by
+/// it, so a slow reader is not taken for slow work; a new unit of work (the
+/// next document of a subscription) moves the start to now.
+///
+/// A step that changes stored state and then tells the live connections
+/// about it (store an edit, then hand it to the other devices) holds the
+/// budget ([`Budget::hold`]) while it runs: the limit then waits for it to
+/// end, so it is never cut between the write and the news of it.
+///
+/// > Analogy: a chess clock that runs while the server thinks and stops
+/// > while it waits on the other player; a move already started is played
+/// > to the end before the flag falls.
+struct Budget {
+    clock: Mutex<Clock>,
+    /// Told when the last [`Hold`] ends.
+    released: Notify,
+}
+
+/// The [`Budget`]'s state: when the count started, when the wait for the
+/// client under way (if any) began, and how many steps hold it.
+struct Clock {
+    since: Instant,
+    waiting: Option<Instant>,
+    held: u32,
+}
+
+/// A step that must finish once begun ([`Budget::hold`]); ends when dropped.
+struct Hold(Arc<Budget>);
+
+impl Drop for Hold {
+    /// The step is over: the last one to end lets a limit already past
+    /// take effect.
+    fn drop(&mut self) {
+        let free = {
+            let mut clock = self.0.clock();
+            clock.held = clock.held.saturating_sub(1);
+            clock.held == 0
+        };
+        if free {
+            self.0.released.notify_waiters();
+        }
+    }
+}
+
+impl Budget {
+    /// A count that starts now.
+    fn new() -> Self {
+        Self {
+            clock: Mutex::new(Clock {
+                since: Instant::now(),
+                waiting: None,
+                held: 0,
+            }),
+            released: Notify::new(),
+        }
+    }
+
+    /// The clock (a poisoned lock still holds a time).
+    fn clock(&self) -> std::sync::MutexGuard<'_, Clock> {
+        self.clock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Starts the count again, for a new message or a new unit of work.
+    fn restart(&self) {
+        let mut clock = self.clock();
+        clock.since = Instant::now();
+        clock.waiting = None;
+    }
+
+    /// Starts a step that must finish once begun: until the [`Hold`] is
+    /// dropped, [`within`] does not stop the work, even past its limit.
+    fn hold(self: &Arc<Self>) -> Hold {
+        self.clock().held += 1;
+        Hold(self.clone())
+    }
+
+    /// Whether a step that must finish is under way.
+    fn held(&self) -> bool {
+        self.clock().held > 0
+    }
+
+    /// A wait for the client begins: the count stops.
+    fn wait_begins(&self) {
+        self.clock().waiting = Some(Instant::now());
+    }
+
+    /// The wait for the client is over: it is left out of the count.
+    fn wait_ends(&self) {
+        let mut clock = self.clock();
+        if let Some(began) = clock.waiting.take() {
+            clock.since += began.elapsed();
+        }
+    }
+
+    /// The server work spent since the count started.
+    fn spent(&self) -> Duration {
+        let clock = self.clock();
+        match clock.waiting {
+            Some(began) => began.saturating_duration_since(clock.since),
+            None => clock.since.elapsed(),
+        }
+    }
+}
+
+/// Runs `work` until it ends, or until it has cost the server `limit` by
+/// `budget` (which `work` keeps up to date): `None` then, and `work` is
+/// dropped. Checked when the time left would run out, so a count stopped
+/// or moved forward meanwhile only gives `work` longer. A step that holds
+/// the budget ([`Budget::hold`]) is let finish first, so `work` is only
+/// ever dropped between such steps.
+async fn within<F: std::future::Future>(
+    work: F,
+    budget: &Budget,
+    limit: Duration,
+) -> Option<F::Output> {
+    tokio::pin!(work);
+    loop {
+        if let Some(left) = limit
+            .checked_sub(budget.spent())
+            .filter(|left| !left.is_zero())
+        {
+            tokio::select! {
+                out = &mut work => return Some(out),
+                () = tokio::time::sleep(left) => {}
+            }
+            continue;
+        }
+        // Out of time. Listen before looking, so a step that ends between
+        // the look and the wait is not missed.
+        let released = budget.released.notified();
+        tokio::pin!(released);
+        released.as_mut().enable();
+        if !budget.held() {
+            return None;
+        }
+        tokio::select! {
+            out = &mut work => return Some(out),
+            () = released => {}
+        }
+    }
+}
+
+/// Writes what the connection queues to the client until it closes, the
+/// client goes, or the client takes more than `stall` to accept one frame.
+async fn write_out<S>(mut sink: S, mut rx: mpsc::Receiver<Out>, stall: Duration)
+where
+    S: Sink<Message> + Unpin,
+{
+    while let Some(out) = rx.recv().await {
+        match out {
+            Out::Msg(m) => {
+                let Ok(bytes) = encode(&m) else { break };
+                let sent = tokio::time::timeout(stall, sink.send(Message::Binary(bytes.into())));
+                if !matches!(sent.await, Ok(Ok(()))) {
+                    break;
+                }
+            }
+            Out::Close => break,
+        }
+    }
+    // A sink that stopped taking frames may not take the close either.
+    let _ = tokio::time::timeout(stall, sink.close()).await;
 }
 
 /// One client's connection: sends the login challenge, then reads and handles binary
 /// frames until the client goes, stays idle too long or makes `MAX_STRIKES` mistakes.
 /// Its forwarders stop with it.
 pub(crate) async fn run<R: Repo>(socket: WebSocket, shared: Arc<Shared<R>>, ip: IpAddr) {
-    let (mut sink, mut stream) = socket.split();
-    let (tx, mut rx) = mpsc::channel::<Out>(1024);
+    let (sink, mut stream) = socket.split();
+    let (tx, rx) = mpsc::channel::<Out>(1024);
 
-    let writer = tokio::spawn(async move {
-        while let Some(out) = rx.recv().await {
-            match out {
-                Out::Msg(m) => {
-                    let Ok(bytes) = encode(&m) else { break };
-                    if sink.send(Message::Binary(bytes.into())).await.is_err() {
-                        break;
-                    }
-                }
-                Out::Close => break,
-            }
-        }
-        let _ = sink.close().await;
-    });
+    let writer = tokio::spawn(write_out(sink, rx, SEND_STALL));
 
     let mut nonce = [0u8; 32];
     if getrandom::fill(&mut nonce).is_err() {
@@ -147,6 +322,7 @@ pub(crate) async fn run<R: Repo>(socket: WebSocket, shared: Arc<Shared<R>>, ip: 
         inbox: None,
         header_fetches: 0,
         strikes: 0,
+        budget: Arc::new(Budget::new()),
     };
     let hello = ServerMsg::Challenge {
         protocol: PROTOCOL_VERSION,
@@ -177,8 +353,18 @@ pub(crate) async fn run<R: Repo>(socket: WebSocket, shared: Arc<Shared<R>>, ip: 
                     break;
                 }
             };
-            if conn.handle(msg).await.is_err() || conn.strikes >= MAX_STRIKES {
-                break;
+            let budget = conn.budget.clone();
+            budget.restart();
+            match within(conn.handle(msg), &budget, WORK_LIMIT).await {
+                Some(Ok(())) if conn.strikes < MAX_STRIKES => {}
+                Some(_) => break,
+                None => {
+                    tracing::warn!(
+                        conn = conn.id,
+                        "a message cost the server more than {WORK_LIMIT:?}; closing"
+                    );
+                    break;
+                }
             }
         }
     }
@@ -197,8 +383,13 @@ pub(crate) async fn run<R: Repo>(socket: WebSocket, shared: Arc<Shared<R>>, ip: 
 
 impl<R: Repo> Conn<R> {
     /// Queues a message to the client; `Fatal` once the connection is gone.
+    /// A wait for room in the queue (a client slow to read) is left out of
+    /// the message's [`Budget`].
     async fn send(&self, m: ServerMsg) -> Result<(), Fatal> {
-        self.tx.send(Out::Msg(m)).await.map_err(|_| Fatal)
+        self.budget.wait_begins();
+        let sent = self.tx.send(Out::Msg(m)).await;
+        self.budget.wait_ends();
+        sent.map_err(|_| Fatal)
     }
 
     /// Sends the client an error and counts a strike against the connection.
@@ -464,6 +655,9 @@ impl<R: Repo> Conn<R> {
                     return Ok(());
                 }
                 for sub in docs {
+                    // Each document is a unit of work of its own, so a new
+                    // device subscribing to thousands of them is not cut off.
+                    self.budget.restart();
                     self.subscribe(account, device, sub).await?;
                 }
                 Ok(())
@@ -587,6 +781,9 @@ impl<R: Repo> Conn<R> {
                     // list gets more room (`Quotas::manifest_ceiling`): a
                     // deletion starts there, and is how a full account
                     // frees space.
+                    // From here the write and the news of it to the other
+                    // devices go together, never cut by the time limit.
+                    let _hold = self.budget.hold();
                     let counted = kind != ItemKind::KeyEpoch;
                     let ceiling = counted.then(|| self.ceiling_for(account, doc, data.len()));
                     let taken = if counted {
@@ -688,6 +885,8 @@ impl<R: Repo> Conn<R> {
                 {
                     let hub = self.shared.hub.doc(doc);
                     let _turn = hub.lock.lock().await;
+                    // The role change and the news of it go together.
+                    let _hold = self.budget.hold();
                     match key_version {
                         // A share: under the turn, so a key epoch is either
                         // stored before this check or after the grant. It
@@ -782,6 +981,9 @@ impl<R: Repo> Conn<R> {
                     // grant made after the epoch at `before` is kept: the
                     // removal was decided before that share. Either way the
                     // sender gets `Revoked`, so it stops resending.
+                    // The removal and the news of it go together: a member
+                    // taken out must stop getting the document live.
+                    let _hold = self.budget.hold();
                     let still = self.shared.repo.remove_member(doc, member, before).await?;
                     if !still {
                         let _ = hub.tx.send(Live::Revoked(member));
@@ -852,6 +1054,8 @@ impl<R: Repo> Conn<R> {
                             .await;
                     }
                 }
+                // The envelope and the news of it to the recipient go together.
+                let _hold = self.budget.hold();
                 let id = match self
                     .shared
                     .repo
@@ -960,6 +1164,9 @@ impl<R: Repo> Conn<R> {
                     self.error(ErrorCode::AuthFailed, why, None).await;
                     return Ok(());
                 }
+                // The revocation and the end of that device's sessions go
+                // together.
+                let _hold = self.budget.hold();
                 if !self
                     .shared
                     .repo
@@ -997,6 +1204,8 @@ impl<R: Repo> Conn<R> {
                     .into_iter()
                     .map(|d| (d, self.shared.hub.doc(d)))
                     .collect();
+                // Closing and telling every member and device go together.
+                let _hold = self.budget.hold();
                 let mut turns = Vec::with_capacity(hubs.len());
                 for (_, h) in &hubs {
                     turns.push(h.lock.lock().await);
@@ -1070,6 +1279,8 @@ impl<R: Repo> Conn<R> {
                     // amount a day. A refusal is answered like a push's
                     // (`OverQuota`, no strike): the account is full for now,
                     // so the app keeps the fold owed and sends it later.
+                    // The fold and the news of it go together.
+                    let _hold = self.budget.hold();
                     let taken = match self.shared.budget.take(account, data.len()) {
                         Some(t) => t,
                         None => {
@@ -1153,6 +1364,8 @@ impl<R: Repo> Conn<R> {
                 // or went in the meantime.
                 let hub = self.shared.hub.doc(doc);
                 let turn = hub.lock.lock().await;
+                // The deletion and the news of it go together.
+                let _hold = self.budget.hold();
                 let receipt = receipt.map(ByteBuf::into_vec);
                 match self
                     .shared
@@ -1873,5 +2086,107 @@ mod tests {
         }
         // Small items still share one message.
         assert_eq!(in_frames(page(&[10; 500])).len(), 1);
+    }
+
+    /// Phase 14 deliverable 3: work that runs past the limit is stopped.
+    #[tokio::test(start_paused = true)]
+    async fn work_past_the_limit_is_stopped() {
+        let budget = Budget::new();
+        let slow = tokio::time::sleep(WORK_LIMIT + Duration::from_secs(1));
+        assert!(within(slow, &budget, WORK_LIMIT).await.is_none());
+        budget.restart();
+        let quick = async {
+            tokio::time::sleep(WORK_LIMIT / 2).await;
+            7
+        };
+        assert_eq!(within(quick, &budget, WORK_LIMIT).await, Some(7));
+    }
+
+    /// Waiting on a slow client is not work, and a new unit of work (the
+    /// next document of a subscription) starts the count again.
+    /// A step that holds the budget (a write and the news of it) is let
+    /// finish past the limit; the work is stopped right after it.
+    #[tokio::test(start_paused = true)]
+    async fn a_held_step_finishes_before_the_limit_stops_the_work() {
+        let budget = Arc::new(Budget::new());
+        let done = Arc::new(Mutex::new(Vec::new()));
+        let work = {
+            let (budget, done) = (budget.clone(), done.clone());
+            async move {
+                {
+                    let _hold = budget.hold();
+                    tokio::time::sleep(WORK_LIMIT * 2).await;
+                    done.lock().unwrap().push("gravou e avisou");
+                }
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                done.lock().unwrap().push("passo seguinte");
+            }
+        };
+        assert!(within(work, &budget, WORK_LIMIT).await.is_none());
+        assert_eq!(*done.lock().unwrap(), ["gravou e avisou"]);
+        assert!(!budget.held());
+        // A held step that ends the work returns its result.
+        budget.restart();
+        let finished = {
+            let budget = budget.clone();
+            async move {
+                let _hold = budget.hold();
+                tokio::time::sleep(WORK_LIMIT * 2).await;
+                9
+            }
+        };
+        assert_eq!(within(finished, &budget, WORK_LIMIT).await, Some(9));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn waiting_on_the_client_and_a_new_unit_of_work_do_not_count() {
+        let budget = Budget::new();
+        let patient = async {
+            budget.wait_begins();
+            tokio::time::sleep(WORK_LIMIT * 3).await;
+            budget.wait_ends();
+            tokio::time::sleep(WORK_LIMIT / 2).await;
+            "sent"
+        };
+        let start = Instant::now();
+        assert_eq!(within(patient, &budget, WORK_LIMIT).await, Some("sent"));
+        assert!(start.elapsed() > WORK_LIMIT * 3);
+        budget.restart();
+        let many = async {
+            for _ in 0..4 {
+                tokio::time::sleep(WORK_LIMIT * 2 / 3).await;
+                budget.restart();
+            }
+            "all"
+        };
+        assert_eq!(within(many, &budget, WORK_LIMIT).await, Some("all"));
+        // The same work without the new starts runs past the limit.
+        budget.restart();
+        let unbroken = tokio::time::sleep(WORK_LIMIT * 8 / 3);
+        assert!(within(unbroken, &budget, WORK_LIMIT).await.is_none());
+    }
+
+    /// A sink that never takes a frame: a client that stopped reading. Each
+    /// frame starts a send that never ends, so flushing and closing never
+    /// end either.
+    fn stuck() -> impl Sink<Message> + Unpin {
+        futures_util::sink::unfold((), |(), _: Message| {
+            std::future::pending::<Result<(), std::io::Error>>()
+        })
+    }
+
+    /// The writer gives up on a client that takes no frame for the stall
+    /// limit, and the connection's queue closes with it, so whatever waits
+    /// to send learns the connection is gone.
+    #[tokio::test(start_paused = true)]
+    async fn the_writer_gives_up_on_a_client_that_stops_reading() {
+        let (tx, rx) = mpsc::channel::<Out>(4);
+        let start = Instant::now();
+        let writer = tokio::spawn(write_out(stuck(), rx, SEND_STALL));
+        tx.send(Out::Msg(ServerMsg::Pong)).await.ok().unwrap();
+        writer.await.unwrap();
+        assert!(start.elapsed() >= SEND_STALL);
+        assert!(start.elapsed() <= SEND_STALL * 2 + Duration::from_secs(1));
+        assert!(tx.send(Out::Msg(ServerMsg::Pong)).await.is_err());
     }
 }

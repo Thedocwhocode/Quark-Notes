@@ -9,6 +9,24 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.9.62] - 2026-12-07
+
+### Em linguagem simples
+
+#### Mudado
+
+- **O servidor não fica preso a um pedido que demora demais.** Cada mensagem que chega ao servidor de sincronização tem agora um tempo máximo de trabalho: 30 segundos lendo e gravando no banco e conferindo assinaturas. Um pedido feito para prender o servidor (por exemplo, um que force uma busca enorme) é cortado nesse prazo, e a conexão é fechada; o aparelho se conecta de novo e continua de onde parou. O tempo em que o servidor só espera o aparelho receber o que mandou não entra na conta, e quem pede para acompanhar milhares de notas de uma vez (um aparelho novo) tem o prazo contado nota por nota. O corte nunca acontece no meio de um passo já começado, como gravar uma edição e avisar os outros aparelhos dela: esse passo termina primeiro. É como o relógio de xadrez: corre enquanto o servidor pensa, para enquanto ele espera a vez do outro, e um lance já começado é jogado até o fim.
+- **Quem para de ler é desligado.** Um aparelho que deixa de receber o que o servidor manda, por cinco minutos, é desconectado, em vez de ficar ocupando o servidor para sempre. Um aparelho só lento, mas recebendo, não é afetado.
+- **Um anexo anunciado além de 100 MB é ignorado pelo aparelho.** O app nunca guarda um arquivo maior que 100 MB, e cada arquivo vai em pedaços de 1 MB. Se a lista de arquivos da conta disser que vem um arquivo maior que isso, ou com um número de pedaços que não bate com o tamanho (o que só um aparelho roubado ou com defeito escreveria), o aparelho não espera esse arquivo, não o mostra como "chegando" e não guarda nenhum pedaço dele. Assim, um número inventado de milhões de pedaços não custa nada.
+- **Nada muda no protocolo.** Esta versão conversa com servidores e aparelhos da v0.9.61.
+
+### Mudado
+
+- `crates/qn-sync-server/src/conn.rs`: `WORK_LIMIT` (30 s) por mensagem, medido por `Budget` (um relógio que para enquanto `Conn::send` espera vaga na fila para o cliente, `wait_begins`/`wait_ends`, e recomeça a cada documento de um `Subscribe`, `restart`); um passo que grava e depois avisa as conexões ao vivo (`Push`, `Grant`, `Revoke`, `SendEnvelope`, `RevokeDevice`, `CloseAccount`, `Compact`, `DeleteDoc`) segura o relógio com `Budget::hold`, e o limite espera ele acabar, para nunca cortar entre a gravação e o aviso; `within` roda `Conn::handle` até acabar ou gastar o limite, e então a conexão fecha com um aviso no log. A escrita para o cliente saiu para `write_out`, que desiste de um cliente que leva mais de `SEND_STALL` (5 min) para aceitar um quadro, inclusive no `close`, fechando a fila da conexão. O `IDLE` (90 s) já cobria a chegada de uma mensagem inteira, o que agora está escrito. Testes com o tempo pausado: `work_past_the_limit_is_stopped`, `waiting_on_the_client_and_a_new_unit_of_work_do_not_count`, `a_held_step_finishes_before_the_limit_stops_the_work` e `the_writer_gives_up_on_a_client_that_stops_reading`.
+- `crates/qn-core/src/attachment.rs`: `ManifestAttachment::fits` (tamanho até `MAX_ATTACHMENT_BYTES` e `pieces == piece_count(size)`); `awaited_files` deixa de fora quem não cabe, e `Workspace::take_piece` (`sync.rs`) recusa pedaços dele no lugar do antigo `MAX_PIECES`, que saiu. Teste `a_file_listed_past_the_ceiling_is_not_awaited` com um anúncio de `u32::MAX` pedaços, um com um pedaço a mais e um de 100 MB + 1 byte.
+- `crates/qn-sync-server/Cargo.toml`: `tokio` com `test-util` só nos testes (sem crate nova).
+- `docs/PLANO-DE-MATURIDADE.md`: fase 14, item 3 e entrega 3 feitos.
+
 ## [v0.9.61] - 2026-12-06
 
 ### Em linguagem simples

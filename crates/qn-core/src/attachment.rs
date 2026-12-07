@@ -41,9 +41,6 @@ pub const MAX_ATTACHMENT_BYTES: usize = 100 * 1024 * 1024;
 /// The longest file name kept (in characters).
 const MAX_NAME: usize = 200;
 
-/// The most pieces a file the vault takes is sealed in.
-pub(crate) const MAX_PIECES: u32 = (MAX_ATTACHMENT_BYTES / ASSET_CHUNK) as u32 + 1;
-
 /// The largest sealed piece: a full piece of the file and, in the last
 /// piece, the padding marker (see `qn_crypto::ASSET_PIECE_MAX`), with its
 /// nonce and tag.
@@ -56,6 +53,19 @@ pub(crate) fn piece_count(size: u64) -> u32 {
         1
     } else {
         u32::try_from(size.div_ceil(ASSET_CHUNK as u64)).unwrap_or(u32::MAX)
+    }
+}
+
+impl ManifestAttachment {
+    /// Whether the file this entry describes is one the vault takes: no
+    /// larger than [`MAX_ATTACHMENT_BYTES`], and sealed in exactly as many
+    /// pieces as that size makes (phase 14 deliverable 3). The account's
+    /// own devices always write such entries; one that is not (written by
+    /// a stolen or broken device) is neither followed nor shown as on its
+    /// way, and none of its pieces is kept, so a made-up count of millions
+    /// of pieces costs this device nothing.
+    pub(crate) fn fits(&self) -> bool {
+        self.size <= MAX_ATTACHMENT_BYTES as u64 && self.pieces == piece_count(self.size)
     }
 }
 
@@ -294,7 +304,8 @@ impl Workspace {
     }
 
     /// The files this device waits for: listed by the manifest for a note
-    /// it has, and neither kept here nor kept under another id (the same
+    /// it has, within the size and piece ceiling ([`ManifestAttachment::fits`]),
+    /// and neither kept here nor kept under another id (the same
     /// bytes, by their keyed fingerprint). Sync follows each one's document
     /// (unless this device is the one sending it); the window lists them as
     /// on their way.
@@ -313,7 +324,8 @@ impl Workspace {
         Ok(listed
             .into_iter()
             .filter(|a| {
-                !here.contains(&a.id)
+                a.fits()
+                    && !here.contains(&a.id)
                     && !same.contains(&a.fingerprint)
                     && self.store.note(&a.note).is_ok()
             })

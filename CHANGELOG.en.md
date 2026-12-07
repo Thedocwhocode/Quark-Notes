@@ -11,6 +11,13 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.9.62: the server is not held up by a request that takes too long
+
+- **The server is not held up by a request that takes too long.** Each message that reaches the sync server now has a maximum amount of work: 30 seconds reading and writing the database and checking signatures. A request made to tie the server up (one that forces a huge search, say) is cut off at that point and the connection is closed; the device connects again and carries on where it stopped. Time the server only spends waiting for the device to take what it sent does not count, and whoever asks to follow thousands of notes at once (a new device) has the time counted note by note. The cut never falls in the middle of a step already started, such as storing an edit and telling the other devices about it: that step finishes first. Like a chess clock: it runs while the server thinks, stops while it waits for the other side, and a move already started is played to the end.
+- **Whoever stops reading is disconnected.** A device that stops taking what the server sends, for five minutes, is disconnected instead of tying up the server forever. A device that is only slow, but still receiving, is not affected.
+- **An attachment announced past 100 MB is ignored by the device.** The app never keeps a file larger than 100 MB, and each file travels in 1 MB pieces. If the account's list of files says a larger file is coming, or one whose number of pieces does not match its size (which only a stolen or broken device would write), the device does not wait for that file, does not show it as arriving and keeps none of its pieces. So a made-up count of millions of pieces costs nothing.
+- **Nothing changes in the protocol.** This version talks to v0.9.61 servers and devices.
+
 ### v0.9.61: the sync server still reads nothing it keeps, and that is now checked
 
 - **The sync server still reads nothing it keeps, and that is now checked.** PDFs and notes reach the server encrypted, in pieces, and it only keeps and passes them on. A file made to attack whoever opens it (a malicious PDF, say) has nothing to attack on the server, because no program there opens a PDF, an image, an archive or an Office document. A test now breaks the app's build the day someone, by mistake, brings such a reader into the server, makes it write files to disk or adds an address that hands out a file in the browser. Like a post office with no letter opener at the counter: if nobody can open envelopes there, a poisoned letter harms none of the staff.
