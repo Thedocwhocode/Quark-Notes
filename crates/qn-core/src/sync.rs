@@ -3384,34 +3384,7 @@ impl Workspace {
         // One epoch per note on its way at a time: the next one builds on
         // it, and goes only once the server stored it (if the server turns
         // it back, the ones after it are dropped with it).
-        let mut held: HashSet<String> = HashSet::new();
-        // A note owed a key change that leaves a removed member out (its
-        // earlier epoch lost, or another device's epoch handed them the
-        // key) holds its edits too, until that change is queued: under the
-        // key in use now, the removed member could read them.
-        for p in self
-            .pending_revokes()?
-            .iter()
-            .filter(|p| p.rotate_after.is_some())
-        {
-            if let Some(Target::Note(note_id)) = s.targets.get(&Fixed(p.doc)) {
-                held.insert(note_id.clone());
-            }
-        }
-        // A note whose key announcement was turned back holds its edits
-        // until the log's epoch for that version is read.
-        for (key, _) in self.store.meta_prefixed(EPOCH_TURNED_BACK)? {
-            if let Some(note_id) = key.strip_prefix(EPOCH_TURNED_BACK) {
-                held.insert(note_id.to_owned());
-            }
-        }
-        // So does one whose key went to someone known here only by a share
-        // still waiting on the server's answer.
-        for (key, _) in self.store.meta_prefixed(EPOCH_AWAITS_SHARE)? {
-            if let Some(note_id) = key.strip_prefix(EPOCH_AWAITS_SHARE) {
-                held.insert(note_id.to_owned());
-            }
-        }
+        let mut held = self.notes_held_for_key(s)?;
         let mut epoch_out: HashSet<String> = s
             .epochs_in_flight
             .values()
@@ -4385,44 +4358,84 @@ impl Workspace {
                 awaits_share = kept.iter().any(|x| !vouched.contains(x));
             }
         }
-        let mark = format!("{EPOCH_AWAITS_SHARE}{note_id}");
-        if awaits_share {
-            self.store
-                .set_meta(&mark, &awaits_share_bytes(version, kept))?;
-        } else {
-            self.store.delete_meta(&mark)?;
-        }
-        if handed.is_empty() {
-            return Ok(());
-        }
-        let (doc, _) = self.note_doc(note_id)?;
         let mut pending = self.pending_revokes()?;
         let before = pending.len();
-        for member in handed {
-            // A key change already owed for them, or one of ours that
-            // leaves them out and is still on its way (the note's edits
-            // wait behind it, and if it loses, it owes the key change
-            // itself; see `abandon_epochs`), is enough.
-            let waiting = pending.iter().any(|p| {
-                p.doc == doc.0
-                    && p.member == member
-                    && (p.rotate_after.is_some() || !p.epoch_stored)
-            });
-            if !waiting {
-                pending.push(PendingRevoke {
-                    epoch: [0; 16],
-                    doc: doc.0,
-                    member,
-                    epoch_stored: false,
-                    epoch_seq: None,
-                    rotate_after: Some(version),
+        if !handed.is_empty() {
+            let (doc, _) = self.note_doc(note_id)?;
+            for member in handed {
+                // A key change already owed for them, or one of ours that
+                // leaves them out and is still on its way (the note's edits
+                // wait behind it, and if it loses, it owes the key change
+                // itself; see `abandon_epochs`), is enough.
+                let waiting = pending.iter().any(|p| {
+                    p.doc == doc.0
+                        && p.member == member
+                        && (p.rotate_after.is_some() || !p.epoch_stored)
                 });
+                if !waiting {
+                    pending.push(PendingRevoke {
+                        epoch: [0; 16],
+                        doc: doc.0,
+                        member,
+                        epoch_stored: false,
+                        epoch_seq: None,
+                        rotate_after: Some(version),
+                    });
+                }
             }
         }
-        if pending.len() != before {
-            self.put_pending_revokes(&pending)?;
-        }
+        let revokes = (pending.len() != before)
+            .then(|| serde_json::to_vec(&pending))
+            .transpose()?;
+        let mark = format!("{EPOCH_AWAITS_SHARE}{note_id}");
+        let mark_value = awaits_share.then(|| awaits_share_bytes(version, kept));
+        // One transaction: the key change owed and the hold on the note's
+        // edits go together, so no stop between them lets an edit out
+        // without either (CodeRabbit on PR 100).
+        self.store.transaction(|st| {
+            if let Some(bytes) = &revokes {
+                st.set_meta(PENDING_REVOKES, bytes)?;
+            }
+            match &mark_value {
+                Some(value) => st.set_meta(&mark, value)?,
+                None => st.delete_meta(&mark)?,
+            }
+            Ok(())
+        })?;
         Ok(())
+    }
+
+    /// The notes whose edits and folds wait for the key itself, before any
+    /// epoch of theirs is queued: one owed a key change that leaves a
+    /// removed member out (its earlier epoch lost, or another device's
+    /// epoch handed them the key), until that change is queued; one whose
+    /// key announcement was turned back, until the log's epoch for that
+    /// version is read; and one whose key went to someone known here only
+    /// by a share still waiting on the server's answer. Under the key in
+    /// use now, someone removed could read them.
+    ///
+    /// > Analogy: the door of a room whose lock is in doubt stays shut to
+    /// > deliveries, whether a letter or the whole archive, until the
+    /// > locksmith has been.
+    fn notes_held_for_key(&self, s: &SyncSession) -> Result<HashSet<String>> {
+        let mut held = HashSet::new();
+        for p in self
+            .pending_revokes()?
+            .iter()
+            .filter(|p| p.rotate_after.is_some())
+        {
+            if let Some(Target::Note(note_id)) = s.targets.get(&Fixed(p.doc)) {
+                held.insert(note_id.clone());
+            }
+        }
+        for prefix in [EPOCH_TURNED_BACK, EPOCH_AWAITS_SHARE] {
+            for (key, _) in self.store.meta_prefixed(prefix)? {
+                if let Some(note_id) = key.strip_prefix(prefix) {
+                    held.insert(note_id.to_owned());
+                }
+            }
+        }
+        Ok(held)
     }
 
     /// The X25519 keys of the people `note_id` is shared with by a share of
@@ -4453,10 +4466,15 @@ impl Workspace {
             if !self.unanswered_share_keys(note_id)?.is_empty() {
                 continue;
             }
-            self.store.delete_meta(&key)?;
-            if let Some((version, kept)) = awaits_share_parts(&value) {
-                let newest = self.newest_key_version(note_id)?;
-                self.owe_rotation_for_removed(note_id, version, &kept, newest)?;
+            // The mark goes only with the check's outcome (see
+            // `owe_rotation_for_removed`), or once a newer key of ours
+            // already left everyone unvouched out.
+            let newest = self.newest_key_version(note_id)?;
+            match awaits_share_parts(&value) {
+                Some((version, kept)) if version >= newest => {
+                    self.owe_rotation_for_removed(note_id, version, &kept, newest)?;
+                }
+                _ => self.store.delete_meta(&key)?,
             }
         }
         Ok(())
@@ -6476,10 +6494,12 @@ impl Workspace {
         }
         if self.store.outbox()?.iter().any(|(_, n, kind, _)| {
             n == note_id && ItemKind::from_code(*kind as i16) == ItemKind::KeyEpoch
-        }) {
-            // A new key of ours is not stored yet: a fold now would be
-            // sealed under the old key, which a member just removed holds,
-            // and would carry the edits made since.
+        }) || self.notes_held_for_key(s)?.contains(note_id)
+        {
+            // A new key of ours is not stored yet (or one is owed, or the
+            // key in use is in doubt; see `notes_held_for_key`): a fold now
+            // would be sealed under a key someone removed may hold, and
+            // would carry the edits made since.
             return Err(CoreError::Invalid(
                 "the note's new key is still on its way to the server; fold its history in a moment"
                     .into(),
@@ -9100,46 +9120,78 @@ mod stale_tests {
         assert!(w.pending_revokes().unwrap().is_empty());
     }
 
+    /// A codeless removal of Bia (see `bia_code_lost`), then Bia shared
+    /// again from here, the server's answer still to come, while another
+    /// device's key 2 that still hands her the key waits in the restored
+    /// log. Returns the workspaces, the session, the note, its document,
+    /// Bia's account, that key 2's epoch, and the new share's grant and
+    /// refusal as the server would send them.
+    #[allow(clippy::type_complexity)]
+    fn awaiting_a_new_share(
+        d: &tempfile::TempDir,
+        b: &tempfile::TempDir,
+    ) -> (
+        Workspace,
+        Workspace,
+        SyncSession,
+        String,
+        DocId,
+        AccountId,
+        KeyEpoch,
+        [ServerMsg; 2],
+    ) {
+        let (mut w, bia_ws, mut s, note_id, doc, bia) = shared_with_bia(d, b);
+        let (winner, _) = removed_after_a_rival(&mut w, &mut s, &note_id, doc, &bia_ws, bia);
+        bia_code_lost(&mut w, &note_id, bia);
+        let out = w
+            .share_note(
+                &mut s,
+                &note_id,
+                &share_code(&bia_ws.identity.public()),
+                Role::Editor,
+            )
+            .unwrap();
+        let nonce = grant_nonce(&out);
+        let answers = [
+            ServerMsg::Granted {
+                doc,
+                member: bia,
+                role: Role::Editor,
+                nonce,
+            },
+            ServerMsg::GrantStale {
+                doc,
+                member: bia,
+                key_version: 2,
+                nonce,
+                member_role: None,
+            },
+        ];
+        (w, bia_ws, s, note_id, doc, bia, winner, answers)
+    }
+
+    /// Whether `w` refuses to fold `note_id`'s history because its key is
+    /// not settled yet.
+    fn fold_waits_for_key(w: &mut Workspace, s: &mut SyncSession, note_id: &str) -> bool {
+        w.compact_note(s, note_id)
+            .is_err_and(|e| e.to_string().contains("new key is still on its way"))
+    }
+
     /// A codeless removal, then Bia shared again from here while another
     /// device's key 2 (Bia in it) waits in the log. Her key in that epoch
     /// is known only through the new share, still on its way. Whatever the
     /// order of the epoch and the server's answer: granted, she is back
     /// and nothing changes again; refused, the key changes again without
-    /// her. The note's edits wait until the answer settles it
-    /// (CodeRabbit on PR 100).
+    /// her. The note's edits and folds wait until the answer settles it,
+    /// and through the new key's acknowledgement (CodeRabbit on PR 100).
     #[test]
     fn a_codeless_removal_waits_on_a_new_share_before_trusting_its_key() {
         for (epoch_first, refused) in [(true, true), (false, true), (true, false)] {
             let case = format!("epoch_first={epoch_first} refused={refused}");
             let (d, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-            let (mut w, bia_ws, mut s, note_id, doc, bia) = shared_with_bia(&d, &b);
-            let (winner, _) = removed_after_a_rival(&mut w, &mut s, &note_id, doc, &bia_ws, bia);
-            bia_code_lost(&mut w, &note_id, bia);
-            let out = w
-                .share_note(
-                    &mut s,
-                    &note_id,
-                    &share_code(&bia_ws.identity.public()),
-                    Role::Editor,
-                )
-                .unwrap();
-            let nonce = grant_nonce(&out);
-            let answer = if refused {
-                ServerMsg::GrantStale {
-                    doc,
-                    member: bia,
-                    key_version: 2,
-                    nonce,
-                    member_role: None,
-                }
-            } else {
-                ServerMsg::Granted {
-                    doc,
-                    member: bia,
-                    role: Role::Editor,
-                    nonce,
-                }
-            };
+            let (mut w, bia_ws, mut s, note_id, doc, _, winner, [grant, refusal]) =
+                awaiting_a_new_share(&d, &b);
+            let answer = if refused { refusal } else { grant };
             let mut out = Vec::new();
             if epoch_first {
                 out.extend(w.sync_handle(&mut s, epoch_item(doc, 3, &winner)).unwrap());
@@ -9148,6 +9200,10 @@ mod stale_tests {
                 assert!(
                     edits(&out, doc).is_empty(),
                     "{case}: the edit waits for the answer"
+                );
+                assert!(
+                    fold_waits_for_key(&mut w, &mut s, &note_id),
+                    "{case}: so does a fold"
                 );
                 out = w.sync_handle(&mut s, answer).unwrap();
             } else {
@@ -9173,6 +9229,10 @@ mod stale_tests {
                 edits(&out, doc).is_empty(),
                 "{case}: the edit waits for key 3"
             );
+            assert!(
+                fold_waits_for_key(&mut w, &mut s, &note_id),
+                "{case}: so does a fold"
+            );
             let mut out = w.sync_handle(&mut s, ack(doc, again_id, 4)).unwrap();
             out.extend(w.sync_poll(&mut s).unwrap());
             let sent = edits(&out, doc);
@@ -9180,7 +9240,41 @@ mod stale_tests {
                 !sent.is_empty() && sent.iter().all(|(_, v)| *v == 3),
                 "{case}: {sent:?}"
             );
+            assert!(
+                !fold_waits_for_key(&mut w, &mut s, &note_id),
+                "{case}: key 3 is settled"
+            );
         }
+    }
+
+    /// The vault fails to write down the key change a refused share owes:
+    /// the hold on the note stays, nothing goes out under the old key, and
+    /// the next poll owes the key change after all (CodeRabbit on PR 100).
+    #[test]
+    fn a_refused_share_that_fails_to_owe_its_key_change_keeps_the_hold() {
+        let (d, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (mut w, bia_ws, mut s, note_id, doc, _, winner, [_, refusal]) =
+            awaiting_a_new_share(&d, &b);
+        w.sync_handle(&mut s, epoch_item(doc, 3, &winner)).unwrap();
+        w.sync_poll(&mut s).unwrap();
+        w.sync_handle(&mut s, refusal).unwrap();
+        let mark = format!("{EPOCH_AWAITS_SHARE}{note_id}");
+        w.store
+            .run_sql_for_tests(
+                "CREATE TRIGGER no_revokes BEFORE INSERT ON meta WHEN NEW.key = 'pending_revokes'
+                 BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
+            )
+            .unwrap();
+        assert!(w.sync_poll(&mut s).is_err());
+        assert!(w.store.meta(&mark).unwrap().is_some(), "the hold stays");
+        assert!(w.pending_revokes().unwrap().is_empty());
+        w.store
+            .run_sql_for_tests("DROP TRIGGER no_revokes;")
+            .unwrap();
+        let out = w.sync_poll(&mut s).unwrap();
+        changed_again_without(&out, &note_id, &bia_ws);
+        assert!(edits(&out, doc).is_empty(), "the edit waits for key 3");
+        assert!(w.store.meta(&mark).unwrap().is_none());
     }
 
     /// Shares `w`'s note with `who` and walks it to delivered (granted,
