@@ -105,8 +105,9 @@ fn a_reader_out_of_memory_gives_nothing_and_the_app_lives_on() {
     // space, so it dies on the way in, as it would on a file built to
     // blow up in memory.
     let file = padded_article("Texto do artigo sobre sono", 24 * 1024 * 1024);
-    // Only Linux enforces the memory limit (macOS takes it and ignores it,
-    // Windows has none), so only there must the starved reader fail.
+    // Only on Linux is the memory limit known to hold (on macOS it depends
+    // on the version and is untested; Windows has none), so only there must
+    // the starved reader fail.
     #[cfg(target_os = "linux")]
     {
         let starved = reader().with_limits(Limits {

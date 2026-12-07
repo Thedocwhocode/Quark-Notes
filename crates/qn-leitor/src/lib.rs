@@ -24,7 +24,8 @@
 //!     is parsed, it locks itself with seccomp, and with Landlock where the
 //!     kernel has it (see `tranca`).
 //!   - macOS and the BSDs: the file, open-file and CPU limits. The memory
-//!     limit is asked for but macOS does not enforce it.
+//!     limit is asked for but not counted on: depending on the version,
+//!     macOS may refuse it or not enforce it, and it is untested on a Mac.
 //!   - Windows: only the separate process.
 //!
 //!   On every platform the app kills a reader after a wall clock limit.
@@ -538,9 +539,11 @@ fn limit_self_early() {}
 
 /// The limits that come with the request: address space and CPU seconds.
 /// Past the CPU limit the kernel stops the reader; past the memory limit
-/// an allocation fails and the reader aborts. macOS accepts or refuses the
-/// address-space limit without enforcing it, so the result is not checked:
-/// there the CPU and wall clock limits are what stop a runaway file.
+/// an allocation fails and the reader aborts. macOS may refuse the
+/// address-space limit or take it without enforcing it, depending on the
+/// version, so the result is not checked (a refusal must not fail every
+/// read): there the CPU and wall clock limits are what stop a runaway
+/// file.
 #[cfg(unix)]
 fn limit_self(memory: u64, cpu_secs: u32) {
     use nix::sys::resource::{Resource, setrlimit};
