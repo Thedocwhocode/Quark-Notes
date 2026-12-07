@@ -11,6 +11,13 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.9.63: "Guardar copia" ahora entrega una copia limpia
+
+- **"Guardar copia" ahora entrega una copia limpia.** Además de sus páginas, un PDF puede llevar cosas que un lector de PDF ejecuta: scripts, acciones que se ejecutan al abrir, formularios, enlaces e incluso otros archivos escondidos dentro. La copia que va a Descargas conserva todas las páginas del artículo y deja todo eso fuera. Quien necesite el archivo exactamente como se guardó marca "Guardar el archivo original", y la app dice lo que puede traer. Es como recibir un libro sin los encartes ni los bolsillos escondidos: todas las páginas para leer siguen ahí.
+- **Un PDF que no se puede limpiar lo avisa.** Si el archivo está cifrado, dañado o es demasiado grande para reescribirlo, la app dice que no se puede hacer la copia limpia y solo lo guarda como original, si la persona marca esa opción.
+- **El nombre guardado pierde las terminaciones de programa.** El nombre ya no podía tener carpetas, nombres reservados de Windows ni el carácter que invierte el texto, y siempre terminaba en `.pdf`. Ahora también sale una terminación de programa escondida en el nombre: `artigo.pdf.exe` pasa a `artigo.pdf` y `leia-me.exe` pasa a `leia-me.pdf`, para que ningún archivo guardado parezca un programa con la extensión oculta.
+- **Nada cambia en la sincronización.** Esta versión habla con servidores y dispositivos de la v0.9.62.
+
 ### v0.9.62: el servidor no se queda atascado con un pedido que tarda demasiado
 
 - **El servidor no se queda atascado con un pedido que tarda demasiado.** Cada mensaje que llega al servidor de sincronización tiene ahora un tiempo máximo de trabajo: 30 segundos leyendo y escribiendo en la base de datos y comprobando firmas. Un pedido hecho para atascar el servidor (por ejemplo, uno que fuerce una búsqueda enorme) se corta en ese plazo y la conexión se cierra; el dispositivo se conecta de nuevo y sigue donde se quedó. El tiempo en que el servidor solo espera a que el dispositivo reciba lo que envió no cuenta, y quien pide seguir miles de notas a la vez (un dispositivo nuevo) tiene el plazo contado nota por nota. El corte nunca cae en medio de un paso ya empezado, como guardar una edición y avisar de ella a los otros dispositivos: ese paso termina primero. Es como el reloj de ajedrez: corre mientras el servidor piensa, se detiene mientras espera el turno del otro, y una jugada ya empezada se juega hasta el final.

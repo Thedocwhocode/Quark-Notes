@@ -11,6 +11,13 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.9.63: "Save copy" now gives a clean copy
+
+- **"Save copy" now gives a clean copy.** Besides its pages, a PDF can carry things a PDF reader runs: scripts, actions run on opening, forms, links and even other files hidden inside it. The copy that goes to Downloads keeps every page of the article and leaves all of that out. Whoever needs the file exactly as it was kept ticks "Save the original file", and the app says what it may carry. Like getting a book without the inserts and hidden pockets: every page to read is still there.
+- **A PDF that cannot be cleaned says so.** If the file is encrypted, damaged or too large to rewrite, the app says a clean copy cannot be made and saves it only as the original, if the person ticks that option.
+- **The saved name loses program endings.** The name already could not hold folders, Windows reserved names or the character that turns text around, and it always ended in `.pdf`. Now a program ending hidden in the name goes too: `artigo.pdf.exe` becomes `artigo.pdf` and `leia-me.exe` becomes `leia-me.pdf`, so no saved file looks like a program with its extension hidden.
+- **Nothing changes in sync.** This version talks to v0.9.62 servers and devices.
+
 ### v0.9.62: the server is not held up by a request that takes too long
 
 - **The server is not held up by a request that takes too long.** Each message that reaches the sync server now has a maximum amount of work: 30 seconds reading and writing the database and checking signatures. A request made to tie the server up (one that forces a huge search, say) is cut off at that point and the connection is closed; the device connects again and carries on where it stopped. Time the server only spends waiting for the device to take what it sent does not count, and whoever asks to follow thousands of notes at once (a new device) has the time counted note by note. The cut never falls in the middle of a step already started, such as storing an edit and telling the other devices about it: that step finishes first. Like a chess clock: it runs while the server thinks, stops while it waits for the other side, and a move already started is played to the end.

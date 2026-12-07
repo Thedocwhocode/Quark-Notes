@@ -1479,6 +1479,25 @@ malware, então, acontece onde o arquivo é decifrado: no aparelho de quem o rec
      disfarça a extensão.
    - Arquivos compartilhados por outra pessoa mostram quem os mandou e nunca abrem
      sozinhos.
+   - *Feito em parte:* na v0.9.63, "Salvar cópia" entrega por padrão a cópia limpa
+     (todas as páginas, sem scripts, ações ao abrir, formulários, links, anexos
+     embutidos nem metadados), com o original como opção avisada; um PDF de que não
+     dá para fazer cópia limpa (cifrado, danificado ou grande demais para reescrever)
+     diz isso e só sai como original, marcado. O nome salvo já era limpo (sem pastas,
+     barras, nomes reservados do Windows nem marcas que invertem o texto, e sempre
+     terminado em `.pdf`); agora também perde a terminação de programa que trouxer
+     (`artigo.pdf.exe` vira `artigo.pdf`, `leia-me.exe` vira `leia-me.pdf`). Nada é
+     aberto sozinho: o app só grava a cópia em Downloads.
+   - *Achado da v0.9.63:* hoje nenhum PDF de outra pessoa chega ao aparelho. Os
+     arquivos viajam só no manifesto da própria conta, com a chave embrulhada pela
+     chave mestra dela, num documento derivado do id da conta; o arquivo que alguém
+     anexa a uma nota compartilhada fica no manifesto de quem anexou e não vai ao
+     dono. Por isso a marca de quem mandou e a regra de não ler PDF alheio sem
+     isolamento entram junto com o compartilhamento de arquivos entre contas, quando
+     ele existir. O que resta agora é o leitor: os PDFs da própria pessoa (e os que um
+     aparelho roubado da conta mandasse) ainda são lidos no processo do app, para a
+     busca, a ficha e o GROBID; a leitura em processo separado e isolado é a próxima
+     parte desta entrega.
    - Verificação opcional com o antivírus que já está no computador (ClamAV pelo
      `clamd` local, ou o Microsoft Defender no Windows) antes de salvar a cópia, com a
      ligação escrita por nós, sem dependência nova. Pelo ClamAV, o arquivo não sai do
@@ -1509,7 +1528,8 @@ malware, então, acontece onde o arquivo é decifrado: no aparelho de quem o rec
 4. Endurecimento do deploy (imagem, contêiner, rede e papel do Postgres), junto com o
    Dokploy.
 5. A sala de inspeção no aparelho: leitura em processo separado e isolado, cópia limpa, nome
-   limpo e a marca de quem mandou.
+   limpo e a marca de quem mandou (cópia limpa e nome limpo na v0.9.63; a marca de quem
+   mandou espera o compartilhamento de arquivos entre contas).
 6. Antivírus local opcional.
 7. Alertas, roteiro de incidente e backup imutável.
 8. A caixa de areia da nuvem, só se a nuvem passar a processar arquivos.

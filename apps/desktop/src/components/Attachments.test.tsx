@@ -70,7 +70,26 @@ describe("attachments bar", () => {
     expect(saveAttachment).not.toHaveBeenCalled();
     await confirmSave();
     await waitFor(() => expect(onNotice).toHaveBeenCalledWith(t("attachments:saved", { path: "/home/a/Downloads/a1.pdf" })));
-    expect(saveAttachment).toHaveBeenCalledWith("a1");
+    expect(saveAttachment).toHaveBeenCalledWith("a1", false);
+  });
+
+  it("saves the clean copy by default and the original only when ticked, saying what it carries", async () => {
+    const saveAttachment = vi.fn().mockResolvedValue("/home/a/Downloads/a1.pdf");
+    bar({ attachments: vi.fn().mockResolvedValue([att("a1")]), saveAttachment });
+    const open = async () =>
+      fireEvent.click(await screen.findByShadowRole("button", { name: t("attachments:save_copy_label", { name: "a1.pdf" }) }));
+    await open();
+    expect(await screen.findByShadowText(t("attachments:save_clean_hint"))).toBeTruthy();
+    fireEvent.click(await screen.findByShadowRole("checkbox", { name: t("attachments:save_original") }));
+    expect(await screen.findByShadowText(t("attachments:save_original_hint"))).toBeTruthy();
+    await confirmSave();
+    await waitFor(() => expect(saveAttachment).toHaveBeenCalledWith("a1", true));
+    // The tick does not stay for the next copy.
+    await waitFor(async () => expect(((await screen.findByShadowRole("button", { name: t("attachments:save_copy_label", { name: "a1.pdf" }) })) as HTMLButtonElement).disabled).toBe(false));
+    await open();
+    expect(await screen.findByShadowText(t("attachments:save_clean_hint"))).toBeTruthy();
+    await confirmSave();
+    await waitFor(() => expect(saveAttachment).toHaveBeenLastCalledWith("a1", false));
   });
 
   it("saves nothing when the warning is turned down", async () => {
@@ -249,7 +268,7 @@ describe("attachments bar, once closed", () => {
     const first = bar({ attachments, saveAttachment, removeAttachment });
     fireEvent.click(await screen.findByShadowRole("button", { name: t("attachments:save_copy_label", { name: "a1.pdf" }) }));
     await confirmSave();
-    await waitFor(() => expect(saveAttachment).toHaveBeenCalledWith("a1"));
+    await waitFor(() => expect(saveAttachment).toHaveBeenCalledWith("a1", false));
     first.view.unmount();
     await act(async () => saved("/home/a/Downloads/a1.pdf"));
 

@@ -137,6 +137,7 @@ fn attachment_error(e: AttachmentError) -> Msg {
         AttachmentError::WrongNote => Msg::new("attachment_wrong_note"),
         AttachmentError::InTrash => Msg::new("attachment_in_trash"),
         AttachmentError::Damaged => Msg::new("attachment_damaged"),
+        AttachmentError::CannotClean => Msg::new("attachment_cannot_clean"),
     }
 }
 
@@ -471,9 +472,10 @@ impl Backend {
         self.with(|ws| ws.incoming_attachments(note_id))
     }
 
-    /// An attachment's details and its bytes, opened.
-    pub fn attachment_file(&self, id: &str) -> CmdResult<(AttachmentInfo, Vec<u8>)> {
-        self.with(|ws| ws.attachment_file(id))
+    /// An attachment's details and the bytes of a copy to save: the clean
+    /// copy unless `clean` is false (see `Workspace::attachment_copy`).
+    pub fn attachment_copy(&self, id: &str, clean: bool) -> CmdResult<(AttachmentInfo, Vec<u8>)> {
+        self.with(|ws| ws.attachment_copy(id, clean))
     }
 
     /// Erases an attachment for good, here and on the account's other devices.
@@ -584,12 +586,17 @@ pub fn save_export(dir: &Path, name: &str, text: &str) -> CmdResult<PathBuf> {
 /// program cannot be left in the Downloads folder.
 pub fn save_pdf(dir: &Path, name: &str, bytes: &[u8]) -> CmdResult<PathBuf> {
     use std::io::Write;
-    let lower = name.to_ascii_lowercase();
-    let stem = if lower.ends_with(".pdf") {
-        &name[..name.len() - 4]
-    } else {
-        name
-    };
+    let mut stem = without_pdf(name);
+    // A program's ending inside the name goes too (phase 14 deliverable
+    // 5): with the extension hidden, "leia-me.exe.pdf" would show as
+    // "leia-me.exe", and "artigo.pdf.exe" is saved as "artigo.pdf". Every
+    // such ending goes, so "a.exe.scr.pdf" cannot leave "a.exe" behind.
+    while let Some((before, ext)) = stem.rsplit_once('.') {
+        if !RUNNABLE.contains(&ext.to_ascii_lowercase().as_str()) {
+            break;
+        }
+        stem = without_pdf(before);
+    }
     // A name with nothing but marks and dots would be cleaned down to the
     // extension alone; it takes the PDF fallback instead.
     let name = if !stem.chars().any(char::is_alphanumeric) {
@@ -693,6 +700,24 @@ fn save_export_with(
     }
     Err(Msg::new("export_save_failed").with("detail", "too many files with this name"))
 }
+
+/// `name` without a final ".pdf" in any case.
+fn without_pdf(name: &str) -> &str {
+    match name.len().checked_sub(4) {
+        Some(at) if name.is_char_boundary(at) && name[at..].eq_ignore_ascii_case(".pdf") => {
+            &name[..at]
+        }
+        _ => name,
+    }
+}
+
+/// Endings of files a system runs or opens as a program when clicked; one
+/// at the end of a saved PDF's name is dropped (see [`save_pdf`]).
+const RUNNABLE: &[&str] = &[
+    "exe", "com", "scr", "pif", "bat", "cmd", "msi", "msp", "lnk", "url", "vbs", "vbe", "js",
+    "jse", "wsf", "wsh", "hta", "ps1", "psm1", "reg", "cpl", "jar", "app", "command", "sh",
+    "desktop", "appimage", "dmg", "pkg", "deb", "rpm", "iso", "html", "htm", "svg",
+];
 
 /// Whether Windows takes the name for a device (CON, NUL, COM1 and so on),
 /// whatever follows its first dot and in any case.
@@ -896,7 +921,19 @@ mod tests {
         assert_eq!(std::fs::read(&b).unwrap(), b"%PDF-2");
         // A name made to pass for a program still lands as a PDF.
         let c = save_pdf(dir.path(), "leia-me.exe", b"%PDF-3").unwrap();
-        assert_eq!(c.file_name().unwrap(), "leia-me.exe.pdf");
+        assert_eq!(c.file_name().unwrap(), "leia-me.pdf");
+        // A double ending, a program's ending in capitals and one behind
+        // ".pdf" are cut; an ordinary dot in the name stays.
+        for (given, saved) in [
+            ("artigo.pdf.exe", "artigo.pdf"),
+            ("Resumo.SCR.pdf", "Resumo.pdf"),
+            ("a.exe.scr.pdf", "a.pdf"),
+            ("Silva et al. 2021.pdf", "Silva et al. 2021.pdf"),
+        ] {
+            let own = tempfile::tempdir().unwrap();
+            let p = save_pdf(own.path(), given, b"%PDF-7").unwrap();
+            assert_eq!(p.file_name().unwrap(), saved, "{given}");
+        }
         // Nothing usable in the name: the PDF fallback, not the references one.
         let d = save_pdf(dir.path(), "???", b"%PDF-4").unwrap();
         assert_eq!(d.file_name().unwrap(), "artigo.pdf");
@@ -916,6 +953,7 @@ mod tests {
             (AttachmentError::WrongNote, "attachment_wrong_note"),
             (AttachmentError::InTrash, "attachment_in_trash"),
             (AttachmentError::Damaged, "attachment_damaged"),
+            (AttachmentError::CannotClean, "attachment_cannot_clean"),
         ] {
             assert_eq!(user_error(CoreError::Attachment(e)).code, code);
         }

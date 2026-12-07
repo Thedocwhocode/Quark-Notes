@@ -1,11 +1,13 @@
 // The PDFs kept with a note: a button beside the note's tools attaches one,
 // and a row above the text lists them, each with "Salvar cópia" (an opened
-// copy in the Downloads folder) and "Remover". The files stay sealed in the
+// copy in the Downloads folder: clean by default, without scripts, actions,
+// forms, links or embedded files, or the original if asked for with a
+// warning) and "Remover". The files stay sealed in the
 // vault; the window only ever holds the one being added. A PDF another
 // device attached that is still on its way shows in the same row with how
 // much of it came, or that its upload was not finished (protocol 13).
 import { useEffect, useRef, useState } from "react";
-import { IconButton, Icon, Tooltip } from "../ui";
+import { Button, Checkbox, Dialog, IconButton, Icon, Tooltip } from "../ui";
 import { useApi } from "../lib/context";
 import { useAlive } from "../lib/alive";
 import { errorText } from "../lib/api";
@@ -157,10 +159,10 @@ export function AttachmentsBar({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [api, noteId, version]);
 
-  async function save(a: AttachmentInfo) {
+  async function save(a: AttachmentInfo, original: boolean) {
     setBusy(a.id);
     try {
-      const path = await api.saveAttachment(a.id);
+      const path = await api.saveAttachment(a.id, original);
       if (alive.current) onNotice(t("attachments:saved", { path }));
     } catch (e) {
       if (alive.current) onError(errorText(e));
@@ -237,16 +239,14 @@ export function AttachmentsBar({
           <IncomingRow key={a.id} file={a} />
         ))}
       </div>
-      <ConfirmDialog
+      <SaveCopyDialog
         open={!!saving && saving.note_id === noteId}
-        title={t("attachments:save_title")}
-        body={t("attachments:save_body", { name: saving?.name ?? "" })}
-        confirm={t("attachments:save_confirm")}
+        name={saving?.name ?? ""}
         onClose={() => setSaving(null)}
-        onConfirm={async () => {
+        onConfirm={async (original) => {
           const a = saving;
           setSaving(null);
-          if (a) await save(a);
+          if (a) await save(a, original);
         }}
       />
       <ConfirmDialog
@@ -319,5 +319,48 @@ function IncomingRow({ file }: { file: IncomingAttachment }) {
       </span>
       {hint && <span className="qn-sr-only">{hint}</span>}
     </div>
+  );
+}
+
+/**
+ * Asks before a copy leaves the vault (phase 14 deliverable 5). The copy is
+ * clean unless the person ticks "the original", which says what the original
+ * may carry; the tick starts off each time the dialog opens.
+ */
+function SaveCopyDialog({
+  open,
+  name,
+  onClose,
+  onConfirm,
+}: {
+  open: boolean;
+  name: string;
+  onClose: () => void;
+  onConfirm: (original: boolean) => void;
+}) {
+  const { t } = useT();
+  const [original, setOriginal] = useState(false);
+  useEffect(() => {
+    if (open) setOriginal(false);
+  }, [open]);
+  return (
+    <Dialog
+      open={open}
+      onClose={onClose}
+      size="xs"
+      title={t("attachments:save_title")}
+      actions={
+        <>
+          <Button onClick={onClose}>{t("ui:cancel")}</Button>
+          <Button tone="error" variant="filled" onClick={() => onConfirm(original)}>
+            {t("attachments:save_confirm")}
+          </Button>
+        </>
+      }
+    >
+      <p style={{ marginTop: 0 }}>{t("attachments:save_body", { name })}</p>
+      <p>{original ? t("attachments:save_original_hint") : t("attachments:save_clean_hint")}</p>
+      <Checkbox checked={original} onChange={setOriginal} label={t("attachments:save_original")} />
+    </Dialog>
   );
 }
