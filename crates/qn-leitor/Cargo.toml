@@ -1,0 +1,33 @@
+[package]
+name = "qn-leitor"
+description = "Quark Notes isolated PDF reader: parses untrusted PDFs in a child process with memory, time and file limits"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+qn-cite = { path = "../qn-cite" }
+serde_json.workspace = true
+
+[dev-dependencies]
+# Os testes comparam o leitor isolado com a leitura no próprio processo.
+qn-cite = { path = "../qn-cite" }
+
+[target.'cfg(unix)'.dependencies]
+# Limites do processo leitor (memória, CPU, arquivos, processos), aplicados
+# por ele mesmo antes de ler o PDF, e "process" para o prctl que o torna não
+# depurável. Mesma versão e recursos que o qn-ask já usa.
+nix = { version = "0.32", default-features = false, features = ["resource", "process"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# Fase 14, entrega 5b, com o "Pode sim" do usuário (2026-12-07): as trancas
+# do kernel para o leitor. Landlock tira dele todo acesso a arquivos, bind e
+# connect TCP e sinais; seccompiler deixa só as chamadas de sistema que ler o PDF e
+# devolver a resposta precisam. Ambas só existem no Linux.
+landlock = "0.4.8"
+seccompiler = "0.5.0"
+libc = "0.2.191"
+
+[lints]
+workspace = true

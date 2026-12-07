@@ -11,6 +11,7 @@ qn-crypto.workspace = true
 qn-store = { path = "../qn-store" }
 qn-disco = { path = "../qn-disco" }
 qn-cite = { path = "../qn-cite" }
+qn-leitor = { path = "../qn-leitor" }
 qn-semantic = { path = "../qn-semantic" }
 qn-sync-proto = { path = "../qn-sync-proto" }
 serde_bytes = "0.11.19"

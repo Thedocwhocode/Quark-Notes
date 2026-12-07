@@ -136,6 +136,7 @@
   "attachment_in_trash": "The note is in the trash. Restore it before attaching.",
   "attachment_damaged": "The kept PDF does not match the original and was not opened. Remove it and attach it again.",
   "attachment_cannot_clean": "A clean copy of this PDF cannot be made (it is encrypted, damaged or too large to rewrite). If you need it, save the original by ticking that option.",
+  "attachment_reader_failed": "This PDF could not be read right now (the isolated reader failed or took too long). Nothing was kept; try again.",
   "model_busy_reading": "The model is reading a PDF for a record. Wait for it to finish or stop the reading.",
   "reference_none": "This note has no article record.",
   "reference_no_pdf": "This note has no PDF to read. Attach the article's PDF and try again.",

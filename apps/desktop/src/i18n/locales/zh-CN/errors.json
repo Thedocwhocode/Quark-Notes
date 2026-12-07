@@ -133,6 +133,7 @@
   "attachment_in_trash": "笔记在回收站中。请先恢复再附加。",
   "attachment_damaged": "保存的 PDF 与原文件不一致，未打开。请先移除它，再重新附加。",
   "attachment_cannot_clean": "无法为此 PDF 制作干净副本（它已加密、已损坏或太大无法重写）。如有需要，请勾选该选项保存原始文件。",
+  "attachment_reader_failed": "暂时无法读取此 PDF（隔离读取失败或耗时过长）。未保存任何内容，请重试。",
   "model_busy_reading": "模型正在为信息卡读取 PDF。请等待完成或停止读取。",
   "reference_none": "这条笔记没有文章信息卡。",
   "reference_no_pdf": "这条笔记没有可读取的 PDF。请附上文章的 PDF 后重试。",

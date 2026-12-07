@@ -44,14 +44,13 @@ pub struct PdfHit {
     pub meaning: bool,
 }
 
-/// The passages of a PDF, each with the page it is printed on. A file that
-/// will not parse, or holds only pictures of text, gives none.
-pub fn pdf_passages(bytes: &[u8]) -> Vec<(u32, String)> {
-    chunk::page_chunks(&qn_cite::first_pages_texts(
-        bytes,
-        PDF_INDEX_PAGES,
-        PDF_INDEX_CHARS,
-    ))
+/// The passages of a PDF, each with the page it is printed on, read in the
+/// isolated reader. A file that will not parse, or holds only pictures of
+/// text, gives none; `None` means the reader itself failed, so the caller
+/// keeps the passages it had instead of saving none in their place.
+pub fn pdf_passages(bytes: &[u8]) -> Option<Vec<(u32, String)>> {
+    qn_leitor::try_first_pages_texts(bytes, PDF_INDEX_PAGES, PDF_INDEX_CHARS)
+        .map(|pages| chunk::page_chunks(&pages))
 }
 
 impl Workspace {

@@ -21,7 +21,7 @@ pub use doi::{find_doi, find_dois, normalize_doi};
 pub use name::Name;
 pub use pdf::{
     DoiSource, PdfDetails, clean_pdf, first_pages_pdf, first_pages_text, first_pages_texts,
-    looks_like_pdf, read_pdf,
+    joined_text, looks_like_pdf, read_pdf,
 };
 pub use registry::{from_crossref, from_openalex};
 pub use ris::{from_ris, to_ris};

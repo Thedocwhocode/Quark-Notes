@@ -144,6 +144,10 @@ pub struct Workspace {
     /// Makes the next save of the shares owed to new identities fail.
     #[cfg(test)]
     pub(crate) fail_handovers_store: bool,
+    /// Makes the next reading of a PDF's details fail as if the isolated
+    /// reader had failed.
+    #[cfg(test)]
+    pub(crate) fail_pdf_reader: bool,
     /// Passage vectors kept in memory after the first semantic search.
     pub(crate) vectors: Option<crate::semantic::VectorCache>,
     /// A key arrived outside the sync session (an accepted invite): the
@@ -158,6 +162,12 @@ pub struct Workspace {
     /// never hold back the cleanup of the rest, nor of one another (see
     /// [`Workspace::settle_note_scrubs`]).
     pub(crate) scrub_failed: std::collections::HashMap<String, u64>,
+    /// Files kept from before a change of keys whose PDF the isolated
+    /// reader failed on in this session. The carry skips them until the
+    /// vault is opened again: a file that keeps failing would otherwise
+    /// hold the vault for up to the reader's full time on every poll. Their
+    /// pieces stay, so the next session tries again.
+    pub(crate) carry_unread: std::collections::HashSet<String>,
     /// The encrypted scratch disk: any file the app needs on disk for a
     /// while goes here, never in clear. Wiped when the vault locks. If it
     /// could not open, the reason, kept for whoever asks for it: the vault
@@ -345,10 +355,13 @@ impl Workspace {
             fail_fact_read: false,
             #[cfg(test)]
             fail_handovers_store: false,
+            #[cfg(test)]
+            fail_pdf_reader: false,
             vectors: None,
             unpark_wanted: false,
             reread_wanted: Default::default(),
             scrub_failed: Default::default(),
+            carry_unread: Default::default(),
             rascunho,
         };
         if ws.store.meta("manifest_backfilled")?.is_none() {

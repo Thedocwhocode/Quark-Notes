@@ -1,0 +1,719 @@
+//! The isolated PDF reader (phase 14, deliverable 5b).
+//!
+//! A PDF imported from disk may have been made by anyone, and reading it
+//! means parsing a format built for printers, full of compressed streams
+//! and cross references. The readers in [`qn_cite`] are bounded and catch
+//! their own panics, but a file built to exhaust memory or to loop for a
+//! long time would still do it inside the app, taking the open notes with
+//! it. So the same readers run here in a child process, like a lab
+//! glovebox: the file goes in through the gloves (the child's stdin), the
+//! answer comes out the same way (its stdout), and whatever goes wrong
+//! inside stays inside.
+//!
+//! - The app calls [`serve_if_asked`] first thing in `main`: started with
+//!   [`HELPER_FLAG`], the same program becomes the reader, answers one
+//!   request and exits.
+//! - At startup the app also calls [`use_helper`] with its own path. From
+//!   then on [`try_read_pdf`], [`first_pages_texts`], [`first_pages_text`],
+//!   [`first_pages_pdf`] and [`clean_pdf`] start a reader for each call.
+//!   Without it (tests, tools), they read in process, as before.
+//! - What holds depends on the platform:
+//!   - Linux: before it reads a byte of the file, the reader caps its
+//!     memory and CPU time, writes no file, opens no new file, starts no
+//!     process and cannot be attached to; once the file is in and before it
+//!     is parsed, it locks itself with seccomp, and with Landlock where the
+//!     kernel has it (see `tranca`).
+//!   - macOS and the BSDs: the file, open-file and CPU limits. The memory
+//!     limit is asked for but not counted on: depending on the version,
+//!     macOS may refuse it or not enforce it, and it is untested on a Mac.
+//!   - Windows: only the separate process.
+//!
+//!   On every platform the app kills a reader after a wall clock limit.
+//! - Any failure (a crash, the limits, garbage or too much in reply) gives
+//!   the same answer as a file that will not parse: empty details, no
+//!   text, no copy. It never falls back to reading in process. The `try_`
+//!   functions tell the two apart, for callers that should try again later
+//!   rather than keep an empty answer.
+//!
+//! The reader cannot reach the app's memory, but what it hands back is
+//! believed: a mistake in the parser's logic, or a reader taken over by a
+//! flaw in it, could hand back a copy that is not clean, or wrong details
+//! and text. The workspace forbids unsafe code only in its own crates; the
+//! parsing dependencies (lopdf, encoding_rs) are outside that rule, so such
+//! a flaw could be in them, in the logic or in the compiler. On Linux the
+//! kernel locks leave a taken-over reader nothing else to do meanwhile.
+
+use std::ffi::OsStr;
+use std::io::{Read, Write};
+use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
+
+use qn_cite::{DoiSource, PdfDetails};
+use serde_json::{Value, json};
+
+#[cfg(target_os = "linux")]
+mod tranca;
+
+/// The first argument that turns the program into the reader.
+pub const HELPER_FLAG: &str = "--qn-leitor-pdf";
+
+/// What a request starts with, so a reader started by mistake (or by
+/// someone else) with garbage on its stdin answers nothing.
+const REQUEST_MAGIC: &[u8; 4] = b"QNL1";
+/// What a reply starts with.
+const REPLY_MAGIC: &[u8; 4] = b"QNR1";
+/// Request header: magic, operation, pages, max characters, memory limit,
+/// CPU limit, file length.
+const HEADER_LEN: usize = 4 + 1 + 4 + 8 + 8 + 4 + 8;
+/// Reply header: magic, status (0 nothing, 1 a value), payload length.
+const REPLY_HEADER_LEN: usize = 4 + 1 + 8;
+/// The largest file a reader takes.
+const MAX_INPUT: u64 = 2 * 1024 * 1024 * 1024;
+/// Memory a reader gets before counting the file.
+const BASE_MEMORY: u64 = 1024 * 1024 * 1024;
+/// Memory a reader gets for each byte of the file (the file itself, the
+/// parsed objects, the inflated streams, the copy being written).
+const MEMORY_PER_BYTE: u64 = 8;
+/// The most memory any reader gets.
+const MAX_MEMORY: u64 = 8 * 1024 * 1024 * 1024;
+/// CPU seconds a reader gets.
+const CPU_SECS: u32 = 30;
+/// Wall clock time a reader gets before the app kills it.
+const WALL: Duration = Duration::from_secs(60);
+/// How often the app looks whether the reader is done.
+const POLL: Duration = Duration::from_millis(2);
+/// The largest details reply (fields are cut at 1000 characters).
+const MAX_DETAILS_REPLY: u64 = 4 * 1024 * 1024;
+/// The largest text reply, whatever the characters asked for.
+const MAX_TEXT_REPLY: u64 = 256 * 1024 * 1024;
+/// The largest copy, whatever the file's size.
+const MAX_COPY_REPLY: u64 = 2 * 1024 * 1024 * 1024;
+
+/// The reader the free functions use, once the app has named one.
+static INSTALLED: OnceLock<Reader> = OnceLock::new();
+
+/// What a reader is asked to do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Op {
+    /// [`qn_cite::read_pdf`].
+    Details = 1,
+    /// [`qn_cite::first_pages_texts`].
+    Texts = 2,
+    /// [`qn_cite::first_pages_pdf`].
+    Pages = 3,
+}
+
+impl Op {
+    /// The operation a request byte names, if any.
+    fn from_byte(byte: u8) -> Option<Op> {
+        match byte {
+            1 => Some(Op::Details),
+            2 => Some(Op::Texts),
+            3 => Some(Op::Pages),
+            _ => None,
+        }
+    }
+}
+
+/// How much a reader may use: memory (bytes of address space) and CPU
+/// seconds, which it sets on itself on Unix, and wall clock time, after
+/// which the app kills it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Limits {
+    pub memory: u64,
+    pub cpu_secs: u32,
+    pub wall: Duration,
+}
+
+impl Limits {
+    /// The usual limits for a file of `len` bytes: a base plus a share for
+    /// each byte, never more than [`MAX_MEMORY`].
+    pub fn for_input(len: usize) -> Limits {
+        let share = (len as u64).saturating_mul(MEMORY_PER_BYTE);
+        Limits {
+            memory: BASE_MEMORY.saturating_add(share).min(MAX_MEMORY),
+            cpu_secs: CPU_SECS,
+            wall: WALL,
+        }
+    }
+}
+
+/// A way to start readers: the program to run (started with
+/// [`HELPER_FLAG`]) and, for tests, limits other than the usual ones.
+#[derive(Clone, Debug)]
+pub struct Reader {
+    program: PathBuf,
+    limits: Option<Limits>,
+}
+
+impl Reader {
+    /// Readers started from `program`, with the usual limits.
+    pub fn new(program: PathBuf) -> Reader {
+        Reader {
+            program,
+            limits: None,
+        }
+    }
+
+    /// The same readers with `limits` for every file.
+    pub fn with_limits(mut self, limits: Limits) -> Reader {
+        self.limits = Some(limits);
+        self
+    }
+
+    /// [`qn_cite::read_pdf`] in a reader: empty details if it fails.
+    pub fn read_pdf(&self, bytes: &[u8]) -> PdfDetails {
+        self.try_read_pdf(bytes).unwrap_or_default()
+    }
+
+    /// [`qn_cite::read_pdf`] in a reader, telling a failed reader (`None`)
+    /// apart from a file that has nothing to read (empty details), so a
+    /// caller can try again later instead of keeping "no DOI" for good.
+    pub fn try_read_pdf(&self, bytes: &[u8]) -> Option<PdfDetails> {
+        self.ask(Op::Details, bytes, 0, 0, MAX_DETAILS_REPLY)
+            .and_then(|payload| details_from_json(&payload?))
+    }
+
+    /// [`qn_cite::first_pages_texts`] in a reader: no pages if it fails.
+    pub fn first_pages_texts(
+        &self,
+        bytes: &[u8],
+        pages: u32,
+        max_chars: usize,
+    ) -> Vec<(u32, String)> {
+        self.try_first_pages_texts(bytes, pages, max_chars)
+            .unwrap_or_default()
+    }
+
+    /// [`qn_cite::first_pages_texts`] in a reader, with `None` for a failed
+    /// reader, apart from a file with no text (an empty list).
+    pub fn try_first_pages_texts(
+        &self,
+        bytes: &[u8],
+        pages: u32,
+        max_chars: usize,
+    ) -> Option<Vec<(u32, String)>> {
+        // A character may come back escaped as six bytes of JSON.
+        let cap = (max_chars as u64)
+            .saturating_mul(6)
+            .saturating_add(1024 * 1024)
+            .min(MAX_TEXT_REPLY);
+        self.ask(Op::Texts, bytes, pages, max_chars, cap)
+            .and_then(|payload| texts_from_json(&payload?, pages, max_chars))
+    }
+
+    /// [`qn_cite::first_pages_pdf`] in a reader: no copy if it fails.
+    pub fn first_pages_pdf(&self, bytes: &[u8], pages: u32) -> Option<Vec<u8>> {
+        // Objects packed in compressed object streams are written out one
+        // by one, so a copy can be larger than the file.
+        let cap = (bytes.len() as u64)
+            .saturating_mul(4)
+            .saturating_add(16 * 1024 * 1024)
+            .min(MAX_COPY_REPLY);
+        self.ask(Op::Pages, bytes, pages, 0, cap)?
+    }
+
+    /// Starts a reader, hands it the request and `bytes`, and gives back
+    /// its reply: `None` if anything failed, `Some(None)` if the reader
+    /// had nothing to give, `Some(Some(payload))` otherwise. A reply over
+    /// `cap` bytes counts as a failure.
+    fn ask(
+        &self,
+        op: Op,
+        bytes: &[u8],
+        pages: u32,
+        max_chars: usize,
+        cap: u64,
+    ) -> Option<Option<Vec<u8>>> {
+        if bytes.len() as u64 > MAX_INPUT {
+            return None;
+        }
+        let limits = self
+            .limits
+            .unwrap_or_else(|| Limits::for_input(bytes.len()));
+        let header = request_header(op, pages, max_chars, &limits, bytes.len());
+        let mut child = self.start()?;
+        let mut stdin = child.stdin.take()?;
+        let stdout = child.stdout.take()?;
+        let (status, reply) = std::thread::scope(|scope| {
+            // The file goes in on one thread and the reply comes out on
+            // another, so neither waits on a full pipe. A reader that stops
+            // early makes the write fail, which is fine: its reply says why.
+            scope.spawn(move || {
+                let _ = stdin
+                    .write_all(&header)
+                    .and_then(|()| stdin.write_all(bytes));
+            });
+            let reading = scope.spawn(move || {
+                let mut reply = Vec::new();
+                let read = stdout
+                    .take(cap.saturating_add(REPLY_HEADER_LEN as u64 + 1))
+                    .read_to_end(&mut reply);
+                read.ok().map(|_| reply)
+            });
+            let status = wait_or_kill(&mut child, limits.wall);
+            (status, reading.join().ok().flatten())
+        });
+        if !status? {
+            return None;
+        }
+        parse_reply(&reply?, cap)
+    }
+
+    /// Starts the program as a reader: an empty environment (but for what
+    /// the system needs to load the program), a folder
+    /// where it can write nothing, its stdin and stdout piped and its
+    /// stderr thrown away.
+    fn start(&self) -> Option<Child> {
+        let mut command = Command::new(&self.program);
+        command
+            .arg(HELPER_FLAG)
+            .env_clear()
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        #[cfg(unix)]
+        command.current_dir("/");
+        // An AppImage finds the libraries it carries through this variable;
+        // without it the reader would not even start. It names folders the
+        // app itself already loads from.
+        #[cfg(target_os = "linux")]
+        if let Some(path) = std::env::var_os("LD_LIBRARY_PATH") {
+            command.env("LD_LIBRARY_PATH", path);
+        }
+        #[cfg(windows)]
+        {
+            // Windows needs this to load its own libraries. The working
+            // folder is the system one, which a user cannot write to: the
+            // working folder is searched for libraries, so one anyone can
+            // write to (like the temporary folder) could plant code in the
+            // reader.
+            if let Some(root) = std::env::var_os("SystemRoot") {
+                command.current_dir(std::path::Path::new(&root).join("System32"));
+                command.env("SystemRoot", root);
+            }
+        }
+        command.spawn().ok()
+    }
+}
+
+/// Waits for `child` until `wall` has passed, then kills it. True when it
+/// ended on its own and well; `None` when it could not even be waited on.
+fn wait_or_kill(child: &mut Child, wall: Duration) -> Option<bool> {
+    let deadline = Instant::now() + wall;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Some(status.success()),
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(POLL),
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Some(false);
+            }
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+}
+
+/// The request header for `op` on a file of `len` bytes.
+fn request_header(op: Op, pages: u32, max_chars: usize, limits: &Limits, len: usize) -> Vec<u8> {
+    let mut header = Vec::with_capacity(HEADER_LEN);
+    header.extend_from_slice(REQUEST_MAGIC);
+    header.push(op as u8);
+    header.extend_from_slice(&pages.to_le_bytes());
+    header.extend_from_slice(&(max_chars as u64).to_le_bytes());
+    header.extend_from_slice(&limits.memory.to_le_bytes());
+    header.extend_from_slice(&limits.cpu_secs.to_le_bytes());
+    header.extend_from_slice(&(len as u64).to_le_bytes());
+    header
+}
+
+/// A reader's reply, checked: its magic, a known status, a payload of
+/// exactly the length it says and at most `cap` bytes.
+fn parse_reply(reply: &[u8], cap: u64) -> Option<Option<Vec<u8>>> {
+    let (header, payload) = reply.split_at_checked(REPLY_HEADER_LEN)?;
+    if &header[..4] != REPLY_MAGIC {
+        return None;
+    }
+    let len = u64::from_le_bytes(header[5..13].try_into().ok()?);
+    if len > cap || len != payload.len() as u64 {
+        return None;
+    }
+    match header[4] {
+        0 if payload.is_empty() => Some(None),
+        1 => Some(Some(payload.to_vec())),
+        _ => None,
+    }
+}
+
+/// Details as the reader writes them: the reference as a CSL item, then
+/// where the DOI came from, the printed DOI and whether it is encrypted.
+fn details_to_json(details: &PdfDetails) -> Vec<u8> {
+    json!({
+        "csl": qn_cite::to_csl_item(&details.reference),
+        "metadata_doi": details.doi_source == Some(DoiSource::Metadata),
+        "printed_doi": details.printed_doi,
+        "encrypted": details.encrypted,
+    })
+    .to_string()
+    .into_bytes()
+}
+
+/// Details read back from [`details_to_json`]; `None` for anything else.
+/// The DOI comes back exactly as the reader read it: reading the CSL item
+/// would clean it a second time (a `%25` in it would turn into `%`).
+fn details_from_json(payload: &[u8]) -> Option<PdfDetails> {
+    let value: Value = serde_json::from_slice(payload).ok()?;
+    let csl = value.get("csl")?.as_str()?;
+    let mut reference = qn_cite::from_csl_json(csl).ok()?.into_iter().next()?;
+    let item: Value = serde_json::from_str(csl).ok()?;
+    reference.doi = match item.get("DOI") {
+        None => String::new(),
+        Some(Value::String(doi)) => doi.clone(),
+        Some(_) => return None,
+    };
+    let printed_doi = match value.get("printed_doi")? {
+        Value::Null => None,
+        Value::String(doi) => Some(doi.clone()),
+        _ => return None,
+    };
+    Some(PdfDetails {
+        reference,
+        doi_source: value
+            .get("metadata_doi")?
+            .as_bool()?
+            .then_some(DoiSource::Metadata),
+        printed_doi,
+        encrypted: value.get("encrypted")?.as_bool()?,
+    })
+}
+
+/// Page texts as the reader writes them: `[[page, text], ...]`.
+fn texts_to_json(texts: &[(u32, String)]) -> Vec<u8> {
+    Value::Array(
+        texts
+            .iter()
+            .map(|(page, text)| json!([page, text]))
+            .collect(),
+    )
+    .to_string()
+    .into_bytes()
+}
+
+/// Page texts read back from [`texts_to_json`], held to what was asked:
+/// pages from 1 to `pages`, rising, `max_chars` characters in all.
+fn texts_from_json(payload: &[u8], pages: u32, max_chars: usize) -> Option<Vec<(u32, String)>> {
+    let value: Value = serde_json::from_slice(payload).ok()?;
+    let mut texts = Vec::new();
+    let mut chars = 0usize;
+    let mut last = 0u32;
+    for item in value.as_array()? {
+        let page = u32::try_from(item.get(0)?.as_u64()?).ok()?;
+        let text = item.get(1)?.as_str()?;
+        chars = chars.checked_add(text.chars().count())?;
+        if page <= last || page > pages || chars > max_chars || item.as_array()?.len() != 2 {
+            return None;
+        }
+        last = page;
+        texts.push((page, text.to_string()));
+    }
+    Some(texts)
+}
+
+/// Becomes the reader when the program was started with [`HELPER_FLAG`]:
+/// answers one request on stdin and exits. Returns at once otherwise.
+/// Call it first thing in `main`, before anything opens a window, a file
+/// or a socket.
+pub fn serve_if_asked() {
+    // The flag only chooses to answer one request on stdin, under the
+    // limits and locks: whoever can start the program with it could already
+    // read anything the program can, so it grants nothing.
+    // nosemgrep: rust.lang.security.args-os.args-os
+    if std::env::args_os().nth(1).as_deref() == Some(OsStr::new(HELPER_FLAG)) {
+        std::process::exit(serve());
+    }
+}
+
+/// The reader's side: limits itself, reads one request, answers it.
+/// The exit code is 0 when it answered, 2 when the request was not one,
+/// 3 when it could not limit or lock itself (and so read nothing).
+fn serve() -> i32 {
+    // Before the file: nothing written to disk, no new open files, no new
+    // processes. Memory and CPU come with the request.
+    if limit_self_early().is_err() {
+        return 3;
+    }
+    // Not dumpable: an ordinary program of the same user cannot attach to
+    // the reader or read its memory (the file, the copy) through /proc. A
+    // process with CAP_SYS_PTRACE still can.
+    #[cfg(target_os = "linux")]
+    if nix::sys::prctl::set_dumpable(false).is_err() {
+        return 3;
+    }
+    let mut stdin = std::io::stdin().lock();
+    let mut header = [0u8; HEADER_LEN];
+    if stdin.read_exact(&mut header).is_err() || &header[..4] != REQUEST_MAGIC {
+        return 2;
+    }
+    let Some(op) = Op::from_byte(header[4]) else {
+        return 2;
+    };
+    let (pages, max_chars, memory, cpu, len) = (
+        u32_at(&header, 5),
+        u64_at(&header, 9),
+        u64_at(&header, 17),
+        u32_at(&header, 25),
+        u64_at(&header, 29),
+    );
+    if len > MAX_INPUT {
+        return 2;
+    }
+    if limit_self(memory, cpu).is_err() {
+        return 3;
+    }
+    let mut bytes = Vec::new();
+    if stdin.take(len).read_to_end(&mut bytes).is_err() || bytes.len() as u64 != len {
+        return 2;
+    }
+    // The whole file is in: from here on the reader needs no file, no
+    // socket and no new process, so the kernel takes them all away.
+    #[cfg(target_os = "linux")]
+    if tranca::lock_down().is_err() {
+        return 3;
+    }
+    let max_chars = usize::try_from(max_chars).unwrap_or(usize::MAX);
+    let payload = match op {
+        Op::Details => Some(details_to_json(&qn_cite::read_pdf(&bytes))),
+        Op::Texts => Some(texts_to_json(&qn_cite::first_pages_texts(
+            &bytes, pages, max_chars,
+        ))),
+        Op::Pages => qn_cite::first_pages_pdf(&bytes, pages),
+    };
+    drop(bytes);
+    let mut reply = Vec::with_capacity(REPLY_HEADER_LEN + payload.as_ref().map_or(0, Vec::len));
+    reply.extend_from_slice(REPLY_MAGIC);
+    reply.push(u8::from(payload.is_some()));
+    let payload = payload.unwrap_or_default();
+    reply.extend_from_slice(&(payload.len() as u64).to_le_bytes());
+    reply.extend_from_slice(&payload);
+    let mut stdout = std::io::stdout().lock();
+    match stdout.write_all(&reply).and_then(|()| stdout.flush()) {
+        Ok(()) => 0,
+        Err(_) => 2,
+    }
+}
+
+/// The little-endian `u32` at `at` in the request header.
+fn u32_at(header: &[u8; HEADER_LEN], at: usize) -> u32 {
+    let mut bytes = [0u8; 4];
+    bytes.copy_from_slice(&header[at..at + 4]);
+    u32::from_le_bytes(bytes)
+}
+
+/// The little-endian `u64` at `at` in the request header.
+fn u64_at(header: &[u8; HEADER_LEN], at: usize) -> u64 {
+    let mut bytes = [0u8; 8];
+    bytes.copy_from_slice(&header[at..at + 8]);
+    u64::from_le_bytes(bytes)
+}
+
+/// The limits a reader sets before it reads the request: no file may grow
+/// past zero bytes (a pipe is no file, so the reply still goes out), no
+/// new file may be opened, no core dump, and on Linux no new process.
+/// Lowering a limit never needs a privilege, so a refusal means something
+/// is wrong: the reader then reads nothing (`Err`) rather than read
+/// without the limit it was promised.
+#[cfg(unix)]
+fn limit_self_early() -> Result<(), nix::Error> {
+    use nix::sys::resource::{Resource, setrlimit};
+    setrlimit(Resource::RLIMIT_FSIZE, 0, 0)?;
+    setrlimit(Resource::RLIMIT_CORE, 0, 0)?;
+    // Only stdin, stdout and stderr stay open, plus one: the Landlock
+    // ruleset is a file descriptor while it is being set (then seccomp
+    // refuses every call that opens one).
+    setrlimit(Resource::RLIMIT_NOFILE, 4, 4)?;
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    setrlimit(Resource::RLIMIT_NPROC, 0, 0)?;
+    Ok(())
+}
+
+/// No limits of the operating system's own on this platform: the app's
+/// wall clock limit still holds.
+#[cfg(not(unix))]
+fn limit_self_early() -> Result<(), ()> {
+    Ok(())
+}
+
+/// The limits that come with the request: address space and CPU seconds.
+/// Past the CPU limit the kernel stops the reader; past the memory limit
+/// an allocation fails and the reader aborts. A refused CPU limit, or a
+/// refused memory limit on Linux, stops the reader (`Err`). macOS may
+/// refuse the address-space limit or take it without enforcing it,
+/// depending on the version, so there its result is not checked (a
+/// refusal must not fail every read): on macOS no memory cap is assured,
+/// and the CPU and wall clock limits are what end a runaway file.
+#[cfg(unix)]
+fn limit_self(memory: u64, cpu_secs: u32) -> Result<(), nix::Error> {
+    use nix::sys::resource::{Resource, setrlimit};
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    setrlimit(Resource::RLIMIT_AS, memory, memory)?;
+    #[cfg(not(any(
+        target_os = "linux",
+        target_os = "android",
+        target_os = "freebsd",
+        target_os = "netbsd",
+        target_os = "openbsd"
+    )))]
+    let _ = setrlimit(Resource::RLIMIT_AS, memory, memory);
+    setrlimit(
+        Resource::RLIMIT_CPU,
+        u64::from(cpu_secs),
+        u64::from(cpu_secs),
+    )
+}
+
+/// See the Unix version: here only the wall clock limit holds.
+#[cfg(not(unix))]
+fn limit_self(_memory: u64, _cpu_secs: u32) -> Result<(), ()> {
+    Ok(())
+}
+
+/// Names the program that readers are started from (the app itself), so
+/// the free functions read every PDF in a reader from now on. Only the
+/// first call counts.
+pub fn use_helper(program: PathBuf) {
+    let _ = INSTALLED.set(Reader::new(program));
+}
+
+/// [`qn_cite::read_pdf`], in a reader once [`use_helper`] named one;
+/// `None` when that reader failed (read in process, it never fails).
+pub fn try_read_pdf(bytes: &[u8]) -> Option<PdfDetails> {
+    match INSTALLED.get() {
+        Some(reader) => reader.try_read_pdf(bytes),
+        None => Some(qn_cite::read_pdf(bytes)),
+    }
+}
+
+/// [`qn_cite::first_pages_texts`], in a reader once [`use_helper`] named
+/// one; `None` when that reader failed.
+pub fn try_first_pages_texts(
+    bytes: &[u8],
+    pages: u32,
+    max_chars: usize,
+) -> Option<Vec<(u32, String)>> {
+    match INSTALLED.get() {
+        Some(reader) => reader.try_first_pages_texts(bytes, pages, max_chars),
+        None => Some(qn_cite::first_pages_texts(bytes, pages, max_chars)),
+    }
+}
+
+/// [`try_first_pages_texts`], with no pages when the reader failed.
+pub fn first_pages_texts(bytes: &[u8], pages: u32, max_chars: usize) -> Vec<(u32, String)> {
+    try_first_pages_texts(bytes, pages, max_chars).unwrap_or_default()
+}
+
+/// [`qn_cite::first_pages_text`], in a reader once [`use_helper`] named one.
+pub fn first_pages_text(bytes: &[u8], pages: u32, max_chars: usize) -> String {
+    qn_cite::joined_text(first_pages_texts(bytes, pages, max_chars))
+}
+
+/// [`qn_cite::first_pages_pdf`], in a reader once [`use_helper`] named one.
+pub fn first_pages_pdf(bytes: &[u8], pages: u32) -> Option<Vec<u8>> {
+    match INSTALLED.get() {
+        Some(reader) => reader.first_pages_pdf(bytes, pages),
+        None => qn_cite::first_pages_pdf(bytes, pages),
+    }
+}
+
+/// [`qn_cite::clean_pdf`], in a reader once [`use_helper`] named one.
+pub fn clean_pdf(bytes: &[u8]) -> Option<Vec<u8>> {
+    first_pages_pdf(bytes, u32::MAX)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_reply_must_say_exactly_how_long_it_is_and_stay_under_the_cap() {
+        let reply = |status: u8, len: u64, payload: &[u8]| {
+            let mut r = REPLY_MAGIC.to_vec();
+            r.push(status);
+            r.extend_from_slice(&len.to_le_bytes());
+            r.extend_from_slice(payload);
+            r
+        };
+        assert_eq!(
+            parse_reply(&reply(1, 3, b"abc"), 10),
+            Some(Some(b"abc".to_vec()))
+        );
+        assert_eq!(parse_reply(&reply(0, 0, b""), 10), Some(None));
+        // Says less, says more, over the cap, unknown status, nothing at all.
+        assert_eq!(parse_reply(&reply(1, 2, b"abc"), 10), None);
+        assert_eq!(parse_reply(&reply(1, 4, b"abc"), 10), None);
+        assert_eq!(parse_reply(&reply(1, 3, b"abc"), 2), None);
+        assert_eq!(parse_reply(&reply(7, 3, b"abc"), 10), None);
+        assert_eq!(parse_reply(&reply(0, 3, b"abc"), 10), None);
+        assert_eq!(parse_reply(b"QNR1", 10), None);
+        let mut wrong = reply(1, 3, b"abc");
+        wrong[0] = b'X';
+        assert_eq!(parse_reply(&wrong, 10), None);
+    }
+
+    #[test]
+    fn page_texts_coming_back_are_held_to_what_was_asked() {
+        let ok = texts_to_json(&[(1, "um".into()), (3, "três".into())]);
+        assert_eq!(
+            texts_from_json(&ok, 3, 10),
+            Some(vec![(1, "um".into()), (3, "três".into())])
+        );
+        // A page past the ones asked, too many characters, pages out of
+        // order, a page 0, an item with more than two parts.
+        assert_eq!(texts_from_json(&ok, 2, 10), None);
+        assert_eq!(texts_from_json(&ok, 3, 5), None);
+        assert_eq!(texts_from_json(br#"[[2,"a"],[1,"b"]]"#, 3, 10), None);
+        assert_eq!(texts_from_json(br#"[[0,"a"]]"#, 3, 10), None);
+        assert_eq!(texts_from_json(br#"[[1,"a","b"]]"#, 3, 10), None);
+        assert_eq!(texts_from_json(b"{}", 3, 10), None);
+    }
+
+    #[test]
+    fn details_survive_the_trip_and_garbage_does_not() {
+        let mut details = PdfDetails::default();
+        details.reference.title = "Diabetes e sono".into();
+        details.reference.doi = "10.1000/xyz".into();
+        details.doi_source = Some(DoiSource::Metadata);
+        details.printed_doi = Some("10.1000/abc".into());
+        details.encrypted = true;
+        let back = details_from_json(&details_to_json(&details)).expect("details");
+        assert_eq!(back.reference.title, details.reference.title);
+        assert_eq!(back.reference.doi, details.reference.doi);
+        assert_eq!(
+            (back.doi_source, back.printed_doi, back.encrypted),
+            (details.doi_source, details.printed_doi.clone(), true)
+        );
+        assert_eq!(details_from_json(b"{\"csl\":1}"), None);
+        assert_eq!(details_from_json(b"not json"), None);
+        // A DOI whose own text holds "%25" comes back as read, not cleaned
+        // a second time; no DOI stays no DOI.
+        details.reference.doi = "10.1000/a%2541".into();
+        let back = details_from_json(&details_to_json(&details)).expect("details");
+        assert_eq!(back.reference.doi, "10.1000/a%2541");
+        details.reference.doi.clear();
+        let back = details_from_json(&details_to_json(&details)).expect("details");
+        assert_eq!(back.reference.doi, "");
+    }
+
+    #[test]
+    fn limits_grow_with_the_file_up_to_a_ceiling() {
+        assert_eq!(Limits::for_input(0).memory, BASE_MEMORY);
+        assert_eq!(Limits::for_input(1024).memory, BASE_MEMORY + 8 * 1024);
+        assert_eq!(Limits::for_input(usize::MAX).memory, MAX_MEMORY);
+    }
+}

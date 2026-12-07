@@ -10,7 +10,9 @@
 //! pages print may be an article they cite, so it is only shown.
 //!
 //! The PDF's own details (DOI, title, authors, journal) are read with
-//! `qn_cite::read_pdf`. Adding a PDF to a folder puts it on the reference
+//! `qn_leitor::try_read_pdf`: in the app, in a separate locked-down reader
+//! process (phase 14, deliverable 5b), so a file built to exhaust memory
+//! or time takes down only that reader. Adding a PDF to a folder puts it on the reference
 //! the vault already has for that article, or makes one from those
 //! details.
 
@@ -89,6 +91,11 @@ pub enum AttachmentError {
     /// large to rewrite); only the original can be saved, with a warning.
     #[error("no clean copy can be made of this file")]
     CannotClean,
+    /// The isolated reader failed on the file (crashed, ran out of time or
+    /// memory, answered garbage). Nothing was kept, so trying again later
+    /// reads the file again instead of keeping it as one with no DOI.
+    #[error("the PDF could not be read right now")]
+    ReaderFailed,
 }
 
 /// An attachment as the window shows it.
@@ -266,7 +273,8 @@ impl Workspace {
             // could get.
             return self.list_left_out(&found);
         }
-        let doi = normalize_doi(&qn_cite::read_pdf(bytes).reference.doi);
+        let details = self.read_details(bytes)?;
+        let doi = normalize_doi(&details.reference.doi);
         self.keep(note_id, name, bytes, sha, doi)?;
         Ok(())
     }
@@ -366,7 +374,8 @@ impl Workspace {
     }
 
     /// The bytes a copy saved outside the vault gets (phase 14 deliverable
-    /// 5): by default the clean copy ([`qn_cite::clean_pdf`]), without
+    /// 5): by default the clean copy ([`qn_leitor::clean_pdf`], made in the
+    /// isolated reader), without
     /// scripts, actions run on opening, forms, links or embedded files;
     /// the original only when `clean` is false, which the window offers
     /// with a warning. [`AttachmentError::CannotClean`] when no clean copy
@@ -381,7 +390,7 @@ impl Workspace {
         }
         // The opened original is wiped once the copy is made, or refused.
         let bytes = zeroize::Zeroizing::new(bytes);
-        let copy = qn_cite::clean_pdf(&bytes).ok_or(AttachmentError::CannotClean)?;
+        let copy = qn_leitor::clean_pdf(&bytes).ok_or(AttachmentError::CannotClean)?;
         Ok((info, copy))
     }
 
@@ -638,18 +647,32 @@ impl Workspace {
 
     /// Reads a PDF's details unless the vault already keeps these very
     /// bytes (checked first, before reading the file) or, by its DOI, a PDF
-    /// of the same article.
+    /// of the same article. [`AttachmentError::ReaderFailed`] when the
+    /// reader failed: keeping the file then would keep it as one with no
+    /// DOI, and the same article could be kept twice.
     fn read_unless_kept(&mut self, bytes: &[u8]) -> Result<Unkept> {
         let sha = file_fingerprint(bytes);
         if let Some(found) = self.already_kept(&sha, None)? {
             return Ok(Unkept::Kept(found));
         }
-        let details = qn_cite::read_pdf(bytes);
+        let details = self.read_details(bytes)?;
         let doi = normalize_doi(&details.reference.doi);
         if let Some(found) = self.already_kept(&sha, doi.as_deref())? {
             return Ok(Unkept::Kept(found));
         }
         Ok(Unkept::New(sha, details, doi))
+    }
+
+    /// A PDF's details from the isolated reader, or
+    /// [`AttachmentError::ReaderFailed`] when the reader failed.
+    // `self` is used only by the test hook.
+    #[cfg_attr(not(test), allow(clippy::unused_self))]
+    fn read_details(&mut self, bytes: &[u8]) -> Result<qn_cite::PdfDetails> {
+        #[cfg(test)]
+        if std::mem::take(&mut self.fail_pdf_reader) {
+            return Err(AttachmentError::ReaderFailed.into());
+        }
+        Ok(qn_leitor::try_read_pdf(bytes).ok_or(AttachmentError::ReaderFailed)?)
     }
 
     /// What the vault already keeps for this file (`doi` = `None`) or for

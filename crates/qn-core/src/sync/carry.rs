@@ -757,6 +757,11 @@ impl Workspace {
         if note.trashed_at.is_some() {
             return Ok(false);
         }
+        // The reader already failed on it in this session: it waits for the
+        // next one rather than hold the vault again on every poll.
+        if self.carry_unread.contains(&f.id) {
+            return Ok(false);
+        }
         let mut pieces = Vec::with_capacity(f.pieces as usize);
         for i in 0..f.pieces {
             match self.store.meta(&format!("{CARRY_PIECE}{}/{i}", f.id))? {
@@ -777,7 +782,14 @@ impl Workspace {
             return Ok(true);
         };
         match self.attach_carried(&f.note, &f.name, &bytes) {
+            // A note in the trash may come back: the pieces stay.
             Err(CoreError::Attachment(AttachmentError::InTrash)) => Ok(false),
+            // A reader that failed may read the file in the next session;
+            // until then the carry skips it. The pieces stay.
+            Err(CoreError::Attachment(AttachmentError::ReaderFailed)) => {
+                self.carry_unread.insert(f.id.clone());
+                Ok(false)
+            }
             Ok(()) | Err(CoreError::Attachment(_) | CoreError::ReadOnly(_)) => Ok(true),
             Err(e) => Err(e),
         }
@@ -805,6 +817,40 @@ mod tests {
         Manifest::load(w.peer, Some(&w.manifest.snapshot().unwrap()), &[]).unwrap()
     }
 
+    /// A PDF attached on another vault: the manifest a carry is decided
+    /// against, which lists it, with the note it is on there, its id and
+    /// its bytes.
+    fn attached_elsewhere(dir: &Path, words: &str) -> (Manifest, String, String, Vec<u8>) {
+        let mut other = vault(dir);
+        let note = other.create_note(None, NoteKind::Doc).unwrap().id;
+        let pdf = crate::attachment::tests::pdf("Artigo", None, words);
+        let id = match other.attach_pdf(&note, "artigo.pdf", &pdf).unwrap() {
+            crate::PdfAdded::Kept { attachment, .. } => attachment.id,
+            got => panic!("expected Kept, got {got:?}"),
+        };
+        (listing_of(&other), note, id, pdf)
+    }
+
+    /// `bytes` kept in `w`'s carry as file `id` for `note`: sealed under a
+    /// new file key wrapped under `w`'s Master Key, its pieces stored.
+    fn carried_here(w: &mut Workspace, id: &str, note: &str, bytes: &[u8]) -> CarriedFile {
+        let key = qn_crypto::AssetKey::generate().unwrap();
+        let pieces = key.seal_file(id, bytes).unwrap();
+        for (i, p) in pieces.iter().enumerate() {
+            w.store
+                .set_meta(&format!("{CARRY_PIECE}{id}/{i}"), p)
+                .unwrap();
+        }
+        CarriedFile {
+            id: id.to_owned(),
+            note: note.to_owned(),
+            name: "artigo.pdf".into(),
+            sha256: file_fingerprint(bytes),
+            key: serde_json::to_string(&key.wrap(&w.mk, id).unwrap()).unwrap(),
+            pieces: pieces.len() as u32,
+        }
+    }
+
     const FAIL_MANIFEST: &str = "CREATE TEMP TRIGGER fail_manifest BEFORE INSERT ON manifest_updates \
         BEGIN SELECT RAISE(ABORT, 'falha de teste'); END;";
 
@@ -814,14 +860,7 @@ mod tests {
     #[test]
     fn a_carried_file_waits_while_its_note_cannot_be_read() {
         let (d1, d2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        let mut other = vault(d1.path());
-        let note = other.create_note(None, NoteKind::Doc).unwrap().id;
-        let pdf = crate::attachment::tests::pdf("Artigo", None, "um");
-        let id = match other.attach_pdf(&note, "artigo.pdf", &pdf).unwrap() {
-            crate::PdfAdded::Kept { attachment, .. } => attachment.id,
-            got => panic!("expected Kept, got {got:?}"),
-        };
-        let merged = listing_of(&other);
+        let (merged, note, id, pdf) = attached_elsewhere(d1.path(), "um");
         let mut w = vault(d2.path());
         let f = CarriedFile {
             id,
@@ -845,6 +884,40 @@ mod tests {
             w.carry_file(&f, &merged).unwrap(),
             "a note not here lets the file go"
         );
+    }
+
+    /// A carried PDF the isolated reader fails on keeps its pieces and is
+    /// not tried again in the same session (each try may hold the vault
+    /// for the reader's full time); a new session tries it again.
+    #[test]
+    fn a_carried_file_the_reader_fails_on_waits_for_the_next_session() {
+        let (d1, d2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (merged, _, id, bytes) = attached_elsewhere(d1.path(), "tres");
+        let mut w = vault(d2.path());
+        let note = w.create_note(None, NoteKind::Doc).unwrap().id;
+        let f = carried_here(&mut w, &id, &note, &bytes);
+        w.fail_pdf_reader = true;
+        assert!(
+            !w.carry_file(&f, &merged).unwrap(),
+            "a failed reader keeps it"
+        );
+        assert!(w.carry_unread.contains(&id));
+        // The reader would work now, but this session does not try again.
+        assert!(!w.carry_file(&f, &merged).unwrap(), "skipped this session");
+        assert!(w.attachments(&note).unwrap().is_empty());
+        assert!(
+            w.store
+                .meta(&format!("{CARRY_PIECE}{id}/0"))
+                .unwrap()
+                .is_some()
+        );
+        // A new session (the set starts empty) reads it and puts it back.
+        w.carry_unread.clear();
+        assert!(
+            w.carry_file(&f, &merged).unwrap(),
+            "read in the next session"
+        );
+        assert_eq!(w.attachments(&note).unwrap().len(), 1);
     }
 
     /// The pin and trash a note kept from an earlier change of keys are
@@ -903,21 +976,7 @@ mod tests {
         let mut w = vault(d.path());
         let bytes = crate::attachment::tests::pdf("Artigo", None, "dois");
         let id = "arquivo-que-espera".to_owned();
-        let key = qn_crypto::AssetKey::generate().unwrap();
-        let pieces = key.seal_file(&id, &bytes).unwrap();
-        let f = CarriedFile {
-            id: id.clone(),
-            note: "nota".into(),
-            name: "artigo.pdf".into(),
-            sha256: file_fingerprint(&bytes),
-            key: serde_json::to_string(&key.wrap(&w.mk, &id).unwrap()).unwrap(),
-            pieces: pieces.len() as u32,
-        };
-        for (i, p) in pieces.iter().enumerate() {
-            w.store
-                .set_meta(&format!("{CARRY_PIECE}{id}/{i}"), p)
-                .unwrap();
-        }
+        let f = carried_here(&mut w, &id, "nota", &bytes);
         w.store
             .set_meta(CARRY_FILES, &serde_json::to_vec(&vec![f]).unwrap())
             .unwrap();
