@@ -148,6 +148,8 @@ mod tests {
         // Run this same test again in a child, as the locked side: the lock
         // holds for the rest of a thread's life, and the harness needs its
         // own threads free.
+        // Only to run this same test binary again.
+        // nosemgrep: rust.lang.security.current-exe.current-exe
         let me = std::env::current_exe().expect("test binary");
         let out = std::process::Command::new(me)
             .args([
@@ -174,8 +176,11 @@ mod tests {
     /// be asked for without unsafe code, which the workspace forbids; the
     /// filter's mmap rule covers it.)
     fn locked_side() {
+        // A file that surely exists (this test binary) and a name beside it
+        // in the build folder, not in a folder other users can write to.
+        // nosemgrep: rust.lang.security.current-exe.current-exe
         let existing = std::env::current_exe().expect("test binary");
-        let scratch = std::env::temp_dir().join(format!("qn-leitor-prova-{}", std::process::id()));
+        let scratch = existing.with_extension(format!("prova-{}", std::process::id()));
         // In the reader's order: its own limits first (one spare file
         // descriptor is all Landlock gets), then the locks.
         crate::limit_self_early();

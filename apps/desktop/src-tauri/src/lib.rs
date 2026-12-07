@@ -981,6 +981,9 @@ pub fn run() {
     // Every PDF is parsed in a reader started from this same program
     // (phase 14, deliverable 5b). If the program cannot name itself, the
     // readers fail to start and PDFs give nothing: never read in process.
+    // The path only names this program again; whoever could swap it already
+    // runs code as this user, as for the sidecars (`backend::engine_path`).
+    // nosemgrep: rust.lang.security.current-exe.current-exe
     qn_leitor::use_helper(std::env::current_exe().unwrap_or_default());
     tauri::Builder::default()
         .setup(|app| {

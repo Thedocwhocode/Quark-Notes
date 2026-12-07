@@ -258,11 +258,15 @@ impl Reader {
         }
         #[cfg(windows)]
         {
-            // Windows needs this to load its own libraries.
+            // Windows needs this to load its own libraries. The working
+            // folder is the system one, which a user cannot write to: the
+            // working folder is searched for libraries, so one anyone can
+            // write to (like the temporary folder) could plant code in the
+            // reader.
             if let Some(root) = std::env::var_os("SystemRoot") {
+                command.current_dir(std::path::Path::new(&root).join("System32"));
                 command.env("SystemRoot", root);
             }
-            command.current_dir(std::env::temp_dir());
         }
         command.spawn().ok()
     }
@@ -392,6 +396,10 @@ fn texts_from_json(payload: &[u8], pages: u32, max_chars: usize) -> Option<Vec<(
 /// Call it first thing in `main`, before anything opens a window, a file
 /// or a socket.
 pub fn serve_if_asked() {
+    // The flag only chooses to answer one request on stdin, under the
+    // limits and locks: whoever can start the program with it could already
+    // read anything the program can, so it grants nothing.
+    // nosemgrep: rust.lang.security.args-os.args-os
     if std::env::args_os().nth(1).as_deref() == Some(OsStr::new(HELPER_FLAG)) {
         std::process::exit(serve());
     }
