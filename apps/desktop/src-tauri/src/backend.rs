@@ -611,6 +611,119 @@ pub fn save_pdf(dir: &Path, name: &str, bytes: &[u8]) -> CmdResult<PathBuf> {
     save_export_with(dir, &name, "artigo.pdf", |f| f.write_all(bytes))
 }
 
+/// The antivirus found on this computer, as the save dialog shows it
+/// (phase 14 deliverable 6).
+#[derive(Serialize, Debug, PartialEq, Eq)]
+pub struct AntivirusInfo {
+    /// Its name ("ClamAV" or "Microsoft Defender").
+    pub name: &'static str,
+    /// Whether checking a file may send it off the computer.
+    pub may_send: bool,
+}
+
+/// What became of a request to save a copy: saved, or held back because
+/// the antivirus check did not come out clean. The window offers to save
+/// anyway in the last three cases; the app never deletes anything itself.
+#[derive(Serialize, Debug, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SaveOutcome {
+    /// Saved at `path`.
+    Saved {
+        /// Where the copy went.
+        path: String,
+    },
+    /// The antivirus marked the file, with the signature's name if given.
+    Flagged {
+        /// The antivirus' name.
+        scanner: &'static str,
+        /// The signature it matched, if it said.
+        signature: Option<String>,
+    },
+    /// Defender found something it did not remove, or could not finish:
+    /// its answer does not tell which.
+    Doubtful {
+        /// The antivirus' name.
+        scanner: &'static str,
+    },
+    /// The file was not checked: "none" (no antivirus found), "would_send"
+    /// (the check could send the file away and the person did not agree),
+    /// "too_big" or "failed".
+    Unchecked {
+        /// Why, as a code the window translates.
+        reason: &'static str,
+    },
+}
+
+/// What [`check_copy`] needs of an antivirus: [`qn_antivirus::Scanner`]
+/// in the app, a stand-in in the tests.
+pub trait Antivirus {
+    /// Its name, as the window shows it.
+    fn name(&self) -> &'static str;
+    /// Whether a check may send the file off the computer.
+    fn may_send_away(&self) -> bool;
+    /// Its verdict on `bytes`, with `scratch` for a copy if it needs one.
+    fn scan(&self, bytes: &[u8], scratch: &Path) -> qn_antivirus::Verdict;
+}
+
+impl Antivirus for qn_antivirus::Scanner {
+    fn name(&self) -> &'static str {
+        qn_antivirus::Scanner::name(self)
+    }
+    fn may_send_away(&self) -> bool {
+        qn_antivirus::Scanner::may_send_away(self)
+    }
+    fn scan(&self, bytes: &[u8], scratch: &Path) -> qn_antivirus::Verdict {
+        qn_antivirus::Scanner::scan(self, bytes, scratch)
+    }
+}
+
+/// What to tell the window instead of saving, if anything, after asking
+/// `scanner` (none found is `None`) about `bytes`. A check that may send
+/// the file away runs only with `allow_send`; a clean verdict gives
+/// `None`, and the copy is saved.
+pub fn check_copy<A: Antivirus>(
+    scanner: Option<&A>,
+    allow_send: bool,
+    bytes: &[u8],
+    scratch: &Path,
+) -> Option<SaveOutcome> {
+    let Some(scanner) = scanner else {
+        return Some(SaveOutcome::Unchecked { reason: "none" });
+    };
+    if scanner.may_send_away() && !allow_send {
+        return Some(SaveOutcome::Unchecked {
+            reason: "would_send",
+        });
+    }
+    stop_for(scanner.scan(bytes, scratch), scanner.name())
+}
+
+/// Makes `dir` (and its parents) if missing; on Unix the folder itself is
+/// readable by this user only.
+pub fn private_dir(dir: &Path) -> std::io::Result<()> {
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.create(dir)
+}
+
+/// A verdict from the antivirus named `scanner` as what to tell the
+/// window, or `None` when the file is clean.
+fn stop_for(verdict: qn_antivirus::Verdict, scanner: &'static str) -> Option<SaveOutcome> {
+    use qn_antivirus::{Unchecked, Verdict};
+    match verdict {
+        Verdict::Clean => None,
+        Verdict::Flagged(signature) => Some(SaveOutcome::Flagged { scanner, signature }),
+        Verdict::Doubtful => Some(SaveOutcome::Doubtful { scanner }),
+        Verdict::Unchecked(Unchecked::TooBig) => Some(SaveOutcome::Unchecked { reason: "too_big" }),
+        Verdict::Unchecked(Unchecked::Failed) => Some(SaveOutcome::Unchecked { reason: "failed" }),
+    }
+}
+
 /// A header the window sent URI-encoded (with `encodeURIComponent`), read
 /// back as text. No header is `None`; one that does not decode to UTF-8 is
 /// refused rather than read as something else.
@@ -859,8 +972,12 @@ pub fn engine_path() -> PathBuf {
 
 #[cfg(test)]
 mod tests {
-    use super::{header_text, save_export, save_export_with, save_pdf, user_error};
+    use super::{
+        Antivirus, SaveOutcome, check_copy, header_text, private_dir, save_export,
+        save_export_with, save_pdf, stop_for, user_error,
+    };
     use qn_core::{AttachmentError, CoreError, LeftNote};
+    use std::path::Path;
 
     #[test]
     fn an_import_that_left_notes_says_how_many_and_why() {
@@ -962,6 +1079,104 @@ mod tests {
         });
         assert!(r.is_err());
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+
+    /// An antivirus that answers `verdict` and counts how often it is asked.
+    struct Fake {
+        may_send: bool,
+        verdict: qn_antivirus::Verdict,
+        asked: std::cell::Cell<u32>,
+    }
+
+    impl Antivirus for Fake {
+        fn name(&self) -> &'static str {
+            "Microsoft Defender"
+        }
+        fn may_send_away(&self) -> bool {
+            self.may_send
+        }
+        fn scan(&self, _: &[u8], _: &Path) -> qn_antivirus::Verdict {
+            self.asked.set(self.asked.get() + 1);
+            self.verdict.clone()
+        }
+    }
+
+    #[test]
+    fn a_check_that_may_send_the_file_away_runs_only_when_agreed() {
+        use qn_antivirus::Verdict;
+        let scratch = Path::new("/nowhere");
+        let fake = |may_send, verdict| Fake {
+            may_send,
+            verdict,
+            asked: std::cell::Cell::new(0),
+        };
+        // No antivirus on this computer: nothing is asked, the window is told.
+        assert_eq!(
+            check_copy::<Fake>(None, true, b"%PDF", scratch),
+            Some(SaveOutcome::Unchecked { reason: "none" })
+        );
+        // May send and the person did not agree: the file is never shown.
+        let sends = fake(true, Verdict::Clean);
+        assert_eq!(
+            check_copy(Some(&sends), false, b"%PDF", scratch),
+            Some(SaveOutcome::Unchecked {
+                reason: "would_send"
+            })
+        );
+        assert_eq!(sends.asked.get(), 0);
+        // Agreed, or nothing leaves the computer: asked once, clean saves.
+        assert_eq!(check_copy(Some(&sends), true, b"%PDF", scratch), None);
+        assert_eq!(sends.asked.get(), 1);
+        let local = fake(false, Verdict::Doubtful);
+        assert_eq!(
+            check_copy(Some(&local), false, b"%PDF", scratch),
+            Some(SaveOutcome::Doubtful {
+                scanner: "Microsoft Defender"
+            })
+        );
+        assert_eq!(local.asked.get(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_antivirus_folder_is_this_users_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let scratch = dir.path().join("dados").join("antivirus");
+        private_dir(&scratch).unwrap();
+        private_dir(&scratch).unwrap();
+        let mode = std::fs::metadata(&scratch).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o700);
+    }
+
+    #[test]
+    fn only_a_clean_verdict_lets_the_copy_be_saved() {
+        use qn_antivirus::{Unchecked, Verdict};
+        assert_eq!(stop_for(Verdict::Clean, "ClamAV"), None);
+        assert_eq!(
+            stop_for(Verdict::Flagged(Some("Eicar".into())), "ClamAV"),
+            Some(SaveOutcome::Flagged {
+                scanner: "ClamAV",
+                signature: Some("Eicar".into())
+            })
+        );
+        assert_eq!(
+            stop_for(Verdict::Doubtful, "Microsoft Defender"),
+            Some(SaveOutcome::Doubtful {
+                scanner: "Microsoft Defender"
+            })
+        );
+        assert_eq!(
+            stop_for(Verdict::Unchecked(Unchecked::TooBig), "ClamAV"),
+            Some(SaveOutcome::Unchecked { reason: "too_big" })
+        );
+        assert_eq!(
+            stop_for(Verdict::Unchecked(Unchecked::Failed), "ClamAV"),
+            Some(SaveOutcome::Unchecked { reason: "failed" })
+        );
+        // The window reads the outcome by its "kind".
+        let json = serde_json::to_value(SaveOutcome::Saved { path: "/x".into() }).expect("json");
+        assert_eq!(json, serde_json::json!({ "kind": "saved", "path": "/x" }));
     }
 
     #[cfg(unix)]

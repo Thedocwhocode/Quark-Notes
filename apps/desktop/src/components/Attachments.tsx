@@ -2,7 +2,8 @@
 // and a row above the text lists them, each with "Salvar cópia" (an opened
 // copy in the Downloads folder: clean by default, without scripts, actions,
 // forms, links or embedded files, or the original if asked for with a
-// warning) and "Remover". The files stay sealed in the
+// warning, and first shown to the computer's own antivirus when there is
+// one: ClamAV or Defender, phase 14 deliverable 6) and "Remover". The files stay sealed in the
 // vault; the window only ever holds the one being added. A PDF another
 // device attached that is still on its way shows in the same row with how
 // much of it came, or that its upload was not finished (protocol 13).
@@ -12,7 +13,7 @@ import { useApi } from "../lib/context";
 import { useAlive } from "../lib/alive";
 import { errorText } from "../lib/api";
 import { useT, type I18n } from "../i18n";
-import type { AttachmentInfo, IncomingAttachment, PdfAdded } from "../lib/types";
+import type { AntivirusInfo, AttachmentInfo, IncomingAttachment, PdfAdded, SaveOutcome } from "../lib/types";
 import { sizeText } from "../lib/size";
 import { ConfirmDialog } from "./NameDialog";
 import { MAX_PDF_BYTES, PDF_ACCEPT, pdfOutcome } from "./PdfDialog";
@@ -105,6 +106,9 @@ export function AttachmentsBar({
   const [busy, setBusy] = useState<string | null>(null);
   const [removing, setRemoving] = useState<AttachmentInfo | null>(null);
   const [saving, setSaving] = useState<AttachmentInfo | null>(null);
+  // A copy the antivirus check held back, with how it was asked for, so
+  // "save anyway" saves the same copy, unchecked.
+  const [held, setHeld] = useState<{ a: AttachmentInfo; original: boolean; outcome: SaveOutcome } | null>(null);
   // Each read is numbered, so one that ends late (for a note closed since)
   // never replaces the list of the note now open.
   const reads = useRef(0);
@@ -127,6 +131,7 @@ export function AttachmentsBar({
     setIncoming([]);
     setSaving(null);
     setRemoving(null);
+    setHeld(null);
     setAnnounce("");
     seen.current = null;
   }, [noteId]);
@@ -145,6 +150,7 @@ export function AttachmentsBar({
       const here = (a: AttachmentInfo | null) => (a && l.some((x) => x.id === a.id) ? a : null);
       setSaving(here);
       setRemoving(here);
+      setHeld((h) => (h && here(h.a) ? h : null));
     }, failed);
     api.incomingAttachments(noteId).then((l) => {
       if (!fresh()) return;
@@ -159,11 +165,16 @@ export function AttachmentsBar({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [api, noteId, version]);
 
-  async function save(a: AttachmentInfo, original: boolean) {
+  async function save(a: AttachmentInfo, original: boolean, scan: boolean, allowSend: boolean) {
     setBusy(a.id);
     try {
-      const path = await api.saveAttachment(a.id, original);
-      if (alive.current) onNotice(t("attachments:saved", { path }));
+      const outcome = await api.saveAttachment(a.id, original, scan, allowSend);
+      if (!alive.current) return;
+      if (outcome.kind === "saved") onNotice(t("attachments:saved", { path: outcome.path }));
+      else if (noteRef.current === a.note_id) setHeld({ a, original, outcome });
+      // Another note is open by now: no dialog there, but the person still
+      // learns the copy was not saved, and why.
+      else onError(heldText(outcome, a.name, t));
     } catch (e) {
       if (alive.current) onError(errorText(e));
     } finally {
@@ -243,10 +254,22 @@ export function AttachmentsBar({
         open={!!saving && saving.note_id === noteId}
         name={saving?.name ?? ""}
         onClose={() => setSaving(null)}
-        onConfirm={async (original) => {
+        onConfirm={async (original, scan, allowSend) => {
           const a = saving;
           setSaving(null);
-          if (a) await save(a, original);
+          if (a) await save(a, original, scan, allowSend);
+        }}
+      />
+      <ConfirmDialog
+        open={!!held && held.a.note_id === noteId}
+        title={t("attachments:held_title")}
+        body={held ? heldText(held.outcome, held.a.name, t) : ""}
+        confirm={held?.outcome.kind === "unchecked" ? t("attachments:held_save_unchecked") : t("attachments:held_save_anyway")}
+        onClose={() => setHeld(null)}
+        onConfirm={async () => {
+          const h = held;
+          setHeld(null);
+          if (h) await save(h.a, h.original, false, false);
         }}
       />
       <ConfirmDialog
@@ -290,6 +313,26 @@ export function incomingNews(
   return said.join(" ");
 }
 
+/**
+ * Why a copy was not saved, in words: what the antivirus said, or why the
+ * file could not be checked. Nothing was saved, and the app deletes
+ * nothing: the person decides (phase 14 deliverable 6).
+ */
+export function heldText(outcome: SaveOutcome, name: string, t: I18n["t"]): string {
+  switch (outcome.kind) {
+    case "flagged":
+      return outcome.signature
+        ? t("attachments:held_flagged_named", { name, scanner: outcome.scanner, signature: outcome.signature })
+        : t("attachments:held_flagged", { name, scanner: outcome.scanner });
+    case "doubtful":
+      return t("attachments:held_doubtful", { name, scanner: outcome.scanner });
+    case "unchecked":
+      return t(`attachments:held_unchecked_${outcome.reason}`, { name });
+    case "saved":
+      return "";
+  }
+}
+
 /** A PDF on its way from another device: how much of it came, or that the
  * device sending it stopped before it finished (it comes only if that device
  * sends it again). Nothing to save or remove until it is here. */
@@ -325,7 +368,13 @@ function IncomingRow({ file }: { file: IncomingAttachment }) {
 /**
  * Asks before a copy leaves the vault (phase 14 deliverable 5). The copy is
  * clean unless the person ticks "the original", which says what the original
- * may carry; the tick starts off each time the dialog opens.
+ * may carry; the tick starts off each time the dialog opens. When the
+ * computer has an antivirus the app can ask (deliverable 6), a second tick
+ * checks the copy first: on by default when the file stays on the computer,
+ * off when the check may send it to Microsoft, which the dialog says in
+ * those words, so the person agrees each time. Saving waits until the app
+ * has said whether there is an antivirus, so a quick click never skips a
+ * check that comes ticked.
  */
 function SaveCopyDialog({
   open,
@@ -336,13 +385,40 @@ function SaveCopyDialog({
   open: boolean;
   name: string;
   onClose: () => void;
-  onConfirm: (original: boolean) => void;
+  onConfirm: (original: boolean, scan: boolean, allowSend: boolean) => void;
 }) {
+  const api = useApi();
   const { t } = useT();
   const [original, setOriginal] = useState(false);
+  const [antivirus, setAntivirus] = useState<AntivirusInfo | null>(null);
+  const [scan, setScan] = useState(false);
+  // True until the app has answered whether there is an antivirus.
+  const [looking, setLooking] = useState(true);
   useEffect(() => {
-    if (open) setOriginal(false);
-  }, [open]);
+    if (!open) return;
+    setOriginal(false);
+    setAntivirus(null);
+    setScan(false);
+    setLooking(true);
+    let current = true;
+    // Asked each time: Defender's settings may have changed since.
+    api.antivirusInfo().then(
+      (av) => {
+        if (!current) return;
+        setAntivirus(av);
+        setScan(!!av && !av.may_send);
+        setLooking(false);
+      },
+      // No answer is no antivirus: the copy is saved as before.
+      () => {
+        if (current) setLooking(false);
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [api, open]);
+  const checking = !!antivirus && scan;
   return (
     <Dialog
       open={open}
@@ -352,7 +428,12 @@ function SaveCopyDialog({
       actions={
         <>
           <Button onClick={onClose}>{t("ui:cancel")}</Button>
-          <Button tone="error" variant="filled" onClick={() => onConfirm(original)}>
+          <Button
+            tone="error"
+            variant="filled"
+            disabled={looking}
+            onClick={() => onConfirm(original, checking, checking && !!antivirus?.may_send)}
+          >
             {t("attachments:save_confirm")}
           </Button>
         </>
@@ -361,6 +442,17 @@ function SaveCopyDialog({
       <p style={{ marginTop: 0 }}>{t("attachments:save_body", { name })}</p>
       <p>{original ? t("attachments:save_original_hint") : t("attachments:save_clean_hint")}</p>
       <Checkbox checked={original} onChange={setOriginal} label={t("attachments:save_original")} />
+      {looking && <p role="status">{t("attachments:scan_looking")}</p>}
+      {antivirus && (
+        <>
+          <Checkbox checked={scan} onChange={setScan} label={t("attachments:scan", { scanner: antivirus.name })} />
+          <p>
+            {antivirus.may_send
+              ? t("attachments:scan_may_send_hint", { scanner: antivirus.name })
+              : t("attachments:scan_local_hint", { scanner: antivirus.name })}
+          </p>
+        </>
+      )}
     </Dialog>
   );
 }

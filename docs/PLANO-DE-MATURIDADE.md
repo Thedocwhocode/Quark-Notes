@@ -1559,6 +1559,27 @@ malware, então, acontece onde o arquivo é decifrado: no aparelho de quem o rec
      nuvem estiverem ligados, o Defender manda o arquivo à Microsoft para análise.
      Por isso o app lê essa configuração antes; se o Defender puder enviar amostras,
      diz isso com essas palavras e só verifica com o sim da pessoa, a cada vez.
+   - *Feito na v0.9.65:* o crate `qn-antivirus`, sem dependência nenhuma, conversa
+     com o `clamd` pelo socket local (comando `INSTREAM`) e com o Defender pelo
+     `MpCmdRun.exe` numa cópia na pasta do próprio app, apagada ao fim (e as sobras
+     de uma queda, antes da varredura seguinte), com `-DisableRemediation`
+     para que o Defender não aja sozinho. Do ClamAV, o app só usa um socket cujas
+     pastas nenhum outro usuário pode escrever (um em `/tmp` é recusado), para que
+     nenhum programa se passe pelo antivírus e leia o arquivo; com ele, a
+     verificação já vem marcada. Do Defender, o app lê `MAPSReporting` e
+     `SubmitSamplesConsent` a cada vez que o diálogo abre; só nuvem desligada ou
+     amostras nunca enviadas contam como "não envia", e em qualquer outro caso (ou
+     se não der para ler) o diálogo avisa e deixa a verificação desmarcada, e o app
+     se recusa a verificar sem esse sim. O texto diz também que a proteção em tempo
+     real do Windows segue as mesmas regras e pode olhar a cópia salva de qualquer
+     jeito; um Defender em modo passivo não é usado. Um resultado que não seja limpo não salva
+     nada e oferece salvar mesmo assim: ameaça encontrada (com o nome, quando o
+     antivírus dá), arquivo grande demais para o antivírus, antivírus que não
+     respondeu, e o código 2 do Defender, que a Microsoft documenta tanto para
+     ameaça não removida quanto para erro de varredura (o app diz que não sabe qual
+     dos dois foi). Ficam em aberto: o ClamAV no Windows (que fala por TCP, onde o
+     app não teria como saber quem escuta) e um teste do Defender num Windows de
+     verdade (a lógica é testada no Linux; o CI não tem Windows).
 9. **Se a nuvem um dia processar arquivos** (um GROBID hospedado, uma prévia, a IA na
    nuvem): cada arquivo é lido numa caixa de areia descartável (gVisor ou uma microVM
    Firecracker), sem rede, sem segredos, sem privilégio e com tempo máximo, uma caixa
@@ -1586,7 +1607,7 @@ malware, então, acontece onde o arquivo é decifrado: no aparelho de quem o rec
    processo separado, trancado no Linux, na v0.9.64; a marca de quem mandou espera o
    compartilhamento de arquivos entre contas, e o isolamento no macOS e no Windows,
    a App Sandbox e o AppContainer).
-6. Antivírus local opcional.
+6. Antivírus local opcional (na v0.9.65).
 7. Alertas, roteiro de incidente e backup imutável.
 8. A caixa de areia da nuvem, só se a nuvem passar a processar arquivos.
 

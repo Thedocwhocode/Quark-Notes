@@ -269,24 +269,60 @@ async fn attachments_incoming(
 ) -> CmdResult<Vec<qn_core::IncomingAttachment>> {
     blocking(&b, move |b| b.incoming_attachments(&note_id)).await
 }
+/// The antivirus found on this computer, if any, and whether checking a
+/// file may send it away (phase 14 deliverable 6). Defender's settings are
+/// read each time, so the dialog says what holds now.
+#[tauri::command]
+async fn antivirus_info() -> CmdResult<Option<backend::AntivirusInfo>> {
+    tauri::async_runtime::spawn_blocking(|| {
+        qn_antivirus::find().map(|s| backend::AntivirusInfo {
+            name: s.name(),
+            may_send: s.may_send_away(),
+        })
+    })
+    .await
+    .map_err(Msg::internal)
+}
 /// Saves an opened copy of an attached PDF in the Downloads folder, under a
 /// name not taken there, and says where it went. The copy is clean (no
 /// scripts, actions, forms, links or embedded files) unless `original` asks
-/// for the file as it was kept (phase 14 deliverable 5).
+/// for the file as it was kept (phase 14 deliverable 5). With `scan`, the
+/// copy is first shown to the computer's antivirus (deliverable 6), and
+/// anything but a clean verdict is reported instead of saving; a check that
+/// may send the file away runs only with `allow_send`.
 #[tauri::command]
 async fn attachment_save(
     app: tauri::AppHandle,
     b: B<'_>,
     id: String,
     original: bool,
-) -> CmdResult<String> {
+    scan: bool,
+    allow_send: bool,
+) -> CmdResult<backend::SaveOutcome> {
     let dir = app
         .path()
         .download_dir()
         .map_err(|_| Msg::new("export_no_folder"))?;
+    // Defender reads its copy from a folder of the app's own, not the
+    // shared temporary one, which on Windows may be open to other users.
+    let scratch = app
+        .path()
+        .app_local_data_dir()
+        .map_err(Msg::internal)?
+        .join("antivirus");
     blocking(&b, move |b| {
         let (info, bytes) = b.attachment_copy(&id, !original)?;
-        backend::save_pdf(&dir, &info.name, &bytes).map(|p| p.display().to_string())
+        if scan {
+            backend::private_dir(&scratch).map_err(Msg::internal)?;
+            let found = qn_antivirus::find();
+            if let Some(stop) = backend::check_copy(found.as_ref(), allow_send, &bytes, &scratch) {
+                return Ok(stop);
+            }
+        }
+        let path = backend::save_pdf(&dir, &info.name, &bytes)?;
+        Ok(backend::SaveOutcome::Saved {
+            path: path.display().to_string(),
+        })
     })
     .await
 }
@@ -1113,6 +1149,7 @@ pub fn run() {
             pdf_add,
             attachments_list,
             attachments_incoming,
+            antivirus_info,
             attachment_save,
             attachment_remove,
             dictation_start,

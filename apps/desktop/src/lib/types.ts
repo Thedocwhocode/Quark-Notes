@@ -41,6 +41,24 @@ export interface AttachmentInfo {
   created_at: number;
 }
 
+/** The antivirus found on this computer (phase 14 deliverable 6). */
+export interface AntivirusInfo {
+  /** "ClamAV" or "Microsoft Defender". */
+  name: string;
+  /** Whether checking a file may send it off the computer (Defender's sample submission). */
+  may_send: boolean;
+}
+
+/**
+ * What became of a request to save a copy: saved, or held back because the
+ * antivirus check did not come out clean (the window then offers to save anyway).
+ */
+export type SaveOutcome =
+  | { kind: "saved"; path: string }
+  | { kind: "flagged"; scanner: string; signature: string | null }
+  | { kind: "doubtful"; scanner: string }
+  | { kind: "unchecked"; reason: "none" | "would_send" | "too_big" | "failed" };
+
 /** A PDF another device attached to a note, still on its way here. */
 export interface IncomingAttachment {
   id: string;
