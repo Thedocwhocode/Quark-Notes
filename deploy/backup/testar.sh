@@ -240,6 +240,17 @@ CREATE TABLE enchimento AS
   }
   QN_RESTORE_BEFORE="$later" fetch "$name" "$(first "$name")" "$(first "$name.sha256")"
   cmp -s -- "$local_copy" "$work/busca/$name" || fail "a versão escolhida difere da enviada"
+  # Só a cópia tem duas versões: a busca mostra a versão única da soma, e o
+  # operador pode passar "" no lugar dela (CodeRabbit no PR 100).
+  mix=quark-sync-$(date -u +%Y-%m-%dT%H%M%S)Z.dump.age
+  (cd "$work" && sha256sum forjada | sed "s/forjada\$/$mix/" > mix.sha256)
+  put "$mix" "$work/forjada"
+  put "$mix.sha256" "$work/mix.sha256"
+  put "$mix" "$work/mix.sha256"
+  refused "$mix tem 2 versões" "$mix"
+  grep -q -- "$mix.sha256 tem uma versão só: " "$work/busca.err" || { cat "$work/busca.err" >&2; fail "a busca não mostrou a versão única da soma"; }
+  QN_RESTORE_BEFORE="$later" fetch "$mix" "$(first "$mix")" ""
+  cmp -s -- "$work/forjada" "$work/busca/$mix" || fail "a versão escolhida da cópia difere da gravada"
   # Uma cópia forjada com um nome novo, de data inventada: a data do provedor
   # (agora) não bate com a do nome.
   fake=quark-sync-2020-01-01T000000Z.dump.age

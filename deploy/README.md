@@ -156,7 +156,8 @@ computador falaria com um banco local, não com o de produção.
    duas cópias rodadas no mesmo segundo, como um backup manual junto do agendado. Ele lista as
    versões da cópia e as da soma, de uma vez; só siga escolhendo a verdadeira de
    cada uma pela data do provedor (`buscar.sh NOME VERSAO-DA-COPIA VERSAO-DA-SOMA`;
-   quando só uma das duas tem várias versões, passe a única listada da outra).
+   quando só uma das duas tem várias versões, o script mostra a versão única da
+   outra; passe-a, ou `""` no lugar dela).
 
    **No R2**, que não guarda versões, confirme antes que a regra de bloqueio do
    bucket cobre o prefixo das cópias e que o prazo dela alcança a cópia que você

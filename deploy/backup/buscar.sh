@@ -188,7 +188,11 @@ copy_version=$(check_object "$prefix/$name" "$want_copy") || copy_rc=$?
 sum_version=$(check_object "$prefix/$name.sha256" "$want_sum") || sum_rc=$?
 if [ "$copy_rc" -ne 0 ] || [ "$sum_rc" -ne 0 ]; then
   if [ "$copy_rc" -eq 3 ] || [ "$sum_rc" -eq 3 ]; then
-    echo "qn_buscar: escolha a verdadeira pela data (a do backup agendado, antes da invasão) e rode de novo com a versão da cópia e a da soma (a única listada, quando só uma das duas tem várias)." >&2
+    # Quando só uma das duas tem várias versões, a outra passou na conferência:
+    # mostra a sua versão única, para o operador passá-la (ou "" para ela).
+    [ "$copy_rc" -ne 0 ] || echo "qn_buscar: $prefix/$name tem uma versão só: $copy_version" >&2
+    [ "$sum_rc" -ne 0 ] || echo "qn_buscar: $prefix/$name.sha256 tem uma versão só: $sum_version" >&2
+    echo "qn_buscar: escolha a verdadeira pela data (a do backup agendado, antes da invasão) e rode de novo com a versão da cópia e a da soma (a de versão única pode ir como \"\")." >&2
   fi
   exit 1
 fi
