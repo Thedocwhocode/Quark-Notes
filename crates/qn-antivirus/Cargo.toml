@@ -1,0 +1,18 @@
+[package]
+name = "qn-antivirus"
+description = "Quark Notes optional local antivirus check: asks the computer's own ClamAV (clamd) or Microsoft Defender about a file before a copy is saved"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# Sem dependências (fase 14, entrega 6): a conversa com o clamd e com o
+# Defender é escrita aqui, só com a biblioteca padrão.
+[dependencies]
+
+# Só nos testes: pastas temporárias criadas com nome único e privado.
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

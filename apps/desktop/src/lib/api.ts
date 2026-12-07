@@ -39,6 +39,7 @@ import type {
   Folder,
   Edited,
   FunctionInfo,
+  AntivirusInfo,
   AttachmentInfo,
   IncomingAttachment,
   ImportReport,
@@ -54,6 +55,7 @@ import type {
   Rendered,
   Role,
   PdfHit,
+  SaveOutcome,
   SearchHit,
   SemanticStatus,
   VoiceEvent,
@@ -148,9 +150,15 @@ export const api = {
   /** The note's PDFs still on their way from another device. */
   incomingAttachments: (noteId: string) =>
     invoke<IncomingAttachment[]>("attachments_incoming", { noteId }),
-  /** Saves an opened copy in the Downloads folder; resolves to its path. */
-  saveAttachment: (id: string, original: boolean) =>
-    invoke<string>("attachment_save", { id, original }),
+  /** The computer's antivirus, if one the app can ask is running. */
+  antivirusInfo: () => invoke<AntivirusInfo | null>("antivirus_info"),
+  /**
+   * Saves an opened copy in the Downloads folder, first checked by the
+   * antivirus when `scan` is set (one that may send the file away only with
+   * `allowSend`); resolves to where it went, or to why it was held back.
+   */
+  saveAttachment: (id: string, original: boolean, scan: boolean, allowSend: boolean) =>
+    invoke<SaveOutcome>("attachment_save", { id, original, scan, allowSend }),
   removeAttachment: (id: string) => invoke<void>("attachment_remove", { id }),
   moveNote: (id: string, folderId: string | null) =>
     invoke<NoteSummary>("note_move", { id, folderId }),

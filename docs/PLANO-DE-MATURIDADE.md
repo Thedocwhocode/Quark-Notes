@@ -1559,6 +1559,41 @@ malware, então, acontece onde o arquivo é decifrado: no aparelho de quem o rec
      nuvem estiverem ligados, o Defender manda o arquivo à Microsoft para análise.
      Por isso o app lê essa configuração antes; se o Defender puder enviar amostras,
      diz isso com essas palavras e só verifica com o sim da pessoa, a cada vez.
+   - *Feito na v0.9.65:* o crate `qn-antivirus`, sem dependência nenhuma, conversa
+     com o `clamd` pelo socket local (comando `INSTREAM`) e com o Defender pelo
+     `MpCmdRun.exe` numa cópia na pasta do próprio app, apagada ao fim (as sobras
+     de uma queda saem numa verificação do Defender feita mais de dez minutos
+     depois), com `-DisableRemediation`
+     para que o Defender não aja sozinho. Do ClamAV, o app só usa um socket cujas
+     pastas são do sistema ou do dono do socket e que nenhum outro usuário nem grupo
+     algum pode escrever (um em `/tmp` é recusado), confere também as pastas acima de
+     cada passo do nome dado (um atalho numa pasta aberta é recusado) e que o dono do
+     socket é o sistema, o próprio usuário ou uma conta do ClamAV, e guarda o caminho real que
+     conferiu, para que nenhum programa se passe pelo antivírus e leia o arquivo;
+     cada passo da conversa, a conexão incluída, cabe num prazo, e no máximo quatro
+     threads de conexão existem ao mesmo tempo, presas ou não, mesmo com muitas
+     verificações juntas (uma nova espera a vez no próprio prazo, e falha na hora
+     se as quatro estão presas num daemon de fila cheia); com ele, a
+     verificação já vem marcada. Do Defender, o app lê `AntivirusEnabled`,
+     `AMRunningMode`, `MAPSReporting` e `SubmitSamplesConsent` a cada vez que o
+     diálogo abre (a saída do PowerShell vai para um arquivo, sem thread presa num
+     cano); só nuvem desligada ou
+     amostras nunca enviadas contam como "não envia", e em qualquer outro caso (ou
+     se não der para ler) o diálogo avisa e deixa a verificação desmarcada, e o app
+     se recusa a verificar sem esse sim. O texto diz também que a proteção em tempo
+     real do Windows segue as mesmas regras e pode olhar a cópia salva de qualquer
+     jeito; um Defender desligado, fora do modo normal ou cujo modo não dá para ler
+     não é usado. Se a procura em si falhar e o app não souber se há antivírus, o
+     diálogo diz isso e o botão vira "Salvar sem verificar"; um ClamAV instalado que
+     não responde conta como antivírus nenhum (botão de salvar comum). Uma resposta
+     do ClamAV sem o NUL final é erro, nunca "limpo". Um resultado que não seja limpo não salva
+     nada e oferece salvar mesmo assim: ameaça encontrada (com o nome, quando o
+     antivírus dá), arquivo grande demais para o antivírus, antivírus que não
+     respondeu, e o código 2 do Defender, que a Microsoft documenta tanto para
+     ameaça não removida quanto para erro de varredura (o app diz que não sabe qual
+     dos dois foi). Ficam em aberto: o ClamAV no Windows (que fala por TCP, onde o
+     app não teria como saber quem escuta) e um teste do Defender num Windows de
+     verdade (a lógica é testada no Linux; o CI não tem Windows).
 9. **Se a nuvem um dia processar arquivos** (um GROBID hospedado, uma prévia, a IA na
    nuvem): cada arquivo é lido numa caixa de areia descartável (gVisor ou uma microVM
    Firecracker), sem rede, sem segredos, sem privilégio e com tempo máximo, uma caixa
@@ -1586,7 +1621,7 @@ malware, então, acontece onde o arquivo é decifrado: no aparelho de quem o rec
    processo separado, trancado no Linux, na v0.9.64; a marca de quem mandou espera o
    compartilhamento de arquivos entre contas, e o isolamento no macOS e no Windows,
    a App Sandbox e o AppContainer).
-6. Antivírus local opcional.
+6. Antivírus local opcional (na v0.9.65).
 7. Alertas, roteiro de incidente e backup imutável.
 8. A caixa de areia da nuvem, só se a nuvem passar a processar arquivos.
 

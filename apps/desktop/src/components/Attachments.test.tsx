@@ -3,9 +3,9 @@ import { act, fireEvent, render, waitFor } from "@testing-library/react";
 import { screen } from "shadow-dom-testing-library";
 import { ApiContext } from "../lib/context";
 import type { Api } from "../lib/api";
-import type { AttachmentInfo, IncomingAttachment } from "../lib/types";
+import type { AntivirusInfo, AttachmentInfo, IncomingAttachment, SaveOutcome } from "../lib/types";
 import { t } from "../i18n";
-import { AttachPdfButton, AttachmentsBar, incomingNews } from "./Attachments";
+import { AttachPdfButton, AttachmentsBar, heldText, incomingNews } from "./Attachments";
 import { sizeText } from "../lib/size";
 import { MAX_PDF_BYTES } from "./PdfDialog";
 
@@ -29,10 +29,17 @@ const att = (id: string, note_id = "n1"): AttachmentInfo => ({
   created_at: 0,
 });
 
+/** What the app answers for a copy saved in Downloads. */
+const saved = (path = "/home/a/Downloads/a1.pdf"): SaveOutcome => ({ kind: "saved", path });
+
 function bar(extra: Partial<Api>, props: { noteId?: string; readOnly?: boolean } = {}) {
   const onNotice = vi.fn();
   const onError = vi.fn();
-  const api = { incomingAttachments: vi.fn().mockResolvedValue([]), ...extra } as unknown as Api;
+  const api = {
+    incomingAttachments: vi.fn().mockResolvedValue([]),
+    antivirusInfo: vi.fn().mockResolvedValue(null),
+    ...extra,
+  } as unknown as Api;
   const view = render(
     <ApiContext.Provider value={api}>
       <AttachmentsBar noteId={props.noteId ?? "n1"} version={0} readOnly={props.readOnly} onNotice={onNotice} onError={onError} />
@@ -50,6 +57,11 @@ function bar(extra: Partial<Api>, props: { noteId?: string; readOnly?: boolean }
 afterEach(() => vi.restoreAllMocks());
 
 async function confirmSave() {
+  // Saving waits until the app has said whether there is an antivirus.
+  await waitFor(async () => {
+    const all = await screen.findAllByShadowRole("button", { name: t("attachments:save_confirm") });
+    expect((all[all.length - 1] as HTMLButtonElement).disabled).toBe(false);
+  });
   const confirm = await screen.findAllByShadowRole("button", { name: t("attachments:save_confirm") });
   fireEvent.click(confirm[confirm.length - 1]);
 }
@@ -63,18 +75,18 @@ describe("attachments bar", () => {
   });
 
   it("saves a copy only after warning that it leaves the vault unencrypted, and says where it went", async () => {
-    const saveAttachment = vi.fn().mockResolvedValue("/home/a/Downloads/a1.pdf");
+    const saveAttachment = vi.fn().mockResolvedValue(saved());
     const { onNotice } = bar({ attachments: vi.fn().mockResolvedValue([att("a1")]), saveAttachment });
     fireEvent.click(await screen.findByShadowRole("button", { name: t("attachments:save_copy_label", { name: "a1.pdf" }) }));
     expect(await screen.findByShadowText(t("attachments:save_body", { name: "a1.pdf" }))).toBeTruthy();
     expect(saveAttachment).not.toHaveBeenCalled();
     await confirmSave();
     await waitFor(() => expect(onNotice).toHaveBeenCalledWith(t("attachments:saved", { path: "/home/a/Downloads/a1.pdf" })));
-    expect(saveAttachment).toHaveBeenCalledWith("a1", false);
+    expect(saveAttachment).toHaveBeenCalledWith("a1", false, false, false);
   });
 
   it("saves the clean copy by default and the original only when ticked, saying what it carries", async () => {
-    const saveAttachment = vi.fn().mockResolvedValue("/home/a/Downloads/a1.pdf");
+    const saveAttachment = vi.fn().mockResolvedValue(saved());
     bar({ attachments: vi.fn().mockResolvedValue([att("a1")]), saveAttachment });
     const open = async () =>
       fireEvent.click(await screen.findByShadowRole("button", { name: t("attachments:save_copy_label", { name: "a1.pdf" }) }));
@@ -83,17 +95,17 @@ describe("attachments bar", () => {
     fireEvent.click(await screen.findByShadowRole("checkbox", { name: t("attachments:save_original") }));
     expect(await screen.findByShadowText(t("attachments:save_original_hint"))).toBeTruthy();
     await confirmSave();
-    await waitFor(() => expect(saveAttachment).toHaveBeenCalledWith("a1", true));
+    await waitFor(() => expect(saveAttachment).toHaveBeenCalledWith("a1", true, false, false));
     // The tick does not stay for the next copy.
     await waitFor(async () => expect(((await screen.findByShadowRole("button", { name: t("attachments:save_copy_label", { name: "a1.pdf" }) })) as HTMLButtonElement).disabled).toBe(false));
     await open();
     expect(await screen.findByShadowText(t("attachments:save_clean_hint"))).toBeTruthy();
     await confirmSave();
-    await waitFor(() => expect(saveAttachment).toHaveBeenLastCalledWith("a1", false));
+    await waitFor(() => expect(saveAttachment).toHaveBeenLastCalledWith("a1", false, false, false));
   });
 
   it("saves nothing when the warning is turned down", async () => {
-    const saveAttachment = vi.fn().mockResolvedValue("/home/a/Downloads/a1.pdf");
+    const saveAttachment = vi.fn().mockResolvedValue(saved());
     bar({ attachments: vi.fn().mockResolvedValue([att("a1")]), saveAttachment });
     fireEvent.click(await screen.findByShadowRole("button", { name: t("attachments:save_copy_label", { name: "a1.pdf" }) }));
     const cancel = await screen.findAllByShadowRole("button", { name: t("ui:cancel") });
@@ -117,8 +129,8 @@ describe("attachments bar", () => {
   });
 
   it("holds every row's buttons while one PDF is being saved or removed", async () => {
-    let done: (path: string) => void = () => {};
-    const saveAttachment = vi.fn(() => new Promise<string>((r) => (done = r)));
+    let done: (o: SaveOutcome) => void = () => {};
+    const saveAttachment = vi.fn(() => new Promise<SaveOutcome>((r) => (done = r)));
     bar({ attachments: vi.fn().mockResolvedValue([att("a1"), att("a2")]), saveAttachment });
     const button = (key: string, name: string) =>
       screen.getByShadowRole("button", { name: t(key, { name }) }) as HTMLButtonElement;
@@ -129,7 +141,7 @@ describe("attachments bar", () => {
     await waitFor(() => expect(button("attachments:remove_label", "a2.pdf").disabled).toBe(true));
     expect(button("attachments:save_copy_label", "a2.pdf").disabled).toBe(true);
     expect(button("attachments:save_copy_label", "a1.pdf").disabled).toBe(true);
-    done("/home/a/Downloads/a1.pdf");
+    done(saved());
     await waitFor(() => expect(button("attachments:remove_label", "a2.pdf").disabled).toBe(false));
   });
 
@@ -219,7 +231,7 @@ describe("attachments bar", () => {
   });
 
   it("drops a pending save or removal question when another note opens", async () => {
-    const saveAttachment = vi.fn().mockResolvedValue("/home/a/Downloads/a1.pdf");
+    const saveAttachment = vi.fn().mockResolvedValue(saved());
     const removeAttachment = vi.fn().mockResolvedValue(undefined);
     let second: (l: AttachmentInfo[]) => void = () => {};
     const attachments = vi.fn((id: string) =>
@@ -236,6 +248,207 @@ describe("attachments bar", () => {
     expect(screen.queryAllByShadowRole("button", { name: t("attachments:save_confirm") })).toHaveLength(0);
     expect(saveAttachment).not.toHaveBeenCalled();
     expect(removeAttachment).not.toHaveBeenCalled();
+  });
+});
+
+describe("the antivirus check before a copy is saved", () => {
+  const clamav: AntivirusInfo = { name: "ClamAV", may_send: false };
+  const defender: AntivirusInfo = { name: "Microsoft Defender", may_send: true };
+  const openSave = async () =>
+    fireEvent.click(await screen.findByShadowRole("button", { name: t("attachments:save_copy_label", { name: "a1.pdf" }) }));
+  const scanBox = async (scanner: string) =>
+    (await screen.findByShadowRole("checkbox", { name: t("attachments:scan", { scanner }) })) as HTMLInputElement;
+  /** Saves a1.pdf with ClamAV's check ticked, as it comes; gives the bar's notice spy. */
+  async function saveCheckedByClamav(saveAttachment: Api["saveAttachment"]) {
+    const { onNotice } = bar({ attachments: vi.fn().mockResolvedValue([att("a1")]), saveAttachment, antivirusInfo: vi.fn().mockResolvedValue(clamav) });
+    await openSave();
+    await scanBox("ClamAV");
+    await confirmSave();
+    return onNotice;
+  }
+
+  it("checks with an antivirus that keeps the file here, ticked by default", async () => {
+    const saveAttachment = vi.fn().mockResolvedValue(saved());
+    bar({ attachments: vi.fn().mockResolvedValue([att("a1")]), saveAttachment, antivirusInfo: vi.fn().mockResolvedValue(clamav) });
+    await openSave();
+    expect((await scanBox("ClamAV")).checked).toBe(true);
+    expect(await screen.findByShadowText(t("attachments:scan_local_hint", { scanner: "ClamAV" }))).toBeTruthy();
+    await confirmSave();
+    await waitFor(() => expect(saveAttachment).toHaveBeenCalledWith("a1", false, true, false));
+  });
+
+  it("asks before a check that may send the file to Microsoft, each time", async () => {
+    const saveAttachment = vi.fn().mockResolvedValue(saved());
+    bar({ attachments: vi.fn().mockResolvedValue([att("a1")]), saveAttachment, antivirusInfo: vi.fn().mockResolvedValue(defender) });
+    await openSave();
+    expect((await scanBox("Microsoft Defender")).checked).toBe(false);
+    expect(await screen.findByShadowText(t("attachments:scan_may_send_hint", { scanner: "Microsoft Defender" }))).toBeTruthy();
+    await confirmSave();
+    await waitFor(() => expect(saveAttachment).toHaveBeenCalledWith("a1", false, false, false));
+    // Ticked, the check runs and the app is told the person agreed to sending.
+    await waitFor(async () => expect(((await screen.findByShadowRole("button", { name: t("attachments:save_copy_label", { name: "a1.pdf" }) })) as HTMLButtonElement).disabled).toBe(false));
+    await openSave();
+    const box = await scanBox("Microsoft Defender");
+    expect(box.checked).toBe(false);
+    fireEvent.click(box);
+    await confirmSave();
+    await waitFor(() => expect(saveAttachment).toHaveBeenLastCalledWith("a1", false, true, true));
+  });
+
+  it("holds a flagged file back, says why, and saves it unchecked only when asked", async () => {
+    const saveAttachment = vi
+      .fn()
+      .mockResolvedValueOnce({ kind: "flagged", scanner: "ClamAV", signature: "Eicar-Test-Signature" } satisfies SaveOutcome)
+      .mockResolvedValueOnce(saved());
+    const onNotice = await saveCheckedByClamav(saveAttachment);
+    const said = t("attachments:held_flagged_named", { name: "a1.pdf", scanner: "ClamAV", signature: "Eicar-Test-Signature" });
+    expect(await screen.findByShadowText(said)).toBeTruthy();
+    expect(onNotice).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByShadowRole("button", { name: t("attachments:held_save_anyway") }));
+    await waitFor(() => expect(saveAttachment).toHaveBeenLastCalledWith("a1", false, false, false));
+    await waitFor(() => expect(onNotice).toHaveBeenCalledWith(t("attachments:saved", { path: "/home/a/Downloads/a1.pdf" })));
+  });
+
+  it("keeps nothing when the person turns the held copy down", async () => {
+    const saveAttachment = vi.fn().mockResolvedValue({ kind: "unchecked", reason: "failed" } satisfies SaveOutcome);
+    const onNotice = await saveCheckedByClamav(saveAttachment);
+    expect(await screen.findByShadowText(t("attachments:held_unchecked_failed", { name: "a1.pdf" }))).toBeTruthy();
+    expect(await screen.findByShadowRole("button", { name: t("attachments:held_save_unchecked") })).toBeTruthy();
+    const cancel = await screen.findAllByShadowRole("button", { name: t("ui:cancel") });
+    fireEvent.click(cancel[cancel.length - 1]);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(saveAttachment).toHaveBeenCalledTimes(1);
+    expect(onNotice).not.toHaveBeenCalled();
+  });
+
+  it("lets nothing be saved before the app says whether there is an antivirus", async () => {
+    const saveAttachment = vi.fn().mockResolvedValue(saved());
+    let answer: (av: AntivirusInfo | null) => void = () => {};
+    const antivirusInfo = vi.fn(() => new Promise<AntivirusInfo | null>((r) => (answer = r)));
+    bar({ attachments: vi.fn().mockResolvedValue([att("a1")]), saveAttachment, antivirusInfo });
+    await openSave();
+    expect(await screen.findByShadowText(t("attachments:scan_looking"))).toBeTruthy();
+    const confirm = await screen.findAllByShadowRole("button", { name: t("attachments:save_confirm") });
+    const button = confirm[confirm.length - 1] as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    fireEvent.click(button);
+    expect(saveAttachment).not.toHaveBeenCalled();
+    // Once ClamAV answers, its check comes ticked and the save runs it.
+    await act(async () => answer(clamav));
+    expect((await scanBox("ClamAV")).checked).toBe(true);
+    await confirmSave();
+    await waitFor(() => expect(saveAttachment).toHaveBeenCalledWith("a1", false, true, false));
+  });
+
+  /**
+   * Opens the save dialog with ClamAV ticked and confirms it, with the check
+   * still running: `answer` gives the check's outcome later. `attachments`
+   * reads the note (the first reading should hold `a1`).
+   */
+  async function saveWaitingOnClamav(attachments = vi.fn().mockResolvedValue([att("a1")])) {
+    let resolve: (o: SaveOutcome) => void = () => {};
+    const saveAttachment = vi.fn(() => new Promise<SaveOutcome>((r) => (resolve = r)));
+    const shown = bar({ attachments, saveAttachment, antivirusInfo: vi.fn().mockResolvedValue(clamav) });
+    await openSave();
+    await scanBox("ClamAV");
+    await confirmSave();
+    await waitFor(() => expect(saveAttachment).toHaveBeenCalled());
+    return { ...shown, attachments, answer: (o: SaveOutcome) => resolve(o) };
+  }
+
+  /** ClamAV's answer that it found something, with no name given. */
+  const flaggedByClamav: SaveOutcome = { kind: "flagged", scanner: "ClamAV", signature: null };
+
+  /** What the app says when ClamAV held `a1.pdf` back. */
+  const heldByClamav = () => t("attachments:held_flagged", { name: "a1.pdf", scanner: "ClamAV" });
+
+  it("still says why a copy was held back when another note is open by then", async () => {
+    const { onError, onNotice, rerender, answer } = await saveWaitingOnClamav();
+    rerender("n2");
+    await act(async () => answer(flaggedByClamav));
+    await waitFor(() => expect(onError).toHaveBeenCalledWith(heldByClamav()));
+    expect(onNotice).not.toHaveBeenCalled();
+    expect(screen.queryByShadowText(t("attachments:held_title"))).toBeNull();
+  });
+
+  it("says why when the file is gone from the note by the time the check answers", async () => {
+    const { onError, rerender, attachments, answer } = await saveWaitingOnClamav(
+      vi.fn().mockResolvedValueOnce([att("a1")]).mockResolvedValue([]),
+    );
+    // Another device removed the file: the note is read again, now empty.
+    rerender("n1", 1);
+    await waitFor(() => expect(attachments).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.queryByShadowText("a1.pdf")).toBeNull());
+    await act(async () => answer(flaggedByClamav));
+    await waitFor(() => expect(onError).toHaveBeenCalledWith(heldByClamav()));
+    expect(screen.queryByShadowText(t("attachments:held_title"))).toBeNull();
+  });
+
+  /**
+   * A save held by ClamAV whose answer comes in the same moment as a reading
+   * of the note that no longer has the file, in the order given: the list
+   * on screen has not been drawn again when the answer is applied.
+   */
+  async function heldAsTheFileGoes(listFirst: boolean) {
+    let relist: (l: AttachmentInfo[]) => void = () => {};
+    const { onError, rerender, attachments, answer } = await saveWaitingOnClamav(
+      vi
+        .fn()
+        .mockResolvedValueOnce([att("a1")])
+        .mockImplementation(() => new Promise<AttachmentInfo[]>((r) => (relist = r))),
+    );
+    rerender("n1", 1);
+    await waitFor(() => expect(attachments).toHaveBeenCalledTimes(2));
+    await act(async () => {
+      if (listFirst) relist([]);
+      answer(flaggedByClamav);
+      if (!listFirst) relist([]);
+    });
+    await waitFor(() => expect(onError).toHaveBeenCalledWith(heldByClamav()));
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(screen.queryByShadowText(t("attachments:held_title"))).toBeNull();
+  }
+
+  it("says why when the note is read again without the file just before the check answers", async () => {
+    await heldAsTheFileGoes(true);
+  });
+
+  it("says why when the check answers just before the note is read again without the file", async () => {
+    await heldAsTheFileGoes(false);
+  });
+
+  it("says why a copy was held back when the bar has closed by the time the check answers", async () => {
+    const { onError, onNotice, view, answer } = await saveWaitingOnClamav();
+    // A canvas note, the library or the trash opens: the bar goes away.
+    view.unmount();
+    await act(async () => answer(flaggedByClamav));
+    expect(onError).toHaveBeenCalledWith(heldByClamav());
+    expect(onNotice).not.toHaveBeenCalled();
+  });
+
+  it("says so, and saves only unchecked, when the app cannot tell whether there is an antivirus", async () => {
+    const saveAttachment = vi.fn().mockResolvedValue(saved());
+    bar({ attachments: vi.fn().mockResolvedValue([att("a1")]), saveAttachment, antivirusInfo: vi.fn().mockRejectedValue(new Error("no answer")) });
+    await openSave();
+    expect(await screen.findByShadowText(t("attachments:scan_info_failed"))).toBeTruthy();
+    expect(screen.queryAllByShadowRole("button", { name: t("attachments:save_confirm") })).toHaveLength(0);
+    const unchecked = await screen.findAllByShadowRole("button", { name: t("attachments:held_save_unchecked") });
+    fireEvent.click(unchecked[unchecked.length - 1]);
+    await waitFor(() => expect(saveAttachment).toHaveBeenCalledWith("a1", false, false, false));
+  });
+
+  it("puts each held outcome in words", () => {
+    expect(heldText({ kind: "flagged", scanner: "ClamAV", signature: null }, "a.pdf", t)).toBe(
+      t("attachments:held_flagged", { name: "a.pdf", scanner: "ClamAV" }),
+    );
+    expect(heldText({ kind: "doubtful", scanner: "Microsoft Defender" }, "a.pdf", t)).toBe(
+      t("attachments:held_doubtful", { name: "a.pdf", scanner: "Microsoft Defender" }),
+    );
+    for (const reason of ["none", "would_send", "too_big", "failed"] as const) {
+      const text = heldText({ kind: "unchecked", reason }, "a.pdf", t);
+      expect(text).toBe(t(`attachments:held_unchecked_${reason}`, { name: "a.pdf" }));
+      expect(text).toContain("a.pdf");
+    }
   });
 });
 
@@ -259,18 +472,18 @@ describe("news of the PDFs on their way", () => {
 
 describe("attachments bar, once closed", () => {
   it("reports nothing about a save or a removal that ends after it closed", async () => {
-    let saved: (p: string) => void = () => {};
+    let savedNow: (o: SaveOutcome) => void = () => {};
     let removed: () => void = () => {};
-    const saveAttachment = vi.fn(() => new Promise<string>((r) => (saved = r)));
+    const saveAttachment = vi.fn(() => new Promise<SaveOutcome>((r) => (savedNow = r)));
     const removeAttachment = vi.fn(() => new Promise<void>((r) => (removed = r)));
     const attachments = vi.fn().mockResolvedValue([att("a1"), att("a2")]);
 
     const first = bar({ attachments, saveAttachment, removeAttachment });
     fireEvent.click(await screen.findByShadowRole("button", { name: t("attachments:save_copy_label", { name: "a1.pdf" }) }));
     await confirmSave();
-    await waitFor(() => expect(saveAttachment).toHaveBeenCalledWith("a1", false));
+    await waitFor(() => expect(saveAttachment).toHaveBeenCalledWith("a1", false, false, false));
     first.view.unmount();
-    await act(async () => saved("/home/a/Downloads/a1.pdf"));
+    await act(async () => savedNow(saved()));
 
     const second = bar({ attachments, saveAttachment, removeAttachment });
     fireEvent.click(await screen.findByShadowRole("button", { name: t("attachments:remove_label", { name: "a2.pdf" }) }));
