@@ -4,7 +4,7 @@
 import type { ProjectView, Task, TaskMove } from "./types";
 
 /** Days a task stays in the trash before it is deleted for good. */
-export const TRASH_DAYS = 30;
+const TRASH_DAYS = 30;
 
 /** The views of the tab: the fixed ones and each project. */
 export type TaskView =
@@ -27,7 +27,7 @@ export function daysBetween(from: string, to: string): number {
 }
 
 /** Neither done nor in the trash. */
-export function isOpen(t: Task): boolean {
+function isOpen(t: Task): boolean {
   return !t.done_on && !t.trashed_on;
 }
 

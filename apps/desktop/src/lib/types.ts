@@ -748,7 +748,7 @@ export interface CoverRendered {
 export type Priority = "p1" | "p2" | "p3" | "p4";
 
 /** A repeat rule as the planner keeps it; the tab only shows that there is one. */
-export type Repeat = Record<string, unknown>;
+type Repeat = Record<string, unknown>;
 
 /** A task kept in the vault (`qn_planner::Task`). Days are "YYYY-MM-DD", times "HH:MM". */
 export interface Task {
@@ -775,7 +775,7 @@ export interface Task {
 }
 
 /** A warning about the quick-entry line, shown under the field. */
-export type QuickIssue = { kind: "no_title" } | { kind: "two_dates" } | { kind: "bad_date"; text: string };
+type QuickIssue = { kind: "no_title" } | { kind: "two_dates" } | { kind: "bad_date"; text: string };
 
 /** What the quick-entry reader understood of a line, before it is saved. */
 export interface QuickTask {
