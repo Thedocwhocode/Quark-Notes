@@ -29,7 +29,9 @@ quantos aparelhos uma conta tem e quais contas compartilham notas entre si
 | Disco | Log, aviso "stored data passed the disk alarm" | Ver `QN_STORAGE_ALERT_GIB` em `crates/qn-sync-server/src/main.rs` |
 
 Cada linha de segurança traz o tipo do evento (`event`), o número da conexão
-(`conn`), o endereço do cliente (`ip`) e o motivo, **nunca** o conteúdo, uma chave ou
+(`conn`), o endereço do cliente (`ip`) e o motivo. A exceção é a conexão recusada pelo
+limite por endereço antes de abrir: ela ainda não tem número, então a linha traz só
+`event`, `ip` e o motivo. Nenhuma linha traz o conteúdo, uma chave ou
 um identificador inteiro: uma conta ou nota aparece no máximo pelos 4 primeiros bytes
 (`writer`, `doc`), o bastante para separar uma da outra no log. A página interna não
 nomeia nada, só conta. Ela nunca vai para a porta pública: os números dizem a quem
@@ -41,14 +43,18 @@ servidor reinicia; o histórico é o log.
 ## Os quatro alertas
 
 Um alerta sai quando um tipo de evento chega ao teto dentro da janela, somando todas
-as contas e todos os endereços. Depois de um alerta, o mesmo tipo fica uma hora sem
+as contas e todos os endereços. As janelas são fixas, não deslizantes: cada uma começa
+no primeiro evento depois que a anterior acabou e zera a contagem ao fim. Uma rajada
+que cai metade no fim de uma janela e metade no começo da seguinte pode não alertar,
+mesmo passando do teto em poucos minutos; por isso, diante de uma suspeita, olhe o log
+e os totais da página interna, não só a falta de alerta. Depois de um alerta, o mesmo tipo fica uma hora sem
 alertar de novo (os eventos continuam contados e no log). Os tetos estão em
 `AlertRules` (`crates/qn-sync-server/src/watch.rs`).
 
 | Alerta (`event`) | Teto | O que costuma ser | Primeira olhada | O que fazer |
 |---|---|---|---|---|
-| `login_refused` | 20 em 5 min | Alguém tentando entrar com login forjado, repetido ou assinado para outro servidor; um aparelho revogado insistindo | Os `ip` das linhas: um endereço só ou muitos? O motivo é sempre o mesmo? | Um endereço que falha 10 vezes em 15 min já fica barrado pelo próprio servidor. Se continua de muitos endereços, bloqueie na borda (Cloudflare ou Traefik). "A revoked device tried to log in" repetido é um aparelho roubado ainda ligado: a revogação já funciona, nada a fazer além de confirmar com a pessoa. |
-| `quota_exceeded` | 30 em 10 min | Uma conta que encheu (alguém importando muitos PDFs) ou usando o servidor como depósito | O `writer` das linhas: é sempre a mesma conta? | Se for uso honesto, nada: o app pausa o envio e avisa a pessoa. Se for abuso, baixe a cota (`QN_QUOTA_*`) e, no limite, encerre a conta. |
+| `login_refused` | 20 em 5 min | Alguém tentando entrar com login forjado, repetido ou assinado para outro servidor; um aparelho revogado insistindo | Os `ip` das linhas: um endereço só ou muitos? O motivo é sempre o mesmo? | Um endereço com 10 logins de assinatura inválida ou sem certificado em 15 min já fica barrado pelo próprio servidor. Os outros motivos (aparelho revogado, aparelho já ligado a outra identidade) entram no alerta mas não nesse bloqueio; se um deles se repete muito do mesmo endereço, bloqueie-o na borda. Se continua de muitos endereços, bloqueie na borda (Cloudflare ou Traefik). "A revoked device tried to log in" repetido é um aparelho roubado ainda ligado: a revogação já funciona, nada a fazer além de confirmar com a pessoa. |
+| `quota_exceeded` | 30 em 10 min | Uma conta que encheu (alguém importando muitos PDFs) ou usando o servidor como depósito | O `writer` e o `doc` das linhas. O `writer` é quem enviou: a cota do dia é dele, mas as de espaço e de itens são do dono do documento, que pode ser outra conta quando alguém edita uma nota compartilhada. O mesmo `writer` em muitos `doc` aponta para quem envia; o mesmo `doc` com vários `writer` aponta para o dono cheio. | Se for uso honesto, nada: o app pausa o envio e avisa a pessoa. Se for abuso, baixe a cota (`QN_QUOTA_*`) e, no limite, encerre a conta de quem abusa, que nem sempre é o `writer`. |
 | `closed_by_error` | 50 em 5 min | Um app antigo depois de uma mudança de protocolo; um cliente quebrado; alguém mandando lixo ao servidor | Coincide com um deploy recente? O motivo é "frame that does not decode" ou "too many mistakes"? | Depois de um deploy com protocolo novo, é esperado até os aparelhos atualizarem. Sem deploy, olhe os `ip` e trate como `rate_limited`. Um "work limit" repetido é alguém tentando ocupar o servidor: abra uma tarefa para entender qual mensagem custa tanto. |
 | `rate_limited` | 50 em 5 min | Inundação de conexões, consultas de link ou contas novas | Quantos endereços diferentes? | O servidor já recusa cada endereço acima do limite. Se a inundação vem de muitos endereços, ligue a proteção da borda (modo de ataque do Cloudflare, limite no Traefik). |
 
@@ -74,13 +80,23 @@ Na ordem, sem pular:
 2. **Tire o serviço do ar.** No Dokploy, pare o serviço (ou tire o domínio). Os
    aparelhos continuam funcionando sozinhos e guardam o que for escrito; eles
    sincronizam quando o servidor voltar.
-3. **Troque os segredos.** `POSTGRES_PASSWORD`, o token do OpenBao usado pelo deploy e
-   qualquer chave de acesso à VPS e ao destino do backup. Não reutilize nenhum.
+3. **Troque os segredos.** A senha do banco primeiro no próprio Postgres, porque
+   `POSTGRES_PASSWORD` só vale quando o volume é criado e mudar a variável depois não
+   troca nada: `docker compose -f deploy/docker-compose.yml exec db psql -U quark -c
+   "ALTER ROLE quark PASSWORD 'nova-senha'"` (com o valor novo saído do OpenBao), e só
+   então o segredo no OpenBao e a variável do serviço. Depois o token do OpenBao usado
+   pelo deploy e qualquer chave de acesso à VPS e ao destino do backup. Não reutilize
+   nenhum. Numa VPS nova com volume novo, a variável basta.
 4. **Reconstrua de uma imagem limpa.** Faça o deploy de novo a partir do `main`, numa
    VPS nova se a invasão foi da máquina e não só do contêiner.
 5. **Decida sobre o banco.** Se ele pode ter sido apagado ou adulterado, restaure o
-   último backup de antes do incidente (veja "Restaurar o backup"). Os aparelhos
-   trazem de volta o que escreveram depois: o que está neles tem a versão mais nova.
+   último backup de antes do incidente (veja "Restaurar o backup"). Atenção: o que foi
+   confirmado pelo servidor entre o backup e o incidente **não volta sozinho**. Cada
+   aparelho guarda a nota inteira e lembra até onde o servidor já confirmou; ele não
+   reenvia o que já foi confirmado, então essas edições ficam só nos aparelhos que as
+   viram. Até o reenvio automático chegar (backup imutável, parte b desta entrega),
+   avise as pessoas que o servidor voltou a uma data e confira, na restauração, uma
+   edição feita depois do backup.
 6. **Avise as pessoas** (veja "Comunicação").
 
 ## Aparelho roubado ou perdido
@@ -90,8 +106,11 @@ O dono resolve sozinho, de outro aparelho da mesma conta:
 1. Na tela do Sync, revogar o aparelho: a partir daí o servidor recusa os logins dele e
    corta as conexões que ele tiver abertas.
 2. Se a frase de recuperação ou a senha do cofre podem ter vazado junto, fazer a troca
-   completa de chaves (chave mestra, identidade e frase novas), que fecha a conta antiga
-   no servidor ([`MODELO-DE-AMEACAS.md`](MODELO-DE-AMEACAS.md), achado 8).
+   completa de chaves (chave-mestra, identidade e frase novas), que fecha a conta antiga
+   no servidor ([`MODELO-DE-AMEACAS.md`](MODELO-DE-AMEACAS.md), achado 8), e trocar
+   também a senha do cofre: a troca de chaves mantém a senha, e é ela que abre a
+   chave-mestra nova em cada aparelho, então uma senha vazada abriria a cópia nova do
+   cofre em qualquer aparelho ou cópia de segurança que caísse em outras mãos.
 
 Quem administra o servidor não precisa fazer nada, e não consegue: o servidor não sabe
 de quem é cada conta.
@@ -112,7 +131,9 @@ de quem é cada conta.
 Enquanto o backup imutável fora do servidor (próxima parte desta entrega) não chega,
 vale o procedimento do [guia do deploy](../deploy/README.md#backup-do-postgres): um
 `pg_restore` num Postgres limpo, conferindo depois que dois aparelhos voltam a
-sincronizar.
+sincronizar e que uma edição feita **depois** do backup aparece nos dois. Se não
+aparece, é o limite descrito no passo 5 de "Grave": a edição está nos aparelhos que a
+viram, não no servidor.
 
 ## Depois do incidente
 

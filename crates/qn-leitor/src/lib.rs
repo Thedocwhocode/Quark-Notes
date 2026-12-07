@@ -311,8 +311,12 @@ impl Reader {
 fn wait_or_kill(child: &mut Child, wall: Duration) -> Option<bool> {
     let deadline = Instant::now() + wall;
     loop {
+        // The time is read after `try_wait` answers, never before: a thread
+        // paused between the two (CodeRabbit on PR 99) would otherwise date a
+        // late finish, or a late "still running", too early.
+        let status = child.try_wait();
         let now = Instant::now();
-        match child.try_wait() {
+        match status {
             Ok(Some(status)) => return Some(status.success() && now < deadline),
             Ok(None) if now < deadline => std::thread::sleep(POLL.min(deadline - now)),
             Ok(None) => {

@@ -28,7 +28,7 @@ async fn serve() -> SocketAddr {
 /// Both apps on free local ports, with the wide limits of [`serve`] and
 /// these alert rules: the public one, and the internal metrics page.
 async fn serve_both(alerts: AlertRules) -> (SocketAddr, SocketAddr) {
-    let options = Options {
+    serve_with(Options {
         limits: Limits {
             connections: Rate::per_minute(10_000),
             failed_logins: Rate::per_minute(10_000),
@@ -37,7 +37,13 @@ async fn serve_both(alerts: AlertRules) -> (SocketAddr, SocketAddr) {
         },
         alerts,
         ..Default::default()
-    };
+    })
+    .await
+}
+
+/// Both apps on free local ports, set up with `options`: the public one,
+/// and the internal metrics page.
+async fn serve_with(options: Options) -> (SocketAddr, SocketAddr) {
     let Apps { public, admin } = apps(MemRepo::default(), NAME, options);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -380,4 +386,58 @@ async fn a_burst_of_refused_logins_raises_one_alert_on_the_internal_page() {
     assert_eq!(get(admin, "/health").await, (200, "ok".to_owned()));
     // The public port has no metrics page.
     assert_eq!(get(addr, "/metrics").await.0, 404);
+}
+
+/// Copies of what the server writes to its log, for the test below.
+#[derive(Clone, Default)]
+struct LogCopy(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for LogCopy {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// A connection refused by the per-address limit, before any connection
+/// exists, still writes its security line with the event's name, so a
+/// search of the log by `event` finds it like every other (CodeRabbit on
+/// PR 99). The test runs on one thread, so the log copy set here sees the
+/// server's tasks too.
+#[tokio::test]
+async fn a_connection_refused_by_the_limit_is_named_in_the_security_log() {
+    let log = LogCopy::default();
+    let writer = log.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_ansi(false)
+        .with_writer(move || writer.clone())
+        .with_max_level(tracing::Level::WARN)
+        .finish();
+    let _guard = tracing::subscriber::set_default(subscriber);
+
+    let (addr, _) = serve_with(Options {
+        limits: Limits {
+            connections: Rate::per_minute(1),
+            ..Limits::default()
+        },
+        ..Default::default()
+    })
+    .await;
+    let url = format!("ws://{addr}/v1/sync");
+    let first = tokio_tungstenite::connect_async(url.as_str()).await;
+    assert!(first.is_ok(), "the first connection is under the limit");
+    let second = tokio_tungstenite::connect_async(url.as_str()).await;
+    assert!(second.is_err(), "the second one is over it");
+
+    let text = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+    let line = text
+        .lines()
+        .find(|l| l.contains("connection refused by rate limit"))
+        .unwrap_or_else(|| panic!("no refusal line in:\n{text}"));
+    assert!(line.contains("qn_security"), "{line}");
+    assert!(line.contains("event=\"rate_limited\""), "{line}");
 }

@@ -290,7 +290,14 @@ async fn ws_handler<R: Repo>(
     if shared.limiter.blocked(limits::Scope::FailedLogin, ip)
         || !shared.limiter.hit(limits::Scope::Connection, ip)
     {
-        tracing::warn!(target: watch::LOG, %ip, "connection refused by rate limit");
+        // Logged before a connection exists, so the line has no `conn`
+        // number; the address and the event are what tell it apart.
+        tracing::warn!(
+            target: watch::LOG,
+            %ip,
+            event = watch::Event::RateLimited.name(),
+            "connection refused by rate limit"
+        );
         shared.watch.record(watch::Event::RateLimited);
         return (
             StatusCode::TOO_MANY_REQUESTS,
