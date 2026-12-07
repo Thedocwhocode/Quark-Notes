@@ -93,6 +93,11 @@ fn a_file_that_is_no_pdf_gives_what_it_gives_in_process() {
     // An answer, not a failure: the reader ran and found nothing.
     assert_eq!(
         r.try_read_pdf(b"not a pdf"),
+        Some(qn_cite::PdfDetails::default())
+    );
+    // And the same as reading in process.
+    assert_eq!(
+        r.try_read_pdf(b"not a pdf"),
         Some(qn_cite::read_pdf(b"not a pdf"))
     );
     assert_eq!(r.try_first_pages_texts(b"not a pdf", 2, 100), Some(vec![]));

@@ -22,8 +22,8 @@ nix = { version = "0.32", default-features = false, features = ["resource", "pro
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # Fase 14, entrega 5b, com o "Pode sim" do usuário (2026-12-07): as trancas
-# do kernel para o leitor. Landlock tira dele todo acesso a arquivos, rede e
-# sinais; seccompiler deixa só as chamadas de sistema que ler o PDF e
+# do kernel para o leitor. Landlock tira dele todo acesso a arquivos, bind e
+# connect TCP e sinais; seccompiler deixa só as chamadas de sistema que ler o PDF e
 # devolver a resposta precisam. Ambas só existem no Linux.
 landlock = "0.4.8"
 seccompiler = "0.5.0"

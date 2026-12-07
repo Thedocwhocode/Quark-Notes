@@ -36,10 +36,12 @@
 //!   rather than keep an empty answer.
 //!
 //! The reader cannot reach the app's memory, but what it hands back is
-//! believed: a reader taken over by a flaw in the parser could hand back a
-//! copy that is not clean, or wrong details and text. The parser is safe
-//! Rust, so that would take a flaw in the compiler or the standard library,
-//! and on Linux the kernel locks leave it nothing else to do meanwhile.
+//! believed: a mistake in the parser's logic, or a reader taken over by a
+//! flaw in it, could hand back a copy that is not clean, or wrong details
+//! and text. The workspace forbids unsafe code only in its own crates; the
+//! parsing dependencies (lopdf, encoding_rs) are outside that rule, so such
+//! a flaw could be in them, in the logic or in the compiler. On Linux the
+//! kernel locks leave a taken-over reader nothing else to do meanwhile.
 
 use std::ffi::OsStr;
 use std::io::{Read, Write};
@@ -447,8 +449,9 @@ fn serve() -> i32 {
     if limit_self_early().is_err() {
         return 3;
     }
-    // Not dumpable: another program of the same user cannot attach to the
-    // reader or read its memory (the file, the copy) through /proc.
+    // Not dumpable: an ordinary program of the same user cannot attach to
+    // the reader or read its memory (the file, the copy) through /proc. A
+    // process with CAP_SYS_PTRACE still can.
     #[cfg(target_os = "linux")]
     if nix::sys::prctl::set_dumpable(false).is_err() {
         return 3;

@@ -1523,13 +1523,18 @@ malware, então, acontece onde o arquivo é decifrado: no aparelho de quem o rec
      app inicia a partir de si mesmo para cada leitura (a ficha ao importar, a busca,
      o resumo, o GROBID e a cópia limpa). No Linux, antes de ler o arquivo, ele
      limita a si mesmo: memória proporcional ao arquivo (até 8 GB de endereços),
-     30 s de CPU, nenhum arquivo gravado, nenhum aberto além da entrada e da saída,
-     nenhum processo novo, e se marca como não depurável; com o arquivo já lido e
+     30 s de CPU, nenhum arquivo gravado, no máximo 4 descritores abertos (a
+     entrada, a saída, o erro e um livre, o 3, de que o Landlock precisa para se
+     montar; este limite é o tamanho da sala, não uma tranca), nenhum processo
+     novo, e se marca como não depurável (isso barra a inspeção comum por outro
+     programa do mesmo usuário; um processo com `CAP_SYS_PTRACE` ainda pode
+     inspecioná-lo); com o arquivo já lido e
      antes de interpretá-lo, ele se tranca com seccomp (só memória nunca
      executável, tempo, sorteio, a resposta na saída e a saída do processo; o resto
      volta recusado; num processador que o seccompiler não conhece, ele não lê) e
-     com Landlock (sem nenhum direito de arquivo, rede ou sinal para fora), este em
-     melhor esforço: num kernel antigo vale em parte ou não vale. No macOS valem os
+     com Landlock (sem nenhum direito de arquivo, sem bind nem connect TCP, sem
+     sinal ou socket abstrato para fora; os outros tipos de socket quem recusa é
+     o seccomp), este em melhor esforço: num kernel antigo vale em parte ou não vale. No macOS valem os
      limites de arquivos e de CPU (o de memória é pedido, mas sem garantia:
      conforme a versão o macOS pode recusá-lo ou não cumpri-lo, e falta testar
      num Mac, então ali não há limite de memória garantido); se o sistema recusar
@@ -1539,10 +1544,14 @@ malware, então, acontece onde o arquivo é decifrado: no aparelho de quem o rec
      importar, o PDF é recusado sem guardar nada (para não ficar guardado "sem
      DOI"), e na busca o PDF mantém os trechos que tinha. Ficam em aberto: no macOS
      e no Windows, a App Sandbox e o AppContainer; e o que o leitor devolve é
-     aceito como verdade, então um leitor tomado por uma falha no interpretador
-     poderia devolver uma ficha, um texto ou uma cópia "limpa" errados (o
-     interpretador é Rust seguro, e no Linux as trancas não lhe deixam mais nada a
-     fazer).
+     aceito como verdade, então um erro de lógica no interpretador, ou um leitor
+     tomado por uma falha nele, poderia devolver uma ficha, um texto ou uma cópia
+     "limpa" errados. O `unsafe_code = forbid` vale só para os crates do
+     workspace: as dependências que interpretam o PDF (lopdf, encoding_rs) ficam
+     fora dele, então a falha pode estar nelas, na lógica ou no compilador; no
+     Linux as trancas não lhe deixam mais nada a fazer. Um arquivo trazido de
+     antes de uma troca de chaves em que o leitor falha espera a próxima abertura
+     do cofre, guardando os pedaços, para não segurar o cofre a cada poll.
    - Verificação opcional com o antivírus que já está no computador (ClamAV pelo
      `clamd` local, ou o Microsoft Defender no Windows) antes de salvar a cópia, com a
      ligação escrita por nós, sem dependência nova. Pelo ClamAV, o arquivo não sai do

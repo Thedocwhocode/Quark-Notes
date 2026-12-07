@@ -273,7 +273,7 @@ impl Workspace {
             // could get.
             return self.list_left_out(&found);
         }
-        let details = qn_leitor::try_read_pdf(bytes).ok_or(AttachmentError::ReaderFailed)?;
+        let details = self.read_details(bytes)?;
         let doi = normalize_doi(&details.reference.doi);
         self.keep(note_id, name, bytes, sha, doi)?;
         Ok(())
@@ -655,12 +655,24 @@ impl Workspace {
         if let Some(found) = self.already_kept(&sha, None)? {
             return Ok(Unkept::Kept(found));
         }
-        let details = qn_leitor::try_read_pdf(bytes).ok_or(AttachmentError::ReaderFailed)?;
+        let details = self.read_details(bytes)?;
         let doi = normalize_doi(&details.reference.doi);
         if let Some(found) = self.already_kept(&sha, doi.as_deref())? {
             return Ok(Unkept::Kept(found));
         }
         Ok(Unkept::New(sha, details, doi))
+    }
+
+    /// A PDF's details from the isolated reader, or
+    /// [`AttachmentError::ReaderFailed`] when the reader failed.
+    // `self` is used only by the test hook.
+    #[cfg_attr(not(test), allow(clippy::unused_self))]
+    fn read_details(&mut self, bytes: &[u8]) -> Result<qn_cite::PdfDetails> {
+        #[cfg(test)]
+        if std::mem::take(&mut self.fail_pdf_reader) {
+            return Err(AttachmentError::ReaderFailed.into());
+        }
+        Ok(qn_leitor::try_read_pdf(bytes).ok_or(AttachmentError::ReaderFailed)?)
     }
 
     /// What the vault already keeps for this file (`doi` = `None`) or for

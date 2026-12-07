@@ -5,8 +5,9 @@
 //! memory, so much time. These are the locks on its doors and windows:
 //!
 //! - Landlock takes away every file system right (read, write, run, make,
-//!   delete, anything the running kernel knows of), every network right it
-//!   knows of, and signals or abstract sockets reaching outside the reader.
+//!   delete, anything the running kernel knows of), the network rights it
+//!   knows of (TCP bind and connect only), and signals or abstract sockets
+//!   reaching outside the reader. Other kinds of socket are seccomp's.
 //!   No path is allowed, so not even a file already named can be opened.
 //! - seccomp leaves only the system calls that parsing and answering need:
 //!   memory (never executable), threads' futexes, time, randomness, the
