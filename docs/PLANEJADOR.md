@@ -58,7 +58,10 @@ um, dia 40 vira 31).
 - **Agendado** (padrão). A série fica presa à data marcada. Ao concluir, a próxima data
   é a primeira da série depois do maior entre a data marcada e o dia da conclusão. Quem
   atrasa três meses uma conta mensal não ganha três repetições vencidas: ganha a
-  próxima ainda por vir. Nas semanas a cada N, o ritmo conta da semana da data marcada.
+  próxima ainda por vir. Nas semanas a cada N, o ritmo conta da semana da data marcada:
+  "a cada 2 semanas na segunda" marcada numa terça volta na segunda da semana +2.
+- **Fim do calendário.** Quando a próxima data da série não cabe até 9999-12-31, a série
+  acaba; nunca se marca um último dia que a regra não gera.
 - **Depois de concluir.** A próxima data conta do dia em que a tarefa foi feita: "regar
   a cada 3 dias depois de concluir", feita no dia 9, volta no dia 12. Num intervalo de
   meses ou anos, o dia do mês passa a ser o da conclusão.
@@ -117,8 +120,13 @@ data, "até sexta" é fim antes de ser data e "2h" é hora antes de ser duraçã
   quarta" num domingo marca a quarta).
 - "Todo mês" e "todo ano" sem dia usam o dia da data marcada ("todo mês no dia 5",
   "todo ano 25/12"), ou o de hoje.
-- "Até" sem repetição é prazo: vira a data, se não houver outra.
-- Hora sem data é para hoje.
+- "Até" sem repetição é prazo e disputa com a outra data pela posição: vale a que vem
+  primeiro na linha, e a outra fica no título ("Entregar até sexta amanhã" marca sexta).
+- "Depois de concluir" sem repetição não significa nada e fica no título.
+- "Todo mês no dia 31" guarda o 31 mesmo quando o primeiro mês é curto: fevereiro cai
+  no dia 28, março volta ao 31.
+- Hora sem data é para hoje, menos numa repetição que acaba antes da primeira vez: essa
+  fica sem data, e não num dia que a regra não gera.
 - De cada coisa vale a primeira: uma segunda hora, projeto, prioridade, estimativa ou
   repetição fica no título, como texto.
 
@@ -131,9 +139,11 @@ data, "até sexta" é fim antes de ser data e "2h" é hora antes de ser duraçã
 Uma linha com operadores e termos: `@trabalho & (até amanhã | atrasadas) & !p4`.
 
 - **Operadores:** `!` (não) liga mais forte que `&` (e), que liga mais forte que `|`
-  (ou); parênteses agrupam. Até 64 níveis, contra filtros feitos para estourar a pilha.
+  (ou); parênteses agrupam. Até 64 níveis de parênteses e negações, contra filtros feitos
+  para estourar a pilha; termos lado a lado, quantos forem, não aprofundam nada.
 - **Termos:** `@etiqueta` e `#projeto` (sem acento e sem caixa; o projeto inclui os
-  subprojetos, e "#tese" não pega "Teses"); `p1` a `p4`; atrasadas; sem data; feitas;
+  subprojetos, e "#tese" não pega "Teses"; o nome é comparado inteiro, então
+  "#segunda-feira" é o projeto Segunda-feira e não o dia); `p1` a `p4`; atrasadas; sem data; feitas;
   recorrentes; "7 dias" ou "próximos 7 dias" (de hoje até daqui a sete); "até sexta",
   "by friday", "hasta el viernes", "周三前" (até a data, atrasadas inclusive); uma data
   sozinha (exatamente aquele dia); um texto entre aspas (procura no título, sem acento

@@ -74,10 +74,11 @@ enum Expr {
     Term(Term),
     /// Não.
     Not(Box<Expr>),
-    /// E.
-    And(Box<Expr>, Box<Expr>),
-    /// Ou.
-    Or(Box<Expr>, Box<Expr>),
+    /// E, de todos os itens. Uma lista, e não uma árvore de pares, para
+    /// que `a & b & … ` com milhares de termos não aprofunde a pilha.
+    And(Vec<Expr>),
+    /// Ou, de algum dos itens (lista pelo mesmo motivo).
+    Or(Vec<Expr>),
 }
 
 /// Um filtro já lido, pronto para testar tarefas.
@@ -219,13 +220,13 @@ fn date_to_end(t: &[Token<'_>], i: usize, today: Date, lang: Lang) -> Option<Dat
 fn term(text: &str, today: Date, lang: Lang) -> Result<Term, FilterError> {
     let unknown = || FilterError::UnknownTerm(text.to_owned());
     if let Some(inner) = text.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
-        return Ok(Term::Title(words::fold(inner)));
+        return Ok(Term::Title(words::plain(inner)));
     }
     if let Some(name) = text.strip_prefix('@').filter(|n| !n.is_empty()) {
-        return Ok(Term::Label(words::fold(name)));
+        return Ok(Term::Label(words::plain(name)));
     }
     if let Some(name) = text.strip_prefix('#').filter(|n| !n.is_empty()) {
-        return Ok(Term::Project(words::fold(name.trim_matches('/'))));
+        return Ok(Term::Project(words::plain(name.trim_matches('/'))));
     }
     let toks = words::tokenize(text);
     let t = &toks.list;
@@ -292,22 +293,22 @@ impl Parser<'_> {
 
     /// `a | b | c`.
     fn or(&mut self, depth: usize) -> Result<Expr, FilterError> {
-        let mut left = self.and(depth)?;
+        let mut items = vec![self.and(depth)?];
         while self.peek() == Some(&Piece::Or) {
             self.pos += 1;
-            left = Expr::Or(Box::new(left), Box::new(self.and(depth)?));
+            items.push(self.and(depth)?);
         }
-        Ok(left)
+        Ok(one_or(items, Expr::Or))
     }
 
     /// `a & b & c`.
     fn and(&mut self, depth: usize) -> Result<Expr, FilterError> {
-        let mut left = self.unary(depth)?;
+        let mut items = vec![self.unary(depth)?];
         while self.peek() == Some(&Piece::And) {
             self.pos += 1;
-            left = Expr::And(Box::new(left), Box::new(self.unary(depth)?));
+            items.push(self.unary(depth)?);
         }
-        Ok(left)
+        Ok(one_or(items, Expr::And))
     }
 
     /// `!a`, `(…)` ou um termo.
@@ -334,12 +335,21 @@ impl Parser<'_> {
     }
 }
 
+/// O único item sozinho, ou a lista inteira embrulhada em `wrap`.
+fn one_or(mut items: Vec<Expr>, wrap: fn(Vec<Expr>) -> Expr) -> Expr {
+    if items.len() == 1 {
+        items.pop().expect("um item")
+    } else {
+        wrap(items)
+    }
+}
+
 /// Se a árvore menciona concluídas em algum lugar.
 fn mentions_done(expr: &Expr) -> bool {
     match expr {
         Expr::Term(t) => *t == Term::Done,
         Expr::Not(e) => mentions_done(e),
-        Expr::And(a, b) | Expr::Or(a, b) => mentions_done(a) || mentions_done(b),
+        Expr::And(items) | Expr::Or(items) => items.iter().any(mentions_done),
     }
 }
 
@@ -379,8 +389,8 @@ impl Filter {
         match expr {
             Expr::Term(term) => self.test(term, task),
             Expr::Not(e) => !self.holds(e, task),
-            Expr::And(a, b) => self.holds(a, task) && self.holds(b, task),
-            Expr::Or(a, b) => self.holds(a, task) || self.holds(b, task),
+            Expr::And(items) => items.iter().all(|e| self.holds(e, task)),
+            Expr::Or(items) => items.iter().any(|e| self.holds(e, task)),
         }
     }
 
@@ -388,8 +398,8 @@ impl Filter {
     fn test(&self, term: &Term, task: &Task) -> bool {
         let due = task.due;
         match term {
-            Term::Label(l) => task.labels.iter().any(|x| words::fold(x) == *l),
-            Term::Project(p) => task.project.as_deref().map(words::fold).is_some_and(|q| {
+            Term::Label(l) => task.labels.iter().any(|x| words::plain(x) == *l),
+            Term::Project(p) => task.project.as_deref().map(words::plain).is_some_and(|q| {
                 q == *p
                     || q.strip_prefix(p.as_str())
                         .is_some_and(|rest| rest.starts_with('/'))
@@ -402,7 +412,7 @@ impl Filter {
             Term::Within(end) => due.is_some_and(|d| d >= self.today && d <= *end),
             Term::By(end) => due.is_some_and(|d| d <= *end),
             Term::On(day) => due == Some(*day),
-            Term::Title(text) => words::fold(&task.title).contains(text.as_str()),
+            Term::Title(text) => words::plain(&task.title).contains(text.as_str()),
         }
     }
 }
@@ -537,6 +547,29 @@ mod tests {
             ["Escrever capítulo", "Ler artigo"]
         );
         assert_eq!(hits("\"a | b\"", Lang::Pt, &s), Vec::<String>::new());
+    }
+
+    #[test]
+    fn long_flat_chains_and_names_with_weekdays() {
+        let s = sample();
+        // Cem mil termos lado a lado não aprofundam a pilha.
+        let long = vec!["p1"; 100_000].join(" | ");
+        assert_eq!(hits(&long, Lang::Pt, &s), ["Escrever capítulo"]);
+        let long = vec!["!p4"; 100_000].join(" & ");
+        assert_eq!(hits(&long, Lang::Pt, &s), ["Escrever capítulo"]);
+        let dangling = format!("{} &", vec!["p1"; 100_000].join(" & "));
+        assert_eq!(
+            Filter::parse(&dangling, today(), Lang::Pt).unwrap_err(),
+            FilterError::Dangling
+        );
+        // Um nome com "-feira" é comparado inteiro, como foi escrito.
+        let mut feira = task("Comprar pão", None);
+        feira.project = Some("Segunda-feira/Compras".to_owned());
+        feira.labels = vec!["sexta-feira".to_owned()];
+        let one = [feira];
+        assert_eq!(hits("#segunda-feira", Lang::Pt, &one), ["Comprar pão"]);
+        assert_eq!(hits("@sexta-feira", Lang::Pt, &one), ["Comprar pão"]);
+        assert_eq!(hits("#segunda", Lang::Pt, &one), Vec::<String>::new());
     }
 
     #[test]

@@ -138,8 +138,19 @@ impl Date {
     /// A data `n` dias depois (ou antes, com `n` negativo), parando no
     /// primeiro e no último dia aceitos em vez de estourar.
     pub fn add_days(self, n: i64) -> Date {
-        let days = (i64::from(self.days) + n).clamp(i64::from(MIN_DAYS), i64::from(MAX_DAYS));
+        let days = i64::from(self.days)
+            .saturating_add(n)
+            .clamp(i64::from(MIN_DAYS), i64::from(MAX_DAYS));
         Date { days: days as i32 }
+    }
+
+    /// A data `n` dias depois, ou `None` se ela sai do calendário aceito:
+    /// para quem precisa saber que bateu na parede, e não parar nela.
+    pub(crate) fn checked_add_days(self, n: i64) -> Option<Date> {
+        let days = i64::from(self.days).checked_add(n)?;
+        (i64::from(MIN_DAYS)..=i64::from(MAX_DAYS))
+            .contains(&days)
+            .then_some(Date { days: days as i32 })
     }
 
     /// Quantos dias faltam desta data até `other` (negativo se já passou).
@@ -160,15 +171,22 @@ impl Date {
     /// O dia `day` do mês que fica `months` meses depois deste; num mês
     /// mais curto, o último dia dele (dia 31 em fevereiro vira 28 ou 29).
     pub fn add_months(self, months: u32, day: u32) -> Date {
+        self.checked_add_months(months, day)
+            .unwrap_or(Date { days: MAX_DAYS })
+    }
+
+    /// Como [`Date::add_months`], mas `None` quando o mês cai depois de
+    /// dezembro de 9999, em vez de parar no último dia.
+    pub(crate) fn checked_add_months(self, months: u32, day: u32) -> Option<Date> {
         let (y, m, _) = self.ymd();
         let total = i64::from(y) * 12 + i64::from(m - 1) + i64::from(months);
         if total > 9999 * 12 + 11 {
-            return Date { days: MAX_DAYS };
+            return None;
         }
         let year = total.div_euclid(12) as i32;
         let month = (total.rem_euclid(12) + 1) as u32;
         let day = day.clamp(1, days_in_month(year, month));
-        Date::from_ymd(year, month, day).unwrap_or(Date { days: MAX_DAYS })
+        Date::from_ymd(year, month, day)
     }
 }
 
@@ -185,6 +203,12 @@ impl fmt::Display for Date {
 #[error("not a valid YYYY-MM-DD date or HH:MM time: {0}")]
 pub struct BadDate(String);
 
+/// Se `part` tem exatamente `len` algarismos ASCII: a leitura de inteiros
+/// do Rust aceitaria "+1", que não é ISO e não volta igual ao ser escrito.
+fn digits(part: &str, len: usize) -> bool {
+    part.len() == len && part.bytes().all(|b| b.is_ascii_digit())
+}
+
 impl FromStr for Date {
     type Err = BadDate;
 
@@ -197,7 +221,7 @@ impl FromStr for Date {
         else {
             return Err(bad());
         };
-        if y.len() != 4 || m.len() != 2 || d.len() != 2 {
+        if !digits(y, 4) || !digits(m, 2) || !digits(d, 2) {
             return Err(bad());
         }
         let (y, m, d) = (
@@ -261,7 +285,7 @@ impl FromStr for Time {
     fn from_str(s: &str) -> Result<Time, BadDate> {
         let bad = || BadDate(s.to_owned());
         let (h, m) = s.split_once(':').ok_or_else(bad)?;
-        if h.len() != 2 || m.len() != 2 {
+        if !digits(h, 2) || !digits(m, 2) {
             return Err(bad());
         }
         Time::from_hm(h.parse().map_err(|_| bad())?, m.parse().map_err(|_| bad())?).ok_or_else(bad)
@@ -326,6 +350,16 @@ mod tests {
         assert_eq!(d(9999, 12, 30).add_days(10), d(9999, 12, 31));
         assert_eq!(d(1, 1, 2).add_days(-10), d(1, 1, 1));
         assert_eq!(d(9999, 12, 1).add_months(5, 1), d(9999, 12, 31));
+        // Números enormes não estouram antes de parar na borda.
+        assert_eq!(d(1970, 1, 2).add_days(i64::MAX), d(9999, 12, 31));
+        assert_eq!(d(1970, 1, 2).add_days(i64::MIN), d(1, 1, 1));
+        assert_eq!(d(9999, 12, 30).checked_add_days(1), Some(d(9999, 12, 31)));
+        assert_eq!(d(9999, 12, 30).checked_add_days(2), None);
+        assert_eq!(
+            d(9999, 11, 30).checked_add_months(1, 31),
+            Some(d(9999, 12, 31))
+        );
+        assert_eq!(d(9999, 12, 1).checked_add_months(1, 1), None);
     }
 
     #[test]
@@ -338,6 +372,9 @@ mod tests {
             "26-12-07",
             "2026-12-07-1",
             "abcd-ef-gh",
+            "+001-01-01",
+            "2026-+1-01",
+            "2026-01-+1",
             "",
         ] {
             assert!(junk.parse::<Date>().is_err(), "{junk}");
@@ -347,7 +384,7 @@ mod tests {
             Time::from_hm(9, 5).unwrap()
         );
         assert_eq!(Time::from_hm(23, 59).unwrap().to_string(), "23:59");
-        for junk in ["24:00", "9:05", "12:60", "1200", ""] {
+        for junk in ["24:00", "9:05", "12:60", "1200", "+9:05", "09:+5", ""] {
             assert!(junk.parse::<Time>().is_err(), "{junk}");
         }
         let json =

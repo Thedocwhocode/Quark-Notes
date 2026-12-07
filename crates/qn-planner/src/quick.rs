@@ -62,8 +62,9 @@ enum Found {
     Until(Date),
     /// Uma regra de repetição (mês e ano ainda com dia 0).
     Repeat(Every),
-    /// Uma data; `None` quando não existe.
-    Date(Option<Date>, String),
+    /// Uma data (`None` quando não existe), o texto dela para o aviso e o
+    /// dia do mês pedido em palavras, quando houver.
+    Date(Option<Date>, String, Option<u32>),
     /// Uma hora.
     Time(Time),
     /// Uma estimativa em minutos.
@@ -112,7 +113,8 @@ fn found_at(t: &[Token<'_>], i: usize, today: Date, lang: Lang) -> Option<(usize
         let at_end = t[i + m.len..].iter().all(|tok| tok.literal);
         if !m.bare || at_end || words::time_at(t, i + m.len).is_some() {
             // O texto do aviso é a própria data, não a palavra de ligação.
-            return Some((m.len, Found::Date(m.date, t[i + m.len - 1].raw.to_owned())));
+            let raw = t[i + m.len - 1].raw.to_owned();
+            return Some((m.len, Found::Date(m.date, raw, m.day)));
         }
     }
     if let Some((len, time)) = words::time_at(t, i) {
@@ -121,10 +123,12 @@ fn found_at(t: &[Token<'_>], i: usize, today: Date, lang: Lang) -> Option<(usize
     words::estimate_at(t, i).map(|(len, min)| (len, Found::Estimate(min)))
 }
 
-/// Troca o dia 0 que a repetição de mês e de ano traz pelo dia da data
-/// marcada (ou de hoje).
-fn settle(every: Every, anchor: Date) -> Every {
-    let (_, month, day) = anchor.ymd();
+/// Troca o dia 0 que a repetição de mês e de ano traz pelo dia pedido em
+/// palavras ("todo mês no dia 31" fica no 31 mesmo marcada em fevereiro)
+/// ou, sem ele, pelo dia da data marcada (ou de hoje).
+fn settle(every: Every, anchor: Date, asked: Option<u32>) -> Every {
+    let (_, month, anchor_day) = anchor.ymd();
+    let day = asked.unwrap_or(anchor_day);
     match every {
         Every::Months { n, day: 0 } => Every::Months { n, day },
         Every::Years { n, month: 0, .. } => Every::Years { n, month, day },
@@ -171,7 +175,11 @@ pub fn parse(input: &str, today: Date, lang: Lang) -> QuickTask {
     let t = &toks.list;
     let mut out = QuickTask::default();
     let mut cut = toks.quote_marks.clone();
-    let (mut every, mut after_done, mut until) = (None, false, None);
+    let mut every = None;
+    // "Até", "depois de concluir" e a data só são cortados no fim, quando
+    // se sabe se há repetição: sem ela, "até" é prazo e disputa com a data
+    // pela posição, e "depois de concluir" é só texto.
+    let (mut until, mut after_done, mut date) = (None, None, None);
     let mut priority = None;
     let mut i = 0;
     while i < t.len() {
@@ -182,61 +190,89 @@ pub fn parse(input: &str, today: Date, lang: Lang) -> QuickTask {
             i += 1;
             continue;
         };
-        let mut take = true;
-        match found {
-            Found::Project(p) => take = keep_first(&mut out.project, p),
+        let span = (t[i].span.0, t[i + len - 1].span.1);
+        let take = match found {
+            Found::Project(p) => keep_first(&mut out.project, p),
             Found::Label(l) => {
                 if !out.labels.contains(&l) {
                     out.labels.push(l);
                 }
+                true
             }
-            Found::Priority(p) => take = keep_first(&mut priority, p),
-            Found::AfterDone => after_done = true,
-            Found::Until(d) => take = keep_first(&mut until, d),
-            Found::Repeat(e) => take = keep_first(&mut every, e),
-            Found::Date(None, raw) => {
+            Found::Priority(p) => keep_first(&mut priority, p),
+            Found::Repeat(e) => keep_first(&mut every, e),
+            Found::Time(time) => keep_first(&mut out.at, time),
+            Found::Estimate(min) => keep_first(&mut out.estimate_min, min),
+            Found::AfterDone => {
+                after_done.get_or_insert(span);
+                false
+            }
+            Found::Until(d) => {
+                until.get_or_insert((span, d));
+                false
+            }
+            Found::Date(None, raw, _) => {
                 out.issues.push(Issue::BadDate(raw));
-                take = false;
+                false
             }
-            Found::Date(Some(d), _) => {
-                take = out.due.is_none();
-                if take {
-                    out.due = Some(d);
-                } else {
+            Found::Date(Some(d), _, asked) => {
+                if date.is_some() {
                     out.issues.push(Issue::TwoDates);
                 }
+                date.get_or_insert((span, d, asked));
+                false
             }
-            Found::Time(time) => take = keep_first(&mut out.at, time),
-            Found::Estimate(min) => take = keep_first(&mut out.estimate_min, min),
-        }
+        };
         // O trecho reconhecido é pulado inteiro mesmo quando não é usado:
         // assim uma segunda "toda segunda" não vira data pela metade e uma
         // data impossível com "em" não gera dois avisos.
         if take {
-            cut.push((t[i].span.0, t[i + len - 1].span.1));
+            cut.push(span);
         }
         i += len;
     }
     out.priority = priority.unwrap_or_default();
+    if let Some((span, d, _)) = date {
+        out.due = Some(d);
+        cut.push(span);
+    }
     match every {
         Some(e) => {
+            let asked = date.and_then(|(_, _, asked)| asked);
             let rule = Repeat {
-                every: settle(e, out.due.unwrap_or(today)).normalized(),
-                after_done,
-                until,
+                every: settle(e, out.due.unwrap_or(today), asked).normalized(),
+                after_done: after_done.is_some(),
+                until: until.map(|(_, d)| d),
             };
+            cut.extend(after_done);
+            cut.extend(until.map(|(span, _)| span));
             if out.due.is_none() {
                 out.due = rule.first_on_or_after(today);
             }
             out.repeat = Some(rule);
         }
-        None => match (until, out.due) {
-            (Some(d), None) => out.due = Some(d),
-            (Some(_), Some(_)) => out.issues.push(Issue::TwoDates),
+        // Sem repetição, "até" é prazo: vale o que vem primeiro na linha.
+        None => match (until, date) {
+            (Some((span, d)), None) => {
+                out.due = Some(d);
+                cut.push(span);
+            }
+            (Some((until_span, d)), Some((date_span, _, _))) => {
+                if !out.issues.contains(&Issue::TwoDates) {
+                    out.issues.push(Issue::TwoDates);
+                }
+                if until_span < date_span {
+                    out.due = Some(d);
+                    cut.retain(|s| *s != date_span);
+                    cut.push(until_span);
+                }
+            }
             _ => {}
         },
     }
-    if out.at.is_some() && out.due.is_none() {
+    // Hora sem data é para hoje, menos numa repetição que já acabou antes
+    // da primeira vez: ela fica sem data, e não num dia que a regra não gera.
+    if out.at.is_some() && out.due.is_none() && out.repeat.is_none() {
         out.due = Some(today);
     }
     out.title = title_of(input, &cut);
@@ -417,6 +453,9 @@ mod tests {
         assert_eq!(at("Call 3:30 pm", Lang::En), hm(15, 30));
         assert_eq!(at("Call at 7 in the evening", Lang::En), hm(19, 0));
         assert_eq!(at("Llamar a las 8 de la noche", Lang::Es), hm(20, 0));
+        assert_eq!(at("Call at 12:30 in the morning", Lang::En), hm(0, 30));
+        assert_eq!(at("Call at 7:30 in the morning", Lang::En), hm(7, 30));
+        assert_eq!(at("Call at 12:30 am", Lang::En), hm(0, 30));
         assert_eq!(at("下午3点半开会", Lang::Zh), hm(15, 30));
         assert_eq!(at("9点30分开会", Lang::Zh), hm(9, 30));
         // Um número solto sem "às" é só número.
@@ -461,6 +500,13 @@ mod tests {
             Some(mon_wed.clone())
         );
         assert_eq!(rule("每周一和周三健身", Lang::Zh), Some(mon_wed));
+        let sunday = Every::Weeks {
+            n: 1,
+            on: vec![Weekday::Sun],
+        };
+        assert_eq!(rule("每周天健身", Lang::Zh), Some(sunday.clone()));
+        assert_eq!(rule("每星期天健身", Lang::Zh), Some(sunday));
+        assert_eq!(parse("每周天健身", today(), Lang::Zh).title, "健身");
         assert_eq!(
             rule("Tomar remédio todo dia", Lang::Pt),
             Some(Every::Days { n: 1 })
@@ -558,6 +604,36 @@ mod tests {
         let q = pt("Treino toda segunda toda quarta");
         assert_eq!(q.due, Some(d(2026, 12, 7)));
         assert_eq!(q.title, "Treino toda quarta");
+    }
+
+    #[test]
+    fn deadlines_phrases_and_month_days_are_resolved_at_the_end() {
+        // "Até" sem repetição disputa com a outra data pela posição.
+        let q = pt("Entregar até sexta amanhã");
+        assert_eq!(q.due, Some(d(2026, 12, 11)));
+        assert_eq!(q.title, "Entregar amanhã");
+        assert_eq!(q.issues, [Issue::TwoDates]);
+        let q = pt("Entregar amanhã até sexta");
+        assert_eq!(q.due, Some(d(2026, 12, 8)));
+        assert_eq!(q.title, "Entregar até sexta");
+        // "Depois de concluir" sem repetição é só texto.
+        let q = pt("Enviar depois de concluir o relatório");
+        assert_eq!(q.title, "Enviar depois de concluir o relatório");
+        assert_eq!(q.repeat, None);
+        // Uma repetição que acaba antes da primeira vez fica sem data,
+        // mesmo com hora.
+        let q = pt("Revisar toda quarta às 9 até amanhã");
+        assert_eq!(q.due, None);
+        assert_eq!(q.at, hm(9, 0));
+        // "Todo mês no dia 31" marcado em fevereiro segue no 31.
+        let q = parse("Pagar todo mês no dia 31", d(2027, 2, 1), Lang::Pt);
+        assert_eq!(q.due, Some(d(2027, 2, 28)));
+        let rule = q.repeat.unwrap();
+        assert_eq!(rule.every, Every::Months { n: 1, day: 31 });
+        assert_eq!(
+            rule.next(d(2027, 2, 28), d(2027, 2, 28)),
+            Some(d(2027, 3, 31))
+        );
     }
 
     #[test]

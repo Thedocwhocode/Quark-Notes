@@ -85,7 +85,16 @@ const ZH_KEYWORDS: &[&str] = &[
     "每周五",
     "每周六",
     "每周日",
+    "每周天",
     "每周",
+    "每星期一",
+    "每星期二",
+    "每星期三",
+    "每星期四",
+    "每星期五",
+    "每星期六",
+    "每星期日",
+    "每星期天",
     "每星期",
     "每个月",
     "每月",
@@ -150,14 +159,19 @@ fn closing_quote(c: char) -> Option<char> {
     }
 }
 
-/// Dobra um texto para comparar: decompõe, tira acentos, põe em
-/// minúsculas, tira pontuação do fim e o "-feira" dos dias da semana.
-pub(crate) fn fold(s: &str) -> String {
-    let lower: String = s
-        .nfd()
+/// Só sem acento e em minúsculas, nada mais: para comparar nomes que o
+/// usuário escolheu (#segunda-feira/compras continua segunda-feira).
+pub(crate) fn plain(s: &str) -> String {
+    s.nfd()
         .filter(|c| !is_combining_mark(*c))
         .flat_map(char::to_lowercase)
-        .collect();
+        .collect()
+}
+
+/// Dobra um texto para reconhecer palavras: como [`plain`], e ainda tira
+/// pontuação das pontas e o "-feira" dos dias da semana.
+pub(crate) fn fold(s: &str) -> String {
+    let lower = plain(s);
     let trimmed = lower
         .trim_end_matches([',', ';', '.', '!', '?', ':', ')'])
         .trim_start_matches(['(', '¡', '¿']);
@@ -438,6 +452,9 @@ pub(crate) struct DateMatch {
     /// Um dia da semana sozinho, sem "na", "next" ou "toda" antes: pode
     /// ser só uma palavra ("segunda versão") e quem chama decide.
     pub bare: bool,
+    /// O dia do mês pedido em palavras ("dia 31", "31号"), que pode ser
+    /// maior que o da data num mês curto: "todo mês no dia 31" segue no 31.
+    pub day: Option<u32>,
 }
 
 /// Palavras de ligação que podem vir antes de uma data e somem com ela.
@@ -483,6 +500,7 @@ pub(crate) fn date_at(t: &[Token<'_>], i: usize, today: Date, lang: Lang) -> Opt
             return Some(DateMatch {
                 len: m.len + skip,
                 bare: m.bare && skip == 0,
+                day: m.day,
                 ..m
             });
         }
@@ -554,6 +572,7 @@ fn date_core(t: &[Token<'_>], i: usize, today: Date, lang: Lang) -> Option<DateM
             len,
             date: Some(date),
             bare: false,
+            day: None,
         })
     };
     match s {
@@ -587,6 +606,7 @@ fn date_core(t: &[Token<'_>], i: usize, today: Date, lang: Lang) -> Option<DateM
             len: 1,
             date: Some(next_weekday(today, w, false)),
             bare,
+            day: None,
         });
     }
     if let Some(date) = numeric_date(s, today, lang) {
@@ -594,6 +614,7 @@ fn date_core(t: &[Token<'_>], i: usize, today: Date, lang: Lang) -> Option<DateM
             len: 1,
             date,
             bare: false,
+            day: None,
         });
     }
     if let Some(n) = number(s) {
@@ -606,18 +627,29 @@ fn date_core(t: &[Token<'_>], i: usize, today: Date, lang: Lang) -> Option<DateM
                 len: 4,
                 date: month_day(today, n, day),
                 bare: false,
+                day: None,
             });
         }
         if day_word(i + 1) && (1..=31).contains(&n) {
-            return hit(2, day_of_month(today, n));
+            return Some(asked_day(2, today, n));
         }
     }
     if matches!(s, "dia" | "day")
         && let Some(n) = number_at(t, i + 1).filter(|n| (1..=31).contains(n))
     {
-        return hit(2, day_of_month(today, n));
+        return Some(asked_day(2, today, n));
     }
     None
+}
+
+/// O achado de um dia do mês pedido em palavras: a data e o dia pedido.
+fn asked_day(len: usize, today: Date, day: u32) -> DateMatch {
+    DateMatch {
+        len,
+        date: Some(day_of_month(today, day)),
+        bare: false,
+        day: Some(day),
+    }
 }
 
 /// "Em 3 dias", "in 2 weeks", "daqui a 1 mês", "3天后".
@@ -627,6 +659,7 @@ fn relative_date(t: &[Token<'_>], i: usize, today: Date) -> Option<DateMatch> {
             len,
             date: Some(date),
             bare: false,
+            day: None,
         })
     };
     if let Some(p) = longest(t, i, IN_PREFIX)
@@ -752,6 +785,10 @@ pub(crate) fn time_at(t: &[Token<'_>], i: usize) -> Option<(usize, Time)> {
         h = if h < 12 { h + 12 } else { h };
         len += n;
     } else if let Some(n) = longest(t, j + len, AM_SUFFIX) {
+        // "12:30 da manhã" é meia-noite e meia; as outras horas ficam.
+        if h == 12 {
+            h = 0;
+        }
         len += n;
     }
     Time::from_hm(h, m).map(|time| (prefix + len, time))

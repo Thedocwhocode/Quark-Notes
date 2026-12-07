@@ -87,53 +87,66 @@ impl Every {
         }
     }
 
-    /// A primeira data da série no dia `from` ou depois dele.
-    fn first_on_or_after(&self, from: Date) -> Date {
+    /// A primeira data de uma série nova no dia `from` ou depois dele;
+    /// `None` quando ela cairia depois do último dia do calendário.
+    fn first_on_or_after(&self, from: Date) -> Option<Date> {
         match self {
-            Every::Days { .. } => from,
-            Every::Weekdays => next_matching(from.add_days(-1), Weekday::is_workday),
-            Every::Weeks { on, .. } if on.is_empty() => from,
-            Every::Weeks { on, .. } => next_matching(from.add_days(-1), |w| on.contains(&w)),
+            Every::Days { .. } => Some(from),
+            Every::Weekdays => seek(from, 0, Weekday::is_workday),
+            Every::Weeks { on, .. } if on.is_empty() => Some(from),
+            Every::Weeks { on, .. } => seek(from, 0, |w| on.contains(&w)),
             Every::Months { day, .. } => {
                 let this = from.add_months(0, *day);
                 if this >= from {
-                    this
+                    Some(this)
                 } else {
-                    from.add_months(1, *day)
+                    from.checked_add_months(1, *day)
                 }
             }
             Every::Years { month, day, .. } => {
                 let (y, _, _) = from.ymd();
-                let this = year_date(y, *month, *day);
-                if this >= from {
-                    this
-                } else {
-                    year_date(y + 1, *month, *day)
-                }
+                year_date(i64::from(y), *month, *day)
+                    .filter(|this| *this >= from)
+                    .or_else(|| year_date(i64::from(y) + 1, *month, *day))
             }
         }
     }
 
-    /// A data seguinte da série depois de `d`, contando o ciclo a partir
-    /// de `d` (que se supõe já estar na série).
-    fn step(&self, d: Date) -> Date {
+    /// A primeira data da série de uma tarefa marcada para `due`. Igual à
+    /// de uma série nova, menos nas semanas a cada N com dias listados
+    /// quando `due` cai fora deles: a semana de `due` é a primeira da série,
+    /// então, sem dia listado sobrando nela, a próxima é a semana `due + N`
+    /// (a cada 2 semanas na segunda, marcada numa terça, volta em 13 dias).
+    fn first_from_due(&self, due: Date) -> Option<Date> {
         match self {
-            Every::Days { n } => d.add_days(i64::from(*n)),
-            Every::Weekdays => next_matching(d, Weekday::is_workday),
+            Every::Weeks { on, .. } if !on.is_empty() && !on.contains(&due.weekday()) => {
+                self.step(due)
+            }
+            _ => self.first_on_or_after(due),
+        }
+    }
+
+    /// A data seguinte da série depois de `d`, contando o ciclo a partir
+    /// de `d` (que se supõe já estar na série); `None` quando ela sairia do
+    /// calendário, para nunca devolver um último dia que a regra não gera.
+    fn step(&self, d: Date) -> Option<Date> {
+        match self {
+            Every::Days { n } => d.checked_add_days(i64::from(*n)),
+            Every::Weekdays => seek(d, 1, Weekday::is_workday),
             Every::Weeks { n, on } => {
                 let later_this_week = on.iter().find(|w| w.index() > d.weekday().index());
                 match (later_this_week, on.first()) {
-                    (Some(w), _) => d.monday().add_days(i64::from(w.index())),
+                    (Some(w), _) => d.monday().checked_add_days(i64::from(w.index())),
                     (None, Some(first)) => d
                         .monday()
-                        .add_days(7 * i64::from(*n) + i64::from(first.index())),
-                    (None, None) => d.add_days(7 * i64::from(*n)),
+                        .checked_add_days(7 * i64::from(*n) + i64::from(first.index())),
+                    (None, None) => d.checked_add_days(7 * i64::from(*n)),
                 }
             }
-            Every::Months { n, day } => d.add_months(*n, *day),
+            Every::Months { n, day } => d.checked_add_months(*n, *day),
             Every::Years { n, month, day } => {
                 let (y, _, _) = d.ymd();
-                year_date(y.saturating_add(*n as i32), *month, *day)
+                year_date(i64::from(y) + i64::from(*n), *month, *day)
             }
         }
     }
@@ -157,7 +170,9 @@ impl Every {
                     Every::Weeks { on, .. } if on.is_empty() => anchor.add_days(7 * (k - n)),
                     // Uma volta inteira antes da semana do alvo: começa no
                     // primeiro dia da série naquela semana.
-                    _ => self.first_on_or_after(anchor.monday().add_days(7 * (k - n))),
+                    _ => self
+                        .first_on_or_after(anchor.monday().add_days(7 * (k - n)))
+                        .unwrap_or(anchor),
                 }
             }
             Every::Months { n, day } => {
@@ -175,32 +190,33 @@ impl Every {
             Every::Years { n, month, day } => {
                 let (ay, _, _) = anchor.ymd();
                 let (ty, _, _) = target.ymd();
-                let n = *n as i32;
-                let k = (ty - ay) / n * n;
+                let n = i64::from(*n);
+                let k = i64::from(ty - ay) / n * n;
                 if k < n {
                     anchor
                 } else {
-                    year_date(ay + k - n, *month, *day)
+                    year_date(i64::from(ay) + k - n, *month, *day).unwrap_or(anchor)
                 }
             }
         }
     }
 }
 
-/// O primeiro dia depois de `d` cujo dia da semana passa no teste.
-fn next_matching(d: Date, ok: impl Fn(Weekday) -> bool) -> Date {
-    (1..=7)
-        .map(|i| d.add_days(i))
+/// O primeiro dia a partir de `d + first` (`first` 0 conta o próprio `d`)
+/// cujo dia da semana passa no teste, sem sair do calendário.
+fn seek(d: Date, first: i64, ok: impl Fn(Weekday) -> bool) -> Option<Date> {
+    (first..first + 7)
+        .filter_map(|i| d.checked_add_days(i))
         .find(|x| ok(x.weekday()))
-        .unwrap_or_else(|| d.add_days(1))
 }
 
 /// O dia `day` do mês `month` do ano `y`, no último dia do mês quando ele
-/// é mais curto (29 de fevereiro vira 28 em ano comum).
-fn year_date(y: i32, month: u32, day: u32) -> Date {
-    let y = y.clamp(1, 9999);
-    let day = day.clamp(1, crate::date::days_in_month(y, month));
-    Date::from_ymd(y, month, day).unwrap_or_else(|| Date::from_ymd(9999, 12, 31).expect("last day"))
+/// é mais curto (29 de fevereiro vira 28 em ano comum); `None` fora dos
+/// anos 1 a 9999.
+fn year_date(y: i64, month: u32, day: u32) -> Option<Date> {
+    let y = i32::try_from(y).ok().filter(|y| (1..=9999).contains(y))?;
+    let month = month.clamp(1, 12);
+    Date::from_ymd(y, month, day.clamp(1, crate::date::days_in_month(y, month)))
 }
 
 impl Repeat {
@@ -216,7 +232,15 @@ impl Repeat {
     /// A primeira data da série no dia `from` ou depois (ou `None` se já
     /// passou do fim).
     pub fn first_on_or_after(&self, from: Date) -> Option<Date> {
-        self.within_end(self.every.first_on_or_after(from))
+        self.rule()
+            .first_on_or_after(from)
+            .and_then(|d| self.within_end(d))
+    }
+
+    /// O intervalo já normalizado: uma regra montada à mão ou lida de um
+    /// arquivo pode trazer mês 13 ou intervalo zero.
+    fn rule(&self) -> Every {
+        self.every.clone().normalized()
     }
 
     /// A data que a tarefa ganha ao ser concluída em `done_on`, estando
@@ -226,7 +250,7 @@ impl Repeat {
     /// `done_on`, então quem atrasa não acumula repetições vencidas.
     /// Depois de concluir: um intervalo contado de `done_on`.
     pub fn next(&self, due: Date, done_on: Date) -> Option<Date> {
-        let every = self.every.clone().normalized();
+        let every = self.rule();
         if self.after_done {
             let from_done = match every {
                 Every::Months { n, .. } => Every::Months {
@@ -243,22 +267,19 @@ impl Repeat {
                 }
                 other => other,
             };
-            let next = from_done.step(done_on);
-            return (next > done_on)
-                .then_some(next)
+            return from_done
+                .step(done_on)
+                .filter(|next| *next > done_on)
                 .and_then(|d| self.within_end(d));
         }
         let floor = due.max(done_on);
-        let mut d = every.first_on_or_after(due);
+        let mut d = every.first_from_due(due)?;
         if d < floor {
             d = every.near(d, floor);
         }
         while d <= floor {
-            let s = every.step(d);
-            if s <= d {
-                return None; // chegou ao último dia do calendário
-            }
-            d = s;
+            // `None` ou uma data que não avança: a série saiu do calendário.
+            d = every.step(d).filter(|s| *s > d)?;
         }
         self.within_end(d)
     }
@@ -663,6 +684,73 @@ mod tests {
         assert_eq!(serde_json::from_str::<Repeat>(&json).unwrap(), r);
         let old: Repeat = serde_json::from_str(r#"{"every":{"kind":"days","n":2}}"#).unwrap();
         assert_eq!(old, rule(Every::Days { n: 2 }));
+    }
+
+    #[test]
+    fn every_two_weeks_counts_from_the_week_of_the_due_day() {
+        let fortnight = rule(Every::Weeks {
+            n: 2,
+            on: vec![Weekday::Mon],
+        });
+        // Marcada numa terça (8/12): a semana dela é a primeira da série,
+        // então a segunda seguinte é a da semana 7/12 + 2.
+        assert_eq!(
+            fortnight.next(d(2026, 12, 8), d(2026, 12, 8)),
+            Some(d(2026, 12, 21))
+        );
+        // Numa segunda da série, anda duas semanas como sempre.
+        assert_eq!(
+            fortnight.next(d(2026, 12, 7), d(2026, 12, 7)),
+            Some(d(2026, 12, 21))
+        );
+        // Uma série nova começa na segunda mais próxima.
+        assert_eq!(
+            fortnight.first_on_or_after(d(2026, 12, 8)),
+            Some(d(2026, 12, 14))
+        );
+    }
+
+    #[test]
+    fn the_edges_of_the_calendar_end_the_series_instead_of_bending_it() {
+        // 0001-01-01 foi uma segunda: é ela mesma o primeiro dia útil.
+        assert_eq!(
+            rule(Every::Weekdays).first_on_or_after(d(1, 1, 1)),
+            Some(d(1, 1, 1))
+        );
+        // Uma segunda em 9999-12-27: a próxima não cabe no calendário, e
+        // 9999-12-31 (uma sexta) não é da série.
+        let mondays = rule(Every::Weeks {
+            n: 1,
+            on: vec![Weekday::Mon],
+        });
+        assert_eq!(mondays.next(d(9999, 12, 27), d(9999, 12, 27)), None);
+        // Já num diário, 9999-12-31 é da série de verdade.
+        assert_eq!(
+            rule(Every::Days { n: 1 }).next(d(9999, 12, 30), d(9999, 12, 30)),
+            Some(d(9999, 12, 31))
+        );
+        // Um intervalo de anos enorme não vira número negativo.
+        let huge = rule(Every::Years {
+            n: 2_147_483_648,
+            month: 12,
+            day: 25,
+        });
+        assert_eq!(huge.next(d(2026, 12, 25), d(2026, 12, 25)), None);
+        assert_eq!(huge.next(d(2026, 12, 25), d(2030, 1, 1)), None);
+    }
+
+    #[test]
+    fn a_rule_built_by_hand_is_normalized_before_use() {
+        let raw = Repeat {
+            every: Every::Years {
+                n: 1,
+                month: 13,
+                day: 25,
+            },
+            after_done: false,
+            until: None,
+        };
+        assert_eq!(raw.first_on_or_after(d(2026, 12, 7)), Some(d(2026, 12, 25)));
     }
 
     fn any_every() -> impl Strategy<Value = Every> {

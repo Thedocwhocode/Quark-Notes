@@ -131,6 +131,8 @@ impl Task {
         match next {
             Some(date) => {
                 self.due = Some(date);
+                // Remarcada continua aberta, mesmo que viesse concluída.
+                self.done_on = None;
                 Completion::Rescheduled(date)
             }
             None => {
@@ -229,6 +231,18 @@ mod tests {
         );
         assert!(task.is_open());
         assert_eq!(task.complete(d(2026, 12, 14)), Completion::Done);
+        // Uma série concluída por engano e concluída de novo volta aberta.
+        let mut stale = Task {
+            due: Some(d(2026, 12, 7)),
+            done_on: Some(d(2026, 12, 7)),
+            repeat: Some(Repeat::new(Every::Days { n: 1 })),
+            ..Task::default()
+        };
+        assert_eq!(
+            stale.complete(d(2026, 12, 7)),
+            Completion::Rescheduled(d(2026, 12, 8))
+        );
+        assert!(stale.is_open());
         // Uma regra sem data marcada conta a partir de hoje.
         let mut loose = Task {
             repeat: Some(Repeat::new(Every::Days { n: 1 })),
