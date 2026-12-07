@@ -344,6 +344,15 @@ impl AccountClose {
 /// of a server's state on a move (`Store::clear_sync_state`, which names
 /// the same prefix), kept across a restore of the same server.
 const EPOCH_READ: &str = "epoch_read:";
+/// Meta key prefix: a note whose announcement of a key we already held
+/// (sent again after a restore) the server turned back, `epoch_turned_back:
+/// {note}`, holding that key's version. The restored log holds another
+/// epoch for it, which this device has not read yet: until it does (or the
+/// server stores one of ours at that version or later), the note's edits
+/// wait, since the key in use here may not be the one the log names, and
+/// the log's may still hand the key to someone removed here (CodeRabbit on
+/// PR 100). Cleared with the rest of a server's state on a move.
+const EPOCH_TURNED_BACK: &str = "epoch_turned_back:";
 
 /// Meta key prefix: where in each note's log this device saw each of the
 /// note's key epochs (`epoch_logged:{note}:{version, 8 hex digits}`, the
@@ -2185,6 +2194,7 @@ impl Workspace {
                     // Stored: from now on we may seal under this key.
                     self.raise_epoch_seen(&note_id, v)?;
                     self.raise_epoch_read(&note_id, v)?;
+                    self.clear_turned_back(&note_id, v)?;
                     // Someone this epoch left out without our deciding it
                     // (shared on another device, not read here yet) is owed
                     // this key once the share reaches us (finding 15).
@@ -3353,6 +3363,13 @@ impl Workspace {
                 held.insert(note_id.clone());
             }
         }
+        // A note whose key announcement was turned back holds its edits
+        // until the log's epoch for that version is read.
+        for (key, _) in self.store.meta_prefixed(EPOCH_TURNED_BACK)? {
+            if let Some(note_id) = key.strip_prefix(EPOCH_TURNED_BACK) {
+                held.insert(note_id.to_owned());
+            }
+        }
         let mut epoch_out: HashSet<String> = s
             .epochs_in_flight
             .values()
@@ -3909,6 +3926,17 @@ impl Workspace {
             .raise_meta_u32(&format!("{EPOCH_READ}{note_id}"), version)?)
     }
 
+    /// An epoch for `version` of `note_id` was read from its log, or one of
+    /// ours stored: a turned-back announcement at that version or before
+    /// no longer holds the note's edits (see [`EPOCH_TURNED_BACK`]).
+    fn clear_turned_back(&self, note_id: &str, version: u32) -> Result<()> {
+        let key = format!("{EPOCH_TURNED_BACK}{note_id}");
+        if self.store.meta_u32(&key)?.is_some_and(|v| v <= version) {
+            self.store.delete_meta(&key)?;
+        }
+        Ok(())
+    }
+
     /// Remembers that the log of `note_id` holds its key epoch for
     /// `version` at `seq`, in this connection and in the vault, keeping the
     /// newest version. Stored before the cursor moves past the epoch: a
@@ -4346,6 +4374,7 @@ impl Workspace {
         let epoch = &checked.epoch;
         // Announced in the note's log, whether or not the key is for us.
         self.raise_epoch_seen(note_id, epoch.version)?;
+        self.clear_turned_back(note_id, epoch.version)?;
         if checked.pq_checked {
             self.lower_epoch_pq(note_id, epoch.version)?;
         }
@@ -5762,10 +5791,13 @@ impl Workspace {
             .collect();
         let reused = self.reused_marks(note_id)?;
         let mut forget = Vec::new();
+        let mut turned_back = None;
         for (id, data) in &mine {
             // The announcement of a key we already held made no key: the
-            // one it names stays (the note's edits are sealed under it).
+            // one it names stays, but the edits wait until the log's epoch
+            // for that version is read (see [`EPOCH_TURNED_BACK`]).
             if reused.iter().any(|(_, r)| r == id) {
+                turned_back = turned_back.max(qn_sync_proto::key_epoch_version(data));
                 continue;
             }
             let Ok(epoch) = KeyEpoch::from_wire(data, note_id) else {
@@ -5820,6 +5852,9 @@ impl Workspace {
                 None => st.delete_meta(PENDING_REVOKES)?,
             }
             st.raise_meta_u32(&seen, newest)?;
+            if let Some(v) = turned_back {
+                st.raise_meta_u32(&format!("{EPOCH_TURNED_BACK}{note_id}"), v)?;
+            }
             // The note's row names the newest key we hold, in the same
             // transaction, so a failure never leaves it naming a key that
             // was just forgotten.
@@ -8842,11 +8877,20 @@ mod stale_tests {
         let (d, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let (mut w, bia_ws, mut s, note_id, doc, bia) = shared_with_bia(&d, &b);
         let (winner, _) = removed_after_a_rival(&mut w, &mut s, &note_id, doc, &bia_ws, bia);
-        // Bia's share code is lost from the manifest: only the removal
-        // still counts for her.
+        bia_code_lost(&mut w, &note_id, bia);
+        let again_id =
+            rival_wins_and_key_changes_again(&mut w, &mut s, &note_id, doc, &winner, &bia_ws);
+        let out = w.sync_handle(&mut s, ack(doc, again_id, 4)).unwrap();
+        assert!(edits(&out, doc).iter().all(|(_, v)| *v == 3));
+    }
+
+    /// Spoils Bia's share code in `w`'s manifest, so that only her removal
+    /// still counts for her there (as for someone listed before the shared
+    /// list, and removed before this device handed its list over).
+    fn bia_code_lost(w: &mut Workspace, note_id: &str, bia: AccountId) {
         let bia_hex = Fixed(bia.0).to_hex();
         let spoiled = base64::engine::general_purpose::STANDARD.encode(w.identity.sign_member(
-            &note_id,
+            note_id,
             &bia.0,
             &qn_crypto::MemberEvent::Added {
                 version: 1,
@@ -8857,7 +8901,7 @@ mod stale_tests {
         ));
         w.write_manifest(|_, m| {
             m.put_member_added(
-                &note_id,
+                note_id,
                 &bia_hex,
                 "qn1:spoiled",
                 1,
@@ -8868,12 +8912,70 @@ mod stale_tests {
             )
         })
         .unwrap();
-        let got = w.decided_members()[&(note_id.clone(), bia.0)].clone();
+        let got = w.decided_members()[&(note_id.to_owned(), bia.0)].clone();
         assert!(got.code.is_empty() && got.removed == Some(2), "{got:?}");
+    }
+
+    /// The whole sequence CodeRabbit asked for: a removal with no share
+    /// code, confirmed under key 2; the server comes back from a backup
+    /// that still holds key 1, and another device stored a different key
+    /// 2 that still hands Bia the key. Our key 2, sent again, is turned
+    /// back; the winner's key 2 is read; the key changes again, leaving
+    /// her out, and the edit waits for that new key.
+    #[test]
+    fn a_codeless_removal_survives_a_restore_and_a_turned_back_key() {
+        let (d, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (mut w, bia_ws, mut s, note_id, doc, bia) = shared_with_bia(&d, &b);
+        let (winner, winner_key) =
+            removed_after_a_rival(&mut w, &mut s, &note_id, doc, &bia_ws, bia);
+        bia_code_lost(&mut w, &note_id, bia);
+
+        // The server comes back from a backup: a new log generation.
+        assert!(welcomed(&mut w, Some(Fixed([1; 16]))).1.is_ok());
+        assert!(welcomed(&mut w, Some(Fixed([2; 16]))).1.is_err());
+        let (mut s, out) = welcomed(&mut w, Some(Fixed([2; 16])));
+        let out = out.unwrap();
+        let (ours_again, again) = pushed_epoch_of(&out, &note_id).expect("our key 2 goes again");
+        assert_eq!(again.version, 2);
+        assert!(edits(&out, doc).is_empty(), "the edit waits behind it");
+        // The note's subscription, asked at login, is answered: from here
+        // on only the key changes hold the edit back.
+        let out = w
+            .sync_handle(
+                &mut s,
+                ServerMsg::Subscribed {
+                    doc,
+                    head: 0,
+                    writable: true,
+                },
+            )
+            .unwrap();
+        assert!(edits(&out, doc).is_empty(), "still behind our key 2");
+
+        // Turned back: another device's key 2 is in the restored log.
+        let stale_out = w
+            .sync_handle(
+                &mut s,
+                ServerMsg::EpochStale {
+                    doc,
+                    update: Fixed(ours_again),
+                    key_version: 2,
+                },
+            )
+            .unwrap();
+        assert!(
+            edits(&stale_out, doc).is_empty(),
+            "nothing under our key 2 before the log's is read"
+        );
         let again_id =
             rival_wins_and_key_changes_again(&mut w, &mut s, &note_id, doc, &winner, &bia_ws);
-        let out = w.sync_handle(&mut s, ack(doc, again_id, 4)).unwrap();
-        assert!(edits(&out, doc).iter().all(|(_, v)| *v == 3));
+        assert_eq!(w.note_key_version(&note_id, 2).unwrap(), winner_key);
+        let mut out = w.sync_handle(&mut s, ack(doc, again_id, 4)).unwrap();
+        out.extend(w.sync_poll(&mut s).unwrap());
+        let sent = edits(&out, doc);
+        assert!(!sent.is_empty(), "the edit goes");
+        assert!(sent.iter().all(|(_, v)| *v == 3), "{sent:?}");
+        assert!(revokes(&out).contains(&(doc, bia)));
     }
 
     /// An epoch that hands the key only to people this device knows owes

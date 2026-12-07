@@ -2372,6 +2372,7 @@ impl Store {
              DELETE FROM meta WHERE key IN ('sync_server_name', 'sync_log_generation', 'header_uploaded', 'header_superseded', 'pending_revokes', 'sync_quota_pauses', 'sync_known_devices');
              DELETE FROM meta WHERE key LIKE 'epoch\\_seen:%' ESCAPE '\\';
              DELETE FROM meta WHERE key LIKE 'epoch\\_read:%' ESCAPE '\\';
+             DELETE FROM meta WHERE key LIKE 'epoch\\_turned\\_back:%' ESCAPE '\\';
              DELETE FROM meta WHERE key LIKE 'epoch\\_logged:%' ESCAPE '\\';
              DELETE FROM meta WHERE key LIKE 'upload\\_interrupted:%' ESCAPE '\\';
              DELETE FROM meta WHERE key LIKE 'restore\\_done:%' ESCAPE '\\';
