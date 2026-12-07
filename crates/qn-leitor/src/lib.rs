@@ -440,11 +440,13 @@ pub fn serve_if_asked() {
 
 /// The reader's side: limits itself, reads one request, answers it.
 /// The exit code is 0 when it answered, 2 when the request was not one,
-/// 3 when it could not lock itself (and so read nothing).
+/// 3 when it could not limit or lock itself (and so read nothing).
 fn serve() -> i32 {
     // Before the file: nothing written to disk, no new open files, no new
     // processes. Memory and CPU come with the request.
-    limit_self_early();
+    if limit_self_early().is_err() {
+        return 3;
+    }
     // Not dumpable: another program of the same user cannot attach to the
     // reader or read its memory (the file, the copy) through /proc.
     #[cfg(target_os = "linux")]
@@ -469,7 +471,9 @@ fn serve() -> i32 {
     if len > MAX_INPUT {
         return 2;
     }
-    limit_self(memory, cpu);
+    if limit_self(memory, cpu).is_err() {
+        return 3;
+    }
     let mut bytes = Vec::new();
     if stdin.take(len).read_to_end(&mut bytes).is_err() || bytes.len() as u64 != len {
         return 2;
@@ -519,46 +523,63 @@ fn u64_at(header: &[u8; HEADER_LEN], at: usize) -> u64 {
 /// The limits a reader sets before it reads the request: no file may grow
 /// past zero bytes (a pipe is no file, so the reply still goes out), no
 /// new file may be opened, no core dump, and on Linux no new process.
+/// Lowering a limit never needs a privilege, so a refusal means something
+/// is wrong: the reader then reads nothing (`Err`) rather than read
+/// without the limit it was promised.
 #[cfg(unix)]
-fn limit_self_early() {
+fn limit_self_early() -> Result<(), nix::Error> {
     use nix::sys::resource::{Resource, setrlimit};
-    let _ = setrlimit(Resource::RLIMIT_FSIZE, 0, 0);
-    let _ = setrlimit(Resource::RLIMIT_CORE, 0, 0);
+    setrlimit(Resource::RLIMIT_FSIZE, 0, 0)?;
+    setrlimit(Resource::RLIMIT_CORE, 0, 0)?;
     // Only stdin, stdout and stderr stay open, plus one: the Landlock
     // ruleset is a file descriptor while it is being set (then seccomp
     // refuses every call that opens one).
-    let _ = setrlimit(Resource::RLIMIT_NOFILE, 4, 4);
+    setrlimit(Resource::RLIMIT_NOFILE, 4, 4)?;
     #[cfg(any(target_os = "linux", target_os = "android"))]
-    let _ = setrlimit(Resource::RLIMIT_NPROC, 0, 0);
+    setrlimit(Resource::RLIMIT_NPROC, 0, 0)?;
+    Ok(())
 }
 
 /// No limits of the operating system's own on this platform: the app's
 /// wall clock limit still holds.
 #[cfg(not(unix))]
-fn limit_self_early() {}
+fn limit_self_early() -> Result<(), ()> {
+    Ok(())
+}
 
 /// The limits that come with the request: address space and CPU seconds.
 /// Past the CPU limit the kernel stops the reader; past the memory limit
-/// an allocation fails and the reader aborts. macOS may refuse the
-/// address-space limit or take it without enforcing it, depending on the
-/// version, so the result is not checked (a refusal must not fail every
-/// read): there the CPU and wall clock limits are what stop a runaway
-/// file.
+/// an allocation fails and the reader aborts. A refused CPU limit, or a
+/// refused memory limit on Linux, stops the reader (`Err`). macOS may
+/// refuse the address-space limit or take it without enforcing it,
+/// depending on the version, so there its result is not checked (a
+/// refusal must not fail every read): on macOS nothing caps the reader's
+/// memory, and the CPU and wall clock limits are what end a runaway file.
 #[cfg(unix)]
-fn limit_self(memory: u64, cpu_secs: u32) {
+fn limit_self(memory: u64, cpu_secs: u32) -> Result<(), nix::Error> {
     use nix::sys::resource::{Resource, setrlimit};
-    #[cfg(not(any(target_os = "freebsd", target_os = "netbsd", target_os = "openbsd")))]
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    setrlimit(Resource::RLIMIT_AS, memory, memory)?;
+    #[cfg(not(any(
+        target_os = "linux",
+        target_os = "android",
+        target_os = "freebsd",
+        target_os = "netbsd",
+        target_os = "openbsd"
+    )))]
     let _ = setrlimit(Resource::RLIMIT_AS, memory, memory);
-    let _ = setrlimit(
+    setrlimit(
         Resource::RLIMIT_CPU,
         u64::from(cpu_secs),
         u64::from(cpu_secs),
-    );
+    )
 }
 
 /// See the Unix version: here only the wall clock limit holds.
 #[cfg(not(unix))]
-fn limit_self(_memory: u64, _cpu_secs: u32) {}
+fn limit_self(_memory: u64, _cpu_secs: u32) -> Result<(), ()> {
+    Ok(())
+}
 
 /// Names the program that readers are started from (the app itself), so
 /// the free functions read every PDF in a reader from now on. Only the

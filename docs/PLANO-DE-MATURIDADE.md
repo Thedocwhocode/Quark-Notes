@@ -1532,7 +1532,8 @@ malware, então, acontece onde o arquivo é decifrado: no aparelho de quem o rec
      melhor esforço: num kernel antigo vale em parte ou não vale. No macOS valem os
      limites de arquivos e de CPU (o de memória é pedido, mas sem garantia:
      conforme a versão o macOS pode recusá-lo ou não cumpri-lo, e falta testar
-     num Mac); no Windows, só o processo separado. Em todo sistema o app o mata
+     num Mac, e nada limita a memória do leitor ali); se o sistema recusar
+     outro limite, o leitor não lê. No Windows, só o processo separado. Em todo sistema o app o mata
      depois de 60 s. Qualquer falha dá a mesma resposta de um arquivo ilegível, e
      nunca se volta a ler dentro do app; onde importa, a falha é distinguida: ao
      importar, o PDF é recusado sem guardar nada (para não ficar guardado "sem

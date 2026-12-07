@@ -183,7 +183,7 @@ mod tests {
         let scratch = existing.with_extension(format!("prova-{}", std::process::id()));
         // In the reader's order: its own limits first (one spare file
         // descriptor is all Landlock gets), then the locks.
-        crate::limit_self_early();
+        crate::limit_self_early().expect("limits");
         let landlock = lock_down().expect("lock");
         println!("landlock: {landlock:?}");
         assert!(std::fs::read(&existing).is_err(), "read a file");
