@@ -1218,6 +1218,9 @@ Postgres), na VPS da fase 0, com domínio próprio.
 
 1. Este texto de sala limpa e o núcleo `qn-planner` com testes (modelo, repetição,
    filtros, analisador da entrada rápida nos quatro idiomas).
+   *Feito na v0.9.68:* o texto está em [PLANEJADOR.md](PLANEJADOR.md) e o crate
+   `crates/qn-planner` foi escrito a partir dele, sem dependência nova (datas sem
+   biblioteca, pelo algoritmo público de Howard Hinnant). As abas ainda não usam o núcleo.
 2. Aba Tarefas e entrada rápida, guardando no cofre e sincronizando.
 3. Aba Hoje (grade do dia e da semana) e lembretes.
 4. Aba Pomodoro e o registro de foco nas tarefas.
