@@ -10,5 +10,9 @@ publish.workspace = true
 # Defender é escrita aqui, só com a biblioteca padrão.
 [dependencies]
 
+# Só nos testes: pastas temporárias criadas com nome único e privado.
+[dev-dependencies]
+tempfile.workspace = true
+
 [lints]
 workspace = true

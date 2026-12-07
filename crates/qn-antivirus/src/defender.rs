@@ -364,7 +364,8 @@ mod tests {
 
     #[test]
     fn the_newest_platform_scanner_wins_over_program_files() {
-        let root = std::env::temp_dir().join(format!("qn-av-defender-{}", std::process::id()));
+        let tmp = tempfile::tempdir().expect("dir");
+        let root = tmp.path();
         let data = root.join("ProgramData");
         let files = root.join("ProgramFiles");
         let platform = data
@@ -395,7 +396,6 @@ mod tests {
             Some(platform.join("4.18.24090.11-0").join("MpCmdRun.exe"))
         );
         assert_eq!(newest_scanner(None, None), None);
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -437,8 +437,8 @@ mod tests {
 
     #[test]
     fn only_old_copies_of_our_own_are_swept() {
-        let dir = std::env::temp_dir().join(format!("qn-av-sweep-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("dir");
+        let tmp = tempfile::tempdir().expect("dir");
+        let dir = tmp.path();
         let old = dir.join(format!("{COPY_PREFIX}1-2-0.pdf"));
         let fresh = dir.join(format!("{COPY_PREFIX}3-4-0.pdf"));
         let other = dir.join("notes.pdf");
@@ -453,16 +453,15 @@ mod tests {
                 .and_then(|h| h.set_modified(long_ago))
                 .expect("age");
         }
-        sweep(&dir);
+        sweep(dir);
         assert!(!old.exists());
         assert!(fresh.exists() && other.exists());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn the_private_copy_is_gone_once_dropped() {
-        let dir = std::env::temp_dir();
-        let copy = PrivateCopy::write(b"%PDF-1.5", &dir).expect("copy");
+        let dir = tempfile::tempdir().expect("dir");
+        let copy = PrivateCopy::write(b"%PDF-1.5", dir.path()).expect("copy");
         let path = copy.path.clone();
         assert_eq!(std::fs::read(&path).expect("read"), b"%PDF-1.5");
         drop(copy);

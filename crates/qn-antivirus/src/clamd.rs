@@ -276,15 +276,13 @@ mod tests {
     fn a_socket_in_a_folder_anyone_can_write_to_is_not_trusted() {
         // The folder is made writable by every user here, whatever TMPDIR
         // points at, so the rule is tested on every machine.
-        let dir = std::env::temp_dir().join(format!("qn-av-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("dir");
+        let tmp = tempfile::tempdir().expect("dir");
+        let dir = tmp.path().join("open");
+        std::fs::create_dir(&dir).expect("dir");
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o777)).expect("chmod");
         let path = dir.join("clamd.sock");
-        let _ = std::fs::remove_file(&path);
         let _listener = std::os::unix::net::UnixListener::bind(&path).expect("bind");
         assert!(!trusted(&path));
         assert!(!trusted(&dir.join("missing.sock")));
-        let _ = std::fs::remove_file(&path);
-        let _ = std::fs::remove_dir(&dir);
     }
 }
