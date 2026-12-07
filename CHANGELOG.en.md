@@ -15,7 +15,7 @@ Back to the [README](README.en.md).
 
 - **"Save copy" now gives a clean copy.** Besides its pages, a PDF can carry things a PDF reader runs: scripts, actions run on opening, forms, links and even other files hidden inside it. The copy that goes to Downloads keeps every page of the article and leaves all of that out. Whoever needs the file exactly as it was kept ticks "Save the original file", and the app says what it may carry. Like getting a book without the inserts and hidden pockets: every page to read is still there.
 - **A PDF that cannot be cleaned says so.** If the file is encrypted, damaged or too large to rewrite, the app says a clean copy cannot be made and saves it only as the original, if the person ticks that option.
-- **The saved name loses program endings.** The name already could not hold folders, Windows reserved names or the character that turns text around, and it always ended in `.pdf`. Now a program ending hidden in the name goes too: `artigo.pdf.exe` becomes `artigo.pdf` and `leia-me.exe` becomes `leia-me.pdf`, so no saved file looks like a program with its extension hidden.
+- **The saved name loses program endings.** The name already could not hold folders, Windows reserved names or the character that turns text around, and it always ended in `.pdf`. Now a program ending hidden in the name goes too: `artigo.pdf.exe` becomes `artigo.pdf` and `leia-me.exe` becomes `leia-me.pdf`, so a known program ending does not hide behind `.pdf`; a repeated ending, or one disguised with a space or a forbidden character, goes too.
 - **Nothing changes in sync.** This version talks to v0.9.62 servers and devices.
 
 ### v0.9.62: the server is not held up by a request that takes too long

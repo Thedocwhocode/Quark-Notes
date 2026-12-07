@@ -379,6 +379,8 @@ impl Workspace {
         if !clean {
             return Ok((info, bytes));
         }
+        // The opened original is wiped once the copy is made, or refused.
+        let bytes = zeroize::Zeroizing::new(bytes);
         let copy = qn_cite::clean_pdf(&bytes).ok_or(AttachmentError::CannotClean)?;
         Ok((info, copy))
     }
@@ -1226,6 +1228,16 @@ pub(crate) mod tests {
             "S" => "JavaScript", "JS" => Object::string_literal("app.alert('oi')"),
         });
         let embedded = doc.add_object(Stream::new(dictionary! {}, b"MZ programa".to_vec()));
+        // A script in a page's presentation steps, a navigation node's action.
+        let step = doc.add_object(dictionary! {
+            "S" => "JavaScript", "JS" => Object::string_literal("passo_escondido()"),
+        });
+        let first = *doc.get_pages().values().next().unwrap();
+        let node = dictionary! { "Type" => "NavNode", "NA" => step };
+        doc.get_object_mut(first)
+            .and_then(Object::as_dict_mut)
+            .unwrap()
+            .set("PresSteps", node);
         let catalog = doc.catalog_mut().unwrap();
         catalog.set("OpenAction", script);
         catalog.set("AF", vec![Object::Reference(embedded)]);
@@ -1237,7 +1249,12 @@ pub(crate) mod tests {
         assert_eq!(info.id, att.id);
         assert_eq!(original, hostile);
         let (_, clean) = w.attachment_copy(&att.id, true).unwrap();
-        for bad in [&b"JavaScript"[..], b"OpenAction", b"MZ programa"] {
+        for bad in [
+            &b"JavaScript"[..],
+            b"OpenAction",
+            b"MZ programa",
+            b"passo_escondido",
+        ] {
             assert!(contains(&original, bad));
             assert!(!contains(&clean, bad), "{}", String::from_utf8_lossy(bad));
         }

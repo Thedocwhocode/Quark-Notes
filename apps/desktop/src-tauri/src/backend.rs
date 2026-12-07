@@ -586,17 +586,20 @@ pub fn save_export(dir: &Path, name: &str, text: &str) -> CmdResult<PathBuf> {
 /// program cannot be left in the Downloads folder.
 pub fn save_pdf(dir: &Path, name: &str, bytes: &[u8]) -> CmdResult<PathBuf> {
     use std::io::Write;
-    let mut stem = without_pdf(name);
-    // A program's ending inside the name goes too (phase 14 deliverable
-    // 5): with the extension hidden, "leia-me.exe.pdf" would show as
-    // "leia-me.exe", and "artigo.pdf.exe" is saved as "artigo.pdf". Every
-    // such ending goes, so "a.exe.scr.pdf" cannot leave "a.exe" behind.
-    while let Some((before, ext)) = stem.rsplit_once('.') {
-        if !RUNNABLE.contains(&ext.to_ascii_lowercase().as_str()) {
-            break;
-        }
-        stem = without_pdf(before);
+    // The ending is judged on the name as it will be written, after the
+    // same cleaning `save_export_with` does: "a.ex?e.pdf" and "a.exe .pdf"
+    // would otherwise only turn into "a.exe" there, past the check.
+    // The final ".pdf" goes before the cleaning, which would otherwise
+    // turn "..pdf" into the name "pdf" by trimming its leading dots.
+    let cleaned = sanitized(without_pdf(name));
+    let stem = without_runnable(&cleaned);
+    // The cut to `MAX_STEM` could end the name right after a program's
+    // ending, so the endings are dropped again on what the cut leaves.
+    let mut cut = stem.len().min(MAX_STEM);
+    while !stem.is_char_boundary(cut) {
+        cut -= 1;
     }
+    let stem = without_runnable(&stem[..cut]);
     // A name with nothing but marks and dots would be cleaned down to the
     // extension alone; it takes the PDF fallback instead.
     let name = if !stem.chars().any(char::is_alphanumeric) {
@@ -645,17 +648,8 @@ fn save_export_with(
     fallback: &str,
     write: impl Fn(&mut std::fs::File) -> std::io::Result<()>,
 ) -> CmdResult<PathBuf> {
-    let clean: String = name
-        .chars()
-        .filter(|c| {
-            !matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') && !c.is_control()
-        })
-        .collect();
-    let clean = clean
-        .trim()
-        .trim_end_matches(['.', ' '])
-        .trim_start_matches('.');
-    let clean = if clean.is_empty() { fallback } else { clean };
+    let clean = sanitized(name);
+    let clean = if clean.is_empty() { fallback } else { &clean };
     let (stem, ext) = match clean.rsplit_once('.') {
         Some((s, e)) if !s.is_empty() && e.len() <= 16 => (s, format!(".{e}")),
         _ => (clean, String::new()),
@@ -701,6 +695,38 @@ fn save_export_with(
     Err(Msg::new("export_save_failed").with("detail", "too many files with this name"))
 }
 
+/// `name` without folder marks, characters Windows refuses, control
+/// characters, spaces at either end, dots at the start or dots and spaces
+/// at the end: what [`save_export_with`] writes, before the fallback.
+fn sanitized(name: &str) -> String {
+    let kept: String = name
+        .chars()
+        .filter(|c| {
+            !matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') && !c.is_control()
+        })
+        .collect();
+    kept.trim()
+        .trim_end_matches(['.', ' '])
+        .trim_start_matches('.')
+        .to_string()
+}
+
+/// `stem` without a final ".pdf" and every program ending behind it
+/// (phase 14 deliverable 5): with the extension hidden, "leia-me.exe.pdf"
+/// would show as "leia-me.exe". "artigo.pdf.exe" comes out as "artigo",
+/// and "a.exe.scr.pdf" cannot leave "a.exe" behind. Spaces and dots left
+/// at the end go too, as Windows would drop them.
+fn without_runnable(stem: &str) -> &str {
+    let mut stem = without_pdf(stem).trim_end_matches(['.', ' ']);
+    while let Some((before, ext)) = stem.rsplit_once('.') {
+        if !RUNNABLE.contains(&ext.to_ascii_lowercase().as_str()) {
+            break;
+        }
+        stem = without_pdf(before).trim_end_matches(['.', ' ']);
+    }
+    stem
+}
+
 /// `name` without a final ".pdf" in any case.
 fn without_pdf(name: &str) -> &str {
     match name.len().checked_sub(4) {
@@ -714,9 +740,60 @@ fn without_pdf(name: &str) -> &str {
 /// Endings of files a system runs or opens as a program when clicked; one
 /// at the end of a saved PDF's name is dropped (see [`save_pdf`]).
 const RUNNABLE: &[&str] = &[
-    "exe", "com", "scr", "pif", "bat", "cmd", "msi", "msp", "lnk", "url", "vbs", "vbe", "js",
-    "jse", "wsf", "wsh", "hta", "ps1", "psm1", "reg", "cpl", "jar", "app", "command", "sh",
-    "desktop", "appimage", "dmg", "pkg", "deb", "rpm", "iso", "html", "htm", "svg",
+    "exe",
+    "com",
+    "scr",
+    "pif",
+    "bat",
+    "cmd",
+    "msi",
+    "msp",
+    "lnk",
+    "url",
+    "vbs",
+    "vbe",
+    "js",
+    "jse",
+    "wsf",
+    "wsh",
+    "hta",
+    "ps1",
+    "psm1",
+    "reg",
+    "cpl",
+    "jar",
+    "app",
+    "command",
+    "sh",
+    "desktop",
+    "appimage",
+    "dmg",
+    "pkg",
+    "deb",
+    "rpm",
+    "iso",
+    "html",
+    "htm",
+    "xhtml",
+    "xht",
+    "mht",
+    "mhtml",
+    "svg",
+    "msix",
+    "msixbundle",
+    "appx",
+    "appxbundle",
+    "appinstaller",
+    "application",
+    "msc",
+    "inf",
+    "scf",
+    "gadget",
+    "vb",
+    "ws",
+    "wsc",
+    "xll",
+    "run",
 ];
 
 /// Whether Windows takes the name for a device (CON, NUL, COM1 and so on),
@@ -928,6 +1005,9 @@ mod tests {
             ("artigo.pdf.exe", "artigo.pdf"),
             ("Resumo.SCR.pdf", "Resumo.pdf"),
             ("a.exe.scr.pdf", "a.pdf"),
+            ("a.ex?e.pdf", "a.pdf"),
+            ("a.exe .pdf", "a.pdf"),
+            ("setup.MSIX.pdf", "setup.pdf"),
             ("Silva et al. 2021.pdf", "Silva et al. 2021.pdf"),
         ] {
             let own = tempfile::tempdir().unwrap();

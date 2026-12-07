@@ -1114,6 +1114,25 @@ três componentes que o Material Web não tem e o ajuste dos testes.
 - **Acessibilidade:** rótulos e ARIA atravessando o *shadow DOM* precisam de conferência
   manual em cada tela.
 
+### Backlog: efeito de vidro com o glisse
+
+Pedido do dono do projeto em 6 de dezembro de 2026: avaliar o
+[glisse](https://github.com/0kzh/glisse) (licença MIT) para deixar o visual mais
+bonito. É uma biblioteca de componentes React que imita o *Liquid Glass* do iOS 26,
+o efeito de vidro que deixa ver, desfocado, o que está atrás do botão ou do painel.
+Entra com `npm install glisse` e componentes como `Button` e `Switch`, que trazem o
+próprio estilo.
+
+> **Analogia.** O Material 3 é a planta da casa; o glisse seria o vidro das janelas.
+> Ele não troca os cômodos de lugar, muda a luz que entra neles.
+
+Antes de entrar, conferir: as dependências e o tamanho que ele soma ao pacote; se
+convive com os tokens do Material 3 (entrega 1) sem dois sistemas de estilo brigando;
+desempenho do desfoque no WebView do Tauri em máquinas modestas; contraste e leitura
+do texto sobre vidro (acessibilidade); e a opção "reduzir transparência" do sistema.
+Primeiro uso sugerido: só em superfícies flutuantes (barra de ferramentas, menus,
+diálogos), não no texto das notas. Sem data; depende de a Fase 12 avançar.
+
 ## Fase 13 · Dia a dia: planejador, pomodoro, tarefas e ferramentas
 
 **Objetivo:** o app deixa de ser só onde se escreve e passa a ser onde se planeja o
@@ -1488,8 +1507,10 @@ malware, então, acontece onde o arquivo é decifrado: no aparelho de quem o rec
      terminado em `.pdf`); agora também perde a terminação de programa que trouxer
      (`artigo.pdf.exe` vira `artigo.pdf`, `leia-me.exe` vira `leia-me.pdf`). Nada é
      aberto sozinho: o app só grava a cópia em Downloads.
-   - *Achado da v0.9.63:* hoje nenhum PDF de outra pessoa chega ao aparelho. Os
-     arquivos viajam só no manifesto da própria conta, com a chave embrulhada pela
+   - *Achado da v0.9.63:* hoje nenhum anexo de outra conta chega pela
+     sincronização (um PDF que a própria pessoa importa do disco pode, claro, ter sido
+     feito por qualquer um, e é tratado como dela). Os arquivos viajam só no manifesto
+     da própria conta, com a chave embrulhada pela
      chave mestra dela, num documento derivado do id da conta; o arquivo que alguém
      anexa a uma nota compartilhada fica no manifesto de quem anexou e não vai ao
      dono. Por isso a marca de quem mandou e a regra de não ler PDF alheio sem

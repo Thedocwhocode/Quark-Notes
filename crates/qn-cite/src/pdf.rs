@@ -131,8 +131,9 @@ const CUT_FROM_CATALOG: &[&[u8]] = &[
 
 /// What a copy leaves out of each page it keeps: the notes written on it
 /// (annotations), its actions, its own XMP, the private data of the
-/// program that made it, its thumbnail, its article beads and the files
-/// associated with it (`AF`).
+/// program that made it, its thumbnail, its article beads, the files
+/// associated with it (`AF`) and its presentation steps (`PresSteps`),
+/// whose navigation nodes can carry an action, a script among them.
 const CUT_FROM_PAGE: &[&[u8]] = &[
     b"Annots",
     b"AA",
@@ -141,6 +142,7 @@ const CUT_FROM_PAGE: &[&[u8]] = &[
     b"Thumb",
     b"B",
     b"AF",
+    b"PresSteps",
 ];
 
 /// What a copy leaves out of every dictionary it keeps, wherever it is (a
