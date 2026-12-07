@@ -1543,6 +1543,7 @@ impl Workspace {
                 store_left_out(st, &left_out, &left_out_meta, LEFT_OUT_BY_MOVE)?;
                 st.set_meta(SYNC_MOVING, b"1")?;
                 st.set_meta("sync_server", server.as_bytes())?;
+                restore::forget_closes(st)?;
                 st.clear_sync_state()
             })?;
         }
@@ -1723,7 +1724,11 @@ impl Workspace {
     /// was): the record goes, and the session ends so the next one logs in
     /// as the new account.
     fn old_account_closed(&mut self) -> Result<Vec<ClientMsg>> {
-        self.store.delete_meta(ACCOUNT_CLOSE)?;
+        // Kept, so a server that comes back from a backup taken before
+        // this close gets it again (see `restore.rs`).
+        let record = self.store.meta(ACCOUNT_CLOSE)?.map(zeroize::Zeroizing::new);
+        self.store
+            .transaction(|st| restore::close_settled(st, record.as_deref().map(Vec::as_slice)))?;
         Err(CoreError::Invalid(
             "the old account on the sync server is closed; connecting as the new one".into(),
         ))
@@ -1752,7 +1757,8 @@ impl Workspace {
         // The notice is written before the record goes: a stop in between
         // keeps the record, and the next connection tries again.
         self.store.set_meta(OLD_ACCOUNT_NOTICE, notice.as_bytes())?;
-        self.store.delete_meta(ACCOUNT_CLOSE)?;
+        self.store
+            .transaction(|st| restore::close_settled(st, None))?;
         Err(CoreError::Invalid(text.into()))
     }
 
@@ -7421,6 +7427,14 @@ mod stale_tests {
         w
     }
 
+    /// Changes the vault's keys (new phrase, confirmed) and gives back the
+    /// new account: like changing the locks and getting the new key ring.
+    fn change_keys(w: &mut Workspace) -> AccountId {
+        let phrase = w.begin_master_rotation(PASSWORD).unwrap();
+        w.confirm_master_rotation(phrase.expose()).unwrap();
+        w.account()
+    }
+
     /// Someone else's workspace, with the folder that keeps it alive (the
     /// folder is removed when it is dropped).
     fn someone_else() -> (tempfile::TempDir, Workspace) {
@@ -12044,10 +12058,8 @@ mod stale_tests {
     #[test]
     fn a_close_record_from_before_ml_dsa_gives_way() {
         let d = tempfile::tempdir().unwrap();
-        let mut w = workspace(&d);
-        w.enable_sync("ws://127.0.0.1:1/v1/sync").unwrap();
-        let phrase = w.begin_master_rotation(PASSWORD).unwrap();
-        w.confirm_master_rotation(phrase.expose()).unwrap();
+        let mut w = synced_workspace(&d);
+        change_keys(&mut w);
         let refused = || ServerMsg::Error {
             code: ErrorCode::AuthFailed,
             message: PQ_SIGNATURE_REQUIRED.into(),
@@ -12130,16 +12142,13 @@ mod stale_tests {
     fn the_old_account_is_closed_in_a_session_of_its_own() {
         for confirmed_by in ["answer", "already closed"] {
             let d = tempfile::tempdir().unwrap();
-            let mut w = workspace(&d);
-            w.enable_sync("ws://127.0.0.1:1/v1/sync").unwrap();
+            let mut w = synced_workspace(&d);
             let old = w.identity.public();
             let old_account = w.account();
             let old_device = w.device_key().unwrap().public();
             let old_close = w.identity.sign_account_close();
             let old_dsa = w.identity.dsa_key();
-            let phrase = w.begin_master_rotation(PASSWORD).unwrap();
-            w.confirm_master_rotation(phrase.expose()).unwrap();
-            let new_account = w.account();
+            let new_account = change_keys(&mut w);
             assert_ne!(new_account, old_account);
 
             let challenge = || ServerMsg::Challenge {
@@ -12434,6 +12443,72 @@ mod stale_tests {
             assert!(!header(&w.sync_poll(&mut s).unwrap()), "stops once refused");
             assert!(s.changes.errors.is_empty(), "{:?}", s.changes.errors);
         }
+    }
+
+    /// A server back from a backup taken before the close opens the old
+    /// account again, and a second change of keys would close the new one.
+    /// The device that closed it closes it again with the record it kept,
+    /// in a session of its own, before going on as the new account; the
+    /// record is kept once, and a move to another server forgets it
+    /// (CodeRabbit on PR 100).
+    #[test]
+    fn a_restored_server_gets_the_old_account_closed_again() {
+        let d = tempfile::tempdir().unwrap();
+        let mut w = synced_workspace(&d);
+        let old = w.identity.public();
+        let old_account = w.account();
+        let new_account = change_keys(&mut w);
+        let challenge = ServerMsg::Challenge {
+            protocol: PROTOCOL_VERSION,
+            server_name: "teste".into(),
+            nonce: Fixed([7; 32]),
+        };
+        // One session as the old account, closed by the server.
+        let close = |w: &mut Workspace| {
+            let (mut s, a) = log_in(w, &challenge);
+            assert_eq!(a.identity_ed25519.0, old.ed25519);
+            let welcome = ServerMsg::Welcome {
+                account: old_account,
+                generation: None,
+            };
+            let out = w.sync_handle(&mut s, welcome).unwrap();
+            assert!(
+                matches!(out.as_slice(), [ClientMsg::CloseAccount { .. }]),
+                "{out:?}"
+            );
+            w.sync_handle(&mut s, ServerMsg::AccountClosed).unwrap_err();
+            assert!(w.store.meta(ACCOUNT_CLOSE).unwrap().is_none());
+        };
+        // A login as the new account, on log generation `g`.
+        let welcome = |w: &mut Workspace, g: u8| {
+            let mut s = SyncSession::ready_for_tests();
+            s.phase = Phase::AwaitWelcome;
+            let welcome = ServerMsg::Welcome {
+                account: new_account,
+                generation: Some(Fixed([g; 16])),
+            };
+            w.sync_handle(&mut s, welcome)
+        };
+        // The record kept for a restore ("closed_account:", see restore.rs).
+        let kept = |w: &Workspace| w.store.meta_prefixed("closed_account:").unwrap().len();
+        close(&mut w);
+        assert_eq!(kept(&w), 1);
+        welcome(&mut w, 1).unwrap();
+        assert!(w.store.meta(ACCOUNT_CLOSE).unwrap().is_none());
+
+        // The server came back from a backup: the old account is owed its
+        // close again, and the next session is the closing one.
+        assert!(welcome(&mut w, 2).is_err());
+        let again = w.account_close().unwrap().expect("the close is owed again");
+        assert_eq!(again.identity.ed25519, old.ed25519);
+        close(&mut w);
+        assert_eq!(kept(&w), 1, "kept once, not again");
+        let (_, a) = log_in(&mut w, &challenge);
+        assert_eq!(a.identity_ed25519.0, w.identity.public().ed25519);
+
+        // Another server never held the old account.
+        w.enable_sync("ws://127.0.0.1:2/v1/sync").unwrap();
+        assert_eq!(kept(&w), 0);
     }
 
     /// The playground builds nothing for a note shared to read only, and

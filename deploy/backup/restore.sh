@@ -92,12 +92,6 @@ writer_lock=89396847660611
 # e pular os passos de que uma cópia mais antiga ainda precisa.
 schema_lock=89396745946962
 
-# A geração de escrita de antes, se o banco já tinha uma.
-before=$(psql_q "SELECT COALESCE((SELECT max(generation) FROM qn_writer), 0)" 2>/dev/null || echo 0)
-case "$before" in
-  "" | *[!0-9]*) before=0 ;;
-esac
-
 # O SQL da cópia (pg_restore -f -) e os dois ajustes de geração vão juntos para um
 # só psql em --single-transaction: tudo é gravado junto, ou nada. Se age ou
 # pg_restore falham, o que chega ao psql termina num erro de propósito, que desfaz
@@ -114,6 +108,14 @@ esac
 {
   printf '%s\n' "DO \$\$ BEGIN IF NOT pg_try_advisory_xact_lock($writer_lock) THEN RAISE EXCEPTION 'um servidor do Sync está usando este banco; pare todos antes de restaurar'; END IF; END \$\$;"
   printf '%s\n' "DO \$\$ BEGIN IF NOT pg_try_advisory_xact_lock($schema_lock) THEN RAISE EXCEPTION 'um servidor do Sync está migrando este banco; espere ele terminar e pare-o antes de restaurar'; END IF; END \$\$;"
+  # A geração de escrita de antes, lida só agora, com as duas travas na mão: um
+  # servidor que tomou a trava entre a conferência de conexões e este ponto (e
+  # caiu) já subiu a geração, e a restauração precisa ficar acima dela, senão a
+  # conferência de geração desse servidor aceitaria escritas no banco restaurado
+  # até ele perceber que perdeu a sessão (CodeRabbit no PR 100). Fica numa tabela
+  # temporária da transação, que o DROP das tabelas qn_* abaixo não alcança.
+  printf '%s\n' "CREATE TEMP TABLE restore_before ON COMMIT DROP AS SELECT 0::bigint AS g;"
+  printf '%s\n' "DO \$\$ BEGIN IF to_regclass('qn_writer') IS NOT NULL THEN UPDATE restore_before SET g = (SELECT COALESCE(max(generation), 0) FROM qn_writer); END IF; END \$\$;"
   # Passo 2: nenhuma tabela qn_* do banco de antes fica. pg_restore --clean só
   # apaga o que a cópia tem; uma tabela mais nova que ela sobraria com as linhas e
   # colunas de depois, e a migração que a cria de novo tropeçaria nela (uma
@@ -133,8 +135,8 @@ esac
       "RESET search_path;" \
       "DO \$\$ BEGIN" \
       "  IF to_regclass('qn_log_generation') IS NOT NULL THEN DELETE FROM qn_log_generation; END IF;" \
-      "  IF to_regclass('qn_writer') IS NOT NULL THEN UPDATE qn_writer SET generation = GREATEST(generation, $before) + 1;" \
-      "  ELSE CREATE TABLE qn_writer (generation BIGINT NOT NULL); INSERT INTO qn_writer (generation) VALUES ($before + 1); END IF;" \
+      "  IF to_regclass('qn_writer') IS NOT NULL THEN UPDATE qn_writer SET generation = GREATEST(generation, (SELECT g FROM pg_temp.restore_before)) + 1;" \
+      "  ELSE CREATE TABLE qn_writer (generation BIGINT NOT NULL); INSERT INTO qn_writer (generation) SELECT g + 1 FROM pg_temp.restore_before; END IF;" \
       "END \$\$;"
   else
     printf '%s\n' "DO \$\$ BEGIN RAISE EXCEPTION 'age ou pg_restore não terminaram'; END \$\$;"

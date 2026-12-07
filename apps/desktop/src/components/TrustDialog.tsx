@@ -79,16 +79,25 @@ export function TrustDialog({
 
   // The list on screen when a fresh one was asked for. Until the server's
   // answer replaces it, that old list (maybe from before a restore) stays
-  // hidden, so a "revoked" row is never read as the server's word.
+  // hidden, so a "revoked" row is never read as the server's word. A
+  // request that fails ends the wait (`failed`): the error shows with the
+  // refresh button, and the old list stays hidden.
   const devicesNow = useRef(devices);
   devicesNow.current = devices;
-  const [stale, setStale] = useState<{ list: DeviceView[] | null } | null>(null);
+  const [stale, setStale] = useState<{ list: DeviceView[] | null; failed: boolean } | null>(null);
   const fresh = !stale || devices !== stale.list;
+  // Which request is the latest, so an older one that fails late does not
+  // end the wait for a newer one.
+  const asked = useRef(0);
 
   const refreshDevices = useCallback(() => {
     if (!online) return;
-    setStale({ list: devicesNow.current });
-    api.devicesList().catch((e) => setError(errorText(e)));
+    const n = ++asked.current;
+    setStale({ list: devicesNow.current, failed: false });
+    api.devicesList().catch((e) => {
+      setError(errorText(e));
+      if (asked.current === n) setStale((s) => (s ? { ...s, failed: true } : s));
+    });
   }, [api, online]);
 
   useEffect(() => {
@@ -180,7 +189,7 @@ export function TrustDialog({
                 {t("trust:devices_offline")}
               </Alert>
             )}
-            {online && (!devices || !fresh) && (
+            {online && (!devices || !fresh) && !stale?.failed && (
               <p className="qn-text" style={{ fontSize: 14, paddingTop: 16, paddingBottom: 16 }}>{t("trust:loading")}</p>
             )}
             {devices && fresh && (

@@ -1065,6 +1065,12 @@ impl Repo for PgRepo {
         device: DeviceId,
         signature: [u8; 64],
     ) -> RepoResult<bool> {
+        // Under the same mutex as a device's login: two revocations of
+        // devices it never saw, counted at the same time, could both find
+        // room under MAX_DEVICES and pass it together, and a login of the
+        // same device could insert it between the count and the tombstone
+        // (CodeRabbit on PR 100).
+        let _g = self.counters.lock().await;
         fenced_tx!(self, t);
         let (dev, acc) = (device.0.as_slice(), account.0.as_slice());
         let n = t

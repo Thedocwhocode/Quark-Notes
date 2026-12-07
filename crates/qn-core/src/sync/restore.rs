@@ -34,8 +34,8 @@ use serde::{Deserialize, Serialize};
 use serde_bytes::ByteBuf;
 
 use super::{
-    DeviceView, EPOCH_READ, EPOCH_REUSED, LEFT_OUT_BY_RESTORE, PENDING_REVOKES, PendingDelete,
-    PendingRevoke, REUSED_STEP, SyncSession, Target, device_view, store_left_out,
+    ACCOUNT_CLOSE, DeviceView, EPOCH_READ, EPOCH_REUSED, LEFT_OUT_BY_RESTORE, PENDING_REVOKES,
+    PendingDelete, PendingRevoke, REUSED_STEP, SyncSession, Target, device_view, store_left_out,
     store_pending_deletes,
 };
 use crate::history::owe_folds;
@@ -92,6 +92,98 @@ pub(super) const KNOWN_DEVICES: &str = "sync_known_devices";
 /// How many of those devices are kept, the most recently seen first: an
 /// account rarely has more than a handful, and a few dozen bytes each.
 const KNOWN_DEVICES_MAX: usize = 64;
+
+/// Meta key prefix: the records that closed this vault's old accounts
+/// on this server after a change of keys (`closed_account:{n}`, each an
+/// [`AccountClose`](super::AccountClose) as [`ACCOUNT_CLOSE`] held it),
+/// kept once the server confirmed the close. A server that comes back
+/// from a backup taken before the close opens the old account again, and
+/// a second change of keys would close the account in use now, not that
+/// one: this device closes it again with the record it kept (CodeRabbit
+/// on PR 100). Kept across a restore and a move to the new account (not
+/// in `Store::clear_sync_state`), forgotten on a move to another server
+/// ([`forget_closes`]).
+///
+/// > Analogy: keeping the stub of a cancelled card. If the bank's records
+/// > roll back to before the cancellation, the stub is what lets you
+/// > cancel that same card again, rather than the card you carry now.
+const CLOSED: &str = "closed_account:";
+
+/// Meta key prefix: those records owed again to a server that came back
+/// from a backup, named like their [`CLOSED`] keys; one at a time moves
+/// into [`ACCOUNT_CLOSE`], whose session closes it ([`close_settled`]).
+const CLOSE_OWED: &str = "closed_account_owed:";
+
+/// How many of those records are kept, the newest: each takes about
+/// 33 KiB and a vault rarely changes its keys more than once in a while.
+const CLOSED_KEPT: usize = 4;
+
+/// The close in [`ACCOUNT_CLOSE`] is over, inside the caller's
+/// transaction: confirmed by the server (`record` is its bytes, kept
+/// under [`CLOSED`] unless already there) or given up (`None`). The record
+/// goes, and the next owed again after a restore takes its place, so the
+/// next session closes that one.
+pub(super) fn close_settled(st: &qn_store::Store, record: Option<&[u8]>) -> qn_store::Result<()> {
+    if let Some(record) = record {
+        let mut kept = st.meta_prefixed(CLOSED)?;
+        if !kept.iter().any(|(_, v)| v.as_slice() == record) {
+            let next = kept
+                .last()
+                .and_then(|(k, _)| k[CLOSED.len()..].parse::<u64>().ok())
+                .map_or(0, |n| n + 1);
+            st.set_meta(&format!("{CLOSED}{next:010}"), record)?;
+            // The oldest go first: the list is in key order, and the one
+            // just written is the newest.
+            for (k, _) in kept
+                .iter()
+                .take((kept.len() + 1).saturating_sub(CLOSED_KEPT))
+            {
+                st.delete_meta(k)?;
+            }
+        }
+        wipe(&mut kept);
+    }
+    st.delete_meta(ACCOUNT_CLOSE)?;
+    next_owed_close(st)
+}
+
+/// Moves the first close owed again into [`ACCOUNT_CLOSE`] when no close
+/// is waiting there, inside the caller's transaction.
+fn next_owed_close(st: &qn_store::Store) -> qn_store::Result<()> {
+    if st.meta(ACCOUNT_CLOSE)?.is_some() {
+        return Ok(());
+    }
+    let mut owed = st.meta_prefixed(CLOSE_OWED)?;
+    if let Some((k, v)) = owed.first() {
+        st.set_meta(ACCOUNT_CLOSE, v)?;
+        st.delete_meta(k)?;
+    }
+    wipe(&mut owed);
+    Ok(())
+}
+
+/// Forgets the closes kept for this server and the ones owed again to it,
+/// inside the caller's transaction: the vault moves to another server,
+/// which never held those accounts.
+pub(super) fn forget_closes(st: &qn_store::Store) -> qn_store::Result<()> {
+    for prefix in [CLOSED, CLOSE_OWED] {
+        let mut rows = st.meta_prefixed(prefix)?;
+        for (k, _) in &rows {
+            st.delete_meta(k)?;
+        }
+        wipe(&mut rows);
+    }
+    Ok(())
+}
+
+/// Wipes the values of meta rows read into memory: a close record holds
+/// the secret key of the login that closes the old account.
+fn wipe(rows: &mut [(String, Vec<u8>)]) {
+    use zeroize::Zeroize;
+    for (_, v) in rows {
+        v.zeroize();
+    }
+}
 
 /// One other device of this account, as the server last listed it.
 #[derive(Serialize, Deserialize)]
@@ -317,7 +409,10 @@ impl Workspace {
     ///   deletion, so one made before the backup costs one message);
     /// - each fold of a note of ours, and of the folder list, made after a
     ///   scrub: the backup brought back the history the fold had dropped,
-    ///   text the note no longer shows.
+    ///   text the note no longer shows;
+    /// - each old account this device closed after a change of keys
+    ///   ([`CLOSED`]): a backup from before the close opened it again
+    ///   (closing an account already closed costs one session).
     fn owe_again_after_restore(&mut self) -> Result<()> {
         let mine = self.account().0;
         let mut own: HashMap<[u8; 16], String> = HashMap::new();
@@ -396,7 +491,18 @@ impl Workspace {
             if manifest_fold {
                 st.set_meta(MANIFEST_FOLD, &token)?;
             }
-            Ok(())
+            // Each old account this device closed, closed again (one
+            // still waiting in ACCOUNT_CLOSE, from a restore cut short,
+            // is not owed twice).
+            let waiting = st.meta(ACCOUNT_CLOSE)?.map(zeroize::Zeroizing::new);
+            let mut closed = st.meta_prefixed(CLOSED)?;
+            for (k, v) in &closed {
+                if waiting.as_deref().map(Vec::as_slice) != Some(v.as_slice()) {
+                    st.set_meta(&format!("{CLOSE_OWED}{}", &k[CLOSED.len()..]), v)?;
+                }
+            }
+            wipe(&mut closed);
+            next_owed_close(st)
         })?;
         Ok(())
     }
@@ -1198,6 +1304,51 @@ mod tests {
         // Another server never knew it: the list is forgotten on a move.
         w.enable_sync("ws://127.0.0.1:2/v1/sync").unwrap();
         assert!(w.store.meta(KNOWN_DEVICES).unwrap().is_none());
+    }
+
+    /// The closes kept for a restore: each once, the newest
+    /// [`CLOSED_KEPT`], and one owed again takes the place of the close
+    /// that ends.
+    #[test]
+    fn closes_are_kept_once_and_owed_one_at_a_time() {
+        let (_d, mut w, _, _, _) = synced_edit_acked();
+        let records: Vec<Vec<u8>> = (0..6u8).map(|i| vec![i; 8]).collect();
+        // The last two again, as a settled close seen twice: kept once.
+        for r in records.iter().chain(&records[4..]) {
+            w.store.set_meta(ACCOUNT_CLOSE, r).unwrap();
+            w.store
+                .transaction(|st| close_settled(st, Some(r)))
+                .unwrap();
+        }
+        let kept: Vec<Vec<u8>> = w
+            .store
+            .meta_prefixed(CLOSED)
+            .unwrap()
+            .into_iter()
+            .map(|(_, v)| v)
+            .collect();
+        assert_eq!(kept, records[2..].to_vec(), "the newest four, each once");
+        // Owed again: the first moves into ACCOUNT_CLOSE, the next when
+        // that one ends.
+        w.store
+            .transaction(|st| {
+                st.set_meta(&format!("{CLOSE_OWED}a"), b"first")?;
+                st.set_meta(&format!("{CLOSE_OWED}b"), b"second")?;
+                next_owed_close(st)
+            })
+            .unwrap();
+        assert_eq!(
+            w.store.meta(ACCOUNT_CLOSE).unwrap().as_deref(),
+            Some(&b"first"[..])
+        );
+        w.store.transaction(|st| close_settled(st, None)).unwrap();
+        assert_eq!(
+            w.store.meta(ACCOUNT_CLOSE).unwrap().as_deref(),
+            Some(&b"second"[..])
+        );
+        w.store.transaction(|st| close_settled(st, None)).unwrap();
+        assert!(w.store.meta(ACCOUNT_CLOSE).unwrap().is_none());
+        assert!(w.store.meta_prefixed(CLOSE_OWED).unwrap().is_empty());
     }
 
     #[test]

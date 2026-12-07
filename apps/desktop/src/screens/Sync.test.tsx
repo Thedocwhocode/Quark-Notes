@@ -37,6 +37,24 @@ async function openContacts() {
   fireEvent.click(await screen.findByShadowRole("button", { name: "Contatos e aparelhos" }));
 }
 
+/** Opens Contatos e aparelhos → Aparelhos with the vault online, and waits
+ * until opening the tab asks the server for its list; gives back the
+ * `devicesList` mock and `push`. Like ringing the front desk: the list
+ * only comes back after the call has gone out. */
+async function openDevices(extra: Partial<Api> = {}) {
+  const devicesList = vi.fn().mockResolvedValue(undefined);
+  const { api, push } = unlocked({ devicesList, contacts: () => Promise.resolve([]), ...extra });
+  render(<App api={api} />);
+  await screen.findByShadowText("Pauta");
+  await push(onlineEvent());
+  await openContacts();
+  const tab = await screen.findByShadowRole("tab", { name: "Aparelhos" });
+  const before = devicesList.mock.calls.length;
+  fireEvent.click(tab);
+  await waitFor(() => expect(devicesList.mock.calls.length).toBeGreaterThan(before));
+  return { devicesList, push };
+}
+
 const note: NoteSummary = {
   id: "n1",
   title: "Pauta",
@@ -404,28 +422,7 @@ describe("sync in the window", () => {
 
   it("lists devices and revokes a lost one", async () => {
     const deviceRevoke = vi.fn().mockResolvedValue(undefined);
-    const devicesList = vi.fn().mockResolvedValue(undefined);
-    const { api, push } = unlocked({
-      devicesList,
-      deviceRevoke,
-      contacts: () =>
-        Promise.resolve([
-          {
-            code: "qn1:ana",
-            fingerprint: "EF56 7890",
-            first_seen: 1,
-            verified: false,
-            name: "",
-          },
-        ]),
-    });
-    render(<App api={api} />);
-    await screen.findByShadowText("Pauta");
-    await push(onlineEvent());
-    await openContacts();
-    await screen.findByShadowText(/EF56 7890/);
-    fireEvent.click(screen.getByShadowRole("tab", { name: "Aparelhos" }));
-    await waitFor(() => expect(devicesList).toHaveBeenCalled());
+    const { push } = await openDevices({ deviceRevoke });
     await push(
       devicesEvent([
         device("aa", { this_device: true }),
@@ -449,20 +446,11 @@ describe("sync in the window", () => {
     );
   });
 
-  it("hides the old device list until the server sends a fresh one", async () => {
-    const devicesList = vi.fn().mockResolvedValue(undefined);
-    const { api, push } = unlocked({ devicesList, contacts: () => Promise.resolve([]) });
+  it("hides the old device list until the server sends a fresh one, and stops waiting when asking fails", async () => {
     const listWith = (revoked: boolean) =>
       devicesEvent([device("aa", { this_device: true }), device("bb", { revoked })]);
-    render(<App api={api} />);
-    await screen.findByShadowText("Pauta");
-    await push(onlineEvent());
-    await openContacts();
-    const tab = await screen.findByShadowRole("tab", { name: "Aparelhos" });
-    const before = devicesList.mock.calls.length;
-    fireEvent.click(tab);
     // Opening the tab asks the server again; its answer comes after.
-    await waitFor(() => expect(devicesList.mock.calls.length).toBeGreaterThan(before));
+    const { devicesList, push } = await openDevices();
     await push(listWith(true));
     expect(await screen.findByShadowText("Revogado")).toBeTruthy();
     // Asking again hides the old list: its "revoked" may predate a restore.
@@ -474,6 +462,13 @@ describe("sync in the window", () => {
     // The server's answer shows again, with what it says now.
     await push(listWith(false));
     expect(await screen.findByShadowRole("button", { name: "Revogar" })).toBeTruthy();
+    // A request that fails ends the wait: the error shows, not "Carregando…",
+    // and the old list stays hidden.
+    devicesList.mockRejectedValueOnce("sem conexão com o servidor");
+    fireEvent.click(screen.getByShadowRole("button", { name: "Atualizar" }));
+    expect(await screen.findByShadowText("sem conexão com o servidor")).toBeTruthy();
+    await waitFor(() => expect(screen.queryByShadowText("Carregando…")).toBeNull());
+    expect(screen.queryByShadowRole("button", { name: "Revogar" })).toBeNull();
   });
 });
 

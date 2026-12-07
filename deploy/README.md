@@ -130,8 +130,9 @@ computador falaria com um banco local, não com o de produção.
 
 1. **No seu computador**, com uma credencial sua que só **lê** o bucket (nunca a do
    servidor), baixe e confira a cópia mais recente de antes do problema com o
-   `buscar.sh` (precisa de `aws` e `python3`; ou rode-o na imagem do backup, como
-   `qn-buscar`). Em `QN_RESTORE_BEFORE`, ponha o momento mais antigo em que o
+   `buscar.sh` (precisa de `aws`, `python3` e das versões GNU de `date` e
+   `sha256sum`: no macOS, as do Homebrew `coreutils` com o `gnubin` à frente no
+   `PATH`; ou rode-o na imagem do backup, como `qn-buscar`, logo abaixo). Em `QN_RESTORE_BEFORE`, ponha o momento mais antigo em que o
    servidor ou a credencial dele podem ter caído em outras mãos; na dúvida, um
    momento anterior:
 
@@ -145,6 +146,19 @@ computador falaria com um banco local, não com o de produção.
    QN_RESTORE_BEFORE=2026-12-01T00:00:00Z QN_BACKUP_S3_BUCKET=SEU-BUCKET \
      QN_BACKUP_S3_ENDPOINT=https://s3.us-west-004.backblazeb2.com \
      deploy/backup/buscar.sh quark-sync-AAAA-MM-DDTHHMMSSZ.dump.age
+   ```
+
+   Ou, sem instalar nada além do Docker, na imagem do backup (a cópia fica na
+   pasta `copia/`, com o seu usuário como dono):
+
+   ```bash
+   docker build -f deploy/backup/Dockerfile -t quark-notes-backup .
+   mkdir -p copia
+   docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD/copia:/out" -w /out \
+     -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY -e AWS_DEFAULT_REGION \
+     -e QN_RESTORE_BEFORE=2026-12-01T00:00:00Z -e QN_BACKUP_S3_BUCKET=SEU-BUCKET \
+     -e QN_BACKUP_S3_ENDPOINT=https://s3.us-west-004.backblazeb2.com \
+     --entrypoint qn-buscar quark-notes-backup quark-sync-AAAA-MM-DDTHHMMSSZ.dump.age
    ```
 
    (Na AWS, deixe `QN_BACKUP_S3_ENDPOINT` de fora.) Ele baixa a cópia e o

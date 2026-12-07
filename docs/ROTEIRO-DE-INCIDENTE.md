@@ -208,9 +208,16 @@ Os limites, para dizer às pessoas com franqueza:
 
 - **Um aparelho desligado só reenvia quando ligar.** Até lá, o que só ele tinha
   continua só nele.
-- **O fechamento de uma conta feito depois da cópia volta atrás.** A conta antiga
-  reaparece no servidor. Se a troca de chaves foi por vazamento, a pessoa deve
-  fazer a troca completa de novo, que fecha a conta antiga outra vez.
+- **O fechamento de uma conta feito depois da cópia volta atrás, até o aparelho
+  que fez a troca de chaves entrar.** A conta antiga reaparece no servidor. O
+  aparelho que fez a troca guarda o pedido de fechamento (os quatro mais recentes)
+  e, quando entra e percebe a restauração, fecha a conta antiga de novo sozinho,
+  antes de seguir na conta nova. **Não peça uma segunda troca de chaves:** ela
+  fecha a conta em uso, não a antiga. Se a troca foi por vazamento, peça à pessoa
+  que abra o app nesse aparelho logo depois de o Sync subir. Se esse aparelho não
+  existe mais, a conta antiga fica aberta no servidor restaurado com o que a cópia
+  tinha, cifrado com as chaves antigas, e quem tem as chaves vazadas consegue ler
+  esse conteúdo; diga isso à pessoa com franqueza.
 - **Quem participa de uma nota vê o convite de novo.** É o reenvio, não um convite
   novo, e não dá acesso a nada que a pessoa já não tivesse.
 - **Uma revogação de aparelho feita depois da cópia só volta a valer quando o
