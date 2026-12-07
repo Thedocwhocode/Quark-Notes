@@ -2373,6 +2373,7 @@ impl Store {
              DELETE FROM meta WHERE key LIKE 'epoch\\_seen:%' ESCAPE '\\';
              DELETE FROM meta WHERE key LIKE 'epoch\\_read:%' ESCAPE '\\';
              DELETE FROM meta WHERE key LIKE 'epoch\\_turned\\_back:%' ESCAPE '\\';
+             DELETE FROM meta WHERE key LIKE 'epoch\\_awaits\\_share:%' ESCAPE '\\';
              DELETE FROM meta WHERE key LIKE 'epoch\\_logged:%' ESCAPE '\\';
              DELETE FROM meta WHERE key LIKE 'upload\\_interrupted:%' ESCAPE '\\';
              DELETE FROM meta WHERE key LIKE 'restore\\_done:%' ESCAPE '\\';
