@@ -217,7 +217,11 @@ Os limites, para dizer às pessoas com franqueza:
   que abra o app nesse aparelho logo depois de o Sync subir. Se esse aparelho não
   existe mais, a conta antiga fica aberta no servidor restaurado com o que a cópia
   tinha, cifrado com as chaves antigas, e quem tem as chaves vazadas consegue ler
-  esse conteúdo; diga isso à pessoa com franqueza.
+  esse conteúdo; diga isso à pessoa com franqueza. O mesmo vale para uma troca de
+  chaves fechada numa versão anterior à 0.9.67, mesmo com o aparelho ainda em uso:
+  até essa versão, o aparelho apagava o pedido de fechamento assim que o servidor
+  confirmava, então não tem o que reenviar (é como ter jogado fora o canhoto antes
+  de a loja perder o registro).
 - **Quem participa de uma nota vê o convite de novo.** É o reenvio, não um convite
   novo, e não dá acesso a nada que a pessoa já não tivesse.
 - **Uma revogação de aparelho feita depois da cópia só volta a valer quando o
