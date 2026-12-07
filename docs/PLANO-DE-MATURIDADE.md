@@ -1606,6 +1606,23 @@ malware, então, acontece onde o arquivo é decifrado: no aparelho de quem o rec
     roteiro de incidente escrito antes de precisar; e backup imutável, fora do
     servidor, com restauração testada, para que nem um ataque que apague o banco leve
     os dados.
+    *Feito em parte, na v0.9.66:* o servidor conta quatro tipos de evento de
+    segurança (login recusado, item barrado pela cota, conexão fechada por erro do
+    cliente ou pelo tempo máximo, pedido barrado pelos limites por endereço) e escreve
+    cada um no registro de segurança (linhas com o alvo `qn_security`), com o tipo do
+    evento (`event`), o número da conexão (menos na conexão recusada pelo limite antes
+    de abrir, que ainda não tem número), o endereço e o motivo, nunca conteúdo, chave nem identificador inteiro
+    (conta e nota só pelos 4 primeiros bytes). Quando um tipo chega ao teto dentro da
+    janela, somando tudo (`AlertRules`: 20 logins recusados em 5 min, 30 itens barrados
+    em 10 min, 50 conexões fechadas por erro em 5 min, 50 pedidos barrados em 5 min),
+    sai um alerta (`qn_security::alert`, nível `ERROR`), e o mesmo tipo fica uma hora
+    sem alertar de novo. Os totais aparecem numa página interna (`GET /metrics`,
+    formato Prometheus) num endereço separado, `QN_ADMIN_BIND`, que o compose deixa só
+    dentro do contêiner; a porta pública não a serve. O roteiro de incidente está em
+    [ROTEIRO-DE-INCIDENTE.md](ROTEIRO-DE-INCIDENTE.md). Falta o backup imutável fora
+    do servidor, com a restauração testada, e com ela o reenvio pelos aparelhos do que
+    o servidor confirmou depois do backup restaurado (hoje isso fica só nos aparelhos
+    que o viram).
 
 ### Entregas, em PRs separados
 
@@ -1622,7 +1639,8 @@ malware, então, acontece onde o arquivo é decifrado: no aparelho de quem o rec
    compartilhamento de arquivos entre contas, e o isolamento no macOS e no Windows,
    a App Sandbox e o AppContainer).
 6. Antivírus local opcional (na v0.9.65).
-7. Alertas, roteiro de incidente e backup imutável.
+7. Alertas, roteiro de incidente e backup imutável (alertas, registro de segurança e
+   roteiro na v0.9.66).
 8. A caixa de areia da nuvem, só se a nuvem passar a processar arquivos.
 
 **Pronto quando:** uma bateria de arquivos e quadros hostis (bombas de descompressão,

@@ -10,8 +10,9 @@ use std::time::Duration;
 use futures_util::{SinkExt, StreamExt};
 use qn_crypto::{DeviceKey, Identity, MasterKey, random_bytes};
 use qn_sync_proto::{Auth, ClientMsg, ErrorCode, Fixed, ServerMsg, decode, encode};
-use qn_sync_server::{Limits, MemRepo, Options, Rate, app_with};
+use qn_sync_server::{AlertRules, Apps, Limits, MemRepo, Options, Rate, apps};
 use serde_bytes::ByteBuf;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
@@ -21,27 +22,63 @@ const NAME: &str = "pentest-local";
 /// Limits wide enough that the attacks below are judged on their own, not
 /// stopped early by the per-address ceilings (those have their own tests).
 async fn serve() -> SocketAddr {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    let options = Options {
+    serve_both(AlertRules::default()).await.0
+}
+
+/// Both apps on free local ports, with the wide limits of [`serve`] and
+/// these alert rules: the public one, and the internal metrics page.
+async fn serve_both(alerts: AlertRules) -> (SocketAddr, SocketAddr) {
+    serve_with(Options {
         limits: Limits {
             connections: Rate::per_minute(10_000),
             failed_logins: Rate::per_minute(10_000),
             new_accounts: Rate::per_minute(10_000),
             header_fetches: Rate::per_minute(10_000),
         },
+        alerts,
         ..Default::default()
-    };
+    })
+    .await
+}
+
+/// Both apps on free local ports, set up with `options`: the public one,
+/// and the internal metrics page.
+async fn serve_with(options: Options) -> (SocketAddr, SocketAddr) {
+    let Apps { public, admin } = apps(MemRepo::default(), NAME, options);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let admin_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let admin_addr = admin_listener.local_addr().unwrap();
     tokio::spawn(async move {
         axum::serve(
             listener,
-            app_with(MemRepo::default(), NAME, options)
-                .into_make_service_with_connect_info::<SocketAddr>(),
+            public.into_make_service_with_connect_info::<SocketAddr>(),
         )
         .await
         .unwrap();
     });
-    addr
+    tokio::spawn(async move { axum::serve(admin_listener, admin).await.unwrap() });
+    (addr, admin_addr)
+}
+
+/// `GET path` on `addr`, written by hand (the tests have no HTTP client):
+/// the status code and the body.
+async fn get(addr: SocketAddr, path: &str) -> (u16, String) {
+    let mut s = TcpStream::connect(addr).await.unwrap();
+    let request = format!("GET {path} HTTP/1.1\r\nHost: local\r\nConnection: close\r\n\r\n");
+    s.write_all(request.as_bytes()).await.unwrap();
+    let mut answer = String::new();
+    s.read_to_string(&mut answer).await.unwrap();
+    let status = answer
+        .split(' ')
+        .nth(1)
+        .and_then(|c| c.parse().ok())
+        .expect("an HTTP status line");
+    let body = answer
+        .split_once("\r\n\r\n")
+        .map(|(_, b)| b.to_owned())
+        .unwrap_or_default();
+    (status, body)
 }
 
 struct User {
@@ -304,4 +341,103 @@ async fn a_storm_of_random_frames_leaves_the_server_standing() {
         t.await.unwrap();
     }
     still_serves(addr).await;
+}
+
+/// Refused logins in a burst raise one alert, shown with the counts on the
+/// internal metrics page (phase 14, deliverable 7); the page is not on the
+/// public port and names no address.
+#[tokio::test]
+async fn a_burst_of_refused_logins_raises_one_alert_on_the_internal_page() {
+    let three = Rate::per_minute(3);
+    let (addr, admin) = serve_both(AlertRules {
+        login_refused: three,
+        quota_exceeded: three,
+        closed_by_error: three,
+        rate_limited: three,
+        quiet: Duration::from_secs(60 * 60),
+    })
+    .await;
+    let alice = User::new();
+    for i in 0..4u8 {
+        let mut c = Client::connect(addr).await;
+        let auth = alice.auth("outro-servidor", &c.nonce, [i; 32]);
+        c.send(ClientMsg::Auth(auth)).await;
+        c.expect_error(ErrorCode::AuthFailed).await;
+        assert!(c.closed().await);
+    }
+    still_serves(addr).await;
+
+    let (status, page) = get(admin, "/metrics").await;
+    assert_eq!(status, 200);
+    for line in [
+        "qn_security_events_total{kind=\"login_refused\"} 4",
+        "qn_security_alerts_total{kind=\"login_refused\"} 1",
+        "qn_security_events_total{kind=\"closed_by_error\"} 4",
+        "qn_security_alerts_total{kind=\"closed_by_error\"} 1",
+        "qn_security_events_total{kind=\"quota_exceeded\"} 0",
+        "qn_security_alerts_total{kind=\"rate_limited\"} 0",
+    ] {
+        assert!(
+            page.lines().any(|l| l == line),
+            "missing {line:?} in:\n{page}"
+        );
+    }
+    assert!(!page.contains("127.0.0.1"));
+    assert_eq!(get(admin, "/health").await, (200, "ok".to_owned()));
+    // The public port has no metrics page.
+    assert_eq!(get(addr, "/metrics").await.0, 404);
+}
+
+/// Copies of what the server writes to its log, for the test below.
+#[derive(Clone, Default)]
+struct LogCopy(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for LogCopy {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// A connection refused by the per-address limit, before any connection
+/// exists, still writes its security line with the event's name, so a
+/// search of the log by `event` finds it like every other (CodeRabbit on
+/// PR 99). The test runs on one thread, so the log copy set here sees the
+/// server's tasks too.
+#[tokio::test]
+async fn a_connection_refused_by_the_limit_is_named_in_the_security_log() {
+    let log = LogCopy::default();
+    let writer = log.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_ansi(false)
+        .with_writer(move || writer.clone())
+        .with_max_level(tracing::Level::WARN)
+        .finish();
+    let _guard = tracing::subscriber::set_default(subscriber);
+
+    let (addr, _) = serve_with(Options {
+        limits: Limits {
+            connections: Rate::per_minute(1),
+            ..Limits::default()
+        },
+        ..Default::default()
+    })
+    .await;
+    let url = format!("ws://{addr}/v1/sync");
+    let first = tokio_tungstenite::connect_async(url.as_str()).await;
+    assert!(first.is_ok(), "the first connection is under the limit");
+    let second = tokio_tungstenite::connect_async(url.as_str()).await;
+    assert!(second.is_err(), "the second one is over it");
+
+    let text = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+    let line = text
+        .lines()
+        .find(|l| l.contains("connection refused by rate limit"))
+        .unwrap_or_else(|| panic!("no refusal line in:\n{text}"));
+    assert!(line.contains("qn_security"), "{line}");
+    assert!(line.contains("event=\"rate_limited\""), "{line}");
 }

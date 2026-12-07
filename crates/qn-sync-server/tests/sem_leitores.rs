@@ -8,8 +8,9 @@
 //!   a file format (PDF, image, archive, Office, audio) or on a decompressor;
 //! - its code writes or opens files on disk, where a client could choose a
 //!   name;
-//! - it gains an HTTP route other than the WebSocket and the health check,
-//!   such as one that hands out a stored file.
+//! - it gains an HTTP route other than the WebSocket and the health check on
+//!   the public port, or other than the counters page and the health check on
+//!   the internal one (v0.9.66), such as one that hands out a stored file.
 
 use std::path::Path;
 use std::process::Command;
@@ -238,10 +239,15 @@ fn no_route_hands_out_a_file() {
         "the server must not nest, merge, fall back or serve files:\n{}",
         forbidden.join("\n")
     );
+    // In the order `apps` builds them: the internal app (the security
+    // counters and its own health check, never on the public port; see
+    // `tests/ataques.rs`), then the public one.
     assert_eq!(
         paths,
-        ["/v1/sync", "/health"],
-        "the server answers the WebSocket and the health check only"
+        ["/metrics", "/health", "/v1/sync", "/health"],
+        "the server answers the counters page and the health check on its \
+         internal port, and the WebSocket and the health check on the public \
+         one, nothing else"
     );
 }
 
