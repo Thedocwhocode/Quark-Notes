@@ -97,35 +97,88 @@ quem invadir a VPS não lê as cópias, não as troca e não as apaga.
 - No bucket, cada cópia vem com um `.sha256` ao lado, para conferir que nada mudou.
 - O ensaio completo roda no CI a cada PR (`deploy/backup/testar.sh`): faz um backup,
   confere que a cópia não traz nenhum texto do banco em claro, que uma chave secreta
-  no lugar da pública é recusada, que uma cópia adulterada é recusada e que restaurar
-  num banco limpo traz os mesmos dados e deixa o servidor subir sobre eles.
+  no lugar da pública é recusada, que uma cópia adulterada é recusada, que uma
+  restauração que falha no meio deixa o banco como estava, que restaurar num banco
+  limpo traz os mesmos dados e deixa o servidor subir sobre eles, e que uma cópia
+  maior que uma parte vai a um S3 de teste em partes e volta igual.
+- Uma cópia vai ao bucket em partes de 512 MiB (`QN_BACKUP_PART_MIB`): uma gravação
+  só no S3 cabe até 5 GB, e o banco pode passar disso. Cada parte leva a sua soma
+  MD5 e o bloqueio vale para a cópia inteira. Ponha no bucket uma regra de ciclo de
+  vida que apague envios em partes incompletos depois de 1 dia
+  (*AbortIncompleteMultipartUpload*): a credencial que só grava não consegue apagar
+  as partes de um envio que parou no meio.
+- O bloqueio guarda cada **versão** de um arquivo até a data dela: nem a credencial
+  do servidor nem quem a roubar apaga essa versão antes da hora. Mas um envio novo
+  com o mesmo nome cria outra versão por cima, e é ela que um download sem versão
+  traz. Os nomes levam a hora, então o backup nunca grava duas vezes no mesmo nome:
+  um nome com duas versões é obra de alguém. Por isso a restauração baixa sempre a
+  versão mais antiga, pelo ID dela (veja "Restaurar").
 
 ### Restaurar
 
 O roteiro completo, com o que avisar às pessoas, está em
 [Restaurar o backup](../docs/ROTEIRO-DE-INCIDENTE.md#restaurar-o-backup). Em resumo:
 
-1. Baixe do bucket a cópia mais recente de antes do problema, com o `.sha256`, para
-   um computador com a chave secreta.
-2. Pare o `sync` (`docker compose -f deploy/docker-compose.yml stop sync`). A
-   restauração recusa um banco com outras conexões abertas.
-3. Rode `qn-restore` na imagem do backup, com a cópia, a chave e a URL do banco.
-   O `--user` faz o contêiner rodar com o seu usuário, que lê a chave guardada só
-   para você (`chmod 600`); sem ele, o script para e diz que não lê o arquivo. A
-   senha do banco vem de `POSTGRES_PASSWORD`, a mesma do `.env`, definida no seu
-   terminal (nunca escrita no comando):
+Os passos 2 a 4 rodam **na VPS**, por SSH, porque o banco só existe na rede
+interna do compose (ele nunca fica exposto). Um `docker compose` rodado no seu
+computador falaria com um banco local, não com o de produção.
+
+1. **No seu computador**, baixe do bucket a cópia mais recente de antes do problema,
+   com o `.sha256`, **pela versão mais antiga de cada uma**, com uma credencial sua
+   que lê (nunca a do servidor). A credencial do servidor só grava, mas gravar no
+   mesmo nome cria uma versão nova por cima, e um download sem versão traz a mais
+   nova. A versão original é a mais antiga, gravada na hora que o nome diz:
 
    ```bash
-   docker compose -f deploy/docker-compose.yml --profile backup run --rm \
+   aws s3api list-object-versions --bucket SEU-BUCKET \
+     --prefix quark-notes/quark-sync-AAAA-MM-DDTHHMMSSZ.dump.age \
+     --query 'Versions[].[Key,VersionId,LastModified]' --output text
+   aws s3api get-object --bucket SEU-BUCKET --version-id ID-DA-MAIS-ANTIGA \
+     --key quark-notes/quark-sync-AAAA-MM-DDTHHMMSSZ.dump.age \
+     quark-sync-AAAA-MM-DDTHHMMSSZ.dump.age
+   ```
+
+   Faça o mesmo com o `.sha256`. Um nome com mais de uma versão é sinal de que
+   alguém usou a credencial do servidor para gravar por cima: trate como incidente.
+   Leve a cópia e a chave para a VPS numa pasta só sua, que some no fim:
+
+   ```bash
+   pasta=$(ssh vps 'mktemp -d')    # a pasta já nasce só do seu usuário (700)
+   scp quark-sync-AAAA-MM-DDTHHMMSSZ.dump.age* quark-backup.key "vps:$pasta/"
+   ```
+
+   A chave secreta só passa pela VPS durante a restauração; o passo 5 a tira de lá.
+2. **Na VPS** (`ssh vps`), ache o projeto do compose que o Dokploy subiu: o
+   `docker compose ls` mostra o nome (`NAME`) e o arquivo (`CONFIG FILES`). Use os
+   dois em todos os comandos abaixo, para falar com os mesmos contêineres e a mesma
+   rede. Pare **todo** servidor do Sync que use este banco: o `sync` deste projeto
+   (`docker compose -p NOME -f ARQUIVO stop sync`, ou "Stop" no painel do Dokploy) e
+   qualquer outro que aponte para ele (um deploy antigo, uma segunda réplica, um de
+   teste). A restauração recusa um banco com outras conexões abertas e, do começo
+   ao fim, segura a trava que um servidor precisa para subir: um que suba no meio
+   para sozinho, sem escrever.
+3. **Na VPS**, rode `qn-restore` na imagem do backup, com a cópia, a chave e a URL
+   do banco. O `--user` faz o contêiner rodar com o seu usuário, que lê a chave
+   guardada só para você; sem ele, o script para e diz que não lê o arquivo. A
+   senha do banco vem de `POSTGRES_PASSWORD`, a mesma cadastrada no Dokploy,
+   definida no seu terminal (nunca escrita no comando):
+
+   ```bash
+   docker compose -p NOME -f ARQUIVO --profile backup run --rm \
      --user "$(id -u):$(id -g)" \
-     -v "$PWD:/restaurar:ro" --entrypoint qn-restore backup \
+     -v "$pasta:/restaurar:ro" --entrypoint qn-restore backup \
      /restaurar/quark-sync-AAAA-MM-DDTHHMMSSZ.dump.age /restaurar/quark-backup.key \
      "postgres://quark:${POSTGRES_PASSWORD:?defina POSTGRES_PASSWORD}@db:5432/quark"
    ```
 
-4. Suba o `sync` de novo. Ele recebe uma geração nova do registro, e cada aparelho,
-   ao entrar, percebe a troca e reenvia sozinho o que tinha e a cópia não tem.
-5. Apague do computador a cópia baixada e tire a chave secreta de lá.
+   A restauração é uma transação só: se ela falha no meio (uma cópia cortada, o
+   disco cheio), o banco fica exatamente como estava, e tentar de novo parte do
+   mesmo ponto.
+4. **Na VPS**, suba o `sync` de novo (`docker compose -p NOME -f ARQUIVO start sync`).
+   Ele recebe uma geração nova do registro, e cada aparelho, ao entrar, percebe a
+   troca e reenvia sozinho o que tinha e a cópia não tem.
+5. **Tire a chave e a cópia da VPS** (`shred -u "$pasta"/* && rmdir "$pasta"`) e,
+   no seu computador, apague a cópia baixada.
 
 ## Pronto quando
 

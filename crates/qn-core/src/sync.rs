@@ -338,7 +338,18 @@ impl AccountClose {
 /// key's epoch had not been read here (see
 /// [`Workspace::left_out_before_move`]); the person is told at the next
 /// connection.
+/// Meta key prefix: the newest key epoch of each note read here (see
+/// [`Workspace::epoch_read`]), `epoch_read:{note}`. Cleared with the rest
+/// of a server's state on a move (`Store::clear_sync_state`, which names
+/// the same prefix), kept across a restore of the same server.
+const EPOCH_READ: &str = "epoch_read:";
+
 const MOVE_LEFT_OUT: &str = "move_left_out";
+
+/// The values of [`MOVE_LEFT_OUT`]: who took the people off, a move to
+/// another server or a server that came back from a backup.
+const LEFT_OUT_BY_MOVE: &[u8] = b"1";
+const LEFT_OUT_BY_RESTORE: &[u8] = b"restore";
 
 /// What the app says when an old account could not be closed because its
 /// close record predates the ML-DSA-87 signatures (see
@@ -433,6 +444,33 @@ struct LeftOut {
     shares: Option<Vec<u8>>,
 }
 
+/// Takes the people in `left_out` off, inside the caller's transaction:
+/// off the member list, with their shares on their way, kept out by
+/// `marks` (see `Workspace::left_out_marks`), and the person told at the
+/// next connection why (`by`, a value of [`MOVE_LEFT_OUT`]). Nothing when
+/// nobody is left out.
+fn store_left_out(
+    st: &qn_store::Store,
+    left_out: &LeftOut,
+    marks: &[(String, Vec<u8>)],
+    by: &[u8],
+) -> qn_store::Result<()> {
+    if left_out.members.is_empty() {
+        return Ok(());
+    }
+    for (note_id, account, _) in &left_out.members {
+        st.remove_member(note_id, account)?;
+    }
+    for (key, value) in marks {
+        st.set_meta(key, value)?;
+    }
+    match &left_out.shares {
+        Some(bytes) => st.set_meta(PENDING_SHARES, bytes)?,
+        None => st.delete_meta(PENDING_SHARES)?,
+    }
+    st.set_meta(MOVE_LEFT_OUT, by)
+}
+
 /// A share on its way. The grant goes first, naming the key version it
 /// hands over; the envelope with that key goes only once the server granted
 /// access, so a grant the server turns back (another device of ours stored
@@ -502,6 +540,31 @@ struct PendingShare {
 }
 
 impl PendingShare {
+    /// A share to `member` of note `note_id` (document `doc`) waiting for
+    /// its grant (`nonce`), with no envelope, for tests.
+    #[cfg(test)]
+    fn for_tests(note_id: &str, doc: [u8; 16], member: [u8; 16], nonce: u64) -> Self {
+        Self {
+            doc,
+            member,
+            note_id: note_id.to_owned(),
+            role: Role::Editor,
+            key_version: 1,
+            payload: vec![],
+            was_member: false,
+            granted: false,
+            nonce,
+            prev_role: None,
+            code: String::new(),
+            reseal_for: None,
+            superseded: vec![],
+            recorded: None,
+            recorded_seq: None,
+            fold: false,
+            keys_held: None,
+        }
+    }
+
     /// Whether the person already holds the note's keys, so an invite
     /// that leaves older ones out needs no fold (see `keys_held`).
     fn holds_keys(&self) -> bool {
@@ -912,12 +975,13 @@ pub struct SyncSession {
     /// followed again once a key arrives (manifest or key epoch).
     parked: HashSet<DocId>,
     /// Subscriptions sent and not answered yet, oldest first, each with
-    /// the count of [`SyncSession::unpark`] calls when it went out. The
-    /// server answers them in the order they went, so the front is the
-    /// one an answer is for, and an answer with more behind it is for a
+    /// the count of [`SyncSession::unpark`] calls when it went out and the
+    /// place in the log it asked to read from (its `since`). The server
+    /// answers them in the order they went, so the front is the one an
+    /// answer is for, and an answer with more behind it is for a
     /// subscription a newer one replaced (see
     /// [`SyncSession::subscription_answered`]).
-    subscribing: HashMap<DocId, VecDeque<u64>>,
+    subscribing: HashMap<DocId, VecDeque<Subscribing>>,
     /// How many times parked documents were followed again.
     unparks: u64,
     /// Documents whose log this session has read up to the head the server
@@ -1060,6 +1124,15 @@ pub struct SyncSession {
     /// whether even small items no longer fit. One entry per document,
     /// overwritten by the next fold: it cannot grow past the documents.
     fold_sizes: HashMap<DocId, usize>,
+    /// The newest key epoch of each note read in its log on this
+    /// connection, or stored there by us, as `(version, seq)`. A removal
+    /// owed again to a server that came back from a backup takes off only
+    /// the grants made before that place (see
+    /// `Workspace::restore_owed_removals`).
+    epochs_logged: HashMap<String, (u32, u64)>,
+    /// The removals owed to such a server sent on this connection, as
+    /// `(document, member)`: each goes once per connection.
+    owed_removals_sent: HashSet<([u8; 16], [u8; 16])>,
     changes: SyncChanges,
 }
 
@@ -1085,6 +1158,19 @@ impl SyncSession {
         self.pieces.remove(update);
         self.epochs_in_flight.remove(update);
         self.push_sizes.remove(update);
+    }
+
+    /// Remembers that the log of `note_id` holds its key epoch for
+    /// `version` at `seq`, keeping the newest version (see
+    /// [`SyncSession::epochs_logged`]).
+    fn epoch_logged(&mut self, note_id: &str, version: u32, seq: u64) {
+        let newest = self
+            .epochs_logged
+            .entry(note_id.to_owned())
+            .or_insert((version, seq));
+        if version >= newest.0 {
+            *newest = (version, seq);
+        }
     }
 
     /// Ends the pauses whose time is up (`now` in ms): whatever waited goes
@@ -1230,6 +1316,8 @@ impl SyncSession {
             quota_said: false,
             push_sizes: HashMap::new(),
             fold_sizes: HashMap::new(),
+            epochs_logged: HashMap::new(),
+            owed_removals_sent: HashSet::new(),
             changes: SyncChanges::default(),
         }
     }
@@ -1291,7 +1379,7 @@ impl SyncSession {
     /// an answer is for one the newer replaced (the note was parked and
     /// followed again meanwhile): its head says nothing of what the newer
     /// one still has to read. `None` when none was waiting.
-    fn subscription_answered(&mut self, doc: &DocId) -> Option<(u64, bool)> {
+    fn subscription_answered(&mut self, doc: &DocId) -> Option<(Subscribing, bool)> {
         let sent = self.subscribing.get_mut(doc)?;
         let at = sent.pop_front();
         let later = !sent.is_empty();
@@ -1308,6 +1396,17 @@ impl SyncSession {
             self.targets.remove(&doc);
         }
     }
+}
+
+/// A subscription on its way (see [`SyncSession::subscribing`]).
+#[derive(Clone, Copy, Debug)]
+struct Subscribing {
+    /// How many times parked documents had been followed again when it
+    /// went out ([`SyncSession::unpark`]).
+    unparks: u64,
+    /// The place in the document's log it asked to read from: the cursor
+    /// when it went out.
+    since: u64,
 }
 
 /// Meta key: the generation of this vault's header that the server turned
@@ -1417,37 +1516,14 @@ impl Workspace {
             } else {
                 LeftOut::default()
             };
-            // Out here until a share hands them that key or a newer one,
-            // so the shared member list does not bring them back (finding
-            // 15). Not a removal in the manifest: they may be someone a
-            // device of ours shared with and this one had not read yet.
-            let mut notes: HashMap<&str, Vec<([u8; 16], u32)>> = HashMap::new();
-            for (note_id, account, version) in &left_out.members {
-                notes.entry(note_id).or_default().push((*account, *version));
-            }
-            let mut left_out_meta = Vec::new();
-            for (note_id, people) in notes {
-                left_out_meta.push(self.left_out_with(note_id, &people)?);
-            }
+            let left_out_meta = self.left_out_marks(&left_out)?;
             // A different server knows nothing of our cursors, its name or
             // our notes. The new address, the mark that the move is under
             // way and the old server's state forgotten go in one
             // transaction; the rest of the move follows and the mark goes
             // only once all of it is done.
             self.store.transaction(|st| {
-                if !left_out.members.is_empty() {
-                    for (note_id, account, _) in &left_out.members {
-                        st.remove_member(note_id, account)?;
-                    }
-                    for (key, value) in &left_out_meta {
-                        st.set_meta(key, value)?;
-                    }
-                    match &left_out.shares {
-                        Some(bytes) => st.set_meta(PENDING_SHARES, bytes)?,
-                        None => st.delete_meta(PENDING_SHARES)?,
-                    }
-                    st.set_meta(MOVE_LEFT_OUT, b"1")?;
-                }
+                store_left_out(st, &left_out, &left_out_meta, LEFT_OUT_BY_MOVE)?;
                 st.set_meta(SYNC_MOVING, b"1")?;
                 st.set_meta("sync_server", server.as_bytes())?;
                 st.clear_sync_state()
@@ -1470,6 +1546,9 @@ impl Workspace {
     /// way, and the person is told at the next connection. Someone the
     /// epoch kept is shared with again by hand; nobody it left out gets the
     /// key back.
+    ///
+    /// A server that came back from a backup may have lost that epoch too,
+    /// so its restore takes the same people off (see `restore.rs`).
     fn left_out_before_move(&self) -> Result<LeftOut> {
         let mut members = Vec::new();
         let mut docs: Vec<([u8; 16], Vec<[u8; 16]>)> = Vec::new();
@@ -1505,6 +1584,22 @@ impl Workspace {
             .then(|| serde_json::to_vec(&shares))
             .transpose()?;
         Ok(LeftOut { members, shares })
+    }
+
+    /// The marks that keep the people in `left_out` out of the shared
+    /// member list until a share hands them that key or a newer one (finding
+    /// 15): `(meta key, value)`, one per note. Not a removal in the
+    /// manifest: they may be someone a device of ours shared with and this
+    /// one had not read yet.
+    fn left_out_marks(&self, left_out: &LeftOut) -> Result<Vec<(String, Vec<u8>)>> {
+        let mut notes: HashMap<&str, Vec<([u8; 16], u32)>> = HashMap::new();
+        for (note_id, account, version) in &left_out.members {
+            notes.entry(note_id).or_default().push((*account, *version));
+        }
+        notes
+            .into_iter()
+            .map(|(note_id, people)| self.left_out_with(note_id, &people))
+            .collect()
     }
 
     /// Finishes a move to another server that stopped halfway (a crash, a
@@ -1989,13 +2084,17 @@ impl Workspace {
                 self.generation_seen(generation)?;
                 s.phase = Phase::Ready;
                 s.account = Some(account);
-                if self.store.meta(MOVE_LEFT_OUT)?.is_some() {
+                if let Some(why) = self.store.meta(MOVE_LEFT_OUT)? {
                     self.store.delete_meta(MOVE_LEFT_OUT)?;
                     s.changes.tree = true;
-                    s.changes.errors.push(
-                        "moving to the new sync server took people off shared notes whose newest key had not fully synced here (share them again if they should keep them)"
-                            .into(),
-                    );
+                    let what = if why.as_slice() == LEFT_OUT_BY_RESTORE {
+                        "the sync server came back from a backup, which"
+                    } else {
+                        "moving to the new sync server"
+                    };
+                    s.changes.errors.push(format!(
+                        "{what} took people off shared notes whose newest key had not fully synced here (share them again if they should keep them)"
+                    ));
                 }
                 // The shared member list (finding 15): this device's list
                 // goes into the manifest once, and what the manifest holds
@@ -2018,9 +2117,10 @@ impl Workspace {
                 out.extend(self.roles_owed(s)?);
                 // Our ML-KEM card, and the cards still missing (entrega 8b).
                 out.extend(self.cards_owed(s)?);
-                // Removals and device revocations a server that came back
-                // from a backup has to be told again.
-                out.extend(self.restore_owed_msgs()?);
+                // Device revocations a server that came back from a backup
+                // has to be told again (its removals go from the poll, once
+                // each note's log is read: see `restore_owed_removals`).
+                out.extend(self.restore_owed_devices()?);
                 Ok(out)
             }
             ServerMsg::Ack {
@@ -2057,6 +2157,7 @@ impl Workspace {
                 // the key in use away).
                 let mut reused_mark = None;
                 if let Some((note_id, v)) = s.epochs_in_flight.remove(&update.0) {
+                    s.epoch_logged(&note_id, v, seq);
                     // Stored: from now on we may seal under this key.
                     self.raise_epoch_seen(&note_id, v)?;
                     self.raise_epoch_read(&note_id, v)?;
@@ -2209,14 +2310,19 @@ impl Workspace {
                 // step the cursor over what that catch-up has to bring
                 // (an update this device parked on, say). Its own answer
                 // does the rest.
-                if s.subscription_answered(&doc)
-                    .is_some_and(|(_, later)| later)
-                {
+                let answered = s.subscription_answered(&doc);
+                if answered.is_some_and(|(_, later)| later) {
                     return Ok(vec![]);
                 }
-                // A log that ends before what this device already read: the
-                // server lost data (see `Workspace::log_shorter`).
-                self.log_shorter(doc, head)?;
+                // A log that ends before what this device had read when it
+                // asked to follow it: the server lost data (see
+                // `Workspace::log_shorter`). Compared with that place, not
+                // with the cursor now: the catch-up may already have read
+                // past the head the server gave, with writes made after it
+                // (CodeRabbit on PR 100).
+                if let Some((sent, _)) = answered {
+                    self.log_shorter(head, sent.since)?;
+                }
                 // The server sends a document's catch-up before saying it
                 // is followed, on the same connection, so every key epoch
                 // that was in the log when this device subscribed has been
@@ -2335,7 +2441,7 @@ impl Workspace {
                     self.forget_pending_delete(d)?;
                 }
                 if let Some(d) = doc
-                    && let Some((sent_at, later)) = s.subscription_answered(&d)
+                    && let Some((sent, later)) = s.subscription_answered(&d)
                 {
                     // A refusal of a subscription a newer one replaced:
                     // the newer one gets its own answer.
@@ -2344,7 +2450,7 @@ impl Workspace {
                     }
                     let target = s.targets.remove(&d);
                     s.caught_up.remove(&d);
-                    let outdated = sent_at != s.unparks;
+                    let outdated = sent.unparks != s.unparks;
                     if !outdated {
                         s.parked.insert(d);
                     }
@@ -2445,7 +2551,10 @@ impl Workspace {
                 let mut granted = None;
                 let mut own = false;
                 let mut changed = false;
+                // Whoever the grant was for is on the note on the server.
+                let mut back_on = None;
                 if let Some(p) = pending.iter_mut().find(|p| p.nonce == nonce && !p.granted) {
+                    back_on = Some((p.doc, p.member));
                     p.granted = true;
                     p.superseded.clear();
                     out.push(envelope_msg(p));
@@ -2469,6 +2578,7 @@ impl Workspace {
                     // holds them with that role now, which a refusal of
                     // this share must leave in place (replies come in the
                     // order the grants went, so this one is the latest).
+                    back_on = Some((p.doc, p.member));
                     let i = p.superseded.iter().position(|e| e.nonce == nonce);
                     if let Some(i) = i {
                         let earlier = p.superseded.remove(i);
@@ -2507,6 +2617,15 @@ impl Workspace {
                             p.recorded_seq = Some(seq);
                         }
                     }
+                }
+                // Their earlier removal is undone: a server that comes back
+                // from a backup is not told it again. Only now, not when the
+                // share was made: a grant turned back leaves the removal in
+                // place (CodeRabbit on PR 100). Before the share is saved,
+                // so a write that fails here answers the grant again.
+                if let Some((doc, member)) = back_on {
+                    self.store
+                        .transaction(|st| removal_undone(st, doc, member))?;
                 }
                 if changed {
                     self.put_pending_shares(&pending)?;
@@ -2697,7 +2816,7 @@ impl Workspace {
                     // whose log, brought back from a backup, stops a few
                     // keys short: the keys in between go first, and it
                     // goes again after them (see `restore.rs`).
-                    if !self.climb_epochs(&note_id, update.0, announced, key_version)? {
+                    if !self.climb_epochs(&note_id, announced, key_version)? {
                         self.abandon_epochs(&note_id, key_version)?;
                     }
                 }
@@ -3124,15 +3243,22 @@ impl Workspace {
             if s.targets.contains_key(&doc) || s.parked.contains(&doc) {
                 continue;
             }
+            let sub_since = self.store.cursor(&doc.0)?;
             subs.push(Sub {
                 doc,
                 salt,
-                since: self.store.cursor(&doc.0)?,
+                since: sub_since,
                 intent,
             });
             // Following it again means reading its log again first.
             s.caught_up.remove(&doc);
-            s.subscribing.entry(doc).or_default().push_back(s.unparks);
+            s.subscribing
+                .entry(doc)
+                .or_default()
+                .push_back(Subscribing {
+                    unparks: s.unparks,
+                    since: sub_since,
+                });
             s.targets.insert(doc, target);
         }
         if !subs.is_empty() {
@@ -3181,6 +3307,9 @@ impl Workspace {
         // Our uploads whose pieces are all on the server, settled once the
         // index listing them is too (protocol 13).
         out.extend(self.settles_owed(s)?);
+        // Removals owed to a server that came back from a backup, once
+        // each note's log is read (see `restore.rs`).
+        out.extend(self.restore_owed_removals(s)?);
         // Key epochs go first; a note with one still on its way holds its
         // edits back, so nothing is sealed under a key members lack.
         // One epoch per note on its way at a time: the next one builds on
@@ -3502,6 +3631,7 @@ impl Workspace {
                                 self.store.advance_cursor(&doc.0, cursor)?;
                                 return Err(e);
                             }
+                            s.epoch_logged(note_id, checked.epoch.version, item.seq);
                         }
                     }
                 }
@@ -3731,7 +3861,7 @@ impl Workspace {
     fn epoch_read(&self, note_id: &str) -> Result<u32> {
         Ok(self
             .store
-            .meta_u32(&format!("epoch_read:{note_id}"))?
+            .meta_u32(&format!("{EPOCH_READ}{note_id}"))?
             .unwrap_or(0))
     }
 
@@ -3739,7 +3869,7 @@ impl Workspace {
     fn raise_epoch_read(&self, note_id: &str, version: u32) -> Result<()> {
         Ok(self
             .store
-            .raise_meta_u32(&format!("epoch_read:{note_id}"), version)?)
+            .raise_meta_u32(&format!("{EPOCH_READ}{note_id}"), version)?)
     }
 
     /// The queued epochs of `note_id` that announce, on a new server (or
@@ -4336,8 +4466,11 @@ impl Workspace {
             .map_err(CoreError::from)
             .and_then(|pending| {
                 Ok(self.store.transaction(|st| {
+                    // The removal's record stays until the grant goes
+                    // through (see the `Granted`): a grant turned back
+                    // must leave it, or a server that comes back from a
+                    // backup is never told again (CodeRabbit on PR 100).
                     st.add_member_since(note_id, &member.0, &code, role_name(role), key.version)?;
-                    removal_undone(st, doc.0, member.0)?;
                     st.remember_contact(&member.0, &code, now_ms())?;
                     st.set_meta(PENDING_SHARES, &pending)?;
                     if let Some(left) = &awaiting {
@@ -8308,6 +8441,23 @@ mod stale_tests {
         pushed_epoch_bytes(out).map(|(id, data)| (id, KeyEpoch::from_wire(data, note_id).unwrap()))
     }
 
+    /// Removes each member of `steps` from `note_id` in turn, one key
+    /// change each, and acks every new key at its `seq`, as the server
+    /// would: a note that went through a few key changes.
+    pub(in crate::sync) fn rotations_acked(
+        w: &mut Workspace,
+        s: &mut SyncSession,
+        note_id: &str,
+        doc: DocId,
+        steps: &[([u8; 16], u64)],
+    ) {
+        for (who, seq) in steps {
+            w.remove_and_rotate(note_id, who).unwrap();
+            let (e, _) = pushed_epoch(&w.sync_poll(s).unwrap()).unwrap();
+            w.sync_handle(s, ack(doc, e, *seq)).unwrap();
+        }
+    }
+
     fn manifest_key_version(w: &Workspace, note_id: &str) -> u32 {
         let n = w
             .manifest
@@ -10705,9 +10855,27 @@ mod stale_tests {
     /// 2, stays.
     #[test]
     fn a_move_with_an_unread_epoch_takes_off_whoever_it_may_have_left_out() {
+        unread_epoch_leaves_out(|w| w.enable_sync("ws://127.0.0.1:2/v1/sync").unwrap());
+    }
+
+    /// The same when the server comes back from a backup: its log may no
+    /// longer show that epoch, and key 2 is announced there again
+    /// (CodeRabbit on PR 100).
+    #[test]
+    fn a_restore_with_an_unread_epoch_takes_off_whoever_it_may_have_left_out() {
+        unread_epoch_leaves_out(|w| {
+            assert!(welcomed(w, Some(Fixed([1; 16]))).1.is_ok());
+            assert!(welcomed(w, Some(Fixed([2; 16]))).1.is_err(), "restored");
+        });
+    }
+
+    /// Key 2 of our note, without Bia, reaches this device by the manifest
+    /// before its epoch; Carol is listed from key 2. After `leave` (the
+    /// server's state forgotten), Bia is off with her share, Carol stays,
+    /// key 2 is announced to Carol alone, and the person is told once.
+    fn unread_epoch_leaves_out(leave: impl FnOnce(&mut Workspace)) {
         let d = tempfile::tempdir().unwrap();
-        let mut w = workspace(&d);
-        w.enable_sync("ws://127.0.0.1:1/v1/sync").unwrap();
+        let mut w = synced_workspace(&d);
         let (b, c) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let (bia_ws, carol_ws) = (workspace(&b), workspace(&c));
         let (bia_id, carol_id) = (bia_ws.identity.public(), carol_ws.identity.public());
@@ -10727,7 +10895,7 @@ mod stale_tests {
             .unwrap();
         assert_eq!(w.pending_shares().unwrap().len(), 1);
 
-        w.enable_sync("ws://127.0.0.1:2/v1/sync").unwrap();
+        leave(&mut w);
         let members: Vec<[u8; 16]> = w
             .store
             .members(&note_id)
@@ -10737,7 +10905,12 @@ mod stale_tests {
             .collect();
         assert!(!members.contains(&bia.0), "{members:?}");
         assert!(members.contains(&carol.0), "{members:?}");
-        assert!(w.pending_shares().unwrap().is_empty());
+        assert!(
+            w.pending_shares()
+                .unwrap()
+                .iter()
+                .all(|p| p.member != bia.0)
+        );
         let (s, out) = reconnect(&mut w);
         let (_, epoch) = pushed_epoch_of(&out, &note_id).expect("key 2 is announced");
         assert_eq!(epoch.version, 2);
@@ -10746,7 +10919,7 @@ mod stale_tests {
             "left out"
         );
         assert!(epoch.key_for(&carol_ws.identity).unwrap().is_some());
-        assert!(grants(&out).is_empty(), "{out:?}");
+        assert!(grants(&out).iter().all(|g| g.0 != bia), "{out:?}");
         assert_eq!(s.changes.errors.len(), 1, "{:?}", s.changes.errors);
         assert!(s.changes.errors[0].contains("took people off"));
         // Told once.
@@ -10767,11 +10940,13 @@ mod stale_tests {
         let (bia_id, carol_id) = (bia_ws.identity.public(), carol_ws.identity.public());
         let (mut s, note_id, doc) = one_edit_acked(&mut w);
         share_delivered(&mut w, &mut s, &note_id, doc, &bia_id);
-        for (who, seq) in [([9u8; 16], 2), ([8u8; 16], 3)] {
-            w.remove_and_rotate(&note_id, &who).unwrap();
-            let (e, _) = pushed_epoch(&w.sync_poll(&mut s).unwrap()).unwrap();
-            w.sync_handle(&mut s, ack(doc, e, seq)).unwrap();
-        }
+        rotations_acked(
+            &mut w,
+            &mut s,
+            &note_id,
+            doc,
+            &[([9u8; 16], 2), ([8u8; 16], 3)],
+        );
         let newest = w.newest_key_version(&note_id).unwrap();
         assert!(newest >= 3, "{newest}");
         let carol = account_of(&carol_id);
@@ -10795,7 +10970,7 @@ mod stale_tests {
 
     /// Sharing a note again with someone taken off it forgets the removal,
     /// so a server that comes back from a backup is not told to take them
-    /// off again (local review of v0.9.67).
+    /// off again (local review of v0.9.67), once the grant went through.
     #[test]
     fn sharing_again_forgets_the_removal() {
         let d = tempfile::tempdir().unwrap();
@@ -10805,20 +10980,34 @@ mod stale_tests {
         let (mut s, note_id, doc) = one_edit_acked(&mut w);
         let bia = account_of(&bia_id);
         w.removal_confirmed(doc, bia).unwrap();
-        assert_eq!(
+        let removals = |w: &Workspace| {
             w.store
                 .meta_prefixed("restore_done:removal:")
                 .unwrap()
-                .len(),
-            1
-        );
+                .len()
+        };
+        assert_eq!(removals(&w), 1);
+        // A share turned back (another device of ours took them off
+        // meanwhile) leaves the removal kept (CodeRabbit on PR 100).
+        let out = w
+            .share_note(&mut s, &note_id, &share_code(&bia_id), Role::Editor)
+            .unwrap();
+        assert_eq!(removals(&w), 1, "kept while the grant is on its way");
+        w.sync_handle(
+            &mut s,
+            ServerMsg::GrantStale {
+                doc,
+                member: account_of(&bia_id),
+                key_version: 2,
+                nonce: grant_nonce(&out),
+                member_role: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(removals(&w), 1, "a grant turned back undoes nothing");
+        // One that goes through forgets it.
         share_delivered(&mut w, &mut s, &note_id, doc, &bia_id);
-        assert!(
-            w.store
-                .meta_prefixed("restore_done:removal:")
-                .unwrap()
-                .is_empty()
-        );
+        assert_eq!(removals(&w), 0);
     }
 
     /// A move of a vault whose keys' epochs were all read here takes no one

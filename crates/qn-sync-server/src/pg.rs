@@ -1858,3 +1858,25 @@ impl Repo for PgRepo {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    /// The restore script (`deploy/backup/restore.sh`) holds this same lock
+    /// for its whole transaction, so a server started half way through a
+    /// restore cannot claim the database and write before the new writer
+    /// generation lands. A key changed on one side only would quietly drop
+    /// that guard.
+    ///
+    /// > Analogy: the "closed for stocktaking" sign and the shop key are
+    /// > the same key; change the lock and the sign must change with it.
+    #[test]
+    fn the_restore_script_holds_the_writer_lock() {
+        let script = include_str!("../../../deploy/backup/restore.sh");
+        assert!(
+            script.contains(&format!("writer_lock={}", super::SOLE_WRITER_LOCK)),
+            "restore.sh must take the server's lock key {}",
+            super::SOLE_WRITER_LOCK
+        );
+        assert!(script.contains("pg_try_advisory_xact_lock($writer_lock)"));
+    }
+}

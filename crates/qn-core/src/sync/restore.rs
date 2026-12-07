@@ -32,7 +32,10 @@ use std::collections::{HashMap, HashSet};
 use qn_sync_proto::{AccountId, ClientMsg, DocId, Fixed, ItemKind};
 use serde_bytes::ByteBuf;
 
-use super::{EPOCH_REUSED, PENDING_REVOKES, PendingDelete, REUSED_STEP, store_pending_deletes};
+use super::{
+    EPOCH_READ, EPOCH_REUSED, LEFT_OUT_BY_RESTORE, PENDING_REVOKES, PendingDelete, REUSED_STEP,
+    SyncSession, Target, store_left_out, store_pending_deletes,
+};
 use crate::history::owe_folds;
 use crate::workspace::MANIFEST_FOLD;
 use crate::{CoreError, Result, Workspace, now_ms};
@@ -185,14 +188,14 @@ impl Workspace {
         }
     }
 
-    /// The server says the log of `doc` ends at `head`, before the place
-    /// this device already read up to: logs never shrink (a deleted
-    /// document is never used again, and a fold or an emptying keeps the
-    /// head), so the server lost data, most likely brought back from a
-    /// backup by hand without making a new generation. Handled as a new
-    /// generation.
-    pub(super) fn log_shorter(&mut self, doc: DocId, head: u64) -> Result<()> {
-        if head >= self.store.cursor(&doc.0)? {
+    /// The server says a document's log ends at `head`, before `since`,
+    /// the place this device had read up to when it asked to follow it:
+    /// logs never shrink (a deleted document is never used again, and a
+    /// fold or an emptying keeps the head), so the server lost data, most
+    /// likely brought back from a backup by hand without making a new
+    /// generation. Handled as a new generation.
+    pub(super) fn log_shorter(&mut self, head: u64, since: u64) -> Result<()> {
+        if head >= since {
             return Ok(());
         }
         self.store.set_meta(SYNC_RESTORED, b"1")?;
@@ -224,12 +227,23 @@ impl Workspace {
                 })
                 .collect::<std::result::Result<_, _>>()?;
         kept.extend(self.store.meta_prefixed(DONE)?);
+        // What this device read stays read: the same server, and the
+        // epochs it lost are announced again below. A note whose newest
+        // key came here before its epoch was read may have left out people
+        // still listed here, and the restored log may not show that epoch
+        // any more: they leave the list first (fail closed, as a move to
+        // another server does), so the key announced again never reaches
+        // them (CodeRabbit on PR 100). Kept read, a restore cut short and
+        // done again takes off no one else.
+        kept.extend(self.store.meta_prefixed(EPOCH_READ)?);
+        let left_out = self.left_out_before_move()?;
+        let marks = self.left_out_marks(&left_out)?;
         self.store.transaction(|st| {
             st.clear_sync_state()?;
             for (k, v) in &kept {
                 st.set_meta(k, v)?;
             }
-            Ok(())
+            store_left_out(st, &left_out, &marks, LEFT_OUT_BY_RESTORE)
         })?;
         self.seed_sync()?;
         self.restart_on_new_server()?;
@@ -338,26 +352,83 @@ impl Workspace {
         Ok(())
     }
 
-    /// What is still owed to a server that came back from a backup, as the
-    /// messages that tell it again (sent at login, see the `Welcome`).
-    pub(super) fn restore_owed_msgs(&self) -> Result<Vec<ClientMsg>> {
+    /// The device revocations still owed to a server that came back from a
+    /// backup, as the messages that tell it again (sent at login, see the
+    /// `Welcome`).
+    pub(super) fn restore_owed_devices(&self) -> Result<Vec<ClientMsg>> {
+        devices_under(&self.store, OWED)?
+            .into_iter()
+            .map(|device| {
+                Ok(ClientMsg::RevokeDevice {
+                    device: Fixed(device),
+                    signature: Fixed(self.identity.sign_device_revoke(&device)),
+                    pq_signature: ByteBuf::from(self.identity.sign_device_revoke_pq(&device)?),
+                })
+            })
+            .collect()
+    }
+
+    /// The removals still owed to a server that came back from a backup,
+    /// each sent once per connection, from the poll, and only once its
+    /// note's log was read here and holds the note's newest key, the one
+    /// that leaves the person out. The removal names where that key's epoch
+    /// sits in the log, so it takes off only a grant made before it: a
+    /// share that another device of ours made since the restore stays
+    /// (CodeRabbit on PR 100). Someone back on the note here is skipped
+    /// while their share is on its way (a share turned back owes the
+    /// removal again), and no longer owed once on the note for good.
+    ///
+    /// > Analogy: a letter of dismissal dated after the last staff list.
+    /// > It ends whoever was on that list, never someone hired after it.
+    pub(super) fn restore_owed_removals(&mut self, s: &mut SyncSession) -> Result<Vec<ClientMsg>> {
+        let owed = removals_under(&self.store, OWED)?;
+        if owed.is_empty() {
+            return Ok(vec![]);
+        }
+        let pending = self.pending_shares()?;
         let mut out = Vec::new();
-        for device in devices_under(&self.store, OWED)? {
-            out.push(ClientMsg::RevokeDevice {
-                device: Fixed(device),
-                signature: Fixed(self.identity.sign_device_revoke(&device)),
-                pq_signature: ByteBuf::from(self.identity.sign_device_revoke_pq(&device)?),
+        let mut settled = Vec::new();
+        for (doc, member) in owed {
+            let id = Fixed(doc);
+            let Some(Target::Note(note_id)) = s.targets.get(&id).cloned() else {
+                continue;
+            };
+            if s.owed_removals_sent.contains(&(doc, member)) || !s.caught_up.contains(&id) {
+                continue;
+            }
+            if pending.iter().any(|p| p.doc == doc && p.member == member) {
+                continue;
+            }
+            let back = self
+                .store
+                .members(&note_id)?
+                .into_iter()
+                .any(|(account, _)| account == member);
+            if back {
+                settled.push((doc, member));
+                continue;
+            }
+            let newest = self.newest_key_version(&note_id)?;
+            let Some(&(version, seq)) = s.epochs_logged.get(&note_id) else {
+                continue;
+            };
+            if version < newest {
+                continue;
+            }
+            s.owed_removals_sent.insert((doc, member));
+            out.push(ClientMsg::Revoke {
+                doc: id,
+                member: Fixed(member),
+                before: Some(seq),
             });
         }
-        for (doc, member) in removals_under(&self.store, OWED)? {
-            // No place in the log: the restored log's places are not the
-            // ones the removal was first made against, and the person is
-            // not on the note here (see `owe_again_after_restore`).
-            out.push(ClientMsg::Revoke {
-                doc: Fixed(doc),
-                member: Fixed(member),
-                before: None,
-            });
+        if !settled.is_empty() {
+            self.store.transaction(|st| {
+                for (doc, member) in &settled {
+                    st.delete_meta(&removal_key(OWED, *doc, *member))?;
+                }
+                Ok(())
+            })?;
         }
         Ok(out)
     }
@@ -422,9 +493,11 @@ impl Workspace {
     /// first, oldest first and ahead of everything else queued for the
     /// note, built on the one before, with the keys this device holds; the
     /// turned-back announcement stays queued and goes again after them.
-    /// Returns `false`, changing nothing, when this is not such a case (a
-    /// key change of ours that lost, or a log already holding the key) or a
-    /// key in between is missing here; the epoch is then abandoned as usual.
+    /// The same holds for a key change of ours still waiting, made on top
+    /// of keys the log lost. Returns `false`, changing nothing, when this is
+    /// not such a case (a key change of ours that lost, or a log already
+    /// holding the key) or a key in between is missing here; the epoch is
+    /// then abandoned as usual.
     ///
     /// > Analogy: a staircase whose top steps were knocked off. Rebuilding
     /// > only the top step leaves it floating; the steps are laid again from
@@ -432,16 +505,18 @@ impl Workspace {
     pub(super) fn climb_epochs(
         &mut self,
         note_id: &str,
-        turned_back: [u8; 16],
         announced: u32,
         server_newest: u32,
     ) -> Result<bool> {
         if server_newest == 0 || server_newest.saturating_add(1) >= announced {
             return Ok(false);
         }
-        if !self.reused_epochs(note_id)?.contains(&turned_back) {
-            return Ok(false);
-        }
+        // A log stops short of a key it already stored only after a
+        // restore: epochs go one at a time, each once the one before is
+        // stored. So the turned-back epoch need not be an announcement of
+        // a key we held: a key change of ours still waiting (a removal)
+        // goes again after the missing steps too, as the new key it is,
+        // with the removal still waiting on it (CodeRabbit on PR 100).
         let mut steps = Vec::new();
         for version in server_newest + 1..announced {
             let Some(epoch) = self.reannounce_epoch(note_id, version)? else {
@@ -479,10 +554,12 @@ impl Workspace {
 
 #[cfg(test)]
 mod tests {
-    use super::super::stale_tests::{ack, pushed_epoch, synced_edit_acked, welcomed};
+    use super::super::stale_tests::{
+        ack, pushed_epoch, rotations_acked, synced_edit_acked, welcomed,
+    };
     use super::*;
     use crate::sync::SyncSession;
-    use qn_sync_proto::ServerMsg;
+    use qn_sync_proto::{Role, ServerMsg};
 
     /// A login on a fresh connection, welcomed by a server whose log
     /// generation is `generation` repeated.
@@ -558,23 +635,46 @@ mod tests {
         );
     }
 
+    /// A session that asked to follow `doc` from `since`, as a poll does.
+    fn following_from(doc: DocId, since: u64) -> SyncSession {
+        let mut s = SyncSession::ready_for_tests();
+        s.subscribing
+            .entry(doc)
+            .or_default()
+            .push_back(super::super::Subscribing {
+                unparks: s.unparks,
+                since,
+            });
+        s
+    }
+
     #[test]
     fn a_log_that_ends_before_what_was_read_is_a_restore() {
         let (_d, mut w, _, note_id, doc) = synced_edit_acked();
         w.store.advance_cursor(&doc.0, 5).unwrap();
-
-        // A head at or past the cursor is the usual case.
-        let mut s = SyncSession::ready_for_tests();
         let subscribed = |head| ServerMsg::Subscribed {
             doc,
             head,
             writable: true,
         };
+
+        // A head at or past where the subscription started is the usual
+        // case.
+        let mut s = following_from(doc, 5);
         assert!(w.sync_handle(&mut s, subscribed(5)).is_ok());
         assert!(!queued(&w, &note_id));
 
-        // Logs never shrink: one that ends before it lost data.
-        let mut s = SyncSession::ready_for_tests();
+        // The server read its head (5) before the catch-up, which then
+        // brought a later write too, so the cursor (7) is past it: a
+        // healthy log, not a restore (CodeRabbit on PR 100).
+        w.store.advance_cursor(&doc.0, 7).unwrap();
+        let mut s = following_from(doc, 5);
+        assert!(w.sync_handle(&mut s, subscribed(5)).is_ok());
+        assert!(!queued(&w, &note_id));
+
+        // Logs never shrink: one that ends before where the subscription
+        // started lost data.
+        let mut s = following_from(doc, 7);
         let out = w.sync_handle(&mut s, subscribed(2));
         assert!(asks_to_reconnect(&out), "{out:?}");
         assert!(queued(&w, &note_id), "the note goes again");
@@ -583,6 +683,22 @@ mod tests {
             0,
             "read again from the start"
         );
+    }
+
+    /// Session `s` follows `doc` (note `note_id`) and read its log to the
+    /// end, which holds the note's key epoch for `version` at `seq`.
+    fn log_read(s: &mut SyncSession, doc: DocId, note_id: &str, version: u32, seq: u64) {
+        s.targets.insert(doc, Target::Note(note_id.to_owned()));
+        s.caught_up.insert(doc);
+        s.epoch_logged(note_id, version, seq);
+    }
+
+    /// Whether `out` takes `member` off `doc` with exactly `before`.
+    fn removes(out: &[ClientMsg], doc: DocId, member: AccountId, before: Option<u64>) -> bool {
+        out.iter().any(|m| {
+            matches!(m, ClientMsg::Revoke { doc: d, member: who, before: b }
+                if *d == doc && *who == member && *b == before)
+        })
     }
 
     #[test]
@@ -596,23 +712,122 @@ mod tests {
         both_confirmed(&mut w, &mut s, doc, bia, laptop);
         assert!(tells_none(&welcome(&mut w, 1).1.unwrap()));
 
-        // Back from a backup: both are told again at every login, the
-        // removal with no place in the log, until the server answers.
+        // Back from a backup: the revocation is told again at every login,
+        // until the server answers.
         assert!(asks_to_reconnect(&welcome(&mut w, 2).1));
         for _ in 0..2 {
             let out = welcome(&mut w, 2).1.unwrap();
-            assert!(out.iter().any(|m| matches!(
-                m,
-                ClientMsg::Revoke { doc: d, member, before: None } if *d == doc && *member == bia
-            )));
             assert!(out.iter().any(
                 |m| matches!(m, ClientMsg::RevokeDevice { device, .. } if device.0 == laptop)
             ));
+            assert!(!removes(&out, doc, bia, None), "never without a place");
         }
+
+        // The removal waits until the note's log is read here and holds
+        // its newest key (version 2), then names that key's place in the
+        // log, once per connection (CodeRabbit on PR 100).
         let (mut s, _) = welcome(&mut w, 2);
+        assert!(
+            w.restore_owed_removals(&mut s).unwrap().is_empty(),
+            "not read"
+        );
+        log_read(&mut s, doc, &note_id, 1, 30);
+        assert!(
+            w.restore_owed_removals(&mut s).unwrap().is_empty(),
+            "older key"
+        );
+        s.epoch_logged(&note_id, 2, 40);
+        let out = w.restore_owed_removals(&mut s).unwrap();
+        assert!(removes(&out, doc, bia, Some(40)), "{out:?}");
+        assert!(w.restore_owed_removals(&mut s).unwrap().is_empty(), "once");
         both_confirmed(&mut w, &mut s, doc, bia, laptop);
         assert!(w.store.meta_prefixed(OWED).unwrap().is_empty());
         assert!(tells_none(&welcome(&mut w, 2).1.unwrap()));
+    }
+
+    #[test]
+    fn a_removal_owed_again_waits_for_a_share_and_ends_with_its_grant() {
+        let (_d, mut w, _, note_id, doc) = synced_edit_acked();
+        let bia = Fixed([9u8; 16]);
+        w.removal_confirmed(doc, bia).unwrap();
+        assert!(welcome(&mut w, 1).1.is_ok());
+        assert!(asks_to_reconnect(&welcome(&mut w, 2).1));
+        assert_eq!(
+            removals_under(&w.store, OWED).unwrap(),
+            vec![(doc.0, bia.0)]
+        );
+
+        // A share to them on its way: the removal waits, and stays owed
+        // (a share turned back must not leave them on the server).
+        let share = super::super::PendingShare::for_tests(&note_id, doc.0, bia.0, 77);
+        w.put_pending_shares(&[share]).unwrap();
+        let (mut s, _) = welcome(&mut w, 2);
+        log_read(&mut s, doc, &note_id, 1, 30);
+        assert!(w.restore_owed_removals(&mut s).unwrap().is_empty());
+        assert_eq!(removals_under(&w.store, OWED).unwrap().len(), 1);
+
+        // The grant goes through: the removal is undone, owed and kept.
+        w.sync_handle(
+            &mut s,
+            ServerMsg::Granted {
+                doc,
+                member: bia,
+                role: Role::Editor,
+                nonce: 77,
+            },
+        )
+        .unwrap();
+        assert!(removals_under(&w.store, OWED).unwrap().is_empty());
+        assert!(removals_under(&w.store, DONE).unwrap().is_empty());
+    }
+
+    /// Key 3 was stored, key 4 (a removal) is still on its way, and the
+    /// server came back from a backup holding key 2: key 3 goes again
+    /// first, and key 4 after it, still a key change of ours with the
+    /// removal waiting on it (CodeRabbit on PR 100).
+    #[test]
+    fn a_waiting_key_change_goes_again_after_the_keys_the_log_lost() {
+        let (_d, mut w, mut s, note_id, doc) = synced_edit_acked();
+        rotations_acked(
+            &mut w,
+            &mut s,
+            &note_id,
+            doc,
+            &[([9u8; 16], 2), ([8u8; 16], 3)],
+        );
+        w.remove_and_rotate(&note_id, &[7u8; 16]).unwrap();
+        let (key4, epoch) = pushed_epoch(&w.sync_poll(&mut s).unwrap()).unwrap();
+        assert_eq!(epoch.version, 4);
+        w.sync_handle(
+            &mut s,
+            ServerMsg::EpochStale {
+                doc,
+                update: Fixed(key4),
+                key_version: 2,
+            },
+        )
+        .unwrap();
+        let queued: Vec<(u32, [u8; 16])> = w
+            .store
+            .outbox()
+            .unwrap()
+            .into_iter()
+            .filter(|(_, n, kind, _)| n == &note_id && *kind == ItemKind::KeyEpoch.code() as i64)
+            .map(|(id, _, _, data)| (qn_sync_proto::key_epoch_version(&data).unwrap(), id))
+            .collect();
+        assert_eq!(
+            queued,
+            vec![(3, queued[0].1), (4, key4)],
+            "key 3, then key 4"
+        );
+        assert_eq!(w.newest_key_version(&note_id).unwrap(), 4, "key 4 kept");
+        let waiting = w.pending_revokes().unwrap();
+        assert!(
+            waiting
+                .iter()
+                .any(|p| p.epoch == key4 && p.member == [7u8; 16]),
+            "{waiting:?}"
+        );
     }
 
     #[test]

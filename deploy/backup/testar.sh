@@ -11,9 +11,13 @@
 # num banco limpo e confere:
 #   - a cópia cifrada não contém o texto marcado que foi gravado no banco;
 #   - a restauração recusa um banco com outra conexão aberta e uma cópia adulterada;
+#   - uma restauração que falha no meio deixa o banco exatamente como estava;
 #   - os dados voltam iguais, a geração do registro volta vazia (nova) e a geração
 #     de escrita sobe acima da de antes;
-#   - o servidor sobe sobre os dados restaurados e responde.
+#   - o servidor sobe sobre os dados restaurados e responde;
+#   - com QN_TEST_S3_ENDPOINT (um S3 de teste, como o moto, com credenciais
+#     quaisquer em AWS_ACCESS_KEY_ID e AWS_SECRET_ACCESS_KEY), uma cópia maior que
+#     uma parte vai ao bucket em partes e volta igual, byte a byte.
 #
 # > Analogia: o treino de incêndio. Ninguém espera o prédio pegar fogo para
 # > descobrir que a escada de emergência está trancada.
@@ -44,6 +48,7 @@ db_url() {
 suffix=$$
 src_name=qn_backup_src_$suffix
 dst_name=qn_backup_dst_$suffix
+big_name=qn_backup_big_$suffix
 src=$(db_url "$src_name")
 dst=$(db_url "$dst_name")
 work=$(mktemp -d)
@@ -58,10 +63,22 @@ cleanup() {
   wait 2>/dev/null || true
   q "$QN_TEST_ADMIN_URL" "DROP DATABASE IF EXISTS $src_name" > /dev/null 2>&1 || true
   q "$QN_TEST_ADMIN_URL" "DROP DATABASE IF EXISTS $dst_name" > /dev/null 2>&1 || true
-  rm -f -- "$work"/key.txt "$work"/server.log "$work"/copias/*.age "$work"/copias/*.sha256
-  rmdir -- "$work/copias" "$work" 2>/dev/null || true
+  q "$QN_TEST_ADMIN_URL" "DROP DATABASE IF EXISTS $big_name" > /dev/null 2>&1 || true
+  rm -f -- "$work"/key.txt "$work"/server.log "$work"/sem-leitura.txt "$work"/sem-leitura.err "$work"/copias/*.age "$work"/copias/*.sha256
+  rm -f -- "$work"/grande/*.age "$work"/grande/*.sha256 "$work"/baixada
+  rmdir -- "$work/copias" "$work/grande" "$work" 2>/dev/null || true
 }
 trap cleanup EXIT
+
+# Troca um bit do byte na posição $2 do arquivo $1: o byte sempre muda, seja qual
+# for o valor de antes (escrever um "x" fixo não mudaria um byte que já é "x").
+flip_byte() {
+  local b
+  b=$(od -An -tu1 -j "$2" -N1 -- "$1" | tr -d ' ')
+  [ -n "$b" ] || fail "o arquivo $1 não tem o byte $2"
+  # shellcheck disable=SC2059 # o formato é o próprio byte, em octal
+  printf "$(printf '\\%03o' $((b ^ 1)))" | dd of="$1" bs=1 seek="$2" conv=notrunc 2> /dev/null
+}
 
 # Sobe o servidor sobre o banco $1 e espera ele responder; deixa o pid em server_pid.
 start_server() {
@@ -119,6 +136,42 @@ if QN_BACKUP_DATABASE_URL="$src" QN_BACKUP_AGE_RECIPIENT="AGE-SECRET-KEY-1XYZ" \
   fail "o backup aceitou uma chave secreta"
 fi
 
+# 3b. Com um S3 de teste, o envio em partes: um banco com uns 20 MB que não se
+# comprimem, em partes de 5 MiB (o mínimo do S3), num bucket com bloqueio de
+# objetos. A cópia baixada do bucket tem que ser a mesma deixada na pasta local.
+if [ -n "${QN_TEST_S3_ENDPOINT:-}" ]; then
+  bucket=qn-ensaio-$suffix
+  aws s3api --endpoint-url "$QN_TEST_S3_ENDPOINT" create-bucket --bucket "$bucket" \
+    --object-lock-enabled-for-bucket > /dev/null
+  q "$QN_TEST_ADMIN_URL" "CREATE DATABASE $big_name" > /dev/null
+  big=$(db_url "$big_name")
+  q "$big" "
+CREATE TABLE qn_log_generation (value bytea);
+CREATE TABLE enchimento AS
+  SELECT (SELECT string_agg(md5(random()::text || g || i), '') FROM generate_series(1, 2000) i) AS t
+  FROM generate_series(1, 600) g;
+" > /dev/null
+  QN_BACKUP_DATABASE_URL="$big" QN_BACKUP_AGE_RECIPIENT="$recipient" \
+    QN_BACKUP_DIR="$work/grande" QN_BACKUP_S3_BUCKET="$bucket" \
+    QN_BACKUP_S3_ENDPOINT="$QN_TEST_S3_ENDPOINT" QN_BACKUP_RETAIN_DAYS=1 \
+    QN_BACKUP_PART_MIB=5 "$here/backup.sh"
+  local_copy=$(ls "$work"/grande/*.dump.age)
+  [ "$(stat -c %s "$local_copy")" -gt $((10 * 1024 * 1024)) ] || fail "a cópia grande ficou pequena demais para ir em partes"
+  key="quark-notes/$(basename "$local_copy")"
+  aws s3api --endpoint-url "$QN_TEST_S3_ENDPOINT" get-object --bucket "$bucket" \
+    --key "$key" "$work/baixada" > /dev/null
+  cmp -s -- "$local_copy" "$work/baixada" || fail "a cópia que voltou do bucket difere da enviada"
+  # Um objeto enviado em N partes tem ETag terminado em "-N".
+  etag=$(aws s3api --endpoint-url "$QN_TEST_S3_ENDPOINT" head-object --bucket "$bucket" \
+    --key "$key" --query ETag --output text)
+  case "$etag" in
+    *-[2-9]\" | *-[1-9][0-9]*\") ;;
+    *) fail "a cópia não foi em partes (ETag $etag)" ;;
+  esac
+  q "$QN_TEST_ADMIN_URL" "DROP DATABASE $big_name" > /dev/null
+  echo "testar-backup: envio em partes ok ($etag)"
+fi
+
 # 4. A restauração recusa um banco com outra conexão aberta (um servidor vivo).
 psql --dbname="$dst" -X -q -c "SELECT pg_sleep(30)" > /dev/null 2>&1 &
 holder_pid=$!
@@ -137,7 +190,8 @@ q "$QN_TEST_ADMIN_URL" "SELECT pg_terminate_backend(pid) FROM pg_stat_activity W
 # 5. E recusa uma cópia adulterada.
 cp -- "$copy" "$work/copias/adulterada.dump.age"
 cp -- "$copy.sha256" "$work/copias/adulterada.dump.age.sha256"
-printf 'x' | dd of="$work/copias/adulterada.dump.age" bs=1 seek=100 conv=notrunc 2> /dev/null
+flip_byte "$work/copias/adulterada.dump.age" 100
+cmp -s -- "$copy" "$work/copias/adulterada.dump.age" && fail "a cópia adulterada ficou igual à original"
 if "$here/restore.sh" "$work/copias/adulterada.dump.age" "$work/key.txt" "$dst" 2> /dev/null; then
   fail "a restauração aceitou uma cópia adulterada"
 fi
@@ -164,6 +218,24 @@ dump_data() {
 [ "$(q "$dst" "SELECT count(*) FROM qn_updates")" = "2" ] || fail "as atualizações não voltaram"
 [ "$(q "$dst" "SELECT count(*) FROM qn_log_generation")" = "0" ] || fail "a geração do registro voltou da cópia"
 [ "$(q "$dst" "SELECT generation FROM qn_writer")" -gt 7 ] || fail "a geração de escrita não subiu"
+
+# 6b. Uma restauração que falha no meio não deixa nada pela metade. Uma cópia sem
+# .sha256 ao lado (a soma não é conferida) e com o último byte trocado: o age só
+# percebe no fim, e a transação inteira é desfeita. O banco fica como estava: a
+# mesma geração de escrita, uma linha de controle em qn_log_generation que o
+# passo 3 da restauração apagaria, e as mesmas atualizações.
+gen=$(q "$dst" "SELECT generation FROM qn_writer")
+q "$dst" "INSERT INTO qn_log_generation (value) VALUES ('\\xffeeddccbbaa99887766554433221100')" > /dev/null
+broken="$work/copias/quebrada.dump.age"
+cp -- "$copy" "$broken"
+flip_byte "$broken" $(($(stat -c %s "$broken") - 1))
+if "$here/restore.sh" "$broken" "$work/key.txt" "$dst" 2> /dev/null; then
+  fail "a restauração aceitou uma cópia corrompida no fim"
+fi
+[ "$(q "$dst" "SELECT generation FROM qn_writer")" = "$gen" ] || fail "uma restauração que falhou mudou a geração de escrita"
+[ "$(q "$dst" "SELECT count(*) FROM qn_log_generation")" = "1" ] || fail "uma restauração que falhou apagou a geração do registro"
+[ "$(q "$dst" "SELECT count(*) FROM qn_updates")" = "2" ] || fail "uma restauração que falhou mexeu nas atualizações"
+q "$dst" "DELETE FROM qn_log_generation" > /dev/null
 
 # 7. O servidor sobe sobre os dados restaurados.
 start_server "$dst"

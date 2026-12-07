@@ -24,8 +24,13 @@
 #   QN_BACKUP_RETAIN_DAYS    dias de retenção por objeto (modo COMPLIANCE), para
 #                            provedores que aceitam; no R2, use a regra do bucket
 #   QN_BACKUP_DIR            pasta local onde também deixar a cópia cifrada
+#   QN_BACKUP_PART_MIB       tamanho de cada parte do envio em MiB (padrão 512,
+#                            mínimo 5); a pasta temporária precisa de uma parte livre
 #   AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_DEFAULT_REGION: a credencial
-#                            que só grava (PutObject), nunca a que apaga
+#                            que só grava (PutObject, que cobre o envio em partes),
+#                            nunca a que apaga. Uma regra de ciclo de vida no bucket
+#                            (AbortIncompleteMultipartUpload, 1 dia) limpa um envio
+#                            em partes que parou no meio
 
 set -euo pipefail
 
@@ -63,7 +68,7 @@ name="quark-sync-$stamp.dump.age"
 work=$(mktemp -d)
 # Apaga só os arquivos deste backup, pelo nome, e a pasta vazia.
 cleanup() {
-  rm -f -- "$work/$name" "$work/$name.sha256"
+  rm -f -- "$work/$name" "$work/$name.sha256" "$work/parte"
   rmdir -- "$work" 2>/dev/null || true
 }
 trap cleanup EXIT
@@ -99,16 +104,70 @@ if [ -n "${QN_BACKUP_S3_BUCKET:-}" ]; then
     until=$(date -u -d "+$QN_BACKUP_RETAIN_DAYS days" +%Y-%m-%dT%H:%M:%SZ)
     lock=(--object-lock-mode COMPLIANCE --object-lock-retain-until-date "$until")
   fi
+  part_mib=${QN_BACKUP_PART_MIB:-512}
+  case "$part_mib" in
+    *[!0-9]* | "") fail "QN_BACKUP_PART_MIB deve ser um número de MiB" ;;
+  esac
+  [ "$((10#$part_mib))" -ge 5 ] || fail "QN_BACKUP_PART_MIB precisa ser 5 ou mais (o mínimo do S3)"
+  part_bytes=$((10#$part_mib * 1024 * 1024))
+
+  # Uma chamada ao S3 neste bucket, com o endereço do provedor se houver.
+  s3() {
+    aws s3api "${endpoint[@]}" "$@"
+  }
+
+  # Desiste do envio em partes $2 da chave $1. Sem permissão para abortar, a regra
+  # de ciclo de vida do bucket limpa as partes que ficaram.
+  abort_upload() {
+    s3 abort-multipart-upload --bucket "$QN_BACKUP_S3_BUCKET" --key "$1" \
+      --upload-id "$2" > /dev/null 2>&1 || true
+    return 1
+  }
+
+  # Envia o arquivo $1 para a chave $2 em partes (envio multipart), com o resto dos
+  # argumentos na criação (metadados). Uma gravação só cabe até 5 GB no S3, e o
+  # banco pode passar disso; em partes, cabe até 5 TB. O bloqueio de objetos vale
+  # para o objeto final, e cada parte leva o seu Content-MD5: o S3 o exige de quem
+  # grava num bucket com bloqueio, e recusa uma parte que chegou diferente. Uma
+  # parte de cada vez vai para o disco, nunca a cópia inteira de novo.
+  #
+  # > Analogia: a mudança de um piano por partes. Ele não passa inteiro pela
+  # > porta; cada peça vai numerada e conferida, e só é piano de novo lá dentro.
+  upload() {
+    local file=$1 key=$2 id total n=0 offset=0 want etag parts=""
+    shift 2
+    total=$(stat -c %s -- "$file")
+    id=$(s3 create-multipart-upload --bucket "$QN_BACKUP_S3_BUCKET" --key "$key" \
+      "${lock[@]}" "$@" --query UploadId --output text) || return 1
+    while [ "$offset" -lt "$total" ]; do
+      n=$((n + 1))
+      want=$((total - offset < part_bytes ? total - offset : part_bytes))
+      # Uma parte que saiu curta (o disco encheu) iria com um MD5 que confere com
+      # ela mesma; o tamanho é o que denuncia.
+      # dd lê só esta parte, sem cano: um "tail | head" quebraria o pipefail
+      # quando o head fecha a ponta antes do fim do arquivo.
+      dd if="$file" of="$work/parte" bs=1M iflag=skip_bytes,count_bytes \
+        skip="$offset" count="$part_bytes" status=none \
+        && [ "$(stat -c %s -- "$work/parte")" -eq "$want" ] \
+        || abort_upload "$key" "$id" || return 1
+      etag=$(s3 upload-part --bucket "$QN_BACKUP_S3_BUCKET" --key "$key" \
+        --upload-id "$id" --part-number "$n" --body "$work/parte" \
+        --content-md5 "$(md5_b64 "$work/parte")" --query ETag --output text) \
+        || abort_upload "$key" "$id" || return 1
+      # O ETag já vem entre aspas, pronto para o JSON.
+      parts+="${parts:+,}{\"ETag\":$etag,\"PartNumber\":$n}"
+      offset=$((offset + part_bytes))
+    done
+    rm -f -- "$work/parte"
+    s3 complete-multipart-upload --bucket "$QN_BACKUP_S3_BUCKET" --key "$key" \
+      --upload-id "$id" --multipart-upload "{\"Parts\":[$parts]}" > /dev/null \
+      || abort_upload "$key" "$id"
+  }
+
   # Uma gravação por arquivo, sem listar nem apagar nada: a credencial só grava.
-  # O Content-MD5 vai em cada envio: o S3 o exige de quem grava num bucket com
-  # bloqueio de objetos, e o bucket recusa um arquivo que chegou diferente.
-  aws s3api put-object "${endpoint[@]}" --bucket "$QN_BACKUP_S3_BUCKET" \
-    --key "$prefix/$name" --body "$work/$name" --content-md5 "$(md5_b64 "$work/$name")" \
-    --metadata "sha256=$sum" "${lock[@]}" > /dev/null \
+  upload "$work/$name" "$prefix/$name" --metadata "sha256=$sum" \
     || fail "o envio da cópia para o bucket não terminou"
-  aws s3api put-object "${endpoint[@]}" --bucket "$QN_BACKUP_S3_BUCKET" \
-    --key "$prefix/$name.sha256" --body "$work/$name.sha256" \
-    --content-md5 "$(md5_b64 "$work/$name.sha256")" "${lock[@]}" > /dev/null \
+  upload "$work/$name.sha256" "$prefix/$name.sha256" \
     || fail "o envio da soma de conferência não terminou"
 fi
 

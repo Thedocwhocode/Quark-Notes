@@ -136,19 +136,32 @@ de quem é cada conta.
 As cópias ficam no bucket com bloqueio de objetos, cifradas para uma chave guardada
 fora do servidor ([guia do deploy](../deploy/README.md#backup-imutável-do-postgres)).
 
+Os comandos rodam **na VPS**, por SSH, onde o banco existe; o guia do deploy
+mostra como levar a cópia e a chave até lá e como achar o projeto do compose.
+
 1. **Escolha a cópia.** A mais recente de antes do incidente. Se o banco pode ter
    sido adulterado sem ninguém perceber por alguns dias, volte a uma cópia de antes
-   do primeiro sinal no log; os aparelhos reenviam o que veio depois dela.
-2. **Pare o Sync.** `docker compose -f deploy/docker-compose.yml stop sync`. A
-   restauração recusa um banco com outras conexões abertas, para que nenhuma escrita
-   caia no meio dela.
+   do primeiro sinal no log; os aparelhos reenviam o que veio depois dela. Baixe a
+   **versão mais antiga** da cópia e do `.sha256`, pelo ID da versão, com uma
+   credencial sua: quem roubou a credencial do servidor não apaga nada, mas pode
+   gravar uma versão nova por cima, e um download sem versão traria a dele. Um nome
+   com mais de uma versão é, ele mesmo, um sinal de invasão.
+2. **Pare todos os servidores do Sync que usam o banco.** O `sync` do compose
+   (`docker compose -p NOME -f ARQUIVO stop sync`) e qualquer outro apontado para o
+   mesmo banco (um deploy antigo, uma réplica, um de teste), e deixe-os parados até
+   o passo 4. A restauração recusa um banco com outras conexões abertas e, durante
+   ela inteira, segura a trava que um servidor precisa para subir: um servidor que
+   suba no meio para sozinho, sem escrever, e um que já estava de pé faz a
+   restauração desistir.
 3. **Restaure.** Rode `qn-restore` com a cópia, a chave secreta e a URL do banco
    (o comando completo está no guia do deploy; rode com `--user` do seu usuário,
    que lê a chave guardada só para você). Ele confere a soma `.sha256`, recusa
    uma cópia adulterada ou cifrada para outra chave, troca todo o conteúdo do banco
    pelo da cópia, apaga a geração do registro (a cópia já vem sem ela) e sobe o
    número da trava de servidor único, para que um servidor antigo ainda ligado em
-   algum lugar não consiga voltar a gravar.
+   algum lugar não consiga voltar a gravar. Tudo isso numa transação só: se algo
+   falha no meio (uma cópia cortada, o disco cheio), o banco fica como estava, com
+   a mesma geração de escrita, e tentar de novo parte do mesmo ponto.
 4. **Suba o Sync.** Ele cria uma geração nova do registro. Cada aparelho, no próximo
    login, vê a geração diferente (ou um registro que termina antes do ponto que ele
    já tinha lido) e reenvia sozinho: as edições e as notas novas (o que o servidor já
@@ -171,10 +184,16 @@ Os limites, para dizer às pessoas com franqueza:
   fazer a troca completa de novo, que fecha a conta antiga outra vez.
 - **Quem participa de uma nota vê o convite de novo.** É o reenvio, não um convite
   novo, e não dá acesso a nada que a pessoa já não tivesse.
-- **Uma revogação de aparelho só é reenviada pelo aparelho que a fez.** O servidor
-  guarda como revogado até um aparelho que a cópia não conhecia, então ele é
-  recusado quando tentar entrar. Mas, se o aparelho que revogou não voltar, revogue
-  de novo, de outro aparelho da conta. O mesmo vale para uma nota apagada: só quem
+- **Uma revogação de aparelho feita depois da cópia só volta a valer quando o
+  aparelho que a fez entra de novo.** Até lá, o servidor restaurado não sabe dela:
+  o aparelho revogado (um celular roubado, por exemplo) consegue entrar. Quando o
+  aparelho que revogou entra, ele reenvia a revogação, e o servidor passa a recusar
+  o revogado, mesmo um aparelho que a cópia não conhecia. Por isso, logo depois de
+  subir o Sync, avise as pessoas que revogaram aparelhos nos últimos dias para abrir
+  o app no aparelho de onde revogaram, antes de qualquer outra coisa; se esse
+  aparelho não existe mais, que revoguem de novo, de outro aparelho da conta. Se a
+  revogação foi o motivo do incidente, combine com a pessoa antes de subir o Sync,
+  para ela abrir o app no minuto em que ele voltar. O mesmo vale para uma nota apagada: só quem
   apagou pede de novo.
 - **Uma restauração feita sem o `qn-restore`, que mantenha a geração antiga e não
   encurte o registro, não é percebida.** Por isso restaure sempre com ele.

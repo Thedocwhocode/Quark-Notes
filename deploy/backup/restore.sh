@@ -6,7 +6,8 @@
 #
 # A chave secreta é a que fica offline (num pendrive, num gerenciador de senhas);
 # ela nunca mora no servidor. Rode com o serviço do Sync PARADO: o script recusa
-# um banco com outras conexões abertas.
+# um banco com outras conexões abertas e, durante a restauração inteira, segura a
+# trava que um servidor do Sync precisa para subir.
 #
 # O que ele faz, na ordem:
 #   1. confere a soma sha256, se o arquivo .sha256 estiver ao lado;
@@ -14,6 +15,9 @@
 #   3. deixa a tabela qn_log_generation vazia, para os dados ganharem geração nova;
 #   4. sobe a geração de escrita (qn_writer) acima da de antes, para que um
 #      servidor antigo ainda vivo não escreva por cima da cópia.
+# Os passos 2 a 4 vão numa transação só: se qualquer um falha (a cópia corrompida
+# no meio, o disco cheio), o banco fica exatamente como estava antes, com a
+# geração de escrita de antes, e tentar de novo parte do mesmo ponto.
 #
 # Depois, suba o Sync de novo. No primeiro login, cada aparelho vê a geração nova e
 # reenvia sozinho o que a cópia não tem (edições, notas, chaves, remoções).
@@ -61,17 +65,42 @@ psql_q() {
 others=$(psql_q "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND backend_type = 'client backend' AND pid <> pg_backend_pid()")
 [ "$others" = "0" ] || fail "há $others outras conexões neste banco; pare o serviço do Sync antes"
 
+# A chave da trava de quem escreve no banco ("QNSYNC" em ASCII), a mesma do servidor;
+# um teste do servidor confere que as duas não se separam.
+writer_lock=89396847660611
+
 # A geração de escrita de antes, se o banco já tinha uma.
 before=$(psql_q "SELECT COALESCE((SELECT max(generation) FROM qn_writer), 0)" 2>/dev/null || echo 0)
 case "$before" in
   "" | *[!0-9]*) before=0 ;;
 esac
 
-age -d -i "$identity" "$file" \
-  | pg_restore --dbname="$url" --clean --if-exists --no-owner --exit-on-error \
-  || fail "age ou pg_restore não terminaram"
-
-psql_q "DELETE FROM qn_log_generation" > /dev/null
-psql_q "UPDATE qn_writer SET generation = GREATEST(generation, $before) + 1" > /dev/null
+# O SQL da cópia (pg_restore -f -) e os dois ajustes de geração vão juntos para um
+# só psql em --single-transaction: tudo é gravado junto, ou nada. Se age ou
+# pg_restore falham, o que chega ao psql termina num erro de propósito, que desfaz
+# a transação inteira (uma cópia cortada no meio nunca vira meia restauração).
+#
+# > Analogia: trocar todas as páginas do livro-caixa de uma vez, por baixo de
+# > um pano. Ou o livro novo aparece inteiro, ou o velho continua lá intacto.
+#
+# O primeiro comando da transação toma a mesma trava do servidor do Sync
+# (claim_sole_writer em crates/qn-sync-server/src/pg.rs, a chave "QNSYNC") até o
+# fim: um servidor que suba no meio da restauração não consegue a trava e para,
+# em vez de escrever no banco antes de a geração nova chegar. E se um servidor já
+# a tem (subiu depois da conferência de conexões acima), a restauração desiste.
+{
+  printf '%s\n' "DO \$\$ BEGIN IF NOT pg_try_advisory_xact_lock($writer_lock) THEN RAISE EXCEPTION 'um servidor do Sync está usando este banco; pare todos antes de restaurar'; END IF; END \$\$;"
+  if age -d -i "$identity" "$file" | pg_restore --clean --if-exists --no-owner -f -; then
+    # O SQL do pg_dump esvazia o search_path; o RESET o devolve ao do usuário,
+    # onde o servidor criou as tabelas.
+    printf '%s\n' \
+      "RESET search_path;" \
+      "DELETE FROM qn_log_generation;" \
+      "UPDATE qn_writer SET generation = GREATEST(generation, $before) + 1;"
+  else
+    printf '%s\n' "DO \$\$ BEGIN RAISE EXCEPTION 'age ou pg_restore não terminaram'; END \$\$;"
+  fi
+} | psql --dbname="$url" -v ON_ERROR_STOP=1 -X -q --single-transaction > /dev/null \
+  || fail "a restauração não terminou; o banco ficou como estava"
 
 echo "qn_restore: ok. Suba o serviço do Sync; os aparelhos reenviam o que a cópia não tem."
