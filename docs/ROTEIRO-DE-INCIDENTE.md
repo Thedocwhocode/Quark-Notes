@@ -213,15 +213,26 @@ Os limites, para dizer às pessoas com franqueza:
   aparelho que fez a troca guarda o pedido de fechamento (os quatro mais recentes)
   e, quando entra e percebe a restauração, fecha a conta antiga de novo sozinho,
   antes de seguir na conta nova. **Não peça uma segunda troca de chaves:** ela
-  fecha a conta em uso, não a antiga. Se a troca foi por vazamento, peça à pessoa
-  que abra o app nesse aparelho logo depois de o Sync subir. Se esse aparelho não
-  existe mais, a conta antiga fica aberta no servidor restaurado com o que a cópia
-  tinha, cifrado com as chaves antigas, e quem tem as chaves vazadas consegue ler
-  esse conteúdo; diga isso à pessoa com franqueza. O mesmo vale para uma troca de
-  chaves fechada numa versão anterior à 0.9.67, mesmo com o aparelho ainda em uso:
-  até essa versão, o aparelho apagava o pedido de fechamento assim que o servidor
-  confirmava, então não tem o que reenviar (é como ter jogado fora o canhoto antes
-  de a loja perder o registro).
+  fecha a conta em uso, não a antiga. Se a troca foi por vazamento, abrir o app
+  logo que o Sync volta não basta: quem tem as chaves vazadas pode entrar na conta
+  antiga antes do fechamento. Então suba o Sync com o acesso restrito aos aparelhos
+  de confiança, como na revogação de aparelho logo abaixo, peça à pessoa que abra
+  o app nesse aparelho e só devolva o acesso público quando ele voltar a
+  sincronizar na conta nova (ele fecha as contas antigas antes de seguir nela). Se
+  não houver como restringir o acesso, diga com franqueza que a exposição continua
+  até esse aparelho entrar: nesse intervalo, quem tem as chaves vazadas lê o que a
+  conta antiga tinha na cópia. Se esse aparelho não existe mais, a conta antiga
+  fica aberta no servidor restaurado com o que a cópia tinha, cifrado com as chaves
+  antigas, e quem tem as chaves vazadas consegue ler esse conteúdo; diga isso à
+  pessoa com franqueza. O mesmo vale, mesmo com o aparelho ainda em uso, em três
+  casos em que ele não tem o que reenviar. Uma troca de chaves fechada numa versão
+  anterior à 0.9.67: até essa versão, o aparelho apagava o pedido de fechamento
+  assim que o servidor confirmava (é como ter jogado fora o canhoto antes de a loja
+  perder o registro). Uma troca mais antiga que as quatro guardadas: com cinco ou
+  mais trocas depois da cópia, o pedido da primeira já saiu da lista, e aquela conta
+  pode ficar aberta. E um aparelho que mudou para outro servidor depois da troca e
+  voltou para o restaurado: a mudança de servidor apaga os pedidos guardados,
+  porque o servidor novo nunca teve aquelas contas.
 - **Quem participa de uma nota vê o convite de novo.** É o reenvio, não um convite
   novo, e não dá acesso a nada que a pessoa já não tivesse.
 - **Uma revogação de aparelho feita depois da cópia só volta a valer quando o

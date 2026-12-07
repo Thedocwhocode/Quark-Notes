@@ -125,7 +125,7 @@ const CLOSED_KEPT: usize = 4;
 /// next session closes that one.
 pub(super) fn close_settled(st: &qn_store::Store, record: Option<&[u8]>) -> qn_store::Result<()> {
     if let Some(record) = record {
-        let mut kept = st.meta_prefixed(CLOSED)?;
+        let kept = secret_rows(st, CLOSED)?;
         if !kept.iter().any(|(_, v)| v.as_slice() == record) {
             let next = kept
                 .last()
@@ -141,7 +141,6 @@ pub(super) fn close_settled(st: &qn_store::Store, record: Option<&[u8]>) -> qn_s
                 st.delete_meta(k)?;
             }
         }
-        wipe(&mut kept);
     }
     st.delete_meta(ACCOUNT_CLOSE)?;
     next_owed_close(st)
@@ -150,15 +149,18 @@ pub(super) fn close_settled(st: &qn_store::Store, record: Option<&[u8]>) -> qn_s
 /// Moves the first close owed again into [`ACCOUNT_CLOSE`] when no close
 /// is waiting there, inside the caller's transaction.
 fn next_owed_close(st: &qn_store::Store) -> qn_store::Result<()> {
-    if st.meta(ACCOUNT_CLOSE)?.is_some() {
+    if st
+        .meta(ACCOUNT_CLOSE)?
+        .map(zeroize::Zeroizing::new)
+        .is_some()
+    {
         return Ok(());
     }
-    let mut owed = st.meta_prefixed(CLOSE_OWED)?;
+    let owed = secret_rows(st, CLOSE_OWED)?;
     if let Some((k, v)) = owed.first() {
         st.set_meta(ACCOUNT_CLOSE, v)?;
         st.delete_meta(k)?;
     }
-    wipe(&mut owed);
     Ok(())
 }
 
@@ -167,22 +169,27 @@ fn next_owed_close(st: &qn_store::Store) -> qn_store::Result<()> {
 /// which never held those accounts.
 pub(super) fn forget_closes(st: &qn_store::Store) -> qn_store::Result<()> {
     for prefix in [CLOSED, CLOSE_OWED] {
-        let mut rows = st.meta_prefixed(prefix)?;
-        for (k, _) in &rows {
+        for (k, _) in &secret_rows(st, prefix)? {
             st.delete_meta(k)?;
         }
-        wipe(&mut rows);
     }
     Ok(())
 }
 
-/// Wipes the values of meta rows read into memory: a close record holds
-/// the secret key of the login that closes the old account.
-fn wipe(rows: &mut [(String, Vec<u8>)]) {
-    use zeroize::Zeroize;
-    for (_, v) in rows {
-        v.zeroize();
-    }
+/// The meta rows under `prefix`, each value erased from memory when it is
+/// dropped, on every way out, an early error included: a close record
+/// holds the secret key of the login that closes the old account. Like
+/// stubs that shred themselves when you leave the room, whichever door you
+/// take.
+fn secret_rows(
+    st: &qn_store::Store,
+    prefix: &str,
+) -> qn_store::Result<Vec<(String, zeroize::Zeroizing<Vec<u8>>)>> {
+    Ok(st
+        .meta_prefixed(prefix)?
+        .into_iter()
+        .map(|(k, v)| (k, zeroize::Zeroizing::new(v)))
+        .collect())
 }
 
 /// One other device of this account, as the server last listed it.
@@ -495,13 +502,11 @@ impl Workspace {
             // still waiting in ACCOUNT_CLOSE, from a restore cut short,
             // is not owed twice).
             let waiting = st.meta(ACCOUNT_CLOSE)?.map(zeroize::Zeroizing::new);
-            let mut closed = st.meta_prefixed(CLOSED)?;
-            for (k, v) in &closed {
+            for (k, v) in &secret_rows(st, CLOSED)? {
                 if waiting.as_deref().map(Vec::as_slice) != Some(v.as_slice()) {
                     st.set_meta(&format!("{CLOSE_OWED}{}", &k[CLOSED.len()..]), v)?;
                 }
             }
-            wipe(&mut closed);
             next_owed_close(st)
         })?;
         Ok(())

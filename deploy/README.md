@@ -161,7 +161,10 @@ computador falaria com um banco local, não com o de produção.
      --entrypoint qn-buscar quark-notes-backup quark-sync-AAAA-MM-DDTHHMMSSZ.dump.age
    ```
 
-   (Na AWS, deixe `QN_BACKUP_S3_ENDPOINT` de fora.) Ele baixa a cópia e o
+   (Na AWS, deixe `QN_BACKUP_S3_ENDPOINT` de fora.) O Docker não repassa as
+   variáveis do seu terminal sozinho: com um prefixo fora do padrão, ou no R2, junte
+   ao `docker run` `-e QN_BACKUP_S3_PREFIX=SEU-PREFIXO` e `-e QN_BACKUP_NO_VERSIONS=1`,
+   ou ele procura no prefixo padrão e pede versões que o R2 não guarda. Ele baixa a cópia e o
    `.sha256`, cada um exatamente na versão que conferiu, e para se o provedor gravou
    qualquer um dos dois depois desse momento, longe da hora do nome (uma data
    inventada) ou em mais de uma versão, e também se o bucket não guarda versões (a
@@ -190,6 +193,13 @@ computador falaria com um banco local, não com o de produção.
    ```bash
    pasta=$(ssh vps 'mktemp -d') && echo "$pasta"    # nasce só do seu usuário (700)
    scp quark-sync-AAAA-MM-DDTHHMMSSZ.dump.age* quark-backup.key "vps:${pasta:?}/"
+   ```
+
+   Se a cópia veio pelo Docker, ela está na pasta `copia/`; troque a linha do `scp`
+   por esta:
+
+   ```bash
+   scp copia/quark-sync-AAAA-MM-DDTHHMMSSZ.dump.age* quark-backup.key "vps:${pasta:?}/"
    ```
 
    A chave secreta passa pela VPS durante a restauração: quem controlar a VPS nessa
