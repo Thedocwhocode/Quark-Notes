@@ -1263,20 +1263,24 @@ async fn forged_ids_reach_nothing_of_another_account(addr: SocketAddr) {
     // Mallory's own signature over Alice's device id revokes nothing.
     m.send(mallory.revoke(alice_dev.key.public())).await;
     m.expect_error(ErrorCode::NotFound).await;
-    let mut a2 = Client::login(addr, &alice, &alice_dev).await;
+    drop(Client::login(addr, &alice, &alice_dev).await);
 
-    // Alice's log, members and roles are as she left them.
-    let (items, head) = a2.subscribe(sub).await;
-    assert_eq!(head, 3);
-    assert!(items.iter().all(|(_, data)| data == b"secret"));
+    // Alice's log, members and roles are as she left them. A device that
+    // wrote nothing reads the log: catch-up leaves out a device's own
+    // edits, so the one that pushed them would see an empty log either way.
+    let whole: Vec<(u64, Vec<u8>)> = (1..=3).map(|seq| (seq, b"secret".to_vec())).collect();
+    let mut fresh = Client::login(addr, &alice, &alice.device()).await;
+    assert_eq!(fresh.subscribe(sub).await, (whole.clone(), 3));
     let member = Sub {
         doc,
         salt: None,
         since: 0,
         intent: qn_sync_proto::SubIntent::Plain,
     };
-    let (_, rita_head, rita_writes) = r.subscribe_full(member.clone()).await;
-    assert_eq!((rita_head, rita_writes), (3, false));
+    let (items, rita_head, rita_writes) = r
+        .subscribe_with(member.clone(), |i| (i.seq, i.data.into_vec()))
+        .await;
+    assert_eq!((items, rita_head, rita_writes), (whole, 3, false));
     let mut e = Client::login(addr, &eddie, &eddie_dev).await;
     let (_, _, eddie_writes) = e.subscribe_full(member.clone()).await;
     assert!(eddie_writes);

@@ -101,19 +101,25 @@ fn server_build() -> Vec<String> {
         .collect()
 }
 
-/// The server's own source files, with their text.
+/// The server's own source files, with their text: every `.rs` under
+/// `src/`, at any depth, so a module moved to `src/storage/mod.rs` is still
+/// checked. A directory or file that cannot be read fails the test.
 fn server_sources() -> Vec<(String, String)> {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let mut files: Vec<(String, String)> = std::fs::read_dir(&dir)
-        .expect("read src")
-        .map(|entry| entry.expect("list src").path())
-        .filter(|path| path.extension().is_some_and(|e| e == "rs"))
-        .map(|path| {
-            let text = std::fs::read_to_string(&path).expect("read a source file");
-            (path.display().to_string(), text)
-        })
-        .collect();
+    let mut files = Vec::new();
+    let mut dirs = vec![Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(&dir).expect("read a source directory") {
+            let path = entry.expect("list a source directory").path();
+            if path.is_dir() {
+                dirs.push(path);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                let text = std::fs::read_to_string(&path).expect("read a source file");
+                files.push((path.display().to_string(), text));
+            }
+        }
+    }
     files.sort();
+    assert!(!files.is_empty(), "no server source found");
     files
 }
 
@@ -124,6 +130,53 @@ fn code_lines(text: &str) -> impl Iterator<Item = (usize, &str)> {
         .enumerate()
         .map(|(i, line)| (i + 1, line.trim_start()))
         .filter(|(_, line)| !line.starts_with("//"))
+}
+
+/// The code lines of `text` that touch the disk. Matched by identifier,
+/// not by path, so `use std::{fs}; fs::read(..)`, `use tokio::fs as disk`
+/// and a bare `File` are all caught.
+fn disk_hits(text: &str) -> Vec<(usize, String)> {
+    const DISK: &[&str] = &["fs", "File", "OpenOptions", "DirBuilder", "Mmap", "MmapMut"];
+    code_lines(text)
+        .filter(|(_, line)| {
+            line.split(|c: char| !(c.is_alphanumeric() || c == '_'))
+                .any(|word| DISK.contains(&word))
+        })
+        .map(|(n, line)| (n, line.to_owned()))
+        .collect()
+}
+
+/// Every route path registered with `.route("…", …)` in `text`, however
+/// many share a line, and every other way of adding something a browser
+/// can fetch (nested routers, a fallback, a merged router, static files),
+/// which the server must not use at all.
+fn routes_in(text: &str) -> (Vec<String>, Vec<(usize, String)>) {
+    const FORBIDDEN: &[&str] = &[
+        ".route_service(",
+        ".nest(",
+        ".nest_service(",
+        ".fallback",
+        ".merge(",
+        "ServeDir",
+        "ServeFile",
+    ];
+    let mut paths = Vec::new();
+    let mut forbidden = Vec::new();
+    for (n, line) in code_lines(text) {
+        for (at, _) in line.match_indices(".route(") {
+            let rest = &line[at + ".route(".len()..];
+            let path = rest
+                .trim_start()
+                .strip_prefix('"')
+                .and_then(|p| p.split('"').next())
+                .unwrap_or(rest);
+            paths.push(path.to_owned());
+        }
+        if FORBIDDEN.iter().any(|word| line.contains(word)) {
+            forbidden.push((n, line.to_owned()));
+        }
+    }
+    (paths, forbidden)
 }
 
 #[test]
@@ -153,20 +206,10 @@ fn the_server_builds_no_reader_of_file_formats() {
 
 #[test]
 fn no_piece_becomes_a_file_on_disk() {
-    const DISK: &[&str] = &[
-        "std::fs",
-        "tokio::fs",
-        "File::create",
-        "File::open",
-        "OpenOptions",
-        "fs::write",
-    ];
     let mut hits = Vec::new();
     for (path, text) in server_sources() {
-        for (n, line) in code_lines(&text) {
-            if DISK.iter().any(|word| line.contains(word)) {
-                hits.push(format!("{path}:{n}: {line}"));
-            }
+        for (n, line) in disk_hits(&text) {
+            hits.push(format!("{path}:{n}: {line}"));
         }
     }
     assert!(
@@ -179,31 +222,43 @@ fn no_piece_becomes_a_file_on_disk() {
 
 #[test]
 fn no_route_hands_out_a_file() {
-    // Every way axum or tower-http adds something a browser can fetch.
-    const ROUTING: &[&str] = &[
-        ".route(",
-        ".route_service(",
-        ".nest(",
-        ".nest_service(",
-        ".fallback",
-        "ServeDir",
-        "ServeFile",
-    ];
-    let mut routes = Vec::new();
+    let mut paths = Vec::new();
+    let mut forbidden = Vec::new();
     for (path, text) in server_sources() {
-        for (n, line) in code_lines(&text) {
-            if ROUTING.iter().any(|word| line.contains(word)) {
-                routes.push((format!("{path}:{n}"), line.to_owned()));
-            }
-        }
+        let (found, refused) = routes_in(&text);
+        paths.extend(found);
+        forbidden.extend(
+            refused
+                .into_iter()
+                .map(|(n, line)| format!("{path}:{n}: {line}")),
+        );
     }
-    let paths: Vec<&str> = routes
-        .iter()
-        .map(|(_, line)| line.split('"').nth(1).unwrap_or(line.as_str()))
-        .collect();
+    assert!(
+        forbidden.is_empty(),
+        "the server must not nest, merge, fall back or serve files:\n{}",
+        forbidden.join("\n")
+    );
     assert_eq!(
         paths,
         ["/v1/sync", "/health"],
-        "the server answers the WebSocket and the health check only: {routes:?}"
+        "the server answers the WebSocket and the health check only"
     );
+}
+
+/// The guards themselves catch what they promise, on code written to slip
+/// past a simpler check (CodeRabbit on PR 94).
+#[test]
+fn the_guards_catch_what_slips_past_a_plain_search() {
+    let grouped = "use std::{fs, io};\nfn f() { let _ = fs::read(\"stored-piece\"); }";
+    assert_eq!(disk_hits(grouped).len(), 2);
+    assert_eq!(disk_hits("use tokio::fs as disk;").len(), 1);
+    assert!(disk_hits("// fs::write is what we never do\nlet offset = 3;").is_empty());
+
+    let (paths, forbidden) =
+        routes_in(r#".route("/health", get(ok)).route("/download", get(file)).fallback(handler)"#);
+    assert_eq!(paths, ["/health", "/download"]);
+    assert_eq!(forbidden.len(), 1);
+    let (paths, forbidden) = routes_in(".nest_service(\"/files\", ServeDir::new(\"data\"))");
+    assert!(paths.is_empty());
+    assert_eq!(forbidden.len(), 1);
 }

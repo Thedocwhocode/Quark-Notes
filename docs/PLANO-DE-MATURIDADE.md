@@ -1322,9 +1322,11 @@ malware, então, acontece onde o arquivo é decifrado: no aparelho de quem o rec
    `cargo test`: falha se a montagem normal do servidor (o `cargo tree` dele, com o que
    vem por outras crates) incluir um leitor de PDF, imagem, fonte, arquivo compactado,
    Office, áudio ou vídeo, um descompressor ou um adivinhador de tipo de arquivo; se o
-   código do servidor abrir ou gravar arquivos (`std::fs`, `tokio::fs`, `File`,
-   `OpenOptions`); e se ele ganhar rota além de `/v1/sync` e `/health` (inclusive
-   `nest`, `fallback`, `ServeDir` e `ServeFile`).
+   código do servidor, em qualquer subpasta de `src/`, usar o disco (`fs`, `File`,
+   `OpenOptions`, `DirBuilder`, `Mmap`, procurados como identificadores); e se ele
+   ganhar rota além de `/v1/sync` e `/health` ou usar `nest`, `fallback`, `merge`,
+   `ServeDir` ou `ServeFile`. Um teste confere as próprias guardas em código feito
+   para escapar de uma busca simples.
 2. **Cotas por conta.** Hoje os limites são por IP; faltam limites por conta. Entram
    teto de espaço guardado, de número de pedaços e de bytes enviados por dia, conferidos
    antes de gravar; uma conta no limite recebe um erro claro, e a janela diz quanto
