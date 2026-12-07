@@ -26,7 +26,7 @@ fn index_pdfs(ws: &mut Workspace, e: &HashEmbedder) {
             let passages = ws
                 .pdf_for_index(&id)
                 .unwrap()
-                .map(|b| pdf_passages(&b))
+                .map(|b| pdf_passages(&b).expect("read in process"))
                 .unwrap_or_default();
             let texts: Vec<String> = passages.iter().map(|p| p.1.clone()).collect();
             let v = e.embed_passages(&texts).unwrap();
@@ -51,12 +51,12 @@ const PAGE_3: &str = "Referencias bibliograficas";
 
 #[test]
 fn the_passages_of_a_pdf_say_their_page() {
-    let passages = pdf_passages(&pdf(&[PAGE_1, PAGE_2, PAGE_3]));
+    let passages = pdf_passages(&pdf(&[PAGE_1, PAGE_2, PAGE_3])).expect("read");
     let pages: Vec<u32> = passages.iter().map(|p| p.0).collect();
     assert_eq!(pages, [1, 2, 3]);
     assert!(passages[1].1.contains("lactato"));
     // A file that is not a PDF gives nothing, never an error.
-    assert!(pdf_passages(b"isto nao e um pdf").is_empty());
+    assert_eq!(pdf_passages(b"isto nao e um pdf"), Some(vec![]));
 }
 
 #[test]

@@ -16,8 +16,8 @@
 //! Landlock works best effort: an older kernel enforces less of it or none,
 //! and seccomp still holds; Landlock failing on a kernel that has it stops
 //! the reader. seccomp must hold: a reader that cannot set it answers
-//! nothing. On a processor seccompiler does not know (it knows
-//! x86_64, aarch64 and riscv64), only Landlock and the limits hold.
+//! nothing, and so does one on a processor seccompiler does not know (it
+//! knows x86_64, aarch64 and riscv64).
 
 use std::collections::BTreeMap;
 
@@ -28,7 +28,8 @@ use seccompiler::{
 };
 
 /// The reader could not lock itself: Landlock failed on a kernel that has
-/// it, or the seccomp filter could not be built or installed.
+/// it, the processor is one seccompiler does not know, or the seccomp
+/// filter could not be built or installed.
 #[derive(Debug)]
 pub struct LockError;
 
@@ -42,7 +43,7 @@ pub enum Landlock {
 }
 
 /// Locks the calling thread (the reader's only one): Landlock first, then
-/// seccomp, which must hold where the processor is known. A kernel without
+/// seccomp, which must hold. A kernel without
 /// Landlock, or with less of it, is no reason to stop; Landlock failing on
 /// a kernel that has it is, since something is wrong with the reader.
 pub fn lock_down() -> Result<Landlock, LockError> {
@@ -55,10 +56,9 @@ pub fn lock_down() -> Result<Landlock, LockError> {
         (landlock::LandlockStatus::Available { .. }, _) => Landlock::Enforced,
         _ => Landlock::Unsupported,
     };
-    if let Ok(arch) = TargetArch::try_from(std::env::consts::ARCH) {
-        let filter = seccomp_filter(arch).map_err(|_| LockError)?;
-        seccompiler::apply_filter(&filter).map_err(|_| LockError)?;
-    }
+    let arch = TargetArch::try_from(std::env::consts::ARCH).map_err(|_| LockError)?;
+    let filter = seccomp_filter(arch).map_err(|_| LockError)?;
+    seccompiler::apply_filter(&filter).map_err(|_| LockError)?;
     Ok(landlock)
 }
 

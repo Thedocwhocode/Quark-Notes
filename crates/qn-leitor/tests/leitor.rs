@@ -90,8 +90,12 @@ fn the_reader_answers_what_reading_in_process_answers() {
 #[test]
 fn a_file_that_is_no_pdf_gives_what_it_gives_in_process() {
     let r = reader();
-    assert_eq!(r.read_pdf(b"not a pdf"), qn_cite::read_pdf(b"not a pdf"));
-    assert!(r.first_pages_texts(b"not a pdf", 2, 100).is_empty());
+    // An answer, not a failure: the reader ran and found nothing.
+    assert_eq!(
+        r.try_read_pdf(b"not a pdf"),
+        Some(qn_cite::read_pdf(b"not a pdf"))
+    );
+    assert_eq!(r.try_first_pages_texts(b"not a pdf", 2, 100), Some(vec![]));
     assert_eq!(r.first_pages_pdf(b"not a pdf", 2), None);
 }
 
@@ -101,14 +105,20 @@ fn a_reader_out_of_memory_gives_nothing_and_the_app_lives_on() {
     // space, so it dies on the way in, as it would on a file built to
     // blow up in memory.
     let file = padded_article("Texto do artigo sobre sono", 24 * 1024 * 1024);
-    let starved = reader().with_limits(Limits {
-        memory: 4 * 1024 * 1024,
-        cpu_secs: 5,
-        wall: Duration::from_secs(10),
-    });
-    assert_eq!(starved.read_pdf(&file), qn_cite::PdfDetails::default());
-    assert!(starved.first_pages_texts(&file, 3, 10_000).is_empty());
-    assert_eq!(starved.first_pages_pdf(&file, u32::MAX), None);
+    // Only Linux enforces the memory limit (macOS takes it and ignores it,
+    // Windows has none), so only there must the starved reader fail.
+    #[cfg(target_os = "linux")]
+    {
+        let starved = reader().with_limits(Limits {
+            memory: 4 * 1024 * 1024,
+            cpu_secs: 5,
+            wall: Duration::from_secs(10),
+        });
+        assert_eq!(starved.try_read_pdf(&file), None);
+        assert_eq!(starved.read_pdf(&file), qn_cite::PdfDetails::default());
+        assert_eq!(starved.try_first_pages_texts(&file, 3, 10_000), None);
+        assert_eq!(starved.first_pages_pdf(&file, u32::MAX), None);
+    }
     // With the usual limits the same file reads: it was the limit.
     assert!(!reader().first_pages_texts(&file, 1, 100).is_empty());
     assert!(reader().first_pages_pdf(&file, 1).is_some());
@@ -130,8 +140,10 @@ fn a_program_that_is_no_reader_or_is_missing_gives_nothing() {
     let file = article("Texto do artigo sobre sono");
     // `echo` prints its arguments and exits well: garbage for a reply.
     let echo = Reader::new(PathBuf::from("/bin/echo"));
+    assert_eq!(echo.try_read_pdf(&file), None);
     assert_eq!(echo.read_pdf(&file), qn_cite::PdfDetails::default());
     assert_eq!(echo.first_pages_pdf(&file, u32::MAX), None);
     let missing = Reader::new(PathBuf::from("/nao/existe/qn-leitor"));
+    assert_eq!(missing.try_first_pages_texts(&file, 3, 10_000), None);
     assert!(missing.first_pages_texts(&file, 3, 10_000).is_empty());
 }

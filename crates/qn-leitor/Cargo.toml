@@ -16,8 +16,9 @@ qn-cite = { path = "../qn-cite" }
 
 [target.'cfg(unix)'.dependencies]
 # Limites do processo leitor (memória, CPU, arquivos, processos), aplicados
-# por ele mesmo antes de ler o PDF. Mesma versão e recursos que o qn-ask já usa.
-nix = { version = "0.32", default-features = false, features = ["resource"] }
+# por ele mesmo antes de ler o PDF, e "process" para o prctl que o torna não
+# depurável. Mesma versão e recursos que o qn-ask já usa.
+nix = { version = "0.32", default-features = false, features = ["resource", "process"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # Fase 14, entrega 5b, com o "Pode sim" do usuário (2026-12-07): as trancas

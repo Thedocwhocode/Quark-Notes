@@ -1521,20 +1521,26 @@ malware, então, acontece onde o arquivo é decifrado: no aparelho de quem o rec
      parte desta entrega.
    - *Feito na v0.9.64:* todo PDF é lido no `qn-leitor`, um processo separado que o
      app inicia a partir de si mesmo para cada leitura (a ficha ao importar, a busca,
-     o resumo, o GROBID e a cópia limpa). Antes de ler o arquivo, ele limita a si
-     mesmo: memória proporcional ao arquivo (até 8 GB de endereços), 30 s de CPU,
-     nenhum arquivo gravado, nenhum aberto além da entrada e da saída e, no Linux,
-     nenhum processo novo; o app o mata depois de 60 s. No Linux, com o arquivo já
-     lido e antes de interpretá-lo, ele se tranca com Landlock (sem nenhum direito
-     de arquivo, rede ou sinal para fora) e seccomp (só memória nunca executável,
-     tempo, sorteio, a resposta na saída e a saída do processo; o resto volta
-     recusado). Qualquer falha dá a mesma resposta de um arquivo ilegível, e nunca
-     se volta a ler dentro do app. Ficam em aberto: no macOS e no Windows valem só o
-     processo separado e o tempo (os limites de memória e arquivos valem também no
-     macOS), à espera da App Sandbox e do AppContainer; e o que o leitor devolve é
+     o resumo, o GROBID e a cópia limpa). No Linux, antes de ler o arquivo, ele
+     limita a si mesmo: memória proporcional ao arquivo (até 8 GB de endereços),
+     30 s de CPU, nenhum arquivo gravado, nenhum aberto além da entrada e da saída,
+     nenhum processo novo, e se marca como não depurável; com o arquivo já lido e
+     antes de interpretá-lo, ele se tranca com seccomp (só memória nunca
+     executável, tempo, sorteio, a resposta na saída e a saída do processo; o resto
+     volta recusado; num processador que o seccompiler não conhece, ele não lê) e
+     com Landlock (sem nenhum direito de arquivo, rede ou sinal para fora), este em
+     melhor esforço: num kernel antigo vale em parte ou não vale. No macOS valem os
+     limites de arquivos e de CPU (o de memória é pedido, mas o macOS não o
+     cumpre); no Windows, só o processo separado. Em todo sistema o app o mata
+     depois de 60 s. Qualquer falha dá a mesma resposta de um arquivo ilegível, e
+     nunca se volta a ler dentro do app; onde importa, a falha é distinguida: ao
+     importar, o PDF é recusado sem guardar nada (para não ficar guardado "sem
+     DOI"), e na busca o PDF mantém os trechos que tinha. Ficam em aberto: no macOS
+     e no Windows, a App Sandbox e o AppContainer; e o que o leitor devolve é
      aceito como verdade, então um leitor tomado por uma falha no interpretador
-     poderia devolver uma cópia "limpa" que não é (o interpretador é Rust seguro, e
-     no Linux as trancas não lhe deixam mais nada a fazer).
+     poderia devolver uma ficha, um texto ou uma cópia "limpa" errados (o
+     interpretador é Rust seguro, e no Linux as trancas não lhe deixam mais nada a
+     fazer).
    - Verificação opcional com o antivírus que já está no computador (ClamAV pelo
      `clamd` local, ou o Microsoft Defender no Windows) antes de salvar a cópia, com a
      ligação escrita por nós, sem dependência nova. Pelo ClamAV, o arquivo não sai do

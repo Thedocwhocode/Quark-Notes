@@ -14,24 +14,31 @@
 //!   [`HELPER_FLAG`], the same program becomes the reader, answers one
 //!   request and exits.
 //! - At startup the app also calls [`use_helper`] with its own path. From
-//!   then on [`read_pdf`], [`first_pages_texts`], [`first_pages_text`],
+//!   then on [`try_read_pdf`], [`first_pages_texts`], [`first_pages_text`],
 //!   [`first_pages_pdf`] and [`clean_pdf`] start a reader for each call.
 //!   Without it (tests, tools), they read in process, as before.
-//! - Before it reads a byte of the file, the reader limits itself (on
-//!   Unix): its memory and CPU time, no new files written, no new open
-//!   files, no new processes (Linux). Once the file is in and before it is
-//!   parsed, on Linux it also locks itself with Landlock and seccomp (see
-//!   `tranca`). The app also kills it after a wall clock limit, on every
-//!   platform.
+//! - What holds depends on the platform:
+//!   - Linux: before it reads a byte of the file, the reader caps its
+//!     memory and CPU time, writes no file, opens no new file, starts no
+//!     process and cannot be attached to; once the file is in and before it
+//!     is parsed, it locks itself with seccomp, and with Landlock where the
+//!     kernel has it (see `tranca`).
+//!   - macOS and the BSDs: the file, open-file and CPU limits. The memory
+//!     limit is asked for but macOS does not enforce it.
+//!   - Windows: only the separate process.
+//!
+//!   On every platform the app kills a reader after a wall clock limit.
 //! - Any failure (a crash, the limits, garbage or too much in reply) gives
 //!   the same answer as a file that will not parse: empty details, no
-//!   text, no copy. It never falls back to reading in process.
+//!   text, no copy. It never falls back to reading in process. The `try_`
+//!   functions tell the two apart, for callers that should try again later
+//!   rather than keep an empty answer.
 //!
 //! The reader cannot reach the app's memory, but what it hands back is
 //! believed: a reader taken over by a flaw in the parser could hand back a
-//! copy that is not clean. The parser is safe Rust, so that would take a
-//! flaw in the compiler or the standard library, and on Linux the kernel
-//! locks leave it nothing else to do meanwhile.
+//! copy that is not clean, or wrong details and text. The parser is safe
+//! Rust, so that would take a flaw in the compiler or the standard library,
+//! and on Linux the kernel locks leave it nothing else to do meanwhile.
 
 use std::ffi::OsStr;
 use std::io::{Read, Write};
@@ -155,9 +162,15 @@ impl Reader {
 
     /// [`qn_cite::read_pdf`] in a reader: empty details if it fails.
     pub fn read_pdf(&self, bytes: &[u8]) -> PdfDetails {
+        self.try_read_pdf(bytes).unwrap_or_default()
+    }
+
+    /// [`qn_cite::read_pdf`] in a reader, telling a failed reader (`None`)
+    /// apart from a file that has nothing to read (empty details), so a
+    /// caller can try again later instead of keeping "no DOI" for good.
+    pub fn try_read_pdf(&self, bytes: &[u8]) -> Option<PdfDetails> {
         self.ask(Op::Details, bytes, 0, 0, MAX_DETAILS_REPLY)
             .and_then(|payload| details_from_json(&payload?))
-            .unwrap_or_default()
     }
 
     /// [`qn_cite::first_pages_texts`] in a reader: no pages if it fails.
@@ -167,6 +180,18 @@ impl Reader {
         pages: u32,
         max_chars: usize,
     ) -> Vec<(u32, String)> {
+        self.try_first_pages_texts(bytes, pages, max_chars)
+            .unwrap_or_default()
+    }
+
+    /// [`qn_cite::first_pages_texts`] in a reader, with `None` for a failed
+    /// reader, apart from a file with no text (an empty list).
+    pub fn try_first_pages_texts(
+        &self,
+        bytes: &[u8],
+        pages: u32,
+        max_chars: usize,
+    ) -> Option<Vec<(u32, String)>> {
         // A character may come back escaped as six bytes of JSON.
         let cap = (max_chars as u64)
             .saturating_mul(6)
@@ -174,7 +199,6 @@ impl Reader {
             .min(MAX_TEXT_REPLY);
         self.ask(Op::Texts, bytes, pages, max_chars, cap)
             .and_then(|payload| texts_from_json(&payload?, pages, max_chars))
-            .unwrap_or_default()
     }
 
     /// [`qn_cite::first_pages_pdf`] in a reader: no copy if it fails.
@@ -339,10 +363,18 @@ fn details_to_json(details: &PdfDetails) -> Vec<u8> {
 }
 
 /// Details read back from [`details_to_json`]; `None` for anything else.
+/// The DOI comes back exactly as the reader read it: reading the CSL item
+/// would clean it a second time (a `%25` in it would turn into `%`).
 fn details_from_json(payload: &[u8]) -> Option<PdfDetails> {
     let value: Value = serde_json::from_slice(payload).ok()?;
     let csl = value.get("csl")?.as_str()?;
-    let reference = qn_cite::from_csl_json(csl).ok()?.into_iter().next()?;
+    let mut reference = qn_cite::from_csl_json(csl).ok()?.into_iter().next()?;
+    let item: Value = serde_json::from_str(csl).ok()?;
+    reference.doi = match item.get("DOI") {
+        None => String::new(),
+        Some(Value::String(doi)) => doi.clone(),
+        Some(_) => return None,
+    };
     let printed_doi = match value.get("printed_doi")? {
         Value::Null => None,
         Value::String(doi) => Some(doi.clone()),
@@ -412,6 +444,12 @@ fn serve() -> i32 {
     // Before the file: nothing written to disk, no new open files, no new
     // processes. Memory and CPU come with the request.
     limit_self_early();
+    // Not dumpable: another program of the same user cannot attach to the
+    // reader or read its memory (the file, the copy) through /proc.
+    #[cfg(target_os = "linux")]
+    if nix::sys::prctl::set_dumpable(false).is_err() {
+        return 3;
+    }
     let mut stdin = std::io::stdin().lock();
     let mut header = [0u8; HEADER_LEN];
     if stdin.read_exact(&mut header).is_err() || &header[..4] != REQUEST_MAGIC {
@@ -500,7 +538,9 @@ fn limit_self_early() {}
 
 /// The limits that come with the request: address space and CPU seconds.
 /// Past the CPU limit the kernel stops the reader; past the memory limit
-/// an allocation fails and the reader aborts.
+/// an allocation fails and the reader aborts. macOS accepts or refuses the
+/// address-space limit without enforcing it, so the result is not checked:
+/// there the CPU and wall clock limits are what stop a runaway file.
 #[cfg(unix)]
 fn limit_self(memory: u64, cpu_secs: u32) {
     use nix::sys::resource::{Resource, setrlimit};
@@ -524,20 +564,31 @@ pub fn use_helper(program: PathBuf) {
     let _ = INSTALLED.set(Reader::new(program));
 }
 
-/// [`qn_cite::read_pdf`], in a reader once [`use_helper`] named one.
-pub fn read_pdf(bytes: &[u8]) -> PdfDetails {
+/// [`qn_cite::read_pdf`], in a reader once [`use_helper`] named one;
+/// `None` when that reader failed (read in process, it never fails).
+pub fn try_read_pdf(bytes: &[u8]) -> Option<PdfDetails> {
     match INSTALLED.get() {
-        Some(reader) => reader.read_pdf(bytes),
-        None => qn_cite::read_pdf(bytes),
+        Some(reader) => reader.try_read_pdf(bytes),
+        None => Some(qn_cite::read_pdf(bytes)),
     }
 }
 
-/// [`qn_cite::first_pages_texts`], in a reader once [`use_helper`] named one.
-pub fn first_pages_texts(bytes: &[u8], pages: u32, max_chars: usize) -> Vec<(u32, String)> {
+/// [`qn_cite::first_pages_texts`], in a reader once [`use_helper`] named
+/// one; `None` when that reader failed.
+pub fn try_first_pages_texts(
+    bytes: &[u8],
+    pages: u32,
+    max_chars: usize,
+) -> Option<Vec<(u32, String)>> {
     match INSTALLED.get() {
-        Some(reader) => reader.first_pages_texts(bytes, pages, max_chars),
-        None => qn_cite::first_pages_texts(bytes, pages, max_chars),
+        Some(reader) => reader.try_first_pages_texts(bytes, pages, max_chars),
+        None => Some(qn_cite::first_pages_texts(bytes, pages, max_chars)),
     }
+}
+
+/// [`try_first_pages_texts`], with no pages when the reader failed.
+pub fn first_pages_texts(bytes: &[u8], pages: u32, max_chars: usize) -> Vec<(u32, String)> {
+    try_first_pages_texts(bytes, pages, max_chars).unwrap_or_default()
 }
 
 /// [`qn_cite::first_pages_text`], in a reader once [`use_helper`] named one.
@@ -618,10 +669,18 @@ mod tests {
         assert_eq!(back.reference.doi, details.reference.doi);
         assert_eq!(
             (back.doi_source, back.printed_doi, back.encrypted),
-            (details.doi_source, details.printed_doi, true)
+            (details.doi_source, details.printed_doi.clone(), true)
         );
         assert_eq!(details_from_json(b"{\"csl\":1}"), None);
         assert_eq!(details_from_json(b"not json"), None);
+        // A DOI whose own text holds "%25" comes back as read, not cleaned
+        // a second time; no DOI stays no DOI.
+        details.reference.doi = "10.1000/a%2541".into();
+        let back = details_from_json(&details_to_json(&details)).expect("details");
+        assert_eq!(back.reference.doi, "10.1000/a%2541");
+        details.reference.doi.clear();
+        let back = details_from_json(&details_to_json(&details)).expect("details");
+        assert_eq!(back.reference.doi, "");
     }
 
     #[test]

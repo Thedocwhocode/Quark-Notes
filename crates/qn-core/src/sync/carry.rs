@@ -777,7 +777,11 @@ impl Workspace {
             return Ok(true);
         };
         match self.attach_carried(&f.note, &f.name, &bytes) {
-            Err(CoreError::Attachment(AttachmentError::InTrash)) => Ok(false),
+            // A note in the trash may come back; a reader that failed may
+            // read the file on the next poll. Either way the pieces stay.
+            Err(CoreError::Attachment(
+                AttachmentError::InTrash | AttachmentError::ReaderFailed,
+            )) => Ok(false),
             Ok(()) | Err(CoreError::Attachment(_) | CoreError::ReadOnly(_)) => Ok(true),
             Err(e) => Err(e),
         }

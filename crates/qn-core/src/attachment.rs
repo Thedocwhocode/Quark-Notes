@@ -10,7 +10,7 @@
 //! pages print may be an article they cite, so it is only shown.
 //!
 //! The PDF's own details (DOI, title, authors, journal) are read with
-//! `qn_leitor::read_pdf`: in the app, in a separate locked-down reader
+//! `qn_leitor::try_read_pdf`: in the app, in a separate locked-down reader
 //! process (phase 14, deliverable 5b), so a file built to exhaust memory
 //! or time takes down only that reader. Adding a PDF to a folder puts it on the reference
 //! the vault already has for that article, or makes one from those
@@ -91,6 +91,11 @@ pub enum AttachmentError {
     /// large to rewrite); only the original can be saved, with a warning.
     #[error("no clean copy can be made of this file")]
     CannotClean,
+    /// The isolated reader failed on the file (crashed, ran out of time or
+    /// memory, answered garbage). Nothing was kept, so trying again later
+    /// reads the file again instead of keeping it as one with no DOI.
+    #[error("the PDF could not be read right now")]
+    ReaderFailed,
 }
 
 /// An attachment as the window shows it.
@@ -268,7 +273,8 @@ impl Workspace {
             // could get.
             return self.list_left_out(&found);
         }
-        let doi = normalize_doi(&qn_leitor::read_pdf(bytes).reference.doi);
+        let details = qn_leitor::try_read_pdf(bytes).ok_or(AttachmentError::ReaderFailed)?;
+        let doi = normalize_doi(&details.reference.doi);
         self.keep(note_id, name, bytes, sha, doi)?;
         Ok(())
     }
@@ -641,13 +647,15 @@ impl Workspace {
 
     /// Reads a PDF's details unless the vault already keeps these very
     /// bytes (checked first, before reading the file) or, by its DOI, a PDF
-    /// of the same article.
+    /// of the same article. [`AttachmentError::ReaderFailed`] when the
+    /// reader failed: keeping the file then would keep it as one with no
+    /// DOI, and the same article could be kept twice.
     fn read_unless_kept(&mut self, bytes: &[u8]) -> Result<Unkept> {
         let sha = file_fingerprint(bytes);
         if let Some(found) = self.already_kept(&sha, None)? {
             return Ok(Unkept::Kept(found));
         }
-        let details = qn_leitor::read_pdf(bytes);
+        let details = qn_leitor::try_read_pdf(bytes).ok_or(AttachmentError::ReaderFailed)?;
         let doi = normalize_doi(&details.reference.doi);
         if let Some(found) = self.already_kept(&sha, doi.as_deref())? {
             return Ok(Unkept::Kept(found));

@@ -138,6 +138,7 @@ fn attachment_error(e: AttachmentError) -> Msg {
         AttachmentError::InTrash => Msg::new("attachment_in_trash"),
         AttachmentError::Damaged => Msg::new("attachment_damaged"),
         AttachmentError::CannotClean => Msg::new("attachment_cannot_clean"),
+        AttachmentError::ReaderFailed => Msg::new("attachment_reader_failed"),
     }
 }
 
@@ -1034,6 +1035,7 @@ mod tests {
             (AttachmentError::InTrash, "attachment_in_trash"),
             (AttachmentError::Damaged, "attachment_damaged"),
             (AttachmentError::CannotClean, "attachment_cannot_clean"),
+            (AttachmentError::ReaderFailed, "attachment_reader_failed"),
         ] {
             assert_eq!(user_error(CoreError::Attachment(e)).code, code);
         }

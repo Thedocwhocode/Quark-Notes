@@ -6,6 +6,7 @@
 //! small batch of notes from the vault, lets go of it while the model
 //! works, and takes it again only to store the vectors.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -40,6 +41,10 @@ pub struct SemanticState {
     /// Bumped when the model is removed, so a load that finishes after
     /// the removal is thrown away instead of bringing the model back.
     generation: u64,
+    /// PDFs the isolated reader failed on since the app started. They keep
+    /// the passages they had and are left out until the next start, so a
+    /// file that always kills the reader does not hold up the others.
+    pdf_unread: HashSet<String>,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -249,13 +254,19 @@ impl Backend {
         let Some(e) = self.embedder() else {
             return Ok(0);
         };
-        let ids = {
+        let unread = self.semantic_state().pdf_unread.clone();
+        let ids: Vec<String> = {
             let guard = self.lock_ws();
             let Some(ws) = guard.as_ref() else {
                 return Ok(0);
             };
-            ws.pdf_semantic_pending(e.model_id(), PDF_BATCH)
+            let wanted = PDF_BATCH.saturating_add(u32::try_from(unread.len()).unwrap_or(u32::MAX));
+            ws.pdf_semantic_pending(e.model_id(), wanted)
                 .map_err(user_error)?
+                .into_iter()
+                .filter(|id| !unread.contains(id))
+                .take(PDF_BATCH as usize)
+                .collect()
         };
         for id in &ids {
             let bytes = {
@@ -265,7 +276,18 @@ impl Backend {
                 };
                 ws.pdf_for_index(id).map_err(user_error)?
             };
-            let passages = bytes.map(|b| qn_core::pdf_passages(&b)).unwrap_or_default();
+            // A file that no longer opens is saved with no passages; one the
+            // reader failed on keeps what it had and waits for the next start.
+            let passages = match bytes {
+                None => Vec::new(),
+                Some(b) => match qn_core::pdf_passages(&b) {
+                    Some(passages) => passages,
+                    None => {
+                        self.semantic_state().pdf_unread.insert(id.clone());
+                        continue;
+                    }
+                },
+            };
             let texts: Vec<String> = passages.iter().map(|p| p.1.clone()).collect();
             let vectors = e
                 .embed_passages(&texts)
