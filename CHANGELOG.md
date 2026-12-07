@@ -9,6 +9,35 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.9.68] - 2026-12-07
+
+### Em linguagem simples
+
+#### Adicionado
+
+- **Começou o planejador: o "cérebro" das tarefas já existe, antes das telas.** Esta é a primeira entrega da fase 13. Ainda não há aba nova no app; o que entra é a parte que entende e calcula: tarefas com projeto, etiquetas, prioridade, data, hora, estimativa, subtarefas e lixeira de 30 dias. É como montar o motor e testá-lo na bancada antes de pôr o carro na rua: quando as abas Tarefas, Hoje e Pomodoro chegarem, vão usar este motor já testado.
+- **Uma linha vira uma tarefa, em português, inglês, espanhol e chinês.** "Revisar capítulo 2 #Tese @leitura p2 sexta às 15h 30min" vira o título "Revisar capítulo 2", com projeto, etiqueta, prioridade, a próxima sexta, 15:00 e meia hora estimada. Entende "amanhã", "em 3 dias", "próxima segunda", "31/12", "dia 5", "às 3 da tarde", "1h30min", "tomorrow at 3pm", "el viernes", "明天下午3点" e misturas. Funciona como um secretário que anota o recado e sublinha só o que tem certeza de que é data, hora ou etiqueta.
+- **Tarefas que se repetem do jeito que a vida repete.** "Todo dia útil", "toda segunda e quarta", "todo dia 5", "a cada 2 semanas na sexta", "todo ano 25/12", "até 31/12". Há dois relógios: o agendado, que fica preso à data como a conta de luz que vence dia 10 mesmo que você pague dia 15; e o "depois de concluir", que conta do dia em que foi feita, como regar uma planta três dias depois da última rega. Quem atrasa uma tarefa mensal três meses não ganha três repetições vencidas de uma vez: ganha a próxima.
+- **Filtros de uma linha.** `@trabalho & (até amanhã | atrasadas) & !p4` mostra só o que interessa. Vale "hoje", "7 dias", "sem data", "feitas", "recorrentes", uma data, um texto entre aspas, e as mesmas palavras nos quatro idiomas. Um filtro com erro diz qual é o erro (parêntese sem par, termo desconhecido) em vez de mostrar uma lista vazia.
+- **O analisador evita engolir o seu texto.** "Revisar segunda versão" continua sendo título, porque "segunda" solta no meio da frase pode ser só uma palavra; "Revisar o texto segunda" ou "segunda-feira" marcam a data. O que está entre aspas nunca vira data ("Ler \"Cem anos\" amanhã"). Uma data que não existe (31/02) fica no título com um aviso, sem impedir a criação.
+- **Escrito por nós, a partir de um texto nosso.** A ideia de gerenciador de tarefas veio de um projeto de código aberto com licença AGPL, mas nada dele foi copiado: primeiro descrevemos cada função com palavras nossas em `docs/PLANEJADOR.md`, depois o código foi escrito a partir dessa descrição. É a planta desenhada antes da obra; quem constrói olha a planta, não a casa do vizinho.
+
+### Adicionado
+
+- `crates/qn-planner` (novo, sem dependência nova; usa `serde`, `thiserror` e `unicode-normalization` do workspace). Puro: sem relógio, rede ou disco; quem chama passa `today` e `Lang`.
+- `date.rs`: `Date` (dias desde 1970-01-01, de 0001-01-01 a 9999-12-31, conversões pelo algoritmo público de Howard Hinnant; `add_days` e `add_months` param nas pontas; `add_months` vai para o último dia em meses curtos), `Weekday`, `Time`; serde como texto ISO (`AAAA-MM-DD`, `HH:MM`).
+- `model.rs`: `Task` (serde com `#[serde(default)]`, campos desconhecidos ignorados), `Priority` (P1 a P4), `complete` (repetição remarca com `Completion::Rescheduled`; fim da série conclui), `reopen`, `trash`/`restore`/`purge_due` (30 dias), `is_overdue`, `progress` das subtarefas.
+- `repeat.rs`: `Every` (`Days`, `Weekdays`, `Weeks { n, on }`, `Months { n, day }`, `Years { n, month, day }`), `Repeat { every, after_done, until }`, `next` (agendado: primeira data da série depois de `max(due, done_on)`, com salto direto por `near` para não andar passo a passo por anos; depois de concluir: um intervalo contado de `done_on`), `first_on_or_after`, `describe` nos quatro idiomas.
+- `words.rs`: corte da frase em pedaços (espaços, pontuação chinesa, fronteira entre ideogramas e o resto, palavra-chave chinesa mais longa, aspas como texto literal com busca linear das aspas de fechamento), dobra sem acento e sem caixa, e os reconhecedores de data, hora, estimativa, repetição, "depois de concluir" e "até".
+- `quick.rs`: `parse(input, today, lang) -> QuickTask` com `Issue::{NoTitle, TwoDates, BadDate}`; ordem de leitura marcador → depois de concluir → até → repetição → data → hora → estimativa; dia da semana solto só no fim da linha, antes de uma hora ou com "-feira".
+- `filter.rs`: `Filter::parse` (`|`, `&`, `!`, parênteses, até 64 níveis) com `FilterError::{Empty, Unbalanced, UnknownTerm, Dangling, TooDeep}` e `matches` (concluídas só quando o filtro fala em "feitas"; lixeira nunca).
+- `docs/PLANEJADOR.md`: o texto de sala limpa da fase 13, entrega 1.
+- Testes: 50, entre eles propriedades (toda data aceita converte nos dois sentidos; a próxima data de uma repetição é sempre posterior e está na série; qualquer linha e qualquer filtro são lidos sem pânico) e a ida e volta descrição → entrada rápida de regras simples nos quatro idiomas.
+
+### Mudado
+
+- `docs/PLANO-DE-MATURIDADE.md`: a entrega 1 da fase 13 marcada como feita.
+
 ## [v0.9.67] - 2026-12-07
 
 ### Em linguagem simples
