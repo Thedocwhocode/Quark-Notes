@@ -11,6 +11,13 @@ Volver al [README](README.es.md).
 
 ## Errores y ajustes de las versiones
 
+### v0.9.64: los PDF ahora se leen en una sala aparte
+
+- **Los PDF ahora se leen en una sala aparte.** Para completar la ficha de un artículo, buscar en el texto, resumirlo o hacer la copia limpia, la app tiene que abrir el PDF por dentro, y un PDF puede estar hecho para trabar a quien lo lee: un archivo que pide memoria sin fin o que hace girar al lector en falso. Antes, eso pasaba dentro de la propia app, y la traba se llevaba consigo las notas abiertas. Ahora cada lectura ocurre en un proceso aparte, que la app abre solo para ese archivo y cierra enseguida. Como la caja de guantes de un laboratorio: el material peligroso queda adentro, se manipula a través de los guantes, y si algo sale mal todo queda del otro lado del vidrio.
+- **La sala tiene tamaño y reloj.** Antes de leer el archivo, ese proceso se limita a sí mismo: memoria según el tamaño del archivo, 30 segundos de procesador, ningún archivo escrito en el disco y, en Linux, ningún programa nuevo abierto. Si pasa de 60 segundos, la app lo cierra. Un PDF que supera algún límite se trata como un archivo ilegible: queda guardado, solo que sin texto ni ficha, y la app sigue funcionando.
+- **En Linux, la sala además se cierra con llave.** Con el archivo ya recibido y antes de empezar a leer, el proceso se encierra con dos cerrojos del propio sistema: uno le quita todo acceso a archivos, a la red y a otros programas; el otro le deja solo las pocas operaciones que necesita para leer y responder. Incluso un PDF que encontrara una falla en el lector no tendría qué abrir, adónde mandar nada ni qué ejecutar. En macOS y Windows, por ahora, valen la sala aparte y el reloj.
+- **Nada cambia para quien usa la app ni en la sincronización.** Las fichas, la búsqueda, los resúmenes y la copia limpia dan los mismos resultados que antes. Esta versión habla con servidores y dispositivos de la v0.9.63.
+
 ### v0.9.63: "Guardar copia" ahora entrega una copia limpia
 
 - **"Guardar copia" ahora entrega una copia limpia.** Además de sus páginas, un PDF puede llevar cosas que un lector de PDF ejecuta: scripts, acciones que se ejecutan al abrir, formularios, enlaces e incluso otros archivos escondidos dentro. La copia que va a Descargas conserva todas las páginas del artículo y deja todo eso fuera. Quien necesite el archivo exactamente como se guardó marca "Guardar el archivo original", y la app dice lo que puede traer. Es como recibir un libro sin los encartes ni los bolsillos escondidos: todas las páginas para leer siguen ahí.

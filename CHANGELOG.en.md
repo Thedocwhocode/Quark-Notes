@@ -11,6 +11,13 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.9.64: PDFs are now read in a room of their own
+
+- **PDFs are now read in a room of their own.** To fill in an article's record, search its text, summarize it or make the clean copy, the app has to open the PDF up, and a PDF may be made to jam whoever reads it: a file that asks for endless memory or sends the reader spinning. Before, that happened inside the app itself, and the jam took the open notes down with it. Now each reading happens in a separate process the app opens just for that file and closes right after. Like a lab glovebox: the hazardous material stays inside, you handle it through the gloves, and if anything goes wrong it all stays behind the glass.
+- **The room has a size and a clock.** Before it reads the file, that process limits itself: memory in line with the file's size, 30 seconds of processor time, no file written to disk and, on Linux, no new program started. Past 60 seconds the app ends it. A PDF that breaks a limit is treated as an unreadable file: it stays kept, only without text or record, and the app carries on.
+- **On Linux, the room is also locked.** With the file received and before it starts reading, the process locks itself with two of the system's own locks: one takes away all access to files, the network and other programs; the other leaves only the few operations it needs to read and answer. Even a PDF that found a flaw in the reader would have nothing to open, nowhere to send anything and nothing to run. On macOS and Windows, for now, the separate room and the clock apply.
+- **Nothing changes for whoever uses the app, nor in sync.** Records, search, summaries and the clean copy give the same results as before. This version talks to v0.9.63 servers and devices.
+
 ### v0.9.63: "Save copy" now gives a clean copy
 
 - **"Save copy" now gives a clean copy.** Besides its pages, a PDF can carry things a PDF reader runs: scripts, actions run on opening, forms, links and even other files hidden inside it. The copy that goes to Downloads keeps every page of the article and leaves all of that out. Whoever needs the file exactly as it was kept ticks "Save the original file", and the app says what it may carry. Like getting a book without the inserts and hidden pockets: every page to read is still there.

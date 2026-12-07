@@ -10,7 +10,9 @@
 //! pages print may be an article they cite, so it is only shown.
 //!
 //! The PDF's own details (DOI, title, authors, journal) are read with
-//! `qn_cite::read_pdf`. Adding a PDF to a folder puts it on the reference
+//! `qn_leitor::read_pdf`: in the app, in a separate locked-down reader
+//! process (phase 14, deliverable 5b), so a file built to exhaust memory
+//! or time takes down only that reader. Adding a PDF to a folder puts it on the reference
 //! the vault already has for that article, or makes one from those
 //! details.
 
@@ -266,7 +268,7 @@ impl Workspace {
             // could get.
             return self.list_left_out(&found);
         }
-        let doi = normalize_doi(&qn_cite::read_pdf(bytes).reference.doi);
+        let doi = normalize_doi(&qn_leitor::read_pdf(bytes).reference.doi);
         self.keep(note_id, name, bytes, sha, doi)?;
         Ok(())
     }
@@ -366,7 +368,8 @@ impl Workspace {
     }
 
     /// The bytes a copy saved outside the vault gets (phase 14 deliverable
-    /// 5): by default the clean copy ([`qn_cite::clean_pdf`]), without
+    /// 5): by default the clean copy ([`qn_leitor::clean_pdf`], made in the
+    /// isolated reader), without
     /// scripts, actions run on opening, forms, links or embedded files;
     /// the original only when `clean` is false, which the window offers
     /// with a warning. [`AttachmentError::CannotClean`] when no clean copy
@@ -381,7 +384,7 @@ impl Workspace {
         }
         // The opened original is wiped once the copy is made, or refused.
         let bytes = zeroize::Zeroizing::new(bytes);
-        let copy = qn_cite::clean_pdf(&bytes).ok_or(AttachmentError::CannotClean)?;
+        let copy = qn_leitor::clean_pdf(&bytes).ok_or(AttachmentError::CannotClean)?;
         Ok((info, copy))
     }
 
@@ -644,7 +647,7 @@ impl Workspace {
         if let Some(found) = self.already_kept(&sha, None)? {
             return Ok(Unkept::Kept(found));
         }
-        let details = qn_cite::read_pdf(bytes);
+        let details = qn_leitor::read_pdf(bytes);
         let doi = normalize_doi(&details.reference.doi);
         if let Some(found) = self.already_kept(&sha, doi.as_deref())? {
             return Ok(Unkept::Kept(found));

@@ -9,6 +9,28 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.9.64] - 2026-12-07
+
+### Em linguagem simples
+
+#### Mudado
+
+- **Os PDFs agora são lidos numa sala à parte.** Para preencher a ficha de um artigo, buscar no texto, resumir ou fazer a cópia limpa, o app precisa abrir o PDF por dentro, e um PDF pode ter sido feito para travar quem o lê: um arquivo que pede memória sem fim ou que faz o leitor girar em falso. Antes, isso acontecia dentro do próprio app, e o travamento levava junto as notas abertas. Agora cada leitura acontece num processo separado, que o app abre só para aquele arquivo e fecha em seguida. É como a caixa de luvas de um laboratório: o material perigoso fica lá dentro, a pessoa mexe nele pelas luvas, e se algo der errado fica tudo do lado de dentro do vidro.
+- **A sala tem tamanho e relógio.** Antes de ler o arquivo, esse processo limita a si mesmo: memória de acordo com o tamanho do arquivo, 30 segundos de processador, nenhum arquivo gravado no disco e, no Linux, nenhum programa novo aberto. Se passar de 60 segundos, o app o encerra. Um PDF que estoura algum limite é tratado como um arquivo ilegível: fica guardado, só não tem texto nem ficha, e o app segue funcionando.
+- **No Linux, a sala também é trancada.** Com o arquivo já recebido e antes de começar a ler, o processo se tranca com duas travas do próprio sistema: uma tira dele todo acesso a arquivos, à rede e aos outros programas; a outra deixa só as poucas operações de que ele precisa para ler e responder. Mesmo um PDF que achasse uma falha no leitor não teria o que abrir, para onde mandar nada nem o que executar. No macOS e no Windows, por enquanto, valem a sala separada e o relógio.
+- **Nada muda para quem usa o app nem na sincronização.** As fichas, a busca, os resumos e a cópia limpa dão os mesmos resultados de antes. Esta versão conversa com servidores e aparelhos da v0.9.63.
+
+### Adicionado
+
+- `crates/qn-leitor`: o leitor isolado. `serve_if_asked` transforma o programa no leitor quando ele é aberto com `--qn-leitor-pdf` (responde a um pedido pelo stdin e sai); `use_helper` faz `read_pdf`, `first_pages_texts`, `first_pages_text`, `first_pages_pdf` e `clean_pdf` usarem um leitor por chamada (sem ele, leem no processo, como nos testes). `Reader::ask` manda o pedido e o arquivo e lê a resposta em duas threads, mata o leitor depois de `Limits::wall` e confere a resposta (`parse_reply`: marca, tamanho exato e teto; `texts_from_json`: páginas em ordem, dentro das pedidas e do limite de caracteres). O leitor aplica a si mesmo `RLIMIT_FSIZE`, `RLIMIT_CORE`, `RLIMIT_NOFILE` e (Linux) `RLIMIT_NPROC` antes do pedido, e `RLIMIT_AS` e `RLIMIT_CPU` com o pedido (`nix`, que o qn-ask já usa). `src/tranca.rs` (Linux): `lock_down` com Landlock (todos os direitos de arquivo e rede da ABI 10 e os escopos de sinal e soquete abstrato, sem nenhuma regra que os devolva, em melhor esforço) e seccomp (`write` só nos descritores 1 e 2, `mmap` nunca executável, memória, futex, relógio, `getrandom`, sinais e saída; o resto devolve `EPERM`); sem o seccomp o leitor não lê nada. Testes: `a_locked_reader_cannot_open_write_or_start_anything` (o próprio binário de teste, trancado, não lê nem grava arquivo, não abre soquete nem programa, e ainda aloca e escreve na saída) e, em `tests/leitor.rs`, as mesmas respostas do processo para um PDF escrito à mão, um leitor sem memória, um fora do tempo, um programa que não é leitor e um que não existe.
+- Dependências novas, aprovadas pelo usuário: `landlock` 0.4.8 (MIT ou Apache-2.0) e `seccompiler` 0.5.0 (Apache-2.0 ou BSD-3-Clause), só no Linux, com `enumflags2` trazida pelo landlock.
+
+### Mudado
+
+- `crates/qn-core`: `attachment.rs` (ficha ao importar, DOI de um PDF e `attachment_copy`) e `pdf_search.rs` (`pdf_passages`) leem pelo `qn_leitor`.
+- `apps/desktop/src-tauri`: `main` chama `qn_leitor::serve_if_asked` antes de tudo e `run` chama `use_helper` com o próprio executável (sem ele, os leitores não abrem e o PDF não dá nada, nunca lê no processo); `ask.rs` (ficha pelo modelo, GROBID, verificação e resumo) lê pelo `qn_leitor`.
+- `docs/PLANO-DE-MATURIDADE.md`: fase 14, item 8 e entrega 5 com o leitor isolado e o que fica em aberto no macOS e no Windows.
+
 ## [v0.9.63] - 2026-12-07
 
 ### Em linguagem simples

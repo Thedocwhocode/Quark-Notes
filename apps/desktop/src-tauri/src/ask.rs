@@ -2247,7 +2247,8 @@ impl Backend {
     /// Note `id`'s PDF read by the person's GROBID server, which fills the
     /// fields of its record that are still empty, keeping only what the
     /// pages print ([`qn_ask::metadata::ground`]). Only a copy of the first
-    /// two pages is sent ([`qn_cite::first_pages_pdf`]). For a server on
+    /// two pages is sent ([`qn_leitor::first_pages_pdf`], cut in the isolated
+    /// reader). For a server on
     /// another computer the window asks first, every time, naming it;
     /// `host` is the one it named, and nothing is sent when the server set
     /// now is another.
@@ -2287,13 +2288,13 @@ impl Backend {
             let bytes = ws.attachment_file(&pdf.id).map_err(user_error)?.1;
             (server, bytes)
         };
-        let text = qn_cite::first_pages_text(&bytes, metadata::PAGES, GROUND_CHARS);
+        let text = qn_leitor::first_pages_text(&bytes, metadata::PAGES, GROUND_CHARS);
         // A scan with no text layer: GROBID reads text too, so nothing is
         // sent for it.
         if qn_cite::fold(&text).is_empty() {
             return Err(Msg::new("reference_no_text"));
         }
-        let pages = qn_cite::first_pages_pdf(&bytes, metadata::PAGES)
+        let pages = qn_leitor::first_pages_pdf(&bytes, metadata::PAGES)
             .ok_or_else(|| Msg::new("reference_grobid_cannot_cut"))?;
         drop(bytes);
         // The vault stays usable while the server reads.
@@ -2363,7 +2364,7 @@ impl Backend {
         use qn_ask::metadata::{self, Reading};
         let keep_going = || !cancelled.load(Ordering::Relaxed);
         let bytes = self.in_session(session, |ws| ws.attachment_file(pdf))?.1;
-        let text = qn_cite::first_pages_text(&bytes, metadata::PAGES, metadata::TEXT_CHARS);
+        let text = qn_leitor::first_pages_text(&bytes, metadata::PAGES, metadata::TEXT_CHARS);
         drop(bytes);
         // A scan with no text layer: nothing for the model, which is not
         // started for it.
@@ -2507,7 +2508,7 @@ impl Backend {
         use qn_ask::summary::{self, Summarizing};
         let keep_going = || !cancelled.load(Ordering::Relaxed);
         let bytes = self.in_session(session, |ws| ws.attachment_file(pdf))?.1;
-        let pages = qn_cite::first_pages_texts(&bytes, summary::PAGES, summary::TEXT_CHARS);
+        let pages = qn_leitor::first_pages_texts(&bytes, summary::PAGES, summary::TEXT_CHARS);
         drop(bytes);
         // A scan with no text layer: the model is not started for it.
         if pages.iter().all(|(_, t)| qn_cite::fold(t).is_empty()) {

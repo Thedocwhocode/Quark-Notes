@@ -1519,6 +1519,22 @@ malware, então, acontece onde o arquivo é decifrado: no aparelho de quem o rec
      aparelho roubado da conta mandasse) ainda são lidos no processo do app, para a
      busca, a ficha e o GROBID; a leitura em processo separado e isolado é a próxima
      parte desta entrega.
+   - *Feito na v0.9.64:* todo PDF é lido no `qn-leitor`, um processo separado que o
+     app inicia a partir de si mesmo para cada leitura (a ficha ao importar, a busca,
+     o resumo, o GROBID e a cópia limpa). Antes de ler o arquivo, ele limita a si
+     mesmo: memória proporcional ao arquivo (até 8 GB de endereços), 30 s de CPU,
+     nenhum arquivo gravado, nenhum aberto além da entrada e da saída e, no Linux,
+     nenhum processo novo; o app o mata depois de 60 s. No Linux, com o arquivo já
+     lido e antes de interpretá-lo, ele se tranca com Landlock (sem nenhum direito
+     de arquivo, rede ou sinal para fora) e seccomp (só memória nunca executável,
+     tempo, sorteio, a resposta na saída e a saída do processo; o resto volta
+     recusado). Qualquer falha dá a mesma resposta de um arquivo ilegível, e nunca
+     se volta a ler dentro do app. Ficam em aberto: no macOS e no Windows valem só o
+     processo separado e o tempo (os limites de memória e arquivos valem também no
+     macOS), à espera da App Sandbox e do AppContainer; e o que o leitor devolve é
+     aceito como verdade, então um leitor tomado por uma falha no interpretador
+     poderia devolver uma cópia "limpa" que não é (o interpretador é Rust seguro, e
+     no Linux as trancas não lhe deixam mais nada a fazer).
    - Verificação opcional com o antivírus que já está no computador (ClamAV pelo
      `clamd` local, ou o Microsoft Defender no Windows) antes de salvar a cópia, com a
      ligação escrita por nós, sem dependência nova. Pelo ClamAV, o arquivo não sai do
@@ -1549,8 +1565,10 @@ malware, então, acontece onde o arquivo é decifrado: no aparelho de quem o rec
 4. Endurecimento do deploy (imagem, contêiner, rede e papel do Postgres), junto com o
    Dokploy.
 5. A sala de inspeção no aparelho: leitura em processo separado e isolado, cópia limpa, nome
-   limpo e a marca de quem mandou (cópia limpa e nome limpo na v0.9.63; a marca de quem
-   mandou espera o compartilhamento de arquivos entre contas).
+   limpo e a marca de quem mandou (cópia limpa e nome limpo na v0.9.63; o leitor em
+   processo separado, trancado no Linux, na v0.9.64; a marca de quem mandou espera o
+   compartilhamento de arquivos entre contas, e o isolamento no macOS e no Windows,
+   a App Sandbox e o AppContainer).
 6. Antivírus local opcional.
 7. Alertas, roteiro de incidente e backup imutável.
 8. A caixa de areia da nuvem, só se a nuvem passar a processar arquivos.

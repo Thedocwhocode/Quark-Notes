@@ -91,10 +91,13 @@ pub fn read_pdf(bytes: &[u8]) -> PdfDetails {
 /// will not parse, or an encrypted one that will not open without its
 /// password, gives an empty string. Bounded the same way as [`read_pdf`].
 pub fn first_pages_text(bytes: &[u8], pages: u32, max_chars: usize) -> String {
-    first_pages_texts(bytes, pages, max_chars)
-        .into_iter()
-        .map(|(_, text)| text)
-        .collect()
+    joined_text(first_pages_texts(bytes, pages, max_chars))
+}
+
+/// The pages' texts from [`first_pages_texts`] run together in order, the
+/// page numbers dropped: what [`first_pages_text`] gives for the same file.
+pub fn joined_text(pages: Vec<(u32, String)>) -> String {
+    pages.into_iter().map(|(_, text)| text).collect()
 }
 
 /// [`first_pages_text`] page by page: each page's number (the first is 1)

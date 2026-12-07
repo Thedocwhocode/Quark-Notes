@@ -33,6 +33,7 @@ qn-ask = { path = "../../../crates/qn-ask", features = ["llm", "baixar", "nuvem"
 qn-canvas = { path = "../../../crates/qn-canvas" }
 # The article record's fields, for the reference panel.
 qn-cite = { path = "../../../crates/qn-cite" }
+qn-leitor = { path = "../../../crates/qn-leitor" }
 qn-engine-client = { path = "../../../crates/qn-engine-client" }
 qn-sync-client = { path = "../../../crates/qn-sync-client" }
 tokio = { version = "1.54.1", features = ["rt"] }
