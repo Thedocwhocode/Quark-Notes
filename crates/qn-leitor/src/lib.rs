@@ -553,8 +553,8 @@ fn limit_self_early() -> Result<(), ()> {
 /// refused memory limit on Linux, stops the reader (`Err`). macOS may
 /// refuse the address-space limit or take it without enforcing it,
 /// depending on the version, so there its result is not checked (a
-/// refusal must not fail every read): on macOS nothing caps the reader's
-/// memory, and the CPU and wall clock limits are what end a runaway file.
+/// refusal must not fail every read): on macOS no memory cap is assured,
+/// and the CPU and wall clock limits are what end a runaway file.
 #[cfg(unix)]
 fn limit_self(memory: u64, cpu_secs: u32) -> Result<(), nix::Error> {
     use nix::sys::resource::{Resource, setrlimit};
