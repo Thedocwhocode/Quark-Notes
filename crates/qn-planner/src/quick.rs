@@ -158,6 +158,14 @@ fn title_of(input: &str, cut: &[(usize, usize)]) -> String {
         .to_owned()
 }
 
+/// Registra o aviso uma vez só: três datas na linha ainda são um aviso de
+/// "duas datas", não dois.
+fn note(issues: &mut Vec<Issue>, issue: Issue) {
+    if !issues.contains(&issue) {
+        issues.push(issue);
+    }
+}
+
 /// Guarda `value` só se o lugar ainda está vazio e diz se guardou: na
 /// entrada rápida vale o primeiro de cada coisa, e o segundo fica no título.
 fn keep_first<T>(slot: &mut Option<T>, value: T) -> bool {
@@ -208,6 +216,11 @@ pub fn parse(input: &str, today: Date, lang: Lang) -> QuickTask {
                 false
             }
             Found::Until(d) => {
+                // Um segundo "até" fica no título e avisa, como uma
+                // segunda data.
+                if until.is_some() {
+                    note(&mut out.issues, Issue::TwoDates);
+                }
                 until.get_or_insert((span, d));
                 false
             }
@@ -217,7 +230,7 @@ pub fn parse(input: &str, today: Date, lang: Lang) -> QuickTask {
             }
             Found::Date(Some(d), _, asked) => {
                 if date.is_some() {
-                    out.issues.push(Issue::TwoDates);
+                    note(&mut out.issues, Issue::TwoDates);
                 }
                 date.get_or_insert((span, d, asked));
                 false
@@ -258,9 +271,7 @@ pub fn parse(input: &str, today: Date, lang: Lang) -> QuickTask {
                 cut.push(span);
             }
             (Some((until_span, d)), Some((date_span, _, _))) => {
-                if !out.issues.contains(&Issue::TwoDates) {
-                    out.issues.push(Issue::TwoDates);
-                }
+                note(&mut out.issues, Issue::TwoDates);
                 if until_span < date_span {
                     out.due = Some(d);
                     cut.retain(|s| *s != date_span);
@@ -616,6 +627,17 @@ mod tests {
         let q = pt("Entregar amanhã até sexta");
         assert_eq!(q.due, Some(d(2026, 12, 8)));
         assert_eq!(q.title, "Entregar até sexta");
+        // Dois "até" e três datas: vale o primeiro, e o aviso sai uma vez.
+        let q = pt("Entregar até amanhã até sexta");
+        assert_eq!(q.due, Some(d(2026, 12, 8)));
+        assert_eq!(q.title, "Entregar até sexta");
+        assert_eq!(q.issues, [Issue::TwoDates]);
+        let q = pt("Revisar toda quarta até 30/12 até 31/12");
+        assert_eq!(q.repeat.unwrap().until, Some(d(2026, 12, 30)));
+        assert_eq!(q.issues, [Issue::TwoDates]);
+        let q = pt("Entregar amanhã sexta sábado");
+        assert_eq!(q.due, Some(d(2026, 12, 8)));
+        assert_eq!(q.issues, [Issue::TwoDates]);
         // "Depois de concluir" sem repetição é só texto.
         let q = pt("Enviar depois de concluir o relatório");
         assert_eq!(q.title, "Enviar depois de concluir o relatório");

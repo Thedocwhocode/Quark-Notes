@@ -131,7 +131,7 @@ data, "até sexta" é fim antes de ser data e "2h" é hora antes de ser duraçã
   repetição fica no título, como texto.
 
 **Avisos** (aparecem embaixo do campo e não impedem criar): sem título; duas datas
-(vale a primeira, a outra fica no título); algo com forma de data que não existe
+ou dois "até" (vale o primeiro, o outro fica no título; três datas ainda são um aviso só); algo com forma de data que não existe
 (31/02), que fica no título.
 
 ## 5. Filtros
