@@ -192,7 +192,9 @@ impl Budget {
 
     /// The clock (a poisoned lock still holds a time).
     fn clock(&self) -> std::sync::MutexGuard<'_, Clock> {
-        self.clock.lock().unwrap_or_else(|e| e.into_inner())
+        self.clock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// Starts the count again, for a new message or a new unit of work.
@@ -2164,36 +2166,13 @@ mod tests {
         assert!(within(unbroken, &budget, WORK_LIMIT).await.is_none());
     }
 
-    /// A sink that never takes a frame: a client that stopped reading.
-    struct Stuck;
-
-    impl Sink<Message> for Stuck {
-        type Error = std::io::Error;
-
-        fn poll_ready(
-            self: std::pin::Pin<&mut Self>,
-            _: &mut std::task::Context<'_>,
-        ) -> std::task::Poll<Result<(), Self::Error>> {
-            std::task::Poll::Pending
-        }
-
-        fn start_send(self: std::pin::Pin<&mut Self>, _: Message) -> Result<(), Self::Error> {
-            Ok(())
-        }
-
-        fn poll_flush(
-            self: std::pin::Pin<&mut Self>,
-            _: &mut std::task::Context<'_>,
-        ) -> std::task::Poll<Result<(), Self::Error>> {
-            std::task::Poll::Pending
-        }
-
-        fn poll_close(
-            self: std::pin::Pin<&mut Self>,
-            _: &mut std::task::Context<'_>,
-        ) -> std::task::Poll<Result<(), Self::Error>> {
-            std::task::Poll::Pending
-        }
+    /// A sink that never takes a frame: a client that stopped reading. Each
+    /// frame starts a send that never ends, so flushing and closing never
+    /// end either.
+    fn stuck() -> impl Sink<Message> + Unpin {
+        futures_util::sink::unfold((), |(), _: Message| {
+            std::future::pending::<Result<(), std::io::Error>>()
+        })
     }
 
     /// The writer gives up on a client that takes no frame for the stall
@@ -2203,7 +2182,7 @@ mod tests {
     async fn the_writer_gives_up_on_a_client_that_stops_reading() {
         let (tx, rx) = mpsc::channel::<Out>(4);
         let start = Instant::now();
-        let writer = tokio::spawn(write_out(Stuck, rx, SEND_STALL));
+        let writer = tokio::spawn(write_out(stuck(), rx, SEND_STALL));
         tx.send(Out::Msg(ServerMsg::Pong)).await.ok().unwrap();
         writer.await.unwrap();
         assert!(start.elapsed() >= SEND_STALL);
