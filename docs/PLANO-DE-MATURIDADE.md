@@ -1388,8 +1388,19 @@ malware, então, acontece onde o arquivo é decifrado: no aparelho de quem o rec
    reserva de memória, tempo máximo por mensagem e o número de pedaços de um anexo
    conferido contra o teto de 100 MB. A ferramenta (`cargo-fuzz`) é de
    desenvolvimento, não vai no app, e entrou na v0.9.44 com o alvo `quadros_sync`
-   ([FUZZING.md](FUZZING.md)), que exercita o mesmo `decode` que o servidor usa;
-   faltam o tempo máximo por mensagem e o teto de pedaços dos anexos.
+   ([FUZZING.md](FUZZING.md)), que exercita o mesmo `decode` que o servidor usa.
+   *Feito:* na v0.9.62, cada mensagem tem um tempo máximo de trabalho no servidor
+   (`WORK_LIMIT`, 30 s), contado por um relógio que para enquanto o servidor espera o
+   cliente receber e recomeça a cada documento de uma assinatura; quem passa dele tem a
+   conexão fechada e volta do seu cursor. Um passo que grava e avisa as conexões ao vivo
+   (`Budget::hold`) termina antes do corte, para o aviso nunca se perder. Um cliente que leva mais de 5 minutos para
+   aceitar um quadro é desligado (`SEND_STALL`), e a chegada de uma mensagem inteira já
+   era limitada pelo `IDLE` (90 s). O teto de pedaços é conferido no aparelho que
+   recebe, que é quem os junta: um anexo anunciado com mais de 100 MB, ou com um número
+   de pedaços que não bate com o tamanho, não é esperado, não aparece como chegando e
+   não tem pedaço guardado (`ManifestAttachment::fits`). O servidor não confere o
+   número de pedaços porque não distingue um pedaço de uma edição (ambos cifrados); o
+   espaço que um envio ocupa nele já é limitado pela cota da conta (entrega 1).
 4. **Isolamento do processo no deploy**, junto com o Dokploy (fase 0):
    - contêiner com usuário sem privilégio, sistema de arquivos só de leitura, imagem
      sem shell, todas as *capabilities* retiradas, `no-new-privileges`, perfil
@@ -1494,7 +1505,7 @@ malware, então, acontece onde o arquivo é decifrado: no aparelho de quem o rec
 2. Testes de autorização com identificadores forjados e a trava no CI contra leitores
    de formato no servidor.
 3. Fuzzing do leitor do protocolo (o `cargo-fuzz` e o alvo `quadros_sync` entraram na
-   v0.9.44; faltam o tempo máximo por mensagem e o teto de pedaços dos anexos).
+   v0.9.44; o tempo máximo por mensagem e o teto de pedaços dos anexos, na v0.9.62).
 4. Endurecimento do deploy (imagem, contêiner, rede e papel do Postgres), junto com o
    Dokploy.
 5. A sala de inspeção no aparelho: leitura em processo separado e isolado, cópia limpa, nome

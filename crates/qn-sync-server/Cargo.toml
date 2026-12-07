@@ -26,6 +26,8 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 [dev-dependencies]
 tokio-tungstenite = "0.30.0"
+# Paused time, so the tests of the per-message limits run in an instant.
+tokio = { version = "1.54.1", features = ["test-util"] }
 qn-crypto = { workspace = true, features = ["insecure-test-params"] }
 
 [lints]
