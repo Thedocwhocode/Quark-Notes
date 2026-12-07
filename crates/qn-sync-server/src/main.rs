@@ -18,10 +18,18 @@
 //!   upload stopped half way, untouched for this many days, is emptied and
 //!   its space given back to the account (the device sends it again if it
 //!   comes back).
+//! - `QN_ADMIN_BIND` (default off): an address for the internal page with
+//!   the security counters (`GET /metrics`, Prometheus text) and a health
+//!   check. Bind it to the internal network only (for example
+//!   `10.0.0.5:9787`, or a port the container does not publish), never to
+//!   the public address: the counters tell an attacker how far a probe has
+//!   got. Alerts themselves are log lines with target `qn_security::alert`,
+//!   and every security event a line with target `qn_security` (see
+//!   `docs/ROTEIRO-DE-INCIDENTE.md`).
 
 use std::net::SocketAddr;
 
-use qn_sync_server::{MemRepo, Options, PgRepo, Quotas, app_with};
+use qn_sync_server::{Apps, MemRepo, Options, PgRepo, Quotas, apps};
 
 /// A whole number from environment variable `name`, or `None` when it is
 /// missing; a value that is not a number stops the server with a clear
@@ -104,16 +112,31 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             });
             tracing::info!("storage: database");
-            app_with(repo, name, options)
+            apps(repo, name, options)
         }
         Err(_) => {
             tracing::warn!("QN_DATABASE_URL not set: keeping data in memory only");
-            app_with(MemRepo::new(), name, options)
+            apps(MemRepo::new(), name, options)
         }
     };
+    let Apps { public, admin } = router;
+    // Off when missing or blank, so `QN_ADMIN_BIND=` in an env file turns
+    // the page off instead of stopping the server on a bad address.
+    if let Some(admin_bind) = std::env::var("QN_ADMIN_BIND")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+    {
+        let admin_listener = tokio::net::TcpListener::bind(&admin_bind).await?;
+        tracing::info!("internal metrics on {admin_bind}; keep it off the public network");
+        tokio::spawn(async move {
+            if let Err(e) = axum::serve(admin_listener, admin).await {
+                tracing::error!("the internal metrics page stopped: {e}");
+            }
+        });
+    }
     axum::serve(
         listener,
-        router.into_make_service_with_connect_info::<SocketAddr>(),
+        public.into_make_service_with_connect_info::<SocketAddr>(),
     )
     .with_graceful_shutdown(async {
         let _ = tokio::signal::ctrl_c().await;

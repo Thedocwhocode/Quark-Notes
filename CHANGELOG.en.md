@@ -11,6 +11,14 @@ Back to the [README](README.en.md).
 
 ## Bugs and adjustments by version
 
+### v0.9.66: the sync server keeps a security log and raises alerts
+
+- **The sync server now keeps an incident book.** Each time someone tries to log in with a forged login, an account goes past its space, a device sends something against the rules or one address knocks too many times, the server writes it down: the time, the kind, the address it came from and why. It never writes what was inside, any key or the whole identifier of an account or note (at most its start, to tell one from another). It is like the night porter's book: every knock on a locked door is written down with the door it came from, never with what the visitor carried.
+- **When the knocks pile up, an alarm goes off.** If one kind of event passes a ceiling within a few minutes (for example, 20 refused logins in 5 minutes, counting them all), the server writes a prominent alert in its log. So that a whole night of knocking does not wake the caretaker every five minutes, the same alarm stays quiet for an hour after it rings; the events are still written down.
+- **An internal panel shows the numbers, away from the street door.** Whoever runs the server can see how many events of each kind happened since it started, on a page that only exists at an internal address, never at the public address the apps use: the numbers would tell whoever is probing how far the probe has got.
+- **A plan for bad days, written before it is needed.** The new incident runbook (in Portuguese, `docs/ROTEIRO-DE-INCIDENTE.md`) says what each alarm usually means, what to look at first and what to do, and also the steps if the server looks broken into or a device is stolen. Like a hospital's evacuation plan, it is worth something because it was written and rehearsed calmly.
+- **Nothing changes for people using the app or for sync.** Notes stay end-to-end encrypted, and the server sees nothing new. This version talks to v0.9.65 servers and devices.
+
 ### v0.9.65: "Save copy" can ask the computer's antivirus first
 
 - **"Save copy" can ask the computer's own antivirus to look at the file first.** The app brings no antivirus of its own: it knows how to knock on the door of the one already installed. If the computer runs ClamAV (Linux or macOS) or Microsoft Defender (Windows), the save dialog shows "Check with ClamAV before saving" (or with Defender). It is like asking the building's security guard to look at a parcel before it goes out the door: the app hires no guard, it just calls the one already working there.

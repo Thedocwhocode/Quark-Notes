@@ -13,6 +13,7 @@ mod hub;
 mod limits;
 mod pg;
 mod repo;
+mod watch;
 
 use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Weak};
@@ -31,6 +32,7 @@ pub use repo::{
     Access, Appended, ClosedAccount, DOC_DELETED, Deletion, DeviceId, EnvelopeCaps, INBOX_FULL,
     MemRepo, Repo, RepoError, RepoResult, SENT_FULL, Settling, StoredEnvelope,
 };
+pub use watch::AlertRules;
 
 pub(crate) struct Shared<R: Repo> {
     pub repo: R,
@@ -42,6 +44,8 @@ pub(crate) struct Shared<R: Repo> {
     pub quotas: Quotas,
     /// What each account sent today, against [`Quotas::daily`].
     pub budget: limits::DailyBudget,
+    /// The security events and their alerts (phase 14, deliverable 7).
+    pub watch: watch::Watch,
     client_ip_header: Option<String>,
 }
 
@@ -67,6 +71,9 @@ pub struct Options {
     /// How often the server looks for such documents. `None`, or zero
     /// (which a timer cannot take), = once an hour.
     pub reap_every: Option<std::time::Duration>,
+    /// When a burst of security events raises an alert (phase 14,
+    /// deliverable 7).
+    pub alerts: AlertRules,
 }
 
 /// How many provisional documents one look of the emptying pass reads at a
@@ -172,6 +179,22 @@ pub fn app<R: Repo>(repo: R, server_name: impl Into<String>) -> Router {
 
 /// [`app`] with explicit [`Options`].
 pub fn app_with<R: Repo>(repo: R, server_name: impl Into<String>, options: Options) -> Router {
+    apps(repo, server_name, options).public
+}
+
+/// The server's two HTTP apps, sharing one state.
+pub struct Apps {
+    /// What clients reach: `GET /v1/sync` and `GET /health` (see [`app`]).
+    pub public: Router,
+    /// What only the internal network may reach: `GET /metrics` (the
+    /// security counters, in the Prometheus text format) and `GET /health`.
+    /// Serve it on its own address, never on the public one: the counters
+    /// tell an attacker how far a probe has got.
+    pub admin: Router,
+}
+
+/// Builds both apps (see [`Apps`]) from one state, with explicit [`Options`].
+pub fn apps<R: Repo>(repo: R, server_name: impl Into<String>, options: Options) -> Apps {
     let shared = Arc::new(Shared {
         repo,
         hub: hub::Hub::default(),
@@ -179,6 +202,7 @@ pub fn app_with<R: Repo>(repo: R, server_name: impl Into<String>, options: Optio
         limiter: limits::Limiter::new(options.limits),
         quotas: options.quotas,
         budget: limits::DailyBudget::new(options.quotas),
+        watch: watch::Watch::new(options.alerts),
         client_ip_header: options
             .client_ip_header
             .map(|h| h.trim().to_ascii_lowercase())
@@ -194,10 +218,26 @@ pub fn app_with<R: Repo>(repo: R, server_name: impl Into<String>, options: Optio
             .unwrap_or(std::time::Duration::from_secs(60 * 60));
         tokio::spawn(reaper(Arc::downgrade(&shared), after, every));
     }
-    Router::new()
+    let admin = Router::new()
+        .route("/metrics", get(metrics::<R>))
+        .route("/health", get(|| async { "ok" }))
+        .with_state(shared.clone());
+    let public = Router::new()
         .route("/v1/sync", get(ws_handler::<R>))
         .route("/health", get(|| async { "ok" }))
-        .with_state(shared)
+        .with_state(shared);
+    Apps { public, admin }
+}
+
+/// The internal metrics page: the security counters (see `watch.rs`).
+async fn metrics<R: Repo>(State(shared): State<Arc<Shared<R>>>) -> impl IntoResponse {
+    (
+        [(
+            axum::http::header::CONTENT_TYPE,
+            "text/plain; version=0.0.4; charset=utf-8",
+        )],
+        shared.watch.metrics(),
+    )
 }
 
 /// The client's address, from the configured header or the TCP peer.
@@ -250,7 +290,8 @@ async fn ws_handler<R: Repo>(
     if shared.limiter.blocked(limits::Scope::FailedLogin, ip)
         || !shared.limiter.hit(limits::Scope::Connection, ip)
     {
-        tracing::warn!(%ip, "connection refused by rate limit");
+        tracing::warn!(target: watch::LOG, %ip, "connection refused by rate limit");
+        shared.watch.record(watch::Event::RateLimited);
         return (
             StatusCode::TOO_MANY_REQUESTS,
             "too many attempts, try again later",

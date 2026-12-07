@@ -300,13 +300,21 @@ impl Reader {
 }
 
 /// Waits for `child` until `wall` has passed, then kills it. True when it
-/// ended on its own and well; `None` when it could not even be waited on.
+/// ended on its own and well and the app saw it end before `wall` was up;
+/// `None` when it could not even be waited on.
+///
+/// The end must be seen in time, not only happen in time: an app thread
+/// kept from running (a busy machine) could otherwise find, long after the
+/// limit, a reader that had already finished, and take its reply as if the
+/// limit held. The waits are cut at the limit, so a reader that ends before
+/// it is seen before it, but for the last poll's few milliseconds.
 fn wait_or_kill(child: &mut Child, wall: Duration) -> Option<bool> {
     let deadline = Instant::now() + wall;
     loop {
+        let now = Instant::now();
         match child.try_wait() {
-            Ok(Some(status)) => return Some(status.success()),
-            Ok(None) if Instant::now() < deadline => std::thread::sleep(POLL),
+            Ok(Some(status)) => return Some(status.success() && now < deadline),
+            Ok(None) if now < deadline => std::thread::sleep(POLL.min(deadline - now)),
             Ok(None) => {
                 let _ = child.kill();
                 let _ = child.wait();

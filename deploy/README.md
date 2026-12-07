@@ -84,4 +84,5 @@ claro). Mesmo assim, perder o volume é perder o histórico de sincronização.
 | `POSTGRES_PASSWORD` | (obrigatória) | Senha do usuário `quark` no Postgres |
 | `QN_SERVER_NAME` | `quark-notes-teste` | Nome assinado em cada login; os aparelhos conferem |
 | `QN_CLIENT_IP_HEADER` | `X-Forwarded-For` | Cabeçalho com o endereço real do cliente, preenchido pelo Traefik |
-| `RUST_LOG` | `info` | Nível de log do servidor |
+| `RUST_LOG` | `info` | Nível de log do servidor; o registro de segurança sai com o alvo `qn_security` |
+| `QN_ADMIN_BIND` | `127.0.0.1:9787` (no compose) | Página interna com os contadores de segurança (`/metrics`), só dentro do contêiner; o que fazer com um alerta está no [roteiro de incidente](../docs/ROTEIRO-DE-INCIDENTE.md) |

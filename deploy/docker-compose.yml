@@ -15,6 +15,10 @@ services:
       # O Traefik do Dokploy repassa o endereço real neste cabeçalho.
       QN_CLIENT_IP_HEADER: ${QN_CLIENT_IP_HEADER:-X-Forwarded-For}
       RUST_LOG: ${RUST_LOG:-info}
+      # Página interna com os contadores de segurança, só no endereço local do
+      # contêiner: lida com `docker compose exec`, nunca publicada
+      # (docs/ROTEIRO-DE-INCIDENTE.md).
+      QN_ADMIN_BIND: 127.0.0.1:9787
     depends_on:
       db:
         condition: service_healthy

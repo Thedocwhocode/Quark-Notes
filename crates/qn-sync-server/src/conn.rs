@@ -33,6 +33,7 @@ use crate::repo::{
     Access, DOC_DELETED, Deletion, DeviceId, EnvelopeCaps, INBOX_FULL, Repo, RepoError, SENT_FULL,
     Settling,
 };
+use crate::watch::{self, Event};
 
 /// A client that says nothing for this long is gone (clients ping every 30 s).
 /// It also bounds how long one message may take to arrive: the wait covers
@@ -329,6 +330,10 @@ pub(crate) async fn run<R: Repo>(socket: WebSocket, shared: Arc<Shared<R>>, ip: 
         server_name: shared.name.clone(),
         nonce: Fixed(nonce),
     };
+    // Why the server closed the connection, when it was the client's fault
+    // or the work limit (a security event); `None` when the client left,
+    // went idle or the connection simply ended.
+    let mut by_error: Option<&'static str> = None;
     if tx.send(Out::Msg(hello)).await.is_ok() {
         loop {
             let frame = match tokio::time::timeout(IDLE, stream.next()).await {
@@ -342,6 +347,7 @@ pub(crate) async fn run<R: Repo>(socket: WebSocket, shared: Arc<Shared<R>>, ip: 
                 Message::Text(_) => {
                     conn.error(ErrorCode::BadRequest, "binary frames only", None)
                         .await;
+                    by_error = Some("the client sent a text frame");
                     break;
                 }
             };
@@ -350,23 +356,35 @@ pub(crate) async fn run<R: Repo>(socket: WebSocket, shared: Arc<Shared<R>>, ip: 
                 Err(e) => {
                     conn.error(ErrorCode::BadRequest, &e.to_string(), None)
                         .await;
+                    by_error = Some("the client sent a frame that does not decode");
                     break;
                 }
             };
             let budget = conn.budget.clone();
             budget.restart();
+            let strikes_before = conn.strikes;
             match within(conn.handle(msg), &budget, WORK_LIMIT).await {
                 Some(Ok(())) if conn.strikes < MAX_STRIKES => {}
-                Some(_) => break,
+                Some(_) => {
+                    // An end with no new mistake is the client gone or a
+                    // storage error (logged on its own), not the client's
+                    // fault.
+                    if conn.strikes >= MAX_STRIKES {
+                        by_error = Some("the client made too many mistakes");
+                    } else if conn.strikes > strikes_before {
+                        by_error = Some("the server refused a request and closed");
+                    }
+                    break;
+                }
                 None => {
-                    tracing::warn!(
-                        conn = conn.id,
-                        "a message cost the server more than {WORK_LIMIT:?}; closing"
-                    );
+                    by_error = Some("a message cost the server more than the work limit (30 s)");
                     break;
                 }
             }
         }
+    }
+    if let Some(why) = by_error {
+        conn.security(Event::ClosedByError, why);
     }
     for (_, h) in conn.forwarders.drain() {
         h.abort();
@@ -392,6 +410,20 @@ impl<R: Repo> Conn<R> {
         sent.map_err(|_| Fatal)
     }
 
+    /// Writes a security event to the security log, with the connection's
+    /// number, the client's address and why, never anything the client
+    /// sent, and counts it towards the alerts (see `watch.rs`).
+    fn security(&self, event: Event, why: &str) {
+        tracing::warn!(
+            target: watch::LOG,
+            conn = self.id,
+            ip = %self.ip,
+            event = event.name(),
+            "{why}"
+        );
+        self.shared.watch.record(event);
+    }
+
     /// Sends the client an error and counts a strike against the connection.
     async fn error(&mut self, code: ErrorCode, message: &str, doc: Option<DocId>) {
         self.strikes += 1;
@@ -414,6 +446,7 @@ impl<R: Repo> Conn<R> {
                 if self.header_fetches > MAX_HEADER_FETCHES
                     || !self.shared.limiter.hit(Scope::HeaderFetch, self.ip)
                 {
+                    self.security(Event::RateLimited, "too many link lookups");
                     self.error(ErrorCode::Forbidden, "too many header requests", None)
                         .await;
                     return Err(Fatal);
@@ -468,7 +501,7 @@ impl<R: Repo> Conn<R> {
         })();
         if verified.is_none() {
             self.shared.limiter.hit(Scope::FailedLogin, self.ip);
-            tracing::warn!(ip = %self.ip, "login failed the signature check");
+            self.security(Event::LoginRefused, "login failed the signature check");
             self.error(ErrorCode::AuthFailed, "signature check failed", None)
                 .await;
             return Err(Fatal);
@@ -492,7 +525,10 @@ impl<R: Repo> Conn<R> {
         let cert = device_cert_bytes(&account, &a.device.0);
         if !pq_signed(dsa.as_ref(), &cert, &a.cert_pq) {
             self.shared.limiter.hit(Scope::FailedLogin, self.ip);
-            tracing::warn!(ip = %self.ip, "login lacked the ML-DSA-87 certificate");
+            self.security(
+                Event::LoginRefused,
+                "login lacked the ML-DSA-87 certificate",
+            );
             self.error(ErrorCode::AuthFailed, PQ_SIGNATURE_REQUIRED, None)
                 .await;
             return Err(Fatal);
@@ -502,7 +538,7 @@ impl<R: Repo> Conn<R> {
         if !self.shared.repo.account_exists(account).await?
             && !self.shared.limiter.hit(Scope::NewAccount, self.ip)
         {
-            tracing::warn!(ip = %self.ip, "new account refused by rate limit");
+            self.security(Event::RateLimited, "new account refused by rate limit");
             self.error(
                 ErrorCode::Forbidden,
                 "too many new accounts from this address, try again later",
@@ -526,6 +562,7 @@ impl<R: Repo> Conn<R> {
         {
             Ok(ok) => ok,
             Err(RepoError::Conflict(why)) => {
+                self.security(Event::LoginRefused, why);
                 self.error(ErrorCode::AuthFailed, why, None).await;
                 return Err(Fatal);
             }
@@ -537,6 +574,7 @@ impl<R: Repo> Conn<R> {
             Err(e) => return Err(e.into()),
         };
         if !allowed {
+            self.security(Event::LoginRefused, "a revoked device tried to log in");
             self.error(ErrorCode::AuthFailed, "this device was revoked", None)
                 .await;
             return Err(Fatal);
@@ -1593,11 +1631,16 @@ impl<R: Repo> Conn<R> {
         // shared with it. The log names the writer and the document, never
         // anything of the item.
         tracing::warn!(
+            target: watch::LOG,
+            conn = self.id,
+            ip = %self.ip,
+            event = Event::QuotaExceeded.name(),
             writer = %short_id(&account.0),
             doc = %short_id(&doc.0),
             ?limit,
             "an item passed the day of its writer or the ceilings of its document's owner"
         );
+        self.shared.watch.record(Event::QuotaExceeded);
         self.send(ServerMsg::OverQuota { doc, update, limit }).await
     }
 

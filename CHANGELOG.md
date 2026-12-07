@@ -9,6 +9,33 @@ Cada versão abre com **Em linguagem simples**: o que mudou para quem usa o app 
 por quê, sem jargão. Depois vêm as seções técnicas (Adicionado, Mudado, Corrigido),
 com os nomes dos arquivos e das funções. Cada correção tem um teste que falha sem ela.
 
+## [v0.9.66] - 2026-12-07
+
+### Em linguagem simples
+
+#### Adicionado
+
+- **O servidor de sincronização agora tem um livro de ocorrências.** Cada vez que alguém tenta entrar com um login falso, que uma conta passa do espaço dela, que um aparelho manda algo fora das regras ou que um endereço bate na porta vezes demais, o servidor anota: a hora, o tipo, o endereço de onde veio e o motivo. Nunca anota o que havia dentro, nenhuma chave nem o identificador inteiro de uma conta ou nota (no máximo o começo dele, para separar uma da outra). É como o livro do porteiro da noite: ele registra cada batida numa porta trancada e de que porta veio, nunca o que o visitante levava na bolsa.
+- **Quando as batidas se acumulam, acende um alarme.** Se um mesmo tipo de ocorrência passa de um limite em poucos minutos (por exemplo, 20 logins recusados em 5 minutos, somando todos), o servidor escreve um alerta em destaque no seu registro. Para que uma noite inteira de batidas não acorde o zelador a cada cinco minutos, o mesmo alarme fica uma hora quieto depois de tocar; as ocorrências continuam sendo anotadas.
+- **Um painel interno mostra os números, longe da porta da rua.** Quem administra o servidor pode ver quantas ocorrências de cada tipo houve desde que ele ligou, numa página que só existe num endereço interno, nunca no endereço público que os aplicativos usam: os números contariam a quem está sondando até onde a sondagem chegou.
+- **Um roteiro para os dias ruins, escrito antes de precisar.** O novo [roteiro de incidente](docs/ROTEIRO-DE-INCIDENTE.md) diz o que cada alarme costuma significar, o que olhar primeiro e o que fazer, e também o passo a passo se o servidor parecer invadido ou se um aparelho for roubado. Como o plano de evacuação do hospital, vale porque foi escrito e ensaiado com calma.
+- **Nada muda para quem usa o app nem na sincronização.** As notas seguem cifradas de ponta a ponta, e o servidor não passou a ver nada novo. Esta versão conversa com servidores e aparelhos da v0.9.65.
+
+### Adicionado
+
+- `crates/qn-sync-server/src/watch.rs`: `Event` (`LoginRefused`, `QuotaExceeded`, `ClosedByError`, `RateLimited`), `AlertRules` (um `Rate` por tipo, como nos limites por endereço, e `quiet`, padrão 1 h) e `Watch`, que conta cada evento (`record`), dispara o alerta quando a janela fixa do tipo chega ao teto e o silêncio desde o último alerta já passou (`record_at`, testável com o instante), escreve o alerta com o alvo `qn_security::alert` depois de soltar o lock e monta a página de métricas em texto Prometheus (`qn_security_events_total` e `qn_security_alerts_total` por `kind`, sem endereço, conta nem documento). Padrões: 20 logins recusados em 5 min, 30 itens barrados em 10 min, 50 conexões fechadas por erro em 5 min e 50 pedidos barrados em 5 min.
+- `qn_sync_server::apps` e `Apps { public, admin }`: os dois apps HTTP sobre o mesmo estado; `admin` serve `GET /metrics` e `GET /health` e nunca é montado na porta pública (`app_with` devolve só o `public`). `Options::alerts`. `main.rs` lê `QN_ADMIN_BIND` (padrão desligado) e serve o `admin` nesse endereço; o `deploy/docker-compose.yml` o deixa em `127.0.0.1:9787`, lido com `docker compose exec`.
+- `docs/ROTEIRO-DE-INCIDENTE.md`: onde olhar, os quatro alertas (teto, causa comum, primeira olhada, o que fazer), gravidade, servidor possivelmente invadido (provas, tirar do ar, trocar segredos, imagem limpa, banco), aparelho roubado, comunicação (Resolução CD/ANPD nº 15/2024), restauração e registro do incidente.
+- Testes: `watch.rs` (alerta ao chegar ao teto, nada com eventos espalhados em janelas encerradas, uma hora de silêncio entre alertas do mesmo tipo, página com todos os tipos e nada mais) e, em `tests/ataques.rs`, `a_burst_of_refused_logins_raises_one_alert_on_the_internal_page` (quatro logins assinados para outro servidor dão quatro eventos e um alerta de cada tipo envolvido na página interna, que não cita o endereço, e a porta pública responde 404 em `/metrics`).
+
+### Mudado
+
+- `crates/qn-sync-server/src/conn.rs`: `Conn::security` escreve o evento com o alvo `qn_security` (conexão, endereço, tipo e motivo) e o conta. Passam por ele o login com assinatura recusada, sem o certificado ML-DSA-87, em conflito com a identidade registrada ou de aparelho revogado (`LoginRefused`), as consultas de link e as contas novas acima do limite (`RateLimited`) e o fim de uma conexão por quadro de texto, quadro que não decodifica, erro do servidor ao pedido, cinco erros ou tempo máximo (`ClosedByError`; o fim sem erro novo, cliente que saiu ou erro do banco, não conta). `over_quota` escreve com o mesmo alvo e conta `QuotaExceeded`; `ws_handler` conta a conexão barrada pelo limite (`RateLimited`).
+- `deploy/README.md`: `QN_ADMIN_BIND` e o alvo do registro de segurança na tabela de variáveis.
+- `qn-leitor`: `wait_or_kill` só aceita a resposta de um leitor que o app viu terminar antes do limite de tempo (a espera é cortada no limite). Antes, com a máquina ocupada, o app podia encontrar depois do limite um leitor que já tinha terminado e aceitar a resposta; isso deixava o teste `a_reader_past_its_time_is_killed_and_gives_nothing` instável.
+- `tests/sem_leitores.rs`: a guarda das rotas passa a aceitar exatamente `/metrics` e `/health` no app interno e `/v1/sync` e `/health` no público, e nada mais.
+- `docs/PLANO-DE-MATURIDADE.md`: fase 14, entrega 7 feita em parte (falta o backup imutável fora do servidor, com a restauração testada).
+
 ## [v0.9.65] - 2026-12-07
 
 ### Em linguagem simples
