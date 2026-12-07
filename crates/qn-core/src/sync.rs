@@ -40,6 +40,7 @@ pub(crate) use own::NOTE_OWN;
 mod handover;
 use handover::is_notice;
 mod members;
+use members::Decided;
 mod restore;
 pub(crate) use restore::{MANIFEST_FOLD_DONE, fold_done_key, removal_undone};
 
@@ -4254,7 +4255,13 @@ impl Workspace {
     /// new lock before anything goes into the room. Only an epoch as new as
     /// our newest key counts: an older one read again after that new lock
     /// changes nothing. A removal already waiting on a key change for that
-    /// person is enough on its own.
+    /// person, or on one of ours still on its way, is enough on its own.
+    /// Someone removed whose share code no
+    /// device recorded (listed before the shared list, and removed before
+    /// this device handed its list over) cannot be told apart in the
+    /// epoch: any key handed to someone this device does not know then
+    /// counts as handed to them, and the key changes again all the same
+    /// (one lock too many costs a key change; one too few, the room).
     fn owe_rotation_for_removed(
         &mut self,
         note_id: &str,
@@ -4265,17 +4272,36 @@ impl Workspace {
             return Ok(());
         }
         let kept: HashSet<[u8; 32]> = epoch.envelopes.iter().map(|e| e.recipient_x25519).collect();
-        let handed: Vec<[u8; 16]> = self
+        let decided: Vec<([u8; 16], Decided)> = self
             .decided_members()
             .into_iter()
-            .filter(|((note, _), d)| {
-                note == note_id
-                    && !d.active()
-                    && d.removed.is_some_and(|r| r <= epoch.version)
-                    && parse_share_code(&d.code).is_ok_and(|p| kept.contains(&p.x25519))
-            })
-            .map(|((_, account), _)| account)
+            .filter(|((note, _), _)| note == note_id)
+            .map(|((_, account), d)| (account, d))
             .collect();
+        let removed_by = |d: &Decided| !d.active() && d.removed.is_some_and(|r| r <= epoch.version);
+        let x25519_of = |code: &str| parse_share_code(code).ok().map(|p| p.x25519);
+        let mut handed: Vec<[u8; 16]> = decided
+            .iter()
+            .filter(|(_, d)| removed_by(d) && x25519_of(&d.code).is_some_and(|x| kept.contains(&x)))
+            .map(|(account, _)| *account)
+            .collect();
+        // Everyone this device can name in an epoch: us, whoever is listed
+        // here, and whoever the manifest records a share code for.
+        let codeless: Vec<[u8; 16]> = decided
+            .iter()
+            .filter(|(_, d)| removed_by(d) && x25519_of(&d.code).is_none())
+            .map(|(account, _)| *account)
+            .collect();
+        if !codeless.is_empty() {
+            let mut known: HashSet<[u8; 32]> = HashSet::from([self.identity.public().x25519]);
+            known.extend(decided.iter().filter_map(|(_, d)| x25519_of(&d.code)));
+            for (_, code) in self.store.members(note_id)? {
+                known.extend(x25519_of(&code));
+            }
+            if kept.iter().any(|x| !known.contains(x)) {
+                handed.extend(codeless);
+            }
+        }
         if handed.is_empty() {
             return Ok(());
         }
@@ -4283,9 +4309,15 @@ impl Workspace {
         let mut pending = self.pending_revokes()?;
         let before = pending.len();
         for member in handed {
-            let waiting = pending
-                .iter()
-                .any(|p| p.doc == doc.0 && p.member == member && p.rotate_after.is_some());
+            // A key change already owed for them, or one of ours that
+            // leaves them out and is still on its way (the note's edits
+            // wait behind it, and if it loses, it owes the key change
+            // itself; see `abandon_epochs`), is enough.
+            let waiting = pending.iter().any(|p| {
+                p.doc == doc.0
+                    && p.member == member
+                    && (p.rotate_after.is_some() || !p.epoch_stored)
+            });
             if !waiting {
                 pending.push(PendingRevoke {
                     epoch: [0; 16],
@@ -8725,6 +8757,50 @@ mod stale_tests {
         (id, again)
     }
 
+    /// Takes Bia off `w`'s note after another device of the account made a
+    /// rival key 2 that still hands her the key (returned, with its key,
+    /// for the restored server's log): our own key 2 is stored, her access
+    /// revoked, and nothing is pending.
+    fn removed_after_a_rival(
+        w: &mut Workspace,
+        s: &mut SyncSession,
+        note_id: &str,
+        doc: DocId,
+        bia_ws: &Workspace,
+        bia: AccountId,
+    ) -> (KeyEpoch, NoteKey) {
+        let bia_id = bia_ws.identity.public();
+        manifest_caught_up(w, s);
+        let rival = rival_epoch(w, note_id, &[w.identity.public(), bia_id]);
+        w.unshare_note(s, note_id, &share_code(&bia_id)).unwrap();
+        let (ours_id, _) = pushed_epoch(&w.sync_poll(s).unwrap()).unwrap();
+        w.sync_handle(s, ack(doc, ours_id, 2)).unwrap();
+        w.sync_handle(s, ServerMsg::Revoked { doc, member: bia })
+            .unwrap();
+        w.sync_poll(s).unwrap();
+        assert!(w.pending_revokes().unwrap().is_empty());
+        w.set_note_text(note_id, "depois da troca").unwrap();
+        rival
+    }
+
+    /// Reads `winner` (another device's key 2, Bia in it) from the restored
+    /// server's log: the key changes again, leaving Bia out, and the edit
+    /// waits for that new key. Returns the new epoch's id.
+    fn rival_wins_and_key_changes_again(
+        w: &mut Workspace,
+        s: &mut SyncSession,
+        note_id: &str,
+        doc: DocId,
+        winner: &KeyEpoch,
+        bia_ws: &Workspace,
+    ) -> [u8; 16] {
+        let out = w.sync_handle(s, epoch_item(doc, 3, winner)).unwrap();
+        let (again_id, _) = changed_again_without(&out, note_id, bia_ws);
+        assert!(edits(&out, doc).is_empty(), "the edit waits");
+        assert!(revokes(&out).is_empty());
+        again_id
+    }
+
     /// A server restored from a copy older than a removal can make another
     /// device's key epoch the winner, one that still hands the key to the
     /// person removed here: the key changes again on top of it, leaving
@@ -8734,24 +8810,11 @@ mod stale_tests {
     fn an_epoch_that_hands_the_key_to_someone_removed_changes_it_again() {
         let (d, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let (mut w, bia_ws, mut s, note_id, doc, bia) = shared_with_bia(&d, &b);
-        let bia_id = bia_ws.identity.public();
-        manifest_caught_up(&mut w, &mut s);
-        let (winner, winner_key) = rival_epoch(&w, &note_id, &[w.identity.public(), bia_id]);
-        w.unshare_note(&s, &note_id, &share_code(&bia_id)).unwrap();
-        let (ours_id, _) = pushed_epoch(&w.sync_poll(&mut s).unwrap()).unwrap();
-        w.sync_handle(&mut s, ack(doc, ours_id, 2)).unwrap();
-        w.sync_handle(&mut s, ServerMsg::Revoked { doc, member: bia })
-            .unwrap();
-        w.sync_poll(&mut s).unwrap();
-        assert!(w.pending_revokes().unwrap().is_empty());
-        w.set_note_text(&note_id, "depois da troca").unwrap();
-
-        // The restored server's log: another device's key 2, Bia in it.
-        let out = w.sync_handle(&mut s, epoch_item(doc, 3, &winner)).unwrap();
+        let (winner, winner_key) =
+            removed_after_a_rival(&mut w, &mut s, &note_id, doc, &bia_ws, bia);
+        let again_id =
+            rival_wins_and_key_changes_again(&mut w, &mut s, &note_id, doc, &winner, &bia_ws);
         assert_eq!(w.note_key_version(&note_id, 2).unwrap(), winner_key);
-        let (again_id, _) = changed_again_without(&out, &note_id, &bia_ws);
-        assert!(edits(&out, doc).is_empty(), "the edit waits");
-        assert!(revokes(&out).is_empty());
         assert_eq!(w.pending_revokes().unwrap()[0].epoch, again_id);
 
         // Stored: the removal goes again, and the edit under key 3.
@@ -8765,6 +8828,73 @@ mod stale_tests {
 
         // The old epoch read again owes nothing.
         w.sync_handle(&mut s, epoch_item(doc, 3, &winner)).unwrap();
+        assert!(w.pending_revokes().unwrap().is_empty());
+    }
+
+    /// The same, for someone whose removal is the only thing the manifest
+    /// holds about them (no share code recorded: listed before the shared
+    /// list, and removed before this device handed its list over). The
+    /// epoch cannot name them, but it hands a key to someone this device
+    /// does not know: the key changes again, leaving them out, and the
+    /// edit waits for it.
+    #[test]
+    fn an_epoch_that_hands_the_key_to_someone_unknown_changes_it_again() {
+        let (d, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (mut w, bia_ws, mut s, note_id, doc, bia) = shared_with_bia(&d, &b);
+        let (winner, _) = removed_after_a_rival(&mut w, &mut s, &note_id, doc, &bia_ws, bia);
+        // Bia's share code is lost from the manifest: only the removal
+        // still counts for her.
+        let bia_hex = Fixed(bia.0).to_hex();
+        let spoiled = base64::engine::general_purpose::STANDARD.encode(w.identity.sign_member(
+            &note_id,
+            &bia.0,
+            &qn_crypto::MemberEvent::Added {
+                version: 1,
+                seq: 1,
+                role: "editor",
+                code: "qn1:spoiled",
+            },
+        ));
+        w.write_manifest(|_, m| {
+            m.put_member_added(
+                &note_id,
+                &bia_hex,
+                "qn1:spoiled",
+                1,
+                1,
+                "s",
+                "editor",
+                &spoiled,
+            )
+        })
+        .unwrap();
+        let got = w.decided_members()[&(note_id.clone(), bia.0)].clone();
+        assert!(got.code.is_empty() && got.removed == Some(2), "{got:?}");
+        let again_id =
+            rival_wins_and_key_changes_again(&mut w, &mut s, &note_id, doc, &winner, &bia_ws);
+        let out = w.sync_handle(&mut s, ack(doc, again_id, 4)).unwrap();
+        assert!(edits(&out, doc).iter().all(|(_, v)| *v == 3));
+    }
+
+    /// An epoch that hands the key only to people this device knows owes
+    /// nothing for a removal with no share code: nothing changes again.
+    #[test]
+    fn a_codeless_removal_owes_nothing_for_an_epoch_of_known_people() {
+        let (d, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (mut w, _bia_ws, mut s, note_id, doc, _bia) = shared_with_bia(&d, &b);
+        manifest_caught_up(&mut w, &mut s);
+        let c = tempfile::tempdir().unwrap();
+        let caio = workspace(&c).identity.public();
+        let caio_acc = account_of(&caio).0;
+        w.record_member_removed(&note_id, &caio_acc, 1).unwrap();
+        assert!(
+            w.decided_members()[&(note_id.clone(), caio_acc)]
+                .code
+                .is_empty()
+        );
+        let (winner, _) = rival_epoch(&w, &note_id, &[w.identity.public()]);
+        let out = w.sync_handle(&mut s, epoch_item(doc, 2, &winner)).unwrap();
+        assert!(pushed_epoch_of(&out, &note_id).is_none(), "no new key");
         assert!(w.pending_revokes().unwrap().is_empty());
     }
 
